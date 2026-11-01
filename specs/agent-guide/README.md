@@ -87,6 +87,13 @@ dispat discovers `dispat.json`, `dispat.yaml`, `dispat.yml`, then `dispat.toml`,
 
 Configuration can be split through `$ref` files and inherited through root, space, and package declarations. Inspect the effective package names, paths, spaces, groups, dependencies, scripts, hooks, parser settings, version policy, release records, tags, remotes, and lock policy. A root file alone may not show a package override.
 
+Git submodule links are optional when reusing dependency configuration in ecosystems such as Go and npm. A path to
+the locally installed dependency's dispat file can be provided through `$ref`, for example from `node_modules`, a Go
+module cache, a vendor directory, or a local replacement checkout. Ensure the dependency is installed at the intended
+version and the referenced file exists before loading the configuration. Resolve `$ref` paths relative to the file
+containing the reference; absolute paths are also supported. Reusing configuration does not import the dependency's
+Git history as a release source; the polyrepository source requirements below apply when composing release histories.
+
 The default `.env` is resolved from the invocation directory rather than `--root`. `--env-file` replaces that default and may be repeated. Keep the working directory, `--root`, `--config`, and environment files identical between status checks and the eventual release. Never print an entire environment, `.env` file, token, signing key, or credential-bearing command.
 
 Read-only inspection does not authorize configuration repair. Change configuration only when the requested task includes that change. This includes `dispat init`, `dispat compute --write`, release hooks, publish commands, channels, credentials, record settings, and lock settings. Once the user has authorized a particular scoped change, carry it through without unnecessary reconfirmation. Ask again only if new evidence materially changes the target or effect.
