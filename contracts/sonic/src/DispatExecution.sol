@@ -73,11 +73,21 @@ contract DispatExecution {
         uint8 maxAttempts;
     }
 
+    /// @notice Runner identity and open-source eligibility are assertions supplied by the orchestrator.
+    struct RunPolicy {
+        address githubNode;
+        uint64 githubPriorityUntil;
+        bool githubPublishOnly;
+        bytes32 openSourceMetadataHash;
+    }
+
     error Unauthorized();
     error InvalidRun();
+    error InvalidRunPolicy();
     error InvalidTask();
     error WrongMode();
     error NotReady();
+    error GithubPriority();
     error CapacityExceeded();
     error StaleAttempt();
 
@@ -93,8 +103,16 @@ contract DispatExecution {
     mapping(bytes32 => uint256) public repositoryRun;
     mapping(uint256 => bytes32[]) private runRepositories;
     mapping(uint256 => mapping(uint16 => uint16)) private recordTasks;
+    mapping(uint256 => RunPolicy) private runPolicies;
 
     event RunStarted(uint256 indexed runId, Mode mode, bytes32 inputHash, bytes32 planHash, bytes32 graphHash);
+    event RunPolicyPinned(
+        uint256 indexed runId,
+        address indexed githubNode,
+        uint64 githubPriorityUntil,
+        bool githubPublishOnly,
+        bytes32 openSourceMetadataHash
+    );
     event TaskClaimed(uint256 indexed runId, uint16 indexed taskIndex, address indexed executor, uint8 attempt);
     event ResultProposed(
         uint256 indexed runId, uint16 indexed taskIndex, uint8 attempt, Outcome outcome, bytes32 resultHash
@@ -128,6 +146,17 @@ contract DispatExecution {
         return startPlan(request, plan, keccak256(abi.encode(request.snapshot)));
     }
 
+    /// @notice Starts with an immutable GitHub-first execution and publication policy.
+    function startWithPolicy(Start calldata request, RunPolicy calldata policy)
+        external
+        onlyOrchestrator
+        returns (uint256 runId)
+    {
+        Types.Plan memory plan = planner.compute(request.snapshot);
+        runId = startPlan(request, plan, keccak256(abi.encode(request.snapshot)));
+        pinPolicy(runId, policy);
+    }
+
     /// @notice Uses the same modes with a federation adapter's normalized history projection.
     function startPrepared(Start calldata request, History.State calldata history)
         external
@@ -136,6 +165,33 @@ contract DispatExecution {
     {
         Types.Plan memory plan = planner.computePrepared(request.snapshot, history);
         return startPlan(request, plan, keccak256(abi.encode(request.snapshot, history)));
+    }
+
+    function startPreparedWithPolicy(Start calldata request, History.State calldata history, RunPolicy calldata policy)
+        external
+        onlyOrchestrator
+        returns (uint256 runId)
+    {
+        Types.Plan memory plan = planner.computePrepared(request.snapshot, history);
+        runId = startPlan(request, plan, keccak256(abi.encode(request.snapshot, history)));
+        pinPolicy(runId, policy);
+    }
+
+    function pinPolicy(uint256 runId, RunPolicy calldata policy) private {
+        if (
+            (policy.githubNode != EMPTY_ADDRESS && !admittedNodes[runId][policy.githubNode])
+                || (policy.githubNode == EMPTY_ADDRESS
+                    && (policy.githubPriorityUntil != EMPTY_COUNT || policy.githubPublishOnly))
+                || (policy.githubPriorityUntil != EMPTY_COUNT && policy.githubPriorityUntil <= block.timestamp)
+        ) revert InvalidRunPolicy();
+        runPolicies[runId] = policy;
+        emit RunPolicyPinned(
+            runId,
+            policy.githubNode,
+            policy.githubPriorityUntil,
+            policy.githubPublishOnly,
+            policy.openSourceMetadataHash
+        );
     }
 
     function startPlan(Start calldata request, Types.Plan memory plan, bytes32 inputHash)
@@ -221,10 +277,16 @@ contract DispatExecution {
     function claim(uint256 runId, uint16 taskIndex, Task storage task) private returns (uint8) {
         Run storage run = runs[runId];
         if ((run.isCancelled && task.kind != TaskGraph.Kind.Record) || run.isFinished || task.status != Status.Pending) revert NotReady();
+        RunPolicy storage policy = runPolicies[runId];
         if (task.kind != TaskGraph.Kind.Command) {
-            if (msg.sender != orchestrator) revert Unauthorized();
+            address executor =
+                task.kind == TaskGraph.Kind.Publish && policy.githubPublishOnly ? policy.githubNode : orchestrator;
+            if (msg.sender != executor) revert Unauthorized();
         } else {
             if (!admittedNodes[runId][msg.sender]) revert Unauthorized();
+            if (block.timestamp < policy.githubPriorityUntil && msg.sender != policy.githubNode) {
+                revert GithubPriority();
+            }
             if (activeClaims[msg.sender] >= capacity[msg.sender]) revert CapacityExceeded();
         }
         for (uint16 i; i < taskIndex; ++i) {
@@ -364,6 +426,11 @@ contract DispatExecution {
 
     function getRun(uint256 runId) external view returns (Run memory) {
         return requireRun(runId);
+    }
+
+    function getRunPolicy(uint256 runId) external view returns (RunPolicy memory) {
+        requireRun(runId);
+        return runPolicies[runId];
     }
 
     function getTask(uint256 runId, uint16 taskIndex) external view returns (Task memory) {

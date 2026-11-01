@@ -2,7 +2,8 @@
 
 `sol` ports Dispat's normalized forward-release computation to Solidity for
 [Sonic's EVM](https://docs.soniclabs.com/sonic/build-on-sonic). It also represents repository history as an
-append-only local blockchain ledger and coordinates work across execution nodes. The existing Go CLI remains available.
+append-only local blockchain ledger, coordinates work across execution nodes, and escrows sponsored open-source
+build rewards. A GitHub Actions runner can act as the first worker and the exclusive publisher. The existing Go CLI remains available.
 
 The implementation follows the planning rules in
 [CCME at `7bee84063815ad0e0018cfb9fccb5214ab3b1612`](https://github.com/yohimik/dispat/blob/7bee84063815ad0e0018cfb9fccb5214ab3b1612/specs/ccme-spec/SPEC.md).
@@ -59,6 +60,7 @@ deploy contracts or publish an npm package. No root pnpm lockfile or CI workflow
 | `DispatLedger` | Authorized, append-only commit DAG, normalized units, immutable release records, and hash-linked ledger events. |
 | `DispatFederation` | Selects single, specified, or discovered repository histories and projects cross-repository boundaries. |
 | `DispatExecution` | Pins a plan and task graph, accepts node claims and results, and retains uncertain work for reconciliation. |
+| `DispatRewards` | Pools sponsor funds for open-source command tasks, pays accepted external builders, and refunds unused rewards. |
 | `DispatTaskGraph` | Validates command → publish → record prerequisites and provider ordering across the full package graph. |
 | `CCMEHistory` | Ancestry, baseline selection, fresh/train windows, source delivery, corrections, and cancellation. |
 | `CCMEChannels`, `CCMEVersion`, `CCMEGraph` | Channel precedence, version arithmetic, bounded propagation, and full-graph ordering. |
@@ -171,8 +173,9 @@ requires a no-op publication descriptor for a package without an external artifa
 and arbitrary CCME flow-stage semantics are not implemented by this validator.
 
 Nodes register their command capacity and must be admitted to a run. Capacity applies across runs. Only the deploying
-orchestrator can start runs, accept results, publish, record, retry failed commands, cancel, or reconcile uncertain
-outcomes. Repository lock identities must be the canonical actual participant set supplied by that orchestrator.
+orchestrator can start runs, accept results, record, retry failed commands, cancel, or reconcile uncertain
+outcomes. Publication also belongs to the orchestrator unless a run pins the GitHub-only publication policy below.
+Repository lock identities must be the canonical actual participant set supplied by that orchestrator.
 Within this coordinator, a repository belongs to at most one unfinished run. Independent coordinator contracts do
 not share these locks.
 
@@ -181,6 +184,64 @@ fence stale results. A failed command can be retried up to the configured bound.
 lock and command capacity until the executor has stopped and the orchestrator records explicit reconciliation.
 Publication is never automatically retried. Cancellation stops new work but permits recording a known successful
 publication. `finish` refuses to release locks while a known successful publication is unrecorded.
+
+## GitHub first, sponsored builders, optional GitHub-only publishing
+
+Deploy `DispatRewards(execution)` alongside the coordinator. Workers, including the GitHub runner, register capacity
+with `registerCapacity` and appear in `Start.nodes`. The orchestrator starts a run with `startWithPolicy(request,
+policy)` or `startPreparedWithPolicy(request, history, policy)`:
+
+```solidity
+DispatExecution.RunPolicy memory policy = DispatExecution.RunPolicy({
+    githubNode: githubRunner,
+    githubPriorityUntil: uint64(block.timestamp + 5 minutes),
+    githubPublishOnly: true,
+    openSourceMetadataHash: keccak256(abi.encode(repositoryId, sourceRevision, licenseDigest))
+});
+uint256 runId = execution.startWithPolicy(request, policy);
+```
+
+`githubNode` identifies the project's first, normally free GitHub Actions worker. Until `githubPriorityUntil`, only
+that node may claim commands. At the deadline, other admitted workers can claim commands that remain pending;
+existing claims keep their executor and attempt. A zero deadline allows immediate fallback. The contract does not
+start runners, stop running builds, or automatically retry a failed attempt. Failed commands still require
+`retryCommand`; unknown attempts require reconciliation before retrying.
+
+With `githubPublishOnly: true`, only the GitHub node can claim `Publish` tasks, including when another worker built
+the artifact. `Record` tasks and all result acceptance remain with the orchestrator. With the option disabled,
+publication retains the original orchestrator authority. The policy is pinned atomically at run creation and cannot
+change later. `getRunPolicy` and `RunPolicyPinned` expose it without changing the semantic plan or graph hashes.
+The original `start` and `startPrepared` methods retain their original behavior with an empty policy.
+
+Sponsors fund command tasks with native S using `rewards.fund{value: amount}(runId, taskIndex)` before their first
+claim. Funding is additive: multiple sponsors and repeat contributions increase the same reward pool. A nonzero
+`openSourceMetadataHash` is required; it commits to the orchestrator's evidence of the repository identity, exact
+revision, and open-source license. Workers should check the pool and pinned policy before accepting paid work.
+There is no promised income for an unfunded task and no reward minting or implicit charge to a maintainer.
+
+After the orchestrator accepts a successful command, anyone can call `settle(runId, taskIndex)`. A successful
+external worker receives the pooled amount as withdrawal credit, attributed to the final accepted executor. If the
+GitHub worker succeeds, sponsors can reclaim their contributions instead. A failed GitHub build followed by a
+successful external retry pays the external worker. Publication and record tasks never earn a build reward.
+
+Sponsors call `refund(runId, taskIndex)` to reclaim their own contributions after a successful GitHub build, or
+after the run finishes with the command unsuccessful or unclaimed. A successful external builder's reward remains
+payable even when its run is cancelled or finished. Claimed, proposed, or unknown commands cannot be refunded.
+Builders and sponsors withdraw their credited balance with `withdraw(payable(recipient))`. Settlement and refunds
+are recorded before native-token transfers; a failed withdrawal preserves the credit. There is no administrator
+withdrawal of escrowed funds.
+
+The GitHub worker's zero build reward is an accounting policy. Standard GitHub-hosted runners are free for public
+repositories, while private repositories, larger runners, storage, and caches have their own billing rules; consult
+[GitHub Actions billing](https://docs.github.com/en/billing/concepts/product-billing/github-actions). Sonic transaction
+gas still needs funding.
+
+Runner identity, GitHub hosting, source availability, and license eligibility are supplied by the orchestrator; the
+contract does not authenticate GitHub OIDC tokens or webhooks. An off-chain adapter must establish those facts and
+verify build outputs before acceptance. Keep Git push and registry publication credentials on the GitHub runner and
+enforce repository/registry permissions there: on-chain task authorization alone cannot prevent a machine with its
+own credentials from writing to an external service. This package supplies the contract side of that workflow;
+GitHub workflow wiring and remote worker transport are separate integrations.
 
 ## Supported boundary and limits
 
