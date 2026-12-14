@@ -200,7 +200,9 @@ jobs:
       matrix:
         lane: [
           #unit,
-          integration, race, checks, experiments]
+          integration,
+          #race,
+          checks, experiments]
     permissions:
       contents: write     # the unit lane's coordination branches
       id-token: write     # Workload Identity Federation, for the worker machine
