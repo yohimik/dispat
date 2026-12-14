@@ -440,7 +440,9 @@ jobs:
   release:
     if: needs.plan.outputs.releasing == 'true'
     name: Run dispat
-    needs: [plan, test-lane, ping]
+    needs: [plan, test-lane,
+            #ping
+    ]
     runs-on: ubuntu-latest
     permissions:
       contents: write     # commits, tags, GitHub releases
