@@ -116,7 +116,7 @@ jobs:
   ping:
     name: Do the announcement's credentials still work
     needs: plan
-    if: needs.plan.outputs.releasing == 'false'
+    if: needs.plan.outputs.releasing == 'true'
     runs-on: ubuntu-latest
     # The credentials the announcement will use, checked up front with
     # `crier ping`, which is read-only and posts nothing, so a revoked or
@@ -198,11 +198,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [
-          #unit,
-          integration,
-          #race,
-          checks, experiments]
+        lane: [unit, integration, race, checks, experiments]
     permissions:
       contents: write     # the unit lane's coordination branches
       id-token: write     # Workload Identity Federation, for the worker machine
@@ -440,9 +436,7 @@ jobs:
   release:
     if: needs.plan.outputs.releasing == 'true'
     name: Run dispat
-    needs: [plan, test-lane,
-            #ping
-    ]
+    needs: [plan, test-lane, ping]
     runs-on: ubuntu-latest
     permissions:
       contents: write     # commits, tags, GitHub releases
@@ -479,6 +473,18 @@ jobs:
       EXPERIMENTS_KERNEL_CAMPAIGN_DIR: ${{ github.workspace }}/coverage/build-campaign-input/kernel
       EXPERIMENTS_BUILD_SOURCE_REVISION: ${{ github.sha }}
     steps:
+      - name: Require every release prerequisite to succeed
+        env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          TEST_LANE_RESULT: ${{ needs['test-lane'].result }}
+          PING_RESULT: ${{ needs.ping.result }}
+        run: |
+          if [ "$PLAN_RESULT" != success ] || [ "$TEST_LANE_RESULT" != success ] || [ "$PING_RESULT" != success ]; then
+            printf 'Release prerequisites ended plan=%s matrix=%s ping=%s; all must succeed.\n' \
+              "$PLAN_RESULT" "$TEST_LANE_RESULT" "$PING_RESULT" >&2
+            exit 1
+          fi
+
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -575,172 +581,172 @@ jobs:
             echo "DISPAT_COVERAGE_MINIMUM=0" >> "$GITHUB_ENV"
           fi
 
-#      - name: Select full build campaigns for this checkout
-#        id: campaigns
-#        if: steps.status.outputs.docs == 'true'
-#        env:
-#          GH_TOKEN: ${{ github.token }}
-#        run: dispat exec select-build-campaigns --for pkg:experiments --in pkg:experiments
-#
-#      - name: Keep the selected build campaign identities
-#        if: steps.status.outputs.docs == 'true'
-#        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-#        with:
-#          name: build-campaign-selection
-#          path: ${{ runner.temp }}/dispat-build-campaign-selection.json
-#          retention-days: 30
-#          if-no-files-found: error
-#
-#      - name: Download the exact full LLVM campaign
-#        if: steps.status.outputs.docs == 'true'
-#        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-#        with:
-#          github-token: ${{ github.token }}
-#          run-id: ${{ steps.campaigns.outputs.llvm-run }}
-#          artifact-ids: ${{ steps.campaigns.outputs.llvm-artifact }}
-#          path: coverage/build-campaign-input/llvm
-#      - name: Download the exact full kernel campaign
-#        if: steps.status.outputs.docs == 'true'
-#        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-#        with:
-#          github-token: ${{ github.token }}
-#          run-id: ${{ steps.campaigns.outputs.kernel-run }}
-#          artifact-ids: ${{ steps.campaigns.outputs.kernel-artifact }}
-#          path: coverage/build-campaign-input/kernel
-#
-#      - name: Verify the campaigns measured the same binary
-#        id: campaign-binary
-#        if: steps.status.outputs.docs == 'true'
-#        run: |
-#          BINARY_SHA256_PATTERN='^[a-f0-9]{64}$'
-#          binary=$(jq -er -s --arg pattern "$BINARY_SHA256_PATTERN" '
-#            .[0].binarySha256 as $binary |
-#            select(length == 2 and .[1].binarySha256 == $binary) |
-#            $binary | select(type == "string" and test($pattern))
-#          ' "$EXPERIMENTS_LLVM_CAMPAIGN_DIR/campaign.json" "$EXPERIMENTS_KERNEL_CAMPAIGN_DIR/campaign.json")
-#          printf 'EXPERIMENTS_BUILD_BINARY_SHA256=%s\n' "$binary" >> "$GITHUB_ENV"
-#
-#      - name: Validate imported build evidence before any publication
-#        if: steps.status.outputs.docs == 'true'
-#        env:
-#          EXPERIMENTS_BUILD_VALIDATE_ONLY: '1'
-#          EXPERIMENTS_LLVM_RUN_ID: ${{ steps.campaigns.outputs.llvm-run }}
-#          EXPERIMENTS_LLVM_RUN_ATTEMPT: ${{ steps.campaigns.outputs.llvm-attempt }}
-#          EXPERIMENTS_KERNEL_RUN_ID: ${{ steps.campaigns.outputs.kernel-run }}
-#          EXPERIMENTS_KERNEL_RUN_ATTEMPT: ${{ steps.campaigns.outputs.kernel-attempt }}
-#        run: dispat exec import-build-campaigns --for pkg:experiments --in pkg:experiments
-#
-#      - name: Gather the four test fragments
-#        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-#        with:
-#          pattern: test-fragment-*
-#          path: coverage-fragments
-#
-#      - name: Verify and merge the complete source-bound suite
-#        env:
-#          DISPAT_TEST_REQUIRE_ALL: 'true'
-#        run: dispat exec test-fragment-merge
-#
-#      # All four parallel lanes are required for every release. Coverage
-#      # minimums and badge publication apply when a measured Go module ships
-#      # on the stable channel; prereleases still require complete evidence.
-#      - name: Verify coverage freshness gate
-#        if: steps.status.outputs.stable == 'true'
-#        run: sh scripts/badge-cache-test.sh
-#
-#      # Keep coverage policy in the configured dispat scripts. The docs
-#      # package measures its release report separately in beforeBuild.
-#      - name: Compute coverage totals
-#        if: steps.status.outputs.stable == 'true'
-#        run: dispat exec coverage-badge
-#
-#      - name: Upload merged coverage
-#        if: steps.status.outputs.stable == 'true'
-#        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-#        with:
-#          name: coverage
-#          path: |
-#            coverage/coverage.out
-#            coverage/coverage.json
-#          retention-days: 7
-#
-#      - name: Push badge JSON to the badges branch
-#        if: steps.status.outputs.stable == 'true'
-#        env:
-#          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-#        run: dispat exec push-badge
-#
-#      # Bootstrap the Aqua version tools/bootstrap.yaml pins, through dispat,
-#      # then install the pinned Crier executable. TinyGo is installed by Aqua
-#      # inside its Docker stage.
-#      - name: Install the tools the release needs
-#        env:
-#          DISPAT_BIN_DIR: ${{ runner.temp }}/dispat-fresh
-#          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-#        run: sh scripts/install-tools.sh crier
-#
-#      # npm trusted publishing requires a current Node/npm pair. OIDC is the
-#      # normal path; NPM_TOKEN exists only for the first package publication
-#      # and is passed to the process rather than a container layer.
-#      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
-#        with:
-#          node-version: 24.18.0
-#      - name: Install npm with trusted publishing and script approvals
-#        run: npm install --global --ignore-scripts npm@12.0.1
-#      - name: Install the pnpm workspace
-#        run: |
-#          corepack enable
-#          pnpm install --frozen-lockfile --ignore-scripts
-#      - name: Configure the one-time npm bootstrap token
-#        env:
-#          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-#        run: |
-#          if [ -n "$NODE_AUTH_TOKEN" ]; then
-#            umask 077
-#            # npm expands this environment reference at runtime; never write the token itself.
-#            # shellcheck disable=SC2016
-#            printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/dispat-npmrc"
-#            echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/dispat-npmrc" >> "$GITHUB_ENV"
-#          fi
-#
-#      - name: Download the crier that passed ping
-#        if: env.ANNOUNCE != ''
-#        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-#        with:
-#          name: announcement-crier
-#          path: ${{ runner.temp }}/verified-crier
-#
-#      - name: Use the verified crier for announcements
-#        if: env.ANNOUNCE != ''
-#        run: |
-#          chmod +x "$RUNNER_TEMP/verified-crier/crier"
-#          echo "$RUNNER_TEMP/verified-crier" >> "$GITHUB_PATH"
-#
-#      # Instagram fetches the media from a public URL of its own accord and a
-#      # runner has none, so the stage server needs a tunnel. Installed only
-#      # when there is a token to run it with, since the whole announcement is
-#      # skipped without one.
-#      - name: Install ngrok
-#        if: env.NGROK_AUTHTOKEN != ''
-#        run: |
-#          set -eu
-#          sudo install -m 0755 -d /etc/apt/keyrings
-#          curl -fsSL https://ngrok-agent.s3.amazonaws.com/ngrok.asc |
-#            sudo gpg --dearmor -o /etc/apt/keyrings/ngrok.gpg
-#          echo "deb [signed-by=/etc/apt/keyrings/ngrok.gpg] https://ngrok-agent.s3.amazonaws.com buster main" |
-#            sudo tee /etc/apt/sources.list.d/ngrok.list >/dev/null
-#          sudo apt-get update -qq
-#          sudo apt-get install -y -qq ngrok
-#          ngrok version
-#          ngrok config add-authtoken "$NGROK_AUTHTOKEN" >/dev/null
-#
-#      # Instagram's cover story needs ffmpeg; all feed posts remain photos.
-#      - name: Install ffmpeg
-#        if: env.CRIER_PUBLISH_INSTAGRAM_TOKEN != ''
-#        run: |
-#          sudo apt-get update -qq >/dev/null
-#          sudo apt-get install -y -qq ffmpeg >/dev/null
-#          ffmpeg -version | head -1
+      - name: Select full build campaigns for this checkout
+        id: campaigns
+        if: steps.status.outputs.docs == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: dispat exec select-build-campaigns --for pkg:experiments --in pkg:experiments
+
+      - name: Keep the selected build campaign identities
+        if: steps.status.outputs.docs == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-campaign-selection
+          path: ${{ runner.temp }}/dispat-build-campaign-selection.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Download the exact full LLVM campaign
+        if: steps.status.outputs.docs == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.campaigns.outputs.llvm-run }}
+          artifact-ids: ${{ steps.campaigns.outputs.llvm-artifact }}
+          path: coverage/build-campaign-input/llvm
+      - name: Download the exact full kernel campaign
+        if: steps.status.outputs.docs == 'true'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.campaigns.outputs.kernel-run }}
+          artifact-ids: ${{ steps.campaigns.outputs.kernel-artifact }}
+          path: coverage/build-campaign-input/kernel
+
+      - name: Verify the campaigns measured the same binary
+        id: campaign-binary
+        if: steps.status.outputs.docs == 'true'
+        run: |
+          BINARY_SHA256_PATTERN='^[a-f0-9]{64}$'
+          binary=$(jq -er -s --arg pattern "$BINARY_SHA256_PATTERN" '
+            .[0].binarySha256 as $binary |
+            select(length == 2 and .[1].binarySha256 == $binary) |
+            $binary | select(type == "string" and test($pattern))
+          ' "$EXPERIMENTS_LLVM_CAMPAIGN_DIR/campaign.json" "$EXPERIMENTS_KERNEL_CAMPAIGN_DIR/campaign.json")
+          printf 'EXPERIMENTS_BUILD_BINARY_SHA256=%s\n' "$binary" >> "$GITHUB_ENV"
+
+      - name: Validate imported build evidence before any publication
+        if: steps.status.outputs.docs == 'true'
+        env:
+          EXPERIMENTS_BUILD_VALIDATE_ONLY: '1'
+          EXPERIMENTS_LLVM_RUN_ID: ${{ steps.campaigns.outputs.llvm-run }}
+          EXPERIMENTS_LLVM_RUN_ATTEMPT: ${{ steps.campaigns.outputs.llvm-attempt }}
+          EXPERIMENTS_KERNEL_RUN_ID: ${{ steps.campaigns.outputs.kernel-run }}
+          EXPERIMENTS_KERNEL_RUN_ATTEMPT: ${{ steps.campaigns.outputs.kernel-attempt }}
+        run: dispat exec import-build-campaigns --for pkg:experiments --in pkg:experiments
+
+      - name: Gather the four test fragments
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          pattern: test-fragment-*
+          path: coverage-fragments
+
+      - name: Verify and merge the complete source-bound suite
+        env:
+          DISPAT_TEST_REQUIRE_ALL: 'true'
+        run: dispat exec test-fragment-merge
+
+      # All four parallel lanes are required for every release. Coverage
+      # minimums and badge publication apply when a measured Go module ships
+      # on the stable channel; prereleases still require complete evidence.
+      - name: Verify coverage freshness gate
+        if: steps.status.outputs.stable == 'true'
+        run: sh scripts/badge-cache-test.sh
+
+      # Keep coverage policy in the configured dispat scripts. The docs
+      # package measures its release report separately in beforeBuild.
+      - name: Compute coverage totals
+        if: steps.status.outputs.stable == 'true'
+        run: dispat exec coverage-badge
+
+      - name: Upload merged coverage
+        if: steps.status.outputs.stable == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage
+          path: |
+            coverage/coverage.out
+            coverage/coverage.json
+          retention-days: 7
+
+      - name: Push badge JSON to the badges branch
+        if: steps.status.outputs.stable == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: dispat exec push-badge
+
+      # Bootstrap the Aqua version tools/bootstrap.yaml pins, through dispat,
+      # then install the pinned Crier executable. TinyGo is installed by Aqua
+      # inside its Docker stage.
+      - name: Install the tools the release needs
+        env:
+          DISPAT_BIN_DIR: ${{ runner.temp }}/dispat-fresh
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: sh scripts/install-tools.sh crier
+
+      # npm trusted publishing requires a current Node/npm pair. OIDC is the
+      # normal path; NPM_TOKEN exists only for the first package publication
+      # and is passed to the process rather than a container layer.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24.18.0
+      - name: Install npm with trusted publishing and script approvals
+        run: npm install --global --ignore-scripts npm@12.0.1
+      - name: Install the pnpm workspace
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile --ignore-scripts
+      - name: Configure the one-time npm bootstrap token
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "$NODE_AUTH_TOKEN" ]; then
+            umask 077
+            # npm expands this environment reference at runtime; never write the token itself.
+            # shellcheck disable=SC2016
+            printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' > "$RUNNER_TEMP/dispat-npmrc"
+            echo "NPM_CONFIG_USERCONFIG=$RUNNER_TEMP/dispat-npmrc" >> "$GITHUB_ENV"
+          fi
+
+      - name: Download the crier that passed ping
+        if: env.ANNOUNCE != ''
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: announcement-crier
+          path: ${{ runner.temp }}/verified-crier
+
+      - name: Use the verified crier for announcements
+        if: env.ANNOUNCE != ''
+        run: |
+          chmod +x "$RUNNER_TEMP/verified-crier/crier"
+          echo "$RUNNER_TEMP/verified-crier" >> "$GITHUB_PATH"
+
+      # Instagram fetches the media from a public URL of its own accord and a
+      # runner has none, so the stage server needs a tunnel. Installed only
+      # when there is a token to run it with, since the whole announcement is
+      # skipped without one.
+      - name: Install ngrok
+        if: env.NGROK_AUTHTOKEN != ''
+        run: |
+          set -eu
+          sudo install -m 0755 -d /etc/apt/keyrings
+          curl -fsSL https://ngrok-agent.s3.amazonaws.com/ngrok.asc |
+            sudo gpg --dearmor -o /etc/apt/keyrings/ngrok.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/ngrok.gpg] https://ngrok-agent.s3.amazonaws.com buster main" |
+            sudo tee /etc/apt/sources.list.d/ngrok.list >/dev/null
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ngrok
+          ngrok version
+          ngrok config add-authtoken "$NGROK_AUTHTOKEN" >/dev/null
+
+      # Instagram's cover story needs ffmpeg; all feed posts remain photos.
+      - name: Install ffmpeg
+        if: env.CRIER_PUBLISH_INSTAGRAM_TOKEN != ''
+        run: |
+          sudo apt-get update -qq >/dev/null
+          sudo apt-get install -y -qq ffmpeg >/dev/null
+          ffmpeg -version | head -1
 
       - name: Run the release
         id: dispat
