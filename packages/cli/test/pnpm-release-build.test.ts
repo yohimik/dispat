@@ -52,8 +52,11 @@ async function workspace(t: TestContext): Promise<string> {
 test('release build does not implicitly reinstall a stale pnpm workspace', async t => {
   const env = { ...process.env, pnpm_config_verify_deps_before_run:'install' }
   const unguarded = await workspace(t)
-  await assert.rejects(execute('pnpm', ['--filter', 'fixture-cli', 'run', 'build'], { cwd:unguarded, env }))
+  // The implicit install is the hazard, whatever the run then reports: pnpm 11
+  // fails the script when that install fails, and pnpm 12 warns and carries on.
+  await execute('pnpm', ['--filter', 'fixture-cli', 'run', 'build'], { cwd:unguarded, env }).catch(() => undefined)
   assert.equal(await readFile(path.join(unguarded, 'packages/cli/unexpected-postinstall'), 'utf8'), 'yes')
+  assert.match(await readFile(path.join(unguarded, 'pnpm-lock.yaml'), 'utf8'), /fixture-provider/)
 
   const root = await workspace(t)
   const guardedEnv = { ...process.env, pnpm_config_verify_deps_before_run:'false' }
