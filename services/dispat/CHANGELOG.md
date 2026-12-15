@@ -1,5 +1,68 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.13 (2026-12-15)
+
+### Fixes
+
+- wait for the signed cancellation deadline before failover ([f2c83cd](https://github.com/yohimik/dispat/commit/f2c83cdd54ee7457084fdba37dcb4bf60248cdad)) (by yohimik)
+  Resume a matching pickup deadline refusal at the original signed time.
+  Preserve the old capacity charge and keep invalid evidence or persistence
+  failures fatal. Cover delayed cancellation events in both execution modes.
+
+- keep claimed assignments immutable during task execution ([61995c5](https://github.com/yohimik/dispat/commit/61995c5f638fd8ecce1fffd1ffc10b1497405c17)) (by yohimik)
+  Pass rehomed exports directly to the execution frame while retaining the
+  registered claim for cancellation and progress. Cover successful execution,
+  sealed-run retirement, and cancellation with a deterministic regression.
+
+- discard wildcard-corrected consumer propagation ([21d6916](https://github.com/yohimik/dispat/commit/21d691667fa6eeef7562bf5a4db6d786feda4b68)) (by yohimik)
+  Discard incoming bump and channel contributions for a consumer's wildcard
+  correction, including undelivered debt behind its release baseline. Preserve
+  published train aggregates, source records and correction undo.
+
+- reuse compressed objects for large worker results ([dce7741](https://github.com/yohimik/dispat/commit/dce7741f41ae5d343bbeb56807c3000195bf2a46)) (by yohimik)
+  Prepare the bounded result pack before publication and index large packs so Git can reuse their compressed objects. Keep exact result identities, create-only publication, signed admission and finality, and leave small packs unindexed.
+
+  Add failure and restart coverage plus an opt-in benchmark for small and opaque artifact payloads.
+
+- complete partial writes to Git command input ([b37dcee](https://github.com/yohimik/dispat/commit/b37dceea55722528e86a11a4f6955519523fc5cb)) (by yohimik)
+
+- retain finality recovery error causes ([95b4f5f](https://github.com/yohimik/dispat/commit/95b4f5fe2acf608f59a91888eb52e6f364c6539b)) (by yohimik)
+
+- retain unresolved leases during cancellation ([dc561b4](https://github.com/yohimik/dispat/commit/dc561b433036388e1a643c625e86ec098b380b53)) (by yohimik)
+
+- keep contact-loss successors waiting for capacity ([34fe3d1](https://github.com/yohimik/dispat/commit/34fe3d104dad401f658944d2d9e48a4fdb7bc0f0)) (by yohimik)
+
+- preserve each denied task admission cause ([0a5246c](https://github.com/yohimik/dispat/commit/0a5246c6c2040ee32d713788f74e78652ca2600c)) (by yohimik)
+
+- wake exact finality waiters from applied events ([f78c89f](https://github.com/yohimik/dispat/commit/f78c89fdda846775895936bc545207f391036f1a)) (by yohimik)
+
+- promptly refresh verified stale claim epochs ([1d2a0a4](https://github.com/yohimik/dispat/commit/1d2a0a44a2387cdb6f80e2415f28f6aead23adfe)) (by yohimik)
+
+- refresh signed frontier after stale claim refusal ([6e38717](https://github.com/yohimik/dispat/commit/6e38717bb5f7c35bf5bcd6ed88b94d81f9b2195c)) (by yohimik)
+
+- reuse immutable mailbox objects ([34b0cd9](https://github.com/yohimik/dispat/commit/34b0cd94b03deaf771c987adf540fd3a5ba8346b)) (by yohimik)
+  Memoize bounded immutable signed bytes and protocol-tree metadata while rechecking context, limits and the current signer on each hit. Preserve fresh mutable refs and raw canonical parent proofs, clone stored and returned payloads, and clear cache generations when the mailbox is forgotten.
+
+  Cover cache identity, replacement refs, eviction, cancellation, signer changes, concurrent forget, and actual Git process counts. Adapt fault fixtures to raw commit readers while preserving early refusal and no-effect assertions.
+
+- verify transport identities from raw Git objects ([40e1cc4](https://github.com/yohimik/dispat/commit/40e1cc4edc732575fa6515b565f4662cdcd3a98e)) (by yohimik)
+
+- batch signed message object reads ([3ea813c](https://github.com/yohimik/dispat/commit/3ea813c22250b2ce6d0dce6645dda58aaa1107d7)) (by yohimik)
+  Read the document and signature through one bounded Git object stream instead of four subprocesses. Preserve exact object identity, size and signature checks, fresh canonical refs, independent reader state, and clean process exit before accepting bytes.
+
+- complete hybrid execution with pinned native policy ([c5e530c](https://github.com/yohimik/dispat/commit/c5e530c2312c6da1afa77f2804f1f7e2721654fa)) (by yohimik)
+  Bind hybrid segments to the complete captured input envelope, reject escaping configuration references, enforce signed retry limits, and wake scheduler polls when authenticated results or local capacity arrive. Require choreographer command and configuration names while preserving retained runtime identities.
+
+### Dependencies
+
+- [models](https://github.com/yohimik/dispat/releases/tag/pkg/models/v1.11.0-rc.9): 1.11.0-rc.8 -> 1.11.0-rc.9
+- [agent-guide](https://github.com/yohimik/dispat/releases/tag/specs/agent-guide/v1.11.0-rc.10): 1.11.0-rc.9 -> 1.11.0-rc.10
+
+### Authors
+
+- yohimik
+
+
 ## services/dispat/v1.11.0-rc.12 (2026-10-28)
 
 ### Features
