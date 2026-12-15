@@ -162,6 +162,10 @@ site rebuilds after the CLI it documents and deploys after the footprint it land
 
 | Stage     | Script                                                   | What it does                                                                             |
 |-----------|----------------------------------------------------------|------------------------------------------------------------------------------------------|
+| `download` | the `binary-sizes` script                               | This reads the exact CLI release's asset sizes from GitHub. It runs beside the three stages below. |
+| `experiment` | the `experiments` script                              | This runs the release experiments against the `dispat-alpine` image the same run published. |
+| `measure` | the `build-experiments` script                           | This runs the LLVM build experiments, after the release experiments so the two timed campaigns never share the runner. The `env` block of [`dispat.yaml`](./dispat.yaml) sets the workload, profile and per-cell limit. |
+| `report`  | the `test-report` script                                 | This measures the test report, which reads both experiment stages' records, into `data/`. |
 | `build`   | the `build` script in [`dispat.yaml`](./dispat.yaml)     | This runs the containerised production build via [`Dockerfile`](./Dockerfile) and exports it back into the package folder. It freezes a `versioned_docs` snapshot on the way, once per **stable minor** release. The build uses the `DOCS_VERSION` build arg, and prereleases cut nothing. |
 | `publish` | the `deploy-docs` script in [`dispat.yaml`](./dispat.yaml) | This syncs `build/` into the Cloud Storage bucket behind [dispat.dev](https://dispat.dev/), sets the cache lifetimes, and invalidates the CDN. It refuses to run outside CI. |
 

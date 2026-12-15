@@ -11,7 +11,7 @@ import {validateArchivedReport, validateReport} from './validate';
 /**
  * Where the release run puts the report before building the site. It is
  * gitignored: the numbers describe a test run, not a revision, so they are
- * measured into place by the docs package's own beforeBuild hook (see
+ * measured into place by the docs package's own report stage (see
  * packages/docs/dispat.yaml) rather than committed or carried by CI.
  */
 const REPORT = path.join('data', 'report.json');

@@ -305,10 +305,11 @@ fixture, the observer and the fault proxy are documented in
 [`tests/experiments/README.md`](https://github.com/yohimik/dispat/blob/main/tests/experiments/README.md).
 
 The release workflow carries forward a completed campaign when the published native image and harness are identical.
-The docs package's `beforeBuild` hook checks the image id, exact cell list, every verdict and observation stream, and
+The docs package's `experiment` stage checks the image id, exact cell list, every verdict and observation stream, and
 every dispat verdict before reuse. A new binary or protocol, or a missing, corrupt, partial or failed record, reruns
-every campaign cell. This page is built from the validated records, and only the release workflow writes them: a run
-by hand, as above, measures any released version without reaching this page.
+every campaign cell. The build experiments below are never carried forward: every documentation release measures them
+again. This page is built from the validated records, and only the release workflow writes them: a run by hand, as
+above, measures any released version without reaching this page.
 
 ## What this is for
 
@@ -321,99 +322,63 @@ describe these versions, configurations, and fault scenarios; they are not a gen
 
 ## LLVM distributed build
 
-The build tables retain the exact Dispat binary identity measured by each campaign. An identity containing
-`candidate` denotes an unpublished build; importing its results into a later documentation release does not
-turn it into a measurement of that release's shipped binary. The row details retain binary hashes, toolchain
-versions and artifact digests, and the measurement panels retain the tested source revision.
+The documentation release measures these builds itself, after the release experiments and before the site is built,
+on the same GitHub-hosted runner: four vCPUs and 16 GB shared by the coordinator and both executors. There is no
+cloud machine and no record from another run. Read the figures as one runner's measurement at the `smoke` profile, a
+single repetition per cell, not as a benchmark of a dedicated build cluster. Each row names the Dispat binary it
+measured, which is the one in the image this release published.
 
 <ExperimentsLLVMTable />
 
-The GCP campaign runs Dispat's `compilation`, `interpretation`, and `hybrid` modes on two separate GCE VMs.
-Nx and Lerna use the explicitly labelled `manual-gcp-split` mode: the harness assigns one backend build to
-each VM and invokes that tool there. This is custom orchestration; it does not claim Nx Cloud scheduling.
-Changesets has no distributed build executor, so its entry is `unsupported` with no completion duration.
-The standalone harness also supports native Nx Cloud agents; those entries remain `blocked` without a
-connected workspace and credentials. Each record identifies the mode that actually ran.
-See the [Nx Cloud commands](https://nx.dev/docs/reference/nx-cloud-cli),
+Dispat runs its `compilation`, `interpretation`, and `hybrid` modes with both executors as choreographers. Nx and
+Lerna use the explicitly labelled `manual-split` mode: the harness assigns one backend build to each executor and
+invokes that tool there. This is custom orchestration; it does not claim Nx Cloud scheduling. Changesets has no
+distributed build executor, so its entry is `unsupported` with no completion duration. The harness also supports
+native Nx Cloud agents by hand; those entries remain `blocked` without a connected workspace and credentials, and the
+release does not run them. Each record identifies the mode that actually ran. See the
+[Nx Cloud commands](https://nx.dev/docs/reference/nx-cloud-cli),
 [Lerna distribution documentation](https://lerna.js.org/docs/features/distribute-tasks), and
 [Changesets CLI reference](https://changesets.dev/guide/cli).
 
-The default `full` profile builds LLVM core's default libraries and tools twice, with X86 and AArch64 backends
-in separate clean CMake/Ninja build directories. Both configurations use
+The release runs the `smoke` profile, which builds `llvm-cxxfilt` and `llvm-size` twice, with X86 and AArch64
+backends in separate clean CMake/Ninja build directories. Both configurations use
 [LLVM 20.1.8's pinned source](https://github.com/llvm/llvm-project/commit/87f0227cb60147a26a1eeb4fb06e3b505e9c7261).
-This is two complete backend configurations, not a single LLVM build split at individual compiler invocations.
+That is real compilation of about a fifth of LLVM core's build steps, and every record says it is the subset. The
+`full` profile builds LLVM core's default libraries and tools in each configuration. It is not run by the release,
+because a full campaign takes several hours on two dedicated machines and does not fit in one release job.
 Clang, other LLVM subprojects, runtimes, tests, benchmarks, examples, and documentation are excluded identically.
-The optional `smoke` profile builds only `llvm-cxxfilt` and `llvm-size`; its records explicitly identify that subset.
 
-Each cloud cell creates a fresh pair of VMs with one machine type, boot image and CPU platform pinned for the whole campaign.
-The selectable `n2-standard-4` and `c3-standard-4` profiles both allocate four CPUs and 16 GiB per VM;
-C3 requires Sapphire Rapids, while N2 pins Cascade Lake or Ice Lake. A campaign never changes machine type
-or CPU platform between competitors.
-Each executor has a four-CPU, 14-GiB container limit, one outer task slot and Ninja `-j2` with one concurrent
-link. VM instance IDs, observed container limits, tool versions, image and binary hashes are retained.
-Two inner jobs per task are not two extra outer task slots. Older standalone records use two executor
-processes on one host; their recorded topology keeps them distinguishable from the cloud campaign.
-Source acquisition and toolchain installation finish before timing. Native Nx Cloud runs also prepare the
-same client version on every participant before timing. The clock starts
-before executor startup and coordination, and stops after the coordinator
-verifies returned executable digests, LLVM versions, and a demangling result. The full profile returns five
-representative executables for these checks, while building the complete configured target. Every task contains a
-fresh committed run identity, preventing another cell's cached build output from satisfying the measurement.
-Fresh output directories do not establish a cold operating-system page cache.
+Each cell is one container with a four-CPU limit, two executors, one outer task slot per executor and Ninja `-j2`
+with one concurrent link. Two inner jobs per task are not two extra outer task slots. The cells run one at a time,
+and after the release experiments rather than beside them, because a timed run sharing the runner is part of what
+another timed run measures. Other packages of the same release can still run on the runner at the same time, so the
+figures carry that noise. Source acquisition and toolchain installation finish in the image before timing, and the
+campaign reads the source once before the first cell so that every cell starts from the same page cache. The clock
+starts before executor startup and coordination, and stops after the coordinator verifies returned executable
+digests, LLVM versions, and a demangling result. Every task contains a fresh committed run identity and no compiler
+cache is installed, so no earlier build can satisfy a measurement.
 
-Dispatch the separate `Build experiments` workflow with `purpose=llvm-gce` and `llvm-profile=full` for the two-VM campaign.
-This purpose runs only experiment jobs. Each LLVM cell has a four-hour execution limit, a five-hour VM maximum
-lifetime and a 300-minute workflow job limit. Setup has a 35-minute limit and the driver's deferred cleanup
-has a 15-minute limit. Cleanup verification and evidence upload must also finish within the job limit.
-The final artifact contains all six results, raw evidence and a validated report. `llvm-profile=smoke` checks
-the harness with the smaller target list.
-
-The documentation release selects successful full LLVM and kernel campaigns automatically, with no manual
-Release inputs. A campaign counts when it ran at the release checkout, or at an earlier commit of the checkout's
-first-parent history whose measured inputs are identical to the checkout's. The measured inputs are the Dispat
-sources and Go workspace files, the experiment harness, the campaign tools and the `Build experiments` workflow.
-Commits that change none of them, such as documentation or specification changes, keep earlier campaigns valid.
-The selector walks back from the checkout and stops at the first commit that changed a measured input. At the
-newest commit with a full report for both workloads it selects the highest successful run ID for each workload in
-this repository's `Build experiments` workflow. It freezes the run, attempt and artifact IDs and the measured source
-revision in `Run dispat` before publication and retains the selection receipt. Expired or ambiguous full reports
-fail selection. Missing evidence never starts another campaign, and a campaign from before a change to a measured
-input is never used.
-
-The two downloaded manifests must name the same valid Dispat binary SHA256. Complete source, trial, raw-evidence,
-resource and formula validation runs before publication and again when importing after the standard campaign.
-Selecting successful campaign evidence does not turn failed or canceled campaigns into successful measurements.
-
-The existing `dispat exec llvm-experiments --for pkg:experiments --in pkg:experiments` command remains an optional
-standalone, one-host diagnostic campaign. It does not provision GCE. Standalone cells default to four hours.
-Native Nx Cloud cells read `NX_CLOUD_ACCESS_TOKEN` and `EXPERIMENTS_NX_CLOUD_ID`; credentials are not retained in evidence.
+Each cell has a 40-minute limit. A cell that reaches it is recorded as failed. A failed dispat cell fails the
+documentation release, as a failed release experiment does, and the remaining cells are not run. The settings are in
+the [docs package's configuration](https://github.com/yohimik/dispat/blob/main/packages/docs/dispat.yaml), and
+[`tests/experiments/README.md`](https://github.com/yohimik/dispat/blob/main/tests/experiments/README.md) describes the
+harness and how to run any profile by hand.
 
 ## Linux kernel distributed build
 
 <ExperimentsKernelTable />
 
-The large kernel profile builds [Linux 6.18.59 at its pinned source commit](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/commit/?id=1253a6aa5d104312bf0992afacc15220ae35bdf9)
-for `x86_64` and `arm64` in separate fresh output trees. The `full` profile uses `allmodconfig` and builds
-`vmlinux`, the architecture's boot image, and all configured modules. This is a large configuration, not a claim
-that it is the largest possible kernel. The `smoke` profile uses `defconfig`, builds the kernel and boot image,
-and explicitly omits modules.
-
-Every executable competitor receives the same two-node budget and selected machine profile as LLVM: four CPUs and
-14 GiB per worker container, one outer task per worker, and two inner build jobs. The kernel uses GNU Make `-j2`;
-link commands share those jobs and have no independently configured link pool. Both target architectures build
-on the same host architecture. Dispat runs in compilation, interpretation and hybrid modes; Nx and Lerna use
-the manual GCP split. Changesets remains an unsupported build executor with no completion duration.
+The kernel workload builds [Linux 6.18.59 at its pinned source commit](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/commit/?id=1253a6aa5d104312bf0992afacc15220ae35bdf9)
+for `x86_64` and `arm64` in separate fresh output trees, both cross-compiled on an amd64 host. The `full` profile
+uses `allmodconfig` and builds `vmlinux`, the architecture's boot image, and all configured modules. The `smoke`
+profile uses `defconfig`, builds the kernel and boot image, and explicitly omits modules. The release does not run
+the kernel workload: even its `smoke` profile does not fit beside the LLVM campaign in one release job, so this table
+stays empty. The harness runs either profile by hand.
 
 Each record retains its compiler versions, exact resolved configuration digests, declared configuration omissions,
-module counts, target list, source identity and verified artifact digests. Configurations must match per target
-architecture across competitors. Fresh output trees prevent reuse of prior build artifacts; they do not establish
-cold operating-system page caches. A failure or timeout remains a failed trial.
-
-Dispatch `purpose=kernel-gce` with `llvm-profile=full` in the `Build experiments` workflow. The shared profile input also
-accepts `smoke` for a smaller functional check. Each kernel cell has a five-hour execution limit, a six-hour VM
-maximum lifetime and a 360-minute workflow job limit. The 35-minute setup and 15-minute deferred cleanup limits
-remain the same as LLVM; cleanup verification and evidence upload must fit within the job limit. Its results
-and resource evidence are retained in a separate campaign artifact.
+module counts, target list, source identity and verified artifact digests. Fresh output trees prevent reuse of prior
+build artifacts; they do not establish cold operating-system page caches. A failure or timeout remains a failed
+trial.
 
 ## Recorded execution inputs and formulas
 

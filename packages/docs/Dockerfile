@@ -122,7 +122,7 @@ ENV DISPAT_DOCS_BINARY_SIZES_VERSION=${DOCS_BINARY_SIZES_VERSION}
 ENV DISPAT_DOCS_BINARY_SIZES_ARCHIVE=${DOCS_BINARY_SIZES_ARCHIVE}
 # The per-package freshness check, before anything is built.
 #
-# The release's beforeBuild hook measured a set of modules and said which; the
+# The release's report stage measured a set of modules and said which; the
 # report has to carry every one of them, or a page would ship with a package
 # silently absent from a table that lists the others. Checked here rather than
 # in the site's own code because a missing section renders as an empty table
@@ -144,10 +144,10 @@ for pkg in ${DOCS_BENCH_PACKAGES}; do
   }
   echo "report carries ${pkg}"
 done
-# The same check for the experiments: the hook ran a campaign and said which
-# cells it recorded, and a cell missing from the report is a row missing from
-# a table that lists the other eleven, which reads as a cell that was never
-# run rather than as one that was lost.
+# The same check for the experiments: the two experiment stages ran their
+# campaigns and said which cells they recorded, and a cell missing from the
+# report is a row missing from a table that lists the others, which reads as a
+# cell that was never run rather than as one that was lost.
 for cell in ${DOCS_EXPERIMENTS}; do
   grep -q "\"id\": \"${cell}\"" packages/docs/data/report.json || {
     echo "the release recorded ${cell} but data/report.json carries nothing for it" >&2

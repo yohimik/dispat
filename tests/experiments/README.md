@@ -208,56 +208,83 @@ the dispat cell's plan of the same scenario and records agreement or the differe
 
 The campaign runs the timing cells after every other cell, one at a time, so no other cell shares the host with one.
 
-### The LLVM distributed build
+### The build experiments
 
-Production docs automatically select full two-VM LLVM and Linux kernel artifacts from successful `Build experiments` runs. A campaign counts when it ran at the release checkout, or at an earlier commit whose measured inputs are identical to the checkout's. The measured inputs are the files that decide what a campaign builds and how: `services/dispat`, `pkg`, `go.work`, `go.work.sum`, the `go.mod` and `go.sum` files of `tools` and `tests/integration`, `tests/experiments`, `tools/llvmcloud`, the campaign files of `tools/llvmexperiment`, `tools/internal/executionmeasurement`, `tools/measurement` and `.github/workflows/build-experiments.yml`. Markdown files, Go test files, `testdata` folders and the selection and import files of `tools/llvmexperiment` are not measured inputs. `tools/llvmexperiment/selection_inputs.go` holds the list. Two commits are equivalent when `git ls-tree -r` lists the same mode, object ID and path for every measured input.
+The build experiments time one workload built twice, for two backends or architectures, by two executors, once per
+tool and mode. Every cell runs on the host that started it: there is no cloud machine and no remote executor. Each
+cell is one container from the workload's image, `dispat-experiments-llvm` or `dispat-experiments-linux-kernel`, which
+is the experiments image above plus the workload's toolchain and pinned source. Inside it a coordinator and two
+executor processes each work in a checkout of their own.
 
-The selector walks the first-parent history of the checkout, newest first, and stops at the first commit whose measured inputs differ. It examines at most 100 commits and needs the full history; a shallow checkout fails. At each commit it checks the complete returned inventory, bounded to 1,000 runs and 1,000 artifacts per run and to 400 GitHub requests for the whole walk, and chooses the highest eligible run ID for each workload. Both reports come from the same commit, because the importer checks both manifests against one source revision. A commit without a successful full run of both workloads is skipped in favour of the next older one. Invalid, expired or ambiguous evidence at a commit fails selection rather than selecting an older campaign. Exceeding any bound fails selection. It retains exact run, attempt and artifact identities, the checkout and measured revisions and the measured-inputs digest before downloading, and requires the two manifests to agree on their binary hash. Release has no manual campaign inputs. The release workflow then calls `dispat exec import-build-campaigns --for pkg:experiments --in pkg:experiments` with `EXPERIMENTS_BUILD_VALIDATE_ONLY=1` and the measured revision as `EXPERIMENTS_BUILD_SOURCE_REVISION` before release effects. The docs hook calls the same command after the standard experiment campaign.
+| Tool         | Mode             | What runs                                                                                             |
+|--------------|------------------|-------------------------------------------------------------------------------------------------------|
+| `dispat`     | `compilation`, `interpretation`, `hybrid` | `dispat run build` on the coordinator with both executors as choreographers, in that distribution mode |
+| `nx`         | `manual-split`   | the harness gives each executor one backend and runs `nx run <package>:build` there                  |
+| `lerna`      | `manual-split`   | the harness gives each executor one backend and runs `lerna run build --scope <package>` there       |
+| `changesets` | `distributed`    | nothing: Changesets has no build executor, so the record is `unsupported` with no duration           |
 
-A commit that changes a measured input needs new campaigns. A release commit that rewrites a measured `go.mod` counts as such a change. Documentation, specification, contract and release-workflow commits keep earlier campaigns valid until their artifacts expire.
+`manual-split` is the harness's assignment, not the tool's scheduling. Nx and Lerna distribute tasks only through Nx
+Cloud. Their native `distributed` mode remains available by hand: it needs `NX_CLOUD_ACCESS_TOKEN` and
+`EXPERIMENTS_NX_CLOUD_ID` in the caller's environment, with `NX_CLOUD_API` and `NX_CLOUD_ENCRYPTION_KEY` for a custom
+endpoint, and records `blocked` with no duration without them. No release passes those credentials.
 
-The importer requires `EXPERIMENTS_LLVM_CAMPAIGN_DIR`, `EXPERIMENTS_KERNEL_CAMPAIGN_DIR`, `EXPERIMENTS_BUILD_SOURCE_REVISION`, `EXPERIMENTS_BUILD_BINARY_SHA256`, and each workload's `EXPERIMENTS_{LLVM,KERNEL}_RUN_ID` and `EXPERIMENTS_{LLVM,KERNEL}_RUN_ATTEMPT`. Both artifacts must contain all six selected full-profile records. It verifies source, binary, version, trial identity, raw evidence hashes, observed durations and hardware/configuration before replacing previous build-comparison cells. It keeps the measured candidate identities intact; these comparisons do not assert that the later published alpine binary was measured. Missing inputs fail rather than substituting a local run.
+```sh
+# every cell of one workload, one at a time, into coverage/experiments/
+EXPERIMENTS_BUILD_WORKLOAD=llvm EXPERIMENTS_BUILD_PROFILE=smoke \
+  dispat exec build-experiments --for pkg:experiments --in pkg:experiments
 
-Each executed cell must also retain sanitized Docker store observations from preparation, the coordinator, and both workers. The importer requires classic `overlay2` store semantics, rejects containerd snapshotter observations, and retains the original files with SHA256 hashes. Each daemon's observed version remains independent; matching versions are not assumed or required.
+# one cell, once the image is built
+EXPERIMENTS_BUILD_WORKLOAD=llvm TOOL=dispat DISTRIBUTION_MODE=hybrid \
+  dispat exec build-cell --for pkg:experiments --in pkg:experiments
+```
 
-`dispat exec llvm-experiments --for pkg:experiments --in pkg:experiments` remains an optional one-host diagnostic campaign. Its three Dispat modes and native Nx Cloud entries are independent of the required production cloud imports. Standalone `summary` includes whatever records were explicitly produced or imported.
+`build-image` builds the workload's image under a buildx cache scope of its own, `experiments-llvm` or
+`experiments-linux-kernel`, so a later run replays the toolchain and source layers. It uses the docker driver of the
+current context, because that is the builder that can start from the experiments image the same script loaded. In
+Actions the cache needs that daemon's containerd image store, which the release job turns on. `build-cells` prints the
+campaign, `<tool> <mode>` per line, and `build-experiments` runs it: it removes the workload's previous records, reads
+the image's source once so that no cell is the one that pays for a cold page cache, runs each cell alone, and hands
+the records back to the caller's user however it ends. A failed dispat cell stops the campaign and fails it. A failed
+Nx, Lerna or Changesets cell is a record of that tool and the campaign continues.
 
-The default `full` workload configures and builds LLVM core twice, once with X86 and once with AArch64. Each
+| Variable                     | Default | Meaning                                              |
+|------------------------------|---------|------------------------------------------------------|
+| `EXPERIMENTS_BUILD_WORKLOAD` | none    | `llvm` or `linux-kernel`                             |
+| `EXPERIMENTS_BUILD_PROFILE`  | `full`  | `full` or `smoke`                                    |
+| `EXPERIMENTS_BUILD_TIMEOUT`  | `4h`    | the limit of one cell, from its start to its verdict |
+| `EXPERIMENTS_BUILD_JOBS`     | `2`     | Ninja or Make jobs on each of the two executors      |
+| `EXPERIMENTS_BUILD_CPUS`     | `4`     | the container's CPU quota for the whole cell         |
+
+The records land beside the release experiments' records, as `<workload>-<profile>-<mode>-<tool>-<trial>-r1/`, with
+the console in `<workload>-<profile>-<mode>-<tool>.log`. Each cell writes `verdict.json`, `observations.jsonl` and
+`transcript.txt`; the verdict's `llvm` or `linuxKernel` object records availability, workload, source revision,
+resource budget, executor names, duration and artifact digests. The release experiments' sweep clears the whole
+results folder before it reruns, so run the build experiments after it when both are wanted in one folder.
+
+The LLVM `full` profile configures and builds LLVM core twice, once with X86 and once with AArch64. Each
 configuration builds the default `all` target, including its tools and libraries. Clang and other subprojects,
 runtimes, tests, examples, benchmarks, and documentation are disabled equally. The source is
 [LLVM 20.1.8](https://github.com/llvm/llvm-project/commit/87f0227cb60147a26a1eeb4fb06e3b505e9c7261), pinned by full
 commit and checked again before each task. Both configurations begin with a new build directory. This measures
 two independent complete backend builds, not the subdivision of one Ninja graph into remote compiler invocations.
+The `smoke` profile builds only `llvm-cxxfilt` and `llvm-size` in both configurations. It is real LLVM compilation
+of a subset: its records say so and it is never reported as a full build.
 
-Two executor processes use independent checkouts on the same host. Each can run one task with two Ninja jobs by
-default. The container's default CPU quota is four; `EXPERIMENTS_LLVM_CPUS` and `EXPERIMENTS_LLVM_JOBS` set those
-budgets for every cell. `EXPERIMENTS_LLVM_TIMEOUT` defaults to four hours per cell. Source checkout and toolchain
-installation happen outside the measurement. The image contains the compiler tools and source; Nx's Cloud client
-is acquired and fingerprinted in all three workspaces before timing. Client versions and SHA-256 fingerprints
-must match, and the verdict records both. Timing includes node startup, registration,
-scheduling, CMake configuration, compilation, output transport, and coordinator verification. Returned manifests
-must identify this run and two distinct executors, and the coordinator checks executable digests, LLVM versions,
-and a demangling result. Full builds return five representative binaries from each configuration rather than
-transferring every library; the work still builds the complete configured target.
-Full campaigns can take hours; each verdict records its timeout. Production import requires all five runnable
-cloud cells to complete and retains Changesets as unsupported, without a duration. The optional one-host
-diagnostic command may retain blocked native-cloud entries, but those cannot replace a required cloud result.
+The kernel `full` profile builds [Linux 6.18.59](https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git/commit/?id=1253a6aa5d104312bf0992afacc15220ae35bdf9)
+with `allmodconfig` for `x86_64` and `arm64`, both cross-compiled on an amd64 host, and builds `vmlinux`, the boot
+image and every configured module. The `smoke` profile uses `defconfig` and builds no modules.
 
-Nx and Lerna use their documented Nx Cloud distribution with two manually started agents. They require
-`NX_CLOUD_ACCESS_TOKEN` and `EXPERIMENTS_NX_CLOUD_ID` in the caller's environment. Without them, the result is
-`blocked`, with no duration and no local substitute. Changesets has no distributed build runner, so it receives
-`unsupported`, also without a duration. Every task's committed input contains a fresh run identity, preventing
-remote-cache reuse between cells while retaining the cache transport Nx Cloud requires for distribution.
-The token is passed through the environment and is not saved in a fixture or result.
-For the optional one-host command, custom Cloud endpoints and encryption use `NX_CLOUD_API` and
-`NX_CLOUD_ENCRYPTION_KEY`. Production GCE comparisons use the separately labeled manual split adapter for
-Nx and Lerna and do not require native Nx Cloud credentials.
+Source checkout and toolchain installation happen in the image, outside the measurement. Timing includes executor
+startup, registration, scheduling, configuration, compilation, output transport, and coordinator verification.
+Returned manifests must identify this run and two distinct executors, and the coordinator checks executable digests,
+versions and, for LLVM, a demangling result. Full LLVM builds return five representative binaries from each
+configuration rather than every library; the work still builds the complete configured target. Every task's
+committed input carries a fresh run identity, and no compiler cache is installed, so no earlier build can satisfy a
+measurement. `tools/llvmexperiment` implements the protocol.
 
-`EXPERIMENTS_LLVM_PROFILE=smoke` selects only `llvm-cxxfilt` and `llvm-size` in both configurations. This validates
-the harness with real LLVM compilation but is explicitly labeled a subset in its result and never reported as a
-full build. `tools/llvmexperiment` implements the protocol, and `Dockerfile.llvm` prepares its shared environment.
-Each cell writes `verdict.json`, `observations.jsonl`, and `transcript.txt`; the verdict's `llvm` object records
-availability, workload, source revision, resource budget, executor names, durations, and artifact digests.
+The documentation release runs the LLVM `smoke` campaign as a stage of the docs package, on the GitHub-hosted runner
+that runs the release. The [docs package's configuration](../../packages/docs/dispat.yaml) holds the settings and
+the reasoning behind them: a full LLVM or kernel campaign does not fit in one release job.
 
 ### The catch-up
 
@@ -388,9 +415,9 @@ cell without gating on its verdict.
 
 The release's parallel test matrix runs the standard campaign against the checkout binary before publication.
 Its artifact retains the source revision, workflow run and attempt, binary identity and SHA-256, declared cells, recorded results and image metadata. A failed candidate campaign blocks publication. These candidate records stay separate from
-the published-image records used by the docs hook.
+the published-image records used by the docs package's experiment stage.
 
-The release workflow restores the newest published-image records for the current harness. The docs package's `beforeBuild` hook
+The release workflow restores the newest published-image records for the current harness. The docs package's `experiment` stage
 reuses them only when the experiments image id is identical, the manifest names the exact current cell list, every
 verdict and observation stream parses, and every dispat verdict passed. The image id covers the published native
 binary, pinned comparison tools and harness. A version or protocol change therefore reruns every cell, as does
