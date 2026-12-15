@@ -1,6 +1,6 @@
 {
   "name": "@dispat/sol",
-  "version": "0.0.0",
+  "version": "0.1.0-rc.0",
   "private": true,
   "description": "Solidity CCME release planning kernel for Sonic",
   "license": "GPL-3.0-or-later",
