@@ -1,5 +1,21 @@
 # Changelog
 
+## specs/agent-guide/v1.11.0-rc.10 (2026-12-15)
+
+### Fixes
+
+- require direct instructions for CI setup changes ([7bee840](https://github.com/yohimik/dispat/commit/7bee84063815ad0e0018cfb9fccb5214ab3b1612)) (by yohimik)
+
+- require captured distributed configuration ([0bcb6ca](https://github.com/yohimik/dispat/commit/0bcb6ca67c5cdce064f7f0f2bf5ce719acf0d6c4)) (by yohimik)
+  Document the complete package, space and transitive reference closure needed by distributed planning, and preserve exact configuration selection in the signed policy identity.
+
+  Give the guide its own release contribution for the current choreographer, hybrid ownership and attempt-limit guidance introduced by b766cab6, without rewriting the integrated specification commits.
+
+### Authors
+
+- yohimik
+
+
 ## specs/agent-guide/v1.11.0-rc.9 (2026-10-28)
 
 ### Fixes
