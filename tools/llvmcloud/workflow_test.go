@@ -128,6 +128,9 @@ const (
 	campaignArtifactOutputExpressionFormat = "${{ steps.campaigns.outputs.%s-artifact }}"
 	campaignArtifactSelectionUnset         = ""
 	campaignManualInputsError              = "production release must discover campaign evidence without manual inputs"
+	campaignMeasuredSourceExpression       = "${{ steps.campaigns.outputs.source-revision }}"
+	campaignMeasuredSourceOrCheckout       = "${{ steps.campaigns.outputs.source-revision || github.sha }}"
+	campaignMeasuredSourceBindingFormat    = "%s at the %s step must be the selected measured source revision, %q"
 )
 
 func TestExperimentDockerStoreIsInitializedBeforeImageUse(t *testing.T) {
@@ -310,6 +313,12 @@ func TestDocsCampaignEvidenceIsPinnedAndValidatedBeforePublication(t *testing.T)
 					t.Fatalf(campaignEnvironmentBindingErrorFormat, environmentName)
 				}
 			}
+		}
+		if strings.Contains(step.Run, campaignImportRunCommand) && step.Env[campaignSourceEnvironmentName] != campaignMeasuredSourceExpression {
+			t.Fatalf(campaignMeasuredSourceBindingFormat, campaignSourceEnvironmentName, campaignImportRunCommand, campaignMeasuredSourceExpression)
+		}
+		if step.ID == campaignPublishStepID && step.Env[campaignSourceEnvironmentName] != campaignMeasuredSourceOrCheckout {
+			t.Fatalf(campaignMeasuredSourceBindingFormat, campaignSourceEnvironmentName, campaignPublishStepID, campaignMeasuredSourceOrCheckout)
 		}
 		if strings.Contains(step.Run, campaignImportRunCommand) {
 			if !isBinaryVerified || step.If != campaignDocsImportCondition ||

@@ -630,6 +630,9 @@ jobs:
         if: steps.status.outputs.docs == 'true'
         env:
           EXPERIMENTS_BUILD_VALIDATE_ONLY: '1'
+          # The selected campaigns may have measured an ancestor whose measured
+          # inputs are identical to this checkout's; validate against that source.
+          EXPERIMENTS_BUILD_SOURCE_REVISION: ${{ steps.campaigns.outputs.source-revision }}
           EXPERIMENTS_LLVM_RUN_ID: ${{ steps.campaigns.outputs.llvm-run }}
           EXPERIMENTS_LLVM_RUN_ATTEMPT: ${{ steps.campaigns.outputs.llvm-attempt }}
           EXPERIMENTS_KERNEL_RUN_ID: ${{ steps.campaigns.outputs.kernel-run }}
@@ -764,6 +767,7 @@ jobs:
         # (packages/docs/dispat.yaml).
         # GITHUB_REPOSITORY is set by Actions; the token is not, so pass it.
         env:
+          EXPERIMENTS_BUILD_SOURCE_REVISION: ${{ steps.campaigns.outputs.source-revision || github.sha }}
           EXPERIMENTS_LLVM_RUN_ID: ${{ steps.campaigns.outputs.llvm-run }}
           EXPERIMENTS_LLVM_RUN_ATTEMPT: ${{ steps.campaigns.outputs.llvm-attempt }}
           EXPERIMENTS_KERNEL_RUN_ID: ${{ steps.campaigns.outputs.kernel-run }}

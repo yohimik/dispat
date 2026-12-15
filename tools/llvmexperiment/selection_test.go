@@ -350,7 +350,8 @@ func TestCampaignSelectionRetainsReceiptBeforeWorkflowOutputs(t *testing.T) {
 		t.Fatal(err)
 	}
 	paths := campaignSelectionOutputPaths{Output: outputPath, Temporary: directory}
-	if err := selected.retainOutputs(paths); err != nil {
+	record := campaignSelectionRecord{Selection: selected, CheckoutRevision: selectionFixtureRevision}
+	if err := record.retainOutputs(paths); err != nil {
 		t.Fatal(err)
 	}
 	content, err := os.ReadFile(filepath.Join(directory, campaignSelectionReceiptFileName))
@@ -373,7 +374,7 @@ func TestCampaignSelectionRetainsReceiptBeforeWorkflowOutputs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := selected.retainOutputs(paths); err == nil {
+	if err := record.retainOutputs(paths); err == nil {
 		t.Fatal(selectionReceiptOverwriteErrorMessage)
 	}
 	after, err := os.ReadFile(outputPath)
