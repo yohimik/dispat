@@ -88,8 +88,6 @@ const (
 	releaseWorkflowExperimentsLane               = "experiments"
 	releaseWorkflowNonExperimentCondition        = "matrix.lane != 'experiments'"
 	releaseWorkflowExperimentCondition           = "matrix.lane == 'experiments'"
-	releaseWorkflowUnitCondition                 = "matrix.lane == 'unit'"
-	releaseWorkflowWorkerEnvironment             = "CI_WORKER"
 	releaseWorkflowMatrixTestCommand             = "dispat run \"test:${{ matrix.lane }}\""
 	releaseWorkflowFullSelectionOption           = "--since all"
 	releaseWorkflowFragmentCollectCommand        = "dispat exec test-fragment-collect"
@@ -140,7 +138,6 @@ const (
 	releaseWorkflowPrerequisitesErrorFormat      = "publication prerequisites = %v; the complete matrix and credential ping must gate release"
 	releaseWorkflowPublicationConditionError     = "publication must require a real release plan and preserve failed dependency status"
 	releaseWorkflowMatrixError                   = "unit, integration, race, checks and experiments must run independently without fail-fast or a serial matrix cap"
-	releaseWorkflowWorkerIsolationError          = "only the unit matrix lane may enable the distributed test worker"
 	releaseWorkflowTestSweepError                = "the four test lanes must run complete interpreted sweeps while excluding experiments"
 	releaseWorkflowTestFragmentError             = "complete test fragments must follow successful test sweeps and exclude the experiment lane"
 	releaseWorkflowLinkIsolationError            = "workspace linking must exclude the experiment lane"
@@ -184,6 +181,7 @@ type releaseWorkflowDefinition struct {
 }
 
 type releaseWorkflowJob struct {
+	Permissions     map[string]string     `yaml:"permissions"`
 	Outputs         map[string]string     `yaml:"outputs"`
 	Env             map[string]string     `yaml:"env"`
 	If              string                `yaml:"if"`
@@ -304,9 +302,6 @@ func TestReleaseWorkflowRequiresParallelCompleteLanes(t *testing.T) {
 		!slices.Equal(lanes.Strategy.Matrix.Lane, []string{releaseWorkflowUnitLane, releaseWorkflowIntegrationLane, releaseWorkflowRaceLane, releaseWorkflowChecksLane, releaseWorkflowExperimentsLane}) ||
 		(lanes.Strategy.MaxParallel != nil && *lanes.Strategy.MaxParallel < len(lanes.Strategy.Matrix.Lane)) {
 		t.Fatal(releaseWorkflowMatrixError)
-	}
-	if !strings.Contains(lanes.Env[releaseWorkflowWorkerEnvironment], releaseWorkflowUnitCondition) {
-		t.Fatal(releaseWorkflowWorkerIsolationError)
 	}
 	var isSwept, isCollected, isExperimentRequired, isCandidateRetained bool
 	for _, step := range lanes.Steps {
@@ -520,5 +515,67 @@ func TestReleaseWorkflowEvidenceFailuresStopPublication(t *testing.T) {
 				t.Fatalf("commands = %q, want %v", calls, scenario.commands)
 			}
 		})
+	}
+}
+
+const (
+	releaseWorkflowCloudAuthenticationAction   = "google-github-actions/auth@"
+	releaseWorkflowCloudSetupAction            = "google-github-actions/setup-gcloud@"
+	releaseWorkflowHostingAuthenticationCount  = 1
+	releaseWorkflowIdentityTokenPermission     = "id-token"
+	releaseWorkflowCloudComputeErrorFormat     = "%s step %q drives cloud compute (%s); tests and experiments run on GitHub-hosted runners"
+	releaseWorkflowCloudEnvironmentErrorFormat = "%s still carries the cloud worker variable %s"
+	releaseWorkflowHostingErrorFormat          = "Google Cloud authentication appears %d times in release and %d times elsewhere; only the release job authenticates, once, for the docs deploy and infra"
+	releaseWorkflowTestPermissionErrorFormat   = "%s must keep the workflow's read-only permissions, got %v"
+)
+
+// releaseWorkflowCloudComputeMarkers are the spellings of a test or experiment
+// step that reaches a cloud machine: the worker script, a delegated sweep, a
+// tunnel, and the compute API itself.
+var releaseWorkflowCloudComputeMarkers = []string{
+	"scripts/ci-worker.sh", "--choreographer", "--return-endpoint", "gcloud compute instances",
+	"llvmcloud", "build-experiments.yml",
+}
+
+// releaseWorkflowCloudEnvironmentPrefixes are the variables the removed unit
+// worker read.
+var releaseWorkflowCloudEnvironmentPrefixes = []string{"CI_WORKER", "DISPAT_CI_"}
+
+func TestReleaseWorkflowRunsTestsAndExperimentsOnGitHubRunners(t *testing.T) {
+	workflow := readReleaseWorkflow(t)
+	releaseAuthentications, otherAuthentications := 0, 0
+	for jobName, job := range workflow.Jobs {
+		for name := range job.Env {
+			for _, prefix := range releaseWorkflowCloudEnvironmentPrefixes {
+				if strings.HasPrefix(name, prefix) {
+					t.Errorf(releaseWorkflowCloudEnvironmentErrorFormat, jobName, name)
+				}
+			}
+		}
+		for _, step := range job.Steps {
+			for _, marker := range releaseWorkflowCloudComputeMarkers {
+				if strings.Contains(step.Run, marker) {
+					t.Errorf(releaseWorkflowCloudComputeErrorFormat, jobName, step.Run, marker)
+				}
+			}
+			if strings.HasPrefix(step.Uses, releaseWorkflowCloudSetupAction) {
+				t.Errorf(releaseWorkflowCloudComputeErrorFormat, jobName, step.Uses, releaseWorkflowCloudSetupAction)
+			}
+			if !strings.HasPrefix(step.Uses, releaseWorkflowCloudAuthenticationAction) {
+				continue
+			}
+			if jobName == releaseWorkflowPublishJob {
+				releaseAuthentications++
+				continue
+			}
+			otherAuthentications++
+		}
+	}
+	if releaseAuthentications != releaseWorkflowHostingAuthenticationCount || otherAuthentications != releaseWorkflowNoDependencyCount {
+		t.Errorf(releaseWorkflowHostingErrorFormat, releaseAuthentications, otherAuthentications)
+	}
+	lanes := workflow.Jobs[releaseWorkflowMatrixJob]
+	if _, isPresent := lanes.Permissions[releaseWorkflowIdentityTokenPermission]; isPresent || len(lanes.Permissions) != releaseWorkflowNoDependencyCount {
+		t.Errorf(releaseWorkflowTestPermissionErrorFormat, releaseWorkflowMatrixJob, lanes.Permissions)
 	}
 }
