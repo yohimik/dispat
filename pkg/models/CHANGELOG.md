@@ -1,5 +1,16 @@
 # Changelog
 
+## pkg/models/v1.11.0-rc.9 (2026-12-15)
+
+### Fixes
+
+- require choreographer placement and bound all attempts ([b16b824](https://github.com/yohimik/dispat/commit/b16b824a06f9a78645d9408bdff5a6387ad92a8f)) (by yohimik)
+
+### Authors
+
+- yohimik
+
+
 ## pkg/models/v1.11.0-rc.8 (2026-10-28)
 
 ### Features
