@@ -369,10 +369,16 @@ The final artifact contains all six results, raw evidence and a validated report
 the harness with the smaller target list.
 
 The documentation release selects successful full LLVM and kernel campaigns automatically, with no manual
-Release inputs. It selects the highest successful run ID with a full report for each workload at the original
-checkout revision in this repository's `Build experiments` workflow. It freezes the run, attempt and artifact IDs
-in `Run dispat` before publication and retains the selection receipt. Expired or ambiguous full reports fail selection; missing evidence
-never starts another campaign or substitutes another source revision.
+Release inputs. A campaign counts when it ran at the release checkout, or at an earlier commit of the checkout's
+first-parent history whose measured inputs are identical to the checkout's. The measured inputs are the Dispat
+sources and Go workspace files, the experiment harness, the campaign tools and the `Build experiments` workflow.
+Commits that change none of them, such as documentation or specification changes, keep earlier campaigns valid.
+The selector walks back from the checkout and stops at the first commit that changed a measured input. At the
+newest commit with a full report for both workloads it selects the highest successful run ID for each workload in
+this repository's `Build experiments` workflow. It freezes the run, attempt and artifact IDs and the measured source
+revision in `Run dispat` before publication and retains the selection receipt. Expired or ambiguous full reports
+fail selection. Missing evidence never starts another campaign, and a campaign from before a change to a measured
+input is never used.
 
 The two downloaded manifests must name the same valid Dispat binary SHA256. Complete source, trial, raw-evidence,
 resource and formula validation runs before publication and again when importing after the standard campaign.
