@@ -38,9 +38,7 @@ func TestMeasurementRetainsTwoRequestProjectionAndNominalEvidence(t *testing.T) 
 	for index, node := range data.Nodes {
 		t.Setenv(taskEvidenceEnvironment, node.EvidenceDir)
 		t.Setenv("DISPAT_EXECUTION_NODE", node.Name)
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
-		recording, err := beginTaskRecording(ctx, data.Tasks[index], t.TempDir())
+		recording, err := beginTaskRecording(data.Tasks[index], t.TempDir())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,7 +51,7 @@ func TestMeasurementRetainsTwoRequestProjectionAndNominalEvidence(t *testing.T) 
 	if err := retainCoordinatorWindow(settings, record, started, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := retainTaskEvidence(settings, data, record, io.Discard); err != nil {
+	if err := retainTaskEvidence(settings, data, record); err != nil {
 		t.Fatal(err)
 	}
 	record.Trial.Status = completedStatus
@@ -100,9 +98,7 @@ func TestTaskRecordingPreservesFailedAndInterruptedAttempts(t *testing.T) {
 	t.Setenv("DISPAT_EXECUTION_NODE", "node-failure")
 	settings, _ := parseOptions(nil)
 	item := taskForBackend(settings, "failure-trial", "X86")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	recording, err := beginTaskRecording(ctx, item, t.TempDir())
+	recording, err := beginTaskRecording(item, t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}

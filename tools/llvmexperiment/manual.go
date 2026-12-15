@@ -1,13 +1,18 @@
 package main
 
 import (
-	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 )
 
+const manualArtifactsMissingErrorFormat = "manual split executor %s has no artifacts for %s: %w"
+
+// manualNodeCommand runs one backend on one executor through the tool's own
+// task runner. The split is the harness's assignment, not the tool's
+// scheduling: neither Nx nor Lerna distributes tasks without Nx Cloud.
 func manualNodeCommand(settings options, node nodeFixture, item task, environment []string, output io.Writer) command {
 	request := command{Dir: node.Root, Name: settings.Tool, Env: peerEnvironment(node, environment), Output: output}
 	request.Env = append(request.Env, "NX_AGENT_NAME="+node.Name)
@@ -20,20 +25,18 @@ func manualNodeCommand(settings options, node nodeFixture, item task, environmen
 	return request
 }
 
-func collectManualArtifacts(ctx context.Context, settings options, data fixture, output io.Writer) error {
-	if settings.Remote == nil {
-		return fmt.Errorf("manual GCP split has no remote executor plan")
-	}
+// collectManualArtifacts brings each executor's returned files into the
+// coordinator's checkout, where the same verification as every other mode
+// reads them. A file that already exists there is refused rather than
+// replaced, so a stale tree can never stand in for this run's output.
+func collectManualArtifacts(data fixture) error {
 	for index, node := range data.Nodes {
-		destination := filepath.Join(settings.Output, "manual-results", node.Name)
-		if err := os.MkdirAll(destination, directoryMode); err != nil {
-			return err
-		}
-		if _, err := callRemote(ctx, settings.Remote, remoteRequest{Action: remoteFetchAction, Node: node.Name, TrialID: data.Run, Destination: destination}, output); err != nil {
-			return err
-		}
 		item := data.Tasks[index]
-		from, to := filepath.Join(destination, artifactsDirectory, item.Name), filepath.Join(data.Root, artifactsDirectory, item.Name)
+		from := filepath.Join(node.Root, artifactsDirectory, item.Name)
+		to := filepath.Join(data.Root, artifactsDirectory, item.Name)
+		if _, err := os.Stat(from); err != nil {
+			return fmt.Errorf(manualArtifactsMissingErrorFormat, node.Name, item.Name, err)
+		}
 		if err := os.MkdirAll(to, directoryMode); err != nil {
 			return err
 		}
@@ -42,22 +45,22 @@ func collectManualArtifacts(ctx context.Context, settings options, data fixture,
 				return err
 			}
 		}
-		content, err := os.ReadFile(filepath.Join(from, manifestFileName))
-		if err != nil {
+		if err := copyManifest(filepath.Join(from, manifestFileName), filepath.Join(to, manifestFileName)); err != nil {
 			return err
-		}
-		file, err := os.OpenFile(filepath.Join(to, manifestFileName), os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
-		if err != nil {
-			return err
-		}
-		_, err = file.Write(content)
-		closeError := file.Close()
-		if err != nil {
-			return err
-		}
-		if closeError != nil {
-			return closeError
 		}
 	}
 	return nil
+}
+
+func copyManifest(source, destination string) error {
+	content, err := os.ReadFile(source)
+	if err != nil {
+		return err
+	}
+	file, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, fileMode)
+	if err != nil {
+		return err
+	}
+	_, writeError := file.Write(content)
+	return errors.Join(writeError, file.Close())
 }

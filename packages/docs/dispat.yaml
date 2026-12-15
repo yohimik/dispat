@@ -23,6 +23,25 @@ dependencies:
   # fixedMajorMinor mode, so the CLI is not dragged along.
   - provider: infra
     keep: true
+# The build experiments the release measures before the site is built, as
+# settings rather than literals in the stage below. The release job runs on
+# one GitHub-hosted runner with four vCPUs, beside every other stage of the
+# release, under the six-hour job limit. One LLVM smoke configuration built
+# in 499 s with two Ninja jobs on a two-vCPU host, so a smoke cell, both
+# configurations at once on four vCPUs, takes about ten to fifteen minutes
+# and the five timed cells about an hour. A full LLVM configuration has 2510
+# build steps against the smoke profile's 572, and full LLVM and kernel cells
+# were given four and five hours each on two dedicated four-vCPU machines, so
+# neither full profile fits, and the kernel smoke profile, which builds two
+# defconfig kernels per cell, does not fit beside the LLVM one. The timeout
+# bounds one cell at about three times its expected length, so a stalled
+# cell fails the stage long before the job limit.
+env:
+  EXPERIMENTS_BUILD_WORKLOAD: llvm
+  EXPERIMENTS_BUILD_PROFILE: smoke
+  EXPERIMENTS_BUILD_TIMEOUT: 40m
+  EXPERIMENTS_BUILD_JOBS: "2"
+  EXPERIMENTS_BUILD_CPUS: "4"
 scripts:
   # The CI gate: the site's own Dockerfile, type-checked and no further, under
   # a buildx cache key of its own. The cli package runs the same shape from
@@ -101,7 +120,7 @@ scripts:
   # The numbers the site carries, measured by the run that is about to publish
   # it.
   #
-  # A beforeBuild hook rather than a step in the workflow, because the job
+  # A stage rather than a step in the workflow, because the job
   # that gates a release is a different checkout on a different runner: what
   # used to travel between the two as a CI artifact now travels no distance at
   # all. The buildx cache is what makes that cheap — the gating job built the
@@ -112,9 +131,9 @@ scripts:
   # modules it measured are the only things this target produces, and data/ is
   # where the site's plugin reads them from.
   #
-  # What it measured goes out as an output, so the build after it knows which
-  # packages this release re-measured. Outputs accumulate across a package's
-  # own stages and hooks, which is exactly the distance this has to travel.
+  # The report reads every experiment record through the build context, so it
+  # follows both experiment stages. What it measured goes out as an output, so
+  # the build after it knows which packages this release re-measured.
   test-report: |
     set -eu
     commit=${GITHUB_SHA:-$(git rev-parse HEAD)}
@@ -139,7 +158,7 @@ scripts:
 
   # The release experiments, against the image this run has just published.
   #
-  # A hook rather than a workflow job, for the same reason the report is one:
+  # A stage rather than a workflow job, for the same reason the report is one:
   # the records have to exist before the site is built, and a job that ran
   # after the release could only publish them on the run after. The package
   # depends on dispat-alpine and the docker space waits for its publish, so
@@ -151,10 +170,6 @@ scripts:
   # code is the cells' own, so a dispat cell
   # whose expectations did not hold fails the docs package and no site ships
   # for that run. The records are the artifact either way.
-  #
-  # Full cloud comparisons are imported from automatically selected, validated
-  # workflow artifacts. Their candidate source/version/hash remain separate
-  # from the standard cells measured against the published alpine image.
   experiments: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
@@ -163,18 +178,35 @@ scripts:
     echo "running the release experiments against yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
     rc=0
     dispat exec experiments --for pkg:experiments --in pkg:experiments || rc=$?
-    import_rc=0
-    dispat exec import-build-campaigns --for pkg:experiments --in pkg:experiments || import_rc=$?
-    if [ "$rc" -eq 0 ]; then
-      rc=$import_rc
-    fi
     dispat exec summary --for pkg:experiments --in pkg:experiments || true
     cells=$(find "$ROOT/coverage/experiments" -mindepth 2 -maxdepth 2 -name verdict.json | wc -l | tr -d ' ')
     {
       echo "REPORT_EXPERIMENTS=$(find "$ROOT/coverage/experiments" -mindepth 2 -maxdepth 2 -name verdict.json | sed 's|/verdict\.json$||; s|.*/||' | sort | tr '\n' ' ')"
       echo "REPORT_EXPERIMENTS_VERSION=$EXPERIMENTS_DISPAT_VERSION"
     } >> "$DISPAT_OUTPUT"
-    echo "recorded $cells cells: published standard experiments and separately identified cloud comparisons"
+    echo "recorded $cells cells against yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
+    exit "$rc"
+
+  # The build experiments: the workload in env above, built by every tool and
+  # mode on this runner, against the same published image as the release
+  # experiments. The cells land beside the release experiments' records,
+  # where the report reads them, and go out as an output of their own, so the
+  # site build checks the report for them too. A failed dispat cell fails the
+  # docs package, as a failed release experiment does.
+  build-experiments: |
+    set -eu
+    ROOT=$(git rev-parse --show-toplevel)
+    : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required (llvm, linux-kernel)}"
+    : "${EXPERIMENTS_BUILD_PROFILE:?EXPERIMENTS_BUILD_PROFILE is required (full, smoke)}"
+    EXPERIMENTS_DISPAT_VERSION=${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:?DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION is required}
+    export EXPERIMENTS_DISPAT_VERSION
+    echo "running the $EXPERIMENTS_BUILD_WORKLOAD $EXPERIMENTS_BUILD_PROFILE build experiments against yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
+    rc=0
+    dispat exec build-experiments --for pkg:experiments --in pkg:experiments || rc=$?
+    cells=$(find "$ROOT/coverage/experiments" -mindepth 2 -maxdepth 2 -path "*/$EXPERIMENTS_BUILD_WORKLOAD-*/verdict.json" \
+      | sed 's|/verdict\.json$||; s|.*/||' | sort | tr '\n' ' ')
+    echo "REPORT_BUILD_EXPERIMENTS=$cells" >> "$DISPAT_OUTPUT"
+    echo "recorded $(printf '%s' "$cells" | wc -w | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD build cells"
     exit "$rc"
 
   # The release announcement, posted by this package because every link in it
@@ -269,16 +301,17 @@ scripts:
   #
   # DOCS_REQUIRE_REPORT is set for a release and nothing else. The
   # coverage, test-results and benchmarks pages are built from a report
-  # the beforeBuild hook above measured moments earlier; a release that
+  # the report stage measured moments earlier; a release that
   # lost it would publish those pages with the figures silently
   # missing, so the build refuses instead. DISPAT_STAGE is "build" only
   # in a real release — the CI build gate is "run:build", has no report,
   # and renders the pages without figures on purpose.
   #
-  # DOCS_BENCH_PACKAGES is the hook's own output read back: the modules
+  # DOCS_BENCH_PACKAGES is the report stage's output read back: the modules
   # this release measured, which the build checks the report against
-  # package by package. An empty value is what a run with no hook has,
-  # and the check stands down for it.
+  # package by package. DOCS_EXPERIMENTS is both experiment stages' cells,
+  # joined into one list, checked the same way. An empty value is what a run
+  # with no such stage has, and the check stands down for it.
   build: |
     DOCS_VERSION=""
     if [ "${DISPAT_IS_PRERELEASE:-false}" != "true" ]; then
@@ -301,13 +334,15 @@ scripts:
       DOCS_BINARY_SIZES_VERSION=${DISPAT_WORKSPACE_DISPAT_VERSION:?DISPAT_WORKSPACE_DISPAT_VERSION is required}
       DOCS_BINARY_SIZES_ARCHIVE=$DOCS_VERSION
     fi
+    set -- ${DISPAT_OUTPUT_REPORT_EXPERIMENTS:-} ${DISPAT_OUTPUT_REPORT_BUILD_EXPERIMENTS:-}
+    DOCS_EXPERIMENTS="$*"
     docker buildx build --file Dockerfile --target export \
       --build-arg DOCS_VERSION="$DOCS_VERSION" \
       --build-arg DOCS_REQUIRE_REPORT="$DOCS_REQUIRE_REPORT" \
       --build-arg DOCS_REPORT_COMMIT="${GITHUB_SHA:-$(git rev-parse HEAD)}" \
       --build-arg DOCS_MODULE_VERSIONS="$DOCS_MODULE_VERSIONS" \
       --build-arg DOCS_BENCH_PACKAGES="${DISPAT_OUTPUT_REPORT_BENCHMARKS:-}" \
-      --build-arg DOCS_EXPERIMENTS="${DISPAT_OUTPUT_REPORT_EXPERIMENTS:-}" \
+      --build-arg DOCS_EXPERIMENTS="$DOCS_EXPERIMENTS" \
       --build-arg DOCS_BINARY_SIZES_VERSION="$DOCS_BINARY_SIZES_VERSION" \
       --build-arg DOCS_BINARY_SIZES_ARCHIVE="$DOCS_BINARY_SIZES_ARCHIVE" \
       $(sh ../../scripts/buildx-cache.sh docs) \
@@ -316,10 +351,20 @@ scripts:
 # the finalize phase's. The site deploy is the publish; the records follow at
 # the end of the run.
 #
-# Fetch the exact CLI size manifest first, then run experiments before the
-# report that reads their measurements. Each input is required by the site build.
+# Four stages of the package's own feed the site build, each placed before
+# what reads it and unordered with everything else. The binary sizes are a
+# download and read nothing the others write, so they run beside all of them.
+# The report reads every experiment record, so it follows both experiment
+# stages. The two experiment stages time builds and releases on this runner,
+# and a timed run sharing four vCPUs with another is part of what the other
+# measured, so they run one after the other; the release experiments go
+# first because they fail faster and a failed one ends the docs leg before an
+# hour of builds.
 flow:
-  beforeBuild: [binary-sizes, experiments, test-report]
+  download: { script: binary-sizes, before: build, parallel: [experiment, measure, report], label: "Binary sizes" }
+  experiment: { script: experiments, before: measure, label: "Release experiments" }
+  measure: { script: build-experiments, before: report, label: "Build experiments" }
+  report: { script: test-report, before: build, label: "Test report" }
   build: build
   publish: deploy-docs
   announce: announce

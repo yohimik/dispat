@@ -9,11 +9,11 @@ const fullArtifacts = ['vmlinux.stripped', 'boot-image', '.config', 'Module.symv
 function result(profile = 'full') {
   const names = profile === 'full' ? fullArtifacts : fullArtifacts.slice(0, 3);
   return {
-    status: 'completed', mode: 'manual-gcp-split', profile, kernelVersion: '6.18.59', sourceRevision: 'a'.repeat(40),
-    topology: 'two separately identified GCE VMs', executorCount: 2, jobsPerExecutor: 2, timeoutSeconds: 14400,
+    status: 'completed', mode: 'manual-split', profile, kernelVersion: '6.18.59', sourceRevision: 'a'.repeat(40),
+    topology: 'two executor processes, isolated checkouts, one host', executorCount: 2, jobsPerExecutor: 2, timeoutSeconds: 14400,
     buildTargets: profile === 'full' ? ['vmlinux', 'modules', 'architecture-boot-image'] : ['vmlinux', 'architecture-boot-image'],
     backends: architectures, cache: 'fresh output trees; OS page cache unmeasured', seconds: 123.456,
-    nodes: ['gce:1001', 'gce:1002'], configuration: profile === 'full' ? 'allmodconfig' : 'defconfig',
+    nodes: ['llvm-node-1', 'llvm-node-2'], configuration: profile === 'full' ? 'allmodconfig' : 'defconfig',
     omissions: profile === 'full' ? [] : ['modules'],
     configDigests: {x86_64: 'b'.repeat(64), arm64: 'c'.repeat(64)},
     moduleCounts: profile === 'full' ? {x86_64: 42, arm64: 43} : {x86_64: 0, arm64: 0},
@@ -33,7 +33,7 @@ function report(linuxKernel, passed = linuxKernel.status === 'completed') {
     suite: {totals: {packages: 0, tests: 0, fuzz: 0, benchmarks: 0, subtests: 0, passed: 0, failed: 0, skipped: 0, elapsed: 0}, groups: []},
     benchmarks: {groups: []},
     experiments: {version: 'candidate', cells: [{
-      id: 'kernel-test-fixture', experiment: 'linux-kernel', scenario: `${linuxKernel.profile}-manual-gcp-split`, tool: 'nx',
+      id: 'kernel-test-fixture', experiment: 'linux-kernel', scenario: `${linuxKernel.profile}-manual-split`, tool: 'nx',
       dispat: 'candidate', platform: 'linux_amd64', checks: [], passed, final: {label: linuxKernel.status, packages: []}, steps: [], linuxKernel,
     }]},
   };

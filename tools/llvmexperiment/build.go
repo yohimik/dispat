@@ -87,7 +87,7 @@ func buildTask(ctx context.Context) (resultError error) {
 	if err != nil {
 		return err
 	}
-	recording, err := beginTaskRecording(ctx, item, root)
+	recording, err := beginTaskRecording(item, root)
 	if err != nil {
 		return err
 	}

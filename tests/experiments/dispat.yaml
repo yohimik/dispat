@@ -154,89 +154,109 @@ scripts:
       echo
       cat "$ROOT/coverage/experiments.md"
     } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
-  select-build-campaigns: |
+  # The build experiments: one workload built twice, for two backends or
+  # architectures, by two executors on this host, once per tool and mode.
+  # EXPERIMENTS_BUILD_WORKLOAD names the workload, llvm or linux-kernel.
+  #
+  # The image is a build of the experiments image above plus the workload's
+  # toolchain and pinned source. It is built by the docker driver of the
+  # current context, the one builder that can start FROM the experiments image
+  # this script has just loaded, and under a cache scope of its own, so a
+  # later release replays the toolchain and source layers instead of fetching
+  # them again. Nothing measured lives in an image layer: every cell builds in
+  # fresh output directories with no compiler cache.
+  build-image: |
     set -eu
-    ROOT=$(git rev-parse --show-toplevel)
-    : "${RUNNER_TEMP:?RUNNER_TEMP is required}"
-    mkdir -p "$RUNNER_TEMP/dispat-campaign-tools"
-    docker run --rm --user "$(id -u):$(id -g)" -v "$ROOT:/src:ro" \
-      -v "$RUNNER_TEMP/dispat-campaign-tools:/out" -w /src/tools \
-      -e GOWORK=off -e GOCACHE=/tmp/go-build -e GOMODCACHE=/tmp/go-mod \
-      golang:1.26.10 go build -trimpath -buildvcs=false -o /out/llvmexperiment ./llvmexperiment
-    "$RUNNER_TEMP/dispat-campaign-tools/llvmexperiment" select
-  # The release workflow validates these selected full artifacts before any
-  # release effects, then imports them after standard campaign cache cleanup.
-  # Candidate version/source/hash fields are retained without relabeling.
-  import-build-campaigns: |
-    set -eu
-    : "${EXPERIMENTS_LLVM_CAMPAIGN_DIR:?EXPERIMENTS_LLVM_CAMPAIGN_DIR is required}"
-    : "${EXPERIMENTS_KERNEL_CAMPAIGN_DIR:?EXPERIMENTS_KERNEL_CAMPAIGN_DIR is required}"
-    : "${EXPERIMENTS_BUILD_SOURCE_REVISION:?EXPERIMENTS_BUILD_SOURCE_REVISION is required}"
-    : "${EXPERIMENTS_BUILD_BINARY_SHA256:?EXPERIMENTS_BUILD_BINARY_SHA256 is required}"
-    : "${EXPERIMENTS_LLVM_RUN_ID:?EXPERIMENTS_LLVM_RUN_ID is required}"
-    : "${EXPERIMENTS_LLVM_RUN_ATTEMPT:?EXPERIMENTS_LLVM_RUN_ATTEMPT is required}"
-    : "${EXPERIMENTS_KERNEL_RUN_ID:?EXPERIMENTS_KERNEL_RUN_ID is required}"
-    : "${EXPERIMENTS_KERNEL_RUN_ATTEMPT:?EXPERIMENTS_KERNEL_RUN_ATTEMPT is required}"
-    ROOT=$(git rev-parse --show-toplevel)
-    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
-    mkdir -p "$RESULTS"
-    set --
-    if [ "${EXPERIMENTS_BUILD_VALIDATE_ONLY:-}" = 1 ]; then
-      set -- --validate-only
-    fi
-    docker run --rm --user "$(id -u):$(id -g)" \
-      -v "$ROOT:/src:ro" -v "$EXPERIMENTS_LLVM_CAMPAIGN_DIR:/incoming/llvm:ro" \
-      -v "$EXPERIMENTS_KERNEL_CAMPAIGN_DIR:/incoming/kernel:ro" -v "$RESULTS:/results" \
-      -w /src/tools -e GOWORK=off -e GOCACHE=/tmp/go-build -e GOMODCACHE=/tmp/go-mod \
-      golang:1.26.10 sh -euc '
-        go build -trimpath -o /tmp/campaign-tools/ ./llvmexperiment ./testreport
-        /tmp/campaign-tools/testreport experiments /incoming/llvm/cells > /dev/null
-        /tmp/campaign-tools/testreport experiments /incoming/kernel/cells > /dev/null
-        exec /tmp/campaign-tools/llvmexperiment import-campaigns "$@"
-      ' import-build-campaigns \
-      --llvm /incoming/llvm --kernel /incoming/kernel --results /results \
-      --source "$EXPERIMENTS_BUILD_SOURCE_REVISION" --binary-sha256 "$EXPERIMENTS_BUILD_BINARY_SHA256" \
-      --llvm-run "$EXPERIMENTS_LLVM_RUN_ID" --llvm-attempt "$EXPERIMENTS_LLVM_RUN_ATTEMPT" \
-      --kernel-run "$EXPERIMENTS_KERNEL_RUN_ID" --kernel-attempt "$EXPERIMENTS_KERNEL_RUN_ATTEMPT" "$@"
-  llvm-build: |
-    set -eu
+    : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required (llvm, linux-kernel)}"
+    case "$EXPERIMENTS_BUILD_WORKLOAD" in
+      llvm) dockerfile=Dockerfile.llvm ;;
+      linux-kernel) dockerfile=Dockerfile.kernel ;;
+      *) echo "build workload $EXPERIMENTS_BUILD_WORKLOAD is neither llvm nor linux-kernel" >&2; exit 2 ;;
+    esac
     ROOT=$(git rev-parse --show-toplevel)
     dispat exec build --for pkg:experiments --in pkg:experiments
-    docker buildx build --file "$ROOT/tests/experiments/Dockerfile.llvm" \
-      --load --tag dispat-experiments-llvm "$ROOT"
-  llvm-cells: |
-    for tool in nx lerna changesets; do
-      echo "$tool distributed"
+    echo "building the $EXPERIMENTS_BUILD_WORKLOAD experiments image"
+    docker buildx build --builder "$(docker context show)" --file "$ROOT/tests/experiments/$dockerfile" \
+      $(sh "$ROOT/scripts/buildx-cache.sh" "experiments-$EXPERIMENTS_BUILD_WORKLOAD") \
+      --load --tag "dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD" "$ROOT"
+  # The cells, `<tool> <mode>` per line: Changesets first, whose entry is a
+  # record of having no build executor and takes no time, then the two tools
+  # whose builds the harness splits by hand, then dispat's three modes.
+  build-cells: |
+    echo "changesets distributed"
+    for tool in nx lerna; do
+      echo "$tool manual-split"
     done
     for mode in compilation interpretation hybrid; do
       echo "dispat $mode"
     done
-  llvm-cell: |
+  # One cell. Its console goes to a log beside the records rather than to the
+  # terminal, which only gets the outcome and, on a failure, the log's tail.
+  build-cell: |
     set -eu
-    : "${TOOL:?TOOL is required}"
-    : "${DISTRIBUTION_MODE:?DISTRIBUTION_MODE is required}"
-    case "$TOOL" in dispat|nx|lerna|changesets) ;; *) exit 2 ;; esac
-    case "$DISTRIBUTION_MODE" in compilation|interpretation|hybrid|distributed) ;; *) exit 2 ;; esac
-    profile=${EXPERIMENTS_LLVM_PROFILE:-full}
-    case "$profile" in full|smoke) ;; *) exit 2 ;; esac
+    : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required (llvm, linux-kernel)}"
+    : "${TOOL:?TOOL is required (dispat, nx, lerna, changesets)}"
+    : "${DISTRIBUTION_MODE:?DISTRIBUTION_MODE is required (compilation, interpretation, hybrid, manual-split, distributed)}"
+    profile=${EXPERIMENTS_BUILD_PROFILE:-full}
+    timeout=${EXPERIMENTS_BUILD_TIMEOUT:-4h}
     ROOT=$(git rev-parse --show-toplevel)
     RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
     mkdir -p "$RESULTS"
-    cell=llvm-$profile-$DISTRIBUTION_MODE-$TOOL
-    rm -f "$RESULTS/$cell/verdict.json"
+    log=$RESULTS/$EXPERIMENTS_BUILD_WORKLOAD-$profile-$DISTRIBUTION_MODE-$TOOL.log
+    echo "$EXPERIMENTS_BUILD_WORKLOAD $TOOL $DISTRIBUTION_MODE: building the $profile profile, limit $timeout"
     rc=0
-    docker run --rm --cpus "${EXPERIMENTS_LLVM_CPUS:-4}" -v "$RESULTS:/results" \
+    docker run --rm --cpus "${EXPERIMENTS_BUILD_CPUS:-4}" -v "$RESULTS:/results" \
       -e NX_CLOUD_ACCESS_TOKEN -e EXPERIMENTS_NX_CLOUD_ID -e NX_CLOUD_API -e NX_CLOUD_ENCRYPTION_KEY \
-      dispat-experiments-llvm --tool "$TOOL" --mode "$DISTRIBUTION_MODE" --profile "$profile" \
-      --jobs "${EXPERIMENTS_LLVM_JOBS:-2}" --timeout "${EXPERIMENTS_LLVM_TIMEOUT:-4h}" \
-      > "$RESULTS/$cell.log" 2>&1 || rc=$?
-    cat "$RESULTS/$cell.log"
-    exit "$rc"
-  # Optional one-host diagnostic campaign. Production docs import selected
-  # real-VM LLVM and kernel campaigns through import-build-campaigns instead.
-  llvm-experiments: |
+      "dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD" --tool "$TOOL" --mode "$DISTRIBUTION_MODE" --profile "$profile" \
+      --jobs "${EXPERIMENTS_BUILD_JOBS:-2}" --timeout "$timeout" > "$log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      tail -n 40 "$log" >&2
+      echo "$EXPERIMENTS_BUILD_WORKLOAD $TOOL $DISTRIBUTION_MODE failed with exit $rc; the record and $log keep the rest" >&2
+      exit "$rc"
+    fi
+    tail -n 1 "$log"
+  # Every cell of one workload, one at a time: each cell times a build that
+  # uses the whole host, so a second cell beside it would be part of what it
+  # measured. The previous records of this workload are removed first, through
+  # the image because the cells write as root, and the image then reads its
+  # source once so no cell is the one that pays for a cold page cache. However
+  # the campaign ends, its records are handed back to the caller's user, so
+  # the report's build context and a workflow artifact can read them.
+  #
+  # A dispat cell that fails stops the campaign and fails it: nothing that
+  # follows can be compared with it. A failed nx, lerna or changesets cell is a
+  # record of that tool and the campaign continues, as in the release
+  # experiments above.
+  build-experiments: |
     set -eu
-    dispat exec llvm-build --for pkg:experiments --in pkg:experiments
-    dispat exec llvm-cells --for pkg:experiments --in pkg:experiments \
-      | xargs -P 1 -L 1 sh -c \
-        'TOOL=$0 DISTRIBUTION_MODE=$1 dispat exec llvm-cell --for pkg:experiments --in pkg:experiments'
+    : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required (llvm, linux-kernel)}"
+    ROOT=$(git rev-parse --show-toplevel)
+    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
+    image=dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD
+    dispat exec build-image --for pkg:experiments --in pkg:experiments
+    mkdir -p "$RESULTS"
+    docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
+      /results -mindepth 1 -maxdepth 1 -name "$EXPERIMENTS_BUILD_WORKLOAD-*" -exec rm -rf '{}' +
+    owner="$(id -u):$(id -g)"
+    trap 'docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
+      /results -mindepth 1 -maxdepth 1 -name "$EXPERIMENTS_BUILD_WORKLOAD-*" -exec chown -R "$owner" "{}" +' EXIT
+    docker run --rm --entrypoint sh "$image" -c 'find /opt -type f -exec cat {} + > /dev/null'
+    cells=$(dispat exec build-cells --for pkg:experiments --in pkg:experiments)
+    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD cells one at a time into $RESULTS"
+    failed=0
+    while read -r tool mode; do
+      rc=0
+      TOOL=$tool DISTRIBUTION_MODE=$mode dispat exec build-cell --for pkg:experiments --in pkg:experiments </dev/null || rc=$?
+      if [ "$rc" -eq 0 ]; then
+        continue
+      fi
+      if [ "$tool" = dispat ]; then
+        echo "the dispat $mode cell failed, so the remaining $EXPERIMENTS_BUILD_WORKLOAD cells were not run" >&2
+        exit "$rc"
+      fi
+      echo "warning: the $tool $mode cell failed; its record stays in the campaign" >&2
+      failed=$((failed + 1))
+    done <<EOF
+    $cells
+    EOF
+    echo "recorded the $EXPERIMENTS_BUILD_WORKLOAD campaign; $failed comparison cells failed"

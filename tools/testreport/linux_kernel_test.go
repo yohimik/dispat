@@ -12,7 +12,7 @@ func kernelFixture(profile string) *LinuxKernelBuild {
 	common := llvmFixture().DistributedBuild
 	common.SourceRevision = "1253a6aa5d104312bf0992afacc15220ae35bdf9"
 	common.Profile, common.Backends, common.Artifacts = profile, []string{"x86_64", "arm64"}, nil
-	common.Topology = "two GCE worker VMs; coordinator on GitHub runner"
+	common.Topology = "two executor processes, isolated checkouts, one host"
 	common.BuildTargets = []string{"vmlinux", "architecture-boot-image"}
 	result := &LinuxKernelBuild{DistributedBuild: common, KernelVersion: "6.18.59", Configuration: "defconfig", Omissions: []string{"partial smoke profile excludes all kernel modules"}, ConfigDigests: map[string]string{}, ModuleCounts: map[string]int64{}}
 	artifacts := []string{"vmlinux.stripped", "boot-image", ".config"}

@@ -65,8 +65,8 @@ generates a complete profile set across all packages.
 The release workflow has no manual inputs and has four stages. The plan only runs `dispat status --require-release`
 to decide whether anything needs releasing. Two job definitions then run in parallel: a test matrix containing
 unit, integration, race, checks and candidate experiments, and the announcement credential check. `Run dispat`
-requires both to succeed before publication, followed by post-release installation checks. Standalone LLVM and kernel campaigns use the separate
-[Build experiments workflow](../.github/workflows/build-experiments.yml).
+requires both to succeed before publication, followed by post-release installation checks. Every job runs on a
+GitHub-hosted runner. The LLVM build experiments run inside `Run dispat`, as a stage of the docs package.
 
 CI uses four independent jobs. Each invokes the same package scripts available locally, with dispat selecting and
 scheduling packages within the job:

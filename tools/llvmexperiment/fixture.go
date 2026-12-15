@@ -121,7 +121,6 @@ type nodeFixture struct {
 	Root        string
 	State       string
 	EvidenceDir string
-	Remote      *remoteNode
 }
 
 func prepareFixture(ctx context.Context, settings options, work string, output io.Writer) (fixture, error) {
@@ -135,9 +134,6 @@ func prepareFixture(ctx context.Context, settings options, work string, output i
 	}
 	result := fixture{Root: filepath.Join(work, "coordinator"), Origin: filepath.Join(work, "origin.git"), Run: identity}
 	result.OriginURL = "file://" + result.Origin
-	if settings.Remote != nil {
-		result.Origin, result.OriginURL = settings.Remote.MailboxPath, settings.Remote.MailboxURL
-	}
 	if err := os.MkdirAll(result.Root, directoryMode); err != nil {
 		return result, err
 	}
@@ -150,12 +146,8 @@ func prepareFixture(ctx context.Context, settings options, work string, output i
 	}
 	for i := range executorCount {
 		name := nodeNamePrefix + strconv.Itoa(i+1)
-		node := nodeFixture{Name: name, Root: filepath.Join(work, name), State: filepath.Join(work, name+"-state"), EvidenceDir: filepath.Join(work, name+"-evidence")}
-		if settings.Remote != nil {
-			remote := settings.Remote.Nodes[i]
-			node = nodeFixture{Name: remote.Name, Root: remote.Root, State: remote.State, EvidenceDir: remote.EvidenceDir, Remote: &remote}
-		}
-		result.Nodes = append(result.Nodes, node)
+		result.Nodes = append(result.Nodes, nodeFixture{Name: name, Root: filepath.Join(work, name), State: filepath.Join(work, name+"-state"),
+			EvidenceDir: filepath.Join(work, name+"-evidence")})
 	}
 	if err := writeFixtureConfiguration(result, settings); err != nil {
 		return result, err
@@ -166,21 +158,12 @@ func prepareFixture(ctx context.Context, settings options, work string, output i
 		{"config", "user.email", "experiments@dispat.dev"},
 		{"add", "."},
 		{"commit", "-qm", fixtureCommitMessage},
+		{"clone", "--bare", result.Root, result.Origin},
+		{"remote", "add", "origin", result.OriginURL},
+		{"fetch", "-q", "origin"},
 	}
-	if settings.Remote == nil {
-		commands = append(commands, []string{"clone", "--bare", result.Root, result.Origin})
-	} else {
-		if err := requireEmptyMailbox(ctx, result.Origin); err != nil {
-			return result, err
-		}
-	}
-	commands = append(commands, []string{"remote", "add", "origin", result.OriginURL})
-	if settings.Remote != nil {
-		commands = append(commands, []string{"push", "-q", "origin", "HEAD:refs/heads/main"})
-	}
-	commands = append(commands, []string{"fetch", "-q", "origin"})
 	for _, args := range commands {
-		if err := runCommand(ctx, command{Dir: result.Root, Name: "git", Args: args, Env: coordinatorEnvironment(settings), Output: output}); err != nil {
+		if err := runCommand(ctx, command{Dir: result.Root, Name: "git", Args: args, Output: output}); err != nil {
 			return result, err
 		}
 	}
@@ -188,7 +171,7 @@ func prepareFixture(ctx context.Context, settings options, work string, output i
 		return result, prepareDispatNodes(result)
 	}
 	for _, node := range result.Nodes {
-		if err := runCommand(ctx, command{Dir: work, Name: "git", Args: []string{"clone", "-q", result.OriginURL, node.Root}, Env: coordinatorEnvironment(settings), Output: output}); err != nil {
+		if err := runCommand(ctx, command{Dir: work, Name: "git", Args: []string{"clone", "-q", result.OriginURL, node.Root}, Output: output}); err != nil {
 			return result, err
 		}
 		if err := os.Symlink(settings.Tools, filepath.Join(node.Root, "node_modules")); err != nil {

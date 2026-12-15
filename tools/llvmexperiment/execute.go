@@ -22,11 +22,10 @@ import (
 )
 
 type peerProcesses struct {
-	Cancel      context.CancelFunc
-	Wait        sync.WaitGroup
-	RemoteStops []func()
-	Errors      []error
-	Mutex       sync.Mutex
+	Cancel context.CancelFunc
+	Wait   sync.WaitGroup
+	Errors []error
+	Mutex  sync.Mutex
 }
 
 func executeExperiment(ctx context.Context, settings options, work string, output io.Writer, record *verdict) (resultError error) {
@@ -41,7 +40,7 @@ func executeExperiment(ctx context.Context, settings options, work string, outpu
 		return err
 	}
 	defer func() {
-		resultError = errors.Join(resultError, retainTaskEvidence(settings, data, record.ExecutionMeasurement, output))
+		resultError = errors.Join(resultError, retainTaskEvidence(settings, data, record.ExecutionMeasurement))
 	}()
 	secret, err := newIdentity()
 	if err != nil {
@@ -51,25 +50,17 @@ func executeExperiment(ctx context.Context, settings options, work string, outpu
 		"NX_DAEMON=false", "NX_TUI=false", "NX_AGENT_NAME=", "CI=true", "NX_CI_EXECUTION_ID=" + data.Run,
 		"NX_BRANCH=llvm-" + data.Run, "NX_CLOUD_DISTRIBUTED_EXECUTION=true", "NX_CACHE_DIRECTORY=.nx/cache",
 		"NX_CLOUD_FORCE_REVALIDATE=false"}
-	environment = append(environment, coordinatorEnvironment(settings)...)
-	if settings.Mode == manualGCPMode {
+	if settings.Mode == manualSplitMode {
 		environment = append(environment, "NX_NO_CLOUD=true", "NX_SKIP_NX_CACHE=true", "NX_CLOUD_DISTRIBUTED_EXECUTION=false")
 	}
-	if settings.Tool != dispatTool && settings.Mode != manualGCPMode {
+	if settings.Mode == distributedMode {
 		if err := prepareCloudClients(ctx, data, environment, output, record.buildResult().ToolVersions); err != nil {
 			return err
 		}
 	}
-	if settings.Remote != nil {
-		for _, node := range data.Nodes {
-			if _, err := callRemote(ctx, settings.Remote, remoteRequest{Action: remotePrepareAction, Node: node.Name, TrialID: data.Run, LocalRoot: node.Root}, output); err != nil {
-				return err
-			}
-		}
-	}
 	started := time.Now()
 	completed := false
-	if settings.Tool != dispatTool && settings.Mode != manualGCPMode {
+	if settings.Mode == distributedMode {
 		defer stopCloudAgents(data.Root, environment, output)
 	}
 	peers, err := startPeers(ctx, settings, data, environment, output)
@@ -82,10 +73,10 @@ func executeExperiment(ctx context.Context, settings options, work string, outpu
 	if err != nil {
 		return err
 	}
-	if settings.Mode == manualGCPMode {
+	if settings.Mode == manualSplitMode {
 		err = peers.waitForCompletion()
 		if err == nil {
-			err = collectManualArtifacts(ctx, settings, data, output)
+			err = collectManualArtifacts(data)
 		}
 	} else {
 		err = runCommand(ctx, coordinatorCommand(settings, data, environment, output))
@@ -179,12 +170,8 @@ func coordinatorCommand(settings options, data fixture, environment []string, ou
 	request := command{Dir: data.Root, Env: environment, Output: output, Name: settings.Tool}
 	switch settings.Tool {
 	case dispatTool:
-		endpoint := returnEndpoint
-		if settings.Remote != nil {
-			endpoint = settings.Remote.ReturnEndpoint
-		}
 		request.Args = []string{"run", buildScriptName, "--since", "all", "--distribution-mode", settings.Mode,
-			"--return-endpoint", endpoint, "--log-format", "json"}
+			"--return-endpoint", returnEndpoint, "--log-format", "json"}
 	case nxTool:
 		request.Args = []string{"run-many", "-t", buildScriptName, "--parallel=1", "--agents", "--output-style=stream"}
 	case lernaTool:
@@ -196,7 +183,7 @@ func coordinatorCommand(settings options, data fixture, environment []string, ou
 func startPeers(ctx context.Context, settings options, data fixture, environment []string, output io.Writer) (*peerProcesses, error) {
 	peerContext, cancel := context.WithCancel(ctx)
 	peers := &peerProcesses{Cancel: cancel}
-	if settings.Tool != dispatTool && settings.Mode != manualGCPMode {
+	if settings.Mode == distributedMode {
 		if err := runCommand(ctx, command{Dir: data.Root, Name: nxTool,
 			Args: []string{"start-ci-run", "--distribute-on=manual", "--use-dte-by-default=true", "--stop-agents-on-failure=true"},
 			Env:  environment, Output: output}); err != nil {
@@ -211,27 +198,8 @@ func startPeers(ctx context.Context, settings options, data fixture, environment
 			request.Name, request.Args = nxTool, []string{"start-agent"}
 			request.Env = append(request.Env, "NX_AGENT_NAME="+node.Name)
 		}
-		if settings.Mode == manualGCPMode {
+		if settings.Mode == manualSplitMode {
 			request = manualNodeCommand(settings, node, data.Tasks[index], environment, output)
-		}
-		if settings.Remote != nil {
-			remote := remoteRequest{Action: remoteStartAction, Node: node.Name, TrialID: data.Run,
-				Command: &remoteCommand{Dir: request.Dir, Name: request.Name, Args: request.Args, Env: request.Env}}
-			peers.RemoteStops = append(peers.RemoteStops, func() {
-				cleanup, stop := context.WithTimeout(context.Background(), remoteStopTimeout)
-				defer stop()
-				if _, err := callRemote(cleanup, settings.Remote, remoteRequest{Action: remoteStopAction, Node: node.Name, TrialID: data.Run}, output); err != nil {
-					fmt.Fprintln(output, err)
-				}
-			})
-			if _, err := callRemote(ctx, settings.Remote, remote, output); err != nil {
-				return peers, err
-			}
-			peers.Wait.Go(func() {
-				_, err := callRemote(peerContext, settings.Remote, remoteRequest{Action: remoteWaitAction, Node: node.Name, TrialID: data.Run}, output)
-				peers.recordError(err)
-			})
-			continue
 		}
 		process := makeCommand(peerContext, request)
 		if err := process.Start(); err != nil {
@@ -260,9 +228,6 @@ func (peers *peerProcesses) waitForCompletion() error {
 
 func (peers *peerProcesses) stop() {
 	peers.Cancel()
-	for _, stop := range peers.RemoteStops {
-		stop()
-	}
 	peers.Wait.Wait()
 }
 
@@ -291,11 +256,6 @@ func collectArtifacts(ctx context.Context, data fixture, result *buildResult) er
 		}
 		if !isKnownNode(data, manifest.Node) {
 			return fmt.Errorf("LLVM task %s executed outside the named peer pool: %q", expected.Name, manifest.Node)
-		}
-		for _, node := range data.Nodes {
-			if node.Name == manifest.Node && node.Remote != nil && manifest.Host.ID != node.Remote.HostID {
-				return fmt.Errorf("LLVM artifact task %s has a different physical host identity from its admitted GCE executor", expected.Name)
-			}
 		}
 		if len(manifest.Artifacts) != len(workloadOutputs(expected.Workload, expected.Profile)) {
 			return fmt.Errorf("LLVM task %s returned an incomplete artifact manifest", expected.Name)
@@ -371,4 +331,8 @@ func verifyArtifact(root string, entry artifact) error {
 		return fmt.Errorf("LLVM artifact %s has a different SHA-256 digest from its executor's manifest", path)
 	}
 	return nil
+}
+
+func peerEnvironment(node nodeFixture, base []string) []string {
+	return append(append([]string{}, base...), taskEvidenceEnvironment+"="+node.EvidenceDir)
 }

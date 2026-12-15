@@ -4,12 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
-	"net/http"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -18,20 +14,16 @@ import (
 )
 
 const (
-	taskOperation          = "configure-build-create-output-directory"
-	taskOperationBoundary  = "before CMake configuration through successful Ninja targets and output-directory creation; excludes source verification, artifact copy, executable checks and transport"
-	taskStartedFile        = "started.json"
-	taskFinishedFile       = "finished.json"
-	taskRunningStatus      = "running"
-	timeoutStatus          = "timeout"
-	monotonicClockKind     = "monotonic"
-	wallClockKind          = "wall"
-	metadataInstanceURL    = "http://169.254.169.254/computeMetadata/v1/instance/id"
-	metadataFlavorHeader   = "Metadata-Flavor"
-	metadataGoogleFlavor   = "Google"
-	metadataRequestTimeout = 750 * time.Millisecond
-	metadataMaximumBytes   = 256
-	linuxBootIdentityPath  = "/proc/sys/kernel/random/boot_id"
+	taskOperation           = "configure-build-create-output-directory"
+	taskOperationBoundary   = "before CMake configuration through successful Ninja targets and output-directory creation; excludes source verification, artifact copy, executable checks and transport"
+	taskStartedFile         = "started.json"
+	taskFinishedFile        = "finished.json"
+	taskRunningStatus       = "running"
+	timeoutStatus           = "timeout"
+	monotonicClockKind      = "monotonic"
+	wallClockKind           = "wall"
+	linuxBootIdentityPath   = "/proc/sys/kernel/random/boot_id"
+	taskEvidenceEnvironment = "EXPERIMENT_LLVM_EVIDENCE_DIR"
 )
 
 type hostIdentity struct {
@@ -51,7 +43,7 @@ type taskRecording struct {
 	Started    time.Time
 }
 
-func beginTaskRecording(ctx context.Context, item task, root string) (*taskRecording, error) {
+func beginTaskRecording(item task, root string) (*taskRecording, error) {
 	identity, err := newIdentity()
 	if err != nil {
 		return nil, err
@@ -67,7 +59,7 @@ func beginTaskRecording(ctx context.Context, item task, root string) (*taskRecor
 	if err := os.Mkdir(directory, directoryMode); err != nil {
 		return nil, err
 	}
-	host := readHostIdentity(ctx)
+	host := readHostIdentity()
 	descriptor := describeWorkload(item.Workload)
 	recording := &taskRecording{Directory: directory, Manifest: taskManifest{
 		Task: item, Node: taskNode(), Status: taskRunningStatus, AttemptID: identity,
@@ -86,10 +78,6 @@ func beginTaskRecording(ctx context.Context, item task, root string) (*taskRecor
 	}
 	if err := writeExclusiveJSON(filepath.Join(directory, taskStartedFile), recording.Manifest); err != nil {
 		return nil, err
-	}
-	if os.Getenv(requireGCEEnvironment) == "true" && (!strings.HasPrefix(host.ID, "gce:") || host.ID != os.Getenv(expectedHostEnvironment)) {
-		err := fmt.Errorf("LLVM task host %q differs from its independently described GCE executor", host.ID)
-		return nil, errors.Join(err, recording.finish(err))
 	}
 	return recording, nil
 }
@@ -164,30 +152,10 @@ func writeExclusiveJSON(path string, value any) error {
 	return errors.Join(writeError, output.Close())
 }
 
-func readHostIdentity(ctx context.Context) hostIdentity {
+func readHostIdentity() hostIdentity {
 	hostname, _ := os.Hostname()
 	boot, _ := os.ReadFile(linuxBootIdentityPath)
 	host := hostIdentity{Hostname: hostname, BootID: strings.TrimSpace(string(boot)), Platform: runtime.GOOS + "/" + runtime.GOARCH}
-	ctx, cancel := context.WithTimeout(ctx, metadataRequestTimeout)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, metadataInstanceURL, nil)
-	if err != nil {
-		host.Reason = err.Error()
-		return host
-	}
-	request.Header.Set(metadataFlavorHeader, metadataGoogleFlavor)
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
-	defer client.CloseIdleConnections()
-	response, err := client.Do(request)
-	if err == nil {
-		defer response.Body.Close()
-		value, readError := io.ReadAll(io.LimitReader(response.Body, metadataMaximumBytes))
-		identity := strings.TrimSpace(string(value))
-		if readError == nil && response.StatusCode == http.StatusOK && response.Header.Get(metadataFlavorHeader) == metadataGoogleFlavor && regexp.MustCompile(`^[0-9]+$`).MatchString(identity) {
-			host.ID, host.Source, host.ObservedValue = "gce:"+identity, metadataInstanceURL, identity
-			return host
-		}
-	}
 	if host.BootID != "" {
 		host.ID, host.Source, host.ObservedValue = "linux-boot:"+host.BootID, linuxBootIdentityPath, host.BootID
 		return host

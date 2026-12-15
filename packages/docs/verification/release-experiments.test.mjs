@@ -6,11 +6,19 @@ import path from 'node:path';
 import test from 'node:test';
 
 const config = await fs.readFile(new URL('../dispat.yaml', import.meta.url), 'utf8');
-const start = config.indexOf('  experiments: |\n');
-assert.notEqual(start, -1, 'the docs release experiments hook exists');
-const end = config.indexOf('\n  # The release announcement', start);
-assert.notEqual(end, -1, 'the docs release experiments hook has a following section');
-const script = config.slice(start + '  experiments: |\n'.length, end).replace(/^    /gm, '');
+
+function extractScript(options) {
+  const {name, following} = options;
+  const header = `  ${name}: |\n`;
+  const start = config.indexOf(header);
+  assert.notEqual(start, -1, `the docs ${name} script exists`);
+  const end = config.indexOf(following, start);
+  assert.notEqual(end, -1, `the docs ${name} script has a following section`);
+  return config.slice(start + header.length, end).replace(/^    /gm, '');
+}
+
+const script = extractScript({name: 'experiments', following: '\n\n  # The build experiments:'});
+const buildScript = extractScript({name: 'build-experiments', following: '\n\n  # The release announcement'});
 
 const git = `#!/bin/sh
 set -eu
@@ -23,7 +31,9 @@ set -eu
 printf '%s %s\\n' "$2" "$EXPERIMENTS_DISPAT_VERSION" >> "$MOCK_ROOT/delegated-commands"
 case "$2" in
   experiments) exit "\${MOCK_STANDARD_EXIT:-0}" ;;
-  import-build-campaigns) exit "\${MOCK_IMPORT_EXIT:-0}" ;;
+  build-experiments)
+    printf '%s %s %s\\n' "$EXPERIMENTS_BUILD_WORKLOAD" "$EXPERIMENTS_BUILD_PROFILE" "$EXPERIMENTS_BUILD_TIMEOUT" >> "$MOCK_ROOT/build-settings"
+    exit "\${MOCK_BUILD_EXIT:-0}" ;;
   summary) exit "\${MOCK_SUMMARY_EXIT:-0}" ;;
   *) exit 2 ;;
 esac
@@ -50,11 +60,10 @@ async function prepareFixture(t) {
 
 const expectedDelegations = [
   'experiments 1.11.0-rc.7',
-  'import-build-campaigns 1.11.0-rc.7',
   'summary 1.11.0-rc.7',
 ].join('\n') + '\n';
 
-test('standard experiments select the published image and cloud import remains a separate delegation', async (t) => {
+test('standard experiments select the published image and import nothing from another run', async (t) => {
   const {dir, output, env} = await prepareFixture(t);
   const result = spawnSync('sh', ['-c', script], {cwd: dir, env, encoding: 'utf8', timeout: 5000});
   assert.ifError(result.error);
@@ -76,19 +85,17 @@ test('standard experiments select the published image and cloud import remains a
   await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
 });
 
-test('release experiment failures preserve the first campaign error and still summarize both campaigns', async (t) => {
+test('release experiment failures keep the campaign error and still summarize the records', async (t) => {
   const scenarios = [
-    {name: 'standard fails', standard: '17', imported: '0', summary: '0', expected: 17},
-    {name: 'cloud import fails', standard: '0', imported: '23', summary: '0', expected: 23},
-    {name: 'both campaigns fail', standard: '17', imported: '23', summary: '0', expected: 17},
-    {name: 'summary fails after successful campaigns', standard: '0', imported: '0', summary: '29', expected: 0},
+    {name: 'standard fails', standard: '17', summary: '0', expected: 17},
+    {name: 'summary fails after a successful campaign', standard: '0', summary: '29', expected: 0},
   ];
   for (const scenario of scenarios) {
     await t.test(scenario.name, async (t) => {
       const {dir, output, env} = await prepareFixture(t);
       const result = spawnSync('sh', ['-c', script], {
         cwd: dir,
-        env: {...env, MOCK_STANDARD_EXIT: scenario.standard, MOCK_IMPORT_EXIT: scenario.imported, MOCK_SUMMARY_EXIT: scenario.summary},
+        env: {...env, MOCK_STANDARD_EXIT: scenario.standard, MOCK_SUMMARY_EXIT: scenario.summary},
         encoding: 'utf8',
         timeout: 5000,
       });
@@ -98,6 +105,50 @@ test('release experiment failures preserve the first campaign error and still su
       const outputs = await fs.readFile(output, 'utf8');
       assert.match(outputs, /^REPORT_EXPERIMENTS=cell $/m);
       assert.match(outputs, /^REPORT_EXPERIMENTS_VERSION=1\.11\.0-rc\.7$/m);
+    });
+  }
+});
+
+async function prepareBuildFixture(t) {
+  const fixture = await prepareFixture(t);
+  for (const cell of ['llvm-smoke-compilation-dispat-trial-r1', 'llvm-smoke-manual-split-nx-trial-r1']) {
+    await fs.mkdir(path.join(fixture.dir, 'coverage/experiments', cell), {recursive: true});
+    await fs.writeFile(path.join(fixture.dir, 'coverage/experiments', cell, 'verdict.json'), '{}\n');
+  }
+  await fs.writeFile(path.join(fixture.dir, 'coverage/experiments/llvm-smoke-compilation-dispat.log'), 'log\n');
+  return {...fixture, env: {...fixture.env, EXPERIMENTS_BUILD_WORKLOAD: 'llvm', EXPERIMENTS_BUILD_PROFILE: 'smoke', EXPERIMENTS_BUILD_TIMEOUT: '40m'}};
+}
+
+test('build experiments run the configured workload on the published image and export only their own cells', async (t) => {
+  const {dir, output, env} = await prepareBuildFixture(t);
+  const result = spawnSync('sh', ['-c', buildScript], {cwd: dir, env, encoding: 'utf8', timeout: 5000});
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /llvm smoke build experiments against yohimik\/dispat-alpine:1\.11\.0-rc\.7/);
+  assert.equal(await fs.readFile(path.join(dir, 'delegated-commands'), 'utf8'), 'build-experiments 1.11.0-rc.7\n');
+  assert.equal(await fs.readFile(path.join(dir, 'build-settings'), 'utf8'), 'llvm smoke 40m\n');
+  const outputs = await fs.readFile(output, 'utf8');
+  assert.match(outputs, /^REPORT_BUILD_EXPERIMENTS=llvm-smoke-compilation-dispat-trial-r1 llvm-smoke-manual-split-nx-trial-r1 $/m);
+  assert.doesNotMatch(outputs, /^REPORT_EXPERIMENTS=/m);
+});
+
+test('a failed build campaign fails the stage and still exports the cells it recorded', async (t) => {
+  const {dir, output, env} = await prepareBuildFixture(t);
+  const result = spawnSync('sh', ['-c', buildScript], {cwd: dir, env: {...env, MOCK_BUILD_EXIT: '19'}, encoding: 'utf8', timeout: 5000});
+  assert.ifError(result.error);
+  assert.equal(result.status, 19, result.stderr);
+  assert.match(await fs.readFile(output, 'utf8'), /^REPORT_BUILD_EXPERIMENTS=llvm-smoke-compilation-dispat-trial-r1 /m);
+});
+
+test('build experiments refuse to start without their settings or the published image', async (t) => {
+  for (const missing of ['EXPERIMENTS_BUILD_WORKLOAD', 'EXPERIMENTS_BUILD_PROFILE', 'DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION']) {
+    await t.test(missing, async (t) => {
+      const {dir, env} = await prepareBuildFixture(t);
+      const result = spawnSync('sh', ['-c', buildScript], {cwd: dir, env: {...env, [missing]: ''}, encoding: 'utf8', timeout: 5000});
+      assert.ifError(result.error);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, new RegExp(`${missing} is required`));
+      await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
     });
   }
 });

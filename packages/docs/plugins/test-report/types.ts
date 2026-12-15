@@ -315,7 +315,7 @@ export interface ExperimentLLVMArtifact {
 export interface ExperimentBuild {
   status: 'completed' | 'failed' | 'blocked' | 'unsupported';
   reason?: string;
-  mode: 'compilation' | 'interpretation' | 'hybrid' | 'distributed' | 'manual-gcp-split';
+  mode: 'compilation' | 'interpretation' | 'hybrid' | 'distributed' | 'manual-split';
   profile: 'full' | 'smoke';
   sourceRevision: string;
   topology: string;

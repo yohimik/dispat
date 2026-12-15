@@ -81,11 +81,10 @@ func TestMissingCloudAndUnsupportedNeverAcquireTiming(t *testing.T) {
 func TestConfiguredExecutorFailuresFailTheCampaignAndRetainEvidence(t *testing.T) {
 	t.Setenv(cloudTokenEnvironmentName, "test-token-not-used")
 	t.Setenv(cloudIDEnvironmentName, "test-cloud-not-used")
-	for _, tool := range []string{dispatTool, nxTool, lernaTool} {
-		mode := distributedMode
-		if tool == dispatTool {
-			mode = hybridMode
-		}
+	for _, cell := range []struct{ tool, mode string }{
+		{dispatTool, hybridMode}, {nxTool, distributedMode}, {lernaTool, distributedMode}, {nxTool, manualSplitMode}, {lernaTool, manualSplitMode},
+	} {
+		tool, mode := cell.tool, cell.mode
 		settings, err := parseOptions([]string{"--tool", tool, "--mode", mode, "--source", t.TempDir(), "--results", t.TempDir(), "--trial-id", "failure"})
 		if err != nil {
 			t.Fatal(err)

@@ -19,8 +19,8 @@ RUN git init -q /opt/linux \
  && test "$(git -C /opt/linux rev-parse HEAD)" = 1253a6aa5d104312bf0992afacc15220ae35bdf9
 
 FROM ${EXPERIMENTS_IMAGE} AS runtime
-# All compared executors load these same compiler/tool bytes. GCE uses amd64
-# hosts; arm64 is cross-compiled, never substituted with a native-only build.
+# All compared executors load these same compiler/tool bytes. The host is
+# amd64; arm64 is cross-compiled, never substituted with a native-only build.
 RUN test "$(uname -m)" = x86_64 \
  && apt-get update \
  && apt-get install -y --no-install-recommends \

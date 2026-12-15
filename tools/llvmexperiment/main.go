@@ -33,7 +33,7 @@ const (
 	lernaTool                 = "lerna"
 	changesetsTool            = "changesets"
 	distributedMode           = "distributed"
-	manualGCPMode             = "manual-gcp-split"
+	manualSplitMode           = "manual-split"
 	compilationMode           = "compilation"
 	interpretationMode        = "interpretation"
 	hybridMode                = "hybrid"
@@ -67,25 +67,22 @@ const (
 	dispatSourceEnvironment   = "EXPERIMENTS_DISPAT_SOURCE_REVISION"
 	coordinatorName           = "llvm-coordinator"
 	trialRepetitionDefault    = 1
-	remoteTopology            = "two independently identified GCE executor VMs with a separate coordinator"
 )
 
 type options struct {
-	Workload       string
-	Tool           string
-	Mode           string
-	Profile        string
-	Source         string
-	Results        string
-	Tools          string
-	Work           string
-	Jobs           int
-	Timeout        time.Duration
-	TrialID        string
-	Repetition     int
-	RemotePlanPath string
-	Remote         *remotePlan
-	Output         string
+	Workload   string
+	Tool       string
+	Mode       string
+	Profile    string
+	Source     string
+	Results    string
+	Tools      string
+	Work       string
+	Jobs       int
+	Timeout    time.Duration
+	TrialID    string
+	Repetition int
+	Output     string
 }
 
 type buildResult struct {
@@ -174,17 +171,8 @@ func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errors.New("LLVM experiment requires run or build")
 	}
-	if args[campaignSelectCommandIndex] == campaignSelectCommandName {
-		return selectCampaigns(ctx, args[campaignSelectArgumentOffset:])
-	}
 	if args[0] == "build" {
 		return buildTask(ctx)
-	}
-	if args[0] == "collect" {
-		return collectCampaign(args[1:])
-	}
-	if args[0] == "import-campaigns" {
-		return importCampaigns(ctx, args[1:])
 	}
 	if args[0] != "run" {
 		return fmt.Errorf("LLVM experiment command %q is invalid; expected run or build", args[0])
@@ -201,7 +189,7 @@ func parseOptions(args []string) (options, error) {
 	flags := flag.NewFlagSet("llvmexperiment run", flag.ContinueOnError)
 	flags.StringVar(&settings.Workload, "workload", llvmWorkload, "llvm or linux-kernel workload")
 	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna, or changesets")
-	flags.StringVar(&settings.Mode, "mode", compilationMode, "compilation, interpretation, hybrid, distributed, or manual-gcp-split")
+	flags.StringVar(&settings.Mode, "mode", compilationMode, "compilation, interpretation, hybrid, distributed, or manual-split")
 	flags.StringVar(&settings.Profile, "profile", fullProfile, "full LLVM build, or explicitly partial smoke build")
 	flags.StringVar(&settings.Source, "source", defaultSourcePath, "prepared immutable LLVM source checkout")
 	flags.StringVar(&settings.Results, "results", defaultResultsPath, "campaign results directory")
@@ -211,7 +199,6 @@ func parseOptions(args []string) (options, error) {
 	flags.DurationVar(&settings.Timeout, "timeout", defaultTimeout, "maximum elapsed time for one cell")
 	flags.StringVar(&settings.TrialID, "trial-id", "", "unique trial identity; generated when omitted")
 	flags.IntVar(&settings.Repetition, "repetition", trialRepetitionDefault, "positive repetition identity")
-	flags.StringVar(&settings.RemotePlanPath, "remote-plan", "", "real-VM execution adapter plan")
 	if err := flags.Parse(args); err != nil {
 		return settings, err
 	}
@@ -230,21 +217,14 @@ func parseOptions(args []string) (options, error) {
 	if settings.Repetition < trialRepetitionDefault || settings.TrialID != "" && !regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`).MatchString(settings.TrialID) {
 		return settings, errors.New("LLVM trial identity must be a safe path component and repetition must be positive")
 	}
-	if settings.RemotePlanPath != "" {
-		remote, err := readRemotePlan(settings.RemotePlanPath)
-		if err != nil {
-			return settings, err
-		}
-		settings.Remote = remote
-	}
 	switch settings.Tool {
 	case dispatTool:
 		if settings.Mode != compilationMode && settings.Mode != interpretationMode && settings.Mode != hybridMode {
 			return settings, fmt.Errorf("Dispat distribution mode %q is invalid", settings.Mode)
 		}
 	case nxTool, lernaTool:
-		if settings.Mode != distributedMode && settings.Mode != manualGCPMode {
-			return settings, fmt.Errorf("%s requires distributed or manual-gcp-split mode, got %q", settings.Tool, settings.Mode)
+		if settings.Mode != distributedMode && settings.Mode != manualSplitMode {
+			return settings, fmt.Errorf("%s requires distributed or manual-split mode, got %q", settings.Tool, settings.Mode)
 		}
 	case changesetsTool:
 		if settings.Mode != distributedMode {
@@ -252,9 +232,6 @@ func parseOptions(args []string) (options, error) {
 		}
 	default:
 		return settings, fmt.Errorf("LLVM experiment tool %q is invalid", settings.Tool)
-	}
-	if settings.Remote != nil && (settings.Mode == manualGCPMode) != (settings.Remote.Orchestration == manualGCPMode) {
-		return settings, errors.New("LLVM remote orchestration does not match the selected execution mode")
 	}
 	return settings, nil
 }
@@ -285,10 +262,7 @@ func availability(settings options) (string, string) {
 	if settings.Tool == changesetsTool {
 		return unsupportedStatus, "Changesets has no build task executor or distributed build mode"
 	}
-	if settings.Mode == manualGCPMode && settings.Remote == nil {
-		return blockedStatus, "manual-gcp-split requires two independently identified GCE executor VMs; no local substitute was run"
-	}
-	if settings.Tool != dispatTool && settings.Mode != manualGCPMode && (os.Getenv(cloudTokenEnvironmentName) == "" || os.Getenv(cloudIDEnvironmentName) == "") {
+	if settings.Mode == distributedMode && (os.Getenv(cloudTokenEnvironmentName) == "" || os.Getenv(cloudIDEnvironmentName) == "") {
 		return blockedStatus, "Nx Cloud distribution requires NX_CLOUD_ACCESS_TOKEN and EXPERIMENTS_NX_CLOUD_ID; no local fallback was run"
 	}
 	return "", ""
@@ -319,9 +293,6 @@ func runExperiment(parent context.Context, settings options) error {
 	}
 	defer log.Close()
 	result := initialResult(settings)
-	if settings.Remote != nil {
-		result.Topology = remoteTopology
-	}
 	record := verdict{Experiment: describeWorkload(settings.Workload).Name, Tool: settings.Tool, Scenario: settings.Profile + "-" + settings.Mode,
 		LLVM: &result, Steps: []step{}, Checks: []check{}}
 	if settings.Workload == kernelWorkload {

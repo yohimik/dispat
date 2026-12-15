@@ -1,13 +1,11 @@
 package main
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -24,7 +22,6 @@ const (
 	clockUncertaintyReason    = "No quantitative whole-trial relative clock-rate error bound was established."
 	clockRateAssumption       = "One reported second is treated as a compatible elapsed-time unit across the listed domains for this trial."
 	unalignedClockReason      = "Task clocks have independent origins and no cross-host mapping was measured."
-	remoteEvidenceTimeout     = 2 * time.Minute
 )
 
 func initializeMeasurement(settings options, result *buildResult) (*measurement.Measurement, error) {
@@ -39,7 +36,7 @@ func initializeMeasurement(settings options, result *buildResult) (*measurement.
 		Graph: measurement.Graph{ID: descriptor.Name + "-outer:" + settings.TrialID, Scope: "analysis-projection",
 			Provenance: "generated before execution from the retained two-request fixture; duration annotations attach afterward",
 			Vertices:   []measurement.Vertex{}, Edges: []measurement.Edge{},
-			OmittedWork: []string{"source/tool/VM preparation", "artifact staging, packing, copying and verification", "transport and coordination", "native executor and inner build graphs are not exported as this graph"}},
+			OmittedWork: []string{"source, toolchain and image preparation", "artifact staging, packing, copying and verification", "transport and coordination", "native executor and inner build graphs are not exported as this graph"}},
 		Resources: measurement.Resources{Nodes: []map[string]any{}, Pools: []map[string]any{}, Nested: []map[string]any{},
 			TaskSlotLimit:      measurement.Quantity{Reason: "executor admission and fixture configuration have not been retained"},
 			UsableOnePoolSlots: measurement.Quantity{Reason: "fixed interchangeable zero-overhead slots are not established; placement, transport and setup remain binding"}},
@@ -53,7 +50,7 @@ func initializeMeasurement(settings options, result *buildResult) (*measurement.
 	configuration := map[string]any{"tool": settings.Tool, "mode": settings.Mode, "profile": settings.Profile,
 		"source": settings.Source, "sourceRevision": descriptor.Revision, "workload": descriptor.Name, "jobsPerExecutor": settings.Jobs,
 		"timeoutSeconds": settings.Timeout.Seconds(), "timeoutBoundary": "run command entry before fixture/source/client preparation through completion; cleanup is separately bounded",
-		"buildTargets": workloadTargets(settings.Workload, settings.Profile), "returnedTools": workloadOutputs(settings.Workload, settings.Profile), "remotePlan": settings.Remote}
+		"buildTargets": workloadTargets(settings.Workload, settings.Profile), "returnedTools": workloadOutputs(settings.Workload, settings.Profile)}
 	configuration["sourceIdentityMeaning"] = "trial.sourceRevision pins the selected build workload; tested Dispat source and binary identities are recorded separately"
 	configuration["dispat"] = map[string]any{"version": result.ToolVersions[dispatTool], "sourceRevision": result.ToolVersions["dispat-source-revision"],
 		"binaryId": result.BinaryID, "binarySha256": result.BinarySHA256}
@@ -135,18 +132,8 @@ func retainFixture(settings options, data fixture, record *measurement.Measureme
 		entry := map[string]any{"id": node.Name, "hostId": nil, "reason": "physical identity has not yet been observed", "configuredTaskSlots": 1,
 			"admittedTaskSlots": nil, "cpuQuota": nil, "memoryBytes": nil, "evidence": []measurement.Reference{reference},
 			"eligibleTasks": []string{data.Tasks[0].Name, data.Tasks[1].Name}}
-		if settings.Mode == manualGCPMode {
+		if settings.Mode == manualSplitMode {
 			entry["eligibleTasks"] = []string{data.Tasks[index].Name}
-		}
-		if node.Remote != nil {
-			hardware, err := retainFile(settings.Output, record, "hardware-"+node.Name, filepath.Join("cloud", node.Name+".json"), node.Remote.EvidencePath)
-			if err != nil {
-				return err
-			}
-			entry["hostId"], entry["reason"], entry["admittedTaskSlots"] = node.Remote.HostID, "", 1
-			entry["cpuQuota"], entry["memoryBytes"], entry["machineType"], entry["cpuPlatform"] = node.Remote.CPUQuota, node.Remote.MemoryBytes, node.Remote.MachineType, node.Remote.CPUPlatform
-			entry["topology"] = "independently described GCE virtual machine; separate coordinator"
-			entry["evidence"] = []measurement.Reference{reference, hardware}
 		}
 		record.Resources.Nodes = append(record.Resources.Nodes, entry)
 	}
@@ -182,21 +169,10 @@ func retainCoordinatorWindow(settings options, record *measurement.Measurement, 
 	return nil
 }
 
-func retainTaskEvidence(settings options, data fixture, record *measurement.Measurement, output io.Writer) error {
+func retainTaskEvidence(settings options, data fixture, record *measurement.Measurement) error {
 	var failures []error
 	for _, node := range data.Nodes {
 		directory := node.EvidenceDir
-		if settings.Remote != nil {
-			destination := filepath.Join(settings.Output, "remote", node.Name)
-			ctx, cancel := context.WithTimeout(context.Background(), remoteEvidenceTimeout)
-			_, err := callRemote(ctx, settings.Remote, remoteRequest{Action: remoteFetchAction, Node: node.Name, TrialID: data.Run, Destination: destination}, output)
-			cancel()
-			if err != nil {
-				failures = append(failures, err)
-				continue
-			}
-			directory = filepath.Join(destination, "evidence")
-		}
 		entries, err := os.ReadDir(directory)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
@@ -248,8 +224,8 @@ func retainAttempt(output string, record *measurement.Measurement, node nodeFixt
 	if manifest.AttemptID == "" {
 		return fmt.Errorf("LLVM evidence directory %s has no attempt identity", directory)
 	}
-	if manifest.Node != node.Name || manifest.Task.Run != record.Trial.ID || node.Remote != nil && manifest.Host.ID != node.Remote.HostID {
-		return fmt.Errorf("LLVM attempt %s has inconsistent trial, node or independently evidenced host identity", manifest.AttemptID)
+	if manifest.Node != node.Name || manifest.Task.Run != record.Trial.ID {
+		return fmt.Errorf("LLVM attempt %s has inconsistent trial or node identity", manifest.AttemptID)
 	}
 	for _, name := range []string{kernelConfiguredConfig, kernelResolvedConfig, kernelModulesManifest, kernelModulesOrder} {
 		path := filepath.Join(directory, name)

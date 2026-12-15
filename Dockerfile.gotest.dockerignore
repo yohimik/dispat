@@ -15,7 +15,6 @@
 !.github/workflows
 .github/workflows/*
 !.github/workflows/release.yml
-!.github/workflows/build-experiments.yml
 !pkg
 !tools
 !tests

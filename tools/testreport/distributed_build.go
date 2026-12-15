@@ -67,7 +67,7 @@ func validateDistributedBuild(result *DistributedBuild, workload string) (map[st
 	if result.Profile != buildFullProfile && result.Profile != buildSmokeProfile {
 		return nil, fmt.Errorf("%s profile %q is invalid", workload, result.Profile)
 	}
-	if result.Mode != "compilation" && result.Mode != "interpretation" && result.Mode != "hybrid" && result.Mode != "distributed" && result.Mode != "manual-gcp-split" {
+	if result.Mode != "compilation" && result.Mode != "interpretation" && result.Mode != "hybrid" && result.Mode != "distributed" && result.Mode != "manual-split" {
 		return nil, fmt.Errorf("%s distribution mode %q is invalid", workload, result.Mode)
 	}
 	switch result.Status {

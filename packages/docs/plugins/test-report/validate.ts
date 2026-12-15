@@ -544,7 +544,7 @@ function experimentBuild(options: ExperimentFieldOptions): ExperimentBuild {
   if (!['completed', 'failed', 'blocked', 'unsupported'].includes(status)) {
     throw new ReportError(`${at}.status`, 'completed, failed, blocked, or unsupported', status);
   }
-  if (!['compilation', 'interpretation', 'hybrid', 'distributed', 'manual-gcp-split'].includes(mode)) {
+  if (!['compilation', 'interpretation', 'hybrid', 'distributed', 'manual-split'].includes(mode)) {
     throw new ReportError(`${at}.mode`, 'a distribution mode', mode);
   }
   if (profile !== 'full' && profile !== 'smoke') {
