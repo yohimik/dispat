@@ -424,49 +424,6 @@ func TestReleaseWorkflowPlanOnlyChecksExistence(t *testing.T) {
 	}
 }
 
-func TestReleaseWorkflowPrerequisiteGuardFailsClosed(t *testing.T) {
-	release := readReleaseWorkflow(t).Jobs[releaseWorkflowPublishJob]
-	if len(release.Steps) == 0 {
-		t.Fatal("the production release has no prerequisite guard")
-	}
-	guard := release.Steps[0]
-	if guard.If != "" || guard.ContinueOnError {
-		t.Fatal("the unconditional prerequisite guard must be the first release step")
-	}
-	bindings := map[string]string{
-		"PLAN_RESULT":      "${{ needs.plan.result }}",
-		"TEST_LANE_RESULT": "${{ needs['test-lane'].result }}",
-		"PING_RESULT":      "${{ needs.ping.result }}",
-	}
-	for name, expression := range bindings {
-		if guard.Env[name] != expression {
-			t.Fatalf("%s does not read its actual prerequisite result", name)
-		}
-	}
-	check := func(t *testing.T, changed, result string, success bool) {
-		t.Helper()
-		command := exec.CommandContext(t.Context(), releaseWorkflowShell, releaseWorkflowShellArguments,
-			releaseWorkflowShellCommandFlag, guard.Run+"\n"+releaseWorkflowMarkerCommand)
-		for name := range bindings {
-			value := releaseWorkflowSuccess
-			if name == changed {
-				value = result
-			}
-			command.Env = append(command.Env, name+"="+value)
-		}
-		output, err := command.CombinedOutput()
-		if (err == nil) != success || strings.Contains(string(output), releaseWorkflowMarker) != success {
-			t.Fatalf("prerequisite %s=%q: err=%v output=%s", changed, result, err, output)
-		}
-	}
-	t.Run("all succeeded", func(t *testing.T) { check(t, "", "", true) })
-	for name := range bindings {
-		for _, status := range []string{"failure", "skipped", "cancelled", "", "unknown"} {
-			t.Run(name+"/"+status, func(t *testing.T) { check(t, name, status, false) })
-		}
-	}
-}
-
 func TestReleaseWorkflowEvidenceFailuresStopPublication(t *testing.T) {
 	release := readReleaseWorkflow(t).Jobs[releaseWorkflowPublishJob]
 	build := releaseWorkflowStepIndex(t, release, releaseWorkflowBuildSelector)

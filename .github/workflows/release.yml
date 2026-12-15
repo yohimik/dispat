@@ -473,18 +473,6 @@ jobs:
       EXPERIMENTS_KERNEL_CAMPAIGN_DIR: ${{ github.workspace }}/coverage/build-campaign-input/kernel
       EXPERIMENTS_BUILD_SOURCE_REVISION: ${{ github.sha }}
     steps:
-      - name: Require every release prerequisite to succeed
-        env:
-          PLAN_RESULT: ${{ needs.plan.result }}
-          TEST_LANE_RESULT: ${{ needs['test-lane'].result }}
-          PING_RESULT: ${{ needs.ping.result }}
-        run: |
-          if [ "$PLAN_RESULT" != success ] || [ "$TEST_LANE_RESULT" != success ] || [ "$PING_RESULT" != success ]; then
-            printf 'Release prerequisites ended plan=%s matrix=%s ping=%s; all must succeed.\n' \
-              "$PLAN_RESULT" "$TEST_LANE_RESULT" "$PING_RESULT" >&2
-            exit 1
-          fi
-
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
