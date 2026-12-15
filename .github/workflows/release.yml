@@ -125,13 +125,14 @@ jobs:
     # env for the same reason as the release job: a step's `if` is evaluated
     # before its own `env`.
     #
-    # ANNOUNCE is the one switch: set when the repository holds any of the
+    # ANNOUNCE is the one switch: set when the repository variable
+    # ANNOUNCE_ENABLED is `true` and the repository holds any of the
     # announcement's secrets. It gates the steps here and, in the release job,
     # the docs package's announce stage (packages/docs/dispat.yaml), which
     # posts once the site is live. Without it this job still succeeds, so the
     # release keeps its normal dependencies.
     env:
-      ANNOUNCE: ${{ (secrets.CRIER_PUBLISH_INSTAGRAM_TOKEN != '' || secrets.CRIER_PUBLISH_INSTAGRAM_USER_ID != '' || secrets.CRIER_PUBLISH_LINKEDIN_TOKEN != '' || secrets.LINKEDIN_URN != '' || secrets.CRIER_PUBLISH_DISCORD_WEBHOOK_URL != '') && 'true' || '' }}
+      ANNOUNCE: ${{ vars.ANNOUNCE_ENABLED == 'true' && (secrets.CRIER_PUBLISH_INSTAGRAM_TOKEN != '' || secrets.CRIER_PUBLISH_INSTAGRAM_USER_ID != '' || secrets.CRIER_PUBLISH_LINKEDIN_TOKEN != '' || secrets.LINKEDIN_URN != '' || secrets.CRIER_PUBLISH_DISCORD_WEBHOOK_URL != '') && 'true' || '' }}
       CRIER_PUBLISH_INSTAGRAM_TOKEN: ${{ secrets.CRIER_PUBLISH_INSTAGRAM_TOKEN }}
       CRIER_PUBLISH_INSTAGRAM_USER_ID: ${{ secrets.CRIER_PUBLISH_INSTAGRAM_USER_ID }}
       CRIER_PUBLISH_LINKEDIN_TOKEN: ${{ secrets.CRIER_PUBLISH_LINKEDIN_TOKEN }}
@@ -157,7 +158,7 @@ jobs:
       # that must block the release. stdin is closed
       # because the announce config reads its data document from it.
       - name: Install story encoder for the gate
-        if: env.CRIER_PUBLISH_INSTAGRAM_TOKEN != '' || env.CRIER_PUBLISH_INSTAGRAM_USER_ID != ''
+        if: env.ANNOUNCE != '' && (env.CRIER_PUBLISH_INSTAGRAM_TOKEN != '' || env.CRIER_PUBLISH_INSTAGRAM_USER_ID != '')
         run: |
           sudo apt-get update -qq >/dev/null
           sudo apt-get install -y -qq ffmpeg >/dev/null
@@ -460,7 +461,7 @@ jobs:
     # is the escape hatch from the tunnel: setting it to s3 or url points the
     # staging somewhere that needs no ngrok.
     env:
-      ANNOUNCE: ${{ (secrets.CRIER_PUBLISH_INSTAGRAM_TOKEN != '' || secrets.CRIER_PUBLISH_INSTAGRAM_USER_ID != '' || secrets.CRIER_PUBLISH_LINKEDIN_TOKEN != '' || secrets.LINKEDIN_URN != '' || secrets.CRIER_PUBLISH_DISCORD_WEBHOOK_URL != '') && 'true' || '' }}
+      ANNOUNCE: ${{ vars.ANNOUNCE_ENABLED == 'true' && (secrets.CRIER_PUBLISH_INSTAGRAM_TOKEN != '' || secrets.CRIER_PUBLISH_INSTAGRAM_USER_ID != '' || secrets.CRIER_PUBLISH_LINKEDIN_TOKEN != '' || secrets.LINKEDIN_URN != '' || secrets.CRIER_PUBLISH_DISCORD_WEBHOOK_URL != '') && 'true' || '' }}
       CRIER_PUBLISH_INSTAGRAM_TOKEN: ${{ secrets.CRIER_PUBLISH_INSTAGRAM_TOKEN }}
       CRIER_PUBLISH_INSTAGRAM_USER_ID: ${{ secrets.CRIER_PUBLISH_INSTAGRAM_USER_ID }}
       CRIER_PUBLISH_LINKEDIN_TOKEN: ${{ secrets.CRIER_PUBLISH_LINKEDIN_TOKEN }}
@@ -718,7 +719,7 @@ jobs:
       # when there is a token to run it with, since the whole announcement is
       # skipped without one.
       - name: Install ngrok
-        if: env.NGROK_AUTHTOKEN != ''
+        if: env.ANNOUNCE != '' && env.NGROK_AUTHTOKEN != ''
         run: |
           set -eu
           sudo install -m 0755 -d /etc/apt/keyrings
@@ -733,7 +734,7 @@ jobs:
 
       # Instagram's cover story needs ffmpeg; all feed posts remain photos.
       - name: Install ffmpeg
-        if: env.CRIER_PUBLISH_INSTAGRAM_TOKEN != ''
+        if: env.ANNOUNCE != '' && env.CRIER_PUBLISH_INSTAGRAM_TOKEN != ''
         run: |
           sudo apt-get update -qq >/dev/null
           sudo apt-get install -y -qq ffmpeg >/dev/null

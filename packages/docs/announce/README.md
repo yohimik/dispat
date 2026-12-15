@@ -52,7 +52,7 @@ Set `ANNOUNCE_NOCOVER=true` to see the pages the Instagram passes post.
 
 ## The release workflow
 
-The workflow sets `ANNOUNCE` when the repository holds any of the announcement's secrets. Without it nothing is posted, which is also what keeps a release run from a laptop quiet.
+The workflow sets `ANNOUNCE` when the repository variable `ANNOUNCE_ENABLED` is `true` and the repository holds any of the announcement's secrets. Without it nothing is posted, which is also what keeps a release run from a laptop quiet.
 
 With `ANNOUNCE` set, the workflow runs `crier ping` against both channel configurations before publishing any packages. Every destination in `publish.yaml` is checked, so a missing or revoked credential blocks the release. The release job then puts that verified `crier` first on `PATH`, and installs ffmpeg for the clip when Instagram is configured. Instagram fetches its media from a public URL, so the job sets `CRIER_STAGE_MODE` (default `server`, through an ngrok tunnel; the repository variable can select `s3` or `url` instead). Crier starts the tunnel only when a destination needs a URL.
 

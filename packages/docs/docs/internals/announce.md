@@ -99,7 +99,8 @@ All three destinations are enabled in `publish.yaml`, and each needs its credent
 | `CRIER_PUBLISH_DISCORD_WEBHOOK_URL` | Incoming Discord webhook. Keep it out of files and logs. |
 | `NGROK_AUTHTOKEN` | Public media staging for Instagram when `CRIER_STAGE_MODE=server`. |
 
-The release workflow sets `ANNOUNCE` when the repository holds any of these secrets. Without `ANNOUNCE` the announce
+The release workflow sets `ANNOUNCE` when the repository variable `ANNOUNCE_ENABLED` is `true` and the repository holds
+any of these secrets. Without `ANNOUNCE` the announce
 stage posts nothing, which also keeps a release run from a laptop quiet. To run without one destination, set
 `CRIER_PUBLISH_<NAME>_ENABLED=false` in the environment.
 
