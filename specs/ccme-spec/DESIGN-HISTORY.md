@@ -1325,3 +1325,31 @@ the owner term with exclusive preparation and record durations and the floor `ma
 commands, and vector 19 gains 19a. The optional WolframScript checks gained the owner-lane schedules; the owner runs
 them, since they were not executed where they were written. The design predicted the three consumer publications of
 the distributed timing fixture to fall from about 0.87 s to about 0.45 s; the engine change records the measurement.
+
+## 2026-12-16: Pinned input identity in interpretation, and the modes' implementation status
+
+Section 28.3 lets interpretation take a task's prepared input identity from the pinned source snapshots of its
+input closure when the fixed graph contains no native writer: every node derives it from the signed bootstrap, the
+first node signs no preparation event for it, and each claim binds the digest of the node's independently derived
+complete bindings, which the first node compares with its own derivation before any claim is persisted. A graph
+with a native writer keeps the signed preparation event. Predecessor results stay bound outside the snapshot, as
+before, and the digest covers them. Vector 55 is added; the §13.11 account and the compilation reuse break-even are
+unchanged, because the rule removes per-task preparation events and adds no quantity they bound.
+
+Implementation status of the dispat release candidate built on this date, recorded as §28.1 requires:
+
+- Compilation signs one first-node preparation event per delegated task and runs first-only frames on the first
+  node; it also signs the first-only frames' command bytes, which no node executes.
+- Hybrid interprets every first-only task conservatively and otherwise behaves as compilation. It differs from
+  compilation only in withholding first-only command text from peers.
+- Interpretation re-derives the plan, graph and ready frames on every node; the first node's own picker reuses the
+  plan it fixed from the pinned materialization. In a graph without a native writer the engine implements the
+  pinned input identity above under bootstrap protocol 4, which an older choreographer refuses before effects;
+  compilation and hybrid keep protocol 3 and their signed bytes. A run is read with the protocol its retained
+  bootstrap signs.
+- Deferring canonical task references to each task's first transition is designed and not implemented; every mode
+  still creates one task reference per executable task before dispatch.
+
+Measurements on this candidate (two one-slot nodes, zero-length tasks) found interpretation no slower than
+compilation in wall time at 16 and 64 tasks within the noise of the shared machine, and faster at 2 tasks; its
+first pickup stays later because every node plans. That is implementation evidence, not a speed guarantee.
