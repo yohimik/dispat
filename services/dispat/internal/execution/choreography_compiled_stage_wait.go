@@ -199,6 +199,7 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 			stopSettlement()
 		}
 	}()
+	lastWait := compiledStageAbsentIdentity
 	for {
 		wake := c.choreographyBroker.EligibilityWake()
 		c.choreographyBroker.mu.Lock()
@@ -221,6 +222,10 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 				c.choreographyBroker.outcomePolicy.ShouldSkip(indexed.spec.Package)
 		}
 		c.choreographyBroker.mu.Unlock()
+		if wait := describeCompiledStageWait(waitingForPredecessor, claimOID); wait != lastWait {
+			lastWait = wait
+			c.Log.Debug().Str("task", taskID).Str("waitingFor", wait).Msg("the task waits")
+		}
 		if brokerFault != nil {
 			return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, brokerFault
 		}
@@ -789,4 +794,23 @@ func (c *Coordinator) decideCompiledAttempt(ctx context.Context,
 		c.choreographyPending.CompareAndDelete(pending.decision.Task, pending)
 	}
 	return nil
+}
+
+// The reasons a delegated task's frame waits, as its debug line names them.
+const (
+	compiledStageWaitPredecessor = "the logical finality of a predecessor"
+	compiledStageWaitClaim       = "a node's claim"
+	compiledStageWaitResult      = "the claimed pickup's signed result"
+)
+
+// describeCompiledStageWait names what the frame of a delegated task waits
+// for at this pass.
+func describeCompiledStageWait(isWaitingForPredecessor bool, claimOID string) string {
+	if isWaitingForPredecessor {
+		return compiledStageWaitPredecessor
+	}
+	if claimOID == compiledStageAbsentIdentity {
+		return compiledStageWaitClaim
+	}
+	return compiledStageWaitResult
 }

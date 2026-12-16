@@ -1341,7 +1341,7 @@ func (w *Worker) prepareReturnChannel(binding ChoreographyRunBinding, endpoint, 
 	}
 	client, err := NewChoreographyReturnClient(ReturnClientOptions{BaseURL: endpoint,
 		PinnedCertSHA256: certSHA256, Signer: w.ReturnSigner, Binding: binding,
-		MaxResultBytes: w.Report.Limits.MaxPackBytes})
+		MaxResultBytes: w.Report.Limits.MaxPackBytes, Log: w.Log})
 	if err != nil {
 		return nil, err
 	}

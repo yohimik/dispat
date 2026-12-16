@@ -8,6 +8,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 )
@@ -49,6 +51,7 @@ type taskReturnHandlerBinding struct {
 	resultTransferTimeout time.Duration
 	broker                execution.ChoreographyReturnBrokerx
 	channel               *runReturnChannel
+	log                   zerolog.Logger
 }
 
 type retainedRunReturnChannelOptions struct {
@@ -58,6 +61,7 @@ type retainedRunReturnChannelOptions struct {
 	resultTransferTimeout time.Duration
 	binding               execution.ChoreographyRunBinding
 	broker                execution.ChoreographyReturnBrokerx
+	log                   zerolog.Logger
 }
 
 // bindTaskReturnHandler enables claims only after every canonical task and
@@ -76,7 +80,7 @@ func (a *App) bindTaskReturnHandler(coordinator *execution.Coordinator,
 		Generation: coordinator.Generation, PlanDigest: coordinator.PlanDigest,
 		GraphDigest: coordinator.GraphDigest}, signer: coordinator.Signer, limits: coordinator.Limits,
 		resultTransferTimeout: transferTimeout,
-		broker:                broker, channel: channel})
+		broker:                broker, channel: channel, log: a.log})
 }
 
 func (a *App) configuredResultTransferTimeout() (time.Duration, error) {
@@ -106,6 +110,7 @@ func bindTaskReturnHandler(options taskReturnHandlerBinding) error {
 		ResultTransferTimeout: options.resultTransferTimeout,
 		TempDir:               tempDir,
 		Stopping:              channel.server.stoppingSignal(),
+		Log:                   options.log,
 	})
 	if err != nil {
 		_ = os.RemoveAll(tempDir)
@@ -147,7 +152,7 @@ func openRetainedRunReturnChannel(options retainedRunReturnChannelOptions) (*run
 	}
 	if err := bindTaskReturnHandler(taskReturnHandlerBinding{binding: binding, signer: signer,
 		limits: limits, resultTransferTimeout: options.resultTransferTimeout,
-		broker: broker, channel: channel}); err != nil {
+		broker: broker, channel: channel, log: options.log}); err != nil {
 		_ = channel.close()
 		return nil, err
 	}

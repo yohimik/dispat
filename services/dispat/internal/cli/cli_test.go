@@ -19,6 +19,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -673,6 +674,28 @@ func TestNewLoggerFallsBackOnUnknownLevel(t *testing.T) {
 	log.Debug().Msg("hidden")
 	assert.Contains(t, buf.String(), "visible")
 	assert.NotContains(t, buf.String(), "hidden", "the fallback level is info")
+}
+
+// TestJSONLogTimestampsCarrySubsecondDigits: JSON log lines stay RFC 3339
+// and carry the fraction of a second, so two lines a few milliseconds apart
+// can be ordered and timed.
+func TestJSONLogTimestampsCarrySubsecondDigits(t *testing.T) {
+	var buf bytes.Buffer
+	log := newLogger("info", "json", &buf)
+	for range 3 {
+		log.Info().Msg("line")
+	}
+	isFractional := false
+	for _, line := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		var event struct {
+			Time string `json:"time"`
+		}
+		require.NoError(t, json.Unmarshal([]byte(line), &event))
+		_, err := time.Parse(time.RFC3339Nano, event.Time)
+		require.NoError(t, err, "the timestamp is RFC 3339: %s", event.Time)
+		isFractional = isFractional || strings.Contains(event.Time, ".")
+	}
+	assert.True(t, isFractional, "the timestamps carry the fraction of a second:\n%s", buf.String())
 }
 
 func TestStepCommandWordsAreNotRunScripts(t *testing.T) {

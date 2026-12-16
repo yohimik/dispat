@@ -216,7 +216,7 @@ func (a *App) settleRetainedSweepAttempts(ctx context.Context, options retainedS
 				channel, err = openRetainedRunReturnChannel(retainedRunReturnChannelOptions{
 					identity: identity, signer: signer, limits: limits,
 					resultTransferTimeout: transferTimeout,
-					binding:               binding, broker: broker})
+					binding:               binding, broker: broker, log: a.log})
 				if err != nil {
 					return err
 				}

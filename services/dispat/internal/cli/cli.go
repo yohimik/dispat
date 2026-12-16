@@ -804,6 +804,11 @@ func orDefault(value, fallback string) string {
 	return value
 }
 
+// JSON log lines carry RFC 3339 timestamps with sub-second digits: a run's
+// coordination steps are milliseconds apart, and whole seconds cannot order
+// or time them. The format is global to zerolog, so it is set once, here.
+func init() { zerolog.TimeFieldFormat = time.RFC3339Nano }
+
 // newLogger builds the run logger at the configured level. Format "pretty"
 // renders human-friendly console output; "json" emits machine-readable lines
 // for CI pipelines.

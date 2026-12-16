@@ -27,6 +27,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	public "github.com/yohimik/dispat/pkg/models"
 )
 
@@ -142,6 +144,8 @@ type ReturnHandlerOptions struct {
 	MaxResultBytes        int64
 	ResultTransferTimeout time.Duration
 	TempDir               string
+	// Log receives one trace line per exchange the handler serves.
+	Log zerolog.Logger
 	// Stopping is closed when the listener begins to shut down. A held event
 	// request answers at once then, so it never holds the shutdown.
 	Stopping <-chan struct{}
@@ -168,6 +172,15 @@ type choreographyReturnHandler struct {
 }
 
 func (h *choreographyReturnHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	recorder := &returnExchangeRecorder{ResponseWriter: w, status: http.StatusOK}
+	started := time.Now()
+	h.serve(recorder, r)
+	h.opts.Log.Trace().Str(returnExchangePathLogKey, r.URL.Path).Int(returnExchangeStatusLogKey, recorder.status).
+		Int64(returnExchangeReceivedLogKey, r.ContentLength).Int64(returnExchangeSentLogKey, recorder.written).
+		Dur(returnExchangeTookLogKey, time.Since(started)).Msg(returnExchangeServedLogMessage)
+}
+
+func (h *choreographyReturnHandler) serve(w http.ResponseWriter, r *http.Request) {
 	if r.TLS == nil {
 		http.Error(w, returnTLSRequiredMessage, http.StatusUpgradeRequired)
 		return
@@ -408,6 +421,8 @@ type ReturnClientOptions struct {
 	Signer           *Signer
 	Binding          ChoreographyRunBinding
 	MaxResultBytes   int64
+	// Log receives one trace line per exchange the client makes.
+	Log zerolog.Logger
 }
 
 type ChoreographyReturnClient struct {
@@ -416,6 +431,7 @@ type ChoreographyReturnClient struct {
 	signer         *Signer
 	binding        ChoreographyRunBinding
 	maxResultBytes int64
+	log            zerolog.Logger
 }
 
 type returnRequest struct {
@@ -459,7 +475,7 @@ func NewChoreographyReturnClient(opts ReturnClientOptions) (*ChoreographyReturnC
 	return &ChoreographyReturnClient{base: strings.TrimSuffix(opts.BaseURL, returnURLRootPath),
 		client: &http.Client{Transport: newPinnedReturnTransport(u.Host, tlsConfig), CheckRedirect: func(*http.Request, []*http.Request) error {
 			return fmt.Errorf(returnRedirectRefusedError)
-		}}, signer: opts.Signer, binding: opts.Binding, maxResultBytes: opts.MaxResultBytes}, nil
+		}}, signer: opts.Signer, binding: opts.Binding, maxResultBytes: opts.MaxResultBytes, log: opts.Log}, nil
 }
 
 // Close releases idle connections to this run's endpoint after the run ends.
@@ -667,7 +683,7 @@ func (c *ChoreographyReturnClient) exchangeEventPage(ctx context.Context,
 		return ChoreographyEventPage{}, err
 	}
 	httpRequest.Header.Set(returnSignatureHeader, c.signer.Sign(exchange.kind, exchange.document))
-	response, err := c.client.Do(httpRequest)
+	response, err := c.do(httpRequest, exchange.kind)
 	if err != nil {
 		return ChoreographyEventPage{}, fmt.Errorf(returnEventResponseUnknownFormat, err)
 	}
@@ -715,7 +731,7 @@ func (c *ChoreographyReturnClient) send(ctx context.Context, input returnRequest
 		req.Header.Set(returnSignatureHeader, c.signer.Sign(input.kind, input.document))
 		req.ContentLength = *input.contentLength
 	}
-	res, err := c.client.Do(req)
+	res, err := c.do(req, input.kind)
 	if err != nil {
 		return ChoreographyReceipt{}, fmt.Errorf(returnResponseUnknownFormat, err)
 	}

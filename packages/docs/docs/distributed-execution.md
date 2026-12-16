@@ -220,6 +220,10 @@ next signed event is durable, so a task that becomes ready is claimed without wa
 from an earlier dispat answers that request with `404`; the worker then polls every 250 milliseconds while the run
 can still offer it work.
 
+At `--log-level trace`, every exchange on that channel is one line on the worker (`return exchange`) and one on the
+orchestrator (`return exchange served`), with its path, status, bytes and duration. JSON log timestamps carry
+fractions of a second.
+
 With an explicit `endpoint`, a worker needs no existing source checkout or Git repository in its startup folder.
 The signed compiled task template supplies commands, environment names and exact source states. The worker creates a
 checkout for the work it accepts.
