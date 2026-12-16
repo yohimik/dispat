@@ -24,6 +24,12 @@ func TestExecutionWorkerAcknowledgesWithdrawalThatBeatsItsResult(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed backend and Git fault wrapper are unavailable on Windows")
 	}
+	executionWithdrawalBeatsResult(t, executionCompilationModeName)
+}
+
+// executionWithdrawalBeatsResult interrupts a release in one distribution mode while the peer's finished Result is held.
+func executionWithdrawalBeatsResult(t *testing.T, mode string) {
+	t.Helper()
 	rig := newExecutionRig(t, func(cfg *models.File) {
 		cfg.LogLevel = "debug"
 		cfg.Scripts["build"] = models.Script{executionRecordingScript}
@@ -41,7 +47,8 @@ func TestExecutionWorkerAcknowledgesWithdrawalThatBeatsItsResult(t *testing.T) {
 		served := worker.stop(t)
 		t.Logf("worker stdout:\n%s\nstderr:\n%s", served.Stdout, served.Stderr)
 	}()
-	release := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
+	release := rig.repo.StartReleaseEnv(rig.env(), append(append([]string{"release"}, executionModeArgs(mode)...),
+		"--return-endpoint", rig.returnURL)...)
 	held := false
 	for until := time.After(30 * time.Second); !held; {
 		held = resultGate.IsHeld()
@@ -72,8 +79,13 @@ func TestExecutionWorkerAcknowledgesWithdrawalThatBeatsItsResult(t *testing.T) {
 		"choreography-claim", "cancel", "ack", "choreography-decision")
 	require.Equal(t, 1, len(rig.runs()), "the build ran once and was not reoffered")
 	require.Empty(t, executionReleaseTags(rig))
-	require.NotEmpty(t, executionSagaWorkerOutcomeTips(t, rig.mailbox, executionSagaSuccessfulStatus),
-		"the immutable computed Result branch survives the later signed Cancel")
+	if mode == executionInterpretationModeName {
+		require.NotEmpty(t, executionProtocolRefs(t, rig.mailbox, interpretationCompletedBranchPrefix),
+			"the immutable completed branch survives the later signed Cancel")
+	} else {
+		require.NotEmpty(t, executionSagaWorkerOutcomeTips(t, rig.mailbox, executionSagaSuccessfulStatus),
+			"the immutable computed Result branch survives the later signed Cancel")
+	}
 	require.False(t, remoteHoldsLock(t, rig.origin),
 		"settled cancellation must release its lock\nstdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
 	require.Zero(t, canonicalPushReject.Matches(), "a worker attempted a canonical task push")

@@ -406,6 +406,12 @@ func TestExecutionLockLossStopsNewEffects(t *testing.T) {
 // next run owes it the same release. The node remains available after the
 // signed Cancel, Ack and terminal decision settle.
 func TestExecutionInterruptCancelsRemoteTasks(t *testing.T) {
+	executionInterruptCancelsRemoteTask(t, executionCompilationModeName)
+}
+
+// executionInterruptCancelsRemoteTask interrupts a release in one distribution mode while a peer runs its build.
+func executionInterruptCancelsRemoteTask(t *testing.T, mode string) {
+	t.Helper()
 	rig := newExecutionRig(t, func(cfg *models.File) {
 		cfg.RunOnly = placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator)
 		cfg.Scripts["build"] = models.Script{executionRecordingScript + " && sleep 600"}
@@ -418,7 +424,8 @@ func TestExecutionInterruptCancelsRemoteTasks(t *testing.T) {
 		cfg.LogLevel = "debug"
 	})
 	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
-	started := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
+	started := rig.repo.StartReleaseEnv(rig.env(), append(append([]string{"release"}, executionModeArgs(mode)...),
+		"--return-endpoint", rig.returnURL)...)
 
 	// The build is under way: an interrupt before the claim would be a
 	// scenario about an assignment nobody took.

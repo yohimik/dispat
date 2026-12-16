@@ -664,6 +664,12 @@ func TestExecutionStrayWritesAreReported(t *testing.T) {
 // timed-out build is stopped by a signed Cancel and Ack before one terminal
 // decision. Other packages may use the released slot once; the timed-out package never publishes.
 func TestExecutionTaskTimeoutCancelsAndSettlesAttempt(t *testing.T) {
+	executionTaskTimeoutCancelsAndSettles(t, executionCompilationModeName)
+}
+
+// executionTaskTimeoutCancelsAndSettles lets every attempt of a build in one distribution mode exceed its task timeout.
+func executionTaskTimeoutCancelsAndSettles(t *testing.T, mode string) {
+	t.Helper()
 	rig := newExecutionWorkspace(t, func(*harness.Repo) string {
 		return executionTaskTimeoutScript
 	}, func(cfg *models.File) {
@@ -675,7 +681,8 @@ func TestExecutionTaskTimeoutCancelsAndSettlesAttempt(t *testing.T) {
 	})
 	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
 
-	startedRelease := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
+	startedRelease := rig.repo.StartReleaseEnv(rig.env(), append(append([]string{"release"}, executionModeArgs(mode)...),
+		"--return-endpoint", rig.returnURL)...)
 	res := startedRelease.WaitForDiagnostic(executionTaskTimeoutSettlementWait, func() {
 		stdout, stderr := startedRelease.CapturedOutput()
 		t.Logf("first-node stdout:\n%s\nstderr:\n%s", stdout, stderr)

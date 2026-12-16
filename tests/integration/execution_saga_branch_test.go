@@ -260,6 +260,12 @@ func TestExecutionCancelledBeforeWorkerCommandRetainsFailedPickupBranch(t *testi
 	if runtime.GOOS == "windows" {
 		t.Skip("the distributed durable node-slot backend and Git fault wrapper are unavailable on Windows")
 	}
+	executionCancelledBeforeWorkerCommand(t, executionCompilationModeName)
+}
+
+// executionCancelledBeforeWorkerCommand interrupts a release in one distribution mode while the peer's accepted pickup is not yet confirmed.
+func executionCancelledBeforeWorkerCommand(t *testing.T, mode string) {
+	t.Helper()
 	commandMarker := filepath.Join(t.TempDir(), "build-command-started")
 	rig := newExecutionRig(t, func(cfg *models.File) {
 		cfg.Scripts["build"] = models.Script{"touch " + harness.ShQuote(commandMarker)}
@@ -269,7 +275,8 @@ func TestExecutionCancelledBeforeWorkerCommandRetainsFailedPickupBranch(t *testi
 	defer pendingGate.Resume()
 	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60, pendingGate.Env()...)
 	defer worker.stop(t)
-	release := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
+	release := rig.repo.StartReleaseEnv(rig.env(), append(append([]string{"release"}, executionModeArgs(mode)...),
+		"--return-endpoint", rig.returnURL)...)
 	for until := time.After(executionSagaPendingHoldWait); !pendingGate.IsHeld(); {
 		select {
 		case <-until:
