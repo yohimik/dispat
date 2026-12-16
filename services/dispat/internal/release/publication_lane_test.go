@@ -378,3 +378,81 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 	defer l.mu.Unlock()
 	return l.w.Write(p)
 }
+
+// orderProbe records, per package, the order of its check, command start
+// and end, revalidation and record, for runs whose publish budget is below
+// the number of publications.
+type orderProbe struct {
+	*laneProbe
+	mu     sync.Mutex
+	events []string
+}
+
+func (o *orderProbe) note(event string) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.events = append(o.events, event)
+}
+
+func (o *orderProbe) Run(ctx context.Context, dir, command string, args []string, stdout, stderr io.Writer) error {
+	if command == laneProbePublishCommand {
+		o.note("start " + dir)
+		defer o.note("end " + dir)
+	}
+	return o.laneProbe.Run(ctx, dir, command, args, stdout, stderr)
+}
+
+func (o *orderProbe) CreateTag(ctx context.Context, name, message, target string) error {
+	o.note("record " + strings.Split(name, "@")[0])
+	return o.laneProbe.CreateTag(ctx, name, message, target)
+}
+
+// ownerLaneBudgetBound bounds a run whose publications must all complete.
+const ownerLaneBudgetBound = 10 * time.Second
+
+// TestOwnerLaneCompletesUnderAPublishBudgetBelowThePublicationCount: two
+// publications under a budget of 1 and three under a budget of 2 all
+// complete within a bound, every publication in the order check, command,
+// revalidation where a command overlapped it, record, and no more commands at
+// once than the budget. The budget slot is taken before the lane and held to
+// the end of the record, so a publication waiting for a slot holds no lane.
+func TestOwnerLaneCompletesUnderAPublishBudgetBelowThePublicationCount(t *testing.T) {
+	for _, shape := range []struct {
+		names  []string
+		budget int
+	}{{[]string{"a", "b"}, 1}, {[]string{"a", "b", "c"}, 2}} {
+		t.Run(fmt.Sprintf("%d publications, budget %d", len(shape.names), shape.budget), func(t *testing.T) {
+			probe := &orderProbe{laneProbe: newLaneProbe()}
+			e := laneExecutor(probe.laneProbe, shape.budget, true)
+			e.Runner, e.Tagger = probe, probe
+			e.BeforePublish = func(_ context.Context, rel *plan.Release, _ []string) error {
+				probe.note("check " + rel.Pkg.Name)
+				return nil
+			}
+			e.AfterPublicationCommand = func(_ context.Context, rel *plan.Release, _ []string) error {
+				probe.note("recheck " + rel.Pkg.Name)
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), ownerLaneBudgetBound)
+			defer cancel()
+			results := e.Run(ctx, lanePlan(shape.names...))
+			require.NoError(t, ctx.Err(), "every publication completed within the bound")
+			for _, name := range shape.names {
+				require.Equal(t, StatusPublished, results[name].Status, "%s: %v", name, results[name].Err)
+				order := []string{}
+				for _, event := range probe.events {
+					if strings.HasSuffix(event, " "+name) {
+						order = append(order, strings.TrimSuffix(event, " "+name))
+					}
+				}
+				expected := []string{"check", "start", "end", "record"}
+				if slices.Contains(order, "recheck") {
+					expected = []string{"check", "start", "end", "recheck", "record"}
+				}
+				assert.Equal(t, expected, order, "%s's steps in the engine's order: %v", name, probe.events)
+			}
+			assert.LessOrEqual(t, probe.maxCommand, shape.budget)
+			assert.Empty(t, probe.violations)
+		})
+	}
+}

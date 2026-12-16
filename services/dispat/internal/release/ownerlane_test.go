@@ -418,3 +418,41 @@ func TestOwnerLaneCountsACommandRunningAtARevalidationAsOverlapping(t *testing.T
 		t.Fatal("no revalidation was handed the lane once both commands ended")
 	}
 }
+
+// TestOwnerLaneLetsAHeldPublicationStartWhileARevalidationWaits: b took its
+// shared hold while a's command ran and revalidates after a's command ended,
+// while a's revalidation waits for the lane. b already holds the lane, so it
+// starts its command: only a new shared hold waits behind a waiting
+// revalidation. a's revalidation names b, whose span overlapped a's from b's
+// shared hold on, and runs once b's command has ended; no step waits on a
+// step that waits on it.
+func TestOwnerLaneLetsAHeldPublicationStartWhileARevalidationWaits(t *testing.T) {
+	holds := openTestHolds("a", "b", "c")
+	require.NoError(t, holds["a"].shared(t.Context()))
+	assert.Empty(t, holds["a"].beginCheck())
+	require.NoError(t, holds["a"].startCommand(t.Context()))
+	require.NoError(t, holds["b"].shared(t.Context()))
+
+	recheckA := retakeAsync(t, holds["a"], true)
+	requireWaitingWriters(t, holds["a"], 1)
+	assert.Empty(t, holds["b"].beginCheck(), "a's command has ended, so b's check reads a's folder as it is")
+	started := enterAsync(t, holds["b"].startCommand)
+	requireEntered(t, started)
+	assert.True(t, isBlocked(t, holds["c"].shared), "a new shared hold waits behind a's revalidation")
+
+	recheckB := retakeAsync(t, holds["b"], true)
+	select {
+	case overlapped := <-recheckA:
+		assert.Equal(t, []string{"b"}, overlapped)
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("a's revalidation never ran")
+	}
+	recordA := enterAsync(t, holds["a"].yieldToRechecks)
+	assert.Equal(t, []string{"a"}, <-recheckB)
+	require.NoError(t, holds["b"].yieldToRechecks(t.Context()))
+	holds["b"].release()
+	requireEntered(t, recordA)
+	holds["a"].release()
+	require.NoError(t, holds["c"].shared(t.Context()))
+	holds["c"].release()
+}
