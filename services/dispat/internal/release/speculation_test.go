@@ -245,6 +245,20 @@ func TestSpeculativeConsumerBlockedWhenProviderRecordFails(t *testing.T) {
 	consumer.VersionScript = []string{"version"}
 	p.Releases["consumer"].Pkg.Space = &consumer
 	runner := &fakeRunner{}
+	versioned := make(chan struct{})
+	var once sync.Once
+	runner.guard = func(dir, command string) {
+		switch command + " " + dir {
+		case "version consumer":
+			once.Do(func() { close(versioned) })
+		case "publish provider":
+			select {
+			case <-versioned:
+			case <-time.After(speculationGateTimeout):
+				t.Error("the consumer's version frame did not start before the provider's publish")
+			}
+		}
+	}
 	logs := &syncLog{}
 	e := &Executor{Runner: runner, Recorders: []ReleaseRecorderx{failingSourceRecorder{}},
 		BlockOnRecordFailure: true, Reverter: &fakeReverter{}, Log: zerolog.New(logs),
