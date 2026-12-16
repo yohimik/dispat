@@ -515,8 +515,10 @@ record in order; independent repositories retain their dependency-safe concurren
 With [`execution.overlapPublications`](./configuration/execution.md#overlappublications) on, the publish commands of
 one repository may run at once within the publish budget and the orchestrator's `concurrency`. The output
 installation, the hooks and the records still run one at a time and never beside a publish command, and each command
-still follows its own lock and input check. A publish command that changes another package's build input is reported
-with `E234` once both are recorded. A fleet keeps one publication at a time per repository.
+still follows its own lock and input check, so packages that install build outputs or run a `beforePublish` hook
+never publish beside each other. A publish command that changes another package's build input, even after that
+package's own command ended, is reported with `E234` once both are recorded. A fleet keeps one publication at a time
+per repository.
 
 Keep registry credentials on the orchestrator. Configuration `env` values such as `$NPM_TOKEN` are expanded on the
 machine that runs the command, so a publish secret need not reach a worker. A worker needs the shared
@@ -863,7 +865,7 @@ authority, data integrity and cleanup problems.
 | `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a capacity that is not one, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement interpretation coordination protocol 4, or a node whose own plan of an interpretation run differs from the signed graph |
 | `E226` | `execution-authority`       | work refused because of who asked: a release or a distributed sweep initiated on a worker or under a task's authority, a `--choreographer` link stated there, a claim that is not authentically this run's, or a write the task's authority does not extend to |
 | `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes; it fails one prerequisite and blocks that prerequisite's consumers. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
-| `E234` | `io-integrity`              | with `overlapPublications`, a build input of a published package changed while its publish command ran beside another; the package is published and recorded, and the run fails |
+| `E234` | `io-integrity`              | with `overlapPublications`, a build input of a published package changed while its publish command ran beside another, or afterwards while that one still ran; the package is published and recorded, and the run fails |
 | `E229` | `transport-cleanup`         | transport state the run could not leave in a safe place: an attempt that had to be fenced, or owned refs whose survival leaves an effect unresolved |
 | `W244` | `transport-cleanup`         | the harmless half of the same subject: refs a completed run could not safely delete, and writes a build made outside what it declared. A run that is otherwise clean still exits `0`; inspect a retained ref before deleting it |
 

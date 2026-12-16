@@ -478,7 +478,8 @@ skipped package's folder that the run owns is; without release commits only `rev
 its edits stay in the working tree. The next run releases it against the version the provider publishes.
 
 Every other consumer's version stage waits for the provider's release record: under `publish`; for a consumer with a
-release reason of its own, which proceeds past a failed provider and so must write the version that actually shipped;
+release reason of its own, which proceeds past a failed provider and so must write the version that actually shipped,
+including a consumer that also picks up another provider's version and so still releases if this one fails;
 and for a consumer at the repository root or in a folder that holds or lies in another package's folder. dispat never
 restores the root or a folder holding another package, and a published package's release commit stages its whole
 folder, so an edit over a planned version that never shipped could otherwise stay in the working tree or reach the

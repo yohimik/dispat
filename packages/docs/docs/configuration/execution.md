@@ -133,13 +133,16 @@ written stops new commands from starting until it is written.
 How many commands run at once is bounded by the publish budget, the second value of the root
 [`concurrency`](./README.md#top-level-options), and by this node's own `concurrency`. With the default node
 capacity of `1` nothing overlaps. A package whose publication first installs outputs (it declares `buildOutputs`)
-or runs a `beforePublish` hook still holds the repository alone until its check is done, so packages with neither
-gain the most.
+or runs a `beforePublish` hook holds the repository alone until its check is done, so it starts only while no
+publish command runs. Two such packages never publish at once, and a repository in which every package has outputs
+or a hook gains nothing from the setting. Only packages with neither overlap one another.
 
 When it is on, a publish command must write only inside its own package folder and its temporary space. dispat
-cannot enforce that. After a command that ran beside others, dispat checks again that the files the package was built
-from are unchanged, outside the folders of the packages whose commands overlapped it. A change there is `E234`: the
-package is published and recorded, and the run fails. A change one command makes inside another overlapping
+cannot enforce that. After a command that ran beside others, and once every command that ran beside it has ended,
+dispat checks again that the files the package was built from are unchanged, outside the folders of the packages
+whose commands overlapped it, so a change made after this package's command ended is found too. A change there is
+`E234`: the package is published and recorded, and the run fails. A later publication built from the changed file is
+withheld. A change one command makes inside another overlapping
 package's folder cannot be told apart from that package's own and is not detected.
 
 If the run finds its [release lock](../reference/releasing/release-lock.md) gone while publish commands run, it
