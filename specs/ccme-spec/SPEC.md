@@ -3782,13 +3782,22 @@ not a wall-clock deadline or instantaneous cancellation guarantee for the §28 e
    nothing of that owner and its publications overlap only each other, at most `m_p` at a time, so the owner's
    exclusive spans and its publication time are disjoint and the owner term is
    `O = sum(x_i + r_i) + max(max(p_i), sum(p_i) / m_p)`. Where publications are serialized whole, as §27.2 requires
-   and as §28.6 requires without overlap, `x_i` includes the publication and `O = sum(x_i + r_i)`. When these are
-   the only positive-duration task types, every schedule has makespan at least
-   `Bcap = max(Lk, Wslot / s, Wrec / m_rec, max over owners of O)`.
+   and as §28.6 requires unless the implementation overlaps the commands, each whole publication is exclusive and
+   `O = sum(x_i + p_i + r_i)`. `O` is a lower bound, not the least makespan. Where a publication's shared span
+   follows its preparing writes by a downgrade that admits no writer, as in the lane of *Records and capacity*
+   below, two publications that both have a preparing write never overlap: if the later shared span began inside
+   the earlier one, the later preparation, which ends where its shared span begins, would overlap the earlier shared
+   span, and two that begin together would have overlapping preparations. Their publication times then add, and
+   the owner term of such a lane is
+   `O' = sum(x_i + r_i) + max(max(p_i), sum(p_i) / m_p, sum of p_i over the publications with x_i > 0)`.
+   Where every publication has a preparing write, `O'` is the serial `sum(x_i + p_i + r_i)`: such an owner gains
+   nothing from overlap. Without the downgrade only `O` holds: preparations made before any command starts let
+   the commands overlap. When these are the only positive-duration task types, every schedule has makespan at least
+   `Bcap = max(Lk, Wslot / s, Wrec / m_rec, max over owners of O)`, with `O'` in place of `O` under such a lane.
    Each capacity and each owner lane supplies a separate work lower bound. If each record unit reserves recording
    capacity before its publication and holds it through its record, as *Records and capacity* below specifies,
-   `Wunit / m_rec` strengthens the bound, where `Wunit = sum(p_i + r_i)` over all record units, taking `p_i = 0`
-   for a unit with no publication. This reservation bound follows from the time those units hold that capacity.
+   `Wunit / m_rec` strengthens the bound, where `Wunit = sum(x_i + p_i + r_i)` over all record units, taking
+   `x_i = p_i = 0` for a unit with no publication. This reservation bound follows from the time those units hold that capacity.
    `Wk / s` is not a bound when records consume time without consuming a slot. A run-wide stage limit can also
    supply `W_j / m_j` for work `W_j` charged to its `m_j` slots. Summed node capacity `n` gives `s = n` as a valid
    aggregate slot divisor. If every positive-duration slot task draws on exactly one run-wide stage limit,
@@ -4873,7 +4882,7 @@ the configuration. The same `HEAD` therefore gives the same answer for a release
 command sweep (§28.10).
 
 *Records and capacity.* Where an implementation gives records a capacity of their own and serializes one owner's
-publications and records (clause 1), the *record unit* of `p` is `publish` with `rec_p` where `p` publishes, and
+records and the writes that prepare its publications (clause 1, §28.6), the *record unit* of `p` is `publish` with `rec_p` where `p` publishes, and
 `rec_p` alone where it does not. When its first task is ready, the record unit takes its recording capacity and then its
 owner lanes, in that order for every record unit, before that task starts, and its `publish` is offered for claim only
 once the record unit holds its recording capacity and every lane it needs. The slot is therefore the last resource a
@@ -4883,11 +4892,13 @@ repositories. The recording capacity of §28.2 is counted apart from transfer an
 reserve it. A record unit that waits for a lane then holds at most a recording capacity and the earlier lanes in the
 order, and one that holds its lanes waits only for a slot. A slot is held only by a task that a node has claimed or
 runs (§28.2), and such a task waits on no record unit, so no wait cycle forms. `rec_p` takes no slot. It is ready when
-`publish` ends where `p` publishes, and otherwise when the stages outside `A_p` end. The lanes are held exclusively
-across the publication's preparing writes and across `rec_p`, and across the revalidation and command of `publish`
-exclusively, or shared where §28.6 lets one owner's publication commands overlap; a shared span follows the preparing
-writes by a downgrade that admits no writer. A holder of a shared lane waits on nothing but its own command, and a
-holder of an exclusive lane on no other task, so re-taking the lane for `rec_p` forms no wait cycle. Its builds can
+`publish` ends where `p` publishes, and otherwise when the stages outside `A_p` end. §28.6 states what has to hold
+where one owner's publication commands overlap. This argument, and the term `O'` of clause 1, assume one protocol
+that meets it: the lanes are held exclusively across the publication's preparing writes and across `rec_p`, and
+across the revalidation and command of `publish` exclusively, or shared where the commands overlap, a shared span
+following the preparing writes by a downgrade that admits no writer. A holder of a shared lane waits on nothing but
+its own command, and a holder of an exclusive lane on no other task, so re-taking the lane for `rec_p` forms no wait
+cycle. Under this protocol a publication with a preparing write overlaps no other publication that has one. Its builds can
 run meanwhile (§28.6), and so can its other stages, since §28.6 serializes only the writes of publication and the
 records.
 
@@ -4940,11 +4951,11 @@ draws on one pool of `s` slots, and no owner lane binds. Two corollaries follow.
    `parallel` adds no edge and asserts that two stages stay unordered, which condition 3 checks: it is how a
    configuration states independence.
 2. **Node capacity affects the work bound; order affects span.** The configured order changes neither tasks nor durations,
-   so `Wslot`, `Wunit`, `Wrec`, each stage load and each owner's sum are fixed. `Lk` cannot rise when an actual
+   so `Wslot`, `Wunit`, `Wrec`, each stage load and each owner's term `O` are fixed. `Lk` cannot rise when an actual
    precedence edge is removed, since every chain of the smaller order was a chain of the larger one. Let `n` be
    summed node capacity and keep the graph, task durations, stage limits, recording capacity, owner lanes and node
    compatibility fixed while varying interchangeable node slots. Define
-   `B0 = max(Lk, max_j(W_j / m_j), Wunit / m_rec, max_owner sum(p_i + r_i))`,
+   `B0 = max(Lk, max_j(W_j / m_j), Wunit / m_rec, max over owners of O)`,
    omitting terms for capacities absent from the model. The resource-load lower bound then contains
    `B(n) = max(B0, Wslot / n)`. If `B0 > 0`, the aggregate node-work term ceases to dominate at
    `n = Wslot / B0`. This is a knee of that lower bound, not a point where actual execution necessarily reaches
@@ -4956,8 +4967,9 @@ draws on one pool of `s` slots, and no owner lane binds. Two corollaries follow.
    Above the knee `Wslot / n` still decreases, while `B(n)` stays at `B0`; more nodes can shorten a schedule
    that misses the bound. Removing configured order can lower the span term only if an actual longest chain
    becomes shorter. It lowers `B(n)` only if no unchanged resource term remains as large. One owner with ten
-   packages, each with `p_i + r_i = 10`, and `Lk = 12` has a lower bound of at least 100 from its lane,
-   regardless of stage order. With overlapping capacities no constant-factor schedule bound is claimed.
+   packages, each with `p_i + r_i = 10`, whose publications are serialized whole, and `Lk = 12` has a lower bound of
+   at least 100 from its lane, regardless of stage order. Where §28.6 lets its commands overlap within a publish
+   budget of ten, with `p_i = 9`, `r_i = 1` and no preparing write, its owner term is 19. With overlapping capacities no constant-factor schedule bound is claimed.
 
 **The dispat algorithm.** The execution model is a distributed executor of a compiled plan. It knows tasks and
 precedence before dispatch; it may know exact task durations in advance or observe them at completion. Its recovery
@@ -6372,9 +6384,13 @@ of one consumer `c` they are `max(b_i + p_i) + b_c + p_c`, `max(max(b_i) + b_c, 
 `max(b_c, max(b_i + p_i)) + p_c`. Where one owner's publications are serialized whole (§27.2, or §28.6 without
 overlap) in the order `1 … n`, every relation gives the greatest over `k` of `e_k + p_k + … + p_n`, with `e_k` the
 instant the build of `k` ends: the floor is `sum(p_i)` whatever the relation, and a weaker relation only lowers the
-`e_k`. Where §28.6 lets the commands overlap, with records `r_i`, no preparing write and every publication ready at
-once within the publish budget, the owner's publications and records end at `max(p_i) + sum(r_i)`, since every
-record excludes every command of the owner.
+`e_k`. Where §28.6 lets the commands overlap, with records `r_i`, no preparing write, every publication ready at
+once, a publish budget of at least `n` and, where record units reserve recording capacity, at least `n` recording
+capacities, the owner's publications and records end at `max(p_i) + sum(r_i)`, since every record excludes every
+command of the owner. A smaller budget or recording capacity can only lengthen this: with a recording capacity of
+1 no two record units overlap and the owner's whole `sum(p_i + r_i)` is serial, and with commands of 2, records of
+1 and three publications, a budget of 2 ends at 7, above the owner term 6 (vector 19c). With preparing writes the
+lane of *Records and capacity* runs their publications one at a time, as the term `O'` of clause 1 states.
 
 These durations assume that a consumer's version frame is speculative where §19.2a lets it be. A frame that waits
 for its provider's record puts that consumer under `publish` for this computation, whatever its declared relation.
@@ -6413,8 +6429,8 @@ the summed node capacity. Every such task takes a node slot
 (§28.2, §28.5), so `max(Lk, Wslot / n)` is a lower bound. If every positive-duration slot task takes exactly one
 run-wide stage budget, the aggregate divisor can be tightened to `s = min(n, sum(m_j))`; each stage also gives
 `W_j / m_j`. The recording capacity reserves entire record units under the protocol above, giving
-`Wunit / m_rec`, and each owner lane gives its own `sum(p_i + r_i)`. The maximum of these terms is a valid lower
-bound. A set of tasks confined by compatibility to a subset of nodes can strengthen it further. These resource
+`Wunit / m_rec`, and each owner lane gives its own term `O` of clause 1, `sum(x_i + p_i + r_i)` where its
+publications are serialized whole. The maximum of these terms is a valid lower bound. A set of tasks confined by compatibility to a subset of nodes can strengthen it further. These resource
 loads can dominate even when the aggregate slot term reaches the chain duration. If duration depends on the assigned
 node, these occupancy bounds apply to an observed schedule's realized durations, but fixed `Wslot` and `Lk` no
 longer lower-bound every alternative placement without a speed model.
@@ -7251,7 +7267,8 @@ including tags whose external artifacts have been withdrawn. §19.4 adoption can
 Delegating tasks under §28 does not replace these obligations. Verified local build outputs satisfy only their
 local-output prerequisites; registry-availability edges still require publication and applicable native records.
 Task receipts and transport commits MUST NOT become release evidence or release-tag ancestry. Section 28.6
-adds per-owner publication serialization, fencing and reconciliation while preserving ordinary native recording.
+adds per-owner serialization of publication writes and records, fencing and reconciliation while preserving
+ordinary native recording.
 
 ### 19.1 Tagging
 
@@ -11250,6 +11267,11 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     **19a.** Two overlapping publication commands of one owner, the second writing inside a relevant input of the
     first outside both packages' folders: both publications are recorded and the run fails under `io-integrity`; no
     record is withheld.
+
+    **19c.** Three publications of one owner with no preparing write, commands of 2 and records of 1, all ready at
+    once: with a publish budget of 3 they end at 5, against 9 serialized whole; with a budget of 2 they end at 7,
+    above the owner term 6 of §13.11; where record units reserve recording capacity and it is 1, no two units
+    overlap and they end at 9.
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.
