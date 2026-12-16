@@ -372,3 +372,49 @@ func TestOwnerLaneRevalidatesBeforeALaterCommandOrRecord(t *testing.T) {
 	requireEntered(t, commandC)
 	holds["c"].release()
 }
+
+// TestOwnerLaneCountsACommandRunningAtARevalidationAsOverlapping: d's
+// command runs when a revalidates, so a's revalidation is told d runs and
+// reads d's folder as it was when d's command started. d's command ends
+// before a's starts, but d's revalidation cannot run before a's command has
+// ended, because a held the lane shared from its revalidation on; and a's
+// revalidation after its command names d, so whatever d wrote in its own
+// folder is never reported against a.
+func TestOwnerLaneCountsACommandRunningAtARevalidationAsOverlapping(t *testing.T) {
+	holds := openTestHolds("a", "d")
+	require.NoError(t, holds["d"].shared(t.Context()))
+	assert.Empty(t, holds["d"].beginCheck())
+	require.NoError(t, holds["d"].startCommand(t.Context()))
+	require.NoError(t, holds["a"].shared(t.Context()))
+	assert.Equal(t, []string{"d"}, holds["a"].beginCheck())
+
+	recheckD := retakeAsync(t, holds["d"], true)
+	select {
+	case <-recheckD:
+		t.Fatal("d's revalidation ran between a's revalidation and a's command")
+	case <-time.After(ownerLaneBlockedWait):
+	}
+	require.NoError(t, holds["a"].startCommand(t.Context()))
+	recheckA := retakeAsync(t, holds["a"], true)
+	var first []string
+	select {
+	case first = <-recheckD:
+		assert.Equal(t, []string{"a"}, first)
+		recordD := enterAsync(t, holds["d"].yieldToRechecks)
+		assert.Equal(t, []string{"d"}, <-recheckA, "a's revalidation leaves d's folder out")
+		require.NoError(t, holds["a"].yieldToRechecks(t.Context()))
+		holds["a"].release()
+		requireEntered(t, recordD)
+		holds["d"].release()
+	case first = <-recheckA:
+		assert.Equal(t, []string{"d"}, first, "a's revalidation leaves d's folder out")
+		recordA := enterAsync(t, holds["a"].yieldToRechecks)
+		assert.Equal(t, []string{"a"}, <-recheckD)
+		require.NoError(t, holds["d"].yieldToRechecks(t.Context()))
+		holds["d"].release()
+		requireEntered(t, recordA)
+		holds["a"].release()
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("no revalidation was handed the lane once both commands ended")
+	}
+}
