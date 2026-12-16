@@ -57,20 +57,25 @@ func llvmOutcome(result *LLVMBuild) string { return buildOutcome(&result.Distrib
 func llvmSeconds(result *LLVMBuild) string { return buildSeconds(&result.DistributedBuild) }
 
 func writeLLVMMarkdown(out *bufio.Writer, campaign Experiments) {
-	printed := false
+	tools, results := []string{}, []*DistributedBuild{}
 	for _, cell := range campaign.Cells {
 		if cell.LLVM == nil {
 			continue
 		}
-		if !printed {
-			fmt.Fprintln(out, "\n| LLVM distributed build | profile | mode | result | elapsed | executors × Ninja jobs | targets | source | campaign Dispat binary |")
-			fmt.Fprintln(out, "|---|---|---|---|---|---|---|---|---|")
-			printed = true
+		if len(results) == 0 {
+			fmt.Fprintln(out, "\n| LLVM distributed build | profile | mode | repetition | result | elapsed | executors ready | first task start | executors × Ninja jobs | targets | source | campaign Dispat binary |")
+			fmt.Fprintln(out, "|---|---|---|---|---|---|---|---|---|---|---|---|")
 		}
 		result := cell.LLVM
-		fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %d × %d | %s | %s | %s |\n",
-			escapePipes(cell.Tool), escapePipes(result.Profile), escapePipes(result.Mode), escapePipes(llvmOutcome(result)),
-			llvmSeconds(result), result.ExecutorCount, result.JobsPerExecutor,
+		tools, results = append(tools, cell.Tool), append(results, &result.DistributedBuild)
+		ready, first := buildNotMeasuredText, buildNotMeasuredText
+		if result.Startup != nil {
+			ready, first = buildStartupOffset(result.Startup.ExecutorsReadySeconds), buildStartupOffset(result.Startup.FirstTaskStartSeconds)
+		}
+		fmt.Fprintf(out, "| %s | %s | %s | %d | %s | %s | %s | %s | %d × %d | %s | %s | %s |\n",
+			escapePipes(cell.Tool), escapePipes(result.Profile), escapePipes(buildModeLabel(result.Mode)), buildRepetition(&result.DistributedBuild),
+			escapePipes(llvmOutcome(result)), llvmSeconds(result), ready, first, result.ExecutorCount, result.JobsPerExecutor,
 			escapePipes(strings.Join(result.BuildTargets, ", ")), result.SourceRevision, escapePipes(result.BinaryID))
 	}
+	writeBuildSummaryMarkdown(out, "LLVM", tools, results)
 }

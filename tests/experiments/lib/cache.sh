@@ -1,6 +1,7 @@
 #!/bin/sh
 # Runtime validation for persisted experiment campaigns. The caller supplies
 # the canonical, newline-separated cell ids produced by the current config.
+# Only the release experiments' campaign is cached.
 
 experiment_cache_valid() {
   results=$1 image=$2 expected=$3
@@ -9,8 +10,12 @@ experiment_cache_valid() {
   jq -e --arg image "$image" --argjson cells "$expected_json" \
     '.schema == 1 and .image == $image and .cells == $cells' "$manifest" >/dev/null 2>&1 || return 1
 
+  # The build and mode campaigns write their cells into the same folder and
+  # are measured again by every release, so their folders are not this
+  # campaign's cells and neither make nor break its reuse.
   actual=$(find "$results" -mindepth 2 -maxdepth 2 -name verdict.json -exec dirname {} \; \
-    | while IFS= read -r dir; do basename "$dir"; done | sort)
+    | while IFS= read -r dir; do basename "$dir"; done \
+    | grep -v -e '^llvm-' -e '^linux-kernel-' -e '^modes-' | sort)
   [ "$actual" = "$expected" ] || return 1
   while IFS= read -r cell; do
     [ -s "$results/$cell.log" ] &&

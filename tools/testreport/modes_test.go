@@ -1,0 +1,183 @@
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// The four cells under testdata/modes-experiments are records the harness
+// wrote on dispat main@5cd90742, one repetition each: a dispat release cell
+// in all three modes, an Nx manual split of the wide cell, Lerna's
+// unsupported release, and a dispat cell whose only repetition timed out.
+const (
+	modeFixtures         = "testdata/modes-experiments"
+	modeReleaseCell      = "modes-release-dispat-9535f631778e3e7583dad508817431b5"
+	modeTimedOutCell     = "modes-wide-dispat-950fbb689c632458cb0316e6779f03bb"
+	modeUnsupportedCell  = "modes-release-lerna-fb27487b942fd549ab2cb9020aae391f"
+	modeReleaseEffectRow = "| release | dispat | hybrid | 1 / 1 | 6.681s (n=1) | 2.697s (n=1) | 1.088s (n=1) |"
+)
+
+func TestReadExperimentsReadsModeCells(t *testing.T) {
+	campaign, err := readExperiments(modeFixtures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(campaign.Cells) != 4 || holding(campaign.Cells) != 0 {
+		t.Fatalf("got %d cells, %d counted with the release experiments", len(campaign.Cells), holding(campaign.Cells))
+	}
+	release := campaign.Cells[0]
+	if release.ID != modeReleaseCell || release.Modes == nil || len(release.Modes.Modes) != 3 || !release.Passed {
+		t.Fatalf("the release cell lost its modes: %+v", release)
+	}
+	var markdown strings.Builder
+	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
+		t.Fatal(err)
+	}
+	text := markdown.String()
+	for _, want := range []string{
+		modeReleaseEffectRow, "| 0 | 17 | completed |", "| 306 | 0 | completed |",
+		"| wide | nx | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | 1 / 1 | 3.437s (n=1)",
+		"| n/a | n/a | completed |", "| release | lerna | none | 0 / 0 | not measured |",
+		"| wide | dispat | hybrid | 0 / 1 | not measured |",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the mode table does not carry %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "| "+modeReleaseCell+" |") {
+		t.Error("a mode cell is in the release experiments' table")
+	}
+}
+
+func readModeVerdict(t *testing.T, cell string) map[string]any {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(modeFixtures, cell, "verdict.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var verdict map[string]any
+	if err := json.Unmarshal(content, &verdict); err != nil {
+		t.Fatal(err)
+	}
+	return verdict
+}
+
+func modeRunOf(verdict map[string]any, mode int) map[string]any {
+	modes := verdict["modes"].(map[string]any)["modes"].([]any)
+	return modes[mode].(map[string]any)["runs"].([]any)[0].(map[string]any)
+}
+
+// A failed or timed-out trial is never a zero-duration success, a summary
+// never describes trials that are not in the record, and a mode the tool
+// does not have is refused.
+func TestModeCellsRefuseImpossibleRecords(t *testing.T) {
+	for name, change := range map[string]func(map[string]any){
+		"a completed run without a window":   func(v map[string]any) { delete(modeRunOf(v, 0), "wallSeconds") },
+		"a completed run with no tasks":      func(v map[string]any) { modeRunOf(v, 1)["tasks"] = []any{} },
+		"a first build outside its window":   func(v map[string]any) { modeRunOf(v, 2)["firstTaskStartSeconds"] = 99.0 },
+		"a repetition outside the plan":      func(v map[string]any) { modeRunOf(v, 0)["repetition"] = 2.0 },
+		"a failed run that carries a window": func(v map[string]any) { modeRunOf(v, 0)["status"] = "failed"; modeRunOf(v, 0)["reason"] = "x" },
+		"a summary of other trials": func(v map[string]any) {
+			v["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["summary"].(map[string]any)["samples"] = 3.0
+		},
+		"a window spread of other trials": func(v map[string]any) {
+			summary := v["modes"].(map[string]any)["modes"].([]any)[1].(map[string]any)["summary"].(map[string]any)
+			summary["wallSeconds"].(map[string]any)["median"] = 1.0
+		},
+		"a dispat mode the engine does not have": func(v map[string]any) {
+			v["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["mode"] = "manual-split"
+		},
+		"a pass over a failed cell": func(v map[string]any) {
+			v["modes"].(map[string]any)["status"] = "failed"
+			v["modes"].(map[string]any)["reason"] = "x"
+		},
+		"a negative count": func(v map[string]any) {
+			modeRunOf(v, 0)["counts"].(map[string]any)["effectCommandBytes"] = -1.0
+		},
+		"a mode result in another experiment": func(v map[string]any) { v["experiment"] = "llvm" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict := readModeVerdict(t, modeReleaseCell)
+			change(verdict)
+			dir := t.TempDir()
+			writeModeCell(t, dir, modeReleaseCell, verdict)
+			if _, err := readExperiments(dir); err == nil {
+				t.Fatal("the impossible mode record was accepted")
+			}
+		})
+	}
+	timedOut := readModeVerdict(t, modeTimedOutCell)
+	modeRunOf(timedOut, 0)["wallSeconds"] = 0.0
+	dir := t.TempDir()
+	writeModeCell(t, dir, modeTimedOutCell, timedOut)
+	if _, err := readExperiments(dir); err == nil {
+		t.Fatal("a timed-out trial was read as a zero-duration success")
+	}
+	unsupported := readModeVerdict(t, modeUnsupportedCell)
+	unsupported["modes"].(map[string]any)["modes"] = []any{map[string]any{"mode": "serial", "runs": []any{}, "summary": map[string]any{}}}
+	dir = t.TempDir()
+	writeModeCell(t, dir, modeUnsupportedCell, unsupported)
+	if _, err := readExperiments(dir); err == nil {
+		t.Fatal("an unsupported cell that ran a mode was accepted")
+	}
+}
+
+func writeModeCell(t *testing.T, dir, cell string, verdict map[string]any) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, cell), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content, err := json.Marshal(verdict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, cell, "verdict.json"), content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A dispat mode cell whose only repetition timed out is a record of that:
+// it is read, rendered with no duration, and counted as zero of one trials.
+func TestATimedOutModeCellIsARecord(t *testing.T) {
+	campaign, err := readExperiments(modeFixtures)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var timedOut Cell
+	for _, cell := range campaign.Cells {
+		if cell.ID == modeTimedOutCell {
+			timedOut = cell
+		}
+	}
+	if timedOut.Modes == nil || timedOut.Passed || timedOut.Modes.Status != modesFailedStatus {
+		t.Fatalf("the timed-out cell is not a failed record: %+v", timedOut)
+	}
+	run := timedOut.Modes.Modes[0].Runs[0]
+	if run.Status != modesTimeoutStatus || run.WallSeconds != nil || run.Reason == "" {
+		t.Fatalf("the timed-out run carries a duration or lost its reason: %+v", run)
+	}
+	var plain strings.Builder
+	out := bufio.NewWriter(&plain)
+	writeModesPlain(out, timedOut)
+	out.Flush()
+	if !strings.Contains(plain.String(), "0 / 1 trials, window not measured") {
+		t.Fatalf("the plain rendering hides the timeout: %s", plain.String())
+	}
+}
+
+func TestSpreadIsTheMedianAndRange(t *testing.T) {
+	if newSpread(nil) != nil {
+		t.Fatal("no samples made a spread")
+	}
+	spread := newSpread([]float64{9, 7, 8, 10})
+	if spread.Median != 8.5 || spread.Min != 7 || spread.Max != 10 || spread.Samples != 4 {
+		t.Fatalf("spread = %+v", spread)
+	}
+	if spreadSeconds(spread) != "8.500s [7.000–10.000] (n=4)" || spreadSeconds(newSpread([]float64{2})) != "2.000s (n=1)" {
+		t.Fatalf("spread renders as %q", spreadSeconds(spread))
+	}
+}

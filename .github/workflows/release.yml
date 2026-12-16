@@ -287,6 +287,20 @@ jobs:
           dispat exec cells --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-cells.txt"
           dispat exec experiments --for pkg:experiments --in pkg:experiments
 
+      # The mode cells on the same candidate, after the release experiments so
+      # no timed run shares the runner with another. They add about five
+      # minutes to this lane.
+      - name: Run candidate mode experiments
+        if: matrix.lane == 'experiments'
+        env:
+          EXPERIMENTS_DISPAT_ARTIFACT: ${{ runner.temp }}/dispat-fresh/dispat
+          EXPERIMENTS_DISPAT_ID: candidate.${{ github.sha }}.linux-amd64
+          EXPERIMENTS_RESULTS: ${{ runner.temp }}/candidate-experiments
+        run: |
+          set -eu
+          dispat exec mode-cells --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-mode-cells.txt"
+          dispat exec mode-experiments --for pkg:experiments --in pkg:experiments
+
       - name: Record the candidate experiment image
         if: always() && matrix.lane == 'experiments'
         run: docker image inspect dispat-experiments > "$RUNNER_TEMP/experiment-image.json"
@@ -300,6 +314,7 @@ jobs:
             ${{ runner.temp }}/candidate-experiments
             ${{ runner.temp }}/experiment-candidate.json
             ${{ runner.temp }}/experiment-cells.txt
+            ${{ runner.temp }}/experiment-mode-cells.txt
             ${{ runner.temp }}/experiment-image.json
           include-hidden-files: true
           retention-days: 30
@@ -350,8 +365,8 @@ jobs:
       # same harness. Restore the newest candidate for these inputs; the
       # harness validates its image id, complete cell list and record files
       # before reusing it, and replaces partial or failed records otherwise.
-      # The build experiments' cells are left out: every release measures
-      # them again, and a restored one would stand beside the release
+      # The build and mode experiments' cells are left out: every release
+      # measures them again, and a restored one would stand beside the release
       # experiments' exact cell list and void their reuse. The entries are
       # listed one level down because an excluded path inside a listed
       # folder would still travel with that folder.
@@ -362,6 +377,7 @@ jobs:
             coverage/experiments/*
             !coverage/experiments/llvm-*
             !coverage/experiments/linux-kernel-*
+            !coverage/experiments/modes-*
           key: experiments-${{ hashFiles('tests/experiments/**', 'tests/experiments/dispat.yaml') }}-${{ github.run_id }}
           restore-keys: |
             experiments-${{ hashFiles('tests/experiments/**', 'tests/experiments/dispat.yaml') }}-

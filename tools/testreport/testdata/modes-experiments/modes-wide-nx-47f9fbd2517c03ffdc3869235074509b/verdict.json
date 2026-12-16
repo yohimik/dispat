@@ -1,0 +1,201 @@
+{
+  "experiment": "modes",
+  "tool": "nx",
+  "scenario": "wide",
+  "dispat": "dispat dev (linux_arm64)",
+  "steps": [
+    {
+      "step": "manual-split-r1",
+      "exit": 0,
+      "seconds": 3.437456293
+    }
+  ],
+  "checks": [
+    {
+      "check": "manual-split: all 1 repetitions completed, every task left one record and every build ran on a named executor",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "modes": {
+    "cell": {
+      "name": "wide",
+      "shape": "independent",
+      "tasks": 16,
+      "buildHoldMilliseconds": 250,
+      "publishHoldMilliseconds": 0,
+      "signHoldMilliseconds": 0,
+      "release": false,
+      "publishGated": false,
+      "firstOnly": false,
+      "budget": 16,
+      "executors": 2,
+      "slotsPerExecutor": 1
+    },
+    "status": "completed",
+    "repetitionsPlanned": 1,
+    "runTimeoutSeconds": 120,
+    "window": "before the executors start through the coordinator's exit and the harness's check that every held task left its record; excludes fixture preparation and executor shutdown",
+    "clock": "task start and end are wall-clock readings of the one host every process of the cell runs on; the window and log stamps are the harness's monotonic clock",
+    "modes": [
+      {
+        "mode": "manual-split",
+        "runs": [
+          {
+            "repetition": 1,
+            "status": "completed",
+            "exit": 0,
+            "evidence": "runs/manual-split-r1",
+            "wallSeconds": 3.437456293,
+            "firstTaskStartSeconds": 0.38077664375305176,
+            "executorsReadyReason": "the harness starts each comparison executor with its tasks; the tool's own startup is inside the first task start",
+            "tasks": [
+              {
+                "package": "p09",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 0.38077664375305176,
+                "endSeconds": 0.6312046051025391
+              },
+              {
+                "package": "p01",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 0.38077664375305176,
+                "endSeconds": 0.6311278343200684
+              },
+              {
+                "package": "p02",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 0.7716505527496338,
+                "endSeconds": 1.022219181060791
+              },
+              {
+                "package": "p10",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 0.7737026214599609,
+                "endSeconds": 1.023885726928711
+              },
+              {
+                "package": "p11",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 1.146317481994629,
+                "endSeconds": 1.3967466354370117
+              },
+              {
+                "package": "p03",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 1.150879144668579,
+                "endSeconds": 1.4010424613952637
+              },
+              {
+                "package": "p04",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 1.5369019508361816,
+                "endSeconds": 1.7873284816741943
+              },
+              {
+                "package": "p12",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 1.5371005535125732,
+                "endSeconds": 1.7873334884643555
+              },
+              {
+                "package": "p05",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 1.923496961593628,
+                "endSeconds": 2.1738874912261963
+              },
+              {
+                "package": "p13",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 1.9235169887542725,
+                "endSeconds": 2.1737849712371826
+              },
+              {
+                "package": "p06",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 2.3340752124786377,
+                "endSeconds": 2.5843257904052734
+              },
+              {
+                "package": "p14",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 2.3341379165649414,
+                "endSeconds": 2.584333658218384
+              },
+              {
+                "package": "p07",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 2.753267288208008,
+                "endSeconds": 3.0037436485290527
+              },
+              {
+                "package": "p15",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 2.756545305252075,
+                "endSeconds": 3.0068321228027344
+              },
+              {
+                "package": "p08",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 3.124127149581909,
+                "endSeconds": 3.374861478805542
+              },
+              {
+                "package": "p16",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 3.1281046867370605,
+                "endSeconds": 3.3790438175201416
+              }
+            ]
+          }
+        ],
+        "summary": {
+          "samples": 1,
+          "excluded": 0,
+          "wallSeconds": {
+            "median": 3.437456293,
+            "min": 3.437456293,
+            "max": 3.437456293,
+            "samples": 1
+          },
+          "firstTaskStartSeconds": {
+            "median": 0.38077664375305176,
+            "min": 0.38077664375305176,
+            "max": 0.38077664375305176,
+            "samples": 1
+          }
+        }
+      }
+    ],
+    "toolVersions": {
+      "@changesets/cli": "3.0.1",
+      "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "dispat": "dispat dev (linux_arm64)",
+      "dispat-binary-id": "",
+      "dispat-source-revision": "",
+      "lerna": "10.0.1",
+      "llvmexperiment-binary-sha256": "719985e31a7e9bbcf34a507567b47bdde2dfb6103e23e798a4d6219f28401918",
+      "llvmexperiment-protocol": "mode-cells/v1-held-tasks",
+      "node": "v22.24.0",
+      "nx": "23.1.2"
+    },
+    "binaryId": "",
+    "binarySha256": "726a0086739833ad035308ab2431cb96f072bc0e63396f5e7c420f5fc64b6ce2"
+  }
+}

@@ -56,6 +56,7 @@ type verdict struct {
 	Plan                 *verdictPlan      `json:"plan"`
 	LLVM                 *LLVMBuild        `json:"llvm"`
 	LinuxKernel          *LinuxKernelBuild `json:"linuxKernel"`
+	Modes                *ModesResult      `json:"modes"`
 	ExecutionMeasurement json.RawMessage   `json:"executionMeasurement"`
 }
 
@@ -155,6 +156,12 @@ func readCell(dir, id string) (*Cell, error) {
 	if err := validateLinuxKernel(v.LinuxKernel); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	if (v.Modes != nil) != (v.Experiment == modesExperimentName) || v.Modes != nil && (v.LLVM != nil || v.LinuxKernel != nil) {
+		return nil, fmt.Errorf("%s: a mode experiment requires its own modes result and no build result", path)
+	}
+	if err := validateModes(v.Modes, v.Tool, v.Passed); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
 	if len(v.ExecutionMeasurement) != 0 {
 		if err := executionmeasurement.Validate(v.ExecutionMeasurement); err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
@@ -171,7 +178,7 @@ func readCell(dir, id string) (*Cell, error) {
 		ID: id, Experiment: v.Experiment, Scenario: v.Scenario, Tool: v.Tool,
 		Dispat: version, Platform: platform,
 		Steps: v.Steps, Checks: v.Checks, Passed: v.Passed, Recovery: v.Recovery,
-		Timing: v.Timing, Plan: newPlan(v.Plan), LLVM: v.LLVM, LinuxKernel: v.LinuxKernel,
+		Timing: v.Timing, Plan: newPlan(v.Plan), LLVM: v.LLVM, LinuxKernel: v.LinuxKernel, Modes: v.Modes,
 		ExecutionMeasurement: v.ExecutionMeasurement,
 	}
 	last, err := readLastObservation(filepath.Join(dir, id, "observations.jsonl"))
@@ -319,11 +326,17 @@ func held(checks []Check) int {
 func holding(cells []Cell) int {
 	n := 0
 	for _, cell := range cells {
-		if cell.LLVM == nil && cell.LinuxKernel == nil && cell.Passed {
+		if !isBuildOrModeCell(cell) && cell.Passed {
 			n++
 		}
 	}
 	return n
+}
+
+// isBuildOrModeCell is a cell of the build or mode campaigns, which the
+// release experiments' table and holding count leave to their own tables.
+func isBuildOrModeCell(cell Cell) bool {
+	return cell.LLVM != nil || cell.LinuxKernel != nil || cell.Modes != nil
 }
 
 // or is the fallback for a field that is legitimately empty.
@@ -388,6 +401,9 @@ func counted(n int, noun string) string {
 
 // outcomeOf is the cell's verdict as a phrase: what held, or what did not.
 func outcomeOf(cell Cell) string {
+	if cell.Modes != nil {
+		return modesOutcome(cell.Modes)
+	}
 	if cell.LinuxKernel != nil {
 		return buildOutcome(&cell.LinuxKernel.DistributedBuild)
 	}
@@ -442,7 +458,7 @@ func writeExperimentsMarkdown(w io.Writer, e Experiments) error {
 	fmt.Fprintln(out, "| cell | tool | dispat | steps | checks | catch-up | outcome | final state |")
 	fmt.Fprintln(out, "|---|---|---|---|---|---|---|---|")
 	for _, cell := range e.Cells {
-		if cell.LLVM != nil || cell.LinuxKernel != nil {
+		if isBuildOrModeCell(cell) {
 			continue
 		}
 		fmt.Fprintf(out, "| %s | %s | %s | `%s` | %d/%d | %s | %s | `%s` |\n",
@@ -453,6 +469,7 @@ func writeExperimentsMarkdown(w io.Writer, e Experiments) error {
 	writeTimingMarkdown(out, e)
 	writeLLVMMarkdown(out, e)
 	writeLinuxKernelMarkdown(out, e)
+	writeModesMarkdown(out, e)
 	writeMeasurementMarkdown(out, e)
 	return out.Flush()
 }
@@ -504,6 +521,10 @@ func writeExperimentsPlain(w io.Writer, e Experiments) error {
 		fmt.Fprintf(out, "  %s  %s\n", cell.Tool, strings.TrimSpace(cell.Dispat+" "+cell.Platform))
 		if cell.LLVM != nil {
 			fmt.Fprintf(out, "  LLVM: %s, %s, %s, %s\n", cell.LLVM.Profile, cell.LLVM.Mode, llvmSeconds(cell.LLVM), llvmOutcome(cell.LLVM))
+			continue
+		}
+		if cell.Modes != nil {
+			writeModesPlain(out, cell)
 			continue
 		}
 		if result := cell.LinuxKernel; result != nil {

@@ -1,0 +1,46 @@
+{
+  "experiment": "modes",
+  "tool": "lerna",
+  "scenario": "release",
+  "dispat": "dispat dev (linux_arm64)",
+  "steps": [],
+  "checks": [],
+  "passed": false,
+  "modes": {
+    "cell": {
+      "name": "release",
+      "shape": "chain",
+      "tasks": 6,
+      "buildHoldMilliseconds": 100,
+      "publishHoldMilliseconds": 100,
+      "signHoldMilliseconds": 0,
+      "release": true,
+      "publishGated": true,
+      "firstOnly": true,
+      "budget": 6,
+      "executors": 2,
+      "slotsPerExecutor": 1
+    },
+    "status": "unsupported",
+    "reason": "lerna has no distributed release executor that gates consumer builds on a provider's publication; no local substitute was run",
+    "repetitionsPlanned": 1,
+    "runTimeoutSeconds": 120,
+    "window": "before the executors start through the coordinator's exit and the harness's check that every held task left its record; excludes fixture preparation and executor shutdown",
+    "clock": "task start and end are wall-clock readings of the one host every process of the cell runs on; the window and log stamps are the harness's monotonic clock",
+    "modes": [],
+    "toolVersions": {
+      "@changesets/cli": "3.0.1",
+      "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "dispat": "dispat dev (linux_arm64)",
+      "dispat-binary-id": "",
+      "dispat-source-revision": "",
+      "lerna": "10.0.1",
+      "llvmexperiment-binary-sha256": "719985e31a7e9bbcf34a507567b47bdde2dfb6103e23e798a4d6219f28401918",
+      "llvmexperiment-protocol": "mode-cells/v1-held-tasks",
+      "node": "v22.24.0",
+      "nx": "23.1.2"
+    },
+    "binaryId": "",
+    "binarySha256": "726a0086739833ad035308ab2431cb96f072bc0e63396f5e7c420f5fc64b6ce2"
+  }
+}

@@ -1,0 +1,832 @@
+{
+  "experiment": "modes",
+  "tool": "dispat",
+  "scenario": "release",
+  "dispat": "dispat dev (linux_arm64)",
+  "steps": [
+    {
+      "step": "compilation-r1",
+      "exit": 0,
+      "seconds": 6.242324461
+    },
+    {
+      "step": "interpretation-r1",
+      "exit": 0,
+      "seconds": 8.982283755
+    },
+    {
+      "step": "hybrid-r1",
+      "exit": 0,
+      "seconds": 6.681438962
+    }
+  ],
+  "checks": [
+    {
+      "check": "compilation: all 1 repetitions completed, every task left one record and every build ran on a named executor",
+      "ok": true
+    },
+    {
+      "check": "interpretation: all 1 repetitions completed, every task left one record and every build ran on a named executor",
+      "ok": true
+    },
+    {
+      "check": "hybrid: all 1 repetitions completed, every task left one record and every build ran on a named executor",
+      "ok": true
+    },
+    {
+      "check": "every run of every mode fixed the same plan digest",
+      "ok": true
+    },
+    {
+      "check": "hybrid carried no effect command bytes to the executors",
+      "ok": true
+    },
+    {
+      "check": "every publication followed its own build and every consumer build followed its provider's publication",
+      "ok": true
+    },
+    {
+      "check": "every first-only sign step ran on the orchestrator",
+      "ok": true
+    }
+  ],
+  "passed": true,
+  "modes": {
+    "cell": {
+      "name": "release",
+      "shape": "chain",
+      "tasks": 6,
+      "buildHoldMilliseconds": 100,
+      "publishHoldMilliseconds": 100,
+      "signHoldMilliseconds": 0,
+      "release": true,
+      "publishGated": true,
+      "firstOnly": true,
+      "budget": 6,
+      "executors": 2,
+      "slotsPerExecutor": 1
+    },
+    "status": "completed",
+    "repetitionsPlanned": 1,
+    "runTimeoutSeconds": 120,
+    "window": "before the executors start through the coordinator's exit and the harness's check that every held task left its record; excludes fixture preparation and executor shutdown",
+    "clock": "task start and end are wall-clock readings of the one host every process of the cell runs on; the window and log stamps are the harness's monotonic clock",
+    "modes": [
+      {
+        "mode": "compilation",
+        "runs": [
+          {
+            "repetition": 1,
+            "status": "completed",
+            "exit": 0,
+            "evidence": "runs/compilation-r1",
+            "wallSeconds": 6.242324461,
+            "firstTaskStartSeconds": 1.9223175048828125,
+            "executorsReadySeconds": 1.097775,
+            "hopSeconds": [
+              0.1514453887939453,
+              0.24104070663452148,
+              0.17012429237365723,
+              0.2088794708251953,
+              0.18604397773742676
+            ],
+            "planDigest": "cc333ce100f0c8a3b7b462e300268afadf7d6f0a86d5c9f4c83a15065955a160",
+            "counts": {
+              "gitProcesses": {
+                "coordinator": 4988,
+                "modes-node-1": 777,
+                "modes-node-2": 1774
+              },
+              "gitProcessesPerTask": {
+                "coordinator": 277.1111111111111,
+                "modes-node-1": 43.166666666666664,
+                "modes-node-2": 98.55555555555556
+              },
+              "refsCreated": {
+                "dispat-graph": 1,
+                "dispat-ledger": 1,
+                "dispat-output": 6,
+                "dispat-pending": 6,
+                "dispat-slot": 2,
+                "dispat-task": 23
+              },
+              "plansComputed": {
+                "coordinator": 1,
+                "modes-node-1": 0,
+                "modes-node-2": 0
+              },
+              "effectCommandBytes": 306,
+              "executorOwnedTasks": 17,
+              "interpretedSegmentTasks": 0
+            },
+            "tasks": [
+              {
+                "package": "p06",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.2638607025146484,
+                "endSeconds": 1.263878583908081
+              },
+              {
+                "package": "p01",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.56709623336792,
+                "endSeconds": 1.567112922668457
+              },
+              {
+                "package": "p05",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.77748703956604,
+                "endSeconds": 1.7775013446807861
+              },
+              {
+                "package": "p01",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 1.9223175048828125,
+                "endSeconds": 2.0238540172576904
+              },
+              {
+                "package": "p03",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.161734104156494,
+                "endSeconds": 2.161747932434082
+              },
+              {
+                "package": "p04",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.4666976928710938,
+                "endSeconds": 2.4667129516601562
+              },
+              {
+                "package": "p02",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.7678468227386475,
+                "endSeconds": 2.7678635120391846
+              },
+              {
+                "package": "p01",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 3.0856106281280518,
+                "endSeconds": 3.18666410446167
+              },
+              {
+                "package": "p02",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 3.3381094932556152,
+                "endSeconds": 3.4423060417175293
+              },
+              {
+                "package": "p02",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 3.609375238418579,
+                "endSeconds": 3.7117044925689697
+              },
+              {
+                "package": "p03",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 3.952745199203491,
+                "endSeconds": 4.0559539794921875
+              },
+              {
+                "package": "p03",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 4.246058940887451,
+                "endSeconds": 4.3463945388793945
+              },
+              {
+                "package": "p04",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 4.516518831253052,
+                "endSeconds": 4.620846509933472
+              },
+              {
+                "package": "p04",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 4.837812662124634,
+                "endSeconds": 4.938225269317627
+              },
+              {
+                "package": "p05",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 5.147104740142822,
+                "endSeconds": 5.251455783843994
+              },
+              {
+                "package": "p05",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 5.440990686416626,
+                "endSeconds": 5.541255950927734
+              },
+              {
+                "package": "p06",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 5.727299928665161,
+                "endSeconds": 5.8275651931762695
+              },
+              {
+                "package": "p06",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 6.05378794670105,
+                "endSeconds": 6.154091119766235
+              }
+            ]
+          }
+        ],
+        "summary": {
+          "samples": 1,
+          "excluded": 0,
+          "wallSeconds": {
+            "median": 6.242324461,
+            "min": 6.242324461,
+            "max": 6.242324461,
+            "samples": 1
+          },
+          "firstTaskStartSeconds": {
+            "median": 1.9223175048828125,
+            "min": 1.9223175048828125,
+            "max": 1.9223175048828125,
+            "samples": 1
+          },
+          "executorsReadySeconds": {
+            "median": 1.097775,
+            "min": 1.097775,
+            "max": 1.097775,
+            "samples": 1
+          },
+          "hopSeconds": {
+            "median": 0.18604397773742676,
+            "min": 0.1514453887939453,
+            "max": 0.24104070663452148,
+            "samples": 5
+          },
+          "coordinatorGitPerTask": {
+            "median": 277.1111111111111,
+            "min": 277.1111111111111,
+            "max": 277.1111111111111,
+            "samples": 1
+          },
+          "executorGitPerTask": {
+            "median": 70.86111111111111,
+            "min": 70.86111111111111,
+            "max": 70.86111111111111,
+            "samples": 1
+          },
+          "refsCreated": {
+            "median": 39,
+            "min": 39,
+            "max": 39,
+            "samples": 1
+          },
+          "coordinatorPlans": {
+            "median": 1,
+            "min": 1,
+            "max": 1,
+            "samples": 1
+          },
+          "executorPlans": {
+            "median": 0,
+            "min": 0,
+            "max": 0,
+            "samples": 1
+          },
+          "effectCommandBytes": {
+            "median": 306,
+            "min": 306,
+            "max": 306,
+            "samples": 1
+          },
+          "interpretedSegmentTasks": {
+            "median": 0,
+            "min": 0,
+            "max": 0,
+            "samples": 1
+          }
+        }
+      },
+      {
+        "mode": "interpretation",
+        "runs": [
+          {
+            "repetition": 1,
+            "status": "completed",
+            "exit": 0,
+            "evidence": "runs/interpretation-r1",
+            "wallSeconds": 8.982283755,
+            "firstTaskStartSeconds": 4.678094387054443,
+            "executorsReadySeconds": 1.076728,
+            "hopSeconds": [
+              0.2900254726409912,
+              0.5086827278137207,
+              0.3075442314147949,
+              0.4838449954986572,
+              0.34113407135009766
+            ],
+            "planDigest": "cc333ce100f0c8a3b7b462e300268afadf7d6f0a86d5c9f4c83a15065955a160",
+            "counts": {
+              "gitProcesses": {
+                "coordinator": 5333,
+                "modes-node-1": 4144,
+                "modes-node-2": 4257
+              },
+              "gitProcessesPerTask": {
+                "coordinator": 296.27777777777777,
+                "modes-node-1": 230.22222222222223,
+                "modes-node-2": 236.5
+              },
+              "refsCreated": {
+                "dispat-completed": 6,
+                "dispat-graph": 1,
+                "dispat-ledger": 1,
+                "dispat-pending": 6,
+                "dispat-slot": 2,
+                "dispat-task": 23
+              },
+              "plansComputed": {
+                "coordinator": 2,
+                "modes-node-1": 3,
+                "modes-node-2": 3
+              },
+              "effectCommandBytes": 306,
+              "executorOwnedTasks": 17,
+              "interpretedSegmentTasks": 0
+            },
+            "tasks": [
+              {
+                "package": "p06",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.2638399600982666,
+                "endSeconds": 1.2638537883758545
+              },
+              {
+                "package": "p01",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.6009256839752197,
+                "endSeconds": 1.6009395122528076
+              },
+              {
+                "package": "p05",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.7809476852416992,
+                "endSeconds": 1.7809624671936035
+              },
+              {
+                "package": "p03",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.0689737796783447,
+                "endSeconds": 2.068988561630249
+              },
+              {
+                "package": "p02",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.3808083534240723,
+                "endSeconds": 2.3808228969573975
+              },
+              {
+                "package": "p04",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.784853935241699,
+                "endSeconds": 2.7848687171936035
+              },
+              {
+                "package": "p01",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 4.678094387054443,
+                "endSeconds": 4.78241229057312
+              },
+              {
+                "package": "p01",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 4.960511684417725,
+                "endSeconds": 5.060882091522217
+              },
+              {
+                "package": "p02",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 5.350907564163208,
+                "endSeconds": 5.4524335861206055
+              },
+              {
+                "package": "p02",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 5.621543645858765,
+                "endSeconds": 5.721881628036499
+              },
+              {
+                "package": "p03",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 6.23056435585022,
+                "endSeconds": 6.330834865570068
+              },
+              {
+                "package": "p03",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 6.5125412940979,
+                "endSeconds": 6.612799644470215
+              },
+              {
+                "package": "p04",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 6.92034387588501,
+                "endSeconds": 7.0206215381622314
+              },
+              {
+                "package": "p04",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 7.1963043212890625,
+                "endSeconds": 7.296653747558594
+              },
+              {
+                "package": "p05",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 7.780498743057251,
+                "endSeconds": 7.880898714065552
+              },
+              {
+                "package": "p05",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 8.065412759780884,
+                "endSeconds": 8.165775775909424
+              },
+              {
+                "package": "p06",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 8.506909847259521,
+                "endSeconds": 8.607216835021973
+              },
+              {
+                "package": "p06",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 8.803762912750244,
+                "endSeconds": 8.904057741165161
+              }
+            ]
+          }
+        ],
+        "summary": {
+          "samples": 1,
+          "excluded": 0,
+          "wallSeconds": {
+            "median": 8.982283755,
+            "min": 8.982283755,
+            "max": 8.982283755,
+            "samples": 1
+          },
+          "firstTaskStartSeconds": {
+            "median": 4.678094387054443,
+            "min": 4.678094387054443,
+            "max": 4.678094387054443,
+            "samples": 1
+          },
+          "executorsReadySeconds": {
+            "median": 1.076728,
+            "min": 1.076728,
+            "max": 1.076728,
+            "samples": 1
+          },
+          "hopSeconds": {
+            "median": 0.34113407135009766,
+            "min": 0.2900254726409912,
+            "max": 0.5086827278137207,
+            "samples": 5
+          },
+          "coordinatorGitPerTask": {
+            "median": 296.27777777777777,
+            "min": 296.27777777777777,
+            "max": 296.27777777777777,
+            "samples": 1
+          },
+          "executorGitPerTask": {
+            "median": 233.36111111111111,
+            "min": 233.36111111111111,
+            "max": 233.36111111111111,
+            "samples": 1
+          },
+          "refsCreated": {
+            "median": 39,
+            "min": 39,
+            "max": 39,
+            "samples": 1
+          },
+          "coordinatorPlans": {
+            "median": 2,
+            "min": 2,
+            "max": 2,
+            "samples": 1
+          },
+          "executorPlans": {
+            "median": 6,
+            "min": 6,
+            "max": 6,
+            "samples": 1
+          },
+          "effectCommandBytes": {
+            "median": 306,
+            "min": 306,
+            "max": 306,
+            "samples": 1
+          },
+          "interpretedSegmentTasks": {
+            "median": 0,
+            "min": 0,
+            "max": 0,
+            "samples": 1
+          }
+        }
+      },
+      {
+        "mode": "hybrid",
+        "runs": [
+          {
+            "repetition": 1,
+            "status": "completed",
+            "exit": 0,
+            "evidence": "runs/hybrid-r1",
+            "wallSeconds": 6.681438962,
+            "firstTaskStartSeconds": 2.6969923973083496,
+            "executorsReadySeconds": 1.088328,
+            "hopSeconds": [
+              0.23187255859375,
+              0.2875223159790039,
+              0.3769526481628418,
+              0.29392290115356445,
+              0.38564062118530273
+            ],
+            "planDigest": "cc333ce100f0c8a3b7b462e300268afadf7d6f0a86d5c9f4c83a15065955a160",
+            "counts": {
+              "gitProcesses": {
+                "coordinator": 4919,
+                "modes-node-1": 1634,
+                "modes-node-2": 1774
+              },
+              "gitProcessesPerTask": {
+                "coordinator": 273.27777777777777,
+                "modes-node-1": 90.77777777777777,
+                "modes-node-2": 98.55555555555556
+              },
+              "refsCreated": {
+                "dispat-graph": 1,
+                "dispat-ledger": 1,
+                "dispat-output": 6,
+                "dispat-pending": 6,
+                "dispat-slot": 2,
+                "dispat-task": 23
+              },
+              "plansComputed": {
+                "coordinator": 1,
+                "modes-node-1": 0,
+                "modes-node-2": 0
+              },
+              "effectCommandBytes": 0,
+              "executorOwnedTasks": 17,
+              "interpretedSegmentTasks": 17
+            },
+            "tasks": [
+              {
+                "package": "p06",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.2641847133636475,
+                "endSeconds": 1.2642180919647217
+              },
+              {
+                "package": "p05",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.5781216621398926,
+                "endSeconds": 1.5781364440917969
+              },
+              {
+                "package": "p01",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.864870548248291,
+                "endSeconds": 1.8648827075958252
+              },
+              {
+                "package": "p03",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.0719306468963623,
+                "endSeconds": 2.071946620941162
+              },
+              {
+                "package": "p04",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.3615565299987793,
+                "endSeconds": 2.361572504043579
+              },
+              {
+                "package": "p01",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 2.6969923973083496,
+                "endSeconds": 2.7975566387176514
+              },
+              {
+                "package": "p02",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.704273223876953,
+                "endSeconds": 2.7042882442474365
+              },
+              {
+                "package": "p01",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 3.0310959815979004,
+                "endSeconds": 3.131425380706787
+              },
+              {
+                "package": "p02",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 3.363297939300537,
+                "endSeconds": 3.463622808456421
+              },
+              {
+                "package": "p02",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 3.634063720703125,
+                "endSeconds": 3.734204053878784
+              },
+              {
+                "package": "p03",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 4.021726369857788,
+                "endSeconds": 4.122042417526245
+              },
+              {
+                "package": "p03",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 4.301687479019165,
+                "endSeconds": 4.4018166065216064
+              },
+              {
+                "package": "p04",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 4.778769254684448,
+                "endSeconds": 4.879096984863281
+              },
+              {
+                "package": "p04",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 5.059324026107788,
+                "endSeconds": 5.163638353347778
+              },
+              {
+                "package": "p05",
+                "kind": "build",
+                "node": "modes-node-1",
+                "startSeconds": 5.457561254501343,
+                "endSeconds": 5.557816743850708
+              },
+              {
+                "package": "p05",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 5.73284125328064,
+                "endSeconds": 5.83296799659729
+              },
+              {
+                "package": "p06",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 6.218608617782593,
+                "endSeconds": 6.318881273269653
+              },
+              {
+                "package": "p06",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 6.500138998031616,
+                "endSeconds": 6.6003992557525635
+              }
+            ]
+          }
+        ],
+        "summary": {
+          "samples": 1,
+          "excluded": 0,
+          "wallSeconds": {
+            "median": 6.681438962,
+            "min": 6.681438962,
+            "max": 6.681438962,
+            "samples": 1
+          },
+          "firstTaskStartSeconds": {
+            "median": 2.6969923973083496,
+            "min": 2.6969923973083496,
+            "max": 2.6969923973083496,
+            "samples": 1
+          },
+          "executorsReadySeconds": {
+            "median": 1.088328,
+            "min": 1.088328,
+            "max": 1.088328,
+            "samples": 1
+          },
+          "hopSeconds": {
+            "median": 0.29392290115356445,
+            "min": 0.23187255859375,
+            "max": 0.38564062118530273,
+            "samples": 5
+          },
+          "coordinatorGitPerTask": {
+            "median": 273.27777777777777,
+            "min": 273.27777777777777,
+            "max": 273.27777777777777,
+            "samples": 1
+          },
+          "executorGitPerTask": {
+            "median": 94.66666666666666,
+            "min": 94.66666666666666,
+            "max": 94.66666666666666,
+            "samples": 1
+          },
+          "refsCreated": {
+            "median": 39,
+            "min": 39,
+            "max": 39,
+            "samples": 1
+          },
+          "coordinatorPlans": {
+            "median": 1,
+            "min": 1,
+            "max": 1,
+            "samples": 1
+          },
+          "executorPlans": {
+            "median": 0,
+            "min": 0,
+            "max": 0,
+            "samples": 1
+          },
+          "effectCommandBytes": {
+            "median": 0,
+            "min": 0,
+            "max": 0,
+            "samples": 1
+          },
+          "interpretedSegmentTasks": {
+            "median": 17,
+            "min": 17,
+            "max": 17,
+            "samples": 1
+          }
+        }
+      }
+    ],
+    "toolVersions": {
+      "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "dispat": "dispat dev (linux_arm64)",
+      "dispat-binary-id": "",
+      "dispat-source-revision": "",
+      "llvmexperiment-binary-sha256": "f9ab97633dc0c5f13308e31ee4c0def70eb27d071c4aeaf3a2bd896f8a936fe3",
+      "llvmexperiment-protocol": "mode-cells/v1-held-tasks",
+      "node": "v22.24.0"
+    },
+    "binaryId": "",
+    "binarySha256": "726a0086739833ad035308ab2431cb96f072bc0e63396f5e7c420f5fc64b6ce2"
+  }
+}

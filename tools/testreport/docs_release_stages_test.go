@@ -18,6 +18,13 @@ const (
 	docsReleaseDownloadStage        = "download"
 	docsReleaseExperimentStage      = "experiment"
 	docsReleaseMeasureStage         = "measure"
+	docsReleaseModesStage           = "modes"
+	docsReleaseModeExperiments      = "mode-experiments"
+	docsReleaseModeCampaign         = "dispat exec mode-experiments --for pkg:experiments --in pkg:experiments"
+	docsReleaseModeOutput           = "REPORT_MODE_EXPERIMENTS="
+	docsReleaseModeOutputReference  = "${DISPAT_OUTPUT_REPORT_MODE_EXPERIMENTS:-}"
+	docsReleaseRepetitionsSetting   = "EXPERIMENTS_BUILD_REPETITIONS"
+	docsReleaseModeRepetitions      = "EXPERIMENTS_MODES_REPETITIONS"
 	docsReleaseReportStage          = "report"
 	docsReleaseBeforeBuildHook      = "beforeBuild"
 	docsReleaseSizesScript          = "binary-sizes"
@@ -50,7 +57,7 @@ const (
 
 // docsReleaseCellExclusions are the build experiments' cell prefixes the
 // release's record cache leaves out.
-var docsReleaseCellExclusions = []string{"!coverage/experiments/llvm-*", "!coverage/experiments/linux-kernel-*"}
+var docsReleaseCellExclusions = []string{"!coverage/experiments/llvm-*", "!coverage/experiments/linux-kernel-*", "!coverage/experiments/modes-*"}
 
 // docsReleaseRetiredCommands are the spellings of the cross-run campaign
 // selection and import this release no longer has.
@@ -120,7 +127,8 @@ func TestDocsReleaseMeasuresBuildExperimentsInItsOwnStage(t *testing.T) {
 		before        []string
 	}{
 		{docsReleaseDownloadStage, docsReleaseSizesScript, []string{docsReleaseBuildStage}},
-		{docsReleaseExperimentStage, docsReleaseExperimentsScript, []string{docsReleaseMeasureStage}},
+		{docsReleaseExperimentStage, docsReleaseExperimentsScript, []string{docsReleaseModesStage}},
+		{docsReleaseModesStage, docsReleaseModeExperiments, []string{docsReleaseMeasureStage}},
 		{docsReleaseMeasureStage, docsReleaseBuildExperiments, []string{docsReleaseReportStage}},
 		{docsReleaseReportStage, docsReleaseReportScript, []string{docsReleaseBuildStage}},
 	} {
@@ -132,7 +140,7 @@ func TestDocsReleaseMeasuresBuildExperimentsInItsOwnStage(t *testing.T) {
 	}
 	download := decodeDocsReleaseStage(t, config, docsReleaseDownloadStage)
 	parallel := decodeDocsReleaseNames(t, download.Parallel)
-	for _, name := range []string{docsReleaseExperimentStage, docsReleaseMeasureStage, docsReleaseReportStage} {
+	for _, name := range []string{docsReleaseExperimentStage, docsReleaseModesStage, docsReleaseMeasureStage, docsReleaseReportStage} {
 		if !slices.Contains(parallel, name) {
 			t.Errorf(docsReleaseParallelErrorFormat, docsReleaseDownloadStage, name, parallel)
 		}
@@ -143,6 +151,13 @@ func TestDocsReleaseMeasuresBuildExperimentsInItsOwnStage(t *testing.T) {
 	}
 	if !strings.Contains(config.Scripts[docsReleaseBuildStage], docsReleaseBuildOutputReference) {
 		t.Error("the site build must check the report for the build experiments' cells")
+	}
+	modes := config.Scripts[docsReleaseModeExperiments]
+	if !strings.Contains(modes, docsReleaseModeCampaign) || !strings.Contains(modes, docsReleaseModeOutput) {
+		t.Error("the mode experiments stage must run the harness's campaign and export the cells it recorded")
+	}
+	if !strings.Contains(config.Scripts[docsReleaseBuildStage], docsReleaseModeOutputReference) {
+		t.Error("the site build must check the report for the mode experiments' cells")
 	}
 	for name, script := range config.Scripts {
 		for _, retired := range docsReleaseRetiredCommands {
@@ -164,6 +179,11 @@ func TestDocsReleaseBuildExperimentSettingsFitTheRunner(t *testing.T) {
 	timeout, err := time.ParseDuration(settings[docsReleaseTimeoutSetting])
 	if err != nil || timeout <= 0 || timeout > docsReleaseMaximumCellDuration {
 		t.Errorf(docsReleaseSettingErrorFormat, docsReleaseTimeoutSetting, settings[docsReleaseTimeoutSetting], "a positive duration of at most an hour")
+	}
+	for _, name := range []string{docsReleaseRepetitionsSetting, docsReleaseModeRepetitions} {
+		if repetitions, err := strconv.Atoi(settings[name]); err != nil || repetitions < 1 {
+			t.Errorf(docsReleaseSettingErrorFormat, name, settings[name], "a positive repetition count")
+		}
 	}
 	jobs, jobsErr := strconv.Atoi(settings[docsReleaseJobsSetting])
 	cpus, cpusErr := strconv.Atoi(settings[docsReleaseCPUsSetting])

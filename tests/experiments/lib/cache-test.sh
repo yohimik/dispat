@@ -30,6 +30,10 @@ printf '{"passed":false}\n' > "$work/orphan-dispat/verdict.json"
 experiment_cache_valid "$work" image-a "$expected" && { echo 'failed dispat accepted' >&2; exit 1; }
 printf '{"passed":true}\n' > "$work/orphan-dispat/verdict.json"
 
+make_cell modes-wide-dispat-0123 false
+make_cell llvm-smoke-hybrid-dispat-0123-r1 false
+experiment_cache_valid "$work" image-a "$expected" || { echo 'another campaign voided the reuse' >&2; exit 1; }
+
 make_cell stale-lerna false
 experiment_cache_valid "$work" image-a "$expected" && { echo 'extra cell accepted' >&2; exit 1; }
 echo 'experiment cache validation passed'

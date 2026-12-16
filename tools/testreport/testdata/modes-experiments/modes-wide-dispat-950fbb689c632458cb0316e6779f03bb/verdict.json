@@ -1,0 +1,76 @@
+{
+  "experiment": "modes",
+  "tool": "dispat",
+  "scenario": "wide",
+  "dispat": "dispat dev (linux_arm64)",
+  "steps": [
+    {
+      "step": "hybrid-r1",
+      "exit": 1,
+      "seconds": 0
+    }
+  ],
+  "checks": [
+    {
+      "check": "hybrid: all 1 repetitions completed, every task left one record and every build ran on a named executor",
+      "ok": false
+    },
+    {
+      "check": "every run of every mode fixed the same plan digest",
+      "ok": false
+    }
+  ],
+  "passed": false,
+  "modes": {
+    "cell": {
+      "name": "wide",
+      "shape": "independent",
+      "tasks": 16,
+      "buildHoldMilliseconds": 250,
+      "publishHoldMilliseconds": 0,
+      "signHoldMilliseconds": 0,
+      "release": false,
+      "publishGated": false,
+      "firstOnly": false,
+      "budget": 16,
+      "executors": 2,
+      "slotsPerExecutor": 1
+    },
+    "status": "failed",
+    "reason": "hybrid: all 1 repetitions completed, every task left one record and every build ran on a named executor; every run of every mode fixed the same plan digest",
+    "repetitionsPlanned": 1,
+    "runTimeoutSeconds": 3,
+    "window": "before the executors start through the coordinator's exit and the harness's check that every held task left its record; excludes fixture preparation and executor shutdown",
+    "clock": "task start and end are wall-clock readings of the one host every process of the cell runs on; the window and log stamps are the harness's monotonic clock",
+    "modes": [
+      {
+        "mode": "hybrid",
+        "runs": [
+          {
+            "repetition": 1,
+            "status": "timeout",
+            "reason": "dispat in /sessions/rcw-01dh4raoqeglwug5tg1bgsbf/scratch/exp/work/dispat-modes-3105614759/run/coordinator did not succeed: exit status 1",
+            "exit": 1,
+            "evidence": "runs/hybrid-r1",
+            "tasks": []
+          }
+        ],
+        "summary": {
+          "samples": 0,
+          "excluded": 1
+        }
+      }
+    ],
+    "toolVersions": {
+      "c++": "c++ (Ubuntu 11.4.0-1ubuntu1~22.04.3) 11.4.0",
+      "dispat": "dispat dev (linux_arm64)",
+      "dispat-binary-id": "",
+      "dispat-source-revision": "",
+      "llvmexperiment-binary-sha256": "719985e31a7e9bbcf34a507567b47bdde2dfb6103e23e798a4d6219f28401918",
+      "llvmexperiment-protocol": "mode-cells/v1-held-tasks",
+      "node": "v22.24.0"
+    },
+    "binaryId": "",
+    "binarySha256": "726a0086739833ad035308ab2431cb96f072bc0e63396f5e7c420f5fc64b6ce2"
+  }
+}

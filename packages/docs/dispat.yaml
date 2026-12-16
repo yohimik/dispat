@@ -36,12 +36,23 @@ dependencies:
 # defconfig kernels per cell, does not fit beside the LLVM one. The timeout
 # bounds one cell at about three times its expected length, so a stalled
 # cell fails the stage long before the job limit.
+#
+# One repetition of each build cell: a second round would add another hour.
+# The page states that count beside every LLVM figure, and a difference of a
+# few seconds between two four-minute builds is within one repetition's
+# noise, so it reads as a record rather than a ranking.
+#
+# The mode cells hold every task for a fixed time instead of compiling, so
+# each of their runs takes seconds: three repetitions of each mode, about
+# five minutes for the whole mode campaign on four vCPUs.
 env:
   EXPERIMENTS_BUILD_WORKLOAD: llvm
   EXPERIMENTS_BUILD_PROFILE: smoke
   EXPERIMENTS_BUILD_TIMEOUT: 40m
   EXPERIMENTS_BUILD_JOBS: "2"
   EXPERIMENTS_BUILD_CPUS: "4"
+  EXPERIMENTS_BUILD_REPETITIONS: "1"
+  EXPERIMENTS_MODES_REPETITIONS: "3"
 scripts:
   # The CI gate: the site's own Dockerfile, type-checked and no further, under
   # a buildx cache key of its own. The cli package runs the same shape from
@@ -207,6 +218,26 @@ scripts:
     echo "recorded $(printf '%s' "$cells" | wc -w | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD build cells"
     exit "$rc"
 
+  # The mode experiments: held-task fixtures under each of dispat's three
+  # distribution modes, beside Nx and Lerna where they have an equivalent,
+  # against the same published image as the other experiments. The cells
+  # land beside the other records and go out as an output of their own. A
+  # failed dispat mode cell fails the docs package once every cell is
+  # recorded.
+  mode-experiments: |
+    set -eu
+    ROOT=$(git rev-parse --show-toplevel)
+    EXPERIMENTS_DISPAT_VERSION=${DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION:?DISPAT_WORKSPACE_DISPAT_ALPINE_VERSION is required}
+    export EXPERIMENTS_DISPAT_VERSION
+    echo "running the mode experiments against yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
+    rc=0
+    dispat exec mode-experiments --for pkg:experiments --in pkg:experiments || rc=$?
+    cells=$(find "$ROOT/coverage/experiments" -mindepth 2 -maxdepth 2 -path "*/modes-*/verdict.json" \
+      | sed 's|/verdict\.json$||; s|.*/||' | sort | tr '\n' ' ')
+    echo "REPORT_MODE_EXPERIMENTS=$cells" >> "$DISPAT_OUTPUT"
+    echo "recorded $(printf '%s' "$cells" | wc -w | tr -d ' ') mode cells"
+    exit "$rc"
+
   # The release announcement, posted by this package because every link in it
   # leads into the site: the announce stage runs after deploy-docs, so the
   # pages a post points at are live before anybody reads the post, and a site
@@ -307,7 +338,7 @@ scripts:
   #
   # DOCS_BENCH_PACKAGES is the report stage's output read back: the modules
   # this release measured, which the build checks the report against
-  # package by package. DOCS_EXPERIMENTS is both experiment stages' cells,
+  # package by package. DOCS_EXPERIMENTS is the experiment stages' cells,
   # joined into one list, checked the same way. An empty value is what a run
   # with no such stage has, and the check stands down for it.
   build: |
@@ -332,7 +363,7 @@ scripts:
       DOCS_BINARY_SIZES_VERSION=${DISPAT_WORKSPACE_DISPAT_VERSION:?DISPAT_WORKSPACE_DISPAT_VERSION is required}
       DOCS_BINARY_SIZES_ARCHIVE=$DOCS_VERSION
     fi
-    set -- ${DISPAT_OUTPUT_REPORT_EXPERIMENTS:-} ${DISPAT_OUTPUT_REPORT_BUILD_EXPERIMENTS:-}
+    set -- ${DISPAT_OUTPUT_REPORT_EXPERIMENTS:-} ${DISPAT_OUTPUT_REPORT_BUILD_EXPERIMENTS:-} ${DISPAT_OUTPUT_REPORT_MODE_EXPERIMENTS:-}
     DOCS_EXPERIMENTS="$*"
     DOCS_REPORT_COMMIT=${GITHUB_SHA:-$(git rev-parse HEAD)}
     DOCS_BENCH_PACKAGES=${DISPAT_OUTPUT_REPORT_BENCHMARKS:-}
@@ -344,18 +375,19 @@ scripts:
 # the finalize phase's. The site deploy is the publish; the records follow at
 # the end of the run.
 #
-# Four stages of the package's own feed the site build, each placed before
+# Five stages of the package's own feed the site build, each placed before
 # what reads it and unordered with everything else. The binary sizes are a
 # download and read nothing the others write, so they run beside all of them.
-# The report reads every experiment record, so it follows both experiment
-# stages. The two experiment stages time builds and releases on this runner,
-# and a timed run sharing four vCPUs with another is part of what the other
-# measured, so they run one after the other; the release experiments go
-# first because they fail faster and a failed one ends the docs leg before an
-# hour of builds.
+# The report reads every experiment record, so it follows the three
+# experiment stages. Those time builds and releases on this runner, and a
+# timed run sharing four vCPUs with another is part of what the other
+# measured, so they run one after another; the release and mode experiments
+# go first because they fail faster and a failed one ends the docs leg before
+# an hour of builds.
 flow:
-  download: {script: binary-sizes, before: build, parallel: [experiment, measure, report], label: "Binary sizes"}
-  experiment: {script: experiments, before: measure, label: "Release experiments"}
+  download: {script: binary-sizes, before: build, parallel: [experiment, modes, measure, report], label: "Binary sizes"}
+  experiment: {script: experiments, before: modes, label: "Release experiments"}
+  modes: {script: mode-experiments, before: measure, label: "Mode experiments"}
   measure: {script: build-experiments, before: report, label: "Build experiments"}
   report: {script: test-report, before: build, label: "Test report"}
   build: build

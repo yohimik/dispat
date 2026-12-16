@@ -204,6 +204,7 @@ type Cell struct {
 	Plan                 *Plan             `json:"plan,omitempty"`
 	LLVM                 *LLVMBuild        `json:"llvm,omitempty"`
 	LinuxKernel          *LinuxKernelBuild `json:"linuxKernel,omitempty"`
+	Modes                *ModesResult      `json:"modes,omitempty"`
 	ExecutionMeasurement json.RawMessage   `json:"executionMeasurement,omitempty"`
 }
 

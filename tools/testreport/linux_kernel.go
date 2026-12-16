@@ -116,21 +116,22 @@ func isKernelBackend(backend string) bool {
 }
 
 func writeLinuxKernelMarkdown(out *bufio.Writer, campaign Experiments) {
-	printed := false
+	tools, results := []string{}, []*DistributedBuild{}
 	for _, cell := range campaign.Cells {
 		if cell.LinuxKernel == nil {
 			continue
 		}
-		if !printed {
-			fmt.Fprintln(out, "\n| Linux kernel distributed build | version | profile / configuration | mode | result | elapsed | executors × make jobs | targets | omissions | source | campaign Dispat binary |")
-			fmt.Fprintln(out, "|---|---|---|---|---|---|---|---|---|---|---|")
-			printed = true
+		if len(results) == 0 {
+			fmt.Fprintln(out, "\n| Linux kernel distributed build | version | profile / configuration | mode | repetition | result | elapsed | executors × make jobs | targets | omissions | source | campaign Dispat binary |")
+			fmt.Fprintln(out, "|---|---|---|---|---|---|---|---|---|---|---|---|")
 		}
 		result := cell.LinuxKernel
-		fmt.Fprintf(out, "| %s | %s | %s / %s | %s | %s | %s | %d × %d | %s | %s | %s | %s |\n",
+		tools, results = append(tools, cell.Tool), append(results, &result.DistributedBuild)
+		fmt.Fprintf(out, "| %s | %s | %s / %s | %s | %d | %s | %s | %d × %d | %s | %s | %s | %s |\n",
 			escapePipes(cell.Tool), result.KernelVersion, escapePipes(result.Profile), escapePipes(result.Configuration),
-			escapePipes(result.Mode), escapePipes(buildOutcome(&result.DistributedBuild)), buildSeconds(&result.DistributedBuild),
-			result.ExecutorCount, result.JobsPerExecutor, escapePipes(strings.Join(result.BuildTargets, ", ")),
+			escapePipes(buildModeLabel(result.Mode)), buildRepetition(&result.DistributedBuild), escapePipes(buildOutcome(&result.DistributedBuild)),
+			buildSeconds(&result.DistributedBuild), result.ExecutorCount, result.JobsPerExecutor, escapePipes(strings.Join(result.BuildTargets, ", ")),
 			escapePipes(strings.Join(result.Omissions, "; ")), result.SourceRevision, escapePipes(result.BinaryID))
 	}
+	writeBuildSummaryMarkdown(out, kernelWorkloadName, tools, results)
 }
