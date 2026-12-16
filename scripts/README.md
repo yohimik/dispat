@@ -64,7 +64,8 @@ generates a complete profile set across all packages.
 
 The release workflow has no manual inputs and has four stages. The plan only runs `dispat status --require-release`
 to decide whether anything needs releasing. Two job definitions then run in parallel: a test matrix containing
-unit, integration, race, checks and candidate experiments, and the announcement credential check. `Run dispat`
+unit, integration, race, checks and two candidate lanes, the release experiments and the mode experiments, and the
+announcement credential check. `Run dispat`
 requires both to succeed before publication, followed by post-release installation checks. Every job runs on a
 GitHub-hosted runner. The LLVM build experiments run inside `Run dispat`, as a stage of the docs package.
 
@@ -89,7 +90,13 @@ the full coverage denominator and commit stamps, including prereleases whose cov
 the measured Go modules retain both coverage minimums and the freshness gate before publishing.
 
 The experiments entry runs `dispat exec experiments --for pkg:experiments --in pkg:experiments` against the checkout's
-binary. It retains its own candidate records and identity rather than a coverage fragment. `Run dispat` classifies
+binary. It retains its own candidate records and identity rather than a coverage fragment. The `modes` lane runs
+`dispat exec candidate-modes --for pkg:experiments --in pkg:experiments`, the mode campaign on the same candidate, on a
+runner of its own, and keeps its records, identity, cell list and image description as the
+`candidate-mode-experiments-<run>-<attempt>` artifact. A failed dispat mode cell fails that lane and so blocks
+publication, as a failed release experiment does. The tests workflow runs the same script in the `mode-experiments`
+job beside its test lanes, when the CI window reaches dispat, tools or the experiments package, and its aggregate
+`Tests` job requires that job to succeed. `Run dispat` classifies
 the release's coverage requirements and selects exact full LLVM and kernel artifacts before publication. The docs
 hook separately measures the published image for the site.
 

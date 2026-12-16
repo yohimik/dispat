@@ -352,7 +352,9 @@ Run targeted tests while editing, then the full required gates before declaring 
 
 CI runs `dispat run test:unit`, `dispat run test:integration`, `dispat run test:race`, and `dispat run test:checks`
 in separate jobs. Each command uses the package's declared script and dispat's dependency scheduling. The release
-runs every job with `--since all` and combines their source-bound results only after all four succeed. Keep test
+runs every job with `--since all` and combines their source-bound results only after all four succeed. Beside them, the
+release runs the candidate release experiments and the candidate mode experiments in lanes of their own, and the tests
+workflow runs the mode experiments in a job of its own that its aggregate `Tests` job requires. Keep test
 outputs disjoint and retain the complete coverage and race inventories when changing these jobs.
 
 ### npm distribution

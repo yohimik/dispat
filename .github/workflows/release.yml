@@ -21,7 +21,10 @@ name: Release
 # release (including source-bound test evidence and coverage gates), and post release (does what
 # was released install). Publication requires every test lane to succeed.
 #
-# The matrix tests the checkout candidate in its own experiment lane.
+# The matrix tests the checkout candidate in two experiment lanes of its own:
+# the release experiments, and the mode campaign that records how dispat's
+# three distribution modes coordinate the same work. Each times its own runs
+# on a runner of its own, and either failing blocks publication.
 # The published-image experiments and the LLVM build experiments run inside
 # the production release, as stages of the docs package, against the image
 # the same run just published, so the figures the site ships are that run's
@@ -198,7 +201,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [unit, integration, race, checks, experiments]
+        lane: [unit, integration, race, checks, experiments, modes]
+        # The two lanes that measure the checkout candidate in Docker rather
+        # than run a test sweep: they skip the link bracket and the fragments.
+        include:
+          - lane: experiments
+            candidate: true
+          - lane: modes
+            candidate: true
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -234,14 +244,14 @@ jobs:
       # `link` and `unlink` are the scripts in services/dispat/dispat.yaml, so
       # the gate and the release cannot disagree about what the bracket is.
       - name: Link the workspace dependencies
-        if: matrix.lane != 'experiments'
+        if: ${{ !matrix.candidate }}
         run: dispat run link --since all -p dispat
 
       # Every test lane covers all packages, regardless of the release window.
       # The release candidate exercises the interpreted task graph on this
       # runner; the default mode is unchanged.
       - name: Run every package's ${{ matrix.lane }} tests
-        if: matrix.lane != 'experiments'
+        if: ${{ !matrix.candidate }}
         run: dispat run "test:${{ matrix.lane }}" --distribution-mode=interpretation --since all
 
       # always(): the redirects must not outlive the job whatever the suite
@@ -250,20 +260,20 @@ jobs:
       # replace directive, and the go.sum entries anything that reconciles the
       # workspace drops while the links are in place.
       - name: Unlink the workspace dependencies
-        if: always() && matrix.lane != 'experiments'
+        if: ${{ always() && !matrix.candidate }}
         run: |
           dispat run unlink --since all -p dispat
           dispat run verify-unlinked --since all -p dispat
 
       - name: Collect the ${{ matrix.lane }} test fragment
-        if: matrix.lane != 'experiments'
+        if: ${{ !matrix.candidate }}
         env:
           DISPAT_TEST_LANE: ${{ matrix.lane }}
           DISPAT_TEST_REQUIRE_ALL: 'true'
         run: dispat exec test-fragment-collect
 
       - name: Keep the ${{ matrix.lane }} test fragment
-        if: matrix.lane != 'experiments'
+        if: ${{ !matrix.candidate }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: test-fragment-${{ matrix.lane }}
@@ -279,27 +289,9 @@ jobs:
           EXPERIMENTS_RESULTS: ${{ runner.temp }}/candidate-experiments
         run: |
           set -eu
-          jq -n --arg source "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
-            --arg binary "$(sha256sum "$EXPERIMENTS_DISPAT_ARTIFACT" | cut -d ' ' -f1)" \
-            --arg identity "$EXPERIMENTS_DISPAT_ID" \
-            '{sourceRevision:$source,runId:$run,runAttempt:$attempt,binarySha256:$binary,binaryIdentity:$identity,platform:"linux/amd64"}' \
-            > "$RUNNER_TEMP/experiment-candidate.json"
+          dispat exec candidate-record --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-candidate.json"
           dispat exec cells --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-cells.txt"
           dispat exec experiments --for pkg:experiments --in pkg:experiments
-
-      # The mode cells on the same candidate, after the release experiments so
-      # no timed run shares the runner with another. They add about five
-      # minutes to this lane.
-      - name: Run candidate mode experiments
-        if: matrix.lane == 'experiments'
-        env:
-          EXPERIMENTS_DISPAT_ARTIFACT: ${{ runner.temp }}/dispat-fresh/dispat
-          EXPERIMENTS_DISPAT_ID: candidate.${{ github.sha }}.linux-amd64
-          EXPERIMENTS_RESULTS: ${{ runner.temp }}/candidate-experiments
-        run: |
-          set -eu
-          dispat exec mode-cells --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-mode-cells.txt"
-          dispat exec mode-experiments --for pkg:experiments --in pkg:experiments
 
       - name: Record the candidate experiment image
         if: always() && matrix.lane == 'experiments'
@@ -314,8 +306,32 @@ jobs:
             ${{ runner.temp }}/candidate-experiments
             ${{ runner.temp }}/experiment-candidate.json
             ${{ runner.temp }}/experiment-cells.txt
-            ${{ runner.temp }}/experiment-mode-cells.txt
             ${{ runner.temp }}/experiment-image.json
+          include-hidden-files: true
+          retention-days: 30
+          if-no-files-found: error
+
+      # The mode cells on the same candidate, on a runner of their own so no
+      # timed run shares it with the release experiments. The script keeps the
+      # identity record, the cell list and the image description beside the
+      # records, and exits non-zero when a dispat mode cell failed.
+      - name: Run candidate mode experiments
+        if: matrix.lane == 'modes'
+        env:
+          EXPERIMENTS_DISPAT_ARTIFACT: ${{ runner.temp }}/dispat-fresh/dispat
+          EXPERIMENTS_DISPAT_ID: candidate.${{ github.sha }}.linux-amd64
+          EXPERIMENTS_RESULTS: ${{ runner.temp }}/candidate-mode-experiments
+          EXPERIMENTS_EVIDENCE: ${{ runner.temp }}/candidate-mode-evidence
+        run: dispat exec candidate-modes --for pkg:experiments --in pkg:experiments
+
+      - name: Keep candidate mode experiment evidence
+        if: always() && matrix.lane == 'modes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: candidate-mode-experiments-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/candidate-mode-experiments
+            ${{ runner.temp }}/candidate-mode-evidence
           include-hidden-files: true
           retention-days: 30
           if-no-files-found: error

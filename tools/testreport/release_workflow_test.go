@@ -86,8 +86,19 @@ const (
 	releaseWorkflowRaceLane                      = "race"
 	releaseWorkflowChecksLane                    = "checks"
 	releaseWorkflowExperimentsLane               = "experiments"
-	releaseWorkflowNonExperimentCondition        = "matrix.lane != 'experiments'"
+	releaseWorkflowModesLane                     = "modes"
+	releaseWorkflowNonExperimentCondition        = "${{ !matrix.candidate }}"
+	releaseWorkflowCandidateExclusion            = "!matrix.candidate"
+	releaseWorkflowCandidateProperty             = "candidate"
+	releaseWorkflowLaneProperty                  = "lane"
 	releaseWorkflowExperimentCondition           = "matrix.lane == 'experiments'"
+	releaseWorkflowModesCondition                = "matrix.lane == 'modes'"
+	releaseWorkflowModesCommand                  = "dispat exec candidate-modes --for pkg:experiments --in pkg:experiments"
+	releaseWorkflowModeCampaignCommand           = "mode-experiments"
+	releaseWorkflowModesResultsPath              = "${{ runner.temp }}/candidate-mode-experiments"
+	releaseWorkflowModesEvidenceEnvironment      = "EXPERIMENTS_EVIDENCE"
+	releaseWorkflowModesEvidencePath             = "${{ runner.temp }}/candidate-mode-evidence"
+	releaseWorkflowModesArtifactName             = "candidate-mode-experiments-${{ github.run_id }}-${{ github.run_attempt }}"
 	releaseWorkflowMatrixTestCommand             = "dispat run \"test:${{ matrix.lane }}\""
 	releaseWorkflowFullSelectionOption           = "--since all"
 	releaseWorkflowFragmentCollectCommand        = "dispat exec test-fragment-collect"
@@ -137,14 +148,17 @@ const (
 	releaseWorkflowParallelDependencyErrorFormat = "%s must run independently after a successful release-existence check"
 	releaseWorkflowPrerequisitesErrorFormat      = "publication prerequisites = %v; the complete matrix and credential ping must gate release"
 	releaseWorkflowPublicationConditionError     = "publication must require a real release plan and preserve failed dependency status"
-	releaseWorkflowMatrixError                   = "unit, integration, race, checks and experiments must run independently without fail-fast or a serial matrix cap"
+	releaseWorkflowMatrixError                   = "unit, integration, race, checks, experiments and modes must run independently without fail-fast or a serial matrix cap, the last two marked as candidate lanes"
 	releaseWorkflowTestSweepError                = "the four test lanes must run complete interpreted sweeps while excluding experiments"
 	releaseWorkflowTestFragmentError             = "complete test fragments must follow successful test sweeps and exclude the experiment lane"
 	releaseWorkflowLinkIsolationError            = "workspace linking must exclude the experiment lane"
 	releaseWorkflowUnlinkIsolationError          = "workspace unlinking must run after test failures while excluding experiments"
 	releaseWorkflowExperimentBindingError        = "the required experiment lane must use this checkout binary and distinct candidate results"
 	releaseWorkflowExperimentArtifactError       = "candidate experiment evidence must be retained separately even when its run fails"
-	releaseWorkflowLaneStepsMissingError         = "the test matrix is missing a required sweep, fragment, experiment run or candidate artifact"
+	releaseWorkflowLaneStepsMissingError         = "the test matrix is missing a required sweep, fragment, experiment run, mode campaign or candidate artifact"
+	releaseWorkflowModesBindingError             = "the required mode lane must run the candidate mode campaign on this checkout binary with distinct results and evidence"
+	releaseWorkflowModesArtifactError            = "candidate mode evidence must be retained separately even when its run fails"
+	releaseWorkflowModesSerialError              = "the mode campaign must run in its own lane, never as a step of another"
 	releaseWorkflowPlanOutputError               = "the first stage must expose only whether anything needs releasing"
 	releaseWorkflowPlanExtraCommandError         = "the first stage must not run configured checks or campaign discovery"
 	releaseWorkflowPlanStatusStepError           = "release existence must be checked once without a conditional or ignored error"
@@ -192,7 +206,8 @@ type releaseWorkflowJob struct {
 		FailFast    *bool `yaml:"fail-fast"`
 		MaxParallel *int  `yaml:"max-parallel"`
 		Matrix      struct {
-			Lane []string `yaml:"lane"`
+			Lane    []string                 `yaml:"lane"`
+			Include []map[string]interface{} `yaml:"include"`
 		} `yaml:"matrix"`
 	} `yaml:"strategy"`
 }
@@ -299,12 +314,32 @@ func TestReleaseWorkflowRequiresParallelCompleteLanes(t *testing.T) {
 	}
 	lanes := jobs[releaseWorkflowMatrixJob]
 	if lanes.Strategy.FailFast == nil || *lanes.Strategy.FailFast ||
-		!slices.Equal(lanes.Strategy.Matrix.Lane, []string{releaseWorkflowUnitLane, releaseWorkflowIntegrationLane, releaseWorkflowRaceLane, releaseWorkflowChecksLane, releaseWorkflowExperimentsLane}) ||
+		!slices.Equal(lanes.Strategy.Matrix.Lane, []string{releaseWorkflowUnitLane, releaseWorkflowIntegrationLane, releaseWorkflowRaceLane, releaseWorkflowChecksLane, releaseWorkflowExperimentsLane, releaseWorkflowModesLane}) ||
+		!slices.Equal(releaseWorkflowCandidateLanes(lanes), []string{releaseWorkflowExperimentsLane, releaseWorkflowModesLane}) ||
 		(lanes.Strategy.MaxParallel != nil && *lanes.Strategy.MaxParallel < len(lanes.Strategy.Matrix.Lane)) {
 		t.Fatal(releaseWorkflowMatrixError)
 	}
-	var isSwept, isCollected, isExperimentRequired, isCandidateRetained bool
+	var isSwept, isCollected, isExperimentRequired, isCandidateRetained, isModesRequired, isModesRetained bool
 	for _, step := range lanes.Steps {
+		if strings.Contains(step.Run, releaseWorkflowModeCampaignCommand) || strings.Contains(step.Run, releaseWorkflowModesCommand) {
+			if step.If != releaseWorkflowModesCondition || step.ContinueOnError || !strings.Contains(step.Run, releaseWorkflowModesCommand) ||
+				step.Env[releaseWorkflowCandidateArtifactEnvironment] != releaseWorkflowCandidateArtifactPath ||
+				step.Env[releaseWorkflowCandidateIdentityEnvironment] != releaseWorkflowCandidateIdentityValue ||
+				step.Env[releaseWorkflowCandidateResultsEnvironment] != releaseWorkflowModesResultsPath ||
+				step.Env[releaseWorkflowModesEvidenceEnvironment] != releaseWorkflowModesEvidencePath {
+				t.Fatal(releaseWorkflowModesSerialError + "; " + releaseWorkflowModesBindingError)
+			}
+			isModesRequired = isReleaseWorkflowStepPresent
+		}
+		if strings.HasPrefix(step.Uses, releaseWorkflowUploadActionPrefix) && step.With[releaseWorkflowArtifactNameKey] == releaseWorkflowModesArtifactName {
+			if !isModesRequired || step.ContinueOnError || !strings.Contains(step.If, releaseWorkflowModesCondition) ||
+				!strings.Contains(step.If, releaseWorkflowAlwaysCondition) ||
+				!strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowModesResultsPath) ||
+				!strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowModesEvidencePath) {
+				t.Fatal(releaseWorkflowModesArtifactError)
+			}
+			isModesRetained = isReleaseWorkflowStepPresent
+		}
 		if strings.Contains(step.Run, releaseWorkflowMatrixTestCommand) {
 			if step.If != releaseWorkflowNonExperimentCondition || step.ContinueOnError || !strings.Contains(step.Run, releaseWorkflowFullSelectionOption) {
 				t.Fatal(releaseWorkflowTestSweepError)
@@ -321,7 +356,7 @@ func TestReleaseWorkflowRequiresParallelCompleteLanes(t *testing.T) {
 			t.Fatal(releaseWorkflowLinkIsolationError)
 		}
 		if strings.Contains(step.Run, releaseWorkflowUnlinkCommand) &&
-			(!strings.Contains(step.If, releaseWorkflowNonExperimentCondition) || !strings.Contains(step.If, releaseWorkflowAlwaysCondition)) {
+			(!strings.Contains(step.If, releaseWorkflowCandidateExclusion) || !strings.Contains(step.If, releaseWorkflowAlwaysCondition)) {
 			t.Fatal(releaseWorkflowUnlinkIsolationError)
 		}
 		if strings.Contains(step.Run, releaseWorkflowExperimentsCommand) {
@@ -342,9 +377,22 @@ func TestReleaseWorkflowRequiresParallelCompleteLanes(t *testing.T) {
 			isCandidateRetained = isReleaseWorkflowStepPresent
 		}
 	}
-	if !isSwept || !isCollected || !isExperimentRequired || !isCandidateRetained {
+	if !isSwept || !isCollected || !isExperimentRequired || !isCandidateRetained || !isModesRequired || !isModesRetained {
 		t.Fatal(releaseWorkflowLaneStepsMissingError)
 	}
+}
+
+// releaseWorkflowCandidateLanes lists, in order, the matrix lanes the
+// workflow marks as candidate lanes: the ones that skip the test sweep.
+func releaseWorkflowCandidateLanes(job releaseWorkflowJob) []string {
+	var candidates []string
+	for _, entry := range job.Strategy.Matrix.Include {
+		if entry[releaseWorkflowCandidateProperty] == isReleaseWorkflowStepPresent {
+			lane, _ := entry[releaseWorkflowLaneProperty].(string)
+			candidates = append(candidates, lane)
+		}
+	}
+	return candidates
 }
 
 func TestReleaseWorkflowPlanOnlyChecksExistence(t *testing.T) {
