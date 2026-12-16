@@ -1019,7 +1019,7 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 			}
 			if spec.NeedsPreparedInput {
 				carrier, err := mailbox.ReadChoreographyPreparedCarrier(ctx,
-					record.Event.PreparedInputOID, returnReplyLimit)
+					record.Event.PreparedInputOID, g.taskDocumentLimit(record.Event.Task))
 				if err != nil {
 					return err
 				}
@@ -1100,7 +1100,8 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 				assignmentParents[choreographyLedgerFirstItemIndex] != record.Event.PriorTaskOID {
 				return fmt.Errorf(choreographyLedgerAssignmentParentErr)
 			}
-			assignment, err := mailbox.OpenCarriedAssignment(ctx, record.Event.AssignmentOID, returnReplyLimit)
+			assignment, err := mailbox.OpenCarriedAssignment(ctx, record.Event.AssignmentOID,
+				g.taskDocumentLimit(record.Event.Task))
 			if err != nil {
 				return err
 			}
@@ -1211,7 +1212,8 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 				} else if queue.OfferedOID != choreographyLedgerMissingIdentity {
 					return fmt.Errorf(choreographyLedgerQueueRetryFenceErr)
 				}
-				if _, err := mailbox.OpenCarriedAssignment(ctx, assignmentOID, returnReplyLimit); err != nil {
+				if _, err := mailbox.OpenCarriedAssignment(ctx, assignmentOID,
+					g.taskDocumentLimit(record.Event.Task)); err != nil {
 					return fmt.Errorf(choreographyLedgerQueueAssignmentFormat, err)
 				}
 			}

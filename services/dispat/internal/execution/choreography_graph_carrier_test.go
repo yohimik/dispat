@@ -57,10 +57,17 @@ func newGraphCarrierFixtureWithPrepared(t testing.TB, finish, needsPrepared bool
 
 func newGraphCarrierFixtureForSpec(t testing.TB, finish bool, shape func(*ChoreographyTaskSpec)) graphCarrierFixture {
 	t.Helper()
+	return newGraphCarrierFixtureForTemplate(t, finish, shape, func(*ChoreographyCompiledTemplate) {})
+}
+
+func newGraphCarrierFixtureForTemplate(t testing.TB, finish bool, shape func(*ChoreographyTaskSpec),
+	shapeTemplate func(*ChoreographyCompiledTemplate)) graphCarrierFixture {
+	t.Helper()
 	f := newMailboxFixture(t)
 	binding := ChoreographyRunBinding{Run: "run", Generation: "generation", PlanDigest: "plan"}
 	template := ChoreographyCompiledTemplate{Task: "core:build", Kind: KindBuild, Weight: 1,
 		Frame: &AssignmentFrame{Commands: []string{"build"}}}
+	shapeTemplate(&template)
 	templateDigest, err := DigestChoreographyCompiledTemplate(template)
 	require.NoError(t, err)
 	spec := ChoreographyTaskSpec{Task: template.Task, Kind: template.Kind, Weight: 1,

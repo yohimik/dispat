@@ -250,6 +250,18 @@ func NewGitChoreographyPersist(opts GitChoreographyOptions) (*GitChoreographyPer
 		joinRefused:  make(map[string]ChoreographyEventCursor)}, nil
 }
 
+// taskDocumentLimit bounds a task's assignment and prepared carrier when
+// they are read back from Git. Both carry the task's environment, which
+// names every workspace package, so they grow with the workspace and pass
+// the fixed reply ceiling at a few hundred packages. The first node writes
+// them under the run's signed transfer.maxManifestBytes, the bound of every
+// coordination document, so reading them under a smaller one refused the
+// first node's own documents. The reply ceiling stays the floor, so nothing
+// read before is refused now.
+func (g *GitChoreographyPersist) taskDocumentLimit(task string) int64 {
+	return max(returnReplyLimit, g.templates[task].Limits.MaxManifestBytes)
+}
+
 // PersistAssignment atomically publishes one compiled placement on its one
 // logical task ref, the selected node's precreated index and the signed
 // ledger. It reserves no capacity; only a later accepted Claim does that.
@@ -401,7 +413,7 @@ func (g *GitChoreographyPersist) PersistFrameReady(ctx context.Context,
 		return fmt.Errorf(choreographyGitReadyFrameNamesNoCanonicalTaskOrInputError)
 	}
 	if spec.NeedsPreparedInput {
-		carrier, err := g.opts.Mailbox.ReadChoreographyPreparedCarrier(ctx, preparedInputOID, returnReplyLimit)
+		carrier, err := g.opts.Mailbox.ReadChoreographyPreparedCarrier(ctx, preparedInputOID, g.taskDocumentLimit(taskID))
 		if err != nil {
 			return err
 		}
@@ -482,7 +494,7 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 		}
 		assignmentOID = g.pendingClaimAssignmentOID(digest)
 		if assignmentOID != choreographyGitAbsentState {
-			view, readErr := m.OpenCarriedAssignment(ctx, assignmentOID, returnReplyLimit)
+			view, readErr := m.OpenCarriedAssignment(ctx, assignmentOID, g.taskDocumentLimit(p.Task))
 			if readErr != nil {
 				return ChoreographyReceipt{}, readErr
 			}
@@ -533,7 +545,7 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 		if assignmentOID == choreographyGitAbsentState {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitCompiledClaimHasNoFirstNodeResolvedEffectiveBindingsError)
 		}
-		view, readErr := m.OpenCarriedAssignment(ctx, assignmentOID, returnReplyLimit)
+		view, readErr := m.OpenCarriedAssignment(ctx, assignmentOID, g.taskDocumentLimit(p.Task))
 		if readErr != nil {
 			return ChoreographyReceipt{}, readErr
 		}
@@ -852,7 +864,7 @@ func (g *GitChoreographyPersist) PersistCancel(ctx context.Context,
 		return ChoreographyCancellationReceipt{}, fmt.Errorf(choreographyGitInvalidCompiledCancellationError)
 	}
 	m := g.opts.Mailbox
-	view, err := m.OpenCarriedAssignment(ctx, c.AssignmentOID, returnReplyLimit)
+	view, err := m.OpenCarriedAssignment(ctx, c.AssignmentOID, g.taskDocumentLimit(c.Task))
 	if err != nil {
 		return ChoreographyCancellationReceipt{}, err
 	}
@@ -917,7 +929,7 @@ func (g *GitChoreographyPersist) PersistQueueFence(ctx context.Context,
 		return choreographyGitAbsentState, fmt.Errorf(choreographyGitInvalidUnclaimedQueueFenceError)
 	}
 	m := g.opts.Mailbox
-	view, err := m.OpenCarriedAssignment(ctx, f.AssignmentOID, returnReplyLimit)
+	view, err := m.OpenCarriedAssignment(ctx, f.AssignmentOID, g.taskDocumentLimit(f.Task))
 	if err != nil {
 		return choreographyGitAbsentState, err
 	}
@@ -983,7 +995,7 @@ func (g *GitChoreographyPersist) PersistUnclaimedDecision(ctx context.Context,
 			return choreographyGitAbsentState, fmt.Errorf(choreographyGitFinalQueueDecisionHasNoSignedCancellationError)
 		}
 	}
-	view, err := m.OpenCarriedAssignment(ctx, assignmentOID, returnReplyLimit)
+	view, err := m.OpenCarriedAssignment(ctx, assignmentOID, g.taskDocumentLimit(d.Task))
 	if err != nil {
 		return choreographyGitAbsentState, err
 	}
@@ -1512,7 +1524,7 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 				return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitStaleClaimAttemptCountNamesAttemptOneReservationErrorFormat, q.Attempt)
 			}
 			if expectedKind == MessageAssignment {
-				view, err := m.OpenCarriedAssignment(ctx, q.ExpectedOID, returnReplyLimit)
+				view, err := m.OpenCarriedAssignment(ctx, q.ExpectedOID, g.taskDocumentLimit(q.Task))
 				if err != nil {
 					return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitStaleClaimQueryNamesAnotherSignedAssignmentCauseErrorFormat, err)
 				}

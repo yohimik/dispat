@@ -145,7 +145,7 @@ func (g *GitChoreographyPersist) ReadAcceptedClaimSourceSnapshot(ctx context.Con
 			return invalidInputMissingIdentity, fmt.Errorf(invalidInputLedgerError)
 		}
 		view, err := g.opts.Mailbox.OpenCarriedAssignment(ctx,
-			parents[invalidInputFirstParentIndex], returnReplyLimit)
+			parents[invalidInputFirstParentIndex], g.taskDocumentLimit(event.Task))
 		if err != nil {
 			return invalidInputMissingIdentity, err
 		}
@@ -160,7 +160,8 @@ func (g *GitChoreographyPersist) ReadAcceptedClaimSourceSnapshot(ctx context.Con
 		}
 		return invalidInputMissingIdentity, nil
 	}
-	carrier, err := g.opts.Mailbox.ReadChoreographyPreparedCarrier(ctx, claim.Bindings.PreparedInputOID, returnReplyLimit)
+	carrier, err := g.opts.Mailbox.ReadChoreographyPreparedCarrier(ctx, claim.Bindings.PreparedInputOID,
+		g.taskDocumentLimit(event.Task))
 	if err != nil {
 		return invalidInputMissingIdentity, err
 	}
