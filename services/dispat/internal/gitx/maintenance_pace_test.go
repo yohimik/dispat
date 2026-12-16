@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package gitx
+
+import (
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// TestFetchRunsAutomaticMaintenanceOncePerPaceInterval: however many fetches
+// one repository makes within the pace interval, automatic maintenance runs
+// once, attached to the first.
+func TestFetchRunsAutomaticMaintenanceOncePerPaceInterval(t *testing.T) {
+	for _, fetches := range []int{3, 24} {
+		f := newTransportFixture(t)
+		ctx := t.Context()
+		runGit(t, f.root, "config", "maintenance.auto", "true")
+		require.NoError(t, f.git.PushCreate(ctx, f.bare, f.first, "dispat-worker-pace"))
+		trace := filepath.Join(t.TempDir(), "git-trace.json")
+		t.Setenv("GIT_TRACE2_EVENT", trace)
+		for range fetches {
+			require.NoError(t, f.git.FetchRefs(ctx, f.bare, []string{"dispat-worker-pace"}))
+		}
+		assert.Equal(t, 1, countAttachedMaintenanceRuns(t, trace), "%d fetches", fetches)
+		assert.Equal(t, "true", strings.TrimSpace(runGit(t, f.root, "config", "--get", "maintenance.auto")))
+	}
+}
+
+func TestAutomaticMaintenancePacerAllowsOneRunPerRepositoryAndInterval(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	pacer := newAutomaticMaintenancePacer(func() time.Time { return now })
+	fetch := []string{"fetch", "--no-tags"}
+	assert.Empty(t, pacer.maintenanceOptions("/repo/a", fetch))
+	assert.Equal(t, automaticMaintenanceOffOptions, pacer.maintenanceOptions("/repo/a", fetch))
+	assert.Empty(t, pacer.maintenanceOptions("/repo/b", fetch), "another repository keeps its own interval")
+	assert.Empty(t, pacer.maintenanceOptions("/repo/a", []string{"push"}), "only a fetch is paced")
+	now = now.Add(automaticMaintenancePaceSeconds*time.Second - time.Second)
+	assert.Equal(t, automaticMaintenanceOffOptions, pacer.maintenanceOptions("/repo/a", fetch))
+	now = now.Add(time.Second)
+	assert.Empty(t, pacer.maintenanceOptions("/repo/a", fetch))
+}

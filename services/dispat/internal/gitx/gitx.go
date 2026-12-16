@@ -781,6 +781,8 @@ type gitStream struct {
 // can poll a mailbox for days; detached maintenance would become a zombie
 // under a container PID 1 that does not reap grandchildren. These request-scoped
 // options preserve automatic maintenance without changing repository config.
+// A repository's fetches run it at most once per pace interval (see
+// automaticMaintenancePacer).
 func (c *LocalGitx) newCommand(ctx context.Context, args ...string) *exec.Cmd {
 	base := []string{
 		"-c", "maintenance.autoDetach=false",
@@ -792,6 +794,7 @@ func (c *LocalGitx) newCommand(ctx context.Context, args ...string) *exec.Cmd {
 	if c.Email != "" {
 		base = append(base, "-c", "user.email="+c.Email)
 	}
+	base = append(base, automaticMaintenance.maintenanceOptions(c.Dir, args)...)
 	base = append(base, "-C", c.Dir)
 	return exec.CommandContext(ctx, "git", append(base, args...)...)
 }
