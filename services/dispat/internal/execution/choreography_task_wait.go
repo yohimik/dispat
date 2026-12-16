@@ -43,6 +43,41 @@ func (g *GitChoreographyPersist) indexTaskEventLocked(event ChoreographyEvent) {
 		close(old)
 	}
 	g.taskNotify[event.Task] = make(chan struct{})
+	if g.eventNotify != nil {
+		close(g.eventNotify)
+		g.eventNotify = nil
+	}
+}
+
+// EventAppended answers a channel that is closed when the next signed event
+// becomes durable in this process. A caller takes it before it reads the
+// feed, so an event appended while it reads still wakes it.
+func (g *GitChoreographyPersist) EventAppended() <-chan struct{} {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.eventNotify == nil {
+		g.eventNotify = make(chan struct{})
+	}
+	return g.eventNotify
+}
+
+// EventAppended answers the persistence's wake for the next durable event,
+// and nil, which never wakes, for a persistence that offers none.
+func (b *FirstNodeBroker) EventAppended() <-chan struct{} {
+	if b == nil {
+		return nil
+	}
+	notifier, ok := b.persist.(choreographyEventNotifierx)
+	if !ok {
+		return nil
+	}
+	return notifier.EventAppended()
+}
+
+// choreographyEventNotifierx is a persistence that wakes in-process readers
+// of the event feed when an event becomes durable.
+type choreographyEventNotifierx interface {
+	EventAppended() <-chan struct{}
 }
 
 // WaitTaskEvent waits for the next authenticated event for one task after an

@@ -185,6 +185,7 @@ type GitChoreographyPersist struct {
 	packageState         map[string]string
 	taskEvents           map[string][]int
 	taskNotify           map[string]chan struct{}
+	eventNotify          chan struct{}
 	accepted             map[string]ChoreographyEventCursor
 	refused              map[string]ChoreographyEventCursor
 	joined               map[string]ChoreographyEventCursor

@@ -21,6 +21,9 @@ const (
 	compiledLocalMinimumSlots                 = 1
 	compiledLocalInitialPendingClaims         = 0
 	compiledLocalInitialWithdrawalBranches    = 0
+	// compiledLocalFallbackPollInterval bounds a pass that no event and no
+	// finished task woke: an unknown claim reply is retried at this pace.
+	compiledLocalFallbackPollInterval = time.Second
 )
 
 // WaitCompiledLocalFinality keeps the signed feed alive until every accepted
@@ -153,9 +156,13 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 	defer func() {
 		runErr = errors.Join(runErr, w.finishCompiledLocalRun(run, max(taskReportTimeout, w.TransferTimeout)))
 	}()
-	ticker := time.NewTicker(minimumPollInterval)
-	defer ticker.Stop()
+	// The broker is in this process, so the picker wakes on the event that
+	// made a task ready, or on a task of its own ending, instead of on a tick.
+	fallback := time.NewTicker(compiledLocalFallbackPollInterval)
+	defer fallback.Stop()
+	finished := w.pollNotifications()
 	for {
+		appended := broker.EventAppended()
 		w.settlePendingReturnClaims(ctx)
 		w.pollParkedReturnClaims(ctx)
 		if err := w.pollCompiledLocalWithdrawals(ctx); err != nil {
@@ -173,7 +180,9 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-ticker.C:
+		case <-appended:
+		case <-finished:
+		case <-fallback.C:
 		}
 	}
 }
