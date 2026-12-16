@@ -20,18 +20,15 @@ import (
 )
 
 const (
-	executionPreparedAheadTaskCount = 6
-	// executionPreparedAheadTwoNodeBound is the most proposals per accepted
-	// claim two nodes may make. A task prepared only when first proposed
-	// costs at least two proposals, its first refused as not ready.
-	executionPreparedAheadTwoNodeBound = 2.0
-	executionPreparedAheadFailScript   = `[ "$DISPAT_PACKAGE" != core ]`
+	executionPreparedAheadTaskCount  = 6
+	executionPreparedAheadFailScript = `[ "$DISPAT_PACKAGE" != core ]`
+	executionPreparedAheadMessage    = "a ready task's inputs were prepared before its first proposal"
 )
 
 // executionPreparedAheadRun runs a compilation sweep of independent tasks on
 // the named one-slot workers and returns the signed ledger counts and the
 // number of claim proposals the workers logged.
-func executionPreparedAheadRun(t *testing.T, workers []string) (map[string]int, int) {
+func executionPreparedAheadRun(t *testing.T, workers []string) (map[string]int, harness.RunResult, int) {
 	t.Helper()
 	names := packageNames(executionPreparedAheadTaskCount, "lib")
 	repo := harness.New(t)
@@ -68,32 +65,34 @@ func executionPreparedAheadRun(t *testing.T, workers []string) (map[string]int, 
 		proposals += strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage)
 	}
 	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
-	return counts, proposals
+	return counts, res, proposals
 }
 
 // TestExecutionPreparedAheadClaimsEachTaskWithOneProposal: in a compilation
 // sweep of six independent tasks, one one-slot worker proposes each task
-// once and every proposal is accepted, and two one-slot workers stay below
-// two proposals per accepted claim; every task still has exactly one signed
+// once and every proposal is accepted; with two one-slot workers the
+// orchestrator still prepares every task before its first proposal (a
+// proposal can then only be refused as stale, when another node's claim or
+// result moved the ledger first); every task has exactly one signed
 // preparation event.
 func TestExecutionPreparedAheadClaimsEachTaskWithOneProposal(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
 	}
 	t.Run("one node", func(t *testing.T) {
-		counts, proposals := executionPreparedAheadRun(t, []string{executionNode})
+		counts, _, proposals := executionPreparedAheadRun(t, []string{executionNode})
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pickupFailoverClaimKind])
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pinnedFrameReadyKind])
 		require.Equal(t, counts[pickupFailoverClaimKind], proposals, "every proposal is accepted: %+v", counts)
 		require.Zero(t, counts[pinnedClaimRefusedKind])
 	})
 	t.Run("two nodes", func(t *testing.T) {
-		counts, proposals := executionPreparedAheadRun(t, []string{executionNode, executionSecondNode})
+		counts, res, proposals := executionPreparedAheadRun(t, []string{executionNode, executionSecondNode})
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pickupFailoverClaimKind])
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pinnedFrameReadyKind])
-		perClaim := float64(proposals) / float64(counts[pickupFailoverClaimKind])
 		t.Logf("%d proposals for %d claims", proposals, counts[pickupFailoverClaimKind])
-		require.Less(t, perClaim, executionPreparedAheadTwoNodeBound)
+		require.Equal(t, executionPreparedAheadTaskCount,
+			strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage), "every task is prepared ahead")
 	})
 }
 

@@ -786,15 +786,14 @@ func (w *Worker) awaitNodeSlotDecisionUntil(ctx context.Context, request workerF
 			}
 			return w.settleClaimedNodeSlot(ctx, task, event.TaskOID)
 		}
-		var page ChoreographyEventPage
+		read := workerFinalityRead{startedAt: time.Now()}
 		var err error
 		if retained != nil {
-			page, err = retained.ReadEvents(ctx, cursor, workerReturnEventPageSize)
+			read.page, err = retained.ReadEvents(ctx, cursor, workerReturnEventPageSize)
 		} else {
-			page, err = channel.client.PollEvents(ctx, ChoreographyEventRequest{
-				ChoreographyRunBinding: channel.binding, Node: w.Node,
-				Cursor: cursor, MaxEvents: workerReturnEventPageSize})
+			read, err = w.readSlotFinalityPage(ctx, request, cursor)
 		}
+		page := read.page
 		if err != nil {
 			if retained == nil && task.slotLease.Intent.Recovery != nil {
 				if mailbox, ok := w.Mailbox.(*GitMailbox); ok {
@@ -859,11 +858,18 @@ func (w *Worker) awaitNodeSlotDecisionUntil(ctx context.Context, request workerF
 		if request.ProbeOnly {
 			continue
 		}
+		pause := resolveFinalityPause(read, time.Now())
+		if pause == workerFinalityNoPause {
+			if ctx.Err() != nil {
+				return fmt.Errorf(workerReturnCapacityUnsettledErrorFormat, ctx.Err())
+			}
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf(workerReturnCapacityUnsettledErrorFormat, ctx.Err())
 		case <-finalityWake:
-		case <-time.After(minimumPollInterval):
+		case <-time.After(pause):
 		}
 	}
 }

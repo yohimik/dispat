@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newFinalityWakeTask(t *testing.T, fixture *compiledRefreshFixture, taskID string) (*claimedTask, ChoreographyEvent) {
+func newFinalityWakeTask(t testing.TB, fixture *compiledRefreshFixture, taskID string) (*claimedTask, ChoreographyEvent) {
 	t.Helper()
 	binding := fixture.run.binding
 	frontierTask := fixture.run.frontier.tasks[taskID]

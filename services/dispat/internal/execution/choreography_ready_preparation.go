@@ -154,17 +154,19 @@ func (b *FirstNodeBroker) nextPreparationCandidateLocked(ctx context.Context) (s
 }
 
 // preparationLimitLocked is how many ready tasks may be prepared and
-// unclaimed at once: as many as the admitted nodes' free slots and the run
-// budget let be claimed now, plus the look-ahead.
+// unclaimed at once: as many as the admitted nodes' slots and the run budget
+// can hold at once, plus the look-ahead. It counts slots, not free slots: a
+// limit that grew when a slot freed would make the first node sign a
+// preparation event exactly when that slot's node proposes its next task,
+// and every such event refuses the proposal as stale.
 func (b *FirstNodeBroker) preparationLimitLocked(budget string) int {
-	free := choreographyPreparationNoCapacity
+	slots := choreographyPreparationNoCapacity
 	for node, capacity := range b.nodeCaps {
 		if b.members[node].Name != choreographyBrokerAbsentState && !b.draining[node] {
-			free += max(capacity-b.nodeUsed[node], choreographyPreparationNoCapacity)
+			slots += capacity
 		}
 	}
-	return min(free, max(b.budgets[budget]-b.used[budget], choreographyPreparationNoCapacity)) +
-		choreographyPreparationLookAheadCount
+	return min(slots, b.budgets[budget]) + choreographyPreparationLookAheadCount
 }
 
 // isPreparableLocked answers whether a ready, unclaimed task may be prepared

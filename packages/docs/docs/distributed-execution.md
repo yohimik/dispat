@@ -245,7 +245,8 @@ run is usually polled before the run's probe exists. After that, an idle worker 
 it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
 next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. An orchestrator
 from an earlier dispat answers that request with `404`; the worker then polls every 250 milliseconds while the run
-can still offer it work.
+can still offer it work. A worker whose slot waits for its own task's signed outcome holds the same request, so the
+slot is free for the next task when the orchestrator signs that outcome rather than on the next poll.
 
 At `--log-level trace`, every exchange on that channel is one line on the worker (`return exchange`) and one on the
 orchestrator (`return exchange served`), with its path, status, bytes and duration. JSON log timestamps carry
@@ -397,7 +398,7 @@ unrelated ready work continues while the task waits.
 
 In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state: it snapshots its
 checkout and signs a preparation event. It does so as soon as the task is ready, for as many ready tasks as the
-admitted nodes have free slots plus one, so a node's first proposal of a task is usually accepted. A task proposed
+admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task proposed
 before it is prepared, and every task while a version, sign, lock-file or other first-node-only step that does not
 follow it can still change the checkout, is prepared when first proposed: the orchestrator refuses that first
 proposal, and the node proposes again. In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source

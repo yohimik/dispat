@@ -109,10 +109,15 @@ func TestReadyPreparationIsBoundedToReadyClaimableTasks(t *testing.T) {
 	defer broker.mu.Unlock()
 	broker.preparation = newChoreographyReadyPreparation(broker.tasks)
 	require.Equal(t, 1+choreographyPreparationLookAheadCount, broker.preparationLimitLocked(ChoreographyBudgetBuild),
-		"two free slots, a build budget of one")
-	broker.used[ChoreographyBudgetBuild] = 1
-	require.Equal(t, choreographyPreparationLookAheadCount, broker.preparationLimitLocked(ChoreographyBudgetBuild))
-	broker.used[ChoreographyBudgetBuild] = 0
+		"two slots, a build budget of one")
+	broker.used[ChoreographyBudgetBuild], broker.nodeUsed["peer"] = 1, 1
+	require.Equal(t, 1+choreographyPreparationLookAheadCount, broker.preparationLimitLocked(ChoreographyBudgetBuild),
+		"a busy slot does not lower the limit, so freeing it does not trigger a preparation")
+	broker.used[ChoreographyBudgetBuild], broker.nodeUsed["peer"] = 0, 0
+	broker.budgets[ChoreographyBudgetBuild] = 3
+	require.Equal(t, 2+choreographyPreparationLookAheadCount, broker.preparationLimitLocked(ChoreographyBudgetBuild),
+		"two slots, a build budget of three")
+	broker.budgets[ChoreographyBudgetBuild] = 1
 
 	broker.tasks[task].remaining = 1
 	_, ok := broker.nextPreparationCandidateLocked(t.Context())
