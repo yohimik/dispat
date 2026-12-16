@@ -28,11 +28,12 @@ const interpretationSecondAttemptLimit = 2
 const interpretationFailedExitCode = 7
 
 // The private planner's last Git call arms the fault, so its ordinal counts
-// only the ledger reads that follow the independent replan. The sixth is the
-// signed feed read inside the first ready-frame preparation.
+// only the ledger reads that follow the independent replan. The seventh is the
+// signed feed read inside the first ready-frame preparation (the run's feed
+// fetches the ledger tip once more when it opens).
 const interpretationReadyFrameFaultArm = "*rev-parse*HEAD^{commit}"
 const interpretationReadyFrameFaultPattern = "*fetch*dispat-ledger-*"
-const interpretationReadyFrameFaultOrdinal = 6
+const interpretationReadyFrameFaultOrdinal = 7
 const interpretationSelectionRetryMessage = "a selected task could not be proposed yet"
 const interpretationMaterializedMessage = `"message":"pinned inputs materialized"`
 const interpretationMaterializationsPerRun = 1
