@@ -210,7 +210,8 @@ part of the plan digest, and `dispat status --choreographer` prints that digest,
 
 ### `timeouts`
 
-Every value is in seconds, and `0` or an absent key keeps the default.
+Every value is in seconds, and `0` or an absent key keeps the default. A value above 31536000 seconds (one year) is
+refused when the configuration loads; `admission` has the shorter limit below.
 
 | Key         | Default | Bounds                                                                                                     |
 |-------------|---------|-------------------------------------------------------------------------------------------------------------|
@@ -234,7 +235,7 @@ default.
 | `maxBytes`         | `2147483648` | their total size in bytes (2 GiB)                                                           |
 | `maxManifestBytes` | `8388608`    | the largest protocol document one task may produce, in bytes (8 MiB)                        |
 | `maxPackBytes`     | `4294967296` | the Git pack returned for one result, including metadata (4 GiB)                            |
-| `timeout`          | `1800`       | one transfer, in seconds                                                                    |
+| `timeout`          | `1800`       | one transfer, in seconds, up to 31536000 (one year)                                         |
 
 `maxManifestBytes` limits every coordination document, including compiled task templates. Setting it too low can prevent
 ordinary tasks from running.
@@ -262,7 +263,7 @@ before any lock. The two that depend on the plan, a stage pinned to `choreograph
 and still before any hook, stage or record; a release then gives its locks back. A node that fails preflight is
 refused at the same point:
 
-- a `concurrency` below 1, a negative timeout or ceiling;
+- a `concurrency` below 1, a negative timeout or ceiling, or a timeout above its limit;
 - a `name` or a worker `name` that is not a node name, or two links whose names fold together;
 - an `endpoint` git could not safely be pointed at, including the release remote's push URL that a link with no
   endpoint would reach;

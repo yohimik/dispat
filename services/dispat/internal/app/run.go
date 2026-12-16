@@ -298,7 +298,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	if !a.cfg.Execution.IsDistributed() && a.localNodeSlots != nil {
 		sweepPolicy.LocalSlots = a.localNodeSlots
 		sweepPolicy.LocalRun = a.localSlotRunID
-		sweepPolicy.SlotWait = time.Duration(a.cfg.Execution.ResolveTimeouts().Task) * time.Second
+		sweepPolicy.SlotWait = config.ResolveExecutionDurations(a.cfg.Execution).Task
 	}
 	rep, drainErr := a.runSweep(ctx, pl, covered, work, sweepPolicy)
 	if stopCompiledPicker != nil {

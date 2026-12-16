@@ -81,7 +81,39 @@ var executionNodeName = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
 const invalidLateJoinIdentityPublicKeyErrorFormat = "%s.identityPublicKey must be a canonical base64url Ed25519 public key for lateJoin"
 const invalidExecutionIdentityKeyEnvErrorFormat = "execution.identityKeyEnv %q is not an environment variable name"
-const invalidExecutionAdmissionTimeoutErrorFormat = "execution.timeouts.admission must be <= %d seconds, got %d"
+const invalidExecutionTimeoutErrorFormat = "%s must be <= %d seconds, got %d"
+
+// MaximumExecutionTimeoutSeconds bounds every execution.timeouts value and
+// execution.transfer.timeout, in seconds (one year). A run converts each one
+// to a duration and signs task deadlines from it; a larger value would
+// overflow that duration and make every task time out at once. The late
+// admission window keeps its own, shorter protocol maximum.
+const MaximumExecutionTimeoutSeconds = 365 * 24 * 60 * 60
+
+// ExecutionDurations are the effective execution bounds as durations. Every
+// conversion from configured seconds happens here, after the loader has
+// bounded the seconds by MaximumExecutionTimeoutSeconds.
+type ExecutionDurations struct {
+	Preflight time.Duration
+	Admission time.Duration
+	Task      time.Duration
+	Cancel    time.Duration
+	Transfer  time.Duration
+}
+
+// ResolveExecutionDurations fills every unstated bound with its default and
+// converts it. Nil-safe, like the resolvers it reads.
+func ResolveExecutionDurations(x *ExecutionConfig) ExecutionDurations {
+	timeouts := x.ResolveTimeouts()
+	return ExecutionDurations{
+		Preflight: time.Duration(timeouts.Preflight) * time.Second,
+		Admission: time.Duration(timeouts.Admission) * time.Second,
+		Task:      time.Duration(timeouts.Task) * time.Second,
+		Cancel:    time.Duration(timeouts.Cancel) * time.Second,
+		Transfer:  time.Duration(x.ResolveTransfer().Timeout) * time.Second,
+	}
+}
+
 const invalidExecutionMaxAttemptsErrorFormat = "execution.maxAttempts must be between 1 and %d total accepted pickups, got %d"
 
 func refuseRemovedExecutionKeys(raw map[string]any) error {
@@ -290,23 +322,34 @@ func validateExecutionBounds(x *ExecutionConfig) error {
 		key   string
 		value int64
 	}{
-		{"execution.timeouts.preflight", int64(timeouts.Preflight)},
+		{executionPreflightTimeoutFieldPath, int64(timeouts.Preflight)},
 		{executionAdmissionTimeoutFieldPath, int64(timeouts.Admission)},
-		{"execution.timeouts.task", int64(timeouts.Task)},
-		{"execution.timeouts.cancel", int64(timeouts.Cancel)},
+		{executionTaskTimeoutFieldPath, int64(timeouts.Task)},
+		{executionCancelTimeoutFieldPath, int64(timeouts.Cancel)},
 		{"execution.transfer.maxFiles", int64(transfer.MaxFiles)},
 		{"execution.transfer.maxBytes", transfer.MaxBytes},
 		{"execution.transfer.maxManifestBytes", transfer.MaxManifestBytes},
 		{executionMaxPackBytesFieldPath, transfer.MaxPackBytes},
-		{"execution.transfer.timeout", int64(transfer.Timeout)},
+		{executionTransferTimeoutFieldPath, int64(transfer.Timeout)},
 	} {
 		if bound.value < 0 {
 			return fmt.Errorf("%s must be >= 0, got %d", bound.key, bound.value)
 		}
 	}
-	if timeouts.Admission > public.MaxExecutionAdmissionTimeoutSeconds {
-		return fmt.Errorf(invalidExecutionAdmissionTimeoutErrorFormat,
-			public.MaxExecutionAdmissionTimeoutSeconds, timeouts.Admission)
+	for _, bound := range []struct {
+		key     string
+		value   int
+		maximum int
+	}{
+		{executionPreflightTimeoutFieldPath, timeouts.Preflight, MaximumExecutionTimeoutSeconds},
+		{executionAdmissionTimeoutFieldPath, timeouts.Admission, public.MaxExecutionAdmissionTimeoutSeconds},
+		{executionTaskTimeoutFieldPath, timeouts.Task, MaximumExecutionTimeoutSeconds},
+		{executionCancelTimeoutFieldPath, timeouts.Cancel, MaximumExecutionTimeoutSeconds},
+		{executionTransferTimeoutFieldPath, transfer.Timeout, MaximumExecutionTimeoutSeconds},
+	} {
+		if bound.value > bound.maximum {
+			return fmt.Errorf(invalidExecutionTimeoutErrorFormat, bound.key, bound.maximum, bound.value)
+		}
 	}
 	// The result returner probes one byte beyond this ceiling to distinguish
 	// exact fit from oversize. MaxInt64 cannot be probed without overflow.

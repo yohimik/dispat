@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 )
 
@@ -52,7 +53,7 @@ func (a *App) bindFirstLocalWorker(c *execution.Coordinator,
 			Report: report, Mailbox: mailbox, ReturnSigner: c.Signer,
 			NodeSlots: slots, Cache: a.git, Seen: seen, Log: a.log,
 			PrepareInterpretedRun: a.interpretedRunPlanner(c.Local.Name, c.Signer),
-			TransferTimeout:       time.Duration(a.cfg.Execution.ResolveTransfer().Timeout) * time.Second,
+			TransferTimeout:       config.ResolveExecutionDurations(a.cfg.Execution).Transfer,
 			VerifyOwner: func() error {
 				checkCtx, cancel := context.WithTimeout(context.Background(), choreographyOwnershipCheckTimeoutSeconds*time.Second)
 				defer cancel()

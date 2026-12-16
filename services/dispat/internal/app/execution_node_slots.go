@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
@@ -109,7 +110,7 @@ func (a *App) installExplicitLocalReleaseSlots(executor *release.Executor,
 	}
 	runID := a.localSlotRunID
 	slots := a.localNodeSlots
-	wait := time.Duration(a.cfg.Execution.ResolveTimeouts().Task) * time.Second
+	wait := config.ResolveExecutionDurations(a.cfg.Execution).Task
 	executor.LocalTaskLifecycle = func(ctx context.Context, taskID string) (func(context.Context, string) error, error) {
 		weight, found := weights[taskID]
 		if !found {

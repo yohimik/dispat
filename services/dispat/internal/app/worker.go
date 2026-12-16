@@ -135,7 +135,7 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 		IdleTimeout: opts.IdleTimeout,
 		// The transfer window bounds the push of a task's outputs, which is
 		// the one report a node makes whose size the node does not choose.
-		TransferTimeout:       time.Duration(settings.ResolveTransfer().Timeout) * time.Second,
+		TransferTimeout:       config.ResolveExecutionDurations(settings).Transfer,
 		Mailbox:               execution.NewGitMailbox(endpoint, git, signer, a.log),
 		ReturnSigner:          signer,
 		JoinIdentityKey:       joinIdentityKey,

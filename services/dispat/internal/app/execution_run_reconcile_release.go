@@ -7,8 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -179,7 +179,7 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		JoinPolicy:                bootstrap.JoinPolicy, FirstNode: first,
 		Tasks: specs, Templates: retained.Carrier.Templates, Members: roster.Nodes,
 		NodeCapacity: nodes, Budgets: budgets,
-		CancelResponseDuration: time.Duration(a.cfg.Execution.ResolveTimeouts().Cancel) * time.Second,
+		CancelResponseDuration: config.ResolveExecutionDurations(a.cfg.Execution).Cancel,
 		OutcomePolicy:          private.compiled.NewOutcomeEvaluator(), Persist: persist,
 	}); err != nil {
 		return fmt.Errorf(retainedReleaseBrokerReplayErrorFormat, err)

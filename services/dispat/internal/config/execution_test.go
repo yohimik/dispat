@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
@@ -34,6 +35,50 @@ func TestLoadExecutionBoundsAdmissionAtSignedProtocolMaximum(t *testing.T) {
 	}), "pkgs/core")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "execution.timeouts.admission must be <=")
+}
+
+// Every execution timeout is converted to a duration and signed into task
+// deadlines; a value past the named maximum would overflow that duration, so
+// it is refused at load. Zero and omission still select the default.
+func TestLoadExecutionBoundsEveryTimeoutAtTheNamedMaximum(t *testing.T) {
+	for _, test := range []struct {
+		key  string
+		with func(int) *ExecutionConfig
+	}{
+		{"execution.timeouts.preflight", func(seconds int) *ExecutionConfig {
+			return &ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Preflight: seconds}}
+		}},
+		{"execution.timeouts.task", func(seconds int) *ExecutionConfig {
+			return &ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Task: seconds}}
+		}},
+		{"execution.timeouts.cancel", func(seconds int) *ExecutionConfig {
+			return &ExecutionConfig{Timeouts: &ExecutionTimeoutsConfig{Cancel: seconds}}
+		}},
+		{"execution.transfer.timeout", func(seconds int) *ExecutionConfig {
+			return &ExecutionConfig{Transfer: &ExecutionTransferConfig{Timeout: seconds}}
+		}},
+	} {
+		t.Run(test.key, func(t *testing.T) {
+			loaded, err := loadModel(t, executionConfig(test.with(MaximumExecutionTimeoutSeconds)), "pkgs/core")
+			require.NoError(t, err)
+			durations := ResolveExecutionDurations(loaded.Execution)
+			for _, duration := range []time.Duration{durations.Preflight, durations.Task,
+				durations.Cancel, durations.Transfer} {
+				require.Positive(t, duration, "no bound at the maximum overflows its duration")
+			}
+			_, err = loadModel(t, executionConfig(test.with(MaximumExecutionTimeoutSeconds+1)), "pkgs/core")
+			require.ErrorContains(t, err, test.key+" must be <= ")
+			_, err = loadModel(t, executionConfig(test.with(10000000000)), "pkgs/core")
+			require.ErrorContains(t, err, test.key+" must be <= ")
+		})
+	}
+	loaded, err := loadModel(t, executionConfig(&ExecutionConfig{
+		Timeouts: &ExecutionTimeoutsConfig{Task: 0}}), "pkgs/core")
+	require.NoError(t, err)
+	require.Equal(t, time.Duration(models.DefaultExecutionTaskTimeout)*time.Second,
+		ResolveExecutionDurations(loaded.Execution).Task, "zero keeps the default")
+	require.Equal(t, time.Duration(models.DefaultExecutionTransferTimeout)*time.Second,
+		ResolveExecutionDurations(nil).Transfer, "an omitted object inherits every default")
 }
 
 func TestLoadExecutionMaxAttemptsIsExplicitAndBounded(t *testing.T) {

@@ -3,8 +3,8 @@ package app
 import (
 	"context"
 	"fmt"
-	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -34,7 +34,7 @@ func (a *App) installChoreographyOutcomeHookSlots(executor *release.Executor,
 		weights[name] = rel.Pkg.BuildWeight
 	}
 	slots := a.localNodeSlots
-	wait := time.Duration(a.cfg.Execution.ResolveTimeouts().Task) * time.Second
+	wait := config.ResolveExecutionDurations(a.cfg.Execution).Task
 	executor.LocalOutcomeLeaseReusable = func(ctx context.Context, pkg string) (bool, error) {
 		if weights[pkg] == choreographyNoEntriesCount {
 			return choreographyOutcomeLeaseUnavailableState, fmt.Errorf(choreographyUnknownOutcomePackageErrorFormat, pkg)
@@ -107,7 +107,7 @@ func (a *App) installChoreographyReleaseSlots(options choreographyReleaseSlotOpt
 		shapes[shape.ID] = firstReleaseSlotShape{weight: weight}
 	}
 	slots := a.localNodeSlots
-	wait := time.Duration(a.cfg.Execution.ResolveTimeouts().Task) * time.Second
+	wait := config.ResolveExecutionDurations(a.cfg.Execution).Task
 	executor.LocalTaskLifecycle = func(ctx context.Context, taskID string) (func(context.Context, string) error, error) {
 		shape, local := shapes[taskID]
 		if !local {

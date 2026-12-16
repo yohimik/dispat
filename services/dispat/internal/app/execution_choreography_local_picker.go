@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 )
 
@@ -57,7 +58,7 @@ func (a *App) startCompiledLocalPicker(ctx context.Context, c *execution.Coordin
 		StateDir: stateDir, Report: report, Mailbox: mailbox, Cache: a.git,
 		ReturnSigner: c.Signer, NodeSlots: a.localNodeSlots, Seen: seen, Log: a.log,
 		PrepareInterpretedRun: a.heldInterpretedRunPlanner(c.Local.Name, c.Signer, held),
-		TransferTimeout:       time.Duration(a.cfg.Execution.ResolveTransfer().Timeout) * time.Second}
+		TransferTimeout:       config.ResolveExecutionDurations(a.cfg.Execution).Transfer}
 	pickerCtx, cancel := context.WithCancelCause(ctx)
 	done := make(chan error, compiledLocalPickerDoneBufferSize)
 	go func() {

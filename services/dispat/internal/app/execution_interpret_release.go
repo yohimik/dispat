@@ -8,8 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -56,7 +56,7 @@ func buildInterpretedReleasePlan(private *peerReleasePlan,
 	applyChoreographyAttemptLimit(specs, policy)
 	templates, err := compileReleaseChoreographyTemplatesWithInputs(releaseChoreographyTemplateOptions{
 		Compiled: private.compiled, Tasks: specs, Sources: private.app.resolveInputSources(private.plan),
-		Shell: private.app.resolveShell, TaskTimeout: time.Duration(settings.ResolveTimeouts().Task) * time.Second,
+		Shell: private.app.resolveShell, TaskTimeout: config.ResolveExecutionDurations(settings).Task,
 		Limits: formatTransferLimits(settings)})
 	if err != nil {
 		return nil, err

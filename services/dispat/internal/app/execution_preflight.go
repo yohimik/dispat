@@ -145,7 +145,7 @@ func (a *App) newCoordinator(generation string, ownership *execution.OwnershipGa
 	for _, link := range links {
 		mailboxes[link.Name] = execution.NewGitMailbox(link.Endpoint, a.git, signer, a.log)
 	}
-	timeouts := settings.ResolveTimeouts()
+	timeouts, durations := settings.ResolveTimeouts(), config.ResolveExecutionDurations(settings)
 	localSlots, err := openSharedNodeSlots(a.sender.Node, settings.ResolveConcurrency())
 	if err != nil {
 		return nil, execution.NewDiagnostic(execution.CodeConfiguration, execution.CategoryConfiguration,
@@ -159,9 +159,9 @@ func (a *App) newCoordinator(generation string, ownership *execution.OwnershipGa
 		AuthorityID: localSlots.AuthorityID()}
 	coordinator := execution.NewCoordinator(a.runID, a.planDigest, generation,
 		local, links, mailboxes, signer, execution.Timeouts{
-			Preflight: time.Duration(timeouts.Preflight) * time.Second,
-			Task:      time.Duration(timeouts.Task) * time.Second,
-			Cancel:    time.Duration(timeouts.Cancel) * time.Second,
+			Preflight: durations.Preflight,
+			Task:      durations.Task,
+			Cancel:    durations.Cancel,
 		}, formatTransferLimits(settings), a.log)
 	var canonicalEndpoint string
 	var canonicalMailbox *execution.GitMailbox

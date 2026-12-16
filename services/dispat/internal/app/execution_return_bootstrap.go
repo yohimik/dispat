@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 )
 
@@ -82,7 +83,7 @@ func (a *App) configuredResultTransferTimeout() (time.Duration, error) {
 	if a == nil || a.cfg == nil || a.cfg.Execution == nil {
 		return returnHandlerNoTransferTimeout, fmt.Errorf(returnHandlerTransferTimeoutMissingError)
 	}
-	return time.Duration(a.cfg.Execution.ResolveTransfer().Timeout) * time.Second, nil
+	return config.ResolveExecutionDurations(a.cfg.Execution).Transfer, nil
 }
 
 func bindTaskReturnHandler(options taskReturnHandlerBinding) error {

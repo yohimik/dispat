@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
@@ -68,7 +68,7 @@ func (a *App) retryChoreographyLocalClaim(ctx context.Context, options choreogra
 		if err != nil {
 			return err
 		}
-		wait := time.Duration(a.cfg.Execution.ResolveTimeouts().Task) * time.Second
+		wait := config.ResolveExecutionDurations(a.cfg.Execution).Task
 		next, err := waitLocalSweepSlot(ctx, a.localNodeSlots, execution.NodeSlotIntent{
 			Run: c.Run, Task: taskID, Attempt: lease.Intent.Attempt,
 			Weight: lease.Intent.Weight, NativeRecovery: &locator,

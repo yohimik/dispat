@@ -5,6 +5,10 @@ package config
 
 const (
 	executionAdmissionTimeoutFieldPath                = "execution.timeouts.admission"
+	executionCancelTimeoutFieldPath                   = "execution.timeouts.cancel"
+	executionPreflightTimeoutFieldPath                = "execution.timeouts.preflight"
+	executionTaskTimeoutFieldPath                     = "execution.timeouts.task"
+	executionTransferTimeoutFieldPath                 = "execution.transfer.timeout"
 	executionIdentityUnsetText                        = ""
 	executionMaxPackBytesFieldPath                    = "execution.transfer.maxPackBytes"
 	executionMaxPackBytesLimitErrorFormat             = "execution.transfer.maxPackBytes must be <= %d"
