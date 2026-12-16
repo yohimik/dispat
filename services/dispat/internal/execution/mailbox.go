@@ -1032,7 +1032,7 @@ func (m *GitMailbox) deleteLocalRefs(ctx context.Context, branches []string) err
 	isHeld := maps.Clone(m.fetched)
 	m.memo.Unlock()
 	deletable := m.store.release(branches, func(branch string) bool { return isHeld[branch] })
-	if len(deletable) > 0 {
+	if len(deletable) > mailboxStoreNoHolders {
 		if err := m.remote.DeleteLocalTransportRefs(ctx, deletable); err != nil {
 			// The holds were given back; the refs stay this mailbox's to
 			// delete on its next attempt.

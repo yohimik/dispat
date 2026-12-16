@@ -30,6 +30,9 @@ const ReceiptRefPrefix = "refs/dispat/receipts/"
 // receiptHeader opens every receipt message and versions its format.
 const receiptHeader = "dispat receipt v1"
 
+// noReceiptCount is an empty set of receipts to remove.
+const noReceiptCount = 0
+
 // Receipt is one package's publication, recorded before its release tag can
 // be written.
 type Receipt struct {
@@ -313,14 +316,14 @@ func (c *LocalGitx) remotePeeledRef(ctx context.Context, remote, ref string) (st
 // the caller removes the receipts one at a time, which settles each on its
 // own terms.
 func (c *LocalGitx) RemoveReceipts(ctx context.Context, remote string, receipts []Receipt) error {
-	if len(receipts) == 0 {
+	if len(receipts) == noReceiptCount {
 		return nil
 	}
 	carried, err := c.remoteReceiptObjects(ctx, remote, receipts)
 	if err != nil {
 		return err
 	}
-	if len(carried) > 0 {
+	if len(carried) > noReceiptCount {
 		if err := c.pushReceiptDeletions(ctx, remote, carried); err != nil {
 			return err
 		}

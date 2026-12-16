@@ -14,6 +14,9 @@ import (
 // may run at once.
 const mailboxStoreRefsSlotCount = 1
 
+// mailboxStoreNoHolders is a fetched ref no mailbox of the store holds.
+const mailboxStoreNoHolders = 0
+
 // mailboxStoreRefs holds the transport-ref state of every local object store
 // in this process, by absolute store directory.
 //
@@ -76,10 +79,10 @@ func (s *mailboxStoreState) release(branches []string, isHeld func(string) bool)
 	defer s.mu.Unlock()
 	deletable := make([]string, 0, len(branches))
 	for _, branch := range branches {
-		if isHeld(branch) && s.holders[branch] > 0 {
+		if isHeld(branch) && s.holders[branch] > mailboxStoreNoHolders {
 			s.holders[branch]--
 		}
-		if s.holders[branch] > 0 {
+		if s.holders[branch] > mailboxStoreNoHolders {
 			continue
 		}
 		delete(s.holders, branch)

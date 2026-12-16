@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -804,15 +805,18 @@ func orDefault(value, fallback string) string {
 	return value
 }
 
-// JSON log lines carry RFC 3339 timestamps with sub-second digits: a run's
-// coordination steps are milliseconds apart, and whole seconds cannot order
-// or time them. The format is global to zerolog, so it is set once, here.
-func init() { zerolog.TimeFieldFormat = time.RFC3339Nano }
+// loggerTimeFormatOnce sets zerolog's global time format once, where the
+// logger is built: JSON log lines carry RFC 3339 timestamps with sub-second
+// digits, because a run's coordination steps are milliseconds apart and
+// whole seconds cannot order or time them. Once, because the format is read
+// by every logger of the process and a later write would race with them.
+var loggerTimeFormatOnce sync.Once
 
 // newLogger builds the run logger at the configured level. Format "pretty"
 // renders human-friendly console output; "json" emits machine-readable lines
 // for CI pipelines.
 func newLogger(level, format string, out io.Writer) zerolog.Logger {
+	loggerTimeFormatOnce.Do(func() { zerolog.TimeFieldFormat = time.RFC3339Nano })
 	lvl, err := zerolog.ParseLevel(level)
 	if err != nil { // config validation makes this unreachable
 		lvl = zerolog.InfoLevel
