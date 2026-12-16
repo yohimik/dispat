@@ -138,7 +138,7 @@ to be interpreted as described in RFC 2119.
 | **Catch-up release**     | A release whose entire cause is a propagation from a dependency that has **already** been published (§13.7a).           |
 | **Publish graph**        | The graph used to order publication, and to decide what a failed publish blocks (§19.2).                                |
 | **Build readiness**      | What a consumer's build waits for in its provider: `none`, `build` or `publish` (§19.2a). Execution policy; it never changes the plan. |
-| **Blocked**              | Planned, but not attempted in this run because a dependency's publish failed (`W194`).                                  |
+| **Blocked**              | Planned, but not attempted in this run because a dependency failed, was blocked or has an incomplete record (`W194`).   |
 | **Convergence**          | The property that re-running the engine at a fixed `HEAD` eventually yields an empty plan (§13.7c).                     |
 | **Publish target**       | The registry a package's artefact is uploaded to, or `none`. Does not affect whether the package is released (§13.10a). |
 | **Released**             | Assigned a version, tagged, and its manifest written. Every released package is tagged, whatever its target.            |
@@ -7001,7 +7001,7 @@ non-suppressible set is therefore `W155`, `W156`, `W172`, `W193`, `W194`, `W202`
 | `W190` | Tag ignored: version is not valid SemVer.                                                                                                                                                                                                                                                                 |
 | `W192` | Manifest version disagrees with baseline.                                                                                                                                                                                                                                                                 |
 | `W193` | Catch-up release: the package's only cause is a propagation from an already-published dependency. Carries the origin and its version.                                                                                                                                                                     |
-| `W194` | Package blocked: planned, but not attempted because a dependency failed to publish in this run.                                                                                                                                                                                                           |
+| `W194` | Package blocked: planned, but not attempted because a dependency failed to publish in this run, was itself blocked, or published with an incomplete record its dependents require (§19.2a, §19.3).                                                                                                        |
 | `W195` | Staleness audit found a package behind a dependency (§13.7b). Reporting only; never blocks.                                                                                                                                                                                                               |
 | `W196` | Tag adopted for a version the registry already held, after identity verification (§19.4).                                                                                                                                                                                                                 |
 | `W197` | Manifest range reconciled against a dependency released by an earlier run (§9.4).                                                                                                                                                                                                                         |
@@ -7387,22 +7387,23 @@ deployment order: infrastructure before the application that runs on it, a schem
   condition 4 fail even when the task graph would be acyclic.
 * **Failure is §19.3's.** Under `build` and `none`, `C` may prepare or build while `P`'s publication is pending. Under
   these two relations a stage of `C` that consumes a selected provider version, its version frame in particular, MAY
-  read `P`'s planned version (§19.5) before `P`'s outcome is known exactly where `P`'s failure blocks `C` under §19.3:
-  in a run in which `P` is the only package that fails, `C` has no cause of its own. Then every cause of `C` is a
-  contribution that `P` owes it, or one owed by a package that `P`'s failure blocks; a contribution that reaches `C`
-  only through a failed or blocked package is no cause of its own, as vectors 70 and 91 read §19.3. Blocking only
-  grows with the set of failed packages, so such a `C` is blocked in every run in which `P` fails or is blocked, and
-  no wider condition is sound: where `P`'s failure alone leaves `C` a cause of its own, `C` proceeds past it. A
-  consumer owed contributions by several providers is therefore speculative on `P` only where `P`'s failure also
-  blocks the others (vector 80g). Such a stage is **speculative**. Under `publish`, and in every other case, the stage
-  waits for `P`'s record. Where `P`'s outcome is ordered before `C` publishes by `publish.orderKinds`, a required
+  read `P`'s planned version (§19.5) before `P`'s outcome is known, without a rebuild, exactly where `P`'s failure
+  blocks `C` under §19.3: in a run in which `P` is the only package that fails, §19.3 blocks `C`. Which contributions
+  count as a cause of `C`'s own when they reach `C` only through a failed or blocked package is §19.3's question, and
+  this condition follows whatever §19.3 answers. Under every reading of §19.3, blocking only grows with the set of
+  failed packages, so such a `C` is blocked, or has itself failed, in every run in which `P` fails or is blocked. No
+  wider condition is sound without a rebuild: where `P`'s failure alone leaves `C` unblocked, `C` proceeds past it.
+  Vector 80g shows a consumer owed contributions by two providers. Such a stage is **speculative**. Under `publish`,
+  and in every other case where the implementation does not rebuild as below, the stage waits for `P`'s record.
+  Where `P`'s outcome is ordered before `C` publishes by `publish.orderKinds`, a required
   blocking edge or a selected sole cause, §19.3 and §19.5 skip `C` or reconcile its manifests to the settled published
   state. A consumer whose stage is speculative under this rule, and whose `P` failed, was blocked or has an incomplete
   record, is blocked (`W194`), and nothing it prepared or built over the planned version is published (vector 80h). An
   implementation MAY also make such a stage of a consumer that §19.3 lets proceed past `P`'s failure speculative, only
-  if it then rebuilds that consumer after `P`'s outcome settles, against the published state, through a task the
-  compiled graph already holds, and rebuilds in the same way every consumer whose build read that consumer's first
-  build; such a consumer proceeds as §19.3 says, and the rebuilds' work and span are charged as §13.11 states. An
+  if, in every run in which `P` then fails or is blocked, it rebuilds that consumer after `P`'s outcome settles,
+  against the published state, through a task the compiled graph already holds, and rebuilds in the same way every
+  consumer whose build read that consumer's first build; such a consumer proceeds as §19.3 says, and the rebuilds'
+  work and span are charged as §13.11 states. Where `P` publishes, no rebuild runs. An
   arbitrary script reading a pending provider version outside these rules is outside this guarantee; its configured
   readiness needs to put `P`'s record before the reading stage. A blocked consumer's completed build confers nothing. It
   is not published and discharges no obligation. The next run builds again or reuses it under the rules of §28.5.
@@ -8706,19 +8707,20 @@ case (2) without a rebuild, fails conformance.
 reconciling manifests, the plan from `feat(core)^: x` and `feat(util)^: y` alone, so `cli` has no bump of its own.
 If `core` fails and `util` publishes, `util`'s contribution is a cause of `cli`'s own and `cli` proceeds, naming
 `core`'s baseline and `util`'s new version (§19.3); the same holds with the two swapped. Neither failure alone blocks
-`cli`, so its frame waits for both records. If instead `util → core` as well and `util` is in the plan only through
-`core`'s contribution, `core`'s failure blocks `util` and with it `cli`: `cli`'s frame MAY be speculative on `core`,
-and still waits for `util`'s record, since `util`'s failure alone leaves `cli` `core`'s contribution. An engine that
+`cli`, so its frame waits for both records, unless the implementation rebuilds it as in vector 80f (2). If instead
+`util → core` as well and `util` is in the plan only through `core`'s contribution, `core`'s failure blocks `util`
+and with it `cli`: `cli`'s frame MAY be speculative on `core`, and still waits for `util`'s record, since `util`'s
+failure alone leaves `cli` `core`'s contribution. That permission changes no span here: `util`'s record follows
+`core`'s, so the frame starts no earlier than when it waits for both. An engine that
 reads `core`'s planned version in the first case and then blocks `cli`, or publishes `cli` naming it, fails
 conformance.
 
-**Vector 80h**: a speculative consumer whose provider did not publish cleanly. `base → core → cli` under `build`,
+**Vector 80h**: a speculative consumer whose provider did not publish cleanly. `cli → core → base` under `build`,
 `cli`'s version frame reconciling manifests, the plan from `feat(base)^^: x` alone, `cli`'s frame speculative on
 `core`. (1) `base` fails: `core` is blocked (`W194`), and so is `cli`, whose speculative build is not published.
 (2) `base` and `core` publish and a record of `core` that its consumers' publication requires fails (the applicable
 native records of §19): `core` stays published, its record incomplete, and `cli` is blocked, its reason naming
-`core`'s record. An engine that publishes `cli` in either case fails
-conformance.
+`core`'s record. An engine that publishes `cli` in either case fails conformance.
 
 **Vector 80i**: the shared folder. `cli` is in the plan only through `feat(core)^: x`, as in vector 80f (1), but its
 folder lies inside the folder of `docs`, which publishes in the same run with a release commit that records its whole

@@ -1299,9 +1299,15 @@ The configured-stage implementation of 2026-10-25 made every version frame that 
 wait for that provider's record, which gave every consumer the `publish` relation in duration, although stable 1.10
 and the configuration reference let a consumer's version and build follow the provider's build. Section 19.2a now
 lets such a frame read the provider's planned version where the provider's failure would block the consumer anyway:
-in a run in which that provider alone fails, the consumer has no cause of its own. That is the widest sound
-condition, since a consumer that the provider's failure leaves a cause of its own proceeds past it. A consumer owed a
-contribution by a second provider that the failure does not block therefore waits. The first wording also let a frame
+in a run in which that provider alone fails, section 19.3 blocks the consumer. Without a rebuild that is the widest
+sound condition, since a consumer that the provider's failure leaves unblocked proceeds past it. A consumer owed a
+contribution by a second provider that the failure does not block therefore waits. The condition defers to section
+19.3 on which contributions count as a cause of the consumer's own: a later wording of this date glossed that
+"a contribution that reaches the consumer only through a failed or blocked package is no cause of its own", which,
+applied over an edge outside `publish.blockingKinds` as in vector 79, blocks a consumer that the reading of section
+19.3's `run()` lets publish. The engine reads that case the gloss's way: in vector 79's shape with the plan from
+`feat(core)^^`, it blocks `docs-site` when `ui` fails and lets its frame speculate on `ui`. Vector 79 does not state
+its plan, so this is recorded with the open question on section 19.3's prose. The first wording also let a frame
 speculate wherever "the provider's relation is blocking", a term the specification does not define; read as a
 blocking edge kind it let a frame speculate for a consumer that section 19.3 lets proceed, and the independent checks
 of this date removed it. The provider's failure then blocks the consumer with `W194` and nothing built over the
@@ -1311,7 +1317,8 @@ that rework. Vectors 80f to 80i state the cases. The dispat engine rebuilds noth
 of the consumer is what the provider owes it, which leaves a consumer waiting where a second provider's contribution
 would itself be blocked by the failure, and also where the provider's space sets `isBlocking: true` and the edge is a
 selected blocking edge: that setting blocks such a consumer whatever its own causes, the engine's departure from
-section 19.3 recorded on 2026-10-25, so the frame is sound under the engine's own blocking. Measured on one shared
+section 19.3 recorded on 2026-10-25, so the frame is sound under the engine's own blocking. With that setting the
+engine also blocks case (2) of vector 80f, which is the same departure, not a conforming configuration. Measured on one shared
 4-CPU VM, five runs each, the timing fixtures' local release fell from 1.68 to 1.45 s (six) and from 8.93 to 8.24 s
 (wide). That measurement emulated speculation by removing the version frame's work, not only its wait, so it is an
 estimate from above and not a measurement of the engine as built. The optional WolframScript checks gained the
