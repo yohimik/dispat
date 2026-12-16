@@ -23,7 +23,7 @@ const returnTransportTestResponseWait = 2 * time.Second
 const returnTransportTestCancellationWait = 100 * time.Millisecond
 const returnTransportTestMaxResultBytes int64 = 1024
 
-func newReturnTransportTestClient(t *testing.T, endpoint, pin string) *ChoreographyReturnClient {
+func newReturnTransportTestClient(t testing.TB, endpoint, pin string) *ChoreographyReturnClient {
 	t.Helper()
 	signer, err := NewSigner(returnTransportTestSecret)
 	require.NoError(t, err)

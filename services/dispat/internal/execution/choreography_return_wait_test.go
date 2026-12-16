@@ -85,7 +85,7 @@ type heldEventRig struct {
 // newHeldEventRig serves the feed over the pinned TLS return channel. With
 // isWaitServed false the first node is one that predates held requests: its
 // handler answers the path with the 404 every unknown path gets.
-func newHeldEventRig(t *testing.T, isWaitServed bool) *heldEventRig {
+func newHeldEventRig(t testing.TB, isWaitServed bool) *heldEventRig {
 	t.Helper()
 	signer, err := NewSigner(returnTransportTestSecret)
 	require.NoError(t, err)
@@ -258,4 +258,68 @@ func newHeldEventWorker(t *testing.T, rig *heldEventRig) (*Worker, *workerCompil
 		compiledRuns: map[string]*workerCompiledRun{run.binding.Run: run}}
 	t.Cleanup(worker.stopFeedWaits)
 	return worker, run
+}
+
+// heldEventBenchmarkSpacings spread each event across one poll interval, so
+// the polled hand-off is measured at every phase of the poll.
+const heldEventBenchmarkSpacings = 10
+
+// BenchmarkEventHandoff measures one hand-off over the pinned return channel:
+// the time from a signed event becoming durable to the node holding the page
+// that carries it, and how many feed reads the first node served for it.
+// "poll" is a node polling at the shortest interval, the best case of the
+// poll rhythm; "held" is a node whose request the first node holds.
+func BenchmarkEventHandoff(b *testing.B) {
+	for _, mode := range []string{"poll", "held"} {
+		b.Run(mode, func(b *testing.B) {
+			rig := newHeldEventRig(b, true)
+			rig.feed.append("root")
+			cursor := ChoreographyEventCursor{OID: "ledger-1", Sequence: 1}
+			var total time.Duration
+			readsBefore := rig.feed.readCount()
+			b.ResetTimer()
+			for i := range b.N {
+				delay := minimumPollInterval * time.Duration(i%heldEventBenchmarkSpacings) / heldEventBenchmarkSpacings
+				appendedAt := make(chan time.Time, 1)
+				go func() {
+					time.Sleep(delay)
+					appendedAt <- time.Now()
+					rig.feed.append("ui")
+				}()
+				page := awaitBenchmarkEvent(b, rig, mode, cursor)
+				total += time.Since(<-appendedAt)
+				cursor = page.Cursor
+			}
+			b.ReportMetric(float64(rig.feed.readCount()-readsBefore)/float64(b.N), "feed-reads/op")
+			b.ReportMetric(float64(total.Microseconds())/float64(b.N)/1000, "handoff-ms/op")
+		})
+	}
+}
+
+func awaitBenchmarkEvent(b *testing.B, rig *heldEventRig, mode string, cursor ChoreographyEventCursor) ChoreographyEventPage {
+	b.Helper()
+	for {
+		var page ChoreographyEventPage
+		var err error
+		if mode == "held" {
+			page, err = rig.client.WaitEvents(context.Background(), rig.waitRequest(cursor, choreographyEventWaitMaximum))
+		} else {
+			page, err = rig.client.PollEvents(context.Background(), rig.waitRequest(cursor, choreographyEventWaitMaximum).ChoreographyEventRequest)
+		}
+		if err != nil {
+			b.Fatal(err)
+		}
+		if len(page.Events) > 0 {
+			return page
+		}
+		if mode == "poll" {
+			time.Sleep(minimumPollInterval)
+		}
+	}
+}
+
+func (f *heldEventFeed) readCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads
 }
