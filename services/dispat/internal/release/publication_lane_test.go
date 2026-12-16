@@ -42,11 +42,16 @@ type laneProbe struct {
 	recorded   []string
 	started    map[string]time.Time
 	hooked     map[string]bool
+	// commandDelay and recordDelay are how long a publish command and one
+	// record take.
+	commandDelay time.Duration
+	recordDelay  time.Duration
+	maxRecords   int
 }
 
 func newLaneProbe() *laneProbe {
 	return &laneProbe{commands: make(map[string]bool), started: make(map[string]time.Time),
-		hooked: make(map[string]bool)}
+		hooked: make(map[string]bool), commandDelay: laneProbeCommandDelay, recordDelay: laneProbeRecordDelay}
 }
 
 func (p *laneProbe) Run(_ context.Context, dir, command string, _ []string, _, _ io.Writer) error {
@@ -66,7 +71,7 @@ func (p *laneProbe) Run(_ context.Context, dir, command string, _ []string, _, _
 		p.hooks++
 	}
 	p.mu.Unlock()
-	time.Sleep(laneProbeCommandDelay)
+	time.Sleep(p.commandDelay)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch command {
@@ -86,8 +91,9 @@ func (p *laneProbe) CreateTag(_ context.Context, name, _ string, _ string) error
 			name, p.commands, p.hooks, p.records))
 	}
 	p.records++
+	p.maxRecords = max(p.maxRecords, p.records)
 	p.mu.Unlock()
-	time.Sleep(laneProbeRecordDelay)
+	time.Sleep(p.recordDelay)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.records--
