@@ -893,6 +893,14 @@ Existing record and lock diagnostics keep their codes and use the `native-record
   pickups of one delegated logical task, including the first. A larger value permits sequential retry after a
   settled failed Result and required hooks; it does not assert that an uncertain external effect is safe to repeat.
   A first-node publication or native record is never repeated by this setting.
+- **A run's coordination cost grows slowly with its task count.** Measured with zero-length tasks on two
+  one-slot workers, a root `concurrency` of 3 and a local `file://` mailbox: after the first 16 tasks, about 4.8
+  tasks per second at 64 packages, 3.0 at 256, 2.3 at 512 and 2.2 at 1,024. The orchestrator starts 143 to 180 Git
+  processes per task across those sizes. Each `git push` and `git ls-remote` gets slower as the mailbox gains branches,
+  because the mailbox keeps one branch per task and two more per finished task. Each task's environment names every
+  workspace package, so the orchestrator's memory grows faster than its task count: about 30 MB at 64 packages,
+  150 MB at 512 and 400 MB at 1,024. Stopping a run signs an outcome for each task that never started, so the
+  stop takes longer the more tasks are left: more than 30 s with about 250 of 512 left.
 - **`dispat status` is how a pool is sized.** More workers help only while more builds are ready at once than there
   are slots. No run is shorter than its longest chain, and one repository's publications happen one after another.
 - **A worker's task deadline is enforced by the node itself.** The orchestrator and worker use the same task bound.
