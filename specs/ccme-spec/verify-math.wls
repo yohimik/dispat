@@ -376,7 +376,9 @@ releaseDurations[packageCount_, builds_, publications_, rebuilt_, blocked_] :=
     {package, packageCount}]];
 releaseProviders[packageEdges_, consumer_] :=
   First /@ Select[packageEdges, Last[#] == consumer &];
-(* Section 19.3 reduced to this model, as vectors 70 and 91 read it: own
+(* Section 19.3 reduced to this model, as Vector 70 of Appendix B and row 91
+   of the edge-case table of section 15 read it, with every provider
+   releasing and every edge a blocking contribution: own
    lists the packages with a cause of their own outside contributions (a
    fresh bump, a channel change, a Release-As). A package that did not fail
    is blocked when it has no cause of its own: it is not in own, it has a
@@ -574,6 +576,23 @@ requireTrue["one provider and one consumer under none: speculation saves Min[b1,
           span[releaseEdges[2, {{1, 2}}, releaseNoneRelation], durations] !=
           Min[b1, b0 + p0], {b0, p0, b1, p1}, Reals] === False]];
 
+(* The two Reduce checks above, decided again by finite exact enumeration,
+   which an interpreter without Reduce can run. Both sides are positively
+   homogeneous and piecewise linear in (b0, p0, b1, p1), and every linear
+   piece and every breakpoint hyperplane has coefficients in {-1, 0, 1}, so
+   the extreme rays of every cell have integer generators with coordinates
+   at most 4 (a 3 by 3 minor of a {-1, 0, 1} matrix): equality on the grid
+   {0, ..., 4}^4 proves each identity on the whole nonnegative orthant. *)
+releaseGridSaving[relation_, saving_] := AllTrue[Tuples[Range[0, 4], 4], Function[point,
+  span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation],
+      {point[[1]], 0, point[[2]], point[[3]], 0, point[[4]]}] -
+    span[releaseEdges[2, {{1, 2}}, relation],
+      {point[[1]], 0, point[[2]], point[[3]], 0, point[[4]]}] ==
+    saving[point]]];
+requireTrue["one provider and one consumer, on the integer grid that decides it: build saves Min[b1, p0], none saves Min[b1, b0 + p0]",
+  releaseGridSaving[releaseSpeculativeRelation, Function[point, Min[point[[3]], point[[2]]]]] &&
+    releaseGridSaving[releaseNoneRelation, Function[point, Min[point[[3]], point[[1]] + point[[2]]]]]];
+
 (* Model inputs, not measurements: the median build, 0.59 s, and publication,
    0.21 s, of one package measured in the timing fixtures (DESIGN-HISTORY.md,
    2026-12-16, speculative version frames). Six releases core and its three
@@ -594,9 +613,137 @@ requireTrue["timing six, model span from measured medians (not a measurement): b
 requireTrue["timing wide, model span from measured medians (not a measurement): before and after speculation",
   releaseMeasuredSpan[41, releaseWideEdges, releaseWaitingRelation] == 4 &&
     releaseMeasuredSpan[41, releaseWideEdges, releaseSpeculativeRelation] == 79/25];
+(* Section 13.11's greedy example under budgets. Three packages; package 2
+   consumes package 1 under build; builds of 1, publications of 1, 1 and 2;
+   task k is package k's build and task 3 + k its publication; one build
+   slot (pool 1) and two publication slots (pool 2). Ready tasks start in
+   the given priority, each as soon as its pool has a free slot. *)
+releasePoolTime[edges_, durations_, pools_, poolSlots_, priority_] := Module[
+  {n = Length[durations], predecessors, done, running = {}, clock = 0,
+   active, ready, next, completed, busy},
+  predecessors = Table[First /@ Select[edges, Last[#] == vertex &], {vertex, n}];
+  done = ConstantArray[False, n];
+  While[!And @@ done,
+    active = If[running === {}, {}, running[[All, 1]]];
+    ready = Select[priority, Function[vertex,
+      !done[[vertex]] && !MemberQ[active, vertex] &&
+        AllTrue[predecessors[[vertex]], done[[#]] &]]];
+    Do[
+      busy = Count[running, {job_, end_} /; pools[[job]] == pools[[vertex]]];
+      If[busy < poolSlots[[pools[[vertex]]]], AppendTo[running, {vertex, clock + durations[[vertex]]}]],
+      {vertex, ready}];
+    If[running === {}, Break[]];
+    next = Min[running[[All, 2]]];
+    completed = Select[running, Last[#] == next &];
+    Do[done[[job[[1]]]] = True, {job, completed}];
+    running = Select[running, Last[#] > next &];
+    clock = next;
+  ];
+  If[And @@ done, clock, $Failed]];
+releaseGreedyBase = {{1, 4}, {2, 5}, {3, 6}, {4, 5}};
+releaseGreedyDurations = {1, 1, 1, 1, 1, 2};
+releaseGreedyPools = {1, 1, 1, 2, 2, 2};
+releaseGreedyPackageOrder = {1, 4, 2, 5, 3, 6};
+requireTrue["greedy under budgets: 4 waiting, 5 speculative in package order, and a speculative schedule of 4",
+  releasePoolTime[Join[releaseGreedyBase, {{4, 2}}], releaseGreedyDurations, releaseGreedyPools, {1, 2},
+      releaseGreedyPackageOrder] == 4 &&
+    releasePoolTime[Join[releaseGreedyBase, {{1, 2}}], releaseGreedyDurations, releaseGreedyPools, {1, 2},
+      releaseGreedyPackageOrder] == 5 &&
+    releasePoolTime[Join[releaseGreedyBase, {{1, 2}}], releaseGreedyDurations, releaseGreedyPools, {1, 2},
+      {1, 4, 3, 6, 2, 5}] == 4];
+
+(* Section 19.3 with edge kinds, for vector 79's shape. An edge {i, j, kind}
+   means j consumes i; kind blocking is in publish.blockingKinds, optional is
+   not. sources are the packages with a fresh change; the plan is the sources
+   and every package a source reaches over any edge. A contribution of source
+   s to j survives when s neither failed nor was blocked and a path from s
+   to j avoids a set of packages; a planned package that is no source and did
+   not fail is blocked when no contribution survives. Two readings of which
+   packages a contribution may not pass, the open question on 19.3's prose:
+   "kinds", the failed or blocked packages j depends on over blocking edges
+   (the bad set of 19.3's run()); "path", every failed or blocked package
+   (the engine's reading). Section 19.2a's rule, speculative exactly where
+   the provider's failure alone blocks the consumer, must be sound and
+   exact under both. *)
+releaseBlockingKind = "blocking";
+releaseOptionalKind = "optional";
+releaseKindsReading = "kinds";
+releasePathReading = "path";
+releaseKindReaches[edges_, source_, target_, avoid_] := Module[{reached = {source}},
+  If[MemberQ[avoid, source], False,
+    Do[
+      If[(!MemberQ[avoid, vertex] || vertex == target) &&
+          AnyTrue[edges, Function[edge, edge[[2]] == vertex && MemberQ[reached, edge[[1]]]]],
+        AppendTo[reached, vertex]],
+      {vertex, source + 1, target}];
+    MemberQ[reached, target]]];
+releaseKindPlan[packageCount_, edges_, sources_] := Select[Range[packageCount], Function[package,
+  MemberQ[sources, package] ||
+    AnyTrue[sources, Function[source, source < package && releaseKindReaches[edges, source, package, {}]]]]];
+releaseKindSettle[packageCount_, edges_, sources_, failed_, reading_] := Module[
+  {plan, blocked = {}, bad, avoid},
+  plan = releaseKindPlan[packageCount, edges, sources];
+  Do[
+    If[MemberQ[plan, package] && !MemberQ[failed, package] && !MemberQ[sources, package],
+      bad = Select[Join[failed, blocked], Function[provider, provider < package &&
+        releaseKindReaches[Select[edges, Last[#] === releaseBlockingKind &], provider, package, {}]]];
+      avoid = If[reading === releaseKindsReading, bad, Join[failed, blocked]];
+      If[!AnyTrue[sources, Function[source, source < package && !MemberQ[Join[failed, blocked], source] &&
+          releaseKindReaches[edges, source, package, avoid]]],
+        AppendTo[blocked, package]]],
+    {package, packageCount}];
+  blocked];
+releaseKindEdgeSets[packageCount_] := Flatten[Table[
+    Table[Table[Join[pairs[[k]], {kinds[[k]]}], {k, Length[pairs]}],
+      {kinds, Tuples[{releaseBlockingKind, releaseOptionalKind}, Length[pairs]]}],
+    {pairs, Subsets[Subsets[Range[packageCount], {2}]]}], 1];
+releaseKindCount = 0;
+releaseKindResult = Module[{plan, speculates, sound},
+ Check[TimeConstrained[Catch[
+  Do[
+    Do[
+      Do[
+        Do[
+          plan = releaseKindPlan[packageCount, edges, sources];
+          Do[
+            If[MemberQ[plan, edge[[1]]] && MemberQ[plan, edge[[2]]],
+              releaseKindCount++;
+              speculates = MemberQ[releaseKindSettle[packageCount, edges, sources, {edge[[1]]}, reading],
+                edge[[2]]];
+              sound = AllTrue[Subsets[plan], Function[failed,
+                Module[{blocked = releaseKindSettle[packageCount, edges, sources, failed, reading]},
+                  !((MemberQ[failed, edge[[1]]] || MemberQ[blocked, edge[[1]]]) &&
+                      !MemberQ[failed, edge[[2]]]) || MemberQ[blocked, edge[[2]]]]]];
+              If[speculates =!= sound,
+                Throw[{reading, packageCount, edges, sources, edge}, releaseCounterexampleTag]]],
+            {edge, edges}],
+          {sources, Select[Subsets[Range[packageCount]], # =!= {} &]}],
+        {edges, releaseKindEdgeSets[packageCount]}],
+      {packageCount, 1, releaseMaximumPackageCount}],
+    {reading, {releaseKindsReading, releasePathReading}}];
+  True,
+  releaseCounterexampleTag
+ ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+requireTrue["edge kinds: the speculation rule is sound and exact under both readings of section 19.3",
+  releaseKindResult];
+(* Vector 70's shape, core <- ui <- theme over blocking edges, and vector
+   79's, docs-site consuming ui over an optional edge, with the plan from a
+   change of core alone and ui failed: the readings agree on vector 70 and
+   differ on vector 79, whose plan the vector does not state; with a change
+   of its own the consumer publishes under both. *)
+requireTrue["vectors 70 and 79 shapes under the two readings of section 19.3",
+  Module[{chain = {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}},
+      optional = {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}}},
+    releaseKindSettle[3, chain, {1}, {2}, releaseKindsReading] === {3} &&
+      releaseKindSettle[3, chain, {1}, {2}, releasePathReading] === {3} &&
+      releaseKindSettle[3, optional, {1}, {2}, releaseKindsReading] === {} &&
+      releaseKindSettle[3, optional, {1}, {2}, releasePathReading] === {3} &&
+      releaseKindSettle[3, optional, {1, 3}, {2}, releaseKindsReading] === {} &&
+      releaseKindSettle[3, optional, {1, 3}, {2}, releasePathReading] === {}]];
 Print["Release graph checks: ", releaseFailureFreeCount, " failure-free, ",
-  releaseEngineCount, " speculating-engine and ", releaseReworkCount,
-  " rework graphs; 1 <= packages <= 3, durations in {1,2}."];
+  releaseEngineCount, " speculating-engine, ", releaseReworkCount,
+  " rework cases and ", releaseKindCount,
+  " edge-kind provider pairs; 1 <= packages <= 3, durations in {1,2}."];
 (* Owner lane of SPEC.md section 28.6 for one owner's publications. Package i
    has an exclusive preparation of duration x_i (zero where it writes nothing
    before its revalidation), then its revalidation and command of duration
@@ -679,7 +826,14 @@ laneSerialSchedule[preparations_, publications_, records_] := Module[
     {package, count}];
   laneIntervals[preparations, publications, records, starts, recordStarts]];
 (* The owner term O of section 13.11 clause 1, and O', which adds the
-   publication time of the publications with a preparing write. *)
+   publication time of the publications with a preparing write. For at most
+   two publications under premises (1) to (4) O' is the least makespan: with
+   no preparing write the commands start together within the budget or run
+   one after the other at a budget of 1; with one, its preparation comes first
+   and both commands start where it ends; with two, the publications run
+   whole one after the other. The loop below asserts that equality. For three
+   it can be exceeded: no preparing write, p = r = (1, 1, 1), budget 2 gives 5
+   against O' = 9/2. *)
 laneOwnerTerm[preparations_, publications_, records_, slots_] :=
   Total[preparations + records] + Max[Max[publications], Total[publications]/slots];
 laneDowngradeOwnerTerm[preparations_, publications_, records_, slots_] :=
@@ -698,7 +852,7 @@ laneResult = Module[{preparations, publications, records, makespans, serial},
       serial = laneSerialSchedule[preparations, publications, records];
       laneCount++;
       If[!TrueQ[makespans =!= {} &&
-          Min[makespans] >= laneDowngradeOwnerTerm[preparations, publications, records, slots] &&
+          Min[makespans] == laneDowngradeOwnerTerm[preparations, publications, records, slots] &&
           laneDowngradeOwnerTerm[preparations, publications, records, slots] >=
             laneOwnerTerm[preparations, publications, records, slots] &&
           laneAdmits[serial, slots] &&
@@ -749,6 +903,25 @@ requireTrue["owner lane: two publications with preparing writes gain nothing fro
     laneOwnerTerm[preparations, publications, records, 2] == 6 &&
       laneDowngradeOwnerTerm[preparations, publications, records, 2] == 8 &&
       Min[laneMakespans[preparations, publications, records, 2]] == 8]];
+(* Vector 19c's recording capacities for three publications with a budget of
+   3: capacity 1 ends at 9, which is also Wunit / 1, and capacity 2 ends at 7,
+   above Wunit / 2 = 9/2. *)
+requireTrue["vector 19c: recording capacity 1 gives 9 and capacity 2 gives 7 for three publications",
+  Module[{publications = {2, 2, 2}, records = {1, 1, 1}, preparations = {0, 0, 0}},
+    Min[laneMakespansWithin[preparations, publications, records, 3, 1, 9]] == 9 ==
+        Total[preparations + publications + records]/1 &&
+      laneMakespansWithin[preparations, publications, records, 3, 2, 6] === {} &&
+      Min[laneMakespansWithin[preparations, publications, records, 3, 2, 7]] == 7 &&
+      7 >= Total[preparations + publications + records]/2]];
+(* Section 13.11 corollary 2: ten publications with p_i = 9, r_i = 1 and a
+   budget of ten have the owner term 19, and every command at 0 with the
+   records one after another ends at 19. *)
+requireTrue["ten publications of 9 with records of 1 and a budget of 10: owner term 19, attained",
+  Module[{publications = ConstantArray[9, 10], records = ConstantArray[1, 10], preparations = ConstantArray[0, 10],
+      intervals},
+    intervals = laneIntervals[preparations, publications, records, ConstantArray[0, 10], Range[9, 18]];
+    laneOwnerTerm[preparations, publications, records, 10] == 19 &&
+      laneAdmits[intervals, 10] && Max[intervals[[All, 2]]] == 19]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)
