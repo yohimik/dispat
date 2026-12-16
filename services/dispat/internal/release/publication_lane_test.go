@@ -5,6 +5,7 @@ package release
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -332,4 +334,47 @@ func TestOwnerLaneInputChangedDuringOverlapIsACriticalOfARecordedPublication(t *
 	assert.Empty(t, results["b"].Critical)
 	assert.ElementsMatch(t, []string{"a@1.0.1", "b@1.0.1"}, probe.recorded, "no record is withheld")
 	assert.True(t, slices.Contains(probe.recorded, "a@1.0.1"))
+}
+
+// TestOwnerLaneEntrySaysWhyAPublicationDidNotShare: each publication's debug
+// line says how it entered its owner's lane and why: a beforePublish hook
+// makes it exclusive, and a publication that writes nothing first shares.
+func TestOwnerLaneEntrySaysWhyAPublicationDidNotShare(t *testing.T) {
+	probe := newLaneProbe()
+	p := lanePlan("a", "b")
+	withOwnHook(p, "a")
+	e := laneExecutor(probe, 2, true)
+	var logs strings.Builder
+	var mu sync.Mutex
+	e.Log = zerolog.New(zerolog.SyncWriter(&lockedWriter{mu: &mu, w: &logs})).Level(zerolog.DebugLevel)
+	results := e.Run(t.Context(), p)
+	require.Equal(t, StatusPublished, results["a"].Status)
+	require.Equal(t, StatusPublished, results["b"].Status)
+	entries := map[string]map[string]any{}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
+		var fields map[string]any
+		require.NoError(t, json.Unmarshal([]byte(line), &fields))
+		if fields["message"] == executorLaneEntryLogMessage {
+			entries[fields["package"].(string)] = fields
+		}
+	}
+	require.Len(t, entries, 2, "one entry line per publication")
+	assert.Equal(t, "exclusive", entries["a"][ownerLaneModeLogKey])
+	assert.Equal(t, executorLaneReasonHook, entries["a"][executorLaneEntryReasonLogKey])
+	assert.Equal(t, "shared", entries["b"][ownerLaneModeLogKey])
+	assert.Equal(t, executorLaneReasonNoWrite, entries["b"][executorLaneEntryReasonLogKey])
+}
+
+// lockedWriter serializes writes to w.
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }

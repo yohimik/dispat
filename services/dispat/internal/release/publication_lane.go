@@ -26,16 +26,26 @@ const (
 	executorLaneRecheckLogMessage         = "relevant inputs revalidated after an overlapped publication command"
 	executorLaneNoOverlap                 = 0
 	executorKeptCriticalFormat            = "%s: %s: %w"
+	executorLaneEntryReasonLogKey         = "reason"
+	executorLaneEntryLogMessage           = "publication enters the owner lane"
+	executorLaneReasonReconcile           = "reconciles its manifests to the providers that published"
+	executorLaneReasonHook                = "runs a beforePublish hook"
+	executorLaneReasonNative              = "runs a native step"
+	executorLaneReasonOutputs             = "installs its admitted build outputs"
+	executorLaneReasonLogin               = "may run its space's login"
+	executorLaneReasonNoWrite             = "writes nothing before its revalidation, so it shares the lane"
 )
 
 // enterLane takes this task's owner lane in mode to prepare and run its
 // publication, where the run has lanes and the package belongs to a group. A
 // wait that ends with the task's context is an ordinary cancellation.
-func (tc *taskCtx) enterLane(ctx context.Context, mode laneMode) error {
+func (tc *taskCtx) enterLane(ctx context.Context, entry laneEntry) error {
 	if !tc.openLane() {
 		return nil
 	}
-	if mode == laneShared {
+	tc.log.Debug().Str(ownerLaneModeLogKey, entry.mode.String()).Str(executorLaneEntryReasonLogKey, entry.reason).
+		Msg(executorLaneEntryLogMessage)
+	if entry.mode == laneShared {
 		return tc.lane.shared(ctx)
 	}
 	return tc.lane.exclusive(ctx)
@@ -64,19 +74,35 @@ func (tc *taskCtx) openLane() bool {
 	return true
 }
 
+// laneEntry is how a publish task enters its lane, and why.
+type laneEntry struct {
+	mode   laneMode
+	reason string
+}
+
 // resolvePreparingMode is how a publish task enters its lane: exclusively
 // when anything before its revalidation writes the shared checkout (a
 // reconciliation to the providers that published, the space login, the
 // beforePublish hook, a native step, the installation of its admitted output
 // sets), and shared otherwise. The revalidation itself only reads, so a
-// package that writes nothing first loses nothing by sharing.
-func (tc *taskCtx) resolvePreparingMode(frame stage) laneMode {
+// package that writes nothing first loses nothing by sharing. The reason
+// names the first preparing write found, for the debug line that says why
+// two publications did not overlap.
+func (tc *taskCtx) resolvePreparingMode(frame stage) laneEntry {
 	space := tc.rel.Pkg.Space
-	if len(tc.deadPickups) > 0 || len(frame.before) > 0 || frame.native != nil ||
-		len(space.BuildOutputs) > 0 || tc.isLoginPending() {
-		return laneExclusive
+	switch {
+	case len(tc.deadPickups) > 0:
+		return laneEntry{mode: laneExclusive, reason: executorLaneReasonReconcile}
+	case len(frame.before) > 0:
+		return laneEntry{mode: laneExclusive, reason: executorLaneReasonHook}
+	case frame.native != nil:
+		return laneEntry{mode: laneExclusive, reason: executorLaneReasonNative}
+	case len(space.BuildOutputs) > 0:
+		return laneEntry{mode: laneExclusive, reason: executorLaneReasonOutputs}
+	case tc.isLoginPending():
+		return laneEntry{mode: laneExclusive, reason: executorLaneReasonLogin}
 	}
-	return laneShared
+	return laneEntry{mode: laneShared, reason: executorLaneReasonNoWrite}
 }
 
 // isLoginPending reports whether this package's publish may still run its
