@@ -239,9 +239,14 @@ type Timing struct {
 	// Ratio is the makespan over the bound.
 	Ratio float64 `json:"ratio"`
 	// CriticalChain names the tasks on the longest chain, the first first.
-	CriticalChain []string   `json:"criticalChain"`
-	Tasks         TaskKinds  `json:"tasks"`
-	TaskTimes     []TaskTime `json:"taskTimes"`
+	CriticalChain []string `json:"criticalChain"`
+	// ObservedCriticalPath and ObservedCriticalChain are Lk and its chain
+	// under the observed relation, recorded only where that differs from the
+	// declared one: the graph the tool ran, beside the graph it declared.
+	ObservedCriticalPath  *float64   `json:"observedCriticalPath,omitempty"`
+	ObservedCriticalChain []string   `json:"observedCriticalChain,omitempty"`
+	Tasks                 TaskKinds  `json:"tasks"`
+	TaskTimes             []TaskTime `json:"taskTimes"`
 	// Untimed, Unknown and Straddling are what the records failed to cover:
 	// shipped packages without a build or an accepted upload, packages
 	// outside the graph, and records crossing the release's edge. A record

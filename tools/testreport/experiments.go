@@ -467,11 +467,11 @@ func writeTimingMarkdown(out *bufio.Writer, e Experiments) {
 	fmt.Fprintln(out)
 	writeLegacyTimingNote(out, e)
 	fmt.Fprintln(out, legacyTimingMarkdownHeader)
-	fmt.Fprintln(out, "|---|---|---|---|---|---|---|---|---|---|---|")
+	fmt.Fprintln(out, "|---|---|---|---|---|---|---|---|---|---|---|---|")
 	for _, cell := range cells {
 		if t := cell.Timing; t != nil {
-			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %d | %s | %.2f | %s | %s | %s |\n", escapePipes(cell.ID),
-				seconds(t.PlanningSeconds), seconds(t.MakespanSeconds), seconds(t.Work), seconds(t.CriticalPath),
+			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s | %d | %s | %.2f | %s | %s | %s |\n", escapePipes(cell.ID),
+				seconds(t.PlanningSeconds), seconds(t.MakespanSeconds), seconds(t.CriticalPath), observedChainOf(t), seconds(t.Work),
 				t.Parallelism, seconds(t.Bound), t.Ratio, seconds(t.IdleSeconds), relationOf(t), escapePipes(violationsOf(t)))
 		}
 	}

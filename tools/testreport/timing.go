@@ -34,8 +34,10 @@ const namedGroup = 4
 const wholeState = 8
 
 const (
-	legacyTimingPlainFormat         = "planning %s, release span %s, Wk %s, Lk %s, observed peak overlap %d, observed-cap diagnostic %s, release / diagnostic %.2f, idle %s, relation %s, not honoured %s"
-	legacyTimingMarkdownHeader      = "| cell | planning | release span | Wk | Lk | observed peak overlap | observed-cap diagnostic | release / diagnostic | idle | relation | not honoured |"
+	legacyTimingPlainFormat         = "planning %s, release span %s, Lk %s, Lk as the records ran %s, Wk %s, observed peak overlap %d, observed-cap diagnostic %s, release / diagnostic %.2f, idle %s, relation %s, not honoured %s"
+	legacyTimingMarkdownHeader      = "| cell | planning | release span | Lk | Lk as the records ran | Wk | observed peak overlap | observed-cap diagnostic | release / diagnostic | idle | relation | not honoured |"
+	sameChainText                   = "same"
+	notRecordedChainText            = "not recorded"
 	legacyTimingDiagnosticNoteText  = "Legacy observed-overlap diagnostics: observed peak overlap does not establish a configured concurrency ceiling. The observed-cap diagnostic and release / diagnostic quotient are not validated theorem bounds or cross-tool speedups."
 	legacyTimingStructuredGuideText = "For model claims on cells with recorded execution measurements, use their separate Formula calculations sections, selected inputs and applicability reasons."
 )
@@ -122,6 +124,14 @@ func validateTiming(t *Timing) error {
 	}
 	if t.CriticalPath > t.Work+rounding {
 		return fmt.Errorf("timing critical path %v is longer than the work %v it is part of", t.CriticalPath, t.Work)
+	}
+	if observed := t.ObservedCriticalPath; observed != nil {
+		if t.ObservedRelation == "" || t.ObservedRelation == t.Relation {
+			return fmt.Errorf("timing records a chain under the observed relation %q, which is the declared one", t.ObservedRelation)
+		}
+		if *observed < 0 || math.IsNaN(*observed) || *observed > t.Work+rounding {
+			return fmt.Errorf("timing observed critical path %v is not within the work %v", *observed, t.Work)
+		}
 	}
 	if t.IdleSeconds > t.MakespanSeconds+rounding {
 		return fmt.Errorf("timing idle %v is longer than the makespan %v", t.IdleSeconds, t.MakespanSeconds)
@@ -334,6 +344,18 @@ func relationOf(t *Timing) string {
 	return fmt.Sprintf("%s (records: %s)", t.Relation, t.ObservedRelation)
 }
 
+// observedChainOf is Lk under the relation the records show, or `same` where
+// they show the declared one or the record predates the figure.
+func observedChainOf(t *Timing) string {
+	if t.ObservedCriticalPath != nil {
+		return seconds(*t.ObservedCriticalPath) + " (" + t.ObservedRelation + ")"
+	}
+	if t.ObservedRelation != "" && t.ObservedRelation != t.Relation {
+		return notRecordedChainText
+	}
+	return sameChainText
+}
+
 // violationsOf is the edges a release did not honour, `none` or
 // `core build > ui build, ...`.
 func violationsOf(t *Timing) string {
@@ -366,7 +388,7 @@ func timingOf(cell Cell) string {
 		return "not measured"
 	}
 	return fmt.Sprintf(legacyTimingPlainFormat,
-		seconds(t.PlanningSeconds), seconds(t.MakespanSeconds), seconds(t.Work), seconds(t.CriticalPath),
+		seconds(t.PlanningSeconds), seconds(t.MakespanSeconds), seconds(t.CriticalPath), observedChainOf(t), seconds(t.Work),
 		t.Parallelism, seconds(t.Bound), t.Ratio, seconds(t.IdleSeconds), relationOf(t), violationsOf(t))
 }
 

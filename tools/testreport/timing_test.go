@@ -176,6 +176,14 @@ func TestReadExperimentsRefusesImpossibleFigures(t *testing.T) {
 			m["makespanSeconds"] = 1.0
 			m["ratio"] = 0.831
 		},
+		"an observed chain under the declared relation": func(m map[string]any) {
+			m["observedRelation"] = m["relation"]
+			m["observedCriticalPath"] = 1.0
+		},
+		"an observed chain longer than work": func(m map[string]any) {
+			m["observedRelation"] = "none"
+			m["observedCriticalPath"] = 99.0
+		},
 		"more consumer builds than edges": func(m map[string]any) {
 			m["consumerBuilds"] = map[string]any{"edges": 3, "afterBuild": 4, "afterPublish": 0}
 		},
@@ -247,12 +255,13 @@ func TestTheReportCarriesTheTimingFields(t *testing.T) {
 // cell.
 func TestRenderingsCarryTheTiming(t *testing.T) {
 	agrees := true
+	observedChain := 3.0
 	campaign := Experiments{Version: "1.11.0-rc.7", Cells: []Cell{
 		{ID: "orphan-dispat", Tool: "dispat", Dispat: "1.11.0-rc.7", Passed: true},
 		{ID: "timing-six-lerna", Tool: "lerna", Dispat: "1.11.0-rc.7",
 			Timing: &Timing{Relation: "build", ObservedRelation: "publish", PlanningSeconds: 1.026, MakespanSeconds: 5.512,
 				IdleSeconds: 1.4, Work: 4.757, CriticalPath: 2.482, Parallelism: 3, Bound: 2.482, Ratio: 2.221,
-				Violations: []Edge{{"core publish", "cli publish"}},
+				ObservedCriticalPath: &observedChain, Violations: []Edge{{"core publish", "cli publish"}},
 				Tasks: TaskKinds{Build: TaskStats{Count: 6, Seconds: 3.015, Median: 0.502, Max: 0.504},
 					Publish: TaskStats{Count: 6, Seconds: 0.778, Median: 0.138, Max: 0.167, Failed: 1}},
 				PlanBuilds: PlanBuilds{Count: 2, Seconds: 1}},
@@ -263,8 +272,8 @@ func TestRenderingsCarryTheTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"| cell | planning | release span | Wk | Lk | observed peak overlap | observed-cap diagnostic | release / diagnostic | idle | relation | not honoured |",
-		"| timing-six-lerna | 1.026s | 5.512s | 4.757s | 2.482s | 3 | 2.482s | 2.22 | 1.400s | build (records: publish) | core publish > cli publish |",
+		"| cell | planning | release span | Lk | Lk as the records ran | Wk | observed peak overlap | observed-cap diagnostic | release / diagnostic | idle | relation | not honoured |",
+		"| timing-six-lerna | 1.026s | 5.512s | 2.482s | 3.000s (publish) | 4.757s | 3 | 2.482s | 2.22 | 1.400s | build (records: publish) | core publish > cli publish |",
 		"| timing-six-lerna | 6, median 0.502s, max 0.504s, total 3.015s | 6, median 0.138s, max 0.167s, total 0.778s, 1 failed | none | 2 |",
 		"| timing-six-lerna | feat(core): streaming reader | agrees with dispat, 1 package |",
 	} {
@@ -280,7 +289,7 @@ func TestRenderingsCarryTheTiming(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"  timing: planning 1.026s, release span 5.512s, Wk 4.757s, Lk 2.482s, observed peak overlap 3, observed-cap diagnostic 2.482s, release / diagnostic 2.22, idle 1.400s, relation build (records: publish), not honoured core publish > cli publish\n",
+		"  timing: planning 1.026s, release span 5.512s, Lk 2.482s, Lk as the records ran 3.000s (publish), Wk 4.757s, observed peak overlap 3, observed-cap diagnostic 2.482s, release / diagnostic 2.22, idle 1.400s, relation build (records: publish), not honoured core publish > cli publish\n",
 		"  tasks: builds 6, median 0.502s, max 0.504s, total 3.015s; publications 6, median 0.138s, max 0.167s, total 0.778s, 1 failed; npm publish none; builds while planning 2\n",
 		"  plan: agrees with dispat, 1 package\n",
 	} {
@@ -313,5 +322,25 @@ func TestACampaignWithoutTimingHasNoTimingTable(t *testing.T) {
 	}
 	if strings.Contains(markdown.String(), "| planning |") || strings.Contains(markdown.String(), "| told |") {
 		t.Errorf("a timing table without timing cells:\n%s", markdown.String())
+	}
+}
+
+// Lk under the relation the records show sits beside the declared one, so a
+// different graph is not read as overhead. A record written before the
+// figure existed says so rather than claiming the chains are the same.
+func TestObservedChainIsShownBesideTheDeclaredOne(t *testing.T) {
+	observed := 2.5
+	for _, expected := range []struct {
+		timing Timing
+		want   string
+	}{
+		{Timing{Relation: "build", ObservedRelation: "publish", ObservedCriticalPath: &observed}, "2.500s (publish)"},
+		{Timing{Relation: "build", ObservedRelation: "publish"}, notRecordedChainText},
+		{Timing{Relation: "none", ObservedRelation: "none"}, sameChainText},
+		{Timing{Relation: "build"}, sameChainText},
+	} {
+		if got := observedChainOf(&expected.timing); got != expected.want {
+			t.Errorf("observed chain of %+v = %q, want %q", expected.timing, got, expected.want)
+		}
 	}
 }

@@ -6,9 +6,14 @@
 # for the publish script the fixture configures.
 #
 # The relation is `build`: the fixture leaves isBuildWaitingPublish at its
-# default, false, which lets a consumer build as soon as its providers have
-# built, while a consumer still publishes after its providers (§19.2). The
-# records are held to it, edge by edge.
+# default, false, and the declared relation is the configuration's (§19.2a).
+# The records show `publish` all the same: every consumer here releases
+# against core's change, its version frame consumes that changed pickup and
+# waits for core's record, and its build follows its version. timing.py then
+# records the critical path under the observed relation beside the declared
+# one, so the longer chain is not read as overhead. A consumer still
+# publishes after its providers (§19.2), and the records are held to the
+# declared precedence, edge by edge.
 
 run_experiment() {
   timing_fixture dispat

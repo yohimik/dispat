@@ -195,6 +195,20 @@ class MeasureTest(unittest.TestCase):
         self.assertEqual((figures["violations"], figures["observedRelation"]), ([], "publish"))
         self.assertEqual((figures["untimed"], figures["unknown"], figures["straddling"]), ([], [], 0))
 
+    def test_the_chain_under_the_relation_the_records_show(self):
+        # Declared build, but cli built only after core published. Under build
+        # Lk runs through the publication order alone, core build + core
+        # publish + cli publish = 1 + 2 + 2 = 5; under publish cli's build
+        # joins the chain: 1 + 2 + 1 + 2 = 6.
+        records = [record("core", "build", 1, 2), record("core", "upload", 2, 4),
+                   record("cli", "build", 4, 5), record("cli", "upload", 5, 7)]
+        figures = timing.measure(STEPS, records, GRAPH, observation(core="1.1.0", cli="1.0.1"), "build")
+        self.assertEqual((figures["relation"], figures["observedRelation"]), ("build", "publish"))
+        self.assertEqual((figures["criticalPath"], figures["observedCriticalPath"]), (5, 6))
+        self.assertEqual(figures["observedCriticalChain"], ["core build", "core publish", "cli build", "cli publish"])
+        same = timing.measure(STEPS, records, GRAPH, observation(core="1.1.0", cli="1.0.1"), "publish")
+        self.assertNotIn("observedCriticalPath", same)
+
     def test_the_bound_is_the_work_over_the_slots_when_that_is_longer(self):
         records = [record(p, "build", 1, 3) for p in ("cli", "chain", "tail")] + \
                   [record(p, "upload", 3, 4) for p in ("cli", "chain", "tail")]

@@ -314,9 +314,10 @@ def measure(steps, records, graph, observation, relation):
     npm = npm_publishes(release)
     plan_builds = [r["end"] - r["start"] for r in records if r["task"] == "build" and placed(r, planning) == "inside"]
     accepted_publishes = {p for p, kind, _, _, ok in tasks if kind == "publish" and ok}
-    return {
+    observed = observed_relation(builds)
+    figures = {
         "relation": relation,
-        "observedRelation": observed_relation(builds),
+        "observedRelation": observed,
         "consumerBuilds": builds,
         "violations": [{"before": name(b), "after": name(a)}
                        for b, a in edges(graph, timed, relation) if not honoured(timed, (b, a))],
@@ -342,6 +343,15 @@ def measure(steps, records, graph, observation, relation):
         "unknown": sorted({r["package"] for r in release if r["package"] not in graph}),
         "straddling": where.count("straddling"),
     }
+    # Where the records show a stronger or weaker relation than the protocol
+    # declares, Lk under the declared one describes a different graph from
+    # the one the tool ran. The chain under the observed relation sits beside
+    # it, so that difference is never read as overhead.
+    if observed is not None and observed != relation:
+        observed_longest, observed_chain = critical_path(graph, timed, observed)
+        figures["observedCriticalPath"] = round(observed_longest, 3)
+        figures["observedCriticalChain"] = observed_chain
+    return figures
 
 
 def main(argv):
