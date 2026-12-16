@@ -554,7 +554,7 @@ func writeStateTree(ctx context.Context, request stateTreeCapture) (string, erro
 func resolveTreeKeeps(request stateTreeCapture) []gitx.TreeKeep {
 	keeps := make([]gitx.TreeKeep, 0, len(request.kept)+1)
 	if len(request.excluded) > 0 {
-		keeps = append(keeps, gitx.TreeKeep{Tree: request.baselineTree, Paths: request.excluded})
+		keeps = append(keeps, gitx.TreeKeep{Tree: request.baselineTree, Paths: request.excluded, IsWalked: true})
 	}
 	return append(keeps, request.kept...)
 }

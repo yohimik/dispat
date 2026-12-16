@@ -1402,6 +1402,11 @@ func (p *Plumbing) WriteTreeExceptPaths(ctx context.Context, dir, indexFile, bas
 type TreeKeep struct {
 	Tree  string
 	Paths []string
+	// IsWalked leaves the paths in the staging walk, which then reads them
+	// as an ordinary capture does before their entries are restored from
+	// Tree. It is for paths git ignores, such as declared build outputs:
+	// naming an ignored path in an exclusion fails git add.
+	IsWalked bool
 }
 
 const (
@@ -1426,6 +1431,9 @@ func (p *Plumbing) WriteTreeKeepingPaths(ctx context.Context, dir, indexFile str
 	add := []string{"-C", dir, "add", "--all", "--", "."}
 	isWholeRepositoryKept := false
 	for _, keep := range keeps {
+		if keep.IsWalked {
+			continue
+		}
 		for _, kept := range keep.Paths {
 			isWholeRepositoryKept = isWholeRepositoryKept || kept == keptWholeRepositoryPath
 			add = append(add, keptPathExcludeMagic+kept)

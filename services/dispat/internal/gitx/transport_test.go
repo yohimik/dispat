@@ -863,3 +863,36 @@ func TestWriteTreeKeepingPathsTakesKeptFoldersFromTheirSnapshot(t *testing.T) {
 		"packages/core/main.txt": "original",
 	}, listed)
 }
+
+// TestWriteTreeKeepingPathsWalksAnIgnoredKeptPath: a declared build output
+// is usually ignored, and git add refuses an exclusion that names an ignored
+// path. A walked keep stays in the staging walk, which skips it as ignored,
+// and its entries still come from its tree, beside a folder kept unread.
+func TestWriteTreeKeepingPathsWalksAnIgnoredKeptPath(t *testing.T) {
+	f := newTransportFixture(t)
+	ctx := t.Context()
+	write := func(name, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(f.root, name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(f.root, name), []byte(content), 0o644))
+	}
+	write(".gitignore", "dist\n")
+	write("kept/stays.txt", "kept before")
+	runGit(t, f.root, "add", "-A")
+	runGit(t, f.root, "commit", "-q", "-m", "folders")
+	snapshot := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
+	write("out/dist/lib.txt", "built")
+	write("kept/new.txt", "created by the running command")
+
+	plumbing := NewPlumbing(f.git)
+	index := filepath.Join(t.TempDir(), "index")
+	tree := plumbing.WriteTreeKeepingPaths(ctx, f.root, index, []TreeKeep{
+		{Tree: snapshot, Paths: []string{"out/dist"}, IsWalked: true},
+		{Tree: snapshot, Paths: []string{"kept"}}})
+	require.NoError(t, plumbing.Err())
+
+	listed := runGit(t, f.root, "ls-tree", "-r", "--name-only", tree)
+	assert.Contains(t, listed, "kept/stays.txt")
+	assert.NotContains(t, listed, "kept/new.txt", "the kept folder is not read")
+	assert.NotContains(t, listed, "out/dist/lib.txt", "the walked output root holds its tree's entries")
+}
