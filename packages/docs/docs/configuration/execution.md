@@ -127,12 +127,15 @@ What still runs one at a time within the repository:
 - each release record: the receipt or tag, the changelog file, the GitHub release.
 
 None of these runs while any publish command of the repository runs. Each publish command starts only after its own
-check that the run still holds the release lock and that its build inputs are unchanged. A record waiting to be
-written stops new commands from starting until it is written.
+check that the run still holds the release lock and that its build inputs are unchanged. While a record or a check
+after a command waits to run, no further package starts its publication; a package that has already passed its own
+check still starts its command.
 
 How many commands run at once is bounded by the publish budget, the second value of the root
 [`concurrency`](./README.md#top-level-options), and by this node's own `concurrency`. With the default node
-capacity of `1` nothing overlaps. A package whose publication first installs outputs (it declares `buildOutputs`)
+capacity of `1` nothing overlaps. Each package keeps its publish slot until its release record is written, so with
+a publish budget of 2 a third package starts only after an earlier package's command and record have both ended.
+A package whose publication first installs outputs (it declares `buildOutputs`)
 or runs a `beforePublish` hook holds the repository alone until its check is done, so it starts only while no
 publish command runs. Two such packages never publish at once, and a repository in which every package has outputs
 or a hook gains nothing from the setting. Only packages with neither overlap one another.
@@ -143,7 +146,10 @@ dispat checks again that the files the package was built from are unchanged, out
 whose commands overlapped it, so a change made after this package's command ended is found too. A change there is
 `E234`: the package is published and recorded, and the run fails. A later publication built from the changed file is
 withheld. A change one command makes inside another overlapping
-package's folder cannot be told apart from that package's own and is not detected.
+package's folder cannot be told apart from that package's own and is not detected. A version stage of another
+package that writes, while a publish command runs, into files the publishing package was built from (a member of
+the same version group, for example) is not a publish command either: where the check after the command runs, it
+reports that write as `E234` and the run fails, even though the write is part of the release.
 
 If the run finds its [release lock](../reference/releasing/release-lock.md) gone while publish commands run, it
 starts no new publication and reports `E336`. A command that has already ended is still recorded. When the run stops,
