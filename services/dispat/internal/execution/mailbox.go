@@ -27,6 +27,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -97,11 +99,10 @@ type GitMailbox struct {
 	// namespace, which are the local refs it removes again: on close, and as
 	// soon as a poll finds the branch gone from the remote.
 	fetched map[string]bool
-	// refs serializes the writes this process makes to its own transport
-	// refs, a fetch into them and their deletion, across every mailbox of the
-	// same store. It is a channel rather than a mutex so that a caller waiting
-	// for it leaves when its context ends.
-	refs      chan struct{}
+	// store is the transport-ref state every mailbox of the same store
+	// shares: one writer at a time, and which fetched refs another mailbox
+	// still holds (see mailboxStoreState).
+	store     *mailboxStoreState
 	fetchSize int
 	documents mailboxObjectCache[mailboxDocumentKey, mailboxSignedDocument]
 	trees     mailboxObjectCache[string, transportTree]
@@ -154,7 +155,7 @@ func NewGitMailbox(endpoint string, git *gitx.LocalGitx, signer *Signer, log zer
 		observed:    map[string]string{},
 		quarantined: map[string]bool{},
 		fetched:     map[string]bool{},
-		refs:        mailboxStoreRefsFor(git),
+		store:       mailboxStoreFor(git),
 		fetchSize:   gitx.MaxTransportBatch,
 	}
 }
@@ -1006,22 +1007,38 @@ func (m *GitMailbox) fetchRefs(ctx context.Context, branches []string) error {
 	defer m.releaseRefs()
 	err := m.remote.FetchRefs(ctx, m.endpoint, branches)
 	m.memo.Lock()
+	held := make([]string, 0, len(branches))
 	for _, branch := range branches {
+		if !m.fetched[branch] {
+			held = append(held, branch)
+		}
 		m.fetched[branch] = true
 	}
 	m.memo.Unlock()
+	m.store.hold(held)
 	return err
 }
 
-// deleteLocalRefs removes fetched branches from the transport namespace, one
-// writer of it at a time, and forgets them once they are gone.
+// deleteLocalRefs gives fetched branches back to the transport namespace, one
+// writer of it at a time, and forgets them. A ref another mailbox of the same
+// store still holds is left for that mailbox, which deletes it when it gives
+// it back; the others are deleted.
 func (m *GitMailbox) deleteLocalRefs(ctx context.Context, branches []string) error {
 	if err := m.holdRefs(ctx); err != nil {
 		return err
 	}
 	defer m.releaseRefs()
-	if err := m.remote.DeleteLocalTransportRefs(ctx, branches); err != nil {
-		return err
+	m.memo.Lock()
+	isHeld := maps.Clone(m.fetched)
+	m.memo.Unlock()
+	deletable := m.store.release(branches, func(branch string) bool { return isHeld[branch] })
+	if len(deletable) > 0 {
+		if err := m.remote.DeleteLocalTransportRefs(ctx, deletable); err != nil {
+			// The holds were given back; the refs stay this mailbox's to
+			// delete on its next attempt.
+			m.store.hold(heldBranches(branches, isHeld))
+			return err
+		}
 	}
 	m.memo.Lock()
 	for _, branch := range branches {
@@ -1031,17 +1048,28 @@ func (m *GitMailbox) deleteLocalRefs(ctx context.Context, branches []string) err
 	return nil
 }
 
+// heldBranches are the named branches the mailbox held.
+func heldBranches(branches []string, isHeld map[string]bool) []string {
+	held := make([]string, 0, len(branches))
+	for _, branch := range branches {
+		if isHeld[branch] {
+			held = append(held, branch)
+		}
+	}
+	return held
+}
+
 // holdRefs waits for the transport namespace, or for the context to end.
 func (m *GitMailbox) holdRefs(ctx context.Context) error {
 	select {
-	case m.refs <- struct{}{}:
+	case m.store.writers <- struct{}{}:
 		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("execution: waiting for the transport refs: %w", ctx.Err())
 	}
 }
 
-func (m *GitMailbox) releaseRefs() { <-m.refs }
+func (m *GitMailbox) releaseRefs() { <-m.store.writers }
 
 // Forget drops what the memo remembers, which is what a node does when the
 // object store behind it has been rebuilt: the tips are still where they
@@ -1054,6 +1082,7 @@ func (m *GitMailbox) Forget() {
 	// thrown away is a branch nobody has tried to fetch into this one, and a
 	// ref that store held is gone with it.
 	clear(m.quarantined)
+	m.store.release(slices.Collect(maps.Keys(m.fetched)), func(string) bool { return true })
 	clear(m.fetched)
 	m.documents.forget()
 	m.trees.forget()

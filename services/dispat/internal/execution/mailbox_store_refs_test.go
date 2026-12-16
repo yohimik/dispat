@@ -5,10 +5,12 @@ package execution
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -99,4 +101,47 @@ func TestMailboxesOfDifferentStoresFetchIndependently(t *testing.T) {
 	for range storeRefsFetchersPerStore {
 		require.NoError(t, <-done)
 	}
+}
+
+// recordingRefsTransport fetches nothing and records every deletion of a
+// local transport ref.
+type recordingRefsTransport struct {
+	*gitx.LocalGitx
+	mu      sync.Mutex
+	deleted []string
+}
+
+func (r *recordingRefsTransport) FetchRefs(context.Context, string, []string) error { return nil }
+
+func (r *recordingRefsTransport) DeleteLocalTransportRefs(_ context.Context, branches []string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.deleted = append(r.deleted, branches...)
+	return nil
+}
+
+// TestAMailboxLeavesTheRefsAnotherMailboxOfItsStoreStillHolds: the run
+// mailbox an interpretation first node opens on its coordinator's repository
+// closes before the coordinator's mailbox does. Closing it must not delete a
+// fetched ref the coordinator's mailbox fetched too and still reads; the ref
+// is deleted when the last mailbox holding it gives it back.
+func TestAMailboxLeavesTheRefsAnotherMailboxOfItsStoreStillHolds(t *testing.T) {
+	store := &gitx.LocalGitx{Dir: t.TempDir(), Log: zerolog.Nop()}
+	transport := &recordingRefsTransport{LocalGitx: store}
+	coordinator := NewGitMailbox("file:///mailbox.git", &gitx.LocalGitx{Dir: store.Dir, Log: zerolog.Nop()}, nil, zerolog.Nop())
+	run := NewGitMailbox("file:///mailbox.git", &gitx.LocalGitx{Dir: store.Dir, Log: zerolog.Nop()}, nil, zerolog.Nop())
+	coordinator.remote, run.remote = transport, transport
+	const onlyRun = "dispat-task-0002"
+	require.NoError(t, coordinator.Fetch(t.Context(), []string{storeRefsBranch}))
+	require.NoError(t, run.Fetch(t.Context(), []string{storeRefsBranch, onlyRun}))
+
+	_, err := run.Close(t.Context(), nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, []string{onlyRun}, transport.deleted,
+		"the run mailbox deletes only the ref no other mailbox of the store holds")
+	_, err = coordinator.Close(t.Context(), nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{onlyRun, storeRefsBranch}, transport.deleted,
+		"the last mailbox holding the ref deletes it")
 }
