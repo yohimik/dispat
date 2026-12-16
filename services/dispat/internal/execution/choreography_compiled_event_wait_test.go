@@ -80,3 +80,28 @@ func TestCompiledTaskEventWaitRestartsOnANewRequest(t *testing.T) {
 	assert.True(t, isCompiledTaskWaitExpired(parent, time.Now().Add(-time.Second)))
 	assert.False(t, isCompiledTaskWaitExpired(parent, time.Time{}))
 }
+
+// BenchmarkObserverLedgerReadsPerWake counts the ledger reads (one ls-remote
+// each) a sweep observer starts per eligibility wake while it waits for its
+// task's next event. Before the read was kept across wakes every wake
+// restarted it, one read per wake.
+func BenchmarkObserverLedgerReadsPerWake(b *testing.B) {
+	var reads atomic.Int32
+	wait := newCompiledTaskEventWait(func(ctx context.Context,
+		after ChoreographyEventCursor) (ChoreographyEvent, ChoreographyEventCursor, error) {
+		reads.Add(1)
+		<-ctx.Done()
+		return ChoreographyEvent{}, ChoreographyEventCursor{}, ctx.Err()
+	})
+	defer wait.stop()
+	cursor := ChoreographyEventCursor{OID: "head", Sequence: 1}
+	woken := make(chan struct{})
+	close(woken)
+	b.ResetTimer()
+	for range b.N {
+		if _, woke := wait.await(compiledTaskEventAwait{Parent: context.Background(), Cursor: cursor, Wake: woken}); !woke {
+			b.Fatal("the wake did not end the wait")
+		}
+	}
+	b.ReportMetric(float64(reads.Load())/float64(b.N), "ledger-reads/wake")
+}
