@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -139,4 +141,20 @@ func filterOrder(order []string, keep ...string) []string {
 		}
 	}
 	return kept
+}
+
+// TestChoreographedSweepObservesEveryPackage: a sweep over a signed task graph
+// is drained with signed observers, and only such a sweep is.
+func TestChoreographedSweepObservesEveryPackage(t *testing.T) {
+	signed := &execution.Coordinator{GraphRootOID: strings.Repeat("a", 40)}
+	broker := &execution.FirstNodeBroker{}
+
+	policy := newSweepPolicy(OnErrorContinue, signed, broker)
+
+	assert.True(t, policy.SignedObservers, "a choreographed sweep observes every package")
+	assert.Equal(t, OnErrorContinue, policy.OnError)
+	assert.False(t, newSweepPolicy(OnErrorSkip, nil, nil).SignedObservers, "a local sweep keeps the budgeted window")
+	assert.False(t, newSweepPolicy(OnErrorSkip, signed, nil).SignedObservers, "no broker, no signed claims")
+	assert.False(t, newSweepPolicy(OnErrorSkip, &execution.Coordinator{}, broker).SignedObservers,
+		"a legacy sweep without a graph root keeps the budgeted window")
 }

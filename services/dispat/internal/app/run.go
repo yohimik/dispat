@@ -253,8 +253,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		return err
 	}
 	dispatchCtx := ctx
+	sweepPolicy := newSweepPolicy(opts.OnError, coordinator, work.broker)
 	var stopCompiledPicker func() error
-	if coordinator != nil && work.broker != nil && coordinator.GraphRootOID != choreographyAbsentIdentityText {
+	if sweepPolicy.SignedObservers {
 		if _, startErr := work.broker.StartExecution(ctx); startErr != nil {
 			return a.reportSweepRefusal(startErr)
 		}
@@ -275,7 +276,6 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		}()
 	}
 	started := time.Now()
-	sweepPolicy := sweepOptions{OnError: opts.OnError, SignedObservers: stopCompiledPicker != nil}
 	if coordinator != nil && a.choreographyBound {
 		sweepPolicy.TaskOutcomeSettled = func(settleCtx context.Context, pkg string,
 			status release.PackageOutcome) error {
@@ -530,4 +530,14 @@ func (w *scriptWork) placeTask(ctx context.Context, rel *plan.Release, seq relea
 	})
 	release.MergeOutputs(rel, outcome.Exports)
 	return err
+}
+
+// newSweepPolicy is the drain policy of a sweep. A sweep whose packages are
+// tasks of a signed graph, which peers claim and the first node's picker
+// claims through the broker, observes every package: the broker alone spends
+// the root budget on accepted claims, and a claim outside a budgeted window
+// would otherwise never be settled.
+func newSweepPolicy(onError string, coordinator *execution.Coordinator, broker *execution.FirstNodeBroker) sweepOptions {
+	isSignedGraph := coordinator != nil && broker != nil && coordinator.GraphRootOID != choreographyAbsentIdentityText
+	return sweepOptions{OnError: onError, SignedObservers: isSignedGraph}
 }
