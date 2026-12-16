@@ -1313,9 +1313,12 @@ blocking edge kind it let a frame speculate for a consumer that section 19.3 let
 of this date removed it. The provider's failure then blocks the consumer with `W194` and nothing built over the
 planned version is published, so no rebuild is needed and vector 80b is unchanged. A consumer with a cause of its own
 still waits unless the implementation rebuilds it and every consumer that built over it, and section 13.11 bounds
-that rework. Vectors 80f to 80i state the cases. The dispat engine rebuilds nothing. It speculates where every cause
-of the consumer is what the provider owes it, which leaves a consumer waiting where a second provider's contribution
-would itself be blocked by the failure, and also where the provider's space sets `isBlocking: true` and the edge is a
+that rework. Vectors 80f to 80i state the cases. The dispat engine rebuilds nothing. It speculates where the
+consumer has no fresh change, channel change or Release-As of its own and every provider version it picks up is that
+provider's, so that the provider's failure blocks it under the engine's reading of section 19.3 (in which a
+contribution reaching the consumer only through that provider counts as the provider's, as in vector 79's shape
+below); it leaves a consumer waiting where a second provider's version would itself be blocked by the failure, and
+it also speculates where the provider's space sets `isBlocking: true` and the edge is a
 selected blocking edge: that setting blocks such a consumer whatever its own causes, the engine's departure from
 section 19.3 recorded on 2026-10-25, so the frame is sound under the engine's own blocking. With that setting the
 engine also blocks case (2) of vector 80f, which is the same departure, not a conforming configuration. Measured on one shared

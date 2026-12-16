@@ -7411,7 +7411,8 @@ deployment order: infrastructure before the application that runs on it, a schem
   state. A consumer whose stage is speculative under this rule, and whose `P` failed, was blocked or has an incomplete
   record, is blocked (`W194`), and nothing it prepared or built over the planned version is published (vector 80h). An
   implementation MAY also make such a stage of a consumer that §19.3 lets proceed past `P`'s failure speculative, only
-  if, in every run in which `P` then fails or is blocked, it rebuilds that consumer after `P`'s outcome settles,
+  if, in every run in which `P` then fails or is blocked and that consumer proceeds, it rebuilds that consumer after
+  `P`'s outcome settles,
   against the published state, through a task the compiled graph already holds, and rebuilds in the same way every
   consumer whose build read that consumer's first build; such a consumer proceeds as §19.3 says, and the rebuilds'
   work and span are charged as §13.11 states. Where `P` publishes, no rebuild runs. An
@@ -7419,10 +7420,14 @@ deployment order: infrastructure before the application that runs on it, a schem
   readiness needs to put `P`'s record before the reading stage. A blocked consumer's completed build confers nothing. It
   is not published and discharges no obligation. The next run builds again or reuses it under the rules of §28.5.
   Restoring the working tree of a blocked consumer is the implementation's business, with one bound: what a
-  speculative stage wrote MUST NOT reach the record of another package, such as a release commit that records a
-  published package's folder, at any time, including between the write and its taking back. An implementation that
-  cannot keep every other package's record from taking in those writes until `P`'s outcome settles, as where `C`'s
-  folder is shared with another package's, keeps `C`'s stage waiting for `P`'s record (vector 80i).
+  speculative stage wrote MUST NOT reach the record or the published artefact of another package, such as a release
+  commit that records a published package's folder or a package packed from a folder that holds `C`'s, at any time,
+  including between the write and its taking back. A stage of `C` whose folder is shared with another package's,
+  holds another package's folder or lies inside one waits for `P`'s record (vector 80i): §28.6 orders neither that
+  stage's write nor its restoration against the other package's publication command, and the revalidation after
+  the command does not look inside the publishing package's own folder, so nothing else would keep the write out of
+  that package's artefact. An implementation that cannot otherwise keep every other package's record and artefact
+  from taking in those writes until `P`'s outcome settles keeps `C`'s stage waiting too.
 * **Under §28.** A `build` edge is the local-output dependency of §28.5 and a `publish` edge its registry-availability
   edge. A `none` edge carries no output into the consumer's build task; the requirement that task inputs include every
   build dependency is met because the declaration says there is none. `C`'s publication task runs after `P`'s
@@ -8728,18 +8733,21 @@ reads `core`'s planned version in the first case and then blocks `cli`, or publi
 conformance.
 
 **Vector 80h**: a speculative consumer whose provider did not publish cleanly. `cli → core → base` under `build`,
-`cli`'s version frame reconciling manifests, the plan from `feat(base)^^: x` alone, `cli`'s frame speculative on
-`core`. (1) `base` fails: `core` is blocked (`W194`), and so is `cli`, whose speculative build is not published.
+`cli`'s version frame reconciling manifests, the plan from `feat(base)^^: x` alone. Whether `core`'s failure alone
+blocks `cli`, and so whether `cli`'s frame may be speculative on `core`, depends on how §19.3 counts `base`'s
+contribution, which reaches `cli` only through `core`: under the reading of vector 70 and row 91 of §15 it may;
+under a reading that counts every contribution from a published source as a cause of `cli`'s own, `cli`'s frame
+waits for `core`'s record. Both outcomes below hold either way. (1) `base` fails: `core` is blocked (`W194`), and
+so is `cli`, whose only source failed; any speculative build of `cli` is not published.
 (2) `base` and `core` publish and a record of `core` that its consumers' publication requires fails (the applicable
 native records of §19): `core` stays published, its record incomplete, and `cli` is blocked, its reason naming
 `core`'s record. An engine that publishes `cli` in either case fails conformance.
 
 **Vector 80i**: the shared folder. `cli` is in the plan only through `feat(core)^: x`, as in vector 80f (1), but its
-folder lies inside the folder of `docs`, which publishes in the same run with a release commit that records its whole
-folder. Unless the implementation keeps `docs`'s record from taking in `cli`'s files until `core`'s outcome settles,
-`cli`'s frame waits for `core`'s record. If `cli`'s frame did read `core`'s planned version and `core` fails, a
-release commit of `docs` that contains `cli`'s edits fails conformance, even when the implementation later reverts
-them.
+folder lies inside the folder of `docs`, which publishes in the same run, packs its whole folder and records it in a
+release commit. `cli`'s frame waits for `core`'s record. If `cli`'s frame did read `core`'s planned version and
+`core` fails, a release commit or a published artefact of `docs` that contains `cli`'s edits fails conformance, even
+when the implementation later reverts them; so does the same with `docs`'s folder inside `cli`'s.
 
 **Vector 81**: suppressing a catch-up from the consumer. `C1`: `feat(core)^: x`; run 1 publishes `core@1.5.0` and fails
 on `cli`. Then a new commit `C2` lands.
