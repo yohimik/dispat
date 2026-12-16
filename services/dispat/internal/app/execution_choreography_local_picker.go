@@ -29,7 +29,7 @@ const (
 // startCompiledLocalPicker begins first-node self-pick after run gating hooks.
 // It shares the durable NodeSlot authority with executor-owned native work.
 func (a *App) startCompiledLocalPicker(ctx context.Context, c *execution.Coordinator,
-	broker *execution.FirstNodeBroker) (context.Context, func() error, error) {
+	broker *execution.FirstNodeBroker, held heldInterpretedPlan) (context.Context, func() error, error) {
 	if a == nil || a.returnJournal == nil || a.localNodeSlots == nil ||
 		c == nil || broker == nil || c.Signer == nil || c.CanonicalEndpoint == choreographyAbsentIdentityText {
 		return nil, nil, fmt.Errorf(compiledLocalPickerStateError)
@@ -56,7 +56,7 @@ func (a *App) startCompiledLocalPicker(ctx context.Context, c *execution.Coordin
 	worker := &execution.Worker{Node: c.Local.Name, Endpoint: c.CanonicalEndpoint,
 		StateDir: stateDir, Report: report, Mailbox: mailbox, Cache: a.git,
 		ReturnSigner: c.Signer, NodeSlots: a.localNodeSlots, Seen: seen, Log: a.log,
-		PrepareInterpretedRun: a.interpretedRunPlanner(c.Local.Name, c.Signer),
+		PrepareInterpretedRun: a.heldInterpretedRunPlanner(c.Local.Name, c.Signer, held),
 		TransferTimeout:       time.Duration(a.cfg.Execution.ResolveTransfer().Timeout) * time.Second}
 	pickerCtx, cancel := context.WithCancelCause(ctx)
 	done := make(chan error, compiledLocalPickerDoneBufferSize)

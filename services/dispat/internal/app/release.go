@@ -360,7 +360,8 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 			if _, startErr := choreographyBroker.StartExecution(ctx); startErr != nil {
 				return nil, startErr
 			}
-			pickerCtx, stopPicker, pickerErr := a.startCompiledLocalPicker(ctx, coordinator, choreographyBroker)
+			pickerCtx, stopPicker, pickerErr := a.startCompiledLocalPicker(ctx, coordinator, choreographyBroker,
+				a.holdReleasePlan(pl, compiled))
 			if pickerErr != nil {
 				return nil, pickerErr
 			}

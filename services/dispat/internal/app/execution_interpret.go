@@ -41,20 +41,82 @@ type interpretedPlan struct {
 }
 
 func (a *App) interpretedRunPlanner(node string, signer *execution.Signer) execution.PrepareInterpretedRun {
-	return func(ctx context.Context, options execution.InterpretedRunOptions) (_ *execution.InterpretedRun, err error) {
-		selection, err := decodePinnedSelection(options.Bootstrap.PinnedInputs.Selection)
+	return a.openInterpretedRun(node, signer, a.recomputeInterpretedPlan)
+}
+
+// heldInterpretedPlan builds a run's interpreted plan from a plan this
+// process already holds rather than from a new private checkout.
+type heldInterpretedPlan func(execution.InterpretedRunOptions) (*interpretedPlan, error)
+
+// heldInterpretedRunPlanner serves the first node's own picker. §28.3 asks
+// every node to compute the plan and graph from the identical pinned
+// envelope, and the first node already did that once, from the pinned
+// materialization, before it signed the bootstrap. Deriving it a second time
+// in the same process from the same bytes adds no independence, so the
+// picker reuses that plan. The ready frames are still derived from it and
+// every digest is still compared with the signed carrier.
+func (a *App) heldInterpretedRunPlanner(node string, signer *execution.Signer,
+	held heldInterpretedPlan) execution.PrepareInterpretedRun {
+	return a.openInterpretedRun(node, signer, func(_ context.Context,
+		options execution.InterpretedRunOptions) (*interpretedPlan, error) {
+		return held(options)
+	})
+}
+
+// holdReleasePlan offers the first node's own release plan and compiled graph
+// to its picker.
+func (a *App) holdReleasePlan(pl *plan.Plan, compiled *release.CompiledTaskGraph) heldInterpretedPlan {
+	return func(options execution.InterpretedRunOptions) (*interpretedPlan, error) {
+		result, err := buildInterpretedReleasePlan(&peerReleasePlan{app: a, plan: pl, compiled: compiled}, options)
 		if err != nil {
 			return nil, err
 		}
-		var private *interpretedPlan
-		switch selection.Command {
-		case pinnedPlanningReleaseCommandName:
-			private, err = a.prepareInterpretedRelease(ctx, options)
-		case pinnedPlanningRunCommandName:
-			private, err = a.prepareInterpretedSweep(ctx, options)
-		default:
-			return nil, fmt.Errorf(interpretedCommandUnsupportedErrorFormat, selection.Command)
+		result.Close = closeHeldInterpretedPlan
+		return result, nil
+	}
+}
+
+// holdSweepPlan offers the first node's own sweep plan to its picker.
+func (a *App) holdSweepPlan(work *scriptWork, covered []string, onError string) heldInterpretedPlan {
+	return func(options execution.InterpretedRunOptions) (*interpretedPlan, error) {
+		result, err := buildInterpretedSweepPlan(&peerSweepPlan{app: a, plan: work.pl, covered: covered,
+			tasks: work.tasks, name: work.name, onError: onError}, options)
+		if err != nil {
+			return nil, err
 		}
+		result.Close = closeHeldInterpretedPlan
+		return result, nil
+	}
+}
+
+// closeHeldInterpretedPlan has nothing to remove: the first node closed the
+// pinned materialization it planned from as soon as the plan was fixed.
+func closeHeldInterpretedPlan() error {
+	return nil
+}
+
+type interpretedPlanSource func(context.Context, execution.InterpretedRunOptions) (*interpretedPlan, error)
+
+func (a *App) recomputeInterpretedPlan(ctx context.Context,
+	options execution.InterpretedRunOptions) (*interpretedPlan, error) {
+	selection, err := decodePinnedSelection(options.Bootstrap.PinnedInputs.Selection)
+	if err != nil {
+		return nil, err
+	}
+	switch selection.Command {
+	case pinnedPlanningReleaseCommandName:
+		return a.prepareInterpretedRelease(ctx, options)
+	case pinnedPlanningRunCommandName:
+		return a.prepareInterpretedSweep(ctx, options)
+	default:
+		return nil, fmt.Errorf(interpretedCommandUnsupportedErrorFormat, selection.Command)
+	}
+}
+
+func (a *App) openInterpretedRun(node string, signer *execution.Signer,
+	source interpretedPlanSource) execution.PrepareInterpretedRun {
+	return func(ctx context.Context, options execution.InterpretedRunOptions) (_ *execution.InterpretedRun, err error) {
+		private, err := source(ctx, options)
 		if err != nil {
 			return nil, err
 		}

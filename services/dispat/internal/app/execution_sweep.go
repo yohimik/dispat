@@ -118,6 +118,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 	if len(tasks) == choreographyNoEntriesCount {
 		return nil, nil
 	}
+	work.tasks = tasks
 	graphDigest, err := execution.DigestSweepTasks(a.planDigest, work.name, tasks)
 	if err != nil {
 		return nil, a.reportSweepRefusal(err)

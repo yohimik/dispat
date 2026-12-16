@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,8 @@ const interpretationReadyFrameFaultArm = "*rev-parse*HEAD^{commit}"
 const interpretationReadyFrameFaultPattern = "*fetch*dispat-ledger-*"
 const interpretationReadyFrameFaultOrdinal = 6
 const interpretationSelectionRetryMessage = "a selected task could not be proposed yet"
+const interpretationMaterializedMessage = `"message":"pinned inputs materialized"`
+const interpretationMaterializationsPerRun = 1
 
 func interpretationWorkerClaims(t *testing.T, mailbox string) []executionLateJoinLedgerEvent {
 	t.Helper()
@@ -211,6 +214,55 @@ func TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure(t *test
 	require.Equal(t, []string{"core@0.1.0"}, rig.repo.TagList())
 	require.Len(t, interpretationWorkerClaims(t, rig.mailbox), 1,
 		"the failed preparation proposed nothing, so one pickup was accepted")
+}
+
+// The first node plans from one pinned materialization before it signs the
+// bootstrap. Its own interpretation picker reuses that plan instead of
+// materializing and planning the same bytes a second time, while the peer
+// still derives the plan from its own private checkout. A release and a
+// command sweep take the same path.
+func TestExecutionInterpretationFirstNodeMaterializesOncePerRun(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	for _, test := range []struct {
+		name string
+		args []string
+		// A sweep can finish before the idle peer reads its notice, so only
+		// the release asserts the peer's own derivation.
+		isPeerPlanning bool
+	}{
+		{name: "release", args: []string{"release"}, isPeerPlanning: true},
+		{name: "sweep", args: []string{"run", "tests", "--since", "all"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			rig := newExecutionRig(t, func(cfg *models.File) {
+				cfg.LogLevel = "debug"
+				cfg.Scripts["build"] = models.Script{executionRecordingScript}
+				cfg.Scripts["tests"] = models.Script{executionRecordingScript}
+			}, pinPackages(map[string]*models.RunOnly{
+				"core": placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
+			}))
+			worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60)
+			args := append(slices.Clone(test.args), "--distribution-mode", "interpretation",
+				"--return-endpoint", rig.returnURL, "--root", rig.repo.Root)
+			result := rig.repo.StartCommandEnv(rig.env(), args...).WaitForDiagnostic(interpretationReleaseWait, func() {
+				t.Logf("signed interpretation ledger: %+v", executionLateJoinLedgerEvents(t, rig.mailbox))
+			})
+			served := worker.stop(t)
+			require.Equal(t, 0, result.Code, "stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
+			require.Equal(t, 1, executionBuildCount(rig, "core"))
+			require.NotEqual(t, executionNode, rig.nodesByPackage()["core"], "the first node's picker ran the task")
+			require.Equal(t, interpretationMaterializationsPerRun,
+				strings.Count(result.Stdout+result.Stderr, interpretationMaterializedMessage),
+				"the first node planned from one pinned materialization")
+			if test.isPeerPlanning {
+				require.Equal(t, interpretationMaterializationsPerRun,
+					strings.Count(served.Stdout+served.Stderr, interpretationMaterializedMessage),
+					"the peer derived the plan from its own private checkout")
+			}
+		})
+	}
 }
 
 func TestExecutionInterpretationRetriesSettledFailureWithinTotalAttemptLimit(t *testing.T) {

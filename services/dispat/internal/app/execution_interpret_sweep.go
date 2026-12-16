@@ -46,6 +46,20 @@ func (a *App) prepareInterpretedSweep(ctx context.Context,
 			err = errors.Join(err, private.close())
 		}
 	}()
+	result, err := buildInterpretedSweepPlan(private, options)
+	if err != nil {
+		return nil, err
+	}
+	result.Close, result.Dir = private.close, private.inputs.root
+	return result, nil
+}
+
+// buildInterpretedSweepPlan derives the interpreted sweep tasks, templates
+// and ready-frame inputs from a sweep plan. A peer passes the plan it
+// recomputed from its private checkout; the first node passes the plan it
+// already derived from the same pinned materialization.
+func buildInterpretedSweepPlan(private *peerSweepPlan,
+	options execution.InterpretedRunOptions) (*interpretedPlan, error) {
 	settings, policy := private.app.cfg.Execution, options.Bootstrap.JoinPolicy
 	if settings.ResolveMaxAttempts() != policy.MaxAttempts ||
 		settings.RetryAfterUncertainAttempt != policy.RetryAfterUncertainAttempt {
@@ -92,7 +106,6 @@ func (a *App) prepareInterpretedSweep(ctx context.Context,
 	result := &interpretedPlan{App: private.app, Plan: private.plan, Tasks: specs,
 		Templates: templates, Packages: policies, SemanticGraphDigest: semanticDigest,
 		OutcomePolicy: outcomes, Sweep: true, IncludeFailedExports: private.onError == OnErrorContinue,
-		Close: private.close, Dir: private.inputs.root,
 		Contexts: make(map[string]execution.ChoreographyBindingOutputContext, len(specs))}
 	byTask := make(map[string]execution.ChoreographyTaskSpec, len(specs))
 	for _, spec := range specs {

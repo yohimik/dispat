@@ -29,6 +29,20 @@ func (a *App) prepareInterpretedRelease(ctx context.Context, options execution.I
 			err = errors.Join(err, private.close())
 		}
 	}()
+	result, err := buildInterpretedReleasePlan(private, options)
+	if err != nil {
+		return nil, err
+	}
+	result.Close, result.Dir = private.close, private.inputs.root
+	return result, nil
+}
+
+// buildInterpretedReleasePlan derives the interpreted task policy, templates
+// and ready-frame inputs from a release plan and its compiled graph. A peer
+// passes the plan it recomputed from its private checkout; the first node
+// passes the plan it already derived from the same pinned materialization.
+func buildInterpretedReleasePlan(private *peerReleasePlan,
+	options execution.InterpretedRunOptions) (*interpretedPlan, error) {
 	settings, policy := private.app.cfg.Execution, options.Bootstrap.JoinPolicy
 	if settings.ResolveMaxAttempts() != policy.MaxAttempts ||
 		settings.RetryAfterUncertainAttempt != policy.RetryAfterUncertainAttempt {
@@ -52,7 +66,7 @@ func (a *App) prepareInterpretedRelease(ctx context.Context, options execution.I
 		SemanticGraphDigest: private.compiled.Digest(), OutcomePolicy: private.compiled.NewOutcomeEvaluator(),
 		Contexts:        make(map[string]execution.ChoreographyBindingOutputContext, len(specs)),
 		OutcomePackages: make(map[string][]string, len(specs)), InputPackages: make(map[string][]string, len(specs)),
-		Close: private.close, Dir: private.inputs.root}
+	}
 	prepared := make(map[string]*plan.Release)
 	for _, item := range private.compiled.PreparedTaskSpecs() {
 		prepared[item.TaskID] = item.Release

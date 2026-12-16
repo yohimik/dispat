@@ -68,7 +68,7 @@ func openPeerPlanningEnvironment(ctx context.Context,
 		repositories: inputs.Repositories, sourceDirs: options.SourceDirs,
 		refs: inputs.NativeRefs, rootRepository: inputs.RootRepository,
 		maxObjectBytes: options.MaxPackBytes, sinceAnchor: inputs.SinceAnchor,
-		parentDir: options.CheckoutDir, pattern: options.CheckoutPattern,
+		parentDir: options.CheckoutDir, pattern: options.CheckoutPattern, log: options.Log,
 	})
 	if err != nil {
 		return nil, err

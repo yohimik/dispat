@@ -9,6 +9,9 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/rs/zerolog"
 
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
@@ -35,6 +38,7 @@ type planningMaterializationOptions struct {
 	// the system temporary folder and the default name.
 	parentDir string
 	pattern   string
+	log       zerolog.Logger
 }
 
 func (o planningMaterializationOptions) resolvePattern() string {
@@ -48,6 +52,7 @@ func materializePlanningInputs(ctx context.Context, options planningMaterializat
 	if len(options.repositories) == pinnedPlanningEmptyEntryCount {
 		return nil, fmt.Errorf(pinnedPlanningRepositoriesAbsentErrorText)
 	}
+	started := time.Now()
 	root, err := os.MkdirTemp(options.parentDir, options.resolvePattern())
 	if err != nil {
 		return nil, fmt.Errorf(pinnedPlanningWorkspaceCreationErrorFormat, err)
@@ -158,6 +163,9 @@ func materializePlanningInputs(ctx context.Context, options planningMaterializat
 	if err := validatePlanningSymlinks(root); err != nil {
 		return nil, err
 	}
+	options.log.Debug().Str(pinnedPlanningDirLogField, root).
+		Int(pinnedPlanningRepositoriesLogField, len(repositories)).
+		Dur(pinnedPlanningTookLogField, time.Since(started)).Msg(pinnedPlanningMaterializedMessage)
 	return materialized, nil
 }
 
@@ -276,5 +284,6 @@ func (a *App) openPinnedPlanning(ctx context.Context, pinned *execution.PinnedRu
 	return materializePlanningInputs(ctx, planningMaterializationOptions{
 		repositories: pinned.Repositories, sourceDirs: a.planningRealRoots(), refs: refs,
 		rootRepository: rootRepository, maxObjectBytes: a.cfg.Execution.ResolveTransfer().MaxPackBytes,
+		log: a.log,
 	})
 }
