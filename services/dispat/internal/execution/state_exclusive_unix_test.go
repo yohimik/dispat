@@ -25,25 +25,23 @@ const (
 	nodeStateTestEndpoint        = "file:///srv/mailbox.git"
 )
 
-// countNodeStateSettles replaces the settle wait with one that still waits and
-// counts, for the length of the test.
-func countNodeStateSettles(tb testing.TB) *atomic.Int64 {
-	tb.Helper()
+// countingNodeStateClaimer is the serving node's claimer with a settle wait
+// that still waits and counts.
+func countingNodeStateClaimer() (nodeStateClaimer, *atomic.Int64) {
 	settles := &atomic.Int64{}
-	previous := nodeStateSettle
-	nodeStateSettle = func(grace time.Duration) {
+	claimer := newNodeStateClaimer()
+	claimer.settle = func(grace time.Duration) {
 		settles.Add(1)
-		previous(grace)
+		time.Sleep(grace)
 	}
-	tb.Cleanup(func() { nodeStateSettle = previous })
-	return settles
+	return claimer, settles
 }
 
 // TestNodeStateOpenedTogetherHasOneOwnerWithoutTheSettle: processes started
 // together on one folder are ordered by the operating-system lock, so exactly
 // one serves, the others meet the E225 refusal, and nobody waits the grace.
 func TestNodeStateOpenedTogetherHasOneOwnerWithoutTheSettle(t *testing.T) {
-	settles := countNodeStateSettles(t)
+	claimer, settles := countingNodeStateClaimer()
 	root := t.TempDir()
 	var (
 		wg       sync.WaitGroup
@@ -56,7 +54,7 @@ func TestNodeStateOpenedTogetherHasOneOwnerWithoutTheSettle(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, release, err := OpenNodeState(root, "build-a", nodeStateTestEndpoint)
+			_, release, err := claimer.open(root, "build-a", nodeStateTestEndpoint)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -114,13 +112,13 @@ func TestNodeStateHeldByALiveProcessIsRefused(t *testing.T) {
 // taken over. The takeover still settles once, because an older dispat that
 // takes no operating-system lock may be taking the same leftover over.
 func TestNodeStateStalePidFileWithoutHolderIsTakenOver(t *testing.T) {
-	settles := countNodeStateSettles(t)
+	claimer, settles := countingNodeStateClaimer()
 	root := t.TempDir()
 	lock := filepath.Join(root, "build-a", stateLockFile)
 	require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
 	require.NoError(t, os.WriteFile(lock, []byte(unusedProcessID), 0o644))
 
-	state, release, err := OpenNodeState(root, "build-a", nodeStateTestEndpoint)
+	state, release, err := claimer.open(root, "build-a", nodeStateTestEndpoint)
 
 	require.NoError(t, err)
 	require.NoError(t, state.VerifyOwner())
@@ -131,7 +129,7 @@ func TestNodeStateStalePidFileWithoutHolderIsTakenOver(t *testing.T) {
 	require.NoError(t, release())
 	assert.NoFileExists(t, lock)
 
-	_, release, err = OpenNodeState(root, "build-a", nodeStateTestEndpoint)
+	_, release, err = claimer.open(root, "build-a", nodeStateTestEndpoint)
 	require.NoError(t, err, "a folder given back is opened again")
 	assert.Equal(t, int64(1), settles.Load(), "a fresh claim does not settle")
 	require.NoError(t, release())
@@ -141,11 +139,11 @@ func TestNodeStateStalePidFileWithoutHolderIsTakenOver(t *testing.T) {
 // folder, the first thing a starting choreographer does, with the number of
 // settle waits each open takes.
 func BenchmarkOpenNodeState(b *testing.B) {
-	settles := countNodeStateSettles(b)
+	claimer, settles := countingNodeStateClaimer()
 	root := b.TempDir()
 	b.ResetTimer()
 	for range b.N {
-		_, release, err := OpenNodeState(root, "build-a", nodeStateTestEndpoint)
+		_, release, err := claimer.open(root, "build-a", nodeStateTestEndpoint)
 		if err != nil {
 			b.Fatal(err)
 		}

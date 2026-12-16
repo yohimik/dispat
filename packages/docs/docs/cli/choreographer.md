@@ -107,6 +107,8 @@ process ID and is removed on shutdown. A restarted worker can recover a stale lo
 process ID, as commonly happens in containers. On Linux and macOS the worker holds an operating-system lock on
 `worker.lock.os` while it runs, so a clean start claims the folder at once. Taking over a stale lock still settles
 for one second, because an older dispat starting at the same moment takes no operating-system lock.
+On a filesystem without that lock, such as NFS without a lock daemon, the worker logs one warning and claims the
+folder through `worker.lock` alone, settling for one second as on a takeover.
 The worker checks its own state lock before every claim and stops if another process has taken it.
 
 ### `--idle-timeout`

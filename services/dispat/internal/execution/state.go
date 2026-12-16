@@ -58,15 +58,30 @@ const (
 // held by another process.
 var errNodeStateHeld = errors.New("execution: the worker state is held by another process")
 
-// nodeStateSettle waits out the settle of a pid-file claim. It is a variable
-// so that a benchmark can count the waits a claim takes.
-var nodeStateSettle = time.Sleep
+// errNodeStateLockUnavailable reports a state folder whose filesystem offers no
+// operating-system lock; the claim then rests on the settled pid file alone.
+var errNodeStateLockUnavailable = errors.New("execution: the worker state folder's filesystem offers no advisory lock")
+
+// nodeStateClaimer takes a node state folder for this process. The lock and
+// the settle wait are fields so that a test can stand in for a filesystem
+// without a lock and count the waits a claim takes, without changing state
+// another test shares.
+type nodeStateClaimer struct {
+	holdExclusive func(path string) (*os.File, error)
+	settle        func(time.Duration)
+}
+
+// newNodeStateClaimer is the claimer of a serving node: the platform's
+// operating-system lock and a real settle wait.
+func newNodeStateClaimer() nodeStateClaimer {
+	return nodeStateClaimer{holdExclusive: holdNodeStateExclusive, settle: time.Sleep}
+}
 
 // A lock file may stay empty this long before its writer is taken for dead,
 // polled at the second interval. The grace is orders of magnitude longer than
 // the gap it covers (one write after one open) and short enough that a node
 // restarted over such a leftover starts within a second. A claim settles for
-// the same grace before it is trusted (see lockNodeState).
+// the same grace before it is trusted (see nodeStateClaimer.lock).
 const (
 	stateLockWriteGrace = time.Second
 	stateLockWritePoll  = 10 * time.Millisecond
@@ -87,6 +102,10 @@ type NodeState struct {
 	Cache string
 	// Seen is the file the answered-work record is persisted to.
 	Seen string
+	// LockFallback names why the folder is held by its pid file alone: its
+	// filesystem offers no operating-system lock. It is nil while the
+	// operating-system lock is held or the platform has none to offer.
+	LockFallback error
 	// lock is the file naming the process that owns the folder.
 	lock string
 }
@@ -100,6 +119,11 @@ type NodeState struct {
 // whose process is alive is refused, because the record of answered work has
 // exactly one owner.
 func OpenNodeState(root, node, endpoint string) (*NodeState, func() error, error) {
+	return newNodeStateClaimer().open(root, node, endpoint)
+}
+
+// open is OpenNodeState with this claimer's lock and settle wait.
+func (c nodeStateClaimer) open(root, node, endpoint string) (*NodeState, func() error, error) {
 	dir := filepath.Join(root, node)
 	state := &NodeState{
 		Dir:   dir,
@@ -110,11 +134,12 @@ func OpenNodeState(root, node, endpoint string) (*NodeState, func() error, error
 	if err := os.MkdirAll(state.Cache, 0o755); err != nil {
 		return nil, nil, fmt.Errorf("execution: preparing the node state folder %s: %w", dir, err)
 	}
-	release, err := lockNodeState(state.lock)
+	claim, err := c.lock(state.lock)
 	if err != nil {
 		return nil, nil, err
 	}
-	return state, release, nil
+	state.LockFallback = claim.fallback
+	return state, claim.release, nil
 }
 
 // VerifyOwner reports another process's claim on this folder: the E225
@@ -147,7 +172,14 @@ func formatEndpointKey(endpoint string) string {
 	return hex.EncodeToString(sum[:])[:16]
 }
 
-// lockNodeState claims the folder for this process, or reports who has it.
+// nodeStateClaim is a folder this process owns: the release that gives it
+// back, and why the claim rests on the pid file alone when it does.
+type nodeStateClaim struct {
+	release  func() error
+	fallback error
+}
+
+// lock claims the folder for this process, or reports who has it.
 //
 // Where the operating system offers a lock, the process holding it is the
 // only one of this version that can own the folder, and it is held for the
@@ -164,30 +196,39 @@ func formatEndpointKey(endpoint string) string {
 // other one is refused as the E225 it would have met a moment later. The wait
 // is kept where there is no operating-system lock, and on a takeover, where
 // the stale pid file may be contended by an older dispat that takes none.
-func lockNodeState(path string) (func() error, error) {
-	exclusive, err := holdNodeStateExclusive(path)
+//
+// A filesystem that has no lock to give is not a reason to refuse the node:
+// the pid file alone owned such folders before the lock existed. The answered
+// fallback names why, for the caller to report.
+func (c nodeStateClaimer) lock(path string) (nodeStateClaim, error) {
+	exclusive, err := c.holdExclusive(path)
 	if errors.Is(err, errNodeStateHeld) {
-		return nil, nodeLockOccupied(path, readHeldNodeLockOwner(path))
+		return nodeStateClaim{}, nodeLockOccupied(path, readHeldNodeLockOwner(path))
+	}
+	var fallback error
+	if errors.Is(err, errNodeStateLockUnavailable) {
+		fallback, err = err, nil
+		exclusive = nil
 	}
 	if err != nil {
-		return nil, err
+		return nodeStateClaim{}, err
 	}
-	release, err := claimSettledNodeLock(path, exclusive != nil)
+	release, err := c.claimSettled(path, exclusive != nil)
 	if err != nil {
-		return nil, errors.Join(err, releaseNodeStateExclusive(exclusive))
+		return nodeStateClaim{}, errors.Join(err, releaseNodeStateExclusive(exclusive))
 	}
-	return func() error {
+	return nodeStateClaim{fallback: fallback, release: func() error {
 		err := release()
 		closeErr := releaseNodeStateExclusive(exclusive)
 		exclusive = nil
 		return errors.Join(err, closeErr)
-	}, nil
+	}}, nil
 }
 
-// claimSettledNodeLock writes this process's claim into the pid file and
+// claimSettled writes this process's claim into the pid file and
 // answers its release once the claim is trusted. A claim created fresh under
 // the operating-system lock is trusted at once; every other claim settles.
-func claimSettledNodeLock(path string, isExclusive bool) (func() error, error) {
+func (c nodeStateClaimer) claimSettled(path string, isExclusive bool) (func() error, error) {
 	isFresh, err := createNodeLock(path)
 	if err != nil {
 		return nil, err
@@ -202,7 +243,7 @@ func claimSettledNodeLock(path string, isExclusive bool) (func() error, error) {
 		}
 	}
 	if !isFresh || !isExclusive {
-		nodeStateSettle(stateLockWriteGrace)
+		c.settle(stateLockWriteGrace)
 	}
 	settled := readHeldNodeLockOwner(path)
 	if settled != os.Getpid() {
@@ -302,7 +343,7 @@ func nodeLockOccupied(path string, owner int) error {
 //
 // The window this leaves is the instant the path is absent between the rename
 // aside and a restore, in which a third process could create a lock of its
-// own. That is why the restore looks before it writes, and why lockNodeState
+// own. That is why the restore looks before it writes, and why nodeStateClaimer.lock
 // lets every claim settle before it trusts it.
 func claimNodeLock(path string) (int, error) {
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)

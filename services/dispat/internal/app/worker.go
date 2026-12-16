@@ -46,6 +46,11 @@ type WorkerOptions struct {
 const workerIdentitySeedMissingErrorFormat = "execution.identityKeyEnv names %s and it is unset or empty: a late worker cannot authenticate its own join"
 const workerIdentitySeedInvalidErrorFormat = "execution.identityKeyEnv names %s but its value is not a canonical base64url Ed25519 seed"
 
+// workerStateLockFallbackLogMessage is the one warning of a node whose state
+// folder sits on a filesystem without flock (NFS without a lock daemon, some
+// FUSE or overlay mounts): the node still serves, owned by its pid file.
+const workerStateLockFallbackLogMessage = "the worker state folder's filesystem offers no advisory lock; the node falls back to the settled pid-file claim"
+
 func (a *App) workerJoinIdentityKey(settings *config.ExecutionConfig) (ed25519.PrivateKey, error) {
 	if settings.IdentityKeyEnv == choreographyAbsentIdentityText {
 		return nil, nil
@@ -106,6 +111,9 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 	state, release, err := execution.OpenNodeState(root, settings.Name, endpoint)
 	if err != nil {
 		return a.refuseToServe(err)
+	}
+	if state.LockFallback != nil {
+		a.log.Warn().Err(state.LockFallback).Str("dir", state.Dir).Msg(workerStateLockFallbackLogMessage)
 	}
 	// The lock is this node's claim on its own folder, so giving it back is
 	// reported rather than dropped: a lock left behind is taken over by the
