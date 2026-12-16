@@ -423,6 +423,13 @@ func TestExecutionLateWorkerJoinsActiveCompiledRelease(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the distributed durable node-slot backend is not available on Windows")
 	}
+	executionLateWorkerJoinsActiveRelease(t, executionCompilationModeName)
+}
+
+// executionLateWorkerJoinsActiveRelease drives the late-join release in one
+// distribution mode and returns the late node's log.
+func executionLateWorkerJoinsActiveRelease(t *testing.T, mode string) harness.RunResult {
+	t.Helper()
 	markers := t.TempDir()
 	gate := filepath.Join(markers, "release-first-continue")
 	peerDone := filepath.Join(markers, "release-peer-done")
@@ -443,7 +450,8 @@ func TestExecutionLateWorkerJoinsActiveCompiledRelease(t *testing.T) {
 			"alpha": placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
 			"beta":  placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
 		}))
-	first := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
+	first := rig.repo.StartReleaseEnv(rig.env(), append(append([]string{"release"}, executionModeArgs(mode)...),
+		"--return-endpoint", rig.returnURL)...)
 	started := false
 	for deadline := time.After(lateJoinFirstTaskStartWaitSeconds * time.Second); !started; {
 		_, markerErr := os.Stat(firstStarted)
@@ -493,6 +501,8 @@ func TestExecutionLateWorkerJoinsActiveCompiledRelease(t *testing.T) {
 	require.Zero(t, peerGit.Matches(), "the late worker returns claims and results without canonical task pushes")
 	require.ElementsMatch(t, before, executionProtocolRefs(t, rig.mailbox, "dispat-task-"),
 		"admission does not add task branches; sealed refs remain for recovery")
+	peerStopped = true
+	return peer.stop(t)
 }
 
 func TestExecutionPendingWorkerClaimDoesNotConsumeFirstOnlyBuildBudget(t *testing.T) {
@@ -649,6 +659,13 @@ func TestExecutionLateWorkerDeadlineSignsNoClaimWithoutResult(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the distributed durable node-slot backend is not available on Windows")
 	}
+	executionLateWorkerDeadlineSignsNoClaim(t, executionCompilationModeName)
+}
+
+// executionLateWorkerDeadlineSignsNoClaim drives the admission-expiry release
+// in one distribution mode.
+func executionLateWorkerDeadlineSignsNoClaim(t *testing.T, mode string) {
+	t.Helper()
 	markers := t.TempDir()
 	gate := filepath.Join(markers, "expiry-first-continue")
 	firstDone := filepath.Join(markers, "expiry-first-done")
@@ -670,7 +687,8 @@ func TestExecutionLateWorkerDeadlineSignsNoClaimWithoutResult(t *testing.T) {
 			"alpha": placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
 			"beta":  placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
 		}))
-	first := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)
+	first := rig.repo.StartReleaseEnv(rig.env(), append(append([]string{"release"}, executionModeArgs(mode)...),
+		"--return-endpoint", rig.returnURL)...)
 	require.Eventually(t, func() bool {
 		_, markerErr := os.Stat(firstStarted)
 		return markerErr == nil
