@@ -339,9 +339,15 @@ time instead of compiling, so the few hundred milliseconds of coordination in wh
 under a compiler. They record what each mode does, in counted columns and in time. They gate on no time difference.
 
 In this release, compilation does the least work. Interpretation also re-derives the plan on every node and checks
-each task frame against the orchestrator's, which costs time and Git processes on every node. Hybrid runs exactly as
-compilation does and keeps the command text of first-only, publish and record steps out of the graph every executor
-receives. No cell shows interpretation or hybrid faster than compilation, and none is meant to.
+each task frame, which costs Git processes on every node. Hybrid runs exactly as compilation does and keeps the
+command text of first-only, publish and record steps out of the graph every executor receives: 306 bytes reached the
+executors in the release cell under compilation and interpretation, and none under hybrid. In the campaign recorded
+before the interpretation change, three repetitions each, the wide cell took 6.35 s in compilation, 6.33 s in hybrid
+and 7.16 s in interpretation, and the narrow cell completed 3 of 3 in every mode.
+
+dispat loses these short-task cells to the harness's fixed split by about 3 seconds: 6.35 s against 3.35 s for Nx and
+3.42 s for Lerna in the wide cell, and 6.25 s in compilation against 2.81 s for Nx in the chain. The split does no scheduling,
+transport or verification, so the gap is what dispat's coordination costs on tasks this short.
 
 <ExperimentsModesTable />
 

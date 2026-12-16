@@ -48,8 +48,34 @@ sends outputs back. That setup can take longer than the build itself.
 | What a lost machine costs                | the run                                         | the packages that node was working on                     |
 | Extra failure to read                    | none                                            | a claim, return-channel or Git coordination failure        |
 
-There is no published performance comparison yet. Measure your own graph, machines and transfer time before assuming
-that a larger pool will shorten the release.
+Measure your own graph, machines and transfer time before assuming that a larger pool will shorten the release. On
+tasks of a few hundred milliseconds, the [mode cells](./internals/experiments.mdx#distribution-modes) show a
+distributed dispat run about 3 seconds slower than a fixed hand-made split of the same tasks over the same two machines
+(16 tasks of 250 ms: 6.35 s against 3.35 s, recorded before the interpretation change), and the split has no
+scheduling, transport or verification. A pool can pay off only where the builds are long enough to outweigh that
+coordination.
+
+### Choosing a mode
+
+`--distribution-mode` chooses how the nodes agree on the work. All three run the same plan, take the same locks and
+publish on the orchestrator.
+
+- **`compilation`** (the default) does the least work on every node. The orchestrator plans once and signs the graph;
+  the other nodes verify it and run their tasks. Choose it unless you need what one of the others adds.
+- **`hybrid`** runs as compilation does and keeps the command text of first-only, publish and record steps away from
+  the other nodes. In the release cell, 306 bytes of such command text reached the peers in compilation and in
+  interpretation, and none in hybrid. A `dispat run` sweep has no such steps, so in hybrid it runs exactly as in
+  compilation. Choose it when those commands should not be readable on build machines.
+- **`interpretation`** makes every node derive the plan and the graph from the pinned inputs itself and check every
+  task frame, so no node acts on a graph it did not derive. That costs work on every node: each node plans, its
+  first task starts up to 0.4 seconds later, and the nodes start 1.4 to 1.7 times as many Git processes per task as
+  in compilation. Measured at a16684af on sweeps of zero-length tasks with two one-slot nodes, interpretation
+  finished 2 tasks in 0.96 s against 1.03 s, and 16 and 64 tasks within the noise of compilation (4.35 s against
+  4.21 s, 18.88 s against 19.72 s, ranges overlapping). Before that revision it was slower at every size. Choose it
+  when each node must verify the run independently, not for speed.
+
+The [experiments page](./internals/experiments.mdx#distribution-modes) has the full figures for each cell and
+revision.
 
 ### Recommended layout with one orchestrator
 
