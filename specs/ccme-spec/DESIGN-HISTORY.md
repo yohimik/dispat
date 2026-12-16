@@ -1299,13 +1299,25 @@ The configured-stage implementation of 2026-10-25 made every version frame that 
 wait for that provider's record, which gave every consumer the `publish` relation in duration, although stable 1.10
 and the configuration reference let a consumer's version and build follow the provider's build. Section 19.2a now
 lets such a frame read the provider's planned version where the provider's failure would block the consumer anyway:
-the provider's relation is blocking, or every cause of the consumer is what that provider owes it. The provider's
-failure then blocks the consumer with `W194` and nothing built over the planned version is published, so no rebuild
-is needed and vector 80b is unchanged. A consumer with a cause of its own still waits unless the implementation
-rebuilds it, and section 13.11 bounds that rework. The dispat engine speculates only in the first case. Measured on
-one shared 4-CPU VM, five runs each, the timing fixtures' local release fell from 1.68 to 1.45 s (six) and from 8.93
-to 8.24 s (wide), with speculation emulated by removing the version frame's work. The optional WolframScript checks
-gained the speculative and rework graphs.
+in a run in which that provider alone fails, the consumer has no cause of its own. That is the widest sound
+condition, since a consumer that the provider's failure leaves a cause of its own proceeds past it. A consumer owed a
+contribution by a second provider that the failure does not block therefore waits. The first wording also let a frame
+speculate wherever "the provider's relation is blocking", a term the specification does not define; read as a
+blocking edge kind it let a frame speculate for a consumer that section 19.3 lets proceed, and the independent checks
+of this date removed it. The provider's failure then blocks the consumer with `W194` and nothing built over the
+planned version is published, so no rebuild is needed and vector 80b is unchanged. A consumer with a cause of its own
+still waits unless the implementation rebuilds it and every consumer that built over it, and section 13.11 bounds
+that rework. Vectors 80f to 80i state the cases. The dispat engine rebuilds nothing. It speculates where every cause
+of the consumer is what the provider owes it, which leaves a consumer waiting where a second provider's contribution
+would itself be blocked by the failure, and also where the provider's space sets `isBlocking: true` and the edge is a
+selected blocking edge: that setting blocks such a consumer whatever its own causes, the engine's departure from
+section 19.3 recorded on 2026-10-25, so the frame is sound under the engine's own blocking. Measured on one shared
+4-CPU VM, five runs each, the timing fixtures' local release fell from 1.68 to 1.45 s (six) and from 8.93 to 8.24 s
+(wide). That measurement emulated speculation by removing the version frame's work, not only its wait, so it is an
+estimate from above and not a measurement of the engine as built. The optional WolframScript checks gained the
+speculative and rework graphs. Their timing spans, 1.60 to 1.39 s (six) and 4.00 to 3.16 s (wide), are model values
+from the medians of one package's build, 0.59 s, and publication, 0.21 s, measured in the same fixtures, with
+unlimited slots; they are not measurements.
 
 ## 2026-12-16: Overlapping publication commands within an owner
 
