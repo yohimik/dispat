@@ -221,3 +221,49 @@ func BenchmarkPreparedClaimProposals(b *testing.B) {
 		})
 	}
 }
+
+// readyPreparationSkipPolicy answers every package with skip, or with err.
+type readyPreparationSkipPolicy struct {
+	skip bool
+	err  error
+}
+
+func (p readyPreparationSkipPolicy) ValidateOutcome(string, string) error { return nil }
+func (p readyPreparationSkipPolicy) ApplyOutcome(string, string) error    { return nil }
+func (p readyPreparationSkipPolicy) ShouldSkip(string) (bool, string, error) {
+	return p.skip, "", p.err
+}
+
+// A ready task of a package that already failed, or that the release's
+// outcome policy will skip, or whose skip cannot be decided, is not prepared
+// ahead: its preparation event would be signed for a task that never runs.
+func TestReadyPreparationSkipsTasksOfDeadOrSkippedPackages(t *testing.T) {
+	fixture := newFrameReadyCASTestFixture(t)
+	broker, task := fixture.broker, fixture.graph.spec.Task
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	broker.preparation = newChoreographyReadyPreparation(broker.tasks)
+	const pkg = "core"
+	broker.tasks[task].spec.Package = pkg
+	name, ok := broker.nextPreparationCandidateLocked(t.Context())
+	require.True(t, ok, "a live package's ready task is prepared")
+	require.Equal(t, task, name)
+
+	for _, outcome := range []string{choreographyBrokerOutcomeFailed, choreographyBrokerOutcomeSkipped,
+		choreographyBrokerOutcomeCancelled, choreographyBrokerOutcomeRecordBlocked} {
+		broker.packageState[pkg] = outcome
+		_, ok = broker.nextPreparationCandidateLocked(t.Context())
+		require.Falsef(t, ok, "a task of a package that ended %s is not prepared", outcome)
+	}
+	delete(broker.packageState, pkg)
+
+	broker.outcomePolicy = readyPreparationSkipPolicy{skip: true}
+	_, ok = broker.nextPreparationCandidateLocked(t.Context())
+	require.False(t, ok, "a task the outcome policy skips is not prepared")
+	broker.outcomePolicy = readyPreparationSkipPolicy{err: errors.New(readyPreparationResolveFail)}
+	_, ok = broker.nextPreparationCandidateLocked(t.Context())
+	require.False(t, ok, "a task whose skip cannot be decided is not prepared")
+	broker.outcomePolicy = readyPreparationSkipPolicy{}
+	_, ok = broker.nextPreparationCandidateLocked(t.Context())
+	require.True(t, ok, "a task the policy keeps is prepared")
+}
