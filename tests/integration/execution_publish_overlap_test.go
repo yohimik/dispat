@@ -263,3 +263,35 @@ func TestExecutionChangedProviderWithholdsDependentPublicationsWithOverlap(t *te
 		cfg.Execution.OverlapPublications = true
 	})
 }
+
+// TestExecutionUncertainPublicationLetsTheOverlappingCommandInFlightFinish:
+// ui's command ends without a verified outcome while docs' overlapping
+// command is still running. ui's decision waits for the lane, so docs'
+// command is not interrupted by the stop that decision causes: it finishes
+// and is recorded, and the lock stays held for ui.
+func TestExecutionUncertainPublicationLetsTheOverlappingCommandInFlightFinish(t *testing.T) {
+	gate := t.TempDir()
+	rig := newPublishOverlapRig(t, func(repo *harness.Repo) string {
+		return timedPublish(repo, publishOverlapRendezvous(gate)+`
+case "$DISPAT_PACKAGE" in
+  docs) sleep 2 ;;
+  ui) exit 7 ;;
+esac`)
+	}, func(cfg *models.File) {
+		cfg.Scripts["verify"] = models.Script{"exit 3"}
+		cfg.Publish = &models.PublishConfig{AdoptPublished: &models.AdoptPublishedConfig{Verify: []string{"verify"}}}
+	})
+	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
+
+	res := rig.release()
+
+	require.NotZero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.Contains(t, res.Stdout+res.Stderr, executionPublicationUnknownCode)
+	assert.True(t, remoteHoldsLock(t, rig.origin), "the uncertain publication retains release exclusion")
+	publications := rig.repo.Timeline("publications.log")
+	ui, docs := harness.Find(t, publications, "ui"), harness.Find(t, publications, "docs")
+	require.True(t, ui.End.Before(docs.End), "ui's command ended while docs' still ran")
+	assert.True(t, rig.repo.IsTagged("docs@0.1.0"), "the command in flight finished and is recorded")
+	assert.False(t, rig.repo.IsTagged("ui@0.1.0"))
+	stopAll(t, workers)
+}
