@@ -669,24 +669,22 @@ requireTrue["greedy under budgets: 4 waiting, 5 speculative in package order, an
    and every package a source reaches over any edge. A contribution of source
    s to j survives when s neither failed nor was blocked and a path from s
    to j avoids a set of packages; a planned package that is no source and did
-   not fail is blocked when no contribution survives, with one exception.
-   Three readings of section 19.3, the open question on its prose: "run",
-   its run() pseudo-code, which leaves ownCauses(P, plan, bad) undefined;
-   this model fills it as the prose's "a contribution from a provider that
-   is neither failed nor blocked", with the provider read as the source the
-   contribution traces to: a contribution counts only from a source that
-   neither failed nor was blocked, along a path avoiding run()'s bad set
-   (the failed or blocked packages j depends on over blocking edges), and j
-   is blocked only where that set is not empty. Other fillings (excluding
-   only what bad names; counting a direct provider that publishes) differ
-   on a few graphs; the check below pins this one; "kinds", the same
-   avoided set, and j is blocked wherever no contribution survives, which
-   adds the prose's rule that a package whose every cause is owed by a
-   failed or blocked package is blocked whatever the kind of the edges;
-   "path", every failed or blocked package is avoided (the engine's
-   reading). In all three a failed source's contribution is lost. Section
-   19.2a's rule, speculative exactly where the provider's failure alone
-   blocks the consumer, must be sound and exact under each. *)
+   not fail is blocked when no cause survives, with one exception.
+   "kinds" is the normative reading, section 19.3 as the owner ruled on
+   2026-12-17: the avoided set is the failed or blocked packages j depends
+   on over blocking edges, through any package (run()'s bad set), j is
+   blocked wherever no cause survives, and a version j picks up from a
+   direct provider that is planned and neither failed nor blocked is a
+   cause as well (ownCauses in run()). That last cause changes no outcome
+   below four packages; the check after the next one pins a four-package
+   case where it does. Two earlier readings stay as non-normative
+   comparisons: "run", run()'s pseudo-code before the ruling, filled
+   without the picked-up version and blocking only where the bad set is
+   not empty; and "path", every failed or blocked package avoided (the
+   dispat engine before the ruling). In all three a failed source's
+   contribution is lost. Section 19.2a's rule, speculative exactly where
+   the provider's failure alone blocks the consumer, must be sound and
+   exact under each. *)
 releaseBlockingKind = "blocking";
 releaseOptionalKind = "optional";
 releaseKindsReading = "kinds";
@@ -712,6 +710,8 @@ releaseKindSettle[packageCount_, edges_, sources_, failed_, reading_] := Module[
         releaseKindReaches[Select[edges, Last[#] === releaseBlockingKind &], provider, package, {}]]];
       avoid = If[reading === releasePathReading, Join[failed, blocked], bad];
       If[(reading =!= releaseRunReading || bad =!= {}) &&
+          !(reading === releaseKindsReading && AnyTrue[edges, Function[edge, edge[[2]] == package &&
+            MemberQ[plan, edge[[1]]] && !MemberQ[Join[failed, blocked], edge[[1]]]]]) &&
           !AnyTrue[sources, Function[source, source < package && !MemberQ[Join[failed, blocked], source] &&
             releaseKindReaches[edges, source, package, avoid]]],
         AppendTo[blocked, package]]],
@@ -753,16 +753,16 @@ requireTrue["edge kinds: the speculation rule is sound and exact under three rea
 (* What each reading gives on vector 70's shape, core <- ui <- theme over
    blocking edges, and on vector 79's, docs-site consuming ui over an
    optional edge, with the plan from a change of core alone and ui failed.
-   This records the readings, it does not confirm vector 79: under "path"
-   docs-site is blocked, which vector 79 rules out if its plan is this one;
-   the vector does not state its plan. With a change of its own the consumer
-   publishes under every reading. The three lines after those pin the
+   Under "path" docs-site is blocked, which vector 79, now stating this
+   plan, rules out; the next check confirms the normative reading on the
+   vectors themselves. With a change of its own the consumer publishes
+   under every reading. The three lines after those pin the
    choice that a failed source's contribution is lost (one optional edge from
    the changed package, which fails), and the last two pin how "run" fills
    ownCauses: a source that failed outside the bad set still counts as lost,
    and a provider that publishes passes on only what traces to a source that
    did not fail. *)
-requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shapes (not a confirmation of vector 79)",
+requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shapes",
   Module[{chain = {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}},
       optional = {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}}},
     releaseKindSettle[3, chain, {1}, {2}, releaseRunReading] === {3} &&
@@ -780,6 +780,34 @@ requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shap
         releaseRunReading] === {3} &&
       releaseKindSettle[3, {{1, 2, releaseOptionalKind}, {1, 3, releaseBlockingKind}, {2, 3, releaseBlockingKind}},
         {1}, {1}, releaseRunReading] === {3}]];
+(* The normative reading on the vectors as section 15 and appendix B state
+   them. The workspace of vectors 70 and 79 numbers core 1, cli 2, ui 3,
+   api 4, docs-site 5 and @acme/theme 6; the plan is from feat(core)^^,
+   within whose depth every package lies, and ui fails: vector 70 blocks
+   docs-site and @acme/theme, vector 79, with docs-site -> ui optional,
+   blocks @acme/theme alone. Row 91 is core -> ui -> theme with ui failed.
+   Row 100: a dependent past a failed optional dependency keeps a
+   contribution that passes it and a change of its own, and is blocked only
+   where the dependency's own change was its whole cause. The last line is
+   the four-package case of the picked-up version: 3 consumes 2 over an
+   optional edge and publishes on 1's contribution when 2 fails, and 4,
+   which depends on 2 over a blocking edge, picks up 3's version; the
+   readings without that cause block 4. *)
+requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 and rows 91 and 100 of section 15",
+  Module[{fixture = Function[docsKind, {{1, 2, releaseBlockingKind}, {1, 3, releaseBlockingKind},
+      {1, 4, releaseBlockingKind}, {3, 5, docsKind}, {3, 6, releaseBlockingKind}}]},
+    releaseKindSettle[6, fixture[releaseBlockingKind], {1}, {3}, releaseKindsReading] === {5, 6} &&
+      releaseKindSettle[6, fixture[releaseOptionalKind], {1}, {3}, releaseKindsReading] === {6} &&
+      releaseKindSettle[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}}, {1}, {2},
+        releaseKindsReading] === {3} &&
+      releaseKindSettle[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}}, {1}, {2},
+        releaseKindsReading] === {} &&
+      releaseKindSettle[2, {{1, 2, releaseOptionalKind}}, {1, 2}, {1}, releaseKindsReading] === {} &&
+      releaseKindSettle[2, {{1, 2, releaseOptionalKind}}, {1}, {1}, releaseKindsReading] === {2} &&
+      releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}, {2, 4, releaseBlockingKind},
+        {3, 4, releaseBlockingKind}}, {1}, {2}, releaseKindsReading] === {} &&
+      releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}, {2, 4, releaseBlockingKind},
+        {3, 4, releaseBlockingKind}}, {1}, {2}, releaseRunReading] === {4}]];
 (* Where the two release models overlap, every edge blocking and every
    package releasing (the sources are the packages with a cause of their
    own and the packages with no provider), releaseSettle and
