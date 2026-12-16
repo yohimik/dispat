@@ -227,6 +227,13 @@ the version stage updates that range to the published provider version (`W197`).
 [the auto-version reconciliation](../../configuration/autoversion.md#picking-up-providers-released-without-you), not a
 release triggered by the provider.
 
+### After upgrading dispat
+
+A distributed run is retired by the release that started it. If a run sealed by the previous release is still
+retained in the checkout, a newer release can refuse to retire it with `execution: retained release cannot be
+independently replanned`. Run the same command once more with the previous release, then upgrade. See
+[one release per run](../../distributed-execution.md#one-release-per-run).
+
 ## What a failed run leaves in the working tree
 
 With release commits enabled, a package that is skipped after an earlier stage of it ran has its folder restored

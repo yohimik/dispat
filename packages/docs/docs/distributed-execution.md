@@ -653,6 +653,34 @@ settle it. Reconcile the destination's package, version and artifact identity us
 receipt before any retry, following [recovery](./reference/releasing/recovery.md). Worker task timeouts concern build
 and validation work; they cannot leave an in-flight worker publisher.
 
+### One release per run
+
+Every node of a run must run the same dispat release, and the release that compiles a run also joins and retires
+it. A release can compile a different task graph for the same plan, or change what its nodes exchange: speculative
+version frames change the signed graph digest of every plan in which a consumer versions over its provider's planned
+version, [`overlapPublications`](./configuration/execution.md#overlappublications) is part of the signed run inputs,
+and a new choreography bootstrap protocol changes what every node reads before it claims work. Nodes on different
+releases refuse each other before any task runs, for example with `execution: peer task graph differs from the signed
+run`.
+
+To upgrade, let the current run end, stop every choreographer, install the same release on the orchestrator and on
+every node, and start them again. Check each node with `dispat --version`.
+
+A distributed run that the orchestrator stopped after it was sealed is retired by the next `dispat release` or
+`dispat run` in the same checkout, before that command starts its own run. The retirement recomputes the sealed run's
+plan and graph. A newer release that compiles another graph for it refuses with `execution: retained release cannot
+be independently replanned` (or `retained sweep` for `dispat run`) and starts nothing. Retire such a run with the
+release that started it, before you upgrade:
+
+1. From the checkout that started the run, run the same command again with the previous release's binary and the same
+   signing secret. It retires the earlier run first, then runs that command's own work as usual.
+2. Upgrade every node, then continue with the new release.
+
+If the orchestrator has already been upgraded, install the previous release on it with
+`dispat self-update --release <previous version>`, run step 1, and update again. Do not remove the run's journal or
+its coordination refs to get past the refusal: they are what proves which publications and records the sealed run
+completed.
+
 ### Cleanup and leftover branches
 
 Revoking an expired attempt or withdrawing one at shutdown waits at most `timeouts.cancel`. Closing coordination

@@ -332,3 +332,34 @@ func TestCancelledSpeculativeBuildNeverPublishes(t *testing.T) {
 	assert.NotContains(t, tagger.tags, "b@1.0.1")
 	assert.NotEqual(t, StatusFailed, res["a"].Status, "cancellation is no failure of the provider")
 }
+
+// TestSpeculativePairAloneMovesTheGraphDigest: a waiting consumer is the graph
+// the previous release compiled for every pair, so giving the consumer's
+// folder a nested package reproduces that graph here. The digest differs exactly when
+// the plan holds a speculative pair, which is why a run is compiled, joined
+// and retired by one release: a peer or a retirement on the other release
+// recomputes another digest and refuses the run.
+func TestSpeculativePairAloneMovesTheGraphDigest(t *testing.T) {
+	for _, row := range []struct {
+		name        string
+		ownCause    bool
+		isDifferent bool
+	}{
+		{name: "speculative pair", isDifferent: true},
+		{name: "consumer with a cause of its own", ownCause: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			speculating := mkSpeculationPlan(models.StageRelationOf(false), row.ownCause)
+			waiting := mkSpeculationPlan(models.StageRelationOf(false), row.ownCause)
+			// A package that does not release, inside the consumer's folder,
+			// adds no task: it only makes the folder one the consumer shares.
+			waiting.Releases["nested"] = &plan.Release{Current: ccme.Version{Major: 1}, Next: ccme.Version{Major: 1},
+				Pkg: &model.Package{Name: "nested", Dir: "b/nested", Space: waiting.Releases["a"].Pkg.Space}}
+			current, err := (&Executor{}).CompileTaskGraph(speculating)
+			require.NoError(t, err)
+			previous, err := (&Executor{}).CompileTaskGraph(waiting)
+			require.NoError(t, err)
+			assert.Equal(t, row.isDifferent, current.Digest() != previous.Digest())
+		})
+	}
+}

@@ -816,6 +816,14 @@ Treat leftover `dispat-task-*`, `dispat-slot-*` and preflight coordination refs 
 Before deletion, verify their current tips still belong to the run's authenticated chain and no process uses them.
 Never write a coordination branch by hand. A task process cannot initiate a nested release (`E226`).
 
+A run is compiled, joined and retired by one dispat release. Keep the orchestrator and every choreographer on the
+same release; nodes on different releases refuse the run before any task. Upgrade nodes together between runs. A
+release can compile another graph for the same plan, so a newer binary can refuse to retire a sealed run the previous
+binary left with `execution: retained release cannot be independently replanned`. Report it and retire that run by
+running the same command once with the previous release before upgrading, as
+[one release per run](../../packages/docs/docs/distributed-execution.md#one-release-per-run) describes. Never delete
+the run's journal or coordination refs to get past the refusal.
+
 `dispat run` uses the same execution pool without release locks or records. Its declared `runOutputs` are returned
 and merged into the orchestrator's checkout. A run with no choreographer link executes locally.
 
