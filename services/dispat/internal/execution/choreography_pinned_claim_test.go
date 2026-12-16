@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -48,8 +49,7 @@ func newPinnedClaimFixture(t *testing.T, identity string) pinnedClaimFixture {
 	logs := &lockedBuffer{}
 	broker, err := NewFirstNodeBroker(FirstNodeBrokerOptions{Binding: f.binding, GraphRootOID: f.root,
 		InitialMembershipEpochOID: f.complete, FirstNode: "first", Tasks: f.carrier.Tasks, Templates: f.carrier.Templates,
-		Members: []ChoreographyRuntimeNode{{Name: "first", First: true, Platform: "linux/amd64", Capacity: 1, AuthorityID: "0123456789abcdef0123456789abcdef"},
-			{Name: "peer", Platform: "linux/amd64", Capacity: 1, AuthorityID: pinnedClaimTestPeerAuthority}},
+		Members:      pinnedClaimFixture{}.brokerMembers(),
 		NodeCapacity: map[string]int{"first": 1, "peer": 1}, Budgets: map[string]int{ChoreographyBudgetBuild: 1},
 		JoinPolicy: policy, Persist: persist, Log: zerolog.New(logs).Level(zerolog.DebugLevel),
 		ResolveBindings: func(context.Context, string, string) (ChoreographyTaskBindings, error) {
@@ -63,6 +63,13 @@ func newPinnedClaimFixture(t *testing.T, identity string) pinnedClaimFixture {
 	require.NoError(t, err)
 	return pinnedClaimFixture{graph: f, persist: persist, broker: broker, full: full, start: start,
 		inputs: inputs, resolves: &resolves, logs: logs}
+}
+
+// brokerMembers is the first node and the one peer of the fixture.
+func (pinnedClaimFixture) brokerMembers() []ChoreographyRuntimeNode {
+	return []ChoreographyRuntimeNode{{Name: "first", First: true, Platform: "linux/amd64", Capacity: 1,
+		AuthorityID: "0123456789abcdef0123456789abcdef"},
+		{Name: "peer", Platform: "linux/amd64", Capacity: 1, AuthorityID: pinnedClaimTestPeerAuthority}}
 }
 
 func (f pinnedClaimFixture) proposal(t *testing.T, id, frameDigest string) ChoreographyClaimProposal {
@@ -171,4 +178,66 @@ func TestPeerQuarantinesRunAfterBindingsMismatchRefusal(t *testing.T) {
 	_, err = fixture.worker.pickCompiledTasks(t.Context(), fixture.run)
 	require.NoError(t, err)
 	require.Len(t, fixture.proposals, 1, "a quarantined run proposes nothing more on this node")
+}
+
+// expireAdmissionWindow moves the run's signed admission deadline into the
+// past on the first node and its persistence, as if the window had elapsed.
+func (f pinnedClaimFixture) expireAdmissionWindow(t *testing.T) {
+	t.Helper()
+	elapsed := time.Now().Add(-time.Minute).UTC().Format(choreographyAdmissionTimeFormat)
+	f.broker.mu.Lock()
+	f.broker.admissionDeadlineUTC = elapsed
+	f.broker.mu.Unlock()
+	f.persist.mu.Lock()
+	f.persist.admissionDeadlineUTC = elapsed
+	f.persist.mu.Unlock()
+}
+
+// TestPinnedRefusalLeavesNoEligibleNodeForTheNoClaimDeadline: the only node
+// a worker task may run on was refused because its derived bindings differ.
+// That refusal is final for the node in this run, so once the admission
+// deadline has passed the task reaches the signed no-claim failure instead
+// of waiting for a node that proposes nothing more. A first node restarted
+// from the ledger knows the same. Any other refusal leaves the node
+// eligible.
+func TestPinnedRefusalLeavesNoEligibleNodeForTheNoClaimDeadline(t *testing.T) {
+	f := newPinnedClaimFixture(t, ChoreographyInputIdentityPinned)
+	task := f.graph.spec.Task
+	require.True(t, f.broker.IsEligibleNodeAdmitted(task), "the peer may still claim")
+	forged := f.full
+	forged.Repositories = []AssignmentRepository{{Name: "repo", Path: ".", Snapshot: f.graph.root}}
+	forgedDigest, err := DigestChoreographyTaskBindings(forged)
+	require.NoError(t, err)
+	refused, err := f.broker.AcceptClaim(t.Context(), f.proposal(t, "pinned-forged", forgedDigest))
+	require.NoError(t, err)
+	require.Equal(t, ChoreographyRefusalBindingsMismatch, refused.RefusalReason)
+
+	require.False(t, f.broker.IsEligibleNodeAdmitted(task), "the refused peer proposes nothing more in this run")
+	recovered, err := RecoverFirstNodeBroker(t.Context(), FirstNodeBrokerOptions{Binding: f.graph.binding,
+		GraphRootOID: f.graph.root, InitialMembershipEpochOID: f.graph.complete, FirstNode: "first",
+		Tasks: f.graph.carrier.Tasks, Templates: f.graph.carrier.Templates,
+		Members:      f.brokerMembers(),
+		NodeCapacity: map[string]int{"first": 1, "peer": 1}, Budgets: map[string]int{ChoreographyBudgetBuild: 1},
+		JoinPolicy: f.persist.opts.JoinPolicy, Persist: f.persist, Log: zerolog.Nop()})
+	require.NoError(t, err)
+	require.False(t, recovered.IsEligibleNodeAdmitted(task), "a restarted first node replays the final refusal")
+
+	f.expireAdmissionWindow(t)
+	require.NoError(t, f.broker.ExpireUnclaimed(t.Context(), task))
+	page, err := f.persist.ReadEvents(t.Context(), ChoreographyEventCursor{}, 16)
+	require.NoError(t, err)
+	require.Equal(t, ChoreographyNoClaimExpired, page.Events[len(page.Events)-1].Kind)
+}
+
+// TestOnlyAPinnedIdentityRefusalIsFinal: a refusal for any other reason
+// leaves the node eligible, so the task keeps waiting for it.
+func TestOnlyAPinnedIdentityRefusalIsFinal(t *testing.T) {
+	f := newPinnedClaimFixture(t, ChoreographyInputIdentityPinned)
+	f.broker.mu.Lock()
+	f.broker.noteFinalClaimRefusalLocked("peer", ChoreographyRefusalStopping)
+	f.broker.mu.Unlock()
+	require.True(t, f.broker.IsEligibleNodeAdmitted(f.graph.spec.Task))
+	f.expireAdmissionWindow(t)
+	err := f.broker.ExpireUnclaimed(t.Context(), f.graph.spec.Task)
+	require.ErrorContains(t, err, `compatible node "peer" remains admitted`)
 }

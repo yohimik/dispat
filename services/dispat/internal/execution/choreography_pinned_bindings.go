@@ -71,6 +71,9 @@ func (b *FirstNodeBroker) verifyPinnedClaimBindings(ctx context.Context, p Chore
 		Str(pinnedBindingExpectedLogField, expected).Str(pinnedBindingProposedLogField, p.FrameBindingsDigest).
 		Msg(pinnedBindingMismatchMessage)
 	receipt, err := b.persist.PersistRefusal(ctx, p, ChoreographyRefusalBindingsMismatch)
+	if err == nil {
+		b.noteFinalClaimRefusalLocked(p.Node, ChoreographyRefusalBindingsMismatch)
+	}
 	return true, receipt, err
 }
 

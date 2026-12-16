@@ -70,6 +70,7 @@ const (
 	choreographyNoClaimSettlementMissing                          = false
 	choreographyNoClaimSettlementFound                            = true
 	choreographyNoClaimSettlementOutcomeMismatchError             = "execution: no-claim package settlement differs from exact signed record"
+	choreographyNoClaimNodeFinallyRefused                         = true
 )
 
 const (
@@ -203,7 +204,7 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 			choreographyNoClaimDispositionDeadlineFuture)
 	}
 	for node := range b.members {
-		if b.nodeEligible(task.spec, node) {
+		if b.isNoClaimEligibleLocked(task.spec, node) {
 			return refuseChoreographyNoClaimAfterTransition(taskID,
 				fmt.Sprintf(choreographyNoClaimEligibleReasonFormat, node),
 				choreographyNoClaimDispositionEligible)
@@ -240,6 +241,31 @@ func (b *FirstNodeBroker) ExpireUnclaimed(ctx context.Context, taskID string) er
 		b.discharge(task)
 	}
 	return nil
+}
+
+// noteFinalClaimRefusalLocked remembers a node this run refused for good: a
+// pinned-identity refusal (§28.3) is final for that node in that run, since
+// the inputs it derived its bindings from are immutable, and the node
+// proposes nothing more of the run. No other refusal is final. Call with mu
+// held, for a refusal persisted now or replayed from the ledger.
+func (b *FirstNodeBroker) noteFinalClaimRefusalLocked(node, reason string) {
+	if reason != ChoreographyRefusalBindingsMismatch {
+		return
+	}
+	if b.finallyRefused == nil {
+		b.finallyRefused = make(map[string]bool)
+	}
+	b.finallyRefused[node] = choreographyNoClaimNodeFinallyRefused
+}
+
+// isNoClaimEligibleLocked reports whether node could still claim a task of
+// spec, which keeps the task from its no-claim finality: an admitted,
+// compatible node this run has not refused for good. A task every eligible
+// node was refused for reaches the signed no-claim failure after the
+// admission deadline, as a task with no eligible node does. Call with mu
+// held.
+func (b *FirstNodeBroker) isNoClaimEligibleLocked(spec ChoreographyTaskSpec, node string) bool {
+	return b.nodeEligible(spec, node) && !b.finallyRefused[node]
 }
 
 func (g *GitChoreographyPersist) PersistNoClaim(ctx context.Context,

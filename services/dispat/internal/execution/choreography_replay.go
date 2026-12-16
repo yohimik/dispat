@@ -299,6 +299,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			event.GraphRootOID != b.graphRootOID {
 			return fmt.Errorf(choreographyReplayRefusalError)
 		}
+		b.noteFinalClaimRefusalLocked(event.Node, event.RefusalReason)
 		return nil
 	case ChoreographyClaimAccepted:
 		if !b.executionStarted || task.spec.Virtual || task.remaining != choreographyReplayNoEdges || task.terminal ||
