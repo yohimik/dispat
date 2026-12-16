@@ -520,6 +520,9 @@ func (w *Worker) applyCompiledEventPage(run *workerCompiledRun, page Choreograph
 			(event.Kind == ChoreographyMemberJoined || event.Kind == ChoreographyMemberCapacityChanged) {
 			run.membershipEpoch = event.LedgerOID
 		}
+		if event.Node == w.Node && event.Kind == ChoreographyAssignmentOffered {
+			w.requestListing()
+		}
 		if (event.Kind == ChoreographyTerminal || event.Kind == ChoreographyRetryReady ||
 			event.Kind == ChoreographyPickupSettled) && event.Weight > compiledNoLeaseWeight && event.Budget != compiledMissingIdentity {
 			for taskID, parked := range run.parked {

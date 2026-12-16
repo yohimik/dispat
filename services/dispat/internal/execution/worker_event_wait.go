@@ -104,7 +104,7 @@ func (w *Worker) holdFeedWait(ctx context.Context, start feedWaitStart) {
 		}
 		wait.isAnswering.Store(true)
 		if page.Head.Sequence > start.request.Cursor.Sequence {
-			w.notifyPoll()
+			w.notifyFeed()
 			return
 		}
 	}

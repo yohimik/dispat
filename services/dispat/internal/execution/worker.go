@@ -99,6 +99,12 @@ const (
 type Worker struct {
 	pollWakeOnce sync.Once
 	pollWake     chan struct{}
+	// feedWake carries the wakes of held event requests: the feed of a run
+	// moved, which the node reads without listing its mailbox.
+	feedWake chan struct{}
+	// isListingDue asks the next wake for a mailbox listing: a signed event
+	// named something only the mailbox shows.
+	isListingDue atomic.Bool
 	// Node is this node's name, compared byte for byte with what an
 	// assignment says it is addressed to.
 	Node string
@@ -360,8 +366,10 @@ func (w *Worker) poll(ctx context.Context) string {
 		idleC = nil
 	}
 	rhythm := newWorkerPollRhythm(time.Now())
+	feedWake := w.feedNotifications()
 	defer w.stopFeedWaits()
 	for {
+		w.isListingDue.Store(false)
 		isProgress := w.tick(ctx)
 		w.reconcileFeedWaits(ctx)
 		interval = rhythm.resolveInterval(workerPollObservation{now: time.Now(), current: interval,
@@ -371,7 +379,7 @@ func (w *Worker) poll(ctx context.Context) string {
 		}
 		w.maintainIdleCache(ctx, time.Now())
 		next.Reset(interval)
-		for isWaiting := true; isWaiting; {
+		for isWaiting := !w.isListingDue.Load(); isWaiting; {
 			select {
 			case <-ctx.Done():
 				return StopSignal
@@ -389,9 +397,35 @@ func (w *Worker) poll(ctx context.Context) string {
 			case <-wake:
 				interval = minimumPollInterval
 				isWaiting = false
+			case <-feedWake:
+				isWaiting = w.serveFeedWake(ctx, next)
+				if w.refusal != nil {
+					return StopDisowned
+				}
 			}
 		}
 	}
+}
+
+// serveFeedWake reads and applies the signed feeds after a held event
+// request saw a new event, without listing the mailbox; the listing keeps the
+// rhythm of the timer. It reports whether the loop should go on waiting: a
+// full tick is due at once when an event named a mailbox branch of this node,
+// or when the store has to be prepared first. A node that now awaits work
+// without an answering held request polls at the shortest interval again.
+func (w *Worker) serveFeedWake(ctx context.Context, next *time.Timer) bool {
+	if !w.isStorePrepared {
+		return false
+	}
+	w.tickFeed(ctx)
+	w.reconcileFeedWaits(ctx)
+	if w.isListingDue.Load() {
+		return false
+	}
+	if w.isAwaitingWork() && !w.isFeedWaitAnswering() {
+		next.Reset(minimumPollInterval)
+	}
+	return true
 }
 
 // markActive records that this node had something to do just now, which is
@@ -532,6 +566,23 @@ func (w *Worker) tick(ctx context.Context) bool {
 	w.isStorePrepared = false
 	w.Log.Error().Err(err).Msg("the mailbox could not be served")
 	return isProgress
+}
+
+// tickFeed is the part of a tick a held event request's wake needs: return
+// claims still being settled, and every run's signed feed with the selection
+// it allows. Its failures are reported as a tick's are.
+func (w *Worker) tickFeed(ctx context.Context) {
+	settled := w.settlePendingReturnClaims(ctx)
+	settled = w.pollParkedReturnClaims(ctx) || settled
+	isProgress, err := w.pollCompiledRuns(ctx)
+	if isProgress || settled {
+		w.markActive()
+	}
+	if err == nil || ctx.Err() != nil {
+		return
+	}
+	w.isStorePrepared = false
+	w.Log.Error().Err(err).Msg("the mailbox could not be served")
 }
 
 // inspectMailbox opens the store when it has to, polls once, and handles

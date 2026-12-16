@@ -214,7 +214,8 @@ func TestHeldEventRequestFallsBackToPollingAnOlderFirstNode(t *testing.T) {
 
 // TestHeldEventRequestWakesTheNodeAndLetsItsPollBackOff: against a first node
 // that holds requests, the node backs off its polls while the held request
-// is answered, and the next event wakes it.
+// is answered, and the next event wakes it to read the feed without listing
+// its mailbox.
 func TestHeldEventRequestWakesTheNodeAndLetsItsPollBackOff(t *testing.T) {
 	rig := newHeldEventRig(t, true)
 	rig.feed.append("assets")
@@ -231,9 +232,14 @@ func TestHeldEventRequestWakesTheNodeAndLetsItsPollBackOff(t *testing.T) {
 	rig.feed.append("ui")
 
 	select {
-	case <-worker.pollNotifications():
+	case <-worker.feedNotifications():
 	case <-time.After(heldEventTestAnswerDeadline):
 		t.Fatal("the event did not wake the node")
+	}
+	select {
+	case <-worker.pollNotifications():
+		t.Fatal("the event asked for a mailbox listing; the feed alone carries it")
+	default:
 	}
 	require.Eventually(t, wait.isDone.Load, heldEventTestAnswerDeadline, heldEventTestAppendDelay)
 	worker.stopFeedWaits()
