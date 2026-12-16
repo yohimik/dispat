@@ -126,8 +126,15 @@ func TestExecutionQueuedWorkIsNotATimeout(t *testing.T) {
 		assert.Never(t, func() bool { return executionHasQueuedBuild(first, second) },
 			time.Duration(executionQueueSecondTaskTimeoutSeconds)*time.Second+executionQueueBeyondDeadline,
 			executionQueueReadyPoll, "the second task must remain queued past its active-task deadline")
+		// The first node may sign the queued task's input preparation ahead of
+		// any proposal; that is not a decision about the task. Only a claim,
+		// cancellation, retry, expiry or terminal would show the wait counted.
 		for _, event := range executionQueueSignedLedgerEvents(t, mailbox, secondRun) {
-			require.NotEqual(t, executionQueueTaskID, event.Task,
+			if event.Task != executionQueueTaskID {
+				continue
+			}
+			require.NotContains(t, []string{executionQueueClaimKind, executionQueueTerminalKind,
+				executionQueueCancelKind, executionQueueRetryKind, executionQueueNoClaimKind}, event.Kind,
 				"the second signed task has no claim, cancellation or timeout before its queued wait ends")
 		}
 	}

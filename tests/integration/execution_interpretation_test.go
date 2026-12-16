@@ -27,13 +27,16 @@ const interpretationInvalidAboveCeilingAttempts = 65
 const interpretationSecondAttemptLimit = 2
 const interpretationFailedExitCode = 7
 
-// The private planner's last Git call arms the fault, so its ordinal counts
-// only the ledger reads that follow the independent replan. The seventh is the
-// signed feed read inside the first ready-frame preparation (the run's feed
-// fetches the ledger tip once more when it opens).
-const interpretationReadyFrameFaultArm = "*rev-parse*HEAD^{commit}"
-const interpretationReadyFrameFaultPattern = "*fetch*dispat-ledger-*"
-const interpretationReadyFrameFaultOrdinal = 7
+// Once the run is open a choreographer resolves a commit by its object id
+// only while it imports a consumer's verified inputs into the ready frame;
+// before that, the pinned planning sources are imported the same way. The
+// fault is armed by the first read of a signed result's outputs, which the
+// run's feed makes only after it opened. Matching these reads, rather than
+// counting ledger fetches, keeps the fault inside ready-frame preparation
+// however many reads the feed and the drain make around it.
+const interpretationReadyFrameFaultArm = "*ls-tree -z * -- outputs"
+const interpretationReadyFrameFaultPattern = "*rev-parse [0-9a-f]*^{commit}"
+const interpretationReadyFrameFaultOrdinal = 1
 const interpretationSelectionRetryMessage = "a selected task could not be proposed yet"
 const interpretationMaterializedMessage = `"message":"pinned inputs materialized"`
 const interpretationMaterializationsPerRun = 1
@@ -186,16 +189,20 @@ func TestExecutionInterpretationRunsWorkerTaskWithoutOutputs(t *testing.T) {
 
 // A Git read that fails while the only eligible choreographer prepares its
 // interpreted ready frame happens before any proposal or lease exists. The
-// task returns to that node's frontier and completes on a later poll instead
-// of being stranded until the run is abandoned.
+// consumer returns to that node's frontier and completes on a later poll
+// instead of being stranded until the run is abandoned. The provider is built
+// on the first node, so the consumer's frame has to import its result.
 func TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
 	}
-	rig := newExecutionRig(t, func(cfg *models.File) {
-		cfg.Scripts["build"] = models.Script{executionRecordingScript}
+	rig := newExecutionOutputWorkspace(t, func(cfg *models.File) {
+		cfg.Execution.Workers = cfg.Execution.Workers[:1]
 	}, pinPackages(map[string]*models.RunOnly{
-		"core": placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
+		"assets": placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
+		"ui":     placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
+		"docs":   placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
+		"app":    placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
 	}))
 	fault := harness.NewGitFault(t, harness.GitFault{Pattern: interpretationReadyFrameFaultPattern,
 		ArmAfter: interpretationReadyFrameFaultArm, Nth: interpretationReadyFrameFaultOrdinal, Code: 128})
@@ -210,11 +217,14 @@ func TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure(t *test
 	require.GreaterOrEqual(t, fault.Matches(), interpretationReadyFrameFaultOrdinal)
 	require.Contains(t, served.Stdout+served.Stderr, interpretationSelectionRetryMessage,
 		"the injected read failed inside ready-frame preparation and was retried")
-	require.Equal(t, 1, executionBuildCount(rig, "core"))
-	require.Equal(t, executionNode, rig.nodesByPackage()["core"])
-	require.Equal(t, []string{"core@0.1.0"}, rig.repo.TagList())
-	require.Len(t, interpretationWorkerClaims(t, rig.mailbox), 1,
-		"the failed preparation proposed nothing, so one pickup was accepted")
+	placed := rig.nodesByPackage()
+	for _, name := range []string{"ui", "docs", "app"} {
+		require.Equal(t, 1, executionBuildCount(rig, name), "%s: %v", name, rig.runs())
+		require.Equal(t, executionNode, placed[name], name)
+	}
+	require.Len(t, executionReleaseTags(rig), len(executionWorkspacePackages))
+	require.Len(t, interpretationWorkerClaims(t, rig.mailbox), len(placed)-1,
+		"the failed preparation proposed nothing, so each worker task was accepted once")
 }
 
 // The first node plans from one pinned materialization before it signs the

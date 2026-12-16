@@ -24,6 +24,12 @@ const (
 	claimRacePeers             = 2
 	claimRaceCommandStarts     = 1
 	claimRaceWorkerIdleSeconds = 60
+	// claimRaceAttempts bounds how often the scenario is set up again until
+	// both peers proposed. Each node starts its ready selection at its own
+	// share of the queue, so with one task the second peer often reads the
+	// accepted claim before it would propose; nothing outside the processes
+	// can hold both proposals until the other is ready.
+	claimRaceAttempts = 6
 )
 
 // claimRaceProposals counts the claim proposals a node logged for a task.
@@ -42,9 +48,26 @@ func claimRaceProposals(worker *executionWorker, task string) int {
 // interpreting choreographers that may both run the one worker-only build
 // are serving when the run starts, and both propose a claim for it. The
 // signed ledger accepts exactly one, its command runs once on that node, the
-// other node runs nothing, and the package is published once.
+// other node runs nothing, and the package is published once. Every attempt
+// checks those outcomes; the scenario is repeated until one attempt had both
+// peers propose, which is the race the ledger has to decide.
 func TestExecutionInterpretationTwoPeersRaceOneTaskOneClaimAccepted(t *testing.T) {
 	skipDistributedModeOnWindows(t)
+	for attempt := 1; attempt <= claimRaceAttempts; attempt++ {
+		proposers := claimRaceRelease(t)
+		t.Logf("attempt %d: %d of %d peers proposed %s", attempt, proposers, claimRacePeers, claimRaceTask)
+		if proposers == claimRacePeers {
+			return
+		}
+	}
+	t.Fatalf("both peers proposed %s in none of %d attempts, so the ledger never decided a race",
+		claimRaceTask, claimRaceAttempts)
+}
+
+// claimRaceRelease runs one release with two eligible interpreting peers,
+// checks that exactly one claim won, and answers how many peers proposed.
+func claimRaceRelease(t *testing.T) int {
+	t.Helper()
 	rig := newExecutionRig(t, func(cfg *models.File) {
 		cfg.Scripts["build"] = models.Script{executionRecordingScript}
 		cfg.Execution.Workers = append(cfg.Execution.Workers, models.ExecutionWorkerConfig{
@@ -79,12 +102,10 @@ func TestExecutionInterpretationTwoPeersRaceOneTaskOneClaimAccepted(t *testing.T
 	require.Equal(t, []string{"core@0.1.0"}, rig.repo.TagList())
 	proposers := 0
 	for _, worker := range workers {
-		proposals := claimRaceProposals(worker, claimRaceTask)
-		t.Logf("claim proposals for %s by one peer: %d", claimRaceTask, proposals)
-		if proposals > 0 {
+		if claimRaceProposals(worker, claimRaceTask) > 0 {
 			proposers++
 		}
 	}
-	require.Equal(t, claimRacePeers, proposers, "both peers proposed the task, so the ledger decided a race")
 	stopAll(t, workers)
+	return proposers
 }
