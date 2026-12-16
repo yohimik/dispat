@@ -99,6 +99,10 @@ func TestPinnedTaskSkipsFrameReady(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, accepted.Accepted)
 	require.Equal(t, 1, *f.resolves)
+	decisions := f.logs.lines(t, choreographyClaimAcceptedMessage)
+	require.Len(t, decisions, 1)
+	require.Equal(t, "pinned-first", decisions[0][ChoreographyProposalLogField],
+		"the decision names its proposal, which the mode experiments count proposals by")
 	page, err := f.persist.ReadEvents(t.Context(), ChoreographyEventCursor{}, 8)
 	require.NoError(t, err)
 	for _, event := range page.Events {

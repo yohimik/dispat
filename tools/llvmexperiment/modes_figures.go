@@ -19,10 +19,16 @@ import (
 // The figures of one repetition are read back from its evidence folder
 // alone, so a reader holding the folder can recompute every one of them.
 const (
-	workerReadyMessage      = "worker ready"
-	frameReadyEventKind     = "frame-ready"
-	claimAcceptedEventKind  = "claim-accepted"
-	claimRefusedEventKind   = "claim-refused"
+	workerReadyMessage     = "worker ready"
+	frameReadyEventKind    = "frame-ready"
+	claimAcceptedEventKind = "claim-accepted"
+	claimRefusedEventKind  = "claim-refused"
+	// claimAcceptedMessage and claimRefusedMessage are the first node's debug
+	// lines for each claim proposal it decided; proposalLogField names the
+	// proposal, so one sent again after a lost reply counts once.
+	claimAcceptedMessage    = "claim accepted"
+	claimRefusedMessage     = "claim refused"
+	proposalLogField        = "proposal"
 	planFixedMessage        = "plan fixed"
 	planReadyMessage        = "release plan ready"
 	gitStartEvent           = "start"
@@ -146,6 +152,7 @@ type modeCounts struct {
 	PreparationEvents       *int               `json:"preparationEvents,omitempty"`
 	ClaimsAccepted          *int               `json:"claimsAccepted,omitempty"`
 	ClaimsRefusedRecorded   *int               `json:"claimsRefusedRecorded,omitempty"`
+	ClaimProposals          *int               `json:"claimProposals,omitempty"`
 	ProposalsPerClaim       *float64           `json:"proposalsPerAcceptedClaim,omitempty"`
 	EffectCommandBytes      *int               `json:"effectCommandBytes,omitempty"`
 	ExecutorOwnedTasks      *int               `json:"executorOwnedTasks,omitempty"`
@@ -545,6 +552,7 @@ func readModeCounts(directory string, window modesWindow, taskRecords int) (*mod
 	if err := countLedgerEvents(filepath.Join(directory, ledgerEventsFileName), counts); err != nil {
 		return nil, err
 	}
+	countClaimProposals(readStampedLog(filepath.Join(directory, coordinatorLogFileName)), counts)
 	carrier, err := os.ReadFile(filepath.Join(directory, graphRootFileName))
 	if errors.Is(err, os.ErrNotExist) {
 		counts.CarrierReason = noGraphCarrierReason
@@ -562,12 +570,9 @@ func readModeCounts(directory string, window modesWindow, taskRecords int) (*mod
 }
 
 // countLedgerEvents counts the orchestrator's signed preparation events and
-// the claims the ledger settled. Today every task's first proposal makes the
-// orchestrator sign a preparation event and refuse that proposal as not ready
-// without a refusal event of its own, so proposals per accepted claim are
-// (accepted + recorded refusals + preparation events) / accepted. A change
-// that lets nodes derive the input identity shows here as no preparation
-// events and one proposal per claim.
+// the claims the ledger settled. A preparation event is not a proposal: since
+// the first node prepares ready tasks ahead, most are signed before any node
+// proposes, so they are reported as a figure of their own.
 func countLedgerEvents(path string, counts *modeCounts) error {
 	content, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -586,11 +591,42 @@ func countLedgerEvents(path string, counts *modeCounts) error {
 	}
 	preparations, accepted, refused := tally[frameReadyEventKind], tally[claimAcceptedEventKind], tally[claimRefusedEventKind]
 	counts.PreparationEvents, counts.ClaimsAccepted, counts.ClaimsRefusedRecorded = &preparations, &accepted, &refused
-	if accepted > 0 {
-		proposals := float64(accepted+refused+preparations) / float64(accepted)
-		counts.ProposalsPerClaim = &proposals
-	}
 	return nil
+}
+
+// countClaimProposals counts the claim proposals the first node decided, from
+// its own lines: every proposal of every mode reaches the first node, whether
+// a peer sent it, the first node claimed locally or a pickup did, and each
+// decided one is logged once as accepted or refused, a not-ready refusal
+// included, which the ledger does not record. A proposal sent again with the
+// same identity counts once. Proposals per accepted claim divides that by the
+// ledger's accepted claims. A log without these lines (a run below debug, or
+// a binary that predates them) yields neither figure rather than a guess.
+func countClaimProposals(lines []stampedLine, counts *modeCounts) {
+	seen := map[string]bool{}
+	proposals := 0
+	for _, line := range lines {
+		message := line.Fields["message"]
+		if message != claimAcceptedMessage && message != claimRefusedMessage {
+			continue
+		}
+		identity, isNamed := line.Fields[proposalLogField].(string)
+		if isNamed && identity != "" {
+			if seen[identity] {
+				continue
+			}
+			seen[identity] = true
+		}
+		proposals++
+	}
+	if proposals == 0 {
+		return
+	}
+	counts.ClaimProposals = &proposals
+	if counts.ClaimsAccepted != nil && *counts.ClaimsAccepted > 0 {
+		perClaim := float64(proposals) / float64(*counts.ClaimsAccepted)
+		counts.ProposalsPerClaim = &perClaim
+	}
 }
 
 func readJSON(path string, value any) error {

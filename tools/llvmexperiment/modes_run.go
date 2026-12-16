@@ -295,7 +295,10 @@ func executeDispatRepetition(ctx context.Context, execution modesExecution, logs
 	if settings.Cell.IsRelease {
 		args = []string{"release"}
 	}
-	args = append(args, "--distribution-mode", execution.Request.Mode, "--return-endpoint", settings.ReturnEndpoint, "--log-format", "json")
+	// Debug, for the first node's line per claim decision that
+	// proposals per accepted claim are counted from.
+	args = append(args, "--distribution-mode", execution.Request.Mode, "--return-endpoint", settings.ReturnEndpoint,
+		"--log-format", "json", "--log-level", "debug")
 	return peers, runCommand(ctx, command{Dir: execution.Fixture.Coordinator, Name: dispatTool, Output: output, Args: args,
 		Env: append(append([]string{}, execution.Environment...), traceEnvironment(execution.Fixture, coordinatorRole))})
 }

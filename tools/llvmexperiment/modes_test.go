@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -207,9 +208,11 @@ func TestMeasureModesRunReadsRecordedReleaseEvidence(t *testing.T) {
 		t.Fatalf("compilation carrier holds %d effect bytes, want %d", *compilation.Counts.EffectCommandBytes, recordedEffectBytes)
 	}
 	for _, run := range []modeRun{hybrid, compilation} {
-		if *run.Counts.PreparationEvents != releaseTaskCount || *run.Counts.ClaimsAccepted != recordedClaimsAccepted ||
-			*run.Counts.ProposalsPerClaim <= 1 {
+		if *run.Counts.PreparationEvents != releaseTaskCount || *run.Counts.ClaimsAccepted != recordedClaimsAccepted {
 			t.Fatalf("ledger counts lost the preparation events or claims: %+v", run.Counts)
+		}
+		if run.Counts.ClaimProposals != nil || run.Counts.ProposalsPerClaim != nil {
+			t.Fatalf("a coordinator log without claim decisions yields no proposal figure, not a guess: %+v", run.Counts)
 		}
 	}
 	if hybrid.PlanDigest == "" || hybrid.PlanDigest != compilation.PlanDigest {
@@ -360,5 +363,39 @@ func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 	image, err := os.ReadFile(filepath.Join("..", "..", "tests", "experiments", "Dockerfile.modes"))
 	if err != nil || !strings.Contains(string(image), `ENTRYPOINT ["llvmexperiment", "modes"]`) {
 		t.Fatal("the mode image must enter the harness's modes command")
+	}
+}
+
+// decisionLine is one of the first node's claim decision lines.
+func decisionLine(message, proposal string) stampedLine {
+	return stampedLine{Fields: map[string]any{"message": message, proposalLogField: proposal}}
+}
+
+// TestClaimProposalsCountEveryDecidedProposalOnce: proposals per accepted
+// claim count what the first node decided, a not-ready refusal the ledger
+// does not record included and a proposal sent again counted once, and never
+// count a preparation event. A run in which each task was prepared ahead and
+// proposed once reports 1, whatever its preparation events.
+func TestClaimProposalsCountEveryDecidedProposalOnce(t *testing.T) {
+	accepted, preparations := 6, 6
+	once := &modeCounts{ClaimsAccepted: &accepted, PreparationEvents: &preparations}
+	lines := []stampedLine{}
+	for task := range accepted {
+		lines = append(lines, decisionLine(claimAcceptedMessage, fmt.Sprintf("p%d", task)))
+	}
+	countClaimProposals(lines, once)
+	if *once.ClaimProposals != accepted || *once.ProposalsPerClaim != 1 {
+		t.Fatalf("one proposal per claim reported as %d proposals, %v per claim", *once.ClaimProposals, *once.ProposalsPerClaim)
+	}
+
+	two := 2
+	refusedFirst := &modeCounts{ClaimsAccepted: &two}
+	countClaimProposals([]stampedLine{
+		decisionLine(claimRefusedMessage, "not-ready"), decisionLine(claimAcceptedMessage, "second"),
+		decisionLine(claimAcceptedMessage, "other"), decisionLine(claimAcceptedMessage, "other"),
+		{Fields: map[string]any{"message": "plan fixed"}},
+	}, refusedFirst)
+	if *refusedFirst.ClaimProposals != 3 || *refusedFirst.ProposalsPerClaim != 1.5 {
+		t.Fatalf("got %d proposals, %v per claim; want 3 and 1.5", *refusedFirst.ClaimProposals, *refusedFirst.ProposalsPerClaim)
 	}
 }

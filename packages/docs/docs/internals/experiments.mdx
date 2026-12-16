@@ -380,10 +380,14 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
 - **Refs created**: refs the run added to the origin.
 - **Plans**: `release plan ready` lines in the coordinator's log and in the executors' logs. Interpretation plans again
   on every node.
-- **Preparation events signed**: `frame-ready` events on the run's signed ledger. Today the orchestrator signs one per
-  task that reads prepared inputs, when that task is first proposed.
-- **Proposals per accepted claim**: accepted claims, recorded refusals and preparation events, over accepted claims.
-  Each preparation event stands for a first proposal refused as not ready, which records no refusal of its own.
+- **Preparation events signed**: `frame-ready` events on the run's signed ledger. The orchestrator signs one per task
+  that reads prepared inputs, mostly before any executor proposes that task. An interpretation run whose tasks take
+  their inputs from the pinned snapshots signs none.
+- **Proposals per accepted claim**: the claim proposals the orchestrator decided, over the claims the ledger accepted.
+  Each decision is a `claim accepted` or `claim refused` line in the orchestrator's log, which the harness runs at
+  `--log-level debug`; a refusal as not ready, which the ledger does not record, is counted, and a proposal sent again
+  after a lost reply counts once. A run in which every task is claimed at its first proposal reports 1. Evidence
+  recorded without those lines shows no figure.
 - **Effect command bytes executors receive**: the command text of the tasks only the first node runs, as the signed
   graph every executor fetches holds it. Hybrid carries none. A sweep has no such task and shows `n/a`.
 - **First-node interpreted tasks**: tasks the graph labels with hybrid's interpreted segment.

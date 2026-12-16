@@ -1829,12 +1829,14 @@ func (b *FirstNodeBroker) logClaimDecision(p ChoreographyClaimProposal, receipt 
 	if receipt.Accepted {
 		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
 			Int(ChoreographyAttemptLogField, p.Attempt).Str(ChoreographyWorkerLogField, p.Node).
-			Str(ChoreographyPickupLogField, p.PickupID).Msg(choreographyClaimAcceptedMessage)
+			Str(ChoreographyPickupLogField, p.PickupID).Str(ChoreographyProposalLogField, p.ProposalID).
+			Msg(choreographyClaimAcceptedMessage)
 		return
 	}
 	if receipt.Refused {
 		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
 			Int(ChoreographyAttemptLogField, p.Attempt).Str(ChoreographyWorkerLogField, p.Node).
-			Str(ChoreographyReasonLogField, receipt.RefusalReason).Msg(choreographyClaimRefusedMessage)
+			Str(ChoreographyReasonLogField, receipt.RefusalReason).Str(ChoreographyProposalLogField, p.ProposalID).
+			Msg(choreographyClaimRefusedMessage)
 	}
 }

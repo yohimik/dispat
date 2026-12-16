@@ -11,9 +11,13 @@ const (
 	ChoreographyTaskLogField = "task"
 	// ChoreographyWorkerLogField names another node; `node` is always the
 	// writer of the line.
-	ChoreographyWorkerLogField         = "worker"
-	ChoreographyAttemptLogField        = "attempt"
-	ChoreographyPickupLogField         = "pickup"
+	ChoreographyWorkerLogField  = "worker"
+	ChoreographyAttemptLogField = "attempt"
+	ChoreographyPickupLogField  = "pickup"
+	// ChoreographyProposalLogField names the claim proposal a first node's
+	// decision answers, so a proposal sent again after a lost reply is
+	// told apart from a new one.
+	ChoreographyProposalLogField       = "proposal"
 	ChoreographyReasonLogField         = "reason"
 	ChoreographyModeLogField           = "distributionMode"
 	ChoreographySegmentLogField        = "segment"
