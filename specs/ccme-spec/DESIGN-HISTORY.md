@@ -1355,14 +1355,19 @@ Section 28.3 lets interpretation take a task's prepared input identity from the 
 input closure when the fixed graph contains no native writer: every node derives it from the signed bootstrap, the
 first node signs no preparation event for it, and each claim binds the digest of the node's independently derived
 complete bindings, which the first node compares with its own derivation before any claim is persisted. A graph
-with a native writer keeps the signed preparation event. Predecessor results stay bound outside the snapshot, as
-before, and the digest covers them. Vector 55 is added; the §13.11 account and the compilation reuse break-even are
-unchanged, because the rule removes per-task preparation events and adds no quantity they bound.
+with a native writer keeps the signed preparation event, and its claims bind no such digest. A native writer is any
+task the first node runs in its own checkout, so every release has one and the pinned identity serves command
+sweeps; the first wording left the term undefined, bound the digest on every proposal and named the refusal's class
+only in the vector, and the independent checks of this date corrected that. A refused claim is never recorded, so
+the task stays ready for another node. Predecessor results stay bound outside the snapshot, as before, and the digest
+covers them. Vectors 54 (an older choreographer refuses the protocol) and 55 are added; the §13.11 account and the
+compilation reuse break-even are unchanged, because the rule removes per-task preparation events and adds no
+quantity they bound.
 
 Implementation status of the dispat release candidate built on this date, recorded as §28.1 requires:
 
 - Compilation signs one first-node preparation event per delegated task and runs first-only frames on the first
-  node; it also signs the first-only frames' command bytes, which no node executes.
+  node; it also signs the first-only frames' command bytes, which no peer executes.
 - Hybrid interprets every first-only task conservatively and otherwise behaves as compilation. It differs from
   compilation only in withholding first-only command text from peers.
 - Interpretation re-derives the plan, graph and ready frames on every node; the first node's own picker reuses the
