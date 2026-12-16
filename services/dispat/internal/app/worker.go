@@ -120,7 +120,7 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 	if err != nil {
 		return a.refuseToServe(err)
 	}
-	nodeSlots, err := openSharedNodeSlots(settings.Name, settings.ResolveConcurrency())
+	nodeSlots, err := openSharedNodeSlots(ctx, settings.Name, settings.ResolveConcurrency())
 	if err != nil {
 		return a.refuseToServe(err)
 	}

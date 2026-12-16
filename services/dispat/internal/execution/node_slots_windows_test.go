@@ -14,6 +14,6 @@ import (
 
 func TestWindowsDistributedNodeSlotsRefuseBeforeEffects(t *testing.T) {
 	root := filepath.Join(t.TempDir(), "node-state")
-	_, err := OpenNodeSlotAuthority(root, "node", 1)
+	_, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.ErrorContains(t, err, "journal durability")
 }

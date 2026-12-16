@@ -20,7 +20,7 @@ func TestColdNativeNodeSlotNeedsExactSignedFinality(t *testing.T) {
 	task := "api:beforeAll"
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 2)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 2)
 	require.NoError(t, err)
 	source, persist, binding, _ := newChoreographyLedgerFixtureWithAuthority(t,
 		authority.AuthorityID(), ChoreographyTaskSpec{Task: task, Kind: KindBuild,
@@ -89,7 +89,7 @@ func TestColdNativeNodeSlotNeedsExactSignedFinality(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, held, 2, "a newer stopping epoch cannot prove native child processes stopped")
 	require.NoError(t, ticket.Finish(ctx, true, ""))
-	reopened, err := OpenNodeSlotAuthority(root, "node-a", 2)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 2)
 	require.NoError(t, err)
 	// A later invocation may use another canonical mailbox. The retained
 	// locator, rather than today's configured endpoint, chooses the reader.

@@ -92,7 +92,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	if err := a.reconcilePriorFirstRun(ctx); err != nil {
 		return nil, a.reportPreflightFailure(err)
 	}
-	if err := a.prepareExplicitLocalSlots(); err != nil {
+	if err := a.prepareExplicitLocalSlots(ctx); err != nil {
 		return nil, a.reportPreflightFailure(execution.NewDiagnostic(
 			execution.CodeConfiguration, execution.CategoryConfiguration, executionConfigurationCauseErrorFormat, err))
 	}

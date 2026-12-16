@@ -64,7 +64,7 @@ func TestLocalReleaseFailureReleasesSlotBeforeParallelSiblingSettlement(t *testi
 	})
 	settings := &config.File{Execution: &public.ExecutionConfig{Concurrency: public.Int(1)}}
 	a := New(t.TempDir(), settings, zerolog.Nop())
-	slots, err := execution.OpenNodeSlotAuthority(filepath.Join(t.TempDir(), "node-state"), "same-node", 1)
+	slots, err := execution.OpenNodeSlotAuthority(t.Context(), filepath.Join(t.TempDir(), "node-state"), "same-node", 1)
 	require.NoError(t, err)
 	a.localNodeSlots, a.localSlotRunID = slots, "release-with-parallel-stages"
 	executor := &release.Executor{BuildConcurrency: 3, PublishConcurrency: 1,

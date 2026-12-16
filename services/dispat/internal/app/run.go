@@ -98,7 +98,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	if err := a.reconcilePriorFirstRun(ctx); err != nil {
 		return a.reportSweepRefusal(err)
 	}
-	if err := a.prepareExplicitLocalSlots(); err != nil {
+	if err := a.prepareExplicitLocalSlots(ctx); err != nil {
 		return a.reportSweepRefusal(execution.NewDiagnostic(
 			execution.CodeConfiguration, execution.CategoryConfiguration, executionConfigurationCauseErrorFormat, err))
 	}

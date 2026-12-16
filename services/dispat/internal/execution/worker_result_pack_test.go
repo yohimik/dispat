@@ -61,7 +61,7 @@ func newResultPackTestFixture(t *testing.T, payloadBytes int) *resultPackTestFix
 	t.Helper()
 	authorityRoot := t.TempDir()
 	require.NoError(t, os.Chmod(authorityRoot, resultPackTestDirectoryMode))
-	authority, err := OpenNodeSlotAuthority(authorityRoot, resultPackTestNode, 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), authorityRoot, resultPackTestNode, 1)
 	require.NoError(t, err)
 	limits := TransferLimits{MaxPackBytes: resultPackTestMaximumBytes, MaxManifestBytes: resultPackTestDocumentBytes, MaxBytes: resultPackTestMaximumBytes, MaxFiles: 10}
 	canonical, persist, binding, spec := newChoreographyLedgerFixtureWithSettings(t, choreographyLedgerFixtureSettings{
@@ -293,7 +293,7 @@ func TestWorkerResultPackPreparationFailureKeepsPickupUnresolvedAcrossGC(t *test
 			require.NoError(t, fixture.worker.Cache.CollectGarbage(t.Context()))
 			_, err = fixture.worker.Cache.ObjectType(t.Context(), state.ResultOID)
 			require.Error(t, err, "unpublished result can become unavailable after idle GC")
-			reopened, err := OpenNodeSlotAuthority(fixture.authorityRoot, resultPackTestNode, 1)
+			reopened, err := OpenNodeSlotAuthority(t.Context(), fixture.authorityRoot, resultPackTestNode, 1)
 			require.NoError(t, err)
 			fixture.worker.NodeSlots = reopened
 			require.NoError(t, fixture.worker.recoverHeldNodeSlots(t.Context(), state.Run))
@@ -330,7 +330,7 @@ func TestWorkerPreparedResultRetainsExactIdentityAcrossRestartAndCancellation(t 
 			tip, err := fixture.worker.pickupRemoteTip(t.Context(), prepared.OutcomeBranch)
 			require.NoError(t, err)
 			require.Empty(t, tip, "preparation alone does not publish")
-			authority, err := OpenNodeSlotAuthority(fixture.authorityRoot, resultPackTestNode, 1)
+			authority, err := OpenNodeSlotAuthority(t.Context(), fixture.authorityRoot, resultPackTestNode, 1)
 			require.NoError(t, err)
 			original := fixture.worker
 			restarted := &Worker{Node: original.Node, Endpoint: original.Endpoint, StateDir: original.StateDir,

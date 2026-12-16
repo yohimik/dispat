@@ -13,7 +13,7 @@ import (
 func TestNodeSlotsKeepIndependentPickupsChargedAcrossRestart(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "worker", 2)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "worker", 2)
 	require.NoError(t, err)
 	first := NodeSlotIntent{Run: "run", Task: "build", Attempt: 1, Weight: 1,
 		PickupID: NewChoreographyPickupID()}
@@ -28,7 +28,7 @@ func TestNodeSlotsKeepIndependentPickupsChargedAcrossRestart(t *testing.T) {
 	require.NotEqual(t, firstLease.ID, secondLease.ID)
 	_, _, err = authority.TryReserve(t.Context(), first)
 	require.Error(t, err, "an unanswered pickup cannot reserve another physical lease")
-	reopened, err := OpenNodeSlotAuthority(root, "worker", 2)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), root, "worker", 2)
 	require.NoError(t, err)
 	held, err := reopened.Held(t.Context())
 	require.NoError(t, err)
@@ -43,7 +43,7 @@ func TestNodeSlotsKeepIndependentPickupsChargedAcrossRestart(t *testing.T) {
 func TestNodeSlotsAcceptInterpretedPickupAndRejectMalformedIdentity(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "worker", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "worker", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "run", Task: "build", Attempt: 1, Weight: 1,
 		PickupID: NewInterpretedChoreographyPickupID()}
@@ -61,7 +61,7 @@ func TestNodeSlotsAcceptInterpretedPickupAndRejectMalformedIdentity(t *testing.T
 	lease, acquired, err := authority.TryReserve(t.Context(), intent)
 	require.NoError(t, err)
 	require.True(t, acquired)
-	reopened, err := OpenNodeSlotAuthority(root, "worker", 1)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), root, "worker", 1)
 	require.NoError(t, err)
 	held, err := reopened.Held(t.Context())
 	require.NoError(t, err)

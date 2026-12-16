@@ -147,7 +147,7 @@ func TestFirstNodeRetainsActiveIdentityWhileItsPhysicalTaskLeaseIsHeld(t *testin
 	require.NoError(t, a.prepareFirstRunIdentity(t.Context(), "https://127.0.0.1:43881", ""))
 	slotRoot := filepath.Join(t.TempDir(), "private-slots")
 	require.NoError(t, os.Mkdir(slotRoot, 0o700))
-	slots, err := execution.OpenNodeSlotAuthority(slotRoot, a.sender.Node, 1)
+	slots, err := execution.OpenNodeSlotAuthority(t.Context(), slotRoot, a.sender.Node, 1)
 	require.NoError(t, err)
 	a.localNodeSlots = slots
 	_, ok, err := slots.TryReserve(t.Context(), execution.NodeSlotIntent{

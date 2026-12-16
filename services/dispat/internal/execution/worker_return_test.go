@@ -206,9 +206,9 @@ func TestWorkerDelayedRefusalHoldsThenReleasesExactPendingClaim(t *testing.T) {
 func TestWorkerV3UnknownClaimRetainsSharedNodeLeaseUntilSignedRefusal(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
-	other, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	other, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	binding := testReturnBinding()
 	assignment := Assignment{Header: Header{Protocol: ChoreographyProtocolVersion,
@@ -273,9 +273,9 @@ func TestWorkerV3UnknownClaimRetainsSharedNodeLeaseUntilSignedRefusal(t *testing
 func TestWorkerRearmsVerifiedSlotWhenAnotherRunHoldsPhysicalCapacity(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	holder, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	holder, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
-	serving, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	serving, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	_, available, err := holder.TryReserve(t.Context(), NodeSlotIntent{
 		Run: "other-run", Task: "other:build", Attempt: 1, Weight: 1})
@@ -325,7 +325,7 @@ func TestWorkerRearmsVerifiedSlotWhenAnotherRunHoldsPhysicalCapacity(t *testing.
 func TestWorkerNodeSlotWaitsForMatchingSignedDecisionAfterResultReceipt(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "run", Task: "pkg:build", Attempt: 1, Weight: 1}
 	lease, available, err := authority.TryReserve(t.Context(), intent)
@@ -364,7 +364,7 @@ func TestWorkerNodeSlotWaitsForMatchingSignedDecisionAfterResultReceipt(t *testi
 func TestWorkerAcceptedResultWaitsBeyondSubmissionDeadlineForSignedFinality(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "run", Task: "pkg:build", Attempt: 1, Weight: 1}
 	lease, available, err := authority.TryReserve(t.Context(), intent)
@@ -405,7 +405,7 @@ func TestWorkerAcceptedResultWaitsBeyondSubmissionDeadlineForSignedFinality(t *t
 func TestWorkerStoppedBeforeFinalityRetainsPhysicalNodeSlot(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "run", Task: "pkg:build", Attempt: 1, Weight: 1}
 	lease, available, err := authority.TryReserve(t.Context(), intent)
@@ -434,7 +434,7 @@ func TestWorkerStoppedBeforeFinalityRetainsPhysicalNodeSlot(t *testing.T) {
 func TestWorkerStopReadsAlreadySignedFinalityBeforeRetainingNodeSlot(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "run", Task: "pkg:build", Attempt: 1, Weight: 1}
 	lease, available, err := authority.TryReserve(t.Context(), intent)
@@ -477,7 +477,7 @@ func TestWorkerStopRechecksMaskedCancellationWithoutTrustingMismatch(t *testing.
 		t.Run(map[bool]string{true: "exact finality", false: "mismatched finality"}[exact], func(t *testing.T) {
 			root := t.TempDir()
 			require.NoError(t, os.Chmod(root, 0o700))
-			authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+			authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 			require.NoError(t, err)
 			intent := NodeSlotIntent{Run: "run", Task: "pkg:build", Attempt: 1, Weight: 1}
 			lease, available, err := authority.TryReserve(t.Context(), intent)
@@ -526,7 +526,7 @@ func TestWorkerStopRechecksMaskedCancellationWithoutTrustingMismatch(t *testing.
 func TestWorkerNodeSlotRejectsMismatchedSignedFinality(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "run", Task: "pkg:build", Attempt: 1, Weight: 1}
 	lease, available, err := authority.TryReserve(t.Context(), intent)
@@ -554,7 +554,7 @@ func TestWorkerNodeSlotRejectsMismatchedSignedFinality(t *testing.T) {
 func TestWorkerLosingPickupRetainsSlotUntilItsOwnSignedSettlement(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 	require.NoError(t, err)
 	pickupID := strings.Repeat("a", 32)
 	intent := NodeSlotIntent{Run: "run", Task: "pkg:build", Attempt: 1, Weight: 1, PickupID: pickupID}

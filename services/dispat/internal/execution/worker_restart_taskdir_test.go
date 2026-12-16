@@ -40,7 +40,7 @@ func TestWorkerRestartKeepsUnsettledTaskCheckout(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			authorityRoot := t.TempDir()
 			require.NoError(t, os.Chmod(authorityRoot, workerRestartTaskDirMode))
-			authority, err := OpenNodeSlotAuthority(authorityRoot, workerRestartTaskDirNode,
+			authority, err := OpenNodeSlotAuthority(t.Context(), authorityRoot, workerRestartTaskDirNode,
 				workerRestartTaskDirCapacity)
 			require.NoError(t, err)
 			if test.hold {
@@ -84,7 +84,7 @@ func TestWorkerRestartKeepsUnsettledTaskCheckout(t *testing.T) {
 func TestWorkerRestartRemovesOrphanInterpretationCheckouts(t *testing.T) {
 	authorityRoot := t.TempDir()
 	require.NoError(t, os.Chmod(authorityRoot, workerRestartTaskDirMode))
-	authority, err := OpenNodeSlotAuthority(authorityRoot, workerRestartTaskDirNode,
+	authority, err := OpenNodeSlotAuthority(t.Context(), authorityRoot, workerRestartTaskDirNode,
 		workerRestartTaskDirCapacity)
 	require.NoError(t, err)
 	_, acquired, err := authority.TryReserve(t.Context(), NodeSlotIntent{

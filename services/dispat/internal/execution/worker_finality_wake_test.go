@@ -174,7 +174,7 @@ func TestWorkerFinalityHintCancellationRetainsLeaseForFreshRecovery(t *testing.T
 	held, err := fixture.worker.NodeSlots.Held(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []NodeSlotLease{task.slotLease}, held)
-	reopened, err := OpenNodeSlotAuthority(filepath.Dir(fixture.worker.NodeSlots.dir), fixture.worker.Node, 2)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), filepath.Dir(fixture.worker.NodeSlots.dir), fixture.worker.Node, 2)
 	require.NoError(t, err)
 	fixture.worker.NodeSlots = reopened
 	held, err = reopened.Held(t.Context())

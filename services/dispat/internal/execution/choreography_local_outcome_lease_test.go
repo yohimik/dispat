@@ -17,7 +17,7 @@ func TestOutcomeHookReusesOnlyExactStoppedFirstLocalStage(t *testing.T) {
 	assignment := strings.Repeat("a", 40)
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	slots, err := OpenNodeSlotAuthority(root, "first", 1)
+	slots, err := OpenNodeSlotAuthority(t.Context(), root, "first", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: binding.Run, Task: "api:build", Attempt: 1, Weight: 1,
 		Recovery: &NodeSlotRecoveryLocator{Binding: binding, Node: "first",

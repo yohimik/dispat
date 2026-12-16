@@ -116,7 +116,7 @@ type NodeSlotAuthority struct {
 // This complements the OS file lock for two authority objects in one process.
 var nodeSlotProcessMu sync.Mutex
 
-func OpenNodeSlotAuthority(root, node string, capacity int) (*NodeSlotAuthority, error) {
+func OpenNodeSlotAuthority(ctx context.Context, root, node string, capacity int) (*NodeSlotAuthority, error) {
 	if runtime.GOOS != nodeSlotLinuxPlatformName && runtime.GOOS != nodeSlotMacOSPlatformName {
 		return nil, fmt.Errorf(nodeSlotUnsupportedPlatformErrorFormat, runtime.GOOS)
 	}
@@ -150,7 +150,7 @@ func OpenNodeSlotAuthority(root, node string, capacity int) (*NodeSlotAuthority,
 		return nil, err
 	}
 	a := &NodeSlotAuthority{dir: dir, node: node, capacity: capacity}
-	err := a.withLock(context.Background(), func() error {
+	err := a.withLock(ctx, func() error {
 		summary, err := a.readSummary()
 		if err != nil {
 			return err

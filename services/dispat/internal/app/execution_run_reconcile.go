@@ -349,7 +349,7 @@ func (a *App) recoverPriorRunNodeSlots(ctx context.Context, options priorRunNode
 	if first == nil || first.Name == retainedRunAbsentValueText || first.Capacity <= retainedRunNoEntriesCount || first.AuthorityID == retainedRunAbsentValueText {
 		return fmt.Errorf(retainedFirstRosterMissingAuthorityError)
 	}
-	slots, err := openSharedNodeSlots(first.Name, first.Capacity)
+	slots, err := openSharedNodeSlots(ctx, first.Name, first.Capacity)
 	if err != nil {
 		return fmt.Errorf(retainedFirstCapacityOpenErrorFormat, err)
 	}

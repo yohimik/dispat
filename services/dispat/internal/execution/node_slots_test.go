@@ -22,9 +22,9 @@ import (
 func TestNodeSlotsReserveFullWeightAcrossAuthorities(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	first, err := OpenNodeSlotAuthority(root, "same-node", 3)
+	first, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 3)
 	require.NoError(t, err)
-	other, err := OpenNodeSlotAuthority(root, "same-node", 3)
+	other, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 3)
 	require.NoError(t, err)
 	ctx := t.Context()
 	a, ok, err := first.TryReserve(ctx, NodeSlotIntent{Run: "run-a", Task: "build", Attempt: 1, Weight: 2})
@@ -45,7 +45,7 @@ func TestNodeSlotsReserveFullWeightAcrossAuthorities(t *testing.T) {
 	held, err := first.Held(ctx)
 	require.NoError(t, err)
 	require.ElementsMatch(t, []NodeSlotLease{c, b}, held)
-	_, err = OpenNodeSlotAuthority(root, "same-node", 2)
+	_, err = OpenNodeSlotAuthority(t.Context(), root, "same-node", 2)
 	require.ErrorContains(t, err, "capacity changed with unresolved attempts")
 }
 
@@ -63,12 +63,12 @@ func TestNodeSlotRecoveryLocatorRoundTripsJournalAndRejectsConflictingWAL(t *tes
 	}
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	a, err := OpenNodeSlotAuthority(root, "node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.NoError(t, err)
 	lease, acquired, err := a.TryReserve(t.Context(), makeIntent())
 	require.NoError(t, err)
 	require.True(t, acquired)
-	reopened, err := OpenNodeSlotAuthority(root, "node", 1)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.NoError(t, err)
 	held, err := reopened.Held(t.Context())
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestNodeSlotRecoveryLocatorRoundTripsJournalAndRejectsConflictingWAL(t *tes
 	altered := second
 	altered.Intent = changed
 	require.NoError(t, reopened.writeDocument(reopened.leasePath(second.ID), altered))
-	_, err = OpenNodeSlotAuthority(root, "node", 1)
+	_, err = OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.ErrorContains(t, err, "conflicting node slot lease")
 }
 
@@ -103,12 +103,12 @@ func TestNativeNodeSlotLocatorIsDurableAndExclusive(t *testing.T) {
 		NativeRecovery: locator}
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	a, err := OpenNodeSlotAuthority(root, "node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.NoError(t, err)
 	lease, acquired, err := a.TryReserve(t.Context(), intent)
 	require.NoError(t, err)
 	require.True(t, acquired)
-	reopened, err := OpenNodeSlotAuthority(root, "node", 1)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.NoError(t, err)
 	held, err := reopened.Held(t.Context())
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestNodeSlotLeaseSurvivesOwningProcessExit(t *testing.T) {
 	cmd.Env = append(os.Environ(), "DISPAT_NODE_SLOT_CRASH_ROOT="+root)
 	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
-	a, err := OpenNodeSlotAuthority(root, "same-node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	held, err := a.Held(t.Context())
 	require.NoError(t, err)
@@ -165,7 +165,7 @@ func TestNodeSlotCrashHelper(t *testing.T) {
 	if root == "" {
 		return
 	}
-	a, err := OpenNodeSlotAuthority(root, "same-node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	_, ok, err := a.TryReserve(context.Background(),
 		NodeSlotIntent{Run: "crashed", Task: "task", Attempt: 1, Weight: 1})
@@ -177,7 +177,7 @@ func TestNodeSlotCrashHelper(t *testing.T) {
 func TestNodeSlotsRefuseMissingOrMutatedJournal(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	a, err := OpenNodeSlotAuthority(root, "same-node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(a.dir+string(os.PathSeparator)+"slots.json"))
 	_, _, err = a.TryReserve(t.Context(), NodeSlotIntent{Run: "run", Task: "task", Attempt: 1, Weight: 1})
@@ -186,20 +186,20 @@ func TestNodeSlotsRefuseMissingOrMutatedJournal(t *testing.T) {
 	require.NoError(t, a.writeDocument(filepath.Join(a.dir, "pending.json"),
 		nodeSlotTransaction{Kind: "reserve", Lease: NodeSlotLease{
 			ID: nodeSlotLeaseID(intent), Intent: intent}, Before: 0, After: 1}))
-	_, err = OpenNodeSlotAuthority(root, "same-node", 1)
+	_, err = OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.ErrorContains(t, err, "disappeared beside a pending mutation")
 }
 
 func TestNodeSlotWriteAheadRecoveryKeepsCapacityExact(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	a, err := OpenNodeSlotAuthority(root, "same-node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "run", Task: "task", Attempt: 1, Weight: 1}
 	lease := NodeSlotLease{ID: nodeSlotLeaseID(intent), Intent: intent}
 	require.NoError(t, a.writeDocument(filepath.Join(a.dir, "pending.json"),
 		nodeSlotTransaction{Kind: "reserve", Lease: lease, Before: 0, After: 1}))
-	reopened, err := OpenNodeSlotAuthority(root, "same-node", 1)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	held, err := reopened.Held(t.Context())
 	require.NoError(t, err)
@@ -211,7 +211,7 @@ func TestNodeSlotWriteAheadRecoveryKeepsCapacityExact(t *testing.T) {
 		nodeSlotTransaction{Kind: "release", Lease: lease, Before: 1, After: 0,
 			Evidence: strings.Repeat("a", 40)}))
 	require.NoError(t, reopened.removeDocument(reopened.leasePath(lease.ID)))
-	reopened, err = OpenNodeSlotAuthority(root, "same-node", 1)
+	reopened, err = OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	held, err = reopened.Held(t.Context())
 	require.NoError(t, err)
@@ -224,7 +224,7 @@ func TestNodeSlotWriteAheadRecoveryKeepsCapacityExact(t *testing.T) {
 func TestNodeSlotLocalSettlementRequiresExactStoppedAttempt(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	a, err := OpenNodeSlotAuthority(root, "node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "local-run", Task: "pkg:build", Attempt: 1, Weight: 1}
 	lease, ok, err := a.TryReserve(t.Context(), intent)
@@ -248,7 +248,7 @@ func TestNodeSlotLocalSettlementRequiresExactStoppedAttempt(t *testing.T) {
 func TestNodeSlotReopensCreateOnlyLocalTerminalBeforeCapacityRelease(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	a, err := OpenNodeSlotAuthority(root, "node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.NoError(t, err)
 	intent := NodeSlotIntent{Run: "local-run", Task: "pkg:test", Attempt: 1, Weight: 1}
 	lease, ok, err := a.TryReserve(t.Context(), intent)
@@ -260,7 +260,7 @@ func TestNodeSlotReopensCreateOnlyLocalTerminalBeforeCapacityRelease(t *testing.
 	_, ok, err = a.TryReserve(t.Context(), NodeSlotIntent{Run: "other", Task: "task", Attempt: 1, Weight: 1})
 	require.NoError(t, err)
 	require.False(t, ok, "a local completion record alone does not release capacity")
-	reopened, err := OpenNodeSlotAuthority(root, "node", 1)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
 	require.NoError(t, err)
 	held, err := reopened.Held(t.Context())
 	require.NoError(t, err)
@@ -273,7 +273,7 @@ func TestNodeSlotReopensCreateOnlyLocalTerminalBeforeCapacityRelease(t *testing.
 func TestNodeSlotOSLockExcludesAnotherProcess(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	a, err := OpenNodeSlotAuthority(root, "same-node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestNodeSlotOSLockHelper$")
 	cmd.Env = append(os.Environ(), "DISPAT_NODE_SLOT_LOCK_ROOT="+root)
@@ -300,7 +300,7 @@ func TestNodeSlotOSLockHelper(t *testing.T) {
 	if root == "" {
 		return
 	}
-	a, err := OpenNodeSlotAuthority(root, "same-node", 1)
+	a, err := OpenNodeSlotAuthority(t.Context(), root, "same-node", 1)
 	require.NoError(t, err)
 	file, err := os.OpenFile(filepath.Join(a.dir, "slots.lock"), os.O_RDWR, 0o600)
 	require.NoError(t, err)

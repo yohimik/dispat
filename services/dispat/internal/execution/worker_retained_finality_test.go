@@ -41,7 +41,7 @@ func newWorkerRetainedFinalityFixture(t *testing.T, settled bool) *workerRetaine
 	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, workerRetainedFinalityDirectoryMode))
-	authority, err := OpenNodeSlotAuthority(root, workerRetainedFinalityNode, workerRetainedFinalityCapacity)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, workerRetainedFinalityNode, workerRetainedFinalityCapacity)
 	require.NoError(t, err)
 	canonical, persist, binding, spec := newChoreographyLedgerFixtureWithAuthority(t,
 		authority.AuthorityID(), ChoreographyTaskSpec{Task: workerRetainedFinalityTask, Kind: KindRun})
@@ -155,7 +155,7 @@ func TestWorkerStopUsesRetainedGitFinalityWhenReturnEndpointIsUnavailable(t *tes
 			require.Error(t, err)
 			require.Equal(t, before, held)
 			require.False(t, fixture.task.slotSettled)
-			reopened, reopenErr := OpenNodeSlotAuthority(filepath.Dir(fixture.worker.NodeSlots.dir),
+			reopened, reopenErr := OpenNodeSlotAuthority(t.Context(), filepath.Dir(fixture.worker.NodeSlots.dir),
 				workerRetainedFinalityNode, workerRetainedFinalityCapacity)
 			require.NoError(t, reopenErr)
 			reopenedHeld, readErr := reopened.Held(t.Context())

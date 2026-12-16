@@ -34,7 +34,7 @@ func newCompiledRefreshFixtureForRun(t *testing.T, runID string) *compiledRefres
 	worker, _ := newWorkerFixture(t, "unused", ChainTip{}, validProbe("unused"))
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, worker.Node, 2)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, worker.Node, 2)
 	require.NoError(t, err)
 	worker.NodeSlots, worker.Report.AuthorityID, worker.Report.Capacity = authority, authority.AuthorityID(), 2
 	worker.slots = make(chan struct{}, 2)

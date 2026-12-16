@@ -41,7 +41,7 @@ func TestWorkerReadyCompiledTaskWaitsForWritableReplayRecord(t *testing.T) {
 	worker, _ := newWorkerFixture(t, branch, ChainTip{}, validProbe(branch))
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, worker.Node, workerReplayTestNodeCapacity)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, worker.Node, workerReplayTestNodeCapacity)
 	require.NoError(t, err)
 	worker.NodeSlots = authority
 	worker.Report.AuthorityID = authority.AuthorityID()
@@ -102,9 +102,9 @@ func TestWorkerAcceptedClaimKeepsExactPendingProposalAndDurableSlotOnReplayWrite
 	worker.Log = zerolog.Nop()
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	authority, err := OpenNodeSlotAuthority(root, worker.Node, workerReplayTestNodeCapacity)
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, worker.Node, workerReplayTestNodeCapacity)
 	require.NoError(t, err)
-	observer, err := OpenNodeSlotAuthority(root, worker.Node, workerReplayTestNodeCapacity)
+	observer, err := OpenNodeSlotAuthority(t.Context(), root, worker.Node, workerReplayTestNodeCapacity)
 	require.NoError(t, err)
 	worker.NodeSlots = authority
 	worker.Report.AuthorityID = authority.AuthorityID()

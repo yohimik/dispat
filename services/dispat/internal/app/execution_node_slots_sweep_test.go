@@ -79,7 +79,7 @@ func TestSeparateLocalSweepsShareExplicitNodeCapacity(t *testing.T) {
 	secondApp, secondPlan := sweepApp(t, 2)
 	firstPlan.Releases["a"].Pkg.BuildWeight = 1
 	secondPlan.Releases["a"].Pkg.BuildWeight = 1
-	slots, err := execution.OpenNodeSlotAuthority(filepath.Join(t.TempDir(), "node-state"), "same-node", 1)
+	slots, err := execution.OpenNodeSlotAuthority(t.Context(), filepath.Join(t.TempDir(), "node-state"), "same-node", 1)
 	require.NoError(t, err)
 	first := heldSweepTask{started: make(chan struct{}), gate: make(chan struct{})}
 	second := heldSweepTask{started: make(chan struct{}), gate: make(chan struct{})}

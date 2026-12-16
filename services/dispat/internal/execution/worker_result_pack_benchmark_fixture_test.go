@@ -118,7 +118,7 @@ func newPackBenchmarkFixture(t testing.TB, inputs []packBenchmarkInput) *packBen
 	t.Helper()
 	authorityRoot := t.TempDir()
 	require.NoError(t, os.Chmod(authorityRoot, packBenchmarkDirectoryMode))
-	authority, err := OpenNodeSlotAuthority(authorityRoot, packBenchmarkNode, packBenchmarkCapacity)
+	authority, err := OpenNodeSlotAuthority(t.Context(), authorityRoot, packBenchmarkNode, packBenchmarkCapacity)
 	require.NoError(t, err)
 	limits := TransferLimits{MaxFiles: models.DefaultExecutionMaxFiles, MaxBytes: models.DefaultExecutionMaxBytes,
 		MaxManifestBytes: models.DefaultExecutionMaxManifestBytes, MaxPackBytes: models.DefaultExecutionMaxPackBytes}
@@ -291,7 +291,7 @@ func (f *packBenchmarkFixture) verify(t testing.TB) {
 		}
 	}
 	require.True(t, terminal, "exact signed terminal must be independently recoverable")
-	reopened, err := OpenNodeSlotAuthority(f.authorityRoot, packBenchmarkNode, packBenchmarkCapacity)
+	reopened, err := OpenNodeSlotAuthority(t.Context(), f.authorityRoot, packBenchmarkNode, packBenchmarkCapacity)
 	require.NoError(t, err)
 	held, err := reopened.Held(t.Context())
 	require.NoError(t, err)

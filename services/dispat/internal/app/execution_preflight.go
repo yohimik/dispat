@@ -62,7 +62,7 @@ func (a *App) preflightWorkers(ctx context.Context, request releasePreflightRequ
 	if locked := a.resolveLockedEndpoint(fleet); locked != "" {
 		remote.url = locked
 	}
-	coordinator, err := a.newCoordinator(a.resolveOwnershipGeneration(fleet), a.ownership, remote)
+	coordinator, err := a.newCoordinator(ctx, a.resolveOwnershipGeneration(fleet), a.ownership, remote)
 	if err != nil {
 		return nil, a.reportPreflightFailure(err)
 	}
@@ -128,7 +128,7 @@ func (a *App) preflightWorkers(ctx context.Context, request releasePreflightRequ
 // Transport objects are unreachable there the moment their refs are deleted,
 // so they cost a `git gc` and nothing else, and using the checkout that is
 // already open is what keeps a release from needing a second store of its own.
-func (a *App) newCoordinator(generation string, ownership *execution.OwnershipGate,
+func (a *App) newCoordinator(ctx context.Context, generation string, ownership *execution.OwnershipGate,
 	remote coordinationRemote) (*execution.Coordinator, error) {
 	settings := a.cfg.Execution
 	signer, err := execution.NewSigner(os.Getenv(settings.SecretEnv))
@@ -146,7 +146,7 @@ func (a *App) newCoordinator(generation string, ownership *execution.OwnershipGa
 		mailboxes[link.Name] = execution.NewGitMailbox(link.Endpoint, a.git, signer, a.log)
 	}
 	timeouts, durations := settings.ResolveTimeouts(), config.ResolveExecutionDurations(settings)
-	localSlots, err := openSharedNodeSlots(a.sender.Node, settings.ResolveConcurrency())
+	localSlots, err := openSharedNodeSlots(ctx, a.sender.Node, settings.ResolveConcurrency())
 	if err != nil {
 		return nil, execution.NewDiagnostic(execution.CodeConfiguration, execution.CategoryConfiguration,
 			firstNodeCapacityUnavailableErrorFormat, err)

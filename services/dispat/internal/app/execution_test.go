@@ -512,10 +512,10 @@ func TestWorkerLinksReachTheDestinationTheLockWasTakenOn(t *testing.T) {
 	assert.Equal(t, "/srv/control.git", single.resolveLockedEndpoint(fleet))
 
 	a, _ := linkedEntry(t, "", public.ExecutionWorkerConfig{Name: "build-a"})
-	coordinator, err := a.newCoordinator("generation", nil, coordinationRemote{name: "origin", url: "/srv/locked.git"})
+	coordinator, err := a.newCoordinator(t.Context(), "generation", nil, coordinationRemote{name: "origin", url: "/srv/locked.git"})
 	require.NoError(t, err)
 	assert.Equal(t, []execution.Link{{Name: "build-a", Endpoint: "/srv/locked.git"}}, coordinator.Links)
-	_, err = a.newCoordinator("generation", nil,
+	_, err = a.newCoordinator(t.Context(), "generation", nil,
 		coordinationRemote{name: "origin", url: "https://token@example.invalid/acme/project.git"})
 	require.Error(t, err, "the destination is held to the rules again")
 	assert.Equal(t, execution.CodeConfiguration, config.DiagnosticCode(err))

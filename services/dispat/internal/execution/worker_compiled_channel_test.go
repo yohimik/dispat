@@ -21,7 +21,7 @@ func newWorkerCompiledChannelTestNotice(t *testing.T, mode string) (*Worker, git
 	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
-	slots, err := OpenNodeSlotAuthority(root, workerCompiledChannelTestNode, workerCompiledChannelTestCapacity)
+	slots, err := OpenNodeSlotAuthority(t.Context(), root, workerCompiledChannelTestNode, workerCompiledChannelTestCapacity)
 	require.NoError(t, err)
 	settings := choreographyLedgerFixtureSettings{AuthorityID: slots.AuthorityID(),
 		AdmissionSeconds: choreographyTestAdmissionSeconds, Mode: mode}

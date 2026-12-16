@@ -20,7 +20,7 @@ func TestColdNodeSlotReleasesOnlyAfterSignedPreclaimEpochFence(t *testing.T) {
 			ctx := t.Context()
 			root := t.TempDir()
 			require.NoError(t, os.Chmod(root, 0o700))
-			authority, err := OpenNodeSlotAuthority(root, "node-a", 1)
+			authority, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 			require.NoError(t, err)
 			task := "pkg:build"
 			canonical, persist, binding, spec := newChoreographyLedgerFixtureWithAuthority(t,
@@ -102,7 +102,7 @@ func TestColdNodeSlotReleasesOnlyAfterSignedPreclaimEpochFence(t *testing.T) {
 					require.Equal(t, 1, polls, "retained Git replay settles after one failed HTTPS read")
 				}
 			}
-			reopened, err := OpenNodeSlotAuthority(root, "node-a", 1)
+			reopened, err := OpenNodeSlotAuthority(t.Context(), root, "node-a", 1)
 			require.NoError(t, err)
 			w.NodeSlots = reopened
 			require.NoError(t, w.RecoverHeldNodeSlots(ctx))

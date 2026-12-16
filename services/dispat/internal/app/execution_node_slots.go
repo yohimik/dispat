@@ -26,25 +26,25 @@ func sharedNodeSlotRoot() (string, error) {
 	return filepath.Join(configDir, firstRunJournalApplicationDirectoryName, sharedNodeSlotDirectoryName), nil
 }
 
-func openSharedNodeSlots(node string, capacity int) (*execution.NodeSlotAuthority, error) {
+func openSharedNodeSlots(ctx context.Context, node string, capacity int) (*execution.NodeSlotAuthority, error) {
 	root, err := sharedNodeSlotRoot()
 	if err != nil {
 		return nil, err
 	}
-	return execution.OpenNodeSlotAuthority(root, node, capacity)
+	return execution.OpenNodeSlotAuthority(ctx, root, node, capacity)
 }
 
 // prepareExplicitLocalSlots is the no-link path for a stated node capacity.
 // It deliberately creates no return listener or per-run TLS journal. An
 // absent execution.concurrency retains the ordinary local scheduler alone.
-func (a *App) prepareExplicitLocalSlots() error {
+func (a *App) prepareExplicitLocalSlots(ctx context.Context) error {
 	settings := a.cfg.Execution
 	if settings == nil || settings.IsDistributed() || settings.Concurrency == nil {
 		return nil
 	}
 	a.localNodeSlots = nil
 	a.localSlotRunID = retainedRunAbsentValueText
-	authority, err := openSharedNodeSlots(a.sender.Node, settings.ResolveConcurrency())
+	authority, err := openSharedNodeSlots(ctx, a.sender.Node, settings.ResolveConcurrency())
 	if err != nil {
 		return fmt.Errorf(sharedNodeSlotLocalCapacityErrorFormat, err)
 	}

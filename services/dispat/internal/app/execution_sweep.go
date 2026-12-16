@@ -125,7 +125,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 	}
 	// A sweep takes no lock, so its links reach the release remote as it was
 	// resolved when the sweep started.
-	coordinator, err := a.newCoordinator(execution.FormatSweepGeneration(a.runID), nil, a.coordination)
+	coordinator, err := a.newCoordinator(ctx, execution.FormatSweepGeneration(a.runID), nil, a.coordination)
 	if err != nil {
 		return nil, a.reportSweepRefusal(err)
 	}
