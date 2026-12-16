@@ -66,6 +66,13 @@ type sweepOptions struct {
 	TaskOutcomeSettled func(context.Context, string, release.PackageOutcome) error
 	// TaskBlocked persists a no-claim skip before its successor edges fire.
 	TaskBlocked func(context.Context, string, string) error
+	// SignedObservers marks a sweep whose tasks peers claim from the signed
+	// task graph. Each package's task then only observes its task ref, and
+	// the first-node broker charges the root budget, package weights and
+	// node capacity from accepted claim to terminal. Bounding the observers
+	// by that budget as well would leave a claimed result outside the
+	// observed packages without the terminal that frees its node.
+	SignedObservers bool
 }
 
 // sweepReport is what one sweep did, in counts. Resolved is independent of the
@@ -164,22 +171,30 @@ func (a *App) runSweep(ctx context.Context, pl *plan.Plan, covered []string,
 	if budget == 0 {
 		budget = a.cfg.BuildConcurrency
 	}
+	weight := func(pkg string) int {
+		// The weight of a name the plan does not carry is one slot rather
+		// than a panic in a scheduler goroutine: every name here comes from
+		// the plan, and a sweep is the wrong place to discover it did not.
+		rel := pl.Releases[pkg]
+		if rel == nil || rel.Pkg == nil {
+			return 1
+		}
+		return rel.Pkg.BuildWeight
+	}
+	if opts.SignedObservers {
+		// The release executor accounts its signed-graph observers the same
+		// way: one unit each, bounded by the finite graph, while the broker
+		// alone spends the budget on accepted claims.
+		budget = max(sched.Len(), sweepSignedObserverMinimumBudget)
+		weight = func(string) int { return sweepSignedObserverWeight }
+	}
 	// One class, one budget: a sweep reuses the executor's pump, build weights
 	// included, so a heavyweight package occupies the slots it is worth here
 	// too.
 	drainErr := graph.Drain(ctx, sched,
 		func(string) struct{} { return struct{}{} },
 		func(struct{}) int { return budget },
-		// The weight of a name the plan does not carry is one slot rather
-		// than a panic in a scheduler goroutine: every name here comes from
-		// the plan, and a sweep is the wrong place to discover it did not.
-		func(pkg string) int {
-			rel := pl.Releases[pkg]
-			if rel == nil || rel.Pkg == nil {
-				return 1
-			}
-			return rel.Pkg.BuildWeight
-		},
+		weight,
 		func(pkg string) { s.execute(ctx, pkg) })
 
 	if s.settlementErr != nil {

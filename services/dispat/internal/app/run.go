@@ -275,7 +275,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		}()
 	}
 	started := time.Now()
-	sweepPolicy := sweepOptions{OnError: opts.OnError}
+	sweepPolicy := sweepOptions{OnError: opts.OnError, SignedObservers: stopCompiledPicker != nil}
 	if coordinator != nil && a.choreographyBound {
 		sweepPolicy.TaskOutcomeSettled = func(settleCtx context.Context, pkg string,
 			status release.PackageOutcome) error {

@@ -33,6 +33,8 @@ const (
 	sweepMissingReturnChannelErrorText          = "distributed sweep has no return channel"
 	sweepPickerUnsettledLogText                 = "first-node compiled sweep picker stopped before settlement"
 	sweepPlanningBytesChangedErrorText          = "execution: source or configuration bytes changed while the run plan was computed"
+	sweepSignedObserverMinimumBudget            = 1
+	sweepSignedObserverWeight                   = 1
 	sweepTaskFailedState                        = true
 	sweepTaskSettlementErrorFormat              = "execution: signed sweep task %s cannot settle: %w"
 	omittedDistributionModeText                 = ""

@@ -27,7 +27,6 @@ const (
 	compiledStageFirstAttempt              = 1
 	compiledStageNoPredecessors            = 0
 	compiledStageZeroTimeout               = 0
-	compiledStageTaskEventBuffer           = 1
 	compiledStageAdmissionWindowOpen       = false
 	compiledStageAdmissionWindowClosed     = true
 	compiledStageUnresolvedFinality        = true
@@ -42,6 +41,7 @@ const (
 	compiledStageSignedResultReadIncrement = 1
 	compiledStagePackageSettlementComplete = false
 	compiledStageSignedResultRetryDelay    = 50 * time.Millisecond
+	compiledStageWaitNotTimedOut           = false
 )
 
 // IsPendingExternalStage lets the release graph account a signed task observer
@@ -187,6 +187,12 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 		return true
 	}
 	activeCtx := ctx
+	eventWait := newCompiledTaskEventWait(func(waitCtx context.Context,
+		after ChoreographyEventCursor) (ChoreographyEvent, ChoreographyEventCursor, error) {
+		return c.choreographyBroker.WaitTaskEvent(waitCtx, taskID, after)
+	})
+	defer eventWait.stop()
+	claimWait := c.newCompiledClaimWaitLog()
 	var stopSettlement context.CancelFunc
 	defer func() {
 		if stopSettlement != nil {
@@ -242,72 +248,35 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 						fmt.Errorf(compiledStageBlockedErrorFormat, taskID, blocker))
 			}
 		}
-		waitCtx := activeCtx
-		var done context.CancelFunc
-		if !deadline.IsZero() {
-			waitCtx, done = context.WithDeadline(activeCtx, deadline)
-		} else {
-			waitCtx, done = context.WithCancel(activeCtx)
-		}
 		var event ChoreographyEvent
 		var next ChoreographyEventCursor
 		var err error
+		timedOut := compiledStageWaitNotTimedOut
 		if stopping && stopSettlement == nil {
 			err = context.Canceled
-		} else if admissionClosed && claimOID == compiledStageAbsentIdentity {
-			if !waitingForPredecessor && !c.choreographyBroker.IsEligibleNodeAdmitted(taskID) {
-				if expireErr := c.choreographyBroker.ExpireUnclaimed(activeCtx, taskID); expireErr != nil {
-					done()
-					if !resumeAfterExpiryRefusal(expireErr) {
-						return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, expireErr
+			timedOut = isCompiledTaskWaitExpired(activeCtx, deadline)
+		} else {
+			if admissionClosed && claimOID == compiledStageAbsentIdentity {
+				if !waitingForPredecessor && !c.choreographyBroker.IsEligibleNodeAdmitted(taskID) {
+					if expireErr := c.choreographyBroker.ExpireUnclaimed(activeCtx, taskID); expireErr != nil {
+						if !resumeAfterExpiryRefusal(expireErr) {
+							return release.StageOutcome{UnresolvedOffer: compiledStageUnresolvedFinality}, expireErr
+						}
+						continue
 					}
+					admissionClosed = compiledStageAdmissionWindowOpen
 					continue
 				}
-				done()
-				admissionClosed = compiledStageAdmissionWindowOpen
+			}
+			if claimOID == compiledStageAbsentIdentity {
+				claimWait.observe(taskID, waitingForPredecessor)
+			}
+			got, woke := eventWait.await(compiledTaskEventAwait{Parent: activeCtx, Deadline: deadline,
+				Cursor: cursor, Wake: wake})
+			if woke {
 				continue
 			}
-			type taskEventResult struct {
-				event  ChoreographyEvent
-				cursor ChoreographyEventCursor
-				err    error
-			}
-			results := make(chan taskEventResult, compiledStageTaskEventBuffer)
-			go func() {
-				got, position, waitErr := c.choreographyBroker.WaitTaskEvent(waitCtx, taskID, cursor)
-				results <- taskEventResult{event: got, cursor: position, err: waitErr}
-			}()
-			select {
-			case got := <-results:
-				event, next, err = got.event, got.cursor, got.err
-			case <-wake:
-				done()
-				<-results
-				continue
-			}
-		} else {
-			type taskEventResult struct {
-				event  ChoreographyEvent
-				cursor ChoreographyEventCursor
-				err    error
-			}
-			results := make(chan taskEventResult, compiledStageTaskEventBuffer)
-			go func() {
-				got, position, waitErr := c.choreographyBroker.WaitTaskEvent(waitCtx, taskID, cursor)
-				results <- taskEventResult{event: got, cursor: position, err: waitErr}
-			}()
-			select {
-			case got := <-results:
-				event, next, err = got.event, got.cursor, got.err
-			case <-wake:
-				done()
-				<-results
-				continue
-			}
-		}
-		timedOut := waitCtx.Err() == context.DeadlineExceeded
-		if done != nil {
-			done()
+			event, next, err, timedOut = got.event, got.cursor, got.err, got.timedOut
 		}
 		if err != nil {
 			stopReason := ctx.Err()

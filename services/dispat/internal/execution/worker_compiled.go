@@ -600,6 +600,7 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 		return compiledClaimUnsettled, fmt.Errorf(compiledNoticeIdentityError)
 	}
 	if receipt.Refused {
+		w.logCompiledClaimRefusal(run, receipt)
 		refresh, err := run.prepareClaimRefresh(proposal, receipt)
 		if err != nil {
 			return compiledClaimUnsettled, err
