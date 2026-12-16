@@ -330,3 +330,45 @@ func TestOwnerLaneStartsNoCommandWhileARevalidationReads(t *testing.T) {
 	require.NoError(t, exclusive.exclusive(t.Context()))
 	assert.Empty(t, exclusive.beginCheck(), "an exclusive hold revalidates beside no command")
 }
+
+// TestOwnerLaneRevalidatesBeforeALaterCommandOrRecord (vector 19e): a's and
+// b's commands overlap and a's ends first, when c is ready. c's command does
+// not start, and b's record does not run, before a's revalidation, which
+// waits for b's command to end; so a's revalidation names b alone, and
+// nothing c's command writes in c's folder is ever compared against a.
+func TestOwnerLaneRevalidatesBeforeALaterCommandOrRecord(t *testing.T) {
+	holds := openTestHolds("a", "b", "c")
+	require.NoError(t, holds["a"].shared(t.Context()))
+	require.NoError(t, holds["b"].shared(t.Context()))
+	recheckA := retakeAsync(t, holds["a"], true)
+	requireWaitingWriters(t, holds["a"], 1)
+	commandC := enterAsync(t, holds["c"].shared)
+	requireWaiting(t, commandC)
+
+	recheckB := retakeAsync(t, holds["b"], true)
+	select {
+	case overlapped := <-recheckA:
+		assert.Equal(t, []string{"b"}, overlapped, "c's command overlapped nothing of a")
+	case <-recheckB:
+		t.Fatal("b was handed the lane before a, whose revalidation waited first")
+	case <-commandC:
+		t.Fatal("c's command started before a's revalidation")
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("a's revalidation was not handed the free lane")
+	}
+	recordA := enterAsync(t, holds["a"].yieldToRechecks)
+	select {
+	case <-recheckB:
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("b's revalidation did not read before a's record")
+	}
+	requireWaiting(t, recordA)
+	requireWaiting(t, commandC)
+	require.NoError(t, holds["b"].yieldToRechecks(t.Context()))
+	holds["b"].release()
+	requireEntered(t, recordA)
+	requireWaiting(t, commandC)
+	holds["a"].release()
+	requireEntered(t, commandC)
+	holds["c"].release()
+}
