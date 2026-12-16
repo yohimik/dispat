@@ -3,6 +3,7 @@ import {
   ExperimentsLLVMTable,
   ExperimentsKernelTable,
   ExperimentsMeasurements,
+  ExperimentsModesTable,
   ExperimentsSummary,
   ExperimentsTable,
   ExperimentsTasksTable,
@@ -187,6 +188,12 @@ was told, from the record.
 
 <ExperimentsTimingTable />
 
+**Lk** is the longest precedence chain under the relation the cell declares. Where the records show another
+relation, **Lk as the records ran** is the same chain under that one. dispat's fixture declares `build`, because it
+leaves `isBuildWaitingPublish` at `false`, and its records show `publish`: every consumer here releases against
+`core`'s change, its version step waits for `core`'s record, and its build follows its version. The longer chain is
+the graph dispat ran, not overhead, so read the release span against it.
+
 **Planning** is the duration of the tool's plan command: `dispat status`, `lerna version` with nothing committed,
 tagged or pushed in a scratch clone (lerna has no dry run), `nx release --dry-run`, and `changeset status --verbose`.
 Each runs as it is. nx's dry run also runs its pre-version command, and the Tasks table counts the builds that ran
@@ -320,19 +327,81 @@ that moved during the run.
 Running other tools through the same fixture helps distinguish tool behavior from fixture behavior. The results
 describe these versions, configurations, and fault scenarios; they are not a general ranking of release tools.
 
+## Distribution modes
+
+These cells show how dispat's three distribution modes differ when task time is held fixed. Every task holds for a set
+time instead of compiling, so the few hundred milliseconds of coordination in which the modes differ are not buried
+under a compiler. They record what each mode does, in counted columns and in time. They gate on no time difference.
+
+In this release, compilation does the least work. Interpretation also re-derives the plan on every node and checks
+each task frame against the orchestrator's, which costs time and Git processes on every node. Hybrid runs exactly as
+compilation does and keeps the command text of first-only, publish and record steps out of the graph every executor
+receives. No cell shows interpretation or hybrid faster than compilation, and none is meant to.
+
+<ExperimentsModesTable />
+
+| Cell | Fixture | Tools and modes |
+|---|---|---|
+| `wide` | 16 independent packages, each build held 250 ms; two executors with one slot each; root budget 16 | dispat in all three modes; Nx and Lerna `manual-split`, eight packages per executor; Changesets `unsupported` |
+| `chain` | 12 packages in a chain, each build held 100 ms; root budget 12 | dispat in all three modes; Nx and Lerna `serial`, the whole chain on one executor in dependency order; Changesets `unsupported` |
+| `release` | a 6-package chain release; each build waits for its provider's publication (`isBuildWaitingPublish`); every package has a first-only sign step; builds and publications held 100 ms; the publication writes a file | dispat in all three modes; Nx, Lerna and Changesets `unsupported`: none has a distributed release executor that gates a consumer's build on its provider's publication |
+
+A dispat cell runs its three modes in one container, three repetitions each, interleaved and in rotated order. Every
+repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
+median with its range and sample count. A failed or timed-out repetition has no duration and counts as a trial.
+
+- **Window**: from before the executors start until the coordinator, or every comparison executor, has exited and every
+  held task has left its record. Executor shutdown is outside it.
+- **First build start**: each repetition's, not only a median. Today it falls at one of two distant values in every
+  mode. A task's first claim is refused while the orchestrator prepares its inputs, and the node queues it again at
+  the end of its queue. A run therefore starts early or only after one pass over all its ready tasks. That is a
+  queueing defect being fixed, not a property of any mode.
+- **Executors ready**: when the coordinator reported the last executor ready, by the harness's receive time.
+- **Hand-off per hop**: in a chain, from the end of what a build waits for (its provider's build, or its publication in
+  the release) to the start of that build.
+- **Git processes per task**: Git processes each role started, from `GIT_TRACE2_EVENT`, Git's own helpers included,
+  over the cell's held tasks.
+- **Refs created**: refs the run added to the origin.
+- **Plans**: `release plan ready` lines in the coordinator's log and in the executors' logs. Interpretation plans again
+  on every node.
+- **Preparation events signed**: `frame-ready` events on the run's signed ledger. Today the orchestrator signs one per
+  task that reads prepared inputs, when that task is first proposed.
+- **Proposals per accepted claim**: accepted claims, recorded refusals and preparation events, over accepted claims.
+  Each preparation event stands for a first proposal refused as not ready, which records no refusal of its own.
+- **Effect command bytes executors receive**: the command text of the tasks only the first node runs, as the signed
+  graph every executor fetches holds it. Hybrid carries none. A sweep has no such task and shows `n/a`.
+- **First-node interpreted tasks**: tasks the graph labels with hybrid's interpreted segment.
+
+A dispat cell fails when a repetition does not complete, a task leaves no record, a build runs off a named executor,
+the modes fix different plan digests, hybrid carries effect command bytes, a chain or release runs out of order, or a
+first-only step runs on an executor. A slower mode is a record, not a failure. Nx and Lerna cells are records of those
+tools, as in the other experiments.
+
+`manual-split` and `serial` are the harness's own fixed assignment. They have no scheduling, transport or
+verification, and the harness copies their outputs back. They are a lower bound for this graph, not a competing
+scheduler. Every process of a cell runs on one host, so task start and end times share one wall clock with the
+window. Every origin is a local `file://` repository, which hides the cost of each Git round trip against a hosted
+remote.
+
 ## LLVM distributed build
 
-The documentation release measures these builds itself, after the release experiments and before the site is built,
+The documentation release measures these builds itself, after the release and mode experiments and before the site is built,
 on the same GitHub-hosted runner: four vCPUs and 16 GB shared by the coordinator and both executors. There is no
-cloud machine and no record from another run. Read the figures as one runner's measurement at the `smoke` profile, a
-single repetition per cell, not as a benchmark of a dedicated build cluster. Each row names the Dispat binary it
-measured, which is the one in the image this release published.
+cloud machine and no record from another run. Read the figures as one runner's measurement at the `smoke` profile,
+not as a benchmark of a dedicated build cluster. The release runs one repetition per cell, and the summary states the
+count beside every figure: a difference of a few seconds between two four-minute builds is within one repetition's
+noise. Each row names the Dispat binary it measured, which is the one in the image this release published.
 
 <ExperimentsLLVMTable />
 
+**Executors ready** is when the coordinator reported the last executor ready, and **first task start** is when the
+first build's configuration began, both after the clock started. They separate executor startup and scheduling from
+the build itself. Records written before they were measured show `not recorded`.
+
 Dispat runs its `compilation`, `interpretation`, and `hybrid` modes with both executors as choreographers. Nx and
 Lerna use the explicitly labelled `manual-split` mode: the harness assigns one backend build to each executor and
-invokes that tool there. This is custom orchestration; it does not claim Nx Cloud scheduling. Changesets has no
+invokes that tool there. This is the harness's fixed assignment with no scheduling, transport or verification, a
+lower bound for this graph rather than a competing scheduler, and it does not claim Nx Cloud scheduling. Changesets has no
 distributed build executor, so its entry is `unsupported` with no completion duration. The harness also supports
 native Nx Cloud agents by hand; those entries remain `blocked` without a connected workspace and credentials, and the
 release does not run them. Each record identifies the mode that actually ran. See the
@@ -350,7 +419,7 @@ Clang, other LLVM subprojects, runtimes, tests, benchmarks, examples, and docume
 
 Each cell is one container with a four-CPU limit, two executors, one outer task slot per executor and Ninja `-j2`
 with one concurrent link. Two inner jobs per task are not two extra outer task slots. The cells run one at a time,
-and after the release experiments rather than beside them, because a timed run sharing the runner is part of what
+and after the release and mode experiments rather than beside them, because a timed run sharing the runner is part of what
 another timed run measures. Other packages of the same release can still run on the runner at the same time, so the
 figures carry that noise. Source acquisition and toolchain installation finish in the image before timing, and the
 campaign reads the source once before the first cell so that every cell starts from the same page cache. The clock

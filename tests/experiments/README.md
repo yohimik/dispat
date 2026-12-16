@@ -176,6 +176,7 @@ of `PATH`. No tool's versioning, commit, tags or push is a task under any tool.
 | `ratio`            | makespan over bound                                                                                |
 | `relation`         | the build readiness relation the protocol declares, `publish`, `build` or `none` (§19.2a)          |
 | `observedRelation` | the strongest relation every consumer build in the records honoured, from `consumerBuilds`         |
+| `observedCriticalPath`, `observedCriticalChain` | Lk and its chain under `observedRelation`, only where that differs from `relation` |
 | `violations`       | every edge of the declared precedence whose later task started before the earlier one had ended     |
 | `tasks`            | per kind, `build`, `publish` (the uploads) and `npmPublish`: count, total, median, max and failed  |
 | `taskTimes`        | every build and upload: package, kind, start after the release's start, and duration               |
@@ -190,6 +191,13 @@ dependency order before it publishes any; the nx fixture declares no `dependsOn`
 pre-version command runs; `changeset publish` publishes in chunks of the dependency graph and npm runs `prepack`
 inside each `npm publish`. The records are held to it edge by edge, within the 50 ms the step and record clocks may
 differ by.
+
+dispat's records show `publish` although its declared relation is `build`. That is the definition working as
+written: the configuration leaves `isBuildWaitingPublish` at `false`, and every consumer in both scenarios releases
+against `core`'s change, so its version frame waits for `core`'s record (§19.2a) and its build follows its version.
+Lk under the declared relation is then a shorter chain than the one dispat ran, so `timing.py` records Lk under the
+observed relation beside it, and the report puts both right after the release span. The difference is the graph,
+not overhead.
 
 The wide fixture (`fixture.py <root> <flavour> --wide`, with `fixture.py --packages wide` printing its names) is
 `core`, a chain of `WIDE_CHAIN` packages `chain1`, `chain2`, ... each depending on the one before it, and `WIDE_LEAVES`
@@ -254,9 +262,13 @@ Nx, Lerna or Changesets cell is a record of that tool and the campaign continues
 | `EXPERIMENTS_BUILD_TIMEOUT`  | `4h`    | the limit of one cell, from its start to its verdict |
 | `EXPERIMENTS_BUILD_JOBS`     | `2`     | Ninja or Make jobs on each of the two executors      |
 | `EXPERIMENTS_BUILD_CPUS`     | `4`     | the container's CPU quota for the whole cell         |
+| `EXPERIMENTS_BUILD_REPETITIONS` | `1`  | rounds of every cell; each round runs every cell once |
 
-The records land beside the release experiments' records, as `<workload>-<profile>-<mode>-<tool>-<trial>-r1/`, with
-the console in `<workload>-<profile>-<mode>-<tool>.log`. Each cell writes `verdict.json`, `observations.jsonl` and
+The records land beside the release experiments' records, as `<workload>-<profile>-<mode>-<tool>-<trial>-r<n>/`, with
+the console of every repetition appended to `<workload>-<profile>-<mode>-<tool>.log`. `build-experiments` runs the
+cells in rounds, every cell once per round, so a host that warms up or slows down shifts every cell alike. The report
+sets a summary per tool and mode above the cells: completed trials of all trials, and the elapsed time's median,
+range and count. A failed, blocked or unsupported trial counts as a trial with no duration. Each cell writes `verdict.json`, `observations.jsonl` and
 `transcript.txt`; the verdict's `llvm` or `linuxKernel` object records availability, workload, source revision,
 resource budget, executor names, duration and artifact digests. The release experiments' sweep clears the whole
 results folder before it reruns, so run the build experiments after it when both are wanted in one folder.
@@ -275,7 +287,16 @@ with `allmodconfig` for `x86_64` and `arm64`, both cross-compiled on an amd64 ho
 image and every configured module. The `smoke` profile uses `defconfig` and builds no modules.
 
 Source checkout and toolchain installation happen in the image, outside the measurement. Timing includes executor
-startup, registration, scheduling, configuration, compilation, output transport, and coordinator verification.
+startup, registration, scheduling, configuration, compilation, output transport, and coordinator verification. The
+verdict's `startup` object splits the part before the first build, both in seconds after the clock started:
+`executorsReadySeconds`, when the coordinator's log reported the last executor ready, by the harness's receive time,
+and `firstTaskStartSeconds`, the earliest task manifest's start of its configure-and-build operation. A
+`manual-split` cell has no readiness report, because the harness starts each executor with its task, and says so in
+`reason`.
+
+`manual-split` is the harness's fixed assignment: no scheduling, no transport beyond a file copy and no
+verification by the tool. It is a lower bound for this two-task graph, B plus each tool's start, not a scheduler that
+competes with dispat's. The report labels it that way.
 Returned manifests must identify this run and two distinct executors, and the coordinator checks executable digests,
 versions and, for LLVM, a demangling result. Full LLVM builds return five representative binaries from each
 configuration rather than every library; the work still builds the complete configured target. Every task's
@@ -284,7 +305,94 @@ measurement. `tools/llvmexperiment` implements the protocol.
 
 The documentation release runs the LLVM `smoke` campaign as a stage of the docs package, on the GitHub-hosted runner
 that runs the release. The [docs package's configuration](../../packages/docs/dispat.yaml) holds the settings and
-the reasoning behind them: a full LLVM or kernel campaign does not fit in one release job.
+the reasoning behind them: a full LLVM or kernel campaign does not fit in one release job. It runs one repetition of
+each LLVM cell, and the mode campaign below, three repetitions per mode, as a stage between the release and the build
+experiments.
+
+### The mode cells
+
+The mode cells show how dispat's three distribution modes differ when task time is held fixed. Every task is
+`llvmexperiment hold <kind>`: it waits for the cell's hold, leaves its output where the tool expects one, and appends
+`{package, kind, version, node, host, pid, start, end}` to the cell's record file. A publication writes a file rather
+than uploading, so no registry is part of what a cell measures. The cells record what each mode does. They gate on no
+time difference: in this release compilation does the least work, interpretation adds a plan and a frame check on
+every node, and hybrid runs as compilation does while withholding the command text of first-only, publish and record
+steps from the executors.
+
+```
+llvmexperiment modes --cell <wide|chain|release|narrow> --tool <dispat|nx|lerna|changesets> [--repetitions 3]
+```
+
+| Cell      | Fixture                                                                                              | dispat                    | Nx, Lerna                                   | Changesets    |
+|-----------|------------------------------------------------------------------------------------------------------|---------------------------|---------------------------------------------|---------------|
+| `wide`    | 16 independent packages, builds held 250 ms, root budget 16                                          | all three modes           | `manual-split`, eight packages per executor | `unsupported` |
+| `chain`   | 12 packages in a chain, builds held 100 ms, root budget 12                                           | all three modes           | `serial`, the chain on one executor         | `unsupported` |
+| `release` | a 6-package chain release, consumer builds wait for the provider's publication, a first-only sign step per package, builds and publications held 100 ms | all three modes | `unsupported`: no distributed release executor that gates builds on publications | `unsupported` |
+| `narrow`  | `wide` with a root budget of 3                                                                       | all three modes           | as `wide`                                   | `unsupported` |
+
+Every cell has two executors with one slot each and an orchestrator that runs no build. A dispat cell runs all three
+modes in one container, `--repetitions` rounds of them, each round in rotated order so no mode always runs first.
+Every repetition rebuilds the fixture at the same path with the same commit dates, so every run starts from the same
+commits and configuration, and each process gets its own `XDG_CONFIG_HOME`, so no node-slot journal outlives a run.
+Each repetition has a limit of its own (`--run-timeout`, two minutes); a repetition that reaches it is a `timeout`
+trial with no duration.
+
+The narrow cell is the shape in which a distributed `dispat run` can stall today: a root budget below the task count.
+The `mode-cells` script lists it as one commented line. Uncomment that line once the stall is fixed, and every later
+campaign records the cell, a stall as a failed trial.
+
+Each repetition keeps its evidence in `runs/<mode>-r<n>/`: the coordinator's and executors' logs with the harness's
+receive time in seconds before each line, `records.jsonl`, `window.json`, the origin's refs before and after,
+`graph-root.json` (the signed graph every executor fetches), `ledger-events.jsonl` (the kind, task and node of every
+signed ledger event) and `git-processes.json` (Git processes per role and subcommand, reduced from
+`GIT_TRACE2_EVENT`). The verdict's `modes` object holds every repetition's figures, each read back from that folder:
+
+| Field                     | What it is                                                                                         |
+|---------------------------|----------------------------------------------------------------------------------------------------|
+| `wallSeconds`             | the window, from before the executors start to the coordinator's exit and the check that every task left its record; executor shutdown is outside it |
+| `firstTaskStartSeconds`   | the first build's start after the window opened, per repetition                                     |
+| `executorsReadySeconds`   | the receive time of the coordinator's last `worker ready` line; dispat only                         |
+| `hopSeconds`              | per consumer of a chain, its build's start minus the end of what it waits for: the provider's build, or its publication in the release |
+| `orderViolations`         | every chain or release edge the records contradict                                                 |
+| `planDigest`              | the coordinator's `plan fixed` digest                                                              |
+| `counts.gitProcesses`, `gitProcessesPerTask` | Git processes per role, Git's own helpers included, and over the held tasks    |
+| `counts.refsCreated`      | origin refs the run added, by kind                                                                 |
+| `counts.plansComputed`    | `release plan ready` lines per role                                                                |
+| `counts.preparationEvents` | `frame-ready` events on the ledger: the orchestrator's signed preparation of a task's inputs      |
+| `counts.proposalsPerAcceptedClaim` | (accepted claims + recorded refusals + preparation events) / accepted claims; a first proposal refused as not ready records no refusal of its own, and each preparation event stands for one |
+| `counts.effectCommandBytes` | the command text of the tasks only the first node runs, as the graph carrier holds it            |
+| `counts.interpretedSegmentTasks` | tasks the carrier labels with hybrid's interpreted segment                                  |
+
+Each mode's `summary` holds every figure's median, range and sample count over its completed repetitions, and how
+many it excluded. The report recomputes the counts and the window's spread from the repetitions and refuses a
+summary that differs, a failed or timed-out repetition with a duration, and an unsupported cell that ran a mode.
+
+The first build start falls at one of two distant values in every mode today. A task's first claim is refused while
+the orchestrator prepares its inputs, and the node queues it again at the end of its ready queue, so a run starts
+either early or after one pass over all its ready tasks. That is an engine defect being fixed, not a property of any
+mode, which is why every repetition's value is kept and shown.
+
+A dispat cell passes when every repetition of every mode completed with every task recorded once and every build on a
+named executor, every run fixed the same plan digest, a chain ran in order, and, in the release, hybrid carried no
+effect command bytes, every publication followed its build and every consumer build its provider's publication, and
+every first-only step ran on the orchestrator. A slower mode is a record, never a failure.
+
+```sh
+# every mode cell, one at a time, into coverage/experiments/
+dispat exec mode-experiments --for pkg:experiments --in pkg:experiments
+
+# one cell, once the image is built
+MODE_CELL=release TOOL=dispat dispat exec mode-cell --for pkg:experiments --in pkg:experiments
+```
+
+`mode-image` builds `dispat-experiments-modes`, the experiments image plus the harness (`Dockerfile.modes`).
+`mode-cells` prints the campaign, `<cell> <tool>` per line, the only place the mode cells are listed.
+`EXPERIMENTS_MODES_REPETITIONS` (three) and `EXPERIMENTS_MODES_CPUS` (four) set a cell's repetitions and CPU quota.
+The records land as `modes-<cell>-<tool>-<trial>/`, with the console in `modes-<cell>-<tool>.log`. A failed dispat cell
+fails the campaign after every cell is recorded; a failed Nx or Lerna cell is a record of that tool. The release
+experiments' cache ignores the `llvm-`, `linux-kernel-` and `modes-` folders, which every release measures again. The
+release experiments' sweep clears the whole results folder, so run the mode cells after it when both are wanted in one
+folder.
 
 ### The catch-up
 
@@ -482,6 +590,7 @@ lib/plan.py        a tool's plan, read from its plan command's output
 lib/timing.py      a timing cell's figures
 lib/failproxy.py   the 502-injecting reverse proxy in front of verdaccio, with gated refusals
 lib/cache.sh       the validation of a persisted campaign
+Dockerfile.modes   the mode cells' image: the experiments image plus tools/llvmexperiment
 orphan/<tool>.sh   the orphan protocol per tool
 midrelease/<tool>.sh
 propagation/<tool>.sh
