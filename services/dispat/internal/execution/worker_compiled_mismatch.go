@@ -15,6 +15,12 @@ const (
 	compiledMismatchSignedSemanticField  = "signedSemanticGraphDigest"
 	compiledMismatchDerivedSemanticField = "derivedSemanticGraphDigest"
 	compiledMismatchNoDigest             = ""
+	compiledOtherMemberMessage           = "the run admitted this node as another member, so this node takes no task of it"
+	compiledOtherMemberVerify            = "the node's state folder, capacity or platform changed since the run admitted it, " +
+		"as after its node-state folder was removed; the run waits for another node or ends at its deadline"
+	compiledAdmittedAuthorityLogField = "admittedAuthority"
+	compiledOwnAuthorityLogField      = "ownAuthority"
+	compiledOtherMemberVerifyLogField = "verify"
 )
 
 // compiledMismatchedRun is a run this node refused to open because its own
@@ -88,4 +94,23 @@ func (w *Worker) forgetVanishedMismatchedRuns(branches []string) {
 			delete(w.mismatchedRuns, run)
 		}
 	}
+}
+
+// skipRunAdmittedAsAnotherNode sets aside a run whose signed roster admitted
+// this node's name with another capacity authority, capacity or platform:
+// the node that was admitted no longer exists, as after its node-state
+// folder was removed, so this process can never claim in that run. It is
+// reported once and remembered like a mismatched run, so its notice is not
+// opened again on every poll and the notices of other runs are still served.
+func (w *Worker) skipRunAdmittedAsAnotherNode(notice SlotNotice, head string, admitted ChoreographyRuntimeNode) error {
+	if w.mismatchedRuns == nil {
+		w.mismatchedRuns = make(map[string]compiledMismatchedRun)
+	}
+	w.mismatchedRuns[notice.Run] = compiledMismatchedRun{bootstrapOID: notice.BootstrapOID,
+		rootOID: notice.GraphRootOID, notice: head}
+	w.Log.Warn().Str(ChoreographyRunLogField, notice.Run).
+		Str(compiledAdmittedAuthorityLogField, admitted.AuthorityID).
+		Str(compiledOwnAuthorityLogField, w.Report.AuthorityID).
+		Str(compiledOtherMemberVerifyLogField, compiledOtherMemberVerify).Msg(compiledOtherMemberMessage)
+	return nil
 }

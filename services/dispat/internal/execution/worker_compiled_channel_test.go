@@ -46,8 +46,12 @@ func newWorkerCompiledChannelTestNotice(t *testing.T, mode string) (*Worker, git
 
 func TestWorkerDoesNotRememberReturnChannelBeforeSignedRosterValidation(t *testing.T) {
 	worker, head, notice := newWorkerCompiledChannelTestNotice(t, bootstrapCompilationModeName)
+	logs := &lockedBuffer{}
+	worker.Log = zerolog.New(logs)
 	_, err := worker.handleCompiledNotice(t.Context(), head, notice)
-	require.ErrorContains(t, err, compiledNoticeIdentityError)
+	require.NoError(t, err, "a run that admitted this node as another member is set aside, not an error")
+	require.Contains(t, logs.buf.String(), compiledOtherMemberMessage)
+	require.Contains(t, worker.mismatchedRuns, notice.Run, "its notice is not opened again")
 	require.Empty(t, worker.compiledRuns)
 	require.Empty(t, worker.returnChannels,
 		"a roster mismatch must not retain an unauthenticated return channel")

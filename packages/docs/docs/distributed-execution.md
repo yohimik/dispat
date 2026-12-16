@@ -714,6 +714,13 @@ grep -l '"node":"build-a"' ~/.config/dispat/node-state/*/slots.json
 Removing a node's slot folder discards its record of every task it held. Do it only for a node with no live work.
 Several nodes that share one account need distinct names, or they share one set of slots.
 
+After the second recovery the node starts as a new member under the same name. A run that admitted it before, such as
+a release that was waiting for the held slot, can no longer give it a task: the node warns
+`the run admitted this node as another member, so this node takes no task of it` once per start, naming that run in
+`run`, and serves every other run. Such a release still counts the node as admitted and waits for it with no end, so interrupt it.
+Its notice stays in the coordination repository, and the next release from the same checkout, with the node serving,
+runs as usual.
+
 ### An uncertain publication
 
 Publication runs on the orchestrator. If its command returns an uncertain result, a transport task receipt cannot

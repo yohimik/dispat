@@ -214,7 +214,8 @@ type Worker struct {
 	// node cannot read the complete signed graph before any task claim.
 	compiledUnavailable map[string]*workerCompiledUnavailable
 	// mismatchedRuns are runs whose signed graph this node's own plan does
-	// not reproduce; their notices are not opened again.
+	// not reproduce, or that admitted this node's name as another member;
+	// their notices are not opened again.
 	mismatchedRuns map[string]compiledMismatchedRun
 	// Set by the app only when it can independently reconstruct pinned plans.
 	// A verified bootstrap mode, never local config, selects this callback.
@@ -610,16 +611,24 @@ func (w *Worker) inspectMailbox(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	isProgress := false
+	var slotErrs []error
 	for _, head := range heads {
 		var answered bool
-		if strings.HasPrefix(head.Name, FormatSlotPrefix(w.Node)) {
+		isSlot := strings.HasPrefix(head.Name, FormatSlotPrefix(w.Node))
+		if isSlot {
 			answered, err = w.handleSlot(ctx, head)
 		} else {
 			answered, err = w.handle(ctx, head)
 		}
 		isProgress = isProgress || answered
+		if err != nil && isSlot && ctx.Err() == nil {
+			// One run's notice that cannot be served must not keep this node
+			// from the notices of other runs; its error is still reported.
+			slotErrs = append(slotErrs, err)
+			continue
+		}
 		if err != nil {
-			return isProgress, err
+			return isProgress, errors.Join(append(slotErrs, err)...)
 		}
 		if w.refusal != nil {
 			// The rest of the mailbox belongs to the process that owns the
@@ -629,10 +638,7 @@ func (w *Worker) inspectMailbox(ctx context.Context) (bool, error) {
 	}
 	compiledProgress, compiledErr := w.pollCompiledRuns(ctx)
 	isProgress = isProgress || compiledProgress
-	if compiledErr != nil {
-		return isProgress, compiledErr
-	}
-	return isProgress, nil
+	return isProgress, errors.Join(append(slotErrs, compiledErr)...)
 }
 
 // errPollExpired is a poll that reached its own deadline before the mailbox

@@ -532,3 +532,40 @@ func TestAResultCarryingOutputsReportsUnderTheTransferWindow(t *testing.T) {
 	assert.Equal(t, taskReportTimeout, (&Worker{TransferTimeout: time.Second}).resolveReportTimeout(true),
 		"a transfer window shorter than the report bound never shortens a report")
 }
+
+// TestOneUnservableNoticeDoesNotStarveTheOthers: a mailbox pass that cannot
+// serve one run's notice still serves the notices after it, and reports the
+// failure with theirs, so a leftover notice of an interrupted run cannot keep
+// a node from a new run's notice.
+func TestOneUnservableNoticeDoesNotStarveTheOthers(t *testing.T) {
+	worker, mailbox := newWorkerFixture(t, "", ChainTip{}, nil)
+	worker.Mailbox = slotCarrierMailbox{fakeMailbox: mailbox}
+	leftover, current := FormatSlotPrefix(worker.Node)+"leftover", FormatSlotPrefix(worker.Node)+"current"
+	mailbox.heads = []gitx.RemoteHead{{Name: leftover, OID: "a"}, {Name: current, OID: "b"}}
+	leftoverErr, currentErr := errors.New("the leftover notice cannot be served"), errors.New("the current notice was read")
+	mailbox.unreadable["inspect:"+leftover] = leftoverErr
+	mailbox.unreadable["inspect:"+current] = currentErr
+
+	_, err := worker.inspectMailbox(t.Context())
+
+	require.ErrorIs(t, err, leftoverErr)
+	require.ErrorIs(t, err, currentErr, "the notice after the unservable one was still read")
+}
+
+// slotCarrierMailbox is the fake mailbox with the dispatch-carrier methods a
+// node's slot handling asks for; a test that reaches them fails.
+type slotCarrierMailbox struct {
+	*fakeMailbox
+}
+
+func (slotCarrierMailbox) InspectChain(context.Context, gitx.RemoteHead) ([]ChainTip, error) {
+	return nil, errors.New("not reached")
+}
+
+func (slotCarrierMailbox) VerifyAssignmentCarriers(context.Context, string, int64) (*Assignment, error) {
+	return nil, errors.New("not reached")
+}
+
+func (slotCarrierMailbox) OpenCarriedAssignment(context.Context, string, int64) (*VerifiedCarriers, error) {
+	return nil, errors.New("not reached")
+}

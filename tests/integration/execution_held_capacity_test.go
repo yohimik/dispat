@@ -38,6 +38,9 @@ const (
 	heldCapacityWarningPoll     = 100 * time.Millisecond
 	heldCapacityWorkerIdle      = 120
 	heldCapacityLongBuildSuffix = " && sleep 600"
+	heldCapacityOtherMember     = "the run admitted this node as another member, so this node takes no task of it"
+	heldCapacityUnserved        = "the mailbox could not be served"
+	heldCapacityReleaseWait     = 60 * time.Second
 )
 
 // heldCapacityRig is one single-package release whose build runs on the
@@ -161,4 +164,41 @@ func TestExecutionKilledNodeNamesHeldCapacityUntilItsSlotFolderIsRemoved(t *test
 	require.Equal(t, executionNode, freed.nodesByPackage()["core"])
 	require.Equal(t, []string{"core@0.1.0"}, freed.repo.TagList())
 	require.NotContains(t, after.Stdout+after.Stderr, heldCapacityClaimWarning)
+}
+
+// TestExecutionRecoveredNodeServesTheNextReleaseFromTheSameCheckout: after
+// the guide's second recovery (stop the node, remove its node-state folder,
+// start it again), the node serves a new release started from the same
+// checkout and coordination repository as the run that waited for its held
+// slot. That run admitted the node under its old capacity authority, so the
+// node says once that it takes no task of it and serves the new run's notice
+// beside it instead of failing every poll on the old one.
+func TestExecutionRecoveredNodeServesTheNextReleaseFromTheSameCheckout(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	held := heldCapacityRig(t, true)
+	first := held.startWorker(executionWorkerConfig(held.mailbox), heldCapacityWorkerIdle)
+	heldCapacityKill(t, held, first)
+	require.NoError(t, os.RemoveAll(held.mailbox), "the held run's coordination repository is gone")
+
+	waited := heldCapacityRig(t, false)
+	restarted := startWorkerOver(t, waited, first.stateDir)
+	waiting := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL)
+	heldCapacityWarningLine(t, restarted)
+	waiting.Signal(syscall.SIGINT)
+	require.NotZero(t, waiting.Wait().Code, "the run that waited for the held slot was interrupted")
+	stopAll(t, []*executionWorker{restarted})
+
+	removeNodeSlots(t, first.stateDir, executionNode)
+	recovered := startWorkerOver(t, waited, first.stateDir)
+	res := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL).
+		WaitFor(heldCapacityReleaseWait)
+	after := stopAll(t, []*executionWorker{recovered})[0]
+	node := after.Stdout + after.Stderr
+
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnode:\n%s", res.Stdout, res.Stderr, node)
+	require.Equal(t, []string{"core@0.1.0"}, waited.repo.TagList())
+	require.Equal(t, executionNode, waited.nodesByPackage()["core"])
+	require.Equal(t, 1, strings.Count(node, heldCapacityOtherMember),
+		"the interrupted run is set aside once:\n%s", node)
+	require.NotContains(t, node, heldCapacityUnserved, "no poll failed on the interrupted run's notice")
 }

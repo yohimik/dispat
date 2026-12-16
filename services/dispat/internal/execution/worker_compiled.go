@@ -314,7 +314,7 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 		if run.member.AuthorityID != w.Report.AuthorityID ||
 			run.member.Capacity != w.Report.Capacity ||
 			run.member.Platform != w.Report.OS+nodePlatformSeparator+w.Report.Arch {
-			return compiledNoSelectionProgress, fmt.Errorf(compiledNoticeIdentityError)
+			return compiledNoSelectionProgress, w.skipRunAdmittedAsAnotherNode(notice, head.Name, run.member)
 		}
 		if err := run.openFrontier(w.Node); err != nil {
 			return compiledNoSelectionProgress, err
