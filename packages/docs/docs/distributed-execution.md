@@ -394,6 +394,30 @@ Ready work waits for a compatible free slot. A still-inert worker-only task with
 the admission deadline ends with a signed no-claim outcome. That outcome is distinct from a command result, and
 unrelated ready work continues while the task waits.
 
+### When a claim is refused
+
+A node proposes a task bound to the position of the signed feed it last read. The orchestrator refuses the proposal
+with `stale-epoch` only when something the claim depends on changed after that position:
+
+- another claim, preparation event, cancellation or decision for the same task;
+- a membership change of the proposing node: it joined again, drained or changed capacity;
+- a run-level event, such as the run stopping.
+
+Another node's claim of another task, the end of an unrelated task, or a preparation event for another task does not
+refuse it. Two nodes that read the feed at the same moment both get their tasks on their first proposal. Capacity and
+run budgets are still charged one claim at a time against the current state: with room for one more claim, the
+second proposal is refused with `capacity`, and that refusal is recorded on the signed ledger. A refused node reads
+the newer events and proposes again.
+
+The orchestrator's debug log says how it decided. `claim admitted at a later ledger head: nothing it depends on
+changed` names the position the node read (`boundSequence`) and the current one (`headSequence`). `claim refused as
+stale: something it depends on changed after its ledger position` names the `dependency`: `task`, `membership`, `run`
+or `ledger-position`. A proposal bound to a position from before the orchestrator last started is always refused as
+stale.
+
+This rule is part of coordination protocol 5. In a run started by an earlier dispat, which signs protocol 3 or 4, the
+orchestrator refuses every proposal that is not bound to the current position, as before.
+
 ### Input identity in interpretation
 
 In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state: it snapshots its
@@ -417,11 +441,13 @@ A node that plans a run and does not reproduce the signed graph logs `the run is
 plan differs from the signed graph` once, with the run and both digests, and takes no task in that run. It does not
 plan the run again on later polls.
 
-Interpretation runs sign protocol 4 in their bootstrap; compilation and hybrid runs sign 3, as before. A choreographer
-of an earlier dispat reads a protocol 4 run as unreadable and never answers its preflight, so the orchestrator refuses
-the run with `E225`: `choreographer <node> does not implement interpretation coordination protocol 4`. Upgrade every
-node before you run interpretation. A run started by an earlier dispat keeps the protocol its bootstrap names when a
-newer dispat resumes it; a run started by this dispat cannot be resumed by an earlier one.
+Every run signs coordination protocol 5 in its bootstrap, in all three modes. It carries the claim rule of
+[When a claim is refused](#when-a-claim-is-refused) and, in interpretation, the pinned input identity above, which
+protocol 4 introduced. A choreographer of an earlier dispat reads a protocol 5 run as unreadable and never answers its
+preflight, so the orchestrator refuses the run with `E225`: `choreographer <node> does not implement coordination
+protocol 5`. Upgrade every node before you run. A run started by an earlier dispat keeps the protocol its bootstrap
+names when a newer dispat resumes or retires it; a run started by this dispat cannot be resumed or retired by an
+earlier one.
 
 ## Build outputs as inputs
 
@@ -713,6 +739,11 @@ release that started it, before you upgrade:
    signing secret. It retires the earlier run first, then runs that command's own work as usual.
 2. Upgrade every node, then continue with the new release.
 
+The reverse also holds. An earlier release asked to retire a sealed run that this release started refuses it before it
+starts anything, with `execution: retained release bootstrap is not authentic` (or `retained sweep`) and `the message
+was rejected (unreadable)`, because it does not implement protocol 5. Run the command again with this release's
+binary: it retires the run, then does its own work.
+
 If the orchestrator has already been upgraded, install the previous release on it with
 `dispat self-update --release <previous version>`, run step 1, and update again. Do not remove the run's journal or
 its coordination refs to get past the refusal: they are what proves which publications and records the sealed run
@@ -862,7 +893,7 @@ authority, data integrity and cleanup problems.
 
 | Code   | Category                    | Means                                                                            |
 |--------|-----------------------------|----------------------------------------------------------------------------------|
-| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a capacity that is not one, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement interpretation coordination protocol 4, or a node whose own plan of an interpretation run differs from the signed graph |
+| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a capacity that is not one, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement the run's coordination protocol (5), or a node whose own plan of an interpretation run differs from the signed graph |
 | `E226` | `execution-authority`       | work refused because of who asked: a release or a distributed sweep initiated on a worker or under a task's authority, a `--choreographer` link stated there, a claim that is not authentically this run's, or a write the task's authority does not extend to |
 | `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes; it fails one prerequisite and blocks that prerequisite's consumers. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
 | `E234` | `io-integrity`              | with `overlapPublications`, a build input of a published package changed while its publish command ran beside another, or afterwards while that one still ran; the package is published and recorded, and the run fails |

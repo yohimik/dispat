@@ -43,7 +43,7 @@ descriptor per executable logical task before work starts. With `interpretation`
 derives the same plan and graph from the pinned input, verifies their digests, then proposes locally ready work.
 In a graph with no first-node-only task, such as any sweep, each node also derives every task's source state from
 the pinned snapshots, and the first node refuses a claim whose derived inputs differ (`E227`). Every node must run a
-dispat that implements interpretation protocol 4. See
+dispat that implements coordination protocol 5. See
 [input identity in interpretation](../distributed-execution.md#input-identity-in-interpretation). The first node validates each exact proposal and alone advances canonical task, ledger and release refs. A worker
 must confirm its own signed pending branch before command effects. In `hybrid`, nodes pick up compiled nonpush
 commands, while the first node evaluates native preparation, publication and recording policy after their exact
