@@ -4896,9 +4896,14 @@ runs (§28.2), and such a task waits on no record unit, so no wait cycle forms. 
 where one owner's publication commands overlap. This argument, and the term `O'` of clause 1, assume one protocol
 that meets it: the lanes are held exclusively across the publication's preparing writes and across `rec_p`, and
 across the revalidation and command of `publish` exclusively, or shared where the commands overlap, a shared span
-following the preparing writes by a downgrade that admits no writer. A holder of a shared lane waits on nothing but
-its own command, and a holder of an exclusive lane on no other task, so re-taking the lane for `rec_p` forms no wait
-cycle. Under this protocol a publication with a preparing write overlaps no other publication that has one. Its builds can
+following the preparing writes by a downgrade that admits no writer. After its command a publication takes the lane
+exclusively again for the revalidation of §28.6, which is granted ahead of every waiting record and preparation and
+only once no shared holder that overlapped it remains; while such a revalidation waits, no shared hold is granted,
+and a publication that has revalidated yields the lane to every other waiting revalidation before its record. A
+holder of a shared lane waits on nothing but its own command, a publication whose command has ended waits only for
+commands to end and for other revalidations, which wait for nothing else, and a holder of an exclusive lane waits on
+no other task, so re-taking the lane for the revalidation and for `rec_p` forms no wait cycle. Under this protocol a
+publication with a preparing write overlaps no other publication that has one. Its builds can
 run meanwhile (§28.6), and so can its other stages, since §28.6 serializes only the writes of publication and the
 records.
 
@@ -6390,7 +6395,13 @@ capacities, the owner's publications and records end at `max(p_i) + sum(r_i)`, s
 command of the owner. A smaller budget or recording capacity can only lengthen this: with a recording capacity of
 1 no two record units overlap and the owner's whole `sum(p_i + r_i)` is serial, and with commands of 2, records of
 1 and three publications, a budget of 2 ends at 7, above the owner term 6 (vector 19c). With preparing writes the
-lane of *Records and capacity* runs their publications one at a time, as the term `O'` of clause 1 states.
+lane of *Records and capacity* runs their publications one at a time, as the term `O'` of clause 1 states. §28.6's
+order lengthens some schedules further: no command of the owner starts while a revalidation waits, so under a budget
+below the number of publications a slot freed by an ended command is not refilled until every command that
+overlapped it has ended, and the `sum(p_i) / m_p` term is not approached by refilling. `O` and `O'` remain lower
+bounds. Commands of 1, 2 and 1, records of 1 and a budget of 2 end at 6 under that order, where 5 = `O` is reachable
+without it (vector 19e). An implementation that holds a publication's budget slot until its record ends, as the
+dispat engine does, ends at 6 there with or without that order.
 
 These durations assume that a consumer's version frame is speculative where §19.2a lets it be. A frame that waits
 for its provider's record puts that consumer under `publish` for this computation, whatever its declared relation.
@@ -11165,14 +11176,24 @@ overlap within the run's publish budget where two conditions hold. First, no wri
 falls between a command's own revalidation and the end of that command. This guarantees only that no such write
 changes a package's inputs while its command runs; it does not keep an arbitrary command out of other packages'
 files, and the engine trusts a command to write only its own package. Second, the package's relevant inputs outside
-its own folder and outside the folders of the publications whose commands overlapped it are revalidated after its
-command, and a change there is an `io-integrity` failure. That revalidation runs once every command that overlapped
-it has ended, and before the owner's next write that belongs to publication, its own record included, and before
-the owner's next command starts; where several publications that overlapped wait for their revalidations, all of
-them run before any of those writes. So it sees a stray write by another overlapping command however late it lands,
-and no legitimate serialized write or later command of the owner; a write one command makes inside another
-overlapping package's folder is not detected. The publication so reported stays published and recorded: under
-§19.3 it counts as published and blocks no consumer, the run fails, and a later publication of another package
+its own folder and outside the folders of the publications that overlapped it are revalidated after its command,
+and a change there is an `io-integrity` failure. Two publications overlap where the span of one, from its
+revalidation before its command to the end of that command, meets the span of the other: a command that runs at
+any time between a publication's revalidation before its command and the end of that command overlaps it. That
+revalidation runs once every publication that overlapped it has ended its command, and before the owner's next
+write that belongs to publication, its own record included, and before the owner's next command starts; where
+several publications that overlapped wait for their revalidations, all of them run before any of those writes. So
+it sees a stray write by another overlapping command however late it lands, and no write that belongs to
+publication and no command that does not overlap it; a write one command makes inside another overlapping
+package's folder is not detected. No command of the owner starts while such a revalidation waits, so under a
+publish budget below the number of publications a slot that an ended command frees is not refilled until every
+command that overlapped it has ended (§13.11). Writes that do not belong to publication are not ordered against a
+command or its revalidations: a version frame's manifest write, the restoration of a blocked package's folder
+(§19.2a) and a stage that writes the shared checkout can land while a command runs or between a revalidation and
+its command. A revalidation reports such a write only where it changes that package's relevant inputs, and the run
+then fails closed, also where the write was legitimate. The publication so reported stays published and recorded:
+under §19.3 it counts as published and blocks no consumer, the run fails at its end while publications it does not
+affect still run, and a later publication of another package
 whose relevant inputs the write changed is withheld by its revalidation before its command (§27.2, §28.3). The first
 condition is normative for the installation of admitted output sets as for every other such write; the lane of
 §13.11 *Records and capacity*, with its downgrade, is one protocol that meets it. A fleet keeps the serialization of
@@ -11337,13 +11358,6 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     as in 19a. An implementation that revalidates as soon as the first command ends misses the write and fails
     conformance.
 
-    **19e.** Three publications A, B and C of one owner, no preparing writes: A's and B's commands overlap, A's
-    ends first, and C is ready then. C's command does not start, and B's record does not run, before A's
-    revalidation, which waits for B's command to end. C's command then overlaps nothing of A, so a write C makes
-    inside its own folder, a relevant input of A, is never reported against A; B's record and hooks, which follow A's
-    revalidation, are not either. An implementation that runs A's revalidation after C's command started or after
-    B's record, and reports such a write as an `io-integrity` failure of A, fails conformance.
-
     **19c.** Three publications of one owner with no preparing write, commands of 2 and records of 1, all ready at
     once: with a publish budget of 3, and either no reserved recording capacity or one of at least 3, they end at 5,
     against 9 serialized whole; with a budget of 2 they end at 7, above the owner term 6 of §13.11. Where record
@@ -11357,6 +11371,16 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     lane of §13.11 the second's installation waits for the first's command to end, so the two commands do not
     overlap; an implementation that installs both output sets before either revalidation and then overlaps the two
     commands also conforms.
+
+    **19e.** Three publications A, B and C of one owner, no preparing writes, C a member of A's shared version
+    group but no provider of A, so that C's folder is among A's relevant inputs (`relevantPackages`, §27.2) while
+    §19.2 does not order C's publication before A's. A's and B's commands overlap, A's ends first, and C is ready
+    then. C's command does not start, and B's record does not run, before A's revalidation, which waits for B's
+    command to end. C's command then overlaps nothing of A, so a write C makes inside its own folder is never
+    reported against A; B's record and hooks, which follow A's revalidation, are not either. An implementation that
+    runs A's revalidation after C's command started or after B's record, and reports such a write as an
+    `io-integrity` failure of A, fails conformance. The order has a cost: with commands of 1 for A, 2 for B and 1
+    for C, records of 1 and a publish budget of 2, C starts at 2, not at 1, and the three end at 6, not at 5.
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.
