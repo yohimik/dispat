@@ -58,7 +58,9 @@ More workers help only while more builds are ready than there are slots. Three f
   build waits for in its provider decides that width; see
   [the provider relation](../configuration/spaces.md#the-provider-relation).
 - Publications of one repository run one after another. Workers shorten the build part of a release, and the sum of
-  the publish durations stays.
+  the publish durations stays. With
+  [`execution.overlapPublications`](../configuration/execution.md#overlappublications) the publish commands may
+  overlap, and the hooks and records of the repository still add up one after another.
 
 Use `dispat status` to inspect a typical release plan. Size the pool for the builds that can run at the same time;
 workers beyond that point will wait idle.

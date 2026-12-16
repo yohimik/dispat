@@ -186,7 +186,10 @@ direct Git commits and release-tag writes in build or hook scripts: a relevant u
 `E330` before publication. A native record step can advance the owner when it exports the exact full lowercase 40- or
 64-hex package commit. The outer release shares an admitted pin with already-running nested commands through private
 coordination bound to that run and removes it afterwards; this does not become a durable baseline or release ledger.
-Packages in one repository publish and record in a deterministic order; repositories can still publish concurrently.
+In a fleet, packages in one repository publish and record in a deterministic order; repositories can still publish
+concurrently. A distributed single history publishes the same way unless `execution.overlapPublications` lets its
+publish commands overlap; its hooks and records then still run one at a time, and a command that changes another
+package's build input fails the run with `E234` after both are recorded.
 These checks observe drift at the validation points but cannot exclude arbitrary external Git writers after the final
 check.
 For `--since <control-revision>`, verify that the command projects that revision's gitlinks into one source range per

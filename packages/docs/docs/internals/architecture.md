@@ -494,8 +494,12 @@ as a delegated one, outputs included. And the login gate is the seam's one excep
 publishes on the orchestrator, so nothing about a login ever travels.
 
 Publication is serialized per repository whenever nodes are configured, by setting the publish group a single history
-would otherwise not need. The lock, the plan, the tags and the records stay where they were, on the machine the
-release was started on.
+would otherwise not need. The group is a chain of whole publish tasks in the compiled graph. With
+`execution.overlapPublications` on a single history, the chain leaves the graph and the group becomes a reader-writer
+lane held by the executor: output installation, hooks and records take it exclusively, and each package's check and
+publish command take it shared, so commands overlap and nothing writes between a check and its command. The pinned
+invocation carries the setting, so every node compiles the same graph. The lock, the plan, the tags and the records
+stay where they were, on the machine the release was started on.
 
 `dispat run` reaches the same coordinator from the package sweep rather than from the executor. With worker links the
 task a sweep's `packageWork` hands back asks the coordinator to place it, as a frame of the kind `run` with the script's

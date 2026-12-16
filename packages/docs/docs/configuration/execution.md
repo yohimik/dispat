@@ -9,6 +9,7 @@ execution:
   concurrency: 2
   maxAttempts: 1
   retryAfterUncertainAttempt: false
+  overlapPublications: false
   name: orchestrator
   endpoint: git@github.com:acme/project.git
   secretEnv: DISPAT_EXECUTION_SECRET
@@ -69,6 +70,7 @@ a transported checkout is never read for authority either.
 | `concurrency` | int                         | `1`               | How many claimed command tasks this node runs at once, across runs. Must be at least 1.              |
 | `maxAttempts` | int | `1` | Maximum accepted pickups per delegated logical task in every mode, counting the first, from 1 through 64. |
 | `retryAfterUncertainAttempt` | boolean | `false` | Assert that delegated commands can safely repeat after an attempt whose external effects are uncertain. |
+| `overlapPublications` | boolean | `false` | Let the publication commands of one repository run at once on the orchestrator, while hooks and records stay serial. |
 | `name`        | string                      | none              | This node's identity when it serves tasks. Required by `dispat choreographer`.                               |
 | `endpoint`    | string                      | the release remote | The repository this node reads work from and writes its own pickup branches to when it serves tasks. Without it, `dispat choreographer` uses the release remote of the checkout it runs in. |
 | `secretEnv`   | string                      | none              | The name of the environment variable holding the shared signing secret. Required with `choreographers`, and required by `dispat choreographer`. |
@@ -99,6 +101,52 @@ bounded reply grace and recorded contact loss. The old physical pickup remains c
 finality. A late old result cannot
 replace the first verified winner. Do not enable this for a publish or build script that can make an unverified,
 non-idempotent external change.
+
+### `overlapPublications`
+
+With `overlapPublications: true`, a distributed release of one repository may run the publish commands of several
+packages at the same time on the orchestrator. Without it, each package's publication, from its `beforePublish` hook
+to its release record, finishes before the next package's starts.
+
+```yaml
+execution:
+  concurrency: 4
+  overlapPublications: true
+  secretEnv: DISPAT_EXECUTION_SECRET
+  choreographers:
+    - name: build-a
+```
+
+What still runs one at a time within the repository:
+
+- installing a package's admitted build outputs before its publication;
+- the space login, `beforePublish` and `postPublish` hooks;
+- each release record: the receipt or tag, the changelog file, the GitHub release.
+
+None of these runs while any publish command of the repository runs. Each publish command starts only after its own
+check that the run still holds the release lock and that its build inputs are unchanged. A record waiting to be
+written stops new commands from starting until it is written.
+
+How many commands run at once is bounded by the publish budget, the second value of the root
+[`concurrency`](./README.md#top-level-options), and by this node's own `concurrency`. With the default node
+capacity of `1` nothing overlaps. A package whose publication first installs outputs (it declares `buildOutputs`)
+or runs a `beforePublish` hook still holds the repository alone until its check is done, so packages with neither
+gain the most.
+
+When it is on, a publish command must write only inside its own package folder and its temporary space. dispat
+cannot enforce that. After a command that ran beside others, dispat checks again that the files the package was built
+from are unchanged, outside the folders of the packages whose commands overlapped it. A change there is `E234`: the
+package is published and recorded, and the run fails. A change one command makes inside another overlapping
+package's folder cannot be told apart from that package's own and is not detected.
+
+It is off by default because it changes what a publish command may assume: with it off, no other publish command of
+the repository runs beside it. Turn it on only when every publish command of the repository, including the ones a
+tool runs for you, keeps to its own package folder.
+
+The key is read on the orchestrator. A choreographer takes the orchestrator's value from the signed run, and an
+older dispat that does not know the key refuses the run before any effect. It has no effect on a release without
+choreographers, which runs its publications without a lane, or on a fleet, whose repositories keep each package's
+publication and records together.
 
 ### `maxAttempts`
 
