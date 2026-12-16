@@ -14,6 +14,7 @@ package release
 // relation answers from its own branch.
 
 import (
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -21,6 +22,17 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/graph"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+)
+
+const (
+	pickupReadsPlannedVersion    = true
+	pickupProviderFailedState    = true
+	pickupPublishRelationReason  = "the provider's relation is publish, so this package's build reads its publication"
+	pickupBlockingRelationReason = "the provider's relation is blocking, so its failure blocks this package"
+	pickupSoleCauseReason        = "every cause of this package is what the provider owes it, so its failure blocks this package"
+	pickupOwnCauseReason         = "this package has a cause of its own and proceeds past a failed provider"
+	speculativeBuildSkipFormat   = "%s; this package had already built over %s's planned version (§19.2a), and nothing it built is published"
+	speculativeVersionSkipFormat = "%s; this package's version stage had already read %s's planned version (§19.2a), and nothing it prepared is published"
 )
 
 // resolveFirstTaskWaits answers which of a changed provider's tasks a
@@ -470,11 +482,12 @@ func hasIndependentOutcomeCause(rel *plan.Release, changed map[string]bool) bool
 	return false
 }
 
-// versionPickupProviders is the changed portion of a release's declared
-// version pickups. These providers must settle before a version frame that
-// consumes pickups starts, so the frame writes their actual published state
-// once rather than a speculative planned state it may have to undo later.
-func versionPickupProviders(rel *plan.Release, changed map[string]bool) []string {
+// waitingPickupProviders is the changed portion of a release's declared
+// version pickups that its version frame waits for: every one the frame may
+// not read speculatively. These providers settle before the frame starts, so
+// the frame writes their published state once rather than a planned state it
+// would have to undo for a consumer that proceeds past a failed provider.
+func waitingPickupProviders(rel *plan.Release, changed map[string]bool, speculation pickupSpeculation) []string {
 	space := rel.Pkg.Space
 	if len(rel.Updates) == 0 || (space.AutoVersion == nil && len(space.BeforeVersionScript) == 0 &&
 		len(space.VersionScript) == 0 && len(space.PostVersionScript) == 0) {
@@ -487,10 +500,73 @@ func versionPickupProviders(rel *plan.Release, changed map[string]bool) []string
 			continue
 		}
 		seen[update.Name] = true
+		if speculation.IsSpeculative(rel.Pkg.Name, update.Name) {
+			continue
+		}
 		providers = append(providers, update.Name)
 	}
 	sort.Strings(providers)
 	return providers
+}
+
+// pickupSpeculation decides whether a consumer's version frame may read a
+// changed provider's planned version before that provider's record (§19.2a,
+// "Failure is §19.3's"). It may exactly where the provider's failure would
+// block the consumer under §19.3 anyway: the provider's relation is not
+// `publish`, and either it is blocking or the consumer has no cause of its own
+// outside what the provider owes it. Then a provider that fails, is skipped or
+// has an incomplete record blocks the consumer (W194) before its publish, and
+// nothing built over the planned version ships, so no rebuild is ever needed.
+// A consumer with a cause of its own proceeds past a failed provider, so its
+// frame must have read the settled state and keeps the wait.
+//
+// The answer is a function of the plan and the resolved configuration alone,
+// so the local executor, the preflight compiler and every interpreting peer
+// derive the same graph and the same digest from it.
+type pickupSpeculation struct {
+	plan *plan.Plan
+}
+
+// pickupReadiness is one consumer and provider pair's answer, with the reason
+// the debug log gives for it.
+type pickupReadiness struct {
+	isSpeculative bool
+	reason        string
+}
+
+func newPickupSpeculation(p *plan.Plan) pickupSpeculation {
+	return pickupSpeculation{plan: p}
+}
+
+// IsSpeculative reports whether the consumer's version frame may start before
+// the provider's record.
+func (s pickupSpeculation) IsSpeculative(consumer, provider string) bool {
+	return s.resolve(consumer, provider).isSpeculative
+}
+
+func (s pickupSpeculation) resolve(consumer, provider string) pickupReadiness {
+	relation := s.plan.Releases[provider].Pkg.Space.ProviderRelation
+	if relation.IsBuildWaitingPublish() {
+		return pickupReadiness{reason: pickupPublishRelationReason}
+	}
+	if relation.IsBlocking && s.isBlockingProviderOf(consumer, provider) {
+		return pickupReadiness{isSpeculative: pickupReadsPlannedVersion, reason: pickupBlockingRelationReason}
+	}
+	if !hasCauseOfItsOwn(s.plan.Releases[consumer], map[string]bool{provider: pickupProviderFailedState}) {
+		return pickupReadiness{isSpeculative: pickupReadsPlannedVersion, reason: pickupSoleCauseReason}
+	}
+	return pickupReadiness{reason: pickupOwnCauseReason}
+}
+
+// isBlockingProviderOf answers whether §19.3 reads the provider's blocking
+// relation for this consumer: the selected blocking edges, or every direct
+// provider where the plan selects none, as compilePackagePolicy reads them.
+func (s pickupSpeculation) isBlockingProviderOf(consumer, provider string) bool {
+	direct := s.plan.BlockingProviders[consumer]
+	if s.plan.BlockingProviders == nil {
+		direct = s.plan.Providers[consumer]
+	}
+	return slices.Contains(direct, provider)
 }
 
 // stageReach lists the changed providers a consumer reaches over the
@@ -611,4 +687,16 @@ func formatEmbeddedSkipReason(blocker string) string {
 	return "provider " + blocker +
 		" failed or was skipped after this package's build had already embedded its planned version; " +
 		"rerun the release to rebuild against what the provider actually published"
+}
+
+// formatSpeculativeSkipReason adds to a §19.3 skip reason that the package had
+// already started over the failed provider's planned version: its version
+// frame was speculative (§19.2a). Without it an operator reading W194 sees a
+// version stage, and perhaps a build, that ran for a package nothing of which
+// was published, and cannot tell why.
+func formatSpeculativeSkipReason(reason, provider string, isBuilt bool) string {
+	if isBuilt {
+		return fmt.Sprintf(speculativeBuildSkipFormat, reason, provider)
+	}
+	return fmt.Sprintf(speculativeVersionSkipFormat, reason, provider)
 }

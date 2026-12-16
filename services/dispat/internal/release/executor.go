@@ -729,13 +729,14 @@ func (e *Executor) buildTaskGraph(p *plan.Plan, changed map[string]bool,
 	if blockingGaps != nil {
 		blockingGaps.addPassThroughs(sched)
 	}
+	speculation := newPickupSpeculation(p)
 	for _, name := range names {
 		sp := plans[name]
 		sp.addEdges(sched)
 		first := sp.readinessTargets()
 		versionTask := task{name, taskVersion, ""}
 		if _, hasVersionTask := sp.byTask[versionTask]; hasVersionTask {
-			for _, prov := range versionPickupProviders(p.Releases[name], changed) {
+			for _, prov := range waitingPickupProviders(p.Releases[name], changed, speculation) {
 				sched.AddEdge(plans[prov].recording, versionTask)
 			}
 		}
@@ -1834,6 +1835,9 @@ func (r *run) settleAdmission(ctx context.Context, tc *taskCtx, res *Result) adm
 		reason := formatSkipReason(blocker,
 			r.plan.Releases[blocker].Pkg.Space.ProviderRelation,
 			r.results[blocker].RecordBlocked)
+		if read := r.resolveDeadPickups(t.pkg); len(read) > 0 {
+			reason = formatSpeculativeSkipReason(reason, read[0], r.builtPackages[t.pkg])
+		}
 		return r.markBlocked(tc, res, blocker, reason)
 	}
 	// A consumer proceeding past a provider that died after its version stage
@@ -1982,6 +1986,31 @@ func (tc *taskCtx) recordReconciliation(frame stage) {
 		if len(frame.commands) > 0 {
 			tc.results[tc.t.pkg].IsSyncLockRun = true
 		}
+	}
+}
+
+// logPickupReadiness tells, at debug, how this version frame meets each
+// changed provider whose version it writes: before that provider's record,
+// over its planned version, or after the record it waited for, and why.
+func (tc *taskCtx) logPickupReadiness(frame stage) {
+	if frame.native == nil && len(frame.commands) == 0 {
+		return
+	}
+	speculation := newPickupSpeculation(tc.plan)
+	for _, update := range tc.updates {
+		if _, isReleasing := tc.results[update.Package]; !isReleasing || update.Package == tc.t.pkg {
+			continue
+		}
+		readiness := speculation.resolve(tc.t.pkg, update.Package)
+		event := tc.log.Debug().Str("provider", update.Package).
+			Str("relation", string(tc.plan.Releases[update.Package].Pkg.Space.ProviderRelation.Build)).
+			Str("reason", readiness.reason)
+		if readiness.isSpeculative {
+			event.Str("plannedVersion", update.NewVersion).
+				Msg("version frame starts over the provider's planned version, before its record")
+			continue
+		}
+		event.Msg("version frame waited for the provider's record")
 	}
 }
 
@@ -2306,6 +2335,9 @@ func (r *run) execute(ctx context.Context, t task) {
 
 	frame := tc.stageFor()
 	tc.recordReconciliation(frame)
+	if t.kind == taskVersion {
+		tc.logPickupReadiness(frame)
+	}
 	if frame.native != nil || len(frame.before)+len(frame.commands)+len(frame.after) > 0 {
 		r.touch(t.pkg)
 	}

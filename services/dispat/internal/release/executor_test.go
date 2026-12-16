@@ -801,30 +801,12 @@ func TestRunVersionTaskOrderingAndEnv(t *testing.T) {
 		"empty (not unset) when nothing was updated")
 }
 
-func TestRunVersionPickupWaitsForProviderRecordWithoutBuildWaitPublish(t *testing.T) {
-	// The build relation is still build, while the version frame that picks up
-	// a provider's version waits for its actual publication outcome.
-	p := mkPlan(planSpec{Deps: map[string][]string{"b": {"a"}}, Names: []string{"a", "b"}})
-	p.Releases["b"].Pkg.Space.VersionScript = []string{"version"}
-	r := &fakeRunner{}
-	res := newExecutor(execSpec{Runner: r, Tagger: &fakeTagger{}, Changelog: &fakeChangelog{}, Build: 4, Publish: 4}).Run(context.Background(), p)
-
-	require.Equal(t, StatusPublished, res["b"].Status, "%v", res["b"].Err)
-	require.NotEqual(t, -1, r.indexOf("version b"))
-	assert.Less(t, r.indexOf("publish a"), r.indexOf("version b"),
-		"the version script reads an actual published provider version")
-	assert.Less(t, r.indexOf("build a"), r.indexOf("build b"),
-		"the consumer's build waits for the provider's build")
-	assert.Less(t, r.indexOf("version b"), r.indexOf("build b"),
-		"version runs before the consumer's build")
-	// The consumer's publish still waits for the provider's publish.
-	assert.Less(t, r.indexOf("publish a"), r.indexOf("publish b"))
-}
-
-func TestRunVersionWaitsForProviderOutcomeBeforePickup(t *testing.T) {
-	// A version script that would write a provider's planned version waits for
-	// that provider's outcome. A failed provider leaves no version to pick up,
-	// and the consumer with no cause of its own is skipped without running it.
+func TestRunSpeculativeVersionFrameNeverPublishesPastAFailedProvider(t *testing.T) {
+	// The version frame of a consumer with no cause of its own may read the
+	// provider's planned version before its outcome (§19.2a). A provider that
+	// fails then blocks the consumer before anything of it is built or
+	// published (TestRunVersionPickupSpeculatesWhenProviderFailureBlocksConsumer
+	// covers the order on success).
 	p := mkPlan(planSpec{Deps: map[string][]string{"b": {"a"}}, Names: []string{"a", "b"}})
 	p.Releases["b"].Pkg.Space.VersionScript = []string{"version"}
 	r := &fakeRunner{fail: map[string]bool{"build a": true}}
@@ -832,8 +814,8 @@ func TestRunVersionWaitsForProviderOutcomeBeforePickup(t *testing.T) {
 
 	require.Equal(t, StatusFailed, res["a"].Status)
 	require.Equal(t, StatusSkipped, res["b"].Status)
-	assert.Equal(t, -1, r.indexOf("version b"), "the version stage never reads a failed provider's planned version")
-	assert.Equal(t, -1, r.indexOf("build b"))
+	assert.Equal(t, -1, r.indexOf("build b"), "the consumer's build waits for the provider's build")
+	assert.Equal(t, -1, r.indexOf("publish b"))
 }
 
 func TestRunVersionScriptFailureFailsPackage(t *testing.T) {

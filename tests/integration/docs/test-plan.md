@@ -140,7 +140,10 @@ integration suite itself.
     relaxed relation releases it; that the key folds through the ordinary ladder and a level stating it replaces the
     whole relation; that the object's rules are load-time rules on every level that carries the key; and that build
     order is taken over the whole dependency graph, so a provider reached through a package with nothing to release
-    still builds first.
+    still builds first. `speculative_release_test.go` proves the version frame's half of the first question: a consumer
+    in the plan only through the provider versions and builds over the provider's planned version while the provider
+    publishes, because the provider's failure blocks it anyway, and every way the provider can fail leaves nothing of
+    that consumer published, recorded or pushed.
 
 62. **The stages a flow orders and defines** (`flow_stages_test.go`): every release has a version stage and a build,
     and a flow may add optional built-in stages and its own. A stage entry written as an object places its stage with
@@ -497,6 +500,7 @@ tests/integration/
   execution_faults_test.go  goal 57 (the git invocations a dispatch and a report are made of, failed one at a time)
   execution_recovery_test.go goal 57 (the two clocks a delegated task lives under, and the branches a node is asked to ignore)
   stage_relation_test.go    goal 60 (what a consumer waits for, and what a failed provider does to it)
+  speculative_release_test.go  goal 60 (a consumer versioned and built over a provider's planned version)
   flow_stages_test.go       goal 62 (the stages a flow orders and defines, and what is recorded when there is no publish)
 
   configuration
@@ -1168,7 +1172,7 @@ bootstrap ancestry to restore the return endpoint and TLS pin; a different ambie
 | `TestExecutionLocalParallelStagesHaveIsolatedOutputs` | Two unordered stages placed on the orchestrator run concurrently in distinct private source checkouts, each sees the tracked seed and its build predecessor's output but not its peer's output, and the local publisher sees both verified output sets together. |
 | `TestExecutionLocalPublishKeepsReleaseStepAuthority` | A local publish stays in the authoritative checkout: nested `dispat changelog` and `dispat commit --tag --push` put the tag on the source and its remote, and the outer release recognizes that nested tag with W223. |
 
-### Goal 60: the provider relation (`stage_relation_test.go`, `execution_prepare_test.go`)
+### Goal 60: the provider relation (`stage_relation_test.go`, `speculative_release_test.go`, `execution_prepare_test.go`)
 
 | Test | Claim proven |
 |------|--------------|
@@ -1180,6 +1184,16 @@ bootstrap ancestry to restore the return endpoint and TLS pin; a different ambie
 | `TestStageRelationConfigRefusals` | An object with no `build`, an unknown or wrongly cased wait, an unknown key, a blocking rule that is not a boolean and `{build: publish, isBlocking: false}` each exit 1 naming `isBuildWaitingPublish` and tag nothing, at the root file, a space entry, a package entry, a space folder's own file and a package folder's own file alike. |
 | `tests/integration/execution_prepare_test.go::TestStageRelationNoneCarriesNoBuildOutputs` | A relation saying a consumer's build reads nothing the provider builds is a declaration the distributed transport obeys: on two nodes the two builds run at once, proven with a gate file the provider's build waits on rather than with a sleep, the consumer's task checkout never holds the provider's declared output folder, the run succeeds and the consumer still publishes only after the provider published. |
 | `tests/integration/execution_prepare_test.go::TestStageRelationNoneNeedsNoPreparation` | A provider reached only across a `none` relation is a provider nothing has to build: a run whose only pending work sits behind one prepares nothing at all, reports no prepared provider, never runs the provider's build anywhere and still releases the consumer. |
+| `TestReleaseSpeculativeConsumerBuildsBeforeProviderPublishes` | Under `build` and under `none`, two consumers in the plan only through the provider's propagation build before the provider's publication frame has passed its gate, proven with a gate file the provider's `beforePublish` waits on until a consumer build has created it; each consumer still publishes after the provider's publication ended, every package is tagged on the remote, and each manifest names the version the provider published. |
+| `TestReleaseSpeculativeConsumerBlockedWhenProviderPublishFails` | The provider's `beforePublish` fails after both consumers built over its planned version: each consumer gets `W194` whose reason says it had already built over the provider's planned version, nothing of it is uploaded, tagged or pushed, the pushed branch and the working tree keep its original range (in release-commit mode by the run-owned restore, in tag-only mode by `revertOnFail`), an unrelated package still ships, and the next run releases the provider and both consumers once each. |
+| `TestReleaseSpeculativeConsumerBlockedWhenProviderRecordFails` | The provider publishes but the remote refuses its tag: it stays published with one upload, and both consumers, which versioned over its planned version, are blocked with `W194` naming its incomplete records, with no upload and no pushed tag. |
+| `TestReleaseSpeculativeSiblingShipsWhenTheOtherConsumerFails` | Two consumers speculate on one provider and one fails its own build: the provider and the other consumer are still uploaded and tagged, and the survivor gets no `W194`. |
+| `TestReleaseOwnCauseConsumerStillWaitsForProviderRecord` | A consumer with a fix of its own proceeds past a failed provider (vector 80b), so its build starts only after the provider's publication frame ended, it is tagged without `W194`, and its manifest never names the provider version that did not ship; the sibling with no cause of its own is blocked. |
+| `TestReleasePublishRelationConsumerNeverSpeculates` | Under `publish` both consumers build only after the provider's publication ended, exactly as before speculative frames existed. |
+| `TestReleaseSpeculativeVersionGroupBlockedWithProvider` | Consumers sharing a fixed version group are blocked with `W194` when the provider fails, nothing of them is uploaded or tagged, and no member's manifest names the provider's planned version. |
+| `TestReleaseSpeculationFollowsHoldsAndSelection` | A consumer held by `Release-As: none`, or left out by `--package core,cli`, never builds and is not tagged, while the consumer that releases still builds before the provider's publication frame has passed its gate. |
+| `TestReleaseUncertainProviderPublicationWithholdsSpeculativeConsumer` | The provider's publish command fails where adoption cannot settle it (`E228`) while a consumer's speculative build runs: the remote lock is retained, the consumer's build process is stopped, and nothing is uploaded, tagged or pushed for any package. |
+| `TestExecutionSpeculativeConsumerBuildsOnAChoreographerBeforeProviderRecord` | With the consumer's build placed on a choreographer, it runs before the provider's publication frame on the orchestrator has passed a gate that fails the run unless the consumer's build opened it, and the consumer still publishes on the orchestrator after the provider's publication, both tagged. |
 
 ### Goal 10: config loading, resolution and options (`config_test.go`, `config_release_edges_test.go`)
 
