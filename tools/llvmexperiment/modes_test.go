@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ const (
 	recordedCompilationRun    = "release-compilation-r1"
 	recordedEffectBytes       = 306
 	recordedOwnedTasks        = 17
+	recordedClaimsAccepted    = 23
 )
 
 func TestModesCatalogueRecordsEveryToolsNearestEquivalent(t *testing.T) {
@@ -204,6 +206,12 @@ func TestMeasureModesRunReadsRecordedReleaseEvidence(t *testing.T) {
 	if *compilation.Counts.EffectCommandBytes != recordedEffectBytes || *compilation.Counts.InterpretedSegmentTasks != 0 {
 		t.Fatalf("compilation carrier holds %d effect bytes, want %d", *compilation.Counts.EffectCommandBytes, recordedEffectBytes)
 	}
+	for _, run := range []modeRun{hybrid, compilation} {
+		if *run.Counts.PreparationEvents != releaseTaskCount || *run.Counts.ClaimsAccepted != recordedClaimsAccepted ||
+			*run.Counts.ProposalsPerClaim <= 1 {
+			t.Fatalf("ledger counts lost the preparation events or claims: %+v", run.Counts)
+		}
+	}
 	if hybrid.PlanDigest == "" || hybrid.PlanDigest != compilation.PlanDigest {
 		t.Fatal("the recorded modes did not fix the same plan")
 	}
@@ -277,6 +285,18 @@ func TestOrderViolationsNameAChainTheToolDidNotSee(t *testing.T) {
 	wide, _ := describeModesCell(wideCellName)
 	if violations := orderViolations(wide, tasks); len(violations) != 0 {
 		t.Fatalf("independent builds were reported as violations: %v", violations)
+	}
+}
+
+func TestLedgerBatchSkipsTheSeedAndReadsEveryEvent(t *testing.T) {
+	event := `{"run":"r","event":{"kind":"frame-ready","task":"p01:run"}}`
+	batch := "aaaa missing\n" + "bbbb blob " + strconv.Itoa(len(event)) + "\n" + event + "\n"
+	events, err := decodeLedgerBatch([]byte(batch))
+	if err != nil || len(events) != 1 || events[0].Kind != frameReadyEventKind || events[0].Task != "p01:run" {
+		t.Fatalf("ledger batch read as %+v, %v", events, err)
+	}
+	if _, err := decodeLedgerBatch([]byte("bbbb blob 999\n{}\n")); err == nil {
+		t.Fatal("a truncated batch was accepted")
 	}
 }
 

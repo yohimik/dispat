@@ -20,6 +20,9 @@ import (
 // alone, so a reader holding the folder can recompute every one of them.
 const (
 	workerReadyMessage      = "worker ready"
+	frameReadyEventKind     = "frame-ready"
+	claimAcceptedEventKind  = "claim-accepted"
+	claimRefusedEventKind   = "claim-refused"
 	planFixedMessage        = "plan fixed"
 	planReadyMessage        = "release plan ready"
 	gitStartEvent           = "start"
@@ -90,12 +93,60 @@ type modeTask struct {
 	EndSeconds   float64 `json:"endSeconds"`
 }
 
+// ledgerEvent is one event of the run's signed ledger, reduced to what the
+// counted columns read.
+type ledgerEvent struct {
+	Kind string `json:"kind"`
+	Task string `json:"task,omitempty"`
+	Node string `json:"node,omitempty"`
+}
+
+// decodeLedgerBatch reads `git cat-file --batch` output of ledger commits'
+// event files: a header line, the object, a newline, per commit. A commit
+// without the file is the ledger's seed and is skipped.
+func decodeLedgerBatch(content []byte) ([]ledgerEvent, error) {
+	events := []ledgerEvent{}
+	for len(content) > 0 {
+		end := bytes.IndexByte(content, '\n')
+		if end < 0 {
+			return nil, errors.New("ledger batch ends inside a header")
+		}
+		header := strings.Fields(string(content[:end]))
+		content = content[end+1:]
+		if len(header) == 2 && header[1] == "missing" {
+			continue
+		}
+		if len(header) != 3 {
+			return nil, fmt.Errorf("ledger batch header %q is not an object header", strings.Join(header, " "))
+		}
+		size, err := strconv.Atoi(header[2])
+		if err != nil || size+1 > len(content) {
+			return nil, fmt.Errorf("ledger batch object size %q does not fit the batch", header[2])
+		}
+		var envelope struct {
+			Event ledgerEvent `json:"event"`
+		}
+		if err := json.Unmarshal(content[:size], &envelope); err != nil {
+			return nil, fmt.Errorf("ledger event is not readable JSON: %w", err)
+		}
+		if envelope.Event.Kind != "" {
+			events = append(events, envelope.Event)
+		}
+		content = content[size+1:]
+	}
+	return events, nil
+}
+
 // modeCounts are the load-independent columns: they count work, not time.
 type modeCounts struct {
 	GitProcesses            map[string]int     `json:"gitProcesses"`
 	GitProcessesPerTask     map[string]float64 `json:"gitProcessesPerTask"`
 	RefsCreated             map[string]int     `json:"refsCreated"`
 	PlansComputed           map[string]int     `json:"plansComputed"`
+	PreparationEvents       *int               `json:"preparationEvents,omitempty"`
+	ClaimsAccepted          *int               `json:"claimsAccepted,omitempty"`
+	ClaimsRefusedRecorded   *int               `json:"claimsRefusedRecorded,omitempty"`
+	ProposalsPerClaim       *float64           `json:"proposalsPerAcceptedClaim,omitempty"`
 	EffectCommandBytes      *int               `json:"effectCommandBytes,omitempty"`
 	ExecutorOwnedTasks      *int               `json:"executorOwnedTasks,omitempty"`
 	InterpretedSegmentTasks *int               `json:"interpretedSegmentTasks,omitempty"`
@@ -116,6 +167,8 @@ type modeSummary struct {
 	ExecutorPlans           *spread `json:"executorPlans,omitempty"`
 	EffectCommandBytes      *spread `json:"effectCommandBytes,omitempty"`
 	InterpretedSegmentTasks *spread `json:"interpretedSegmentTasks,omitempty"`
+	PreparationEvents       *spread `json:"preparationEvents,omitempty"`
+	ProposalsPerClaim       *spread `json:"proposalsPerAcceptedClaim,omitempty"`
 }
 
 // spread is a median with its range over the completed repetitions; failed
@@ -158,7 +211,7 @@ func (result *modesResult) summarize() {
 
 func summarizeRuns(runs []modeRun) modeSummary {
 	var summary modeSummary
-	var wall, first, ready, hops, coordinatorGit, executorGit, refs, coordinatorPlans, executorPlans, effect, interpreted []float64
+	var wall, first, ready, hops, coordinatorGit, executorGit, refs, coordinatorPlans, executorPlans, effect, interpreted, preparations, proposals []float64
 	for _, run := range runs {
 		if run.Status != completedStatus {
 			summary.Excluded++
@@ -184,11 +237,14 @@ func summarizeRuns(runs []modeRun) modeSummary {
 		executorPlans = append(executorPlans, float64(sumCounts(counts.PlansComputed)-counts.PlansComputed[coordinatorRole]))
 		effect = appendPresentCount(effect, counts.EffectCommandBytes)
 		interpreted = appendPresentCount(interpreted, counts.InterpretedSegmentTasks)
+		preparations = appendPresentCount(preparations, counts.PreparationEvents)
+		proposals = appendPresent(proposals, counts.ProposalsPerClaim)
 	}
 	summary.WallSeconds, summary.FirstTaskStartSeconds, summary.ExecutorsReadySeconds = newSpread(wall), newSpread(first), newSpread(ready)
 	summary.HopSeconds, summary.CoordinatorGitPerTask, summary.ExecutorGitPerTask = newSpread(hops), newSpread(coordinatorGit), newSpread(executorGit)
 	summary.RefsCreated, summary.CoordinatorPlans, summary.ExecutorPlans = newSpread(refs), newSpread(coordinatorPlans), newSpread(executorPlans)
 	summary.EffectCommandBytes, summary.InterpretedSegmentTasks = newSpread(effect), newSpread(interpreted)
+	summary.PreparationEvents, summary.ProposalsPerClaim = newSpread(preparations), newSpread(proposals)
 	return summary
 }
 
@@ -486,6 +542,9 @@ func readModeCounts(directory string, window modesWindow, taskRecords int) (*mod
 		return nil, err
 	}
 	counts.RefsCreated = created
+	if err := countLedgerEvents(filepath.Join(directory, ledgerEventsFileName), counts); err != nil {
+		return nil, err
+	}
 	carrier, err := os.ReadFile(filepath.Join(directory, graphRootFileName))
 	if errors.Is(err, os.ErrNotExist) {
 		counts.CarrierReason = noGraphCarrierReason
@@ -500,6 +559,38 @@ func readModeCounts(directory string, window modesWindow, taskRecords int) (*mod
 	}
 	counts.EffectCommandBytes, counts.ExecutorOwnedTasks, counts.InterpretedSegmentTasks = &exposure.EffectCommandBytes, &exposure.ExecutorOwnedTasks, &exposure.InterpretedSegmentTasks
 	return counts, nil
+}
+
+// countLedgerEvents counts the orchestrator's signed preparation events and
+// the claims the ledger settled. Today every task's first proposal makes the
+// orchestrator sign a preparation event and refuse that proposal as not ready
+// without a refusal event of its own, so proposals per accepted claim are
+// (accepted + recorded refusals + preparation events) / accepted. A change
+// that lets nodes derive the input identity shows here as no preparation
+// events and one proposal per claim.
+func countLedgerEvents(path string, counts *modeCounts) error {
+	content, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	tally := map[string]int{}
+	for _, line := range splitLines(content) {
+		var event ledgerEvent
+		if err := json.Unmarshal(line, &event); err != nil {
+			return fmt.Errorf("ledger event record is not readable: %w", err)
+		}
+		tally[event.Kind]++
+	}
+	preparations, accepted, refused := tally[frameReadyEventKind], tally[claimAcceptedEventKind], tally[claimRefusedEventKind]
+	counts.PreparationEvents, counts.ClaimsAccepted, counts.ClaimsRefusedRecorded = &preparations, &accepted, &refused
+	if accepted > 0 {
+		proposals := float64(accepted+refused+preparations) / float64(accepted)
+		counts.ProposalsPerClaim = &proposals
+	}
+	return nil
 }
 
 func readJSON(path string, value any) error {

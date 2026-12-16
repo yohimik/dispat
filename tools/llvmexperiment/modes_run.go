@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,9 @@ const (
 	graphRootFileName            = "graph-root.json"
 	gitProcessesFileName         = "git-processes.json"
 	graphRefPrefix               = "refs/heads/dispat-graph-"
+	ledgerRefPrefix              = "refs/heads/dispat-ledger-"
+	ledgerEventPath              = "dispat/choreography-ledger.json"
+	ledgerEventsFileName         = "ledger-events.jsonl"
 	graphRootPath                = "dispat/choreography-graph-root.json"
 	modesTimeoutStatus           = "timeout"
 	stampFormat                  = "%.6f\t%s\n"
@@ -440,6 +444,9 @@ func collectModesEvidence(ctx context.Context, fixture modesFixture, evidence st
 	if err := captureGraphRoot(ctx, fixture.Origin, filepath.Join(evidence, graphRootFileName)); err != nil {
 		return err
 	}
+	if err := captureLedgerEvents(ctx, fixture.Origin, filepath.Join(evidence, ledgerEventsFileName)); err != nil {
+		return err
+	}
 	return captureGitProcesses(fixture, filepath.Join(evidence, gitProcessesFileName))
 }
 
@@ -465,6 +472,46 @@ func captureGraphRoot(ctx context.Context, origin, path string) error {
 		return fmt.Errorf("graph carrier %s has no %s: %w", names[0], graphRootPath, err)
 	}
 	return os.WriteFile(path, content, fileMode)
+}
+
+// captureLedgerEvents keeps the kind, task and node of every event the run's
+// signed ledger recorded, oldest first, read in one cat-file batch.
+func captureLedgerEvents(ctx context.Context, origin, path string) error {
+	refs, err := exec.CommandContext(ctx, "git", "-C", origin, "for-each-ref", "--format=%(refname)", ledgerRefPrefix+"*").Output()
+	if err != nil {
+		return err
+	}
+	names := strings.Fields(string(refs))
+	if len(names) != 1 {
+		return nil
+	}
+	commits, err := exec.CommandContext(ctx, "git", "-C", origin, "rev-list", "--reverse", names[0]).Output()
+	if err != nil {
+		return fmt.Errorf("ledger %s cannot be listed: %w", names[0], err)
+	}
+	requests := strings.Builder{}
+	for _, commit := range strings.Fields(string(commits)) {
+		requests.WriteString(commit + ":" + ledgerEventPath + "\n")
+	}
+	batch := exec.CommandContext(ctx, "git", "-C", origin, "cat-file", "--batch")
+	batch.Stdin = strings.NewReader(requests.String())
+	content, err := batch.Output()
+	if err != nil {
+		return fmt.Errorf("ledger %s events cannot be read: %w", names[0], err)
+	}
+	events, err := decodeLedgerBatch(content)
+	if err != nil {
+		return err
+	}
+	output := []byte{}
+	for _, event := range events {
+		line, err := json.Marshal(event)
+		if err != nil {
+			return err
+		}
+		output = append(append(output, line...), '\n')
+	}
+	return os.WriteFile(path, output, fileMode)
 }
 
 func captureGitProcesses(fixture modesFixture, path string) error {
