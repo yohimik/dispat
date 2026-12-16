@@ -138,7 +138,7 @@ to be interpreted as described in RFC 2119.
 | **Catch-up release**     | A release whose entire cause is a propagation from a dependency that has **already** been published (§13.7a).           |
 | **Publish graph**        | The graph used to order publication, and to decide what a failed publish blocks (§19.2).                                |
 | **Build readiness**      | What a consumer's build waits for in its provider: `none`, `build` or `publish` (§19.2a). Execution policy; it never changes the plan. |
-| **Blocked**              | Planned, but not attempted in this run because a dependency failed, was blocked or has an incomplete record (`W194`).   |
+| **Blocked**              | Its publication not attempted: a dependency failed, was blocked or lacks a record (`W194`).                             |
 | **Convergence**          | The property that re-running the engine at a fixed `HEAD` eventually yields an empty plan (§13.7c).                     |
 | **Publish target**       | The registry a package's artefact is uploaded to, or `none`. Does not affect whether the package is released (§13.10a). |
 | **Released**             | Assigned a version, tagged, and its manifest written. Every released package is tagged, whatever its target.            |
@@ -7012,7 +7012,7 @@ non-suppressible set is therefore `W155`, `W156`, `W172`, `W193`, `W194`, `W202`
 | `W190` | Tag ignored: version is not valid SemVer.                                                                                                                                                                                                                                                                 |
 | `W192` | Manifest version disagrees with baseline.                                                                                                                                                                                                                                                                 |
 | `W193` | Catch-up release: the package's only cause is a propagation from an already-published dependency. Carries the origin and its version.                                                                                                                                                                     |
-| `W194` | Package blocked: planned, but not attempted because a dependency failed to publish in this run, was itself blocked, or published with an incomplete record its dependents require (§19.2a, §19.3).                                                                                                        |
+| `W194` | Package blocked: planned, but its publication not attempted because a dependency failed to publish in this run, was itself blocked, or published with an incomplete record its dependents require (§19.2a, §19.3, §19.4).                                                                                 |
 | `W195` | Staleness audit found a package behind a dependency (§13.7b). Reporting only; never blocks.                                                                                                                                                                                                               |
 | `W196` | Tag adopted for a version the registry already held, after identity verification (§19.4).                                                                                                                                                                                                                 |
 | `W197` | Manifest range reconciled against a dependency released by an earlier run (§9.4).                                                                                                                                                                                                                         |
@@ -10800,8 +10800,9 @@ included; the orchestrator derives its own from the same signed inputs and refus
 claim is persisted, with an exact signed refusal under `io-integrity`. The inputs are immutable, so the refusal is
 final for that node in that run: it proposes no further task of the run and is refused at most once. No claim
 exists, so the task stays ready for another node whose derivation agrees; a refused node is no longer an eligible
-node for that run's tasks, so a task no other admitted node may claim reaches the signed no-claim failure after
-the admission deadline, as a task with no eligible node does. A task with a prepared input identity binds that
+node for that run's tasks (§28.4), so a task no other admitted node may claim reaches the signed no-claim failure
+after the admission deadline, as a task with no eligible node does. A task whose claim the first node had already
+accepted for the refused node keeps that claim and settles as any claimed task does. A task with a prepared input identity binds that
 identity, as above, and no such digest. An interpretation run's signed bootstrap names a coordination protocol
 version that carries this pinned identity, whatever its graph contains; a node that does not implement that version
 refuses the bootstrap before any effect, and the preflight refuses a run that needs such a node. It MUST NOT
@@ -10870,7 +10871,8 @@ preauthorized nodes need not delay unrelated work. A node not named before the r
 bootstrap instead pins a trust root and a bounded enrollment policy that authorizes its identity. An arbitrary
 endpoint or self-asserted name grants no admission. The first node's authenticated listener and capacity
 authority are ready before the run starts, even when no peer is initially present. A ready, unclaimed task
-with no admitted node eligible under its fixed placement and platform rules waits until the bootstrap's
+with no admitted node eligible under its fixed placement and platform rules, a node refused for a pinned-identity
+mismatch in that run (§28.3) counting as not eligible, waits until the bootstrap's
 finite admission deadline. This covers choreographer-only, orchestrator-only and either-node placement;
 expiry produces a signed no-claim task failure and derives dependent blocking under the graph's ordinary
 policy, without a fabricated command result. An eligible node whose capacity is occupied is not missing

@@ -1383,8 +1383,8 @@ undefined, bound the digest on every proposal, named the refusal's class only in
 end, and the independent checks of this date corrected that. A refused claim is never recorded, so the task stays
 ready for another node; the refused node proposes nothing more in that run, which the engine does (it quarantines
 the run). A task that every admitted eligible node has been refused reaches the no-claim failure after the admission
-deadline under the rule; the engine does not yet treat a quarantined node as ineligible, so by reading such a task
-waits with no end, an open engine change. Section 28.3 now also states that every interpretation bootstrap names the
+deadline under the rule; the first node does not count a node it refused this way as eligible, also after a
+restart that replays the refusal from the ledger. Section 28.3 now also states that every interpretation bootstrap names the
 protocol version, which the engine signs for every interpretation run, whatever its graph. Predecessor results stay bound outside the snapshot, as before, and the digest
 covers them. Vectors 54 (an older choreographer refuses the protocol) and 55 are added; the §13.11 account and the
 compilation reuse break-even are unchanged, because the rule removes per-task preparation events and adds no
