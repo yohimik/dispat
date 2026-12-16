@@ -354,6 +354,41 @@ func isReportedPublished(events []harness.Event, name string) bool {
 	return false
 }
 
+// TestExecutionLockRemovedByBeforePublishWithholdsTheCommandWithOverlap: docs
+// alone has a beforePublish hook, and the hook removes the release lock. The
+// check that follows the hook, before the command, finds the lock gone: docs'
+// command never starts and nothing records docs, the run reports E336 and
+// exits 1, and app's publication never starts. With the setting on, the hook
+// holds the repository's lane alone and the command would follow it at once,
+// so this check, and no later one, is what keeps the command from starting.
+func TestExecutionLockRemovedByBeforePublishWithholdsTheCommandWithOverlap(t *testing.T) {
+	rig := newPublishOverlapRig(t, func(repo *harness.Repo) string {
+		return timedPublish(repo, "true")
+	}, func(cfg *models.File) {
+		cfg.Scripts["droplock"] = models.Script{`git -C "$DISPAT_IT_EXECUTION_ORIGIN" tag -d dispat-release-lock`}
+		cfg.Packages = map[string]models.PackageConfig{
+			"docs": {Flow: &models.SpaceFlowConfig{BeforePublish: []string{"droplock"}}},
+		}
+	})
+	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
+
+	res := rig.release("DISPAT_IT_EXECUTION_ORIGIN=" + rig.origin)
+
+	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	events := executionEvents(res)
+	assert.True(t, harness.IsCodePresent(events, executionLockCode),
+		"the run reports the lock it no longer holds\nstdout:\n%s", res.Stdout)
+	marks := publicationMarks(t, rig.repo.Path("publications.log"))
+	assert.NotContains(t, marks, "docs", "docs' command never starts after its hook removed the lock")
+	assert.False(t, rig.repo.IsTagged("docs@0.1.0"), "nothing records a publication that never started")
+	assert.False(t, isReportedPublished(events, "docs"))
+	assert.NotContains(t, res.Stdout, "publication of docs@0.1.0 may still be in flight",
+		"a command that never started leaves no uncertain publication")
+	assert.NotContains(t, marks, "app", "no publication starts after the lock is gone")
+	assert.False(t, remoteHoldsLock(t, rig.origin), "the lock this run lost is not re-created by it")
+	stopAll(t, workers)
+}
+
 // TestExecutionUncertainPublicationAmongOverlappedRetainsLock: ui's command
 // ends without a verified destination outcome (E228) after docs' command,
 // which overlapped it, succeeded. The run keeps the release lock, docs is
