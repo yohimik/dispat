@@ -1305,20 +1305,21 @@ contribution by a second provider that the failure does not block therefore wait
 19.3 on which contributions count as a cause of the consumer's own: a later wording of this date glossed that
 "a contribution that reaches the consumer only through a failed or blocked package is no cause of its own", which,
 applied over an edge outside `publish.blockingKinds` as in vector 79, blocks a consumer that the reading of section
-19.3's `run()` lets publish. The engine reads that case the gloss's way: in vector 79's shape with the plan from
-`feat(core)^^`, it blocks `docs-site` when `ui` fails and lets its frame speculate on `ui`. Vector 79 does not state
-its plan, so this is recorded with the open question on section 19.3's prose. The first wording also let a frame
-speculate wherever "the provider's relation is blocking", a term the specification does not define; read as a
-blocking edge kind it let a frame speculate for a consumer that section 19.3 lets proceed, and the independent checks
-of this date removed it. The provider's failure then blocks the consumer with `W194` and nothing built over the
-planned version is published, so no rebuild is needed and vector 80b is unchanged. A consumer with a cause of its own
-still waits unless the implementation rebuilds it and every consumer that built over it, and section 13.11 bounds
-that rework. Vectors 80f to 80i state the cases. The dispat engine rebuilds nothing. It speculates where the
-consumer has no fresh change, channel change or Release-As of its own and every provider version it picks up is that
-provider's, so that the provider's failure blocks it under the engine's reading of section 19.3 (in which a
-contribution reaching the consumer only through that provider counts as the provider's, as in vector 79's shape
-below); it leaves a consumer waiting where a second provider's version would itself be blocked by the failure, and
-it also speculates where the provider's space sets `isBlocking: true` and the edge is a
+19.3's `run()` lets publish. The engine read that case the gloss's way until the owner's ruling of 2026-12-17
+(below): in vector 79's shape with the plan from `feat(core)^^` it blocked `docs-site` when `ui` failed and let its
+frame speculate on `ui`; it now lets `docs-site` publish, and its frame waits for `ui`'s record. The first wording
+also let a frame speculate wherever "the provider's relation is blocking", a term the specification does not define;
+read as a blocking edge kind it let a frame speculate for a consumer that section 19.3 lets proceed, and the
+independent checks of this date removed it. The provider's failure then blocks the consumer with `W194` and
+nothing built over the planned version is published, so no rebuild is needed and vector 80b is unchanged. A consumer
+with a cause of its own still waits unless the implementation rebuilds it and every consumer that built over it,
+and section 13.11 bounds that rework. Vectors 80f to 80i state the cases. The dispat engine rebuilds nothing. It
+speculates where the consumer has no fresh change, channel change or Release-As of its own, every provider version it
+picks up is that provider's, and no contribution it is owed reaches it without passing that provider where the
+consumer depends on it over `publish.blockingKinds`, so that the provider's failure blocks it under section 19.3
+as ruled on 2026-12-17 (before the ruling it counted every contribution reaching the consumer only through that
+provider as the provider's); it leaves a consumer waiting where a second provider's version would itself be blocked
+by the failure, and it also speculates where the provider's space sets `isBlocking: true` and the edge is a
 selected blocking edge: that setting blocks such a consumer whatever its own causes, the engine's departure from
 section 19.3 recorded on 2026-10-25, so the frame is sound under the engine's own blocking. With that setting the
 engine also blocks case (2) of vector 80f, which is the same departure, not a conforming configuration. Measured on one shared
@@ -1460,3 +1461,60 @@ the pinned-input entry above: every mode signs bootstrap protocol 5, which carri
 interpretation, protocol 4's pinned input identity; a choreographer, late joiner or later reconciliation by a release
 that does not implement protocol 5 refuses the run before effects. A run signed with protocol 3 or 4 is still read,
 retired and reconciled with the earlier rule.
+
+## 2026-12-17: Contributions past a failed optional dependency
+
+Section 19.3 counted as a cause of a package's own "a contribution from a provider that is neither failed nor
+blocked", and its `run()` blocked a package only where a failed or blocked package lay in its closure over
+`publish.blockingKinds`, leaving `ownCauses` undefined. Vector 79 said that a consumer whose optional dependency fails
+is not blocked, without stating its plan. The readings disagreed where a contribution reaches its consumer through a
+failed or blocked package over an edge outside `publish.blockingKinds`: in vector 79's shape with the plan from
+`feat(core)^^`, `docs-site` is in the plan for `core`'s contribution, `core` published, and the contribution reaches
+`docs-site` through `ui`, which failed. Vector 70 and row 91 block `@acme/theme`, whose edge to `ui` is of a blocking
+kind, as `run()` and the engine did. The dispat engine also blocked `docs-site`: it counted a contribution that reaches the
+consumer only through a dead provider as that provider's, and let `docs-site`'s version frame speculate on `ui`.
+
+Three answers were put to the owner. (A) A contribution is no cause of the consumer's own when its source failed or
+was blocked, or when it reaches the consumer only through failed or blocked packages the consumer depends on over
+`publish.blockingKinds`: `docs-site` publishes. (B) A contribution that reaches the consumer only through any failed
+or blocked package is no cause, the engine's reading: `docs-site` is blocked, vector 79 needs a plan in which it has a
+cause of its own, and `publish.blockingKinds` alone then decides no blocking outcome. (C) The prose as written, every
+contribution from a source that published a cause: `@acme/theme` in vector 70 and row 91 would publish against a
+`ui` that never did.
+
+The owner chose A. It keeps the distinction section 19.3 draws between ordering and blocking: a failed optional
+dependency leaves its dependent the dependency's published version, which installs, so what came to the dependent
+from further up still arrives, while over a required edge the dependent would name a version that does not exist. B
+makes the edge kind irrelevant whenever a contribution passes the failed package, and C publishes broken artefacts.
+A is recorded as a correction (`fix`) rather than a new rule: it is the reading under which vector 79 and row 100
+already held, and the other readings contradicted one of the vectors or left `run()` undefined.
+
+Section 19.3 now lists the causes: a fresh direct bump, an applicable exact `Release-As`, a channel change not
+propagated from a failed or blocked package, the version of a live direct provider the package picks up, and a
+contribution that survives, one whose source is live and which has a path over `propagation.kinds` passing no failed
+or blocked package the package depends on over `publish.blockingKinds`, transitively and through every package.
+`run()` defines `ownCauses` so and blocks a package with none left where a blocking dependency died or a cause was
+lost, which keeps the earlier rule that a package whose every cause was lost is blocked whatever the edge kinds. The
+picked-up version was the engine's cause already, and the prose's "contribution from a provider ..., including one
+that published in an earlier run"; it stays its own kind, so a package that picks up a live provider's new version
+publishes when another contribution is cut. Under A it changes no outcome below four packages; at four it lets a
+package proceed on a direct provider that published past an optional failed package the first one depends on over a
+blocking edge, a case the earlier model, tracing every cause to a source, blocked. Vector 79 states its plan and both
+runs, vectors 70 and 80h and rows 91 and 100 say why, and section 13.11 separates the closure, `O(P + E)` per run,
+from the path question, `O(P + E)` per package left with no cause of another kind.
+
+The engine changed where it reads the rule. The plan records the edges `propagation.kinds` selects. Where no provider
+version a package picks up survives, the section 19.3 kernel walks those edges back from the package to a live source
+it is owed, passing dead packages other than those in its blocking closure. The speculation index asks the same
+question with only the provider failed, so `docs-site`'s frame waits for `ui`'s record and `docs-site` publishes
+naming `ui`'s baseline; over a `dependencies` edge it is still blocked. The signed package policy of a distributed
+run carries each package's propagation providers, so a peer decides alike, and a peer of an earlier release refuses
+the graph because the logical digest it recomputes differs. The kernel was checked against the rule on every
+workspace of up to four packages, the speculation index for soundness there, and vector 79 and its counterpart over a
+`dependencies` edge end to end; the second run of vector 79 releases `ui` alone, as a catch-up, since `core`
+delivered its contribution to `docs-site` in the first. The optional WolframScript checks name this reading, "kinds",
+as the normative one, add the picked-up version to it and check it on vectors 70 and 79, rows 91 and 100 and the
+four-package case; "run" and "path" stay as non-normative comparisons.
+
+Alternatives rejected: B and C above, and A without the picked-up version, which would block a package that has a
+new version of a live provider to ship.

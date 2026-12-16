@@ -3348,8 +3348,11 @@ element at every step. This is a worst-case bound for unsorted comparison keys, 
 if name ranks or sorted names are already provided, the sorting reduction alone proves no new `P log P` lower bound.
 During publish, `run` as §19.3 writes it tests each planned package by a fresh transitive walk,
 which is `O(P · (P + E))` in the worst case whatever the number of failures, and a walk from each failure instead is
-`O(F · (P + E))`. For blocked membership alone, add failures to an incremental multi-source reverse traversal and mark
-each newly reached consumer once; total traversal work is `O(P + E)` per run. If output records every failed ancestor or
+`O(F · (P + E))`. For the closure alone, which planned packages depend on a failed or blocked package over
+`publish.blockingKinds`, add failures to an incremental multi-source reverse traversal and mark each newly reached
+consumer once; total traversal work is `O(P + E)` per run. Whether a contribution survives (§19.3) is a path question
+for one package, a walk over the propagation edges behind it in `O(P + E)`, needed only for a package left with no
+cause of another kind, so `O(P · (P + E))` in the worst case. If output records every failed ancestor or
 path, its additional cost is the size of that provenance. The first cause and `W194` ordering MUST still follow
 deterministic publish/failure order rather than queue or hash iteration order.
 
@@ -6783,7 +6786,7 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 88a | Scheduled staleness audit over a workspace that has never run the engine | Reports every package behind a dependency as `W195` (§13.7b). Reporting only; it never blocks and never releases.                                                                                  |
 | 89  | Provider published, consumer succeeded, run re-run                       | Empty plan. The contribution is discharged once in the tag ledger (G4).                                                                                                                                       |
 | 90  | Consumer released in the interim for its own `feat`                      | No catch-up: its window no longer contains the commit, and its own release already picked up the dependency. Its range for that dependency is reconciled at publish time and reports `W197` (§9.4). |
-| 91  | Mid-chain failure under `^^` (`core`→`ui`→`theme`, `ui` fails)           | `theme` is **blocked**, not published (`W194`). On resume, `ui` then `theme`, both at their originally planned versions.                                                                            |
+| 91  | Mid-chain failure under `^^` (`core`→`ui`→`theme`, `ui` fails)           | `theme` is **blocked**, not published (`W194`): `core`'s contribution reaches it only through `ui`, which it depends on over `publish.blockingKinds` (§19.3). On resume, `ui` then `theme`, both at their originally planned versions. |
 | 92  | The same, but with `+1` instead of `^^`                                  | `theme` was never in the plan and never enters it. Catch-up cannot widen depth (G5).                                                                                                                |
 | 93  | Consumer would be published before its provider in one run               | Impossible: §19.2 orders dependencies first. An implementation that emits this order fails conformance (`E197`).                                                                                    |
 | 94  | Publish succeeded but the tag write failed                               | Next run re-attempts, registry reports the version exists; identity verified → tag adopted, `W196` (§19.4). Unverifiable → `E198`, abort.                                                           |
@@ -6796,7 +6799,7 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 99a | Cycle existing only through `devDependencies`                            | Not a cycle for this purpose; those edges are in neither `propagation.kinds` nor `publish.orderKinds` (§13.1). Common and legitimate.                                                              |
 | 99b | A cycle among packages none of which have a bump this run                | Still `E200`. Acyclicity is a property of the workspace, checked at load, not of the plan.                                                                                                          |
 | 99c | A cycle is introduced by the commit being released                       | `E200`; nothing is published. The graph is read at `HEAD` (§13.1), so the offending commit is the one that must be fixed.                                                                           |
-| 100 | Optional dependency fails to publish                                     | Dependents are **not** blocked; an optional dependency is installable in its absence. Ordering still respects the edge (`publish.blockingKinds`, §19.3).                                           |
+| 100 | Optional dependency fails to publish                                     | Dependents are **not** blocked by it: an optional dependency is installable in its absence, and a contribution that passes it still reaches them (vector 79). Ordering still respects the edge (`publish.blockingKinds`, §19.3). A dependent whose only cause was that dependency's own change has nothing left to release and is blocked (`W194`). |
 | 101 | Every package in the plan fails to publish | The run made no progress and MUST report failure rather than partial success. A later retry may succeed; G6 gives no finite bound on attempts that make no progress. |
 | 102 | Registry is idempotent and silently accepts a republish                  | Still MUST NOT be relied upon. Tags, not the registry, decide what is released (§12.4); the tag-after-publish rule (§19.1) is what prevents the loop.                                               |
 | 103 | Ordering constraint runs through a package that is not in the plan       | Still binding. The order is computed over the full graph and filtered afterwards; inducing it on the plan first is a conformance failure (§19.2).                                                   |
@@ -7487,14 +7490,20 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
 * on a failure, **block** every package in the plan that transitively depends on the failed one over
   `publish.blockingKinds` and has no cause of its own, marking each `W194`, and not attempt it. The closure is computed
   over the **full** workspace graph, so it traverses packages that are not in the plan: a package with no bump this run
-  is still a path from a dependent to a failed dependency. A cause of its own is a fresh direct bump, a channel change,
-  an applicable exact `Release-As`, or a contribution from a provider that is neither failed nor blocked, including one
-  that published in an earlier run; a dependent with one **proceeds**, its manifests reconciled to what its providers
-  have published (§19.5), and what the failed provider owed it stays owed (§13.4a) and arrives as a catch-up when that
-  provider publishes. A package whose every cause is a contribution still owed by a package that failed or was blocked
-  in this run is not attempted either, whatever the kind of the edges between them, and is marked `W194` too: publishing
-  it would deliver nothing, and over an edge kind outside `publish.blockingKinds` it would otherwise be republished with
-  nothing new on every run its provider keeps failing;
+  is still a path from a dependent to a failed dependency. A cause of its own is a fresh direct bump, an applicable
+  exact `Release-As`, a channel change not propagated from a package that failed or was blocked, the version of a
+  direct provider that is neither failed nor blocked, including one that published in an earlier run, which the
+  dependent picks up (§9.4), or a contribution (§13.4a) that survives the failures. A contribution does not survive when
+  its source failed or was blocked, or when it reaches the dependent only through failed or blocked packages the
+  dependent depends on over `publish.blockingKinds`: every path from its source to the dependent over
+  `propagation.kinds` passes one of them. A failed or blocked package the dependent depends on only over other kinds,
+  such as `optionalDependencies`, cuts nothing: it leaves the dependent its baseline, and the contribution behind it
+  still arrives (vector 79). A dependent with a cause of its own **proceeds**, its manifests reconciled to what its
+  providers have published (§19.5), and what the failed provider owed it stays owed (§13.4a) and arrives as a catch-up
+  when that provider publishes. A package that had causes and has none left is not attempted either, whatever the kind
+  of the edges between it and the failed packages, and is marked `W194` too: publishing it would deliver nothing, and
+  over an edge kind outside `publish.blockingKinds` it would otherwise be republished with nothing new on every run its
+  provider keeps failing;
 * continue publishing packages that are not blocked: an unrelated subtree has no reason to be punished for another's
   failure;
 * not release a package at the baseline commit of a consumer it still owes (§13.4a) unless that consumer is in the plan
@@ -7514,9 +7523,10 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
 run(plan):
     published, failed, blocked = {}, {}, {}
     for P in publishOrder(plan, graph):            # a flat sequence, §19.2
-        bad = transitiveBlockingDeps(P, graph) & (failed | blocked)   # full graph, §19.3
-        if bad and ownCauses(P, plan, bad) is empty:
-            blocked[P] = W194; continue
+        dead = failed | blocked
+        bad = transitiveBlockingDeps(P, graph) & dead                 # full graph, §19.3
+        if ownCauses(P, plan, dead, bad) is empty and (bad or ownCauses(P, plan, {}, {})):
+            blocked[P] = W194; continue                # none left, and a blocking dependency died or a cause was lost
         reconcileRanges(P, published)              # §9.4, §19.5: providers as published by now
         try:
             if publishTarget(P) != none:           # §13.10a
@@ -7527,6 +7537,15 @@ run(plan):
             failed[P] = e
             if config.publish.onFailure == 'abort': return report(...)
     return report(published, failed, blocked)
+
+ownCauses(P, plan, dead, bad):                     # the causes of P's own that survive the packages in dead
+    causes = freshOwnCauses(P, plan)               # a fresh direct bump, an applicable exact Release-As
+    if channelChanged(P, plan) and channelSource(P, plan) not in dead:   # none for P's own channel
+        causes.add(channel)
+    causes |= { D in directProviders(P, graph) : pickedUp(P, D, plan) and D not in dead }    # §9.4
+    causes |= { S in owedSources(P, plan) : S not in dead                                     # §13.4a
+                and some path S -> P over propagation.kinds has no package of bad between S and P }
+    return causes
 ```
 
 `publishOrder` returns a **flat, totally ordered sequence**, not levels, so `run` iterates it directly. Publishing
@@ -8570,7 +8589,9 @@ implementation emitting `ui` before `core`, or `@acme/theme` before `ui`, fails 
 **Vector 70**: blocking. Same plan, `ui`'s publish fails.
 
 → published `core@1.5.0`, `api@1.2.1`, `cli@2.0.1`; failed `ui`; **blocked** `@acme/theme` and `docs-site` (`W194`
-each), planned but never attempted, because both depend on `ui`. Run exits non-zero. On resume: `ui@0.9.2`, then
+each), planned but never attempted, because both depend on `ui` over `dependencies`, a kind in
+`publish.blockingKinds`, and `core`'s contribution reaches them only through `ui` (§19.3; contrast vector 79). Run exits
+non-zero. On resume: `ui@0.9.2`, then
 `@acme/theme@1.0.1` and `docs-site@0.1.0`, all at the versions planned in run 1 (§13.7c G3). Run 3 is empty. Note that
 `cli` and `api` publish normally in run 1: an unrelated subtree is not punished for `ui`'s failure.
 
@@ -8639,10 +8660,20 @@ the run is re-run.
 against this run's artefact → tag written, `W196`, run continues. Identity **not** verifiable → `E198`, run stops, no
 tag written. An implementation that unconditionally tags on "version already exists" fails this vector.
 
-**Vector 79**: optional dependency fails. `docs-site → ui` declared under `optionalDependencies`, `ui`'s publish fails.
+**Vector 79**: optional dependency fails. `docs-site → ui` declared under `optionalDependencies`, the plan from
+`feat(core)^^: x` as in vector 68, so `docs-site` is in it only through `core`'s contribution, which reaches it through
+`ui`; `ui`'s publish fails.
 
-→ `docs-site` is **not** blocked: an optional dependency is installable in its absence (§19.3). Publish *order* still
-placed `ui` first (`publish.orderKinds`), but failure does not propagate over that edge (`publish.blockingKinds`).
+→ `docs-site` is **not** blocked: it publishes at its planned `0.1.0`, naming `ui`'s published `0.9.1`, not the planned
+`0.9.2` (§19.5). An optional dependency is installable in its absence, and `core`'s contribution survives `ui`'s
+failure, because its source published and `docs-site` depends on `ui` over no kind in `publish.blockingKinds` (§19.3).
+`@acme/theme`, which depends on `ui` over `dependencies`, is blocked as in vector 70. Publish *order* still placed `ui`
+first (`publish.orderKinds`), but failure does not propagate over that edge (`publish.blockingKinds`). Since `ui`'s
+failure alone leaves `docs-site` unblocked, a stage of `docs-site` that consumes `ui`'s version, its version frame in
+particular, waits for `ui`'s record unless the implementation rebuilds it (§19.2a). On resume: `ui@0.9.2`, then
+`@acme/theme@1.0.1`; `docs-site` is not in the plan, because `core` delivered its contribution in run 1 and `ui` owes
+it nothing of its own (§13.4a). Under a plan in which `docs-site`'s only cause is `ui`'s own change, such as
+`feat(ui)^: x`, `ui`'s failure leaves it nothing to release, and it is blocked (`W194`) whatever the edge kind.
 
 **Vector 80**: nothing published. Every package in the plan fails.
 
@@ -8750,12 +8781,11 @@ reads `core`'s planned version in the first case and then blocks `cli`, or publi
 conformance.
 
 **Vector 80h**: a consumer whose provider did not publish cleanly. `cli → core → base` under `build`, both edges of a
-kind in `publish.blockingKinds`, `cli`'s version frame reconciling manifests, the plan from `feat(base)^^: x` alone. Whether `core`'s failure alone
-blocks `cli`, and so whether `cli`'s frame may be speculative on `core`, depends on how §19.3 counts `base`'s
-contribution, which reaches `cli` only through `core`: under the reading of vector 70 and row 91 of §15 it may;
-under a reading that counts every contribution from a published source as a cause of `cli`'s own, `cli`'s frame
-waits for `core`'s record. Both outcomes below hold either way. (1) `base` fails: `core` is blocked (`W194`), and
-so is `cli`, whose only source failed; any speculative build of `cli` is not published.
+kind in `publish.blockingKinds`, `cli`'s version frame reconciling manifests, the plan from `feat(base)^^: x` alone.
+`base`'s contribution reaches `cli` only through `core`, a package `cli` depends on over `publish.blockingKinds`, so
+`core`'s failure alone blocks `cli` (§19.3, as in vector 70 and row 91 of §15), and `cli`'s frame MAY be speculative on
+`core`. (1) `base` fails: `core` is blocked (`W194`), and so is `cli`, whose only source failed; any speculative build
+of `cli` is not published.
 (2) `base` and `core` publish and a record of `core` that its consumers' publication requires fails (the applicable
 native records of §19): `core` stays published, its record incomplete, and `cli` is blocked, its reason naming
 `core`'s record. An engine that publishes `cli` in either case fails conformance.
