@@ -100,22 +100,35 @@ func (tc *taskCtx) holdLaneForWrites(ctx context.Context) {
 
 // retakeLaneAfterCommand holds the lane exclusively once the command ended,
 // and then asks whether a command that overlapped this one changed what this
-// package was built from.
+// package was built from. The revalidation is handed the lane before any
+// record or hook of the owner, so it finds the checkout as the overlapping
+// commands left it and reports no write made after they ended. It then lets
+// any other waiting revalidation read before this task records.
 func (tc *taskCtx) retakeLaneAfterCommand(ctx context.Context, isSucceeded bool) {
 	if tc.lane == nil {
 		return
 	}
-	tc.holdLaneForWrites(ctx)
-	overlapped := tc.lane.overlappedPackages()
-	if !isSucceeded || len(overlapped) == executorLaneNoOverlap || tc.AfterPublicationCommand == nil {
+	// Detached from cancellation, as holdLaneForWrites: the record of a
+	// command that ran must still be written.
+	detached := context.WithoutCancel(ctx)
+	isRechecking := isSucceeded && tc.AfterPublicationCommand != nil
+	overlapped, err := tc.lane.retakeAfterCommand(detached, isRechecking)
+	if err != nil {
+		tc.log.Error().Err(err).Msg(executorLaneHoldFailureMessage)
 		return
 	}
-	recheckCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+	if !isRechecking || len(overlapped) == executorLaneNoOverlap {
+		return
+	}
+	recheckCtx, cancel := context.WithTimeout(detached, RecordTimeout)
 	defer cancel()
-	err := tc.AfterPublicationCommand(recheckCtx, tc.rel, overlapped)
+	err = tc.AfterPublicationCommand(recheckCtx, tc.rel, overlapped)
 	tc.log.Debug().Strs(executorOverlappedLogKey, overlapped).Bool(executorInputChangedLogKey, err != nil).
 		Msg(executorLaneRecheckLogMessage)
 	tc.publicationInputChanged = err
+	if err := tc.lane.yieldToRechecks(detached); err != nil {
+		tc.log.Error().Err(err).Msg(executorLaneHoldFailureMessage)
+	}
 }
 
 // keepInputChangedCritical adds the revalidation's finding to the published

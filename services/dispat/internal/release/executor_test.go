@@ -1398,7 +1398,7 @@ func TestBeforePublishValidationRunsAfterHookAndBeforePublish(t *testing.T) {
 	observer := &fakeObserver{}
 	executor.Observer = observer
 	called := 0
-	executor.BeforePublish = func(_ context.Context, rel *plan.Release) error {
+	executor.BeforePublish = func(_ context.Context, rel *plan.Release, _ []string) error {
 		called++
 		assert.Equal(t, "a", rel.Pkg.Name)
 		assert.NotEqual(t, -1, runner.indexOf("before-publish a"), "hook completes before validation")

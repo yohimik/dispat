@@ -357,8 +357,10 @@ type Executor struct {
 	Recorders          []ReleaseRecorderx // run in order after each successful publish
 	// BeforePublish runs after the package's beforePublish hook and immediately
 	// before its publish command. Composed workspaces use it to revalidate the
-	// fixed fleet snapshot after arbitrary user hook code has run.
-	BeforePublish func(context.Context, *plan.Release) error
+	// fixed fleet snapshot after arbitrary user hook code has run. The last
+	// argument names the packages of the owner whose publication commands run
+	// while it does (§28.6), sorted; it is empty without PublishLanes.
+	BeforePublish func(context.Context, *plan.Release, []string) error
 	// AfterNativeFrame checks prepared inputs while the native writer's
 	// repository and snapshot guards are still held.
 	AfterNativeFrame func(context.Context, string, string) error
@@ -2734,7 +2736,7 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		return "before" + label.Title + " hook failed", err
 	}
 	if label.IsAuthorized && tc.BeforePublish != nil {
-		if err := tc.BeforePublish(ctx, tc.rel); err != nil {
+		if err := tc.BeforePublish(ctx, tc.rel, tc.lane.beginCheck()); err != nil {
 			return "pre-publish repository validation failed", err
 		}
 	}
@@ -2756,6 +2758,9 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 			// The downgrade admits no writer: the revalidation above still
 			// describes the checkout this command reads.
 			if err := tc.lane.shared(ctx); err != nil {
+				return executorLaneWaitFailure, err
+			}
+			if err := tc.lane.startCommand(ctx); err != nil {
 				return executorLaneWaitFailure, err
 			}
 		}

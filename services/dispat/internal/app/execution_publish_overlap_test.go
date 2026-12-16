@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -108,4 +109,28 @@ func TestOverlappedRecheckLeavesOutTheOverlappingPackagesOwnFolders(t *testing.T
 		"packages/webapp/index.js", "shared.lock",
 	})
 	require.Equal(t, []string{"packages/core/index.js", "packages/webapp/index.js", "shared.lock"}, kept)
+}
+
+// TestRevalidationBesideRunningCommandsKeepsTheirFoldersAsTheyStarted: the
+// check before a publication command reads the folder of each package whose
+// command runs as the capture that package's own check accepted right before
+// its command. A running package of another repository, or one with no
+// accepted capture, keeps nothing, so its folder is read as it is.
+func TestRevalidationBesideRunningCommandsKeepsTheirFoldersAsTheyStarted(t *testing.T) {
+	root := t.TempDir()
+	release := func(name, repository string) *plan.Release {
+		return &plan.Release{Pkg: &model.Package{Name: name, Repository: repository,
+			Dir: filepath.Join(root, "packages", name)}}
+	}
+	pl := &plan.Plan{Releases: map[string]*plan.Release{
+		"docs": release("docs", "mono"), "ui": release("ui", "mono"),
+		"web": release("web", "mono"), "tool": release("tool", "other")}}
+	inputs := (&App{cfg: &config.File{}, log: zerolog.Nop()}).newRelevantInputs(pl, nil, nil)
+	inputs.checked["ui"] = "ui-check-capture"
+	inputs.checked["tool"] = "tool-check-capture"
+
+	kept := inputs.resolveKeptFolders(root, pl.Releases["docs"], []string{"tool", "ui", "web"})
+
+	require.Equal(t, []execution.KeptFolder{{Path: "packages/ui", Snapshot: "ui-check-capture"}}, kept)
+	require.Empty(t, inputs.resolveKeptFolders(root, pl.Releases["docs"], nil), "beside no command nothing is kept")
 }

@@ -348,12 +348,14 @@ func (tc *taskCtx) placedStage(ctx context.Context, s stage) (string, error) {
 // revalidatePublication is the executor's own pre-publish check, as a callback
 // a placement can make at the moment it needs it. A run that composed none
 // answers that the publication may proceed, which is what the local path does
-// with an unset callback.
+// with an unset callback. It names no running command: a placement's
+// command does not take part in the owner lane's record of running commands,
+// so its revalidation reads every folder as it is.
 func (tc *taskCtx) revalidatePublication(ctx context.Context) error {
 	if tc.BeforePublish == nil {
 		return nil
 	}
-	return tc.BeforePublish(ctx, tc.rel)
+	return tc.BeforePublish(ctx, tc.rel, nil)
 }
 
 // stageRequest is one task's frame as another node has to receive it. The two

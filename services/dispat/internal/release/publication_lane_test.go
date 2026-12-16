@@ -187,7 +187,7 @@ func TestOwnerLaneRevalidatesEveryPublicationAfterItsHookAndBeforeItsCommand(t *
 	e := laneExecutor(probe, 3, true)
 	var mu sync.Mutex
 	checks := map[string]int{}
-	e.BeforePublish = func(_ context.Context, rel *plan.Release) error {
+	e.BeforePublish = func(_ context.Context, rel *plan.Release, _ []string) error {
 		mu.Lock()
 		defer mu.Unlock()
 		checks[rel.Pkg.Name]++
@@ -284,7 +284,7 @@ func TestOwnerLaneLockLostDuringOverlapStartsNoNewCommandAndRecordsTheOneInFligh
 	e := laneExecutor(probe, 2, true)
 	inFlight := make(chan struct{})
 	var once sync.Once
-	e.BeforePublish = func(_ context.Context, rel *plan.Release) error {
+	e.BeforePublish = func(_ context.Context, rel *plan.Release, _ []string) error {
 		if rel.Pkg.Name == "a" {
 			once.Do(func() { close(inFlight) })
 			return nil

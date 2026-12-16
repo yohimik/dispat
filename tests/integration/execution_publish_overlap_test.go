@@ -198,6 +198,54 @@ esac`)
 	stopAll(t, workers)
 }
 
+// siblingFolderWriteScript is ui's publication command in the scenario of
+// TestExecutionPublicationCheckLeavesARunningSiblingFolderToItsCommand: it
+// writes a file into its own folder, signals that, and runs on until docs'
+// command has started (bounded). docs only marks that its command started.
+func siblingFolderWriteScript(gate string) string {
+	quoted := harness.ShQuote(gate)
+	return `case "$DISPAT_PACKAGE" in
+  ui) printf 'written by ui publish\n' > published-by-ui.txt
+      touch ` + quoted + `/ui.wrote
+      i=0; while [ ! -f ` + quoted + `/docs.started ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done ;;
+  docs) touch ` + quoted + `/docs.started ;;
+esac`
+}
+
+// TestExecutionPublicationCheckLeavesARunningSiblingFolderToItsCommand: ui
+// and docs share one version, so each one's folder is a relevant input of the
+// other. docs' build ends only once ui's publication command has written into
+// ui's folder, so docs' revalidation runs while that command still writes
+// there. What a running command of the owner writes in its own folder is no
+// change to docs' inputs (§28.6): docs is not withheld, its command overlaps
+// ui's, and every package is recorded.
+func TestExecutionPublicationCheckLeavesARunningSiblingFolderToItsCommand(t *testing.T) {
+	gate := t.TempDir()
+	rig := newPublishOverlapRig(t, func(repo *harness.Repo) string {
+		return timedPublish(repo, siblingFolderWriteScript(gate))
+	}, func(cfg *models.File) {
+		space := cfg.Spaces["libs"]
+		space.Versioning = models.VersioningFixed
+		cfg.Spaces["libs"] = space
+		cfg.Scripts["build"] = models.Script{executionRecordingScript + `
+if [ "$DISPAT_PACKAGE" = docs ]; then ` + lockLossWait("[ -f "+harness.ShQuote(gate)+"/ui.wrote ]") + `; fi`}
+	})
+	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
+
+	res := rig.release()
+
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	events := executionEvents(res)
+	assert.False(t, harness.IsCodePresentForPackage(events, executionIntegrityCode, "docs"),
+		"docs is not withheld for what ui's running command writes in ui's folder\nstdout:\n%s", res.Stdout)
+	publications := rig.repo.Timeline("publications.log")
+	harness.AssertOverlaps(t, harness.Find(t, publications, "ui"), harness.Find(t, publications, "docs"))
+	for _, name := range executionWorkspacePackages {
+		assert.True(t, rig.repo.IsTagged(name+"@0.1.0"), "%s is recorded", name)
+	}
+	stopAll(t, workers)
+}
+
 // The orders in which an overlapped run can notice that ui's command took the
 // release lock away. Each is forced by rendezvous files, because which order a
 // loaded machine happens to take decides which outcome is right.

@@ -833,7 +833,7 @@ func TestRemotePublicationAuthorizesBetweenTheHookAndTheCommand(t *testing.T) {
 	executor := newExecutor(execSpec{Runner: runner, Tagger: tagger, Build: 2, Publish: 2})
 	executor.Remote = remote
 	checked := 0
-	executor.BeforePublish = func(context.Context, *plan.Release) error {
+	executor.BeforePublish = func(context.Context, *plan.Release, []string) error {
 		checked++
 		return nil
 	}
@@ -866,7 +866,7 @@ func TestRefusedAuthorizationNeverStartsTheCommand(t *testing.T) {
 	tagger := &fakeTagger{}
 	executor := newExecutor(execSpec{Runner: &fakeRunner{}, Tagger: tagger, Build: 2, Publish: 2})
 	executor.Remote = remote
-	executor.BeforePublish = func(_ context.Context, rel *plan.Release) error {
+	executor.BeforePublish = func(_ context.Context, rel *plan.Release, _ []string) error {
 		if rel.Pkg.Name != "a" {
 			return nil
 		}
@@ -897,7 +897,7 @@ func TestPublishPlacedHereIsTheLocalPublish(t *testing.T) {
 	executor := newExecutor(execSpec{Runner: runner, Tagger: &fakeTagger{}, Build: 2, Publish: 2})
 	executor.Remote = remote
 	checked := 0
-	executor.BeforePublish = func(context.Context, *plan.Release) error {
+	executor.BeforePublish = func(context.Context, *plan.Release, []string) error {
 		checked++
 		return nil
 	}

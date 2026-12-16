@@ -117,6 +117,18 @@ type stateTreeCapture struct {
 	log          zerolog.Logger
 	excluded     []string
 	baselineTree string
+	// kept are the paths whose entries come from earlier captures rather
+	// than from the working tree; empty for an ordinary capture.
+	kept []gitx.TreeKeep
+}
+
+// stateRequest is one capture of a repository's current state: its
+// repository, its source and log, and the paths kept from earlier captures.
+type stateRequest struct {
+	git    *gitx.LocalGitx
+	source Source
+	log    zerolog.Logger
+	kept   []gitx.TreeKeep
 }
 
 // scanOutputRootFiles records the original bytes under declared roots. A
@@ -439,6 +451,13 @@ func (c *Coordinator) PreparedSnapshot(packageName string) string {
 // every path, including the ones that fail, because an index left behind in a
 // temporary folder is a copy of somebody's working state.
 func (s *snapshots) capture(ctx context.Context, git *gitx.LocalGitx, source Source, log zerolog.Logger) (string, error) {
+	return s.captureState(ctx, stateRequest{git: git, source: source, log: log})
+}
+
+// captureState is capture with the paths of request.kept taken from earlier
+// captures.
+func (s *snapshots) captureState(ctx context.Context, request stateRequest) (string, error) {
+	git, source, log := request.git, request.source, request.log
 	baseline, isSeeded := s.baselines[source.Dir]
 	indexSource := baseline.path
 	if !isSeeded {
@@ -457,7 +476,7 @@ func (s *snapshots) capture(ctx context.Context, git *gitx.LocalGitx, source Sou
 	err = withSnapshotWrite(ctx, git, func() error {
 		var captureErr error
 		tree, captureErr = writeStateTree(ctx, stateTreeCapture{git: git, index: index, source: source,
-			log: log, excluded: baseline.roots, baselineTree: baseline.tree})
+			log: log, excluded: baseline.roots, baselineTree: baseline.tree, kept: request.kept})
 		return captureErr
 	})
 	if err != nil {
@@ -510,7 +529,9 @@ func writeStateTree(ctx context.Context, request stateTreeCapture) (string, erro
 		// build output is has not been declared yet at this point in the run.
 		plumbing := gitx.NewPlumbing(git)
 		var tree string
-		if len(excluded) > 0 {
+		if len(request.kept) > 0 {
+			tree = plumbing.WriteTreeKeepingPaths(ctx, git.Dir, index, resolveTreeKeeps(request))
+		} else if len(excluded) > 0 {
 			tree = plumbing.WriteTreeExceptPaths(ctx, git.Dir, index, baselineTree, excluded)
 		} else {
 			tree = plumbing.WriteTreeFromPaths(ctx, git.Dir, index, []string{"."}, false)
@@ -525,6 +546,17 @@ func writeStateTree(ctx context.Context, request stateTreeCapture) (string, erro
 		log.Debug().Err(err).Str("repository", source.Name).
 			Msg("the input state could not be hashed and is captured again")
 	}
+}
+
+// resolveTreeKeeps is what a capture with kept paths takes from elsewhere:
+// the declared output roots from the baseline, as an ordinary capture does,
+// and then the kept paths, which win where they overlap a root.
+func resolveTreeKeeps(request stateTreeCapture) []gitx.TreeKeep {
+	keeps := make([]gitx.TreeKeep, 0, len(request.kept)+1)
+	if len(request.excluded) > 0 {
+		keeps = append(keeps, gitx.TreeKeep{Tree: request.baselineTree, Paths: request.excluded})
+	}
+	return append(keeps, request.kept...)
 }
 
 // reuse answers the commit a repository's unchanged state was last captured

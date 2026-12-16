@@ -176,39 +176,157 @@ func TestOwnerLaneNilHoldIsNoLane(t *testing.T) {
 	assert.Empty(t, hold.overlappedPackages())
 }
 
-// ownerLaneRecordOrderRounds repeats the race below: which of two waiters a
-// free lane wakes first is up to the scheduler, so one round proves little.
-const ownerLaneRecordOrderRounds = 40
+// requireWaitingWriters waits until n writers are queued on hold's lane, so
+// a test releases the lane only once every waiter it set up has asked.
+func requireWaitingWriters(t *testing.T, hold *laneHold, n int) {
+	t.Helper()
+	deadline := time.Now().Add(ownerLaneEntryWait)
+	for {
+		hold.lane.mu.Lock()
+		queued := len(hold.lane.waiting)
+		hold.lane.mu.Unlock()
+		if queued == n {
+			return
+		}
+		require.Truef(t, time.Now().Before(deadline), "%d writers queued, want %d", queued, n)
+		time.Sleep(time.Millisecond)
+	}
+}
 
 // TestOwnerLaneLetsAWaitingRecordGoBeforeTheNextPreparation: b's command has
-// ended and b waits to write its record while a's command still runs; c waits
-// to prepare its publication. When a's command ends, b's record goes first,
-// every time: a record waiting to be written stops new commands from
-// starting, and a preparation is how a new command starts.
+// ended and b waits to write its record while a's command still runs; c
+// asked first, to prepare its publication. When a's command ends, b's record
+// goes first: a record waiting to be written stops new commands from
+// starting, and a preparation is how a new command starts. The freed lane is
+// handed over, not raced for, so this holds every time.
 func TestOwnerLaneLetsAWaitingRecordGoBeforeTheNextPreparation(t *testing.T) {
-	for range ownerLaneRecordOrderRounds {
-		holds := openTestHolds("a", "b", "c")
-		require.NoError(t, holds["a"].shared(t.Context()))
-		require.NoError(t, holds["b"].shared(t.Context()))
-		preparing := enterAsync(t, holds["c"].exclusive)
-		requireWaiting(t, preparing)
-		recording := enterAsync(t, holds["b"].exclusiveForRecord)
-		requireWaiting(t, recording)
+	holds := openTestHolds("a", "b", "c")
+	require.NoError(t, holds["a"].shared(t.Context()))
+	require.NoError(t, holds["b"].shared(t.Context()))
+	preparing := enterAsync(t, holds["c"].exclusive)
+	requireWaitingWriters(t, holds["c"], 1)
+	recording := enterAsync(t, holds["b"].exclusiveForRecord)
+	requireWaitingWriters(t, holds["c"], 2)
 
-		holds["a"].release()
-		select {
-		case <-recording:
-			requireWaiting(t, preparing)
-			holds["b"].release()
-			requireEntered(t, preparing)
-			holds["c"].release()
-		case <-preparing:
-			holds["c"].release()
-			requireEntered(t, recording)
-			holds["b"].release()
-			t.Fatal("a preparation took the lane before the record that was waiting for it")
-		case <-time.After(ownerLaneEntryWait):
-			t.Fatal("neither waiter entered the free lane")
+	holds["a"].release()
+
+	requireEntered(t, recording)
+	requireWaiting(t, preparing)
+	holds["b"].release()
+	requireEntered(t, preparing)
+	holds["c"].release()
+}
+
+// retakeAsync re-takes h after its command, as retakeAfterCommand does, and
+// returns a channel that carries the overlapped packages once it got in.
+func retakeAsync(t *testing.T, h *laneHold, isRechecking bool) <-chan []string {
+	t.Helper()
+	entered := make(chan []string, 1)
+	go func() {
+		if overlapped, err := h.retakeAfterCommand(t.Context(), isRechecking); err == nil {
+			entered <- overlapped
 		}
+	}()
+	return entered
+}
+
+// TestOwnerLaneHandsTheLaneToARevalidationBeforeAnyRecord: a's and c's
+// commands overlapped, and b, whose command ended first, waits to record. a's
+// command ends and a waits to revalidate; then c's command, which failed,
+// ends, and c waits to record. Neither record writes before a's revalidation
+// has read the checkout: c, the last command to end, does not take the lane
+// it freed, and b waited longest but goes after a. Once a has revalidated it
+// lets the records go first only if another revalidation waits; none does, so
+// a records next.
+func TestOwnerLaneHandsTheLaneToARevalidationBeforeAnyRecord(t *testing.T) {
+	holds := openTestHolds("a", "b", "c")
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, holds[name].shared(t.Context()))
 	}
+	recordB := enterAsync(t, holds["b"].exclusiveForRecord)
+	requireWaitingWriters(t, holds["a"], 1)
+	recheckA := retakeAsync(t, holds["a"], true)
+	requireWaitingWriters(t, holds["a"], 2)
+	recordC := retakeAsync(t, holds["c"], false)
+
+	select {
+	case overlapped := <-recheckA:
+		assert.Equal(t, []string{"b", "c"}, overlapped)
+	case <-recordC:
+		t.Fatal("c's record took the lane before a's revalidation")
+	case <-recordB:
+		t.Fatal("b's record took the lane before a's revalidation")
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("nobody entered the free lane")
+	}
+	requireWaiting(t, recordB)
+	require.NoError(t, holds["a"].yieldToRechecks(t.Context()))
+	assert.Equal(t, laneExclusive, holds["a"].mode, "with no other revalidation waiting a keeps the lane")
+	holds["a"].release()
+	requireEntered(t, recordB)
+	holds["b"].release()
+	select {
+	case <-recordC:
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("c never recorded")
+	}
+	holds["c"].release()
+}
+
+// TestOwnerLaneLetsEveryRevalidationReadBeforeTheFirstRecord: a's and b's
+// commands overlapped and both ended, a's first. a is handed the lane and
+// revalidates; it then yields to b's waiting revalidation before it records,
+// so b reads the checkout before a writes, and a records once b lets go.
+func TestOwnerLaneLetsEveryRevalidationReadBeforeTheFirstRecord(t *testing.T) {
+	holds := openTestHolds("a", "b")
+	require.NoError(t, holds["a"].shared(t.Context()))
+	require.NoError(t, holds["b"].shared(t.Context()))
+	recheckA := retakeAsync(t, holds["a"], true)
+	requireWaitingWriters(t, holds["a"], 1)
+	recheckB := retakeAsync(t, holds["b"], true)
+	select {
+	case overlapped := <-recheckA:
+		assert.Equal(t, []string{"b"}, overlapped)
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("a's revalidation was not handed the free lane")
+	}
+
+	recordA := enterAsync(t, holds["a"].yieldToRechecks)
+
+	select {
+	case overlapped := <-recheckB:
+		assert.Equal(t, []string{"a"}, overlapped)
+	case <-time.After(ownerLaneEntryWait):
+		t.Fatal("b's revalidation did not read before a's record")
+	}
+	requireWaiting(t, recordA)
+	require.NoError(t, holds["b"].yieldToRechecks(t.Context()))
+	holds["b"].release()
+	requireEntered(t, recordA)
+	holds["a"].release()
+}
+
+// TestOwnerLaneStartsNoCommandWhileARevalidationReads: a's command runs. b's
+// revalidation is told so, and c, which checked already, does not start its
+// command until b's revalidation has ended; b's list therefore stays true
+// while b reads.
+func TestOwnerLaneStartsNoCommandWhileARevalidationReads(t *testing.T) {
+	holds := openTestHolds("a", "b", "c")
+	for _, name := range []string{"a", "b", "c"} {
+		require.NoError(t, holds[name].shared(t.Context()))
+	}
+	assert.Empty(t, holds["a"].beginCheck())
+	require.NoError(t, holds["a"].startCommand(t.Context()))
+	assert.Equal(t, []string{"a"}, holds["c"].beginCheck())
+
+	assert.Equal(t, []string{"a"}, holds["b"].beginCheck())
+	started := enterAsync(t, holds["c"].startCommand)
+	requireWaiting(t, started)
+	require.NoError(t, holds["b"].startCommand(t.Context()))
+	requireEntered(t, started)
+	holds["a"].release()
+	assert.Empty(t, holds["a"].beginCheck(), "a free hold revalidates beside no command")
+	exclusive := openTestHolds("d")["d"]
+	require.NoError(t, exclusive.exclusive(t.Context()))
+	assert.Empty(t, exclusive.beginCheck(), "an exclusive hold revalidates beside no command")
 }
