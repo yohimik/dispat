@@ -86,14 +86,32 @@ func TestFrontierSpreadKeepsATaskRequeuedNext(t *testing.T) {
 	require.NotEqual(t, first, second)
 }
 
-// A share past settled entries finds the next task that is still ready.
+// A share is taken among the tasks that are still ready.
 func TestFrontierSpreadSkipsTasksThatAreNoLongerReady(t *testing.T) {
 	frontier := newSpreadFrontier(t, "node-1", 8)
 	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
-	for _, task := range []string{"p04:build", "p05:build"} {
+	for _, task := range []string{"p00:build", "p01:build", "p02:build", "p03:build"} {
 		frontier.tasks[task].state = frontierPending
 	}
-	require.Equal(t, "p06:build", selectSpread(t, frontier))
+	require.Equal(t, "p06:build", selectSpread(t, frontier), "half way through p04..p07")
+}
+
+// A task the first node has already prepared is proposed before one it has
+// not, at this node's share among the prepared ones; a single node prefers
+// it too.
+func TestFrontierSpreadPrefersPreparedTasks(t *testing.T) {
+	for _, spread := range []FrontierSelectionSpread{{}, NewFrontierSelectionSpread(1, 2)} {
+		frontier := newSpreadFrontier(t, "node-1", 8)
+		frontier.SpreadSelection(spread)
+		for _, task := range []string{"p02:build", "p05:build"} {
+			frontier.tasks[task].preparedInputOID = strings.Repeat("c", 40)
+		}
+		want := "p02:build"
+		if spread.Count > 0 {
+			want = "p05:build"
+		}
+		require.Equal(t, want, selectSpread(t, frontier))
+	}
 }
 
 func TestFrontierSelectionSpreadShares(t *testing.T) {

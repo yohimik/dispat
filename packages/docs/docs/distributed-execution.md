@@ -395,9 +395,12 @@ unrelated ready work continues while the task waits.
 
 ### Input identity in interpretation
 
-In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state when the task is first
-proposed: it snapshots its checkout, signs a preparation event and refuses that first proposal, and the node proposes
-again. In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source
+In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state: it snapshots its
+checkout and signs a preparation event. It does so as soon as the task is ready, for as many ready tasks as the
+admitted nodes have free slots plus one, so a node's first proposal of a task is usually accepted. A task proposed
+before it is prepared, and every task while a version, sign, lock-file or other first-node-only step that does not
+follow it can still change the checkout, is prepared when first proposed: the orchestrator refuses that first
+proposal, and the node proposes again. In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source
 state from the source snapshots the run pinned before planning, which the signed bootstrap names. No preparation event
 is signed, and a node proposes each task once. Each claim carries a digest of the complete inputs the node derived:
 source snapshots, provider results, exported values and environment. The orchestrator derives the same inputs from

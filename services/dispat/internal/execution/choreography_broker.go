@@ -637,6 +637,9 @@ type FirstNodeBroker struct {
 	invalidated            bool
 	fault                  error
 	persist                ChoreographyPersistable
+	// preparation is the ahead preparer's state, while RunReadyPreparation
+	// runs.
+	preparation *choreographyReadyPreparation
 }
 
 func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
@@ -927,24 +930,10 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerClaimNamesAnotherCompleteCompiledGraphRootError)
 	}
 	task := b.tasks[p.Task]
-	if task != nil && task.inputsDigest == choreographyBrokerAbsentState && task.remaining == choreographyBrokerNoClaimableEdges {
-		digest, err := b.readyInputsDigest(task)
-		if err != nil {
+	if task != nil {
+		if err := b.ensureReadyInputsDigestLocked(ctx, task); err != nil {
 			return ChoreographyReceipt{}, err
 		}
-		if b.resolveInputs != nil {
-			provided, err := b.resolveInputs(ctx, p.Task)
-			if err != nil {
-				return ChoreographyReceipt{}, err
-			}
-			if provided != digest {
-				return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerResolvedInputsDifferFromSignedPredecessorFinalityError)
-			}
-		}
-		if digest == choreographyBrokerAbsentState {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerResolvedInputDigestIsEmptyError)
-		}
-		task.inputsDigest = digest
 	}
 	if task == nil || p.Branch != task.spec.Branch || p.Attempt != task.attempt ||
 		!b.nodeEligible(task.spec, p.Node) ||
@@ -1259,6 +1248,32 @@ func (b *FirstNodeBroker) IsEligibleNodeAdmitted(taskID string) bool {
 		}
 	}
 	return choreographyBrokerNodeIneligible
+}
+
+// ensureReadyInputsDigestLocked fixes a ready task's signed input digest
+// once, after checking it against the inputs the first node resolves.
+func (b *FirstNodeBroker) ensureReadyInputsDigestLocked(ctx context.Context, task *indexedChoreographyTask) error {
+	if task.inputsDigest != choreographyBrokerAbsentState || task.remaining != choreographyBrokerNoClaimableEdges {
+		return nil
+	}
+	digest, err := b.readyInputsDigest(task)
+	if err != nil {
+		return err
+	}
+	if b.resolveInputs != nil {
+		provided, err := b.resolveInputs(ctx, task.spec.Task)
+		if err != nil {
+			return err
+		}
+		if provided != digest {
+			return fmt.Errorf(choreographyBrokerResolvedInputsDifferFromSignedPredecessorFinalityError)
+		}
+	}
+	if digest == choreographyBrokerAbsentState {
+		return fmt.Errorf(choreographyBrokerResolvedInputDigestIsEmptyError)
+	}
+	task.inputsDigest = digest
+	return nil
 }
 
 func (b *FirstNodeBroker) readyInputsDigest(task *indexedChoreographyTask) (string, error) {

@@ -61,6 +61,13 @@ func (a *App) startCompiledLocalPicker(ctx context.Context, c *execution.Coordin
 		TransferTimeout:       config.ResolveExecutionDurations(a.cfg.Execution).Transfer}
 	pickerCtx, cancel := context.WithCancelCause(ctx)
 	done := make(chan error, compiledLocalPickerDoneBufferSize)
+	// The first node prepares ready tasks for as long as its picker runs, so
+	// the stop below ends and joins both.
+	prepared := make(chan struct{})
+	go func() {
+		defer close(prepared)
+		broker.RunReadyPreparation(pickerCtx)
+	}()
 	go func() {
 		err := worker.RunCompiledLocal(pickerCtx, broker, c.BootstrapOID, c.GraphRootOID)
 		if err != nil {
@@ -82,6 +89,7 @@ func (a *App) startCompiledLocalPicker(ctx context.Context, c *execution.Coordin
 			}
 			cancel(nil)
 			stopErr = errors.Join(stopErr, <-done)
+			<-prepared
 		})
 		return stopErr
 	}

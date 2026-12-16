@@ -27,7 +27,7 @@ type frameReadyCASTestFixture struct {
 	carrierOID string
 }
 
-func newFrameReadyCASTestFixture(t *testing.T) frameReadyCASTestFixture {
+func newFrameReadyCASTestFixture(t testing.TB) frameReadyCASTestFixture {
 	t.Helper()
 	f := newGraphCarrierFixtureWithPrepared(t, true, true)
 	policy := ChoreographyJoinPolicy{AdmissionDurationSeconds: choreographyTestAdmissionSeconds,

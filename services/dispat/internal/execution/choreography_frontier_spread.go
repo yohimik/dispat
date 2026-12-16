@@ -15,9 +15,8 @@ package execution
 import "hash/fnv"
 
 const (
-	// frontierSpreadProbeLimit bounds how far past its share a node looks for
-	// a task that is still ready before it falls back to the head of the
-	// queue, so a selection never walks a long run of settled entries.
+	// frontierSpreadProbeLimit bounds how many queue entries one selection
+	// looks at to place its share, so a selection never walks a long queue.
 	frontierSpreadProbeLimit = 64
 	// frontierSpreadHashShares is how many shares a node outside the signed
 	// initial membership, a late joiner, picks its share among from a hash of
@@ -55,28 +54,42 @@ func (f *ChoreographyFrontier) SpreadSelection(spread FrontierSelectionSpread) {
 	f.spread = spread
 }
 
-// spreadHead moves the first still-ready task at or after this node's share
-// of the queue to its head, where SelectReady takes it. A task that was put
-// back to be proposed next keeps the head.
+// spreadHead moves this node's pick to the head of the queue, where
+// SelectReady takes it: among the still-ready tasks of the first
+// frontierSpreadProbeLimit entries, the one at this node's share. Tasks the
+// first node has already prepared come first, because their first proposal
+// can be accepted at once. A task that was put back to be proposed next keeps
+// the head.
 func (f *ChoreographyFrontier) spreadHead() {
 	if f.isHeadPinned {
 		f.isHeadPinned = false
 		return
 	}
-	remaining := len(f.ready) - f.head
-	if f.spread.Count <= frontierSpreadSingleNode || remaining <= frontierSpreadSingleNode {
+	window := min(len(f.ready)-f.head, frontierSpreadProbeLimit)
+	if window <= frontierSpreadSingleNode {
 		return
 	}
-	offset := f.spread.Rank * remaining / f.spread.Count
-	for probe := range min(remaining, frontierSpreadProbeLimit) {
-		index := f.head + (offset+probe)%remaining
-		if index == f.head {
-			return
+	var ready, prepared []int
+	for index := f.head; index < f.head+window; index++ {
+		task := f.tasks[f.ready[index]]
+		if task == nil || task.remaining != frontierNoPredecessors || task.state != frontierReady {
+			continue
 		}
-		if task := f.tasks[f.ready[index]]; task != nil && task.remaining == frontierNoPredecessors &&
-			task.state == frontierReady {
-			f.ready[f.head], f.ready[index] = f.ready[index], f.ready[f.head]
-			return
+		ready = append(ready, index)
+		if task.preparedInputOID != frontierAbsentPreparedInputOID {
+			prepared = append(prepared, index)
 		}
 	}
+	pool := ready
+	if len(prepared) > frontierSpreadNoShare {
+		pool = prepared
+	}
+	if len(pool) == frontierSpreadNoShare {
+		return
+	}
+	pick := pool[frontierSpreadNoShare]
+	if f.spread.Count > frontierSpreadSingleNode {
+		pick = pool[f.spread.Rank*len(pool)/f.spread.Count]
+	}
+	f.ready[f.head], f.ready[pick] = f.ready[pick], f.ready[f.head]
 }

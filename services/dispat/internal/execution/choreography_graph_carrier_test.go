@@ -48,14 +48,14 @@ func newGraphCarrierFixture(t *testing.T, finish bool) graphCarrierFixture {
 	return newGraphCarrierFixtureWithPrepared(t, finish, false)
 }
 
-func newGraphCarrierFixtureWithPrepared(t *testing.T, finish, needsPrepared bool) graphCarrierFixture {
+func newGraphCarrierFixtureWithPrepared(t testing.TB, finish, needsPrepared bool) graphCarrierFixture {
 	t.Helper()
 	return newGraphCarrierFixtureForSpec(t, finish, func(spec *ChoreographyTaskSpec) {
 		spec.NeedsPreparedInput = needsPrepared
 	})
 }
 
-func newGraphCarrierFixtureForSpec(t *testing.T, finish bool, shape func(*ChoreographyTaskSpec)) graphCarrierFixture {
+func newGraphCarrierFixtureForSpec(t testing.TB, finish bool, shape func(*ChoreographyTaskSpec)) graphCarrierFixture {
 	t.Helper()
 	f := newMailboxFixture(t)
 	binding := ChoreographyRunBinding{Run: "run", Generation: "generation", PlanDigest: "plan"}
