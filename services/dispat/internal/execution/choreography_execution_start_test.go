@@ -14,7 +14,7 @@ import (
 
 const choreographyTestAdmissionSeconds = 60
 
-func newExecutionStartFixture(t *testing.T) (graphCarrierFixture, *GitChoreographyPersist, FirstNodeBrokerOptions) {
+func newExecutionStartFixture(t testing.TB) (graphCarrierFixture, *GitChoreographyPersist, FirstNodeBrokerOptions) {
 	t.Helper()
 	f := newCompleteGraphCarrierFixture(t)
 	policy := ChoreographyJoinPolicy{AdmissionDurationSeconds: choreographyTestAdmissionSeconds,

@@ -159,6 +159,12 @@ type GitChoreographyOptions struct {
 	Tasks                     []ChoreographyTaskSpec
 	Templates                 []ChoreographyCompiledTemplate
 	OnRefAdvance              func(context.Context, ChoreographyRefAdvance)
+
+	// IsLedgerWriter marks the first node's own persistence: the only
+	// process that advances the ledger. Its feed reads are answered from
+	// the events it has read back after its own pushes (see
+	// syncLedgerForReadLocked).
+	IsLedgerWriter bool
 }
 
 // ChoreographyRefAdvance is emitted after exact remote readback, allowing
@@ -197,6 +203,9 @@ type GitChoreographyPersist struct {
 	executionStarted     bool
 	admissionDeadlineUTC string
 	replayPasses         int
+	// isLedgerReplayed is set once the index holds the remote ledger read
+	// from Git; until then even the writer's feed reads list the ledger.
+	isLedgerReplayed bool
 }
 
 func NewGitChoreographyPersist(opts GitChoreographyOptions) (*GitChoreographyPersist, error) {
@@ -1456,7 +1465,7 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := g.syncLedgerLocked(ctx); err != nil {
+	if err := g.syncLedgerForReadLocked(ctx); err != nil {
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
 	}
 	if accepted, found := g.accepted[q.ProposalDigest]; found {

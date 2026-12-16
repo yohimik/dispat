@@ -40,11 +40,11 @@ func (t *graphAdvanceAfterHeadsTransport) ListRemoteHeads(ctx context.Context,
 	return heads, err
 }
 
-func newCompleteGraphCarrierFixture(t *testing.T) graphCarrierFixture {
+func newCompleteGraphCarrierFixture(t testing.TB) graphCarrierFixture {
 	return newGraphCarrierFixture(t, true)
 }
 
-func newGraphCarrierFixture(t *testing.T, finish bool) graphCarrierFixture {
+func newGraphCarrierFixture(t testing.TB, finish bool) graphCarrierFixture {
 	return newGraphCarrierFixtureWithPrepared(t, finish, false)
 }
 

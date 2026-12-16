@@ -91,7 +91,7 @@ func (g *GitChoreographyPersist) WaitTaskEvent(ctx context.Context, task string,
 	}
 	for {
 		g.mu.Lock()
-		if err := g.syncLedgerLocked(ctx); err != nil {
+		if err := g.syncLedgerForReadLocked(ctx); err != nil {
 			g.mu.Unlock()
 			return ChoreographyEvent{}, ChoreographyEventCursor{}, err
 		}
@@ -159,7 +159,7 @@ func (g *GitChoreographyPersist) TaskEventsThrough(ctx context.Context, task str
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := g.syncLedgerLocked(ctx); err != nil {
+	if err := g.syncLedgerForReadLocked(ctx); err != nil {
 		return nil, err
 	}
 	afterSequence, afterFound := g.eventIndex[after.OID]

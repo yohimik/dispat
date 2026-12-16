@@ -754,7 +754,7 @@ func (g *GitChoreographyPersist) ReadEvents(ctx context.Context,
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if err := g.syncLedgerLocked(ctx); err != nil {
+	if err := g.syncLedgerForReadLocked(ctx); err != nil {
 		return ChoreographyEventPage{}, err
 	}
 	if cursor.OID == choreographyLedgerMissingIdentity {
@@ -885,6 +885,26 @@ func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {
 	return nil
 }
 
+// syncLedgerForReadLocked is syncLedgerLocked for a read that only answers
+// from the index: a feed page, a task's next event or a receipt lookup.
+//
+// The first node is the ledger's only writer, and it appends an event to the
+// index only after it has read its own push back from the remote. Between
+// its pushes the replayed index therefore is the remote ledger, and listing
+// the ledger again only repeats what this process wrote. Those listings were
+// most of the first node's: 34 of 43 ledger listings per task at 128 tasks,
+// each listing every branch of the remote, so the per-task cost grew with the
+// number of tasks. A pending push whose outcome is unknown, a persistence
+// that has not replayed the remote yet, and any reader that is not the
+// writer still list the ledger. A write still reads the remote tip before
+// its compare-and-swap and reads its push back.
+func (g *GitChoreographyPersist) syncLedgerForReadLocked(ctx context.Context) error {
+	if g.opts.IsLedgerWriter && g.isLedgerReplayed && g.pending == nil {
+		return nil
+	}
+	return g.syncLedgerLocked(ctx)
+}
+
 func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context) error {
 	mailbox := g.opts.Mailbox
 	tip, err := mailbox.readRemoteTip(ctx, g.opts.Ledger.Branch)
@@ -895,6 +915,7 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 		return fmt.Errorf(choreographyLedgerRefAbsentErr)
 	}
 	if tip == g.ledgerTip && g.eventIndex != nil {
+		g.isLedgerReplayed = true
 		return nil
 	}
 	if err := mailbox.fetchRefs(ctx, []string{g.opts.Ledger.Branch}); err != nil {
@@ -1297,6 +1318,7 @@ func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context)
 	if len(oids) > choreographyLedgerNoItems {
 		g.replayPasses++
 	}
+	g.isLedgerReplayed = true
 	return nil
 }
 
