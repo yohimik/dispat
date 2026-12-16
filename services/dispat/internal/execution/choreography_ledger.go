@@ -541,6 +541,7 @@ func (g *GitChoreographyPersist) persistAtomic(ctx context.Context, mutation cho
 		return nil
 	}
 	g.ledgerTip = pending.newLedger
+	findLedgerReadStep(ctx).remember(g.ledgerTip)
 	g.sequence++
 	settledEvent := pending.mutation.Event
 	settledEvent.LedgerOID = pending.newLedger
@@ -873,6 +874,18 @@ func (g *GitChoreographyPersist) SealRun(ctx context.Context, abort bool) (Chore
 }
 
 func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {
+	step := findLedgerReadStep(ctx)
+	if step.isCurrent(g.ledgerTip) && g.eventIndex != nil {
+		return nil
+	}
+	if err := g.readLedgerFromRemoteLocked(ctx); err != nil {
+		return err
+	}
+	step.remember(g.ledgerTip)
+	return nil
+}
+
+func (g *GitChoreographyPersist) readLedgerFromRemoteLocked(ctx context.Context) error {
 	mailbox := g.opts.Mailbox
 	tip, err := mailbox.readRemoteTip(ctx, g.opts.Ledger.Branch)
 	if err != nil {

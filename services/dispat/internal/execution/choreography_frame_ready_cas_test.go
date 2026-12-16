@@ -124,7 +124,9 @@ func (t *frameReadyTransientHeadTransport) ListRemoteHeads(ctx context.Context,
 	endpoint, pattern string) ([]gitx.RemoteHead, error) {
 	if strings.HasSuffix(pattern, t.ledgerBranch) {
 		t.ledgerReads++
-		if t.ledgerReads == 2 {
+		// One admission step lists the ledger once before its CAS; the
+		// first listing is the pre-CAS read this transport fails.
+		if t.ledgerReads == 1 {
 			return nil, errors.New(frameReadyReadbackError)
 		}
 	}

@@ -829,6 +829,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			b.logClaimDecision(p, claimReceipt)
 		}
 	}()
+	ctx = withLedgerReadStep(ctx)
 	if err := p.validate(); err != nil {
 		return ChoreographyReceipt{}, err
 	}
