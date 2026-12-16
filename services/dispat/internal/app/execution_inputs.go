@@ -75,7 +75,7 @@ const (
 	compiledOutputRootNoMatch         = false
 )
 
-// resolvePrePublishCheck is the callback the executor runs after a package's
+// composePrePublishCheck is the callback the executor runs after a package's
 // beforePublish hook and immediately before its publish command.
 //
 // Every run that holds a lock asks first whether it still does, through the
@@ -87,19 +87,9 @@ const (
 // run: a publication this run kept and one it delegated are authorized by the
 // same sentence, so the two cannot come to different answers about the same
 // release. A run that holds no lock, composes nothing and delegates nothing
-// gets no callback at all, which is what it always got.
-func (a *App) resolvePrePublishCheck(pl *plan.Plan, fleet *workspaceRecorder,
-	coordinator *execution.Coordinator) func(context.Context, *plan.Release, []string) error {
-	var inputs *relevantInputs
-	if coordinator != nil {
-		inputs = a.newRelevantInputs(pl, fleet, coordinator)
-	}
-	return a.composePrePublishCheck(fleet, inputs)
-}
-
-// composePrePublishCheck is resolvePrePublishCheck over an input check the
-// caller already holds, so the revalidation after an overlapped publication
-// command compares with the capture this check took.
+// gets no callback at all, which is what it always got. inputs is the
+// relevant-input check the caller holds, so the revalidation after an
+// overlapped publication command compares with the capture this check took.
 func (a *App) composePrePublishCheck(fleet *workspaceRecorder,
 	inputs *relevantInputs) func(context.Context, *plan.Release, []string) error {
 	verifyFleet := resolveFleetPublishCheck(fleet)
@@ -355,6 +345,11 @@ func (r *relevantInputs) checkCompiledRelevantInputsWithCapture(ctx context.Cont
 	}
 	changed, err = r.filterAdmittedOutputChanges(ctx, compiledOutputChangeFilter{
 		Git: git, Root: root, Release: rel, CurrentSnapshot: current, Changed: changed})
+	if err != nil {
+		return r.refuse(rel, err)
+	}
+	changed, err = r.filterPublicationOutputChanges(ctx, publicationOutputChangeFilter{
+		Git: git, Release: rel, Baseline: baseline, Current: current, Changed: changed})
 	if err != nil {
 		return r.refuse(rel, err)
 	}

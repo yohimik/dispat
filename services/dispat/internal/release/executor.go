@@ -387,6 +387,11 @@ type Executor struct {
 	// overlapped it. Called only when some did. An error is reported as a
 	// critical of a published package: the command cannot be undone.
 	AfterPublicationCommand func(context.Context, *plan.Release, []string) error
+	// PublicationCommands is told when a package's publication command starts
+	// on this node and once it has ended, so the run's captures can tell what
+	// the command wrote in its own folder from anybody else's write (§28.6).
+	// nil tells nobody.
+	PublicationCommands PublicationCommandObserverx
 	// BlockOnRecordFailure requires durable records before consumers proceed.
 	// Legacy runs leave this false; composed repositories enable it because
 	// a missing source record or control checkpoint invalidates consumption.
@@ -2766,12 +2771,14 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		}
 		handled := false
 		var commandErr error
+		tc.notePublicationCommandStarted(label)
 		if tc.MineStage != nil && label.Placement == PlacementByBuild && !label.IsAuthorized && (kind == taskBuild || kind == taskTest || kind == taskUser) {
 			handled, commandErr = tc.MineStage(ctx, tc.rel, label, s.commands)
 		}
 		if !handled {
 			commandErr = tc.sequence(ctx, label.Name, s.commands, true).RunMergingOutputs(ctx, tc.rel)
 		}
+		tc.notePublicationCommandEnded(ctx, label)
 		if label.IsAuthorized {
 			tc.retakeLaneAfterCommand(ctx, commandErr == nil)
 		}

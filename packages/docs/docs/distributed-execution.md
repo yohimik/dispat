@@ -541,6 +541,14 @@ the release lock and relevant inputs after `beforePublish` and before the irreve
 outputs are admitted into that checkout before the publish frame starts. One repository's packages publish and
 record in order; independent repositories retain their dependency-safe concurrency.
 
+A publish command may write files into its own package's folder, such as a temporary file it removes again or a file
+it leaves behind. While the command runs, every build dispatched from the checkout reads that folder as the package's
+input check accepted it, and once the command ends the orchestrator records what it left there. A consumer's input
+check then treats what the command wrote in its own folder as that package's output, so it withholds no consumer; a
+consumer built while the command ran is built without those files. A change in that folder made by anything else,
+before or after the command, is still a changed input. The record costs one extra capture of the checkout per publish
+command.
+
 With [`execution.overlapPublications`](./configuration/execution.md#overlappublications) on, the publish commands of
 one repository may run at once within the publish budget and the orchestrator's `concurrency`. The output
 installation, the hooks and the records still run one at a time and never beside a publish command, and each command

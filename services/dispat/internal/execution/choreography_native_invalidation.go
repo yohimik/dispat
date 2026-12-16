@@ -74,6 +74,9 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshotKeeping(ctx context.Context,
 		return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)
 	}
 	keeps := make([]gitx.TreeKeep, 0, len(kept))
+	c.guard.Lock()
+	defer c.guard.Unlock()
+	keeps = append(keeps, c.resolveRunningPublicationKeeps(repository)...)
 	for _, folder := range kept {
 		keeps = append(keeps, gitx.TreeKeep{Tree: folder.Snapshot, Paths: []string{folder.Path}})
 	}
@@ -81,8 +84,6 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshotKeeping(ctx context.Context,
 		if source.Name != repository {
 			continue
 		}
-		c.guard.Lock()
-		defer c.guard.Unlock()
 		return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
 			source: source, log: c.Log, kept: keeps})
 	}
@@ -99,7 +100,8 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshotGuarded(ctx context.Context,
 	}
 	for _, source := range c.dispatch.Sources(packageName) {
 		if source.Name == repository {
-			return c.snapshots.capture(ctx, c.dispatch.OpenRepository(source.Dir), source, c.Log)
+			return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
+				source: source, log: c.Log, kept: c.resolveRunningPublicationKeeps(source.Name)})
 		}
 	}
 	return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)

@@ -52,7 +52,7 @@ func TestPrePublishWithoutALockAsksNothing(t *testing.T) {
 	release := &plan.Release{Pkg: &model.Package{Name: "pkg"}}
 
 	require.NoError(t, application.checkLockOwnership(t.Context(), release))
-	assert.Nil(t, application.resolvePrePublishCheck(&plan.Plan{}, nil, nil))
+	assert.Nil(t, application.composePrePublishCheck(nil, nil))
 }
 
 // TestLocalFleetReleaseChecksTheWholeLockSet: a fleet that delegates nothing

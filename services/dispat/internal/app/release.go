@@ -955,6 +955,9 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 			a.log.Debug().Msg(releasePublishOverlapLocalLogText)
 		}
 		executor.BeforePublish = a.composePrePublishCheck(nil, inputs)
+		if inputs != nil {
+			executor.PublicationCommands = inputs
+		}
 		executor.Durable = a.newDurableRecorder()
 		executor.PendingRecord = a.receipts.pendingRecord
 		return executor
@@ -969,7 +972,12 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 		}
 		return rel.Pkg.Repository
 	}
-	executor.BeforePublish = a.resolvePrePublishCheck(pl, fleet, coordinator)
+	var inputs *relevantInputs
+	if coordinator != nil {
+		inputs = a.newRelevantInputs(pl, fleet, coordinator)
+		executor.PublicationCommands = inputs
+	}
+	executor.BeforePublish = a.composePrePublishCheck(fleet, inputs)
 	return executor
 }
 
