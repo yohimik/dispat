@@ -19,7 +19,7 @@ const (
 	interpretedGraphMismatchError             = "execution: independently interpreted executable graph differs from signed bootstrap"
 	interpretedTaskMissingErrorFormat         = "execution: interpreted task %q has no independently derived executable template"
 	interpretedCommandUnsupportedErrorFormat  = "execution: pinned command %q cannot be interpreted"
-	interpretedModeName                       = "interpretation"
+	interpretedModeName                       = string(execution.DistributionInterpretation)
 	interpretedGraphDigestMismatchErrorFormat = "%s: run %s derived graph digest %s, the signed bootstrap names %s (%s)"
 )
 

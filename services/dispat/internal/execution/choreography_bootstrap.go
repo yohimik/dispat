@@ -79,7 +79,7 @@ type ChoreographyTagSource struct {
 func (m *GitMailbox) PrepareChoreographyBootstrap(ctx context.Context,
 	opts ChoreographyBootstrapOptions) (string, error) {
 	if m == nil || opts.Bootstrap == nil || opts.Bootstrap.Protocol != ChoreographyProtocolVersion ||
-		!validChoreographyMode(opts.Bootstrap.Mode) ||
+		!DistributionMode(opts.Bootstrap.Mode).IsValid() ||
 		!opts.Bootstrap.ChoreographyRunBinding.valid() || opts.MaxDocumentBytes <= bootstrapNoObjectBytes ||
 		opts.MaxTagBytes <= bootstrapNoObjectBytes || len(opts.Bootstrap.PinnedInputs.Repositories) == bootstrapNoEntriesCount ||
 		len(opts.Bootstrap.PinnedInputs.Selection) == bootstrapNoEntriesCount || len(opts.Bootstrap.PinnedInputs.Options) == bootstrapNoEntriesCount ||
@@ -285,7 +285,7 @@ func (m *GitMailbox) ReadChoreographyBootstrap(ctx context.Context, oid string,
 		bootstrap.Protocol != ChoreographyProtocolVersion {
 		return RunBootstrap{}, &Rejection{Reason: ReasonUnreadable}
 	}
-	if !validChoreographyMode(bootstrap.Mode) {
+	if !DistributionMode(bootstrap.Mode).IsValid() {
 		return RunBootstrap{}, &Rejection{Reason: ReasonDistributionMode, Mode: bootstrap.Mode}
 	}
 	if !bootstrap.ChoreographyRunBinding.valid() ||
@@ -408,10 +408,6 @@ func (m *GitMailbox) ReadChoreographyBootstrap(ctx context.Context, oid string,
 		return RunBootstrap{}, &Rejection{Reason: ReasonChain}
 	}
 	return bootstrap, nil
-}
-
-func validChoreographyMode(mode string) bool {
-	return mode == bootstrapCompilationModeName || mode == bootstrapInterpretationModeName || mode == bootstrapHybridModeName
 }
 
 func validChoreographyBootstrapAttemptPolicy(bootstrap RunBootstrap) bool {

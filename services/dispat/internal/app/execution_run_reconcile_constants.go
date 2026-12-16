@@ -3,6 +3,8 @@
 
 package app
 
+import public "github.com/yohimik/dispat/pkg/models"
+
 const (
 	firstRunActiveReconciliationErrorFormat          = "execution: first-node run %s remains active for exact reconciliation"
 	firstRunCapacityInspectionErrorFormat            = "execution: first-node capacity cannot be inspected before retirement: %w"
@@ -18,7 +20,7 @@ const (
 	firstRunUnsettledTaskCapacityErrorFormat         = "execution: first-node run %s retains task %s capacity without settled evidence"
 	retainedReleaseObservedEffectState               = true
 	retainedRunAbsentValueText                       = ""
-	retainedRunCompilationModeName                   = "compilation"
+	retainedRunCompilationModeName                   = string(public.DistributionModeCompilation)
 	retainedRunEventPageSizeCount                    = 32
 	retainedRunLastEventOffsetCount                  = 1
 	retainedRunLocalRecordingModeName                = "local-only"

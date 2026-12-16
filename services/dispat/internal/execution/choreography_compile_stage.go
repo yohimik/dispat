@@ -16,24 +16,6 @@ const missingCompiledTemplateIdentity = ""
 func (c *Coordinator) DispatchSources() func(string) []Source { return c.dispatch.Sources }
 func (c *Coordinator) DispatchShell() func(string) []string   { return c.dispatch.Shell }
 
-// CompileStageTemplate captures the node-neutral command fields before any
-// predecessor result can change a task's effective input state.
-func (c *Coordinator) CompileStageTemplate(spec ChoreographyTaskSpec,
-	request release.StageRequest) (ChoreographyCompiledTemplate, error) {
-	if c == nil {
-		return ChoreographyCompiledTemplate{}, fmt.Errorf(missingCompiledStageTemplateErrorFormat,
-			spec.Task, missingCompiledStageInputsReason)
-	}
-	return CompileStageTemplateWithInputs(ChoreographyStageTemplateOptions{
-		Spec:            spec,
-		Request:         request,
-		SourcesFor:      c.dispatch.Sources,
-		ShellFor:        c.dispatch.Shell,
-		DeadlineSeconds: resolveTaskDeadlineSeconds(c.Timeouts.Task),
-		Limits:          c.Limits,
-	})
-}
-
 const missingCompiledStageInputsReason = "stage request or dispatch sources are absent"
 const missingCompiledSweepInputsReason = "sweep kind or script is absent"
 
@@ -81,32 +63,6 @@ func CompileStageTemplateWithInputs(options ChoreographyStageTemplateOptions) (C
 		return ChoreographyCompiledTemplate{}, err
 	}
 	return template, nil
-}
-
-type ChoreographySweepFrameOptions struct {
-	Spec    ChoreographyTaskSpec
-	Request release.StageRequest
-	Script  string
-	Roots   []string
-}
-
-func (c *Coordinator) CompileSweepTemplate(options ChoreographySweepFrameOptions) (ChoreographyCompiledTemplate, error) {
-	spec, request, script, roots := options.Spec, options.Request, options.Script, options.Roots
-
-	if c == nil {
-		return ChoreographyCompiledTemplate{}, fmt.Errorf(missingCompiledStageTemplateErrorFormat,
-			spec.Task, missingCompiledStageInputsReason)
-	}
-	return CompileSweepTemplateWithInputs(ChoreographySweepTemplateOptions{
-		Spec:            spec,
-		Request:         request,
-		Script:          script,
-		Roots:           roots,
-		Sources:         c.dispatch.Sources,
-		Shell:           c.dispatch.Shell,
-		DeadlineSeconds: resolveTaskDeadlineSeconds(c.Timeouts.Task),
-		Limits:          c.Limits,
-	})
 }
 
 type ChoreographySweepTemplateOptions struct {

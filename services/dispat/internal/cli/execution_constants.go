@@ -3,8 +3,10 @@
 
 package cli
 
+import public "github.com/yohimik/dispat/pkg/models"
+
 const (
-	compiledDistributionModeName         = "compilation"
+	compiledDistributionModeName         = string(public.DistributionModeCompilation)
 	distributionModeFlagName             = "distribution-mode"
 	distributionModeUsageText            = "release, run and status: compilation (default), interpretation or hybrid"
 	invalidInvocationExitCode            = 2

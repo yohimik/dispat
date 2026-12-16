@@ -27,17 +27,15 @@ import (
 )
 
 func (a *App) checkDistributionMode(mode public.DistributionMode) error {
-	switch mode {
-	case choreographyAbsentIdentityText, public.DistributionModeCompilation, public.DistributionModeInterpretation, public.DistributionModeHybrid:
+	if mode == omittedDistributionModeText || execution.DistributionMode(mode).IsValid() {
 		return nil
-	default:
-		return execution.NewDiagnostic(execution.CodeConfiguration, execution.CategoryConfiguration,
-			unsupportedDistributionModeErrorFormat, mode)
 	}
+	return execution.NewDiagnostic(execution.CodeConfiguration, execution.CategoryConfiguration,
+		unsupportedDistributionModeErrorFormat, mode)
 }
 
 func effectiveDistributionMode(mode public.DistributionMode) string {
-	if mode == choreographyAbsentIdentityText {
+	if mode == omittedDistributionModeText {
 		return string(public.DistributionModeCompilation)
 	}
 	return string(mode)

@@ -1396,7 +1396,7 @@ func (w *Worker) returnChannelForTask(ctx context.Context, tip ChainTip,
 	}
 	binding := ChoreographyRunBinding{Run: assignment.Run, Generation: assignment.Generation,
 		PlanDigest: assignment.PlanDigest, GraphDigest: assignment.GraphDigest}
-	if !validChoreographyMode(bootstrap.Mode) || bootstrap.ChoreographyRunBinding != binding ||
+	if !DistributionMode(bootstrap.Mode).IsValid() || bootstrap.ChoreographyRunBinding != binding ||
 		bootstrap.CoordinationEndpoint != w.Endpoint ||
 		bootstrap.ReturnEndpoint == workerRuntimeNoIdentity || bootstrap.ReturnCertSHA256 == workerRuntimeNoIdentity {
 		return nil, fmt.Errorf(workerRuntimeTaskReturnIdentity)
@@ -1418,7 +1418,7 @@ func (w *Worker) returnChannelFor(assignment Assignment) (*workerReturnChannel, 
 		channel.binding.PlanDigest != assignment.PlanDigest ||
 		assignment.Protocol == ChoreographyProtocolVersion &&
 			(channel.bootstrap == nil || channel.bootstrap.Protocol != ChoreographyProtocolVersion ||
-				!validChoreographyMode(channel.bootstrap.Mode) ||
+				!DistributionMode(channel.bootstrap.Mode).IsValid() ||
 				channel.bootstrapOID != assignment.BootstrapOID ||
 				assignment.GraphDigest != channel.binding.GraphDigest ||
 				channel.bootstrap.ChoreographyRunBinding != channel.binding ||

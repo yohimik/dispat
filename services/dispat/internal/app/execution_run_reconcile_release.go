@@ -74,7 +74,7 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		return fmt.Errorf(retainedReleaseBootstrapUnauthenticErrorFormat, err)
 	}
 	binding := bootstrap.ChoreographyRunBinding
-	if (bootstrap.Mode != retainedRunCompilationModeName && bootstrap.Mode != interpretedModeName && bootstrap.Mode != hybridModeName) || binding.Run != identity.Run ||
+	if !execution.DistributionMode(bootstrap.Mode).IsValid() || binding.Run != identity.Run ||
 		binding.Generation != identity.Generation ||
 		bootstrap.ReturnEndpoint != identity.Endpoint ||
 		bootstrap.ReturnCertSHA256 != identity.CertPin {

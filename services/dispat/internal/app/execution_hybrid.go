@@ -5,7 +5,7 @@ package app
 
 import "github.com/yohimik/dispat/services/dispat/internal/execution"
 
-const hybridModeName = "hybrid"
+const hybridModeName = string(execution.DistributionHybrid)
 
 func bindHybridTaskPolicy(coordinator *execution.Coordinator,
 	tasks []execution.ChoreographyTaskSpec, semanticGraphDigest string) error {

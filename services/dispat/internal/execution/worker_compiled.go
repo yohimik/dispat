@@ -20,7 +20,6 @@ const (
 	compiledJoinKeyError           = "execution: late choreography participation has no pinned node identity key"
 	compiledJoinRefusedErrorFormat = "execution: choreography join for node %q was refused: %s"
 	compiledEventPageSize          = 32
-	compiledBootstrapMode          = "compilation"
 	compiledCapacityScopeBudget    = "budget"
 	compiledCapacityScopeNode      = "node"
 	compiledMissingIdentity        = ""
@@ -191,7 +190,7 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	}
 	binding := bootstrap.ChoreographyRunBinding
 	if bootstrap.Protocol != ChoreographyProtocolVersion ||
-		!validChoreographyMode(bootstrap.Mode) ||
+		!DistributionMode(bootstrap.Mode).IsValid() ||
 		binding.Run != notice.Run || binding.Generation != notice.Generation ||
 		binding.PlanDigest != notice.PlanDigest || bootstrap.CoordinationEndpoint != w.Endpoint ||
 		bootstrap.AlgorithmVersion != ChoreographyGraphAlgorithmVersion {

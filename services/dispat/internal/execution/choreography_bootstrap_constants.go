@@ -8,7 +8,7 @@ const (
 	bootstrapAlgorithmVersionMissingErrorText       = "execution: bootstrap has no graph algorithm version"
 	bootstrapBlobObjectTypeName                     = "blob"
 	bootstrapCommitObjectTypeName                   = "commit"
-	bootstrapCompilationModeName                    = "compilation"
+	bootstrapCompilationModeName                    = string(DistributionCompilation)
 	bootstrapCoordinationEndpointInvalidErrorFormat = "execution: invalid bootstrap coordination endpoint: %w"
 	bootstrapDocumentEncodingErrorFormat            = "execution: bootstrap document cannot be encoded: %w"
 	bootstrapDocumentLimitErrorText                 = "execution: bootstrap document exceeds signed limit"
@@ -17,8 +17,8 @@ const (
 	bootstrapIncompleteErrorText                    = "execution: incomplete choreography bootstrap"
 	bootstrapInitialEntryCount                      = 0
 	bootstrapInitialTreeCapacity                    = 1
-	bootstrapInterpretationModeName                 = "interpretation"
-	bootstrapHybridModeName                         = "hybrid"
+	bootstrapInterpretationModeName                 = string(DistributionInterpretation)
+	bootstrapHybridModeName                         = string(DistributionHybrid)
 	bootstrapInventoryItemPresentState              = true
 	bootstrapMultipleTagStoresErrorText             = "execution: one repository has multiple tag source stores"
 	bootstrapNativeRefInvalidErrorText              = "execution: invalid bootstrap native ref"

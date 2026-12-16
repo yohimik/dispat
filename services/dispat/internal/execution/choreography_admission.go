@@ -73,7 +73,7 @@ type ChoreographyJoinPolicy struct {
 
 func (p ChoreographyJoinPolicy) Validate(canonicalEndpoint string) error {
 	if p.DistributionMode != joinPolicyMissingIdentity &&
-		(!validChoreographyMode(p.DistributionMode) || !validChoreographyAttemptLimit(p.MaxAttempts)) {
+		(!DistributionMode(p.DistributionMode).IsValid() || !validChoreographyAttemptLimit(p.MaxAttempts)) {
 		return fmt.Errorf(joinPolicyAttemptsErrorMessage)
 	}
 	if p.MaxAttempts < choreographyAttemptPolicyLegacyUnspecified ||

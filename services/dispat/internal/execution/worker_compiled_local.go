@@ -71,7 +71,7 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 	if err != nil {
 		return err
 	}
-	if !validChoreographyMode(bootstrap.Mode) || bootstrap.ChoreographyRunBinding != broker.binding ||
+	if !DistributionMode(bootstrap.Mode).IsValid() || bootstrap.ChoreographyRunBinding != broker.binding ||
 		bootstrap.CoordinationEndpoint != w.Endpoint {
 		return fmt.Errorf(compiledLocalPickerIdentityError)
 	}
