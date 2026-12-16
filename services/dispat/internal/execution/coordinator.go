@@ -407,7 +407,7 @@ func (c *Coordinator) readReport(ctx context.Context, link Link, branch, offered
 			// report. Its signed claim is still this run's cleanup boundary;
 			// an unverified branch movement is not.
 			waiting := &attemptState{offered: offered, assignment: &Assignment{Header: Header{
-				Kind: KindProbe, Run: c.Run, PlanDigest: c.PlanDigest,
+				Protocol: c.probeProtocol(), Kind: KindProbe, Run: c.Run, PlanDigest: c.PlanDigest,
 				Task: PreflightTask, Attempt: 1, Generation: c.Generation,
 			}}}
 			observer := watcher{coordinator: c, link: link, mailbox: mailbox}

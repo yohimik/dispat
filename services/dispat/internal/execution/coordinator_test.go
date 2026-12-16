@@ -11,6 +11,7 @@ package execution
 // say whatever the scenario needs, including things no dispat would say.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -221,6 +222,56 @@ func TestPreflightClaimWithoutReportKeepsOnlyAuthenticatedCleanupOwnership(t *te
 			require.Error(t, fixture.coordinator.Close(t.Context()))
 			assert.Equal(t, []string{branch}, fixture.orchestrator.remoteBranches(t),
 				"a foreign claim must not be deleted")
+		})
+	}
+}
+
+// A distribution-mode run persists its probe's claim and then its result as
+// two pushes of the first node's own (AcceptProbeReply). A preflight read that
+// lands between them reads a claim signed at the run's choreography protocol:
+// that is the run's own step, not a rejected reply, while a claim at a protocol
+// the run did not offer stays one.
+func TestPreflightReadsAModeRunProbeClaimAtTheRunProtocol(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		claimProtocol int
+		isAccepted    bool
+	}{
+		{name: "claim at the run's protocol", claimProtocol: ChoreographyProtocolVersion, isAccepted: true},
+		{name: "claim at the legacy protocol", claimProtocol: ProtocolVersion},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newCoordinatorFixture(t, TransferLimits{MaxManifestBytes: 1 << 20}, silentPreflight)
+			var logs bytes.Buffer
+			fixture.coordinator.Log = zerolog.New(&logs)
+			fixture.coordinator.Mode = string(DistributionCompilation)
+			branch := FormatBranch("build-a", KindProbe, time.Now())
+			assignment := probeAssignment("build-a", branch)
+			assignment.Protocol = ChoreographyProtocolVersion
+			offered, err := assign(t.Context(), fixture.orchestrator.mailbox, assignment)
+			require.NoError(t, err)
+			fixture.coordinator.recordOwnedRef(t.Context(), ownedRefStep{
+				node: "build-a", branch: branch, oid: offered,
+			})
+			header := replyHeader(*assignment)
+			header.Protocol = tc.claimProtocol
+			claimed, err := fixture.orchestrator.mailbox.Advance(t.Context(), branch, offered, MessageClaim,
+				mustMarshalValue(Claim{Header: header, Assignment: offered}), nil)
+			require.NoError(t, err)
+
+			report, err := fixture.coordinator.readReport(t.Context(), Link{Name: "build-a"}, branch, offered)
+			require.NoError(t, err)
+			assert.Nil(t, report, "the result is not written yet")
+
+			if tc.isAccepted {
+				assert.NotContains(t, logs.String(), "result rejected")
+				assert.Equal(t, claimed, fixture.coordinator.owned["build-a"][0].ExpectedOld,
+					"the run's own claim is its cleanup boundary")
+				return
+			}
+			assert.Contains(t, logs.String(), `"reason":"protocol"`)
+			assert.Equal(t, offered, fixture.coordinator.owned["build-a"][0].ExpectedOld,
+				"a claim at a protocol the run did not offer cannot advance the cleanup lease")
 		})
 	}
 }

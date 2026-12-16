@@ -1286,11 +1286,15 @@ func (w *watcher) readClaim(ctx context.Context, tip ChainTip, waiting *attemptS
 	if err := json.Unmarshal(document, &claim); err != nil {
 		return ReasonUnreadable
 	}
-	if reason := CheckHeader(claim.Header,
-		Binding{Node: w.link.Name, Branch: tip.Branch}, time.Now()); reason != "" {
+	offered := waiting.assignment.Header
+	// A claim speaks the protocol of the assignment it answers: a run of a
+	// distribution mode writes its probe's claim at the choreography
+	// protocol, which the legacy version would refuse.
+	if reason := CheckHeaderVersion(HeaderVersionCheck{Header: claim.Header,
+		Binding: Binding{Node: w.link.Name, Branch: tip.Branch}, Now: time.Now(),
+		Version: offered.Protocol}); reason != "" {
 		return reason
 	}
-	offered := waiting.assignment.Header
 	if !IsTransitionLegal(tip.Previous, MessageClaim, PartyWorker) ||
 		claim.Assignment != waiting.offered || tip.PreviousOID != waiting.offered ||
 		claim.Kind != offered.Kind ||

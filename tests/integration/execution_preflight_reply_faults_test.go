@@ -34,7 +34,8 @@ func TestExecutionPreflightRejectsMalformedAndOutOfSequenceReplies(t *testing.T)
 		reason       string
 	}{
 		{name: "malformed signed claim", kind: "claim", isMalformed: true, reason: "unreadable"},
-		{name: "claim for another kind of work", kind: "claim", isWrongKind: true, reason: "protocol"},
+		// The forged claim speaks the run's protocol; what it binds is wrong.
+		{name: "claim for another kind of work", kind: "claim", isWrongKind: true, reason: "replay"},
 		{name: "malformed signed report", kind: "result", isMalformed: true, reason: "unreadable"},
 		{name: "report after a publish authorization", kind: "result", isWrongOrder: true, reason: "chain"},
 	} {
