@@ -1,0 +1,19 @@
+{
+  "startedUnixSeconds": 1797398598.369857,
+  "seconds": 6.242324461,
+  "exit": 0,
+  "status": "completed",
+  "nodes": [
+    "modes-node-1",
+    "modes-node-2"
+  ],
+  "packages": [
+    "p01",
+    "p02",
+    "p03",
+    "p04",
+    "p05",
+    "p06"
+  ],
+  "mode": "compilation"
+}

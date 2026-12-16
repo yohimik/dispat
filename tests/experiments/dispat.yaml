@@ -202,12 +202,13 @@ scripts:
     RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
     mkdir -p "$RESULTS"
     log=$RESULTS/$EXPERIMENTS_BUILD_WORKLOAD-$profile-$DISTRIBUTION_MODE-$TOOL.log
-    echo "$EXPERIMENTS_BUILD_WORKLOAD $TOOL $DISTRIBUTION_MODE: building the $profile profile, limit $timeout"
+    echo "$EXPERIMENTS_BUILD_WORKLOAD $TOOL $DISTRIBUTION_MODE: building the $profile profile, repetition ${EXPERIMENTS_BUILD_REPETITION:-1}, limit $timeout"
     rc=0
     docker run --rm --cpus "${EXPERIMENTS_BUILD_CPUS:-4}" -v "$RESULTS:/results" \
       -e NX_CLOUD_ACCESS_TOKEN -e EXPERIMENTS_NX_CLOUD_ID -e NX_CLOUD_API -e NX_CLOUD_ENCRYPTION_KEY \
       "dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD" --tool "$TOOL" --mode "$DISTRIBUTION_MODE" --profile "$profile" \
-      --jobs "${EXPERIMENTS_BUILD_JOBS:-2}" --timeout "$timeout" > "$log" 2>&1 || rc=$?
+      --jobs "${EXPERIMENTS_BUILD_JOBS:-2}" --timeout "$timeout" --repetition "${EXPERIMENTS_BUILD_REPETITION:-1}" \
+      >> "$log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
       tail -n 40 "$log" >&2
       echo "$EXPERIMENTS_BUILD_WORKLOAD $TOOL $DISTRIBUTION_MODE failed with exit $rc; the record and $log keep the rest" >&2
@@ -216,7 +217,10 @@ scripts:
     tail -n 1 "$log"
   # Every cell of one workload, one at a time: each cell times a build that
   # uses the whole host, so a second cell beside it would be part of what it
-  # measured. The previous records of this workload are removed first, through
+  # measured. EXPERIMENTS_BUILD_REPETITIONS rounds run every cell once each,
+  # round after round rather than one cell's repetitions back to back, so a
+  # host that warms up or slows down over the campaign shifts every cell alike.
+  # Each repetition is a trial folder of its own. The previous records of this workload are removed first, through
   # the image because the cells write as root, and the image then reads its
   # source once so no cell is the one that pays for a cold page cache. However
   # the campaign ends, its records are handed back to the caller's user, so
@@ -241,24 +245,117 @@ scripts:
       /results -mindepth 1 -maxdepth 1 -name "$EXPERIMENTS_BUILD_WORKLOAD-*" -exec chown -R "$owner" "{}" +' EXIT
     docker run --rm --entrypoint sh "$image" -c 'find /opt -type f -exec cat {} + > /dev/null'
     cells=$(dispat exec build-cells --for pkg:experiments --in pkg:experiments)
-    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD cells one at a time into $RESULTS"
+    repetitions=${EXPERIMENTS_BUILD_REPETITIONS:-1}
+    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD cells one at a time, $repetitions repetitions each, into $RESULTS"
     failed=0
-    while read -r tool mode; do
+    repetition=1
+    while [ "$repetition" -le "$repetitions" ]; do
+      while read -r tool mode; do
+        rc=0
+        EXPERIMENTS_BUILD_REPETITION=$repetition TOOL=$tool DISTRIBUTION_MODE=$mode \
+          dispat exec build-cell --for pkg:experiments --in pkg:experiments </dev/null || rc=$?
+        if [ "$rc" -eq 0 ]; then
+          continue
+        fi
+        if [ "$tool" = dispat ]; then
+          echo "the dispat $mode cell failed in repetition $repetition, so the remaining $EXPERIMENTS_BUILD_WORKLOAD cells were not run" >&2
+          exit "$rc"
+        fi
+        echo "warning: the $tool $mode cell failed in repetition $repetition; its record stays in the campaign" >&2
+        failed=$((failed + 1))
+      done <<EOF
+    $cells
+    EOF
+      repetition=$((repetition + 1))
+    done
+    echo "recorded the $EXPERIMENTS_BUILD_WORKLOAD campaign; $failed comparison trials failed"
+  # The mode cells: a synthetic workload whose tasks hold for a fixed time,
+  # so the coordination terms in which dispat's three distribution modes
+  # differ are visible instead of buried under a compiler. Each cell is one
+  # fixture and one tool; a dispat cell runs all three modes, their
+  # repetitions interleaved, in one container. The image is the experiments
+  # image above plus the harness, built by the docker driver of the current
+  # context for the same reason as the build experiments' images.
+  mode-image: |
+    set -eu
+    ROOT=$(git rev-parse --show-toplevel)
+    dispat exec build --for pkg:experiments --in pkg:experiments
+    echo "building the mode experiments image"
+    docker buildx build --builder "$(docker context show)" --file "$ROOT/tests/experiments/Dockerfile.modes" \
+      $(sh "$ROOT/scripts/buildx-cache.sh" experiments-modes) \
+      --load --tag dispat-experiments-modes "$ROOT"
+  # The mode campaign, `<cell> <tool>` per line: the only place the mode cells
+  # are enumerated. Changesets has no build executor and records unsupported;
+  # Nx and Lerna record unsupported for the release cell.
+  #
+  # The narrow cell is the wide fixture with a root budget of three below its
+  # sixteen tasks. A distributed `dispat run` in that shape can stall today,
+  # so the campaign does not list it yet. Uncomment its line once that is
+  # fixed and every later campaign records it, a stall as a failed trial.
+  mode-cells: |
+    for cell in wide chain release; do
+      for tool in changesets nx lerna dispat; do
+        echo "$cell $tool"
+      done
+    done
+    # echo "narrow dispat"
+  # One mode cell. Its console goes to a log beside the records.
+  mode-cell: |
+    set -eu
+    : "${MODE_CELL:?MODE_CELL is required (wide, chain, release, narrow)}"
+    : "${TOOL:?TOOL is required (dispat, nx, lerna, changesets)}"
+    ROOT=$(git rev-parse --show-toplevel)
+    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
+    mkdir -p "$RESULTS"
+    log=$RESULTS/modes-$MODE_CELL-$TOOL.log
+    repetitions=${EXPERIMENTS_MODES_REPETITIONS:-3}
+    echo "mode cell $MODE_CELL $TOOL: $repetitions repetitions"
+    rc=0
+    docker run --rm --cpus "${EXPERIMENTS_MODES_CPUS:-4}" -v "$RESULTS:/results" dispat-experiments-modes \
+      --cell "$MODE_CELL" --tool "$TOOL" --repetitions "$repetitions" > "$log" 2>&1 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+      tail -n 40 "$log" >&2
+      echo "mode cell $MODE_CELL $TOOL failed with exit $rc; the record and $log keep the rest" >&2
+      exit "$rc"
+    fi
+    tail -n 1 "$log"
+  # Every mode cell, one at a time, because each one times its runs. The
+  # previous mode records are removed first, through the image because the
+  # cells write as root, and handed back to the caller's user however the
+  # campaign ends. Every cell runs whatever an earlier one did: a failed
+  # dispat cell fails the campaign at the end, after the rest are recorded,
+  # and a failed Nx or Lerna cell is a record of that tool.
+  mode-experiments: |
+    set -eu
+    ROOT=$(git rev-parse --show-toplevel)
+    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
+    image=dispat-experiments-modes
+    dispat exec mode-image --for pkg:experiments --in pkg:experiments
+    mkdir -p "$RESULTS"
+    docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
+      /results -mindepth 1 -maxdepth 1 -name 'modes-*' -exec rm -rf '{}' +
+    owner="$(id -u):$(id -g)"
+    trap 'docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
+      /results -mindepth 1 -maxdepth 1 -name "modes-*" -exec chown -R "$owner" "{}" +' EXIT
+    cells=$(dispat exec mode-cells --for pkg:experiments --in pkg:experiments)
+    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') mode cells one at a time into $RESULTS"
+    failed=0
+    while read -r cell tool; do
       rc=0
-      TOOL=$tool DISTRIBUTION_MODE=$mode dispat exec build-cell --for pkg:experiments --in pkg:experiments </dev/null || rc=$?
+      MODE_CELL=$cell TOOL=$tool dispat exec mode-cell --for pkg:experiments --in pkg:experiments </dev/null || rc=$?
       if [ "$rc" -eq 0 ]; then
         continue
       fi
       if [ "$tool" = dispat ]; then
-        echo "the dispat $mode cell failed, so the remaining $EXPERIMENTS_BUILD_WORKLOAD cells were not run" >&2
-        exit "$rc"
+        echo "the dispat $cell mode cell failed; the campaign continues and fails at the end" >&2
+        failed=1
+        continue
       fi
-      echo "warning: the $tool $mode cell failed; its record stays in the campaign" >&2
-      failed=$((failed + 1))
+      echo "warning: the $tool $cell mode cell failed; its record stays in the campaign" >&2
     done <<EOF
     $cells
     EOF
-    echo "recorded the $EXPERIMENTS_BUILD_WORKLOAD campaign; $failed comparison cells failed"
+    exit "$failed"
 runtimes:
   scripts:
     summary-export:

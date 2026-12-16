@@ -105,6 +105,8 @@ type buildResult struct {
 	Backends        []string          `json:"backends"`
 	Cache           string            `json:"cache"`
 	Seconds         *float64          `json:"seconds,omitempty"`
+	Repetition      int               `json:"repetition"`
+	Startup         *startupSplit     `json:"startup,omitempty"`
 	Nodes           []string          `json:"nodes"`
 	Artifacts       []artifact        `json:"artifacts"`
 	Platform        string            `json:"platform"`
@@ -136,6 +138,7 @@ type verdict struct {
 	LLVM                 *buildResult             `json:"llvm,omitempty"`
 	LinuxKernel          *buildResult             `json:"linuxKernel,omitempty"`
 	ExecutionMeasurement *measurement.Measurement `json:"executionMeasurement,omitempty"`
+	Modes                *modesResult             `json:"modes,omitempty"`
 }
 
 type step struct {
@@ -169,13 +172,19 @@ func main() {
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
-		return errors.New("LLVM experiment requires run or build")
+		return errors.New("LLVM experiment requires run, build, modes or hold")
 	}
 	if args[0] == "build" {
 		return buildTask(ctx)
 	}
+	if args[0] == "hold" {
+		return holdTask(ctx, args[1:])
+	}
+	if args[0] == "modes" {
+		return runModesCampaign(ctx, args[1:])
+	}
 	if args[0] != "run" {
-		return fmt.Errorf("LLVM experiment command %q is invalid; expected run or build", args[0])
+		return fmt.Errorf("LLVM experiment command %q is invalid; expected run, build, modes or hold", args[0])
 	}
 	settings, err := parseOptions(args[1:])
 	if err != nil {
@@ -243,8 +252,8 @@ func initialResult(settings options) buildResult {
 		LLVMVersion: llvmVersion, SourceRevision: descriptor.Revision,
 		Topology:      "two executor processes, isolated checkouts, one host",
 		ExecutorCount: executorCount, JobsPerExecutor: settings.Jobs,
-		TimeoutSeconds: settings.Timeout.Seconds(),
-		BuildTargets:   workloadTargets(settings.Workload, settings.Profile), Backends: descriptor.Backends,
+		TimeoutSeconds: settings.Timeout.Seconds(), Repetition: settings.Repetition,
+		BuildTargets: workloadTargets(settings.Workload, settings.Profile), Backends: descriptor.Backends,
 		Cache: "cold build directories; unique committed run input; source and toolchains prepared before timing",
 		Nodes: []string{}, Artifacts: []artifact{},
 		Platform:     runtime.GOOS + "/" + runtime.GOARCH,

@@ -1,0 +1,344 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"gopkg.in/yaml.v3"
+)
+
+const (
+	recordedEvidenceDirectory = "testdata/modes"
+	recordedHybridRun         = "release-hybrid-r1"
+	recordedCompilationRun    = "release-compilation-r1"
+	recordedEffectBytes       = 306
+	recordedOwnedTasks        = 17
+)
+
+func TestModesCatalogueRecordsEveryToolsNearestEquivalent(t *testing.T) {
+	wide, _ := describeModesCell(wideCellName)
+	chain, _ := describeModesCell(chainCellName)
+	release, _ := describeModesCell(releaseCellName)
+	narrow, _ := describeModesCell(narrowCellName)
+	if narrow.Budget >= narrow.TaskCount || wide.Budget < wide.TaskCount || chain.Budget < chain.TaskCount {
+		t.Fatal("only the narrow cell may run below its task count")
+	}
+	for _, expected := range []struct {
+		cell   modesCell
+		tool   string
+		modes  []string
+		reason string
+	}{
+		{wide, dispatTool, []string{compilationMode, interpretationMode, hybridMode}, ""},
+		{wide, nxTool, []string{manualSplitMode}, ""},
+		{chain, lernaTool, []string{serialMode}, ""},
+		{release, nxTool, nil, "nx " + releaseComparisonModesReason},
+		{wide, changesetsTool, nil, changesetsModesReason},
+	} {
+		modes, reason := modesFor(expected.cell, expected.tool, "")
+		if !slices.Equal(modes, expected.modes) || reason != expected.reason {
+			t.Errorf("%s %s: modes %v (%q), want %v (%q)", expected.cell.Name, expected.tool, modes, reason, expected.modes, expected.reason)
+		}
+	}
+	if _, err := describeModesCell("faster"); err == nil {
+		t.Fatal("an unknown cell was accepted")
+	}
+}
+
+func TestRotatedModesStartEachRepetitionOneModeLater(t *testing.T) {
+	modes := []string{compilationMode, interpretationMode, hybridMode}
+	firsts := []string{}
+	for repetition := 1; repetition <= len(modes); repetition++ {
+		rotated := rotatedModes(modes, repetition)
+		if len(rotated) != len(modes) {
+			t.Fatalf("repetition %d lost a mode: %v", repetition, rotated)
+		}
+		firsts = append(firsts, rotated[0])
+	}
+	if !slices.Equal(firsts, modes) {
+		t.Fatalf("every mode must open one repetition, got %v", firsts)
+	}
+}
+
+func TestParseModesOptionsRefusesUnsafeSettings(t *testing.T) {
+	for _, args := range [][]string{
+		{"--repetitions", "0"}, {"--repetitions", "21"}, {"--run-timeout", "0s"}, {"--trial-id", "../escape"},
+		{"--cell", "unknown"}, {"--tool", "make"}, {"--tool", "nx", "--mode", "hybrid"}, {"--mode", "manual-split"}, {"extra"},
+	} {
+		if _, err := parseModesOptions(args); err == nil {
+			t.Errorf("mode cell options %v were accepted", args)
+		}
+	}
+	settings, err := parseModesOptions([]string{"--cell", "release", "--tool", "dispat"})
+	if err != nil || settings.Repetitions != defaultModesRepetitionsCount || !settings.Cell.IsRelease {
+		t.Fatalf("defaults are not the documented ones: %+v %v", settings, err)
+	}
+}
+
+func TestHoldTaskRecordsWallClockAndLeavesOutputs(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "repo", modesSpacePath, "p01")
+	if err := os.MkdirAll(directory, directoryMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeJSON(filepath.Join(directory, holdManifestFileName), heldManifest{Name: "p01", Version: "1.2.3"}); err != nil {
+		t.Fatal(err)
+	}
+	records := filepath.Join(root, modesRecordsFileName)
+	published := filepath.Join(root, modesPublishedDirectory)
+	t.Setenv(holdRecordsEnvironment, records)
+	t.Setenv(holdPublishedEnvironment, published)
+	t.Setenv("EXPERIMENT_MODES_BUILD_HOLD_MS", "20")
+	t.Setenv("DISPAT_EXECUTION_NODE", "modes-node-2")
+	t.Setenv(holdPackageEnvironment, "")
+	t.Chdir(directory)
+	if err := holdTask(context.Background(), []string{holdBuildKind}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("DISPAT_EXECUTION_NODE", "")
+	t.Setenv("NX_AGENT_NAME", "")
+	if err := holdTask(context.Background(), []string{holdPublishKind}); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeHoldRecords(content)
+	if err != nil || len(decoded) != 2 {
+		t.Fatalf("records %s: %v", content, err)
+	}
+	build, publish := decoded[0], decoded[1]
+	if build.Kind != holdBuildKind || build.Node != "modes-node-2" || build.End-build.Start < 0.02 || build.Package != "p01" {
+		t.Fatalf("build record does not describe a held build: %+v", build)
+	}
+	if publish.Node != holdOrchestratorNode || publish.Start < build.End || publish.Version != "1.2.3" {
+		t.Fatalf("publish record does not follow its build on the orchestrator: %+v", publish)
+	}
+	if _, err := os.Stat(filepath.Join(root, "repo", artifactsDirectory, "p01", holdOutputFileName)); err != nil {
+		t.Fatal("the build left no output where the tools expect it")
+	}
+	if _, err := os.Stat(filepath.Join(published, "p01@1.2.3")); err != nil {
+		t.Fatal("the publish left no file in the destination")
+	}
+	t.Setenv("EXPERIMENT_MODES_SIGN_HOLD_MS", "-1")
+	if holdTask(context.Background(), []string{holdSignKind}) == nil || holdTask(context.Background(), []string{"deploy"}) == nil {
+		t.Fatal("a negative hold or an unknown kind was accepted")
+	}
+	t.Setenv(holdRecordsEnvironment, "")
+	if holdTask(context.Background(), []string{holdBuildKind}) == nil {
+		t.Fatal("a held task without a record file was accepted")
+	}
+}
+
+// Every repetition must start from the same commits, or a plan digest that
+// differs between modes could be the fixture's doing.
+func TestModesFixtureIsIdenticalAcrossRepetitions(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	tools := t.TempDir()
+	for _, expected := range []struct {
+		cell string
+		tool string
+	}{{releaseCellName, dispatTool}, {chainCellName, dispatTool}, {wideCellName, nxTool}} {
+		cell, _ := describeModesCell(expected.cell)
+		root := filepath.Join(t.TempDir(), modesRunDirectoryName)
+		heads := []string{}
+		for range 2 {
+			fixture, err := prepareModesFixture(context.Background(), root, cell, expected.tool, tools, io.Discard)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, err := exec.Command("git", "-C", fixture.Origin, "rev-parse", "main").Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			heads = append(heads, strings.TrimSpace(string(head)))
+		}
+		if heads[0] != heads[1] {
+			t.Errorf("%s %s fixture changed between repetitions: %v", expected.cell, expected.tool, heads)
+		}
+	}
+}
+
+func readRecordedRun(t *testing.T, name string) modeRun {
+	t.Helper()
+	directory := filepath.Join(recordedEvidenceDirectory, name)
+	var window modesWindow
+	if err := readJSON(filepath.Join(directory, windowFileName), &window); err != nil {
+		t.Fatal(err)
+	}
+	cell, _ := describeModesCell(releaseCellName)
+	return measureModesRun(modesMeasurement{Directory: directory, Cell: cell, Tool: dispatTool, Run: modeRun{Repetition: 1}, Window: window})
+}
+
+func TestMeasureModesRunReadsRecordedReleaseEvidence(t *testing.T) {
+	hybrid := readRecordedRun(t, recordedHybridRun)
+	compilation := readRecordedRun(t, recordedCompilationRun)
+	for _, run := range []modeRun{hybrid, compilation} {
+		if run.Status != completedStatus || run.WallSeconds == nil || run.FirstTaskStartSeconds == nil || run.ExecutorsReadySeconds == nil {
+			t.Fatalf("recorded run lost its figures: %+v", run)
+		}
+		if *run.ExecutorsReadySeconds <= 0 || *run.ExecutorsReadySeconds >= *run.FirstTaskStartSeconds || *run.FirstTaskStartSeconds >= *run.WallSeconds {
+			t.Fatalf("executor startup, first task and window are out of order: %+v", run)
+		}
+		if len(run.HopSeconds) != releaseTaskCount-1 || len(run.OrderViolations) != 0 || len(run.Tasks) != releaseTaskCount*3 {
+			t.Fatalf("recorded release lost its chain: hops %v, violations %v, %d tasks", run.HopSeconds, run.OrderViolations, len(run.Tasks))
+		}
+		if run.Counts == nil || run.Counts.PlansComputed[coordinatorRole] != 1 || sumCounts(run.Counts.RefsCreated) == 0 ||
+			run.Counts.GitProcessesPerTask[coordinatorRole] <= 0 || *run.Counts.ExecutorOwnedTasks != recordedOwnedTasks {
+			t.Fatalf("recorded counts are incomplete: %+v", run.Counts)
+		}
+	}
+	if *hybrid.Counts.EffectCommandBytes != 0 || *hybrid.Counts.InterpretedSegmentTasks != recordedOwnedTasks {
+		t.Fatalf("hybrid carrier exposed %d effect bytes over %d interpreted tasks", *hybrid.Counts.EffectCommandBytes, *hybrid.Counts.InterpretedSegmentTasks)
+	}
+	if *compilation.Counts.EffectCommandBytes != recordedEffectBytes || *compilation.Counts.InterpretedSegmentTasks != 0 {
+		t.Fatalf("compilation carrier holds %d effect bytes, want %d", *compilation.Counts.EffectCommandBytes, recordedEffectBytes)
+	}
+	if hybrid.PlanDigest == "" || hybrid.PlanDigest != compilation.PlanDigest {
+		t.Fatal("the recorded modes did not fix the same plan")
+	}
+}
+
+func completedRun(wall float64, digest string, effect int) modeRun {
+	return modeRun{Repetition: 1, Status: completedStatus, WallSeconds: &wall, PlanDigest: digest,
+		Counts: &modeCounts{EffectCommandBytes: &effect},
+		Tasks:  []modeTask{{Package: "p01", Kind: holdBuildKind, Node: modesNodeNamePrefix + "1"}}}
+}
+
+func TestModesChecksNeverGateOnTime(t *testing.T) {
+	release, _ := describeModesCell(releaseCellName)
+	result := modesResult{RepetitionsPlanned: 1, Modes: []modeRecord{
+		{Mode: compilationMode, Runs: []modeRun{completedRun(5, "plan", recordedEffectBytes)}},
+		{Mode: interpretationMode, Runs: []modeRun{completedRun(500, "plan", recordedEffectBytes)}},
+		{Mode: hybridMode, Runs: []modeRun{completedRun(5, "plan", 0)}},
+	}}
+	if checks := modesChecks(release, dispatTool, result); !areChecksHeld(checks) {
+		t.Fatalf("a slower mode failed the cell: %+v", checks)
+	}
+	exposed := result
+	exposed.Modes = slices.Clone(result.Modes)
+	exposed.Modes[2] = modeRecord{Mode: hybridMode, Runs: []modeRun{completedRun(5, "plan", 1)}}
+	if areChecksHeld(modesChecks(release, dispatTool, exposed)) {
+		t.Fatal("hybrid exposing effect command bytes held")
+	}
+	replanned := result
+	replanned.Modes = slices.Clone(result.Modes)
+	replanned.Modes[1] = modeRecord{Mode: interpretationMode, Runs: []modeRun{completedRun(5, "other plan", recordedEffectBytes)}}
+	if areChecksHeld(modesChecks(release, dispatTool, replanned)) {
+		t.Fatal("different plans across modes held")
+	}
+	misplaced := completedRun(5, "plan", 0)
+	misplaced.Tasks = append(misplaced.Tasks, modeTask{Package: "p01", Kind: holdSignKind, Node: modesNodeNamePrefix + "2"})
+	moved := result
+	moved.Modes = slices.Clone(result.Modes)
+	moved.Modes[2] = modeRecord{Mode: hybridMode, Runs: []modeRun{misplaced}}
+	if areChecksHeld(modesChecks(release, dispatTool, moved)) {
+		t.Fatal("a first-only step on an executor held")
+	}
+}
+
+func TestFailedRepetitionKeepsNoDurationAndIsExcluded(t *testing.T) {
+	directory := t.TempDir()
+	cell, _ := describeModesCell(wideCellName)
+	window := modesWindow{Status: modesTimeoutStatus, Reason: "the repetition did not finish", Exit: 1, Nodes: []string{"modes-node-1", "modes-node-2"}}
+	run := measureModesRun(modesMeasurement{Directory: directory, Cell: cell, Tool: dispatTool, Run: modeRun{Repetition: 2}, Window: window})
+	if run.Status != modesTimeoutStatus || run.WallSeconds != nil || run.FirstTaskStartSeconds != nil || run.Reason == "" {
+		t.Fatalf("a timed-out repetition carries a duration or lost its reason: %+v", run)
+	}
+	summary := summarizeRuns([]modeRun{completedRun(3, "plan", 0), run, completedRun(5, "plan", 0)})
+	if summary.Samples != 2 || summary.Excluded != 1 || summary.WallSeconds.Median != 4 || summary.WallSeconds.Minimum != 3 || summary.WallSeconds.Maximum != 5 {
+		t.Fatalf("summary did not exclude the failed repetition: %+v", summary)
+	}
+	result := modesResult{RepetitionsPlanned: 2, Modes: []modeRecord{{Mode: compilationMode, Runs: []modeRun{completedRun(3, "plan", 0), run}}}}
+	if areChecksHeld(modesChecks(cell, dispatTool, result)) {
+		t.Fatal("a cell with a timed-out repetition held")
+	}
+}
+
+func TestOrderViolationsNameAChainTheToolDidNotSee(t *testing.T) {
+	chain, _ := describeModesCell(chainCellName)
+	tasks := []modeTask{}
+	for index := range chain.TaskCount {
+		tasks = append(tasks, modeTask{Package: modesPackageName(index), Kind: holdBuildKind, StartSeconds: 1, EndSeconds: 1.1})
+	}
+	if violations := orderViolations(chain, tasks); len(violations) != chain.TaskCount-1 {
+		t.Fatalf("parallel builds of a chain were not reported: %v", violations)
+	}
+	wide, _ := describeModesCell(wideCellName)
+	if violations := orderViolations(wide, tasks); len(violations) != 0 {
+		t.Fatalf("independent builds were reported as violations: %v", violations)
+	}
+}
+
+func TestCountGitProcessesNamesSubcommands(t *testing.T) {
+	events := []map[string]any{
+		{"event": "version"}, {"event": "start", "argv": []string{"git", "-c", "core.x=1", "-C", "/repo", "ls-remote", "origin"}},
+		{"event": "start", "argv": []string{"/usr/lib/git-core/git-remote-https", "origin"}},
+		{"event": "start", "argv": []string{"git", "--git-dir", "/repo/.git", "push"}}, {"event": "exit"},
+	}
+	content := []byte{}
+	for _, event := range events {
+		line, _ := json.Marshal(event)
+		content = append(append(content, line...), '\n')
+	}
+	count := countGitProcesses(content)
+	if count.Total != 3 || count.BySubcommand["ls-remote"] != 1 || count.BySubcommand["git-remote-https"] != 1 || count.BySubcommand["push"] != 1 {
+		t.Fatalf("git processes were miscounted: %+v", count)
+	}
+}
+
+// The campaign's enumeration is a script in the harness configuration; it
+// must name only catalogued cells and tools, and keep the narrow cell one
+// uncommented line away from running.
+func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
+	content, err := os.ReadFile(filepath.Join("..", "..", "tests", "experiments", "dispat.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var configuration struct {
+		Scripts map[string]string `yaml:"scripts"`
+	}
+	if err := yaml.Unmarshal(content, &configuration); err != nil {
+		t.Fatal(err)
+	}
+	script := configuration.Scripts["mode-cells"]
+	if strings.Count(script, `# echo "narrow dispat"`) != 1 {
+		t.Fatal("the narrow cell must stay one commented line in the mode campaign")
+	}
+	output, err := exec.Command("sh", "-c", script).Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(string(output)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			t.Fatalf("mode campaign line %q is not `<cell> <tool>`", line)
+		}
+		if _, err := parseModesOptions([]string{"--cell", fields[0], "--tool", fields[1]}); err != nil || seen[line] {
+			t.Fatalf("mode campaign line %q is unknown or repeated: %v", line, err)
+		}
+		seen[line] = true
+	}
+	for _, cell := range []string{wideCellName, chainCellName, releaseCellName} {
+		for _, tool := range []string{dispatTool, nxTool, lernaTool, changesetsTool} {
+			if !seen[cell+" "+tool] {
+				t.Errorf("the mode campaign leaves out %s %s", cell, tool)
+			}
+		}
+	}
+	image, err := os.ReadFile(filepath.Join("..", "..", "tests", "experiments", "Dockerfile.modes"))
+	if err != nil || !strings.Contains(string(image), `ENTRYPOINT ["llvmexperiment", "modes"]`) {
+		t.Fatal("the mode image must enter the harness's modes command")
+	}
+}

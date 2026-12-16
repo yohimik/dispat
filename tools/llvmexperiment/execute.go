@@ -59,6 +59,7 @@ func executeExperiment(ctx context.Context, settings options, work string, outpu
 		}
 	}
 	started := time.Now()
+	watcher := newReadinessWatcher(output, started)
 	completed := false
 	if settings.Mode == distributedMode {
 		defer stopCloudAgents(data.Root, environment, output)
@@ -79,7 +80,7 @@ func executeExperiment(ctx context.Context, settings options, work string, outpu
 			err = collectManualArtifacts(data)
 		}
 	} else {
-		err = runCommand(ctx, coordinatorCommand(settings, data, environment, output))
+		err = runCommand(ctx, coordinatorCommand(settings, data, environment, watcher))
 	}
 	exitCode := 0
 	if err != nil {
@@ -98,6 +99,7 @@ func executeExperiment(ctx context.Context, settings options, work string, outpu
 	}
 	seconds := time.Since(started).Seconds()
 	record.buildResult().Status, record.buildResult().Seconds = completedStatus, &seconds
+	record.buildResult().Startup = measureStartup(settings, data, started, watcher)
 	completed = true
 	record.Passed = true
 	record.Checks = append(record.Checks, check{Name: "both " + describeWorkload(settings.Workload).Name + " builds used fresh output directories on distinct executors and returned verified artifacts", OK: true})

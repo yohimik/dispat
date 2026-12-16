@@ -1,0 +1,309 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+// Every repetition rebuilds the fixture at the same path with the same
+// commit dates, so every run of a cell starts from byte-identical commits and
+// configuration, and a plan digest that differs between modes is the modes'.
+const (
+	modesPackagePrefix            = "p"
+	modesPackageNameWidth         = 2
+	modesPackageVersion           = "1.0.0"
+	modesProviderRange            = "^1.0.0"
+	modesFixtureName              = "dispat-mode-experiment"
+	modesCoordinatorName          = "modes-coordinator"
+	modesNodeNamePrefix           = "modes-node-"
+	modesSpaceName                = "libs"
+	modesSpacePath                = "packages"
+	modesCommitDate               = "2026-01-01T00:00:00Z"
+	modesCommitAuthor             = "Mode experiment"
+	modesCommitEmail              = "experiments@dispat.dev"
+	modesScaffoldMessage          = "chore: prepare the mode experiment"
+	modesChangeMessageFormat      = "feat(%s): change every package"
+	modesChangeFileName           = "main.txt"
+	modesHoldCommandFormat        = "llvmexperiment hold %s"
+	modesPrepareScriptName        = "prepare"
+	modesConfigurationFileName    = "dispat.json"
+	modesPublishedDirectory       = "published"
+	modesRecordsFileName          = "records.jsonl"
+	modesTaskTimeoutSeconds       = 600
+	modesPreflightTimeoutSeconds  = 120
+	modesWorkerIdleTimeoutSeconds = 3600
+	modesReleaseBudgetFactor      = 2
+)
+
+type modesFixture struct {
+	Root        string
+	Coordinator string
+	Origin      string
+	OriginURL   string
+	Records     string
+	Published   string
+	Packages    []string
+	Nodes       []nodeFixture
+}
+
+func modesPackageName(index int) string {
+	return fmt.Sprintf("%s%0*d", modesPackagePrefix, modesPackageNameWidth, index+1)
+}
+
+// providersOf is the one provider a chain package depends on, or none.
+func providersOf(cell modesCell, index int) []string {
+	if cell.Shape != chainShape || index == 0 {
+		return nil
+	}
+	return []string{modesPackageName(index - 1)}
+}
+
+func newModesFixture(root string, cell modesCell) modesFixture {
+	fixture := modesFixture{Root: root, Coordinator: filepath.Join(root, "coordinator"), Origin: filepath.Join(root, "origin.git"),
+		Records: filepath.Join(root, modesRecordsFileName), Published: filepath.Join(root, modesPublishedDirectory)}
+	fixture.OriginURL = "file://" + fixture.Origin
+	for index := range cell.TaskCount {
+		fixture.Packages = append(fixture.Packages, modesPackageName(index))
+	}
+	for index := range cell.ExecutorCount {
+		name := modesNodeNamePrefix + strconv.Itoa(index+1)
+		fixture.Nodes = append(fixture.Nodes, nodeFixture{Name: name, Root: filepath.Join(root, name), State: filepath.Join(root, name+"-state")})
+	}
+	return fixture
+}
+
+// prepareModesFixture removes whatever the previous repetition left at root
+// and writes the cell's repository, origin and executor checkouts again.
+func prepareModesFixture(ctx context.Context, root string, cell modesCell, tool string, toolsPath string, output io.Writer) (modesFixture, error) {
+	fixture := newModesFixture(root, cell)
+	if err := os.RemoveAll(root); err != nil {
+		return fixture, err
+	}
+	if err := os.MkdirAll(fixture.Coordinator, directoryMode); err != nil {
+		return fixture, err
+	}
+	if err := writeModesPackages(fixture, cell, tool); err != nil {
+		return fixture, err
+	}
+	if err := writeModesConfiguration(fixture, cell, tool); err != nil {
+		return fixture, err
+	}
+	if err := commitModesFixture(ctx, fixture, cell, output); err != nil {
+		return fixture, err
+	}
+	if tool == dispatTool {
+		return fixture, writeModesNodeConfigurations(fixture)
+	}
+	for _, node := range fixture.Nodes {
+		if err := runCommand(ctx, command{Dir: root, Name: "git", Args: []string{"clone", "-q", fixture.OriginURL, node.Root}, Output: output}); err != nil {
+			return fixture, err
+		}
+		if err := os.Symlink(toolsPath, filepath.Join(node.Root, "node_modules")); err != nil {
+			return fixture, err
+		}
+	}
+	return fixture, nil
+}
+
+type modesPackageManifest struct {
+	Name         string                `json:"name"`
+	Version      string                `json:"version"`
+	Private      bool                  `json:"private"`
+	Workspaces   []string              `json:"workspaces,omitempty"`
+	Scripts      map[string]string     `json:"scripts,omitempty"`
+	Dependencies map[string]string     `json:"dependencies,omitempty"`
+	NX           *modesProjectSettings `json:"nx,omitempty"`
+}
+
+type modesProjectSettings struct {
+	Targets map[string]modesTargetSettings `json:"targets"`
+}
+
+type modesTargetSettings struct {
+	Cache     bool     `json:"cache"`
+	DependsOn []string `json:"dependsOn,omitempty"`
+	Outputs   []string `json:"outputs,omitempty"`
+}
+
+func modesTarget(cell modesCell) modesTargetSettings {
+	target := modesTargetSettings{Outputs: []string{"{workspaceRoot}/" + artifactsDirectory + "/{projectName}"}}
+	if cell.Shape == chainShape {
+		target.DependsOn = []string{"^" + buildScriptName}
+	}
+	return target
+}
+
+func writeModesPackages(fixture modesFixture, cell modesCell, tool string) error {
+	for index, name := range fixture.Packages {
+		directory := filepath.Join(fixture.Coordinator, modesSpacePath, name)
+		if err := os.MkdirAll(directory, directoryMode); err != nil {
+			return err
+		}
+		manifest := modesPackageManifest{Name: name, Version: modesPackageVersion, Private: true}
+		if providers := providersOf(cell, index); len(providers) > 0 {
+			manifest.Dependencies = map[string]string{providers[0]: modesProviderRange}
+		}
+		if tool != dispatTool {
+			manifest.Scripts = map[string]string{buildScriptName: fmt.Sprintf(modesHoldCommandFormat, holdBuildKind)}
+			manifest.NX = &modesProjectSettings{Targets: map[string]modesTargetSettings{buildScriptName: modesTarget(cell)}}
+		}
+		if err := writeJSON(filepath.Join(directory, holdManifestFileName), manifest); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(directory, modesChangeFileName), []byte(name+"\n"), fileMode); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeModesConfiguration(fixture modesFixture, cell modesCell, tool string) error {
+	if err := os.WriteFile(filepath.Join(fixture.Coordinator, ".gitignore"), []byte("node_modules/\n.nx/\nartifacts/\n"), fileMode); err != nil {
+		return err
+	}
+	if tool != dispatTool {
+		return writeComparisonConfiguration(fixture, cell)
+	}
+	if cell.IsRelease {
+		return writeJSON(filepath.Join(fixture.Coordinator, modesConfigurationFileName), modesReleaseConfiguration(fixture, cell))
+	}
+	return writeJSON(filepath.Join(fixture.Coordinator, modesConfigurationFileName), modesSweepConfiguration(fixture, cell))
+}
+
+func modesExecutionSettings(fixture modesFixture) map[string]any {
+	choreographers := []map[string]string{}
+	for _, node := range fixture.Nodes {
+		choreographers = append(choreographers, map[string]string{"name": node.Name, "endpoint": fixture.OriginURL})
+	}
+	return map[string]any{"name": modesCoordinatorName, "concurrency": 1, "secretEnv": secretEnvironmentName,
+		"timeouts":       map[string]int{"preflight": modesPreflightTimeoutSeconds, "task": modesTaskTimeoutSeconds},
+		"choreographers": choreographers}
+}
+
+// modesSweepConfiguration mirrors the LLVM fixture: builds only on the
+// choreographers, one slot on the orchestrator, the root budget the cell names.
+func modesSweepConfiguration(fixture modesFixture, cell modesCell) map[string]any {
+	packages := map[string]any{}
+	for index, name := range fixture.Packages {
+		entry := map[string]any{"path": modesSpacePath + "/" + name,
+			"scripts": map[string]string{buildScriptName: fmt.Sprintf(modesHoldCommandFormat, holdBuildKind)}}
+		if providers := providersOf(cell, index); len(providers) > 0 {
+			entry["dependencies"] = providers
+		}
+		packages[name] = entry
+	}
+	return map[string]any{"concurrency": cell.Budget, "versioning": versioningNone, "logFormat": "json", "updateCheck": false,
+		"runOnly": []string{choreographerPlacement, orchestratorPlacement}, "packages": packages,
+		"runOutputs": map[string][]string{buildScriptName: {artifactsDirectory}}, "execution": modesExecutionSettings(fixture)}
+}
+
+// modesReleaseConfiguration is a chain release whose consumer builds wait for
+// their provider's publication, with a first-only sign step on every package
+// and a publish that writes a file.
+func modesReleaseConfiguration(fixture modesFixture, cell modesCell) map[string]any {
+	packages := map[string]any{}
+	for index, name := range fixture.Packages {
+		entry := map[string]any{"runOnly": []string{choreographerPlacement, orchestratorPlacement}}
+		if providers := providersOf(cell, index); len(providers) > 0 {
+			entry["dependencies"] = providers
+		}
+		packages[name] = entry
+	}
+	flow := map[string][]string{holdBuildKind: {buildScriptName}, holdPublishKind: {holdPublishKind}}
+	scripts := map[string]string{buildScriptName: fmt.Sprintf(modesHoldCommandFormat, holdBuildKind),
+		holdPublishKind: fmt.Sprintf(modesHoldCommandFormat, holdPublishKind)}
+	if cell.HasFirstOnlyStep {
+		flow[holdSignKind] = []string{modesPrepareScriptName}
+		scripts[modesPrepareScriptName] = fmt.Sprintf(modesHoldCommandFormat, holdSignKind)
+	}
+	return map[string]any{"concurrency": []int{cell.Budget * modesReleaseBudgetFactor}, "logFormat": "json", "updateCheck": false,
+		"github": map[string]bool{"enabled": false}, "scripts": scripts,
+		"spaces":   map[string]any{modesSpaceName: map[string]any{"path": modesSpacePath, "flow": flow, "isBuildWaitingPublish": cell.IsPublishGated}},
+		"packages": packages, "execution": modesExecutionSettings(fixture)}
+}
+
+func writeComparisonConfiguration(fixture modesFixture, cell modesCell) error {
+	if err := writeJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), modesPackageManifest{
+		Name: modesFixtureName, Version: modesPackageVersion, Private: true, Workspaces: []string{modesSpacePath + "/*"},
+	}); err != nil {
+		return err
+	}
+	if err := writeJSON(filepath.Join(fixture.Coordinator, "nx.json"), map[string]any{"parallel": 1,
+		"targetDefaults": map[string]modesTargetSettings{buildScriptName: modesTarget(cell)}}); err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(fixture.Coordinator, "lerna.json"), map[string]any{"version": "independent", "useNx": true})
+}
+
+func writeModesNodeConfigurations(fixture modesFixture) error {
+	for _, node := range fixture.Nodes {
+		if err := os.MkdirAll(node.Root, directoryMode); err != nil {
+			return err
+		}
+		configuration := map[string]any{"concurrency": 1, "logFormat": "json", "updateCheck": false,
+			"execution": map[string]any{"name": node.Name, "endpoint": fixture.OriginURL, "concurrency": slotsPerExecutorCount, "secretEnv": secretEnvironmentName}}
+		if err := writeJSON(filepath.Join(node.Root, modesConfigurationFileName), configuration); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commitModesFixture commits the scaffold and, for a release, the change
+// every package releases, both at a fixed date, and pushes them to a bare
+// origin that the coordinator tracks.
+func commitModesFixture(ctx context.Context, fixture modesFixture, cell modesCell, output io.Writer) error {
+	environment := []string{"GIT_AUTHOR_DATE=" + modesCommitDate, "GIT_COMMITTER_DATE=" + modesCommitDate,
+		"GIT_AUTHOR_NAME=" + modesCommitAuthor, "GIT_COMMITTER_NAME=" + modesCommitAuthor,
+		"GIT_AUTHOR_EMAIL=" + modesCommitEmail, "GIT_COMMITTER_EMAIL=" + modesCommitEmail}
+	steps := [][]string{{"init", "-q", "--initial-branch=main"}, {"add", "."}, {"commit", "-qm", modesScaffoldMessage}}
+	for _, args := range steps {
+		if err := runCommand(ctx, command{Dir: fixture.Coordinator, Name: "git", Args: args, Env: environment, Output: output}); err != nil {
+			return err
+		}
+	}
+	if cell.IsRelease {
+		for _, name := range fixture.Packages {
+			path := filepath.Join(fixture.Coordinator, modesSpacePath, name, modesChangeFileName)
+			if err := os.WriteFile(path, []byte(name+"\nchanged\n"), fileMode); err != nil {
+				return err
+			}
+		}
+		scopes := ""
+		for index, name := range fixture.Packages {
+			if index > 0 {
+				scopes += ","
+			}
+			scopes += name
+		}
+		for _, args := range [][]string{{"add", "."}, {"commit", "-qm", fmt.Sprintf(modesChangeMessageFormat, scopes)}} {
+			if err := runCommand(ctx, command{Dir: fixture.Coordinator, Name: "git", Args: args, Env: environment, Output: output}); err != nil {
+				return err
+			}
+		}
+	}
+	for _, args := range [][]string{{"init", "-q", "--bare", "--initial-branch=main", fixture.Origin}, {"remote", "add", "origin", fixture.OriginURL}, {"push", "-q", "-u", "origin", "main"}} {
+		if err := runCommand(ctx, command{Dir: fixture.Coordinator, Name: "git", Args: args, Env: environment, Output: output}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// decodeHoldRecords reads the record file back, one task per line.
+func decodeHoldRecords(content []byte) ([]holdRecord, error) {
+	var records []holdRecord
+	for _, line := range splitLines(content) {
+		var record holdRecord
+		if err := json.Unmarshal(line, &record); err != nil {
+			return nil, err
+		}
+		records = append(records, record)
+	}
+	return records, nil
+}
