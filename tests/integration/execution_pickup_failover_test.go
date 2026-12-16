@@ -63,17 +63,18 @@ func pickupFailoverFindEvent(events []executionLateJoinLedgerEvent, kind, node s
 }
 
 func TestExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t *testing.T) {
-	testExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t, false)
+	testExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t, executionCompilationModeName)
 }
 
 func TestExecutionInterpretationTwoWorkersFailOverAfterSignedPickupContactLoss(t *testing.T) {
-	testExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t, true)
+	testExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t, executionInterpretationModeName)
 }
 
-func testExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t *testing.T, interpreted bool) {
+func testExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t *testing.T, mode string) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
 	}
+	interpreted := mode == executionInterpretationModeName
 	markers := t.TempDir()
 	firstComputed := filepath.Join(markers, pickupFailoverFirstMarkerName)
 	secondComputed := filepath.Join(markers, pickupFailoverSecondMarkerName)
@@ -113,10 +114,7 @@ func testExecutionTwoWorkersFailOverAfterSignedPickupContactLoss(t *testing.T, i
 			firstWorker.stop(t)
 		}
 	}()
-	releaseArgs := []string{"release", "--return-endpoint", rig.returnURL}
-	if interpreted {
-		releaseArgs = append(releaseArgs, "--distribution-mode", "interpretation")
-	}
+	releaseArgs := append(append([]string{"release"}, executionModeArgs(mode)...), "--return-endpoint", rig.returnURL)
 	firstNode := rig.repo.StartReleaseEnv(rig.env(), releaseArgs...)
 	require.Eventually(t, oldOutcomeGate.IsHeld, pickupFailoverJoinWait, pickupFailoverPoll,
 		"the first worker must complete its command and hold the immutable outcome push")
