@@ -9,6 +9,9 @@ package integration
 // stays serial and every command still follows its own revalidation (§28.6).
 
 import (
+	"fmt"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -194,34 +197,161 @@ esac`)
 	stopAll(t, workers)
 }
 
-// TestExecutionLockLossDuringOverlappedPublicationsStartsNoNewCommand: the
-// release lock disappears while ui's and docs' commands both run. Both are
-// recorded, since a record of a completed effect is not a new effect, and the
-// next publication, app's, never starts.
+// The orders in which an overlapped run can notice that ui's command took the
+// release lock away. Each is forced by rendezvous files, because which order a
+// loaded machine happens to take decides which outcome is right.
+const (
+	// lockLossWhileBothRun: the loss is noticed while ui's and docs' commands
+	// both still run.
+	lockLossWhileBothRun = "noticed while both commands run"
+	// lockLossWhileSiblingRuns: ui's command has ended and docs' still runs.
+	lockLossWhileSiblingRuns = "noticed while the sibling's command runs"
+	// lockLossAfterBothEnded: neither command runs any more.
+	lockLossAfterBothEnded = "noticed after both commands ended"
+	// lockLossWaitTicksCount bounds every wait of the scenario's scripts, in
+	// 50 ms ticks, so a wait that is never satisfied fails the run instead of
+	// hanging it.
+	lockLossWaitTicksCount = 1200
+	// lockLossUnreachedExitCode is the exit status of a scripted wait that ran
+	// out, which no outcome this test accepts can contain.
+	lockLossUnreachedExitCode = 9
+	// lockLossWorkerExitWait bounds the wait for a killed node's exit.
+	lockLossWorkerExitWait = 5 * time.Second
+)
+
+// lockLossWait is a bounded shell wait for condition, a test command.
+func lockLossWait(condition string) string {
+	return fmt.Sprintf(`i=0; until %s; do [ $i -lt %d ] || exit %d; sleep 0.05; i=$((i+1)); done`,
+		condition, lockLossWaitTicksCount, lockLossUnreachedExitCode)
+}
+
+// lockLossScenario is one order: the condition app's build waits for before it
+// ends (its result makes the run verify its lock, which is how the loss is
+// noticed while publication commands run), what ui's and docs'
+// commands do after ui removed the lock, and which publications end recorded
+// rather than halted.
+type lockLossScenario struct {
+	notice   string
+	ui, docs string
+	recorded []string
+	halted   []string
+}
+
+// lockLossScenarios builds the three orders over the rendezvous folder gate
+// and the publications log.
+func lockLossScenarios(gate, publications string) map[string]lockLossScenario {
+	quotedGate, quotedLog := harness.ShQuote(gate), harness.ShQuote(publications)
+	never := lockLossWait("[ -f " + quotedGate + "/never ]")
+	uiEnded := "grep -q '^ui end ' " + quotedLog
+	docsEnded := "grep -q '^docs end ' " + quotedLog
+	return map[string]lockLossScenario{
+		lockLossWhileBothRun: {notice: "[ -f " + quotedGate + "/deleted ]", ui: never, docs: never,
+			halted: []string{"ui", "docs"}},
+		lockLossWhileSiblingRuns: {notice: "[ -f " + quotedGate + "/notice ]", ui: "true",
+			docs:     lockLossWait(uiEnded) + "; touch " + quotedGate + "/notice; " + never,
+			recorded: []string{"ui"}, halted: []string{"docs"}},
+		lockLossAfterBothEnded: {notice: uiEnded + " && " + docsEnded, ui: "true", docs: "true",
+			recorded: []string{"ui", "docs"}},
+	}
+}
+
+// TestExecutionLockLossDuringOverlappedPublicationsStartsNoNewCommand: ui's
+// command removes the release lock while ui's and docs' commands overlap, and
+// app's build, delegated and in flight, makes the run notice the loss at a
+// chosen moment. Whatever the order, app's publication never starts, the run
+// reports the lost lock and exits 1, and the lock is not re-created. A command
+// that had ended is a completed effect and is recorded, since a record of an
+// effect is not a new effect. A command still running is halted with the run,
+// so its outcome is unknown: it is reported uncertain (E228), never recorded
+// and never reported published or failed.
 func TestExecutionLockLossDuringOverlappedPublicationsStartsNoNewCommand(t *testing.T) {
+	for _, order := range []string{lockLossWhileBothRun, lockLossWhileSiblingRuns, lockLossAfterBothEnded} {
+		t.Run(order, func(t *testing.T) {
+			assertOverlappedLockLoss(t, order)
+		})
+	}
+}
+
+func assertOverlappedLockLoss(t *testing.T, order string) {
+	t.Helper()
 	gate := t.TempDir()
+	quotedGate := harness.ShQuote(gate)
+	var scenario lockLossScenario
 	rig := newPublishOverlapRig(t, func(repo *harness.Repo) string {
+		scenario = lockLossScenarios(gate, repo.Path("publications.log"))[order]
 		return timedPublish(repo, publishOverlapRendezvous(gate)+`
-if [ "$DISPAT_PACKAGE" = ui ]; then git -C "$DISPAT_IT_EXECUTION_ORIGIN" tag -d dispat-release-lock; fi`)
+case "$DISPAT_PACKAGE" in
+  ui) `+lockLossWait("[ -f "+quotedGate+"/app.building ]")+`
+      git -C "$DISPAT_IT_EXECUTION_ORIGIN" tag -d dispat-release-lock && touch `+quotedGate+`/deleted
+      `+scenario.ui+` ;;
+  docs) `+scenario.docs+` ;;
+esac`)
+	}, func(cfg *models.File) {
+		cfg.Scripts["build"] = models.Script{executionRecordingScript + `
+if [ "$DISPAT_PACKAGE" = app ]; then touch ` + quotedGate + `/app.building; ` + lockLossWait(scenario.notice) + `; fi`}
 	})
 	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
 
 	res := rig.release("DISPAT_IT_EXECUTION_ORIGIN=" + rig.origin)
 
 	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-	assert.True(t, harness.IsCodePresent(executionEvents(res), executionLockCode),
+	events := executionEvents(res)
+	assert.True(t, harness.IsCodePresent(events, executionLockCode),
 		"the run reports the lock it no longer holds\nstdout:\n%s", res.Stdout)
-	publications := rig.repo.Timeline("publications.log")
-	for _, name := range []string{"ui", "docs"} {
-		harness.Find(t, publications, name)
+	marks := publicationMarks(t, rig.repo.Path("publications.log"))
+	for _, name := range scenario.recorded {
+		assert.Equal(t, []string{"start", "end"}, marks[name], "%s's command ran to its end", name)
 		assert.True(t, rig.repo.IsTagged(name+"@0.1.0"), "%s's completed publication is recorded", name)
+		assert.True(t, isReportedPublished(events, name), "%s is reported published\nstdout:\n%s", name, res.Stdout)
 	}
-	for _, publication := range publications {
-		assert.NotEqual(t, "app", publication.Label, "no publication starts after the lock is gone")
+	for _, name := range scenario.halted {
+		assert.Equal(t, []string{"start"}, marks[name], "%s's command was halted with the run", name)
+		assert.Contains(t, res.Stdout, "publication of "+name+"@0.1.0 may still be in flight",
+			"%s's interrupted publication is reported uncertain", name)
+		assert.False(t, rig.repo.IsTagged(name+"@0.1.0"), "%s's uncertain publication has no record", name)
+		assert.False(t, isReportedPublished(events, name), "%s is never reported published", name)
+		for _, event := range events {
+			if event.Package() == name {
+				assert.NotEqual(t, "failed", event.Str("status"), "%s is never reported unpublished: %v", name, event)
+			}
+		}
 	}
+	assert.False(t, harness.IsCodePresent(events, publishOverlapInputChangedCode),
+		"a halted sibling is no input change of the publication that completed\nstdout:\n%s", res.Stdout)
+	assert.NotContains(t, marks, "app", "no publication starts after the lock is gone")
 	assert.False(t, rig.repo.IsTagged("app@0.1.0"))
 	assert.False(t, remoteHoldsLock(t, rig.origin), "the lock this run lost is not re-created by it")
-	stopAll(t, workers)
+	// The node that ran app's build holds a claim the lost lock can never
+	// settle, and would wait out its report timeout for that settlement;
+	// how it ends is not what this test is about.
+	for _, worker := range workers {
+		worker.proc.KillForDiagnostic(lockLossWorkerExitWait)
+	}
+}
+
+// publicationMarks reads the publications log by label, keeping a start with
+// no end: a halted command never writes its end mark.
+func publicationMarks(t *testing.T, path string) map[string][]string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	marks := make(map[string][]string)
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		fields := strings.Fields(line)
+		require.Lenf(t, fields, 3, "malformed timeline line %q", line)
+		marks[fields[0]] = append(marks[fields[0]], fields[1])
+	}
+	return marks
+}
+
+// isReportedPublished reports whether the run said name was published.
+func isReportedPublished(events []harness.Event, name string) bool {
+	for _, event := range events {
+		if event.Package() == name && event.Str("message") == "published" {
+			return true
+		}
+	}
+	return false
 }
 
 // TestExecutionUncertainPublicationAmongOverlappedRetainsLock: ui's command
