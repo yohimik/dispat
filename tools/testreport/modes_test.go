@@ -15,10 +15,10 @@ import (
 // unsupported release, and a dispat cell whose only repetition timed out.
 const (
 	modeFixtures         = "testdata/modes-experiments"
-	modeReleaseCell      = "modes-release-dispat-9535f631778e3e7583dad508817431b5"
+	modeReleaseCell      = "modes-release-dispat-43c55555bb9a6508a8cd3534640f2bd5"
 	modeTimedOutCell     = "modes-wide-dispat-950fbb689c632458cb0316e6779f03bb"
 	modeUnsupportedCell  = "modes-release-lerna-fb27487b942fd549ab2cb9020aae391f"
-	modeReleaseEffectRow = "| release | dispat | hybrid | 1 / 1 | 6.681s (n=1) | 2.697s (n=1) | 1.088s (n=1) |"
+	modeReleaseEffectRow = "| release | dispat | hybrid | 1 / 1 | 6.067s (n=1) | r1 2.703s | 1.100s (n=1) |"
 )
 
 func TestReadExperimentsReadsModeCells(t *testing.T) {
@@ -39,7 +39,7 @@ func TestReadExperimentsReadsModeCells(t *testing.T) {
 	}
 	text := markdown.String()
 	for _, want := range []string{
-		modeReleaseEffectRow, "| 0 | 17 | completed |", "| 306 | 0 | completed |",
+		modeReleaseEffectRow, "| 6 | 1.26 | 0 | 17 | completed |", "| 6 | 1.26 | 306 | 0 | completed |",
 		"| wide | nx | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | 1 / 1 | 3.437s (n=1)",
 		"| n/a | n/a | completed |", "| release | lerna | none | 0 / 0 | not measured |",
 		"| wide | dispat | hybrid | 0 / 1 | not measured |",
@@ -94,6 +94,9 @@ func TestModeCellsRefuseImpossibleRecords(t *testing.T) {
 		"a pass over a failed cell": func(v map[string]any) {
 			v["modes"].(map[string]any)["status"] = "failed"
 			v["modes"].(map[string]any)["reason"] = "x"
+		},
+		"fewer proposals than claims": func(v map[string]any) {
+			modeRunOf(v, 0)["counts"].(map[string]any)["proposalsPerAcceptedClaim"] = 0.5
 		},
 		"a negative count": func(v map[string]any) {
 			modeRunOf(v, 0)["counts"].(map[string]any)["effectCommandBytes"] = -1.0
@@ -164,7 +167,7 @@ func TestATimedOutModeCellIsARecord(t *testing.T) {
 	out := bufio.NewWriter(&plain)
 	writeModesPlain(out, timedOut)
 	out.Flush()
-	if !strings.Contains(plain.String(), "0 / 1 trials, window not measured") {
+	if !strings.Contains(plain.String(), "0 / 1 trials, window not measured, first build r1 not measured") {
 		t.Fatalf("the plain rendering hides the timeout: %s", plain.String())
 	}
 }
@@ -179,5 +182,17 @@ func TestSpreadIsTheMedianAndRange(t *testing.T) {
 	}
 	if spreadSeconds(spread) != "8.500s [7.000–10.000] (n=4)" || spreadSeconds(newSpread([]float64{2})) != "2.000s (n=1)" {
 		t.Fatalf("spread renders as %q", spreadSeconds(spread))
+	}
+}
+
+// The first build start is listed per repetition: a bimodal start hidden
+// behind a median of three would read as a property of the mode.
+func TestFirstStartIsListedPerRepetition(t *testing.T) {
+	early, late := 1.586, 4.695
+	mode := ModeRecord{Mode: "compilation", Runs: []ModeRun{
+		{Repetition: 3, FirstTaskStartSeconds: &late}, {Repetition: 1, FirstTaskStartSeconds: &early}, {Repetition: 2},
+	}}
+	if got := firstStartsOf(mode); got != "r1 1.586s, r2 not measured, r3 4.695s" {
+		t.Fatalf("first starts = %q", got)
 	}
 }

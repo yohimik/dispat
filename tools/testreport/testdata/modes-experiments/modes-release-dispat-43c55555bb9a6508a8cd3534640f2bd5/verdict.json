@@ -7,17 +7,17 @@
     {
       "step": "compilation-r1",
       "exit": 0,
-      "seconds": 6.242324461
+      "seconds": 6.362605419
     },
     {
       "step": "interpretation-r1",
       "exit": 0,
-      "seconds": 8.982283755
+      "seconds": 8.707510045
     },
     {
       "step": "hybrid-r1",
       "exit": 0,
-      "seconds": 6.681438962
+      "seconds": 6.067282336
     }
   ],
   "checks": [
@@ -80,27 +80,27 @@
             "status": "completed",
             "exit": 0,
             "evidence": "runs/compilation-r1",
-            "wallSeconds": 6.242324461,
-            "firstTaskStartSeconds": 1.9223175048828125,
-            "executorsReadySeconds": 1.097775,
+            "wallSeconds": 6.362605419,
+            "firstTaskStartSeconds": 2.64882230758667,
+            "executorsReadySeconds": 1.093781,
             "hopSeconds": [
-              0.1514453887939453,
-              0.24104070663452148,
-              0.17012429237365723,
-              0.2088794708251953,
-              0.18604397773742676
+              0.2880270481109619,
+              0.14463567733764648,
+              0.3089320659637451,
+              0.38627099990844727,
+              0.30297088623046875
             ],
-            "planDigest": "cc333ce100f0c8a3b7b462e300268afadf7d6f0a86d5c9f4c83a15065955a160",
+            "planDigest": "533ad07320bf8d54b7ba636b2bd62575c32c2ead0f81fcf4c6a811675c16a384",
             "counts": {
               "gitProcesses": {
-                "coordinator": 4988,
-                "modes-node-1": 777,
-                "modes-node-2": 1774
+                "coordinator": 5027,
+                "modes-node-1": 1702,
+                "modes-node-2": 1702
               },
               "gitProcessesPerTask": {
-                "coordinator": 277.1111111111111,
-                "modes-node-1": 43.166666666666664,
-                "modes-node-2": 98.55555555555556
+                "coordinator": 279.27777777777777,
+                "modes-node-1": 94.55555555555556,
+                "modes-node-2": 94.55555555555556
               },
               "refsCreated": {
                 "dispat-graph": 1,
@@ -115,6 +115,10 @@
                 "modes-node-1": 0,
                 "modes-node-2": 0
               },
+              "preparationEvents": 6,
+              "claimsAccepted": 23,
+              "claimsRefusedRecorded": 0,
+              "proposalsPerAcceptedClaim": 1.2608695652173914,
               "effectCommandBytes": 306,
               "executorOwnedTasks": 17,
               "interpretedSegmentTasks": 0
@@ -124,127 +128,127 @@
                 "package": "p06",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 1.2638607025146484,
-                "endSeconds": 1.263878583908081
-              },
-              {
-                "package": "p01",
-                "kind": "sign",
-                "node": "orchestrator",
-                "startSeconds": 1.56709623336792,
-                "endSeconds": 1.567112922668457
+                "startSeconds": 1.260697841644287,
+                "endSeconds": 1.2607159614562988
               },
               {
                 "package": "p05",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 1.77748703956604,
-                "endSeconds": 1.7775013446807861
+                "startSeconds": 1.5629010200500488,
+                "endSeconds": 1.5629146099090576
               },
               {
                 "package": "p01",
-                "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 1.9223175048828125,
-                "endSeconds": 2.0238540172576904
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.763277292251587,
+                "endSeconds": 1.763291835784912
               },
               {
                 "package": "p03",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 2.161734104156494,
-                "endSeconds": 2.161747932434082
+                "startSeconds": 1.9132962226867676,
+                "endSeconds": 1.9133110046386719
               },
               {
                 "package": "p04",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 2.4666976928710938,
-                "endSeconds": 2.4667129516601562
+                "startSeconds": 2.1618895530700684,
+                "endSeconds": 2.161907911300659
               },
               {
                 "package": "p02",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 2.7678468227386475,
-                "endSeconds": 2.7678635120391846
+                "startSeconds": 2.461578130722046,
+                "endSeconds": 2.461591958999634
+              },
+              {
+                "package": "p01",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 2.64882230758667,
+                "endSeconds": 2.749187469482422
               },
               {
                 "package": "p01",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 3.0856106281280518,
-                "endSeconds": 3.18666410446167
+                "startSeconds": 2.9057562351226807,
+                "endSeconds": 3.0150201320648193
               },
               {
                 "package": "p02",
-                "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 3.3381094932556152,
-                "endSeconds": 3.4423060417175293
-              },
-              {
-                "package": "p02",
-                "kind": "publish",
-                "node": "orchestrator",
-                "startSeconds": 3.609375238418579,
-                "endSeconds": 3.7117044925689697
-              },
-              {
-                "package": "p03",
                 "kind": "build",
                 "node": "modes-node-1",
-                "startSeconds": 3.952745199203491,
-                "endSeconds": 4.0559539794921875
+                "startSeconds": 3.3030471801757812,
+                "endSeconds": 3.4033331871032715
+              },
+              {
+                "package": "p02",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 3.5610592365264893,
+                "endSeconds": 3.6616740226745605
+              },
+              {
+                "package": "p03",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 3.806309700012207,
+                "endSeconds": 3.9071757793426514
               },
               {
                 "package": "p03",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 4.246058940887451,
-                "endSeconds": 4.3463945388793945
+                "startSeconds": 4.0648088455200195,
+                "endSeconds": 4.165148735046387
               },
               {
                 "package": "p04",
-                "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 4.516518831253052,
-                "endSeconds": 4.620846509933472
-              },
-              {
-                "package": "p04",
-                "kind": "publish",
-                "node": "orchestrator",
-                "startSeconds": 4.837812662124634,
-                "endSeconds": 4.938225269317627
-              },
-              {
-                "package": "p05",
                 "kind": "build",
                 "node": "modes-node-1",
-                "startSeconds": 5.147104740142822,
-                "endSeconds": 5.251455783843994
+                "startSeconds": 4.474080801010132,
+                "endSeconds": 4.583037614822388
+              },
+              {
+                "package": "p04",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 4.748965740203857,
+                "endSeconds": 4.849402904510498
+              },
+              {
+                "package": "p05",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 5.235673904418945,
+                "endSeconds": 5.341328144073486
               },
               {
                 "package": "p05",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 5.440990686416626,
-                "endSeconds": 5.541255950927734
+                "startSeconds": 5.50006365776062,
+                "endSeconds": 5.609360218048096
               },
               {
                 "package": "p06",
                 "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 5.727299928665161,
-                "endSeconds": 5.8275651931762695
+                "node": "modes-node-1",
+                "startSeconds": 5.9123311042785645,
+                "endSeconds": 6.015800952911377
               },
               {
                 "package": "p06",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 6.05378794670105,
-                "endSeconds": 6.154091119766235
+                "startSeconds": 6.188062906265259,
+                "endSeconds": 6.288517713546753
               }
             ]
           }
@@ -253,39 +257,39 @@
           "samples": 1,
           "excluded": 0,
           "wallSeconds": {
-            "median": 6.242324461,
-            "min": 6.242324461,
-            "max": 6.242324461,
+            "median": 6.362605419,
+            "min": 6.362605419,
+            "max": 6.362605419,
             "samples": 1
           },
           "firstTaskStartSeconds": {
-            "median": 1.9223175048828125,
-            "min": 1.9223175048828125,
-            "max": 1.9223175048828125,
+            "median": 2.64882230758667,
+            "min": 2.64882230758667,
+            "max": 2.64882230758667,
             "samples": 1
           },
           "executorsReadySeconds": {
-            "median": 1.097775,
-            "min": 1.097775,
-            "max": 1.097775,
+            "median": 1.093781,
+            "min": 1.093781,
+            "max": 1.093781,
             "samples": 1
           },
           "hopSeconds": {
-            "median": 0.18604397773742676,
-            "min": 0.1514453887939453,
-            "max": 0.24104070663452148,
+            "median": 0.30297088623046875,
+            "min": 0.14463567733764648,
+            "max": 0.38627099990844727,
             "samples": 5
           },
           "coordinatorGitPerTask": {
-            "median": 277.1111111111111,
-            "min": 277.1111111111111,
-            "max": 277.1111111111111,
+            "median": 279.27777777777777,
+            "min": 279.27777777777777,
+            "max": 279.27777777777777,
             "samples": 1
           },
           "executorGitPerTask": {
-            "median": 70.86111111111111,
-            "min": 70.86111111111111,
-            "max": 70.86111111111111,
+            "median": 94.55555555555556,
+            "min": 94.55555555555556,
+            "max": 94.55555555555556,
             "samples": 1
           },
           "refsCreated": {
@@ -317,6 +321,18 @@
             "min": 0,
             "max": 0,
             "samples": 1
+          },
+          "preparationEvents": {
+            "median": 6,
+            "min": 6,
+            "max": 6,
+            "samples": 1
+          },
+          "proposalsPerAcceptedClaim": {
+            "median": 1.2608695652173914,
+            "min": 1.2608695652173914,
+            "max": 1.2608695652173914,
+            "samples": 1
           }
         }
       },
@@ -328,27 +344,27 @@
             "status": "completed",
             "exit": 0,
             "evidence": "runs/interpretation-r1",
-            "wallSeconds": 8.982283755,
-            "firstTaskStartSeconds": 4.678094387054443,
-            "executorsReadySeconds": 1.076728,
+            "wallSeconds": 8.707510045,
+            "firstTaskStartSeconds": 4.506694793701172,
+            "executorsReadySeconds": 1.076162,
             "hopSeconds": [
-              0.2900254726409912,
-              0.5086827278137207,
-              0.3075442314147949,
-              0.4838449954986572,
-              0.34113407135009766
+              0.2970116138458252,
+              0.5033061504364014,
+              0.3170177936553955,
+              0.48588037490844727,
+              0.34787607192993164
             ],
-            "planDigest": "cc333ce100f0c8a3b7b462e300268afadf7d6f0a86d5c9f4c83a15065955a160",
+            "planDigest": "533ad07320bf8d54b7ba636b2bd62575c32c2ead0f81fcf4c6a811675c16a384",
             "counts": {
               "gitProcesses": {
-                "coordinator": 5333,
-                "modes-node-1": 4144,
-                "modes-node-2": 4257
+                "coordinator": 5283,
+                "modes-node-1": 4146,
+                "modes-node-2": 4461
               },
               "gitProcessesPerTask": {
-                "coordinator": 296.27777777777777,
-                "modes-node-1": 230.22222222222223,
-                "modes-node-2": 236.5
+                "coordinator": 293.5,
+                "modes-node-1": 230.33333333333334,
+                "modes-node-2": 247.83333333333334
               },
               "refsCreated": {
                 "dispat-completed": 6,
@@ -363,6 +379,10 @@
                 "modes-node-1": 3,
                 "modes-node-2": 3
               },
+              "preparationEvents": 6,
+              "claimsAccepted": 23,
+              "claimsRefusedRecorded": 0,
+              "proposalsPerAcceptedClaim": 1.2608695652173914,
               "effectCommandBytes": 306,
               "executorOwnedTasks": 17,
               "interpretedSegmentTasks": 0
@@ -372,127 +392,127 @@
                 "package": "p06",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 1.2638399600982666,
-                "endSeconds": 1.2638537883758545
+                "startSeconds": 1.2297215461730957,
+                "endSeconds": 1.2297587394714355
               },
               {
                 "package": "p01",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 1.6009256839752197,
-                "endSeconds": 1.6009395122528076
+                "startSeconds": 1.5507893562316895,
+                "endSeconds": 1.550804615020752
               },
               {
                 "package": "p05",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 1.7809476852416992,
-                "endSeconds": 1.7809624671936035
+                "startSeconds": 1.7360944747924805,
+                "endSeconds": 1.7361080646514893
               },
               {
                 "package": "p03",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 2.0689737796783447,
-                "endSeconds": 2.068988561630249
-              },
-              {
-                "package": "p02",
-                "kind": "sign",
-                "node": "orchestrator",
-                "startSeconds": 2.3808083534240723,
-                "endSeconds": 2.3808228969573975
+                "startSeconds": 2.041032552719116,
+                "endSeconds": 2.041046142578125
               },
               {
                 "package": "p04",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 2.784853935241699,
-                "endSeconds": 2.7848687171936035
+                "startSeconds": 2.344843864440918,
+                "endSeconds": 2.3448591232299805
+              },
+              {
+                "package": "p02",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.638047695159912,
+                "endSeconds": 2.638062000274658
               },
               {
                 "package": "p01",
                 "kind": "build",
                 "node": "modes-node-1",
-                "startSeconds": 4.678094387054443,
-                "endSeconds": 4.78241229057312
+                "startSeconds": 4.506694793701172,
+                "endSeconds": 4.613152503967285
               },
               {
                 "package": "p01",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 4.960511684417725,
-                "endSeconds": 5.060882091522217
+                "startSeconds": 4.768826007843018,
+                "endSeconds": 4.8697662353515625
               },
               {
                 "package": "p02",
                 "kind": "build",
                 "node": "modes-node-2",
-                "startSeconds": 5.350907564163208,
-                "endSeconds": 5.4524335861206055
+                "startSeconds": 5.166777849197388,
+                "endSeconds": 5.276037693023682
               },
               {
                 "package": "p02",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 5.621543645858765,
-                "endSeconds": 5.721881628036499
+                "startSeconds": 5.4342968463897705,
+                "endSeconds": 5.535005331039429
               },
               {
                 "package": "p03",
                 "kind": "build",
                 "node": "modes-node-1",
-                "startSeconds": 6.23056435585022,
-                "endSeconds": 6.330834865570068
+                "startSeconds": 6.03831148147583,
+                "endSeconds": 6.1390135288238525
               },
               {
                 "package": "p03",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 6.5125412940979,
-                "endSeconds": 6.612799644470215
+                "startSeconds": 6.30537486076355,
+                "endSeconds": 6.406023263931274
               },
               {
                 "package": "p04",
                 "kind": "build",
                 "node": "modes-node-2",
-                "startSeconds": 6.92034387588501,
-                "endSeconds": 7.0206215381622314
+                "startSeconds": 6.72304105758667,
+                "endSeconds": 6.823458909988403
               },
               {
                 "package": "p04",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 7.1963043212890625,
-                "endSeconds": 7.296653747558594
+                "startSeconds": 6.977416276931763,
+                "endSeconds": 7.078313827514648
               },
               {
                 "package": "p05",
                 "kind": "build",
                 "node": "modes-node-1",
-                "startSeconds": 7.780498743057251,
-                "endSeconds": 7.880898714065552
+                "startSeconds": 7.564194202423096,
+                "endSeconds": 7.664850473403931
               },
               {
                 "package": "p05",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 8.065412759780884,
-                "endSeconds": 8.165775775909424
+                "startSeconds": 7.8229451179504395,
+                "endSeconds": 7.925822019577026
               },
               {
                 "package": "p06",
                 "kind": "build",
                 "node": "modes-node-2",
-                "startSeconds": 8.506909847259521,
-                "endSeconds": 8.607216835021973
+                "startSeconds": 8.273698091506958,
+                "endSeconds": 8.374838590621948
               },
               {
                 "package": "p06",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 8.803762912750244,
-                "endSeconds": 8.904057741165161
+                "startSeconds": 8.533802032470703,
+                "endSeconds": 8.634184122085571
               }
             ]
           }
@@ -501,39 +521,39 @@
           "samples": 1,
           "excluded": 0,
           "wallSeconds": {
-            "median": 8.982283755,
-            "min": 8.982283755,
-            "max": 8.982283755,
+            "median": 8.707510045,
+            "min": 8.707510045,
+            "max": 8.707510045,
             "samples": 1
           },
           "firstTaskStartSeconds": {
-            "median": 4.678094387054443,
-            "min": 4.678094387054443,
-            "max": 4.678094387054443,
+            "median": 4.506694793701172,
+            "min": 4.506694793701172,
+            "max": 4.506694793701172,
             "samples": 1
           },
           "executorsReadySeconds": {
-            "median": 1.076728,
-            "min": 1.076728,
-            "max": 1.076728,
+            "median": 1.076162,
+            "min": 1.076162,
+            "max": 1.076162,
             "samples": 1
           },
           "hopSeconds": {
-            "median": 0.34113407135009766,
-            "min": 0.2900254726409912,
-            "max": 0.5086827278137207,
+            "median": 0.34787607192993164,
+            "min": 0.2970116138458252,
+            "max": 0.5033061504364014,
             "samples": 5
           },
           "coordinatorGitPerTask": {
-            "median": 296.27777777777777,
-            "min": 296.27777777777777,
-            "max": 296.27777777777777,
+            "median": 293.5,
+            "min": 293.5,
+            "max": 293.5,
             "samples": 1
           },
           "executorGitPerTask": {
-            "median": 233.36111111111111,
-            "min": 233.36111111111111,
-            "max": 233.36111111111111,
+            "median": 239.08333333333334,
+            "min": 239.08333333333334,
+            "max": 239.08333333333334,
             "samples": 1
           },
           "refsCreated": {
@@ -565,6 +585,18 @@
             "min": 0,
             "max": 0,
             "samples": 1
+          },
+          "preparationEvents": {
+            "median": 6,
+            "min": 6,
+            "max": 6,
+            "samples": 1
+          },
+          "proposalsPerAcceptedClaim": {
+            "median": 1.2608695652173914,
+            "min": 1.2608695652173914,
+            "max": 1.2608695652173914,
+            "samples": 1
           }
         }
       },
@@ -576,27 +608,27 @@
             "status": "completed",
             "exit": 0,
             "evidence": "runs/hybrid-r1",
-            "wallSeconds": 6.681438962,
-            "firstTaskStartSeconds": 2.6969923973083496,
-            "executorsReadySeconds": 1.088328,
+            "wallSeconds": 6.067282336,
+            "firstTaskStartSeconds": 2.7032179832458496,
+            "executorsReadySeconds": 1.100204,
             "hopSeconds": [
-              0.23187255859375,
-              0.2875223159790039,
-              0.3769526481628418,
-              0.29392290115356445,
-              0.38564062118530273
+              0.2346360683441162,
+              0.1868457794189453,
+              0.2557692527770996,
+              0.16713452339172363,
+              0.261061429977417
             ],
-            "planDigest": "cc333ce100f0c8a3b7b462e300268afadf7d6f0a86d5c9f4c83a15065955a160",
+            "planDigest": "533ad07320bf8d54b7ba636b2bd62575c32c2ead0f81fcf4c6a811675c16a384",
             "counts": {
               "gitProcesses": {
-                "coordinator": 4919,
-                "modes-node-1": 1634,
-                "modes-node-2": 1774
+                "coordinator": 4758,
+                "modes-node-1": 1705,
+                "modes-node-2": 1703
               },
               "gitProcessesPerTask": {
-                "coordinator": 273.27777777777777,
-                "modes-node-1": 90.77777777777777,
-                "modes-node-2": 98.55555555555556
+                "coordinator": 264.3333333333333,
+                "modes-node-1": 94.72222222222223,
+                "modes-node-2": 94.61111111111111
               },
               "refsCreated": {
                 "dispat-graph": 1,
@@ -611,6 +643,10 @@
                 "modes-node-1": 0,
                 "modes-node-2": 0
               },
+              "preparationEvents": 6,
+              "claimsAccepted": 23,
+              "claimsRefusedRecorded": 0,
+              "proposalsPerAcceptedClaim": 1.2608695652173914,
               "effectCommandBytes": 0,
               "executorOwnedTasks": 17,
               "interpretedSegmentTasks": 17
@@ -620,127 +656,127 @@
                 "package": "p06",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 1.2641847133636475,
-                "endSeconds": 1.2642180919647217
-              },
-              {
-                "package": "p05",
-                "kind": "sign",
-                "node": "orchestrator",
-                "startSeconds": 1.5781216621398926,
-                "endSeconds": 1.5781364440917969
-              },
-              {
-                "package": "p01",
-                "kind": "sign",
-                "node": "orchestrator",
-                "startSeconds": 1.864870548248291,
-                "endSeconds": 1.8648827075958252
-              },
-              {
-                "package": "p03",
-                "kind": "sign",
-                "node": "orchestrator",
-                "startSeconds": 2.0719306468963623,
-                "endSeconds": 2.071946620941162
+                "startSeconds": 1.2492280006408691,
+                "endSeconds": 1.249243974685669
               },
               {
                 "package": "p04",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 2.3615565299987793,
-                "endSeconds": 2.361572504043579
+                "startSeconds": 1.3584909439086914,
+                "endSeconds": 1.3585052490234375
               },
               {
-                "package": "p01",
-                "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 2.6969923973083496,
-                "endSeconds": 2.7975566387176514
+                "package": "p05",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.858156681060791,
+                "endSeconds": 1.8581724166870117
+              },
+              {
+                "package": "p03",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 1.9532949924468994,
+                "endSeconds": 1.9533112049102783
               },
               {
                 "package": "p02",
                 "kind": "sign",
                 "node": "orchestrator",
-                "startSeconds": 2.704273223876953,
-                "endSeconds": 2.7042882442474365
+                "startSeconds": 2.15150785446167,
+                "endSeconds": 2.151521921157837
+              },
+              {
+                "package": "p01",
+                "kind": "sign",
+                "node": "orchestrator",
+                "startSeconds": 2.3518459796905518,
+                "endSeconds": 2.351858377456665
+              },
+              {
+                "package": "p01",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 2.7032179832458496,
+                "endSeconds": 2.8124492168426514
               },
               {
                 "package": "p01",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 3.0310959815979004,
-                "endSeconds": 3.131425380706787
+                "startSeconds": 2.966791868209839,
+                "endSeconds": 3.072874069213867
               },
               {
                 "package": "p02",
-                "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 3.363297939300537,
-                "endSeconds": 3.463622808456421
-              },
-              {
-                "package": "p02",
-                "kind": "publish",
-                "node": "orchestrator",
-                "startSeconds": 3.634063720703125,
-                "endSeconds": 3.734204053878784
-              },
-              {
-                "package": "p03",
                 "kind": "build",
                 "node": "modes-node-1",
-                "startSeconds": 4.021726369857788,
-                "endSeconds": 4.122042417526245
+                "startSeconds": 3.3075101375579834,
+                "endSeconds": 3.411475896835327
+              },
+              {
+                "package": "p02",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 3.558441162109375,
+                "endSeconds": 3.6629199981689453
+              },
+              {
+                "package": "p03",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 3.8497657775878906,
+                "endSeconds": 3.9501967430114746
               },
               {
                 "package": "p03",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 4.301687479019165,
-                "endSeconds": 4.4018166065216064
+                "startSeconds": 4.100334405899048,
+                "endSeconds": 4.201222658157349
               },
               {
                 "package": "p04",
-                "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 4.778769254684448,
-                "endSeconds": 4.879096984863281
-              },
-              {
-                "package": "p04",
-                "kind": "publish",
-                "node": "orchestrator",
-                "startSeconds": 5.059324026107788,
-                "endSeconds": 5.163638353347778
-              },
-              {
-                "package": "p05",
                 "kind": "build",
                 "node": "modes-node-1",
-                "startSeconds": 5.457561254501343,
-                "endSeconds": 5.557816743850708
+                "startSeconds": 4.456991910934448,
+                "endSeconds": 4.5619096755981445
+              },
+              {
+                "package": "p04",
+                "kind": "publish",
+                "node": "orchestrator",
+                "startSeconds": 4.716487884521484,
+                "endSeconds": 4.824792861938477
+              },
+              {
+                "package": "p05",
+                "kind": "build",
+                "node": "modes-node-2",
+                "startSeconds": 4.9919273853302,
+                "endSeconds": 5.09384560585022
               },
               {
                 "package": "p05",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 5.73284125328064,
-                "endSeconds": 5.83296799659729
+                "startSeconds": 5.250071287155151,
+                "endSeconds": 5.359349489212036
               },
               {
                 "package": "p06",
                 "kind": "build",
-                "node": "modes-node-2",
-                "startSeconds": 6.218608617782593,
-                "endSeconds": 6.318881273269653
+                "node": "modes-node-1",
+                "startSeconds": 5.620410919189453,
+                "endSeconds": 5.7273876667022705
               },
               {
                 "package": "p06",
                 "kind": "publish",
                 "node": "orchestrator",
-                "startSeconds": 6.500138998031616,
-                "endSeconds": 6.6003992557525635
+                "startSeconds": 5.889588117599487,
+                "endSeconds": 5.992025852203369
               }
             ]
           }
@@ -749,39 +785,39 @@
           "samples": 1,
           "excluded": 0,
           "wallSeconds": {
-            "median": 6.681438962,
-            "min": 6.681438962,
-            "max": 6.681438962,
+            "median": 6.067282336,
+            "min": 6.067282336,
+            "max": 6.067282336,
             "samples": 1
           },
           "firstTaskStartSeconds": {
-            "median": 2.6969923973083496,
-            "min": 2.6969923973083496,
-            "max": 2.6969923973083496,
+            "median": 2.7032179832458496,
+            "min": 2.7032179832458496,
+            "max": 2.7032179832458496,
             "samples": 1
           },
           "executorsReadySeconds": {
-            "median": 1.088328,
-            "min": 1.088328,
-            "max": 1.088328,
+            "median": 1.100204,
+            "min": 1.100204,
+            "max": 1.100204,
             "samples": 1
           },
           "hopSeconds": {
-            "median": 0.29392290115356445,
-            "min": 0.23187255859375,
-            "max": 0.38564062118530273,
+            "median": 0.2346360683441162,
+            "min": 0.16713452339172363,
+            "max": 0.261061429977417,
             "samples": 5
           },
           "coordinatorGitPerTask": {
-            "median": 273.27777777777777,
-            "min": 273.27777777777777,
-            "max": 273.27777777777777,
+            "median": 264.3333333333333,
+            "min": 264.3333333333333,
+            "max": 264.3333333333333,
             "samples": 1
           },
           "executorGitPerTask": {
-            "median": 94.66666666666666,
-            "min": 94.66666666666666,
-            "max": 94.66666666666666,
+            "median": 94.66666666666667,
+            "min": 94.66666666666667,
+            "max": 94.66666666666667,
             "samples": 1
           },
           "refsCreated": {
@@ -813,6 +849,18 @@
             "min": 17,
             "max": 17,
             "samples": 1
+          },
+          "preparationEvents": {
+            "median": 6,
+            "min": 6,
+            "max": 6,
+            "samples": 1
+          },
+          "proposalsPerAcceptedClaim": {
+            "median": 1.2608695652173914,
+            "min": 1.2608695652173914,
+            "max": 1.2608695652173914,
+            "samples": 1
           }
         }
       }
@@ -822,7 +870,7 @@
       "dispat": "dispat dev (linux_arm64)",
       "dispat-binary-id": "",
       "dispat-source-revision": "",
-      "llvmexperiment-binary-sha256": "f9ab97633dc0c5f13308e31ee4c0def70eb27d071c4aeaf3a2bd896f8a936fe3",
+      "llvmexperiment-binary-sha256": "1fb529b00927170bd847badff0b1aa41b4d304802eef1cf95266ca5a8135063e",
       "llvmexperiment-protocol": "mode-cells/v1-held-tasks",
       "node": "v22.24.0"
     },

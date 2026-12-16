@@ -13,6 +13,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strings"
 )
 
 const (
@@ -30,8 +31,12 @@ const (
 	modesSecondsFormat     = "%.3fs"
 	modesCountFormat       = "%.0f"
 	modesRatioFormat       = "%.1f"
-	modesMarkdownHeader    = "\n| mode cell | tool | mode | completed / trials | window, median [min–max] | first build start | executors ready | hand-off per hop | Git processes per task, coordinator / executors | refs created | plans, coordinator / executors | effect command bytes executors receive | first-node interpreted tasks | outcome |"
-	modesMarkdownRule      = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+	modesProposalFormat    = "%.2f"
+	modesUnmeasuredColumns = 13
+	modesMarkdownHeader    = "\n| mode cell | tool | mode | completed / trials | window, median [min–max] | first build start, each repetition | executors ready | hand-off per hop | Git processes per task, coordinator / executors | refs created | plans, coordinator / executors | preparation events signed | proposals per accepted claim | effect command bytes executors receive | first-node interpreted tasks | outcome |"
+	modesMarkdownRule      = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+	modesRepetitionFormat  = "r%d %.3fs"
+	modesRepetitionFailed  = "r%d %s"
 )
 
 var modesCells = map[string]bool{"wide": true, "chain": true, "release": true, "narrow": true}
@@ -106,6 +111,10 @@ type ModeCounts struct {
 	GitProcessesPerTask     map[string]float64 `json:"gitProcessesPerTask"`
 	RefsCreated             map[string]int     `json:"refsCreated"`
 	PlansComputed           map[string]int     `json:"plansComputed"`
+	PreparationEvents       *int               `json:"preparationEvents,omitempty"`
+	ClaimsAccepted          *int               `json:"claimsAccepted,omitempty"`
+	ClaimsRefusedRecorded   *int               `json:"claimsRefusedRecorded,omitempty"`
+	ProposalsPerClaim       *float64           `json:"proposalsPerAcceptedClaim,omitempty"`
 	EffectCommandBytes      *int               `json:"effectCommandBytes,omitempty"`
 	ExecutorOwnedTasks      *int               `json:"executorOwnedTasks,omitempty"`
 	InterpretedSegmentTasks *int               `json:"interpretedSegmentTasks,omitempty"`
@@ -137,6 +146,8 @@ type ModeSummary struct {
 	ExecutorPlans           *Spread `json:"executorPlans,omitempty"`
 	EffectCommandBytes      *Spread `json:"effectCommandBytes,omitempty"`
 	InterpretedSegmentTasks *Spread `json:"interpretedSegmentTasks,omitempty"`
+	PreparationEvents       *Spread `json:"preparationEvents,omitempty"`
+	ProposalsPerClaim       *Spread `json:"proposalsPerAcceptedClaim,omitempty"`
 }
 
 // Spread is a median with its range and sample count.
@@ -266,7 +277,11 @@ func validateModeCounts(counts *ModeCounts) error {
 			}
 		}
 	}
-	for _, value := range []*int{counts.EffectCommandBytes, counts.ExecutorOwnedTasks, counts.InterpretedSegmentTasks} {
+	if counts.ProposalsPerClaim != nil && (math.IsNaN(*counts.ProposalsPerClaim) || *counts.ProposalsPerClaim < 1) {
+		return errors.New("fewer than one proposal per accepted claim")
+	}
+	for _, value := range []*int{counts.EffectCommandBytes, counts.ExecutorOwnedTasks, counts.InterpretedSegmentTasks,
+		counts.PreparationEvents, counts.ClaimsAccepted, counts.ClaimsRefusedRecorded} {
 		if value != nil && *value < 0 {
 			return errors.New("a carrier count is negative")
 		}
@@ -379,22 +394,42 @@ func writeModesMarkdown(out *bufio.Writer, campaign Experiments) {
 			printed = true
 		}
 		if len(result.Modes) == 0 {
-			fmt.Fprintf(out, "| %s | %s | none | 0 / 0 | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
-				escapePipes(result.Cell.Name), escapePipes(cell.Tool), modesNotMeasuredText, modesNotMeasuredText, modesNotMeasuredText,
-				modesNotMeasuredText, modesNotMeasuredText, modesNotMeasuredText, modesNotMeasuredText, modesNotMeasuredText,
-				modesNotMeasuredText, escapePipes(modesOutcome(result)))
+			fmt.Fprintf(out, "| %s | %s | none | 0 / 0 |%s %s |\n", escapePipes(result.Cell.Name), escapePipes(cell.Tool),
+				strings.Repeat(" "+modesNotMeasuredText+" |", modesUnmeasuredColumns), escapePipes(modesOutcome(result)))
 			continue
 		}
 		for _, mode := range result.Modes {
 			summary := mode.Summary
-			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
 				escapePipes(result.Cell.Name), escapePipes(cell.Tool), escapePipes(modeLabel(mode.Mode)), trialsOf(result, mode),
-				spreadSeconds(summary.WallSeconds), spreadSeconds(summary.FirstTaskStartSeconds), spreadSeconds(summary.ExecutorsReadySeconds),
+				spreadSeconds(summary.WallSeconds), firstStartsOf(mode), spreadSeconds(summary.ExecutorsReadySeconds),
 				hopsOf(result, summary), pairOf(summary.CoordinatorGitPerTask, summary.ExecutorGitPerTask, modesRatioFormat),
 				spreadCount(summary.RefsCreated, modesCountFormat), pairOf(summary.CoordinatorPlans, summary.ExecutorPlans, modesCountFormat),
+				spreadCount(summary.PreparationEvents, modesCountFormat), spreadCount(summary.ProposalsPerClaim, modesProposalFormat),
 				effectBytesOf(result, summary), interpretedOf(result, summary), escapePipes(modesOutcome(result)))
 		}
 	}
+}
+
+// firstStartsOf lists every repetition's first build start rather than only
+// a median: the start depends on queueing in the engine that can put it at
+// either of two distant values, and a median of three hides which one each
+// run drew.
+func firstStartsOf(mode ModeRecord) string {
+	if len(mode.Runs) == 0 {
+		return modesNotMeasuredText
+	}
+	runs := slices.Clone(mode.Runs)
+	sort.Slice(runs, func(i, j int) bool { return runs[i].Repetition < runs[j].Repetition })
+	entries := []string{}
+	for _, run := range runs {
+		if run.FirstTaskStartSeconds == nil {
+			entries = append(entries, fmt.Sprintf(modesRepetitionFailed, run.Repetition, modesNotMeasuredText))
+			continue
+		}
+		entries = append(entries, fmt.Sprintf(modesRepetitionFormat, run.Repetition, *run.FirstTaskStartSeconds))
+	}
+	return strings.Join(entries, ", ")
 }
 
 func writeModesPlain(out *bufio.Writer, cell Cell) {
@@ -402,7 +437,7 @@ func writeModesPlain(out *bufio.Writer, cell Cell) {
 	fmt.Fprintf(out, "  mode cell %s: %s\n", result.Cell.Name, modesOutcome(result))
 	for _, mode := range result.Modes {
 		fmt.Fprintf(out, "  %s: %s trials, window %s, first build %s, executors ready %s\n", modeLabel(mode.Mode),
-			trialsOf(result, mode), spreadSeconds(mode.Summary.WallSeconds), spreadSeconds(mode.Summary.FirstTaskStartSeconds),
+			trialsOf(result, mode), spreadSeconds(mode.Summary.WallSeconds), firstStartsOf(mode),
 			spreadSeconds(mode.Summary.ExecutorsReadySeconds))
 	}
 }
