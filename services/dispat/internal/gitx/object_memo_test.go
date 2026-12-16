@@ -73,3 +73,21 @@ func fmtOID(index int) string {
 	}
 	return string(out)
 }
+
+// A full memo is emptied before the next commit is kept: after 32768
+// entries the next one leaves exactly that one, so memory per store never
+// exceeds objectMemoMaxParentEntries entries.
+func TestImmutableObjectMemoEmptiesWhenFull(t *testing.T) {
+	memo := newObjectMemo()
+	oid := func(index int) string { return strings.Repeat("0", 32) + fmtOID(index) }
+	for index := range objectMemoMaxParentEntries {
+		memo.rememberCommitParents(oid(index), []string{oid(index + 1)})
+	}
+	require.Len(t, memo.parents, objectMemoMaxParentEntries)
+	memo.rememberCommitParents(oid(objectMemoMaxParentEntries), nil)
+	require.Len(t, memo.parents, 1, "the full memo was emptied, then the new commit kept")
+	_, isKept := memo.commitParents(oid(objectMemoMaxParentEntries))
+	require.True(t, isKept)
+	_, isKept = memo.commitParents(oid(0))
+	require.False(t, isKept)
+}
