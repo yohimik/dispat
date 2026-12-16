@@ -185,6 +185,7 @@ type ChoreographyTaskSpec struct {
 	RetryAfterUncertainAttempt bool   `json:"retryAfterUncertainAttempt,omitempty"`
 	MaxAttempts                int    `json:"maxAttempts,omitempty"`
 	NeedsPreparedInput         bool
+	InputIdentity              string `json:"inputIdentity,omitempty"`
 	Budget                     string
 	Weight                     int
 	Placement                  Placement
