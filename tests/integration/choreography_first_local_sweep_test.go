@@ -21,6 +21,14 @@ func TestChoreographyCompiledSweepRestoresReturnChannelForClaimedPeer(t *testing
 	if runtime.GOOS == "windows" {
 		t.Skip("the distributed durable node-slot backend is not available on Windows")
 	}
+	choreographySweepRestoresReturnChannelForClaimedPeer(t, executionCompilationModeName)
+}
+
+// choreographySweepRestoresReturnChannelForClaimedPeer kills the first node
+// of a sweep in one distribution mode after the peer's claim was accepted
+// and runs the sweep again from the same checkout.
+func choreographySweepRestoresReturnChannelForClaimedPeer(t *testing.T, mode string) {
+	t.Helper()
 	const script = `printf 'recovery-start %s\n' "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG";
 sleep 60;
 printf 'recovery-finished %s\n' "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG"`
@@ -41,8 +49,8 @@ printf 'recovery-finished %s\n' "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG"`
 	}()
 	env := []string{"HOME=" + firstHome,
 		"XDG_CONFIG_HOME=" + filepath.Join(firstHome, "config")}
-	started := rig.repo.StartReleaseEnv(rig.env(env...), "run", "tests", "--since", "all",
-		"--return-endpoint", rig.returnURL)
+	started := rig.repo.StartReleaseEnv(rig.env(env...), append(append([]string{"run", "tests", "--since", "all"},
+		executionModeArgs(mode)...), "--return-endpoint", rig.returnURL)...)
 	startedTask := false
 	for stop := time.After(25 * time.Second); !startedTask; {
 		content, err := os.ReadFile(rig.builds)
@@ -74,8 +82,8 @@ printf 'recovery-finished %s\n' "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG"`
 	base := filepath.Join(rig.repo.Root, ".git", "dispat", "return-runs")
 	_, err := os.Stat(filepath.Join(base, "active-run"))
 	require.NoError(t, err, "killed first node lost its active generation locator")
-	second := rig.repo.CommandEnv(rig.env(env...), "run", "tests", "--since", "HEAD",
-		"--return-endpoint", rig.returnURL)
+	second := rig.repo.CommandEnv(rig.env(env...), append(append([]string{"run", "tests", "--since", "HEAD"},
+		executionModeArgs(mode)...), "--return-endpoint", rig.returnURL)...)
 	require.Equal(t, 0, second.Code, "recovery stdout:\n%s\nrecovery stderr:\n%s", second.Stdout, second.Stderr)
 	content, err := os.ReadFile(rig.builds)
 	require.NoError(t, err)

@@ -135,6 +135,18 @@ func TestChoreographyCompiledReleaseReconcilesCompletedGeneration(t *testing.T) 
 	if runtime.GOOS == "windows" {
 		t.Skip("the distributed durable node-slot backend is not available on Windows")
 	}
+	choreographyReleaseReconcilesCompletedGeneration(t, executionCompilationModeName)
+}
+
+// choreographyReleaseReconcilesCompletedGeneration completes a release in one
+// distribution mode, republishes its run locator as if the process had died
+// before retiring it, and releases again from the same checkout.
+func choreographyReleaseReconcilesCompletedGeneration(t *testing.T, mode string) {
+	t.Helper()
+	release := func(rig *executionRig, env []string) harness.RunResult {
+		return rig.repo.CommandEnv(rig.env(env...), append(append([]string{"release"}, executionModeArgs(mode)...),
+			"--return-endpoint", rig.returnURL)...)
+	}
 	for _, retainLock := range []bool{false, true} {
 		name := "lock-already-deleted"
 		if retainLock {
@@ -155,7 +167,7 @@ func TestChoreographyCompiledReleaseReconcilesCompletedGeneration(t *testing.T) 
 			defer peer.stop(t)
 			env := []string{"HOME=" + firstHome,
 				"XDG_CONFIG_HOME=" + filepath.Join(firstHome, "config")}
-			first := rig.release(env...)
+			first := release(rig, env)
 			require.Equal(t, 0, first.Code, "first stdout:\n%s\nfirst stderr:\n%s", first.Stdout, first.Stderr)
 			require.Len(t, rig.repo.TagList(), 1)
 			buildsBefore := len(rig.runs())
@@ -187,7 +199,7 @@ func TestChoreographyCompiledReleaseReconcilesCompletedGeneration(t *testing.T) 
 				require.True(t, remoteHoldsLock(t, rig.origin))
 			}
 			require.NoError(t, os.WriteFile(filepath.Join(base, "active-run"), []byte(prior), 0o600))
-			second := rig.release(env...)
+			second := release(rig, env)
 			require.Equal(t, 0, second.Code, "second stdout:\n%s\nsecond stderr:\n%s", second.Stdout, second.Stderr)
 			require.Equal(t, buildsBefore, len(rig.runs()), "recovery repeated a settled build")
 			require.Len(t, rig.repo.TagList(), 1, "recovery repeated native publication")
