@@ -631,7 +631,11 @@ publication, including local publishes. It never reuses a previous successful ch
 
 If the lock is gone, the run stops with `E336`, admits no new claims and withdraws attempts in flight. A
 publication that already completed is still recorded: a create-only record of an existing effect is not a new
-publication.
+publication. An orchestrator publish command that is still running when the run stops is stopped with it, with or
+without [`overlapPublications`](./configuration/execution.md#overlappublications). Whether its artifact reached the
+destination is unknown, so it is reported with `E228` and not recorded. The lock that would normally stay held for
+it is already gone, so nothing holds another run back from that version. Check the destination for every version
+reported with `E228` before you release again, from any machine.
 
 A failed read does not prove the lock was lost. Each read is limited to fifteen seconds. Failures are retried after
 one second and then two seconds, with a warning each time. After three failed reads, the run stops as it would for a

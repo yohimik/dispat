@@ -96,6 +96,19 @@ Removing a release page or Git tag does not recall artifacts already downloaded 
 After an authorized withdrawal, verify each publication destination separately and account for consumers that may
 still have the withdrawn bytes. A removed remote reference alone is not evidence that a publication was undone.
 
+### When the run lost its lock while publishing
+
+A run that finds its [release lock](./release-lock.md) gone reports `E336` and starts no new publication. A publish
+command that had already ended keeps its record. A publish command that was still running when the run stopped was
+stopped with it and is reported with `E228`, and nothing records it: dispat does not know whether its artifact
+reached the destination. `E228` normally keeps the lock held until that is settled. Here the lock is already gone, so
+nothing holds another run back from that version.
+
+1. Find out who removed or replaced the lock, and let any run that holds it now finish.
+2. For each version reported with `E228`, check the destination for that exact package, version and artifact.
+3. Only then run the release again. A version the destination holds is met as
+   [described above](#when-the-destination-already-holds-the-version).
+
 Choose the section that matches the last completed operation:
 
 | What happened | Start here |
@@ -103,6 +116,7 @@ Choose the section that matches the last completed operation:
 | A package failed while its provider published | [Dependent build failure](#continue-after-a-dependent-build-fails) |
 | A provider failed | [Provider failure](#continue-after-a-provider-fails) |
 | The run was interrupted | [Interruption and recording](#recover-an-interrupted-run) |
+| The run lost its lock while a publish command ran (`E336` with `E228`) | [Lost lock](#when-the-run-lost-its-lock-while-publishing) |
 | The retry finds changed files | [Working-tree cleanup](#what-a-failed-run-leaves-in-the-working-tree) |
 | The package and tag exist, but the GitHub release does not | [Repair GitHub metadata](#repair-github-metadata-after-the-package-was-recorded) |
 | npm accepted the package, but there is no release tag | [npm publication recovery](#recover-an-npm-publication-without-a-release-tag) |

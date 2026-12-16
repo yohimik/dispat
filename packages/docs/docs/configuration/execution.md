@@ -142,6 +142,13 @@ from are unchanged, outside the folders of the packages whose commands overlappe
 package is published and recorded, and the run fails. A change one command makes inside another overlapping
 package's folder cannot be told apart from that package's own and is not detected.
 
+If the run finds its [release lock](../reference/releasing/release-lock.md) gone while publish commands run, it
+starts no new publication and reports `E336`. A command that has already ended is still recorded. When the run stops,
+a command still running stops with it, as a lone publish command does with the setting off. Its outcome is unknown,
+so it is reported with `E228` and not recorded. The lock is gone and cannot hold other runs back from that version:
+check the destination for every version reported with `E228` before you release again, from any machine. See
+[lock checks during the run](../distributed-execution.md#lock-checks-during-the-run).
+
 It is off by default because it changes what a publish command may assume: with it off, no other publish command of
 the repository runs beside it. Turn it on only when every publish command of the repository, including the ones a
 tool runs for you, keeps to its own package folder.
