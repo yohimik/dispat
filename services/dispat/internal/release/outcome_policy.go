@@ -65,7 +65,8 @@ func newSkipPolicy(pkg string, p *plan.Plan, reached []string) SkipPolicy {
 // rule. Pending providers are not inferred to have failed; required outcome
 // waits in the graph determine when this question may be asked.
 func (s SkipPolicy) Evaluate(outcome func(string) PackageOutcome) (bool, string) {
-	return EvaluateCompiledPackagePolicy(compilePackagePolicy(s.packageName, s.plan, s.reached), outcome)
+	return EvaluateCompiledPackagePolicy(compilePackagePolicy(s.packageName, s.plan, s.reached),
+		newPlanContributionGraph(s.plan), outcome)
 }
 
 // OutcomeEvaluator retains signed package outcomes and lazily resolves only

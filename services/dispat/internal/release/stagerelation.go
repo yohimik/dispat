@@ -521,7 +521,11 @@ func waitingPickupProviders(rel *plan.Release, changed map[string]bool, speculat
 // "Failure is §19.3's"). It may exactly where the provider's failure would
 // block the consumer under §19.3 anyway: the provider's relation is not
 // `publish`, and either it is blocking or the consumer has no cause of its own
-// outside what the provider owes it. Then a provider that fails, is skipped or
+// outside what the provider owes it: no other provider version it picks up,
+// and no contribution that reaches it without passing the provider where the
+// consumer depends on the provider over publish.blockingKinds. Over an
+// optional edge the provider's failure cuts nothing behind it, so such a
+// consumer keeps the wait (vector 79). Then a provider that fails, is skipped or
 // has an incomplete record blocks the consumer (W194) before its publish, and
 // nothing built over the planned version ships, so no rebuild is ever needed.
 // A consumer with a cause of its own proceeds past a failed provider, so its
@@ -566,21 +570,35 @@ func (s pickupSpeculation) resolve(consumer, provider string) pickupReadiness {
 	if relation.IsBlocking && s.isBlockingProviderOf(consumer, provider) {
 		return pickupReadiness{isSpeculative: pickupReadsPlannedVersion, reason: pickupBlockingRelationReason}
 	}
-	if !hasCauseOfItsOwn(s.plan.Releases[consumer], map[string]bool{provider: pickupProviderFailedState}) {
+	if !hasCauseOfItsOwn(s.plan.Releases[consumer], map[string]bool{provider: pickupProviderFailedState}) &&
+		!s.isContributionLeftWithout(consumer, provider) {
 		return pickupReadiness{isSpeculative: pickupReadsPlannedVersion, reason: pickupSoleCauseReason}
 	}
 	return pickupReadiness{reason: pickupOwnCauseReason}
+}
+
+// isContributionLeftWithout reports whether a contribution still reaches the
+// consumer in a run in which the provider alone fails: one whose source is
+// another package and whose path avoids the provider wherever the consumer
+// depends on it over publish.blockingKinds. Over an optional edge, as in
+// vector 79's docs-site, the provider's failure cuts nothing, so the consumer
+// proceeds past it and its frame must wait for the provider's record.
+func (s pickupSpeculation) isContributionLeftWithout(consumer, provider string) bool {
+	failedAlone := func(name string) PackageOutcome {
+		if name == provider {
+			return OutcomeFailed
+		}
+		return OutcomePending
+	}
+	return hasSurvivingContribution(consumer, s.plan.Releases[consumer].DueTo,
+		newPlanContributionGraph(s.plan), failedAlone)
 }
 
 // isBlockingProviderOf answers whether §19.3 reads the provider's blocking
 // relation for this consumer: the selected blocking edges, or every direct
 // provider where the plan selects none, as compilePackagePolicy reads them.
 func (s pickupSpeculation) isBlockingProviderOf(consumer, provider string) bool {
-	direct := s.plan.BlockingProviders[consumer]
-	if s.plan.BlockingProviders == nil {
-		direct = s.plan.Providers[consumer]
-	}
-	return slices.Contains(direct, provider)
+	return slices.Contains(newPlanContributionGraph(s.plan).BlockingProvidersOf(consumer), provider)
 }
 
 // stageReach lists the changed providers a consumer reaches over the

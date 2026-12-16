@@ -181,8 +181,13 @@ For a failed or skipped provider, the consumer's next step depends on its releas
 For `none` and `build`, set `isBlocking: true` if a provider failure must always block consumers. Under `publish`,
 blocking is required and cannot be disabled.
 
-An independent reason can be the consumer's own commits, a channel change, or a version it needs to adopt from another
-successful provider. If every reason came from failed or blocked providers, the consumer is skipped.
+An independent reason can be the consumer's own commits, a channel change, a version it needs to adopt from another
+successful provider, or a change from further up the graph that reaches it past the failed provider over an edge kind
+`publish.blockingKinds` does not select, such as `optionalDependencies`: a failed optional provider leaves the consumer
+the provider's published version, and the change behind it still arrives. A change that reaches the consumer only
+through failed or blocked providers it depends on over `publish.blockingKinds`, directly or through other packages, is
+no reason. If every reason came from failed or blocked packages or reaches the consumer only that way, the consumer is
+skipped.
 
 Because such a consumer is skipped whenever its provider fails, it does not wait for the provider's release under
 `none` and `build`: its version stage writes the provider's planned version and its build follows the relation, while

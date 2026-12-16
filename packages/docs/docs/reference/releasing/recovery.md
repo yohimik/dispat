@@ -170,7 +170,9 @@ run, while `core` is never re-released.
 ## Continue after a provider fails
 
 If the *provider* fails instead, a consumer whose only reason to release was that provider is skipped and reported with
-`W194`, so you can catch it up with a re-run once you fix the provider.
+`W194`, so you can catch it up with a re-run once you fix the provider. A consumer that depends on the failed provider
+only over an edge kind `publish.blockingKinds` does not select, such as `optionalDependencies`, keeps a change that came
+to it from further up through that provider: it releases, naming the provider's published version.
 
 By default, a consumer with changes of its own can still release. Its manifests must refer to the provider's previous,
 published version. Its version stage waits for the provider's release record, so it writes that version. A consumer

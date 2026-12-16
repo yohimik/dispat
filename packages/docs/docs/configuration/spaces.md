@@ -306,7 +306,10 @@ once.
 `publish.orderKinds` chooses which manifest dependency fields put a provider's release record before a
 consumer's. Its default is `[dependencies, peerDependencies, optionalDependencies]`. The default
 `publish.blockingKinds` is `[dependencies, peerDependencies]`: an optional provider may fail without
-blocking a consumer, although a successful optional provider is still ordered first.
+blocking a consumer, although a successful optional provider is still ordered first. Such a consumer still needs a
+reason to release: its own commits, or a change from a package behind the optional provider, which reaches it past the
+failure and is released against the optional provider's published version. A consumer whose only reason was the
+optional provider's own change is skipped with `W194`, because it has nothing left to release.
 
 ```yaml
 publish:
@@ -468,7 +471,10 @@ provider. dispat does this only where the provider's failure would skip the cons
   folder, and
 - the provider is a blocking provider of the consumer (its space sets `isBlocking: true` and the edge is one
   `publish.blockingKinds` selects, or any direct provider when none is selected), or the consumer is in the plan only
-  because of this provider: it has no commits of its own, no channel change and no other provider version to pick up.
+  because of this provider: it has no commits of its own, no channel change, no other provider version to pick up and
+  no change that reaches it past this provider. A change from further up that passes this provider over an edge kind
+  `publish.blockingKinds` does not select, such as `optionalDependencies`, survives the provider's failure, so that
+  consumer's version stage waits.
 
 Such a consumer then builds as the relation allows, so under `build` it builds while the provider publishes. Its
 publish still waits for the provider's publish and record. If the provider fails, is skipped or cannot record its

@@ -16,13 +16,51 @@ const (
 	compiledPackageNoProviderIdentity          = ""
 	compiledPackageOutcomeAllowsTask           = false
 	compiledPackageOutcomeBlocksTask           = true
+	compiledPackageSourceIsLive                = true
+	compiledPackageVisited                     = true
+	compiledPackageNoSourceCount               = 0
+	compiledPackageNoQueueCount                = 0
 )
+
+// ContributionTraversable answers the workspace graph §19.3 reads beyond the
+// package it decides: every package's providers over publish.blockingKinds
+// and over propagation.kinds, packages this run does not release included.
+type ContributionTraversable interface {
+	BlockingProvidersOf(pkg string) []string
+	PropagationProvidersOf(pkg string) []string
+}
+
+// planContributionGraph reads the contribution graph off a plan. A hand-built
+// plan without the kind-selected indexes reads Providers for both, as the
+// rest of the executor does.
+type planContributionGraph struct {
+	plan *plan.Plan
+}
+
+func newPlanContributionGraph(p *plan.Plan) planContributionGraph {
+	return planContributionGraph{plan: p}
+}
+
+func (g planContributionGraph) BlockingProvidersOf(pkg string) []string {
+	if g.plan.BlockingProviders == nil {
+		return g.plan.Providers[pkg]
+	}
+	return g.plan.BlockingProviders[pkg]
+}
+
+func (g planContributionGraph) PropagationProvidersOf(pkg string) []string {
+	if g.plan.PropagationProviders == nil {
+		return g.plan.Providers[pkg]
+	}
+	return g.plan.PropagationProviders[pkg]
+}
 
 // CompiledPackagePolicy is the immutable §19.3 predicate input for one
 // package. It is exported from the same plan and reach index as SkipPolicy.
 type CompiledPackagePolicy struct {
 	Package        string
 	Providers      []string
+	Propagation    []string
 	Reached        []string
 	DueTo          []string
 	Updates        []string
@@ -50,12 +88,11 @@ func (c *CompiledTaskGraph) PackagePolicies() []CompiledPackagePolicy {
 
 func compilePackagePolicy(name string, pl *plan.Plan, reached []string) CompiledPackagePolicy {
 	rel := pl.Releases[name]
-	providers := pl.BlockingProviders[name]
-	if pl.BlockingProviders == nil {
-		providers = pl.Providers[name]
-	}
+	graph := newPlanContributionGraph(pl)
+	providers := graph.BlockingProvidersOf(name)
 	p := CompiledPackagePolicy{Package: name, Providers: slices.Clone(pl.Providers[name]),
-		Reached: slices.Clone(reached), DueTo: slices.Clone(rel.DueTo),
+		Propagation: slices.Clone(graph.PropagationProvidersOf(name)),
+		Reached:     slices.Clone(reached), DueTo: slices.Clone(rel.DueTo),
 		ChannelFrom: rel.ChannelFrom, Direct: slices.Clone(providers),
 		Blocking: make(map[string]bool), OwnCause: rel.IsFreshOwnBump() || rel.Pinned,
 		ChannelChanged: rel.IsChannelChanged()}
@@ -72,8 +109,9 @@ func compilePackagePolicy(name string, pl *plan.Plan, reached []string) Compiled
 }
 
 // EvaluateCompiledPackagePolicy is the shared §19.3 decision kernel for the
-// compiled executor and a peer consuming the signed descriptor.
-func EvaluateCompiledPackagePolicy(p CompiledPackagePolicy,
+// compiled executor and a peer consuming the signed descriptor. The graph
+// answers for the packages beyond p, which the contribution walk may cross.
+func EvaluateCompiledPackagePolicy(p CompiledPackagePolicy, graph ContributionTraversable,
 	outcome func(string) PackageOutcome) (bool, string) {
 	badProvider, blockingProvider := compiledPackageNoProviderIdentity, compiledPackageNoProviderIdentity
 	bad := make(map[string]bool)
@@ -118,5 +156,85 @@ func EvaluateCompiledPackagePolicy(p CompiledPackagePolicy,
 			return compiledPackageOutcomeAllowsTask, compiledPackageNoProviderIdentity
 		}
 	}
+	if hasSurvivingContribution(p.Package, p.DueTo, graph, outcome) {
+		return compiledPackageOutcomeAllowsTask, compiledPackageNoProviderIdentity
+	}
 	return compiledPackageOutcomeBlocksTask, badProvider
+}
+
+// hasSurvivingContribution reports whether a contribution the package is owed
+// (§13.4a) still reaches it once some packages failed or were blocked: its
+// source is not among them, and a path over propagation.kinds runs from the
+// source to the package without passing one of them that the package depends
+// on over publish.blockingKinds (§19.3). One reached over any other edge kind
+// is passed: an optional dependency that failed leaves the package its
+// baseline, and the contribution behind it still arrives. A version picked up
+// from a live direct provider is counted by the caller; this is the case where
+// every direct provider that carried the contribution is dead.
+func hasSurvivingContribution(pkg string, dueTo []string, graph ContributionTraversable,
+	outcome func(string) PackageOutcome) bool {
+	sources := make(map[string]bool, len(dueTo))
+	for _, source := range dueTo {
+		if !outcome(source).dead() {
+			sources[source] = compiledPackageSourceIsLive
+		}
+	}
+	if len(sources) == compiledPackageNoSourceCount {
+		return false
+	}
+	closure := newBlockingClosure(pkg, graph)
+	seen := map[string]bool{pkg: compiledPackageVisited}
+	queue := []string{pkg}
+	for len(queue) > compiledPackageNoQueueCount {
+		name := queue[0]
+		queue = queue[1:]
+		for _, provider := range graph.PropagationProvidersOf(name) {
+			if seen[provider] {
+				continue
+			}
+			seen[provider] = compiledPackageVisited
+			if outcome(provider).dead() && closure.IsDependedOn(provider) {
+				continue
+			}
+			if sources[provider] {
+				return true
+			}
+			queue = append(queue, provider)
+		}
+	}
+	return false
+}
+
+// blockingClosure is every package one package depends on over
+// publish.blockingKinds, transitively and through packages this run does not
+// release (§19.3's full-graph closure). It is walked on the first question,
+// since most contribution walks meet no dead package at all.
+type blockingClosure struct {
+	root    string
+	graph   ContributionTraversable
+	members map[string]bool
+}
+
+func newBlockingClosure(root string, graph ContributionTraversable) *blockingClosure {
+	return &blockingClosure{root: root, graph: graph}
+}
+
+// IsDependedOn reports whether the root depends on name over blocking edges.
+func (c *blockingClosure) IsDependedOn(name string) bool {
+	if c.members == nil {
+		c.members = make(map[string]bool)
+		queue := []string{c.root}
+		for len(queue) > compiledPackageNoQueueCount {
+			current := queue[0]
+			queue = queue[1:]
+			for _, provider := range c.graph.BlockingProvidersOf(current) {
+				if c.members[provider] || provider == c.root {
+					continue
+				}
+				c.members[provider] = compiledPackageVisited
+				queue = append(queue, provider)
+			}
+		}
+	}
+	return c.members[name]
 }

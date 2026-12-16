@@ -6,6 +6,7 @@ package plan
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -31,6 +32,7 @@ func (cp *computation) loadWorkspace(opts Options) error {
 	cp.providers = make(map[string][]string)
 	cp.publishProviders = make(map[string][]string)
 	cp.blockingProviders = make(map[string][]string)
+	cp.propagationProviders = make(map[string][]string)
 	cp.edges = make(map[string][]edge)
 	propagateKinds := opts.ParserConfig.Propagation.Kinds
 	if propagateKinds == nil {
@@ -102,6 +104,9 @@ func (cp *computation) loadWorkspace(opts Options) error {
 			cp.blockingProviders[d.Consumer] = append(cp.blockingProviders[d.Consumer], d.Provider)
 		}
 		propagate := wantsPropagation(d.Kind)
+		if propagate {
+			cp.propagationProviders[d.Consumer] = append(cp.propagationProviders[d.Consumer], d.Provider)
+		}
 		if publish || propagate {
 			if err := orderGraph.AddEdge(d.Provider, d.Consumer); err != nil {
 				return err
@@ -125,6 +130,11 @@ func (cp *computation) loadWorkspace(opts Options) error {
 	}
 	for _, names := range cp.publishProviders {
 		sort.Strings(names)
+	}
+	for consumer, names := range cp.propagationProviders {
+		sort.Strings(names)
+		// One pair declared under two propagating kinds is one path.
+		cp.propagationProviders[consumer] = slices.Compact(names)
 	}
 	for _, names := range cp.blockingProviders {
 		sort.Strings(names)

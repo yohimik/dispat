@@ -1050,7 +1050,12 @@ type Plan struct {
 	PublishProviders map[string][]string `json:"-"`
 	// BlockingProviders is the subset selected by publish.blockingKinds.
 	BlockingProviders map[string][]string `json:"-"`
-	Diagnostics       []Diagnostic
+	// PropagationProviders is the subset selected by propagation.kinds, the
+	// edges a contribution travels (§8.4). §19.3 reads it to tell whether a
+	// contribution still reaches its consumer when a package between them
+	// failed or was blocked. Nil keeps a hand-built plan on Providers.
+	PropagationProviders map[string][]string `json:"-"`
+	Diagnostics          []Diagnostic
 	// RepositoryHeads is the immutable source snapshot planning read, keyed by
 	// stable repository identity. The release recorder uses it to detect an
 	// intervening checkout mutation before any script or tag-only record can
@@ -1309,7 +1314,9 @@ type computation struct {
 	providers         map[string][]string
 	publishProviders  map[string][]string
 	blockingProviders map[string][]string
-	edges             map[string][]edge
+	// propagationProviders is providers restricted to propagation.kinds.
+	propagationProviders map[string][]string
+	edges                map[string][]edge
 
 	parser *ccme.Parser
 
@@ -1749,6 +1756,7 @@ func (cp *computation) emitPlan() *Plan {
 		Providers:            cp.providers,
 		PublishProviders:     cp.publishProviders,
 		BlockingProviders:    cp.blockingProviders,
+		PropagationProviders: cp.propagationProviders,
 		Diagnostics:          cp.diags,
 		RepositoryHeads:      cp.repositoryHeads,
 		RepositoryInputOrder: repositoryInputOrder,

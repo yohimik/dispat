@@ -32,6 +32,7 @@ type ChoreographyPackagePolicy struct {
 	Mode           string          `json:"mode,omitempty"`
 	OnError        string          `json:"onError,omitempty"`
 	Providers      []string        `json:"providers,omitempty"`
+	Propagation    []string        `json:"propagation,omitempty"`
 	Reached        []string        `json:"reached,omitempty"`
 	DueTo          []string        `json:"dueTo,omitempty"`
 	Updates        []string        `json:"updates,omitempty"`
@@ -104,10 +105,23 @@ func (e *ChoreographyPackageOutcomeEvaluator) ShouldSkip(pkg string) (bool, stri
 		return packagePolicyDoNotSkip, packagePolicyMissingIdentity, nil
 	}
 	skip, blocker := release.EvaluateCompiledPackagePolicy(release.CompiledPackagePolicy{
-		Package: p.Package, Providers: p.Providers, Reached: p.Reached,
+		Package: p.Package, Providers: p.Providers, Propagation: p.Propagation, Reached: p.Reached,
 		DueTo: p.DueTo, Updates: p.Updates, ChannelFrom: p.ChannelFrom,
 		Direct: p.Direct, Blocking: p.Blocking, OwnCause: p.OwnCause,
 		ChannelChanged: p.ChannelChanged,
-	}, func(provider string) release.PackageOutcome { return release.PackageOutcome(e.outcomes[provider]) })
+	}, e, func(provider string) release.PackageOutcome { return release.PackageOutcome(e.outcomes[provider]) })
 	return skip, blocker, nil
+}
+
+// BlockingProvidersOf answers §19.3's closure walk from the signed policies:
+// each package's Direct list holds its providers over publish.blockingKinds.
+func (e *ChoreographyPackageOutcomeEvaluator) BlockingProvidersOf(pkg string) []string {
+	return e.policies[pkg].Direct
+}
+
+// PropagationProvidersOf answers §19.3's contribution walk from the signed
+// policies. A policy signed without the list walks no contribution beyond
+// the package's direct pickups, which is what such a graph decided.
+func (e *ChoreographyPackageOutcomeEvaluator) PropagationProvidersOf(pkg string) []string {
+	return e.policies[pkg].Propagation
 }

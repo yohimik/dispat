@@ -3135,9 +3135,12 @@ func (e *Executor) revert(ctx context.Context, rel *plan.Release, log zerolog.Lo
 //
 // "No release reason of its own" is the whole of §19.3's rule read exactly:
 // EVERY admitted cause of the release comes from a package that failed or was
-// blocked. One cause that does not is enough to proceed, and there are three
-// kinds: a fresh direct bump, a channel change, and a version this package
-// picks up from a provider that is not among the dead. Providers whose outcome
+// blocked. One cause that does not is enough to proceed, and there are four
+// kinds: a fresh direct bump, a channel change, a version this package picks
+// up from a provider that is not among the dead, and a contribution whose
+// source is not among them and which reaches the package without passing a
+// dead package it depends on over publish.blockingKinds. A dead provider over
+// an optional edge cuts no contribution (vector 79). Providers whose outcome
 // is still pending count as neither; the check runs again before publish, when
 // all provider publishes are final thanks to the task-graph edges.
 //
@@ -3194,7 +3197,8 @@ func shouldSkip(pkg string, p *plan.Plan, results map[string]*Result, reached []
 }
 
 // hasCauseOfItsOwn reports whether any admitted cause of the release comes
-// from somewhere other than the packages that failed or were blocked.
+// from somewhere other than the packages that failed or were blocked, short
+// of the contributions that travel through them (hasSurvivingContribution).
 //
 // The causes are the plan's own: a fresh direct bump, a channel change, and
 // every provider version the release picks up. Fresh, not train-wide: own

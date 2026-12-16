@@ -19,7 +19,7 @@ func releaseChoreographyPackagePolicies(compiled *release.CompiledTaskGraph) []e
 	policies := make([]execution.ChoreographyPackagePolicy, choreographyNoEntriesCount, len(source))
 	for _, p := range source {
 		policies = append(policies, execution.ChoreographyPackagePolicy{
-			Package: p.Package, Providers: p.Providers, Reached: p.Reached,
+			Package: p.Package, Providers: p.Providers, Propagation: p.Propagation, Reached: p.Reached,
 			DueTo: p.DueTo, Updates: p.Updates, ChannelFrom: p.ChannelFrom,
 			Direct: p.Direct, Blocking: p.Blocking, OwnCause: p.OwnCause,
 			ChannelChanged: p.ChannelChanged,
