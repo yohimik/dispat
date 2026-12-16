@@ -10715,29 +10715,46 @@ The invalidation event binds the old
 and new prepared state OIDs and affected tasks; replay applies it before any later readiness or publication
 decision. Unrelated native writes do not invalidate a Result.
 
-A claim proposal is bound to the ledger position its proposer read, its expected ledger epoch. The dependencies
-of a claim of task t by node n are every signed event that names t, including its preparation, offer, claim,
-refusal, retry, cancellation and terminal events; every membership event that names n; and every run-level event,
-including initialization, execution start, input invalidation, run stopping and sealing. The orchestrator MUST
-refuse as stale a proposal whose bound position it cannot identify, without walking the ledger, as a position of
-the current run that it wrote or read since it last started, or that a dependency event follows. It MAY admit a
-proposal bound to such an earlier position that no dependency event follows. It then validates that proposal
-against the current state exactly as one bound to the current head: readiness, inputs, membership, and the
-weighted node capacity and run budget that every earlier admission left, one admission at a time; and it advances
-the task ref and the ledger by compare-and-swap on the current head, never on the bound position, so the claim
-event's parent is the head it was admitted at. Any other refusal of such a proposal is written as a ledger refusal
-event that binds it, because no later ledger movement fences it. A stale claim is refused with an exact signed
-reason and fence, and a proposal refused once is never admitted later; repeatedly refusing the same unchanged
-claim is not a recovery strategy. The decision compares the bound position with the last position at which each
-dependency changed; it does not scan the ledger or the graph per claim.
+A claim proposal is bound to the ledger position its proposer read, its expected ledger epoch. Every signed ledger
+event names one task, the run's membership or the run itself. The dependencies of a claim of task t by node n are:
+
+* every event that names t except a claim refusal: its preparation, offer, claim, result and acknowledgement, retry,
+  cancellation, queue fence, contact loss, pickup settlement, no-claim, blocked and terminal events, and the
+  settlement of its package outcome, which names the task that settled it;
+* every membership event that names n: its join, drain, capacity transition and join refusal;
+* every run-level event: initialization, execution start, input invalidation, run stopping and sealing.
+
+A claim refusal is not a dependency: it changes no state, and the proposal it refuses stays refused by its own
+identity. The membership epoch a proposal binds is its own node's: another node's membership event is no
+dependency and does not fail validation. The orchestrator MUST refuse as stale a proposal bound to a position that
+is not a position of the run's ledger, and a proposal bound to a position that a dependency event follows. It MAY
+admit any other proposal bound to an earlier position. It then validates that proposal against the current state
+exactly as one bound to the current head: readiness, inputs, membership, and the weighted node capacity and run
+budget that every earlier admission left, one admission at a time; and it advances the task ref and the ledger by
+compare-and-swap on the current head, never on the bound position, so the claim event's parent is the head it was
+admitted at. Every refusal that is not stale, of a proposal bound to the current head or to an earlier position, is
+written as a ledger refusal event that binds the proposal, and so is a decline of a proposal that no dependency
+event follows: no later ledger movement fences such a proposal. A stale refusal needs no event, because its
+dependency event already follows the bound position and stays there. A stale claim is refused with an exact
+signed reason and fence, and a proposal refused once is never admitted later; repeatedly refusing the same
+unchanged claim is not a recovery strategy. The list decides which refusals are stale and what a reader accepts;
+the safety of an admission rests on the validation against the current state. The decision compares the bound
+position with the last position at which each dependency changed; it does not scan the ledger or the graph per
+claim. Those positions are a function of the signed ledger: an orchestrator that restarts rebuilds them from the
+feed it replays (§28.4) before it admits a claim, and decides as before; one that does not rebuild them MUST refuse
+as stale every proposal bound to a position before its first write after the restart.
 
 An implementation that may admit a claim bound to an earlier position MUST sign that in the run's bootstrap, so
-that a node, late joiner or later reader that does not implement this rule refuses the run before any effect.
-In a run whose bootstrap signs it, a ledger reader accepts a claim bound to an earlier position exactly when that
-position precedes the claim in the same ledger and no dependency event lies between them, and a later ledger
-position alone does not prove a proposal unaccepted: a node settles its proposal only by its exact receipt, a
-refusal event that binds it, or a dependency event after its bound position. In a run whose bootstrap does not
-sign it, a claim is admitted and accepted on replay only at the position it is bound to.
+that a node or late joiner that does not implement this rule refuses the run before any effect, under
+`execution-configuration`, and a later process that does not implement it refuses to read or reconcile the run. An
+implementation that never admits a claim bound to an earlier position does not sign it, and its stale refusals need
+no event. In a run whose bootstrap signs it, a ledger reader accepts a claim bound to an earlier position when, in
+addition to the validation a claim bound to the head gets on replay, that position precedes the claim in the same
+ledger and no dependency event lies between them. A node settles its proposal by its exact receipt or signed
+refusal reply, which is final, by a refusal event that binds it, or by the first dependency event after its bound
+position that is not its own claim; until then its lease stays held, and run stopping, a run-level event, settles
+every proposal still outstanding. In a run whose bootstrap does not sign it, a claim is admitted and accepted on
+replay only at the position it is bound to.
 
 In `compilation`, the orchestrator computes the graph once and initializes a canonical, node-neutral task ref
 for every executable logical task before any task effect, including first-only publication and recording.
@@ -10924,6 +10941,8 @@ well as the task ref, the expected ledger epoch under the dependency rule above,
 the same node key is not the admitted authority and cannot claim without the guarded replacement transition.
 An unrelated join may stale an
 unaccepted proposal; the proposer reconciles its exact receipt before retrying against the newer signed epoch.
+In a run whose bootstrap signs the dependency-scoped admission of §28.3, another node's join is no dependency of
+a proposal: an orchestrator that declines such a proposal writes the refusal.
 Accepted claims are not invalidated or displaced by a later join. The node's persistent physical slots count
 all active leases across runs, so registering the same logical node twice cannot multiply usable capacity.
 A capacity increase counts only after a signed admission and local authority confirmation. A decrease or
@@ -11527,6 +11546,7 @@ is not applicable, while that mode's invocation must fail before effects. Every 
 55. In interpretation, in a graph without a native-writer task, no preparation event is signed and each claim
     binds the digest of its node's derived complete bindings, which include the pinned snapshot identity of the
     task's input closure. A peer whose digest differs is refused before the claim persists, under `io-integrity`,
+    with a written refusal (§28.3),
     and runs no command; it proposes no further task of the run. The task stays unclaimed and another node whose
     derivation agrees may claim it; where every admitted node that may run it was refused, it reaches the signed
     no-claim failure after the admission deadline. With a native-writer task in the graph, such as a release's
@@ -11537,11 +11557,15 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     first proposal, each charged against the capacity and budget the previous admission left; with room for one,
     the other is refused with a written signed refusal. Another node's claim of the same task, a membership event
     of the proposing node, a run-level event or a preparation event of the same task in between: the proposal is
-    refused as stale, and the node proposes again after it reads the newer events. A bound position that is not a
-    position of the current run, or that precedes the orchestrator's last start: refused as stale. A proposal
-    refused once is never admitted, and a ledger reader accepts each admitted claim exactly when no dependency
-    event lies between its bound position and the claim. A node or reader that does not implement the rule refuses
-    such a run before any effect.
+    refused as stale, and the node proposes again after it reads the newer events. Another node's written refusal of
+    the same task in between is no dependency: the proposal is judged on the current state. A proposal bound to the
+    current head and refused for capacity, budget, readiness or stopping is refused with a written refusal; the
+    identical proposal delivered again after any later event gets the same refusal and is never admitted. A bound
+    position that is not a position of the run's ledger: refused as stale. After the orchestrator restarts, a
+    proposal it refused before is refused again, and one bound to the head it restarted at, or earlier, that no
+    dependency event follows is judged on the current state. A ledger reader accepts each admitted claim exactly
+    when no dependency event lies between its bound position and the claim. A node or reader that does not
+    implement the rule refuses such a run before any effect, under `execution-configuration`.
 
 ### 28.9 Operational diagnostics
 

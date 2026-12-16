@@ -1419,24 +1419,36 @@ stale refusals of a task the same node then claimed; with four nodes about 40 of
 command sweep needed about 2.6 proposals per accepted claim at 64 packages and 2.4 at 512. Each refusal cost a round
 trip of 30 to 40 ms and about 29 Git processes on the first node, serialized there.
 
-Section 28.3 now names a claim's dependencies: every signed event that names its task, every membership event that
-names its node, and every run-level event. The orchestrator may admit a proposal bound to an earlier position of the
-run that no dependency event follows. It validates the proposal against the current state as before, charges capacity
-and budget one admission at a time, and compare-and-swaps on the current head, so two such admissions are the same
-claims the earlier rule would admit after the node refreshed its feed; a refusal at a later position is written to
-the ledger, because no later movement fences it, and a position from before the orchestrator's last start is refused,
-so a proposal an earlier process refused by the old rule is not admitted after a restart. The rule must be signed in
-the bootstrap, because every reader that verifies a ledger under the earlier rule rejects a claim whose bound position
-is not its event's parent. Vector 56 is added. The optional WolframScript checks gained a finite model of the rule
-with nine deliberately broken variants, among them the rule inverted; the same model in Python, kept with the checks'
-results outside the repository, counts the same states.
+Section 28.3 now names a claim's dependencies: every signed event that names its task except a claim refusal, every
+membership event that names its node, and every run-level event. The orchestrator may admit a proposal bound to an
+earlier position of the run that no dependency event follows. It validates the proposal against the current state as
+before, charges capacity and budget one admission at a time, and compare-and-swaps on the current head, so its
+admissions are the claims the earlier rule would admit after the node refreshed its feed. Under the earlier rule a
+refusal of a proposal bound to the head was fenced by any later ledger write; under this one it is not, so every
+refusal that is not stale is written to the ledger, whatever position the proposal is bound to, and a refused
+proposal stays refused by its own identity. A stale refusal is final without an event, because the dependency event
+that made it stale stays after the bound position. A claim refusal is therefore not a dependency: as one, it would
+make another node's proposal for the same task stale with nothing changed. The positions at which each dependency
+last changed are a function of the signed ledger, so an orchestrator that restarts rebuilds them by the replay it
+makes before admitting anything, and every refusal a previous process derived from them is derived again; an
+orchestrator that did not rebuild them would have to refuse every proposal bound before its first write after the
+restart. A signed run-level restart event, which would make that floor visible to nodes and readers, is not added:
+the engine's restarted first node replays the ledger and stops claims before it reconciles a run. The rule must be
+signed in the bootstrap, because every reader that verifies a ledger under the earlier rule rejects a claim whose bound
+position is not its event's parent. Vector 56 is added. The optional WolframScript checks gained a finite model of the
+rule: scripted schedules for the cases of vector 56, an exhaustive search whose properties use one canonical reading
+of the dependency list (a proposal it says must be refused as stale is, a decline of any other one is written, a
+written refusal is an event, a reader accepts every admitted claim, the node's feed rule never settles an admitted
+proposal as refused), and fifteen deliberately broken variants, each rejected by a schedule and, all but one, by the
+search; the same model in Python, kept with the checks' results outside the repository, counts the same states.
 
 Alternatives rejected: relaxing the replay check without a bootstrap signal, which lets a node of an older release
 join and then fail only when it retires the run; keeping the earlier rule and the measured refusals; and enabling the
 rule only when every node reports the orchestrator's build string, which development builds share and which covers
 neither a late joiner nor a later reconciliation of the run.
 
-Implementation status of the dispat engine on this date: every mode signs bootstrap protocol 5, which carries this
-rule and, in interpretation, protocol 4's pinned input identity; a choreographer, late joiner or later reconciliation
-by a release that does not implement protocol 5 refuses the run before effects. A run signed with protocol 3 or 4 is
-still read, retired and reconciled with the earlier rule.
+Implementation status of the dispat engine on this date, replacing the bootstrap protocols stated in the status of
+the pinned-input entry above: every mode signs bootstrap protocol 5, which carries this rule and, in
+interpretation, protocol 4's pinned input identity; a choreographer, late joiner or later reconciliation by a release
+that does not implement protocol 5 refuses the run before effects. A run signed with protocol 3 or 4 is still read,
+retired and reconciled with the earlier rule.
