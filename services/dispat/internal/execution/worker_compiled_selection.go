@@ -68,7 +68,8 @@ func (w *Worker) prepareCompiledProposal(ctx context.Context, run *workerCompile
 	identity := ChoreographyTaskBindings{PredecessorResultOIDs: predecessors,
 		PreparedInputOID: run.frontier.PreparedInputOID(selected.Spec.Task)}
 	frame, err := prepareInterpretedReadyFrame(ctx, interpretedReadyFrameOptions{
-		run: run, selected: selected, inputsDigest: inputsDigest, identity: identity})
+		run: run, selected: selected, inputsDigest: inputsDigest, identity: identity,
+		trace: NewReadyFrameStepTrace(w.Log, run.binding.Run, selected.Spec.Task)})
 	if err != nil {
 		if isInterpretedMismatch(err) {
 			return nil, err

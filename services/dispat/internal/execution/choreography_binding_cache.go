@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -595,12 +596,15 @@ func (c *Coordinator) resolvePreparedChoreographyBindings(ctx context.Context,
 	}
 	binding := ChoreographyRunBinding{Run: c.Run, Generation: c.Generation,
 		PlanDigest: c.PlanDigest, GraphDigest: c.GraphDigest}
+	trace := NewClaimBindingStepTrace(c.Log, c.Run, taskID)
+	started := time.Now()
 	if state.PreparedInputOID != choreographyBindingMissingOID {
 		carrier, err := c.canonicalMailbox.ReadChoreographyPreparedCarrier(ctx,
 			state.PreparedInputOID, c.Limits.MaxManifestBytes)
 		if err != nil {
 			return ChoreographyTaskBindings{}, err
 		}
+		trace.Finish(claimBindingStepCarrierRead, started)
 		if carrier.ChoreographyRunBinding != binding || carrier.GraphRootOID != c.GraphRootOID ||
 			carrier.Task != taskID || carrier.TemplateDigest != templateDigest ||
 			!slices.Equal(carrier.PredecessorResultOIDs, state.PredecessorTaskOIDs) {
@@ -614,6 +618,7 @@ func (c *Coordinator) resolvePreparedChoreographyBindings(ctx context.Context,
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
+	trace.Finish(claimBindingStepPreparation, started)
 	if !slices.Equal(bindings.PredecessorResultOIDs, state.PredecessorTaskOIDs) ||
 		bindings.PreparedInputOID != choreographyBindingMissingOID {
 		return ChoreographyTaskBindings{}, fmt.Errorf(invalidChoreographyPreparedCarrierError)
@@ -621,11 +626,13 @@ func (c *Coordinator) resolvePreparedChoreographyBindings(ctx context.Context,
 	carrier := ChoreographyPreparedCarrier{ChoreographyRunBinding: binding,
 		GraphRootOID: c.GraphRootOID, Task: taskID, TemplateDigest: templateDigest,
 		PredecessorResultOIDs: slices.Clone(state.PredecessorTaskOIDs), Bindings: bindings}
+	started = time.Now()
 	oid, err := c.canonicalMailbox.PrepareChoreographyPreparedCarrier(ctx,
 		carrier, c.Limits.MaxManifestBytes)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
+	trace.Finish(claimBindingStepCarrierWrite, started)
 	bindings.PreparedInputOID = oid
 	return bindings, nil
 }

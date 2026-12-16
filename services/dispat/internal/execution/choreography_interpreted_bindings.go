@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -44,6 +45,7 @@ type ChoreographyInterpretedBindingOptions struct {
 	TemplateDigest string
 	MaxBytes       int64
 	Sweep          bool
+	Trace          ChoreographyStepTrace
 }
 
 // ResolveInterpretedChoreographyBindings reconstructs the effective bindings
@@ -64,10 +66,12 @@ func ResolveInterpretedChoreographyBindings(ctx context.Context,
 		options.MaxBytes <= choreographyPreparedCarrierNoDocumentBytes {
 		return ChoreographyTaskBindings{}, fmt.Errorf(missingChoreographyPreparedCarrierError)
 	}
+	started := time.Now()
 	carrier, err := options.Mailbox.ReadChoreographyPreparedCarrier(ctx, options.PreparedOID, options.MaxBytes)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
+	options.Trace.Finish(readyFrameStepCarrierRead, started)
 	if carrier.ChoreographyRunBinding != options.Binding ||
 		carrier.GraphRootOID != options.GraphRootOID ||
 		carrier.Task != request.TaskID || carrier.TemplateDigest != options.TemplateDigest {
@@ -76,6 +80,7 @@ func ResolveInterpretedChoreographyBindings(ctx context.Context,
 	if !slices.Equal(carrier.PredecessorResultOIDs, state.PredecessorTaskOIDs) {
 		return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingPredecessorMismatchReason)
 	}
+	started = time.Now()
 	if len(carrier.Bindings.Repositories) != len(options.Sources) {
 		return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingSourceCountMismatchReason)
 	}
@@ -96,10 +101,12 @@ func ResolveInterpretedChoreographyBindings(ctx context.Context,
 			return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingSnapshotMismatchReason)
 		}
 	}
+	options.Trace.Finish(readyFrameStepSnapshotParents, started)
 	dir, err := resolvePackageDir(options.Sources, request)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
+	started = time.Now()
 	bindings := ChoreographyTaskBindings{
 		Repositories:          slices.Clone(carrier.Bindings.Repositories),
 		Exports:               formatExports(request.Release.Outputs),
@@ -163,6 +170,7 @@ func ResolveInterpretedChoreographyBindings(ctx context.Context,
 			}
 		}
 	}
+	options.Trace.Finish(readyFrameStepBindingImport, started)
 	expectedDigest, err := DigestChoreographyTaskBindings(bindings)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err

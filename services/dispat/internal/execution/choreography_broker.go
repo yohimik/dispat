@@ -910,7 +910,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	var resolved ChoreographyTaskBindings
 	var resolveErr error
 	if needsBindings && resolver != nil {
+		started := time.Now()
 		resolved, resolveErr = resolver(ctx, p.Task, p.Node)
+		NewClaimBindingStepTrace(b.log, p.Run, p.Task).Finish(claimBindingStepTotal, started)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()

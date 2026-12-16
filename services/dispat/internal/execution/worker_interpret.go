@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"time"
 )
 
 const interpretedRunMismatchError = "execution: independently interpreted run differs from signed graph identity or task policy"
@@ -88,6 +89,7 @@ type interpretedReadyFrameOptions struct {
 	inputsDigest string
 	identity     ChoreographyTaskBindings
 	frame        InterpretedReadyFrame
+	trace        ChoreographyStepTrace
 }
 
 func prepareInterpretedReadyFrame(ctx context.Context,
@@ -101,6 +103,7 @@ func prepareInterpretedReadyFrame(ctx context.Context,
 	if options.selected.Spec.NeedsPreparedInput && options.identity.PreparedInputOID == interpretedRunAbsentIdentity {
 		return nil, nil
 	}
+	started := time.Now()
 	prepared, err := options.run.interpreted.PrepareReady(ctx, InterpretedReadyInput{
 		Task: options.selected, Predecessors: interpretedPredecessors(options.run.frontier, options.selected),
 		InputsDigest: options.inputsDigest, PredecessorResultOIDs: options.identity.PredecessorResultOIDs,
@@ -112,6 +115,7 @@ func prepareInterpretedReadyFrame(ctx context.Context,
 	if err := verifyInterpretedReadyFrame(options); err != nil {
 		return nil, err
 	}
+	options.trace.Finish(ReadyFrameStepTotal, started)
 	return &prepared, nil
 }
 

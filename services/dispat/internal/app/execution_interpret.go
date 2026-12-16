@@ -223,23 +223,32 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 			if !found {
 				return execution.InterpretedReadyFrame{}, fmt.Errorf(interpretedTaskMissingErrorFormat, selected.Spec.Task)
 			}
+			trace := execution.NewReadyFrameStepTrace(a.log, binding.Run, selected.Spec.Task)
+			started := time.Now()
 			state, err := cache.State(ctx, selected.Spec.Task)
 			if err != nil {
 				return execution.InterpretedReadyFrame{}, err
 			}
+			trace.Finish(execution.ReadyFrameStepFeedState, started)
+			started = time.Now()
 			request, err := private.PrepareRequest(selected.Spec.Task, state)
 			if err != nil {
 				return execution.InterpretedReadyFrame{}, err
 			}
+			trace.Finish(execution.ReadyFrameStepStageRequest, started)
+			started = time.Now()
 			bindings, err := execution.ResolveInterpretedChoreographyBindings(ctx, execution.ChoreographyInterpretedBindingOptions{
 				Request: request, PreparedOID: state.PreparedInputOID, State: state,
 				Sources:        private.App.resolveInputSources(private.Plan)(selected.Spec.Package),
 				InputProviders: private.App.resolveOutputProviders(private.Plan)(selected.Spec.Package),
 				Mailbox:        mailbox, Store: store, Binding: binding, GraphRootOID: run.GraphRootOID,
-				TemplateDigest: selected.Spec.TemplateDigest, MaxBytes: limits.MaxManifestBytes, Sweep: private.Sweep})
+				TemplateDigest: selected.Spec.TemplateDigest, MaxBytes: limits.MaxManifestBytes, Sweep: private.Sweep,
+				Trace: trace})
 			if err != nil {
 				return execution.InterpretedReadyFrame{}, err
 			}
+			trace.Finish(execution.ReadyFrameStepBindings, started)
+			started = time.Now()
 			assignment, err := execution.BindChoreographyCompiledTemplate(execution.ChoreographyTemplateBindingOptions{
 				Template: template, Bindings: bindings, BootstrapOID: run.BootstrapOID, GraphDigest: binding.GraphDigest,
 				Header: execution.Header{Protocol: execution.ChoreographyProtocolVersion,
@@ -250,6 +259,7 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 				return execution.InterpretedReadyFrame{}, err
 			}
 			assignment.GraphRootOID, assignment.InputsDigest = run.GraphRootOID, input.InputsDigest
+			trace.Finish(execution.ReadyFrameStepTemplate, started)
 			return execution.InterpretedReadyFrame{Assignment: assignment, Bindings: bindings}, nil
 		},
 	}, nil

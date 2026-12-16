@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
@@ -166,10 +167,12 @@ func (a *App) newReleaseChoreographyBindingCache(options releaseChoreographyBind
 		return nil, err
 	}
 	return func(ctx context.Context, taskID, node string) (execution.ChoreographyTaskBindings, error) {
+		started := time.Now()
 		state, err := cache.State(ctx, taskID)
 		if err != nil {
 			return execution.ChoreographyTaskBindings{}, err
 		}
+		execution.NewClaimBindingStepTrace(c.Log, c.Run, taskID).Finish(execution.ClaimBindingStepFeedState, started)
 		if synthetic[taskID] {
 			return execution.ChoreographyTaskBindings{
 				PredecessorResultOIDs: slices.Clone(state.PredecessorTaskOIDs)}, nil
@@ -261,10 +264,12 @@ func (a *App) newSweepChoreographyBindingCache(options sweepChoreographyBindingC
 		return nil, err
 	}
 	return func(ctx context.Context, taskID, node string) (execution.ChoreographyTaskBindings, error) {
+		started := time.Now()
 		state, err := cache.State(ctx, taskID)
 		if err != nil {
 			return execution.ChoreographyTaskBindings{}, err
 		}
+		execution.NewClaimBindingStepTrace(c.Log, c.Run, taskID).Finish(execution.ClaimBindingStepFeedState, started)
 		spec := byTask[taskID]
 		rel := frozenPlan.Releases[spec.Package]
 		if rel == nil || rel.Pkg == nil || rel.Pkg.Space == nil {
