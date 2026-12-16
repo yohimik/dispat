@@ -624,6 +624,9 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 			w.Log.Warn().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
 				Msg(choreographyStaleRefreshMessage)
 			return compiledClaimNeedsRefresh, nil
+		} else if receipt.RefusalReason == ChoreographyRefusalNotReady {
+			run.claimRefresh = refresh
+			return compiledClaimNeedsRefresh, nil
 		} else if receipt.RefusalReason == ChoreographyRefusalCapacity {
 			resource := receipt.Budget
 			if receipt.CapacityScope == compiledCapacityScopeNode {

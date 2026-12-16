@@ -92,3 +92,23 @@ func applyPreparedOrderEvents(t *testing.T, frontier *ChoreographyFrontier, even
 	require.NoError(t, frontier.ApplyEventPage(ChoreographyEventPage{Events: events,
 		Cursor: ChoreographyEventCursor{OID: fmt.Sprintf("ledger-%d", last), Sequence: last}}))
 }
+
+// TestFrontierProposesAStaleRefusedTaskAgainFirst: a proposal refused because
+// the ledger moved past its epoch is the same logical task, and the node
+// proposes it again first from its refreshed cursor instead of rotating to the
+// next task, which let two nodes fence each other's epochs across the whole
+// frontier before either claimed.
+func TestFrontierProposesAStaleRefusedTaskAgainFirst(t *testing.T) {
+	frontier := newPreparedOrderFrontier(t)
+	first, ready, err := frontier.SelectReady()
+	require.NoError(t, err)
+	require.True(t, ready)
+
+	require.NoError(t, frontier.RequeueStaleNext(first.Spec.Task))
+
+	next, ready, err := frontier.SelectReady()
+	require.NoError(t, err)
+	require.True(t, ready)
+	require.Equal(t, first.Spec.Task, next.Spec.Task)
+	require.Error(t, frontier.RequeueStaleNext("no-such-task"))
+}

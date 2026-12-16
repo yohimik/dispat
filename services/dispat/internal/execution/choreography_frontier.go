@@ -476,6 +476,20 @@ func (f *ChoreographyFrontier) RequeueFenced(taskID string) error {
 	return nil
 }
 
+// RequeueStaleNext follows an exact signed stale-epoch refusal: the task is
+// proposed again first, from the refreshed cursor. Rotating it to the tail
+// let two nodes whose proposals keep fencing each other's ledger epoch walk
+// the whole frontier, one refused proposal each, before either claimed.
+func (f *ChoreographyFrontier) RequeueStaleNext(taskID string) error {
+	task := f.tasks[taskID]
+	if task == nil || task.state != frontierPending || task.refusedNotReady {
+		return fmt.Errorf(frontierRefusedRequeueError)
+	}
+	task.state = frontierReady
+	f.requeueNext(taskID)
+	return nil
+}
+
 func (f *ChoreographyFrontier) PreparedInputOID(taskID string) string {
 	if task := f.tasks[taskID]; task != nil {
 		return task.preparedInputOID

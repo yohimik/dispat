@@ -58,10 +58,7 @@ var executionHandoffChain = []string{"core", "api", "web"}
 // and no worker lists the mailbox more than
 // executionHandoffListingsPerNodeBound times.
 func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
-	if out, err := exec.Command("date", "+%N").Output(); err != nil ||
-		strings.Trim(strings.TrimSpace(string(out)), "0123456789") != "" {
-		t.Skip("this date(1) prints no nanoseconds, which the hand-off times are read from")
-	}
+	skipWithoutNanosecondDate(t)
 	mark := func(name string) string {
 		return `printf '%s %s %s\n' ` + name + ` "$DISPAT_PACKAGE" "$(date +%s.%N)" >> "$DISPAT_IT_EXECUTION_LOG"`
 	}
@@ -184,4 +181,14 @@ func executionGitVerb(words []string) string {
 		return words[index]
 	}
 	return ""
+}
+
+// skipWithoutNanosecondDate skips a scenario whose scripts time themselves
+// with date(1) on a system whose date prints no nanoseconds.
+func skipWithoutNanosecondDate(t *testing.T) {
+	t.Helper()
+	if out, err := exec.Command("date", "+%N").Output(); err != nil ||
+		strings.Trim(strings.TrimSpace(string(out)), "0123456789") != "" {
+		t.Skip("this date(1) prints no nanoseconds, which the scenario's times are read from")
+	}
 }

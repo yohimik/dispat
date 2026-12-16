@@ -31,7 +31,9 @@ func (w *Worker) pickCompiledTasksWithRefresh(ctx context.Context, run *workerCo
 	if err != nil || run.claimRefresh == nil || run.claimRefresh == previous {
 		return progress, err
 	}
-	// A newly verified stale refusal is a hint to read the signed feed now.
+	// A newly verified stale or not-ready refusal is a hint to read the
+	// signed feed now: a not-ready refusal follows the signed preparation of
+	// the same task, which makes it the next candidate once it is applied.
 	// One refresh and one selection pass are the entire immediate budget;
 	// an unchanged feed or a second refusal returns to the ordinary timer.
 	changed, err := w.pollCompiledEvents(ctx, run)
@@ -53,12 +55,12 @@ func (run *workerCompiledRun) requeueStaleClaim(taskID string) error {
 	if task.state != frontierPending {
 		return nil
 	}
-	return run.frontier.RequeueFenced(taskID)
+	return run.frontier.RequeueStaleNext(taskID)
 }
 
 func (run *workerCompiledRun) prepareClaimRefresh(proposal ChoreographyClaimProposal,
 	receipt ChoreographyReceipt) (*compiledClaimRefresh, error) {
-	if receipt.RefusalReason != ChoreographyRefusalStale {
+	if receipt.RefusalReason != ChoreographyRefusalStale && receipt.RefusalReason != ChoreographyRefusalNotReady {
 		return run.claimRefresh, nil
 	}
 	fence := ChoreographyEventCursor{OID: receipt.FenceOID, Sequence: receipt.FenceSequence}
