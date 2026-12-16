@@ -50,10 +50,10 @@ sends outputs back. That setup can take longer than the build itself.
 
 Measure your own graph, machines and transfer time before assuming that a larger pool will shorten the release. On
 tasks of a few hundred milliseconds, the [mode cells](./internals/experiments.mdx#distribution-modes) show a
-distributed dispat run about 3 seconds slower than a fixed hand-made split of the same tasks over the same two machines
-(16 tasks of 250 ms: 6.35 s against 3.35 s, recorded before the interpretation change), and the split has no
-scheduling, transport or verification. A pool can pay off only where the builds are long enough to outweigh that
-coordination.
+distributed dispat run seconds slower than a fixed hand-made split of the same tasks over the same two machines, and
+the split has no scheduling, transport or verification. How many seconds depends on the machines and the dispat
+version, so read the figures the cells record for the revision you run. A pool can pay off only where the builds are
+long enough to outweigh that coordination.
 
 ### Choosing a mode
 
@@ -243,9 +243,12 @@ Git polling does not carry claims or results.
 For its first three seconds a worker polls its mailbox every 250 milliseconds, because a worker started beside its
 run is usually polled before the run's probe exists. After that, an idle worker polls once every five seconds. While
 it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
-next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. An orchestrator
-from an earlier dispat answers that request with `404`; the worker then polls every 250 milliseconds while the run
-can still offer it work. A worker whose slot waits for its own task's signed outcome holds the same request, so the
+next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. The orchestrator
+holds at most two such requests per worker and 64 in all for a run. It answers a request beyond that at once, like an
+ordinary read, and logs `a held event request was answered at once: the listener holds as many as it may` at debug. A
+worker whose request comes back with nothing new in less than half the wait polls every 250 milliseconds and asks
+again on its next poll. An orchestrator from an earlier dispat answers that request with `404`; the worker then polls
+every 250 milliseconds while the run can still offer it work. A worker whose slot waits for its own task's signed outcome holds the same request, so the
 slot is free for the next task when the orchestrator signs that outcome rather than on the next poll.
 
 At `--log-level trace`, every exchange on that channel is one line on the worker (`return exchange`) and one on the
@@ -688,10 +691,12 @@ under the user configuration folder, by node name: `$XDG_CONFIG_HOME/dispat/node
 released only when the node reads the task's signed outcome. A missing process, a timeout or a deleted branch does not
 prove that the task's script stopped, so none of them frees it.
 
-At start the node warns `unsettled node slots retain capacity until signed Git finality is readable`. While the slot
-stays held, every pass that finds ready work it cannot take warns again with `claim not proposed: recovered node
-capacity is still held by an unsettled task of an earlier run`. The line names the held run in `heldRun`, its task in
-`heldTask` and the coordination repository that decides it in `heldRunMailbox`.
+At start the node warns `unsettled node slots retain capacity until signed Git finality is readable`. The first pass
+that finds ready work it cannot take warns `claim not proposed: recovered node capacity is still held by an unsettled
+task of an earlier run`. While the slot stays held for the same cause, the node repeats that line at most once a
+minute, and its `suppressedRepeats` field counts the passes it left out since the last line; a different cause is
+logged at once. The line names the held run in `heldRun`, its task in `heldTask` and the coordination repository that
+decides it in `heldRunMailbox`.
 
 To free the slot, settle the held run:
 

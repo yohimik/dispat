@@ -345,9 +345,10 @@ executors in the release cell under compilation and interpretation, and none und
 before the interpretation change, three repetitions each, the wide cell took 6.35 s in compilation, 6.33 s in hybrid
 and 7.16 s in interpretation, and the narrow cell completed 3 of 3 in every mode.
 
-dispat loses these short-task cells to the harness's fixed split by about 3 seconds: 6.35 s against 3.35 s for Nx and
+In that campaign dispat lost these short-task cells to the harness's fixed split by about 3 seconds: 6.35 s against 3.35 s for Nx and
 3.42 s for Lerna in the wide cell, and 6.25 s in compilation against 2.81 s for Nx in the chain. The split does no scheduling,
-transport or verification, so the gap is what dispat's coordination costs on tasks this short.
+transport or verification, so the gap is what dispat's coordination cost on tasks this short. Later changes shortened
+dispat's side, so read the gap of the revision you run from the table below.
 
 <ExperimentsModesTable />
 
