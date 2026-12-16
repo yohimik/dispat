@@ -59,7 +59,8 @@ type workerCompiledRun struct {
 	claimRefresh    *compiledClaimRefresh
 	// isQuarantined stops selection after this node's independent derivation
 	// disagreed with the signed graph. Events still apply, so the run retires.
-	isQuarantined bool
+	isQuarantined   bool
+	isFeedReachable bool
 }
 
 type workerCompiledClaim struct {
@@ -475,6 +476,7 @@ func (w *Worker) pollCompiledEvents(ctx context.Context, run *workerCompiledRun)
 		page, err := run.channel.client.PollEvents(ctx, ChoreographyEventRequest{
 			ChoreographyRunBinding: run.binding, Node: w.Node,
 			Cursor: run.frontier.Cursor(), MaxEvents: compiledEventPageSize})
+		run.isFeedReachable = err == nil
 		if err != nil {
 			retired, retireErr := w.retireSealedCompiledRun(ctx, run)
 			if retired {

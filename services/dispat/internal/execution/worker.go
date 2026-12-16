@@ -349,8 +349,11 @@ func (w *Worker) poll(ctx context.Context) string {
 		// on, which is how the same select serves both shapes.
 		idleC = nil
 	}
+	rhythm := newWorkerPollRhythm(time.Now())
 	for {
-		interval = resolvePollInterval(interval, w.tick(ctx))
+		isProgress := w.tick(ctx)
+		interval = rhythm.resolveInterval(workerPollObservation{now: time.Now(), current: interval,
+			isProgress: isProgress, isAwaitingWork: w.isAwaitingWork()})
 		if w.refusal != nil {
 			return StopDisowned
 		}

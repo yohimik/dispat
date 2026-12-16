@@ -119,6 +119,10 @@ type ChoreographyFrontier struct {
 	packageStatus map[string]string
 	blocked       []ChoreographyBlockedTask
 	blockedHead   int
+	// openEligible counts the tasks this node could still select: not yet
+	// terminal, not the executor's own, and eligible under the current node
+	// policy. It decides how often the node looks for new events.
+	openEligible int
 }
 
 type CompiledChoreographyFrontierOptions struct {
@@ -238,7 +242,39 @@ func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*Choreography
 			}
 		}
 	}
+	f.countOpenEligible()
 	return f, nil
+}
+
+// countOpenEligible recounts the tasks this node could still select. It runs
+// once per frontier and once per change of this node's policy, never per event.
+func (f *ChoreographyFrontier) countOpenEligible() {
+	f.openEligible = frontierNoOpenEligibleTasks
+	for _, task := range f.tasks {
+		if f.isOpenEligible(task) {
+			f.openEligible++
+		}
+	}
+}
+
+func (f *ChoreographyFrontier) isOpenEligible(task *choreographyFrontierTask) bool {
+	return task.state != frontierTerminal && !task.spec.ExecutorOwned && f.isEligible(task.spec)
+}
+
+// markTerminal records a task's logical finality and keeps the open count.
+func (f *ChoreographyFrontier) markTerminal(task *choreographyFrontierTask) {
+	if f.isOpenEligible(task) {
+		f.openEligible--
+	}
+	task.state = frontierTerminal
+}
+
+// IsAwaitingWork reports whether this node may still be offered work by this
+// run: the run is open for selection and holds an unfinished task this node
+// is eligible for.
+func (f *ChoreographyFrontier) IsAwaitingWork() bool {
+	return f != nil && !f.failed && !f.stopped && !f.sealed && !f.draining &&
+		f.openEligible > frontierNoOpenEligibleTasks
 }
 
 // AttachOutcomePolicy must precede the first signed page or selection. A
@@ -284,7 +320,7 @@ func (f *ChoreographyFrontier) completeVirtual(first *choreographyFrontierTask) 
 				f.packageStatus[task.spec.Package] = frontierPackageOutcomeSkipped
 			}
 		}
-		task.state = frontierTerminal
+		f.markTerminal(task)
 		task.virtualSucceeded = task.failedPrepared == frontierNoBlocker &&
 			(task.spec.Package == frontierNoPackage || f.packageStatus[task.spec.Package] != frontierPackageOutcomeSkipped &&
 				f.packageStatus[task.spec.Package] != frontierPackageOutcomeFailed)
@@ -473,6 +509,7 @@ func (f *ChoreographyFrontier) UpdateNodePolicy(node ChoreographyRuntimeNode) er
 		}
 	}
 	f.deferred = stillDeferred
+	f.countOpenEligible()
 	return nil
 }
 
@@ -876,7 +913,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				pickup.settled = frontierPickupSettlementRecorded
 				task.currentPickupID = frontierNoProposalID
 				task.tipOID = event.TaskOID
-				task.state = frontierTerminal
+				f.markTerminal(task)
 				task.terminal = event
 				task.outputOID = event.OutputOID
 				pendingPackageSettlement := task.spec.Package != frontierNoPackage &&
@@ -903,7 +940,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierUnclaimedTerminalFenceError)
 			}
-			task.state = frontierTerminal
+			f.markTerminal(task)
 			task.terminal = event
 			pendingPackageSettlement := f.graphRootOID != frontierNoGraphRootOID &&
 				!task.spec.ExecutorOwned && task.spec.Package != frontierNoPackage &&
@@ -951,7 +988,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierBlockedWithoutCauseError)
 			}
-			task.state = frontierTerminal
+			f.markTerminal(task)
 			task.terminal = event
 			if err := f.releaseChildren(task); err != nil {
 				f.failed = frontierQuarantined
@@ -966,7 +1003,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierNoClaimWithoutCauseError)
 			}
-			task.state = frontierTerminal
+			f.markTerminal(task)
 			task.tipOID = event.TaskOID
 			task.terminal = event
 			if task.spec.Package == frontierNoPackage || task.spec.Kind == string(KindPrepare) {
@@ -1000,7 +1037,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierInertCancelStateError)
 			}
-			task.state = frontierTerminal
+			f.markTerminal(task)
 			task.tipOID = event.TaskOID
 			task.terminal = event
 			if task.spec.Package == frontierNoPackage {

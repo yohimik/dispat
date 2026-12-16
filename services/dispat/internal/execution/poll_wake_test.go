@@ -25,6 +25,9 @@ func TestTaskCompletionWakesMailboxWithoutChangingIdlePolling(t *testing.T) {
 		worker.beginTask()
 		stopped := make(chan string, 1)
 		go func() { stopped <- worker.poll(ctx) }()
+		// A node polls at the shortest interval for its startup window; the
+		// idle backoff this test is about starts after it.
+		time.Sleep(workerStartupPollWindow)
 		synctest.Wait()
 		initialPolls := mailbox.polls
 		require.Positive(t, initialPolls)

@@ -129,4 +129,5 @@ const (
 	frontierNoProposalID                    = ""
 	frontierNoRefusalReason                 = ""
 	frontierNoBudget                        = ""
+	frontierNoOpenEligibleTasks             = 0
 )
