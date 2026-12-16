@@ -363,3 +363,37 @@ func TestSpeculativePairAloneMovesTheGraphDigest(t *testing.T) {
 		})
 	}
 }
+
+// TestRunConsumerOwedByTwoProvidersProceedsPastOneFailure is vector 80g:
+// neither provider's failure alone blocks the consumer, so its version frame
+// reads neither planned version early, and when one provider fails it
+// proceeds on the other's publication.
+func TestRunConsumerOwedByTwoProvidersProceedsPastOneFailure(t *testing.T) {
+	for _, relation := range []*models.StageRelation{models.StageRelationOf(false), {Build: models.StageWaitNone}} {
+		t.Run(string(relation.Build), func(t *testing.T) {
+			p := mkPlan(planSpec{Deps: map[string][]string{"c": {"p1", "p2"}}, Names: []string{"p1", "p2", "c"}})
+			consumer := *p.Releases["c"].Pkg.Space
+			consumer.VersionScript = []string{"version"}
+			p.Releases["c"].Pkg.Space = &consumer
+			for _, name := range []string{"p1", "p2"} {
+				provider := *p.Releases[name].Pkg.Space
+				provider.ProviderRelation = model.NewStageRelation(relation)
+				p.Releases[name].Pkg.Space = &provider
+			}
+			speculation := newPickupSpeculation(p)
+			assert.False(t, speculation.IsSpeculative("c", "p1"), "p2's contribution survives p1's failure")
+			assert.False(t, speculation.IsSpeculative("c", "p2"), "p1's contribution survives p2's failure")
+
+			runner := &fakeRunner{fail: map[string]bool{"publish p1": true}}
+			res := newDebugExecutor(runner, &syncLog{}).Run(context.Background(), p)
+
+			require.Equal(t, StatusFailed, res["p1"].Status)
+			require.Equal(t, StatusPublished, res["c"].Status, "%v", res["c"].Err)
+			assert.Less(t, runner.indexOf("publish p2"), runner.indexOf("version c"),
+				"the frame waited for the provider that published")
+			assert.Equal(t, "1.0.1", envValue(t, runner.envs["version c"], "DISPAT_UPDATED_P2_NEW_VERSION"))
+			assert.NotContains(t, runner.envs["version c"], "DISPAT_UPDATED_P1_NEW_VERSION=1.0.1",
+				"the frame names no version of the provider that failed")
+		})
+	}
+}

@@ -210,6 +210,74 @@ func TestOwnerLaneRevalidatesEveryPublicationAfterItsHookAndBeforeItsCommand(t *
 	assert.Empty(t, probe.violations)
 }
 
+// lateWriteRunner runs two overlapping publish commands: first's ends as soon
+// as second's has started, and second's then waits lateWriteDelay before it
+// writes into one of first's relevant inputs and ends (vector 19b).
+type lateWriteRunner struct {
+	first, second string
+	secondStarted chan struct{}
+	firstEnded    chan struct{}
+	mu            sync.Mutex
+	isWritten     bool
+}
+
+// lateWriteDelay is how long the second command still runs after the first
+// ended before it writes: long enough that a revalidation taken right after
+// the first command would already have run.
+const lateWriteDelay = 50 * time.Millisecond
+
+func newLateWriteRunner(first, second string) *lateWriteRunner {
+	return &lateWriteRunner{first: first, second: second,
+		secondStarted: make(chan struct{}), firstEnded: make(chan struct{})}
+}
+
+func (r *lateWriteRunner) Run(_ context.Context, dir, command string, _ []string, _, _ io.Writer) error {
+	if command != laneProbePublishCommand {
+		return nil
+	}
+	switch dir {
+	case r.first:
+		<-r.secondStarted
+		close(r.firstEnded)
+	case r.second:
+		close(r.secondStarted)
+		<-r.firstEnded
+		time.Sleep(lateWriteDelay)
+		r.mu.Lock()
+		r.isWritten = true
+		r.mu.Unlock()
+	}
+	return nil
+}
+
+func (r *lateWriteRunner) hasWritten() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.isWritten
+}
+
+func TestOwnerLaneRecheckSeesAWriteThatLandsAfterItsOwnCommandEnded(t *testing.T) {
+	probe := newLaneProbe()
+	runner := newLateWriteRunner("a", "b")
+	p := lanePlan("a", "b")
+	e := laneExecutor(probe, 2, true)
+	e.Runner = runner
+	e.AfterPublicationCommand = func(_ context.Context, rel *plan.Release, overlapped []string) error {
+		if rel.Pkg.Name == runner.first && runner.hasWritten() {
+			return fmt.Errorf("E234 stand-in: %s", strings.Join(overlapped, ","))
+		}
+		return nil
+	}
+	results := e.Run(t.Context(), p)
+
+	require.Equal(t, StatusPublished, results["a"].Status, "%v", results["a"].Err)
+	require.Equal(t, StatusPublished, results["b"].Status, "%v", results["b"].Err)
+	require.Len(t, results["a"].Critical, 1,
+		"a's revalidation waits for b's command to end, so it sees the write b made after a's command ended")
+	assert.Contains(t, results["a"].Critical[0].Error(), publicationInputChangedDiagnosticCode)
+	assert.ElementsMatch(t, []string{"a@1.0.1", "b@1.0.1"}, probe.recorded, "no record is withheld")
+}
+
 func TestOwnerLaneLockLostDuringOverlapStartsNoNewCommandAndRecordsTheOneInFlight(t *testing.T) {
 	probe := newLaneProbe()
 	p := lanePlan("a", "b")
