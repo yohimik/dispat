@@ -77,6 +77,8 @@ const (
 	frontierInitialVisitedCount             = 0
 	frontierFirstQueueIndex                 = 0
 	frontierQueueAdvanceStep                = 1
+	frontierNoPathLength                    = 0
+	frontierOwnPathLength                   = 1
 	frontierInitialVirtualRootCount         = 0
 	frontierInitialCursorSequence    uint64 = 0
 	frontierInitialReadyHead                = 0

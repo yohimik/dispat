@@ -67,6 +67,9 @@ type choreographyFrontierTask struct {
 	failedPrepared  string
 	pickups         map[string]*choreographyFrontierPickup
 	currentPickupID string
+	// pathLength is how many tasks the longest path from this task to the
+	// graph's end holds, the task included: the work that waits behind it.
+	pathLength int
 }
 
 // A pickup remains indexed after contact loss or logical completion so a
@@ -214,10 +217,12 @@ func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*Choreography
 		}
 	}
 	visited := frontierInitialVisitedCount
+	topological := make([]string, frontierInitialQueueLength, len(f.tasks))
 	for len(queue) > frontierInitialQueueLength {
 		name := queue[frontierFirstQueueIndex]
 		queue = queue[frontierQueueAdvanceStep:]
 		visited++
+		topological = append(topological, name)
 		for _, child := range f.tasks[name].children {
 			indegree[child]--
 			if indegree[child] == frontierNoPredecessors {
@@ -228,6 +233,7 @@ func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*Choreography
 	if visited != len(f.tasks) {
 		return nil, fmt.Errorf(frontierCycleError)
 	}
+	f.measurePathLengths(topological)
 	virtualRoots := make([]*choreographyFrontierTask, frontierInitialVirtualRootCount)
 	for _, name := range f.order {
 		task := f.tasks[name]
@@ -248,6 +254,18 @@ func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*Choreography
 	}
 	f.countOpenEligible()
 	return f, nil
+}
+
+// measurePathLengths sets every task's path length, children first.
+func (f *ChoreographyFrontier) measurePathLengths(topological []string) {
+	for index := len(topological) - frontierOwnPathLength; index >= frontierFirstQueueIndex; index-- {
+		task := f.tasks[topological[index]]
+		longest := frontierNoPathLength
+		for _, child := range task.children {
+			longest = max(longest, f.tasks[child].pathLength)
+		}
+		task.pathLength = longest + frontierOwnPathLength
+	}
 }
 
 // countOpenEligible recounts the tasks this node could still select. It runs

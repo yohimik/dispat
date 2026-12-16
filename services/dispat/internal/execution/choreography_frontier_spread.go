@@ -12,7 +12,11 @@ package execution
 // selection is neither a task-ref transition nor a capacity lease"); the
 // claim is still the exact signed proposal the first node validates.
 
-import "hash/fnv"
+import (
+	"cmp"
+	"hash/fnv"
+	"slices"
+)
 
 const (
 	// frontierSpreadProbeLimit bounds how many queue entries one selection
@@ -58,8 +62,11 @@ func (f *ChoreographyFrontier) SpreadSelection(spread FrontierSelectionSpread) {
 // SelectReady takes it: among the still-ready tasks of the first
 // frontierSpreadProbeLimit entries, the one at this node's share. Tasks the
 // first node has already prepared come first, because their first proposal
-// can be accepted at once. A task that was put back to be proposed next keeps
-// the head.
+// can be accepted at once; among them, the tasks with more work waiting
+// behind them (a longer path to the graph's end) come first, so a chain the
+// run waits for, such as the first of a repository's serialized
+// publications, starts before work nothing waits for. A task that was put
+// back to be proposed next keeps the head.
 func (f *ChoreographyFrontier) spreadHead() {
 	if f.isHeadPinned {
 		f.isHeadPinned = false
@@ -87,6 +94,9 @@ func (f *ChoreographyFrontier) spreadHead() {
 	if len(pool) == frontierSpreadNoShare {
 		return
 	}
+	slices.SortStableFunc(pool, func(left, right int) int {
+		return cmp.Compare(f.tasks[f.ready[right]].pathLength, f.tasks[f.ready[left]].pathLength)
+	})
 	pick := pool[frontierSpreadNoShare]
 	if f.spread.Count > frontierSpreadSingleNode {
 		pick = pool[f.spread.Rank*len(pool)/f.spread.Count]

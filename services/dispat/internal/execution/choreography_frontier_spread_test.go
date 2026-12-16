@@ -174,3 +174,40 @@ func BenchmarkFrontierSpreadCollisions(b *testing.B) {
 		}
 	}
 }
+
+// newPathSpreadFrontier is four ready builds; p02's build has two tasks
+// waiting behind it and p03's build one.
+func newPathSpreadFrontier(t *testing.T, node string) *ChoreographyFrontier {
+	t.Helper()
+	binding := testReturnBinding()
+	spec := func(task string, predecessors ...string) ChoreographyTaskSpec {
+		return ChoreographyTaskSpec{Task: task, Kind: KindBuild,
+			Branch: FormatChoreographyTaskBranch(binding.Run, task), ReservationOID: strings.Repeat("a", 40),
+			Weight: 1, TemplateDigest: strings.Repeat("b", 64), EligibleNodes: []string{node},
+			Placement: PlacementWorker, Budget: ChoreographyBudgetBuild, Predecessors: predecessors}
+	}
+	tasks := []ChoreographyTaskSpec{spec("p00:build"), spec("p01:build"), spec("p02:build"), spec("p03:build"),
+		spec("p02:test", "p02:build"), spec("p02:pack", "p02:test"), spec("p03:test", "p03:build")}
+	frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: binding, Node: node, Tasks: tasks})
+	require.NoError(t, err)
+	return frontier
+}
+
+// Among equally ready tasks a node proposes first the one with the most work
+// waiting behind it, and among prepared tasks too; a prepared task still
+// comes before an unprepared one with more work behind it.
+func TestFrontierSpreadPrefersTheTaskWithMoreWorkBehindIt(t *testing.T) {
+	frontier := newPathSpreadFrontier(t, "node-1")
+	require.Equal(t, 3, frontier.tasks["p02:build"].pathLength)
+	require.Equal(t, 2, frontier.tasks["p03:build"].pathLength)
+	require.Equal(t, 1, frontier.tasks["p00:build"].pathLength)
+	require.Equal(t, "p02:build", selectSpread(t, frontier))
+	require.Equal(t, "p03:build", selectSpread(t, frontier))
+
+	frontier = newPathSpreadFrontier(t, "node-1")
+	for _, task := range []string{"p01:build", "p03:build"} {
+		frontier.tasks[task].preparedInputOID = strings.Repeat("c", 40)
+	}
+	require.Equal(t, "p03:build", selectSpread(t, frontier), "the prepared task with more behind it")
+	require.Equal(t, "p01:build", selectSpread(t, frontier), "a prepared task before unprepared ones")
+}
