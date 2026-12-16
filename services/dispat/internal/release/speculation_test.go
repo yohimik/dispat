@@ -117,6 +117,19 @@ func TestPickupSpeculationFollowsWhatAProviderFailureBlocks(t *testing.T) {
 			p.Releases["c"] = &second
 			p.Releases["b"].Updates = append(p.Releases["b"].Updates, plan.ProviderUpdate{Name: "c"})
 		}},
+		{name: "build, sole cause, inside another package's folder", relation: models.StageRelationOf(false),
+			prepare: func(p *plan.Plan) { relocatePackage(p, "b", "a/b") }},
+		{name: "build, sole cause, holding another package's folder", relation: models.StageRelationOf(false),
+			prepare: func(p *plan.Plan) { relocatePackage(p, "a", "b/a") }},
+		{name: "build, sole cause, sharing a folder", relation: models.StageRelationOf(false),
+			prepare: func(p *plan.Plan) { relocatePackage(p, "a", "b") }},
+		{name: "build, sole cause, at its repository root", relation: models.StageRelationOf(false),
+			prepare: func(p *plan.Plan) { p.Releases["b"].Pkg.RepoRoot = p.Releases["b"].Pkg.Dir }},
+		{name: "build, sole cause, beside another package", relation: models.StageRelationOf(false),
+			prepare:       func(p *plan.Plan) { relocatePackage(p, "a", "a/a"); relocatePackage(p, "b", "a/b") },
+			isSpeculative: true},
+		{name: "blocking build, shared folder", relation: &models.StageRelation{Build: models.StageWaitBuild, IsBlocking: &isBlocking},
+			prepare: func(p *plan.Plan) { relocatePackage(p, "b", "a/b") }},
 		{name: "blocking build, own bump", relation: &models.StageRelation{Build: models.StageWaitBuild, IsBlocking: &isBlocking},
 			prepare: func(p *plan.Plan) { p.Releases["b"].Pinned = true }, isSpeculative: true},
 		{name: "blocking build, own bump, blocking edge not selected",
@@ -137,6 +150,14 @@ func TestPickupSpeculationFollowsWhatAProviderFailureBlocks(t *testing.T) {
 			assert.Equal(t, !row.isSpeculative, slices.Contains(waits, "a"), "waits %v", waits)
 		})
 	}
+}
+
+// relocatePackage moves one package of a plan to dir, on a copy of its
+// package so no other release sharing the value moves with it.
+func relocatePackage(p *plan.Plan, name, dir string) {
+	moved := *p.Releases[name].Pkg
+	moved.Dir = dir
+	p.Releases[name].Pkg = &moved
 }
 
 func TestSpeculativeVersionFrameDropsOnlyTheRecordWait(t *testing.T) {

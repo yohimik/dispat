@@ -501,6 +501,7 @@ tests/integration/
   execution_recovery_test.go goal 57 (the two clocks a delegated task lives under, and the branches a node is asked to ignore)
   stage_relation_test.go    goal 60 (what a consumer waits for, and what a failed provider does to it)
   speculative_release_test.go  goal 60 (a consumer versioned and built over a provider's planned version)
+  speculative_folder_test.go  goal 60 (where a speculative version frame may write, and an interrupted one)
   flow_stages_test.go       goal 62 (the stages a flow orders and defines, and what is recorded when there is no publish)
 
   configuration
@@ -1204,7 +1205,7 @@ These cases repeat conformance vectors of CCME §28.8 in the interpretation and 
 | `TestExecutionLocalParallelStagesHaveIsolatedOutputs` | Two unordered stages placed on the orchestrator run concurrently in distinct private source checkouts, each sees the tracked seed and its build predecessor's output but not its peer's output, and the local publisher sees both verified output sets together. |
 | `TestExecutionLocalPublishKeepsReleaseStepAuthority` | A local publish stays in the authoritative checkout: nested `dispat changelog` and `dispat commit --tag --push` put the tag on the source and its remote, and the outer release recognizes that nested tag with W223. |
 
-### Goal 60: the provider relation (`stage_relation_test.go`, `speculative_release_test.go`, `execution_prepare_test.go`)
+### Goal 60: the provider relation (`stage_relation_test.go`, `speculative_release_test.go`, `speculative_folder_test.go`, `execution_prepare_test.go`)
 
 | Test | Claim proven |
 |------|--------------|
@@ -1226,6 +1227,8 @@ These cases repeat conformance vectors of CCME §28.8 in the interpretation and 
 | `TestReleaseSpeculationFollowsHoldsAndSelection` | A consumer held by `Release-As: none`, or left out by `--package core,cli`, never builds and is not tagged, while the consumer that releases still builds before the provider's publication frame has passed its gate. |
 | `TestReleaseUncertainProviderPublicationWithholdsSpeculativeConsumer` | The provider's publish command fails where adoption cannot settle it (`E228`) while a consumer's speculative build runs: the remote lock is retained, the consumer's build process is stopped, and nothing is uploaded, tagged or pushed for any package. |
 | `TestExecutionSpeculativeConsumerBuildsOnAChoreographerBeforeProviderRecord` | With the consumer's build placed on a choreographer, it runs before the provider's publication frame on the orchestrator has passed a gate that fails the run unless the consumer's build opened it, and the consumer still publishes on the orchestrator after the provider's publication, both tagged. |
+| `TestReleaseConsumerInASharedFolderWaitsForProviderRecord` | The provider's `beforePublish` fails in release-commit mode without `revertOnFail`. A consumer with no cause of its own at the repository root, or one that holds another package's folder and sits inside a published package's folder, waits for the provider's record instead of reading its planned version: it gets `W194` without the speculative wording, the pushed release commit and the working tree keep its original range, the publishing package ships, and the retry releases the provider and the consumer once each with the published range. |
+| `TestReleaseInterruptedSpeculativeConsumerKeepsItsEditsOutOfTheReleaseCommit` | A run interrupted while a consumer builds over the provider's planned version cancels the consumer: no release commit carries its manifest edit, the edit stays in the working tree, a release-commit retry refuses the cancelled folders until the operator restores them, and the retry after the restore releases the consumer once. |
 
 ### Goal 10: config loading, resolution and options (`config_test.go`, `config_release_edges_test.go`)
 

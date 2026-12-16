@@ -243,11 +243,18 @@ shared files have to be re-synchronized, described below, which restores the fai
 its untracked ones. Without release commits nothing is restored by default, because nothing proved the folders clean
 before the run.
 
+The repository root and a folder holding another package's folder are never restored by this default. A consumer in
+such a folder, or in a folder inside another package's folder, therefore does not version over a provider's planned
+version: its version stage waits for the provider's release record, so a skip leaves nothing in it that names a
+version that did not ship, and the release commit of a published package around it stages nothing of the kind.
+
 A package cancelled because the run was interrupted or stopped keeps what its stages wrote, in every mode. A consumer
 can version over its provider's planned version while the provider publishes (see
 [a version stage over a planned version](../../configuration/spaces.md#a-version-stage-over-a-planned-version)), so
-an interrupted run can leave such edits in consumer folders. With release commits, a retry from the same checkout
-refuses those folders until you restore them, for example with `git checkout -- <folder>`. A retry from a fresh
+an interrupted run can leave such edits in consumer folders. Only a folder that no other package's folder holds gets
+such edits, so the release commit that records what published before the interruption never stages them. With
+release commits, a retry from the same checkout refuses every folder a cancelled package left edits in, the
+speculative ones included, until you restore them, for example with `git checkout -- <folder>`. A retry from a fresh
 checkout, as CI makes one, is not affected.
 
 In a fleet, the same rule applies to each repository that makes release commits, and the folder is restored inside

@@ -594,7 +594,8 @@ A consumer's terminal outcome is deterministic under every relation. Its publish
 publishes, so a provider's publish failure is guaranteed to be seen at the latest there. With
 `isBuildWaitingPublish: true`, provider outcomes are already final before the consumer's version stage. With `false`
 or `{build: none}`, a consumer that the provider's failure would skip anyway (no release reason of its own, or a
-blocking provider) versions over the provider's planned version without waiting for its record, and may spend a
+blocking provider), in a folder that is not the repository root and neither holds nor lies in another package's
+folder, versions over the provider's planned version without waiting for its record, and may spend a
 version or build on a release that its publish then skips. This is the trade-off the weaker relations opt into. A
 consumer with a reason of its own waits for the record before its version stage (`pickupSpeculation` in
 `internal/release/stagerelation.go`, SPEC §19.2a). The version stage filters failed

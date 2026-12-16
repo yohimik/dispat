@@ -463,19 +463,26 @@ A consumer whose version stage writes a provider's version into its manifests, t
 `flow.version` script, can run that stage before the provider has published, over the version the plan gave the
 provider. dispat does this only where the provider's failure would skip the consumer anyway:
 
-- the provider's relation is `build` or `none`, and
-- the provider's space sets `isBlocking: true`, or the consumer is in the plan only because of this provider: it has no
-  commits of its own, no channel change and no other provider version to pick up.
+- the provider's relation is `build` or `none`,
+- the consumer's folder is not its repository's root, holds no other package's folder and lies in no other package's
+  folder, and
+- the provider is a blocking provider of the consumer (its space sets `isBlocking: true` and the edge is one
+  `publish.blockingKinds` selects, or any direct provider when none is selected), or the consumer is in the plan only
+  because of this provider: it has no commits of its own, no channel change and no other provider version to pick up.
 
 Such a consumer then builds as the relation allows, so under `build` it builds while the provider publishes. Its
 publish still waits for the provider's publish and record. If the provider fails, is skipped or cannot record its
 release, the consumer is skipped with `W194`, and the reason says that it had already versioned or built over the
-provider's planned version. Nothing it built is published, and its folder is restored where a skipped package's folder
-is restored (see `revertOnFail` in the table above). The next run releases it against the version the provider publishes.
+provider's planned version. Nothing it built is published. With release commits its folder is restored, as every
+skipped package's folder that the run owns is; without release commits only `revertOnFail` restores it, and otherwise
+its edits stay in the working tree. The next run releases it against the version the provider publishes.
 
-Every other consumer's version stage waits for the provider's release record: under `publish`, and for a consumer with
-a release reason of its own, which proceeds past a failed provider and so must write the version that actually
-shipped. Its manifests then name the provider's published version, or its previous one if the provider failed. Run
+Every other consumer's version stage waits for the provider's release record: under `publish`; for a consumer with a
+release reason of its own, which proceeds past a failed provider and so must write the version that actually shipped;
+and for a consumer at the repository root or in a folder that holds or lies in another package's folder. dispat never
+restores the root or a folder holding another package, and a published package's release commit stages its whole
+folder, so an edit over a planned version that never shipped could otherwise stay in the working tree or reach the
+pushed release commit. Its manifests then name the provider's published version, or its previous one if the provider failed. Run
 with `logLevel: debug` to see, for each consumer and provider, whether the version stage started before the record and
 why.
 

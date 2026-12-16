@@ -7373,7 +7373,10 @@ deployment order: infrastructure before the application that runs on it, a schem
   arbitrary script reading a pending provider version outside these rules is outside this guarantee; its configured
   readiness needs to put `P`'s record before the reading stage. A blocked consumer's completed build confers nothing. It
   is not published and discharges no obligation. The next run builds again or reuses it under the rules of §28.5.
-  Restoring the working tree of a blocked consumer is the implementation's business.
+  Restoring the working tree of a blocked consumer is the implementation's business, with one bound: what a
+  speculative stage wrote MUST NOT reach the record of another package, such as a release commit that records a
+  published package's folder. An implementation that cannot take back those writes when `C` is blocked or cancelled,
+  because `C`'s folder is shared with another package's, keeps `C`'s stage waiting for `P`'s record.
 * **Under §28.** A `build` edge is the local-output dependency of §28.5 and a `publish` edge its registry-availability
   edge. A `none` edge carries no output into the consumer's build task; the requirement that task inputs include every
   build dependency is met because the declaration says there is none. `C`'s publication task runs after `P`'s

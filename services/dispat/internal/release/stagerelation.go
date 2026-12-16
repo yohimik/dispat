@@ -31,6 +31,13 @@ const (
 	pickupBlockingRelationReason = "the provider's relation is blocking, so its failure blocks this package"
 	pickupSoleCauseReason        = "every cause of this package is what the provider owes it, so its failure blocks this package"
 	pickupOwnCauseReason         = "this package has a cause of its own and proceeds past a failed provider"
+	pickupSharedFolderReason     = "this package's folder is a repository root or shares a folder with another package, " +
+		"where a skip could not take back what its version stage wrote"
+	// folderOwnPackageCount and folderNoPackageCount are the package counts
+	// of a folder that only its own package lives in and of one no package
+	// lives in.
+	folderOwnPackageCount        = 1
+	folderNoPackageCount         = 0
 	speculativeBuildSkipFormat   = "%s; this package had already built over %s's planned version (§19.2a), and nothing it built is published"
 	speculativeVersionSkipFormat = "%s; this package's version stage had already read %s's planned version (§19.2a), and nothing it prepared is published"
 )
@@ -518,13 +525,17 @@ func waitingPickupProviders(rel *plan.Release, changed map[string]bool, speculat
 // has an incomplete record blocks the consumer (W194) before its publish, and
 // nothing built over the planned version ships, so no rebuild is ever needed.
 // A consumer with a cause of its own proceeds past a failed provider, so its
-// frame must have read the settled state and keeps the wait.
+// frame must have read the settled state and keeps the wait. So does a
+// consumer whose folder is shared (see packageFolders): what its frame wrote
+// could outlive its skip, in the working tree or in a published neighbour's
+// release commit.
 //
 // The answer is a function of the plan and the resolved configuration alone,
 // so the local executor, the preflight compiler and every interpreting peer
 // derive the same graph and the same digest from it.
 type pickupSpeculation struct {
-	plan *plan.Plan
+	plan    *plan.Plan
+	folders packageFolders
 }
 
 // pickupReadiness is one consumer and provider pair's answer, with the reason
@@ -535,7 +546,7 @@ type pickupReadiness struct {
 }
 
 func newPickupSpeculation(p *plan.Plan) pickupSpeculation {
-	return pickupSpeculation{plan: p}
+	return pickupSpeculation{plan: p, folders: newPackageFolders(p)}
 }
 
 // IsSpeculative reports whether the consumer's version frame may start before
@@ -548,6 +559,9 @@ func (s pickupSpeculation) resolve(consumer, provider string) pickupReadiness {
 	relation := s.plan.Releases[provider].Pkg.Space.ProviderRelation
 	if relation.IsBuildWaitingPublish() {
 		return pickupReadiness{reason: pickupPublishRelationReason}
+	}
+	if s.folders.IsShared(s.plan.Releases[consumer]) {
+		return pickupReadiness{reason: pickupSharedFolderReason}
 	}
 	if relation.IsBlocking && s.isBlockingProviderOf(consumer, provider) {
 		return pickupReadiness{isSpeculative: pickupReadsPlannedVersion, reason: pickupBlockingRelationReason}
