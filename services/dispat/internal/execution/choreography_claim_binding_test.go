@@ -227,10 +227,11 @@ func TestClaimBindingWritesACapacityRefusalAtALaterHead(t *testing.T) {
 
 // TestClaimBindingRefusesUnknownPositionsAndKeepsRefusalsAcrossARestart: a
 // position of another ledger is refused as stale. After the first node
-// restarts, it rebuilds every mark by replaying the ledger: a proposal it
-// refused as stale is stale again, one it refused in writing is refused
-// again, and one bound before the restart that nothing it depends on
-// followed is admitted.
+// restarts, it rebuilds every mark and the refused identities by replaying
+// the ledger: a proposal it refused as stale, the unknown position included,
+// is stale again, one it refused in writing gets that refusal again, and one
+// bound before the restart that nothing it depends on followed is judged on
+// the current state.
 func TestClaimBindingRefusesUnknownPositionsAndKeepsRefusalsAcrossARestart(t *testing.T) {
 	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 1)
 	foreign := f.proposal(t, claimBindingPeerA, "a")
@@ -244,7 +245,8 @@ func TestClaimBindingRefusesUnknownPositionsAndKeepsRefusalsAcrossARestart(t *te
 	require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "a")).Accepted)
 	require.Equal(t, ChoreographyRefusalStale, f.accept(t, stale).RefusalReason)
 	written := f.proposal(t, claimBindingPeerB, "b")
-	require.Equal(t, ChoreographyRefusalCapacity, f.accept(t, written).RefusalReason)
+	writtenRefusal := f.accept(t, written)
+	require.Equal(t, ChoreographyRefusalCapacity, writtenRefusal.RefusalReason)
 
 	restarted, err := NewGitChoreographyPersist(f.persist.opts)
 	require.NoError(t, err)
@@ -252,11 +254,23 @@ func TestClaimBindingRefusesUnknownPositionsAndKeepsRefusalsAcrossARestart(t *te
 	opts.Persist = restarted
 	recovered, err := RecoverFirstNodeBroker(t.Context(), opts)
 	require.NoError(t, err)
-	for _, again := range []ChoreographyClaimProposal{stale, written} {
+	for _, again := range []ChoreographyClaimProposal{foreign, stale, written} {
 		receipt, err := recovered.AcceptClaim(t.Context(), again)
 		require.NoError(t, err)
 		require.True(t, receipt.Refused, "a refused proposal stays refused after a restart")
 	}
+	// The written refusal is found again by the proposal's identity, which
+	// the restart rebuilt from the ledger: the same refusal and fence, and
+	// no second refusal event.
+	before, err := restarted.LedgerHead(t.Context())
+	require.NoError(t, err)
+	again, err := recovered.AcceptClaim(t.Context(), written)
+	require.NoError(t, err)
+	require.Equal(t, writtenRefusal.RefusalReason, again.RefusalReason)
+	require.Equal(t, writtenRefusal.FenceOID, again.FenceOID)
+	after, err := restarted.LedgerHead(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, before, after, "a proposal refused in writing is not judged again after a restart")
 	receipt, err := recovered.AcceptClaim(t.Context(), waiting)
 	require.NoError(t, err)
 	require.Equal(t, ChoreographyRefusalCapacity, receipt.RefusalReason,
@@ -509,4 +523,37 @@ func TestClaimBindingPinnedIdentityRefusalIsWrittenAtTheHeadAndLater(t *testing.
 		require.NoError(t, err)
 		require.Equal(t, refused, again)
 	}
+}
+
+// TestClaimBindingDecidesEachProposalOfAPinnedRefusedNodeOnItsOwn: a
+// pinned-identity refusal is no dependency and no ban the broker enforces.
+// After it the node proposes nothing new, but a proposal it had already sent,
+// bound to the same position, is decided on its own: a second differing
+// digest gets its own written refusal, and an agreeing one is admitted.
+func TestClaimBindingDecidesEachProposalOfAPinnedRefusedNodeOnItsOwn(t *testing.T) {
+	f := newPinnedClaimFixture(t, ChoreographyInputIdentityPinned)
+	f.persist.mu.Lock()
+	f.persist.dependencies = newChoreographyClaimDependencies(ChoreographyDependencyScopedProtocolVersion)
+	for _, event := range f.persist.events {
+		f.persist.dependencies.record(event)
+	}
+	f.persist.mu.Unlock()
+	mismatch := "0000000000000000000000000000000000000000000000000000000000000000"
+	agreeing, err := DigestChoreographyTaskBindings(f.full)
+	require.NoError(t, err)
+	first := f.proposal(t, "pinned-first", mismatch)
+	second := f.proposal(t, "pinned-second", mismatch)
+	third := f.proposal(t, "pinned-third", agreeing)
+
+	refused, err := f.broker.AcceptClaim(t.Context(), first)
+	require.NoError(t, err)
+	require.Equal(t, ChoreographyRefusalBindingsMismatch, refused.RefusalReason)
+	require.True(t, f.broker.finallyRefused["peer"])
+	again, err := f.broker.AcceptClaim(t.Context(), second)
+	require.NoError(t, err)
+	require.Equal(t, ChoreographyRefusalBindingsMismatch, again.RefusalReason, "not stale: the refusal is no dependency")
+	require.NotEqual(t, refused.FenceOID, again.FenceOID, "its own written refusal")
+	admitted, err := f.broker.AcceptClaim(t.Context(), third)
+	require.NoError(t, err)
+	require.True(t, admitted.Accepted, "decided on the current state, as any proposal")
 }
