@@ -175,3 +175,40 @@ func TestOwnerLaneNilHoldIsNoLane(t *testing.T) {
 	hold.release()
 	assert.Empty(t, hold.overlappedPackages())
 }
+
+// ownerLaneRecordOrderRounds repeats the race below: which of two waiters a
+// free lane wakes first is up to the scheduler, so one round proves little.
+const ownerLaneRecordOrderRounds = 40
+
+// TestOwnerLaneLetsAWaitingRecordGoBeforeTheNextPreparation: b's command has
+// ended and b waits to write its record while a's command still runs; c waits
+// to prepare its publication. When a's command ends, b's record goes first,
+// every time: a record waiting to be written stops new commands from
+// starting, and a preparation is how a new command starts.
+func TestOwnerLaneLetsAWaitingRecordGoBeforeTheNextPreparation(t *testing.T) {
+	for range ownerLaneRecordOrderRounds {
+		holds := openTestHolds("a", "b", "c")
+		require.NoError(t, holds["a"].shared(t.Context()))
+		require.NoError(t, holds["b"].shared(t.Context()))
+		preparing := enterAsync(t, holds["c"].exclusive)
+		requireWaiting(t, preparing)
+		recording := enterAsync(t, holds["b"].exclusiveForRecord)
+		requireWaiting(t, recording)
+
+		holds["a"].release()
+		select {
+		case <-recording:
+			requireWaiting(t, preparing)
+			holds["b"].release()
+			requireEntered(t, preparing)
+			holds["c"].release()
+		case <-preparing:
+			holds["c"].release()
+			requireEntered(t, recording)
+			holds["b"].release()
+			t.Fatal("a preparation took the lane before the record that was waiting for it")
+		case <-time.After(ownerLaneEntryWait):
+			t.Fatal("neither waiter entered the free lane")
+		}
+	}
+}

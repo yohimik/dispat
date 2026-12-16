@@ -2347,7 +2347,7 @@ func (r *run) execute(ctx context.Context, t task) {
 		}
 		return
 	case taskRecord:
-		if err := tc.enterLane(ctx, laneExclusive); err != nil {
+		if err := tc.enterLaneForRecord(ctx); err != nil {
 			tc.failTask(ctx, res, err, executorLaneWaitFailure)
 			return
 		}
@@ -2358,7 +2358,7 @@ func (r *run) execute(ctx context.Context, t task) {
 
 	if t.kind == taskPublish && tc.PendingRecord != nil {
 		if pending, isPending := tc.PendingRecord(rel); isPending {
-			if err := tc.enterLane(ctx, laneExclusive); err != nil {
+			if err := tc.enterLaneForRecord(ctx); err != nil {
 				tc.failTask(ctx, res, err, executorLaneWaitFailure)
 				return
 			}

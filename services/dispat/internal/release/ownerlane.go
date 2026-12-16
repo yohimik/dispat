@@ -15,8 +15,9 @@ package release
 // downgraded without letting go.
 //
 // Waiting writers are preferred: once a record or a hook waits, no new
-// command starts, so a record never waits for commands that started after it
-// asked. Every wait listens to its context and a cancelled wait leaves the
+// command starts. Among writers a waiting record goes first: a preparation
+// that took the lane before it would downgrade and start a command, so the
+// record would wait for a command that started after it asked. Every wait listens to its context and a cancelled wait leaves the
 // lane exactly as it found it; nothing here starts a goroutine.
 
 import (
@@ -30,6 +31,7 @@ import (
 const (
 	ownerLaneNoReaders          = 0
 	ownerLaneNoWaitingWriters   = 0
+	ownerLaneNoWaitingRecords   = 0
 	ownerLaneNoHolder           = ""
 	ownerLaneModeLogKey         = "mode"
 	ownerLaneHolderLogKey       = "holder"
@@ -47,6 +49,16 @@ const (
 	laneFree laneMode = iota
 	laneShared
 	laneExclusive
+)
+
+// laneWriter is why a task takes the lane exclusively: to prepare a
+// publication, or to record one (and revert or run the hooks after its
+// command).
+type laneWriter uint8
+
+const (
+	lanePreparing laneWriter = iota
+	laneRecording
 )
 
 func (m laneMode) String() string {
@@ -69,6 +81,9 @@ type ownerLane struct {
 	readers        map[*laneHold]bool
 	writer         *laneHold
 	waitingWriters int
+	// waitingRecords counts the waiting writers that record: a preparation
+	// waits until none is left.
+	waitingRecords int
 }
 
 func newOwnerLane() *ownerLane {
@@ -81,9 +96,20 @@ func (l *ownerLane) notifyLocked() {
 	l.wake = make(chan struct{})
 }
 
-// isExclusiveFreeLocked reports whether a writer may enter now.
-func (l *ownerLane) isExclusiveFreeLocked() bool {
-	return l.writer == nil && len(l.readers) == ownerLaneNoReaders
+// isExclusiveFreeLocked reports whether a writer of kind writer may enter
+// now: nobody holds the lane, and a preparation also finds no record waiting.
+func (l *ownerLane) isExclusiveFreeLocked(writer laneWriter) bool {
+	return l.writer == nil && len(l.readers) == ownerLaneNoReaders &&
+		(writer == laneRecording || l.waitingRecords == ownerLaneNoWaitingRecords)
+}
+
+// countWaitingLocked adds delta to the waiting writers of kind writer. Call
+// with mu held.
+func (l *ownerLane) countWaitingLocked(writer laneWriter, delta int) {
+	l.waitingWriters += delta
+	if writer == laneRecording {
+		l.waitingRecords += delta
+	}
 }
 
 // isSharedFreeLocked reports whether a reader may enter now: no writer holds
@@ -100,26 +126,27 @@ func (l *ownerLane) describeLocked() (string, int) {
 	return ownerLaneNoHolder, len(l.readers)
 }
 
-// lock takes the lane exclusively for h.
-func (l *ownerLane) lock(ctx context.Context, h *laneHold) error {
+// lock takes the lane exclusively for h, a writer of kind writer.
+func (l *ownerLane) lock(ctx context.Context, h *laneHold, writer laneWriter) error {
 	l.mu.Lock()
-	if l.isExclusiveFreeLocked() {
+	if l.isExclusiveFreeLocked(writer) {
 		l.writer = h
 		l.mu.Unlock()
 		return nil
 	}
-	l.waitingWriters++
+	l.countWaitingLocked(writer, 1)
 	holder, readers := l.describeLocked()
 	h.log.Debug().Str(ownerLaneModeLogKey, laneExclusive.String()).Str(ownerLaneHolderLogKey, holder).
 		Int(ownerLaneReadersLogKey, readers).Msg(ownerLaneWaitLogMessage)
-	for !l.isExclusiveFreeLocked() {
+	for !l.isExclusiveFreeLocked(writer) {
 		wake := l.wake
 		l.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			l.mu.Lock()
-			l.waitingWriters--
-			// Readers held back by this writer's preference may now enter.
+			l.countWaitingLocked(writer, -1)
+			// Readers held back by this writer's preference, and preparations
+			// held back by this record, may now enter.
 			l.notifyLocked()
 			l.mu.Unlock()
 			return ctx.Err()
@@ -127,7 +154,7 @@ func (l *ownerLane) lock(ctx context.Context, h *laneHold) error {
 		}
 		l.mu.Lock()
 	}
-	l.waitingWriters--
+	l.countWaitingLocked(writer, -1)
 	l.writer = h
 	l.mu.Unlock()
 	return nil
@@ -228,9 +255,21 @@ type laneHold struct {
 	overlapped map[string]bool
 }
 
-// exclusive holds the lane exclusively. From shared it lets go first: an
-// upgrade in place would deadlock two readers that both want it.
+// exclusive holds the lane exclusively to prepare a publication.
 func (h *laneHold) exclusive(ctx context.Context) error {
+	return h.hold(ctx, lanePreparing)
+}
+
+// exclusiveForRecord holds the lane exclusively to record a publication, or
+// to write after its command, ahead of any preparation that waits.
+func (h *laneHold) exclusiveForRecord(ctx context.Context) error {
+	return h.hold(ctx, laneRecording)
+}
+
+// hold holds the lane exclusively as a writer of kind writer. From shared it
+// lets go first: an upgrade in place would deadlock two readers that both
+// want it.
+func (h *laneHold) hold(ctx context.Context, writer laneWriter) error {
 	if h == nil || h.mode == laneExclusive {
 		return nil
 	}
@@ -238,7 +277,7 @@ func (h *laneHold) exclusive(ctx context.Context) error {
 		h.lane.runlock(h)
 		h.mode = laneFree
 	}
-	if err := h.lane.lock(ctx, h); err != nil {
+	if err := h.lane.lock(ctx, h, writer); err != nil {
 		return err
 	}
 	h.mode = laneExclusive

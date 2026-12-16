@@ -28,22 +28,40 @@ const (
 	executorKeptCriticalFormat            = "%s: %s: %w"
 )
 
-// enterLane takes this task's owner lane in mode, where the run has lanes and
-// the package belongs to a group. A wait that ends with the task's context is
-// an ordinary cancellation.
+// enterLane takes this task's owner lane in mode to prepare and run its
+// publication, where the run has lanes and the package belongs to a group. A
+// wait that ends with the task's context is an ordinary cancellation.
 func (tc *taskCtx) enterLane(ctx context.Context, mode laneMode) error {
-	if tc.PublishLanes == nil || tc.PublishGroup == nil {
+	if !tc.openLane() {
 		return nil
 	}
-	owner := tc.PublishGroup(tc.rel)
-	if owner == "" {
-		return nil
-	}
-	tc.lane = tc.PublishLanes.open(owner, tc.t.pkg, tc.log)
 	if mode == laneShared {
 		return tc.lane.shared(ctx)
 	}
 	return tc.lane.exclusive(ctx)
+}
+
+// enterLaneForRecord takes this task's owner lane exclusively to record, ahead
+// of any publication that waits to prepare.
+func (tc *taskCtx) enterLaneForRecord(ctx context.Context) error {
+	if !tc.openLane() {
+		return nil
+	}
+	return tc.lane.exclusiveForRecord(ctx)
+}
+
+// openLane opens this task's hold on its owner's lane and reports whether
+// there is one: the run has lanes and the package belongs to a group.
+func (tc *taskCtx) openLane() bool {
+	if tc.PublishLanes == nil || tc.PublishGroup == nil {
+		return false
+	}
+	owner := tc.PublishGroup(tc.rel)
+	if owner == "" {
+		return false
+	}
+	tc.lane = tc.PublishLanes.open(owner, tc.t.pkg, tc.log)
+	return true
 }
 
 // resolvePreparingMode is how a publish task enters its lane: exclusively
@@ -75,7 +93,7 @@ func (tc *taskCtx) isLoginPending() bool {
 // that ran must still be written, and every holder it waits for is a command
 // that ends, interrupted or not.
 func (tc *taskCtx) holdLaneForWrites(ctx context.Context) {
-	if err := tc.lane.exclusive(context.WithoutCancel(ctx)); err != nil {
+	if err := tc.lane.exclusiveForRecord(context.WithoutCancel(ctx)); err != nil {
 		tc.log.Error().Err(err).Msg(executorLaneHoldFailureMessage)
 	}
 }
