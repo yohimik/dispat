@@ -123,6 +123,10 @@ type ChoreographyFrontier struct {
 	// terminal, not the executor's own, and eligible under the current node
 	// policy. It decides how often the node looks for new events.
 	openEligible int
+	// spread is this node's share of the ready queue; isHeadPinned keeps a
+	// task put back to be proposed next at the head for one selection.
+	spread       FrontierSelectionSpread
+	isHeadPinned bool
 }
 
 type CompiledChoreographyFrontierOptions struct {
@@ -268,6 +272,7 @@ func (f *ChoreographyFrontier) isOpenEligible(task *choreographyFrontierTask) bo
 // next unprepared one. Appending it to the tail made every node walk its whole
 // frontier, one refused proposal per poll, before its first claim.
 func (f *ChoreographyFrontier) requeueNext(name string) {
+	f.isHeadPinned = true
 	if f.head > frontierInitialReadyHead {
 		f.head--
 		f.ready[f.head] = name
@@ -408,6 +413,7 @@ func (f *ChoreographyFrontier) SelectReady() (ChoreographyReadyTask, bool, error
 		f.graphRootOID != frontierNoGraphRootOID && (!f.initialized || !f.started) {
 		return ChoreographyReadyTask{}, frontierSelectionMiss, nil
 	}
+	f.spreadHead()
 	for f.head < len(f.ready) {
 		name := f.ready[f.head]
 		f.head++

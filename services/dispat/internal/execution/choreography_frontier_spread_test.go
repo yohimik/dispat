@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+import (
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+func newSpreadFrontier(t testing.TB, node string, count int) *ChoreographyFrontier {
+	t.Helper()
+	binding := testReturnBinding()
+	tasks := make([]ChoreographyTaskSpec, 0, count)
+	for index := range count {
+		task := fmt.Sprintf("p%02d:build", index)
+		tasks = append(tasks, ChoreographyTaskSpec{Task: task, Kind: KindBuild,
+			Branch: FormatChoreographyTaskBranch(binding.Run, task), ReservationOID: strings.Repeat("a", 40),
+			Weight: 1, TemplateDigest: strings.Repeat("b", 64), EligibleNodes: []string{node},
+			Placement: PlacementWorker, Budget: ChoreographyBudgetBuild})
+	}
+	frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: binding, Node: node, Tasks: tasks})
+	require.NoError(t, err)
+	return frontier
+}
+
+func selectSpread(t *testing.T, frontier *ChoreographyFrontier) string {
+	t.Helper()
+	ready, ok, err := frontier.SelectReady()
+	require.NoError(t, err)
+	require.True(t, ok)
+	return ready.Spec.Task
+}
+
+// Two nodes of one membership that select from the same ready queue start at
+// different places in it, so their first proposals are different tasks.
+func TestFrontierSpreadGivesEachMemberItsOwnFirstTask(t *testing.T) {
+	const taskCount, members = 16, 3
+	seen := map[string]string{}
+	for rank := range members {
+		node := fmt.Sprintf("node-%d", rank)
+		frontier := newSpreadFrontier(t, node, taskCount)
+		frontier.SpreadSelection(NewFrontierSelectionSpread(rank, members))
+		first := selectSpread(t, frontier)
+		require.NotContains(t, seen, first, "%s and %s start on the same task", node, seen[first])
+		seen[first] = node
+	}
+	require.Equal(t, "p00:build", func() string {
+		for task, node := range seen {
+			if node == "node-0" {
+				return task
+			}
+		}
+		return ""
+	}(), "the first member keeps the head of the queue")
+}
+
+// Spreading reorders, it never drops or repeats: every ready task is selected
+// exactly once.
+func TestFrontierSpreadSelectsEveryReadyTaskOnce(t *testing.T) {
+	frontier := newSpreadFrontier(t, "node-1", 10)
+	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
+	selected := map[string]bool{}
+	for range 10 {
+		task := selectSpread(t, frontier)
+		require.False(t, selected[task], "%s selected twice", task)
+		selected[task] = true
+	}
+	_, ok, err := frontier.SelectReady()
+	require.NoError(t, err)
+	require.False(t, ok)
+}
+
+// A task the node was told to propose again next (a stale or not-ready
+// refusal) keeps the head: spreading never walks the node to another task.
+func TestFrontierSpreadKeepsATaskRequeuedNext(t *testing.T) {
+	frontier := newSpreadFrontier(t, "node-1", 8)
+	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
+	first := selectSpread(t, frontier)
+	require.NoError(t, frontier.RequeueStaleNext(first))
+	require.Equal(t, first, selectSpread(t, frontier))
+	second := selectSpread(t, frontier)
+	require.NotEqual(t, first, second)
+}
+
+// A share past settled entries finds the next task that is still ready.
+func TestFrontierSpreadSkipsTasksThatAreNoLongerReady(t *testing.T) {
+	frontier := newSpreadFrontier(t, "node-1", 8)
+	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
+	for _, task := range []string{"p04:build", "p05:build"} {
+		frontier.tasks[task].state = frontierPending
+	}
+	require.Equal(t, "p06:build", selectSpread(t, frontier))
+}
+
+func TestFrontierSelectionSpreadShares(t *testing.T) {
+	require.Equal(t, FrontierSelectionSpread{}, NewFrontierSelectionSpread(0, 1), "a single node has no share")
+	require.Equal(t, FrontierSelectionSpread{}, NewFrontierSelectionSpread(2, 2), "a rank outside the membership has no share")
+	require.Equal(t, FrontierSelectionSpread{Rank: 1, Count: 3}, NewFrontierSelectionSpread(1, 3))
+	late := NewFrontierSelectionSpreadForName("late-node")
+	require.Equal(t, late, NewFrontierSelectionSpreadForName("late-node"), "a late joiner's share is deterministic")
+	require.Equal(t, frontierSpreadHashShares, late.Count)
+}
+
+// BenchmarkFrontierSpreadCollisions counts how often nodes that select at the
+// same moment from the same signed ready queue pick the same task, the race
+// every node but one then loses at the first node. spread=off is every node
+// taking the head of the queue, the behaviour before spreading.
+func BenchmarkFrontierSpreadCollisions(b *testing.B) {
+	const taskCount = 64
+	for _, members := range []int{2, 4} {
+		for _, isSpread := range []bool{false, true} {
+			b.Run(fmt.Sprintf("nodes=%d/spread=%t", members, isSpread), func(b *testing.B) {
+				var collisions, rounds int
+				for range b.N {
+					frontiers := make([]*ChoreographyFrontier, members)
+					for rank := range members {
+						frontiers[rank] = newSpreadFrontier(b, fmt.Sprintf("node-%d", rank), taskCount)
+						if isSpread {
+							frontiers[rank].SpreadSelection(NewFrontierSelectionSpread(rank, members))
+						}
+					}
+					for {
+						chosen := map[string]bool{}
+						for _, frontier := range frontiers {
+							ready, ok, err := frontier.SelectReady()
+							if err != nil {
+								b.Fatal(err)
+							}
+							if !ok {
+								continue
+							}
+							if chosen[ready.Spec.Task] {
+								collisions++
+							}
+							chosen[ready.Spec.Task] = true
+						}
+						if len(chosen) == 0 {
+							break
+						}
+						rounds++
+						// The feed then tells every node which tasks were claimed;
+						// a lost race puts the loser's task back for its next pick.
+						for _, frontier := range frontiers {
+							for task := range chosen {
+								frontier.tasks[task].state = frontierPending
+							}
+						}
+					}
+				}
+				b.ReportMetric(float64(collisions)/float64(rounds), "same-task-proposals/round")
+			})
+		}
+	}
+}
