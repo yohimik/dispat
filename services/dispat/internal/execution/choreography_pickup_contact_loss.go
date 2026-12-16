@@ -106,6 +106,9 @@ func (b *FirstNodeBroker) MarkPickupContactLost(ctx context.Context,
 		return err
 	}
 	pickup.contactLost = choreographyPickupContactRecorded
+	b.log.Warn().Str(ChoreographyRunLogField, b.binding.Run).Str(ChoreographyTaskLogField, taskID).
+		Str(ChoreographyWorkerLogField, pickup.node).Str(ChoreographyPickupLogField, pickupID).
+		Msg(choreographyContactLostMessage)
 	task.claim, task.cancel, task.result, task.owner =
 		choreographyPickupContactNoIdentity, choreographyPickupContactNoIdentity,
 		choreographyPickupContactNoIdentity, choreographyPickupContactNoIdentity

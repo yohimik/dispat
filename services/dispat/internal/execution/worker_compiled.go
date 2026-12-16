@@ -307,6 +307,9 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	w.rememberReturnChannel(channel)
 	w.compiledRuns[notice.Run] = run
 	isInstalled = true
+	if !run.joining {
+		w.logRunJoined(run, compiledJoinSettled)
+	}
 	return compiledSelectionProgress, nil
 }
 
@@ -460,6 +463,7 @@ func (w *Worker) joinCompiledRun(ctx context.Context, run *workerCompiledRun) (b
 		return compiledNoSelectionProgress, err
 	}
 	run.joining, run.joinProposal = compiledJoinSettled, nil
+	w.logRunJoined(run, compiledJoinPending)
 	return compiledSelectionProgress, nil
 }
 
@@ -566,6 +570,9 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 			continue
 		}
 		run.pending[selected.Spec.Task] = pending
+		w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, selected.Spec.Task).
+			Int(ChoreographyAttemptLogField, selected.Attempt).Str(ChoreographyPickupLogField, pending.proposal.PickupID).
+			Msg(choreographyClaimProposedMessage)
 		settled, err := w.settleCompiledClaim(ctx, run, pending)
 		if err != nil {
 			return progress, err
@@ -605,6 +612,8 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 				return compiledClaimUnsettled, err
 			}
 			run.claimRefresh = refresh
+			w.Log.Warn().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
+				Msg(choreographyStaleRefreshMessage)
 			return compiledClaimNeedsRefresh, nil
 		} else if receipt.RefusalReason == ChoreographyRefusalCapacity {
 			resource := receipt.Budget
@@ -721,4 +730,12 @@ func verifyFetchedCompiledClaim(ctx context.Context, mailbox *GitMailbox,
 		return &Rejection{Reason: ReasonChain}
 	}
 	return nil
+}
+
+// logRunJoined is the choreographer's started line for one run: the node
+// line at process start cannot name a mode, because a node serves runs of
+// every mode the orchestrators choose.
+func (w *Worker) logRunJoined(run *workerCompiledRun, isLate bool) {
+	w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).
+		Str(ChoreographyModeLogField, run.bootstrap.Mode).Bool(choreographyJoinLateLogField, isLate).Msg(choreographyRunJoinedMessage)
 }

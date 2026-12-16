@@ -19,6 +19,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rs/zerolog"
+
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
@@ -365,6 +367,8 @@ type FirstNodeBrokerOptions struct {
 	OutcomePolicy             ChoreographyOutcomePolicyx
 	Persist                   ChoreographyPersistable
 	CancelResponseDuration    time.Duration
+	// Log receives the broker's decisions; the zero logger discards them.
+	Log zerolog.Logger
 }
 
 type indexedChoreographyTask struct {
@@ -598,6 +602,7 @@ func (b *FirstNodeBroker) DecideUnclaimedOffer(ctx context.Context,
 // then asks its Git backend to persist before issuing a receipt. Its mutex
 // serializes competing claims and decisions, not script execution.
 type FirstNodeBroker struct {
+	log                    zerolog.Logger
 	mu                     sync.Mutex
 	nativeInputLane        sync.RWMutex
 	binding                ChoreographyRunBinding
@@ -649,7 +654,7 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 		opts.Persist == nil || len(opts.Tasks) == choreographyBrokerNoTasks {
 		return nil, fmt.Errorf(choreographyBrokerIncompleteFirstNodeBrokerConfigurationError)
 	}
-	b := &FirstNodeBroker{binding: opts.Binding, graphRootOID: opts.GraphRootOID,
+	b := &FirstNodeBroker{log: opts.Log, binding: opts.Binding, graphRootOID: opts.GraphRootOID,
 		cancelResponseDuration: opts.CancelResponseDuration,
 		joinPolicy:             opts.JoinPolicy, templates: make(map[string]ChoreographyCompiledTemplate, len(opts.Templates)),
 		members: make(map[string]ChoreographyRuntimeNode), memberEpoch: make(map[string]string),
@@ -818,7 +823,12 @@ func (b *FirstNodeBroker) completeVirtual(first *indexedChoreographyTask) {
 
 // AcceptClaim is the same path for a remote choreographer and for first-node
 // local work. The caller chooses a task; the broker only checks eligibility.
-func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimProposal) (ChoreographyReceipt, error) {
+func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimProposal) (claimReceipt ChoreographyReceipt, claimErr error) {
+	defer func() {
+		if claimErr == nil {
+			b.logClaimDecision(p, claimReceipt)
+		}
+	}()
 	if err := p.validate(); err != nil {
 		return ChoreographyReceipt{}, err
 	}
@@ -1764,4 +1774,20 @@ func (b *FirstNodeBroker) StopClaims(ctx context.Context) (ChoreographyEventCurs
 func (b *FirstNodeBroker) ReadEvents(ctx context.Context, cursor ChoreographyEventCursor,
 	maxEvents int) (ChoreographyEventPage, error) {
 	return b.persist.ReadEvents(ctx, cursor, maxEvents)
+}
+
+// logClaimDecision is how the first node decided one exact proposal. An
+// error is returned to the caller instead, which reports it.
+func (b *FirstNodeBroker) logClaimDecision(p ChoreographyClaimProposal, receipt ChoreographyReceipt) {
+	if receipt.Accepted {
+		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
+			Int(ChoreographyAttemptLogField, p.Attempt).Str(ChoreographyWorkerLogField, p.Node).
+			Str(ChoreographyPickupLogField, p.PickupID).Msg(choreographyClaimAcceptedMessage)
+		return
+	}
+	if receipt.Refused {
+		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
+			Int(ChoreographyAttemptLogField, p.Attempt).Str(ChoreographyWorkerLogField, p.Node).
+			Str(ChoreographyReasonLogField, receipt.RefusalReason).Msg(choreographyClaimRefusedMessage)
+	}
 }

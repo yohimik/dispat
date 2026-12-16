@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -15,10 +16,11 @@ import (
 )
 
 const (
-	interpretedGraphMismatchError            = "execution: independently interpreted executable graph differs from signed bootstrap"
-	interpretedTaskMissingErrorFormat        = "execution: interpreted task %q has no independently derived executable template"
-	interpretedCommandUnsupportedErrorFormat = "execution: pinned command %q cannot be interpreted"
-	interpretedModeName                      = "interpretation"
+	interpretedGraphMismatchError             = "execution: independently interpreted executable graph differs from signed bootstrap"
+	interpretedTaskMissingErrorFormat         = "execution: interpreted task %q has no independently derived executable template"
+	interpretedCommandUnsupportedErrorFormat  = "execution: pinned command %q cannot be interpreted"
+	interpretedModeName                       = "interpretation"
+	interpretedGraphDigestMismatchErrorFormat = "%s: run %s derived graph digest %s, the signed bootstrap names %s (%s)"
 )
 
 type interpretedPlan struct {
@@ -41,8 +43,16 @@ type interpretedPlan struct {
 }
 
 func (a *App) interpretedRunPlanner(node string, signer *execution.Signer) execution.PrepareInterpretedRun {
-	return a.openInterpretedRun(node, signer, a.recomputeInterpretedPlan)
+	return a.openInterpretedRun(interpretedRunOpening{Node: node, Signer: signer,
+		Source: a.recomputeInterpretedPlan, IsMaterialized: interpretedPlanMaterialized})
 }
+
+// A peer derives the plan from a new private checkout; the first node's
+// picker uses the plan it already derived from the pinned materialization.
+const (
+	interpretedPlanMaterialized = true
+	interpretedPlanHeld         = false
+)
 
 // heldInterpretedPlan builds a run's interpreted plan from a plan this
 // process already holds rather than from a new private checkout.
@@ -57,10 +67,10 @@ type heldInterpretedPlan func(execution.InterpretedRunOptions) (*interpretedPlan
 // every digest is still compared with the signed carrier.
 func (a *App) heldInterpretedRunPlanner(node string, signer *execution.Signer,
 	held heldInterpretedPlan) execution.PrepareInterpretedRun {
-	return a.openInterpretedRun(node, signer, func(_ context.Context,
-		options execution.InterpretedRunOptions) (*interpretedPlan, error) {
-		return held(options)
-	})
+	return a.openInterpretedRun(interpretedRunOpening{Node: node, Signer: signer,
+		Source: func(_ context.Context, options execution.InterpretedRunOptions) (*interpretedPlan, error) {
+			return held(options)
+		}, IsMaterialized: interpretedPlanHeld})
 }
 
 // holdReleasePlan offers the first node's own release plan and compiled graph
@@ -113,10 +123,18 @@ func (a *App) recomputeInterpretedPlan(ctx context.Context,
 	}
 }
 
-func (a *App) openInterpretedRun(node string, signer *execution.Signer,
-	source interpretedPlanSource) execution.PrepareInterpretedRun {
+// interpretedRunOpening says where an interpreted run's plan comes from.
+type interpretedRunOpening struct {
+	Node           string
+	Signer         *execution.Signer
+	Source         interpretedPlanSource
+	IsMaterialized bool
+}
+
+func (a *App) openInterpretedRun(opening interpretedRunOpening) execution.PrepareInterpretedRun {
 	return func(ctx context.Context, options execution.InterpretedRunOptions) (_ *execution.InterpretedRun, err error) {
-		private, err := source(ctx, options)
+		started := time.Now()
+		private, err := opening.Source(ctx, options)
 		if err != nil {
 			return nil, err
 		}
@@ -125,8 +143,19 @@ func (a *App) openInterpretedRun(node string, signer *execution.Signer,
 				err = errors.Join(err, private.Close())
 			}
 		}()
-		return a.openInterpretedFrames(ctx, interpretedFrameOptions{
-			Run: options, Plan: private, Node: node, Signer: signer})
+		run, err := a.openInterpretedFrames(ctx, interpretedFrameOptions{
+			Run: options, Plan: private, Node: opening.Node, Signer: opening.Signer})
+		if err != nil {
+			return nil, err
+		}
+		binding := options.Bootstrap.ChoreographyRunBinding
+		a.log.Info().Str(execution.ChoreographyRunLogField, binding.Run).
+			Str(choreographyPlanDigestLogField, binding.PlanDigest).
+			Str(choreographyGraphDigestLogField, binding.GraphDigest).
+			Int(choreographyTasksLogField, len(run.Tasks)).
+			Bool(choreographyMaterializedLogField, opening.IsMaterialized).
+			Dur(execution.ChoreographyTookLogField, time.Since(started)).Msg(choreographyPlanDerivedMessage)
+		return run, nil
 	}
 }
 
@@ -147,8 +176,12 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 	if err != nil {
 		return nil, err
 	}
-	if digest != binding.GraphDigest || bootstrap.Mode != interpretedModeName {
+	if bootstrap.Mode != interpretedModeName {
 		return nil, fmt.Errorf(interpretedGraphMismatchError)
+	}
+	if digest != binding.GraphDigest {
+		return nil, fmt.Errorf(interpretedGraphDigestMismatchErrorFormat, interpretedGraphMismatchError,
+			binding.Run, digest, binding.GraphDigest, execution.CodeConfiguration)
 	}
 	if err := verifyRetainedChoreographyPolicy(retainedChoreographyPolicyOptions{
 		RecomputedTasks: private.Tasks, SignedTasks: run.Carrier.Tasks,

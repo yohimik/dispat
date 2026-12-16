@@ -18,6 +18,7 @@ package app
 import (
 	"context"
 
+	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -29,7 +30,8 @@ import (
 // The failure is a configuration one: a run that cannot name its plan cannot
 // dispatch a task anybody could verify, and §28.9 classes that with the other
 // settings no distributed run could be executed under.
-func (a *App) recordFixedPlan(ctx context.Context, computed *plan.Plan, opts ReleaseOptions) error {
+func (a *App) recordFixedPlan(ctx context.Context, computed *plan.Plan, opts ReleaseOptions,
+	mode public.DistributionMode) error {
 	if !a.cfg.Execution.IsDistributed() {
 		return nil
 	}
@@ -48,7 +50,8 @@ func (a *App) recordFixedPlan(ctx context.Context, computed *plan.Plan, opts Rel
 	// digest is the plan's name, and computing it twice would be two chances
 	// to name two different plans.
 	a.planDigest = digest
-	event := a.log.Info().Str("planDigest", digest)
+	event := a.log.Info().Str("planDigest", digest).
+		Str(execution.ChoreographyModeLogField, effectiveDistributionMode(mode))
 	if a.runID != "" {
 		// A release names the run beside the plan, because the two together
 		// are what an assignment is bound to. `status` fixes the same plan and

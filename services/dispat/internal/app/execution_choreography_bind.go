@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 )
@@ -39,6 +40,7 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 	// remote effect. The active run locator stays until exact reconciliation or
 	// a bound broker has durably stopped and sealed all accepted attempts.
 	a.choreographyRetained = choreographyRetainedRunState
+	initializationStarted := time.Now()
 	initialized, err := c.InitializeChoreographyTasks(ctx, execution.ChoreographyInitialization{
 		BootstrapOID: c.BootstrapOID, Tasks: opts.Tasks, Templates: opts.Templates,
 		PackagePolicies: opts.PackagePolicies, SemanticGraphDigest: opts.SemanticGraphDigest,
@@ -50,6 +52,7 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 	if err != nil {
 		return nil, taskInitializationFailure(err)
 	}
+	a.logChoreographyGraphInitialized(c, initialized.Tasks, time.Since(initializationStarted))
 	if err := c.RegisterCompiledChoreographyResults(initialized.Templates); err != nil {
 		return nil, err
 	}
@@ -122,6 +125,7 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 		ValidateJoinReport: c.CheckChoreographyJoinReport,
 		OutcomePolicy:      opts.OutcomePolicy, Persist: persist,
 		CancelResponseDuration: c.Timeouts.Cancel,
+		Log:                    a.log,
 	})
 	if err != nil {
 		return nil, err
@@ -139,5 +143,6 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 	if err := a.bindTaskReturnHandler(c, broker, opts.ReturnChannel); err != nil {
 		return nil, err
 	}
+	a.logChoreographyRunStarted(c)
 	return broker, nil
 }

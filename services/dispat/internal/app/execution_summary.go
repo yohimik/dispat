@@ -36,14 +36,15 @@ func (a *App) summarizeExecution(coordinator *execution.Coordinator, pl *plan.Pl
 		return
 	}
 	execution.RunSummary{
-		Run:         a.runID,
-		Local:       a.sender.Node,
-		Order:       pl.Order,
-		Tasks:       a.formatRecordedTasks(coordinator, results),
-		Prepared:    coordinator.PreparedRecords(),
-		Blocked:     formatBlockedTasks(pl, results),
-		Wall:        took,
-		Invocations: coordinator.GitInvocations(),
+		Run:              a.runID,
+		Local:            a.sender.Node,
+		Order:            pl.Order,
+		Tasks:            a.formatRecordedTasks(coordinator, results),
+		Prepared:         coordinator.PreparedRecords(),
+		Blocked:          formatBlockedTasks(pl, results),
+		Wall:             took,
+		Invocations:      coordinator.GitInvocations(),
+		DistributionMode: coordinator.Mode,
 	}.Summarize(a.log)
 }
 
@@ -58,7 +59,7 @@ func (a *App) summarizeExecution(coordinator *execution.Coordinator, pl *plan.Pl
 // inferred from a critical error somewhere else in the log.
 func (a *App) formatRecordedTasks(coordinator *execution.Coordinator,
 	results map[string]*release.Result) []execution.TaskRecord {
-	records := coordinator.TaskRecords()
+	records := a.formatSegmentedTasks(coordinator)
 	for index := range records {
 		record := &records[index]
 		if record.Stage != execution.StagePublish {
@@ -93,4 +94,14 @@ func formatBlockedTasks(pl *plan.Plan, results map[string]*release.Result) []exe
 		blocked = append(blocked, execution.BlockedTask{Package: name, Reason: result.BlockedBy})
 	}
 	return blocked
+}
+
+// formatSegmentedTasks names each task's hybrid partition beside its record.
+// Outside hybrid the map is empty and the records are unchanged.
+func (a *App) formatSegmentedTasks(coordinator *execution.Coordinator) []execution.TaskRecord {
+	records := coordinator.TaskRecords()
+	for index := range records {
+		records[index].Segment = a.choreographySegments[records[index].Task]
+	}
+	return records
 }

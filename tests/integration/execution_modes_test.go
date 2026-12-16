@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -1011,4 +1012,64 @@ func (f *executionModeFleet) writeEntryExecution(execution *models.ExecutionConf
 	require.NoError(f.t, json.Unmarshal(document, &cfg))
 	cfg.Execution = execution
 	f.entry.WriteConfigModel(cfg)
+}
+
+const executionModeLogField = "distributionMode"
+const executionSegmentLogField = "segment"
+
+// executionModeMessages collects, per message, the distribution mode each
+// event of that message named.
+func executionModeMessages(events []harness.Event) map[string][]string {
+	modes := map[string][]string{}
+	for _, event := range events {
+		message := event.Str("message")
+		if _, named := event[executionModeLogField]; named {
+			modes[message] = append(modes[message], event.Str(executionModeLogField))
+		}
+	}
+	return modes
+}
+
+// A distributed run says which mode it executed in: the fixed plan, the run
+// start, the summary and metrics lines, and the choreographer's line for the
+// run all name it, and in hybrid every task outcome names its segment.
+func TestExecutionModeIsReportedInPlanAndSummary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	for _, mode := range []string{"compilation", "interpretation", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			rig := newExecutionRig(t, func(cfg *models.File) {
+				cfg.Scripts["build"] = models.Script{executionRecordingScript}
+			}, pinPackages(map[string]*models.RunOnly{
+				"core": placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
+			}))
+			worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60)
+			result := rig.repo.StartReleaseEnv(rig.env(), "release", "--distribution-mode", mode,
+				"--return-endpoint", rig.returnURL).WaitForDiagnostic(interpretationReleaseWait, func() {})
+			served := worker.stop(t)
+			require.Equal(t, 0, result.Code, "stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
+			first := executionModeMessages(executionEvents(result))
+			for _, message := range []string{"plan fixed", "distributed run started",
+				"distributed execution summary", "execution metrics"} {
+				require.Equal(t, []string{mode}, first[message], "%s names the mode", message)
+			}
+			require.Equal(t, []string{mode}, executionModeMessages(executionEvents(served))["choreographer joined run"],
+				"the choreographer names the mode of the run it joined")
+			outcomes := 0
+			for _, event := range executionEvents(result) {
+				if event.Str("message") != "task outcome" || event.Str("task") == "" {
+					continue
+				}
+				outcomes++
+				if mode == "hybrid" {
+					require.Contains(t, []string{"compiled", "interpreted"}, event.Str(executionSegmentLogField),
+						"task %s names its hybrid segment", event.Str("task"))
+					continue
+				}
+				require.Empty(t, event.Str(executionSegmentLogField))
+			}
+			require.Positive(t, outcomes)
+		})
+	}
 }

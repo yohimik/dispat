@@ -108,6 +108,9 @@ type TaskRecord struct {
 	// Exports is how many values the task's scripts exported, which is what a
 	// consumer of the package reads back in its own environment.
 	Exports int
+	// Segment is the hybrid partition a task belonged to, empty in the other
+	// modes.
+	Segment string
 }
 
 // BlockedTask is one package this run did not attempt because something it
@@ -148,7 +151,12 @@ type RunSummary struct {
 	// number a speed-up without the comparison it demands.
 	Wall        time.Duration
 	Invocations uint64
+	// DistributionMode is the signed mode the run executed in.
+	DistributionMode string
 }
+
+// summaryNoSegment marks a task outside hybrid mode.
+const summaryNoSegment = ""
 
 // Summarize prints one line per task in plan order, the totals that tell the
 // outcomes apart, and what the run cost.
@@ -182,6 +190,9 @@ func (s RunSummary) Summarize(log zerolog.Logger) {
 		}
 		if line.Exports > 0 {
 			event = event.Int("exports", line.Exports)
+		}
+		if line.Segment != summaryNoSegment {
+			event = event.Str(ChoreographySegmentLogField, line.Segment)
 		}
 		event.Bool("here", isHere).Msg("task outcome")
 	}
@@ -289,7 +300,7 @@ func (s RunSummary) reportTotals(log zerolog.Logger, lines []summaryLine) {
 	}
 	log.Info().Str("run", s.Run).Int("tasks", len(lines)).Int("computed", computed).
 		Int("admitted", admitted).Int("published", published).Int("recorded", recorded).
-		Int("blocked", len(s.Blocked)).
+		Int("blocked", len(s.Blocked)).Str(ChoreographyModeLogField, s.DistributionMode).
 		Msg("distributed execution summary")
 }
 
@@ -318,7 +329,7 @@ func (s RunSummary) reportMetrics(log zerolog.Logger, lines []summaryLine) {
 	event := log.Info().Str("run", s.Run).Dur("wall", s.Wall).Dur("queue", queued).
 		Dur("execution", ran).Int("files", files).Int64("bytes", bytes).
 		Int("delegated", delegated).Int("local", len(lines)-delegated).
-		Int("packages", len(executions))
+		Int("packages", len(executions)).Str(ChoreographyModeLogField, s.DistributionMode)
 	if s.Invocations > 0 {
 		event = event.Uint64("gitInvocations", s.Invocations)
 	}

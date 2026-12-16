@@ -192,6 +192,13 @@ func (a *App) newReleaseChoreographyBindingCache(options releaseChoreographyBind
 			return execution.ChoreographyTaskBindings{}, err
 		}
 		if spec.ExecutorOwned {
+			if spec.HybridSegment == execution.HybridInterpretedSegmentName {
+				c.Log.Debug().Str(execution.ChoreographyRunLogField, c.Run).
+					Str(execution.ChoreographyTaskLogField, taskID).
+					Str(execution.ChoreographySegmentLogField, spec.HybridSegment).
+					Int(choreographyPrerequisitesLogField, len(state.PredecessorTaskOIDs)).
+					Msg(choreographyFirstOnlyEffectMessage)
+			}
 			return c.ResolveLocalChoreographyBindings(ctx, node, request, state)
 		}
 		return c.ResolveChoreographyBindings(ctx, execution.ChoreographyBindingResolution{

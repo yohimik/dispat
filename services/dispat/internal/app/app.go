@@ -110,6 +110,8 @@ type App struct {
 	localSlotRunID       string
 	choreographyRetained bool
 	choreographyBound    bool
+	// choreographySegments is each task's hybrid partition, for the summary.
+	choreographySegments map[string]string
 	coordinatorCloseErr  error
 	// isCoordinatorClosed records that the coordinator's refs were closed, so
 	// the deferred close that guards every early return of a run does nothing
@@ -318,7 +320,7 @@ func (a *App) selectedPlan(ctx context.Context, opts ReleaseOptions) (*plan.Plan
 	// The plan both commands work from is settled here, selection included, so
 	// this is where a distributed run fixes it and says which one it is. With
 	// no worker links nothing is computed and nothing is written.
-	if err := a.recordFixedPlan(ctx, pl, opts); err != nil {
+	if err := a.recordFixedPlan(ctx, pl, opts, opts.DistributionMode); err != nil {
 		return nil, err
 	}
 	return pl, nil

@@ -192,7 +192,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	var pinnedSources *execution.PinnedRunSources
 	var pinnedInputs *execution.PinnedRunInputs
 	if a.cfg.Execution.IsDistributed() {
-		if err := a.recordFixedPlan(ctx, pl, ReleaseOptions{}); err != nil {
+		if err := a.recordFixedPlan(ctx, pl, ReleaseOptions{}, opts.DistributionMode); err != nil {
 			return err
 		}
 		if err := a.finishPlanningRefs(ctx, planningRefs); err != nil {

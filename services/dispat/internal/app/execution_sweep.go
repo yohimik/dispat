@@ -279,13 +279,14 @@ func (a *App) finishSweepDispatch(ctx context.Context, coordinator *execution.Co
 		a.log.Warn().Str("run", a.runID).Msg("run outputs not merged: the sweep was interrupted")
 	}
 	execution.RunSummary{
-		Run:         a.runID,
-		Local:       a.sender.Node,
-		Order:       pl.Order,
-		Tasks:       coordinator.TaskRecords(),
-		Blocked:     formatSkippedTasks(rep.SkippedBy),
-		Wall:        time.Since(started),
-		Invocations: coordinator.GitInvocations(),
+		Run:              a.runID,
+		Local:            a.sender.Node,
+		Order:            pl.Order,
+		Tasks:            a.formatSegmentedTasks(coordinator),
+		Blocked:          formatSkippedTasks(rep.SkippedBy),
+		Wall:             time.Since(started),
+		Invocations:      coordinator.GitInvocations(),
+		DistributionMode: coordinator.Mode,
 	}.Summarize(a.log)
 	return mergeErr
 }

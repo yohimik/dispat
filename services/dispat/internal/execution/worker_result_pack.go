@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 )
 
 const (
@@ -15,6 +16,7 @@ const (
 	workerResultPackStatErrorFormat         = "execution: prepared result pack is unavailable: %w"
 	workerResultPackSizeError               = "execution: prepared result pack differs from its bounded export"
 	workerResultPackIndexErrorFormat        = "execution: prepared result pack could not be indexed: %w"
+	workerResultPackNoFiles                 = 0
 )
 
 type workerResultPack struct {
@@ -29,10 +31,22 @@ func (w *Worker) publishPreparedResult(ctx context.Context, pack workerResultPac
 	if pack.Result.PendingOID == workerReturnNoIdentity {
 		return nil
 	}
+	started := time.Now()
 	if err := w.indexPreparedResultPack(ctx, pack); err != nil {
 		return err
 	}
-	return w.pushPickupRef(ctx, workerPickupRef{Branch: pack.Result.OutcomeBranch, OID: pack.OID})
+	if err := w.pushPickupRef(ctx, workerPickupRef{Branch: pack.Result.OutcomeBranch, OID: pack.OID}); err != nil {
+		return err
+	}
+	files := workerResultPackNoFiles
+	if pack.Result.Outputs != nil {
+		files = pack.Result.Outputs.Files
+	}
+	w.Log.Debug().Str(ChoreographyRunLogField, pack.Result.Run).Str(ChoreographyTaskLogField, pack.Result.Task).
+		Str(ChoreographyPickupLogField, pack.Result.PickupID).Int(ChoreographyFilesLogField, files).
+		Int64(ChoreographyBytesLogField, pack.ExportedBytes).Dur(ChoreographyTookLogField, time.Since(started)).
+		Msg(choreographyResultPackedMessage)
+	return nil
 }
 
 func (w *Worker) indexPreparedResultPack(ctx context.Context, pack workerResultPack) error {

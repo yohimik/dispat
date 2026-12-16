@@ -159,3 +159,23 @@ func decodeSummaryLines(t *testing.T, printed string) []map[string]any {
 	}
 	return lines
 }
+
+// The summary names the mode the run executed in, and a hybrid task line
+// names the segment its descriptor fixed.
+func TestTheSummaryNamesTheModeAndTheHybridSegment(t *testing.T) {
+	var out bytes.Buffer
+	RunSummary{Run: "run-1", Local: "here", Order: []string{"core"}, DistributionMode: "hybrid",
+		Tasks: []TaskRecord{
+			{Package: "core", Stage: StageBuild, Task: "core:build", Node: "build-a", Attempt: 1,
+				Computation: ComputationCompleted, Outputs: OutputsNone, Publication: PublicationNone,
+				Recording: RecordingNone, Segment: HybridCompiledSegmentName},
+			{Package: "core", Stage: StagePublish, Task: "core:publish", Node: "here", Attempt: 1,
+				Computation: ComputationCompleted, Outputs: OutputsNone, Publication: PublicationSucceeded,
+				Recording: RecordingRecorded, Segment: HybridInterpretedSegmentName},
+		}}.Summarize(zerolog.New(&out))
+	text := out.String()
+	require.Contains(t, text, `"segment":"compiled"`)
+	require.Contains(t, text, `"segment":"interpreted"`)
+	require.Equal(t, 2, strings.Count(text, `"distributionMode":"hybrid"`),
+		"the summary and the metrics line name the mode once each")
+}
