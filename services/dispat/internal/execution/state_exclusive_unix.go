@@ -10,16 +10,19 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+
+	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
 // holdNodeStateExclusive takes the operating-system lock beside worker.lock
 // and keeps it until the answered file is closed. The kernel arbitrates it and
 // drops it when the process ends, so two processes of this version never both
 // hold one folder and neither has to wait for the other to write its claim.
-// The file is opened close-on-exec, so a task command this node starts cannot
-// inherit the lock and keep it after the node is gone.
+// fsx.OpenLockFile asks for close-on-exec in the open itself, which the TinyGo
+// build does not add to an ordinary open: without it a task command this node
+// starts would inherit the lock and keep the folder after the node is gone.
 func holdNodeStateExclusive(path string) (*os.File, error) {
-	file, err := os.OpenFile(path+stateExclusiveLockSuffix, os.O_CREATE|os.O_RDWR, stateLockFileMode)
+	file, err := fsx.OpenLockFile(path+stateExclusiveLockSuffix, stateLockFileMode)
 	if err != nil {
 		return nil, fmt.Errorf(nodeStateExclusiveOpenErrorFormat, path, err)
 	}
