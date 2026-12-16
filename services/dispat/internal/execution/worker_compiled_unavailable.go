@@ -26,6 +26,7 @@ const (
 // proposed, an uncertain reply keeps that exact proposal until lookup proves
 // its result. No task lease or Result is synthesized for a failed graph read.
 type workerCompiledUnavailable struct {
+	notice       string
 	bootstrapOID string
 	rootOID      string
 	failures     int
@@ -52,7 +53,7 @@ func (w *Worker) compiledUnavailableState(notice SlotNotice) (*workerCompiledUna
 	}
 	state := w.compiledUnavailable[notice.Run]
 	if state == nil {
-		state = &workerCompiledUnavailable{bootstrapOID: notice.BootstrapOID,
+		state = &workerCompiledUnavailable{notice: notice.Branch, bootstrapOID: notice.BootstrapOID,
 			rootOID: notice.GraphRootOID}
 		w.compiledUnavailable[notice.Run] = state
 	}
@@ -197,4 +198,17 @@ func (w *Worker) settleCompiledUnavailableDrain(ctx context.Context,
 	state.channel = nil
 	state.proposal = nil
 	return compiledGraphDrainProgress, nil
+}
+
+// forgetVanishedNotices drops a drained run's record once its signed notice
+// is gone from the mailbox: nothing can offer that run to this node again,
+// so the record would otherwise stay for the life of the process. A record
+// whose drain is still unsettled is kept, because its exact proposal has to
+// be reconciled.
+func (w *Worker) forgetVanishedNotices(branches []string) {
+	for run, state := range w.compiledUnavailable {
+		if state.drained && slices.Contains(branches, state.notice) {
+			delete(w.compiledUnavailable, run)
+		}
+	}
 }

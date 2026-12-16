@@ -6,6 +6,7 @@ package execution
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -13,6 +14,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 func TestSealedCompiledRunRetiresOnlyAfterLocalClaimAndProposalSettle(t *testing.T) {
@@ -117,4 +120,59 @@ func TestFirstNodePickerRemovesInterpretationCheckoutAfterSettlementTimeout(t *t
 	require.ErrorContains(t, err, compiledLocalPickerSettlementTimeoutError)
 	require.Equal(t, 1, closed)
 	require.Nil(t, fixture.run.interpreted)
+}
+
+// A long-lived choreographer keeps no per-run bookkeeping for runs it has
+// retired, however many it has served.
+func TestRetiredRunsLeaveNoUnavailableOrParkedEntries(t *testing.T) {
+	const retiredRunCount = 5
+	worker, _ := newWorkerFixture(t, "unused", ChainTip{}, validProbe("unused"))
+	worker.compiledRuns = make(map[string]*workerCompiledRun)
+	worker.returnChannels = make(map[string]*workerReturnChannel)
+	worker.compiledUnavailable = make(map[string]*workerCompiledUnavailable)
+	worker.parkedReturn = make(map[string]*parkedReturnRun)
+	for index := range retiredRunCount {
+		fixture := newCompiledRefreshFixtureForRun(t, fmt.Sprintf("run-%d", index))
+		run := fixture.run
+		run.frontier.sealed = true
+		worker.compiledRuns[run.binding.Run] = run
+		worker.returnChannels[run.binding.Run] = run.channel
+		worker.compiledUnavailable[run.binding.Run] = &workerCompiledUnavailable{drained: true}
+		worker.parkedReturn[run.binding.Run] = &parkedReturnRun{entries: map[string]*parkedReturnClaim{}}
+		retired, err := worker.retireSealedCompiledRun(t.Context(), run)
+		require.NoError(t, err)
+		require.True(t, retired)
+	}
+	require.Empty(t, worker.compiledRuns)
+	require.Empty(t, worker.compiledUnavailable)
+	require.Empty(t, worker.parkedReturn)
+}
+
+// A drained run's record goes when the mailbox poll finds its signed notice
+// gone. A record whose drain proposal is still unsettled stays.
+func TestVanishedNoticeForgetsOnlyDrainedUnavailableRuns(t *testing.T) {
+	f := newMailboxFixture(t)
+	ctx := t.Context()
+	drained, pending := "dispat-slot-drained", "dispat-slot-pending"
+	drainedOID, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(drained)})
+	require.NoError(t, err)
+	pendingOID, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(pending)})
+	require.NoError(t, err)
+	require.NoError(t, f.git.PushCreateAtomic(ctx, f.endpoint, []gitx.CreateRef{
+		{Branch: drained, OID: drainedOID}, {Branch: pending, OID: pendingOID}}))
+	worker, _ := newWorkerFixture(t, "unused", ChainTip{}, validProbe("unused"))
+	worker.compiledUnavailable = map[string]*workerCompiledUnavailable{
+		"drained-run": {notice: drained, drained: true},
+		"pending-run": {notice: pending, proposal: &ChoreographyDrainProposal{}},
+	}
+	f.mailbox.onVanished = worker.forgetVanishedNotices
+	_, err = f.mailbox.ObserveManyExact(ctx, []string{drained, pending})
+	require.NoError(t, err)
+	_, err = f.git.DeleteRemoteBranchesLease(ctx, f.endpoint, []gitx.BranchLease{
+		{Branch: drained, ExpectedOld: drainedOID}, {Branch: pending, ExpectedOld: pendingOID}})
+	require.NoError(t, err)
+	_, err = f.mailbox.ObserveManyExact(ctx, []string{drained, pending})
+	require.NoError(t, err)
+	require.NotContains(t, worker.compiledUnavailable, "drained-run")
+	require.Contains(t, worker.compiledUnavailable, "pending-run")
 }

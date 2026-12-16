@@ -234,6 +234,9 @@ type workerReturnx interface {
 // somebody.
 func (w *Worker) Serve(ctx context.Context) string {
 	w.slots = make(chan struct{}, max(w.Report.Capacity, workerRuntimeMinimumSlotCapacity))
+	if mailbox, ok := w.Mailbox.(*GitMailbox); ok {
+		mailbox.onVanished = w.forgetVanishedNotices
+	}
 	cleanTaskDirectory := w.NodeSlots == nil
 	if w.NodeSlots != nil {
 		recoverCtx, stopRecover := context.WithTimeout(ctx, w.resolvePollTimeout())

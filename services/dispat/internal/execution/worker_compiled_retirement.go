@@ -95,6 +95,11 @@ func (w *Worker) retireSealedCompiledRun(ctx context.Context, run *workerCompile
 	delete(w.returnChannels, run.binding.Run)
 	w.returnMu.Unlock()
 	delete(w.compiledRuns, run.binding.Run)
+	if unavailable := w.compiledUnavailable[run.binding.Run]; unavailable != nil && unavailable.channel != nil {
+		unavailable.channel.client.Close()
+	}
+	delete(w.compiledUnavailable, run.binding.Run)
+	delete(w.parkedReturn, run.binding.Run)
 	run.channel.client.Close()
 	w.closeRetiredInterpretedRun(run)
 	return compiledSelectionProgress, nil

@@ -104,6 +104,10 @@ type GitMailbox struct {
 	fetchSize int
 	documents mailboxObjectCache[mailboxDocumentKey, mailboxSignedDocument]
 	trees     mailboxObjectCache[string, transportTree]
+
+	// onVanished hears the branches a poll found gone. Only a serving node
+	// sets it, before its poll starts, and only its poll goroutine observes.
+	onVanished func([]string)
 }
 
 // maxChainDepth bounds how far below a fetched ref's tip an object may sit
@@ -873,6 +877,9 @@ func isBranchListed(pattern, branch string) bool {
 func (m *GitMailbox) dropVanished(ctx context.Context, vanished []string) {
 	if len(vanished) == 0 {
 		return
+	}
+	if m.onVanished != nil {
+		m.onVanished(vanished)
 	}
 	if err := m.deleteLocalRefs(ctx, vanished); err != nil {
 		m.log.Debug().Err(err).Int("branches", len(vanished)).
