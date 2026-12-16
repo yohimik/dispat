@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 const (
@@ -158,8 +159,11 @@ func (w *Worker) restoreUnproposedSelection(run *workerCompiledRun, task string,
 		return fmt.Errorf(compiledSelectionQuarantineErrorFormat, run.binding.Run, task, cause)
 	}
 	if isCompiledSelectionRetryable(cause) {
-		w.Log.Warn().Err(cause).Str(compiledSelectionRunLogField, run.binding.Run).
-			Str(compiledSelectionTaskLogField, task).Msg(compiledSelectionRetryMessage)
+		if isLogged, suppressed := run.selectionWarnings.admit(task, cause.Error(), time.Now()); isLogged {
+			w.Log.Warn().Err(cause).Str(compiledSelectionRunLogField, run.binding.Run).
+				Str(compiledSelectionTaskLogField, task).Int(workerSuppressedRepeatsLogField, suppressed).
+				Msg(compiledSelectionRetryMessage)
+		}
 		return nil
 	}
 	return cause

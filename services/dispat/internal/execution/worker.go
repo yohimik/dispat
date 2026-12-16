@@ -203,6 +203,9 @@ type Worker struct {
 	// signed wake can make that unchanged slot visible again.
 	slotForTask  map[string]string
 	compiledRuns map[string]*workerCompiledRun
+	// heldCapacityWarnings rate-limits the held node capacity warning, per
+	// held lease.
+	heldCapacityWarnings repeatedWarnings
 	// feedWaits are the held event requests in flight, by run. Only the
 	// poll goroutine reads or changes the map.
 	feedWaits map[string]*workerFeedWait

@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -22,6 +23,32 @@ import (
 // says so at warn level, naming the held run, its task, its mailbox and what
 // the operator can verify. The node's own live runs' leases say nothing.
 func TestWarnHeldNodeCapacityNamesTheRecoveredLease(t *testing.T) {
+	worker, out := newHeldCapacityWorker(t)
+	binding := ChoreographyRunBinding{Run: "earlier"}
+	warned := worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned)
+	again := worker.warnHeldNodeCapacity(t.Context(), warned)
+	require.True(t, warned)
+	assert.True(t, again)
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	require.Len(t, lines, 1, "one warning per selection pass")
+	var event map[string]any
+	require.NoError(t, json.Unmarshal([]byte(lines[0]), &event))
+	assert.Equal(t, "warn", event["level"])
+	assert.Equal(t, "earlier", event[compiledClaimLogHeldRunField])
+	assert.Equal(t, "p4:run", event[compiledClaimLogHeldTaskField])
+	assert.Equal(t, "file:///gone/origin.git", event[compiledClaimLogHeldLedgerField])
+	assert.Equal(t, compiledClaimHeldCapacityVerify, event[compiledClaimLogVerifyField])
+	out.Reset()
+	worker.compiledRuns[binding.Run] = &workerCompiledRun{}
+	assert.False(t, worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned),
+		"a lease of a run this process serves is ordinary saturation")
+	assert.Empty(t, out.String())
+}
+
+// newHeldCapacityWorker is a node whose only slot is held by a lease an
+// earlier run left, logging into the answered buffer.
+func newHeldCapacityWorker(t *testing.T) (*Worker, *bytes.Buffer) {
+	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, 0o700))
 	authority, err := OpenNodeSlotAuthority(t.Context(), root, "node", 1)
@@ -38,28 +65,26 @@ func TestWarnHeldNodeCapacityNamesTheRecoveredLease(t *testing.T) {
 			ProposalDigest:    strings.Repeat("d", 64), Node: "node"}})
 	require.NoError(t, err)
 	require.True(t, acquired)
-	var out bytes.Buffer
-	worker := &Worker{Node: "node", NodeSlots: authority, Log: zerolog.New(&out),
-		compiledRuns: map[string]*workerCompiledRun{}}
+	out := &bytes.Buffer{}
+	return &Worker{Node: "node", NodeSlots: authority, Log: zerolog.New(out),
+		compiledRuns: map[string]*workerCompiledRun{}}, out
+}
 
-	warned := worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned)
-	again := worker.warnHeldNodeCapacity(t.Context(), warned)
-
-	require.True(t, warned)
-	assert.True(t, again)
-	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	require.Len(t, lines, 1, "one warning per selection pass")
-	var event map[string]any
-	require.NoError(t, json.Unmarshal([]byte(lines[0]), &event))
-	assert.Equal(t, "warn", event["level"])
-	assert.Equal(t, "earlier", event[compiledClaimLogHeldRunField])
-	assert.Equal(t, "p4:run", event[compiledClaimLogHeldTaskField])
-	assert.Equal(t, "file:///gone/origin.git", event[compiledClaimLogHeldLedgerField])
-	assert.Equal(t, compiledClaimHeldCapacityVerify, event[compiledClaimLogVerifyField])
+// TestHeldNodeCapacityWarnsOnceAcrossPassesAndLogsAnUnreadableJournal: a
+// lease that stays held is one warning across selection passes, and a
+// journal that cannot be read is said at debug instead of dropped.
+func TestHeldNodeCapacityWarnsOnceAcrossPassesAndLogsAnUnreadableJournal(t *testing.T) {
+	worker, out := newHeldCapacityWorker(t)
+	for range repeatedWarningTestPolls {
+		require.True(t, worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned),
+			"every pass still knows the capacity is held")
+	}
+	assert.Equal(t, 1, strings.Count(out.String(), compiledClaimHeldCapacityMessage), out.String())
 
 	out.Reset()
-	worker.compiledRuns[binding.Run] = &workerCompiledRun{}
-	assert.False(t, worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned),
-		"a lease of a run this process serves is ordinary saturation")
-	assert.Empty(t, out.String())
+	worker.Log = zerolog.New(out).Level(zerolog.DebugLevel)
+	require.NoError(t, os.Remove(filepath.Join(worker.NodeSlots.dir, "slots.json")))
+	worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned)
+	assert.Contains(t, out.String(), compiledClaimHeldUnreadableMessage)
+	assert.Contains(t, out.String(), `"level":"debug"`)
 }

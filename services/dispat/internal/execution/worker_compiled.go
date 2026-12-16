@@ -40,23 +40,26 @@ const (
 )
 
 type workerCompiledRun struct {
-	binding         ChoreographyRunBinding
-	bootstrapOID    string
-	rootOID         string
-	bootstrap       RunBootstrap
-	carrier         ChoreographyGraphCarrier
-	channel         *workerReturnChannel
-	member          ChoreographyRuntimeNode
-	membershipEpoch string
-	frontier        *ChoreographyFrontier
-	templates       map[string]ChoreographyCompiledTemplate
-	pending         map[string]*workerCompiledClaim
-	parked          map[string]compiledParkedCapacity
-	joinProposal    *ChoreographyJoinProposal
-	joining         bool
-	retainedFeed    *RetainedChoreographyFeed
-	interpreted     *InterpretedRun
-	claimRefresh    *compiledClaimRefresh
+	// selectionWarnings rate-limits the warning of a selected task that
+	// could not be proposed yet, per task and cause.
+	selectionWarnings repeatedWarnings
+	binding           ChoreographyRunBinding
+	bootstrapOID      string
+	rootOID           string
+	bootstrap         RunBootstrap
+	carrier           ChoreographyGraphCarrier
+	channel           *workerReturnChannel
+	member            ChoreographyRuntimeNode
+	membershipEpoch   string
+	frontier          *ChoreographyFrontier
+	templates         map[string]ChoreographyCompiledTemplate
+	pending           map[string]*workerCompiledClaim
+	parked            map[string]compiledParkedCapacity
+	joinProposal      *ChoreographyJoinProposal
+	joining           bool
+	retainedFeed      *RetainedChoreographyFeed
+	interpreted       *InterpretedRun
+	claimRefresh      *compiledClaimRefresh
 	// isQuarantined stops selection after this node's independent derivation
 	// disagreed with the signed graph. Events still apply, so the run retires.
 	isQuarantined   bool

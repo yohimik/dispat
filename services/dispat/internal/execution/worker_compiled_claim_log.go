@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
@@ -25,6 +26,7 @@ const (
 	compiledClaimHeldCapacityMessage = "claim not proposed: recovered node capacity is still held by an unsettled task of an earlier run"
 	compiledClaimHeldCapacityVerify  = "the held run's signed finality is unreadable from its mailbox; " +
 		"confirm no process or script of that task is still running on this host, then follow the stale node-slot recovery in the distributed execution guide"
+	compiledClaimHeldUnreadableMessage = "the node-slot journal could not be read to name the leases holding this node's capacity"
 	compiledClaimHeldCapacityWarned    = true
 	compiledClaimHeldCapacityNotWarned = false
 )
@@ -55,18 +57,26 @@ func (w *Worker) logCompiledClaimRefusal(run *workerCompiledRun, receipt Choreog
 // are held by leases of runs this process does not serve. Those are leases
 // recovered at start whose settlement could not be read: they stay charged
 // on purpose (an uncertain pickup keeps its charge), so the operator is the
-// one who can resolve them. It warns once per selection pass and answers
-// whether it did.
+// one who can resolve them. It looks once per selection pass and answers
+// whether it did; a lease that stays held is warned about again only after
+// workerRepeatedWarningInterval, with the count of the passes left out.
 func (w *Worker) warnHeldNodeCapacity(ctx context.Context, warned bool) bool {
 	if warned || w.NodeSlots == nil {
 		return warned
 	}
 	held, err := w.NodeSlots.Held(ctx)
 	if err != nil {
+		w.Log.Debug().Err(err).Msg(compiledClaimHeldUnreadableMessage)
 		return warned
 	}
+	now := time.Now()
 	for _, lease := range held {
 		if w.compiledRuns[lease.Intent.Run] != nil {
+			continue
+		}
+		warned = compiledClaimHeldCapacityWarned
+		isLogged, suppressed := w.heldCapacityWarnings.admit(lease.ID, compiledClaimHeldCapacityMessage, now)
+		if !isLogged {
 			continue
 		}
 		event := w.Log.Warn().Str(compiledClaimLogHeldRunField, lease.Intent.Run).
@@ -77,8 +87,8 @@ func (w *Worker) warnHeldNodeCapacity(ctx context.Context, warned bool) bool {
 		} else if lease.Intent.NativeRecovery != nil {
 			event = event.Str(compiledClaimLogHeldLedgerField, gitx.RedactURL(lease.Intent.NativeRecovery.CanonicalEndpoint))
 		}
-		event.Str(compiledClaimLogVerifyField, compiledClaimHeldCapacityVerify).Msg(compiledClaimHeldCapacityMessage)
-		warned = compiledClaimHeldCapacityWarned
+		event.Str(compiledClaimLogVerifyField, compiledClaimHeldCapacityVerify).
+			Int(workerSuppressedRepeatsLogField, suppressed).Msg(compiledClaimHeldCapacityMessage)
 	}
 	return warned
 }
