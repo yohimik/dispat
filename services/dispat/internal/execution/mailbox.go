@@ -1019,6 +1019,17 @@ func (m *GitMailbox) fetchRefs(ctx context.Context, branches []string) error {
 	return err
 }
 
+// fetchRefBatches fetches every branch in as few fetches as the transport's
+// batch limit allows.
+func (m *GitMailbox) fetchRefBatches(ctx context.Context, branches []string) error {
+	for batch := range slices.Chunk(branches, gitx.MaxTransportBatch) {
+		if err := m.fetchRefs(ctx, batch); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // deleteLocalRefs gives fetched branches back to the transport namespace, one
 // writer of it at a time, and forgets them. A ref another mailbox of the same
 // store still holds is left for that mailbox, which deletes it when it gives

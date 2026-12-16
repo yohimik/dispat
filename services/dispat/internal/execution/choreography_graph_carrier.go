@@ -279,15 +279,25 @@ func (m *GitMailbox) ReadChoreographyGraphCarrier(ctx context.Context,
 		if err != nil {
 			return ChoreographyGraphCarrier{}, graphCarrierMissingIdentity, err
 		}
+		branches := make([]string, 0, len(heads))
+		for _, head := range heads {
+			if expected[head.Name].Task == graphCarrierMissingIdentity {
+				return ChoreographyGraphCarrier{}, graphCarrierMissingIdentity, fmt.Errorf(graphRootAdditionalTaskRefErrorFormat, head.Name)
+			}
+			branches = append(branches, head.Name)
+		}
+		// One fetch per transport batch for every listed task ref, instead of
+		// a listing and a fetch per ref. A ref only advances by descent, so
+		// each listed tip below is in the fetched history.
+		if err := m.fetchRefBatches(ctx, branches); err != nil {
+			return ChoreographyGraphCarrier{}, graphCarrierMissingIdentity, err
+		}
 		coherent := graphCarrierReadCoherent
 		for _, head := range heads {
 			task := expected[head.Name]
-			if task.Task == graphCarrierMissingIdentity {
-				return ChoreographyGraphCarrier{}, graphCarrierMissingIdentity, fmt.Errorf(graphRootAdditionalTaskRefErrorFormat, head.Name)
-			}
-			root, err := m.ReadChoreographyTaskRoot(ctx, ChoreographyTaskRootQuery{
+			root, err := m.verifyFetchedChoreographyTaskRoot(ctx, ChoreographyTaskRootQuery{
 				Binding: binding, Task: task.Task, Kind: task.Kind, BootstrapOID: bootstrapOID,
-				MaxAttempts: task.EffectiveMaxAttempts()})
+				MaxAttempts: task.EffectiveMaxAttempts()}, head.OID)
 			if err != nil {
 				return ChoreographyGraphCarrier{}, graphCarrierMissingIdentity, err
 			}

@@ -30,8 +30,7 @@ type ChoreographyTaskRootQuery struct {
 // This is a one-time O(history) read, not a scan on each ready selection.
 func (m *GitMailbox) ReadChoreographyTaskRoot(ctx context.Context,
 	query ChoreographyTaskRootQuery) (string, error) {
-	if m == nil || !query.Binding.valid() || query.Task == choreographyAbsentTaskRootIdentity ||
-		query.Kind == choreographyAbsentTaskRootIdentity || query.BootstrapOID == choreographyAbsentTaskRootIdentity {
+	if m == nil || !query.isValid() {
 		return choreographyAbsentTaskRootIdentity, fmt.Errorf(choreographyTaskRootQueryErrorMessage)
 	}
 	branch := FormatChoreographyTaskBranch(query.Binding.Run, query.Task)
@@ -45,6 +44,24 @@ func (m *GitMailbox) ReadChoreographyTaskRoot(ctx context.Context,
 	if err := m.fetchRefs(ctx, []string{branch}); err != nil {
 		return choreographyAbsentTaskRootIdentity, err
 	}
+	return m.verifyFetchedChoreographyTaskRoot(ctx, query, tip)
+}
+
+func (query ChoreographyTaskRootQuery) isValid() bool {
+	return query.Binding.valid() && query.Task != choreographyAbsentTaskRootIdentity &&
+		query.Kind != choreographyAbsentTaskRootIdentity && query.BootstrapOID != choreographyAbsentTaskRootIdentity
+}
+
+// verifyFetchedChoreographyTaskRoot finds and verifies the inert signed
+// reservation below a task ref tip whose objects this store already fetched:
+// the first commit after the bootstrap on the tip's first-parent history must
+// be this task's exact reservation.
+func (m *GitMailbox) verifyFetchedChoreographyTaskRoot(ctx context.Context,
+	query ChoreographyTaskRootQuery, tip string) (string, error) {
+	if m == nil || !query.isValid() || tip == choreographyAbsentTaskRootIdentity {
+		return choreographyAbsentTaskRootIdentity, fmt.Errorf(choreographyTaskRootQueryErrorMessage)
+	}
+	branch := FormatChoreographyTaskBranch(query.Binding.Run, query.Task)
 	history, err := m.plumbing.FirstParentOIDs(ctx, tip, query.BootstrapOID)
 	if err != nil || len(history) == choreographyEmptyTaskRootHistoryCount {
 		return choreographyAbsentTaskRootIdentity, fmt.Errorf(choreographyTaskRootAncestryErrorMessage)
