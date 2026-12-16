@@ -18,6 +18,24 @@ const (
 	pinnedPlanningConcurrencyMismatch         = "execution: captured effective concurrency differs from explicit planning configuration"
 )
 
+// pinPeerPublicationOverlap gives a peer the first node's
+// execution.overlapPublications. The key is read from the entry configuration
+// alone, which on a peer is not the first node's, and it decides whether the
+// signed graph holds the publication-order chain, so the pinned invocation is
+// the only authority for it.
+func pinPeerPublicationOverlap(cfg *config.File, invocation pinnedSemanticInvocation) {
+	if cfg == nil {
+		return
+	}
+	if cfg.Execution == nil {
+		if !invocation.OverlapPublications {
+			return
+		}
+		cfg.Execution = &config.ExecutionConfig{}
+	}
+	cfg.Execution.OverlapPublications = invocation.OverlapPublications
+}
+
 // pinPeerEffectiveConcurrency preserves the first node's resolved defaults
 // when a peer has a different CPU count. Explicit source or CLI values must
 // still agree with the signed effective policy.

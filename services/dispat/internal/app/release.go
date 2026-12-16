@@ -32,6 +32,16 @@ import (
 const releasePlanningSourceSnapshotFailureMessage = "the release has no authenticated planning-source snapshot"
 const releasePlanningRefsFailureMessage = "the release has no verified planning refs"
 const releasePinnedPlanFailureMessage = "the release has no computed plan from its pinned sources"
+
+// The two runs execution.overlapPublications does not reach, as the run's
+// debug log says when the setting is on.
+const (
+	releasePublishOverlapFleetLogText = "execution.overlapPublications has no effect on a fleet: " +
+		"each repository's publications stay serialized whole"
+	releasePublishOverlapLocalLogText = "execution.overlapPublications has no effect without choreographers: " +
+		"a local release has no publication lane to relax"
+)
+
 const releaseDeferredPublishReadinessErrorFormat = "consumer %s waits for provider %s to be published and recorded, but commit.enabled=true with commit.push=false defers %s's native tag until after all tasks and writes no durable publication receipt"
 
 // ReleaseOptions narrows a release — and the release `status` reports on — to
@@ -191,7 +201,8 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 		// The same task graph is authenticated at preflight and later drained.
 		// Publication lanes are graph edges, so the preflight compiler uses
 		// the group policy the final executor will use for this run.
-		graphCompiler := &release.Executor{PublishGroup: publishByRepository}
+		graphCompiler := &release.Executor{PublishGroup: publishByRepository,
+			PublishLanes: a.resolvePublishLanes(fleet)}
 		compiled, err = graphCompiler.CompileTaskGraph(pl)
 		if err != nil {
 			return nil, a.reportPreflightFailure(err)
@@ -221,7 +232,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 		if err != nil {
 			return nil, a.reportPreflightFailure(err)
 		}
-		invocation, err := a.pinnedInvocation()
+		invocation, err := a.pinnedReleaseInvocation()
 		if err != nil {
 			return nil, a.reportPreflightFailure(err)
 		}
@@ -929,7 +940,21 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 	if fleet == nil {
 		// A single history asks whether it still holds its lock before every
 		// publication, and a distributed run adds its relevant-input check.
-		executor.BeforePublish = a.resolvePrePublishCheck(pl, nil, coordinator)
+		var inputs *relevantInputs
+		if coordinator != nil {
+			inputs = a.newRelevantInputs(pl, nil, coordinator)
+			// The lanes replace the chain the preflight compiler left out of
+			// this run's signed graph; the recheck after an overlapped
+			// command compares with what the check before it captured.
+			executor.PublishLanes = a.resolvePublishLanes(fleet)
+			if executor.PublishLanes != nil {
+				executor.AfterPublicationCommand = inputs.recheckAfterCommand
+			}
+		}
+		if coordinator == nil && a.cfg.Execution.IsPublicationOverlapAllowed() {
+			a.log.Debug().Msg(releasePublishOverlapLocalLogText)
+		}
+		executor.BeforePublish = a.composePrePublishCheck(nil, inputs)
 		executor.Durable = a.newDurableRecorder()
 		executor.PendingRecord = a.receipts.pendingRecord
 		return executor
@@ -946,6 +971,22 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 	}
 	executor.BeforePublish = a.resolvePrePublishCheck(pl, fleet, coordinator)
 	return executor
+}
+
+// resolvePublishLanes is the publication lanes a distributed run replaces
+// its chain of whole publish tasks with, and nil where it keeps the chain:
+// execution.overlapPublications is off, or the run is a fleet, whose records
+// create commits and whose §27.2 serialization stays whole. The preflight
+// compiler, the executor and a peer that compiles from the pinned invocation
+// all decide it this way, so they sign and drain one graph.
+func (a *App) resolvePublishLanes(fleet *workspaceRecorder) *release.OwnerLanes {
+	if fleet != nil || a.workspace != nil || !a.cfg.Execution.IsPublicationOverlapAllowed() {
+		if a.cfg.Execution.IsPublicationOverlapAllowed() {
+			a.log.Debug().Msg(releasePublishOverlapFleetLogText)
+		}
+		return nil
+	}
+	return release.NewOwnerLanes()
 }
 
 // singleHistoryPublishGroup is the lane every package of an uncomposed

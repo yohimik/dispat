@@ -53,6 +53,11 @@ const (
 	// place: an attempt that had to be fenced, or owned refs whose survival
 	// leaves an effect unresolved.
 	CodeTransport = "E229"
+	// CodePublicationInputChanged reports a publication whose relevant input
+	// changed while its command overlapped another publication command of its
+	// owner (§28.6). The publication happened and is recorded; the run fails,
+	// because what was published may not be what the build described.
+	CodePublicationInputChanged = "E234"
 	// CodeLockLost is the code dispat has always reported a lost or unusable
 	// release lock under. It is spelled here rather than added to this
 	// profile's own range because the condition is not new: §28.9 classes it

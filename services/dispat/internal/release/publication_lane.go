@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package release
+
+// How a publish or record task holds its owner's publication lane (§28.6).
+// See ownerlane.go for the lane itself.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+)
+
+const (
+	executorLaneWaitFailure                = "waiting for the owner publication lane failed"
+	executorPublicationInputChangedMessage = "a relevant input changed while the publication command ran"
+	// publicationInputChangedDiagnosticCode is the io-integrity code of a
+	// publication whose relevant input another overlapping command of its
+	// owner changed. It is execution.CodePublicationInputChanged, repeated
+	// here because this package cannot import that one.
+	publicationInputChangedDiagnosticCode = "E234"
+	executorOverlappedLogKey              = "overlappedWith"
+	executorInputChangedLogKey            = "inputChanged"
+	executorLaneHoldFailureMessage        = "the owner lane could not be held again after the publication command"
+	executorLaneRecheckLogMessage         = "relevant inputs revalidated after an overlapped publication command"
+	executorLaneNoOverlap                 = 0
+	executorKeptCriticalFormat            = "%s: %s: %w"
+)
+
+// enterLane takes this task's owner lane in mode, where the run has lanes and
+// the package belongs to a group. A wait that ends with the task's context is
+// an ordinary cancellation.
+func (tc *taskCtx) enterLane(ctx context.Context, mode laneMode) error {
+	if tc.PublishLanes == nil || tc.PublishGroup == nil {
+		return nil
+	}
+	owner := tc.PublishGroup(tc.rel)
+	if owner == "" {
+		return nil
+	}
+	tc.lane = tc.PublishLanes.open(owner, tc.t.pkg, tc.log)
+	if mode == laneShared {
+		return tc.lane.shared(ctx)
+	}
+	return tc.lane.exclusive(ctx)
+}
+
+// resolvePreparingMode is how a publish task enters its lane: exclusively
+// when anything before its revalidation writes the shared checkout (a
+// reconciliation to the providers that published, the space login, the
+// beforePublish hook, a native step, the installation of its admitted output
+// sets), and shared otherwise. The revalidation itself only reads, so a
+// package that writes nothing first loses nothing by sharing.
+func (tc *taskCtx) resolvePreparingMode(frame stage) laneMode {
+	space := tc.rel.Pkg.Space
+	if len(tc.deadPickups) > 0 || len(frame.before) > 0 || frame.native != nil ||
+		len(space.BuildOutputs) > 0 || tc.isLoginPending() {
+		return laneExclusive
+	}
+	return laneShared
+}
+
+// isLoginPending reports whether this package's publish may still run its
+// space's login script.
+func (tc *taskCtx) isLoginPending() bool {
+	space := tc.rel.Pkg.Space
+	sl := tc.logins[spaceLoginKey{space.Repository, space.Name}]
+	return sl != nil && !sl.isDone.Load()
+}
+
+// holdLaneForWrites holds the lane exclusively again before anything after
+// the command writes the checkout: the record, a failure's revert and hooks.
+// The wait is detached from cancellation, because the record of a command
+// that ran must still be written, and every holder it waits for is a command
+// that ends, interrupted or not.
+func (tc *taskCtx) holdLaneForWrites(ctx context.Context) {
+	if err := tc.lane.exclusive(context.WithoutCancel(ctx)); err != nil {
+		tc.log.Error().Err(err).Msg(executorLaneHoldFailureMessage)
+	}
+}
+
+// retakeLaneAfterCommand holds the lane exclusively once the command ended,
+// and then asks whether a command that overlapped this one changed what this
+// package was built from.
+func (tc *taskCtx) retakeLaneAfterCommand(ctx context.Context, isSucceeded bool) {
+	if tc.lane == nil {
+		return
+	}
+	tc.holdLaneForWrites(ctx)
+	overlapped := tc.lane.overlappedPackages()
+	if !isSucceeded || len(overlapped) == executorLaneNoOverlap || tc.AfterPublicationCommand == nil {
+		return
+	}
+	recheckCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+	defer cancel()
+	err := tc.AfterPublicationCommand(recheckCtx, tc.rel, overlapped)
+	tc.log.Debug().Strs(executorOverlappedLogKey, overlapped).Bool(executorInputChangedLogKey, err != nil).
+		Msg(executorLaneRecheckLogMessage)
+	tc.publicationInputChanged = err
+}
+
+// keepInputChangedCritical adds the revalidation's finding to the published
+// package's criticals. It is not logged again: the check that decided it
+// logged it with its code and class.
+func (tc *taskCtx) keepInputChangedCritical(res *Result) {
+	if tc.publicationInputChanged == nil {
+		return
+	}
+	code := publicationInputChangedDiagnosticCode
+	var diagnostic interface{ DiagnosticCode() string }
+	if errors.As(tc.publicationInputChanged, &diagnostic) {
+		code = diagnostic.DiagnosticCode()
+	}
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	res.Critical = append(res.Critical, fmt.Errorf(executorKeptCriticalFormat, code,
+		executorPublicationInputChangedMessage, tc.publicationInputChanged))
+}

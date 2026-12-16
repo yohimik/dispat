@@ -28,6 +28,12 @@ type pinnedSemanticInvocation struct {
 	Imports              []execution.PinnedConfigFile `json:"imports,omitempty"`
 	IgnoredTags          []string                     `json:"ignoredTags,omitempty"`
 	IgnoredByRepo        map[string][]string          `json:"ignoredTagsByRepository,omitempty"`
+	// OverlapPublications carries the first node's execution.overlapPublications.
+	// It removes the publication-order chain from the signed graph, so a peer
+	// compiles with the first node's value, and a binary that does not know
+	// the field refuses the whole document rather than compile another graph.
+	// Omitted when off, which keeps every earlier document byte for byte.
+	OverlapPublications bool `json:"overlapPublications,omitempty"`
 }
 
 func (a *App) pinnedInvocation() (json.RawMessage, error) {
@@ -53,6 +59,22 @@ func (a *App) pinnedInvocation() (json.RawMessage, error) {
 		invocation.Imports = append(invocation.Imports,
 			execution.PinnedConfigFile{Repository: name, Path: filepath.ToSlash(relative)})
 	}
+	return json.Marshal(invocation)
+}
+
+// pinnedReleaseInvocation is pinnedInvocation for a release, which also
+// carries the node's execution.overlapPublications when it is on. Only a
+// release's graph depends on it, so a sweep's document never names it.
+func (a *App) pinnedReleaseInvocation() (json.RawMessage, error) {
+	document, err := a.pinnedInvocation()
+	if err != nil || !a.cfg.Execution.IsPublicationOverlapAllowed() {
+		return document, err
+	}
+	invocation, err := parsePinnedInvocation(document)
+	if err != nil {
+		return nil, err
+	}
+	invocation.OverlapPublications = a.cfg.Execution.IsPublicationOverlapAllowed()
 	return json.Marshal(invocation)
 }
 

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -370,6 +371,20 @@ type Executor struct {
 	// legacy scheduling. These are ordering edges only: one sibling's failure
 	// does not make another sibling a dependency-blocked release.
 	PublishGroup func(*plan.Release) string
+	// PublishLanes replaces PublishGroup's chain of whole publish tasks with
+	// one reader-writer lane per group (§28.6): a package's preparing writes,
+	// hooks and records take its group's lane exclusively, and its
+	// revalidation and publication command take it shared, so the commands
+	// of one group may overlap within the publish budget. nil keeps the
+	// chain. Set it on every executor that compiles the run's graph, since
+	// the chain's edges are part of the signed graph.
+	PublishLanes *OwnerLanes
+	// AfterPublicationCommand revalidates a package's relevant inputs after
+	// its publication command, while its lane is held exclusively again,
+	// outside its own folder and the folders of the packages whose commands
+	// overlapped it. Called only when some did. An error is reported as a
+	// critical of a published package: the command cannot be undone.
+	AfterPublicationCommand func(context.Context, *plan.Release, []string) error
 	// BlockOnRecordFailure requires durable records before consumers proceed.
 	// Legacy runs leave this false; composed repositories enable it because
 	// a missing source record or control checkpoint invalidates consumption.
@@ -494,7 +509,10 @@ type task struct {
 // and registries are a property of the space.
 type spaceLogin struct {
 	once sync.Once
-	err  error
+	// isDone is set once Do has returned, so a publication can tell, before
+	// it takes its owner's lane, whether it may still run the login script.
+	isDone atomic.Bool
+	err    error
 	// outputs is what the login script exported through its DISPAT_OUTPUT
 	// file. Written only inside once.Do and read only after Do returned, so
 	// Do's happens-before is all the synchronization it needs. The exports are
@@ -778,7 +796,7 @@ func (e *Executor) buildTaskGraph(p *plan.Plan, changed map[string]bool,
 	if blockingGaps != nil {
 		blockingGaps.addGapEdges(sched)
 	}
-	if e.PublishGroup != nil {
+	if e.PublishGroup != nil && e.PublishLanes == nil {
 		e.addPublishGroupEdges(sched, p, changed, plans)
 	}
 	return sched, blockingReach
@@ -1646,6 +1664,13 @@ type taskCtx struct {
 	deadPickups    []string
 	log            zerolog.Logger
 	publishRelease func()
+	// lane is this task's hold on its owner's publication lane, nil where
+	// the run has none.
+	lane *laneHold
+	// publicationInputChanged is what the revalidation after an overlapped
+	// publication command found; the tail reports it once the records are
+	// written.
+	publicationInputChanged error
 	// worker is the node this task's frame was executed on, empty for a frame
 	// this run executed itself. Owned by the one goroutine that runs the task,
 	// written before the frame's outcome is reported and read by the events
@@ -2322,12 +2347,22 @@ func (r *run) execute(ctx context.Context, t task) {
 		}
 		return
 	case taskRecord:
+		if err := tc.enterLane(ctx, laneExclusive); err != nil {
+			tc.failTask(ctx, res, err, executorLaneWaitFailure)
+			return
+		}
+		defer tc.lane.release()
 		tc.recordWithoutPublish(ctx, res)
 		return
 	}
 
 	if t.kind == taskPublish && tc.PendingRecord != nil {
 		if pending, isPending := tc.PendingRecord(rel); isPending {
+			if err := tc.enterLane(ctx, laneExclusive); err != nil {
+				tc.failTask(ctx, res, err, executorLaneWaitFailure)
+				return
+			}
+			defer tc.lane.release()
 			tc.finishPendingRecord(ctx, res, pending)
 			return
 		}
@@ -2363,6 +2398,14 @@ func (r *run) execute(ctx context.Context, t task) {
 		return
 	}
 
+	if t.kind == taskPublish {
+		if err := tc.enterLane(ctx, tc.resolvePreparingMode(frame)); err != nil {
+			tc.failTask(ctx, res, err, executorLaneWaitFailure)
+			return
+		}
+		defer tc.lane.release()
+	}
+
 	if len(tc.deadPickups) > 0 {
 		// Before anything of the publication, and on this machine whatever the
 		// run delegates: the reconciliation writes the checkout a placed frame
@@ -2386,6 +2429,11 @@ func (r *run) execute(ctx context.Context, t task) {
 	}
 
 	what, err := tc.runStage(ctx, frame)
+	if t.kind == taskPublish {
+		// Whatever the frame reached, what follows (the record, a revert,
+		// the failure hooks) writes the checkout.
+		tc.holdLaneForWrites(ctx)
+	}
 	if tc.unresolvedEffect {
 		if err == nil {
 			err = errors.New(unresolvedStageMissingErrorText)
@@ -2650,6 +2698,7 @@ func (tc *taskCtx) loginGate(ctx context.Context) error {
 			sl.err = parseErr
 		}
 	})
+	sl.isDone.Store(true)
 	if sl.err != nil {
 		return fmt.Errorf("space login: %w", sl.err)
 	}
@@ -2703,15 +2752,26 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		if kind == taskPublish {
 			tc.isPublicationAttempted = publicationAttemptStartedState
 		}
+		if label.IsAuthorized {
+			// The downgrade admits no writer: the revalidation above still
+			// describes the checkout this command reads.
+			if err := tc.lane.shared(ctx); err != nil {
+				return executorLaneWaitFailure, err
+			}
+		}
 		handled := false
+		var commandErr error
 		if tc.MineStage != nil && label.Placement == PlacementByBuild && !label.IsAuthorized && (kind == taskBuild || kind == taskTest || kind == taskUser) {
-			handled, err = tc.MineStage(ctx, tc.rel, label, s.commands)
+			handled, commandErr = tc.MineStage(ctx, tc.rel, label, s.commands)
 		}
 		if !handled {
-			err = tc.sequence(ctx, label.Name, s.commands, true).RunMergingOutputs(ctx, tc.rel)
+			commandErr = tc.sequence(ctx, label.Name, s.commands, true).RunMergingOutputs(ctx, tc.rel)
 		}
-		if err != nil {
-			return label.Name + " script failed", err
+		if label.IsAuthorized {
+			tc.retakeLaneAfterCommand(ctx, commandErr == nil)
+		}
+		if commandErr != nil {
+			return label.Name + " script failed", commandErr
 		}
 	}
 	if err := tc.hook(ctx, "post"+label.Title, s.after, true); err != nil {
@@ -2822,6 +2882,7 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 			}
 		}
 	}
+	tc.keepInputChangedCritical(res)
 	tc.markPublished(res)
 	ev := packageEvent(tc.t.pkg, rel, EventPackagePublished)
 	ev.Status, ev.Tag = StatusPublished.String(), rel.TagName()

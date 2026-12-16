@@ -197,6 +197,11 @@ func TestLoadExecutionAcceptedShapes(t *testing.T) {
 		}, func(t *testing.T, loaded *File) {
 			assert.True(t, loaded.Execution.RetryAfterUncertainAttempt)
 		}},
+		"overlapping publication commands": {&ExecutionConfig{
+			OverlapPublications: true,
+		}, func(t *testing.T, loaded *File) {
+			assert.True(t, loaded.Execution.IsPublicationOverlapAllowed())
+		}},
 		"a serving choreographer": {&ExecutionConfig{
 			Name:      "build-a",
 			Endpoint:  "/srv/mailboxes/build-a.git",

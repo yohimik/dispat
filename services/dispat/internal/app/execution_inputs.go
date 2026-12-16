@@ -41,6 +41,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -89,11 +90,19 @@ const (
 // gets no callback at all, which is what it always got.
 func (a *App) resolvePrePublishCheck(pl *plan.Plan, fleet *workspaceRecorder,
 	coordinator *execution.Coordinator) func(context.Context, *plan.Release) error {
-	verifyFleet := resolveFleetPublishCheck(fleet)
 	var inputs *relevantInputs
 	if coordinator != nil {
 		inputs = a.newRelevantInputs(pl, fleet, coordinator)
 	}
+	return a.composePrePublishCheck(fleet, inputs)
+}
+
+// composePrePublishCheck is resolvePrePublishCheck over an input check the
+// caller already holds, so the revalidation after an overlapped publication
+// command compares with the capture this check took.
+func (a *App) composePrePublishCheck(fleet *workspaceRecorder,
+	inputs *relevantInputs) func(context.Context, *plan.Release) error {
+	verifyFleet := resolveFleetPublishCheck(fleet)
 	if a.ownership == nil && verifyFleet == nil && inputs == nil {
 		return nil
 	}
@@ -180,12 +189,18 @@ type relevantInputs struct {
 	plan        *plan.Plan
 	fleet       *workspaceRecorder
 	coordinator *execution.Coordinator
+	// checked is the worktree state each package's last pre-publication
+	// check captured and accepted, which the revalidation after an
+	// overlapped command compares with. Written by concurrent checks.
+	mu      sync.Mutex
+	checked map[string]string
 }
 
 // newRelevantInputs opens the check over one run's plan.
 func (a *App) newRelevantInputs(pl *plan.Plan, fleet *workspaceRecorder,
 	coordinator *execution.Coordinator) *relevantInputs {
-	return &relevantInputs{app: a, plan: pl, fleet: fleet, coordinator: coordinator}
+	return &relevantInputs{app: a, plan: pl, fleet: fleet, coordinator: coordinator,
+		checked: make(map[string]string)}
 }
 
 // checkRelevantInputs withholds a publication whose relevant inputs moved
@@ -242,9 +257,20 @@ func (r *relevantInputs) checkRelevantInputs(ctx context.Context, rel *plan.Rele
 // change tracked or untracked input bytes without moving HEAD.
 func (r *relevantInputs) checkCompiledRelevantInputs(ctx context.Context,
 	git *gitx.LocalGitx, root string, rel *plan.Release) error {
-	return r.checkCompiledRelevantInputsWithCapture(ctx, compiledRelevantInputCaptureCheck{
+	var captured string
+	err := r.checkCompiledRelevantInputsWithCapture(ctx, compiledRelevantInputCaptureCheck{
 		Git: git, Root: root, Release: rel,
-		Capture: r.coordinator.CaptureCurrentPreparedSnapshot})
+		Capture: func(ctx context.Context, name, repository string) (string, error) {
+			current, err := r.coordinator.CaptureCurrentPreparedSnapshot(ctx, name, repository)
+			captured = current
+			return current, err
+		}})
+	if err == nil && captured != compiledRelevantNoIdentity {
+		r.mu.Lock()
+		r.checked[rel.Pkg.Name] = captured
+		r.mu.Unlock()
+	}
+	return err
 }
 
 type compiledRelevantInputCaptureCheck struct {
@@ -538,4 +564,101 @@ func (r *relevantInputs) refuse(rel *plan.Release, err error) error {
 		execution.CodeIntegrity, execution.CategoryIntegrity, "%w", err)
 	r.app.logError(refusal).Str("package", rel.Pkg.Name).Msg("publication withheld")
 	return refusal
+}
+
+const (
+	overlappedInputChangedErrorFormat = "%d file(s) this package's build read changed while its publication command " +
+		"overlapped the publication commands of %s (%s): the package is published and recorded, but what it " +
+		"published may not be what its build described"
+	overlappedInputUnverifiedErrorFormat = "the relevant inputs could not be read again after the publication " +
+		"command overlapped the publication commands of %s: %w"
+	overlappedNoCheckLogText      = "no pre-publication capture to compare after the overlapped publication command"
+	overlappedInputChangedLogText = "relevant input changed while the publication command ran"
+)
+
+// recheckAfterCommand asks, once a publication command that overlapped
+// others of its owner has ended, whether anything this package was built from
+// changed while it ran (§28.6).
+//
+// It is narrower than the check before the command in one way, on purpose:
+// the folders of this package and of the packages whose commands overlapped
+// it are left out, because a publication command may write its own package,
+// and a change there cannot be told apart from that. What is left is a write
+// no overlapping command was trusted to make, such as one into a provider's
+// folder or a shared include. The lane is held exclusively again, so no
+// command of the owner runs while the worktree is captured.
+func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Release, overlapped []string) error {
+	r.mu.Lock()
+	before, isChecked := r.checked[rel.Pkg.Name]
+	r.mu.Unlock()
+	if !isChecked || r.coordinator == nil {
+		r.app.log.Debug().Str("package", rel.Pkg.Name).Msg(overlappedNoCheckLogText)
+		return nil
+	}
+	git, root := r.resolveOwner(rel)
+	if git == nil {
+		return nil
+	}
+	pathspecs := r.formatRelevantPathspecs(root, rel)
+	if len(pathspecs) == compiledRelevantNoPaths {
+		return nil
+	}
+	names := strings.Join(overlapped, compiledRelevantPathListSeparator)
+	after, err := r.coordinator.CaptureCurrentPreparedSnapshot(ctx, rel.Pkg.Name, rel.Pkg.Repository)
+	if err != nil {
+		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
+	}
+	changed, err := git.ChangedPathsBetween(ctx, before, after, pathspecs)
+	if err != nil {
+		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
+	}
+	changed = r.excludeOverlappingFolders(root, rel, overlapped, changed)
+	if len(changed) == compiledRelevantNoPaths {
+		return nil
+	}
+	return r.reportInputChanged(rel, fmt.Errorf(overlappedInputChangedErrorFormat,
+		len(changed), names, strings.Join(changed, compiledRelevantPathListSeparator)))
+}
+
+// excludeOverlappingFolders drops the changed paths under the folder of rel or
+// of a package whose command overlapped it.
+func (r *relevantInputs) excludeOverlappingFolders(root string, rel *plan.Release,
+	overlapped []string, changed []string) []string {
+	folders := []string{relativeRepositoryPath(root, rel.Pkg.Dir)}
+	for _, name := range overlapped {
+		other := r.plan.Releases[name]
+		if other == nil || other.Pkg == nil || other.Pkg.Repository != rel.Pkg.Repository {
+			continue
+		}
+		folders = append(folders, relativeRepositoryPath(root, other.Pkg.Dir))
+	}
+	kept := make([]string, compiledRelevantNoPaths, len(changed))
+	for _, changedPath := range changed {
+		if !isUnderAnyFolder(changedPath, folders) {
+			kept = append(kept, changedPath)
+		}
+	}
+	return kept
+}
+
+// isUnderAnyFolder reports whether a repository path lies in one of folders.
+func isUnderAnyFolder(repositoryPath string, folders []string) bool {
+	for _, folder := range folders {
+		if folder == compiledOutputRootWholeRepository || repositoryPath == folder ||
+			strings.HasPrefix(repositoryPath, folder+compiledOutputRootPathSeparator) {
+			return true
+		}
+	}
+	return false
+}
+
+// reportInputChanged is the one diagnostic of an overlapped publication whose
+// inputs moved: the io-integrity class, under its own code because the
+// publication happened, unlike the withheld one of refuse.
+func (r *relevantInputs) reportInputChanged(rel *plan.Release, err error) error {
+	changed := execution.NewIdentifiedDiagnostic(
+		execution.Identity{Run: r.app.runID, Task: rel.Pkg.Name + ":publish"},
+		execution.CodePublicationInputChanged, execution.CategoryIntegrity, "%w", err)
+	r.app.logError(changed).Str("package", rel.Pkg.Name).Msg(overlappedInputChangedLogText)
+	return changed
 }

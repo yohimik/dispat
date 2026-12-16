@@ -135,6 +135,7 @@ func TestExecutionModelRoundTrip(t *testing.T) {
 			SecretEnv:                  "DISPAT_EXECUTION_SECRET",
 			IdentityKeyEnv:             "DISPAT_JOIN_SEED",
 			RetryAfterUncertainAttempt: true,
+			OverlapPublications:        true,
 			Workers: []ExecutionWorkerConfig{
 				{Name: "Build-B", Endpoint: "https://git.example.test/mailbox-b.git", LateJoin: true,
 					IdentityPublicKey: "public-key-model-roundtrip"},
@@ -162,7 +163,7 @@ func TestExecutionModelRoundTrip(t *testing.T) {
 	if !ok {
 		t.Fatalf("the execution key must marshal back into a loadable file: %s", data)
 	}
-	for _, key := range []string{"concurrency", "name", "endpoint", "secretEnv", "identityKeyEnv", "retryAfterUncertainAttempt", "choreographers", "timeouts", "transfer"} {
+	for _, key := range []string{"concurrency", "name", "endpoint", "secretEnv", "identityKeyEnv", "retryAfterUncertainAttempt", "overlapPublications", "choreographers", "timeouts", "transfer"} {
 		if _, stated := execution[key]; !stated {
 			t.Errorf("execution is missing key %q: %v", key, execution)
 		}
@@ -198,5 +199,28 @@ func TestExecutionModelRoundTrip(t *testing.T) {
 	}
 	if string(empty) != "{}" {
 		t.Errorf("a node with no execution settings must marshal no execution key: %s", empty)
+	}
+}
+
+func TestExecutionPublicationOverlapIsOffUnlessStated(t *testing.T) {
+	var absent *ExecutionConfig
+	if absent.IsPublicationOverlapAllowed() {
+		t.Error("an absent execution object must not let publication commands overlap")
+	}
+	if (&ExecutionConfig{}).IsPublicationOverlapAllowed() {
+		t.Error("an execution object that states nothing must not let publication commands overlap")
+	}
+	var stated ExecutionConfig
+	if err := json.Unmarshal([]byte(`{"overlapPublications":false}`), &stated); err != nil {
+		t.Fatal(err)
+	}
+	if stated.IsPublicationOverlapAllowed() {
+		t.Error("an explicit false must keep publication commands serial")
+	}
+	if err := json.Unmarshal([]byte(`{"overlapPublications":true}`), &stated); err != nil {
+		t.Fatal(err)
+	}
+	if !stated.IsPublicationOverlapAllowed() {
+		t.Error("an explicit true must let publication commands overlap")
 	}
 }

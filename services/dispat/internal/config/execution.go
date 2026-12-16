@@ -185,6 +185,7 @@ const (
 	executionSecretEnvFieldKey      = "secretenv"
 	executionIdentityKeyEnvFieldKey = "identitykeyenv"
 	executionRetryUncertainFieldKey = "retryafteruncertainattempt"
+	executionOverlapFieldKey        = "overlappublications"
 	executionWorkersFieldKey        = "choreographers"
 	executionTimeoutsFieldKey       = "timeouts"
 	executionTransferFieldKey       = "transfer"
@@ -221,6 +222,7 @@ func executionFields(dst *ExecutionConfig) fields {
 		executionSecretEnvFieldKey:      str(&dst.SecretEnv),
 		executionIdentityKeyEnvFieldKey: str(&dst.IdentityKeyEnv),
 		executionRetryUncertainFieldKey: flag(&dst.RetryAfterUncertainAttempt),
+		executionOverlapFieldKey:        flag(&dst.OverlapPublications),
 		executionWorkersFieldKey:        objList(&dst.Workers, executionWorkerFields),
 		executionTimeoutsFieldKey:       obj(&dst.Timeouts, executionTimeoutsFields),
 		executionTransferFieldKey:       obj(&dst.Transfer, executionTransferFields),

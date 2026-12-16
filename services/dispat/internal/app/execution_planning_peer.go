@@ -101,6 +101,7 @@ func openPeerPlanningEnvironment(ctx context.Context,
 	if err := pinPeerEffectiveConcurrency(configFile, invocation); err != nil {
 		return nil, err
 	}
+	pinPeerPublicationOverlap(configFile, invocation)
 	if invocation.PolyrepoSet {
 		configFile.Polyrepo = invocation.Polyrepo
 	}
@@ -236,7 +237,8 @@ func recomputePeerReleasePlan(ctx context.Context, options peerReleasePlanningOp
 	if !bytes.Equal(selectionBytes, inputs.Selection) || !bytes.Equal(policyBytes, inputs.Options) {
 		return nil, fmt.Errorf(pinnedPlanningPeerPolicyMismatchErrorText)
 	}
-	compiled, err := (&release.Executor{PublishGroup: publishByRepository}).CompileTaskGraph(computed)
+	compiled, err := (&release.Executor{PublishGroup: publishByRepository,
+		PublishLanes: private.resolvePublishLanes(nil)}).CompileTaskGraph(computed)
 	if err != nil {
 		return nil, err
 	}

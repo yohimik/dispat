@@ -100,6 +100,14 @@ type ExecutionConfig struct {
 	// command in this run can be repeated after uncertain external effects
 	// without creating a conflicting side effect. It is false by default.
 	RetryAfterUncertainAttempt bool `json:"retryAfterUncertainAttempt,omitempty"`
+	// OverlapPublications is an operator assertion that every publication
+	// command of a distributed single-history run writes nothing outside its
+	// own package folder and temporary space, so the commands of one
+	// repository may run at once within the publish budget. Hooks, the
+	// installation of admitted outputs and the release records stay serial
+	// either way. It is false by default, and has no effect on a run without
+	// choreographers or on a fleet.
+	OverlapPublications bool `json:"overlapPublications,omitempty"`
 	// Concurrency bounds the assigned command tasks this node runs at once,
 	// across runs. It is a pointer because a stated 0 is a mistake worth
 	// refusing while an absent key means DefaultExecutionConcurrency, and a
@@ -229,6 +237,12 @@ type ExecutionTransferConfig struct {
 // configuration with no workers keeps the local behaviour byte for byte.
 // Nil-safe.
 func (c *ExecutionConfig) IsDistributed() bool { return c != nil && len(c.Workers) > 0 }
+
+// IsPublicationOverlapAllowed reports whether this configuration lets one
+// repository's publication commands overlap. Nil-safe; unstated is false.
+func (c *ExecutionConfig) IsPublicationOverlapAllowed() bool {
+	return c != nil && c.OverlapPublications
+}
 
 // ResolveConcurrency returns the number of assigned tasks this node runs at
 // once. Nil-safe, and an unstated value is DefaultExecutionConcurrency. A

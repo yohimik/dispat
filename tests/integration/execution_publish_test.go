@@ -194,6 +194,8 @@ func TestExecutionBuildsOverlapWhilePublicationSerializesPerOwner(t *testing.T) 
 	}, executionOrchestratedPublish, func(cfg *models.File) {
 		cfg.Scripts["publish"] = models.Script{executionRemotePublishScript + " && " +
 			timed.TsmarkScript("publications.log", "$DISPAT_PACKAGE", executionPublishWindow)}
+		// The setting-off scenario, stated: an explicit false keeps the lane whole.
+		cfg.Execution.OverlapPublications = false
 	})
 	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
 
@@ -242,8 +244,23 @@ func TestExecutionRelevantNativeChangeWithholdsPublication(t *testing.T) {
 // The hook waits until app's build finishes before committing, which also
 // proves ui and docs finished: app's build waits for both of their builds.
 func TestExecutionChangedProviderWithholdsDependentPublications(t *testing.T) {
-	rig := newExecutionOrchestratedPublishRig(t, executionCommitDuringTheRun(
-		filepath.Join("packages", "assets", "late-input.txt"), "app"))
+	runChangedProviderWithholdsDependentPublications(t, executionPublicationsChained)
+}
+
+// Whether the scenario's publications of one repository run as one chain
+// (the default) or may overlap (execution.overlapPublications): the chain
+// fixes which of ui and docs is checked first.
+const (
+	executionPublicationsChained     = true
+	executionPublicationsOverlapping = false
+)
+
+// runChangedProviderWithholdsDependentPublications is the changed-provider
+// scenario with the scenario's own adjustments on top.
+func runChangedProviderWithholdsDependentPublications(t *testing.T, isChained bool, adjust ...func(*models.File)) {
+	t.Helper()
+	rig := newExecutionOrchestratedPublishRig(t, append([]func(*models.File){executionCommitDuringTheRun(
+		filepath.Join("packages", "assets", "late-input.txt"), "app")}, adjust...)...)
 	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
 
 	res := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL).
@@ -253,8 +270,16 @@ func TestExecutionChangedProviderWithholdsDependentPublications(t *testing.T) {
 
 	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	assert.True(t, rig.repo.IsTagged("assets@0.1.0"), "the provider published before its hook changed the checkout")
-	assert.True(t, harness.IsCodePresentForPackage(executionEvents(res), executionIntegrityCode, "docs"),
-		"docs' pre-publish check must identify the changed provider input\nstdout:\n%s", res.Stdout)
+	withheld := func(name string) bool {
+		return harness.IsCodePresentForPackage(executionEvents(res), executionIntegrityCode, name)
+	}
+	if isChained {
+		assert.True(t, withheld("docs"),
+			"docs' pre-publish check must identify the changed provider input\nstdout:\n%s", res.Stdout)
+	} else {
+		assert.True(t, withheld("docs") || withheld("ui"),
+			"a pre-publish check must identify the changed provider input\nstdout:\n%s", res.Stdout)
+	}
 	var stopping bool
 	inertCancelled := make(map[string]bool)
 	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
@@ -266,7 +291,14 @@ func TestExecutionChangedProviderWithholdsDependentPublications(t *testing.T) {
 		}
 	}
 	require.True(t, stopping, "the relevant native change fences later claims in the signed ledger")
-	assert.True(t, inertCancelled["ui"], "ui's unclaimed native effect ends with signed inert cancellation")
+	if isChained {
+		assert.True(t, inertCancelled["ui"], "ui's unclaimed native effect ends with signed inert cancellation")
+	} else {
+		for _, name := range []string{"ui", "docs"} {
+			assert.True(t, withheld(name) || inertCancelled[name],
+				"%s is withheld by its own check or ends with signed inert cancellation", name)
+		}
+	}
 	for _, name := range []string{"ui", "docs", "app"} {
 		assert.NotContains(t, executionProbeValues(rig, "publish"), name,
 			"%s's publish command never ran", name)
