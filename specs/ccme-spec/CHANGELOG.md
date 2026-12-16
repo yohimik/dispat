@@ -1,5 +1,49 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.13 (2026-12-16)
+
+### Fixes
+
+- clarify wildcard suppression of undelivered target work ([21d6916](https://github.com/yohimik/dispat/commit/21d691667fa6eeef7562bf5a4db6d786feda4b68)) (by yohimik)
+  Include owed contributions outside the consumer's fresh window in the
+  corrected stream and retain correction precedence and voiding rules.
+
+- refine owed-work recovery and planning cost claims ([7bee840](https://github.com/yohimik/dispat/commit/7bee84063815ad0e0018cfb9fccb5214ab3b1612)) (by yohimik)
+  Qualify version stability and retry premises, account for ancestry and cache
+  work, and preserve the current scheduling and logical-node proofs.
+
+- define single-initiator startup and shared logical children ([ff03c3d](https://github.com/yohimik/dispat/commit/ff03c3d35b95d4f4c448d5422a5619eb6d5ae00c)) (by yohimik)
+  Adopt the exact independently reviewed informative startup and logical-child creation theorems. Preserve required pair admission, shared-resource accounting and reconciliation of uncertain creation outcomes.
+
+- define paired logical-node activity and mutual monitoring ([04b1203](https://github.com/yohimik/dispat/commit/04b120316861d7398aba698b7e2224c8372a96a8)) (by yohimik)
+  Adopt the exact independently reviewed refinement of required membership and aggregate activity. Preserve the distinction between actual inactivity, delayed failure knowledge and conditional availability without changing runtime behavior.
+
+- define two-checker representation for logical nodes ([8b96b85](https://github.com/yohimik/dispat/commit/8b96b85450576a1b81cd3c90f136a2d211438c06)) (by yohimik)
+  Adopt the exact independently reviewed math amendment for concurrent checking realizations, conditional transition preservation, availability and progress premises. Preserve the distinction between informative representation and runtime conformance.
+
+- clarify ideal clocks and persistent services ([a1e0eb9](https://github.com/yohimik/dispat/commit/a1e0eb9174fea5cae4b2e969608049c0b16874a5)) (by yohimik)
+  Adopt the exact specification amendment authored and reviewed in math commit 8f3a3c52cfa860748faca1df7ed18023400450f4. Preserve its conditional clock, energy, determinism and persistent-service premises without changing runtime guarantees.
+
+- distinguish missing and violated measurement premises ([62ebc17](https://github.com/yohimik/dispat/commit/62ebc177a0f2c020672332cbfee2f3aaedc56a37)) (by yohimik)
+
+- qualify cross-host clock calculations ([dca50a8](https://github.com/yohimik/dispat/commit/dca50a8782550b33d8bcc3e31f4650b4e91e0e59)) (by yohimik)
+
+- bind experiment formulas to recorded inputs ([b215153](https://github.com/yohimik/dispat/commit/b2151539c12899f08500de75839c46139141db94)) (by yohimik)
+  Define an additive measurement profile separating graph and resource evidence, timed operations, enclosing windows, formula results and applicability. Preserve legacy observed-overlap ratios and distinguish configured capacity from usable one-pool slots, outer LLVM requests from Ninja jobs, and cross-host durations from comparable timestamp coordinates.
+
+  Require retained per-trial evidence and explicit missing values. Extend specification consistency and disposable lifecycle fixtures to include the measurement contract.
+
+- bind exact selected hybrid policy inputs ([fad9f4b](https://github.com/yohimik/dispat/commit/fad9f4b7b91a2db4649498cd815e529f0c3ef068)) (by yohimik)
+
+- correct delivery and convergence proof premises ([f0a7b21](https://github.com/yohimik/dispat/commit/f0a7b21c934790ebb070f7d0344d7d69c90c7585)) (by yohimik)
+
+- complete hybrid ownership and attempt contracts ([8fefce0](https://github.com/yohimik/dispat/commit/8fefce043f60b2f2dcc1ed4ea71266a12b36ffe4)) (by yohimik)
+
+### Authors
+
+- yohimik
+
+
 ## specs/ccme-spec/v3.1.0-rc.12 (2026-10-28)
 
 ### Fixes
