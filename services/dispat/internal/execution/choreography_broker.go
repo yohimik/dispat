@@ -929,6 +929,14 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	if p.GraphRootOID != b.graphRootOID {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerClaimNamesAnotherCompleteCompiledGraphRootError)
 	}
+	verdict, judged, err := b.judgeClaimBinding(ctx, p)
+	if err != nil {
+		return ChoreographyReceipt{}, err
+	}
+	if judged && !verdict.IsAdmissible() {
+		b.logStaleClaim(p, verdict)
+		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStale)
+	}
 	task := b.tasks[p.Task]
 	if task != nil {
 		if err := b.ensureReadyInputsDigestLocked(ctx, task); err != nil {
@@ -974,12 +982,14 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	if b.nodeUsed[p.Node]+task.spec.Weight > b.nodeCaps[p.Node] {
 		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalNodeCapacity)
 	}
-	head, err := b.persist.LedgerHead(ctx)
-	if err != nil {
-		return ChoreographyReceipt{}, err
-	}
-	if p.ExpectedLedgerOID != head.OID {
-		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStale)
+	if !judged {
+		head, err := b.persist.LedgerHead(ctx)
+		if err != nil {
+			return ChoreographyReceipt{}, err
+		}
+		if p.ExpectedLedgerOID != head.OID {
+			return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStale)
+		}
 	}
 	if task.spec.TemplateDigest != choreographyBrokerAbsentState {
 		if p.TemplateDigest != task.spec.TemplateDigest || resolver == nil ||
@@ -1058,6 +1068,11 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 		p.resolvedBindings = &resolved
 	}
 	receipt, err := b.persist.PersistClaim(ctx, p)
+	if errors.Is(err, errChoreographyClaimBindingMoved) {
+		b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
+			Str(ChoreographyWorkerLogField, p.Node).Msg(choreographyClaimBindingMovedMessage)
+		return b.persist.PersistRefusal(ctx, p, ChoreographyRefusalStale)
+	}
 	if err != nil {
 		if errors.Is(err, errChoreographyAtomicRefused) {
 			if b.onFatalBinding != nil {
@@ -1101,6 +1116,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	b.used[task.spec.Budget] += task.spec.Weight
 	b.nodeUsed[p.Node] += task.spec.Weight
+	if judged && !verdict.IsAtHead() {
+		b.logLaterHeadAdmission(p, verdict)
+	}
 	if p.resolvedBindings != nil && b.onClaimAccepted != nil {
 		b.onClaimAccepted(task.spec, *p.resolvedBindings)
 	}

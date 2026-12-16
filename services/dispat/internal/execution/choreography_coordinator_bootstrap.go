@@ -41,7 +41,7 @@ func (c *Coordinator) PrepareChoreographyBootstrap(ctx context.Context,
 		}
 	}
 	oid, err := mailbox.PrepareChoreographyBootstrap(ctx, ChoreographyBootstrapOptions{
-		Bootstrap: &RunBootstrap{Protocol: ChoreographyBootstrapProtocol(DistributionMode(c.Mode)),
+		Bootstrap: &RunBootstrap{Protocol: c.BootstrapProtocol(),
 			Mode: c.Mode, AlgorithmVersion: c.AlgorithmVersion,
 			JoinPolicy: c.JoinPolicy,
 			ChoreographyRunBinding: ChoreographyRunBinding{
@@ -61,4 +61,10 @@ func (c *Coordinator) PrepareChoreographyBootstrap(ctx context.Context,
 	}
 	c.BootstrapOID = oid
 	return nil
+}
+
+// BootstrapProtocol is the protocol this first node signs into its run's
+// bootstrap, and so the claim-binding rule its own persistence applies.
+func (c *Coordinator) BootstrapProtocol() int {
+	return ChoreographyBootstrapProtocol(DistributionMode(c.Mode))
 }

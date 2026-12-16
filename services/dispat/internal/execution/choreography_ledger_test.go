@@ -148,6 +148,8 @@ type choreographyLedgerFixtureSettings struct {
 	Limits                     TransferLimits
 	DeadlineSeconds            int
 	Capacity                   int
+	// Protocol is the bootstrap protocol; zero signs ChoreographyProtocolVersion.
+	Protocol int
 }
 
 func newChoreographyLedgerFixtureWithSettings(t testing.TB, settings choreographyLedgerFixtureSettings) (*mailboxFixture, *GitChoreographyPersist,
@@ -214,12 +216,16 @@ func newChoreographyLedgerFixtureWithSettings(t testing.TB, settings choreograph
 	if mode == "" {
 		mode = bootstrapCompilationModeName
 	}
+	protocol := settings.Protocol
+	if protocol == 0 {
+		protocol = ChoreographyProtocolVersion
+	}
 	policy := ChoreographyJoinPolicy{AdmissionDurationSeconds: settings.AdmissionSeconds,
 		MaxAttempts:                settings.MaxAttempts,
 		RetryAfterUncertainAttempt: settings.RetryAfterUncertainAttempt,
 		Authorized:                 []ChoreographyAuthorizedNode{{Name: "node-a", CoordinationEndpoint: fixture.endpoint}}}
 	bootstrapOID, err := fixture.mailbox.PrepareChoreographyBootstrap(t.Context(), ChoreographyBootstrapOptions{
-		Bootstrap: &RunBootstrap{Protocol: ChoreographyProtocolVersion, ChoreographyRunBinding: binding,
+		Bootstrap: &RunBootstrap{Protocol: protocol, ChoreographyRunBinding: binding,
 			Mode: mode, AlgorithmVersion: ChoreographyGraphAlgorithmVersion,
 			JoinPolicy: policy, CoordinationEndpoint: fixture.endpoint,
 			ReturnEndpoint: "https://localhost:8383", ReturnCertSHA256: strings.Repeat("0", 64),
@@ -290,7 +296,7 @@ func newChoreographyLedgerFixtureWithSettings(t testing.TB, settings choreograph
 		MaxPackBytes: maxPackBytes, Ledger: root, BootstrapOID: bootstrapOID,
 		GraphRootOID: graphRootOID, InitializationCompleteOID: initOID,
 		JoinPolicy: policy, AlgorithmVersion: ChoreographyGraphAlgorithmVersion,
-		Tasks: specs, Templates: templates})
+		Tasks: specs, Templates: templates, BootstrapProtocol: protocol})
 	require.NoError(t, err)
 	_, _, err = persist.PersistExecutionStart(t.Context())
 	require.NoError(t, err)

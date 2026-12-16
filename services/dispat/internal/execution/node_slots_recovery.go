@@ -23,7 +23,13 @@ type recoveredNodeSlot struct {
 	terminal      *ChoreographyEvent
 }
 
-func (s *recoveredNodeSlot) settlementEvidence(priorSequence uint64,
+// claimProposalFence is the replayed ledger's proof that a proposal can no
+// longer be admitted.
+type claimProposalFence interface {
+	IsClaimProposalFenced(task, node string, prior uint64) bool
+}
+
+func (s *recoveredNodeSlot) settlementEvidence(fence claimProposalFence, priorSequence uint64,
 	head ChoreographyEventCursor) string {
 	if s.terminalOID != nodeSlotAbsentIdentityText {
 		if s.terminal != nil && s.terminal.Kind == ChoreographyPickupSettled {
@@ -31,9 +37,12 @@ func (s *recoveredNodeSlot) settlementEvidence(priorSequence uint64,
 		}
 		return s.terminalOID
 	}
-	if s.claimOID == nodeSlotAbsentIdentityText && head.Sequence > priorSequence {
-		// The old ledger epoch cannot win a later CAS. The complete signed
-		// replay found no matching accepted claim, even if HTTP was ambiguous.
+	if s.claimOID == nodeSlotAbsentIdentityText &&
+		fence.IsClaimProposalFenced(s.lease.Intent.Task, s.lease.Intent.Recovery.Node, priorSequence) {
+		// The bound position cannot win a later CAS: under protocol 5 an event
+		// the claim depends on followed it, earlier any later event did. The
+		// complete signed replay found no matching accepted claim, even if
+		// HTTP was ambiguous.
 		return head.OID
 	}
 	return nodeSlotAbsentIdentityText
@@ -372,7 +381,7 @@ func (w *Worker) recoverHeldNodeSlots(ctx context.Context, onlyRun string) error
 			if !found {
 				return fmt.Errorf(nodeSlotEpochOutsideRunErrorText)
 			}
-			evidence := state.settlementEvidence(priorSequence, cursor)
+			evidence := state.settlementEvidence(feed.reader, priorSequence, cursor)
 			if evidence == nodeSlotAbsentIdentityText {
 				continue
 			}

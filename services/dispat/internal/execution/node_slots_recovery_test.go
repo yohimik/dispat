@@ -9,29 +9,37 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// laterPositionFence is the fence of a run signed before protocol 5: any
+// later ledger position proves an unaccepted proposal refused.
+type laterPositionFence struct{ head ChoreographyEventCursor }
+
+func (f laterPositionFence) IsClaimProposalFenced(_, _ string, prior uint64) bool {
+	return f.head.Sequence > prior
+}
+
 func TestRetainedNodeSlotRequiresExactSignedClaimAndEffectFinality(t *testing.T) {
 	locator := &NodeSlotRecoveryLocator{Node: "node", AssignmentOID: "assignment",
 		ProposalDigest: "exact-proposal"}
 	state := &recoveredNodeSlot{lease: NodeSlotLease{Intent: NodeSlotIntent{
 		Task: "pkg:build", Attempt: 1, Recovery: locator}}}
 	head := ChoreographyEventCursor{OID: "later-ledger", Sequence: 4}
-	require.Empty(t, state.settlementEvidence(4, head), "one unchanged epoch cannot settle a lost claim")
-	require.Equal(t, head.OID, state.settlementEvidence(3, head),
+	require.Empty(t, state.settlementEvidence(laterPositionFence{head: head}, 4, head), "one unchanged epoch cannot settle a lost claim")
+	require.Equal(t, head.OID, state.settlementEvidence(laterPositionFence{head: head}, 3, head),
 		"a newer signed epoch with no matching accepted claim fences the old proposal")
 	require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyClaimAccepted,
 		Task: "pkg:build", Attempt: 1, Node: "node", ProposalDigest: "exact-proposal",
 		PriorTaskOID: "assignment", TaskOID: "claim"}))
-	require.Empty(t, state.settlementEvidence(3, head), "an accepted claim retains capacity")
+	require.Empty(t, state.settlementEvidence(laterPositionFence{head: head}, 3, head), "an accepted claim retains capacity")
 	require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyResultAccepted,
 		Task: "pkg:build", Attempt: 1, Node: "node", PriorTaskOID: "claim", TaskOID: "result"}))
-	require.Empty(t, state.settlementEvidence(3, head), "ResultAccepted is not terminal")
+	require.Empty(t, state.settlementEvidence(laterPositionFence{head: head}, 3, head), "ResultAccepted is not terminal")
 	require.ErrorContains(t, state.apply(ChoreographyEvent{Kind: ChoreographyTerminal,
 		Task: "pkg:build", Attempt: 1, Node: "node", TaskOID: "terminal",
 		ResultReceiptOID: "foreign"}), "different accepted effect")
 	require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyTerminal,
 		Task: "pkg:build", Attempt: 1, Node: "node", TaskOID: "terminal",
 		ResultReceiptOID: "result"}))
-	require.Equal(t, "terminal", state.settlementEvidence(3, head))
+	require.Equal(t, "terminal", state.settlementEvidence(laterPositionFence{head: head}, 3, head))
 }
 
 func TestRetainedNodeSlotRejectsConflictingClaimAndRefusal(t *testing.T) {
@@ -57,16 +65,16 @@ func TestRetainedPickupSlotRequiresItsOwnReceiptAndSettlement(t *testing.T) {
 	require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyTerminal,
 		Task: "pkg:build", Attempt: 1, Node: "node", PickupID: "pickup-b",
 		TaskOID: "winner", ResultReceiptOID: "receipt-b"}))
-	require.Empty(t, state.settlementEvidence(1, head), "another pickup's success cannot free this lease")
+	require.Empty(t, state.settlementEvidence(laterPositionFence{head: head}, 1, head), "another pickup's success cannot free this lease")
 	require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyResultAccepted,
 		Task: "pkg:build", Attempt: 1, Node: "node", PickupID: "pickup-a",
 		TaskOID: "winner", PriorTaskOID: "winner", ClaimOID: "claim-a", ResultReceiptOID: "receipt-a"}))
 	require.Equal(t, "receipt-a", state.effectOID, "the canonical winner is not the losing Result receipt")
-	require.Empty(t, state.settlementEvidence(1, head))
+	require.Empty(t, state.settlementEvidence(laterPositionFence{head: head}, 1, head))
 	require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyPickupSettled,
 		Task: "pkg:build", Attempt: 1, Node: "node", PickupID: "pickup-a",
 		TaskOID: "winner", PriorTaskOID: "winner", ClaimOID: "claim-a", ResultReceiptOID: "receipt-a"}))
-	require.Equal(t, head.OID, state.settlementEvidence(1, head),
+	require.Equal(t, head.OID, state.settlementEvidence(laterPositionFence{head: head}, 1, head),
 		"the retained ledger carries the losing pickup settlement without moving the canonical winner")
 }
 
@@ -83,9 +91,9 @@ func TestRetainedCancelledPickupUsesSideAckAfterSuccessorClaim(t *testing.T) {
 		ResultReceiptOID: "ack-a"}))
 	head := ChoreographyEventCursor{OID: "ledger-after-settlement", Sequence: 9}
 	require.Equal(t, "ack-a", state.effectOID)
-	require.Empty(t, state.settlementEvidence(1, head), "Ack receipt alone retains the lease")
+	require.Empty(t, state.settlementEvidence(laterPositionFence{head: head}, 1, head), "Ack receipt alone retains the lease")
 	require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyPickupSettled,
 		Task: "pkg:build", Attempt: 1, Node: "node", PickupID: "pickup-a",
 		TaskOID: "successor-claim", PriorTaskOID: "successor-claim", ClaimOID: "claim-a", ResultReceiptOID: "ack-a"}))
-	require.Equal(t, head.OID, state.settlementEvidence(1, head))
+	require.Equal(t, head.OID, state.settlementEvidence(laterPositionFence{head: head}, 1, head))
 }

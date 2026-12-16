@@ -332,16 +332,20 @@ type choreographyLedgerRecord struct {
 type choreographyLedgerMutation struct {
 	Identity          string
 	ExpectedLedgerOID string
-	TaskBranch        string
-	OldTaskOID        string
-	NewTaskOID        string
-	SlotBranch        string
-	OldSlotOID        string
-	NewSlotOID        string
-	Budget            string
-	Node              string
-	Delta             int
-	Event             ChoreographyEvent
+	// ClaimBinding, set instead of ExpectedLedgerOID under protocol 5, lets
+	// the CAS land on the current head when no dependency of the claim
+	// followed the bound position.
+	ClaimBinding *choreographyClaimBindingCheck
+	TaskBranch   string
+	OldTaskOID   string
+	NewTaskOID   string
+	SlotBranch   string
+	OldSlotOID   string
+	NewSlotOID   string
+	Budget       string
+	Node         string
+	Delta        int
+	Event        ChoreographyEvent
 }
 
 func (g *GitChoreographyPersist) pendingTaskOID(identity string) string {
@@ -425,6 +429,10 @@ func (g *GitChoreographyPersist) persistAtomic(ctx context.Context, mutation cho
 		}
 		if mutation.ExpectedLedgerOID != choreographyLedgerMissingIdentity && mutation.ExpectedLedgerOID != g.ledgerTip {
 			return fmt.Errorf(choreographyLedgerStaleEpochErr)
+		}
+		if binding := mutation.ClaimBinding; binding != nil &&
+			!g.judgeClaimBindingLocked(binding.Task, binding.Node, binding.LedgerOID).IsAdmissible() {
+			return errChoreographyClaimBindingMoved
 		}
 		if spec, known := g.tasks[mutation.Event.Task]; known {
 			signedTip := spec.ReservationOID
@@ -881,6 +889,7 @@ func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {
 	if err := g.readLedgerFromRemoteLocked(ctx); err != nil {
 		return err
 	}
+	g.claimDependencies().observeFloor(g.sequence)
 	step.remember(g.ledgerTip)
 	return nil
 }

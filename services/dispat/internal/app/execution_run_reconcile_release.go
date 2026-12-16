@@ -159,7 +159,8 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 		InitializationCompleteOID: retained.InitializationCompleteOID,
 		ReturnEndpoint:            bootstrap.ReturnEndpoint, ReturnCertSHA256: bootstrap.ReturnCertSHA256,
 		JoinPolicy: bootstrap.JoinPolicy, AlgorithmVersion: bootstrap.AlgorithmVersion,
-		Tasks: specs, Templates: retained.Carrier.Templates,
+		BootstrapProtocol: bootstrap.Protocol,
+		Tasks:             specs, Templates: retained.Carrier.Templates,
 	})
 	if err != nil {
 		return err

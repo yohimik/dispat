@@ -165,6 +165,10 @@ type GitChoreographyOptions struct {
 	// the events it has read back after its own pushes (see
 	// syncLedgerForReadLocked).
 	IsLedgerWriter bool
+	// BootstrapProtocol is the protocol the run's signed bootstrap names. It
+	// selects the claim-binding rule for admission and replay; zero keeps the
+	// earlier rule, in which a claim is bound to its event's parent.
+	BootstrapProtocol int
 }
 
 // ChoreographyRefAdvance is emitted after exact remote readback, allowing
@@ -206,6 +210,7 @@ type GitChoreographyPersist struct {
 	// isLedgerReplayed is set once the index holds the remote ledger read
 	// from Git; until then even the writer's feed reads list the ledger.
 	isLedgerReplayed bool
+	dependencies     *choreographyClaimDependencies
 }
 
 func NewGitChoreographyPersist(opts GitChoreographyOptions) (*GitChoreographyPersist, error) {
@@ -256,7 +261,8 @@ func NewGitChoreographyPersist(opts GitChoreographyOptions) (*GitChoreographyPer
 		refused:      make(map[string]ChoreographyEventCursor),
 		joined:       make(map[string]ChoreographyEventCursor),
 		drained:      make(map[string]ChoreographyEventCursor),
-		joinRefused:  make(map[string]ChoreographyEventCursor)}, nil
+		joinRefused:  make(map[string]ChoreographyEventCursor),
+		dependencies: newChoreographyClaimDependencies(opts.BootstrapProtocol)}, nil
 }
 
 // taskDocumentLimit bounds a task's assignment and prepared carrier when
@@ -579,8 +585,9 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 			return ChoreographyReceipt{}, err
 		}
 	}
+	expectedLedgerOID, claimBinding := g.claimLedgerCAS(p)
 	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
-		Identity: digest, ExpectedLedgerOID: p.ExpectedLedgerOID,
+		Identity: digest, ExpectedLedgerOID: expectedLedgerOID, ClaimBinding: claimBinding,
 		TaskBranch: p.Branch, OldTaskOID: p.ExpectedOID, NewTaskOID: newOID,
 		Budget: spec.Budget, Node: p.Node, Delta: spec.Weight,
 		Event: ChoreographyEvent{Kind: ChoreographyClaimAccepted, Task: p.Task,
@@ -684,27 +691,31 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 		}
 		wroteRefusal = choreographyGitRefusalWritten
 	}
-	if head.OID == p.ExpectedLedgerOID {
+	expectedLedgerOID, claimBinding := g.claimLedgerCAS(p)
+	if head.OID == p.ExpectedLedgerOID || claimBinding != nil && g.isRefusalUnfencedByHead(p) {
 		taskTip, err := g.opts.Mailbox.readRemoteTip(ctx, p.Branch)
 		if err != nil || taskTip != p.ExpectedOID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalCannotFenceAnInconsistentTaskRefError)
 		}
-		if err := g.persistAtomic(ctx, choreographyLedgerMutation{
-			Identity: digest, ExpectedLedgerOID: p.ExpectedLedgerOID,
+		err = g.persistAtomic(ctx, choreographyLedgerMutation{
+			Identity: digest, ExpectedLedgerOID: expectedLedgerOID, ClaimBinding: claimBinding,
 			NewTaskOID: p.ExpectedOID,
 			Event: ChoreographyEvent{Kind: ChoreographyClaimRefused, Task: p.Task,
 				Attempt: p.Attempt, Node: p.Node, TaskOID: p.ExpectedOID,
 				GraphRootOID:   p.GraphRootOID,
 				ProposalDigest: digest, ProposalID: p.ProposalID,
 				RefusalReason: reason, CapacityScope: scope, Budget: spec.Budget},
-		}); err != nil {
+		})
+		if err != nil && !errors.Is(err, errChoreographyClaimBindingMoved) {
 			return ChoreographyReceipt{}, err
+		}
+		if err == nil {
+			wroteRefusal = choreographyGitRefusalWritten
 		}
 		head, err = g.LedgerHead(ctx)
 		if err != nil {
 			return ChoreographyReceipt{}, err
 		}
-		wroteRefusal = choreographyGitRefusalWritten
 	}
 	if head.OID == p.ExpectedLedgerOID {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalHasNoDurableEpochFenceError)
@@ -1524,7 +1535,8 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 				RefusalReason: event.RefusalReason,
 				CapacityScope: event.CapacityScope, Budget: event.Budget}, choreographyGitReceiptAccepted, nil
 		}
-		if prior, found := g.eventIndex[q.ExpectedLedgerOID]; found && prior < g.sequence {
+		if prior, found := g.eventIndex[q.ExpectedLedgerOID]; found && prior < g.sequence &&
+			!g.judgeClaimBindingLocked(q.Task, q.Node, q.ExpectedLedgerOID).IsAdmissible() {
 			if !expectedFound || expectedKind != MessageReservation &&
 				expectedKind != MessageAssignment && expectedKind != choreographyDecisionKind {
 				return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitStaleClaimQueryNamesNoAuthenticatedExpectedTaskStateError)

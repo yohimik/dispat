@@ -28,6 +28,7 @@ const (
 // the signed ledger event becomes durable. The complete ordered feed remains
 // available to remote peers; local task waiters inspect only their own events.
 func (g *GitChoreographyPersist) indexTaskEventLocked(event ChoreographyEvent) {
+	g.claimDependencies().record(event)
 	if g.taskEvents == nil {
 		g.taskEvents = make(map[string][]int)
 		for position, prior := range g.events {

@@ -128,6 +128,7 @@ func OpenRetainedChoreographyFeed(ctx context.Context,
 		ReturnCertSHA256:          identity.Bootstrap.ReturnCertSHA256,
 		JoinPolicy:                identity.Bootstrap.JoinPolicy,
 		AlgorithmVersion:          identity.Bootstrap.AlgorithmVersion,
+		BootstrapProtocol:         identity.Bootstrap.Protocol,
 		Tasks:                     identity.Carrier.Tasks, Templates: identity.Carrier.Templates,
 		MaxPackBytes: opts.MaxTagBytes, VerifyFirst: readOnly,
 		VerifyResult: func(context.Context, ChoreographyResultProposal, Result, *gitx.LocalGitx) error {

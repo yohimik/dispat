@@ -75,7 +75,8 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 		ReturnEndpoint: c.ReturnEndpoint, ReturnCertSHA256: c.ReturnCertSHA256,
 		JoinPolicy: c.JoinPolicy, AlgorithmVersion: c.AlgorithmVersion,
 		Tasks: initialized.Tasks, OnRefAdvance: c.ChoreographyRefAdvanced,
-		IsLedgerWriter: true,
+		IsLedgerWriter:    true,
+		BootstrapProtocol: c.BootstrapProtocol(),
 	})
 	if err != nil {
 		return nil, err

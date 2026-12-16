@@ -34,7 +34,7 @@ func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
 		return err
 	}
 	if claim.validate() != nil || claim.ChoreographyRunBinding != g.opts.Binding ||
-		claim.GraphRootOID != g.opts.GraphRootOID || claim.ExpectedLedgerOID != priorLedgerOID ||
+		claim.GraphRootOID != g.opts.GraphRootOID || !g.isReplayedClaimBindingValidLocked(claim, priorLedgerOID) ||
 		claim.Task != event.Task || claim.Attempt != event.Attempt || claim.Node != event.Node ||
 		claim.Branch != g.tasks[event.Task].Branch || claim.ExpectedOID != event.PriorTaskOID ||
 		claim.TemplateDigest != g.tasks[event.Task].TemplateDigest ||
