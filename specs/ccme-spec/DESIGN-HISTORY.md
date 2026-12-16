@@ -1434,22 +1434,34 @@ earlier position of the run that no dependency event follows. It validates the p
 before, charges capacity and budget one admission at a time, and compare-and-swaps on the current head, so its
 admissions are the claims the earlier rule would admit after the node refreshed its feed. Under the earlier rule a
 refusal of a proposal bound to the head was fenced by any later ledger write; under this one it is not, so every
-refusal that is not stale is written to the ledger, whatever position the proposal is bound to, and a refused
-proposal stays refused by its own identity. A stale refusal is final without an event, because the dependency event
-that made it stale stays after the bound position. A claim refusal is therefore not a dependency: as one, it would
-make another node's proposal for the same task stale with nothing changed. The positions at which each dependency
-last changed are a function of the signed ledger, so an orchestrator that restarts rebuilds them by the replay it
-makes before admitting anything, and every refusal a previous process derived from them is derived again; an
-orchestrator that did not rebuild them would have to refuse every proposal bound before its first write after the
-restart. A signed run-level restart event, which would make that floor visible to nodes and readers, is not added:
-the engine's restarted first node replays the ledger and stops claims before it reconciles a run. The rule must be
-signed in the bootstrap, because every reader that verifies a ledger under the earlier rule rejects a claim whose bound
-position is not its event's parent. Vector 56 is added. The optional WolframScript checks gained a finite model of the
-rule: scripted schedules for the cases of vector 56, an exhaustive search whose properties use one canonical reading
-of the dependency list (a proposal it says must be refused as stale is, a decline of any other one is written, a
-written refusal is an event, a reader accepts every admitted claim, the node's feed rule never settles an admitted
-proposal as refused), and fifteen deliberately broken variants, each rejected by a schedule and, all but one, by the
-search; the same model in Python, kept with the checks' results outside the repository, counts the same states.
+refusal that is not stale is written to the ledger, whatever position the proposal is bound to. The refusal event
+binds the proposal's identity, its ID and the digest of its exact fields, and the orchestrator finds a proposal
+delivered again by that identity before it judges anything, so a written refusal stays final when the state would
+now admit the proposal. In a run that signs the rule every decline that is not stale is therefore a ledger write,
+where the earlier rule gave an unwritten stale refusal followed by the node's second proposal. A stale refusal is
+final without an event, because the dependency event that made it stale stays after the bound position; a
+preparation the first node signs at its decision is written before its answer and is that event, and a position
+that is not one of the ledger is an object identifier of a signed record that no proposer can compute before it is
+signed, so it never becomes one. A claim refusal is not a dependency: as one, it would make another node's proposal
+for the same task stale with nothing changed. A pinned-identity refusal changes only whether its node counts as
+eligible for the admission deadline, and a proposal that node sent before it is decided on its own. The positions at
+which each dependency last changed and the refused identities are a function of the signed ledger, so an
+orchestrator that restarts must rebuild both by the replay it makes before deciding a proposal; every refusal a
+previous process derived is derived again and every written one found again. An earlier draft let an orchestrator
+that did not rebuild them refuse as stale every proposal bound before its first write after the restart instead. That
+contradicted the written decline of a proposal no dependency event follows and the vector's restart case, and, its
+floor including the restart head, kept a quiet run from moving, so the rebuild is required and no restart event is
+signed. The rule must be signed in the bootstrap, because every reader that verifies a ledger under the earlier rule
+rejects a claim whose bound position is not its event's parent. Vector 56 is added. The optional WolframScript checks
+gained a finite model of the rule, whose decision includes the identity lookup: scripted schedules for the cases of
+vector 56, an exhaustive search whose properties use one canonical reading of the dependency list (a proposal it
+says must be refused as stale is, a decline of any other one is written, a proposal refused in writing gets that
+refusal when delivered again, a written refusal is an event, a reader accepts every admitted claim, the node's feed
+rule never settles an admitted proposal as refused), and nineteen deliberately broken variants, among them restarts
+that forget marks or refused identities and the restart floor of the earlier draft. Each variant is rejected by two
+schedules (the restart floor by one, its only case), again by the schedules with each property that rejected it
+switched off, and by the search. The counts of states and outcomes are asserted; the same model in Python, kept with
+the checks' results outside the repository, counts the same ones.
 
 Alternatives rejected: relaxing the replay check without a bootstrap signal, which lets a node of an older release
 join and then fail only when it retires the run; keeping the earlier rule and the measured refusals; and enabling the
