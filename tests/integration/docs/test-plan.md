@@ -1165,6 +1165,7 @@ These cases repeat conformance vectors of CCME §28.8 in the interpretation and 
 | Test | Claim proven |
 |------|--------------|
 | `TestExecutionModeSharesDependentBuildOutputsAcrossChoreographers` | Vector 8 in interpretation and in hybrid: `assets` builds once on one choreographer, `ui` and `docs` build on two other choreographers from its exact bytes while both commands are live, `app` reads both copies, no package builds twice anywhere, the first node publishes those bytes and every package is tagged once. The compiled case is the Goal 57 output-transfer test, which drives the same helper. |
+| `TestExecutionHybridProviderPublicationGatesLaterCompiledConsumerBuild` | Vector 39: in hybrid with `isBuildWaitingPublish: true`, the provider's compiled build on a choreographer precedes its publication on the first node, and the consumers' compiled builds run on the choreographer only after that publication, their accepted claims following its signed terminal; every package builds once and is tagged. When the provider's publication fails, no consumer build is claimed or run and no version is tagged. |
 
 ### Goal 62: the stages a flow orders and defines (`flow_stages_test.go`, `flow_local_isolation_test.go`)
 
