@@ -628,3 +628,47 @@ func TestReceiptRefusesARemoteTagAtAnotherCommit(t *testing.T) {
 	assert.Equal(t, foreign, r.Git("ls-remote", remote, "refs/tags/core@0.1.0^{}")[:40])
 	assert.Zero(t, reg.uploads(t, "core@0.1.0"))
 }
+
+// receiptDeletionPushPattern selects a push that deletes receipts: the
+// deletion refspec is an argument of its own that starts with a colon.
+const receiptDeletionPushPattern = "*push* :refs/dispat/receipts/*"
+
+// receiptCountingNth is an ordinal no run reaches, so the stand-in counts the
+// pushes it selects and fails none of them.
+const receiptCountingNth = 1 << 20
+
+// TestWideReleaseRemovesItsReceiptsWithOnePush: a release-commit run that
+// published many packages pushes one receipt each while it publishes, and
+// removes every one of those receipts with a single push: the atomic push
+// that puts the release commit and its tags on the remote. Nothing pushes a
+// deletion of a receipt the remote no longer carries.
+func TestWideReleaseRemovesItsReceiptsWithOnePush(t *testing.T) {
+	reg := newFileRegistry(t)
+	r := harness.New(t)
+	remote := r.AddBareRemote()
+	cfg := harness.BaseFile(4)
+	cfg.Scripts = map[string]models.Script{"build": {reg.build()}, "publish": {reg.publish()}}
+	cfg.Spaces = map[string]models.SpaceConfig{"libs": {Path: models.PathList{"packages"}, Flow: buildPublish()}}
+	cfg.Commit = &models.CommitConfig{Enabled: models.Bool(true), Push: true}
+	r.WriteConfigModel(cfg)
+	names := packageNames(6, "lib")
+	for _, name := range names {
+		r.SeedPackage("packages", name)
+	}
+	r.Commit("feat(" + strings.Join(names, ",") + "): first release")
+	r.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
+	deletions := harness.NewGitFault(t, harness.GitFault{Pattern: receiptDeletionPushPattern, Nth: receiptCountingNth})
+
+	res := r.CommandEnv(deletions.Env(), "release")
+
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	refs := remoteRefs(t, r, remote)
+	for _, name := range names {
+		assert.Contains(t, refs, "refs/tags/"+name+"@0.1.0")
+		assert.Equal(t, 1, reg.uploads(t, name+"@0.1.0"))
+	}
+	assert.Empty(t, receiptsOn(refs), "every receipt is gone once its tag is on the remote")
+	assert.Empty(t, r.Git("for-each-ref", "refs/dispat/receipts/"))
+	assert.Equal(t, 1, deletions.Matches(), "the receipts went with the tags, in one push")
+
+}

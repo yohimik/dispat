@@ -302,6 +302,90 @@ func (c *LocalGitx) remotePeeledRef(ctx context.Context, remote, ref string) (st
 	return object, nil
 }
 
+// RemoveReceipts removes several receipts whose tags are on the remote, from
+// the remote and from this checkout, with one listing and at most one push.
+// The listing finds the receipts the remote still carries: a release pushed
+// atomically with its receipts has removed them already, and only the local
+// copies are left to delete. The ones the remote still carries go with one
+// atomic push, each under a lease on the object this checkout holds. The
+// remote applies every deletion or none: when the push is refused, for one
+// receipt or for all of them, nothing was removed and the error says so, and
+// the caller removes the receipts one at a time, which settles each on its
+// own terms.
+func (c *LocalGitx) RemoveReceipts(ctx context.Context, remote string, receipts []Receipt) error {
+	if len(receipts) == 0 {
+		return nil
+	}
+	carried, err := c.remoteReceiptObjects(ctx, remote, receipts)
+	if err != nil {
+		return err
+	}
+	if len(carried) > 0 {
+		if err := c.pushReceiptDeletions(ctx, remote, carried); err != nil {
+			return err
+		}
+	}
+	var commands bytes.Buffer
+	for _, r := range receipts {
+		commands.WriteString("delete " + r.Ref() + " " + r.Object + "\n")
+	}
+	if _, err := c.runStream(ctx, gitStream{stdin: &commands}, "update-ref", "--stdin"); err != nil {
+		return fmt.Errorf("gitx: removing %d local receipts: %w", len(receipts), err)
+	}
+	return nil
+}
+
+// remoteReceiptObjects lists, with one ls-remote, the receipts of the list
+// the remote still carries.
+func (c *LocalGitx) remoteReceiptObjects(ctx context.Context, remote string, receipts []Receipt) ([]Receipt, error) {
+	args := []string{"ls-remote", "--", remote}
+	for _, r := range receipts {
+		args = append(args, r.Ref())
+	}
+	out, err := c.run(ctx, args...)
+	if err != nil {
+		return nil, fmt.Errorf("reading %d receipts from %s: %w", len(receipts), RedactURL(remote), err)
+	}
+	stored := make(map[string]bool, len(receipts))
+	for line := range strings.Lines(out) {
+		if _, name, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok {
+			stored[name] = true
+		}
+	}
+	carried := make([]Receipt, 0, len(receipts))
+	for _, r := range receipts {
+		if stored[r.Ref()] {
+			carried = append(carried, r)
+		}
+	}
+	return carried, nil
+}
+
+// pushReceiptDeletions deletes receipts on the remote with one atomic push,
+// leased on the objects this checkout holds.
+func (c *LocalGitx) pushReceiptDeletions(ctx context.Context, remote string, receipts []Receipt) error {
+	args := []string{"push", "--atomic", "--porcelain"}
+	specs := make([]string, 0, len(receipts))
+	for _, r := range receipts {
+		args = append(args, "--force-with-lease="+r.Ref()+":"+r.Object)
+		specs = append(specs, ":"+r.Ref())
+	}
+	args = append(append(args, "--", remote), specs...)
+	out, runErr := c.runStream(ctx, gitStream{}, args...)
+	report := readPushReport(out)
+	for _, r := range receipts {
+		status, isReported := report[r.Ref()]
+		if !isReported {
+			return transportError(runErr, remote, "deleting %d receipts", len(receipts))
+		}
+		if status.resolve() != pushApplied {
+			return fmt.Errorf("gitx: the receipts on %s were not removed together (%s %s): %w",
+				RedactURL(remote), r.Ref(), status.formatReason(), ErrLeaseRejected)
+		}
+	}
+	return nil
+}
+
 // DeleteReceipt removes a receipt from the remote and from this checkout, the
 // remote's copy only while it is still the object this checkout holds. A
 // remote that no longer carries it is a delete that already happened.

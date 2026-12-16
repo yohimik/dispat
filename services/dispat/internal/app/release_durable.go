@@ -36,6 +36,10 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
+// receiptBatchMinimumCount is the fewest receipts removed with one atomic
+// push; a single receipt is removed by the push that settles it alone.
+const receiptBatchMinimumCount = 2
+
 // receiptLedger is what one run knows about receipts: the ones an earlier run
 // left that this run finishes, and the ones this run wrote. Both are removed
 // once the tag they stand in for is on the remote.
@@ -304,6 +308,31 @@ func (a *App) removeReceipt(ctx context.Context, remote string, r gitx.Receipt) 
 	a.log.Debug().Str("tag", r.Tag).Msg("publication receipt removed")
 }
 
+// removeReceipts deletes receipts whose tags are on the remote with one
+// listing and at most one atomic push: a release pushed together with its
+// receipts has removed them from the remote already. A refused push removed
+// nothing, so each receipt is then removed on its own, and a failure there
+// only warns, as it always has.
+func (a *App) removeReceipts(ctx context.Context, remote string, receipts []gitx.Receipt) {
+	if remote == "" || len(receipts) < receiptBatchMinimumCount {
+		for _, r := range receipts {
+			a.removeReceipt(ctx, remote, r)
+		}
+		return
+	}
+	if err := a.git.RemoveReceipts(ctx, remote, receipts); err != nil {
+		a.log.Debug().Err(err).Int("receipts", len(receipts)).Str("remote", gitx.RedactURL(remote)).
+			Msg("the receipts were not removed together; removing them one at a time")
+		for _, r := range receipts {
+			a.removeReceipt(ctx, remote, r)
+		}
+		return
+	}
+	for _, r := range receipts {
+		a.log.Debug().Str("tag", r.Tag).Msg("publication receipt removed")
+	}
+}
+
 // consumeReceipts removes the receipts of the releases finalize has just
 // pushed, leaving the ones whose tag the remote holds at another commit.
 func (a *App) consumeReceipts(ctx context.Context, remote string, rels []*plan.Release, report gitx.PushReport) {
@@ -311,15 +340,19 @@ func (a *App) consumeReceipts(ctx context.Context, remote string, rels []*plan.R
 	for _, conflict := range report.Conflicts {
 		conflicted[conflict.Name] = true
 	}
+	consumed := make([]gitx.Receipt, 0, len(rels))
 	for _, rel := range rels {
 		if conflicted[rel.TagName()] {
 			continue
 		}
 		if r, isHeld := a.receipts.take(rel.TagName()); isHeld {
-			a.removeReceipt(ctx, remote, r)
-			if err := a.git.DeletePreparedRelease(ctx, rel.TagName()); err != nil {
-				a.log.Warn().Err(err).Str("tag", rel.TagName()).Msg("could not remove local prepared release")
-			}
+			consumed = append(consumed, r)
+		}
+	}
+	a.removeReceipts(ctx, remote, consumed)
+	for _, r := range consumed {
+		if err := a.git.DeletePreparedRelease(ctx, r.Tag); err != nil {
+			a.log.Warn().Err(err).Str("tag", r.Tag).Msg("could not remove local prepared release")
 		}
 	}
 }
@@ -489,8 +522,8 @@ func (a *App) resumePreparedReleases(ctx context.Context, remote, head string, r
 			return false, fmt.Errorf("prepared release's remote branch moved and could not be merged: %w", mergeErr)
 		}
 	}
+	a.removeReceipts(ctx, remote, prepared)
 	for _, r := range prepared {
-		a.removeReceipt(ctx, remote, r)
 		if err := a.git.DeletePreparedRelease(ctx, r.Tag); err != nil {
 			a.log.Warn().Err(err).Str("tag", r.Tag).Msg("could not remove local prepared release")
 		}

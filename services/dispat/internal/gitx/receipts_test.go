@@ -207,3 +207,50 @@ func TestPushReceiptReportsADeclinedWrite(t *testing.T) {
 	_, err = cli.WriteReceipt(ctx, Receipt{Tag: "bad..name", Package: "core", Version: "0.1.0", Commit: head})
 	assert.Error(t, err)
 }
+
+// TestRemoveReceiptsUsesOneListingAndAtMostOnePush: receipts whose tags are
+// on the remote go with one atomic push under a lease each; a receipt whose
+// remote copy is not the one this checkout holds keeps every receipt of the
+// push where it is, so the caller can settle them one at a time; and a
+// receipt the remote no longer carries is only removed locally.
+func TestRemoveReceiptsUsesOneListingAndAtMostOnePush(t *testing.T) {
+	root, cli := initRepo(t)
+	ctx := context.Background()
+	addBareRemote(t, root)
+	head, err := cli.HeadSHA(ctx)
+	require.NoError(t, err)
+	var receipts []Receipt
+	for _, name := range []string{"api", "core", "web"} {
+		r, err := cli.WriteReceipt(ctx, Receipt{Tag: name + "@0.1.0", Package: name, Version: "0.1.0", Commit: head})
+		require.NoError(t, err)
+		_, err = cli.PushReceipt(ctx, "origin", r)
+		require.NoError(t, err)
+		receipts = append(receipts, r)
+	}
+
+	stale := receipts[1]
+	stale.Object = head
+	err = cli.RemoveReceipts(ctx, "origin", []Receipt{receipts[0], stale})
+	require.ErrorIs(t, err, ErrLeaseRejected)
+	for _, r := range receipts {
+		stored, err := cli.remotePeeledRef(ctx, "origin", r.Ref())
+		require.NoError(t, err)
+		assert.NotEmpty(t, stored, "a refused atomic push removed nothing: %s", r.Tag)
+	}
+	held, err := cli.Receipts(ctx)
+	require.NoError(t, err)
+	assert.Len(t, held, len(receipts), "and nothing locally")
+
+	out, err := exec.Command("git", "-C", root, "push", "-q", "origin", ":"+receipts[2].Ref()).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.NoError(t, cli.RemoveReceipts(ctx, "origin", receipts))
+	for _, r := range receipts {
+		stored, err := cli.remotePeeledRef(ctx, "origin", r.Ref())
+		require.NoError(t, err)
+		assert.Empty(t, stored, "%s is gone from the remote", r.Tag)
+	}
+	left, err := cli.Receipts(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, left, "and from this checkout, including the one the remote had dropped")
+	require.NoError(t, cli.RemoveReceipts(ctx, "origin", nil))
+}
