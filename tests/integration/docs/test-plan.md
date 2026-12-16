@@ -1158,6 +1158,14 @@ capacity release.
 answered probe is recorded and its ref deleted, a restarted peer reads the offered task's exact signed
 bootstrap ancestry to restore the return endpoint and TLS pin; a different ambient mailbox endpoint is refused.
 
+#### Distribution modes: conformance vectors in every mode
+
+These cases repeat conformance vectors of CCME §28.8 in the interpretation and hybrid modes, or across all three, reusing the compiled fixtures.
+
+| Test | Claim proven |
+|------|--------------|
+| `TestExecutionModeSharesDependentBuildOutputsAcrossChoreographers` | Vector 8 in interpretation and in hybrid: `assets` builds once on one choreographer, `ui` and `docs` build on two other choreographers from its exact bytes while both commands are live, `app` reads both copies, no package builds twice anywhere, the first node publishes those bytes and every package is tagged once. The compiled case is the Goal 57 output-transfer test, which drives the same helper. |
+
 ### Goal 62: the stages a flow orders and defines (`flow_stages_test.go`, `flow_local_isolation_test.go`)
 
 | Test | Claim proven |
@@ -3081,6 +3089,7 @@ than showing up as a puzzling behaviour change somewhere downstream.
 | Build outputs were captured with `git add`, which applies the checkout's attributes to whatever it stages: a `text` attribute rewrote every CRLF pair inside three libraries of a project that marks its tree as text, and the consumers installed corrupted binaries that the project's own integrity check refused. The forced capture now hashes every file with no filter and fills the index by hand. | `TestExecutionOutputBytesIgnoreTheCheckoutAttributes`; unit `TestTransportPlumbingCapturesBytesUntouchedByAttributes` | `tests/integration/execution_outputs_test.go`, `services/dispat/internal/gitx/transport_test.go` |
 | **Two peers' conflicting boundaries were merged silently.** Merging the fleet's `repositoryBaselines` kept the first tuple for a consumer, release tag and repository and dropped any later one unread, so the E333 duplicate checks never saw a peer whose revision differed: a run from one peer planned a catch-up and a run from the other planned nothing. Every peer's tuple is resolved, one commit stated twice is kept once, and two commits are E333 naming both peers. | `TestChoreographyRefusesConflictingBoundariesTwoPeersState`; `services/dispat/internal/config/workspace_choreography_test.go::TestChoreographyRefusesConflictingBaselinesFromTwoPeers` | `choreography_compose_test.go`; `internal/config` |
 | **A transient error after local selection stranded a ready task.** A choreographer that failed between selecting a ready task and recording its proposal (a pinned-object read during interpretation ready-frame preparation, or the node-slot journal) left the task locally pending with no proposal or lease, so with one eligible node the run never progressed and on the first node the local picker aborted. The selection is now undone, a retryable cause is a warning, and a derivation mismatch quarantines the run on that node. | `TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure`; `services/dispat/internal/execution/worker_compiled_selection_test.go::TestInterpretedTransientReadyFrameFailureKeepsTaskSelectable`, `TestCompiledNodeSlotFailureAfterSelectionKeepsTaskSelectable`, `TestInterpretedReadyFrameMismatchQuarantinesRunWithoutStrandingTask` | `execution_interpretation_test.go`; `internal/execution` |
+| **Two mailboxes of one store fetched into it at once.** An interpretation first node holds its coordinator's mailbox and its run's own mailbox on the repository being released, each with its own transport-ref lock. When both fetched the same moving task branch, Git refused the second ref update (`cannot lock ref`), the first-only task's finality could not be persisted and the release stalled (2 of 9 interpretation runs of the output-sharing fixture). The transport-ref lock now belongs to the store. | `TestExecutionModeSharesDependentBuildOutputsAcrossChoreographers`; `services/dispat/internal/execution/mailbox_store_refs_test.go::TestMailboxesOfOneStoreNeverFetchIntoItAtOnce`, `TestMailboxesOfDifferentStoresFetchIndependently` | `execution_mode_outputs_test.go`; `internal/execution` |
 
 ## Running
 

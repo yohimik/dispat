@@ -98,8 +98,9 @@ type GitMailbox struct {
 	// soon as a poll finds the branch gone from the remote.
 	fetched map[string]bool
 	// refs serializes the writes this process makes to its own transport
-	// refs, a fetch into them and their deletion. It is a channel rather than
-	// a mutex so that a caller waiting for it leaves when its context ends.
+	// refs, a fetch into them and their deletion, across every mailbox of the
+	// same store. It is a channel rather than a mutex so that a caller waiting
+	// for it leaves when its context ends.
 	refs      chan struct{}
 	fetchSize int
 	documents mailboxObjectCache[mailboxDocumentKey, mailboxSignedDocument]
@@ -153,7 +154,7 @@ func NewGitMailbox(endpoint string, git *gitx.LocalGitx, signer *Signer, log zer
 		observed:    map[string]string{},
 		quarantined: map[string]bool{},
 		fetched:     map[string]bool{},
-		refs:        make(chan struct{}, 1),
+		refs:        mailboxStoreRefsFor(git),
 		fetchSize:   gitx.MaxTransportBatch,
 	}
 }
