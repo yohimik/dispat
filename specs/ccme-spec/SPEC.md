@@ -10679,7 +10679,9 @@ safe; it withholds the dependent native effect. A task not yet logically termina
 authorized input only if its signed retry policy permits it. A terminal task needs a new pinned run generation
 for rebuilding. The final state check and dependent native effect hold the same owner or file lane against
 relevant writers, so a write cannot race between the check and effect; a publication command overlapping under
-§28.6 is not such a writer for another package of its owner. The invalidation event binds the old
+§28.6 is not such a writer for another package of its owner. Its stray write is no native preparation and supersedes
+no accepted Result: §28.6's revalidation after the command reports it, and a dependent publication or record whose
+relevant inputs it changed is withheld by that effect's own check as above. The invalidation event binds the old
 and new prepared state OIDs and affected tasks; replay applies it before any later readiness or publication
 decision. Unrelated native writes do not invalidate a Result. A stale claim is refused with an exact
 signed reason and fence; repeatedly refusing the same unchanged claim is not a recovery strategy.
@@ -11108,14 +11110,24 @@ finalize the fleet. Trusted shell commands retain their policy responsibility an
 The orchestrator alone admits choreographer results, verifies their complete relevant input identity, and starts
 publication after all test, dependency, settlement, output and lock-ownership checks. It runs `beforePublish` in its
 own checkout and revalidates immediately after that hook and before the irreversible publish command (§27.2).
-Within one owner, including a single-history monorepo, it serializes every write to the shared checkout that belongs
-to publication (the installation of admitted output sets, publication hooks and native records) and the record
-transactions themselves. An implementation MAY let the publication commands of one owner overlap within the run's
-publish budget, only where each command runs between its own revalidation and the end of its command with no such
-write of the owner in between, and where a revalidation after the command, of the relevant inputs outside the
-folders of the publications that overlapped it, reports a change as a recorded publication with an `io-integrity`
-failure. A publication command is trusted to write only its own package; this guarantee covers the engine's writes
-and the hooks, not an arbitrary command. A fleet keeps the serialization of §27.2. Isolated builds within that owner
+Within one owner, including a single-history monorepo, it serializes publication and recording: by default one
+publication, from its first write to the shared checkout to the end of its record, completes before the next one's
+first write. Every write to the shared checkout that belongs to publication (the installation of admitted output
+sets, publication hooks and native records) and every record transaction stays serial, and none overlaps a
+publication command of the owner, in every case. An implementation MAY let the publication commands of one owner
+overlap within the run's publish budget where two conditions hold. First, no such write of the owner falls between
+a command's own revalidation and the end of that command. This guarantees that no write of the engine or of a
+publication hook changes a package's inputs while its command runs; it does not keep an arbitrary command out of
+other packages' files, and the engine trusts a command to write only its own package. Second, once a command has
+ended and no command that overlapped it is still running, the package's relevant inputs outside its own folder and
+outside the folders of the publications whose commands overlapped it are revalidated, and a change there is an
+`io-integrity` failure. This detects, and does not prevent, a stray write by another overlapping command, however
+late it lands; a write one command makes inside another overlapping package's folder is not detected. The
+publication so reported stays published and recorded: under §19.3 it counts as published and blocks no consumer,
+the run fails, and a later publication or record whose relevant inputs the write changed is withheld by its own
+revalidation (§28.3). The first condition is normative for the installation of admitted output sets as for every
+other such write; the lane of §13.11 *Records and capacity*, with its downgrade, is one protocol that meets it. A
+fleet keeps the serialization of §27.2. Isolated builds within that owner
 MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level hooks,
 native recording, hooks that observe a completed publication, failure hooks, and restoration of a package's working
 tree after failure execute under the orchestrator. Hooks that bracket a delegated build-side stage execute with that
@@ -11260,18 +11272,32 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     and serializes per shared file; each build records the admitted prepared
     state it consumed, consumers of one state see identical bytes, and no choreographer
     competes to write the lockfile.
-19. Independent builds in one repository overlap. Its record transactions, admitted-output installation and
-    publication hooks serialize; where the implementation overlaps publication commands, none overlaps such a write,
-    each follows its own revalidation, and cross-owner publication remains dependency-safe.
+19. Independent builds in one repository overlap. Its publications serialize whole unless the implementation
+    overlaps their commands; its record transactions, admitted-output installation and publication hooks serialize
+    in every case and none overlaps a publication command, each overlapping command follows its own revalidation,
+    and cross-owner publication remains dependency-safe. In a fleet one repository's publications serialize whole
+    (§27.2), whatever the implementation does within a single history.
 
     **19a.** Two overlapping publication commands of one owner, the second writing inside a relevant input of the
-    first outside both packages' folders: both publications are recorded and the run fails under `io-integrity`; no
-    record is withheld.
+    first outside both packages' folders: both publications are recorded and count as published under §19.3, and the
+    run fails under `io-integrity`. Neither record is withheld; a later publication whose relevant inputs the write
+    changed is withheld by its own revalidation.
+
+    **19b.** As 19a, but the first command ends before the second writes, while the second still runs: the first
+    publication's revalidation after its command waits until the second command has ended, so it detects the write
+    as in 19a. An implementation that revalidates as soon as the first command ends misses the write and fails
+    conformance.
 
     **19c.** Three publications of one owner with no preparing write, commands of 2 and records of 1, all ready at
     once: with a publish budget of 3 they end at 5, against 9 serialized whole; with a budget of 2 they end at 7,
     above the owner term 6 of §13.11; where record units reserve recording capacity and it is 1, no two units
     overlap and they end at 9.
+
+    **19d.** Two publications of one owner, each installing admitted output sets before its revalidation. Under
+    the lane of §13.11, the second's installation waits for the first's command to end, so the two commands do not
+    overlap. An implementation that installs the second's output sets while the first's command runs, after the
+    first's revalidation, fails conformance: that write falls between the first's revalidation and the end of its
+    command.
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.
@@ -11417,7 +11443,7 @@ parser leniency.
 | --- | --- | --- |
 | Execution configuration | `execution-configuration` | Invalid mode, removed keys or transport capability fail early. |
 | Execution authority | `execution-authority` | Unauthorized initiation, proposal or write fails before its effect. |
-| Input or output integrity | `io-integrity` | Missing, changed, incomplete, incompatible or escaping input/output data fails the affected prerequisite and blocks required consumers. Preserve unrelated successful work. |
+| Input or output integrity | `io-integrity` | Missing, changed, incomplete, incompatible or escaping input/output data fails the affected prerequisite and blocks required consumers. Preserve unrelated successful work. A changed input that §28.6 reports after a publication command ran leaves that publication published and recorded and fails the run. |
 | Native recording or lock failure | `native-recording-or-lock` | Apply §§19 and 27, preserve successful publication and fail the run; do not retag transport work or release unsafe exclusion. |
 | Transport cleanup | `transport-cleanup` | Report owned temporary refs or bundles that could not be removed. Their existence cannot erase a release record. Harmless retained transport data MAY be a warning; lost exclusion or unresolved effects MUST be an error. |
 

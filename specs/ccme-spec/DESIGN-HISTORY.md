@@ -1322,21 +1322,32 @@ unlimited slots; they are not measurements.
 ## 2026-12-16: Overlapping publication commands within an owner
 
 The dispat engine serialized one owner's publications in a distributed run as a chain of whole publish tasks in the
-compiled graph, which is stronger than the lane section 28.6 specified as a capacity: it also kept two publication
-commands of one single-history monorepo from running at once. Section 28.6 now names what has to stay serial: every
-write to the shared checkout that belongs to publication (the installation of admitted output sets, publication hooks
-and native records) and the record transactions. An implementation may let one owner's publication commands overlap
-within the publish budget, where each command runs between its own revalidation and its end with no such write in
-between. The revalidation reads and writes nothing, so a publication with no preparing write enters the lane shared;
-one with a preparing write takes it exclusively and downgrades after its revalidation, so no writer comes between the
-check and the command. Because nothing keeps an arbitrary command inside its own package, a revalidation after the
-command reports a changed relevant input outside the overlapping packages' folders as an `io-integrity` failure of a
-recorded publication: detection rather than prevention, which is why the engine ships the overlap behind an opt-in
-setting. A fleet keeps the whole-task serialization of section 27.2, whose records create commits. Section 13.11 states
-the owner term with exclusive preparation and record durations and the floor `max(p_i) + sum(r_i)` for overlapping
-commands, and vector 19 gains 19a. The optional WolframScript checks gained the owner-lane schedules; the owner runs
-them, since they were not executed where they were written. The design predicted the three consumer publications of
-the distributed timing fixture to fall from about 0.87 s to about 0.45 s; the engine change records the measurement.
+compiled graph, as section 28.6 required: it serialized publication and recording within one owner, including a
+single-history monorepo, so this change relaxes the specification as well as the engine. Section 28.6 keeps that
+serialization as the default and names what has to stay serial in every case: every write to the shared checkout that
+belongs to publication (the installation of admitted output sets, publication hooks and native records) and the record
+transactions. An implementation may let one owner's publication commands overlap within the publish budget, where no
+such write falls between a command's own revalidation and its end. The revalidation only reads, so a publication with
+no preparing write enters the lane shared; one with a preparing write takes it exclusively and downgrades after its
+revalidation, so no writer comes between the check and the command. Because nothing keeps an arbitrary command inside
+its own package, a revalidation after the command reports a changed relevant input outside the overlapping packages'
+folders as an `io-integrity` failure of a recorded publication: detection rather than prevention, which is why the
+engine ships the overlap behind an opt-in setting. The engine runs that revalidation once it holds the lane
+exclusively again, which is after every command that overlapped it has ended, so a stray write that lands after the
+package's own command ended is still detected; section 28.6 and vector 19b now say so. A fleet keeps the whole-task
+serialization of section 27.2, whose records create commits. Section 13.11 states the owner term with exclusive
+preparation and record durations and the floor `max(p_i) + sum(r_i)` for overlapping commands, and vector 19 gains
+19a. The optional WolframScript checks gained the owner-lane schedules; the owner runs them, since they were not
+executed where they were written. The design predicted the three consumer publications of the distributed timing
+fixture to fall from about 0.87 s to about 0.45 s, from the measured publication median of 0.21 s and a record
+duration of 0.08 s that the design assumed and did not measure. That model has no preparing write. Measured on one
+shared 4-CPU VM (compilation, one choreographer, `execution.concurrency: 4` on both nodes, from the first consumer's
+publish start to the last consumer's publication), the span fell from 0.80 to 0.51 s (median of five runs each) when
+the engine change was made, and from 0.76 to 0.56 s (three runs each) in the independent check of this date. With
+`buildOutputs` declared on the three consumers, so that each installs admitted output sets before its revalidation, no
+two of their commands overlapped in any run and the span went from 0.81 to 0.71 s (three and four runs); that smaller
+gain comes from publishing whichever consumer is ready first rather than in plan order. Section 13.11's term `O'`
+states why: under the engine's lane two publications with preparing writes never overlap.
 
 ## 2026-12-16: Pinned input identity in interpretation, and the modes' implementation status
 
