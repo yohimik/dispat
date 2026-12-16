@@ -328,4 +328,230 @@ requireTrue["bounded node game: ASAP and an inefficient weak equilibrium",
     isNash[{0, 0}] && payoff[{0, 0}] == Max[payoff /@ actions] &&
       isNash[{1, 1}] && payoff[{1, 1}] < payoff[{0, 0}]
   ]];
+(* Speculative version frames (SPEC.md sections 13.11 and 19.2a). Package i
+   is numbered in one topological order; a package edge {i, j} with i < j
+   means j consumes i under the build relation and is also a
+   publication-order edge. Package i owns three tasks numbered upward: its
+   version frame with its build 3 i - 2, its rebuild 3 i - 1 (duration zero
+   unless the build is redone) and its publication with its record 3 i. Every
+   graph below is built from these precedence premises; spans are computed
+   from the graphs and only then compared with closed forms. Finite
+   enumeration below is evidence for small cases, not a proof for all
+   graphs. *)
+releaseMaximumPackageCount = 3;
+releaseDurationChoices = {1, 2};
+releaseWaitingRelation = "waiting";
+releaseSpeculativeRelation = "speculative";
+releaseCounterexampleTag = "releaseCounterexample";
+releaseFiniteLimitSeconds = 180;
+releaseTaskBuild[package_] := 3 package - 2;
+releaseTaskRebuild[package_] := 3 package - 1;
+releaseTaskPublish[package_] := 3 package;
+releaseOwnEdges[packageCount_] := Flatten[Table[
+    {{releaseTaskBuild[package], releaseTaskRebuild[package]},
+     {releaseTaskRebuild[package], releaseTaskPublish[package]}},
+    {package, packageCount}], 1];
+(* "waiting": the consumer's version frame waits for the provider's record,
+   which is the engine before this change. "speculative": the frame and the
+   build wait for the provider's build only; the consumer's rebuild and
+   publication wait for the provider's record in both. *)
+releaseCrossEdges[edge_, relation_] := Join[
+  {{releaseTaskPublish[First[edge]], releaseTaskPublish[Last[edge]]},
+   {releaseTaskBuild[First[edge]], releaseTaskBuild[Last[edge]]},
+   {releaseTaskPublish[First[edge]], releaseTaskRebuild[Last[edge]]},
+   {releaseTaskRebuild[First[edge]], releaseTaskRebuild[Last[edge]]}},
+  If[relation === releaseWaitingRelation,
+    {{releaseTaskPublish[First[edge]], releaseTaskBuild[Last[edge]]}}, {}]];
+releaseEdges[packageCount_, packageEdges_, relation_] := Join[
+  releaseOwnEdges[packageCount],
+  Flatten[releaseCrossEdges[#, relation] & /@ packageEdges, 1]];
+(* The engine's rule: a consumer with a cause of its own waits; one whose
+   provider's failure blocks it speculates. *)
+releaseSpeculatingEdges[packageCount_, packageEdges_, own_] := Join[
+  releaseOwnEdges[packageCount],
+  Flatten[releaseCrossEdges[#, If[MemberQ[own, Last[#]],
+    releaseWaitingRelation, releaseSpeculativeRelation]] & /@ packageEdges, 1]];
+releaseDurations[packageCount_, builds_, publications_, rebuilt_, blocked_] :=
+  Flatten[Table[
+    {builds[[package]],
+     If[MemberQ[rebuilt, package], builds[[package]], 0],
+     If[MemberQ[blocked, package], 0, publications[[package]]]},
+    {package, packageCount}]];
+releaseProviders[packageEdges_, consumer_] :=
+  First /@ Select[packageEdges, Last[#] == consumer &];
+(* Section 19.3 reduced to this model: a package with no cause of its own
+   whose provider failed or was blocked is blocked; one that proceeds past a
+   failed, blocked or rebuilt provider would be rebuilt if it had read the
+   provider's planned version. *)
+releaseSettle[packageCount_, packageEdges_, failed_, own_] := Module[
+  {blocked = {}, rebuilt = {}, providers, bad},
+  Do[
+    providers = releaseProviders[packageEdges, consumer];
+    bad = Select[providers, MemberQ[failed, #] || MemberQ[blocked, #] &];
+    Which[
+      MemberQ[failed, consumer], Null,
+      bad =!= {} && !MemberQ[own, consumer], AppendTo[blocked, consumer],
+      bad =!= {} || AnyTrue[providers, MemberQ[rebuilt, #] &],
+        AppendTo[rebuilt, consumer],
+      True, Null],
+    {consumer, packageCount}];
+  {blocked, rebuilt}];
+(* The greatest rebuild work on one path of the package graph. *)
+releaseReworkChain[packageCount_, packageEdges_, builds_, rebuilt_] := Module[
+  {best = ConstantArray[0, packageCount], providers},
+  Do[
+    providers = releaseProviders[packageEdges, consumer];
+    best[[consumer]] = If[MemberQ[rebuilt, consumer], builds[[consumer]], 0] +
+      If[providers === {}, 0, Max[best[[providers]]]],
+    {consumer, packageCount}];
+  Max[best]];
+releaseSubsets[packageCount_] := Subsets[Range[packageCount]];
+
+releaseFailureFreeCount = 0;
+releaseFailureFreeResult = Check[TimeConstrained[Catch[
+  Do[
+    Do[
+      Do[
+        builds = Take[durations, packageCount];
+        publications = Drop[durations, packageCount];
+        waitingSpan = span[releaseEdges[packageCount, packageEdges, releaseWaitingRelation],
+          releaseDurations[packageCount, builds, publications, {}, {}]];
+        speculativeSpan = span[releaseEdges[packageCount, packageEdges, releaseSpeculativeRelation],
+          releaseDurations[packageCount, builds, publications, {}, {}]];
+        releaseFailureFreeCount++;
+        If[!TrueQ[speculativeSpan <= waitingSpan],
+          Throw[{"order", packageCount, packageEdges, durations}, releaseCounterexampleTag]];
+        If[packageCount >= 2 &&
+            packageEdges === Table[{1, consumer}, {consumer, 2, packageCount}] &&
+            !TrueQ[waitingSpan == builds[[1]] + publications[[1]] +
+                Max[Table[builds[[c]] + publications[[c]], {c, 2, packageCount}]] &&
+              speculativeSpan == builds[[1]] +
+                Max[Table[Max[builds[[c]], publications[[1]]] + publications[[c]],
+                  {c, 2, packageCount}]]],
+          Throw[{"star", packageCount, durations}, releaseCounterexampleTag]];
+        If[packageEdges === Table[{k, k + 1}, {k, 1, packageCount - 1}] &&
+            !TrueQ[waitingSpan == Total[builds] + Total[publications] &&
+              speculativeSpan == Max[Table[Total[Take[builds, k]] +
+                Total[Drop[publications, k - 1]], {k, packageCount}]]],
+          Throw[{"chain", packageCount, durations}, releaseCounterexampleTag]],
+        {durations, Tuples[releaseDurationChoices, 2 packageCount]}],
+      {packageEdges, Subsets[Subsets[Range[packageCount], {2}]]}],
+    {packageCount, 1, releaseMaximumPackageCount}];
+  True,
+  releaseCounterexampleTag
+], releaseFiniteLimitSeconds, $TimedOut], $Failed];
+requireTrue["speculative builds never lengthen the failure-free release span; star and chain forms",
+  releaseFailureFreeResult === True];
+
+(* The engine's rule under every failure set: a consumer that proceeds past
+   a failed or blocked provider has a cause of its own, so its frame waited
+   and read the settled state; no rework exists, and a failure only removes
+   the blocked publications from the work and the span. *)
+releaseEngineCount = 0;
+releaseEngineResult = Check[TimeConstrained[Catch[
+  Do[
+    Do[
+      Do[
+        builds = Take[durations, packageCount];
+        publications = Drop[durations, packageCount];
+        failureFreeWork = Total[builds] + Total[publications];
+        waitingSpan = span[releaseEdges[packageCount, packageEdges, releaseWaitingRelation],
+          releaseDurations[packageCount, builds, publications, {}, {}]];
+        Do[
+          engineEdges = releaseSpeculatingEdges[packageCount, packageEdges, own];
+          engineSpan = span[engineEdges,
+            releaseDurations[packageCount, builds, publications, {}, {}]];
+          Do[
+            {blocked, rebuilt} = releaseSettle[packageCount, packageEdges, failed, own];
+            realized = releaseDurations[packageCount, builds, publications, {}, blocked];
+            releaseEngineCount++;
+            If[!TrueQ[engineSpan <= waitingSpan &&
+                AllTrue[packageEdges, Function[edge,
+                  MemberQ[own, Last[edge]] || MemberQ[failed, Last[edge]] ||
+                    MemberQ[blocked, Last[edge]] ||
+                    !(MemberQ[failed, First[edge]] || MemberQ[blocked, First[edge]])]] &&
+                span[engineEdges, realized] <= engineSpan &&
+                Total[realized] == failureFreeWork - Total[publications[[blocked]]]],
+              Throw[{packageCount, packageEdges, durations, failed, own},
+                releaseCounterexampleTag]],
+            {failed, releaseSubsets[packageCount]}],
+          {own, releaseSubsets[packageCount]}],
+        {durations, Tuples[releaseDurationChoices, 2 packageCount]}],
+      {packageEdges, Subsets[Subsets[Range[packageCount], {2}]]}],
+    {packageCount, 1, releaseMaximumPackageCount}];
+  True,
+  releaseCounterexampleTag
+], releaseFiniteLimitSeconds, $TimedOut], $Failed];
+requireTrue["speculation only where a failure blocks: no rework, no longer span, failures only remove publications",
+  releaseEngineResult === True];
+
+(* The optional rebuild of section 19.2a for consumers with causes of their
+   own: every consumer speculates, and releaseSettle names the rebuilds. *)
+releaseReworkCount = 0;
+releaseReworkResult = Check[TimeConstrained[Catch[
+  Do[
+    Do[
+      Do[
+        builds = Take[durations, packageCount];
+        publications = Drop[durations, packageCount];
+        speculativeEdges = releaseEdges[packageCount, packageEdges, releaseSpeculativeRelation];
+        failureFreeSpan = span[speculativeEdges,
+          releaseDurations[packageCount, builds, publications, {}, {}]];
+        failureFreeWork = Total[builds] + Total[publications];
+        Do[
+          Do[
+            {blocked, rebuilt} = releaseSettle[packageCount, packageEdges, failed, own];
+            realized = releaseDurations[packageCount, builds, publications, rebuilt, blocked];
+            releaseReworkCount++;
+            If[!TrueQ[span[speculativeEdges, realized] <= failureFreeSpan +
+                  releaseReworkChain[packageCount, packageEdges, builds, rebuilt] &&
+                Total[realized] == failureFreeWork - Total[publications[[blocked]]] +
+                  Total[builds[[rebuilt]]]],
+              Throw[{packageCount, packageEdges, durations, failed, own},
+                releaseCounterexampleTag]],
+            {own, releaseSubsets[packageCount]}],
+          {failed, releaseSubsets[packageCount]}],
+        {durations, Tuples[releaseDurationChoices, 2 packageCount]}],
+      {packageEdges, Subsets[Subsets[Range[packageCount], {2}]]}],
+    {packageCount, 1, releaseMaximumPackageCount}];
+  True,
+  releaseCounterexampleTag
+], releaseFiniteLimitSeconds, $TimedOut], $Failed];
+requireTrue["rework adds its builds to the work and at most one rebuild chain to the span",
+  releaseReworkResult === True];
+requireTrue["a rebuild after a failed provider can end later than waiting would",
+  Module[{edges = {{1, 2}}, builds = {1, 2}, publications = {1, 1}},
+    span[releaseEdges[2, edges, releaseSpeculativeRelation],
+        releaseDurations[2, builds, publications, {2}, {}]] == 6 &&
+      span[releaseEdges[2, edges, releaseWaitingRelation],
+        releaseDurations[2, builds, publications, {}, {}]] == 5]];
+requireTrue["one provider and one consumer: speculation saves Min[b1, p0]",
+  Module[{durations = {b0, 0, p0, b1, 0, p1}},
+    Reduce[Element[{b0, p0, b1, p1}, Reals] && b0 >= 0 && p0 >= 0 &&
+      b1 >= 0 && p1 >= 0 &&
+      span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], durations] -
+        span[releaseEdges[2, {{1, 2}}, releaseSpeculativeRelation], durations] !=
+        Min[b1, p0], {b0, p0, b1, p1}, Reals] === False]];
+
+(* Measured inputs (seconds, exact decimals): the median build and
+   publication of one package in the timing fixtures. Six releases core and
+   its three direct consumers; wide releases core, a chain of four after it
+   and 36 leaves on core. *)
+releaseMeasuredBuild = 59/100;
+releaseMeasuredPublication = 21/100;
+releaseMeasuredSpan[packageCount_, packageEdges_, relation_] :=
+  span[releaseEdges[packageCount, packageEdges, relation],
+    releaseDurations[packageCount, ConstantArray[releaseMeasuredBuild, packageCount],
+      ConstantArray[releaseMeasuredPublication, packageCount], {}, {}]];
+releaseSixEdges = {{1, 2}, {1, 3}, {1, 4}};
+releaseWideEdges = Join[Table[{k, k + 1}, {k, 1, 4}], Table[{1, leaf}, {leaf, 6, 41}]];
+requireTrue["timing six: release span before and after speculation",
+  releaseMeasuredSpan[4, releaseSixEdges, releaseWaitingRelation] == 8/5 &&
+    releaseMeasuredSpan[4, releaseSixEdges, releaseSpeculativeRelation] == 139/100];
+requireTrue["timing wide: release span before and after speculation",
+  releaseMeasuredSpan[41, releaseWideEdges, releaseWaitingRelation] == 4 &&
+    releaseMeasuredSpan[41, releaseWideEdges, releaseSpeculativeRelation] == 79/25];
+Print["Release graph checks: ", releaseFailureFreeCount, " failure-free, ",
+  releaseEngineCount, " speculating-engine and ", releaseReworkCount,
+  " rework graphs; 1 <= packages <= 3, durations in {1,2}."];
 Print["All optional CCME mathematical checks passed."];

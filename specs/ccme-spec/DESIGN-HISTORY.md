@@ -1292,3 +1292,17 @@ when few final memberships survive. A whole-history owed window prevents the bou
 reuse retains repository-local resolution context, and bump-admission vectors distinguish source delivery from channel
 freshness. The distributed work-to-span threshold explicitly excludes zero span. These clarifications preserve the
 existing release computation, execution contracts and published version declarations.
+
+## 2026-12-16: Speculative version frames
+
+The configured-stage implementation of 2026-10-25 made every version frame that consumes a changed provider version
+wait for that provider's record, which gave every consumer the `publish` relation in duration, although stable 1.10
+and the configuration reference let a consumer's version and build follow the provider's build. Section 19.2a now
+lets such a frame read the provider's planned version where the provider's failure would block the consumer anyway:
+the provider's relation is blocking, or every cause of the consumer is what that provider owes it. The provider's
+failure then blocks the consumer with `W194` and nothing built over the planned version is published, so no rebuild
+is needed and vector 80b is unchanged. A consumer with a cause of its own still waits unless the implementation
+rebuilds it, and section 13.11 bounds that rework. The dispat engine speculates only in the first case. Measured on
+one shared 4-CPU VM, five runs each, the timing fixtures' local release fell from 1.68 to 1.45 s (six) and from 8.93
+to 8.24 s (wide), with speculation emulated by removing the version frame's work. The optional WolframScript checks
+gained the speculative and rework graphs.

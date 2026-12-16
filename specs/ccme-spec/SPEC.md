@@ -4855,10 +4855,11 @@ order the base task graph puts on `S_p ∪ {rec_p}` is the closure of `G_p`, whi
 
 The base graph in this proof contains the configured stage, publication-order and build-readiness edges. A particular
 release plan can also need provider outcome edges before a consumer's record or version preparation. These depend on
-which packages release and on whether the version frame consumes selected provider versions. They can form a cycle
-even when conditions 1 to 4 hold. The implementation checks the full plan task graph before dispatch and refuses a
-cycle as `E233` under `execution-configuration`. Thus condition 4 is sufficient for the stated base graph, while the
-plan check establishes acyclicity for the graph actually executed. This adds no claim about its makespan.
+which packages release and on whether a version frame consumes selected provider versions without being speculative
+(§19.2a). They can form a cycle even when conditions 1 to 4 hold. The implementation checks the full plan task graph
+before dispatch and refuses a cycle as `E233` under `execution-configuration`. Thus condition 4 is sufficient for the
+stated base graph, while the plan check establishes acyclicity for the graph actually executed. This adds no claim about
+its makespan.
 
 A configuration that is not realisable is refused before any effect, under the `execution-configuration` identifier of
 §28.9, with diagnostics in the order §19.2a gives. `S_p`, `E_p` and `G_p` are functions of the resolved configuration
@@ -6363,6 +6364,15 @@ of one consumer `c` they are `max(b_i + p_i) + b_c + p_c`, `max(max(b_i) + b_c, 
 every relation gives the greatest over `k` of `e_k + p_k + … + p_n`, with `e_k` the instant the build of `k` ends: the
 floor is `sum(p_i)` whatever the relation, and a weaker relation only lowers the `e_k`.
 
+These durations assume that a consumer's version frame is speculative where §19.2a lets it be. A frame that waits
+for its provider's record puts that consumer under `publish` for this computation, whatever its declared relation.
+One provider and one consumer then differ by `min(b_1, p_0)`. Where an implementation rebuilds consumers (§19.2a),
+let `R` be the rebuilt consumers: the task work grows by `sum over R of b_c`, and the longest chain grows by at most
+the greatest sum of `b_c` over the members of `R` on one path of the package graph, since rebuilds compose through
+publications. A run with a rebuild can end later than one that waited: a provider of `(b, p) = (1, 1)` that fails,
+and a consumer of `(2, 1)` with a cause of its own, end at 6 rebuilt and at 5 waiting. Without a failure no rebuild
+runs and the bounds above hold unchanged.
+
 Under budgets of `m_b` build slots and `m_p` publication slots, write `Wb = sum(b_i)`, `Wp = sum(p_i)` and `Lk` for the
 longest path. By the dispat theorem, applied per stage, no schedule beats `max(Lk, Wb / m_b, Wp / m_p)`. Where builds
 and publications are the only tasks that take time, the two budgets are the only capacities that bind, no owner lane
@@ -7338,14 +7348,20 @@ deployment order: infrastructure before the application that runs on it, a schem
   that offers them MUST refuse a cycle in that actual graph before dispatch, as `E233` under
   `execution-configuration` (§28.9). A build dependency whose kind is outside the edge kinds of §13.1 can make
   condition 4 fail even when the task graph would be acyclic.
-* **Failure is §19.3's.** Under `build` and `none`, `C` may prepare or build while `P`'s publication is pending when no
-  stage of `C` consumes a selected provider version. A version frame that consumes a changed pickup waits for `P`'s
-  record before that frame. Where `P`'s outcome is ordered before `C` publishes by `publish.orderKinds`, a required
-  blocking edge or a selected sole cause, §19.3 and §19.5 skip `C` or reconcile its manifests to the settled published
-  state. An arbitrary script reading a pending provider version outside those declared waits is outside this guarantee;
-  its configured readiness needs to put `P`'s record before the reading stage. A blocked consumer's completed build
-  confers nothing. It is not published and discharges no obligation. The next run builds again or reuses it under the
-  rules of §28.5. Restoring the working tree of a blocked consumer is the implementation's business.
+* **Failure is §19.3's.** Under `build` and `none`, `C` may prepare or build while `P`'s publication is pending. A stage
+  of `C` that consumes a selected provider version, its version frame in particular, MAY read `P`'s planned version
+  (§19.5) before `P`'s outcome is known where `P`'s failure blocks `C` under §19.3: `P`'s relation is blocking, or every
+  cause of `C` is a contribution `P` owes it. Such a stage is **speculative**. Otherwise it waits for `P`'s record.
+  Where `P`'s outcome is ordered before `C` publishes by `publish.orderKinds`, a required blocking edge or a selected
+  sole cause, §19.3 and §19.5 skip `C` or reconcile its manifests to the settled published state; a speculative consumer
+  whose provider failed, was blocked or has an incomplete record is blocked (`W194`), and nothing it prepared or built
+  over the planned version is published. An implementation MAY also make such a stage of a consumer with a cause of its
+  own speculative, only if it then rebuilds that consumer after `P`'s outcome settles, against the published state,
+  through a task the compiled graph already holds; the rebuild's work and span are charged as §13.11 states. An
+  arbitrary script reading a pending provider version outside these rules is outside this guarantee; its configured
+  readiness needs to put `P`'s record before the reading stage. A blocked consumer's completed build confers nothing. It
+  is not published and discharges no obligation. The next run builds again or reuses it under the rules of §28.5.
+  Restoring the working tree of a blocked consumer is the implementation's business.
 * **Under §28.** A `build` edge is the local-output dependency of §28.5 and a `publish` edge its registry-availability
   edge. A `none` edge carries no output into the consumer's build task; the requirement that task inputs include every
   build dependency is met because the declaration says there is none. `C`'s publication task runs after `P`'s
@@ -8621,6 +8637,15 @@ Admission for a dependent is its fresh window together with delivery (§13.3, §
 `C1`'s bump keeps counting toward `cli`'s train target (§11.4) whether or not it is owed. An implementation that reads
 a contribution the consumer's train carries as delivered fails here: it publishes `core` alone at `cli`'s release
 commit without `E201`, and every later prerelease of `cli` stays on `core@1.4.2` with no diagnostic.
+
+**Vector 80f**: speculation on one edge. `cli → core` under `build`, `cli`'s version frame reconciles manifests.
+(1) `cli` is in the plan only through `feat(core)^: x`: `cli`'s version and build may start once `core`'s build has
+succeeded; `cli` publishes after `core`'s record, naming `core`'s planned version. If `core`'s publication fails,
+`cli` is blocked (`W194`) and nothing it built is published. (2) `cli` also carries `feat(cli): y`: its version
+frame waits for `core`'s record, as vector 80b's own-cause row requires, unless the implementation rebuilds it; if
+`core` fails, `cli` proceeds naming `core`'s baseline. (3) Under `publish` both cases wait for the record. An
+engine that publishes `cli` with a manifest naming an unpublished `core` version, or blocks case (2) without a
+rebuild, fails conformance.
 
 **Vector 81**: suppressing a catch-up from the consumer. `C1`: `feat(core)^: x`; run 1 publishes `core@1.5.0` and fails
 on `cli`. Then a new commit `C2` lands.
