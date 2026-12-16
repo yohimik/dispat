@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -62,4 +63,36 @@ func TestPersistingSelectionFailureWarnsOncePerTaskAndCause(t *testing.T) {
 	}
 	warnings := strings.Count(logs.String(), compiledSelectionRetryMessage)
 	assert.Equal(t, 2, warnings, "one warning for each of the two ready tasks, not one per poll: %s", logs.String())
+}
+
+// TestRepeatedWarningCauseIgnoresObjectIdsAndCounts: a cause that names the
+// object or attempt it failed on is the same cause on the next poll, so it is
+// rate limited like any other; a cause with other words is a new cause.
+func TestRepeatedWarningCauseIgnoresObjectIdsAndCounts(t *testing.T) {
+	var warnings repeatedWarnings
+	start := time.Unix(0, 0)
+	isLogged, _ := warnings.admit("api:build", "object 3f9a0c2e1b unreadable at attempt 2", start)
+	require.True(t, isLogged)
+	isLogged, suppressed := warnings.admit("api:build", "object 77aa01bc9d unreadable at attempt 3", start.Add(time.Second))
+	assert.False(t, isLogged, "another object id or attempt is the same cause")
+	assert.Equal(t, 1, suppressed)
+	isLogged, _ = warnings.admit("api:build", "object 77aa01bc9d refused", start.Add(2*time.Second))
+	assert.True(t, isLogged, "other words are another cause")
+}
+
+// TestRepeatedWarningsForgetEndedSubjects: subjects that ended are dropped,
+// so the entries stay bounded by the subjects that still exist; a subject
+// that comes back is warned about as a new one.
+func TestRepeatedWarningsForgetEndedSubjects(t *testing.T) {
+	var warnings repeatedWarnings
+	start := time.Unix(0, 0)
+	for lease := range repeatedWarningTestPolls {
+		warnings.admit(fmt.Sprintf("lease-%d", lease), compiledClaimHeldCapacityMessage, start)
+	}
+	warnings.retain(func(lease string) bool { return lease == "lease-0" })
+	assert.Len(t, warnings.entries, 1)
+	isLogged, _ := warnings.admit("lease-5", compiledClaimHeldCapacityMessage, start.Add(time.Second))
+	assert.True(t, isLogged, "a forgotten subject is warned about again at once")
+	isLogged, _ = warnings.admit("lease-0", compiledClaimHeldCapacityMessage, start.Add(time.Second))
+	assert.False(t, isLogged, "a kept subject stays rate limited")
 }

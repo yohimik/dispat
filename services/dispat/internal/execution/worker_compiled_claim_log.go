@@ -70,10 +70,13 @@ func (w *Worker) warnHeldNodeCapacity(ctx context.Context, warned bool) bool {
 		return warned
 	}
 	now := time.Now()
+	foreign := make(map[string]bool, len(held))
+	defer w.heldCapacityWarnings.retain(func(lease string) bool { return foreign[lease] })
 	for _, lease := range held {
 		if w.compiledRuns[lease.Intent.Run] != nil {
 			continue
 		}
+		foreign[lease.ID] = true
 		warned = compiledClaimHeldCapacityWarned
 		isLogged, suppressed := w.heldCapacityWarnings.admit(lease.ID, compiledClaimHeldCapacityMessage, now)
 		if !isLogged {

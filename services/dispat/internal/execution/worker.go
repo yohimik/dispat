@@ -204,7 +204,8 @@ type Worker struct {
 	slotForTask  map[string]string
 	compiledRuns map[string]*workerCompiledRun
 	// heldCapacityWarnings rate-limits the held node capacity warning, per
-	// held lease.
+	// held lease; a lease no longer held is forgotten on the next pass that
+	// looks, so the entries never outnumber the leases held at once.
 	heldCapacityWarnings repeatedWarnings
 	// feedWaits are the held event requests in flight, by run. Only the
 	// poll goroutine reads or changes the map.

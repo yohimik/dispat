@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -87,4 +88,20 @@ func TestHeldNodeCapacityWarnsOnceAcrossPassesAndLogsAnUnreadableJournal(t *test
 	worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned)
 	assert.Contains(t, out.String(), compiledClaimHeldUnreadableMessage)
 	assert.Contains(t, out.String(), `"level":"debug"`)
+}
+
+// TestHeldNodeCapacityWarningsForgetLeasesNoLongerHeld: a long-lived node
+// keeps a rate-limit entry only for the leases that still hold its capacity,
+// so the entries never outnumber its slots however many runs it served.
+func TestHeldNodeCapacityWarningsForgetLeasesNoLongerHeld(t *testing.T) {
+	worker, _ := newHeldCapacityWorker(t)
+	for lease := range repeatedWarningTestPolls {
+		worker.heldCapacityWarnings.admit(strings.Repeat("e", lease+1), compiledClaimHeldCapacityMessage, time.Now())
+	}
+	require.True(t, worker.warnHeldNodeCapacity(t.Context(), compiledClaimHeldCapacityNotWarned))
+	held, err := worker.NodeSlots.Held(t.Context())
+	require.NoError(t, err)
+	require.Len(t, held, 1)
+	require.Len(t, worker.heldCapacityWarnings.entries, 1, "only the lease still held is remembered")
+	assert.Contains(t, worker.heldCapacityWarnings.entries, held[0].ID)
 }
