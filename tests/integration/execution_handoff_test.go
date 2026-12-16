@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package integration
+
+// Goal 57, the hand-off: how long a ready task waits for a node to claim it.
+//
+// A chain of three tasks alternates between the worker nodes and the first
+// node: `core` runs on a worker, `api` on the first node and `web` on a
+// worker again, so each hand-off crosses a node boundary and the node that
+// picks up `web` has been waiting the whole time `api` ran. Every hand-off is
+// the time from the end of one task's command to the start of the next one's.
+// The node logs are read at trace, where every git command is one line, so
+// the test also bounds what the waiting costs in listings of the mailbox.
+
+import (
+	"os/exec"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/pkg/models"
+
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
+)
+
+const (
+	// executionHandoffWaitSeconds is how long `api` runs on the first node
+	// while both workers wait: long enough for a node with nothing to do to
+	// back off well past the shortest poll interval.
+	executionHandoffWaitSeconds = 6
+	// executionHandoffBound is the longest a ready task may wait for its
+	// claim, measured from the end of its predecessor's command to the start
+	// of its own. It covers the result's return and admission, the claim and
+	// the checkout, with room for a loaded machine.
+	executionHandoffBound = time.Second
+	// executionHandoffListingsPerNodeBound is the most mailbox listings one
+	// worker may make over the whole run of about ten seconds: polls at the
+	// shortest interval for its startup window, the reads of the task it
+	// runs, and one poll per signed event while held event requests wake it.
+	executionHandoffListingsPerNodeBound = 120
+	executionHandoffStartMark            = "handoff-start"
+	executionHandoffEndMark              = "handoff-end"
+)
+
+// executionHandoffChain is the chain of the fixture: each package consumes
+// the one before it, and the one in the middle runs on the first node.
+var executionHandoffChain = []string{"core", "api", "web"}
+
+// TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff: in a chain of three
+// tasks that crosses from a worker to the first node and back, every
+// hand-off completes within executionHandoffBound, although the worker that
+// takes the last task waited executionHandoffWaitSeconds with nothing to do,
+// and no worker lists the mailbox more than
+// executionHandoffListingsPerNodeBound times.
+func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
+	if out, err := exec.Command("date", "+%N").Output(); err != nil ||
+		strings.Trim(strings.TrimSpace(string(out)), "0123456789") != "" {
+		t.Skip("this date(1) prints no nanoseconds, which the hand-off times are read from")
+	}
+	mark := func(name string) string {
+		return `printf '%s %s %s\n' ` + name + ` "$DISPAT_PACKAGE" "$(date +%s.%N)" >> "$DISPAT_IT_EXECUTION_LOG"`
+	}
+	script := mark(executionHandoffStartMark) + ` && if [ "$DISPAT_PACKAGE" = api ]; then sleep ` +
+		strconv.Itoa(executionHandoffWaitSeconds) + "; fi && " + mark(executionHandoffEndMark)
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	cfg := libsConfig(echoBuild, len(executionHandoffChain))
+	cfg.Scripts["tests"] = models.Script{script}
+	cfg.Dependencies = []models.DependencyConfig{
+		{Consumer: "api", Provider: "core"},
+		{Consumer: "web", Provider: "api"},
+	}
+	cfg.Execution = &models.ExecutionConfig{
+		SecretEnv: executionSecretEnv,
+		Workers: []models.ExecutionWorkerConfig{
+			{Name: executionNode, Endpoint: "file://" + mailbox},
+			{Name: executionSecondNode, Endpoint: "file://" + mailbox},
+		},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30},
+	}
+	executionSweepPinnedToWorkers(&cfg)
+	pinPackages(map[string]*models.RunOnly{
+		"api": placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
+	})(&cfg)
+	for _, name := range executionHandoffChain {
+		repo.SeedPackage("packages", name)
+	}
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("feat(core,api,web): bootstrap the hand-off chain")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := make([]*executionWorker, 0, 2)
+	for _, name := range []string{executionNode, executionSecondNode} {
+		node := executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+			settings.Name = name
+			settings.Concurrency = models.Int(1)
+		})
+		node.LogLevel = "trace"
+		workers = append(workers, rig.startWorker(node, 0))
+	}
+
+	res := rig.sweep(nil)
+	replies := stopAll(t, workers)
+
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	starts, ends := executionHandoffMarks(t, rig)
+	for index := 1; index < len(executionHandoffChain); index++ {
+		provider, consumer := executionHandoffChain[index-1], executionHandoffChain[index]
+		require.Contains(t, ends, provider)
+		require.Contains(t, starts, consumer)
+		handoff := starts[consumer].Sub(ends[provider])
+		t.Logf("hand-off %s -> %s: %s", provider, consumer, handoff)
+		assert.GreaterOrEqual(t, handoff, time.Duration(0), "%s starts after %s ends", consumer, provider)
+		assert.LessOrEqual(t, handoff, executionHandoffBound, "%s was claimed %s after %s ended", consumer, handoff, provider)
+	}
+	for index, reply := range replies {
+		listings := executionGitCommandCount(reply, "ls-remote")
+		t.Logf("node %d: %d mailbox listings", index, listings)
+		assert.LessOrEqual(t, listings, executionHandoffListingsPerNodeBound,
+			"node %d listed the mailbox %d times", index, listings)
+		assert.Positive(t, listings, "the node logged its git commands at trace")
+	}
+}
+
+// executionHandoffMarks reads the start and end time of every task of the
+// chain from the fixture's record.
+func executionHandoffMarks(t *testing.T, rig *executionRig) (map[string]time.Time, map[string]time.Time) {
+	t.Helper()
+	starts, ends := map[string]time.Time{}, map[string]time.Time{}
+	for _, run := range rig.runs() {
+		seconds, err := strconv.ParseFloat(run.Dir, 64)
+		if err != nil {
+			continue
+		}
+		at := time.Unix(0, int64(seconds*float64(time.Second)))
+		switch run.Node {
+		case executionHandoffStartMark:
+			starts[run.Package] = at
+		case executionHandoffEndMark:
+			ends[run.Package] = at
+		}
+	}
+	return starts, ends
+}
+
+// executionGitCommandCount is how many git commands of one kind a process
+// logged at trace.
+func executionGitCommandCount(res harness.RunResult, kind string) int {
+	count := 0
+	for _, event := range executionEvents(res) {
+		if event.Str("message") != "git" {
+			continue
+		}
+		args, ok := event["args"].([]any)
+		if !ok {
+			continue
+		}
+		words := make([]string, 0, len(args))
+		for _, arg := range args {
+			if word, isString := arg.(string); isString {
+				words = append(words, word)
+			}
+		}
+		if executionGitVerb(words) == kind {
+			count++
+		}
+	}
+	return count
+}
+
+// executionGitVerb is the git subcommand of one logged command line, past any
+// leading -c options.
+func executionGitVerb(words []string) string {
+	for index := 0; index < len(words); index++ {
+		if words[index] == "-c" {
+			index++
+			continue
+		}
+		return words[index]
+	}
+	return ""
+}

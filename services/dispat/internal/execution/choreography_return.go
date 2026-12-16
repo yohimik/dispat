@@ -142,6 +142,9 @@ type ReturnHandlerOptions struct {
 	MaxResultBytes        int64
 	ResultTransferTimeout time.Duration
 	TempDir               string
+	// Stopping is closed when the listener begins to shut down. A held event
+	// request answers at once then, so it never holds the shutdown.
+	Stopping <-chan struct{}
 }
 
 // NewChoreographyReturnHandler returns a handler, not a listener. Its caller
@@ -195,6 +198,8 @@ func (h *choreographyReturnHandler) ServeHTTP(w http.ResponseWriter, r *http.Req
 		h.receipt(w, r)
 	case r.Method == http.MethodPost && r.URL.Path == returnEventsPath:
 		h.events(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == returnEventsWaitPath:
+		h.eventsWait(w, r)
 	default:
 		http.NotFound(w, r)
 	}
@@ -208,6 +213,13 @@ func (h *choreographyReturnHandler) events(w http.ResponseWriter, r *http.Reques
 		http.Error(w, returnEventCursorInvalidMessage, http.StatusBadRequest)
 		return
 	}
+	h.writeEventPage(w, r, request)
+}
+
+// writeEventPage answers one signed page of the feed from the request's
+// cursor.
+func (h *choreographyReturnHandler) writeEventPage(w http.ResponseWriter, r *http.Request,
+	request ChoreographyEventRequest) {
 	document, err := encodeBoundedEventPage(r.Context(), h.opts.Broker.ReadEvents,
 		request.Cursor, request.MaxEvents)
 	if err != nil {
@@ -617,25 +629,52 @@ func (c *ChoreographyReturnClient) LookupReceipt(ctx context.Context, query Chor
 // applies it once in sequence and persists the returned cursor on reconnect.
 func (c *ChoreographyReturnClient) PollEvents(ctx context.Context,
 	request ChoreographyEventRequest) (ChoreographyEventPage, error) {
-	if request.ChoreographyRunBinding != c.binding || request.Node == returnMissingIdentity ||
-		request.MaxEvents < returnMinimumEventPageSize || request.MaxEvents > returnMaximumEventPageSize {
+	if !c.isEventRequestValid(request) {
 		return ChoreographyEventPage{}, fmt.Errorf(returnEventRequestInvalidError)
 	}
 	document, err := json.Marshal(request)
 	if err != nil {
 		return ChoreographyEventPage{}, err
 	}
+	return c.exchangeEventPage(ctx, choreographyEventExchange{path: returnEventsPath, kind: returnEventsKind,
+		document: document, request: request})
+}
+
+func (c *ChoreographyReturnClient) isEventRequestValid(request ChoreographyEventRequest) bool {
+	return request.ChoreographyRunBinding == c.binding && request.Node != returnMissingIdentity &&
+		request.MaxEvents >= returnMinimumEventPageSize && request.MaxEvents <= returnMaximumEventPageSize
+}
+
+// choreographyEventExchange is one signed request for an event page.
+// notFound is what a 404 means for this path, and nil where it means nothing
+// more than any other failed status.
+type choreographyEventExchange struct {
+	path     string
+	kind     MessageKind
+	document []byte
+	request  ChoreographyEventRequest
+	notFound error
+}
+
+// exchangeEventPage sends one signed event request and accepts only a signed
+// page that continues the request's cursor without a gap.
+func (c *ChoreographyReturnClient) exchangeEventPage(ctx context.Context,
+	exchange choreographyEventExchange) (ChoreographyEventPage, error) {
+	request := exchange.request
 	httpRequest, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		c.base+returnEventsPath, bytes.NewReader(document))
+		c.base+exchange.path, bytes.NewReader(exchange.document))
 	if err != nil {
 		return ChoreographyEventPage{}, err
 	}
-	httpRequest.Header.Set(returnSignatureHeader, c.signer.Sign(returnEventsKind, document))
+	httpRequest.Header.Set(returnSignatureHeader, c.signer.Sign(exchange.kind, exchange.document))
 	response, err := c.client.Do(httpRequest)
 	if err != nil {
 		return ChoreographyEventPage{}, fmt.Errorf(returnEventResponseUnknownFormat, err)
 	}
 	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound && exchange.notFound != nil {
+		return ChoreographyEventPage{}, exchange.notFound
+	}
 	if response.StatusCode != http.StatusOK {
 		return ChoreographyEventPage{}, fmt.Errorf(returnEventFeedStatusFormat, response.StatusCode)
 	}

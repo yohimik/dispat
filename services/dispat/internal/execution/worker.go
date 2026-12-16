@@ -37,6 +37,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -196,6 +197,9 @@ type Worker struct {
 	// signed wake can make that unchanged slot visible again.
 	slotForTask  map[string]string
 	compiledRuns map[string]*workerCompiledRun
+	// feedWaits are the held event requests in flight, by run. Only the
+	// poll goroutine reads or changes the map.
+	feedWaits map[string]*workerFeedWait
 	// compiledUnavailable retains an exact drain proposal when this admitted
 	// node cannot read the complete signed graph before any task claim.
 	compiledUnavailable map[string]*workerCompiledUnavailable
@@ -211,6 +215,9 @@ type workerReturnChannel struct {
 	bootstrapOID string
 	bootstrap    *RunBootstrap
 	client       workerReturnx
+	// isEventWaitUnsupported records a first node that answered 404 to a held
+	// event request, so the node polls its feed for the rest of the run.
+	isEventWaitUnsupported atomic.Bool
 }
 
 // workerReturnx is the signed first-node return path consumed by a serving node.
@@ -350,10 +357,12 @@ func (w *Worker) poll(ctx context.Context) string {
 		idleC = nil
 	}
 	rhythm := newWorkerPollRhythm(time.Now())
+	defer w.stopFeedWaits()
 	for {
 		isProgress := w.tick(ctx)
+		w.reconcileFeedWaits(ctx)
 		interval = rhythm.resolveInterval(workerPollObservation{now: time.Now(), current: interval,
-			isProgress: isProgress, isAwaitingWork: w.isAwaitingWork()})
+			isProgress: isProgress, isAwaitingWork: w.isAwaitingWork() && !w.isFeedWaitAnswering()})
 		if w.refusal != nil {
 			return StopDisowned
 		}

@@ -40,22 +40,27 @@ func (r workerPollRhythm) resolveInterval(observation workerPollObservation) tim
 	return resolvePollInterval(observation.current, observation.isProgress)
 }
 
-// isAwaitingWork reports whether this node holds an admitted run that may
-// still offer it a task and has a free slot to take one: then the node polls
-// at the shortest interval instead of backing off. A run whose signed feed
-// the last poll could not read does not count, so a first node that has gone
-// away costs the idle rhythm and no more.
+// isAwaitingWork reports whether this node has a free slot and holds an
+// admitted run that may still offer it a task: then the node polls at the
+// shortest interval instead of backing off, unless a held event request
+// already wakes it on the next event (see isFeedWaitAnswering).
 func (w *Worker) isAwaitingWork() bool {
-	if w.slots == nil || len(w.slots) >= cap(w.slots) {
-		return false
-	}
 	for _, run := range w.compiledRuns {
-		if run.joining || run.membershipEpoch == compiledMissingIdentity || !run.isFeedReachable {
-			continue
-		}
-		if run.frontier.IsAwaitingWork() {
+		if w.isRunAwaitingWork(run) {
 			return true
 		}
 	}
 	return false
+}
+
+// isRunAwaitingWork reports whether one run may still offer this node a
+// task it has a free slot for. A run whose signed feed the last poll could
+// not read does not count, so a first node that has gone away costs the idle
+// rhythm and no more.
+func (w *Worker) isRunAwaitingWork(run *workerCompiledRun) bool {
+	if w.slots == nil || len(w.slots) >= cap(w.slots) || run.joining ||
+		run.membershipEpoch == compiledMissingIdentity || !run.isFeedReachable {
+		return false
+	}
+	return run.frontier.IsAwaitingWork()
 }

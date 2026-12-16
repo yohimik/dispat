@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 const (
@@ -22,6 +23,7 @@ const (
 	returnProbePath                                          = "/dispat/choreography/v1/probe"
 	returnAckPath                                            = "/dispat/choreography/v1/ack"
 	returnEventsPath                                         = "/dispat/choreography/v1/events"
+	returnEventsWaitPath                                     = "/dispat/choreography/v1/events/wait"
 	returnProbeKind                              MessageKind = "choreography-probe-reply"
 	returnAckKind                                MessageKind = "choreography-ack-proposal"
 	returnClaimKind                              MessageKind = "choreography-claim-proposal"
@@ -30,6 +32,7 @@ const (
 	returnReplyKind                              MessageKind = "choreography-receipt"
 	returnEventsKind                             MessageKind = "choreography-event-query"
 	returnPageKind                               MessageKind = "choreography-event-page"
+	returnEventsWaitKind                         MessageKind = "choreography-event-wait"
 	choreographyProtocolMissingField                         = ""
 	choreographyProtocolFirstAttempt                         = 1
 	choreographyProtocolMinimumLeaseWeight                   = 1
@@ -266,6 +269,22 @@ type ChoreographyEventRequest struct {
 	Cursor    ChoreographyEventCursor `json:"cursor"`
 	MaxEvents int                     `json:"maxEvents"`
 }
+
+// ChoreographyEventWaitRequest asks the first node to hold an event request
+// until its feed head passes the cursor or the wait elapses, whichever comes
+// first. The answer is the same signed, read-only page an event request gets.
+// It has a path and a message kind of its own, so a first node that predates
+// it answers 404 and the node keeps polling.
+type ChoreographyEventWaitRequest struct {
+	ChoreographyEventRequest
+	WaitMilliseconds int64 `json:"waitMilliseconds"`
+}
+
+// choreographyEventWaitMaximum bounds how long one event request is held. It
+// is below one second, the shortest contact-loss, cancel-reply, admission or
+// task deadline a configuration can state, so a held request can never be
+// what makes such a deadline fire.
+const choreographyEventWaitMaximum = 900 * time.Millisecond
 
 // ChoreographyProbeReply answers a signed exact preflight assignment without
 // giving the peer any Git push credential. The first node persists the probe

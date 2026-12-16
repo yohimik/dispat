@@ -105,6 +105,7 @@ func bindTaskReturnHandler(options taskReturnHandlerBinding) error {
 		MaxResultBytes:        limits.MaxPackBytes,
 		ResultTransferTimeout: options.resultTransferTimeout,
 		TempDir:               tempDir,
+		Stopping:              channel.server.stoppingSignal(),
 	})
 	if err != nil {
 		_ = os.RemoveAll(tempDir)

@@ -16,6 +16,9 @@ type runReturnServer struct {
 	once     sync.Once
 	closeErr error
 	address  string
+	// stopping is closed when the server begins to close, so a held event
+	// request answers instead of holding the shutdown.
+	stopping chan struct{}
 }
 
 // startRunReturnServer binds before preflight, so the signed endpoint sent to
@@ -34,7 +37,8 @@ func startRunReturnServer(listen string, cert tls.Certificate, handler http.Hand
 	}
 	server.Handler, server.ConnContext = runReturnTLSProofAdapter(handler)
 	server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
-	state := &runReturnServer{server: server, done: make(chan error, runReturnCompletionBufferCount), address: listener.Addr().String()}
+	state := &runReturnServer{server: server, done: make(chan error, runReturnCompletionBufferCount),
+		address: listener.Addr().String(), stopping: make(chan struct{})}
 	go func() { state.done <- server.Serve(tls.NewListener(listener, server.TLSConfig)) }()
 	return state, nil
 }
@@ -64,11 +68,21 @@ func runReturnTLSProofAdapter(handler http.Handler) (http.Handler, func(context.
 	return verified, connContext
 }
 
+// stoppingSignal is closed once the server begins to close; nil, which never
+// closes, for no server.
+func (s *runReturnServer) stoppingSignal() <-chan struct{} {
+	if s == nil {
+		return nil
+	}
+	return s.stopping
+}
+
 func (s *runReturnServer) close(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
 	s.once.Do(func() {
+		close(s.stopping)
 		err := s.server.Shutdown(ctx)
 		served := <-s.done
 		if err != nil {
