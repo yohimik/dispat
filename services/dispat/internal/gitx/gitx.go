@@ -677,6 +677,11 @@ type LocalGitx struct {
 	dagMu  sync.Mutex
 	dag    *commitGraph
 	dagErr error
+
+	// memo keeps answers about exact object IDs, once RememberImmutableObjects
+	// turned it on (see object_memo.go).
+	memoMu sync.Mutex
+	memo   *objectMemo
 }
 
 var _ Gitx = (*LocalGitx)(nil)

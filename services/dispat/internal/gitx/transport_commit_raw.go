@@ -147,19 +147,13 @@ func (h *transportRawCommitHeader) acceptLine(line string) error {
 }
 
 func (c *LocalGitx) rawCommitParents(ctx context.Context, oid string) (parents []string, err error) {
-	reader, err := OpenObjectReader(ctx, c)
-	if err != nil {
-		return nil, err
-	}
+	reader := c.newCommitParentReader(ctx)
 	defer func() { err = errors.Join(err, reader.Close()) }()
 	return reader.CommitParents(oid)
 }
 
 func (c *LocalGitx) rawFirstParentOIDs(ctx context.Context, tip, after string) (history []string, err error) {
-	reader, err := OpenObjectReader(ctx, c)
-	if err != nil {
-		return nil, err
-	}
+	reader := c.newCommitParentReader(ctx)
 	defer func() { err = errors.Join(err, reader.Close()) }()
 	seen := make(map[string]bool)
 	for oid := tip; ; {
@@ -196,10 +190,7 @@ func (c *LocalGitx) rawFetchedCommit(ctx context.Context, localRef, wantOID stri
 	if !transportOID(oid) {
 		return fmt.Errorf(transportCommitInvalidRefOIDError, localRef)
 	}
-	reader, err := OpenObjectReader(ctx, c)
-	if err != nil {
-		return err
-	}
+	reader := c.newCommitParentReader(ctx)
 	defer func() { err = errors.Join(err, reader.Close()) }()
 	for range maxDepth {
 		parents, err := reader.CommitParents(oid)
@@ -218,10 +209,7 @@ func (c *LocalGitx) rawFetchedCommit(ctx context.Context, localRef, wantOID stri
 }
 
 func (c *LocalGitx) isRawAncestor(ctx context.Context, ancestor, tip string) (isAncestor bool, err error) {
-	reader, err := OpenObjectReader(ctx, c)
-	if err != nil {
-		return transportCommitStateAbsent, err
-	}
+	reader := c.newCommitParentReader(ctx)
 	defer func() { err = errors.Join(err, reader.Close()) }()
 	seen := make(map[string]bool)
 	pending := []string{tip}

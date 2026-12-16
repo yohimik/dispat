@@ -145,6 +145,11 @@ const (
 // protocol two different repositories would be handing it a store whose
 // contents nothing guarantees.
 func NewGitMailbox(endpoint string, git *gitx.LocalGitx, signer *Signer, log zerolog.Logger) *GitMailbox {
+	// Every protocol object is read by exact ID, again and again over a run:
+	// keep those answers instead of starting a git process for each.
+	if git != nil {
+		git.RememberImmutableObjects()
+	}
 	return &GitMailbox{
 		endpoint:    endpoint,
 		remote:      git,
