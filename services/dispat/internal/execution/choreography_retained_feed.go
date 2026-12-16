@@ -96,6 +96,11 @@ func ReadRetainedChoreographyIdentity(ctx context.Context,
 	if err != nil {
 		return RetainedChoreographyIdentity{}, err
 	}
+	// The ledger moves while the graph's task refs are verified; the tip read
+	// here can be newer than the history fetched for that verification.
+	if err := opts.Mailbox.fetchRefs(ctx, []string{ledger.Branch}); err != nil {
+		return RetainedChoreographyIdentity{}, err
+	}
 	history, err := opts.Mailbox.plumbing.FirstParentOIDs(ctx, ledgerTip, ledger.OID)
 	if err != nil {
 		return RetainedChoreographyIdentity{}, err
