@@ -159,8 +159,9 @@ If the *provider* fails instead, a consumer whose only reason to release was tha
 `W194`, so you can catch it up with a re-run once you fix the provider.
 
 By default, a consumer with changes of its own can still release. Its manifests must refer to the provider's previous,
-published version. Before publication, dispat restores those dependency ranges if the version stage had already
-written the provider's planned version.
+published version. Its version stage waits for the provider's release record, so it writes that version. A consumer
+in the plan only because of the provider may already have versioned and built over the provider's planned version
+while the provider published; it is the one skipped with `W194`, and nothing it built is published.
 
 The provider's propagated change is still pending for that consumer. When the provider finally publishes, the consumer
 releases again to include it:
@@ -192,9 +193,9 @@ and `app` fails after `core` published. dispat reports that as `E201` as well, b
 debt, and names the remedy: an empty commit `release(app)` with the footer `Release-As: <version>`, the version the
 failed run planned for `app`. The next release ships `app` at that version and picks `core` up.
 
-If the consumer already built against the provider's planned version, changing its manifest is not enough: the built
-artifact may contain that version too. dispat blocks the consumer with `W194`. The next run rebuilds it against the
-provider's published version.
+If a consumer has already built against the provider's planned version, changing its manifest is not enough: the
+built artifact may contain that version too. dispat blocks the consumer with `W194` and its reason says so. The next
+run rebuilds it against the provider's published version.
 
 ## Recover an interrupted run
 
@@ -241,6 +242,13 @@ restored only when the setting is on, so you can inspect what its stages wrote. 
 shared files have to be re-synchronized, described below, which restores the failed package's tracked files and keeps
 its untracked ones. Without release commits nothing is restored by default, because nothing proved the folders clean
 before the run.
+
+A package cancelled because the run was interrupted or stopped keeps what its stages wrote, in every mode. A consumer
+can version over its provider's planned version while the provider publishes (see
+[a version stage over a planned version](../../configuration/spaces.md#a-version-stage-over-a-planned-version)), so
+an interrupted run can leave such edits in consumer folders. With release commits, a retry from the same checkout
+refuses those folders until you restore them, for example with `git checkout -- <folder>`. A retry from a fresh
+checkout, as CI makes one, is not affected.
 
 In a fleet, the same rule applies to each repository that makes release commits, and the folder is restored inside
 the repository that owns it.

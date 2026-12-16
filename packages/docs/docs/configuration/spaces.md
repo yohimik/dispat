@@ -419,8 +419,10 @@ spaces:
       isBlocking: true   # optional; false unless stated, see below
 ```
 
-`build` says what a consumer's version and build stages wait for. It is required in the object form and matched
-exactly, so `Publish` is refused rather than guessed at. `isBlocking` says what a package of this space that failed or
+`build` says what a consumer's build stages wait for. A consumer's version stage waits for the provider's release
+record under `publish`, and under `build` and `none` only where it must (see
+[a version stage over a planned version](#a-version-stage-over-a-planned-version)). `build` is required in the object
+form and matched exactly, so `Publish` is refused rather than guessed at. `isBlocking` says what a package of this space that failed or
 was skipped does to a consumer that has a release reason of its own.
 
 | `build`   | The consumer's build waits for | The consumer's publish waits for | A failed provider          |
@@ -455,13 +457,31 @@ a node never states one of its own. A provider whose relation is `none` contribu
 build task there, which is the same statement as the local one: the declaration is that the consumer's build reads
 nothing of it.
 
-A consumer's version stage may write the provider's *planned* version into its manifests while that provider's publish
-is still pending, which is what a non-blocking relation allows. dispat does not let that reach a publication. When the
-provider dies after the consumer's version stage ran, the consumer's reconciliation is redone against the providers
-that are still alive before it publishes, so its manifests name the version the provider actually published. If the
-consumer's build has already run over those manifests, rewriting them cannot reach what the build produced, so that
-consumer is blocked with `W194` naming the provider instead. Either way the consumer is released again, against the
-real version, once the provider publishes. See
+### A version stage over a planned version
+
+A consumer whose version stage writes a provider's version into its manifests, through `autoVersion` or a
+`flow.version` script, can run that stage before the provider has published, over the version the plan gave the
+provider. dispat does this only where the provider's failure would skip the consumer anyway:
+
+- the provider's relation is `build` or `none`, and
+- the provider's space sets `isBlocking: true`, or the consumer is in the plan only because of this provider: it has no
+  commits of its own, no channel change and no other provider version to pick up.
+
+Such a consumer then builds as the relation allows, so under `build` it builds while the provider publishes. Its
+publish still waits for the provider's publish and record. If the provider fails, is skipped or cannot record its
+release, the consumer is skipped with `W194`, and the reason says that it had already versioned or built over the
+provider's planned version. Nothing it built is published, and its folder is restored where a skipped package's folder
+is restored (see `revertOnFail` in the table above). The next run releases it against the version the provider publishes.
+
+Every other consumer's version stage waits for the provider's release record: under `publish`, and for a consumer with
+a release reason of its own, which proceeds past a failed provider and so must write the version that actually
+shipped. Its manifests then name the provider's published version, or its previous one if the provider failed. Run
+with `logLevel: debug` to see, for each consumer and provider, whether the version stage started before the record and
+why.
+
+A step of the consumer's build that resolves the provider from a registry, such as a lock file regenerated in
+`syncLock` against the new version, needs `{build: publish}` on the provider. Under `build` that step runs before the
+provider is published and fails. See
 [when a provider fails or is skipped](../concepts.md#when-a-provider-fails-or-is-skipped).
 
 ## `versioning`

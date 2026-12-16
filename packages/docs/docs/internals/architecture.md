@@ -589,8 +589,11 @@ earlier prerelease shipped on a prerelease train does not.
 A consumer's terminal outcome is deterministic under every relation. Its publish always waits for its providers'
 publishes, so a provider's publish failure is guaranteed to be seen at the latest there. With
 `isBuildWaitingPublish: true`, provider outcomes are already final before the consumer's version stage. With `false`
-or `{build: none}`, the consumer may spend a version or build on a release that its publish then skips. This is the
-trade-off the weaker relations opt into. The version stage filters failed
+or `{build: none}`, a consumer that the provider's failure would skip anyway (no release reason of its own, or a
+blocking provider) versions over the provider's planned version without waiting for its record, and may spend a
+version or build on a release that its publish then skips. This is the trade-off the weaker relations opt into. A
+consumer with a reason of its own waits for the record before its version stage (`pickupSpeculation` in
+`internal/release/stagerelation.go`, SPEC §19.2a). The version stage filters failed
 or skipped providers out of the `DISPAT_UPDATED_*` variables. It skips its script entirely when it had providers to
 pick up and none of them survive.
 

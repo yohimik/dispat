@@ -184,6 +184,13 @@ blocking is required and cannot be disabled.
 An independent reason can be the consumer's own commits, a channel change, or a version it needs to adopt from another
 successful provider. If every reason came from failed or blocked providers, the consumer is skipped.
 
+Because such a consumer is skipped whenever its provider fails, it does not wait for the provider's release under
+`none` and `build`: its version stage writes the provider's planned version and its build follows the relation, while
+the provider publishes. If the provider then fails, the consumer is skipped with `W194` and nothing it built is
+published. A consumer with an independent reason waits for the provider's release record before its version stage, so
+the versions it writes are ones that shipped. See
+[a version stage over a planned version](./configuration/spaces.md#a-version-stage-over-a-planned-version).
+
 Publication always respects provider publication order, including dependencies reached through a package that has no
 release this time. An unchanged intermediate package does not break the chain. When a provider failure blocks a
 consumer, `blockedBy` names the provider that failed. An indirect provider can order or block work, but it does not
