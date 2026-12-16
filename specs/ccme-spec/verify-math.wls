@@ -330,8 +330,8 @@ requireTrue["bounded node game: ASAP and an inefficient weak equilibrium",
   ]];
 (* Speculative version frames (SPEC.md sections 13.11 and 19.2a). Package i
    is numbered in one topological order; a package edge {i, j} with i < j
-   means j consumes i under the build relation and is also a
-   publication-order edge. Package i owns three tasks numbered upward: its
+   means j consumes i, picks up its version (a contribution of i to j) and
+   publishes after it. Package i owns three tasks numbered upward: its
    version frame with its build 3 i - 2, its rebuild 3 i - 1 (duration zero
    unless the build is redone) and its publication with its record 3 i. Every
    graph below is built from these precedence premises; spans are computed
@@ -342,6 +342,7 @@ releaseMaximumPackageCount = 3;
 releaseDurationChoices = {1, 2};
 releaseWaitingRelation = "waiting";
 releaseSpeculativeRelation = "speculative";
+releaseNoneRelation = "none";
 releaseCounterexampleTag = "releaseCounterexample";
 releaseFiniteLimitSeconds = 180;
 releaseTaskBuild[package_] := 3 package - 2;
@@ -352,25 +353,21 @@ releaseOwnEdges[packageCount_] := Flatten[Table[
      {releaseTaskRebuild[package], releaseTaskPublish[package]}},
     {package, packageCount}], 1];
 (* "waiting": the consumer's version frame waits for the provider's record,
-   which is the engine before this change. "speculative": the frame and the
-   build wait for the provider's build only; the consumer's rebuild and
-   publication wait for the provider's record in both. *)
+   which puts the consumer under publish. "speculative": under build the
+   frame and the build wait for the provider's build only. "none": they wait
+   for nothing of the provider. The consumer's rebuild and publication wait
+   for the provider's record in every case. *)
 releaseCrossEdges[edge_, relation_] := Join[
   {{releaseTaskPublish[First[edge]], releaseTaskPublish[Last[edge]]},
-   {releaseTaskBuild[First[edge]], releaseTaskBuild[Last[edge]]},
    {releaseTaskPublish[First[edge]], releaseTaskRebuild[Last[edge]]},
    {releaseTaskRebuild[First[edge]], releaseTaskRebuild[Last[edge]]}},
+  If[relation === releaseNoneRelation, {},
+    {{releaseTaskBuild[First[edge]], releaseTaskBuild[Last[edge]]}}],
   If[relation === releaseWaitingRelation,
     {{releaseTaskPublish[First[edge]], releaseTaskBuild[Last[edge]]}}, {}]];
 releaseEdges[packageCount_, packageEdges_, relation_] := Join[
   releaseOwnEdges[packageCount],
   Flatten[releaseCrossEdges[#, relation] & /@ packageEdges, 1]];
-(* The engine's rule: a consumer with a cause of its own waits; one whose
-   provider's failure blocks it speculates. *)
-releaseSpeculatingEdges[packageCount_, packageEdges_, own_] := Join[
-  releaseOwnEdges[packageCount],
-  Flatten[releaseCrossEdges[#, If[MemberQ[own, Last[#]],
-    releaseWaitingRelation, releaseSpeculativeRelation]] & /@ packageEdges, 1]];
 releaseDurations[packageCount_, builds_, publications_, rebuilt_, blocked_] :=
   Flatten[Table[
     {builds[[package]],
@@ -379,9 +376,14 @@ releaseDurations[packageCount_, builds_, publications_, rebuilt_, blocked_] :=
     {package, packageCount}]];
 releaseProviders[packageEdges_, consumer_] :=
   First /@ Select[packageEdges, Last[#] == consumer &];
-(* Section 19.3 reduced to this model: a package with no cause of its own
-   whose provider failed or was blocked is blocked; one that proceeds past a
-   failed, blocked or rebuilt provider would be rebuilt if it had read the
+(* Section 19.3 reduced to this model, as vectors 70 and 91 read it: own
+   lists the packages with a cause of their own outside contributions (a
+   fresh bump, a channel change, a Release-As). A package that did not fail
+   is blocked when it has no cause of its own: it is not in own, it has a
+   provider, and every provider failed or was blocked, so no contribution
+   from a provider that published remains. With every provider releasing,
+   the blocking edge kind decides nothing more. A package that proceeds past
+   a failed, blocked or rebuilt provider would be rebuilt if it had read the
    provider's planned version. *)
 releaseSettle[packageCount_, packageEdges_, failed_, own_] := Module[
   {blocked = {}, rebuilt = {}, providers, bad},
@@ -390,12 +392,21 @@ releaseSettle[packageCount_, packageEdges_, failed_, own_] := Module[
     bad = Select[providers, MemberQ[failed, #] || MemberQ[blocked, #] &];
     Which[
       MemberQ[failed, consumer], Null,
-      bad =!= {} && !MemberQ[own, consumer], AppendTo[blocked, consumer],
+      providers =!= {} && Length[bad] == Length[providers] && !MemberQ[own, consumer],
+        AppendTo[blocked, consumer],
       bad =!= {} || AnyTrue[providers, MemberQ[rebuilt, #] &],
         AppendTo[rebuilt, consumer],
       True, Null],
     {consumer, packageCount}];
   {blocked, rebuilt}];
+(* Section 19.2a: the consumer's frame is speculative on the provider exactly
+   where the provider's failure alone blocks the consumer. *)
+releaseSpeculates[packageCount_, packageEdges_, own_, edge_] :=
+  MemberQ[First[releaseSettle[packageCount, packageEdges, {First[edge]}, own]], Last[edge]];
+releaseSpeculatingEdges[packageCount_, packageEdges_, own_] := Join[
+  releaseOwnEdges[packageCount],
+  Flatten[releaseCrossEdges[#, If[releaseSpeculates[packageCount, packageEdges, own, #],
+    releaseSpeculativeRelation, releaseWaitingRelation]] & /@ packageEdges, 1]];
 (* The greatest rebuild work on one path of the package graph. *)
 releaseReworkChain[packageCount_, packageEdges_, builds_, rebuilt_] := Module[
   {best = ConstantArray[0, packageCount], providers},
@@ -408,7 +419,8 @@ releaseReworkChain[packageCount_, packageEdges_, builds_, rebuilt_] := Module[
 releaseSubsets[packageCount_] := Subsets[Range[packageCount]];
 
 releaseFailureFreeCount = 0;
-releaseFailureFreeResult = Check[TimeConstrained[Catch[
+releaseFailureFreeResult = Module[{builds, publications, waitingSpan, speculativeSpan},
+ Check[TimeConstrained[Catch[
   Do[
     Do[
       Do[
@@ -439,16 +451,20 @@ releaseFailureFreeResult = Check[TimeConstrained[Catch[
     {packageCount, 1, releaseMaximumPackageCount}];
   True,
   releaseCounterexampleTag
-], releaseFiniteLimitSeconds, $TimedOut], $Failed];
+ ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
 requireTrue["speculative builds never lengthen the failure-free release span; star and chain forms",
-  releaseFailureFreeResult === True];
+  releaseFailureFreeResult];
 
-(* The engine's rule under every failure set: a consumer that proceeds past
-   a failed or blocked provider has a cause of its own, so its frame waited
-   and read the settled state; no rework exists, and a failure only removes
-   the blocked publications from the work and the span. *)
+(* The rule of section 19.2a under every failure set and every set of
+   packages with a cause of their own: a consumer that proceeds past a failed
+   or blocked provider waited for that provider's record (this clause fails
+   when the rule is inverted or when every consumer speculates); speculation
+   never lengthens the failure-free span; a failure only removes the blocked
+   publications from the work and the span. *)
 releaseEngineCount = 0;
-releaseEngineResult = Check[TimeConstrained[Catch[
+releaseEngineResult = Module[
+ {builds, publications, failureFreeWork, waitingSpan, engineEdges, engineSpan, blocked, rebuilt, realized},
+ Check[TimeConstrained[Catch[
   Do[
     Do[
       Do[
@@ -467,9 +483,10 @@ releaseEngineResult = Check[TimeConstrained[Catch[
             releaseEngineCount++;
             If[!TrueQ[engineSpan <= waitingSpan &&
                 AllTrue[packageEdges, Function[edge,
-                  MemberQ[own, Last[edge]] || MemberQ[failed, Last[edge]] ||
-                    MemberQ[blocked, Last[edge]] ||
-                    !(MemberQ[failed, First[edge]] || MemberQ[blocked, First[edge]])]] &&
+                  MemberQ[failed, Last[edge]] || MemberQ[blocked, Last[edge]] ||
+                    !(MemberQ[failed, First[edge]] || MemberQ[blocked, First[edge]]) ||
+                    MemberQ[engineEdges,
+                      {releaseTaskPublish[First[edge]], releaseTaskBuild[Last[edge]]}]]] &&
                 span[engineEdges, realized] <= engineSpan &&
                 Total[realized] == failureFreeWork - Total[publications[[blocked]]]],
               Throw[{packageCount, packageEdges, durations, failed, own},
@@ -481,14 +498,27 @@ releaseEngineResult = Check[TimeConstrained[Catch[
     {packageCount, 1, releaseMaximumPackageCount}];
   True,
   releaseCounterexampleTag
-], releaseFiniteLimitSeconds, $TimedOut], $Failed];
-requireTrue["speculation only where a failure blocks: no rework, no longer span, failures only remove publications",
-  releaseEngineResult === True];
+ ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+requireTrue["speculation only where a failure alone blocks: a consumer that proceeds waited, no longer span, failures only remove publications",
+  releaseEngineResult];
+(* Vector 80g: two providers and no cause of its own. Neither failure alone
+   blocks package 3, so it speculates on neither and proceeds when package 1
+   fails; with 2 consuming 1 as well, 1's failure blocks 2 and with it 3. *)
+requireTrue["two providers: a consumer speculates only on a provider whose failure blocks every contribution",
+  !releaseSpeculates[3, {{1, 3}, {2, 3}}, {}, {1, 3}] &&
+    !releaseSpeculates[3, {{1, 3}, {2, 3}}, {}, {2, 3}] &&
+    releaseSettle[3, {{1, 3}, {2, 3}}, {1}, {}] === {{}, {3}} &&
+    releaseSpeculates[3, {{1, 2}, {1, 3}, {2, 3}}, {}, {1, 3}] &&
+    !releaseSpeculates[3, {{1, 2}, {1, 3}, {2, 3}}, {}, {2, 3}] &&
+    !releaseSpeculates[2, {{1, 2}}, {2}, {1, 2}]];
 
-(* The optional rebuild of section 19.2a for consumers with causes of their
-   own: every consumer speculates, and releaseSettle names the rebuilds. *)
+(* The optional rebuild of section 19.2a for consumers that proceed: every
+   consumer speculates, and releaseSettle names the rebuilds, the consumers of
+   a rebuilt consumer included. *)
 releaseReworkCount = 0;
-releaseReworkResult = Check[TimeConstrained[Catch[
+releaseReworkResult = Module[
+ {builds, publications, speculativeEdges, failureFreeSpan, failureFreeWork, blocked, rebuilt, realized},
+ Check[TimeConstrained[Catch[
   Do[
     Do[
       Do[
@@ -516,9 +546,9 @@ releaseReworkResult = Check[TimeConstrained[Catch[
     {packageCount, 1, releaseMaximumPackageCount}];
   True,
   releaseCounterexampleTag
-], releaseFiniteLimitSeconds, $TimedOut], $Failed];
+ ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
 requireTrue["rework adds its builds to the work and at most one rebuild chain to the span",
-  releaseReworkResult === True];
+  releaseReworkResult];
 requireTrue["a rebuild after a failed provider can end later than waiting would",
   Module[{edges = {{1, 2}}, builds = {1, 2}, publications = {1, 1}},
     span[releaseEdges[2, edges, releaseSpeculativeRelation],
@@ -532,11 +562,24 @@ requireTrue["one provider and one consumer: speculation saves Min[b1, p0]",
       span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], durations] -
         span[releaseEdges[2, {{1, 2}}, releaseSpeculativeRelation], durations] !=
         Min[b1, p0], {b0, p0, b1, p1}, Reals] === False]];
+(* Under none the consumer's build waits for nothing of the provider. The
+   instance (1, 1), (2, 1) is the one where Min[b1, p0] would be wrong. *)
+requireTrue["one provider and one consumer under none: speculation saves Min[b1, b0 + p0]",
+  Module[{durations = {b0, 0, p0, b1, 0, p1}},
+    span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], {1, 0, 1, 2, 0, 1}] == 5 &&
+      span[releaseEdges[2, {{1, 2}}, releaseNoneRelation], {1, 0, 1, 2, 0, 1}] == 3 &&
+      Reduce[Element[{b0, p0, b1, p1}, Reals] && b0 >= 0 && p0 >= 0 &&
+        b1 >= 0 && p1 >= 0 &&
+        span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation], durations] -
+          span[releaseEdges[2, {{1, 2}}, releaseNoneRelation], durations] !=
+          Min[b1, b0 + p0], {b0, p0, b1, p1}, Reals] === False]];
 
-(* Measured inputs (seconds, exact decimals): the median build and
-   publication of one package in the timing fixtures. Six releases core and
-   its three direct consumers; wide releases core, a chain of four after it
-   and 36 leaves on core. *)
+(* Model inputs, not measurements: the median build, 0.59 s, and publication,
+   0.21 s, of one package measured in the timing fixtures (DESIGN-HISTORY.md,
+   2026-12-16, speculative version frames). Six releases core and its three
+   direct consumers; wide releases core, a chain of four after it and 36
+   leaves on core. The spans below are unlimited-slot model values; the
+   measured releases (1.68 to 1.45 s and 8.93 to 8.24 s) are not checked. *)
 releaseMeasuredBuild = 59/100;
 releaseMeasuredPublication = 21/100;
 releaseMeasuredSpan[packageCount_, packageEdges_, relation_] :=
@@ -545,10 +588,10 @@ releaseMeasuredSpan[packageCount_, packageEdges_, relation_] :=
       ConstantArray[releaseMeasuredPublication, packageCount], {}, {}]];
 releaseSixEdges = {{1, 2}, {1, 3}, {1, 4}};
 releaseWideEdges = Join[Table[{k, k + 1}, {k, 1, 4}], Table[{1, leaf}, {leaf, 6, 41}]];
-requireTrue["timing six: release span before and after speculation",
+requireTrue["timing six, model span from measured medians (not a measurement): before and after speculation",
   releaseMeasuredSpan[4, releaseSixEdges, releaseWaitingRelation] == 8/5 &&
     releaseMeasuredSpan[4, releaseSixEdges, releaseSpeculativeRelation] == 139/100];
-requireTrue["timing wide: release span before and after speculation",
+requireTrue["timing wide, model span from measured medians (not a measurement): before and after speculation",
   releaseMeasuredSpan[41, releaseWideEdges, releaseWaitingRelation] == 4 &&
     releaseMeasuredSpan[41, releaseWideEdges, releaseSpeculativeRelation] == 79/25];
 Print["Release graph checks: ", releaseFailureFreeCount, " failure-free, ",
@@ -563,11 +606,15 @@ Print["Release graph checks: ", releaseFailureFreeCount, " failure-free, ",
    (1) an exclusive interval overlaps no other interval of the owner;
    (2) shared intervals overlap only each other, at most `slots` at a time;
    (3) the command starts where the preparation ends, so the downgrade admits
-   no writer between the revalidation and the command;
+   no writer between the revalidation and the command (the lane of section
+   13.11, Records and capacity);
    (4) a record starts after its own command ends; times are nonnegative
-   integers.
-   Every schedule the premises admit up to the serial horizon is enumerated,
-   and each claim is computed from those schedules. Finite enumeration below is
+   integers;
+   (5) where record units reserve recording capacity, unit i holds one from
+   s_i - x_i to t_i + r_i, at most `recordSlots` at a time; recordSlots equal
+   to the number of packages never binds.
+   Every schedule the premises admit up to the horizon is enumerated, and each
+   claim is computed from those schedules. Finite enumeration below is
    evidence for small cases, not a proof for all owners. *)
 laneMaximumPackageCount = 2;
 laneDurationChoices = {1, 2};
@@ -594,10 +641,14 @@ laneAdmits[intervals_, slots_] := Module[{count = Length[intervals], horizon},
     And @@ Table[
       Count[intervals, {start_, end_, kind_} /; kind === laneSharedKind && start <= instant < end] <= slots,
       {instant, 0, horizon - 1}]];
-(* Every admitted schedule's makespan, enumerated up to the serial horizon. *)
-laneMakespans[preparations_, publications_, records_, slots_] := Module[
-  {count = Length[publications], horizon = Total[preparations + publications + records],
-   startChoices, recordChoices, makespans = {}, intervals},
+laneRecordingAdmits[preparations_, records_, starts_, recordStarts_, recordSlots_, horizon_] :=
+  And @@ Table[
+    Total[Table[If[starts[[package]] - preparations[[package]] <= instant <
+        recordStarts[[package]] + records[[package]], 1, 0], {package, Length[starts]}]] <= recordSlots,
+    {instant, 0, horizon - 1}];
+(* Every admitted schedule's makespan, enumerated up to horizon. *)
+laneMakespansWithin[preparations_, publications_, records_, slots_, recordSlots_, horizon_] := Module[
+  {count = Length[publications], startChoices, recordChoices, makespans = {}, intervals},
   startChoices = Tuples[Table[Range[preparations[[package]],
       horizon - publications[[package]] - records[[package]]], {package, count}]];
   Do[
@@ -605,10 +656,16 @@ laneMakespans[preparations_, publications_, records_, slots_] := Module[
       horizon - records[[package]]], {package, count}]];
     Do[
       intervals = laneIntervals[preparations, publications, records, starts, recordStarts];
-      If[laneAdmits[intervals, slots], AppendTo[makespans, Max[intervals[[All, 2]]]]],
+      If[laneAdmits[intervals, slots] &&
+          laneRecordingAdmits[preparations, records, starts, recordStarts, recordSlots, horizon],
+        AppendTo[makespans, Max[intervals[[All, 2]]]]],
       {recordStarts, recordChoices}],
     {starts, startChoices}];
   makespans];
+(* Up to the serial horizon, with no recording capacity that binds. *)
+laneMakespans[preparations_, publications_, records_, slots_] :=
+  laneMakespansWithin[preparations, publications, records, slots, Length[publications],
+    Total[preparations + publications + records]];
 (* The whole-unit lane of section 27.2: each package's preparation, command
    and record back to back, one package after another. *)
 laneSerialSchedule[preparations_, publications_, records_] := Module[
@@ -621,48 +678,81 @@ laneSerialSchedule[preparations_, publications_, records_] := Module[
     clock = recordStarts[[package]] + records[[package]],
     {package, count}];
   laneIntervals[preparations, publications, records, starts, recordStarts]];
+(* The owner term O of section 13.11 clause 1, and O', which adds the
+   publication time of the publications with a preparing write. *)
+laneOwnerTerm[preparations_, publications_, records_, slots_] :=
+  Total[preparations + records] + Max[Max[publications], Total[publications]/slots];
+laneDowngradeOwnerTerm[preparations_, publications_, records_, slots_] :=
+  Total[preparations + records] + Max[Max[publications], Total[publications]/slots,
+    Total[Table[If[preparations[[package]] > 0, publications[[package]], 0],
+      {package, Length[publications]}]]];
 laneCount = 0;
-laneResult = Check[TimeConstrained[Catch[
+laneResult = Module[{preparations, publications, records, makespans, serial},
+ Check[TimeConstrained[Catch[
   Do[
     Do[
-      Module[{preparations, publications, records, makespans, serial, bound},
-        preparations = Take[durations, packages];
-        publications = Take[Drop[durations, packages], packages];
-        records = Drop[durations, 2 packages];
-        makespans = laneMakespans[preparations, publications, records, slots];
-        serial = laneSerialSchedule[preparations, publications, records];
-        bound = Total[preparations + records] + Max[Max[publications], Total[publications]/slots];
-        laneCount++;
-        If[!TrueQ[makespans =!= {} && Min[makespans] >= bound &&
-            laneAdmits[serial, slots] &&
-            Max[serial[[All, 2]]] == Total[preparations + publications + records] &&
-            Min[makespans] <= Max[serial[[All, 2]]]],
-          Throw[{preparations, publications, records, slots}, laneCounterexampleTag]];
-        If[slots >= packages && Total[preparations] == 0 &&
-            !TrueQ[Min[makespans] == Max[publications] + Total[records]],
-          Throw[{"floor", publications, records, slots}, laneCounterexampleTag]]],
+      preparations = Take[durations, packages];
+      publications = Take[Drop[durations, packages], packages];
+      records = Drop[durations, 2 packages];
+      makespans = laneMakespans[preparations, publications, records, slots];
+      serial = laneSerialSchedule[preparations, publications, records];
+      laneCount++;
+      If[!TrueQ[makespans =!= {} &&
+          Min[makespans] >= laneDowngradeOwnerTerm[preparations, publications, records, slots] &&
+          laneDowngradeOwnerTerm[preparations, publications, records, slots] >=
+            laneOwnerTerm[preparations, publications, records, slots] &&
+          laneAdmits[serial, slots] &&
+          Max[serial[[All, 2]]] == Total[preparations + publications + records] &&
+          Min[makespans] <= Max[serial[[All, 2]]]],
+        Throw[{preparations, publications, records, slots}, laneCounterexampleTag]];
+      If[slots >= packages && Total[preparations] == 0 &&
+          !TrueQ[Min[makespans] == Max[publications] + Total[records]],
+        Throw[{"floor", publications, records, slots}, laneCounterexampleTag]],
       {durations, Tuples[Join[ConstantArray[lanePreparationChoices, packages],
         ConstantArray[laneDurationChoices, 2 packages]]]},
       {slots, 1, packages}],
     {packages, 1, laneMaximumPackageCount}];
   True,
   laneCounterexampleTag
-], 180, $TimedOut], $Failed];
-requireTrue["owner lane: owner term bounds every schedule, serial units admitted, overlap floor max(p) + sum(r)",
-  laneResult === True];
+ ], releaseFiniteLimitSeconds, $TimedOut], $Failed]];
+requireTrue["owner lane: owner terms O <= O' bound every schedule, serial units admitted, overlap floor max(p) + sum(r)",
+  laneResult];
 requireTrue["owner lane strictly shortens an owner's three publications",
   Module[{publications = {2, 2, 2}, records = {1, 1, 1}, preparations = {0, 0, 0}, overlapped, serial},
     overlapped = laneIntervals[preparations, publications, records, {0, 0, 0}, {2, 3, 4}];
     serial = laneSerialSchedule[preparations, publications, records];
     laneAdmits[overlapped, 3] && Max[overlapped[[All, 2]]] == 5 &&
-      Total[preparations + records] + Max[Max[publications], Total[publications]/3] == 5 &&
+      laneOwnerTerm[preparations, publications, records, 3] == 5 &&
       laneAdmits[serial, 3] && Max[serial[[All, 2]]] == 9 &&
       !laneAdmits[overlapped, 2]]];
+(* Vector 19c: a budget between 1 and the number of publications. No
+   admitted schedule ends by 6, the owner term, and one ends at 7. *)
+requireTrue["owner lane with a budget of 2 for three publications: O = 6 bounds every schedule and is not attained",
+  Module[{publications = {2, 2, 2}, records = {1, 1, 1}, preparations = {0, 0, 0}},
+    laneOwnerTerm[preparations, publications, records, 2] == 6 &&
+      laneMakespansWithin[preparations, publications, records, 2, 3, 6] === {} &&
+      Min[laneMakespansWithin[preparations, publications, records, 2, 3, 7]] == 7]];
+(* Premise (5): with one recording capacity two units cannot overlap, so the
+   floor max(p) + sum(r) = 3 needs a capacity of 2. *)
+requireTrue["owner lane floor needs a recording capacity per overlapping unit",
+  Module[{publications = {1, 1}, records = {1, 1}, preparations = {0, 0}},
+    Min[laneMakespansWithin[preparations, publications, records, 2, 2, 4]] == 3 &&
+      Min[laneMakespansWithin[preparations, publications, records, 2, 1, 4]] == 4]];
 requireTrue["owner lane: a preparing write never overlaps a running command",
   Module[{intervals = laneIntervals[{0, 1}, {2, 2}, {1, 1}, {0, 1}, {3, 4}]},
     !laneAdmits[intervals, 2] &&
       laneAdmits[laneIntervals[{0, 1}, {2, 2}, {1, 1}, {0, 3}, {5, 6}], 2]]];
-requireTrue["distributed six: three consumer publications and records before and after overlap",
+(* Two publications that both prepare: under premise (3) they end no sooner
+   than serialized whole, 8 = O', above O = 6. *)
+requireTrue["owner lane: two publications with preparing writes gain nothing from overlap",
+  Module[{publications = {2, 2}, records = {1, 1}, preparations = {1, 1}},
+    laneOwnerTerm[preparations, publications, records, 2] == 6 &&
+      laneDowngradeOwnerTerm[preparations, publications, records, 2] == 8 &&
+      Min[laneMakespans[preparations, publications, records, 2]] == 8]];
+(* Model of the design's prediction, not a measurement: publication 0.21 s
+   measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
+   2026-12-16, overlapping publication commands), no preparing write. *)
+requireTrue["distributed six, model with an assumed record of 2/25 s and no preparing write: three consumer publications and records before and after overlap",
   Module[{publication = 21/100, record = 2/25},
     3 (publication + record) == 87/100 && publication + 3 record == 9/20]];
 Print["Owner lane checks: ", laneCount, " owners; 1 <= publications <= ",
