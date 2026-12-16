@@ -592,16 +592,17 @@ releaseGridSaving[relation_, saving_] := AllTrue[Tuples[Range[0, 4], 4], Functio
 requireTrue["one provider and one consumer, on the integer grid that decides it: build saves Min[b1, p0], none saves Min[b1, b0 + p0]",
   releaseGridSaving[releaseSpeculativeRelation, Function[point, Min[point[[3]], point[[2]]]]] &&
     releaseGridSaving[releaseNoneRelation, Function[point, Min[point[[3]], point[[1]] + point[[2]]]]]];
-(* Under publish the consumer's build waits for the provider's record
-   whether or not its frame would speculate, so the speculative graph with
-   that wait added has the waiting graph's span: the saving is 0. *)
+(* Under publish the consumer's build starts after the provider is
+   published (the relation table of section 19.2a), so one provider and one
+   consumer end at b0 + p0 + b1 + p1 whether or not the consumer's frame
+   would speculate: the speculative graph with that wait added has that
+   span, and the saving is 0. *)
 requireTrue["one provider and one consumer under publish: speculation saves nothing",
   AllTrue[Tuples[Range[0, 4], 4], Function[point,
     span[Join[releaseEdges[2, {{1, 2}}, releaseSpeculativeRelation],
         {{releaseTaskPublish[1], releaseTaskBuild[2]}}],
       {point[[1]], 0, point[[2]], point[[3]], 0, point[[4]]}] ==
-    span[releaseEdges[2, {{1, 2}}, releaseWaitingRelation],
-      {point[[1]], 0, point[[2]], point[[3]], 0, point[[4]]}]]]];
+    point[[1]] + point[[2]] + point[[3]] + point[[4]]]]];
 
 (* Model inputs, not measurements: the median build, 0.59 s, and publication,
    0.21 s, of one package measured in the timing fixtures (DESIGN-HISTORY.md,
@@ -670,9 +671,15 @@ requireTrue["greedy under budgets: 4 waiting, 5 speculative in package order, an
    to j avoids a set of packages; a planned package that is no source and did
    not fail is blocked when no contribution survives, with one exception.
    Three readings of section 19.3, the open question on its prose: "run",
-   its run() pseudo-code literally: a contribution may not pass the failed
-   or blocked packages j depends on over blocking edges (run()'s bad set),
-   and j is blocked only where that set is not empty; "kinds", the same
+   its run() pseudo-code, which leaves ownCauses(P, plan, bad) undefined;
+   this model fills it as the prose's "a contribution from a provider that
+   is neither failed nor blocked", with the provider read as the source the
+   contribution traces to: a contribution counts only from a source that
+   neither failed nor was blocked, along a path avoiding run()'s bad set
+   (the failed or blocked packages j depends on over blocking edges), and j
+   is blocked only where that set is not empty. Other fillings (excluding
+   only what bad names; counting a direct provider that publishes) differ
+   on a few graphs; the check below pins this one; "kinds", the same
    avoided set, and j is blocked wherever no contribution survives, which
    adds the prose's rule that a package whose every cause is owed by a
    failed or blocked package is blocked whatever the kind of the edges;
@@ -749,9 +756,12 @@ requireTrue["edge kinds: the speculation rule is sound and exact under three rea
    This records the readings, it does not confirm vector 79: under "path"
    docs-site is blocked, which vector 79 rules out if its plan is this one;
    the vector does not state its plan. With a change of its own the consumer
-   publishes under every reading. The last line pins the choice that a
-   failed source's contribution is lost: one optional edge from the changed
-   package, which fails. *)
+   publishes under every reading. The three lines after those pin the
+   choice that a failed source's contribution is lost (one optional edge from
+   the changed package, which fails), and the last two pin how "run" fills
+   ownCauses: a source that failed outside the bad set still counts as lost,
+   and a provider that publishes passes on only what traces to a source that
+   did not fail. *)
 requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shapes (not a confirmation of vector 79)",
   Module[{chain = {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}},
       optional = {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}}},
@@ -765,7 +775,11 @@ requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shap
       releaseKindSettle[3, optional, {1, 3}, {2}, releasePathReading] === {} &&
       releaseKindSettle[2, {{1, 2, releaseOptionalKind}}, {1}, {1}, releaseRunReading] === {} &&
       releaseKindSettle[2, {{1, 2, releaseOptionalKind}}, {1}, {1}, releaseKindsReading] === {2} &&
-      releaseKindSettle[2, {{1, 2, releaseOptionalKind}}, {1}, {1}, releasePathReading] === {2}]];
+      releaseKindSettle[2, {{1, 2, releaseOptionalKind}}, {1}, {1}, releasePathReading] === {2} &&
+      releaseKindSettle[3, {{1, 3, releaseBlockingKind}, {2, 3, releaseOptionalKind}}, {1, 2}, {1, 2},
+        releaseRunReading] === {3} &&
+      releaseKindSettle[3, {{1, 2, releaseOptionalKind}, {1, 3, releaseBlockingKind}, {2, 3, releaseBlockingKind}},
+        {1}, {1}, releaseRunReading] === {3}]];
 (* Where the two release models overlap, every edge blocking and every
    package releasing (the sources are the packages with a cause of their
    own and the packages with no provider), releaseSettle and
@@ -984,51 +998,70 @@ requireTrue["owner lane: three publications can end above O' (5 against 9/2)",
   Min[laneMakespansWithin[{0, 0, 0}, {1, 1, 1}, {1, 1, 1}, 2, 3, 6]] == 5 &&
     laneDowngradeOwnerTerm[{0, 0, 0}, {1, 1, 1}, {1, 1, 1}, 2] == 9/2];
 (* Section 28.6's revalidation order, for publications without preparing
-   writes. The span of package i runs from its revalidation at s_i to the
-   end e_i of its command; spans that meet overlap. Its revalidation after
-   the command runs at k_i, the latest end among i and the commands that
-   overlapped it. No command starts in [e_i, k_i) and no record overlaps
-   (e_i, k_i). *)
-laneGatingAdmits[publications_, records_, starts_, recordStarts_] := Module[
+   writes. Package i's span runs from spans[[i]], at or before its command's
+   start, to the command's end e_i; two spans overlap where they are open at
+   once for more than an instant (spans that only touch do not). Its
+   revalidation after the command runs at k_i, the latest command end among
+   i and the publications whose spans overlap i's. While it waits, in
+   [e_i, k_i), no new span begins (rule laneBarOnSpans, section 28.6) or, in
+   the round-3 sentence kept as a falsification, no command starts (rule
+   laneBarOnCommands). A record never overlaps a span or another record.
+   The budget slot is held over the command (slot last, or slot first
+   released at the command's end) or, where slotThroughRecord, from the
+   span's start to the record's end (slot first, held to the record: the
+   engine's publish task). *)
+laneBarOnSpans = "spans";
+laneBarOnCommands = "commands";
+laneSpanAtCommand = "atCommand";
+laneSpanGatingAdmits[publications_, spans_, starts_, rule_] := Module[
   {count = Length[publications], ends, waits},
   ends = starts + publications;
-  waits = Table[Max[Table[If[other == package || (starts[[other]] < ends[[package]] &&
-      starts[[package]] < ends[[other]]), ends[[other]], 0], {other, count}]], {package, count}];
+  waits = Table[Max[Table[If[other == package || spans[[other]] < ends[[package]], ends[[other]], 0],
+    {other, count}]], {package, count}];
   AllTrue[Range[count], Function[package, AllTrue[Range[count], Function[other,
-    other == package ||
-      (!(ends[[package]] <= starts[[other]] < waits[[package]]) &&
-        !(recordStarts[[other]] < waits[[package]] &&
-          ends[[package]] < recordStarts[[other]] + records[[other]]))]]]]];
-laneGatedMakespansWithin[publications_, records_, slots_, horizon_] := Module[
-  {count = Length[publications], preparations, startChoices, recordChoices, makespans = {}, intervals},
-  preparations = ConstantArray[0, count];
-  startChoices = Tuples[Table[Range[0, horizon - publications[[package]] - records[[package]]],
-    {package, count}]];
+    other == package || !(ends[[package]] <=
+      If[rule === laneBarOnCommands, starts[[other]], spans[[other]]] < waits[[package]])]]]]];
+laneSpanMakespans[publications_, records_, slots_, horizon_, spanStarts_, rule_, slotThroughRecord_] := Module[
+  {count = Length[publications], startChoices, recordChoices, makespans = {}, spans, ends, intervals},
+  startChoices = Tuples[Table[Range[If[spanStarts === laneSpanAtCommand, 0, spanStarts[[package]]],
+      horizon - publications[[package]] - records[[package]]], {package, count}]];
   Do[
-    recordChoices = Tuples[Table[Range[starts[[package]] + publications[[package]],
-      horizon - records[[package]]], {package, count}]];
+    spans = If[spanStarts === laneSpanAtCommand, starts, spanStarts];
+    ends = starts + publications;
+    recordChoices = Tuples[Table[Range[ends[[package]], horizon - records[[package]]], {package, count}]];
     Do[
-      intervals = laneIntervals[preparations, publications, records, starts, recordStarts];
-      If[laneAdmits[intervals, slots] && laneGatingAdmits[publications, records, starts, recordStarts],
+      intervals = Join[
+        Table[{spans[[package]], ends[[package]], laneSharedKind}, {package, count}],
+        Table[{recordStarts[[package]], recordStarts[[package]] + records[[package]], laneExclusiveKind},
+          {package, count}]];
+      If[laneAdmits[intervals, count] &&
+          If[slotThroughRecord,
+            laneRecordingAdmits[starts - spans, records, starts, recordStarts, slots, horizon],
+            laneRecordingAdmits[ConstantArray[0, count], ConstantArray[0, count], starts, ends, slots, horizon]] &&
+          laneSpanGatingAdmits[publications, spans, starts, rule],
         AppendTo[makespans, Max[intervals[[All, 2]]]]],
       {recordStarts, recordChoices}],
     {starts, startChoices}];
   makespans];
 (* Section 13.11 and vector 19e: commands of 1, 2 and 1, records of 1, a
-   budget of 2: 5 without the order, 6 with it, and 6 also where the budget
-   slot is held from the command's start to the record's end (the engine's
-   publish task; laneRecordingAdmits with the budget as its capacity).
-   Vector 19c's 5 and 7 do not change under the order. *)
-requireTrue["revalidation order: 5 becomes 6 for commands 1, 2, 1 at budget 2; vector 19c unchanged",
-  Module[{publications = {1, 2, 1}, records = {1, 1, 1}, preparations = {0, 0, 0}},
-    Min[laneMakespansWithin[preparations, publications, records, 2, 3, 6]] == 5 &&
-      laneGatedMakespansWithin[publications, records, 2, 5] === {} &&
-      Min[laneGatedMakespansWithin[publications, records, 2, 6]] == 6 &&
-      laneMakespansWithin[preparations, publications, records, 2, 2, 5] === {} &&
-      Min[laneMakespansWithin[preparations, publications, records, 2, 2, 6]] == 6 &&
-      Min[laneGatedMakespansWithin[{2, 2, 2}, records, 3, 5]] == 5 &&
-      laneGatedMakespansWithin[{2, 2, 2}, records, 2, 6] === {} &&
-      Min[laneGatedMakespansWithin[{2, 2, 2}, records, 2, 7]] == 7]];
+   budget of 2. With each span opening at its command (slot first), the
+   order gives 6, whether the slot is held to the command's or the record's
+   end. Where all three spans open at 0 and the slot is held only over the
+   command (slot last), the rule of section 28.6 admits the waiting
+   publication's command and ends at 5, while barring commands admits no
+   schedule within the serial horizon 7. Vector 19c under the engine's slot:
+   5 at a budget of 3, 7 at 2. *)
+requireTrue["revalidation order: spans barred, not commands; 1, 2, 1 at budget 2 ends at 6 slot first and 5 slot last; vector 19c unchanged",
+  Module[{publications = {1, 2, 1}, records = {1, 1, 1}},
+    laneSpanMakespans[publications, records, 2, 5, laneSpanAtCommand, laneBarOnSpans, True] === {} &&
+      Min[laneSpanMakespans[publications, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, True]] == 6 &&
+      laneSpanMakespans[publications, records, 2, 5, laneSpanAtCommand, laneBarOnSpans, False] === {} &&
+      Min[laneSpanMakespans[publications, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, False]] == 6 &&
+      Min[laneSpanMakespans[publications, records, 2, 5, {0, 0, 0}, laneBarOnSpans, False]] == 5 &&
+      laneSpanMakespans[publications, records, 2, 7, {0, 0, 0}, laneBarOnCommands, False] === {} &&
+      Min[laneSpanMakespans[{2, 2, 2}, records, 3, 5, laneSpanAtCommand, laneBarOnSpans, True]] == 5 &&
+      laneSpanMakespans[{2, 2, 2}, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, True] === {} &&
+      Min[laneSpanMakespans[{2, 2, 2}, records, 2, 7, laneSpanAtCommand, laneBarOnSpans, True]] == 7]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)
