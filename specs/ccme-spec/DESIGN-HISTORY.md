@@ -1306,3 +1306,22 @@ rebuilds it, and section 13.11 bounds that rework. The dispat engine speculates 
 one shared 4-CPU VM, five runs each, the timing fixtures' local release fell from 1.68 to 1.45 s (six) and from 8.93
 to 8.24 s (wide), with speculation emulated by removing the version frame's work. The optional WolframScript checks
 gained the speculative and rework graphs.
+
+## 2026-12-16: Overlapping publication commands within an owner
+
+The dispat engine serialized one owner's publications in a distributed run as a chain of whole publish tasks in the
+compiled graph, which is stronger than the lane section 28.6 specified as a capacity: it also kept two publication
+commands of one single-history monorepo from running at once. Section 28.6 now names what has to stay serial: every
+write to the shared checkout that belongs to publication (the installation of admitted output sets, publication hooks
+and native records) and the record transactions. An implementation may let one owner's publication commands overlap
+within the publish budget, where each command runs between its own revalidation and its end with no such write in
+between. The revalidation reads and writes nothing, so a publication with no preparing write enters the lane shared;
+one with a preparing write takes it exclusively and downgrades after its revalidation, so no writer comes between the
+check and the command. Because nothing keeps an arbitrary command inside its own package, a revalidation after the
+command reports a changed relevant input outside the overlapping packages' folders as an `io-integrity` failure of a
+recorded publication: detection rather than prevention, which is why the engine ships the overlap behind an opt-in
+setting. A fleet keeps the whole-task serialization of section 27.2, whose records create commits. Section 13.11 states
+the owner term with exclusive preparation and record durations and the floor `max(p_i) + sum(r_i)` for overlapping
+commands, and vector 19 gains 19a. The optional WolframScript checks gained the owner-lane schedules; the owner runs
+them, since they were not executed where they were written. The design predicted the three consumer publications of
+the distributed timing fixture to fall from about 0.87 s to about 0.45 s; the engine change records the measurement.

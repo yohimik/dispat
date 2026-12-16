@@ -554,4 +554,117 @@ requireTrue["timing wide: release span before and after speculation",
 Print["Release graph checks: ", releaseFailureFreeCount, " failure-free, ",
   releaseEngineCount, " speculating-engine and ", releaseReworkCount,
   " rework graphs; 1 <= packages <= 3, durations in {1,2}."];
+(* Owner lane of SPEC.md section 28.6 for one owner's publications. Package i
+   has an exclusive preparation of duration x_i (zero where it writes nothing
+   before its revalidation), then its revalidation and command of duration
+   p_i, shared, and later its record of duration r_i, exclusive. A schedule
+   gives every package the start s_i of its command and the start t_i of its
+   record; the preparation occupies [s_i - x_i, s_i). The premises:
+   (1) an exclusive interval overlaps no other interval of the owner;
+   (2) shared intervals overlap only each other, at most `slots` at a time;
+   (3) the command starts where the preparation ends, so the downgrade admits
+   no writer between the revalidation and the command;
+   (4) a record starts after its own command ends; times are nonnegative
+   integers.
+   Every schedule the premises admit up to the serial horizon is enumerated,
+   and each claim is computed from those schedules. Finite enumeration below is
+   evidence for small cases, not a proof for all owners. *)
+laneMaximumPackageCount = 2;
+laneDurationChoices = {1, 2};
+lanePreparationChoices = {0, 1};
+laneExclusiveKind = "exclusive";
+laneSharedKind = "shared";
+laneCounterexampleTag = "laneCounterexample";
+laneIntervals[preparations_, publications_, records_, starts_, recordStarts_] := Join[
+  Flatten[Table[
+    If[preparations[[package]] > 0,
+      {{starts[[package]] - preparations[[package]], starts[[package]], laneExclusiveKind}}, {}],
+    {package, Length[publications]}], 1],
+  Table[{starts[[package]], starts[[package]] + publications[[package]], laneSharedKind},
+    {package, Length[publications]}],
+  Table[{recordStarts[[package]], recordStarts[[package]] + records[[package]], laneExclusiveKind},
+    {package, Length[publications]}]];
+laneOverlaps[first_, second_] := first[[1]] < second[[2]] && second[[1]] < first[[2]];
+laneAdmits[intervals_, slots_] := Module[{count = Length[intervals], horizon},
+  horizon = Max[intervals[[All, 2]]];
+  And @@ Flatten[Table[
+      !(laneOverlaps[intervals[[first]], intervals[[second]]] &&
+        (intervals[[first, 3]] === laneExclusiveKind || intervals[[second, 3]] === laneExclusiveKind)),
+      {first, count}, {second, first + 1, count}]] &&
+    And @@ Table[
+      Count[intervals, {start_, end_, kind_} /; kind === laneSharedKind && start <= instant < end] <= slots,
+      {instant, 0, horizon - 1}]];
+(* Every admitted schedule's makespan, enumerated up to the serial horizon. *)
+laneMakespans[preparations_, publications_, records_, slots_] := Module[
+  {count = Length[publications], horizon = Total[preparations + publications + records],
+   startChoices, recordChoices, makespans = {}, intervals},
+  startChoices = Tuples[Table[Range[preparations[[package]],
+      horizon - publications[[package]] - records[[package]]], {package, count}]];
+  Do[
+    recordChoices = Tuples[Table[Range[starts[[package]] + publications[[package]],
+      horizon - records[[package]]], {package, count}]];
+    Do[
+      intervals = laneIntervals[preparations, publications, records, starts, recordStarts];
+      If[laneAdmits[intervals, slots], AppendTo[makespans, Max[intervals[[All, 2]]]]],
+      {recordStarts, recordChoices}],
+    {starts, startChoices}];
+  makespans];
+(* The whole-unit lane of section 27.2: each package's preparation, command
+   and record back to back, one package after another. *)
+laneSerialSchedule[preparations_, publications_, records_] := Module[
+  {count = Length[publications], clock = 0, starts, recordStarts},
+  starts = ConstantArray[0, count];
+  recordStarts = ConstantArray[0, count];
+  Do[
+    starts[[package]] = clock + preparations[[package]];
+    recordStarts[[package]] = starts[[package]] + publications[[package]];
+    clock = recordStarts[[package]] + records[[package]],
+    {package, count}];
+  laneIntervals[preparations, publications, records, starts, recordStarts]];
+laneCount = 0;
+laneResult = Check[TimeConstrained[Catch[
+  Do[
+    Do[
+      Module[{preparations, publications, records, makespans, serial, bound},
+        preparations = Take[durations, packages];
+        publications = Take[Drop[durations, packages], packages];
+        records = Drop[durations, 2 packages];
+        makespans = laneMakespans[preparations, publications, records, slots];
+        serial = laneSerialSchedule[preparations, publications, records];
+        bound = Total[preparations + records] + Max[Max[publications], Total[publications]/slots];
+        laneCount++;
+        If[!TrueQ[makespans =!= {} && Min[makespans] >= bound &&
+            laneAdmits[serial, slots] &&
+            Max[serial[[All, 2]]] == Total[preparations + publications + records] &&
+            Min[makespans] <= Max[serial[[All, 2]]]],
+          Throw[{preparations, publications, records, slots}, laneCounterexampleTag]];
+        If[slots >= packages && Total[preparations] == 0 &&
+            !TrueQ[Min[makespans] == Max[publications] + Total[records]],
+          Throw[{"floor", publications, records, slots}, laneCounterexampleTag]]],
+      {durations, Tuples[Join[ConstantArray[lanePreparationChoices, packages],
+        ConstantArray[laneDurationChoices, 2 packages]]]},
+      {slots, 1, packages}],
+    {packages, 1, laneMaximumPackageCount}];
+  True,
+  laneCounterexampleTag
+], 180, $TimedOut], $Failed];
+requireTrue["owner lane: owner term bounds every schedule, serial units admitted, overlap floor max(p) + sum(r)",
+  laneResult === True];
+requireTrue["owner lane strictly shortens an owner's three publications",
+  Module[{publications = {2, 2, 2}, records = {1, 1, 1}, preparations = {0, 0, 0}, overlapped, serial},
+    overlapped = laneIntervals[preparations, publications, records, {0, 0, 0}, {2, 3, 4}];
+    serial = laneSerialSchedule[preparations, publications, records];
+    laneAdmits[overlapped, 3] && Max[overlapped[[All, 2]]] == 5 &&
+      Total[preparations + records] + Max[Max[publications], Total[publications]/3] == 5 &&
+      laneAdmits[serial, 3] && Max[serial[[All, 2]]] == 9 &&
+      !laneAdmits[overlapped, 2]]];
+requireTrue["owner lane: a preparing write never overlaps a running command",
+  Module[{intervals = laneIntervals[{0, 1}, {2, 2}, {1, 1}, {0, 1}, {3, 4}]},
+    !laneAdmits[intervals, 2] &&
+      laneAdmits[laneIntervals[{0, 1}, {2, 2}, {1, 1}, {0, 3}, {5, 6}], 2]]];
+requireTrue["distributed six: three consumer publications and records before and after overlap",
+  Module[{publication = 21/100, record = 2/25},
+    3 (publication + record) == 87/100 && publication + 3 record == 9/20]];
+Print["Owner lane checks: ", laneCount, " owners; 1 <= publications <= ",
+  laneMaximumPackageCount, ", preparations in {0,1}, durations in {1,2}."];
 Print["All optional CCME mathematical checks passed."];

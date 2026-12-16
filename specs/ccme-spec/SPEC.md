@@ -3776,10 +3776,15 @@ not a wall-clock deadline or instantaneous cancellation guarantee for the §28 e
    `T >= Wk / s`. Independently, precedence forces `T >= Lk`. These are lower bounds: a scheduler can delay a
    ready task arbitrarily, so the graph alone gives no finite upper bound without dispatch assumptions.
    If records instead use a separate positive integer capacity `m_rec`, take no node slot, and hold an
-   owner's lane through each publication and record (§28.2, §28.6), let `Wslot` be slot-task work, `Wrec` record
-   work, and `p_i`, `r_i` the publication and record durations for one owner's packages. When these are the only
-   positive-duration task types, every schedule has makespan at least
-   `Bcap = max(Lk, Wslot / s, Wrec / m_rec, max over owners of sum(p_i + r_i))`.
+   owner's lane exclusively through each record and the writes that prepare its publication (§28.2, §28.6), let
+   `Wslot` be slot-task work, `Wrec` record work, `m_p` the publish budget, and `x_i`, `p_i`, `r_i` the exclusive
+   preparation, publication and record durations for one owner's packages. An exclusive span of an owner overlaps
+   nothing of that owner and its publications overlap only each other, at most `m_p` at a time, so the owner's
+   exclusive spans and its publication time are disjoint and the owner term is
+   `O = sum(x_i + r_i) + max(max(p_i), sum(p_i) / m_p)`. Where publications are serialized whole, as §27.2 requires
+   and as §28.6 requires without overlap, `x_i` includes the publication and `O = sum(x_i + r_i)`. When these are
+   the only positive-duration task types, every schedule has makespan at least
+   `Bcap = max(Lk, Wslot / s, Wrec / m_rec, max over owners of O)`.
    Each capacity and each owner lane supplies a separate work lower bound. If each record unit reserves recording
    capacity before its publication and holds it through its record, as *Records and capacity* below specifies,
    `Wunit / m_rec` strengthens the bound, where `Wunit = sum(p_i + r_i)` over all record units, taking `p_i = 0`
@@ -4878,9 +4883,13 @@ repositories. The recording capacity of §28.2 is counted apart from transfer an
 reserve it. A record unit that waits for a lane then holds at most a recording capacity and the earlier lanes in the
 order, and one that holds its lanes waits only for a slot. A slot is held only by a task that a node has claimed or
 runs (§28.2), and such a task waits on no record unit, so no wait cycle forms. `rec_p` takes no slot. It is ready when
-`publish` ends where `p` publishes, and otherwise when the stages outside `A_p` end. The lanes are held across
-`publish` and `rec_p`, so no other publication or record of the owner runs between them. Its builds can run meanwhile
-(§28.6), and so can its other stages, since §28.6 serializes only publication and recording.
+`publish` ends where `p` publishes, and otherwise when the stages outside `A_p` end. The lanes are held exclusively
+across the publication's preparing writes and across `rec_p`, and across the revalidation and command of `publish`
+exclusively, or shared where §28.6 lets one owner's publication commands overlap; a shared span follows the preparing
+writes by a downgrade that admits no writer. A holder of a shared lane waits on nothing but its own command, and a
+holder of an exclusive lane on no other task, so re-taking the lane for `rec_p` forms no wait cycle. Its builds can
+run meanwhile (§28.6), and so can its other stages, since §28.6 serializes only the writes of publication and the
+records.
 
 *The compiled plan.* The plan of the dispat theorem is the union over the planned packages of their package graphs with
 the cross-package edges, and its `R` holds the publications and the records. For a realisable configuration whose
@@ -6360,9 +6369,12 @@ over `k` of `b_k + p_k + … + p_n`. With equal durations these are `n · (b + p
 the three are
 `b_0 + p_0 + max(b_i + p_i)`, `b_0 + max(max(b_i, p_0) + p_i)` and `max(max(b_i, b_0 + p_0) + p_i)`. For providers `i`
 of one consumer `c` they are `max(b_i + p_i) + b_c + p_c`, `max(max(b_i) + b_c, max(b_i + p_i)) + p_c` and
-`max(b_c, max(b_i + p_i)) + p_c`. Where one owner's publications are serialized (§27.2, §28.6) in the order `1 … n`,
-every relation gives the greatest over `k` of `e_k + p_k + … + p_n`, with `e_k` the instant the build of `k` ends: the
-floor is `sum(p_i)` whatever the relation, and a weaker relation only lowers the `e_k`.
+`max(b_c, max(b_i + p_i)) + p_c`. Where one owner's publications are serialized whole (§27.2, or §28.6 without
+overlap) in the order `1 … n`, every relation gives the greatest over `k` of `e_k + p_k + … + p_n`, with `e_k` the
+instant the build of `k` ends: the floor is `sum(p_i)` whatever the relation, and a weaker relation only lowers the
+`e_k`. Where §28.6 lets the commands overlap, with records `r_i`, no preparing write and every publication ready at
+once within the publish budget, the owner's publications and records end at `max(p_i) + sum(r_i)`, since every
+record excludes every command of the owner.
 
 These durations assume that a consumer's version frame is speculative where §19.2a lets it be. A frame that waits
 for its provider's record puts that consumer under `publish` for this computation, whatever its declared relation.
@@ -10595,7 +10607,8 @@ an input-invalidation and run-stopping decision, fences new claims and cancels a
 safe; it withholds the dependent native effect. A task not yet logically terminal may be retried on a new
 authorized input only if its signed retry policy permits it. A terminal task needs a new pinned run generation
 for rebuilding. The final state check and dependent native effect hold the same owner or file lane against
-relevant writers, so a write cannot race between the check and effect. The invalidation event binds the old
+relevant writers, so a write cannot race between the check and effect; a publication command overlapping under
+§28.6 is not such a writer for another package of its owner. The invalidation event binds the old
 and new prepared state OIDs and affected tasks; replay applies it before any later readiness or publication
 decision. Unrelated native writes do not invalidate a Result. A stale claim is refused with an exact
 signed reason and fence; repeatedly refusing the same unchanged claim is not a recovery strategy.
@@ -11021,9 +11034,16 @@ finalize the fleet. Trusted shell commands retain their policy responsibility an
 
 The orchestrator alone admits choreographer results, verifies their complete relevant input identity, and starts
 publication after all test, dependency, settlement, output and lock-ownership checks. It runs `beforePublish` in its
-own checkout and revalidates immediately after that hook and before the irreversible publish command (§27.2). It
-serializes publication and recording within one owner, including a single-history monorepo; isolated builds within
-that owner MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level hooks,
+own checkout and revalidates immediately after that hook and before the irreversible publish command (§27.2).
+Within one owner, including a single-history monorepo, it serializes every write to the shared checkout that belongs
+to publication (the installation of admitted output sets, publication hooks and native records) and the record
+transactions themselves. An implementation MAY let the publication commands of one owner overlap within the run's
+publish budget, only where each command runs between its own revalidation and the end of its command with no such
+write of the owner in between, and where a revalidation after the command, of the relevant inputs outside the
+folders of the publications that overlapped it, reports a change as a recorded publication with an `io-integrity`
+failure. A publication command is trusted to write only its own package; this guarantee covers the engine's writes
+and the hooks, not an arbitrary command. A fleet keeps the serialization of §27.2. Isolated builds within that owner
+MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level hooks,
 native recording, hooks that observe a completed publication, failure hooks, and restoration of a package's working
 tree after failure execute under the orchestrator. Hooks that bracket a delegated build-side stage execute with that
 stage under choreographer task authority.
@@ -11167,8 +11187,13 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     and serializes per shared file; each build records the admitted prepared
     state it consumed, consumers of one state see identical bytes, and no choreographer
     competes to write the lockfile.
-19. Independent builds in one repository overlap, but its publication/recording
-    transactions serialize; cross-owner publication remains dependency-safe.
+19. Independent builds in one repository overlap. Its record transactions, admitted-output installation and
+    publication hooks serialize; where the implementation overlaps publication commands, none overlaps such a write,
+    each follows its own revalidation, and cross-owner publication remains dependency-safe.
+
+    **19a.** Two overlapping publication commands of one owner, the second writing inside a relevant input of the
+    first outside both packages' folders: both publications are recorded and the run fails under `io-integrity`; no
+    record is withheld.
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.
