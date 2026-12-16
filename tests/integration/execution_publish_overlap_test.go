@@ -94,14 +94,25 @@ func assertNoOverlapWithOthers(t *testing.T, exclusive, commands []harness.Inter
 // and docs' commands run at once on the orchestrator, every package is
 // recorded, and the exclusive tails (record and postPublish) run one at a
 // time and beside no command of the repository.
+// It runs in every distribution mode: an interpreting node compiles the
+// graph itself, from the pinned invocation, and must sign the same one.
 func TestExecutionPublicationCommandsOverlapWhileRecordsSerializePerOwner(t *testing.T) {
+	for _, mode := range []string{"compilation", "interpretation", "hybrid"} {
+		t.Run(mode, func(t *testing.T) {
+			assertPublicationCommandsOverlap(t, mode)
+		})
+	}
+}
+
+func assertPublicationCommandsOverlap(t *testing.T, mode string) {
 	gate := t.TempDir()
 	rig := newPublishOverlapRig(t, func(repo *harness.Repo) string {
 		return timedPublish(repo, publishOverlapRendezvous(gate))
 	})
 	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
 
-	res := rig.release()
+	res := rig.repo.CommandEnv(rig.env(), "release", "--return-endpoint", rig.returnURL,
+		"--distribution-mode", mode)
 
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	publications := rig.repo.Timeline("publications.log")
