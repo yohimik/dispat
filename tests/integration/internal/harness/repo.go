@@ -635,7 +635,14 @@ func (r *Repo) StartReleaseEnv(env []string, flags ...string) *Proc {
 // so a scenario about a nested invocation cannot use a starter that adds one.
 func (r *Repo) StartCommandEnv(env []string, args ...string) *Proc {
 	r.T.Helper()
-	cmd := exec.Command(r.dispatBin, args...)
+	return r.StartCommandBinEnv(r.dispatBin, env, args...)
+}
+
+// StartCommandBinEnv is StartCommandEnv with another dispat binary, for a
+// scenario that pairs this build with an earlier release.
+func (r *Repo) StartCommandBinEnv(bin string, env []string, args ...string) *Proc {
+	r.T.Helper()
+	cmd := exec.Command(bin, args...)
 	cmd.Dir = r.Root
 	cmd.Env = append(append(baseEnv(), defaultEnv...), env...)
 	if dir := coverDir(); dir != "" {
