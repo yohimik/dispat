@@ -38,13 +38,24 @@ const (
 	// of its own. It covers the result's return and admission, the claim and
 	// the checkout, with room for a loaded machine.
 	executionHandoffBound = time.Second
-	// executionHandoffListingsPerNodeBound is the most mailbox listings one
-	// worker may make over the whole run of about ten seconds: polls at the
-	// shortest interval for its startup window, the reads of the task it
-	// runs, and one poll per signed event while held event requests wake it.
-	executionHandoffListingsPerNodeBound = 120
-	executionHandoffStartMark            = "handoff-start"
-	executionHandoffEndMark              = "handoff-end"
+	// executionHandoffListingTicksBound is the most poll ticks that list the
+	// mailbox one worker may make, from the mechanism rather than from a
+	// measurement: the start-up window at the shortest interval
+	// (executionHandoffStartupTicks), one back-off ramp from the shortest to
+	// the longest interval (executionHandoffRampTicks) when the node starts
+	// and again after each of the chain's tasks it could run, and one wake
+	// when each of them ends. Signed events read through held requests list
+	// nothing. Each tick lists two patterns, the node's assignments and its
+	// slot notices.
+	executionHandoffStartupTicks         = 12
+	executionHandoffRampTicks            = 6
+	executionHandoffListingsPerTick      = 2
+	executionHandoffListingsPerNodeBound = executionHandoffListingsPerTick *
+		(executionHandoffStartupTicks + executionHandoffRampTicks*(1+executionHandoffChainLength) +
+			executionHandoffChainLength)
+	executionHandoffChainLength = 3
+	executionHandoffStartMark   = "handoff-start"
+	executionHandoffEndMark     = "handoff-end"
 )
 
 // executionHandoffChain is the chain of the fixture: each package consumes
@@ -56,7 +67,8 @@ var executionHandoffChain = []string{"core", "api", "web"}
 // hand-off completes within executionHandoffBound, although the worker that
 // takes the last task waited executionHandoffWaitSeconds with nothing to do,
 // and no worker lists the mailbox more than
-// executionHandoffListingsPerNodeBound times.
+// executionHandoffListingsPerNodeBound times: an event that offers it
+// nothing is read from the run's feed, not from a listing.
 func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
 	skipWithoutNanosecondDate(t)
 	mark := func(name string) string {
@@ -116,8 +128,9 @@ func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
 		assert.LessOrEqual(t, handoff, executionHandoffBound, "%s was claimed %s after %s ended", consumer, handoff, provider)
 	}
 	for index, reply := range replies {
-		listings := executionGitCommandCount(reply, "ls-remote")
-		t.Logf("node %d: %d mailbox listings", index, listings)
+		listings := executionMailboxListingCount(reply)
+		t.Logf("node %d: %d mailbox listings, %d ls-remote in all", index, listings,
+			executionGitCommandCount(reply, "ls-remote"))
 		assert.LessOrEqual(t, listings, executionHandoffListingsPerNodeBound,
 			"node %d listed the mailbox %d times", index, listings)
 		assert.Positive(t, listings, "the node logged its git commands at trace")
@@ -164,6 +177,25 @@ func executionGitCommandCount(res harness.RunResult, kind string) int {
 			}
 		}
 		if executionGitVerb(words) == kind {
+			count++
+		}
+	}
+	return count
+}
+
+// executionMailboxListingCount is how many listings of its own mailbox
+// patterns, assignments and slot notices, a node logged at trace. Reads of
+// exact task, ledger or output refs are not listings.
+func executionMailboxListingCount(res harness.RunResult) int {
+	count := 0
+	for _, event := range executionEvents(res) {
+		args, ok := event["args"].([]any)
+		if event.Str("message") != "git" || !ok || len(args) == 0 {
+			continue
+		}
+		pattern, isString := args[len(args)-1].(string)
+		if isString && strings.HasSuffix(pattern, "*") &&
+			(strings.Contains(pattern, "dispat-worker-") || strings.Contains(pattern, "dispat-slot-")) {
 			count++
 		}
 	}
