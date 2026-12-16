@@ -49,7 +49,7 @@
           {
             "repetition": 1,
             "status": "timeout",
-            "reason": "dispat in /sessions/rcw-01dh4raoqeglwug5tg1bgsbf/scratch/exp/work/dispat-modes-3105614759/run/coordinator did not succeed: exit status 1",
+            "reason": "dispat in /tmp/dispat-modes-3105614759/run/coordinator did not succeed: exit status 1",
             "exit": 1,
             "evidence": "runs/hybrid-r1",
             "tasks": []

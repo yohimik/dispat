@@ -262,7 +262,9 @@ part of the plan digest, and `dispat status --choreographer` prints that digest,
 ### `timeouts`
 
 Every value is in seconds, and `0` or an absent key keeps the default. A value above 31536000 seconds (one year) is
-refused when the configuration loads; `admission` has the shorter limit below.
+refused when the configuration loads, for example `execution.timeouts.task must be <= 31536000 seconds, got
+40000000`; `admission` has the shorter limit below. Earlier releases accepted larger values, so a configuration
+that set one stops loading after the upgrade until you lower it.
 
 | Key         | Default | Bounds                                                                                                     |
 |-------------|---------|-------------------------------------------------------------------------------------------------------------|
