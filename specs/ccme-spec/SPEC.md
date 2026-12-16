@@ -10669,9 +10669,11 @@ rewrite the accepted result or its signed input identity. A build never implicit
 lockfile on each peer. Transport commits never become release intent, plan history,
 release-tag ancestry or a native-head admission.
 Every known native writer precedes each task that reads its result in the compiled graph. A native-writer task
-is any task the first node runs in its own checkout, a first-only or local-authority task, since such a task can
-write native state there, whether or not it does; a release's version frames, publications and records are such
-tasks. In interpretation, when the fixed graph contains no native-writer task, each task's prepared input identity
+is a task whose fixed placement requires the first node's checkout, where it can write native state whether or not
+it does: a version, sign, syncLock or shared-file preparation task, a publication, a record, and any other stage
+the graph places on the first node. Whether a fixed graph contains one depends on its signed kinds and placements
+alone, not on which node claims an ordinary task; every release graph does. In
+interpretation, when the fixed graph contains no native-writer task, each task's prepared input identity
 is the pinned source snapshot set of its input closure in the signed bootstrap: every node derives it from the
 envelope, the first node signs no separate preparation event for it, and a peer reads that immutable pinned
 snapshot, not a mutable shared path. Otherwise a peer reads an immutable prepared snapshot identified by the
@@ -10753,8 +10755,14 @@ against fixed graph readiness, accepted predecessor outcomes and exact input IDs
 platform and global weighted budgets. For a task whose input identity is the pinned snapshot set above, the
 proposal also binds the digest of the node's independently derived complete task bindings, predecessor results
 included; the orchestrator derives its own from the same signed inputs and refuses a differing digest before any
-claim is persisted, with an exact signed refusal under `io-integrity`. No claim exists, so the task stays ready for
-another node. A task with a prepared input identity binds that identity, as above, and no such digest. It MUST NOT
+claim is persisted, with an exact signed refusal under `io-integrity`. The inputs are immutable, so the refusal is
+final for that node in that run: it proposes no further task of the run and is refused at most once. No claim
+exists, so the task stays ready for another node whose derivation agrees; a refused node is no longer an eligible
+node for that run's tasks, so a task no other admitted node may claim reaches the signed no-claim failure after
+the admission deadline, as a task with no eligible node does. A task with a prepared input identity binds that
+identity, as above, and no such digest. An interpretation run's signed bootstrap names a coordination protocol
+version that carries this pinned identity, whatever its graph contains; a node that does not implement that version
+refuses the bootstrap before any effect, and the preflight refuses a run that needs such a node. It MUST NOT
 silently replace the proposal with a different task or
 node of its own choice. It atomically persists accepted claim and capacity change in the one authoritative
 CAS domain, then returns an exact signed receipt. Execution also requires the worker to create and confirm
@@ -11453,17 +11461,18 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     interpreted conservatively. Changing either signed segment classification invalidates the graph identity;
     supplying no command bytes does not bypass its pinned policy or first-only effect intent. A peer never
     executes an interpreted descriptor, and no callback runs before the exact signed prerequisites settle.
-54. In interpretation, the signed bootstrap names a coordination protocol version that carries the pinned input
-    identity of §28.3. A choreographer whose implementation predates that version refuses the bootstrap before any
-    effect and claims nothing, and the run's preflight, which needs every declared choreographer, fails before any
-    task effect under `execution-configuration`. Compilation and hybrid keep the earlier version, so the same
-    choreographer still takes part in them.
+54. In interpretation, the signed bootstrap names the coordination protocol version that carries the pinned input
+    identity of §28.3, whether or not the graph contains a native-writer task. A choreographer that does not
+    implement that version refuses the bootstrap before any effect and claims nothing, and the run's preflight,
+    which needs every declared choreographer, fails before any task effect under `execution-configuration`. A
+    compilation or hybrid run names no such version, and the same choreographer takes part in it.
 55. In interpretation, in a graph without a native-writer task, no preparation event is signed and each claim
     binds the digest of its node's derived complete bindings, which include the pinned snapshot identity of the
     task's input closure. A peer whose digest differs is refused before the claim persists, under `io-integrity`,
-    and runs no command; the task stays unclaimed and another node may claim it. With a native-writer task in the
-    graph, such as a release's version frame or publication, prepared-input events are used as before and a claim
-    binds no such digest.
+    and runs no command; it proposes no further task of the run. The task stays unclaimed and another node whose
+    derivation agrees may claim it; where every admitted node that may run it was refused, it reaches the signed
+    no-claim failure after the admission deadline. With a native-writer task in the graph, such as a release's
+    version frame or publication, prepared-input events are used as before and a claim binds no such digest.
 
 ### 28.9 Operational diagnostics
 

@@ -1367,11 +1367,17 @@ Section 28.3 lets interpretation take a task's prepared input identity from the 
 input closure when the fixed graph contains no native writer: every node derives it from the signed bootstrap, the
 first node signs no preparation event for it, and each claim binds the digest of the node's independently derived
 complete bindings, which the first node compares with its own derivation before any claim is persisted. A graph
-with a native writer keeps the signed preparation event, and its claims bind no such digest. A native writer is any
-task the first node runs in its own checkout, so every release has one and the pinned identity serves command
-sweeps; the first wording left the term undefined, bound the digest on every proposal and named the refusal's class
-only in the vector, and the independent checks of this date corrected that. A refused claim is never recorded, so
-the task stays ready for another node. Predecessor results stay bound outside the snapshot, as before, and the digest
+with a native writer keeps the signed preparation event, and its claims bind no such digest. A native writer is a
+task whose fixed placement requires the first node's checkout (version, sign, syncLock and shared-file preparation,
+publication, record, and any stage placed on the first node), so whether a graph has one is a property of the
+signed graph, every release has one, and the pinned identity serves command sweeps. The first wording left the term
+undefined, bound the digest on every proposal, named the refusal's class only in the vector and gave the refusal no
+end, and the independent checks of this date corrected that. A refused claim is never recorded, so the task stays
+ready for another node; the refused node proposes nothing more in that run, which the engine does (it quarantines
+the run). A task that every admitted eligible node has been refused reaches the no-claim failure after the admission
+deadline under the rule; the engine does not yet treat a quarantined node as ineligible, so by reading such a task
+waits with no end, an open engine change. Section 28.3 now also states that every interpretation bootstrap names the
+protocol version, which the engine signs for every interpretation run, whatever its graph. Predecessor results stay bound outside the snapshot, as before, and the digest
 covers them. Vectors 54 (an older choreographer refuses the protocol) and 55 are added; the §13.11 account and the
 compilation reuse break-even are unchanged, because the rule removes per-task preparation events and adds no
 quantity they bound.
@@ -1383,8 +1389,9 @@ Implementation status of the dispat release candidate built on this date, record
 - Hybrid interprets every first-only task conservatively and otherwise behaves as compilation. It differs from
   compilation only in withholding first-only command text from peers.
 - Interpretation re-derives the plan, graph and ready frames on every node; the first node's own picker reuses the
-  plan it fixed from the pinned materialization. In a graph without a native writer the engine implements the
-  pinned input identity above under bootstrap protocol 4, which an older choreographer refuses before effects;
+  plan it fixed from the pinned materialization. The engine signs bootstrap protocol 4 for every interpretation run
+  and implements the pinned input identity above under it in a graph without a native writer; an older
+  choreographer refuses protocol 4 before effects;
   compilation and hybrid keep protocol 3 and their signed bytes. A run is read with the protocol its retained
   bootstrap signs.
 - Deferring canonical task references to each task's first transition is designed and not implemented; every mode
