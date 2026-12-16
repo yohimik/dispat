@@ -121,10 +121,12 @@ The `deferred` cell tests a further edge: `cli` has no build command and publish
 the operator commits once and releases `core`, `ui` and `api` while leaving `cli` out. With no new source commit, the
 next full plan must catch up `cli` from the provider's durable publication, and the run after that must be empty. The
 earlier `cli` tag already contains the propagation commit, so the pending commit window alone cannot reveal this debt.
-The `deferred-build` companion keeps `cli`'s actual build, and the fault proxy holds the provider's refusal until
-`cli`'s build output exists, so `cli` has always built over the provider's planned version when the provider fails.
-dispat withholds that artifact with `W194`, and the catch-up rebuilds and publishes the consumer's own pending fix
-against the version that really shipped.
+The `deferred-build` companion keeps `cli`'s actual build. Under lerna, nx and changesets the fault proxy holds the
+provider's refusal until `cli`'s build output exists, so `cli` has built over the provider's planned version when the
+provider fails. Under dispat no such gate can be met: `cli` has a fix of its own, so its version stage waits for
+`core`'s release record, and the refused upload is a publication whose outcome dispat cannot establish (`E228`). The
+run keeps the release lock, `cli` neither versions nor builds, and the next run is refused by that lock (`E336`) until
+the operator settles `core`'s publication, as in `deferred`.
 
 lerna, nx and changesets take the same scenarios through their nearest mechanism, and where a tool has none, the
 protocol runs its ordinary release and the transcript says so. None of them has a self-hosted worker, so their
@@ -189,10 +191,13 @@ was told, from the record.
 <ExperimentsTimingTable />
 
 **Lk** is the longest precedence chain under the relation the cell declares. Where the records show another
-relation, **Lk as the records ran** is the same chain under that one. dispat's fixture declares `build`, because it
-leaves `isBuildWaitingPublish` at `false`, and its records show `publish`: every consumer here releases against
-`core`'s change, its version step waits for `core`'s record, and its build follows its version. The longer chain is
-the graph dispat ran, not overhead, so read the release span against it.
+relation, **Lk as the records ran** is the same chain under that one, and `same` otherwise. dispat's fixture declares
+`build`, because it leaves `isBuildWaitingPublish` at `false`. Before the 1.11 speculative version frames, dispat's
+records showed `publish`, because a consumer's version frame waited for the provider's record. A consumer in the plan
+only through its provider's propagation now versions and builds after the provider's build, so the timing records show
+`build` and the column reads `same`. Records measured before that change still show the longer `publish` chain there,
+which was the graph dispat ran then, not overhead. On the owner's runs of both revisions the release span fell from
+1.90 s to 1.60 s in `six` and from 7.18 s to 5.78 s in `wide`.
 
 **Planning** is the duration of the tool's plan command: `dispat status`, `lerna version` with nothing committed,
 tagged or pushed in a scratch clone (lerna has no dry run), `nx release --dry-run`, and `changeset status --verbose`.
@@ -357,10 +362,10 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
 
 - **Window**: from before the executors start until the coordinator, or every comparison executor, has exited and every
   held task has left its record. Executor shutdown is outside it.
-- **First build start**: each repetition's, not only a median. Today it falls at one of two distant values in every
-  mode. A task's first claim is refused while the orchestrator prepares its inputs, and the node queues it again at
-  the end of its queue. A run therefore starts early or only after one pass over all its ready tasks. That is a
-  queueing defect being fixed, not a property of any mode.
+- **First build start**: each repetition's, not only a median. Campaigns recorded before this release show it at one
+  of two distant values, because a node put a task whose first claim was refused at the end of its queue. A node now
+  proposes such a task again first, so the values sit together. Every repetition's value stays in the table so a
+  return of the spread is visible.
 - **Executors ready**: when the coordinator reported the last executor ready, by the harness's receive time.
 - **Hand-off per hop**: in a chain, from the end of what a build waits for (its provider's build, or its publication in
   the release) to the start of that build.

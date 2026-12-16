@@ -104,9 +104,10 @@ through its own nearest mechanism:
   `Release-As: auto`, is a manual step of the first phase, and the catch-up follows it.
 - `deferred` gives `cli` a fix of its own and disables its build. When the registry refuses `core`, dispat retains the
   lock. Its version task waits for `core`'s record, so `cli` cannot publish against an unsettled provider.
-- `deferred-build` keeps `cli`'s build configured. Its version task has the same provider-record dependency, so neither
-  version nor build starts while `core`'s refused upload remains unsettled. The proxy answers the refused upload
-  immediately; a gate waiting for `cli/dist/index.js` would be impossible under this graph.
+- `deferred-build` keeps `cli`'s build configured. `cli` has a fix of its own, so its version task has the same
+  provider-record dependency, and neither version nor build starts while `core`'s refused upload remains unsettled.
+  The proxy answers the refused upload immediately; a gate waiting for `cli/dist/index.js`, which the other tools'
+  protocols use, would be impossible under this graph.
 
 lerna, nx and changesets run the same scenarios this way. Where a tool has no mechanism for the operator's intent, the
 protocol runs its ordinary documented release and says so in the transcript.
@@ -192,12 +193,11 @@ pre-version command runs; `changeset publish` publishes in chunks of the depende
 inside each `npm publish`. The records are held to it edge by edge, within the 50 ms the step and record clocks may
 differ by.
 
-dispat's records show `publish` although its declared relation is `build`. That is the definition working as
-written: the configuration leaves `isBuildWaitingPublish` at `false`, and every consumer in both scenarios releases
-against `core`'s change, so its version frame waits for `core`'s record (§19.2a) and its build follows its version.
-Lk under the declared relation is then a shorter chain than the one dispat ran, so `timing.py` records Lk under the
-observed relation beside it, and the report puts both right after the release span. The difference is the graph,
-not overhead.
+Before the 1.11 speculative version frames, dispat's `observedRelation` read `publish`, because a consumer's version
+frame waited for the provider's record; a consumer in the plan only through its provider's propagation now versions
+and builds after the provider's build, so the timing shapes record `build`, the declared relation (§19.2a). Older
+records still show `publish`, and for them `timing.py` keeps Lk under the observed relation beside the declared one,
+which the report puts right after the release span. The difference was the graph dispat ran, not overhead.
 
 The wide fixture (`fixture.py <root> <flavour> --wide`, with `fixture.py --packages wide` printing its names) is
 `core`, a chain of `WIDE_CHAIN` packages `chain1`, `chain2`, ... each depending on the one before it, and `WIDE_LEAVES`
@@ -367,10 +367,10 @@ Each mode's `summary` holds every figure's median, range and sample count over i
 many it excluded. The report recomputes the counts and the window's spread from the repetitions and refuses a
 summary that differs, a failed or timed-out repetition with a duration, and an unsupported cell that ran a mode.
 
-The first build start falls at one of two distant values in every mode today. A task's first claim is refused while
-the orchestrator prepares its inputs, and the node queues it again at the end of its ready queue, so a run starts
-either early or after one pass over all its ready tasks. That is an engine defect being fixed, not a property of any
-mode, which is why every repetition's value is kept and shown.
+Campaigns recorded before this release show the first build start at one of two distant values in every mode: a
+node put a task whose first claim was refused while the orchestrator prepared its inputs at the end of its ready
+queue, so a run started either early or after one pass over all its ready tasks. A node now proposes such a task
+again first. Every repetition's value is still kept and shown, so a return of the spread is visible.
 
 A dispat cell passes when every repetition of every mode completed with every task recorded once and every build on a
 named executor, every run fixed the same plan digest, a chain ran in order, and, in the release, hybrid carried no

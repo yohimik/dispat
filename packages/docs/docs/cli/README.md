@@ -115,7 +115,9 @@ The default comes from config. Override the log level. Choose `trace`, `debug`, 
 
 ### `--log-format`
 
-The default comes from config. Override the log format. Choose `pretty` or `json`.
+The default comes from config. Override the log format. Choose `pretty` or `json`. Each `json` line carries its
+`time` in RFC 3339 with fractions of a second, such as `2026-12-16T09:36:49.893122262Z`; earlier releases wrote
+whole seconds, so a log parser that expects a fixed layout needs to accept the fraction.
 
 ### `--quiet-parser`
 

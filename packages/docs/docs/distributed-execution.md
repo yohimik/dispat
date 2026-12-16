@@ -214,8 +214,9 @@ dispat choreographer --config dispat.worker.yaml --state-dir /var/lib/dispat/wor
 Workers need read access to exact pinned Git inputs and an authenticated return channel to the orchestrator.
 Git polling does not carry claims or results.
 
-An idle worker polls its mailbox once every five seconds. While it holds a run that can still offer it a task and has
-a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
+For its first three seconds a worker polls its mailbox every 250 milliseconds, because a worker started beside its
+run is usually polled before the run's probe exists. After that, an idle worker polls once every five seconds. While
+it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
 next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. An orchestrator
 from an earlier dispat answers that request with `404`; the worker then polls every 250 milliseconds while the run
 can still offer it work.

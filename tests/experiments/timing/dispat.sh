@@ -7,13 +7,13 @@
 #
 # The relation is `build`: the fixture leaves isBuildWaitingPublish at its
 # default, false, and the declared relation is the configuration's (§19.2a).
-# The records show `publish` all the same: every consumer here releases
-# against core's change, its version frame consumes that changed pickup and
-# waits for core's record, and its build follows its version. timing.py then
-# records the critical path under the observed relation beside the declared
-# one, so the longer chain is not read as overhead. A consumer still
-# publishes after its providers (§19.2), and the records are held to the
-# declared precedence, edge by edge.
+# Every consumer here is in the plan only through core's change, so its
+# version frame reads core's planned version and its build follows core's
+# build, and the records show `build` too. Before the 1.11 speculative
+# version frames they showed `publish`, and timing.py still records the
+# critical path under an observed relation that differs from the declared
+# one. A consumer still publishes after its providers (§19.2), and the
+# records are held to the declared precedence, edge by edge.
 
 run_experiment() {
   timing_fixture dispat

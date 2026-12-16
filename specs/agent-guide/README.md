@@ -421,6 +421,8 @@ Keep three layers of evidence:
 | Package checks | After version and lockfile reconciliation | Exercise the inputs the release actually uses. |
 | Artifact smoke checks | After build and before publish, in `flow.test` | Exercise the exact files that will be published. |
 
+Under `isBuildWaitingPublish: false` or `{build: none}`, a consumer that a provider's failure would withhold anyway (it is in the plan only because of that provider, or the provider is a blocking provider of it) runs its version stage over the provider's planned version before the provider publishes, and builds after the provider's build. If the provider then fails, the consumer is withheld with `W194` and nothing it built ships. A consumer at the repository root, or in a folder that holds or lies in another package's folder, waits for the provider's record instead. A consumer step that resolves the provider from a registry, such as a lockfile regenerated in `syncLock`, runs before the provider exists there and fails: set `isBuildWaitingPublish: {build: publish}` on that provider. With `logLevel: debug`, each consumer's version stage logs whether it started before the provider's record and why.
+
 Signing and version reconciliation may change manifests, dependency ranges, replacement text, generated files, and lockfiles after the pre-release suite. Put checks that require the final reconciled inputs in `flow.beforeBuild` or later. `flow.postVersion` runs before lockfile synchronization and cannot validate the final installation.
 
 For binaries, invoke the newly built artifact by its explicit path. Check its version, executable permissions, platform and architecture, runtime dependencies, and at least one bounded representative operation. Unpack archives or install packages into a temporary environment to catch missing files. Record which target platforms actually executed.
@@ -754,8 +756,9 @@ choreographer links and without explicit shared node capacity remains available.
 graph and initializes one canonical ref for every executable logical task before work starts. Choreographers verify the
 signed compiled graph, select compatible ready tasks within their physical capacity, and propose exact claims.
 In `interpretation`, each admitted node independently derives and verifies the same plan and graph from pinned
-inputs before selecting ready tasks. In `hybrid`, peers pick up compiled nonpush commands while the
-orchestrator interprets first-only preparation and effect decisions after their exact prerequisites settle.
+inputs before selecting ready tasks. In `hybrid`, a release's peers pick up compiled nonpush commands while the
+orchestrator interprets first-only preparation and effect decisions after their exact prerequisites settle. A hybrid
+`dispat run` sweep has no first-only segment, so every task is compiled and the sweep runs as compilation does.
 Provider publication and recording can unlock a later compiled consumer build; there is no global phase barrier.
 Use a mode only when the installed binary advertises it; an unsupported mode must fail before effects. The
 orchestrator validates and persists those claims without substituting another task. A mismatch refuses claims. One authoritative claim state and a functioning
@@ -799,6 +802,10 @@ Before a release:
    native first-node publication. An uncertain successor also requires signed cancellation and its reply grace;
    the old pickup retains its physical lease and capacity charge. Reconcile a lost reply using the same exact
    pickup identity; a reply retry is not a new physical attempt or permission to repeat a command.
+   `execution.overlapPublications: true` lets one repository's publication commands run at once on the orchestrator
+   while hooks and records stay serial. Enable it only when every publication command of the repository is safe beside
+   another; a build input that changed under an overlapping publication fails the run with `E234` after the package
+   is published and recorded.
 3. Supply the signing secret from a secret store without reading, printing or copying its value. Keep canonical-ref,
    native-release and publication credentials on the orchestrator; peer Git credentials allow only its own pickup refs.
 4. Run `dispat status --distribution-mode=<mode>` with the chosen supported `compilation`, `interpretation`
