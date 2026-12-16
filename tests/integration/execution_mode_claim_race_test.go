@@ -9,7 +9,9 @@ package integration
 
 import (
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/models"
@@ -24,12 +26,15 @@ const (
 	claimRacePeers             = 2
 	claimRaceCommandStarts     = 1
 	claimRaceWorkerIdleSeconds = 60
-	// claimRaceAttempts bounds how often the scenario is set up again until
-	// both peers proposed. Each node starts its ready selection at its own
-	// share of the queue, so with one task the second peer often reads the
-	// accepted claim before it would propose; nothing outside the processes
-	// can hold both proposals until the other is ready.
-	claimRaceAttempts = 6
+	// claimRaceDecisionPattern selects the first node's first write of an
+	// accepted claim, which it makes inside its claim decision, before the
+	// claim is visible to any node.
+	claimRaceDecisionPattern = "*commit-tree*dispat transport choreography-claim*"
+	// claimRaceProposalWait bounds the wait for both peers' proposals while
+	// the first decision is held. A peer polls with a back-off of at most a
+	// few seconds, and nothing it reads says the task is taken.
+	claimRaceProposalWait = 30 * time.Second
+	claimRaceProposalPoll = 50 * time.Millisecond
 )
 
 // claimRaceProposals counts the claim proposals a node logged for a task.
@@ -46,28 +51,14 @@ func claimRaceProposals(worker *executionWorker, task string) int {
 
 // TestExecutionInterpretationTwoPeersRaceOneTaskOneClaimAccepted: two
 // interpreting choreographers that may both run the one worker-only build
-// are serving when the run starts, and both propose a claim for it. The
-// signed ledger accepts exactly one, its command runs once on that node, the
-// other node runs nothing, and the package is published once. Every attempt
-// checks those outcomes; the scenario is repeated until one attempt had both
-// peers propose, which is the race the ledger has to decide.
+// are serving when the run starts, and both propose a claim for it. The first
+// node's decision on the first proposal is held until both peers proposed,
+// so the race the ledger decides always happens. The signed ledger accepts
+// exactly one claim, its command runs once on that node, the other node runs
+// nothing, and the package is published once.
 func TestExecutionInterpretationTwoPeersRaceOneTaskOneClaimAccepted(t *testing.T) {
 	skipDistributedModeOnWindows(t)
-	for attempt := 1; attempt <= claimRaceAttempts; attempt++ {
-		proposers := claimRaceRelease(t)
-		t.Logf("attempt %d: %d of %d peers proposed %s", attempt, proposers, claimRacePeers, claimRaceTask)
-		if proposers == claimRacePeers {
-			return
-		}
-	}
-	t.Fatalf("both peers proposed %s in none of %d attempts, so the ledger never decided a race",
-		claimRaceTask, claimRaceAttempts)
-}
-
-// claimRaceRelease runs one release with two eligible interpreting peers,
-// checks that exactly one claim won, and answers how many peers proposed.
-func claimRaceRelease(t *testing.T) int {
-	t.Helper()
+	decision := harness.NewGitFault(t, harness.GitFault{Pattern: claimRaceDecisionPattern, Nth: 1, Hold: true})
 	rig := newExecutionRig(t, func(cfg *models.File) {
 		cfg.Scripts["build"] = models.Script{executionRecordingScript}
 		cfg.Execution.Workers = append(cfg.Execution.Workers, models.ExecutionWorkerConfig{
@@ -82,11 +73,18 @@ func claimRaceRelease(t *testing.T) int {
 		}), claimRaceWorkerIdleSeconds),
 	}
 
-	res := rig.repo.StartReleaseEnv(rig.env(), "release", "--distribution-mode", executionInterpretationModeName,
-		"--return-endpoint", rig.returnURL).WaitForDiagnostic(interpretationReleaseWait, func() {
+	run := rig.repo.StartReleaseEnv(rig.env(decision.Env()...), "release", "--distribution-mode",
+		executionInterpretationModeName, "--return-endpoint", rig.returnURL)
+	isRaced := assert.Eventually(t, func() bool {
+		return decision.IsHeld() && claimRaceProposers(workers, claimRaceTask) == claimRacePeers
+	}, claimRaceProposalWait, claimRaceProposalPoll, "both peers propose %s while the first decision is held",
+		claimRaceTask)
+	decision.Resume()
+	res := run.WaitForDiagnostic(interpretationReleaseWait, func() {
 		t.Logf("race ledger: %+v", executionLateJoinLedgerEvents(t, rig.mailbox))
 	})
 
+	require.True(t, isRaced, "held: %t, proposers: %d", decision.IsHeld(), claimRaceProposers(workers, claimRaceTask))
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	accepted := []executionLateJoinLedgerEvent{}
 	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
@@ -100,12 +98,16 @@ func claimRaceRelease(t *testing.T) int {
 	require.Equal(t, claimRaceCommandStarts, executionBuildCount(rig, "core"), "%v", rig.runs())
 	require.Equal(t, winner, rig.nodesByPackage()["core"], "the command ran on the accepted node")
 	require.Equal(t, []string{"core@0.1.0"}, rig.repo.TagList())
+	stopAll(t, workers)
+}
+
+// claimRaceProposers is how many of workers logged a proposal of task.
+func claimRaceProposers(workers []*executionWorker, task string) int {
 	proposers := 0
 	for _, worker := range workers {
-		if claimRaceProposals(worker, claimRaceTask) > 0 {
+		if claimRaceProposals(worker, task) > 0 {
 			proposers++
 		}
 	}
-	stopAll(t, workers)
 	return proposers
 }
