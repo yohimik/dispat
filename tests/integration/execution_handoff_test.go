@@ -38,6 +38,14 @@ const (
 	// of its own. It covers the result's return and admission, the claim and
 	// the checkout, with room for a loaded machine.
 	executionHandoffBound = time.Second
+	// executionHandoffFirstNodeBound is the longest the first node may take
+	// to claim the task that becomes ready for it: its picker wakes on the
+	// event that readies the task, well inside the one-second fallback tick
+	// it would otherwise wait for.
+	executionHandoffFirstNodeBound = 600 * time.Millisecond
+	// executionHandoffFirstNodeTask is the chain's task that runs on the
+	// first node.
+	executionHandoffFirstNodeTask = "api"
 	// executionHandoffListingTicksBound is the most poll ticks that list the
 	// mailbox one worker may make, from the mechanism rather than from a
 	// measurement: the start-up window at the shortest interval
@@ -126,6 +134,10 @@ func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
 		t.Logf("hand-off %s -> %s: %s", provider, consumer, handoff)
 		assert.GreaterOrEqual(t, handoff, time.Duration(0), "%s starts after %s ends", consumer, provider)
 		assert.LessOrEqual(t, handoff, executionHandoffBound, "%s was claimed %s after %s ended", consumer, handoff, provider)
+		if consumer == executionHandoffFirstNodeTask {
+			assert.LessOrEqual(t, handoff, executionHandoffFirstNodeBound,
+				"the first node claimed %s %s after %s ended", consumer, handoff, provider)
+		}
 	}
 	for index, reply := range replies {
 		listings := executionMailboxListingCount(reply)

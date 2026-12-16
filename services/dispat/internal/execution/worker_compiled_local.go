@@ -162,32 +162,60 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 	defer func() {
 		runErr = errors.Join(runErr, w.finishCompiledLocalRun(run, max(taskReportTimeout, w.TransferTimeout)))
 	}()
-	// The broker is in this process, so the picker wakes on the event that
-	// made a task ready, or on a task of its own ending, instead of on a tick.
-	fallback := time.NewTicker(compiledLocalFallbackPollInterval)
-	defer fallback.Stop()
-	finished := w.pollNotifications()
-	for {
-		appended := broker.EventAppended()
-		w.settlePendingReturnClaims(ctx)
-		w.pollParkedReturnClaims(ctx)
-		if err := w.pollCompiledLocalWithdrawals(ctx); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			return err
+	return newCompiledLocalWakes(broker, w.pollNotifications()).run(ctx, w.passCompiledLocal)
+}
+
+// passCompiledLocal is one selection pass of the first node's picker. A pass
+// that fails because the run is ending ends the picker without an error.
+func (w *Worker) passCompiledLocal(ctx context.Context) error {
+	w.settlePendingReturnClaims(ctx)
+	w.pollParkedReturnClaims(ctx)
+	if err := w.pollCompiledLocalWithdrawals(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil
 		}
-		if _, err := w.pollCompiledRuns(ctx); err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
+		return err
+	}
+	if _, err := w.pollCompiledRuns(ctx); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
+	return nil
+}
+
+// compiledLocalWakes is what the first node's picker waits on between
+// passes. The broker is in this process, so the picker wakes on the event
+// that made a task ready, or on a task of its own ending, instead of on a
+// tick; the fallback only bounds a wake that was missed.
+type compiledLocalWakes struct {
+	events   func() <-chan struct{}
+	finished <-chan struct{}
+	fallback time.Duration
+}
+
+func newCompiledLocalWakes(broker *FirstNodeBroker, finished <-chan struct{}) compiledLocalWakes {
+	return compiledLocalWakes{events: broker.EventAppended, finished: finished,
+		fallback: compiledLocalFallbackPollInterval}
+}
+
+// run makes one pass, then waits for the next wake, until the context ends
+// or a pass fails. The event channel is taken before the pass, so an event
+// appended during the pass wakes the next wait at once.
+func (k compiledLocalWakes) run(ctx context.Context, pass func(context.Context) error) error {
+	fallback := time.NewTicker(k.fallback)
+	defer fallback.Stop()
+	for {
+		appended := k.events()
+		if err := pass(ctx); err != nil {
 			return err
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-appended:
-		case <-finished:
+		case <-k.finished:
 		case <-fallback.C:
 		}
 	}
