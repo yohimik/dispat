@@ -1,4 +1,5 @@
 import {validateExecutionMeasurement} from './measurement.ts';
+import {validateModes} from './modes.ts';
 import type {
   Benchmark,
   BenchGroup,
@@ -10,6 +11,7 @@ import type {
   ExperimentCell,
   ExperimentBuild,
   ExperimentLLVM,
+  ExperimentBuildStartup,
   ExperimentLinuxKernel,
   ExperimentCheck,
   ExperimentPackage,
@@ -405,6 +407,12 @@ function experimentTiming(options: ExperimentFieldOptions): ExperimentTiming {
     criticalChain: optionalArray(o.criticalChain, `${at}.criticalChain`).map((task, i) =>
       string(task, `${at}.criticalChain[${i}]`),
     ),
+    ...(o.observedCriticalPath === undefined ? {} : {
+      observedCriticalPath: duration({value: o.observedCriticalPath, at: `${at}.observedCriticalPath`}),
+      observedCriticalChain: optionalArray(o.observedCriticalChain, `${at}.observedCriticalChain`).map((task, i) =>
+        string(task, `${at}.observedCriticalChain[${i}]`),
+      ),
+    }),
     tasks: {
       build: taskStats({value: tasks.build, at: `${at}.tasks.build`}),
       publish: taskStats({value: tasks.publish, at: `${at}.tasks.publish`}),
@@ -422,6 +430,9 @@ function experimentTiming(options: ExperimentFieldOptions): ExperimentTiming {
     [timing.taskTimes.length !== build.count + publish.count, 'taskTimes', `${build.count + publish.count} tasks`, timing.taskTimes.length],
     [timing.criticalPath > timing.work + ROUNDING, 'criticalPath', `at most the work, ${timing.work}`, timing.criticalPath],
     [timing.idleSeconds > timing.makespanSeconds + ROUNDING, 'idleSeconds', 'at most the makespan', timing.idleSeconds],
+    [timing.observedCriticalPath !== undefined && (timing.observedRelation === undefined || timing.observedRelation === timing.relation ||
+      timing.observedCriticalPath > timing.work + ROUNDING),
+    'observedCriticalPath', 'a chain under a different observed relation, at most the work', timing.observedCriticalPath],
     [Math.abs(timing.bound - Math.max(timing.criticalPath, timing.work / Math.max(timing.parallelism, 1))) > ROUNDING,
       'bound', 'max(Lk, Wk / s)', timing.bound],
     [Math.abs(timing.ratio * timing.bound - timing.makespanSeconds) > ROUNDING * (1 + timing.ratio + timing.bound),
@@ -506,6 +517,13 @@ function experimentCell(value: unknown, at: string): ExperimentCell {
       o.experiment === 'linux-kernel' && linuxKernel === undefined) {
     throw new ReportError(at, 'one build payload matching the recorded workload', value);
   }
+  const modes = o.modes === undefined ? undefined : validateModes({value: o.modes, at: `${at}.modes`, tool: string(o.tool, `${at}.tool`)});
+  if ((modes !== undefined) !== (o.experiment === MODES_EXPERIMENT) || modes !== undefined && (llvm !== undefined || linuxKernel !== undefined)) {
+    throw new ReportError(at, 'a modes result exactly in a mode experiment', value);
+  }
+  if (modes !== undefined && o.passed !== (modes.status === 'completed')) {
+    throw new ReportError(`${at}.passed`, 'consistent with the mode cell status', o.passed);
+  }
   if (llvm !== undefined && o.passed !== (llvm.status === 'completed')) {
     throw new ReportError(`${at}.passed`, 'consistent with LLVM completion status', o.passed);
   }
@@ -531,6 +549,7 @@ function experimentCell(value: unknown, at: string): ExperimentCell {
     ...(o.plan === undefined ? {} : {plan: experimentPlan({value: o.plan, at: `${at}.plan`})}),
     ...(llvm === undefined ? {} : {llvm}),
     ...(linuxKernel === undefined ? {} : {linuxKernel}),
+    ...(modes === undefined ? {} : {modes}),
     ...(o.executionMeasurement === undefined ? {} : {executionMeasurement: validateExecutionMeasurement({value: o.executionMeasurement, at: `${at}.executionMeasurement`})}),
   };
 }
@@ -562,6 +581,8 @@ function experimentBuild(options: ExperimentFieldOptions): ExperimentBuild {
     cache: string(o.cache, `${at}.cache`), nodes: stringList(o.nodes, 'nodes'),
     ...(o.reason === undefined ? {} : {reason: string(o.reason, `${at}.reason`)}),
     ...(o.seconds === undefined ? {} : {seconds: number(o.seconds, `${at}.seconds`)}),
+    ...(o.repetition === undefined ? {} : {repetition: number(o.repetition, `${at}.repetition`)}),
+    ...(o.startup === undefined ? {} : {startup: experimentBuildStartup({value: o.startup, at: `${at}.startup`})}),
     ...(o.platform === undefined ? {} : {platform: string(o.platform, `${at}.platform`)}),
     ...(o.binaryId === undefined ? {} : {binaryId: string(o.binaryId, `${at}.binaryId`)}),
     ...(o.binarySha256 === undefined ? {} : {binarySha256: string(o.binarySha256, `${at}.binarySha256`)}),
@@ -596,10 +617,35 @@ function experimentBuild(options: ExperimentFieldOptions): ExperimentBuild {
   if (result.timeoutSeconds !== undefined && result.timeoutSeconds <= 0) {
     throw new ReportError(`${at}.timeoutSeconds`, 'a positive timeout in seconds', result.timeoutSeconds);
   }
-  if (status !== 'completed' && (!result.reason || result.seconds !== undefined)) {
+  if (status !== 'completed' && (!result.reason || result.seconds !== undefined || result.startup !== undefined)) {
     throw new ReportError(at, 'an unmeasured status with a reason and no duration', value);
   }
+  if (result.repetition !== undefined && (!Number.isInteger(result.repetition) || result.repetition < FIRST_REPETITION)) {
+    throw new ReportError(`${at}.repetition`, 'a positive integral repetition', result.repetition);
+  }
+  const {startup, seconds} = result;
+  if (startup !== undefined && seconds !== undefined && [startup.executorsReadySeconds, startup.firstTaskStartSeconds].some((offset) =>
+    offset !== undefined && (offset < 0 || offset > seconds))) {
+    throw new ReportError(`${at}.startup`, 'offsets inside the measured window', startup);
+  }
+  if (startup !== undefined && startup.executorsReadySeconds === undefined && !startup.reason) {
+    throw new ReportError(`${at}.startup`, 'executor readiness or the reason it is absent', startup);
+  }
   return result;
+}
+
+const FIRST_REPETITION = 1;
+const MODES_EXPERIMENT = 'modes';
+
+function experimentBuildStartup(options: ExperimentFieldOptions): ExperimentBuildStartup {
+  const {value, at} = options;
+  const o = object(value, at);
+  return {
+    boundary: string(o.boundary, `${at}.boundary`),
+    ...(o.executorsReadySeconds === undefined ? {} : {executorsReadySeconds: number(o.executorsReadySeconds, `${at}.executorsReadySeconds`)}),
+    ...(o.firstTaskStartSeconds === undefined ? {} : {firstTaskStartSeconds: number(o.firstTaskStartSeconds, `${at}.firstTaskStartSeconds`)}),
+    ...(o.reason === undefined ? {} : {reason: string(o.reason, `${at}.reason`)}),
+  };
 }
 
 function experimentLLVM(options: ExperimentFieldOptions): ExperimentLLVM {

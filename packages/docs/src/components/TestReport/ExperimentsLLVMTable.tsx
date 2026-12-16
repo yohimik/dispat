@@ -1,5 +1,7 @@
 import type {FC} from 'react';
 import {llvmRows} from '@site/plugins/test-report/llvm';
+import {buildSummaryRows} from '@site/plugins/test-report/build';
+import {BuildSummaryTable} from './BuildSummaryTable';
 import {useExperimentCells} from './index';
 import {LLVMTable} from './LLVMTable';
 
@@ -18,5 +20,11 @@ export const ExperimentsLLVMTable: FC<ExperimentsLLVMTableProps> = (props) => {
   if (rows.length === NO_ROWS_COUNT) {
     return <p>No LLVM build campaign has been recorded for this version.</p>;
   }
-  return <LLVMTable rows={rows} />;
+  const summary = buildSummaryRows({entries: cells.flatMap((cell) => cell.llvm === undefined ? [] : [{tool: cell.tool, result: cell.llvm}])});
+  return (
+    <>
+      <BuildSummaryTable rows={summary} />
+      <LLVMTable rows={rows} />
+    </>
+  );
 };

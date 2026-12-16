@@ -22,6 +22,12 @@ export {ExperimentsLLVMTable} from './ExperimentsLLVMTable';
 export type {BaseExperimentsLLVMTableProps, ExperimentsLLVMTableProps} from './ExperimentsLLVMTable';
 export {ExperimentsKernelTable} from './ExperimentsKernelTable';
 export type {BaseExperimentsKernelTableProps, ExperimentsKernelTableProps} from './ExperimentsKernelTable';
+export {ExperimentsModesTable} from './ExperimentsModesTable';
+export type {BaseExperimentsModesTableProps, ExperimentsModesTableProps} from './ExperimentsModesTable';
+export {ModesTable} from './ModesTable';
+export type {BaseModesTableProps, ModesTableProps} from './ModesTable';
+export {BuildSummaryTable} from './BuildSummaryTable';
+export type {BaseBuildSummaryTableProps, BuildSummaryTableProps} from './BuildSummaryTable';
 import Admonition from '@theme/Admonition';
 import React, {useEffect, useState} from 'react';
 
@@ -529,7 +535,7 @@ export function ExperimentsSummary(): React.ReactElement | null {
   if (cells.length === 0) {
     return null;
   }
-  const own = cells.filter((cell) => cell.tool === 'dispat' && cell.llvm === undefined && cell.linuxKernel === undefined);
+  const own = cells.filter((cell) => cell.tool === 'dispat' && cell.llvm === undefined && cell.linuxKernel === undefined && cell.modes === undefined);
   const holding = own.filter((cell) => cell.passed).length;
   const measured = own.filter((cell) => cell.recovery !== undefined);
   const single = measured.filter((cell) => isSingleCommandCatchUp(cell)).length;
@@ -604,7 +610,7 @@ function cellOutcome(cell: ExperimentCell): string {
  */
 export function ExperimentsTable(): React.ReactElement | null {
   const {report, evidence} = useReportState();
-  const cells = ((report?.experiments ?? evidence?.experimentResults)?.cells ?? []).filter((cell) => cell.llvm === undefined && cell.linuxKernel === undefined);
+  const cells = ((report?.experiments ?? evidence?.experimentResults)?.cells ?? []).filter((cell) => cell.llvm === undefined && cell.linuxKernel === undefined && cell.modes === undefined);
   if (cells.length === 0) {
     return null;
   }

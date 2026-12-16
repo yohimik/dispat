@@ -178,6 +178,12 @@ export interface ExperimentTiming {
   ratio: number;
   /** The tasks on the longest chain, the first first. */
   criticalChain: string[];
+  /**
+   * Lk and its chain under the observed relation, recorded only where that
+   * differs from the declared one. Absent from every older record.
+   */
+  observedCriticalPath?: number;
+  observedCriticalChain?: string[];
   tasks: ExperimentTaskKinds;
   taskTimes: ExperimentTaskTime[];
 }
@@ -302,6 +308,8 @@ export interface ExperimentCell {
   plan?: ExperimentPlan;
   llvm?: ExperimentLLVM;
   linuxKernel?: ExperimentLinuxKernel;
+  /** Present in the mode cells alone, and absent from every older record. */
+  modes?: import('./modes').ExperimentModes;
   executionMeasurement?: import('./measurement').ExecutionMeasurement;
 }
 
@@ -326,12 +334,23 @@ export interface ExperimentBuild {
   backends: string[];
   cache: string;
   seconds?: number;
+  /** The trial's repetition; absent from records written before repetitions were numbered. */
+  repetition?: number;
+  startup?: ExperimentBuildStartup;
   nodes: string[];
   artifacts: ExperimentLLVMArtifact[];
   platform?: string;
   toolVersions?: Record<string, string>;
   binaryId?: string;
   binarySha256?: string;
+}
+
+/** Seconds after a build cell's window opened when the executors were ready and the first task started. */
+export interface ExperimentBuildStartup {
+  executorsReadySeconds?: number;
+  firstTaskStartSeconds?: number;
+  reason?: string;
+  boundary: string;
 }
 
 export interface ExperimentLLVM extends ExperimentBuild {

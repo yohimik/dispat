@@ -19,15 +19,17 @@ export const LLVMTable: FC<LLVMTableProps> = (props) => {
       <table>
         <thead>
           <tr>
-            <th>Tool</th><th>Mode</th><th>Profile</th><th>Result</th>
-            <th>Elapsed</th><th>Executors × Ninja jobs</th><th>Build targets</th><th>Topology</th><th>LLVM source</th><th>Campaign Dispat binary</th>
+            <th>Tool</th><th>Mode</th><th>Profile</th><th>Repetition</th><th>Result</th>
+            <th>Elapsed</th><th>Executors ready</th><th>First task start</th><th>Executors × Ninja jobs</th><th>Build targets</th><th>Topology</th><th>LLVM source</th><th>Campaign Dispat binary</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.id}>
-              <td><code>{row.tool}</code></td><td>{row.mode}</td><td>{row.profile}</td><td>{row.status}</td>
-              <td className={styles.number}>{row.elapsed}</td><td>{row.capacity}</td><td>{row.targets}</td>
+              <td><code>{row.tool}</code></td><td>{row.mode}</td><td>{row.profile}</td>
+              <td className={styles.number}>{row.repetition}</td><td>{row.status}</td>
+              <td className={styles.number}>{row.elapsed}</td><td className={styles.number}>{row.executorsReady}</td>
+              <td className={styles.number}>{row.firstTaskStart}</td><td>{row.capacity}</td><td>{row.targets}</td>
               <td>{row.topology}</td><td><code>{row.source}</code></td><td><code>{row.binary}</code></td>
             </tr>
           ))}

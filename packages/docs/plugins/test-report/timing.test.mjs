@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 
-import {finalStateEntries, planRows, planText, secondsText, taskLists, taskRows, timingRows} from './timing.ts';
+import {finalStateEntries, observedChainText, planRows, planText, secondsText, taskLists, taskRows, timingRows} from './timing.ts';
 import {validateReport} from './validate.ts';
 
 // The same list tools/testreport's TestTheTextsTheSiteWritesToo reads: the
@@ -66,7 +66,7 @@ test('a timing cell validates and its figures and tasks render to the millisecon
   assert.deepEqual(cells[0].plan, plan);
   assert.deepEqual(timingRows({cells}), [{
     id: 'timing-six-dispat', scenario: 'six', tool: 'dispat', relation: 'build', planning: '0.005s',
-    makespan: '1.661s', idle: '0.448s', work: '2.663s', criticalPath: '1.204s', parallelism: '4', bound: '1.204s',
+    makespan: '1.661s', idle: '0.448s', work: '2.663s', criticalPath: '1.204s', observedCriticalPath: 'same', parallelism: '4', bound: '1.204s',
     ratio: '1.38', notHonoured: 'none', criticalChain: 'core build → ui build → ui publish',
   }]);
   assert.deepEqual(taskRows({cells}), [{
@@ -87,10 +87,22 @@ test('a relation the records contradict and an edge not honoured are rendered', 
   const cells = validateReport(report({timing: broken})).experiments.cells;
   const [row] = timingRows({cells});
   assert.equal(row.relation, 'build (records: none)');
+  assert.equal(row.observedCriticalPath, 'not recorded');
   assert.equal(row.notHonoured, 'core build > ui build');
   const [tasks] = taskRows({cells});
   assert.equal(tasks.publish, '4, median 0.199s, max 0.199s, total 0.654s, 1 failed');
   assert.equal(tasks.planBuilds, '6, total 3.017s');
+});
+
+test('Lk under the relation the records show sits beside the declared one', () => {
+  const observed = {...timing, observedRelation: 'publish', observedCriticalPath: 1.404, observedCriticalChain: ['core build', 'core publish', 'ui build', 'ui publish']};
+  const cells = validateReport(report({timing: observed})).experiments.cells;
+  assert.deepEqual(cells[0].timing.observedCriticalChain, observed.observedCriticalChain);
+  assert.equal(timingRows({cells})[0].observedCriticalPath, '1.404s (publish)');
+  assert.equal(observedChainText({timing: {...timing}}), 'same');
+  for (const invalid of [{...observed, observedRelation: 'build'}, {...observed, observedCriticalPath: 99}]) {
+    assert.throws(() => validateReport(report({timing: invalid})), /observedCriticalPath/);
+  }
 });
 
 test('a cell without figures validates without them and has no rows', () => {

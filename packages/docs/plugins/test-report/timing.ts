@@ -87,6 +87,7 @@ export interface TimingRow {
   idle: string;
   work: string;
   criticalPath: string;
+  observedCriticalPath: string;
   parallelism: string;
   bound: string;
   ratio: string;
@@ -228,6 +229,26 @@ function timed(cells: ExperimentCell[]): (ExperimentCell & {timing: ExperimentTi
   return cells.filter((cell): cell is ExperimentCell & {timing: ExperimentTiming} => cell.timing !== undefined);
 }
 
+const SAME_CHAIN_TEXT = 'same';
+const NOT_RECORDED_CHAIN_TEXT = 'not recorded';
+
+/**
+ * Lk under the relation the records show, beside the declared one, or
+ * `same` where they show the declared one; an older record that shows
+ * another relation but predates the figure says `not recorded`. The report
+ * tool's observedChainOf writes the same strings.
+ */
+export function observedChainText(options: TimingOptions): string {
+  const {timing} = options;
+  if (timing.observedCriticalPath !== undefined) {
+    return `${secondsText({seconds: timing.observedCriticalPath})} (${timing.observedRelation})`;
+  }
+  if (timing.observedRelation !== undefined && timing.observedRelation !== timing.relation) {
+    return NOT_RECORDED_CHAIN_TEXT;
+  }
+  return SAME_CHAIN_TEXT;
+}
+
 /** The timing cells' figures, a row per cell in the report's order. */
 export function timingRows(options: TimingCellsOptions): TimingRow[] {
   const {cells} = options;
@@ -243,6 +264,7 @@ export function timingRows(options: TimingCellsOptions): TimingRow[] {
       idle: secondsText({seconds: timing.idleSeconds}),
       work: secondsText({seconds: timing.work}),
       criticalPath: secondsText({seconds: timing.criticalPath}),
+      observedCriticalPath: observedChainText({timing}),
       parallelism: String(timing.parallelism),
       bound: secondsText({seconds: timing.bound}),
       ratio: timing.ratio.toFixed(2),

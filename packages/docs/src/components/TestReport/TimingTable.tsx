@@ -25,9 +25,10 @@ export const TimingTable: FC<TimingTableProps> = (props) => {
             <th>Relation</th>
             <th className={styles.number}>Planning</th>
             <th className={styles.number}>Release span</th>
+            <th className={styles.number}>Lk</th>
+            <th className={styles.number}>Lk as the records ran</th>
             <th className={styles.number}>Idle</th>
             <th className={styles.number}>Wk</th>
-            <th className={styles.number}>Lk</th>
             <th className={styles.number}>Observed peak overlap</th>
             <th className={styles.number}>Observed-cap diagnostic</th>
             <th className={styles.number}>Release / diagnostic</th>
@@ -47,9 +48,10 @@ export const TimingTable: FC<TimingTableProps> = (props) => {
               </td>
               <td className={styles.number}>{row.planning}</td>
               <td className={styles.number}>{row.makespan}</td>
+              <td className={styles.number}>{row.criticalPath}</td>
+              <td className={styles.number}>{row.observedCriticalPath}</td>
               <td className={styles.number}>{row.idle}</td>
               <td className={styles.number}>{row.work}</td>
-              <td className={styles.number}>{row.criticalPath}</td>
               <td className={styles.number}>{row.parallelism}</td>
               <td className={styles.number}>{row.bound}</td>
               <td className={styles.number}>
