@@ -20,6 +20,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 )
 
+// unusedProcessID is a process id nothing can be running under: the maximum a
+// pid may take on any of the platforms this runs on, which the kernel hands
+// out last and which no test process holds.
+const unusedProcessID = "4194304"
+
 // TestNodeStateIsOwnedByOneProcess: the record of what a node has already
 // answered has exactly one owner, so a second process serving the same node
 // out of the same folder is refused, and a lock left behind by a process that
@@ -61,11 +66,8 @@ func TestNodeStateIsOwnedByOneProcess(t *testing.T) {
 	require.NoError(t, release(), "giving the folder back twice is giving it back once")
 
 	t.Run("a lock from a process that is gone is taken over", func(t *testing.T) {
-		// A process id nothing can be running under: the maximum a pid may
-		// take on any of the platforms this runs on, which the kernel hands
-		// out last and which no test process holds.
 		require.NoError(t, os.WriteFile(filepath.Join(state.Dir, stateLockFile),
-			[]byte("4194304"), 0o644))
+			[]byte(unusedProcessID), 0o644))
 
 		_, release, err := OpenNodeState(root, "build-a", "file:///srv/mailbox.git")
 
@@ -484,10 +486,12 @@ func TestAStaleLockIsTakenOverWithoutTakingAFreshOne(t *testing.T) {
 }
 
 // TestNodeStateClaimSettlesBeforeItIsTrusted: processes started together can
-// each finish a claim they read as a win, so a claim is trusted only if the
-// lock still names its process once every contender has had the grace to
-// write. A claimant whose lock was replaced, or taken away, in that window is
-// refused with the E225 it would have met a moment later, and removes nothing.
+// each finish a takeover they read as a win, and an older dispat contending
+// for a stale lock takes no operating-system lock, so a takeover is trusted
+// only if the lock still names its process once every contender has had the
+// grace to write. A claimant whose lock was replaced, or taken away, in that
+// window is refused with the E225 it would have met a moment later, and
+// removes nothing.
 func TestNodeStateClaimSettlesBeforeItIsTrusted(t *testing.T) {
 	// The parent of the test binary is a process that is running and is not
 	// this one, which is what a contender that wrote last looks like.
@@ -510,6 +514,8 @@ func TestNodeStateClaimSettlesBeforeItIsTrusted(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			root := t.TempDir()
 			lock := filepath.Join(root, "build-a", stateLockFile)
+			require.NoError(t, os.MkdirAll(filepath.Dir(lock), 0o755))
+			require.NoError(t, os.WriteFile(lock, []byte(unusedProcessID), 0o644), "a stale lock is taken over")
 			opened := make(chan error, 1)
 			go func() {
 				_, _, err := OpenNodeState(root, "build-a", "file:///srv/mailbox.git")

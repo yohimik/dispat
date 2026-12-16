@@ -507,8 +507,11 @@ let arrival order decide a path two tasks disagree about.
 
 The worker's answered-work record has one serving process, and `worker.lock` holds that process's id. A lock naming a
 process that is gone is renamed aside, checked and replaced, and a lock naming a live process refuses the newcomer with
-`E225`. Processes started together can each finish a takeover they read as a win, so every claim settles for a second
-and is trusted only if the lock still names its process. A serving worker reads the lock again before each claim and
+`E225`. On Linux and macOS the worker also holds an operating-system lock on `worker.lock.os` for its whole life, so
+of two workers started together exactly one serves and neither waits. Processes started together can each finish a
+takeover they read as a win, and an older dispat takes no operating-system lock, so a takeover of a stale lock, and
+every claim where no operating-system lock exists, settles for a second and is trusted only if the lock still names
+its process. A serving worker reads the lock again before each claim and
 stops with `E225` when another process's id is there, and release removes the lock only while it names the releasing
 process. The answered-work tuples remain for 48 hours after acceptance, covering the full validity of a message
 accepted with an issue time up to 24 hours ahead of the worker's clock. Loading and recording both prune only older

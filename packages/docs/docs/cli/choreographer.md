@@ -83,8 +83,8 @@ dispat choreographer --config dispat.choreographer.yaml
 Set the directory used for the object cache, task checkouts, and completed-task records. The default is
 `dispat/worker` under the user cache directory.
 
-Each node gets `<state-dir>/<node name>/`, containing `cache/`, `seen.json`, and `worker.lock`, and in interpretation
-mode `interpretation/`. The state can be
+Each node gets `<state-dir>/<node name>/`, containing `cache/`, `seen.json`, `worker.lock` and `worker.lock.os`, and in
+interpretation mode `interpretation/`. The state can be
 recreated, so a container may start with an empty volume; it will need to fetch the objects again.
 
 **Interpretation checkouts.** In `interpretation` mode the node plans each run again from a private checkout of the
@@ -103,7 +103,9 @@ it has been rewritten.
 
 **One process per node.** Two workers cannot share a node name and state directory. `worker.lock` records the serving
 process ID and is removed on shutdown. A restarted worker can recover a stale lock, including one with its own reused
-process ID, as commonly happens in containers. A new claim settles for one second to resolve simultaneous starts.
+process ID, as commonly happens in containers. On Linux and macOS the worker holds an operating-system lock on
+`worker.lock.os` while it runs, so a clean start claims the folder at once. Taking over a stale lock still settles
+for one second, because an older dispat starting at the same moment takes no operating-system lock.
 The worker checks its own state lock before every claim and stops if another process has taken it.
 
 ### `--idle-timeout`

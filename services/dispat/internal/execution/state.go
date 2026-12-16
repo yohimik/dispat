@@ -41,7 +41,26 @@ const (
 	stateCacheDir = "cache"
 	stateSeenFile = "seen.json"
 	stateLockFile = "worker.lock"
+	// stateExclusiveLockSuffix names the operating-system lock file beside
+	// worker.lock. It is never removed: removing a file other processes may
+	// be waiting to lock would let two of them lock two different files.
+	stateExclusiveLockSuffix = ".os"
+	stateLockFileMode        = 0o644
 )
+
+// The errors of the operating-system lock on a node state folder.
+const (
+	nodeStateExclusiveOpenErrorFormat = "execution: the worker state lock %s cannot be opened: %w"
+	nodeStateExclusiveLockErrorFormat = "execution: the worker state lock %s cannot be locked: %w"
+)
+
+// errNodeStateHeld reports the operating-system lock of a node state folder
+// held by another process.
+var errNodeStateHeld = errors.New("execution: the worker state is held by another process")
+
+// nodeStateSettle waits out the settle of a pid-file claim. It is a variable
+// so that a benchmark can count the waits a claim takes.
+var nodeStateSettle = time.Sleep
 
 // A lock file may stay empty this long before its writer is taken for dead,
 // polled at the second interval. The grace is orders of magnitude longer than
@@ -130,31 +149,104 @@ func formatEndpointKey(endpoint string) string {
 
 // lockNodeState claims the folder for this process, or reports who has it.
 //
-// A claim is trusted only once it has settled. Taking over a stale lock is
-// several filesystem operations, and processes started together can each
-// finish one they read as a win: one renames aside a claim another has just
-// created, or restores a claim over one a third has written. Each of them
-// wrote its own process id last, so each waits stateLockWriteGrace, long
+// Where the operating system offers a lock, the process holding it is the
+// only one of this version that can own the folder, and it is held for the
+// life of the process. The pid file is still written, because it names the
+// owner in the refusal and because an older dispat reads only the pid file.
+//
+// A pid-file claim alone is trusted only once it has settled. Taking over a
+// stale lock is several filesystem operations, and processes started together
+// can each finish one they read as a win: one renames aside a claim another
+// has just created, or restores a claim over one a third has written. Each of
+// them wrote its own process id last, so each waits stateLockWriteGrace, long
 // enough for every contender that started with it to have written, and then
 // reads the lock again. Only the process the file still names serves; every
-// other one is refused as the E225 it would have met a moment later.
+// other one is refused as the E225 it would have met a moment later. The wait
+// is kept where there is no operating-system lock, and on a takeover, where
+// the stale pid file may be contended by an older dispat that takes none.
 func lockNodeState(path string) (func() error, error) {
-	owner, err := claimNodeLock(path)
+	exclusive, err := holdNodeStateExclusive(path)
+	if errors.Is(err, errNodeStateHeld) {
+		return nil, nodeLockOccupied(path, readHeldNodeLockOwner(path))
+	}
 	if err != nil {
 		return nil, err
 	}
-	if owner != 0 {
-		return nil, nodeLockOccupied(path, owner)
+	release, err := claimSettledNodeLock(path, exclusive != nil)
+	if err != nil {
+		return nil, errors.Join(err, releaseNodeStateExclusive(exclusive))
 	}
-	time.Sleep(stateLockWriteGrace)
-	settled := 0
-	if content, readErr := readNodeLockContent(path); readErr == nil {
-		settled = parseNodeLockOwner(content)
+	return func() error {
+		err := release()
+		closeErr := releaseNodeStateExclusive(exclusive)
+		exclusive = nil
+		return errors.Join(err, closeErr)
+	}, nil
+}
+
+// claimSettledNodeLock writes this process's claim into the pid file and
+// answers its release once the claim is trusted. A claim created fresh under
+// the operating-system lock is trusted at once; every other claim settles.
+func claimSettledNodeLock(path string, isExclusive bool) (func() error, error) {
+	isFresh, err := createNodeLock(path)
+	if err != nil {
+		return nil, err
 	}
+	if !isFresh {
+		owner, err := claimNodeLock(path)
+		if err != nil {
+			return nil, err
+		}
+		if owner != 0 {
+			return nil, nodeLockOccupied(path, owner)
+		}
+	}
+	if !isFresh || !isExclusive {
+		nodeStateSettle(stateLockWriteGrace)
+	}
+	settled := readHeldNodeLockOwner(path)
 	if settled != os.Getpid() {
 		return nil, nodeLockOccupied(path, settled)
 	}
 	return func() error { return releaseNodeLock(path) }, nil
+}
+
+// createNodeLock claims a folder nobody has claimed: it reports true once it
+// has created the pid file and written this process id, and false when the
+// file is already there.
+func createNodeLock(path string) (bool, error) {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, stateLockFileMode)
+	if os.IsExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("execution: opening the worker state lock %s: %w", path, err)
+	}
+	return true, writeNodeLockClaim(file, path)
+}
+
+// readHeldNodeLockOwner is the process id a pid file names now, and zero
+// when it names nobody or cannot be read. It never waits for a writer: it
+// reads a lock that settled, a lock renamed aside where no writer writes, or
+// the lock of a holder that is only being named in a refusal.
+func readHeldNodeLockOwner(path string) int {
+	content, err := readNodeLockContent(path)
+	if err != nil {
+		return 0
+	}
+	return parseNodeLockOwner(content)
+}
+
+// releaseNodeStateExclusive gives the operating-system lock back by closing
+// its file; a nil file is a platform without one, or a lock already given back.
+func releaseNodeStateExclusive(file *os.File) error {
+	if file == nil {
+		return nil
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("execution: releasing the worker state lock %s: %w", file.Name(), err)
+	}
+	return nil
 }
 
 // releaseNodeLock gives the folder back by removing the lock, and only while
@@ -264,7 +356,7 @@ func takeOverNodeLock(path string, stale int) (int, error) {
 		}
 		return 0, fmt.Errorf("execution: taking over the worker state lock %s: %w", path, err)
 	}
-	if taken := readTakenNodeLockOwner(aside); taken != stale && isLiveLockOwner(taken) {
+	if taken := readHeldNodeLockOwner(aside); taken != stale && isLiveLockOwner(taken) {
 		// A fresh claim, written between the read above and the rename: it is
 		// put back and its owner is reported, which is what the doc comment of
 		// the refusal has always promised and what a plain remove could not
@@ -275,17 +367,6 @@ func takeOverNodeLock(path string, stale int) (int, error) {
 		return 0, fmt.Errorf("execution: removing the stale worker state lock %s: %w", aside, err)
 	}
 	return claimNodeLockAfterTakeover(path)
-}
-
-// readTakenNodeLockOwner is the process id a renamed lock names, and zero for
-// one that names nobody. It never waits: the file is no longer where a writer
-// would be writing it, so there is nothing to wait for.
-func readTakenNodeLockOwner(path string) int {
-	content, err := readNodeLockContent(path)
-	if err != nil {
-		return 0
-	}
-	return parseNodeLockOwner(content)
 }
 
 // restoreNodeLock puts a live owner's lock back and answers that owner.
