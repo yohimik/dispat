@@ -371,8 +371,9 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 			if _, startErr := choreographyBroker.StartExecution(ctx); startErr != nil {
 				return nil, startErr
 			}
-			pickerCtx, stopPicker, pickerErr := a.startCompiledLocalPicker(ctx, coordinator, choreographyBroker,
-				a.holdReleasePlan(pl, compiled))
+			pickerCtx, stopPicker, pickerErr := a.startCompiledLocalPicker(ctx, compiledLocalPickerOptions{
+				Coordinator: coordinator, Broker: choreographyBroker, Held: a.holdReleasePlan(pl, compiled),
+				Scopes: a.newRelevantInputs(pl, fleet, coordinator).newPreparationScopes()})
 			if pickerErr != nil {
 				return nil, pickerErr
 			}

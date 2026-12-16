@@ -20,9 +20,12 @@ import (
 )
 
 const (
-	executionPreparedAheadTaskCount  = 6
-	executionPreparedAheadFailScript = `[ "$DISPAT_PACKAGE" != core ]`
-	executionPreparedAheadMessage    = "a ready task's inputs were prepared before its first proposal"
+	executionPreparedAheadTaskCount = 6
+	// executionPreparedAheadReleaseCount is the independent packages the
+	// release case publishes.
+	executionPreparedAheadReleaseCount = 3
+	executionPreparedAheadFailScript   = `[ "$DISPAT_PACKAGE" != core ]`
+	executionPreparedAheadMessage      = "a ready task's inputs were prepared before its first proposal"
 )
 
 // executionPreparedAheadRun runs a compilation sweep of independent tasks on
@@ -94,6 +97,49 @@ func TestExecutionPreparedAheadClaimsEachTaskWithOneProposal(t *testing.T) {
 		require.Equal(t, executionPreparedAheadTaskCount,
 			strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage), "every task is prepared ahead")
 	})
+}
+
+// TestExecutionPreparedAheadPreparesIndependentReleaseBuilds: in a compilation
+// release of independent packages whose builds run on one one-slot worker,
+// the orchestrator prepares every build before the worker first proposes it,
+// although the other packages' versions, publications and records, which
+// write only their own folders, are still to run; so every build is claimed
+// with one proposal.
+func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	names := packageNames(executionPreparedAheadReleaseCount, "lib")
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	cfg := libsConfig(echoBuild, executionPreparedAheadReleaseCount)
+	cfg.LogLevel = "debug"
+	cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyOrchestrator}
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	seedIndependentPackages(repo, names)
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("chore: configure the prepared-ahead release")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	node := executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.Concurrency = models.Int(1)
+	})
+	node.LogLevel = "debug"
+	worker := rig.startWorker(node, 0)
+	res := rig.repo.CommandEnv(rig.env(), "release", "--return-endpoint", rig.returnURL,
+		"--distribution-mode", "compilation")
+	reply := worker.stop(t)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	require.Len(t, rig.repo.TagList(), executionPreparedAheadReleaseCount, "every package released")
+	require.Equal(t, executionPreparedAheadReleaseCount,
+		strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage), "every build is prepared ahead")
+	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
+	require.Equal(t, executionPreparedAheadReleaseCount,
+		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage),
+		"the worker proposes each build once: %+v", counts)
+	require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
 }
 
 // TestExecutionPreparedAheadSignsNothingForATaskThatNeverBecomesReady: when a

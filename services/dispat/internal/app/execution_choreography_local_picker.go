@@ -27,10 +27,22 @@ const (
 	compiledLocalGraphIncompleteError = "execution: first-node compiled graph has nonterminal executable tasks at picker shutdown"
 )
 
+// compiledLocalPickerOptions is what the first node's self-pick runs with:
+// its coordinator and broker, the plan it interprets held for its own tasks,
+// and the folders its ahead preparation compares (nil: every writer holds
+// back every preparation it does not follow).
+type compiledLocalPickerOptions struct {
+	Coordinator *execution.Coordinator
+	Broker      *execution.FirstNodeBroker
+	Held        heldInterpretedPlan
+	Scopes      execution.ChoreographyPreparationScopex
+}
+
 // startCompiledLocalPicker begins first-node self-pick after run gating hooks.
 // It shares the durable NodeSlot authority with executor-owned native work.
-func (a *App) startCompiledLocalPicker(ctx context.Context, c *execution.Coordinator,
-	broker *execution.FirstNodeBroker, held heldInterpretedPlan) (context.Context, func() error, error) {
+func (a *App) startCompiledLocalPicker(ctx context.Context,
+	opts compiledLocalPickerOptions) (context.Context, func() error, error) {
+	c, broker, held := opts.Coordinator, opts.Broker, opts.Held
 	if a == nil || a.returnJournal == nil || a.localNodeSlots == nil ||
 		c == nil || broker == nil || c.Signer == nil || c.CanonicalEndpoint == choreographyAbsentIdentityText {
 		return nil, nil, fmt.Errorf(compiledLocalPickerStateError)
@@ -66,7 +78,7 @@ func (a *App) startCompiledLocalPicker(ctx context.Context, c *execution.Coordin
 	prepared := make(chan struct{})
 	go func() {
 		defer close(prepared)
-		broker.RunReadyPreparation(pickerCtx)
+		broker.RunReadyPreparation(pickerCtx, opts.Scopes)
 	}()
 	go func() {
 		err := worker.RunCompiledLocal(pickerCtx, broker, c.BootstrapOID, c.GraphRootOID)

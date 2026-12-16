@@ -27,7 +27,7 @@ func startReadyPreparation(t *testing.T, broker *FirstNodeBroker) func() {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		broker.RunReadyPreparation(ctx)
+		broker.RunReadyPreparation(ctx, nil)
 	}()
 	stop := func() {
 		cancel()
@@ -75,29 +75,125 @@ func TestReadyPreparationLetsTheFirstProposalBeAccepted(t *testing.T) {
 	require.True(t, receipt.Accepted, "%+v", receipt)
 }
 
+// readyPreparationScopes answers fixed folders by task; a task it does not
+// name is left unanswered.
+type readyPreparationScopes struct {
+	reads  map[string][]ChoreographyFolder
+	writes map[string][]ChoreographyFolder
+}
+
+func (s readyPreparationScopes) ResolveReadFolders(spec ChoreographyTaskSpec) ([]ChoreographyFolder, bool) {
+	folders, ok := s.reads[spec.Task]
+	return folders, ok
+}
+
+func (s readyPreparationScopes) ResolveWriteFolders(spec ChoreographyTaskSpec) ([]ChoreographyFolder, bool) {
+	folders, ok := s.writes[spec.Task]
+	return folders, ok
+}
+
 // A task is not prepared ahead while a native writer that it does not
-// precede can still change the first node's checkout; once that writer is
-// terminal it is.
-func TestReadyPreparationWaitsForANativeWriterItDoesNotPrecede(t *testing.T) {
+// precede can still write a folder its inputs are compared over; a writer of
+// other folders, or one the task precedes, does not hold it back, and once
+// the writer is terminal nothing does.
+func TestReadyPreparationWaitsOnlyForAWriterOfAFolderItReads(t *testing.T) {
+	const repository, folder = "repo", "packages/app"
+	for _, tc := range []struct {
+		name        string
+		writes      []ChoreographyFolder
+		isUnknown   bool
+		isFollowing bool
+		isHeld      bool
+	}{
+		{name: "writer of the folder it reads", writes: []ChoreographyFolder{{Repository: repository, Path: folder}}, isHeld: true},
+		{name: "writer inside the folder it reads", writes: []ChoreographyFolder{{Repository: repository, Path: folder + "/dist"}}, isHeld: true},
+		{name: "writer of the repository root", writes: []ChoreographyFolder{{Repository: repository}}, isHeld: true},
+		{name: "writer of every repository", writes: []ChoreographyFolder{{}}, isHeld: true},
+		{name: "writer of unknown folders", isUnknown: true, isHeld: true},
+		{name: "writer of another package's folder", writes: []ChoreographyFolder{{Repository: repository, Path: "packages/application"}}},
+		{name: "writer of the same folder in another repository", writes: []ChoreographyFolder{{Repository: "other", Path: folder}}},
+		{name: "writer the task precedes", isUnknown: true, isFollowing: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixture := newFrameReadyCASTestFixture(t)
+			broker, task := fixture.broker, fixture.graph.spec.Task
+			broker.mu.Lock()
+			defer broker.mu.Unlock()
+			writer := &indexedChoreographyTask{spec: ChoreographyTaskSpec{Task: readyPreparationWriterTask, ExecutorOwned: true}}
+			broker.tasks[readyPreparationWriterTask] = writer
+			if tc.isFollowing {
+				broker.tasks[task].children = append(broker.tasks[task].children, readyPreparationWriterTask)
+			}
+			scopes := readyPreparationScopes{
+				reads:  map[string][]ChoreographyFolder{task: {{Repository: repository, Path: folder}}},
+				writes: map[string][]ChoreographyFolder{}}
+			if !tc.isUnknown {
+				scopes.writes[readyPreparationWriterTask] = tc.writes
+			}
+			broker.preparation = newChoreographyReadyPreparation(broker.tasks, scopes)
+			broker.refreshPreparationLocked(t.Context())
+			name, ok := broker.nextPreparationCandidateLocked(t.Context())
+			if !tc.isHeld {
+				require.True(t, ok, "nothing this writer can write is read by the task")
+				require.Equal(t, task, name)
+				return
+			}
+			require.False(t, ok, "the writer can still write what the task reads")
+			writer.terminal = true
+			broker.touchPreparationEventLocked(ChoreographyEvent{Kind: ChoreographyTerminal, Task: readyPreparationWriterTask})
+			name, ok = broker.nextPreparationCandidateLocked(t.Context())
+			require.True(t, ok, "a terminal writer changes nothing any more")
+			require.Equal(t, task, name)
+		})
+	}
+}
+
+// Without scopes every writer the task does not precede holds it back, as
+// before the folders were known.
+func TestReadyPreparationWithoutScopesWaitsForEveryWriter(t *testing.T) {
+	fixture := newFrameReadyCASTestFixture(t)
+	broker := fixture.broker
+	broker.mu.Lock()
+	defer broker.mu.Unlock()
+	broker.tasks[readyPreparationWriterTask] = &indexedChoreographyTask{
+		spec: ChoreographyTaskSpec{Task: readyPreparationWriterTask, ExecutorOwned: true}}
+	broker.preparation = newChoreographyReadyPreparation(broker.tasks, nil)
+	broker.refreshPreparationLocked(t.Context())
+	_, ok := broker.nextPreparationCandidateLocked(t.Context())
+	require.False(t, ok)
+}
+
+// A pass re-evaluates the tasks the new ledger events name, not every task:
+// a change no event reports is not seen until an event names the task.
+func TestReadyPreparationFollowsTheLedgerEvents(t *testing.T) {
 	fixture := newFrameReadyCASTestFixture(t)
 	broker, task := fixture.broker, fixture.graph.spec.Task
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
-	broker.preparation = newChoreographyReadyPreparation(broker.tasks)
-	writer := &indexedChoreographyTask{spec: ChoreographyTaskSpec{Task: readyPreparationWriterTask}}
-	broker.tasks[readyPreparationWriterTask] = writer
-	defer delete(broker.tasks, readyPreparationWriterTask)
-	broker.preparation.writerAncestors[readyPreparationWriterTask] = map[string]bool{}
-	_, ok := broker.nextPreparationCandidateLocked(t.Context())
-	require.False(t, ok, "an unrelated native writer can still run")
-	broker.preparation.writerAncestors[readyPreparationWriterTask] = map[string]bool{task: true}
+	broker.tasks[task].remaining = 1
+	broker.preparation = newChoreographyReadyPreparation(broker.tasks, nil)
+	broker.refreshPreparationLocked(t.Context())
+	_, ok := broker.nextPreparationAfterEventsLocked(t.Context())
+	require.False(t, ok, "a task with an open predecessor is not ready")
+
+	broker.tasks[task].remaining = 0
+	evaluations := broker.preparation.evaluations
+	_, ok = broker.nextPreparationAfterEventsLocked(t.Context())
+	require.False(t, ok, "no event named the task")
+	require.Equal(t, evaluations, broker.preparation.evaluations, "a pass with no event evaluates nothing")
+
+	broker.touchPreparationEventLocked(ChoreographyEvent{Kind: ChoreographyTerminal, Task: task})
 	name, ok := broker.nextPreparationCandidateLocked(t.Context())
-	require.True(t, ok, "a writer this task precedes cannot run before it is claimed")
+	require.True(t, ok, "an event naming the task makes it a candidate")
 	require.Equal(t, task, name)
-	broker.preparation.writerAncestors[readyPreparationWriterTask] = map[string]bool{}
-	writer.terminal = true
-	_, ok = broker.nextPreparationCandidateLocked(t.Context())
-	require.True(t, ok, "a terminal writer changes nothing any more")
+
+	const pkg = "core"
+	broker.tasks[task].spec.Package = pkg
+	broker.preparation = newChoreographyReadyPreparation(broker.tasks, nil)
+	broker.refreshPreparationLocked(t.Context())
+	broker.packageState[pkg] = choreographyBrokerOutcomeFailed
+	broker.touchPreparationEventLocked(ChoreographyEvent{Kind: ChoreographyTaskPackageSettled, Package: pkg})
+	require.Empty(t, broker.preparation.candidates, "a settled package's tasks are evaluated again")
 }
 
 // Only a ready, unclaimed task is prepared, and no more of them than could be
@@ -107,7 +203,7 @@ func TestReadyPreparationIsBoundedToReadyClaimableTasks(t *testing.T) {
 	broker, task := fixture.broker, fixture.graph.spec.Task
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
-	broker.preparation = newChoreographyReadyPreparation(broker.tasks)
+	broker.preparation = newChoreographyReadyPreparation(broker.tasks, nil)
 	require.Equal(t, 1+choreographyPreparationLookAheadCount, broker.preparationLimitLocked(ChoreographyBudgetBuild),
 		"two slots, a build budget of one")
 	broker.used[ChoreographyBudgetBuild], broker.nodeUsed["peer"] = 1, 1
@@ -120,13 +216,16 @@ func TestReadyPreparationIsBoundedToReadyClaimableTasks(t *testing.T) {
 	broker.budgets[ChoreographyBudgetBuild] = 1
 
 	broker.tasks[task].remaining = 1
+	broker.refreshPreparationLocked(t.Context())
 	_, ok := broker.nextPreparationCandidateLocked(t.Context())
 	require.False(t, ok, "a task with an open predecessor is not ready")
 	broker.tasks[task].remaining = 0
 	broker.tasks[task].claim = fixture.graph.taskRoot
+	broker.refreshPreparationLocked(t.Context())
 	_, ok = broker.nextPreparationCandidateLocked(t.Context())
 	require.False(t, ok, "a claimed task needs no preparation")
 	broker.tasks[task].claim = ""
+	broker.refreshPreparationLocked(t.Context())
 	broker.executionStarted = false
 	_, ok = broker.nextPreparationCandidateLocked(t.Context())
 	require.False(t, ok, "nothing is prepared before execution starts")
@@ -182,7 +281,7 @@ func BenchmarkPreparedClaimProposals(b *testing.B) {
 					done := make(chan struct{})
 					go func() {
 						defer close(done)
-						fixture.broker.RunReadyPreparation(ctx)
+						fixture.broker.RunReadyPreparation(ctx, nil)
 					}()
 					for !func() bool {
 						fixture.broker.mu.Lock()
@@ -242,9 +341,10 @@ func TestReadyPreparationSkipsTasksOfDeadOrSkippedPackages(t *testing.T) {
 	broker, task := fixture.broker, fixture.graph.spec.Task
 	broker.mu.Lock()
 	defer broker.mu.Unlock()
-	broker.preparation = newChoreographyReadyPreparation(broker.tasks)
 	const pkg = "core"
 	broker.tasks[task].spec.Package = pkg
+	broker.preparation = newChoreographyReadyPreparation(broker.tasks, nil)
+	broker.refreshPreparationLocked(t.Context())
 	name, ok := broker.nextPreparationCandidateLocked(t.Context())
 	require.True(t, ok, "a live package's ready task is prepared")
 	require.Equal(t, task, name)
@@ -252,18 +352,22 @@ func TestReadyPreparationSkipsTasksOfDeadOrSkippedPackages(t *testing.T) {
 	for _, outcome := range []string{choreographyBrokerOutcomeFailed, choreographyBrokerOutcomeSkipped,
 		choreographyBrokerOutcomeCancelled, choreographyBrokerOutcomeRecordBlocked} {
 		broker.packageState[pkg] = outcome
+		broker.refreshPreparationLocked(t.Context())
 		_, ok = broker.nextPreparationCandidateLocked(t.Context())
 		require.Falsef(t, ok, "a task of a package that ended %s is not prepared", outcome)
 	}
 	delete(broker.packageState, pkg)
+	broker.refreshPreparationLocked(t.Context())
 
 	broker.outcomePolicy = readyPreparationSkipPolicy{skip: true}
 	_, ok = broker.nextPreparationCandidateLocked(t.Context())
 	require.False(t, ok, "a task the outcome policy skips is not prepared")
 	broker.outcomePolicy = readyPreparationSkipPolicy{err: errors.New(readyPreparationResolveFail)}
+	broker.refreshPreparationLocked(t.Context())
 	_, ok = broker.nextPreparationCandidateLocked(t.Context())
 	require.False(t, ok, "a task whose skip cannot be decided is not prepared")
 	broker.outcomePolicy = readyPreparationSkipPolicy{}
+	broker.refreshPreparationLocked(t.Context())
 	_, ok = broker.nextPreparationCandidateLocked(t.Context())
 	require.True(t, ok, "a task the policy keeps is prepared")
 }

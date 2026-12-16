@@ -17,6 +17,17 @@ package execution
 // same code (PersistFrameReady, which re-verifies the first node's lock), with
 // the same prepared carrier, only earlier. The claim is still validated by
 // AcceptClaim against the event's prepared identity.
+//
+// A task is not prepared ahead while a native writer that it does not precede
+// can still write a folder its inputs are compared over: the earlier snapshot
+// would miss that write where a snapshot taken at the first proposal could
+// hold it. A native writer of an unrelated folder does not hold it back,
+// because §28.3 lets no unrelated native write invalidate its Result.
+//
+// The preparer keeps its candidates up to date from the ledger: each pass
+// reads only the events appended since the last one and re-evaluates the
+// tasks they name, their children and a settled package's tasks, so a pass
+// costs the changed tasks rather than every ready task against every writer.
 
 import (
 	"context"
@@ -30,34 +41,69 @@ const (
 	// prepared.
 	choreographyPreparationLookAheadCount = 1
 	choreographyPreparationNoCapacity     = 0
+	choreographyPreparationNoBlockers     = 0
+	choreographyPreparationNoEntries      = 0
+	choreographyPreparationFirstCandidate = 0
 	choreographyPreparationLogTaskField   = "task"
+	choreographyPreparationLogTasksField  = "tasks"
+	choreographyPreparationLogHeldField   = "heldByWriters"
+	choreographyPreparationLogWriterField = "writers"
 	choreographyPreparedAheadMessage      = "a ready task's inputs were prepared before its first proposal"
 	choreographyPreparationFailedMessage  = "a ready task's inputs could not be prepared ahead; its first proposal prepares them"
+	choreographyPreparationStartedMessage = "the first node prepares ready tasks ahead once no native writer can still write what they read"
+	choreographyPreparationFeedMessage    = "the ledger feed could not be read; every task's preparation state is evaluated again"
 )
 
 // choreographyReadyPreparation is the preparer's own state. The broker mutex
 // guards it.
 type choreographyReadyPreparation struct {
-	// order is every executable task in a fixed order, read once per pass.
-	order []string
-	// writerAncestors names, for each native writer, the tasks that precede
-	// it: a native writer can change the inputs of any other task before
-	// that task is claimed.
-	writerAncestors map[string]map[string]bool
+	// order is every executable task in a fixed order, and position each
+	// task's index in it.
+	order    []string
+	position map[string]int
+	// packageTasks names each package's executable tasks: a settled package
+	// outcome changes all of them at once.
+	packageTasks map[string][]string
+	// candidates are the positions, in order, of the tasks that are ready,
+	// unclaimed, unprepared and held back by no writer.
+	candidates []int
+	// prepared names the ready, unclaimed tasks that already carry a
+	// preparation event; they count against the preparation limit.
+	prepared map[string]bool
+	// blockers counts, for each task, the unfinished native writers it does
+	// not precede that can write a folder its inputs are compared over;
+	// blocks names, for each writer, the tasks it holds back.
+	blockers map[string]int
+	blocks   map[string][]string
+	// isWriterEnded marks the writers whose terminal was applied to blockers.
+	isWriterEnded map[string]bool
+	writers       map[string]bool
 	// isDeclined marks tasks whose ahead preparation failed for their
 	// current attempt; their first proposal prepares them as before.
 	isDeclined map[string]int
+	// cursor is the ledger position the preparer has applied; when the feed
+	// cannot be read it evaluates every task again and starts over.
+	cursor        ChoreographyEventCursor
+	isCursorKnown bool
+	// evaluations counts how often a task's preparation state was evaluated
+	// and writerChecks how often a writer's end was applied to a task it held
+	// back: the work the passes do (BenchmarkReadyPreparationPasses).
+	evaluations  int
+	writerChecks int
 }
 
 // RunReadyPreparation prepares ready tasks until ctx ends. Each pass runs
 // after a durable event: readiness, claims and free capacity change only
-// with one.
-func (b *FirstNodeBroker) RunReadyPreparation(ctx context.Context) {
+// with one. scopes says which folders tasks read and native writers write;
+// without it every writer is taken to write what every task reads.
+func (b *FirstNodeBroker) RunReadyPreparation(ctx context.Context, scopes ChoreographyPreparationScopex) {
 	if b == nil || b.resolveBindings == nil {
 		return
 	}
 	b.mu.Lock()
-	b.preparation = newChoreographyReadyPreparation(b.tasks)
+	b.preparation = newChoreographyReadyPreparation(b.tasks, scopes)
+	b.refreshPreparationLocked(ctx)
+	b.logPreparationStartLocked()
 	b.mu.Unlock()
 	for ctx.Err() == nil {
 		appended := b.EventAppended()
@@ -72,35 +118,132 @@ func (b *FirstNodeBroker) RunReadyPreparation(ctx context.Context) {
 	}
 }
 
-func newChoreographyReadyPreparation(tasks map[string]*indexedChoreographyTask) *choreographyReadyPreparation {
-	preparation := &choreographyReadyPreparation{writerAncestors: make(map[string]map[string]bool),
-		isDeclined: make(map[string]int)}
+func newChoreographyReadyPreparation(tasks map[string]*indexedChoreographyTask,
+	scopes ChoreographyPreparationScopex) *choreographyReadyPreparation {
+	preparation := &choreographyReadyPreparation{position: make(map[string]int),
+		packageTasks: make(map[string][]string), prepared: make(map[string]bool),
+		blockers: make(map[string]int), blocks: make(map[string][]string),
+		isWriterEnded: make(map[string]bool), writers: make(map[string]bool), isDeclined: make(map[string]int)}
 	for name, task := range tasks {
 		if task.spec.Virtual {
 			continue
 		}
 		preparation.order = append(preparation.order, name)
 		if task.spec.ExecutorOwned {
-			preparation.writerAncestors[name] = collectChoreographyAncestors(tasks, name)
+			preparation.writers[name] = true
 		}
 	}
 	slices.Sort(preparation.order)
+	for index, name := range preparation.order {
+		preparation.position[name] = index
+		pkg := tasks[name].spec.Package
+		preparation.packageTasks[pkg] = append(preparation.packageTasks[pkg], name)
+	}
+	preparation.collectBlockers(tasks, scopes)
 	return preparation
 }
 
-func collectChoreographyAncestors(tasks map[string]*indexedChoreographyTask, name string) map[string]bool {
-	ancestors := make(map[string]bool)
-	queue := slices.Clone(tasks[name].spec.Predecessors)
-	for len(queue) > choreographyPreparationNoCapacity {
-		next := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		if ancestors[next] || tasks[next] == nil {
+// collectBlockers counts, once per run, the writers that hold back each task
+// that could be prepared ahead: unfinished, not preceded by the task, and
+// able to write a folder the task reads.
+func (p *choreographyReadyPreparation) collectBlockers(tasks map[string]*indexedChoreographyTask,
+	scopes ChoreographyPreparationScopex) {
+	writerFolders := newChoreographyWriterFolders()
+	for writer := range p.writers {
+		if tasks[writer].terminal {
 			continue
 		}
-		ancestors[next] = true
-		queue = append(queue, tasks[next].spec.Predecessors...)
+		writerFolders.add(writer, resolveChoreographyWriteFolders(scopes, tasks[writer].spec))
 	}
-	return ancestors
+	writerFolders.seal()
+	descendants := newChoreographyDescendants(tasks)
+	for _, name := range p.order {
+		task := tasks[name]
+		if !isChoreographyAheadPreparable(task.spec) || task.terminal {
+			continue
+		}
+		meeting := make(map[string]bool)
+		for _, folder := range resolveChoreographyReadFolders(scopes, task.spec) {
+			writerFolders.collectMeeting(folder, meeting)
+		}
+		descendants.mark(name)
+		for writer := range meeting {
+			if descendants.isMarked(writer) {
+				continue
+			}
+			p.blockers[name]++
+			p.blocks[writer] = append(p.blocks[writer], name)
+		}
+	}
+}
+
+func resolveChoreographyReadFolders(scopes ChoreographyPreparationScopex, spec ChoreographyTaskSpec) []ChoreographyFolder {
+	if scopes == nil {
+		return choreographyEverywhere
+	}
+	if folders, ok := scopes.ResolveReadFolders(spec); ok {
+		return folders
+	}
+	return choreographyEverywhere
+}
+
+func resolveChoreographyWriteFolders(scopes ChoreographyPreparationScopex, spec ChoreographyTaskSpec) []ChoreographyFolder {
+	if scopes == nil {
+		return choreographyEverywhere
+	}
+	if folders, ok := scopes.ResolveWriteFolders(spec); ok {
+		return folders
+	}
+	return choreographyEverywhere
+}
+
+// isChoreographyAheadPreparable is whether a task's kind and placement let
+// the first node prepare it ahead at all.
+func isChoreographyAheadPreparable(spec ChoreographyTaskSpec) bool {
+	return spec.NeedsPreparedInput && !spec.ExecutorOwned && !spec.LocalAuthority && !spec.Virtual &&
+		spec.TemplateDigest != choreographyBrokerAbsentState
+}
+
+// choreographyDescendants marks the tasks one task precedes, reusing one
+// mark per task across tasks.
+type choreographyDescendants struct {
+	tasks      map[string]*indexedChoreographyTask
+	marks      map[string]int
+	generation int
+}
+
+func newChoreographyDescendants(tasks map[string]*indexedChoreographyTask) *choreographyDescendants {
+	return &choreographyDescendants{tasks: tasks, marks: make(map[string]int, len(tasks))}
+}
+
+func (d *choreographyDescendants) mark(name string) {
+	d.generation++
+	queue := slices.Clone(d.tasks[name].children)
+	for len(queue) > choreographyPreparationNoEntries {
+		next := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if d.marks[next] == d.generation || d.tasks[next] == nil {
+			continue
+		}
+		d.marks[next] = d.generation
+		queue = append(queue, d.tasks[next].children...)
+	}
+}
+
+func (d *choreographyDescendants) isMarked(name string) bool {
+	return d.marks[name] == d.generation
+}
+
+func (b *FirstNodeBroker) logPreparationStartLocked() {
+	held := choreographyPreparationNoBlockers
+	for _, count := range b.preparation.blockers {
+		if count > choreographyPreparationNoBlockers {
+			held++
+		}
+	}
+	b.log.Debug().Int(choreographyPreparationLogTasksField, len(b.preparation.order)).
+		Int(choreographyPreparationLogWriterField, len(b.preparation.writers)).
+		Int(choreographyPreparationLogHeldField, held).Msg(choreographyPreparationStartedMessage)
 }
 
 // prepareReadyTasks prepares candidates one at a time until none is left or
@@ -108,49 +251,185 @@ func collectChoreographyAncestors(tasks map[string]*indexedChoreographyTask, nam
 func (b *FirstNodeBroker) prepareReadyTasks(ctx context.Context) {
 	for ctx.Err() == nil {
 		b.mu.Lock()
-		name, ok := b.nextPreparationCandidateLocked(ctx)
+		name, ok := b.nextPreparationAfterEventsLocked(ctx)
 		b.mu.Unlock()
 		if !ok {
 			return
 		}
-		if err := b.prepareReadyTask(ctx, name); err != nil {
-			b.mu.Lock()
-			if task := b.tasks[name]; task != nil {
-				b.preparation.isDeclined[name] = task.attempt
-			}
-			b.mu.Unlock()
+		err := b.prepareReadyTask(ctx, name)
+		b.mu.Lock()
+		if task := b.tasks[name]; task != nil && !task.frameReady {
+			// A task left unprepared, whatever the reason, is its first
+			// proposal's to prepare; the preparer does not try it again.
+			b.preparation.isDeclined[name] = task.attempt
+		}
+		b.evaluatePreparationLocked(name)
+		b.mu.Unlock()
+		if err != nil {
 			b.log.Debug().Err(err).Str(choreographyPreparationLogTaskField, name).Msg(choreographyPreparationFailedMessage)
 		}
 	}
 }
 
-// nextPreparationCandidateLocked is the first ready task in the fixed order
+// nextPreparationAfterEventsLocked applies the events appended since the last
+// pass and answers the next task to prepare.
+func (b *FirstNodeBroker) nextPreparationAfterEventsLocked(ctx context.Context) (string, bool) {
+	b.applyPreparationEventsLocked(ctx)
+	return b.nextPreparationCandidateLocked(ctx)
+}
+
+// applyPreparationEventsLocked re-evaluates the tasks the ledger events since
+// the last pass changed.
+func (b *FirstNodeBroker) applyPreparationEventsLocked(ctx context.Context) {
+	preparation := b.preparation
+	if !preparation.isCursorKnown {
+		b.refreshPreparationLocked(ctx)
+		return
+	}
+	for {
+		page, err := b.persist.ReadEvents(ctx, preparation.cursor, choreographyLedgerPageMaxEvents)
+		if err != nil {
+			b.log.Debug().Err(err).Msg(choreographyPreparationFeedMessage)
+			b.refreshPreparationLocked(ctx)
+			return
+		}
+		for _, event := range page.Events {
+			b.touchPreparationEventLocked(event)
+		}
+		preparation.cursor = page.Cursor
+		if !page.More {
+			return
+		}
+	}
+}
+
+// refreshPreparationLocked evaluates every task and moves the feed past every
+// event already appended, all of which the evaluation reflects.
+func (b *FirstNodeBroker) refreshPreparationLocked(ctx context.Context) {
+	preparation := b.preparation
+	for _, name := range preparation.order {
+		b.evaluatePreparationLocked(name)
+	}
+	cursor := ChoreographyEventCursor{}
+	for {
+		page, err := b.persist.ReadEvents(ctx, cursor, choreographyLedgerPageMaxEvents)
+		if err != nil {
+			preparation.isCursorKnown = false
+			return
+		}
+		cursor = page.Cursor
+		if !page.More {
+			preparation.cursor, preparation.isCursorKnown = cursor, true
+			return
+		}
+	}
+}
+
+func (b *FirstNodeBroker) touchPreparationEventLocked(event ChoreographyEvent) {
+	if event.Package != choreographyBrokerAbsentState {
+		for _, name := range b.preparation.packageTasks[event.Package] {
+			b.evaluatePreparationLocked(name)
+		}
+	}
+	b.touchPreparationTaskLocked(event.Task)
+	for _, name := range event.AffectedTasks {
+		b.touchPreparationTaskLocked(name)
+	}
+}
+
+// touchPreparationTaskLocked evaluates a task and the tasks its end can make
+// ready, through virtual tasks, which complete without an event of their own.
+func (b *FirstNodeBroker) touchPreparationTaskLocked(name string) {
+	task := b.tasks[name]
+	if task == nil {
+		return
+	}
+	b.evaluatePreparationLocked(name)
+	for _, childName := range task.children {
+		child := b.tasks[childName]
+		if child == nil {
+			continue
+		}
+		if child.spec.Virtual {
+			b.touchPreparationTaskLocked(childName)
+			continue
+		}
+		b.evaluatePreparationLocked(childName)
+	}
+}
+
+// evaluatePreparationLocked brings one task's place in the candidates and the
+// prepared set up to date, and releases the tasks an ended writer held back.
+func (b *FirstNodeBroker) evaluatePreparationLocked(name string) {
+	preparation := b.preparation
+	task := b.tasks[name]
+	position, known := preparation.position[name]
+	if task == nil || !known {
+		return
+	}
+	preparation.evaluations++
+	if preparation.writers[name] && task.terminal && !preparation.isWriterEnded[name] {
+		preparation.isWriterEnded[name] = true
+		for _, held := range preparation.blocks[name] {
+			preparation.writerChecks++
+			preparation.blockers[held]--
+			b.evaluatePreparationLocked(held)
+		}
+	}
+	isOpen := !task.terminal && task.remaining == choreographyBrokerNoClaimableEdges &&
+		task.claim == choreographyBrokerAbsentState
+	if isOpen && task.frameReady {
+		preparation.prepared[name] = true
+	} else {
+		delete(preparation.prepared, name)
+	}
+	preparation.setCandidate(position, isOpen && !task.frameReady && b.isPreparationCandidateLocked(task))
+}
+
+func (p *choreographyReadyPreparation) setCandidate(position int, isCandidate bool) {
+	index, found := slices.BinarySearch(p.candidates, position)
+	if isCandidate && !found {
+		p.candidates = slices.Insert(p.candidates, index, position)
+		return
+	}
+	if !isCandidate && found {
+		p.candidates = slices.Delete(p.candidates, index, index+1)
+	}
+}
+
+// isPreparationCandidateLocked is everything about a ready, unclaimed task
+// that the events keep current: its kind and placement, its offer and fence,
+// its package's outcome, a declined attempt and the writers holding it back.
+func (b *FirstNodeBroker) isPreparationCandidateLocked(task *indexedChoreographyTask) bool {
+	spec := task.spec
+	if !isChoreographyAheadPreparable(spec) ||
+		task.offeredNode != choreographyBrokerAbsentState || task.queueFence != choreographyBrokerAbsentState ||
+		task.preparedBlockedBy != choreographyBrokerAbsentState || b.packageDead(spec.Package) ||
+		b.preparation.blockers[spec.Task] > choreographyPreparationNoBlockers {
+		return false
+	}
+	attempt, declined := b.preparation.isDeclined[spec.Task]
+	return !declined || attempt != task.attempt
+}
+
+// nextPreparationCandidateLocked is the first candidate in the fixed order
 // that may be prepared now, while fewer tasks are prepared and unclaimed than
 // could be claimed at once.
 func (b *FirstNodeBroker) nextPreparationCandidateLocked(ctx context.Context) (string, bool) {
 	if !b.executionStarted || b.stopping || b.sealed || b.invalidated || b.fault != nil {
 		return choreographyBrokerAbsentState, false
 	}
-	prepared := choreographyPreparationNoCapacity
-	candidate := choreographyBrokerAbsentState
-	for _, name := range b.preparation.order {
+	preparation := b.preparation
+	for len(preparation.candidates) > choreographyPreparationNoEntries {
+		name := preparation.order[preparation.candidates[choreographyPreparationFirstCandidate]]
 		task := b.tasks[name]
-		if task.terminal || task.remaining != choreographyBrokerNoClaimableEdges ||
-			task.claim != choreographyBrokerAbsentState {
+		if !b.isPreparableLocked(ctx, task) {
+			preparation.setCandidate(preparation.position[name], false)
 			continue
 		}
-		if task.frameReady {
-			prepared++
-			continue
-		}
-		if candidate == choreographyBrokerAbsentState && b.isPreparableLocked(ctx, task) {
-			candidate = name
-		}
+		return name, len(preparation.prepared) < b.preparationLimitLocked(task.spec.Budget)
 	}
-	if candidate == choreographyBrokerAbsentState {
-		return choreographyBrokerAbsentState, false
-	}
-	return candidate, prepared < b.preparationLimitLocked(b.tasks[candidate].spec.Budget)
+	return choreographyBrokerAbsentState, false
 }
 
 // preparationLimitLocked is how many ready tasks may be prepared and
@@ -169,25 +448,15 @@ func (b *FirstNodeBroker) preparationLimitLocked(budget string) int {
 	return min(slots, b.budgets[budget]) + choreographyPreparationLookAheadCount
 }
 
-// isPreparableLocked answers whether a ready, unclaimed task may be prepared
-// now: one that needs a prepared input, is not first-only, is not blocked or
-// skipped, and whose inputs no native writer can still change before it is
-// claimed. A native writer that this task precedes cannot run before it.
+// isPreparableLocked answers whether a candidate may be prepared now: it is
+// still ready, unclaimed and unprepared, still a candidate, the release's
+// outcome policy keeps its package, and its ready inputs are known.
 func (b *FirstNodeBroker) isPreparableLocked(ctx context.Context, task *indexedChoreographyTask) bool {
+	b.preparation.evaluations++
 	spec := task.spec
-	if !spec.NeedsPreparedInput || spec.ExecutorOwned || spec.LocalAuthority ||
-		spec.TemplateDigest == choreographyBrokerAbsentState ||
-		task.offeredNode != choreographyBrokerAbsentState || task.queueFence != choreographyBrokerAbsentState ||
-		task.preparedBlockedBy != choreographyBrokerAbsentState || b.packageDead(spec.Package) {
+	if task.terminal || task.remaining != choreographyBrokerNoClaimableEdges ||
+		task.claim != choreographyBrokerAbsentState || task.frameReady || !b.isPreparationCandidateLocked(task) {
 		return false
-	}
-	if attempt, declined := b.preparation.isDeclined[spec.Task]; declined && attempt == task.attempt {
-		return false
-	}
-	for writer, ancestors := range b.preparation.writerAncestors {
-		if !b.tasks[writer].terminal && !ancestors[spec.Task] {
-			return false
-		}
 	}
 	if b.outcomePolicy != nil && spec.Kind != string(KindPrepare) && spec.Package != choreographyBrokerAbsentState {
 		skip, _, err := b.outcomePolicy.ShouldSkip(spec.Package)

@@ -425,10 +425,16 @@ orchestrator refuses every proposal that is not bound to the current position, a
 
 In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state: it snapshots its
 checkout and signs a preparation event. It does so as soon as the task is ready, for as many ready tasks as the
-admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task proposed
-before it is prepared, and every task while a version, sign, lock-file or other first-node-only step that does not
-follow it can still change the checkout, is prepared when first proposed: the orchestrator refuses that first
-proposal, and the node proposes again. In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source
+admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task waits for a
+first-node-only step that does not follow it only when that step can write a folder the task's inputs are compared
+over: its package's folder, the folders of the providers its build reads and of its version group, and the
+`commit.include` paths. A version, sign, publish or record step writes its own package's folder; a lock-file step, a
+`beforeAll` hook and any other stage placed on the orchestrator may write anywhere and hold back every task that does
+not precede them. In a release, a package's build is therefore prepared while other packages are still being
+versioned, published and recorded. A node proposes prepared tasks first and, among equally ready tasks, the one with
+the most tasks waiting behind it in the graph, such as the build of the package whose publication a repository
+records first. A task proposed before it is prepared, or while such a step can still change what
+it reads, is prepared when first proposed: the orchestrator refuses that first proposal, and the node proposes again. In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source
 state from the source snapshots the run pinned before planning, which the signed bootstrap names. No preparation event
 is signed, and a node proposes each task once. Each claim carries a digest of the complete inputs the node derived:
 source snapshots, provider results, exported values and environment. The orchestrator derives the same inputs from

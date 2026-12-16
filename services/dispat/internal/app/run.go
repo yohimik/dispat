@@ -259,8 +259,8 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		if _, startErr := work.broker.StartExecution(ctx); startErr != nil {
 			return a.reportSweepRefusal(startErr)
 		}
-		pickerCtx, stopPicker, pickerErr := a.startCompiledLocalPicker(ctx, coordinator, work.broker,
-			a.holdSweepPlan(work, covered, opts.OnError))
+		pickerCtx, stopPicker, pickerErr := a.startCompiledLocalPicker(ctx, compiledLocalPickerOptions{
+			Coordinator: coordinator, Broker: work.broker, Held: a.holdSweepPlan(work, covered, opts.OnError)})
 		if pickerErr != nil {
 			return a.reportSweepRefusal(pickerErr)
 		}
