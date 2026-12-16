@@ -752,7 +752,7 @@ Existing record and lock diagnostics keep their codes and use the `native-record
   repeat after an uncertain external effect, and an allowed attempt remains. The default is `false`. The old pickup
   remains charged until its exact signed finality; a late old outcome cannot replace the accepted winner. No second
   pickup begins merely because another worker is idle.
-- **Interpretation counts total pickups.** `execution.maxAttempts` defaults to `1` and allows at most `64` accepted
+- **Every mode counts total pickups.** `execution.maxAttempts` defaults to `1` and allows at most `64` accepted
   pickups of one delegated logical task, including the first. A larger value permits sequential retry after a
   settled failed Result and required hooks; it does not assert that an uncertain external effect is safe to repeat.
   A first-node publication or native record is never repeated by this setting.

@@ -83,7 +83,8 @@ task runs in this checkout, as it always has.
 
 `--distribution-mode=compilation` is the default. In `interpretation`, each admitted node independently derives
 the same pinned plan and graph before proposing a ready task; the first node still validates exact claims and
-receives results. In `hybrid`, nodes pick up compiled commands and the first node evaluates its effect policy after prerequisites settle. A sweep does not acquire a release lock or publish release artifacts.
+receives results. In `hybrid`, a sweep has no first-only effect segment, so every task is a compiled command and the sweep runs as it does
+in compilation. A sweep does not acquire a release lock or publish release artifacts.
 
 ## Choosing the packages
 
