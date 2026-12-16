@@ -77,6 +77,7 @@ func (f *heldEventFeed) ReadEvents(_ context.Context, cursor ChoreographyEventCu
 }
 
 type heldEventRig struct {
+	handler  *choreographyReturnHandler
 	feed     *heldEventFeed
 	client   *ChoreographyReturnClient
 	stopping chan struct{}
@@ -109,7 +110,7 @@ func newHeldEventRig(t testing.TB, isWaitServed bool) *heldEventRig {
 	}
 	server := httptest.NewTLSServer(served)
 	t.Cleanup(server.Close)
-	return &heldEventRig{feed: feed, stopping: stopping,
+	return &heldEventRig{handler: handler.(*choreographyReturnHandler), feed: feed, stopping: stopping,
 		client: newReturnTransportTestClient(t, server.URL, returnTransportTestPin(server))}
 }
 

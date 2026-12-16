@@ -44,7 +44,15 @@ func (h *choreographyReturnHandler) eventsWait(w http.ResponseWriter, r *http.Re
 		return
 	}
 	wait := min(time.Duration(request.WaitMilliseconds)*time.Millisecond, choreographyEventWaitMaximum)
-	if err := h.awaitFeedPast(r.Context(), request.Cursor, wait); err != nil {
+	if !h.held.tryHold(request.Node) {
+		h.opts.Log.Debug().Str("worker", request.Node).
+			Msg("a held event request was answered at once: the listener holds as many as it may")
+		h.writeEventPage(w, r, request.ChoreographyEventRequest)
+		return
+	}
+	err := h.awaitFeedPast(r.Context(), request.Cursor, wait)
+	h.held.release(request.Node)
+	if err != nil {
 		http.Error(w, returnEventFeedUnavailableMessage, http.StatusServiceUnavailable)
 		return
 	}
@@ -54,7 +62,8 @@ func (h *choreographyReturnHandler) eventsWait(w http.ResponseWriter, r *http.Re
 // awaitFeedPast returns once the feed head is past the cursor or the wait is
 // over. It holds no lock while it waits: each look is one ordinary feed read,
 // taken after the wake it waits on, so an event appended during the read is
-// not missed. A broker that offers no wake is answered at once.
+// not missed. A broker or persistence that offers no wake is answered at
+// once.
 func (h *choreographyReturnHandler) awaitFeedPast(ctx context.Context, cursor ChoreographyEventCursor,
 	wait time.Duration) error {
 	notifier, ok := h.opts.Broker.(choreographyEventNotifierx)
@@ -65,6 +74,11 @@ func (h *choreographyReturnHandler) awaitFeedPast(ctx context.Context, cursor Ch
 	defer timer.Stop()
 	for {
 		appended := notifier.EventAppended()
+		if appended == nil {
+			// A persistence without a wake would hold every request for the
+			// whole wait and learn of an event only at its end.
+			return nil
+		}
 		page, err := h.opts.Broker.ReadEvents(ctx, cursor, returnMinimumEventPageSize)
 		if err != nil {
 			return err

@@ -169,6 +169,8 @@ func NewChoreographyReturnHandler(opts ReturnHandlerOptions) (http.Handler, erro
 type choreographyReturnHandler struct {
 	opts           ReturnHandlerOptions
 	controlTimeout time.Duration
+	// held counts the event requests this listener holds (see eventsWait).
+	held returnEventWaitHolds
 }
 
 func (h *choreographyReturnHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {

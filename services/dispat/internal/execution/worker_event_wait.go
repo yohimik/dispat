@@ -7,7 +7,12 @@ import (
 	"context"
 	"errors"
 	"sync/atomic"
+	"time"
 )
+
+// workerFeedWaitHeldMinimum tells a held request from one answered at once:
+// an answer with nothing new sooner than this was not held.
+const workerFeedWaitHeldMinimum = choreographyEventWaitMaximum / 2
 
 // workerEventWaitx is a return client that can hold an event request at the
 // first node.
@@ -25,6 +30,17 @@ type workerFeedWait struct {
 	// time, which is what lets the poll rhythm back off.
 	isAnswering atomic.Bool
 	isDone      atomic.Bool
+	// ended is closed when the goroutine holding the request has returned.
+	ended chan struct{}
+}
+
+// stop cancels the held request and waits for its goroutine, so that no
+// request of a retired run, or of a node that stops serving, outlives it.
+// The request's context is cancelled, so the wait is one return of the HTTP
+// client, not the hold.
+func (wait *workerFeedWait) stop() {
+	wait.cancel()
+	<-wait.ended
 }
 
 // reconcileFeedWaits keeps one held event request in flight for every run
@@ -36,7 +52,7 @@ func (w *Worker) reconcileFeedWaits(ctx context.Context) {
 		if run != nil && !wait.isDone.Load() && wait.cursor == run.frontier.Cursor() && w.isRunAwaitingWork(run) {
 			continue
 		}
-		wait.cancel()
+		wait.stop()
 		delete(w.feedWaits, runID)
 	}
 	for runID, run := range w.compiledRuns {
@@ -48,7 +64,7 @@ func (w *Worker) reconcileFeedWaits(ctx context.Context) {
 			continue
 		}
 		waitCtx, cancel := context.WithCancel(ctx)
-		wait := &workerFeedWait{cursor: run.frontier.Cursor(), cancel: cancel}
+		wait := &workerFeedWait{cursor: run.frontier.Cursor(), cancel: cancel, ended: make(chan struct{})}
 		if w.feedWaits == nil {
 			w.feedWaits = map[string]*workerFeedWait{}
 		}
@@ -60,10 +76,11 @@ func (w *Worker) reconcileFeedWaits(ctx context.Context) {
 	}
 }
 
-// stopFeedWaits ends every held event request, when the poll loop ends.
+// stopFeedWaits ends every held event request and waits for their
+// goroutines, when the poll loop ends.
 func (w *Worker) stopFeedWaits() {
 	for runID, wait := range w.feedWaits {
-		wait.cancel()
+		wait.stop()
 		delete(w.feedWaits, runID)
 	}
 }
@@ -82,10 +99,12 @@ type feedWaitStart struct {
 // that keeps failing is asked no more often than it is polled.
 func (w *Worker) holdFeedWait(ctx context.Context, start feedWaitStart) {
 	wait := start.wait
+	defer close(wait.ended)
 	defer wait.isDone.Store(true)
 	w.Log.Debug().Str("run", start.request.Run).Uint64("cursor", start.request.Cursor.Sequence).
 		Msg("waiting for the run's next signed event to offer this node a task")
 	for ctx.Err() == nil {
+		asked := time.Now()
 		page, err := start.client.WaitEvents(ctx, start.request)
 		if errors.Is(err, ErrChoreographyEventWaitUnsupported) {
 			start.channel.isEventWaitUnsupported.Store(true)
@@ -102,11 +121,22 @@ func (w *Worker) holdFeedWait(ctx context.Context, start feedWaitStart) {
 			}
 			return
 		}
-		wait.isAnswering.Store(true)
 		if page.Head.Sequence > start.request.Cursor.Sequence {
+			wait.isAnswering.Store(true)
 			w.notifyFeed()
 			return
 		}
+		if time.Since(asked) < workerFeedWaitHeldMinimum {
+			// Answered at once with nothing new: this first node is not
+			// holding requests now (it holds as many as it may, or cannot
+			// wake on events). Asking again at once would spin, so the node
+			// polls at its shortest interval, and the next poll asks again.
+			wait.isAnswering.Store(false)
+			w.Log.Debug().Str("run", start.request.Run).
+				Msg("the first node answered a held event request at once; the feed is polled")
+			return
+		}
+		wait.isAnswering.Store(true)
 	}
 }
 
