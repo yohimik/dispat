@@ -18,6 +18,9 @@ const (
 	tsmarkFailureExitCode   = 7
 	tsmarkFailureCommand    = "exit 7"
 	tsmarkSuccessCommand    = "exit 0"
+	tsmarkKilledProbeLabel  = "killed-probe"
+	// tsmarkKilledCommand kills itself, as a halt kills a command's group.
+	tsmarkKilledCommand = "kill -TERM $$"
 )
 
 // A rendezvous timeout must fail the build and still leave a complete measured
@@ -56,5 +59,29 @@ func TestCommandFailureClosesMeasuredInterval(t *testing.T) {
 				t.Fatalf("command must have start and end marks: %q", data)
 			}
 		})
+	}
+}
+
+// A command killed by a signal was halted, not ended: it leaves a start mark
+// and no end mark, whichever of it and this probe the signal reaches first.
+func TestCommandKilledBySignalLeavesNoEndMark(t *testing.T) {
+	probe := filepath.Join(t.TempDir(), "tsmark")
+	build := exec.Command("go", "build", "-o", probe, ".")
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building timing probe: %v\n%s", err, output)
+	}
+	logFile := filepath.Join(t.TempDir(), "timeline.log")
+	command := exec.Command(probe, logFile, tsmarkKilledProbeLabel, "0",
+		tsmarkCommandSeparator, "sh", "-c", tsmarkKilledCommand)
+	if output, err := command.CombinedOutput(); err == nil {
+		t.Fatalf("a killed command must fail the probe: %s", output)
+	}
+	data, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], tsmarkKilledProbeLabel+" start ") {
+		t.Fatalf("a killed command must have a start mark only: %q", data)
 	}
 }

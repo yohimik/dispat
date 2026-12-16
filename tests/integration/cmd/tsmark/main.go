@@ -2,7 +2,9 @@
 // nanosecond-resolution "<label> start <unixnano>" line to a log file,
 // optionally runs a command and sleeps, then appends the matching
 // "<label> end <unixnano>" line. A failed command still gets an end mark and
-// retains its exit status.
+// retains its exit status. A command killed by a signal gets none: it was
+// halted, not ended, and the signal that killed it is on its way to this
+// process too, so whether an end mark landed first would be a race.
 //
 // dispat's own JSON logs cannot answer "did these two scripts overlap?" —
 // zerolog's default time field is RFC3339 at one-second resolution, which
@@ -33,6 +35,10 @@ const (
 	tsmarkCommandArgsIndex      = 6
 	tsmarkUsage                 = "usage: tsmark <logfile> <label> [sleepMillis] [-- command args...]"
 	tsmarkCommandError          = "tsmark: command:"
+	// tsmarkSignalledExitCode is what exec reports for a command a signal
+	// killed, and tsmarkHaltedExitCode the status this probe then exits with.
+	tsmarkSignalledExitCode = -1
+	tsmarkHaltedExitCode    = 1
 )
 
 func main() {
@@ -74,6 +80,11 @@ func main() {
 	}
 	if commandErr == nil && sleep > 0 {
 		time.Sleep(sleep)
+	}
+	var killed *exec.ExitError
+	if errors.As(commandErr, &killed) && killed.ExitCode() == tsmarkSignalledExitCode {
+		fmt.Fprintln(os.Stderr, tsmarkCommandError, commandErr)
+		os.Exit(tsmarkHaltedExitCode)
 	}
 	mark(f, label, "end")
 	if commandErr != nil {
