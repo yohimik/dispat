@@ -889,7 +889,6 @@ func (g *GitChoreographyPersist) syncLedgerLocked(ctx context.Context) error {
 	if err := g.readLedgerFromRemoteLocked(ctx); err != nil {
 		return err
 	}
-	g.claimDependencies().observeFloor(g.sequence)
 	step.remember(g.ledgerTip)
 	return nil
 }

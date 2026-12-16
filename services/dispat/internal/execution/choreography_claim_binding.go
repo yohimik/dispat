@@ -12,9 +12,13 @@ import (
 // bootstrap protocol 5 the first node admits it at a later head when no
 // signed event the claim depends on followed that position (§28.3): no event
 // naming its task, no membership event naming its node and no run-level
-// event. The marks below make that decision O(1) per claim, without a ledger
-// walk; capacity and budget are never judged here, the broker charges them
-// against its current counters one admission at a time.
+// event. A refusal event is not a dependency: it changes no state, and the
+// refused proposal stays refused by its own identity. The marks below make
+// that decision O(1) per claim, without a ledger walk; they are a function of
+// the signed ledger, rebuilt by the replay a restarted process makes before
+// it admits anything, so every refusal a previous process derived from them
+// is derived again. Capacity and budget are never judged here: the broker
+// charges them against its current counters one admission at a time.
 
 const (
 	// ChoreographyDependencyTask names a signed event of the claimed task
@@ -26,13 +30,12 @@ const (
 	// ChoreographyDependencyRun names a run-level event (execution start,
 	// input invalidation, stopping, sealing) after the claim's position.
 	ChoreographyDependencyRun = "run"
-	// ChoreographyDependencyPosition names a ledger position the first node
-	// cannot identify as one it wrote or read since it last started, or any
-	// earlier position of a run whose bootstrap does not sign protocol 5.
+	// ChoreographyDependencyPosition names a bound position that is not a
+	// position of the run's ledger, or any earlier position of a run whose
+	// bootstrap does not sign protocol 5.
 	ChoreographyDependencyPosition = "ledger-position"
 
 	choreographyDependencyUnchanged    = ""
-	choreographyDependencyNoMark       = uint64(0)
 	choreographyClaimBindingMovedError = "execution: a signed event the claim depends on followed its ledger position"
 )
 
@@ -70,17 +73,14 @@ func (v choreographyClaimVerdict) IsAtHead() bool {
 }
 
 // choreographyClaimDependencies owns, for one run in one process, the ledger
-// sequence of the last signed event that changed each thing a claim reads,
-// and the admission floor: the head this process first read.
+// sequence of the last signed event that changed each thing a claim reads.
 // Its size is bounded by the run's graph tasks and admitted nodes, and it is
 // released with the run's persistence.
 type choreographyClaimDependencies struct {
-	scoped   bool
-	floor    uint64
-	hasFloor bool
-	tasks    map[string]uint64
-	nodes    map[string]uint64
-	run      uint64
+	scoped bool
+	tasks  map[string]uint64
+	nodes  map[string]uint64
+	run    uint64
 }
 
 func newChoreographyClaimDependencies(protocol int) *choreographyClaimDependencies {
@@ -88,8 +88,12 @@ func newChoreographyClaimDependencies(protocol int) *choreographyClaimDependenci
 		tasks: make(map[string]uint64), nodes: make(map[string]uint64)}
 }
 
-// record moves the mark of whatever a durable signed event names.
+// record moves the mark of whatever a durable signed event names. Every
+// event names a task, the membership or the run.
 func (d *choreographyClaimDependencies) record(event ChoreographyEvent) {
+	if event.Kind == ChoreographyClaimRefused {
+		return
+	}
 	switch event.Task {
 	case choreographyRunTaskID:
 		d.run = event.Sequence
@@ -98,16 +102,6 @@ func (d *choreographyClaimDependencies) record(event ChoreographyEvent) {
 	default:
 		d.tasks[event.Task] = event.Sequence
 	}
-}
-
-// observeFloor fixes the admission floor at the head this process first read
-// from the remote ledger. A proposal an earlier process refused because the
-// head had moved is bound below it, so it is never admitted after a restart.
-func (d *choreographyClaimDependencies) observeFloor(head uint64) {
-	if d.hasFloor {
-		return
-	}
-	d.floor, d.hasFloor = head, true
 }
 
 // changedSince names the first dependency of a claim of task by node whose
@@ -129,14 +123,13 @@ func (d *choreographyClaimDependencies) changedSince(task, node string, bound ui
 // head under the persistence lock. It reads only in-memory indexes.
 func (g *GitChoreographyPersist) judgeClaimBindingLocked(task, node, ledgerOID string) choreographyClaimVerdict {
 	d := g.claimDependencies()
-	d.observeFloor(g.sequence)
 	sequence, known := g.eventIndex[ledgerOID]
 	verdict := choreographyClaimVerdict{Binding: choreographyLedgerBinding{OID: ledgerOID, Sequence: sequence},
 		Head: ChoreographyEventCursor{OID: g.ledgerTip, Sequence: g.sequence}, Scoped: d.scoped}
 	if verdict.IsAtHead() {
 		return verdict
 	}
-	if !d.scoped || !known || sequence < d.floor {
+	if !d.scoped || !known {
 		verdict.Changed = ChoreographyDependencyPosition
 		return verdict
 	}
@@ -158,7 +151,7 @@ func (g *GitChoreographyPersist) JudgeClaimBinding(ctx context.Context,
 // isReplayedClaimBindingValidLocked is the replay rule for an accepted claim
 // event whose ledger parent is priorLedgerOID: the claim is bound to that
 // parent, or, under protocol 5, to an earlier position of the same ledger
-// with no dependency event in between. A replay applies no admission floor.
+// with no dependency event in between.
 func (g *GitChoreographyPersist) isReplayedClaimBindingValidLocked(claim ChoreographyClaimProposal,
 	priorLedgerOID string) bool {
 	if claim.ExpectedLedgerOID == priorLedgerOID {

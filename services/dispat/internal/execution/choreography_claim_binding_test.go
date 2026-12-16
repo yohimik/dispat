@@ -225,28 +225,114 @@ func TestClaimBindingWritesACapacityRefusalAtALaterHead(t *testing.T) {
 	require.Equal(t, 1, f.broker.used["build"])
 }
 
-// TestClaimBindingRefusesUnknownAndPreRestartPositions: a position of
-// another ledger, or one from before the first node's restart, is refused.
-func TestClaimBindingRefusesUnknownAndPreRestartPositions(t *testing.T) {
-	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 2)
+// TestClaimBindingRefusesUnknownPositionsAndKeepsRefusalsAcrossARestart: a
+// position of another ledger is refused as stale. After the first node
+// restarts, it rebuilds every mark by replaying the ledger: a proposal it
+// refused as stale is stale again, one it refused in writing is refused
+// again, and one bound before the restart that nothing it depends on
+// followed is admitted.
+func TestClaimBindingRefusesUnknownPositionsAndKeepsRefusalsAcrossARestart(t *testing.T) {
+	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 1)
 	foreign := f.proposal(t, claimBindingPeerA, "a")
 	foreign.ExpectedLedgerOID = f.persist.opts.GraphRootOID
 	refused := f.accept(t, foreign)
 	require.True(t, refused.Refused)
 	require.Equal(t, ChoreographyRefusalStale, refused.RefusalReason)
 
-	before := f.proposal(t, claimBindingPeerB, "b")
+	stale := f.proposal(t, claimBindingPeerB, "a")
+	waiting := f.proposal(t, claimBindingPeerB, "c")
 	require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "a")).Accepted)
+	require.Equal(t, ChoreographyRefusalStale, f.accept(t, stale).RefusalReason)
+	written := f.proposal(t, claimBindingPeerB, "b")
+	require.Equal(t, ChoreographyRefusalCapacity, f.accept(t, written).RefusalReason)
+
 	restarted, err := NewGitChoreographyPersist(f.persist.opts)
 	require.NoError(t, err)
 	opts := f.opts
 	opts.Persist = restarted
 	recovered, err := RecoverFirstNodeBroker(t.Context(), opts)
 	require.NoError(t, err)
-	receipt, err := recovered.AcceptClaim(t.Context(), before)
+	for _, again := range []ChoreographyClaimProposal{stale, written} {
+		receipt, err := recovered.AcceptClaim(t.Context(), again)
+		require.NoError(t, err)
+		require.True(t, receipt.Refused, "a refused proposal stays refused after a restart")
+	}
+	receipt, err := recovered.AcceptClaim(t.Context(), waiting)
 	require.NoError(t, err)
-	require.True(t, receipt.Refused, "a position before the restart floor is never admitted")
-	require.Equal(t, ChoreographyRefusalStale, receipt.RefusalReason)
+	require.Equal(t, ChoreographyRefusalCapacity, receipt.RefusalReason,
+		"bound before the restart and unchanged: judged on the current state, here the full budget")
+}
+
+// TestClaimBindingRefusalsAtTheHeadAreWrittenAndFinal: every kind of
+// refusal of a proposal bound to the current head that is not stale is a
+// ledger event; the identical proposal delivered again after an unrelated
+// event, as a duplicate or a node's retry, gets the same refusal and is
+// never admitted.
+func TestClaimBindingRefusalsAtTheHeadAreWrittenAndFinal(t *testing.T) {
+	for _, kind := range []struct {
+		name   string
+		reason string
+		budget int
+		setup  func(t *testing.T, f claimBindingFixture) ChoreographyClaimProposal
+	}{
+		{"run budget", ChoreographyRefusalCapacity, 1, func(t *testing.T, f claimBindingFixture) ChoreographyClaimProposal {
+			require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "a")).Accepted)
+			return f.proposal(t, claimBindingPeerB, "b")
+		}},
+		{"node capacity", ChoreographyRefusalCapacity, 3, func(t *testing.T, f claimBindingFixture) ChoreographyClaimProposal {
+			require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "a")).Accepted)
+			require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "b")).Accepted)
+			return f.proposal(t, claimBindingPeerA, "c")
+		}},
+		{"busy", ChoreographyRefusalBusy, 2, func(t *testing.T, f claimBindingFixture) ChoreographyClaimProposal {
+			require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "a")).Accepted)
+			return f.proposal(t, claimBindingPeerB, "a")
+		}},
+		{"not ready", ChoreographyRefusalNotReady, 2, func(t *testing.T, f claimBindingFixture) ChoreographyClaimProposal {
+			return f.proposal(t, claimBindingPeerA, "after")
+		}},
+		{"stopping", ChoreographyRefusalStopping, 2, func(t *testing.T, f claimBindingFixture) ChoreographyClaimProposal {
+			_, err := f.broker.StopClaims(t.Context())
+			require.NoError(t, err)
+			return f.proposal(t, claimBindingPeerA, "a")
+		}},
+	} {
+		t.Run(kind.name, func(t *testing.T) {
+			f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, kind.budget,
+				ChoreographyTaskSpec{Task: "a"}, ChoreographyTaskSpec{Task: "b"}, ChoreographyTaskSpec{Task: "c"},
+				ChoreographyTaskSpec{Task: "after", Predecessors: []string{"a"}})
+			proposal := kind.setup(t, f)
+			before := f.head(t)
+			refused := f.accept(t, proposal)
+			require.True(t, refused.Refused)
+			require.Equal(t, kind.reason, refused.RefusalReason)
+			query, err := FormatClaimReceiptQuery(proposal)
+			require.NoError(t, err)
+			_, written := f.persist.refused[query.ProposalDigest]
+			require.True(t, written, "the refusal is a ledger event")
+			require.Greater(t, f.head(t).Sequence, before.Sequence)
+			appendClaimBindingMembershipEvent(t, f, claimBindingPeerB+"-other")
+			again := f.accept(t, proposal)
+			require.True(t, again.Refused, "a refused proposal is never admitted later")
+			require.Equal(t, refused.RefusalReason, again.RefusalReason)
+			require.Equal(t, refused.FenceOID, again.FenceOID)
+		})
+	}
+}
+
+// TestClaimBindingAnotherNodesRefusalIsNoDependency: a written refusal of
+// one node's proposal for a task changes nothing a claim reads, so another
+// node's proposal for that task bound before it is judged on the current
+// state rather than refused as stale.
+func TestClaimBindingAnotherNodesRefusalIsNoDependency(t *testing.T) {
+	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 1)
+	require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "a")).Accepted)
+	first := f.proposal(t, claimBindingPeerA, "b")
+	second := f.proposal(t, claimBindingPeerB, "b")
+	require.Equal(t, ChoreographyRefusalCapacity, f.accept(t, first).RefusalReason)
+	receipt := f.accept(t, second)
+	require.True(t, receipt.Refused)
+	require.Equal(t, ChoreographyRefusalCapacity, receipt.RefusalReason, "not stale: the refusal is no dependency")
 }
 
 // TestClaimBindingAdmitsNothingAfterLockLoss: a first node that lost its
@@ -294,16 +380,20 @@ func TestClaimBindingSerializesConcurrentProposals(t *testing.T) {
 }
 
 // TestClaimDependencyDecisionTable: each dependency, changed after the bound
-// position, refuses; unchanged, admits; an unknown or pre-floor position
-// refuses; the earlier protocols refuse any earlier position.
+// position, refuses; unchanged, admits; a refusal event is no dependency; an
+// unknown position refuses; the earlier protocols refuse any earlier
+// position.
 func TestClaimDependencyDecisionTable(t *testing.T) {
 	newPersist := func(protocol int) *GitChoreographyPersist {
 		return &GitChoreographyPersist{opts: GitChoreographyOptions{BootstrapProtocol: protocol},
 			ledgerTip: "p0", eventIndex: map[string]uint64{"p0": 0}}
 	}
-	appendEvent := func(g *GitChoreographyPersist, task, node string) {
+	appendEvent := func(g *GitChoreographyPersist, task, node string, kinds ...ChoreographyEventKind) {
 		g.sequence++
 		event := ChoreographyEvent{Sequence: g.sequence, Task: task, Node: node}
+		if len(kinds) != 0 {
+			event.Kind = kinds[0]
+		}
 		g.events = append(g.events, event)
 		g.ledgerTip = "p" + string(rune('0'+g.sequence))
 		g.eventIndex[g.ledgerTip] = g.sequence
@@ -339,12 +429,10 @@ func TestClaimDependencyDecisionTable(t *testing.T) {
 	g := newPersist(ChoreographyDependencyScopedProtocolVersion)
 	appendEvent(g, "c", "")
 	appendEvent(g, "c", "")
-	g.judgeClaimBindingLocked("a", claimBindingPeerA, "p2")
-	appendEvent(g, "b", "")
-	require.Equal(t, ChoreographyDependencyPosition, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p1").Changed,
-		"below the floor")
+	appendEvent(g, "a", claimBindingPeerB, ChoreographyClaimRefused)
+	require.True(t, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p2").IsAdmissible(),
+		"another node's written refusal of the task is no dependency")
 	require.Equal(t, ChoreographyDependencyPosition, g.judgeClaimBindingLocked("a", claimBindingPeerA, "unknown").Changed)
-	require.True(t, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p2").IsAdmissible())
 	require.True(t, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p3").IsAtHead())
 }
 
@@ -380,4 +468,45 @@ func TestClaimBindingRefusesAMembershipChangeDuringBindingResolution(t *testing.
 	refused := f.accept(t, proposal)
 	require.True(t, refused.Refused)
 	require.Equal(t, ChoreographyRefusalStale, refused.RefusalReason)
+}
+
+// TestClaimBindingPinnedIdentityRefusalIsWrittenAtTheHeadAndLater: in an
+// interpretation run of protocol 5 a proposal whose derived bindings differ
+// is refused with bindings-mismatch and a written refusal, bound to the
+// current head or to an earlier position that nothing it depends on
+// followed; the same proposal delivered again gets the same refusal, and the
+// node is refused for good.
+func TestClaimBindingPinnedIdentityRefusalIsWrittenAtTheHeadAndLater(t *testing.T) {
+	for _, later := range []bool{false, true} {
+		f := newPinnedClaimFixture(t, ChoreographyInputIdentityPinned)
+		f.persist.mu.Lock()
+		f.persist.dependencies = newChoreographyClaimDependencies(ChoreographyDependencyScopedProtocolVersion)
+		for _, event := range f.persist.events {
+			f.persist.dependencies.record(event)
+		}
+		f.persist.mu.Unlock()
+		unrelated := func(identity string) {
+			require.NoError(t, f.persist.persistAtomic(t.Context(), choreographyLedgerMutation{
+				Identity: identity, NewTaskOID: f.graph.root,
+				Event: ChoreographyEvent{Kind: ChoreographyMemberCapacityChanged, Task: choreographyMembershipTaskID,
+					Node: "another-node", TaskOID: f.graph.root}}))
+		}
+		if later {
+			unrelated("unrelated-before")
+		}
+		proposal := f.proposal(t, "pinned-mismatch", "0000000000000000000000000000000000000000000000000000000000000000")
+		refused, err := f.broker.AcceptClaim(t.Context(), proposal)
+		require.NoError(t, err)
+		require.True(t, refused.Refused)
+		require.Equal(t, ChoreographyRefusalBindingsMismatch, refused.RefusalReason)
+		query, err := FormatClaimReceiptQuery(proposal)
+		require.NoError(t, err)
+		_, written := f.persist.refused[query.ProposalDigest]
+		require.True(t, written)
+		require.True(t, f.broker.finallyRefused["peer"])
+		unrelated("unrelated-after")
+		again, err := f.broker.AcceptClaim(t.Context(), proposal)
+		require.NoError(t, err)
+		require.Equal(t, refused, again)
+	}
 }
