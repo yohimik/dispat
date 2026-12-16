@@ -258,7 +258,9 @@ func (w *Worker) Serve(ctx context.Context) string {
 	reason := w.poll(ctx)
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
-		w.refreshSealedCompiledRuns(drainCtx)
+		if err := w.refreshSealedCompiledRuns(drainCtx); err != nil {
+			w.Log.Warn().Err(err).Msg(compiledRetirementRefreshMessage)
+		}
 		if err := w.drainCompiledRuns(drainCtx); err != nil {
 			w.refusal = err
 			w.Log.Error().Err(err).Msg(workerRuntimeDrainErrorMessage)

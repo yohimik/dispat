@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -145,7 +146,7 @@ func reconcileUnstartedReleaseLocksWithGit(ctx context.Context,
 }
 
 func (a *App) reconcilePriorSweep(ctx context.Context,
-	journal *firstRunJournal, identity firstRunIdentity) error {
+	journal *firstRunJournal, identity firstRunIdentity) (err error) {
 	settings := a.cfg.Execution
 	if settings == nil || settings.SecretEnv == retainedRunAbsentValueText {
 		return fmt.Errorf(priorSweepMissingSecretReferenceErrorFormat, identity.Run)
@@ -196,7 +197,9 @@ func (a *App) reconcilePriorSweep(ctx context.Context,
 	if err != nil {
 		return fmt.Errorf(retainedSweepReplanFailureErrorFormat, err)
 	}
-	defer private.close()
+	defer func() {
+		err = errors.Join(err, private.close())
+	}()
 	recomputedSpecs, budgets, err := sweepChoreographySpecs(sweepChoreographySpecOptions{
 		Plan:          private.plan,
 		Covered:       private.covered,

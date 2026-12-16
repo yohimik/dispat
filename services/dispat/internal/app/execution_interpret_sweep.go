@@ -92,7 +92,7 @@ func (a *App) prepareInterpretedSweep(ctx context.Context,
 	result := &interpretedPlan{App: private.app, Plan: private.plan, Tasks: specs,
 		Templates: templates, Packages: policies, SemanticGraphDigest: semanticDigest,
 		OutcomePolicy: outcomes, Sweep: true, IncludeFailedExports: private.onError == OnErrorContinue,
-		Close:    private.close,
+		Close: private.close, Dir: private.inputs.root,
 		Contexts: make(map[string]execution.ChoreographyBindingOutputContext, len(specs))}
 	byTask := make(map[string]execution.ChoreographyTaskSpec, len(specs))
 	for _, spec := range specs {

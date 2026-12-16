@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ const (
 // immutable inputs before trusting the signed terminal feed. An unfinished
 // native effect cannot be resumed by this cleanup path.
 func (a *App) reconcileCompletedRelease(ctx context.Context,
-	journal *firstRunJournal, identity firstRunIdentity) error {
+	journal *firstRunJournal, identity firstRunIdentity) (err error) {
 	settings := a.cfg.Execution
 	if settings == nil || settings.SecretEnv == retainedRunAbsentValueText {
 		return fmt.Errorf(retainedReleaseMissingSecretReferenceErrorFormat, identity.Run)
@@ -106,7 +107,9 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 	if err != nil {
 		return fmt.Errorf(retainedReleaseReplanFailureErrorFormat, err)
 	}
-	defer private.close()
+	defer func() {
+		err = errors.Join(err, private.close())
+	}()
 	recomputedSpecs, err := private.interpretedReleaseSpecs(roster)
 	if err != nil {
 		return fmt.Errorf(retainedReleaseRosterPolicyErrorFormat, err)

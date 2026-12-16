@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
 )
 
@@ -13,6 +14,10 @@ const (
 	compiledRetirementMissingRunError = "execution: sealed compiled run lost its pinned return channel"
 	compiledRetirementNoPendingClaims = 0
 	compiledRetirementNoParkedClaims  = 0
+	compiledRetirementCloseMessage    = "a retired interpretation run's private checkout was not removed"
+	compiledRetirementRefreshMessage  = "sealed runs could not be read before the drain; the drain settles them"
+	compiledRetirementRunLogField     = "run"
+	compiledRetirementDirLogField     = "dir"
 )
 
 // retireSealedCompiledRun reads retained signed Git finality after the
@@ -91,17 +96,32 @@ func (w *Worker) retireSealedCompiledRun(ctx context.Context, run *workerCompile
 	w.returnMu.Unlock()
 	delete(w.compiledRuns, run.binding.Run)
 	run.channel.client.Close()
-	if run.interpreted != nil {
-		if err := run.interpreted.Close(); err != nil {
-			return compiledSelectionProgress, err
-		}
-		run.interpreted = nil
-	}
+	w.closeRetiredInterpretedRun(run)
 	return compiledSelectionProgress, nil
 }
 
-func (w *Worker) refreshSealedCompiledRuns(ctx context.Context) {
-	for _, run := range w.compiledRuns {
-		_, _ = w.retireSealedCompiledRun(ctx, run)
+// closeRetiredInterpretedRun removes a retired run's private checkout. The run
+// has already left this node, so a failure is reported rather than returned:
+// the folder holds no state any run still needs, and the next start of a node
+// with a state folder removes it.
+func (w *Worker) closeRetiredInterpretedRun(run *workerCompiledRun) {
+	if run.interpreted == nil || run.interpreted.Close == nil {
+		return
 	}
+	if err := run.interpreted.Close(); err != nil {
+		w.Log.Warn().Err(err).Str(compiledRetirementRunLogField, run.binding.Run).
+			Str(compiledRetirementDirLogField, run.interpreted.Dir).Msg(compiledRetirementCloseMessage)
+		return
+	}
+	run.interpreted = nil
+}
+
+func (w *Worker) refreshSealedCompiledRuns(ctx context.Context) error {
+	var errs []error
+	for _, run := range w.compiledRuns {
+		if _, err := w.retireSealedCompiledRun(ctx, run); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
 }

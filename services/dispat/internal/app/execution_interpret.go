@@ -37,6 +37,7 @@ type interpretedPlan struct {
 	Sweep                bool
 	IncludeFailedExports bool
 	Close                func() error
+	Dir                  string
 }
 
 func (a *App) interpretedRunPlanner(node string, signer *execution.Signer) execution.PrepareInterpretedRun {
@@ -120,7 +121,7 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 	}
 	return &execution.InterpretedRun{
 		Binding: binding, SemanticGraphDigest: private.SemanticGraphDigest,
-		Tasks: private.Tasks, OutcomePolicy: private.OutcomePolicy, Close: private.Close,
+		Tasks: private.Tasks, OutcomePolicy: private.OutcomePolicy, Close: private.Close, Dir: private.Dir,
 		PrepareReady: func(ctx context.Context, input execution.InterpretedReadyInput) (execution.InterpretedReadyFrame, error) {
 			selected := input.Task
 			template, found := templates[selected.Spec.Task]

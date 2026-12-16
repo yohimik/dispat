@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -71,7 +72,7 @@ func openPeerPlanningEnvironment(ctx context.Context,
 	}
 	defer func() {
 		if err != nil {
-			_ = materialized.close()
+			err = errors.Join(err, materialized.close())
 		}
 	}()
 	root := materialized.repositories[inputs.RootRepository]
@@ -202,7 +203,7 @@ func recomputePeerReleasePlan(ctx context.Context, options peerReleasePlanningOp
 	materialized, private := environment.inputs, environment.app
 	defer func() {
 		if err != nil {
-			_ = materialized.close()
+			err = errors.Join(err, materialized.close())
 		}
 	}()
 	root := materialized.repositories[inputs.RootRepository]

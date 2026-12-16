@@ -52,7 +52,7 @@ func (a *App) prepareInterpretedRelease(ctx context.Context, options execution.I
 		SemanticGraphDigest: private.compiled.Digest(), OutcomePolicy: private.compiled.NewOutcomeEvaluator(),
 		Contexts:        make(map[string]execution.ChoreographyBindingOutputContext, len(specs)),
 		OutcomePackages: make(map[string][]string, len(specs)), InputPackages: make(map[string][]string, len(specs)),
-		Close: private.close}
+		Close: private.close, Dir: private.inputs.root}
 	prepared := make(map[string]*plan.Release)
 	for _, item := range private.compiled.PreparedTaskSpecs() {
 		prepared[item.TaskID] = item.Release

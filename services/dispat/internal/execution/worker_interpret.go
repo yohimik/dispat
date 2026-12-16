@@ -32,6 +32,8 @@ type InterpretedRun struct {
 	// verifies admitted Results before deriving a frame or exported value.
 	PrepareReady func(context.Context, InterpretedReadyInput) (InterpretedReadyFrame, error)
 	Close        func() error
+	// Dir is the private checkout Close removes, named when removal fails.
+	Dir string
 }
 
 // InterpretedReadyFrame is computed from the private pinned plan and verified

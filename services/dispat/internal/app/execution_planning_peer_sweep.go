@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -55,7 +56,7 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 	materialized, private := environment.inputs, environment.app
 	defer func() {
 		if err != nil {
-			_ = materialized.close()
+			err = errors.Join(err, materialized.close())
 		}
 	}()
 	computed, err := private.computePlan(ctx)

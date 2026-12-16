@@ -466,11 +466,11 @@ func (w *Worker) pollCompiledEvents(ctx context.Context, run *workerCompiledRun)
 			ChoreographyRunBinding: run.binding, Node: w.Node,
 			Cursor: run.frontier.Cursor(), MaxEvents: compiledEventPageSize})
 		if err != nil {
-			retired, _ := w.retireSealedCompiledRun(ctx, run)
+			retired, retireErr := w.retireSealedCompiledRun(ctx, run)
 			if retired {
 				return compiledSelectionProgress, nil
 			}
-			return progress, err
+			return progress, errors.Join(err, retireErr)
 		}
 		changed, err := w.applyCompiledEventPage(run, page)
 		if err != nil {
