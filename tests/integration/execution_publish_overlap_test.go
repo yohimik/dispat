@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -215,6 +216,9 @@ const (
 	// lockLossUnreachedExitCode is the exit status of a scripted wait that ran
 	// out, which no outcome this test accepts can contain.
 	lockLossUnreachedExitCode = 9
+	// lockLossWorkerStopGrace is how long an interrupted node is given to end
+	// its Git commands before it is killed.
+	lockLossWorkerStopGrace = 2 * time.Second
 	// lockLossWorkerExitWait bounds the wait for a killed node's exit.
 	lockLossWorkerExitWait = 5 * time.Second
 )
@@ -322,8 +326,14 @@ if [ "$DISPAT_PACKAGE" = app ]; then touch ` + quotedGate + `/app.building; ` + 
 	assert.False(t, rig.repo.IsTagged("app@0.1.0"))
 	assert.False(t, remoteHoldsLock(t, rig.origin), "the lock this run lost is not re-created by it")
 	// The node that ran app's build holds a claim the lost lock can never
-	// settle, and would wait out its report timeout for that settlement;
-	// how it ends is not what this test is about.
+	// settle, and would wait out its report timeout for that settlement; how
+	// it ends is not what this test is about. It is interrupted first, so the
+	// Git commands it runs in its folders have ended before it is killed and
+	// those folders are removed.
+	for _, worker := range workers {
+		worker.proc.Signal(syscall.SIGINT)
+	}
+	time.Sleep(lockLossWorkerStopGrace)
 	for _, worker := range workers {
 		worker.proc.KillForDiagnostic(lockLossWorkerExitWait)
 	}
