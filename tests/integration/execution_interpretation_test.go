@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
 )
 
 const interpretationReleaseWait = 60 * time.Second
@@ -24,6 +25,14 @@ const interpretationInvalidNegativeAttempts = -1
 const interpretationInvalidAboveCeilingAttempts = 65
 const interpretationSecondAttemptLimit = 2
 const interpretationFailedExitCode = 7
+
+// The private planner's last Git call arms the fault, so its ordinal counts
+// only the ledger reads that follow the independent replan. The sixth is the
+// signed feed read inside the first ready-frame preparation.
+const interpretationReadyFrameFaultArm = "*rev-parse*HEAD^{commit}"
+const interpretationReadyFrameFaultPattern = "*fetch*dispat-ledger-*"
+const interpretationReadyFrameFaultOrdinal = 6
+const interpretationSelectionRetryMessage = "a selected task could not be proposed yet"
 
 func interpretationWorkerClaims(t *testing.T, mailbox string) []executionLateJoinLedgerEvent {
 	t.Helper()
@@ -169,6 +178,39 @@ func TestExecutionInterpretationRunsWorkerTaskWithoutOutputs(t *testing.T) {
 	require.NotContains(t, bareGit(t, rig.mailbox, "ls-tree", "-r", "--name-only", completedOID), "outputs/")
 	require.NotEmpty(t, executionSagaSignedTerminalTips(t, rig.mailbox),
 		"a no-output task still retains signed canonical completion")
+}
+
+// A Git read that fails while the only eligible choreographer prepares its
+// interpreted ready frame happens before any proposal or lease exists. The
+// task returns to that node's frontier and completes on a later poll instead
+// of being stranded until the run is abandoned.
+func TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	rig := newExecutionRig(t, func(cfg *models.File) {
+		cfg.Scripts["build"] = models.Script{executionRecordingScript}
+	}, pinPackages(map[string]*models.RunOnly{
+		"core": placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator),
+	}))
+	fault := harness.NewGitFault(t, harness.GitFault{Pattern: interpretationReadyFrameFaultPattern,
+		ArmAfter: interpretationReadyFrameFaultArm, Nth: interpretationReadyFrameFaultOrdinal, Code: 128})
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60, fault.Env()...)
+	result := rig.repo.StartReleaseEnv(rig.env(), "release", "--distribution-mode", "interpretation",
+		"--return-endpoint", rig.returnURL).WaitForDiagnostic(interpretationReleaseWait, func() {
+		t.Logf("signed interpretation ledger: %+v", executionLateJoinLedgerEvents(t, rig.mailbox))
+	})
+	served := worker.stop(t)
+	require.Equal(t, 0, result.Code, "stdout:\n%s\nstderr:\n%s\nchoreographer:\n%s",
+		result.Stdout, result.Stderr, served.Stdout)
+	require.GreaterOrEqual(t, fault.Matches(), interpretationReadyFrameFaultOrdinal)
+	require.Contains(t, served.Stdout+served.Stderr, interpretationSelectionRetryMessage,
+		"the injected read failed inside ready-frame preparation and was retried")
+	require.Equal(t, 1, executionBuildCount(rig, "core"))
+	require.Equal(t, executionNode, rig.nodesByPackage()["core"])
+	require.Equal(t, []string{"core@0.1.0"}, rig.repo.TagList())
+	require.Len(t, interpretationWorkerClaims(t, rig.mailbox), 1,
+		"the failed preparation proposed nothing, so one pickup was accepted")
 }
 
 func TestExecutionInterpretationRetriesSettledFailureWithinTotalAttemptLimit(t *testing.T) {

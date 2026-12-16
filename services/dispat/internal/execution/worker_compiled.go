@@ -58,6 +58,9 @@ type workerCompiledRun struct {
 	retainedFeed    *RetainedChoreographyFeed
 	interpreted     *InterpretedRun
 	claimRefresh    *compiledClaimRefresh
+	// isQuarantined stops selection after this node's independent derivation
+	// disagreed with the signed graph. Events still apply, so the run retires.
+	isQuarantined bool
 }
 
 type workerCompiledClaim struct {
@@ -522,8 +525,8 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 		}
 		progress = progress || settled != compiledClaimUnsettled
 	}
-	if run.claimRefresh != nil || !w.isStateOwned() || len(w.slots) == cap(w.slots) || run.frontier.stopped || run.frontier.sealed ||
-		run.frontier.head == len(run.frontier.ready) {
+	if run.claimRefresh != nil || run.isQuarantined || !w.isStateOwned() || len(w.slots) == cap(w.slots) ||
+		run.frontier.stopped || run.frontier.sealed || run.frontier.head == len(run.frontier.ready) {
 		return progress, nil
 	}
 	if err := w.Seen.Persist(); err != nil {
@@ -541,72 +544,23 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 		if run.pending[selected.Spec.Task] != nil || run.parked[selected.Spec.Task].scope != compiledMissingIdentity {
 			continue
 		}
-		inputsDigest, predecessors, tipOID, err := run.frontier.ReadyClaimInputs(selected.Spec.Task)
+		pending, err := w.prepareCompiledProposal(ctx, run, selected)
 		if err != nil {
-			return progress, err
+			return progress, w.restoreUnproposedSelection(run, selected.Spec.Task, err)
 		}
-		identity := ChoreographyTaskBindings{PredecessorResultOIDs: predecessors,
-			PreparedInputOID: run.frontier.PreparedInputOID(selected.Spec.Task)}
-		frame, err := prepareInterpretedReadyFrame(ctx, interpretedReadyFrameOptions{
-			run: run, selected: selected, inputsDigest: inputsDigest, identity: identity})
+		reservation, err := w.reserveCompiledProposal(ctx, run, selected, pending)
 		if err != nil {
-			return progress, err
+			return progress, w.restoreUnproposedSelection(run, selected.Spec.Task, err)
 		}
-		bindingsDigest, err := DigestChoreographyTaskBindings(identity)
-		if err != nil {
-			return progress, err
-		}
-		intent := NodeSlotIntent{Run: run.binding.Run, Task: selected.Spec.Task,
-			Attempt: selected.Attempt, Weight: selected.Spec.Weight,
-			PickupID: newChoreographyPickupIDForMode(run.bootstrap.Mode)}
-		leaseID := nodeSlotLeaseID(intent)
-		proposal := ChoreographyClaimProposal{ChoreographyRunBinding: run.binding,
-			Task: selected.Spec.Task, Attempt: selected.Attempt, Node: w.Node,
-			PickupID: intent.PickupID,
-			Branch:   selected.Spec.Branch, ExpectedOID: tipOID,
-			ExpectedLedgerOID: run.frontier.Cursor().OID,
-			GraphRootOID:      run.rootOID, MembershipEpochOID: run.membershipEpoch,
-			CapacityAuthorityID: w.Report.AuthorityID,
-			LeaseIntentID:       leaseID, LeaseWeight: selected.Spec.Weight,
-			InputsDigest: inputsDigest, TemplateDigest: selected.Spec.TemplateDigest,
-			Bindings: identity, BindingsDigest: bindingsDigest,
-			ProposalID: returnProposalID(returnProposalIdentity{Kind: choreographyClaimKind,
-				Run: run.binding.Run, Task: selected.Spec.Task, Attempt: selected.Attempt,
-				OID: tipOID + run.frontier.Cursor().OID + leaseID})}
-		if len(w.JoinIdentityKey) != compiledNoJoinKeyBytes {
-			if err := SignChoreographyClaimProposal(&proposal, w.JoinIdentityKey); err != nil {
-				return progress, err
-			}
-		}
-		select {
-		case w.slots <- struct{}{}:
-		default:
-			return progress, run.frontier.ReturnUnproposed(selected.Spec.Task)
-		}
-		placeholder := Assignment{Header: Header{Protocol: ChoreographyProtocolVersion,
-			Kind: selected.Spec.Kind, Run: run.binding.Run,
-			Generation: run.binding.Generation, PlanDigest: run.binding.PlanDigest,
-			Task: selected.Spec.Task, Attempt: selected.Attempt,
-			Node: w.Node, Branch: selected.Spec.Branch},
-			Weight: selected.Spec.Weight, BootstrapOID: run.bootstrapOID,
-			GraphDigest: run.binding.GraphDigest, GraphRootOID: run.rootOID,
-			TemplateDigest: selected.Spec.TemplateDigest}
-		lease, available, err := w.reserveNodeSlot(ctx, placeholder, run.channel, proposal)
-		if err != nil {
-			<-w.slots
-			return progress, err
-		}
-		if !available {
-			<-w.slots
+		if reservation != compiledReservationHeld {
 			if err := run.frontier.ReturnUnproposed(selected.Spec.Task); err != nil {
 				return progress, err
 			}
+			if reservation == compiledReservationSlotsFull {
+				return progress, nil
+			}
 			continue
 		}
-		if lease.ID != proposal.LeaseIntentID {
-			return progress, fmt.Errorf(compiledNoticeIdentityError)
-		}
-		pending := &workerCompiledClaim{proposal: proposal, lease: lease, frame: frame}
 		run.pending[selected.Spec.Task] = pending
 		settled, err := w.settleCompiledClaim(ctx, run, pending)
 		if err != nil {

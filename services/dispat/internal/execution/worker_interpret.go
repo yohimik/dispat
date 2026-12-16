@@ -129,10 +129,10 @@ func verifyInterpretedReadyFrame(options interpretedReadyFrameOptions) error {
 		frame.Assignment.GraphDigest != run.binding.GraphDigest ||
 		frame.Assignment.GraphRootOID != run.rootOID ||
 		frame.Assignment.InputsDigest != inputsDigest {
-		return fmt.Errorf(interpretedReadyFrameMismatchError)
+		return interpretedMismatch{err: fmt.Errorf(interpretedReadyFrameMismatchError)}
 	}
 	if err := VerifyChoreographyAssignmentTemplate(run.templates[selected.Spec.Task], frame.Assignment); err != nil {
-		return fmt.Errorf(interpretedReadyFrameCauseFormat, interpretedReadyFrameMismatchError, err)
+		return interpretedMismatch{err: fmt.Errorf(interpretedReadyFrameCauseFormat, interpretedReadyFrameMismatchError, err)}
 	}
 	digest, err := DigestChoreographyTaskBindings(frame.Bindings)
 	if err != nil {
@@ -143,7 +143,7 @@ func verifyInterpretedReadyFrame(options interpretedReadyFrameOptions) error {
 		!reflect.DeepEqual(frame.Assignment.Inputs, frame.Bindings.Inputs) ||
 		!reflect.DeepEqual(frame.Assignment.Exports, frame.Bindings.Exports) ||
 		!reflect.DeepEqual(frame.Assignment.Env, frame.Bindings.Env) {
-		return fmt.Errorf(interpretedReadyFrameMismatchError)
+		return interpretedMismatch{err: fmt.Errorf(interpretedReadyFrameMismatchError)}
 	}
 	return nil
 }

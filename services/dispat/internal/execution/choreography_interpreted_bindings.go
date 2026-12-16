@@ -25,7 +25,7 @@ const (
 )
 
 func interpretedBindingMismatch(reason string) error {
-	return fmt.Errorf(interpretedBindingMismatchErrorFormat, invalidChoreographyPreparedCarrierError, reason)
+	return interpretedMismatch{err: fmt.Errorf(interpretedBindingMismatchErrorFormat, invalidChoreographyPreparedCarrierError, reason)}
 }
 
 // ChoreographyInterpretedBindingOptions supplies independently planned inputs
