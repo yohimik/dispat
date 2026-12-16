@@ -170,18 +170,23 @@ func TestExecutionPublishHookExcludesOwnerPublicationCommands(t *testing.T) {
 // TestExecutionPublicationCommandChangingAnotherPackageInputIsReported (vector
 // 19a): docs' publication command writes into assets, a provider ui was built
 // against, while ui's command runs. Both commands ran, so both packages are
-// recorded; ui reports the changed input under E234 and the run fails.
+// recorded; ui reports the changed input under E234 and the run fails. app
+// was built against assets too: docs' command writes only once app's build
+// has ended, so app's own check finds the change and app is withheld.
 func TestExecutionPublicationCommandChangingAnotherPackageInputIsReported(t *testing.T) {
 	gate := t.TempDir()
 	quoted := harness.ShQuote(gate)
 	rig := newPublishOverlapRig(t, func(repo *harness.Repo) string {
 		return timedPublish(repo, `case "$DISPAT_PACKAGE" in
   ui) touch `+quoted+`/ui.started
-      i=0; while [ ! -f `+quoted+`/docs.wrote ]; do [ $i -lt 600 ] || exit 7; sleep 0.05; i=$((i+1)); done ;;
-  docs) i=0; while [ ! -f `+quoted+`/ui.started ]; do [ $i -lt 600 ] || exit 7; sleep 0.05; i=$((i+1)); done
+      `+lockLossWait("[ -f "+quoted+"/docs.wrote ]")+` ;;
+  docs) `+lockLossWait("[ -f "+quoted+"/ui.started ] && [ -f "+quoted+"/app.built ]")+`
       printf 'written by docs publish\n' >> ../assets/main.txt
       touch `+quoted+`/docs.wrote ;;
 esac`)
+	}, func(cfg *models.File) {
+		cfg.Scripts["build"] = models.Script{executionRecordingScript + `
+if [ "$DISPAT_PACKAGE" = app ]; then touch ` + quoted + `/app.built; fi`}
 	})
 	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
 
