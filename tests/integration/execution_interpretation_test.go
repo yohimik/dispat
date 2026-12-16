@@ -6,6 +6,8 @@ package integration
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -39,6 +41,14 @@ const interpretationReadyFrameFaultPattern = "*rev-parse [0-9a-f]*^{commit}"
 const interpretationReadyFrameFaultOrdinal = 1
 const interpretationSelectionRetryMessage = "a selected task could not be proposed yet"
 const interpretationMaterializedMessage = `"message":"pinned inputs materialized"`
+
+// interpretationPeerMaterializedWait bounds the wait for an idle peer to read
+// its notice and materialize the run's pinned inputs, polled every
+// interpretationPeerMaterializedPoll.
+const (
+	interpretationPeerMaterializedWait = 60 * time.Second
+	interpretationPeerMaterializedPoll = 50 * time.Millisecond
+)
 const interpretationMaterializationsPerRun = 1
 
 func interpretationWorkerClaims(t *testing.T, mailbox string) []executionLateJoinLedgerEvent {
@@ -232,6 +242,12 @@ func TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure(t *test
 // materializing and planning the same bytes a second time, while the peer
 // still derives the plan from its own private checkout. A release and a
 // command sweep take the same path.
+//
+// The peer has no task of the release (core is pinned to the first node), so
+// nothing else keeps the run open until the peer reads its notice: core's
+// build waits for a gate the test opens once the peer has logged its
+// materialization, bounded, and the peer is then asserted to have
+// materialized exactly once.
 func TestExecutionInterpretationFirstNodeMaterializesOncePerRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
@@ -247,9 +263,14 @@ func TestExecutionInterpretationFirstNodeMaterializesOncePerRun(t *testing.T) {
 		{name: "sweep", args: []string{"run", "tests", "--since", "all"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			gate := filepath.Join(t.TempDir(), "peer.materialized")
+			build := executionRecordingScript
+			if test.isPeerPlanning {
+				build += "\n" + lockLossWait("[ -f "+harness.ShQuote(gate)+" ]")
+			}
 			rig := newExecutionRig(t, func(cfg *models.File) {
 				cfg.LogLevel = "debug"
-				cfg.Scripts["build"] = models.Script{executionRecordingScript}
+				cfg.Scripts["build"] = models.Script{build}
 				cfg.Scripts["tests"] = models.Script{executionRecordingScript}
 			}, pinPackages(map[string]*models.RunOnly{
 				"core": placedOn(models.RunOnlyOrchestrator, models.RunOnlyOrchestrator),
@@ -257,7 +278,16 @@ func TestExecutionInterpretationFirstNodeMaterializesOncePerRun(t *testing.T) {
 			worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60)
 			args := append(slices.Clone(test.args), "--distribution-mode", "interpretation",
 				"--return-endpoint", rig.returnURL, "--root", rig.repo.Root)
-			result := rig.repo.StartCommandEnv(rig.env(), args...).WaitForDiagnostic(interpretationReleaseWait, func() {
+			started := rig.repo.StartCommandEnv(rig.env(), args...)
+			if test.isPeerPlanning {
+				require.Eventually(t, func() bool {
+					stdout, stderr := worker.proc.CapturedOutput()
+					return strings.Contains(stdout+stderr, interpretationMaterializedMessage)
+				}, interpretationPeerMaterializedWait, interpretationPeerMaterializedPoll,
+					"the peer never materialized the pinned inputs of the run it was admitted to")
+				require.NoError(t, os.WriteFile(gate, nil, 0o600))
+			}
+			result := started.WaitForDiagnostic(interpretationReleaseWait, func() {
 				t.Logf("signed interpretation ledger: %+v", executionLateJoinLedgerEvents(t, rig.mailbox))
 			})
 			served := worker.stop(t)
