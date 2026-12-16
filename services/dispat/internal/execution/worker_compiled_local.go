@@ -151,42 +151,7 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 	isInstalled = true
 	w.slots = make(chan struct{}, max(w.Report.Capacity, compiledLocalMinimumSlots))
 	defer func() {
-		settled := make(chan struct{})
-		go func() {
-			w.running.Wait()
-			w.closeReturnChannels()
-			close(settled)
-		}()
-		isFinished := false
-		select {
-		case <-settled:
-			isFinished = true
-		case <-time.After(max(taskReportTimeout, w.TransferTimeout)):
-			w.Log.Error().Msg(compiledLocalPickerSettlementTimeoutError)
-			if runErr == nil {
-				runErr = fmt.Errorf(compiledLocalPickerSettlementTimeoutError)
-			}
-		}
-		if isFinished && run.interpreted != nil {
-			queryCtx, stopQuery := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
-			held, heldErr := w.NodeSlots.Held(queryCtx)
-			stopQuery()
-			if heldErr != nil {
-				runErr = errors.Join(runErr, heldErr)
-			} else {
-				isCloseAllowed := true
-				for _, lease := range held {
-					if lease.Intent.Run == run.binding.Run {
-						isCloseAllowed = false
-						break
-					}
-				}
-				if isCloseAllowed {
-					runErr = errors.Join(runErr, run.interpreted.Close())
-					run.interpreted = nil
-				}
-			}
-		}
+		runErr = errors.Join(runErr, w.finishCompiledLocalRun(run, max(taskReportTimeout, w.TransferTimeout)))
 	}()
 	ticker := time.NewTicker(minimumPollInterval)
 	defer ticker.Stop()
@@ -240,4 +205,29 @@ func (w *Worker) pollCompiledLocalWithdrawals(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// finishCompiledLocalRun waits, up to bound, for accepted local tasks to
+// report, then removes the private interpretation checkout. Only the stopped
+// picker's selection reads that checkout, and a first node keeps no folder a
+// later start would sweep, so it goes on every exit path, held leases or not.
+func (w *Worker) finishCompiledLocalRun(run *workerCompiledRun, bound time.Duration) error {
+	settled := make(chan struct{})
+	go func() {
+		w.running.Wait()
+		w.closeReturnChannels()
+		close(settled)
+	}()
+	var err error
+	select {
+	case <-settled:
+	case <-time.After(bound):
+		w.Log.Error().Msg(compiledLocalPickerSettlementTimeoutError)
+		err = fmt.Errorf(compiledLocalPickerSettlementTimeoutError)
+	}
+	if run.interpreted != nil {
+		err = errors.Join(err, run.interpreted.Close())
+		run.interpreted = nil
+	}
+	return err
 }

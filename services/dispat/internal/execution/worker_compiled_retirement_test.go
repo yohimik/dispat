@@ -6,8 +6,10 @@ package execution
 import (
 	"bytes"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -72,4 +74,47 @@ func TestSealedRunRefreshReturnsRetirementFailures(t *testing.T) {
 	fixture.worker.returnChannels = map[string]*workerReturnChannel{}
 	err := fixture.worker.refreshSealedCompiledRuns(t.Context())
 	require.ErrorContains(t, err, compiledRetirementMissingRunError)
+}
+
+// Retirement proves the run holds no lease, so checkouts that earlier
+// processes left for the same run go with the run's own.
+func TestRetiredInterpretedRunRemovesEarlierCheckoutsOfTheSameRun(t *testing.T) {
+	fixture := newCompiledRefreshFixture(t)
+	fixture.worker.StateDir = t.TempDir()
+	root := filepath.Join(fixture.worker.StateDir, interpretationWorkDir)
+	earlier := filepath.Join(root, formatInterpretationCheckoutPrefix(fixture.run.binding.Run)+"earlier")
+	other := filepath.Join(root, formatInterpretationCheckoutPrefix("another-run")+"live")
+	for _, dir := range []string{earlier, other} {
+		require.NoError(t, os.MkdirAll(dir, 0o700))
+	}
+	closed := 0
+	fixture.run.interpreted = &InterpretedRun{Close: func() error { closed++; return nil }}
+	fixture.run.frontier.sealed = true
+	fixture.worker.compiledRuns = map[string]*workerCompiledRun{fixture.run.binding.Run: fixture.run}
+	fixture.worker.returnChannels = map[string]*workerReturnChannel{fixture.run.binding.Run: fixture.run.channel}
+	retired, err := fixture.worker.retireSealedCompiledRun(t.Context(), fixture.run)
+	require.NoError(t, err)
+	require.True(t, retired)
+	require.Equal(t, 1, closed)
+	require.NoDirExists(t, earlier)
+	require.DirExists(t, other)
+}
+
+// The first node keeps no state folder a later start would sweep, so its
+// picker removes the checkout even when a task is still unsettled at the
+// stop bound and its lease is still held.
+func TestFirstNodePickerRemovesInterpretationCheckoutAfterSettlementTimeout(t *testing.T) {
+	fixture := newCompiledRefreshFixture(t)
+	_, acquired, err := fixture.worker.NodeSlots.TryReserve(t.Context(), NodeSlotIntent{
+		Run: fixture.run.binding.Run, Task: "api:build", Attempt: 1, Weight: 1})
+	require.NoError(t, err)
+	require.True(t, acquired)
+	closed := 0
+	fixture.run.interpreted = &InterpretedRun{Close: func() error { closed++; return nil }}
+	fixture.worker.running.Add(1)
+	defer fixture.worker.running.Done()
+	err = fixture.worker.finishCompiledLocalRun(fixture.run, time.Millisecond)
+	require.ErrorContains(t, err, compiledLocalPickerSettlementTimeoutError)
+	require.Equal(t, 1, closed)
+	require.Nil(t, fixture.run.interpreted)
 }

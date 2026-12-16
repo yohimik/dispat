@@ -80,8 +80,14 @@ dispat choreographer --config dispat.choreographer.yaml
 Set the directory used for the object cache, task checkouts, and completed-task records. The default is
 `dispat/worker` under the user cache directory.
 
-Each node gets `<state-dir>/<node name>/`, containing `cache/`, `seen.json`, and `worker.lock`. The state can be
+Each node gets `<state-dir>/<node name>/`, containing `cache/`, `seen.json`, and `worker.lock`, and in interpretation
+mode `interpretation/`. The state can be
 recreated, so a container may start with an empty volume; it will need to fetch the objects again.
+
+**Interpretation checkouts.** In `interpretation` mode the node plans each run again from a private checkout of the
+pinned inputs, under `<state-dir>/<node name>/interpretation/`. It removes the checkout when the run retires. On
+startup, after reading its held node slots, it removes every checkout an earlier process left for a run that holds no
+slot. A checkout it cannot remove is reported as a warning.
 
 **Cache cleanup.** On startup, the worker removes coordination branches left in the cache by an earlier process.
 Git's automatic maintenance is disabled there. After one idle minute with no claimed or running tasks, the worker

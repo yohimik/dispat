@@ -165,7 +165,11 @@ func interpretedPlanningOptions(options execution.InterpretedRunOptions) peerRel
 	for _, source := range options.Bootstrap.PinnedInputs.Repositories {
 		sources[source.Name] = options.ObjectStoreDir
 	}
-	return peerReleasePlanningOptions{Inputs: options.Bootstrap.PinnedInputs,
+	planning := peerReleasePlanningOptions{Inputs: options.Bootstrap.PinnedInputs,
 		Binding: options.Bootstrap.ChoreographyRunBinding, SourceDirs: sources,
 		SemanticGraphDigest: options.Carrier.SemanticGraphDigest}
+	if options.CheckoutDir != pinnedPlanningAbsentText {
+		planning.CheckoutDir, planning.CheckoutPattern = options.CheckoutDir, options.FormatCheckoutPattern()
+	}
+	return planning
 }

@@ -31,13 +31,24 @@ type planningMaterializationOptions struct {
 	rootRepository string
 	maxObjectBytes int64
 	sinceAnchor    *execution.PinnedSinceAnchor
+	// parentDir and pattern place the private workspace; empty values select
+	// the system temporary folder and the default name.
+	parentDir string
+	pattern   string
+}
+
+func (o planningMaterializationOptions) resolvePattern() string {
+	if o.pattern == pinnedPlanningAbsentText {
+		return pinnedPlanningWorkspaceDirectoryPattern
+	}
+	return o.pattern
 }
 
 func materializePlanningInputs(ctx context.Context, options planningMaterializationOptions) (_ *planningMaterialization, err error) {
 	if len(options.repositories) == pinnedPlanningEmptyEntryCount {
 		return nil, fmt.Errorf(pinnedPlanningRepositoriesAbsentErrorText)
 	}
-	root, err := os.MkdirTemp(pinnedPlanningAbsentText, pinnedPlanningWorkspaceDirectoryPattern)
+	root, err := os.MkdirTemp(options.parentDir, options.resolvePattern())
 	if err != nil {
 		return nil, fmt.Errorf(pinnedPlanningWorkspaceCreationErrorFormat, err)
 	}

@@ -64,6 +64,9 @@ type InterpretedRunOptions struct {
 	Roster         ChoreographyRuntimeRoster
 	ObjectStoreDir string
 	Carrier        ChoreographyGraphCarrier
+	// CheckoutDir holds the private checkout. Empty selects the system
+	// temporary folder, for a process that removes it on every exit path.
+	CheckoutDir string
 }
 
 type PrepareInterpretedRun func(context.Context, InterpretedRunOptions) (*InterpretedRun, error)

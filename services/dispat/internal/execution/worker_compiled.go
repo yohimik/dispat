@@ -242,10 +242,14 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 		if w.PrepareInterpretedRun == nil {
 			return compiledNoSelectionProgress, fmt.Errorf(interpretedRunMissingCallbackError)
 		}
+		checkoutDir, err := w.resolveInterpretationCheckoutDir()
+		if err != nil {
+			return compiledNoSelectionProgress, err
+		}
 		interpreted, err = w.PrepareInterpretedRun(ctx, InterpretedRunOptions{
 			Bootstrap: bootstrap, BootstrapOID: notice.BootstrapOID,
 			GraphRootOID: rootOID, Roster: roster,
-			ObjectStoreDir: mailbox.ObjectStoreDir(), Carrier: carrier})
+			ObjectStoreDir: mailbox.ObjectStoreDir(), Carrier: carrier, CheckoutDir: checkoutDir})
 		if err != nil {
 			return compiledNoSelectionProgress, err
 		}

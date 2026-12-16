@@ -254,3 +254,45 @@ func TestPinnedFleetPlanKeepsRepositoryIdentityAndOriginalExecutionPaths(t *test
 	require.Equal(t, control, a.plannedOptions.Root)
 	require.Equal(t, canonicalSource, a.plannedOptions.Repositories["source"].Root)
 }
+
+// A choreographer keeps its private interpretation checkout under its own
+// state folder, named after the run, so a later start can remove what a
+// stopped process left. Without a folder the system temporary folder is used.
+func TestPinnedPlanningMaterializationUsesTheNodeCheckoutFolder(t *testing.T) {
+	root := t.TempDir()
+	fixtureGit(t, root, "init", "-q")
+	fixtureGit(t, root, "config", "user.name", "Test")
+	fixtureGit(t, root, "config", "user.email", "test@example.com")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "input"), []byte("data\n"), 0o644))
+	fixtureGit(t, root, "add", "input")
+	fixtureGit(t, root, "commit", "-qm", "fix(core): baseline")
+	head := recordGit(t, root, "rev-parse", "HEAD")
+	git := &gitx.LocalGitx{Dir: root, Log: zerolog.Nop()}
+	pinned, err := execution.CapturePinnedRunSources(t.Context(), execution.PinnedSourceCaptureOptions{
+		Sources:        []execution.Source{{Path: ".", Dir: root, Head: head}},
+		OpenRepository: func(string) *gitx.LocalGitx { return git }, Store: git, Log: zerolog.Nop(),
+	})
+	require.NoError(t, err)
+	defer pinned.Close()
+	checkoutDir := t.TempDir()
+	run := execution.InterpretedRunOptions{CheckoutDir: checkoutDir}
+	run.Bootstrap.Run = "run-1"
+	planning := interpretedPlanningOptions(run)
+	require.Equal(t, checkoutDir, planning.CheckoutDir)
+	materialized, err := materializePlanningInputs(t.Context(), planningMaterializationOptions{
+		repositories: pinned.Repositories, sourceDirs: map[string]string{"": root},
+		parentDir: planning.CheckoutDir, pattern: planning.CheckoutPattern,
+	})
+	require.NoError(t, err)
+	canonicalDir, err := filepath.EvalSymlinks(checkoutDir)
+	require.NoError(t, err)
+	require.Equal(t, canonicalDir, filepath.Dir(materialized.root))
+	require.True(t, strings.HasPrefix(filepath.Base(materialized.root),
+		strings.TrimSuffix(run.FormatCheckoutPattern(), "*")))
+	require.NoError(t, materialized.close())
+	require.NoDirExists(t, materialized.root)
+
+	temporary := interpretedPlanningOptions(execution.InterpretedRunOptions{})
+	require.Empty(t, temporary.CheckoutDir)
+	require.Empty(t, temporary.CheckoutPattern)
+}

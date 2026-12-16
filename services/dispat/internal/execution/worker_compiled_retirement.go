@@ -114,6 +114,7 @@ func (w *Worker) closeRetiredInterpretedRun(run *workerCompiledRun) {
 		return
 	}
 	run.interpreted = nil
+	w.removeRetiredInterpretationCheckouts(run.binding.Run)
 }
 
 func (w *Worker) refreshSealedCompiledRuns(ctx context.Context) error {

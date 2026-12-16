@@ -243,6 +243,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 			w.Log.Warn().Err(err).Msg(workerRuntimeRecoverSlotsMessage)
 		} else {
 			cleanTaskDirectory = len(held) == workerRuntimeNoActiveWork
+			w.removeOrphanInterpretationCheckouts(held)
 		}
 		stopRecover()
 	}

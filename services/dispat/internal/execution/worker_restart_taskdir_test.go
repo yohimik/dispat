@@ -76,3 +76,38 @@ func TestWorkerRestartKeepsUnsettledTaskCheckout(t *testing.T) {
 		})
 	}
 }
+
+// A choreographer that stopped with held leases leaves its private
+// interpretation checkouts under its state folder. The next start removes
+// every checkout whose run holds no recovered lease, and only after the node
+// slots were read, so a run that is still live keeps its folder.
+func TestWorkerRestartRemovesOrphanInterpretationCheckouts(t *testing.T) {
+	authorityRoot := t.TempDir()
+	require.NoError(t, os.Chmod(authorityRoot, workerRestartTaskDirMode))
+	authority, err := OpenNodeSlotAuthority(authorityRoot, workerRestartTaskDirNode,
+		workerRestartTaskDirCapacity)
+	require.NoError(t, err)
+	_, acquired, err := authority.TryReserve(t.Context(), NodeSlotIntent{
+		Run: workerRestartTaskDirRun, Task: workerRestartTaskDirTask,
+		Attempt: workerRestartTaskDirAttempt, Weight: workerRestartTaskDirCapacity})
+	require.NoError(t, err)
+	require.True(t, acquired)
+	worker, mailbox := newWorkerFixture(t, "", ChainTip{}, nil)
+	mailbox.heads = nil
+	worker.NodeSlots = authority
+	worker.Report.Capacity = workerRestartTaskDirCapacity
+	worker.IdleTimeout = workerRestartTaskDirIdle
+	root := filepath.Join(worker.StateDir, interpretationWorkDir)
+	live := filepath.Join(root, formatInterpretationCheckoutPrefix(workerRestartTaskDirRun)+"1")
+	orphan := filepath.Join(root, formatInterpretationCheckoutPrefix("finished-run")+"2")
+	unrelated := filepath.Join(root, "kept-by-the-operator")
+	for _, dir := range []string{live, orphan, unrelated} {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "repository"), workerRestartTaskDirMode))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), workerRestartTaskDirBound)
+	defer cancel()
+	worker.Serve(ctx)
+	require.DirExists(t, live, "a run that still holds a lease keeps its checkout")
+	require.NoDirExists(t, orphan, "a checkout no held lease names is removed at start")
+	require.DirExists(t, unrelated, "only checkouts this node names are removed")
+}

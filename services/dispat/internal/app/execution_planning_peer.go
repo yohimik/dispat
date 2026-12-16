@@ -45,6 +45,8 @@ type peerReleasePlanningOptions struct {
 	SourceDirs          map[string]string
 	MaxPackBytes        int64
 	Log                 zerolog.Logger
+	CheckoutDir         string
+	CheckoutPattern     string
 }
 
 type peerPlanningEnvironment struct {
@@ -66,6 +68,7 @@ func openPeerPlanningEnvironment(ctx context.Context,
 		repositories: inputs.Repositories, sourceDirs: options.SourceDirs,
 		refs: inputs.NativeRefs, rootRepository: inputs.RootRepository,
 		maxObjectBytes: options.MaxPackBytes, sinceAnchor: inputs.SinceAnchor,
+		parentDir: options.CheckoutDir, pattern: options.CheckoutPattern,
 	})
 	if err != nil {
 		return nil, err
