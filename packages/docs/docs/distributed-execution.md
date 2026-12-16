@@ -575,6 +575,35 @@ A slot becomes available again only after a result, an acknowledged withdrawal, 
 offer can no longer be claimed. Writing cancellation under an exact lease supplies that
 proof without a worker acknowledgement. Silence alone does not: the task may still be running.
 
+### A node keeps capacity after a killed run
+
+A node that was stopped while it held a task keeps that slot charged after it restarts. Each node records its slots
+under the user configuration folder, by node name: `$XDG_CONFIG_HOME/dispat/node-state` or
+`~/.config/dispat/node-state` on Linux, and `~/Library/Application Support/dispat/node-state` on macOS. A slot is
+released only when the node reads the task's signed outcome. A missing process, a timeout or a deleted branch does not
+prove that the task's script stopped, so none of them frees it.
+
+At start the node warns `unsettled node slots retain capacity until signed Git finality is readable`. While the slot
+stays held, every pass that finds ready work it cannot take warns again with `claim not proposed: recovered node
+capacity is still held by an unsettled task of an earlier run`. The line names the held run in `heldRun`, its task in
+`heldTask` and the coordination repository that decides it in `heldRunMailbox`.
+
+To free the slot, settle the held run:
+
+1. If `heldRunMailbox` still exists, run the same command again from the checkout that started the held run, with the
+   same signing secret and the node serving. The orchestrator reconciles its earlier run before it starts the new
+   one, and the node releases the slot when it reads the signed outcome.
+2. If that repository is gone, nothing can settle the task. Check that no `dispat choreographer` for that node name is
+   running and that no process of the held task's script is still alive on the host. Then stop the node and remove
+   that node's folder under `node-state`. The folder whose `slots.json` names the node is the one to remove:
+
+```sh
+grep -l '"node":"build-a"' ~/.config/dispat/node-state/*/slots.json
+```
+
+Removing a node's slot folder discards its record of every task it held. Do it only for a node with no live work.
+Several nodes that share one account need distinct names, or they share one set of slots.
+
 ### An uncertain publication
 
 Publication runs on the orchestrator. If its command returns an uncertain result, a transport task receipt cannot

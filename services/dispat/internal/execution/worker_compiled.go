@@ -543,6 +543,7 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 		return progress, err
 	}
 	limit := len(run.frontier.ready) - run.frontier.head
+	heldCapacityWarned := compiledClaimHeldCapacityNotWarned
 	for tried := compiledFirstSelectionIndex; tried < limit && len(w.slots) < cap(w.slots); tried++ {
 		selected, found, err := run.frontier.SelectReady()
 		if err != nil {
@@ -563,6 +564,9 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 			return progress, w.restoreUnproposedSelection(run, selected.Spec.Task, err)
 		}
 		if reservation != compiledReservationHeld {
+			if reservation == compiledReservationUnavailable {
+				heldCapacityWarned = w.warnHeldNodeCapacity(ctx, heldCapacityWarned)
+			}
 			if err := run.frontier.ReturnUnproposed(selected.Spec.Task); err != nil {
 				return progress, err
 			}
