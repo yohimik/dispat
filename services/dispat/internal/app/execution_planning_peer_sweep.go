@@ -71,14 +71,15 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 		return nil, err
 	}
 	if digest != options.Binding.PlanDigest {
-		return nil, fmt.Errorf(pinnedPlanningPeerSweepPlanMismatchErrorText)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
+			pinnedPlanningPeerSweepPlanMismatchErrorText, digest, options.Binding.PlanDigest))
 	}
 	_, policy, err := private.marshalPinnedDocuments(selection)
 	if err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(policy, inputs.Options) {
-		return nil, fmt.Errorf(pinnedPlanningPeerSweepPolicyMismatchErrorText)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerSweepPolicyMismatchErrorText))
 	}
 	if !private.scriptDefinedAnywhere(selection.Script) {
 		return nil, fmt.Errorf(pinnedPlanningSweepScriptUndefinedErrorFormat, selection.Script)
@@ -99,7 +100,7 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 	selected := slices.Clone(covered)
 	slices.Sort(selected)
 	if !slices.Equal(selected, selection.Covered) {
-		return nil, fmt.Errorf(pinnedPlanningPeerSweepCoverageMismatchErrorText)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerSweepCoverageMismatchErrorText))
 	}
 	work := &scriptWork{app: private, pl: computed, name: selection.Script, runtime: selection.Runtime,
 		covered: coveredReleases(computed, covered)}
@@ -122,7 +123,8 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 		return nil, err
 	}
 	if graphDigest != options.SemanticGraphDigest {
-		return nil, fmt.Errorf(pinnedPlanningPeerSweepGraphMismatchErrorText)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
+			pinnedPlanningPeerSweepGraphMismatchErrorText, graphDigest, options.SemanticGraphDigest))
 	}
 	return &peerSweepPlan{app: private, inputs: materialized, plan: computed,
 		covered: covered, tasks: tasks, name: selection.Script, onError: selection.OnError}, nil

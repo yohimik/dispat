@@ -171,23 +171,23 @@ func verifyInterpretedRun(bootstrap RunBootstrap, carrier ChoreographyGraphCarri
 		interpreted.Binding != bootstrap.ChoreographyRunBinding ||
 		interpreted.SemanticGraphDigest != carrier.SemanticGraphDigest ||
 		len(interpreted.Tasks) != len(carrier.Tasks) {
-		return fmt.Errorf(interpretedRunMismatchError)
+		return interpretedMismatch{err: fmt.Errorf(interpretedRunMismatchError)}
 	}
 	byTask := make(map[string]ChoreographyTaskSpec, len(interpreted.Tasks))
 	for _, task := range interpreted.Tasks {
 		if task.Task == interpretedRunAbsentIdentity || byTask[task.Task].Task != interpretedRunAbsentIdentity {
-			return fmt.Errorf(interpretedRunMismatchError)
+			return interpretedMismatch{err: fmt.Errorf(interpretedRunMismatchError)}
 		}
 		byTask[task.Task] = interpretedTaskPolicy(task)
 	}
 	for _, signed := range carrier.Tasks {
 		derived, found := byTask[signed.Task]
 		if !found || !reflect.DeepEqual(derived, interpretedTaskPolicy(signed)) {
-			return fmt.Errorf(interpretedRunMismatchError)
+			return interpretedMismatch{err: fmt.Errorf(interpretedRunMismatchError)}
 		}
 	}
 	if len(carrier.PackagePolicies) != interpretedRunNoPackagePolicies && interpreted.OutcomePolicy == nil {
-		return fmt.Errorf(interpretedRunMismatchError)
+		return interpretedMismatch{err: fmt.Errorf(interpretedRunMismatchError)}
 	}
 	return nil
 }

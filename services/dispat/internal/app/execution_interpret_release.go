@@ -46,7 +46,7 @@ func buildInterpretedReleasePlan(private *peerReleasePlan,
 	settings, policy := private.app.cfg.Execution, options.Bootstrap.JoinPolicy
 	if settings.ResolveMaxAttempts() != policy.MaxAttempts ||
 		settings.RetryAfterUncertainAttempt != policy.RetryAfterUncertainAttempt {
-		return nil, fmt.Errorf(interpretedRetryPolicyMismatchError)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(interpretedRetryPolicyMismatchError))
 	}
 	specs, err := private.interpretedReleaseSpecs(options.Roster)
 	if err != nil {

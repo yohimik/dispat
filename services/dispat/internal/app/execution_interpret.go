@@ -177,16 +177,16 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 		return nil, err
 	}
 	if bootstrap.Mode != interpretedModeName {
-		return nil, fmt.Errorf(interpretedGraphMismatchError)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(interpretedGraphMismatchError))
 	}
 	if digest != binding.GraphDigest {
-		return nil, fmt.Errorf(interpretedGraphDigestMismatchErrorFormat, interpretedGraphMismatchError,
-			binding.Run, digest, binding.GraphDigest, execution.CodeConfiguration)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(interpretedGraphDigestMismatchErrorFormat,
+			interpretedGraphMismatchError, binding.Run, digest, binding.GraphDigest, execution.CodeConfiguration))
 	}
 	if err := verifyRetainedChoreographyPolicy(retainedChoreographyPolicyOptions{
 		RecomputedTasks: private.Tasks, SignedTasks: run.Carrier.Tasks,
 		RecomputedPackages: private.Packages, SignedPackages: run.Carrier.PackagePolicies}); err != nil {
-		return nil, err
+		return nil, execution.NewInterpretedMismatch(err)
 	}
 	limits := formatTransferLimits(private.App.cfg.Execution)
 	store := &gitx.LocalGitx{Dir: run.ObjectStoreDir, Log: a.log}

@@ -203,6 +203,9 @@ type Worker struct {
 	// compiledUnavailable retains an exact drain proposal when this admitted
 	// node cannot read the complete signed graph before any task claim.
 	compiledUnavailable map[string]*workerCompiledUnavailable
+	// mismatchedRuns are runs whose signed graph this node's own plan does
+	// not reproduce; their notices are not opened again.
+	mismatchedRuns map[string]compiledMismatchedRun
 	// Set by the app only when it can independently reconstruct pinned plans.
 	// A verified bootstrap mode, never local config, selects this callback.
 	PrepareInterpretedRun PrepareInterpretedRun

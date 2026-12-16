@@ -170,6 +170,9 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 		notice.AssignmentOID != compiledMissingIdentity || notice.Run == compiledMissingIdentity {
 		return compiledNoSelectionProgress, fmt.Errorf(compiledNoticeIdentityError)
 	}
+	if handled, err := w.skipMismatchedRun(notice); handled {
+		return compiledNoSelectionProgress, err
+	}
 	if prior := w.compiledRuns[notice.Run]; prior != nil {
 		if prior.bootstrapOID != notice.BootstrapOID || prior.rootOID != notice.GraphRootOID ||
 			prior.binding.Generation != notice.Generation || prior.binding.PlanDigest != notice.PlanDigest {
@@ -258,11 +261,12 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 			Bootstrap: bootstrap, BootstrapOID: notice.BootstrapOID,
 			GraphRootOID: rootOID, Roster: roster,
 			ObjectStoreDir: mailbox.ObjectStoreDir(), Carrier: carrier, CheckoutDir: checkoutDir})
-		if err != nil {
-			return compiledNoSelectionProgress, err
+		if err == nil {
+			err = verifyInterpretedRun(bootstrap, carrier, interpreted)
 		}
-		if err := verifyInterpretedRun(bootstrap, carrier, interpreted); err != nil {
-			return compiledNoSelectionProgress, err
+		if err != nil {
+			return compiledNoSelectionProgress, w.quarantineMismatchedRun(compiledRunOpening{
+				Notice: notice, Head: head.Name, Carrier: carrier, Interpreted: interpreted}, err)
 		}
 	}
 	allowed, authorized := bootstrap.JoinPolicy.AuthorizedNode(w.Node)

@@ -65,6 +65,7 @@ const (
 	pinnedPlanningPeerIdentityIncompleteErrorText                = "execution: incomplete peer planning identity"
 	pinnedPlanningPeerInputIncompleteErrorText                   = "execution: incomplete peer planning input"
 	pinnedPlanningPeerPlanMismatchErrorText                      = "execution: peer semantic plan differs from the signed run"
+	pinnedPlanningPeerDigestMismatchErrorFormat                  = "%s: derived digest %s, the signed run names %s"
 	pinnedPlanningPeerPolicyMismatchErrorText                    = "execution: peer planning policy differs from captured input"
 	pinnedPlanningPeerSweepCoverageMismatchErrorText             = "execution: peer sweep coverage differs from the signed run"
 	pinnedPlanningPeerSweepGraphMismatchErrorText                = "execution: peer sweep graph differs from the signed run"

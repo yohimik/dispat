@@ -63,7 +63,7 @@ func buildInterpretedSweepPlan(private *peerSweepPlan,
 	settings, policy := private.app.cfg.Execution, options.Bootstrap.JoinPolicy
 	if settings.ResolveMaxAttempts() != policy.MaxAttempts ||
 		settings.RetryAfterUncertainAttempt != policy.RetryAfterUncertainAttempt {
-		return nil, fmt.Errorf(interpretedRetryPolicyMismatchError)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(interpretedRetryPolicyMismatchError))
 	}
 	specs, err := private.interpretedSweepSpecs(options.Roster)
 	if err != nil {
@@ -102,8 +102,12 @@ func buildInterpretedSweepPlan(private *peerSweepPlan,
 	}
 	semanticDigest, err := execution.DigestSweepTasks(options.Bootstrap.PlanDigest,
 		private.name, private.tasks)
-	if err != nil || semanticDigest != options.Carrier.SemanticGraphDigest {
-		return nil, fmt.Errorf(pinnedPlanningPeerSweepGraphMismatchErrorText)
+	if err != nil {
+		return nil, err
+	}
+	if semanticDigest != options.Carrier.SemanticGraphDigest {
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
+			pinnedPlanningPeerSweepGraphMismatchErrorText, semanticDigest, options.Carrier.SemanticGraphDigest))
 	}
 	frozen := freezeChoreographySweepPlan(private.plan)
 	result := &interpretedPlan{App: private.app, Plan: private.plan, Tasks: specs,

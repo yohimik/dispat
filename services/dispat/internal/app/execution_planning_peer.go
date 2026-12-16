@@ -228,14 +228,15 @@ func recomputePeerReleasePlan(ctx context.Context, options peerReleasePlanningOp
 		return nil, err
 	}
 	if digest != options.Binding.PlanDigest {
-		return nil, fmt.Errorf(pinnedPlanningPeerPlanMismatchErrorText)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
+			pinnedPlanningPeerPlanMismatchErrorText, digest, options.Binding.PlanDigest))
 	}
 	selectionBytes, policyBytes, err := private.pinnedReleaseDocuments(selected)
 	if err != nil {
 		return nil, err
 	}
 	if !bytes.Equal(selectionBytes, inputs.Selection) || !bytes.Equal(policyBytes, inputs.Options) {
-		return nil, fmt.Errorf(pinnedPlanningPeerPolicyMismatchErrorText)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerPolicyMismatchErrorText))
 	}
 	compiled, err := (&release.Executor{PublishGroup: publishByRepository,
 		PublishLanes: private.resolvePublishLanes(nil)}).CompileTaskGraph(computed)
@@ -250,7 +251,8 @@ func recomputePeerReleasePlan(ctx context.Context, options peerReleasePlanningOp
 		return nil, err
 	}
 	if compiled.Digest() != options.SemanticGraphDigest {
-		return nil, fmt.Errorf(pinnedPlanningPeerGraphMismatchErrorText)
+		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
+			pinnedPlanningPeerGraphMismatchErrorText, compiled.Digest(), options.SemanticGraphDigest))
 	}
 	return &peerReleasePlan{app: private, inputs: materialized, plan: computed, compiled: compiled}, nil
 }

@@ -211,4 +211,5 @@ func (w *Worker) forgetVanishedNotices(branches []string) {
 			delete(w.compiledUnavailable, run)
 		}
 	}
+	w.forgetVanishedMismatchedRuns(branches)
 }

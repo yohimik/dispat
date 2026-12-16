@@ -9,6 +9,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
@@ -58,9 +59,48 @@ func TestWorkerReturnsPrivatePlannerCloseFailureBeforeInstallingRun(t *testing.T
 	worker.PrepareInterpretedRun = func(context.Context, InterpretedRunOptions) (*InterpretedRun, error) {
 		return &InterpretedRun{Close: func() error { return closeErr }}, nil
 	}
+	logs := &lockedBuffer{}
+	worker.Log = zerolog.New(logs)
 	_, err := worker.handleCompiledNotice(t.Context(), head, notice)
-	require.ErrorContains(t, err, interpretedRunMismatchError)
 	require.ErrorIs(t, err, closeErr)
+	require.Contains(t, logs.buf.String(), interpretedRunMismatchError,
+		"the plan mismatch is reported once in the log; the close failure is returned")
 	require.Empty(t, worker.compiledRuns)
 	require.Empty(t, worker.returnChannels)
+}
+
+// TestInterpretedRunMismatchAtOpenIsNotReplannedOnEveryPoll: a node whose own
+// plan of a run does not reproduce the signed graph reports it once, with the
+// run and the digests, and does not materialize and plan the same pinned
+// inputs again on every later poll of the same notice. Once the notice is gone
+// the run is forgotten.
+func TestInterpretedRunMismatchAtOpenIsNotReplannedOnEveryPoll(t *testing.T) {
+	worker, head, notice := newWorkerCompiledChannelTestNotice(t, bootstrapInterpretationModeName)
+	logs := &lockedBuffer{}
+	worker.Log = zerolog.New(logs)
+	plans := 0
+	worker.PrepareInterpretedRun = func(context.Context, InterpretedRunOptions) (*InterpretedRun, error) {
+		plans++
+		return nil, NewInterpretedMismatch(errors.New("run derived graph digest aaaa, the signed bootstrap names bbbb"))
+	}
+	for range 3 {
+		progress, err := worker.handleCompiledNotice(t.Context(), head, notice)
+		require.NoError(t, err)
+		require.False(t, progress)
+	}
+	require.Equal(t, 1, plans, "the immutable pinned inputs are planned once per run, not once per poll")
+	reports := logs.lines(t, compiledMismatchQuarantineMessage)
+	require.Len(t, reports, 1)
+	require.Equal(t, notice.Run, reports[0][ChoreographyRunLogField])
+	require.Contains(t, reports[0]["error"], "aaaa")
+	require.Contains(t, reports[0]["error"], "bbbb")
+	require.NotEmpty(t, reports[0][compiledMismatchSignedGraphLogField])
+	require.Equal(t, "error", reports[0]["level"])
+	require.Empty(t, worker.compiledRuns)
+	require.Empty(t, worker.returnChannels)
+
+	worker.forgetVanishedNotices([]string{head.Name})
+	_, err := worker.handleCompiledNotice(t.Context(), head, notice)
+	require.NoError(t, err)
+	require.Equal(t, 2, plans, "a forgotten run is opened again if its notice reappears")
 }
