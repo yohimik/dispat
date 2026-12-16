@@ -289,16 +289,47 @@ scripts:
   # Nx and Lerna record unsupported for the release cell.
   #
   # The narrow cell is the wide fixture with a root budget of three below its
-  # sixteen tasks. A distributed `dispat run` in that shape can stall today,
-  # so the campaign does not list it yet. Uncomment its line once that is
-  # fixed and every later campaign records it, a stall as a failed trial.
+  # sixteen tasks: the shape in which a distributed `dispat run` used to
+  # stall. It is listed for dispat alone, because it asks a question of
+  # dispat's scheduler that Nx's and Lerna's fixed split never meets, and a
+  # stall shows as a timed-out trial that fails the campaign.
   mode-cells: |
     for cell in wide chain release; do
       for tool in changesets nx lerna dispat; do
         echo "$cell $tool"
       done
     done
-    # echo "narrow dispat"
+    echo "narrow dispat"
+  # The identity record a candidate campaign keeps beside its records: the
+  # source revision, the workflow run and attempt, and the binary's identity
+  # and SHA-256, so the evidence names the exact bytes it measured. Outside a
+  # workflow the run fields read `local`.
+  candidate-record: |
+    set -eu
+    : "${EXPERIMENTS_DISPAT_ARTIFACT:?EXPERIMENTS_DISPAT_ARTIFACT is required}"
+    : "${EXPERIMENTS_DISPAT_ID:?EXPERIMENTS_DISPAT_ID is required}"
+    jq -n --arg source "${GITHUB_SHA:-$(git rev-parse HEAD)}" \
+      --arg run "${GITHUB_RUN_ID:-local}" --arg attempt "${GITHUB_RUN_ATTEMPT:-local}" \
+      --arg binary "$(sha256sum "$EXPERIMENTS_DISPAT_ARTIFACT" | cut -d ' ' -f1)" \
+      --arg identity "$EXPERIMENTS_DISPAT_ID" --arg platform "${EXPERIMENTS_DISPAT_PLATFORM:-linux/amd64}" \
+      '{sourceRevision:$source,runId:$run,runAttempt:$attempt,binarySha256:$binary,binaryIdentity:$identity,platform:$platform}'
+  # The mode campaign on a candidate binary, the form both workflows run: the
+  # identity record, the cell list and the image description go to
+  # EXPERIMENTS_EVIDENCE before and after the campaign, whatever it ends with,
+  # and the campaign's exit status is this script's, so a failed dispat mode
+  # cell fails the lane that runs it.
+  candidate-modes: |
+    set -eu
+    : "${EXPERIMENTS_EVIDENCE:?EXPERIMENTS_EVIDENCE is required}"
+    mkdir -p "$EXPERIMENTS_EVIDENCE"
+    dispat exec candidate-record --for pkg:experiments --in pkg:experiments > "$EXPERIMENTS_EVIDENCE/experiment-candidate.json"
+    dispat exec mode-cells --for pkg:experiments --in pkg:experiments > "$EXPERIMENTS_EVIDENCE/experiment-mode-cells.txt"
+    rc=0
+    dispat exec mode-experiments --for pkg:experiments --in pkg:experiments || rc=$?
+    if ! docker image inspect dispat-experiments-modes > "$EXPERIMENTS_EVIDENCE/experiment-image.json"; then
+      echo "the mode experiments image was not built; no image description is kept" >&2
+    fi
+    exit "$rc"
   # One mode cell. Its console goes to a log beside the records.
   mode-cell: |
     set -eu

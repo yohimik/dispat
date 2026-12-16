@@ -31,6 +31,7 @@ experiment_cache_valid "$work" image-a "$expected" && { echo 'failed dispat acce
 printf '{"passed":true}\n' > "$work/orphan-dispat/verdict.json"
 
 make_cell modes-wide-dispat-0123 false
+make_cell modes-narrow-dispat-0123 false
 make_cell llvm-smoke-hybrid-dispat-0123-r1 false
 experiment_cache_valid "$work" image-a "$expected" || { echo 'another campaign voided the reuse' >&2; exit 1; }
 

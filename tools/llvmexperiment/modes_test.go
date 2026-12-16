@@ -318,8 +318,8 @@ func TestCountGitProcessesNamesSubcommands(t *testing.T) {
 }
 
 // The campaign's enumeration is a script in the harness configuration; it
-// must name only catalogued cells and tools, and keep the narrow cell one
-// uncommented line away from running.
+// must name only catalogued cells and tools, and run the narrow cell, the
+// shape that used to stall, for dispat.
 func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join("..", "..", "tests", "experiments", "dispat.yaml"))
 	if err != nil {
@@ -332,9 +332,6 @@ func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 		t.Fatal(err)
 	}
 	script := configuration.Scripts["mode-cells"]
-	if strings.Count(script, `# echo "narrow dispat"`) != 1 {
-		t.Fatal("the narrow cell must stay one commented line in the mode campaign")
-	}
 	output, err := exec.Command("sh", "-c", script).Output()
 	if err != nil {
 		t.Fatal(err)
@@ -356,6 +353,9 @@ func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 				t.Errorf("the mode campaign leaves out %s %s", cell, tool)
 			}
 		}
+	}
+	if !seen[narrowCellName+" "+dispatTool] {
+		t.Errorf("the mode campaign leaves out %s %s", narrowCellName, dispatTool)
 	}
 	image, err := os.ReadFile(filepath.Join("..", "..", "tests", "experiments", "Dockerfile.modes"))
 	if err != nil || !strings.Contains(string(image), `ENTRYPOINT ["llvmexperiment", "modes"]`) {

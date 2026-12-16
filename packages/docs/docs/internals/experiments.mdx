@@ -345,10 +345,15 @@ receives. No cell shows interpretation or hybrid faster than compilation, and no
 | `wide` | 16 independent packages, each build held 250 ms; two executors with one slot each; root budget 16 | dispat in all three modes; Nx and Lerna `manual-split`, eight packages per executor; Changesets `unsupported` |
 | `chain` | 12 packages in a chain, each build held 100 ms; root budget 12 | dispat in all three modes; Nx and Lerna `serial`, the whole chain on one executor in dependency order; Changesets `unsupported` |
 | `release` | a 6-package chain release; each build waits for its provider's publication (`isBuildWaitingPublish`); every package has a first-only sign step; builds and publications held 100 ms; the publication writes a file | dispat in all three modes; Nx, Lerna and Changesets `unsupported`: none has a distributed release executor that gates a consumer's build on its provider's publication |
+| `narrow` | `wide` with a root budget of 3, below its 16 tasks: the shape in which a distributed `dispat run` used to stall | dispat in all three modes; a stall is a timed-out trial and fails the cell |
 
 A dispat cell runs its three modes in one container, three repetitions each, interleaved and in rotated order. Every
 repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
 median with its range and sample count. A failed or timed-out repetition has no duration and counts as a trial.
+
+Before publication, the release workflow runs these cells on the checkout's own binary in a lane of its own, beside
+the test lanes and the release experiments, and a failed dispat cell blocks the release. The tests workflow runs them
+in a job beside its test lanes when a change reaches dispat, the harness or the experiments package.
 
 - **Window**: from before the executors start until the coordinator, or every comparison executor, has exited and every
   held task has left its record. Executor shutdown is outside it.

@@ -337,9 +337,9 @@ commits and configuration, and each process gets its own `XDG_CONFIG_HOME`, so n
 Each repetition has a limit of its own (`--run-timeout`, two minutes); a repetition that reaches it is a `timeout`
 trial with no duration.
 
-The narrow cell is the shape in which a distributed `dispat run` can stall today: a root budget below the task count.
-The `mode-cells` script lists it as one commented line. Uncomment that line once the stall is fixed, and every later
-campaign records the cell, a stall as a failed trial.
+The narrow cell is the shape in which a distributed `dispat run` used to stall: a root budget below the task count.
+The campaign runs it for dispat alone, since Nx's and Lerna's fixed split never meets a root budget. A stall shows as
+a `timeout` trial and fails the campaign.
 
 Each repetition keeps its evidence in `runs/<mode>-r<n>/`: the coordinator's and executors' logs with the harness's
 receive time in seconds before each line, `records.jsonl`, `window.json`, the origin's refs before and after,
@@ -393,6 +393,12 @@ fails the campaign after every cell is recorded; a failed Nx or Lerna cell is a 
 experiments' cache ignores the `llvm-`, `linux-kernel-` and `modes-` folders, which every release measures again. The
 release experiments' sweep clears the whole results folder, so run the mode cells after it when both are wanted in one
 folder.
+
+`candidate-modes` is the campaign on an unpublished candidate, the form both workflows run. It takes the candidate
+variables below and `EXPERIMENTS_EVIDENCE`, a folder for the identity record (`candidate-record`), the cell list and
+the image description, which it writes whatever the campaign ends with, and it exits with the campaign's status. The
+release runs it in the `modes` lane of its test matrix, beside the release experiments' lane, and the tests workflow in
+the `mode-experiments` job; a failed dispat mode cell fails either, and in the release it blocks publication.
 
 ### The catch-up
 
