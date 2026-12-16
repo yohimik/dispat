@@ -1202,11 +1202,12 @@ These cases repeat conformance vectors of CCME §28.8 in the interpretation and 
 | `TestExecutionModeWithdrawalBeatsLateResult` | Vector 50 in interpretation and in hybrid, on the compiled fixture: the peer's finished Result is held while the first node signs Cancel; the late Result cannot win, the peer acknowledges, its immutable outcome branch remains, the build is not offered again, nothing is published and the lock is released. |
 | `TestExecutionModeTaskTimeoutCancelsAndSettlesAttempts` | Vector 51 in interpretation and in hybrid, on the compiled fixture: with three total attempts and uncertain-attempt retry asserted, every attempt that outlives its task deadline gets Cancel and exact Ack before the next, the task gets one failed decision with E227, no other command runs twice, nothing is published and the lock is given back. |
 
-#### Node capacity kept by a killed run
+#### Held node capacity and the overlap setting without choreographers
 
 | Test | Claim proven |
 |------|--------------|
 | `TestExecutionKilledNodeNamesHeldCapacityUntilItsSlotFolderIsRemoved` | A node killed during its build restarts with that slot still charged and logs the unsettled-slot warning. With the held run's mailbox gone, a later release's ready work gets no claim and the node warns that recovered capacity is held, naming `heldRun`, `heldTask`, `heldRunMailbox` and a `verify` hint. After the node's slot folder under `node-state` is removed, as the distributed execution guide's second recovery says, the next release builds and tags the package on that node. |
+| `TestExecutionOverlapSettingIsANoOpWithoutChoreographers` | With `execution.overlapPublications` on and no workers, the §28.7 workspace releases locally: the run logs that the setting has no effect without choreographers, starts no distributed run, publishes and tags every package once, and still publishes `app` after both of its providers. |
 
 ### Goal 62: the stages a flow orders and defines (`flow_stages_test.go`, `flow_local_isolation_test.go`)
 
