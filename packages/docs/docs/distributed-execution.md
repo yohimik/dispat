@@ -366,6 +366,32 @@ Ready work waits for a compatible free slot. A still-inert worker-only task with
 the admission deadline ends with a signed no-claim outcome. That outcome is distinct from a command result, and
 unrelated ready work continues while the task waits.
 
+### Input identity in interpretation
+
+In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state when the task is first
+proposed: it snapshots its checkout, signs a preparation event and refuses that first proposal, and the node proposes
+again. In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source
+state from the source snapshots the run pinned before planning, which the signed bootstrap names. No preparation event
+is signed, and a node proposes each task once. Each claim carries a digest of the complete inputs the node derived:
+source snapshots, provider results, exported values and environment. The orchestrator derives the same inputs from
+the same signed data and refuses a claim whose digest differs, before the claim is recorded. Both sides then log
+`claim refused: derived task bindings differ` with code `E227`, and the node proposes nothing more in that run.
+
+A sweep has no first-node-only task, so an interpretation sweep always uses the pinned snapshots. A release with a
+version, sign, lock-file or publish step keeps the preparation event, because those steps change the orchestrator's
+checkout during the run. A file you edit in the checkout during an interpretation sweep does not reach its tasks:
+they build the bytes the plan was computed from.
+
+A node that plans a run and does not reproduce the signed graph logs `the run is quarantined on this node: its own
+plan differs from the signed graph` once, with the run and both digests, and takes no task in that run. It does not
+plan the run again on later polls.
+
+Interpretation runs sign protocol 4 in their bootstrap; compilation and hybrid runs sign 3, as before. A choreographer
+of an earlier dispat reads a protocol 4 run as unreadable and never answers its preflight, so the orchestrator refuses
+the run with `E225`: `choreographer <node> does not implement interpretation coordination protocol 4`. Upgrade every
+node before you run interpretation. A run started by an earlier dispat keeps the protocol its bootstrap names when a
+newer dispat resumes it; a run started by this dispat cannot be resumed by an earlier one.
+
 ## Build outputs as inputs
 
 Build products are usually ignored by Git, so another machine cannot get them from a source checkout. Declare the
@@ -771,9 +797,9 @@ authority, data integrity and cleanup problems.
 
 | Code   | Category                    | Means                                                                            |
 |--------|-----------------------------|----------------------------------------------------------------------------------|
-| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a capacity that is not one, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root |
+| `E225` | `execution-configuration`   | a configuration no distributed run could be executed under: an unknown role, a capacity that is not one, a malformed or credential-carrying endpoint, a duplicated node name, a missing signing secret, a lock bypass beside workers, `commit.verify: false` beside workers on a release, a link with no endpoint whose release remote's push URL carries credentials or is not a Git remote a mailbox can use, a worker with no endpoint started outside a checkout whose release remote a mailbox can be, an unsatisfiable `buildPlatforms`, a worker publish placement (including scalar `runOnly: choreographer`), a worker build with no worker links, a node that failed preflight, overlapping `buildOutputs`, or a `runOutputs` root that is or holds a package folder or overlaps a build output root, a choreographer that does not implement interpretation coordination protocol 4, or a node whose own plan of an interpretation run differs from the signed graph |
 | `E226` | `execution-authority`       | work refused because of who asked: a release or a distributed sweep initiated on a worker or under a task's authority, a `--choreographer` link stated there, a claim that is not authentically this run's, or a write the task's authority does not extend to |
-| `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes; it fails one prerequisite and blocks that prerequisite's consumers |
+| `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes; it fails one prerequisite and blocks that prerequisite's consumers. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
 | `E234` | `io-integrity`              | with `overlapPublications`, a build input of a published package changed while its publish command ran beside another; the package is published and recorded, and the run fails |
 | `E229` | `transport-cleanup`         | transport state the run could not leave in a safe place: an attempt that had to be fenced, or owned refs whose survival leaves an effect unresolved |
 | `W244` | `transport-cleanup`         | the harmless half of the same subject: refs a completed run could not safely delete, and writes a build made outside what it declared. A run that is otherwise clean still exits `0`; inspect a retained ref before deleting it |

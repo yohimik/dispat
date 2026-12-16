@@ -82,8 +82,9 @@ different bytes fail the run with `E227` and neither file is merged. Without wor
 task runs in this checkout, as it always has.
 
 `--distribution-mode=compilation` is the default. In `interpretation`, each admitted node independently derives
-the same pinned plan and graph before proposing a ready task; the first node still validates exact claims and
-receives results. In `hybrid`, a sweep has no first-only effect segment, so every task is a compiled command and the sweep runs as it does
+the same pinned plan and graph before proposing a ready task, and takes each task's source state from the snapshots the
+run pinned before planning; the first node signs no preparation event, still validates exact claims, and refuses a
+claim whose derived inputs differ from its own (`E227`). In `hybrid`, a sweep has no first-only effect segment, so every task is a compiled command and the sweep runs as it does
 in compilation. A sweep does not acquire a release lock or publish release artifacts.
 
 ## Choosing the packages

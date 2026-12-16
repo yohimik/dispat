@@ -55,7 +55,8 @@ configuration or logs. The shared message secret alone cannot authorize a late j
 
 A worker configuration does not need a separate release policy. The signed graph binds task identity, exact
 inputs and, in every mode, each executable task's command-template digest. An interpretation peer recomputes the
-templates and verifies them; in hybrid the graph carries no command bytes for first-only tasks, which only the
+templates and verifies them, and in a graph with no first-node-only task it derives each task's source state from the
+run's pinned snapshots and sends a digest of its derived inputs with each claim; in hybrid the graph carries no command bytes for first-only tasks, which only the
 orchestrator runs. The worker verifies the graph and each eligible task before
 claiming. When `execution.endpoint` is set,
 the worker can start outside a Git checkout. The orchestrator advertises its HTTPS return URL and exact
