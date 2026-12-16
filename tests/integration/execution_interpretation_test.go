@@ -251,7 +251,11 @@ func TestExecutionInterpretationFirstNodeMaterializesOncePerRun(t *testing.T) {
 				t.Logf("signed interpretation ledger: %+v", executionLateJoinLedgerEvents(t, rig.mailbox))
 			})
 			served := worker.stop(t)
-			require.Equal(t, 0, result.Code, "stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
+			// A failure keeps every process's whole log: the first node's
+			// exit alone has not been enough to tell why a loaded run failed.
+			require.Equal(t, 0, result.Code, "first node stdout:\n%s\nfirst node stderr:\n%s\n"+
+				"choreographer stdout:\n%s\nchoreographer stderr:\n%s",
+				result.Stdout, result.Stderr, served.Stdout, served.Stderr)
 			require.Equal(t, 1, executionBuildCount(rig, "core"))
 			require.NotEqual(t, executionNode, rig.nodesByPackage()["core"], "the first node's picker ran the task")
 			require.Equal(t, interpretationMaterializationsPerRun,
