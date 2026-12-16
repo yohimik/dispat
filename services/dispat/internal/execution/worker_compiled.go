@@ -61,6 +61,9 @@ type workerCompiledRun struct {
 	// disagreed with the signed graph. Events still apply, so the run retires.
 	isQuarantined   bool
 	isFeedReachable bool
+	// readyFrames keeps the ready frames this node derived for pinned tasks
+	// whose derivation cannot change within the run (see readyFrameMemo).
+	readyFrames readyFrameMemo
 }
 
 type workerCompiledClaim struct {

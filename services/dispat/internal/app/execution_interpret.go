@@ -217,6 +217,7 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 	return &execution.InterpretedRun{
 		Binding: binding, SemanticGraphDigest: private.SemanticGraphDigest,
 		Tasks: private.Tasks, OutcomePolicy: private.OutcomePolicy, Close: private.Close, Dir: private.Dir,
+		IsReadyFrameReusable: private.Sweep,
 		PrepareReady: func(ctx context.Context, input execution.InterpretedReadyInput) (execution.InterpretedReadyFrame, error) {
 			selected := input.Task
 			template, found := templates[selected.Spec.Task]

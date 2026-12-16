@@ -113,7 +113,7 @@ func (m *fakeMailbox) Forget() { m.forgotten++ }
 
 // newWorkerFixture is one node with one branch in its mailbox, ready to be
 // ticked once.
-func newWorkerFixture(t *testing.T, branch string, tip ChainTip, message any) (*Worker, *fakeMailbox) {
+func newWorkerFixture(t testing.TB, branch string, tip ChainTip, message any) (*Worker, *fakeMailbox) {
 	t.Helper()
 	document, err := json.Marshal(message)
 	require.NoError(t, err)

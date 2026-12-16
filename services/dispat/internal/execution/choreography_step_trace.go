@@ -21,6 +21,7 @@ const (
 	ReadyFrameStepBindings                  = "bindings resolved"
 	ReadyFrameStepTemplate                  = "template bound"
 	ReadyFrameStepTotal                     = "ready frame prepared"
+	readyFrameStepReused                    = "ready frame reused"
 	readyFrameStepCarrierRead               = "prepared carrier read"
 	readyFrameStepSnapshotParents           = "snapshot parents checked"
 	readyFrameStepBindingImport             = "binding inputs imported"

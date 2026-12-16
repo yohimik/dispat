@@ -32,7 +32,11 @@ type InterpretedRun struct {
 	// direct predecessor order; virtual gates have no signed event. The app
 	// verifies admitted Results before deriving a frame or exported value.
 	PrepareReady func(context.Context, InterpretedReadyInput) (InterpretedReadyFrame, error)
-	Close        func() error
+	// IsReadyFrameReusable says that a pinned task's ready frame is fully
+	// determined by its task, attempt and signed predecessor finality, so a
+	// frame derived once may be proposed again after a stale refusal.
+	IsReadyFrameReusable bool
+	Close                func() error
 	// Dir is the private checkout Close removes, named when removal fails.
 	Dir string
 }
@@ -104,6 +108,15 @@ func prepareInterpretedReadyFrame(ctx context.Context,
 		return nil, nil
 	}
 	started := time.Now()
+	key, isReusable := formatReadyFrameKey(options)
+	if remembered, found := options.run.readyFrames.find(key, isReusable); found {
+		options.frame = remembered
+		if err := verifyInterpretedReadyFrame(options); err != nil {
+			return nil, err
+		}
+		options.trace.Finish(readyFrameStepReused, started)
+		return &remembered, nil
+	}
 	prepared, err := options.run.interpreted.PrepareReady(ctx, InterpretedReadyInput{
 		Task: options.selected, Predecessors: interpretedPredecessors(options.run.frontier, options.selected),
 		InputsDigest: options.inputsDigest, PredecessorResultOIDs: options.identity.PredecessorResultOIDs,
@@ -115,6 +128,7 @@ func prepareInterpretedReadyFrame(ctx context.Context,
 	if err := verifyInterpretedReadyFrame(options); err != nil {
 		return nil, err
 	}
+	options.run.readyFrames.remember(key, isReusable, prepared)
 	options.trace.Finish(ReadyFrameStepTotal, started)
 	return &prepared, nil
 }

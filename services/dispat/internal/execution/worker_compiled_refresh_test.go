@@ -26,7 +26,7 @@ func newCompiledRefreshFixture(t *testing.T) *compiledRefreshFixture {
 	return newCompiledRefreshFixtureForRun(t, "run-1")
 }
 
-func newCompiledRefreshFixtureForRun(t *testing.T, runID string) *compiledRefreshFixture {
+func newCompiledRefreshFixtureForRun(t testing.TB, runID string) *compiledRefreshFixture {
 	t.Helper()
 	binding := testReturnBinding()
 	binding.Run = runID
@@ -73,7 +73,7 @@ func newCompiledRefreshFixtureForRun(t *testing.T, runID string) *compiledRefres
 	return fixture
 }
 
-func (fixture *compiledRefreshFixture) refusal(t *testing.T, proposal ChoreographyClaimProposal, reason string) ChoreographyReceipt {
+func (fixture *compiledRefreshFixture) refusal(t testing.TB, proposal ChoreographyClaimProposal, reason string) ChoreographyReceipt {
 	t.Helper()
 	query, err := FormatClaimReceiptQuery(proposal)
 	require.NoError(t, err)
