@@ -1400,3 +1400,35 @@ Implementation status of the dispat release candidate built on this date, record
 Measurements on this candidate (two one-slot nodes, zero-length tasks) found interpretation no slower than
 compilation in wall time at 16 and 64 tasks within the noise of the shared machine, and faster at 2 tasks; its
 first pickup stays later because every node plans. That is implementation evidence, not a speed guarantee.
+
+## 2026-12-16: Claims refused only when something they depend on changed
+
+Section 28.3 refused every claim proposal whose expected ledger epoch was not the current head, so any ledger write
+between a node's read of the feed and its proposal fenced it: another node's claim of another task, an unrelated
+terminal, or a preparation event for another task. Measured on the dispat engine with two one-slot nodes and sixteen
+independent tasks, a node needed 2.25 to 2.44 proposals per accepted claim, 20 to 23 refusals per run, all of them
+stale refusals of a task the same node then claimed; with four nodes about 40 of 53 refusals were of that kind, and a
+command sweep needed about 2.6 proposals per accepted claim at 64 packages and 2.4 at 512. Each refusal cost a round
+trip of 30 to 40 ms and about 29 Git processes on the first node, serialized there.
+
+Section 28.3 now names a claim's dependencies: every signed event that names its task, every membership event that
+names its node, and every run-level event. The orchestrator may admit a proposal bound to an earlier position of the
+run that no dependency event follows. It validates the proposal against the current state as before, charges capacity
+and budget one admission at a time, and compare-and-swaps on the current head, so two such admissions are the same
+claims the earlier rule would admit after the node refreshed its feed; a refusal at a later position is written to
+the ledger, because no later movement fences it, and a position from before the orchestrator's last start is refused,
+so a proposal an earlier process refused by the old rule is not admitted after a restart. The rule must be signed in
+the bootstrap, because every reader that verifies a ledger under the earlier rule rejects a claim whose bound position
+is not its event's parent. Vector 56 is added. The optional WolframScript checks gained a finite model of the rule
+with nine deliberately broken variants, among them the rule inverted; the same model in Python, kept with the checks'
+results outside the repository, counts the same states.
+
+Alternatives rejected: relaxing the replay check without a bootstrap signal, which lets a node of an older release
+join and then fail only when it retires the run; keeping the earlier rule and the measured refusals; and enabling the
+rule only when every node reports the orchestrator's build string, which development builds share and which covers
+neither a late joiner nor a later reconciliation of the run.
+
+Implementation status of the dispat engine on this date: every mode signs bootstrap protocol 5, which carries this
+rule and, in interpretation, protocol 4's pinned input identity; a choreographer, late joiner or later reconciliation
+by a release that does not implement protocol 5 refuses the run before effects. A run signed with protocol 3 or 4 is
+still read, retired and reconciled with the earlier rule.
