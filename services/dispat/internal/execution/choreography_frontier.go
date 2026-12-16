@@ -261,6 +261,21 @@ func (f *ChoreographyFrontier) isOpenEligible(task *choreographyFrontierTask) bo
 	return task.state != frontierTerminal && !task.spec.ExecutorOwned && f.isEligible(task.spec)
 }
 
+// requeueNext makes a task the next selection candidate. It is how a task
+// this node proposed, and the first node refused as not ready while it
+// signed the task's prepared inputs, comes back once those inputs are signed:
+// the node's next proposal is that same task, now claimable, instead of the
+// next unprepared one. Appending it to the tail made every node walk its whole
+// frontier, one refused proposal per poll, before its first claim.
+func (f *ChoreographyFrontier) requeueNext(name string) {
+	if f.head > frontierInitialReadyHead {
+		f.head--
+		f.ready[f.head] = name
+		return
+	}
+	f.ready = slices.Insert(f.ready, f.head, name)
+}
+
 // markTerminal records a task's logical finality and keeps the open count.
 func (f *ChoreographyFrontier) markTerminal(task *choreographyFrontierTask) {
 	if f.isOpenEligible(task) {
@@ -700,7 +715,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			if task.refusedNotReady && !task.spec.ExecutorOwned {
 				task.refusedNotReady = frontierNotReadyCleared
 				task.state = frontierReady
-				f.ready = append(f.ready, event.Task)
+				f.requeueNext(event.Task)
 			}
 		case ChoreographyAssignmentOffered:
 			if task.spec.LocalAuthority || task.state != frontierReady ||
@@ -739,7 +754,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 					task.refusedNotReady = frontierNotReadyCleared
 					task.preparedSinceSelection = frontierFrameNotPrepared
 					task.state = frontierReady
-					f.ready = append(f.ready, event.Task)
+					f.requeueNext(event.Task)
 				} else {
 					task.refusedNotReady = frontierNotReadyRefused
 				}
