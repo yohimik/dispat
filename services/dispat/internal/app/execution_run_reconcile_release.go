@@ -116,6 +116,9 @@ func (a *App) reconcileCompletedRelease(ctx context.Context,
 	}
 	applyChoreographyRetrySafety(recomputedSpecs, bootstrap.JoinPolicy.RetryAfterUncertainAttempt)
 	applyChoreographyAttemptLimit(recomputedSpecs, bootstrap.JoinPolicy)
+	if err := bindSignedInputIdentity(bootstrap, recomputedSpecs); err != nil {
+		return err
+	}
 	if bootstrap.Mode == hybridModeName {
 		if err := execution.BindChoreographyHybridPolicy(execution.ChoreographyLogicalGraphInventory{
 			Binding: binding, SemanticGraphDigest: retained.Carrier.SemanticGraphDigest, Tasks: recomputedSpecs,

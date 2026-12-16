@@ -582,6 +582,7 @@ type choreographyPreparedBindingResolution struct {
 	TaskID         string
 	State          ChoreographyVerifiedBindingState
 	TemplateDigest string
+	IsPinned       bool
 	Prepare        func() (ChoreographyTaskBindings, error)
 }
 
@@ -598,6 +599,9 @@ func (c *Coordinator) resolvePreparedChoreographyBindings(ctx context.Context,
 		PlanDigest: c.PlanDigest, GraphDigest: c.GraphDigest}
 	trace := NewClaimBindingStepTrace(c.Log, c.Run, taskID)
 	started := time.Now()
+	if options.IsPinned {
+		return c.resolvePinnedChoreographyBindings(options, trace, started)
+	}
 	if state.PreparedInputOID != choreographyBindingMissingOID {
 		carrier, err := c.canonicalMailbox.ReadChoreographyPreparedCarrier(ctx,
 			state.PreparedInputOID, c.Limits.MaxManifestBytes)
@@ -642,20 +646,62 @@ type ChoreographyBindingResolution struct {
 	Request        release.StageRequest
 	State          ChoreographyVerifiedBindingState
 	TemplateDigest string
+	// IsPinned selects the pinned input identity of §28.3: the source
+	// snapshots come from the signed bootstrap, and no capture or prepared
+	// carrier is written.
+	IsPinned bool
+}
+
+// resolvePinnedChoreographyBindings binds a pinned-input task without a
+// capture or a prepared carrier. A prepared identity in the signed state
+// would mean the ledger holds a preparation event this graph never allows.
+func (c *Coordinator) resolvePinnedChoreographyBindings(options choreographyPreparedBindingResolution,
+	trace ChoreographyStepTrace, started time.Time) (ChoreographyTaskBindings, error) {
+	if options.State.PreparedInputOID != choreographyBindingMissingOID {
+		return ChoreographyTaskBindings{}, fmt.Errorf(pinnedBindingPreparedIdentityErrorText)
+	}
+	bindings, err := options.Prepare()
+	if err != nil {
+		return ChoreographyTaskBindings{}, err
+	}
+	if !slices.Equal(bindings.PredecessorResultOIDs, options.State.PredecessorTaskOIDs) ||
+		bindings.PreparedInputOID != choreographyBindingMissingOID {
+		return ChoreographyTaskBindings{}, fmt.Errorf(invalidChoreographyPreparedCarrierError)
+	}
+	trace.Finish(claimBindingStepPinned, started)
+	return bindings, nil
+}
+
+// resolveSourceInputs is a task's source identity: the pinned snapshots of
+// its input closure, or a fresh capture of the first node's checkout.
+func (c *Coordinator) resolveSourceInputs(ctx context.Context, sources []Source,
+	isPinned bool) ([]AssignmentRepository, error) {
+	if isPinned {
+		if c.PinnedInputs == nil {
+			return nil, fmt.Errorf(pinnedBindingSourceAbsentErrorFormat, choreographyBindingMissingTask)
+		}
+		return PinnedChoreographyRepositories(c.PinnedInputs.Repositories, sources)
+	}
+	commits, err := c.captureInputs(ctx, sources)
+	if err != nil {
+		return nil, err
+	}
+	return c.carrySourceInputs(ctx, sources, commits)
 }
 
 func (c *Coordinator) ResolveChoreographyBindings(ctx context.Context,
 	options ChoreographyBindingResolution) (ChoreographyTaskBindings, error) {
 	return c.resolvePreparedChoreographyBindings(ctx, choreographyPreparedBindingResolution{
 		TaskID: options.Request.TaskID, State: options.State,
-		TemplateDigest: options.TemplateDigest,
+		TemplateDigest: options.TemplateDigest, IsPinned: options.IsPinned,
 		Prepare: func() (ChoreographyTaskBindings, error) {
-			return c.resolveChoreographyBindingsFresh(ctx, options.Node, options.Request, options.State)
+			return c.resolveChoreographyBindingsFresh(ctx, options)
 		}})
 }
 
-func (c *Coordinator) resolveChoreographyBindingsFresh(ctx context.Context, node string,
-	request release.StageRequest, state ChoreographyVerifiedBindingState) (ChoreographyTaskBindings, error) {
+func (c *Coordinator) resolveChoreographyBindingsFresh(ctx context.Context,
+	options ChoreographyBindingResolution) (ChoreographyTaskBindings, error) {
+	node, request, state := options.Node, options.Request, options.State
 	if c == nil || c.dispatch.Sources == nil || c.dispatch.Inputs == nil ||
 		c.dispatch.Store == nil || c.canonicalMailbox == nil || request.Release == nil ||
 		request.Release.Pkg == nil || request.TaskID == choreographyBindingMissingTask ||
@@ -668,11 +714,7 @@ func (c *Coordinator) resolveChoreographyBindingsFresh(ctx context.Context, node
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
-	commits, err := c.captureInputs(ctx, sources)
-	if err != nil {
-		return ChoreographyTaskBindings{}, err
-	}
-	repositories, err := c.carrySourceInputs(ctx, sources, commits)
+	repositories, err := c.resolveSourceInputs(ctx, sources, options.IsPinned)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
@@ -747,14 +789,15 @@ func (c *Coordinator) ResolveChoreographySweepBindings(ctx context.Context,
 	options ChoreographyBindingResolution) (ChoreographyTaskBindings, error) {
 	return c.resolvePreparedChoreographyBindings(ctx, choreographyPreparedBindingResolution{
 		TaskID: options.Request.TaskID, State: options.State,
-		TemplateDigest: options.TemplateDigest,
+		TemplateDigest: options.TemplateDigest, IsPinned: options.IsPinned,
 		Prepare: func() (ChoreographyTaskBindings, error) {
-			return c.resolveChoreographySweepBindingsFresh(ctx, options.Node, options.Request, options.State)
+			return c.resolveChoreographySweepBindingsFresh(ctx, options)
 		}})
 }
 
-func (c *Coordinator) resolveChoreographySweepBindingsFresh(ctx context.Context, node string,
-	request release.StageRequest, state ChoreographyVerifiedBindingState) (ChoreographyTaskBindings, error) {
+func (c *Coordinator) resolveChoreographySweepBindingsFresh(ctx context.Context,
+	options ChoreographyBindingResolution) (ChoreographyTaskBindings, error) {
+	node, request, state := options.Node, options.Request, options.State
 	if c == nil || c.dispatch.Sources == nil || c.dispatch.Store == nil ||
 		c.canonicalMailbox == nil || request.Release == nil || request.Release.Pkg == nil ||
 		request.TaskID == choreographyBindingMissingTask ||
@@ -765,11 +808,7 @@ func (c *Coordinator) resolveChoreographySweepBindingsFresh(ctx context.Context,
 	if _, err := resolvePackageDir(sources, request); err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
-	commits, err := c.captureInputs(ctx, sources)
-	if err != nil {
-		return ChoreographyTaskBindings{}, err
-	}
-	repositories, err := c.carrySourceInputs(ctx, sources, commits)
+	repositories, err := c.resolveSourceInputs(ctx, sources, options.IsPinned)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}

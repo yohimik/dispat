@@ -1035,6 +1035,13 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			}
 			return receipt, fatal
 		}
+		if task.spec.IsInputIdentityPinned() {
+			if refused, receipt, err := b.verifyPinnedClaimBindings(ctx, p, resolved); refused || err != nil {
+				return receipt, err
+			}
+		} else if p.FrameBindingsDigest != choreographyBrokerAbsentState {
+			return ChoreographyReceipt{}, fmt.Errorf(pinnedBindingFrameDigestUnexpectedError)
+		}
 		if task.spec.NeedsPreparedInput && !task.frameReady && resolved.PreparedInputOID != choreographyBrokerAbsentState {
 			if err := b.persist.PersistFrameReady(ctx, ChoreographyFrameReadyRequest{
 				TaskID: p.Task, Attempt: task.attempt, TaskOID: task.tip,

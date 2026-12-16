@@ -29,6 +29,8 @@ func (a *App) releaseChoreographyInventory(c *execution.Coordinator,
 	}
 	applyChoreographyRetrySafety(specs, c.JoinPolicy.RetryAfterUncertainAttempt)
 	applyChoreographyAttemptLimit(specs, c.JoinPolicy)
+	bindNewRunInputIdentity(c, specs)
+	a.logRunInputIdentity(c, specs)
 	if err := bindHybridTaskPolicy(c, specs, compiled.Digest()); err != nil {
 		return nil, nil, nil, choreographyAbsentIdentityText, err
 	}
@@ -84,6 +86,8 @@ func (a *App) sweepChoreographyInventory(options sweepChoreographyInventoryOptio
 	}
 	applyChoreographyRetrySafety(specs, c.JoinPolicy.RetryAfterUncertainAttempt)
 	applyChoreographyAttemptLimit(specs, c.JoinPolicy)
+	bindNewRunInputIdentity(c, specs)
+	a.logRunInputIdentity(c, specs)
 	if err := bindHybridTaskPolicy(c, specs, semanticGraphDigest); err != nil {
 		return nil, nil, nil, choreographyAbsentIdentityText, err
 	}

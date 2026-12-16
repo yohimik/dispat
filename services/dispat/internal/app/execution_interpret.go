@@ -243,7 +243,8 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 				InputProviders: private.App.resolveOutputProviders(private.Plan)(selected.Spec.Package),
 				Mailbox:        mailbox, Store: store, Binding: binding, GraphRootOID: run.GraphRootOID,
 				TemplateDigest: selected.Spec.TemplateDigest, MaxBytes: limits.MaxManifestBytes, Sweep: private.Sweep,
-				Trace: trace})
+				Trace: trace, IsPinned: selected.Spec.IsInputIdentityPinned(),
+				PinnedRepositories: bootstrap.PinnedInputs.Repositories})
 			if err != nil {
 				return execution.InterpretedReadyFrame{}, err
 			}

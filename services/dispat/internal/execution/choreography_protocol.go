@@ -57,6 +57,9 @@ const (
 	ChoreographyRefusalTerminal       = "terminal"
 	ChoreographyRefusalSealed         = "sealed"
 	ChoreographyRefusalStopping       = "stopping"
+	// ChoreographyRefusalBindingsMismatch refuses a pinned-input claim whose
+	// node derived complete bindings that differ from the first node's (§28.3).
+	ChoreographyRefusalBindingsMismatch = "bindings-mismatch"
 )
 
 // ChoreographyProbePath is the preflight route the first node serves before
@@ -104,7 +107,11 @@ type ChoreographyClaimProposal struct {
 	TemplateDigest      string                   `json:"templateDigest,omitempty"`
 	BindingsDigest      string                   `json:"bindingsDigest,omitempty"`
 	Bindings            ChoreographyTaskBindings `json:"bindings,omitempty"`
-	ProposalID          string                   `json:"proposalId"`
+	// FrameBindingsDigest is the digest of the complete bindings the node
+	// derived itself for a pinned-input task; it is empty for every other
+	// task, so earlier protocols never carry it.
+	FrameBindingsDigest string `json:"frameBindingsDigest,omitempty"`
+	ProposalID          string `json:"proposalId"`
 	resolvedBindings    *ChoreographyTaskBindings
 }
 

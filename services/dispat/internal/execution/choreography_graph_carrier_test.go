@@ -50,6 +50,13 @@ func newGraphCarrierFixture(t *testing.T, finish bool) graphCarrierFixture {
 
 func newGraphCarrierFixtureWithPrepared(t *testing.T, finish, needsPrepared bool) graphCarrierFixture {
 	t.Helper()
+	return newGraphCarrierFixtureForSpec(t, finish, func(spec *ChoreographyTaskSpec) {
+		spec.NeedsPreparedInput = needsPrepared
+	})
+}
+
+func newGraphCarrierFixtureForSpec(t *testing.T, finish bool, shape func(*ChoreographyTaskSpec)) graphCarrierFixture {
+	t.Helper()
 	f := newMailboxFixture(t)
 	binding := ChoreographyRunBinding{Run: "run", Generation: "generation", PlanDigest: "plan"}
 	template := ChoreographyCompiledTemplate{Task: "core:build", Kind: KindBuild, Weight: 1,
@@ -58,8 +65,8 @@ func newGraphCarrierFixtureWithPrepared(t *testing.T, finish, needsPrepared bool
 	require.NoError(t, err)
 	spec := ChoreographyTaskSpec{Task: template.Task, Kind: template.Kind, Weight: 1,
 		Budget: ChoreographyBudgetBuild, Placement: PlacementWorker,
-		Branch: FormatChoreographyTaskBranch(binding.Run, template.Task), TemplateDigest: templateDigest,
-		NeedsPreparedInput: needsPrepared}
+		Branch: FormatChoreographyTaskBranch(binding.Run, template.Task), TemplateDigest: templateDigest}
+	shape(&spec)
 	binding.GraphDigest, err = DigestChoreographyLogicalGraph(ChoreographyLogicalGraphInventory{
 		Binding: binding, AlgorithmVersion: ChoreographyGraphAlgorithmVersion,
 		SemanticGraphDigest: "semantic-typed-graph", Tasks: []ChoreographyTaskSpec{spec},

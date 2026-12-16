@@ -54,6 +54,9 @@ func buildInterpretedReleasePlan(private *peerReleasePlan,
 	}
 	applyChoreographyRetrySafety(specs, policy.RetryAfterUncertainAttempt)
 	applyChoreographyAttemptLimit(specs, policy)
+	if err := bindSignedInputIdentity(options.Bootstrap, specs); err != nil {
+		return nil, err
+	}
 	templates, err := compileReleaseChoreographyTemplatesWithInputs(releaseChoreographyTemplateOptions{
 		Compiled: private.compiled, Tasks: specs, Sources: private.app.resolveInputSources(private.plan),
 		Shell: private.app.resolveShell, TaskTimeout: config.ResolveExecutionDurations(settings).Task,

@@ -41,7 +41,7 @@ func (c *Coordinator) PrepareChoreographyBootstrap(ctx context.Context,
 		}
 	}
 	oid, err := mailbox.PrepareChoreographyBootstrap(ctx, ChoreographyBootstrapOptions{
-		Bootstrap: &RunBootstrap{Protocol: ChoreographyProtocolVersion,
+		Bootstrap: &RunBootstrap{Protocol: ChoreographyBootstrapProtocol(DistributionMode(c.Mode)),
 			Mode: c.Mode, AlgorithmVersion: c.AlgorithmVersion,
 			JoinPolicy: c.JoinPolicy,
 			ChoreographyRunBinding: ChoreographyRunBinding{

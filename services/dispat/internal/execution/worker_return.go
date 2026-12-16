@@ -349,7 +349,8 @@ func (w *Worker) submitReturnClaim(ctx context.Context, channel *workerReturnCha
 					fmt.Errorf(workerReturnCapacityResourceError)
 			}
 		case ChoreographyRefusalBusy, ChoreographyRefusalNotReady, ChoreographyRefusalStale,
-			ChoreographyRefusalTerminal, ChoreographyRefusalStopping, ChoreographyRefusalSealed:
+			ChoreographyRefusalTerminal, ChoreographyRefusalStopping, ChoreographyRefusalSealed,
+			ChoreographyRefusalBindingsMismatch:
 			if receipt.CapacityScope != workerReturnNoCapacityScope {
 				return ChoreographyReceipt{}, workerReturnReceiptUnverified,
 					fmt.Errorf(workerReturnCapacityScopeError)

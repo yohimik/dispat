@@ -1429,8 +1429,7 @@ func (w *Worker) returnChannelFor(assignment Assignment) (*workerReturnChannel, 
 	if channel == nil || channel.binding.Generation != assignment.Generation ||
 		channel.binding.PlanDigest != assignment.PlanDigest ||
 		assignment.Protocol == ChoreographyProtocolVersion &&
-			(channel.bootstrap == nil || channel.bootstrap.Protocol != ChoreographyProtocolVersion ||
-				!DistributionMode(channel.bootstrap.Mode).IsValid() ||
+			(channel.bootstrap == nil || !isChoreographyBootstrapPolicySigned(*channel.bootstrap) ||
 				channel.bootstrapOID != assignment.BootstrapOID ||
 				assignment.GraphDigest != channel.binding.GraphDigest ||
 				channel.bootstrap.ChoreographyRunBinding != channel.binding ||

@@ -17,6 +17,14 @@ const UnsupportedDistributionModeErrorFormat = "choreographer %s (dispat %s) doe
 const unansweredProbeModeErrorFormat = "no signed report within the preflight wait; a node whose dispat does not implement distribution mode %s refuses the probe before effects and logs \"" +
 	UnsupportedDistributionModeErrorFormat + "\": %w"
 
+// UnsupportedInterpretationProtocolErrorFormat names a node that does not
+// implement the bootstrap protocol an interpretation run signs. Such a node
+// reads the signed bootstrap as unreadable and refuses it before effects.
+const UnsupportedInterpretationProtocolErrorFormat = "choreographer %s does not implement interpretation coordination protocol %d"
+
+const unansweredProbeProtocolErrorFormat = "no signed report within the preflight wait; " +
+	UnsupportedInterpretationProtocolErrorFormat + ", or does not implement distribution mode %s, and refuses the probe before effects: %w"
+
 const (
 	unsupportedModeRefusalMessage = "the run is refused before any effect"
 	unsupportedModeCodeLogField   = "code"
@@ -47,6 +55,9 @@ func (w *Worker) refuseUnsupportedMode(err error) bool {
 func (c *Coordinator) explainUnansweredProbe(node string, err error) error {
 	if c.Mode == coordinatorMissingIdentity || !errors.Is(err, context.DeadlineExceeded) {
 		return err
+	}
+	if protocol := ChoreographyBootstrapProtocol(DistributionMode(c.Mode)); protocol != ChoreographyProtocolVersion {
+		return fmt.Errorf(unansweredProbeProtocolErrorFormat, node, protocol, c.Mode, err)
 	}
 	return fmt.Errorf(unansweredProbeModeErrorFormat, c.Mode, node, unsupportedModeUnknownVersion, c.Mode, err)
 }

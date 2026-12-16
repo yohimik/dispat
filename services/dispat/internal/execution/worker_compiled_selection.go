@@ -80,6 +80,10 @@ func (w *Worker) prepareCompiledProposal(ctx context.Context, run *workerCompile
 	if err != nil {
 		return nil, err
 	}
+	frameDigest, err := formatPinnedFrameBindingsDigest(selected.Spec, frame)
+	if err != nil {
+		return nil, err
+	}
 	intent := NodeSlotIntent{Run: run.binding.Run, Task: selected.Spec.Task,
 		Attempt: selected.Attempt, Weight: selected.Spec.Weight,
 		PickupID: newChoreographyPickupIDForMode(run.bootstrap.Mode)}
@@ -93,7 +97,7 @@ func (w *Worker) prepareCompiledProposal(ctx context.Context, run *workerCompile
 		CapacityAuthorityID: w.Report.AuthorityID,
 		LeaseIntentID:       leaseID, LeaseWeight: selected.Spec.Weight,
 		InputsDigest: inputsDigest, TemplateDigest: selected.Spec.TemplateDigest,
-		Bindings: identity, BindingsDigest: bindingsDigest,
+		Bindings: identity, BindingsDigest: bindingsDigest, FrameBindingsDigest: frameDigest,
 		ProposalID: returnProposalID(returnProposalIdentity{Kind: choreographyClaimKind,
 			Run: run.binding.Run, Task: selected.Spec.Task, Attempt: selected.Attempt,
 			OID: tipOID + run.frontier.Cursor().OID + leaseID})}

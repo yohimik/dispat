@@ -602,7 +602,7 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 		reason != ChoreographyRefusalBudgetCapacity && reason != ChoreographyRefusalBusy &&
 		reason != ChoreographyRefusalNotReady && reason != ChoreographyRefusalStale &&
 		reason != ChoreographyRefusalTerminal && reason != ChoreographyRefusalSealed &&
-		reason != ChoreographyRefusalStopping {
+		reason != ChoreographyRefusalStopping && reason != ChoreographyRefusalBindingsMismatch {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitInvalidRefusalReasonError)
 	}
 	spec := g.tasks[p.Task]

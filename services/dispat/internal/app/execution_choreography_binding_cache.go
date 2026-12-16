@@ -206,7 +206,7 @@ func (a *App) newReleaseChoreographyBindingCache(options releaseChoreographyBind
 		}
 		return c.ResolveChoreographyBindings(ctx, execution.ChoreographyBindingResolution{
 			Node: node, Request: request, State: state,
-			TemplateDigest: spec.TemplateDigest})
+			TemplateDigest: spec.TemplateDigest, IsPinned: spec.IsInputIdentityPinned()})
 	}, nil
 }
 
@@ -287,6 +287,6 @@ func (a *App) newSweepChoreographyBindingCache(options sweepChoreographyBindingC
 				Stage: work.stage(), WorkspaceVars: work.wsVars})}
 		return c.ResolveChoreographySweepBindings(ctx, execution.ChoreographyBindingResolution{
 			Node: node, Request: request, State: state,
-			TemplateDigest: spec.TemplateDigest})
+			TemplateDigest: spec.TemplateDigest, IsPinned: spec.IsInputIdentityPinned()})
 	}, nil
 }

@@ -46,6 +46,11 @@ type ChoreographyInterpretedBindingOptions struct {
 	MaxBytes       int64
 	Sweep          bool
 	Trace          ChoreographyStepTrace
+	// IsPinned selects the pinned input identity of §28.3: the sources come
+	// from PinnedRepositories, the signed bootstrap's snapshots, and there is
+	// no prepared carrier to read.
+	IsPinned           bool
+	PinnedRepositories []AssignmentRepository
 }
 
 // ResolveInterpretedChoreographyBindings reconstructs the effective bindings
@@ -59,56 +64,24 @@ func ResolveInterpretedChoreographyBindings(ctx context.Context,
 	if options.Mailbox == nil || options.Store == nil || !options.Binding.valid() ||
 		options.GraphRootOID == interpretedBindingMissingIdentity ||
 		options.TemplateDigest == interpretedBindingMissingIdentity ||
-		options.PreparedOID == interpretedBindingMissingIdentity ||
+		options.IsPinned != (options.PreparedOID == interpretedBindingMissingIdentity) ||
 		state.PreparedInputOID != options.PreparedOID ||
 		request.TaskID == interpretedBindingMissingIdentity ||
 		request.Release == nil || request.Release.Pkg == nil ||
 		options.MaxBytes <= choreographyPreparedCarrierNoDocumentBytes {
 		return ChoreographyTaskBindings{}, fmt.Errorf(missingChoreographyPreparedCarrierError)
 	}
-	started := time.Now()
-	carrier, err := options.Mailbox.ReadChoreographyPreparedCarrier(ctx, options.PreparedOID, options.MaxBytes)
+	repositories, carrier, err := resolveInterpretedSourceRepositories(ctx, options)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
-	options.Trace.Finish(readyFrameStepCarrierRead, started)
-	if carrier.ChoreographyRunBinding != options.Binding ||
-		carrier.GraphRootOID != options.GraphRootOID ||
-		carrier.Task != request.TaskID || carrier.TemplateDigest != options.TemplateDigest {
-		return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingRunMismatchReason)
-	}
-	if !slices.Equal(carrier.PredecessorResultOIDs, state.PredecessorTaskOIDs) {
-		return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingPredecessorMismatchReason)
-	}
-	started = time.Now()
-	if len(carrier.Bindings.Repositories) != len(options.Sources) {
-		return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingSourceCountMismatchReason)
-	}
-	for index, source := range options.Sources {
-		signed := carrier.Bindings.Repositories[index]
-		if signed.Name != source.Name || signed.Path != source.Path {
-			return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingSourceLayoutMismatchReason)
-		}
-		if signed.PlannedHead != source.Head {
-			return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingPlannedHeadMismatchReason)
-		}
-		if signed.Snapshot == interpretedBindingMissingIdentity {
-			return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingSnapshotMismatchReason)
-		}
-		parents, parentErr := options.Mailbox.plumbing.CommitParents(ctx, signed.Snapshot)
-		if parentErr != nil || len(parents) != bootstrapSnapshotParentCount ||
-			parents[bootstrapFirstEntryIndex] != source.Head {
-			return ChoreographyTaskBindings{}, interpretedBindingMismatch(interpretedBindingSnapshotMismatchReason)
-		}
-	}
-	options.Trace.Finish(readyFrameStepSnapshotParents, started)
 	dir, err := resolvePackageDir(options.Sources, request)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
 	}
-	started = time.Now()
+	started := time.Now()
 	bindings := ChoreographyTaskBindings{
-		Repositories:          slices.Clone(carrier.Bindings.Repositories),
+		Repositories:          repositories,
 		Exports:               formatExports(request.Release.Outputs),
 		Env:                   slices.Clone(request.Env),
 		PredecessorResultOIDs: slices.Clone(state.PredecessorTaskOIDs),
@@ -171,6 +144,9 @@ func ResolveInterpretedChoreographyBindings(ctx context.Context,
 		}
 	}
 	options.Trace.Finish(readyFrameStepBindingImport, started)
+	if carrier == nil {
+		return bindings, nil
+	}
 	expectedDigest, err := DigestChoreographyTaskBindings(bindings)
 	if err != nil {
 		return ChoreographyTaskBindings{}, err
@@ -181,4 +157,57 @@ func ResolveInterpretedChoreographyBindings(ctx context.Context,
 	}
 	bindings.PreparedInputOID = options.PreparedOID
 	return bindings, nil
+}
+
+// resolveInterpretedSourceRepositories is the task's source identity: the
+// pinned snapshots of its input closure for a pinned-input task, or the
+// prepared carrier's snapshots once their layout and planned heads agree with
+// the private plan. The carrier is returned so its digest can be compared.
+func resolveInterpretedSourceRepositories(ctx context.Context,
+	options ChoreographyInterpretedBindingOptions) ([]AssignmentRepository, *ChoreographyPreparedCarrier, error) {
+	request, state := options.Request, options.State
+	if options.IsPinned {
+		repositories, err := PinnedChoreographyRepositories(options.PinnedRepositories, options.Sources)
+		if err != nil {
+			return nil, nil, interpretedMismatch{err: err}
+		}
+		return repositories, nil, nil
+	}
+	started := time.Now()
+	carrier, err := options.Mailbox.ReadChoreographyPreparedCarrier(ctx, options.PreparedOID, options.MaxBytes)
+	if err != nil {
+		return nil, nil, err
+	}
+	options.Trace.Finish(readyFrameStepCarrierRead, started)
+	if carrier.ChoreographyRunBinding != options.Binding ||
+		carrier.GraphRootOID != options.GraphRootOID ||
+		carrier.Task != request.TaskID || carrier.TemplateDigest != options.TemplateDigest {
+		return nil, nil, interpretedBindingMismatch(interpretedBindingRunMismatchReason)
+	}
+	if !slices.Equal(carrier.PredecessorResultOIDs, state.PredecessorTaskOIDs) {
+		return nil, nil, interpretedBindingMismatch(interpretedBindingPredecessorMismatchReason)
+	}
+	started = time.Now()
+	if len(carrier.Bindings.Repositories) != len(options.Sources) {
+		return nil, nil, interpretedBindingMismatch(interpretedBindingSourceCountMismatchReason)
+	}
+	for index, source := range options.Sources {
+		signed := carrier.Bindings.Repositories[index]
+		if signed.Name != source.Name || signed.Path != source.Path {
+			return nil, nil, interpretedBindingMismatch(interpretedBindingSourceLayoutMismatchReason)
+		}
+		if signed.PlannedHead != source.Head {
+			return nil, nil, interpretedBindingMismatch(interpretedBindingPlannedHeadMismatchReason)
+		}
+		if signed.Snapshot == interpretedBindingMissingIdentity {
+			return nil, nil, interpretedBindingMismatch(interpretedBindingSnapshotMismatchReason)
+		}
+		parents, parentErr := options.Mailbox.plumbing.CommitParents(ctx, signed.Snapshot)
+		if parentErr != nil || len(parents) != bootstrapSnapshotParentCount ||
+			parents[bootstrapFirstEntryIndex] != source.Head {
+			return nil, nil, interpretedBindingMismatch(interpretedBindingSnapshotMismatchReason)
+		}
+	}
+	options.Trace.Finish(readyFrameStepSnapshotParents, started)
+	return slices.Clone(carrier.Bindings.Repositories), &carrier, nil
 }

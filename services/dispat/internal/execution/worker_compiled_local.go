@@ -74,8 +74,11 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 	if err != nil {
 		return err
 	}
-	if !DistributionMode(bootstrap.Mode).IsValid() || bootstrap.ChoreographyRunBinding != broker.binding ||
-		bootstrap.CoordinationEndpoint != w.Endpoint {
+	policy, err := NewDistributionPolicy(bootstrap)
+	if err != nil {
+		return err
+	}
+	if bootstrap.ChoreographyRunBinding != broker.binding || bootstrap.CoordinationEndpoint != w.Endpoint {
 		return fmt.Errorf(compiledLocalPickerIdentityError)
 	}
 	carrier, rootOID, err := mailbox.ReadChoreographyGraphCarrier(ctx,
@@ -84,6 +87,9 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 		return err
 	}
 	if err := validateChoreographyHybridPolicy(bootstrap.Mode, &bootstrap.PinnedInputs, carrier); err != nil {
+		return err
+	}
+	if err := validateChoreographyInputIdentity(policy, carrier.Tasks); err != nil {
 		return err
 	}
 	if err := validateChoreographyRetryPolicy(bootstrap.JoinPolicy, carrier.Tasks); err != nil {
@@ -111,7 +117,7 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 			runErr = errors.Join(runErr, interpreted.Close())
 		}
 	}()
-	if bootstrap.Mode == bootstrapInterpretationModeName {
+	if policy.IsInterpreted() {
 		if w.PrepareInterpretedRun == nil {
 			return fmt.Errorf(interpretedRunMissingCallbackError)
 		}

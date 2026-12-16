@@ -71,6 +71,9 @@ func buildInterpretedSweepPlan(private *peerSweepPlan,
 	}
 	applyChoreographyRetrySafety(specs, policy.RetryAfterUncertainAttempt)
 	applyChoreographyAttemptLimit(specs, policy)
+	if err := bindSignedInputIdentity(options.Bootstrap, specs); err != nil {
+		return nil, err
+	}
 	selection, err := decodePinnedSweepSelection(options.Bootstrap.PinnedInputs)
 	if err != nil {
 		return nil, err

@@ -15,5 +15,6 @@ import (
 // begins an effect, so this path needs no peer preparation handshake.
 func (c *Coordinator) ResolveLocalChoreographyBindings(ctx context.Context, node string,
 	request release.StageRequest, state ChoreographyVerifiedBindingState) (ChoreographyTaskBindings, error) {
-	return c.resolveChoreographyBindingsFresh(ctx, node, request, state)
+	return c.resolveChoreographyBindingsFresh(ctx, ChoreographyBindingResolution{
+		Node: node, Request: request, State: state})
 }

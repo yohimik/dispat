@@ -30,6 +30,7 @@ const (
 	claimBindingStepCarrierRead             = "prepared carrier read"
 	claimBindingStepPreparation             = "inputs captured and bound"
 	claimBindingStepCarrierWrite            = "prepared carrier written"
+	claimBindingStepPinned                  = "pinned inputs bound"
 	choreographyStepTraceUnnamedTaskMessage = ""
 )
 

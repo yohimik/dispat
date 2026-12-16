@@ -121,3 +121,32 @@ func FindChoreographyNativeWriter(specs []ChoreographyTaskSpec) (string, bool) {
 func (s ChoreographyTaskSpec) IsInputIdentityPinned() bool {
 	return s.InputIdentity == ChoreographyInputIdentityPinned
 }
+
+const distributionPolicyInputIdentityErrorFormat = "execution: task %s of the signed graph does not carry the input identity its bootstrap protocol and graph imply"
+
+// isChoreographyBootstrapPolicySigned answers whether a bootstrap binds a mode
+// and protocol this binary implements together.
+func isChoreographyBootstrapPolicySigned(bootstrap RunBootstrap) bool {
+	_, err := NewDistributionPolicy(bootstrap)
+	return err == nil
+}
+
+// validateChoreographyInputIdentity checks that the signed graph marks every
+// executable task exactly as the signed policy implies, so a node never
+// accepts a pinned identity the bootstrap does not allow, or the reverse.
+func validateChoreographyInputIdentity(policy DistributionPolicy, specs []ChoreographyTaskSpec) error {
+	isPinned := policy.IsInputIdentityPinned(specs)
+	for _, spec := range specs {
+		if spec.Virtual {
+			if spec.InputIdentity != choreographyBindingMissingOID {
+				return fmt.Errorf(distributionPolicyInputIdentityErrorFormat, spec.Task)
+			}
+			continue
+		}
+		if spec.IsInputIdentityPinned() != isPinned || isPinned && spec.NeedsPreparedInput ||
+			!isPinned && spec.InputIdentity != choreographyBindingMissingOID {
+			return fmt.Errorf(distributionPolicyInputIdentityErrorFormat, spec.Task)
+		}
+	}
+	return nil
+}

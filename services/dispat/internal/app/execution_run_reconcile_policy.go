@@ -50,7 +50,7 @@ func verifyRetainedChoreographyPolicy(options retainedChoreographyPolicyOptions)
 			task.HybridSegment != want.HybridSegment || task.OperationPolicyDigest != want.OperationPolicyDigest ||
 			task.MaxAttempts != want.MaxAttempts ||
 			task.RetryAfterUncertainAttempt != want.RetryAfterUncertainAttempt ||
-			task.NeedsPreparedInput != want.NeedsPreparedInput ||
+			task.NeedsPreparedInput != want.NeedsPreparedInput || task.InputIdentity != want.InputIdentity ||
 			task.Budget != want.Budget || task.Weight != want.Weight ||
 			task.Placement != want.Placement ||
 			!slices.Equal(task.Platforms, want.Platforms) ||

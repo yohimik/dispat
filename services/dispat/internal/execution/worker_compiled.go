@@ -190,9 +190,11 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 		return compiledNoSelectionProgress, err
 	}
 	binding := bootstrap.ChoreographyRunBinding
-	if bootstrap.Protocol != ChoreographyProtocolVersion ||
-		!DistributionMode(bootstrap.Mode).IsValid() ||
-		binding.Run != notice.Run || binding.Generation != notice.Generation ||
+	policy, err := NewDistributionPolicy(bootstrap)
+	if err != nil {
+		return compiledNoSelectionProgress, err
+	}
+	if binding.Run != notice.Run || binding.Generation != notice.Generation ||
 		binding.PlanDigest != notice.PlanDigest || bootstrap.CoordinationEndpoint != w.Endpoint ||
 		bootstrap.AlgorithmVersion != ChoreographyGraphAlgorithmVersion {
 		return compiledNoSelectionProgress, fmt.Errorf(compiledNoticeIdentityError)
@@ -227,6 +229,9 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	if err := validateChoreographyHybridPolicy(bootstrap.Mode, &bootstrap.PinnedInputs, carrier); err != nil {
 		return compiledNoSelectionProgress, err
 	}
+	if err := validateChoreographyInputIdentity(policy, carrier.Tasks); err != nil {
+		return compiledNoSelectionProgress, err
+	}
 	if err := validateChoreographyRetryPolicy(bootstrap.JoinPolicy, carrier.Tasks); err != nil {
 		return compiledNoSelectionProgress, err
 	}
@@ -241,7 +246,7 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 			err = errors.Join(err, interpreted.Close())
 		}
 	}()
-	if bootstrap.Mode == bootstrapInterpretationModeName {
+	if policy.IsInterpreted() {
 		if w.PrepareInterpretedRun == nil {
 			return compiledNoSelectionProgress, fmt.Errorf(interpretedRunMissingCallbackError)
 		}
@@ -586,7 +591,7 @@ func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) 
 			return progress, err
 		}
 		progress = progress || settled != compiledClaimUnsettled
-		if settled == compiledClaimNeedsRefresh {
+		if settled == compiledClaimNeedsRefresh || run.isQuarantined {
 			return progress, nil
 		}
 	}
@@ -627,6 +632,8 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 		} else if receipt.RefusalReason == ChoreographyRefusalNotReady {
 			run.claimRefresh = refresh
 			return compiledClaimNeedsRefresh, nil
+		} else if receipt.RefusalReason == ChoreographyRefusalBindingsMismatch {
+			w.quarantineMismatchedBindings(run, proposal)
 		} else if receipt.RefusalReason == ChoreographyRefusalCapacity {
 			resource := receipt.Budget
 			if receipt.CapacityScope == compiledCapacityScopeNode {

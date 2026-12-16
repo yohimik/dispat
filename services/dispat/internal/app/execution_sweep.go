@@ -178,6 +178,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 		}
 		applyChoreographyRetrySafety(specs, coordinator.JoinPolicy.RetryAfterUncertainAttempt)
 		applyChoreographyAttemptLimit(specs, coordinator.JoinPolicy)
+		bindNewRunInputIdentity(coordinator, specs)
 		if err := bindHybridTaskPolicy(coordinator, specs, graphDigest); err != nil {
 			return coordinator, a.reportSweepRefusal(err)
 		}
