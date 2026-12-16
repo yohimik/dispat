@@ -196,8 +196,11 @@ const (
 	// the assignment's own statement of what the node may do beyond running
 	// commands (§28.4), so a task that would have to exceed them is refused
 	// before it is claimed rather than halfway through.
-	ReasonPermit   RejectReason = "permit"
-	ReasonAccepted RejectReason = ""
+	ReasonPermit RejectReason = "permit"
+	// ReasonDistributionMode is a run signed in a distribution mode this node does not
+	// implement. The node refuses it before any effect (§28.1).
+	ReasonDistributionMode RejectReason = "distribution-mode"
+	ReasonAccepted         RejectReason = ""
 )
 
 // Rejection is one message a node will not act on.
@@ -207,6 +210,8 @@ const (
 // logs the enum rather than parsing a sentence.
 type Rejection struct {
 	Reason RejectReason
+	// Mode is the refused distribution mode, set only with ReasonDistributionMode.
+	Mode string
 }
 
 // Error is the sentence a reader is owed, which says what was refused and

@@ -280,7 +280,7 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 	waiting.Wait()
 	for index, link := range activeLinks {
 		if failures[index] != nil {
-			return c.refuse(link.Name, failures[index])
+			return c.refuse(link.Name, c.explainUnansweredProbe(link.Name, failures[index]))
 		}
 		if err := c.checkReport(reports[index]); err != nil {
 			return c.refuse(link.Name, err)

@@ -1234,6 +1234,9 @@ func (w *Worker) answerProbeByReturn(ctx context.Context, tip ChainTip, assignme
 	var bootstrap *RunBootstrap
 	if assignment.Protocol == ChoreographyProtocolVersion {
 		verified, pinned, err := w.verifyPinnedProbe(ctx, tip.OID)
+		if w.refuseUnsupportedMode(err) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}

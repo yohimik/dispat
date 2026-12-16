@@ -282,9 +282,13 @@ func (m *GitMailbox) ReadChoreographyBootstrap(ctx context.Context, oid string,
 	}
 	var bootstrap RunBootstrap
 	if err := json.Unmarshal(document, &bootstrap); err != nil ||
-		bootstrap.Protocol != ChoreographyProtocolVersion ||
-		!validChoreographyMode(bootstrap.Mode) ||
-		!bootstrap.ChoreographyRunBinding.valid() ||
+		bootstrap.Protocol != ChoreographyProtocolVersion {
+		return RunBootstrap{}, &Rejection{Reason: ReasonUnreadable}
+	}
+	if !validChoreographyMode(bootstrap.Mode) {
+		return RunBootstrap{}, &Rejection{Reason: ReasonDistributionMode, Mode: bootstrap.Mode}
+	}
+	if !bootstrap.ChoreographyRunBinding.valid() ||
 		len(bootstrap.PinnedInputs.Repositories) == bootstrapNoEntriesCount ||
 		len(bootstrap.PinnedInputs.Selection) == bootstrapNoEntriesCount || len(bootstrap.PinnedInputs.Options) == bootstrapNoEntriesCount {
 		return RunBootstrap{}, &Rejection{Reason: ReasonUnreadable}

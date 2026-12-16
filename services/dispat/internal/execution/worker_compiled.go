@@ -183,6 +183,9 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	}
 	bootstrap, err := mailbox.ReadChoreographyBootstrap(ctx, notice.BootstrapOID,
 		w.Report.Limits.MaxManifestBytes, w.Report.Limits.MaxPackBytes)
+	if w.refuseUnsupportedMode(err) {
+		return compiledNoSelectionProgress, nil
+	}
 	if err != nil {
 		return compiledNoSelectionProgress, err
 	}
