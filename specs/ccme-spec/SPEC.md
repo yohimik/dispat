@@ -138,7 +138,7 @@ to be interpreted as described in RFC 2119.
 | **Catch-up release**     | A release whose entire cause is a propagation from a dependency that has **already** been published (§13.7a).           |
 | **Publish graph**        | The graph used to order publication, and to decide what a failed publish blocks (§19.2).                                |
 | **Build readiness**      | What a consumer's build waits for in its provider: `none`, `build` or `publish` (§19.2a). Execution policy; it never changes the plan. |
-| **Blocked**              | Its publication not attempted: a dependency failed, was blocked or lacks a record (`W194`).                             |
+| **Blocked**              | Its publication not attempted: a dependency failed, was blocked or has an incomplete record (`W194`).                   |
 | **Convergence**          | The property that re-running the engine at a fixed `HEAD` eventually yields an empty plan (§13.7c).                     |
 | **Publish target**       | The registry a package's artefact is uploaded to, or `none`. Does not affect whether the package is released (§13.10a). |
 | **Released**             | Assigned a version, tagged, and its manifest written. Every released package is tagged, whatever its target.            |
@@ -7438,10 +7438,12 @@ deployment order: infrastructure before the application that runs on it, a schem
   speculative stage wrote MUST NOT reach the record or the published artefact of another package, such as a release
   commit that records a published package's folder or a package packed from a folder that holds `C`'s, at any time,
   including between the write and its taking back. A stage of `C` whose folder is shared with another package's,
-  holds another package's folder or lies inside one waits for `P`'s record (vector 80i): §28.6 orders neither that
-  stage's write nor its restoration against the other package's publication command, and the revalidation after
-  the command does not look inside the publishing package's own folder, so nothing else would keep the write out of
-  that package's artefact. An implementation that cannot otherwise keep every other package's record and artefact
+  holds another package's folder or lies inside one waits for `P`'s record (vector 80i). Where `C`'s folder lies
+  inside another package's, §28.6 orders neither that stage's write nor its restoration against the other package's
+  publication command, and the revalidation after the command does not look inside the publishing package's own
+  folder, so nothing else would keep the write out of that package's artefact; where `C`'s folder holds or shares
+  another package's, restoring `C`'s folder after a block would reach that package's files, which may already be
+  published or recorded. An implementation that cannot otherwise keep every other package's record and artefact
   from taking in those writes until `P`'s outcome settles keeps `C`'s stage waiting too.
 * **Under §28.** A `build` edge is the local-output dependency of §28.5 and a `publish` edge its registry-availability
   edge. A `none` edge carries no output into the consumer's build task; the requirement that task inputs include every
@@ -8747,8 +8749,8 @@ failure alone leaves `cli` `core`'s contribution. That permission changes no spa
 reads `core`'s planned version in the first case and then blocks `cli`, or publishes `cli` naming it, fails
 conformance.
 
-**Vector 80h**: a speculative consumer whose provider did not publish cleanly. `cli → core → base` under `build`,
-`cli`'s version frame reconciling manifests, the plan from `feat(base)^^: x` alone. Whether `core`'s failure alone
+**Vector 80h**: a consumer whose provider did not publish cleanly. `cli → core → base` under `build`, both edges of a
+kind in `publish.blockingKinds`, `cli`'s version frame reconciling manifests, the plan from `feat(base)^^: x` alone. Whether `core`'s failure alone
 blocks `cli`, and so whether `cli`'s frame may be speculative on `core`, depends on how §19.3 counts `base`'s
 contribution, which reaches `cli` only through `core`: under the reading of vector 70 and row 91 of §15 it may;
 under a reading that counts every contribution from a published source as a cause of `cli`'s own, `cli`'s frame
@@ -10831,8 +10833,9 @@ proposal also binds the digest of the node's independently derived complete task
 included; the orchestrator derives its own from the same signed inputs and refuses a differing digest before any
 claim is persisted, with an exact signed refusal under `io-integrity`. The inputs are immutable, so the refusal is
 final for that node in that run: it proposes no further task of the run and is refused at most once. No claim
-exists, so the task stays ready for another node whose derivation agrees; a refused node is no longer an eligible
-node for that run's tasks (§28.4), so a task no other admitted node may claim reaches the signed no-claim failure
+exists, so the task stays ready for another node whose derivation agrees. The refusal is not stale, so it is written
+as a ledger refusal event as every such refusal is (above), and a first node that restarts reads it back. A refused
+node is no longer an eligible node for that run's tasks (by the admission rule below), so a task no other admitted node may claim reaches the signed no-claim failure
 after the admission deadline, as a task with no eligible node does. A task whose claim the first node had already
 accepted for the refused node keeps that claim and settles as any claimed task does. A task with a prepared input identity binds that
 identity, as above, and no such digest. An interpretation run's signed bootstrap names a coordination protocol
