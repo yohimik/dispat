@@ -1,5 +1,122 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.10 (2026-12-16)
+
+### Features
+
+- import pinned distributed build campaigns ([c9fe4b5](https://github.com/yohimik/dispat/commit/c9fe4b565fe37befa4216fcab9b2e274da5a70ea)) (by yohimik)
+
+- display pinned Linux kernel build experiments separately ([bd4c551](https://github.com/yohimik/dispat/commit/bd4c551ce356028efd903ff6e70b7e6c03238471)) (by yohimik)
+
+- separate experiment inputs observations and formula results ([eacbcfe](https://github.com/yohimik/dispat/commit/eacbcfe1bb66cc11ecef1b7647b4b07c0436fd15)) (by yohimik)
+
+- validate execution measurement formulas and evidence ([128f262](https://github.com/yohimik/dispat/commit/128f262384b736bed480173e55b6b1c0a7229fc4)) (by yohimik)
+
+### Fixes
+
+- describe the build experiments the release measures ([9ef1a86](https://github.com/yohimik/dispat/commit/9ef1a862f71a6446b01e654ab78185c7a671cadc)) (by yohimik, Claude Opus 5.5)
+  The experiments page, the harness README and the docs package README still
+  described two-machine cloud campaigns that a release selected from other
+  workflow runs. They now say what the release does: it measures the LLVM
+  smoke campaign itself, on its own GitHub-hosted runner, one cell at a time
+  after the release experiments, and publishes those figures as one runner's
+  measurement of a subset of LLVM core rather than a dedicated cluster's. The
+  pages name the profile, the per-cell limit and why the full LLVM and kernel
+  profiles stay by-hand campaigns, and the harness README documents the
+  workload-neutral scripts, the manual split and their settings.
+
+- measure the LLVM build experiments in the docs release ([be707c7](https://github.com/yohimik/dispat/commit/be707c7223813d8e4c724ac28f6deaf84a4f037a)) (by yohimik, Claude Opus 5.5)
+  The build experiments ran as a manually dispatched workflow on Compute
+  Engine machines, and the release selected, downloaded and imported the
+  newest matching run's artifacts. Those artifacts expire after 30 days, so a
+  release with no recent campaign could not build its site, and the figures
+  came from another run on another machine.
+
+  The docs package now measures them itself, in a `measure` stage of its own
+  flow, on the runner that runs the release. The site's inputs become four
+  stages placed by what reads what: the binary sizes download beside
+  everything; the release experiments run first; the build experiments follow
+  them, because both time work on the same four vCPUs and a timed run beside
+  another is part of what the other measures; the test report, which reads
+  both campaigns' records, follows both; the site build follows all four.
+
+  A full LLVM or kernel campaign took hours on two dedicated machines and does
+  not fit in one release job, so the release runs the LLVM smoke profile, one
+  cell at a time, with a 40-minute limit per cell, as named settings in the
+  docs package's env. A failed dispat cell fails the docs leg; a failed Nx,
+  Lerna or Changesets cell is a record of that tool. The workload's image is
+  built under its own buildx cache scope by the context's docker driver, so a
+  later release replays the toolchain and source layers, while every cell
+  still builds in fresh directories with no compiler cache.
+
+  The Nx and Lerna split that only ran on cloud machines becomes a local
+  `manual-split` mode. The cloud workflow, the cloud driver, the campaign
+  selector, collector and importer, the remote executor adapter and the GCE
+  host probe are removed, with their tests and the release steps, variables
+  and permission that fed them. The record cache leaves the build cells out,
+  so they never void the release experiments' reuse.
+
+- run the release test lanes on GitHub-hosted runners ([414001b](https://github.com/yohimik/dispat/commit/414001bba5fd965321f46faa14a72539b2ec6f99)) (by yohimik, Claude Opus 5.5)
+  The unit lane added a Compute Engine worker to itself whenever the worker
+  App was configured: it authenticated to Google Cloud, created a machine,
+  opened an ssh return tunnel and handed part of the sweep to it. Every test
+  now runs on the runner that started it, so the lane needs no cloud
+  identity, no write access to the repository and no machine to clean up.
+
+  The worker script and its variables go with it. The CI reference keeps the
+  pattern of a machine a job creates for itself as advice, without claiming
+  that dispat's own release uses it. A workflow test holds the release to
+  GitHub-hosted test lanes: no worker script, delegated sweep or compute API
+  in any step, and Google Cloud authentication only in the release job, for
+  the docs deploy and the infra package.
+
+- announce a release only when the repository enables it ([80cd80d](https://github.com/yohimik/dispat/commit/80cd80d977dc33a63a0e3859f827d7213d6f90ac)) (by yohimik, Claude Fable 5.2)
+  ANNOUNCE now also requires the repository variable ANNOUNCE_ENABLED to be
+  true, so announcements and the crier credential ping can be switched off
+  without removing the platform secrets. The variable is unset, which keeps
+  both off for now. The encoder and tunnel installs follow the same switch.
+
+- explain which build campaigns a documentation release may reuse ([a5be51c](https://github.com/yohimik/dispat/commit/a5be51c7f8fac296e902e0d38e9501ed1db82d32)) (by yohimik, Claude Opus 5.5)
+  The experiments page said the release reads campaigns only at the original
+  checkout revision. It now says that a campaign at an earlier commit with
+  identical measured inputs counts and that a change to a measured input
+  needs new campaigns.
+
+- consolidate recovery and diagnostic guidance ([7bee840](https://github.com/yohimik/dispat/commit/7bee84063815ad0e0018cfb9fccb5214ab3b1612)) (by yohimik)
+  Preserve receipt adoption instructions and refine the release announcement.
+
+- keep release planning minimal and parallelize checks ([d5c5094](https://github.com/yohimik/dispat/commit/d5c509424907683243c516b4b19436b10d82b72f)) (by yohimik)
+  Limit the first job to the release-existence check. Run unit, integration, race, checks and candidate experiments in one parallel matrix beside the announcement credential check. Classify coverage and validate selected build evidence in Run dispat before publication.
+
+- remove manual release parameters ([059fe41](https://github.com/yohimik/dispat/commit/059fe41111a3c0923691613413ffc372d80b7ef8)) (by yohimik)
+  Select complete build campaign evidence automatically for the release checkout, pin exact run and artifact identities, and verify the shared binary digest before publication. Preserve the four-stage release graph and required evidence gates.
+
+- keep release jobs in four ordered stages ([ece57b9](https://github.com/yohimik/dispat/commit/ece57b9d56521ec3f7f0274b5011e4a7131844b8)) (by yohimik)
+  Run the release plan before parallel test lanes, require their complete evidence before dispat, then verify installed releases. Move standalone build campaigns to their own manual workflow while retaining exact source and workflow checks.
+
+- distinguish missing schedule evidence from failure ([d283903](https://github.com/yohimik/dispat/commit/d28390333eeaae75126bd94fa5dcd1cb044b1983)) (by yohimik)
+
+- make formula input references expandable ([116404c](https://github.com/yohimik/dispat/commit/116404caea57fd6b3d15682374d6ea7393c33cce)) (by yohimik)
+
+- show the measured build campaign binary identity ([8df401a](https://github.com/yohimik/dispat/commit/8df401af0c495ab9bd765805bf3a09a3508a9bb8)) (by yohimik)
+
+- reject fractional artifact sizes and duplicate identities ([c4dfd73](https://github.com/yohimik/dispat/commit/c4dfd73151daf5b3cb5510229c202fbc7df9fa59)) (by yohimik)
+
+- document hybrid execution and publish LLVM experiment results ([8121fe4](https://github.com/yohimik/dispat/commit/8121fe4e3d602ed297237c67cc8acd65bf1bd9f6)) (by yohimik)
+  Explain choreographer migration, signed retry limits and captured native policy. Include LLVM in release measurements and distinguish elapsed speed from each tool own normalized scheduling ratio, following the math review.
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.13): 1.11.0-rc.12 -> 1.11.0-rc.13
+- [cli](https://github.com/yohimik/dispat/releases/tag/packages/cli/v1.11.0-rc.12): 1.11.0-rc.11 -> 1.11.0-rc.12
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.12): 1.11.0-rc.11 -> 1.11.0-rc.12
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## packages/docs/v1.11.0-rc.9 (2026-10-28)
 
 ### Fixes
