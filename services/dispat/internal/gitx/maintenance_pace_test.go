@@ -4,6 +4,7 @@
 package gitx
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -44,4 +45,18 @@ func TestAutomaticMaintenancePacerAllowsOneRunPerRepositoryAndInterval(t *testin
 	assert.Equal(t, automaticMaintenanceOffOptions, pacer.maintenanceOptions("/repo/a", fetch))
 	now = now.Add(time.Second)
 	assert.Empty(t, pacer.maintenanceOptions("/repo/a", fetch))
+}
+
+func TestAutomaticMaintenancePacerForgetsRepositoriesWhoseIntervalPassed(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	pacer := newAutomaticMaintenancePacer(func() time.Time { return now })
+	fetch := []string{"fetch", "--no-tags"}
+	const checkouts = 64
+	for checkout := range checkouts {
+		assert.Empty(t, pacer.maintenanceOptions(fmt.Sprintf("/task/%d", checkout), fetch))
+	}
+	assert.Len(t, pacer.last, checkouts)
+	now = now.Add(automaticMaintenancePaceSeconds * time.Second)
+	assert.Empty(t, pacer.maintenanceOptions("/task/next", fetch))
+	assert.Len(t, pacer.last, 1, "only the repository inside its interval is kept")
 }

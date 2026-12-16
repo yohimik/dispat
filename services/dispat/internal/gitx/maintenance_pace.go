@@ -52,11 +52,27 @@ func (p *automaticMaintenancePacer) isDue(dir string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
-	if last, found := p.last[dir]; found && now.Sub(last) < automaticMaintenancePaceSeconds*time.Second {
+	if last, found := p.last[dir]; found && p.isWithinPace(now, last) {
 		return false
 	}
+	p.forgetElapsed(now)
 	p.last[dir] = now
 	return true
+}
+
+func (p *automaticMaintenancePacer) isWithinPace(now, last time.Time) bool {
+	return now.Sub(last) < automaticMaintenancePaceSeconds*time.Second
+}
+
+// forgetElapsed drops every repository whose interval has passed. An elapsed
+// entry decides nothing, and a node that fetches into one checkout per task
+// would otherwise keep one entry per checkout for as long as it runs.
+func (p *automaticMaintenancePacer) forgetElapsed(now time.Time) {
+	for dir, last := range p.last {
+		if !p.isWithinPace(now, last) {
+			delete(p.last, dir)
+		}
+	}
 }
 
 // maintenanceOptions are the options one invocation adds to pace automatic
