@@ -281,7 +281,8 @@ func (m *GitMailbox) ReadChoreographyBootstrap(ctx context.Context, oid string,
 	}
 	var bootstrap RunBootstrap
 	if err := json.Unmarshal(document, &bootstrap); err != nil ||
-		bootstrap.Protocol != ChoreographyProtocolVersion && bootstrap.Protocol != ChoreographyInterpretationProtocolVersion {
+		bootstrap.Protocol != ChoreographyProtocolVersion && bootstrap.Protocol != ChoreographyInterpretationProtocolVersion &&
+			bootstrap.Protocol != ChoreographyDependencyScopedProtocolVersion {
 		return RunBootstrap{}, &Rejection{Reason: ReasonUnreadable}
 	}
 	if !DistributionMode(bootstrap.Mode).IsValid() {

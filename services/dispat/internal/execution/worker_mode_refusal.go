@@ -17,13 +17,13 @@ const UnsupportedDistributionModeErrorFormat = "choreographer %s (dispat %s) doe
 const unansweredProbeModeErrorFormat = "no signed report within the preflight wait; a node whose dispat does not implement distribution mode %s refuses the probe before effects and logs \"" +
 	UnsupportedDistributionModeErrorFormat + "\": %w"
 
-// UnsupportedInterpretationProtocolErrorFormat names a node that does not
-// implement the bootstrap protocol an interpretation run signs. Such a node
-// reads the signed bootstrap as unreadable and refuses it before effects.
-const UnsupportedInterpretationProtocolErrorFormat = "choreographer %s does not implement interpretation coordination protocol %d"
+// UnsupportedCoordinationProtocolErrorFormat names a node that does not
+// implement the bootstrap protocol a run signs. Such a node reads the signed
+// bootstrap as unreadable and refuses it before effects.
+const UnsupportedCoordinationProtocolErrorFormat = "choreographer %s does not implement coordination protocol %d"
 
 const unansweredProbeProtocolErrorFormat = "no signed report within the preflight wait; " +
-	UnsupportedInterpretationProtocolErrorFormat + ", or does not implement distribution mode %s, and refuses the probe before effects: %w"
+	UnsupportedCoordinationProtocolErrorFormat + ", or does not implement distribution mode %s, and refuses the probe before effects: %w"
 
 const (
 	unsupportedModeRefusalMessage = "the run is refused before any effect"

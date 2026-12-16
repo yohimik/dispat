@@ -43,11 +43,20 @@ func TestDistributionPolicyIsDerivedFromSignedBootstrap(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, current.IsInterpreted())
 		require.False(t, current.IsInputIdentityPinned(specs))
-		require.Equal(t, ChoreographyProtocolVersion, NewRunDistributionPolicy(mode).Protocol())
+		require.False(t, current.IsClaimAdmissionDependencyScoped())
+		scoped, err := NewDistributionPolicy(RunBootstrap{Protocol: ChoreographyDependencyScopedProtocolVersion, Mode: string(mode)})
+		require.NoError(t, err)
+		require.True(t, scoped.IsClaimAdmissionDependencyScoped())
+		require.False(t, scoped.IsInputIdentityPinned(specs))
+		require.Equal(t, ChoreographyDependencyScopedProtocolVersion, NewRunDistributionPolicy(mode).Protocol())
 	}
-	require.Equal(t, ChoreographyInterpretationProtocolVersion,
-		NewRunDistributionPolicy(DistributionInterpretation).Protocol())
-	_, err = NewDistributionPolicy(RunBootstrap{Protocol: 5, Mode: string(DistributionInterpretation)})
+	require.False(t, pinned.IsClaimAdmissionDependencyScoped())
+	scopedInterpretation := NewRunDistributionPolicy(DistributionInterpretation)
+	require.Equal(t, ChoreographyDependencyScopedProtocolVersion, scopedInterpretation.Protocol())
+	require.True(t, scopedInterpretation.IsInputIdentityPinned(specs))
+	require.True(t, scopedInterpretation.IsClaimAdmissionDependencyScoped())
+	_, err = NewDistributionPolicy(RunBootstrap{Protocol: ChoreographyDependencyScopedProtocolVersion + 1,
+		Mode: string(DistributionInterpretation)})
 	require.Error(t, err)
 	_, err = NewDistributionPolicy(RunBootstrap{Protocol: ChoreographyProtocolVersion, Mode: "speculation"})
 	var rejection *Rejection

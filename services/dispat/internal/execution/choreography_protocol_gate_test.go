@@ -43,24 +43,22 @@ func newProtocolGateCoordinator(t *testing.T, fixture *mailboxFixture, mode Dist
 	return coordinator
 }
 
-// TestNewRunsSignProtocolFourOnlyForInterpretation: an interpretation run
-// signs bootstrap protocol 4 and every node reads it back as such; a
-// compilation or hybrid run still signs protocol 3, byte for byte as before.
-func TestNewRunsSignProtocolFourOnlyForInterpretation(t *testing.T) {
-	for mode, protocol := range map[DistributionMode]int{
-		DistributionInterpretation: ChoreographyInterpretationProtocolVersion,
-		DistributionCompilation:    ChoreographyProtocolVersion,
-		DistributionHybrid:         ChoreographyProtocolVersion,
-	} {
+// TestNewRunsSignTheDependencyScopedProtocolInEveryMode: every new run signs
+// bootstrap protocol 5 and every node reads it back as such, with
+// dependency-scoped claim admission; interpretation keeps its pinned input
+// identity under it.
+func TestNewRunsSignTheDependencyScopedProtocolInEveryMode(t *testing.T) {
+	for _, mode := range []DistributionMode{DistributionInterpretation, DistributionCompilation, DistributionHybrid} {
 		fixture := newMailboxFixture(t)
 		coordinator := newProtocolGateCoordinator(t, fixture, mode)
 		require.NoError(t, coordinator.PrepareChoreographyBootstrap(t.Context(), CoordinatorBootstrapSources{}))
 		retained, err := fixture.mailbox.ReadChoreographyBootstrap(t.Context(), coordinator.BootstrapOID, 1<<20, 1<<20)
 		require.NoError(t, err)
-		require.Equal(t, protocol, retained.Protocol, string(mode))
+		require.Equal(t, ChoreographyDependencyScopedProtocolVersion, retained.Protocol, string(mode))
 		policy, err := NewDistributionPolicy(retained)
 		require.NoError(t, err)
 		require.Equal(t, mode == DistributionInterpretation, policy.IsInterpreted())
+		require.True(t, policy.IsClaimAdmissionDependencyScoped(), string(mode))
 	}
 }
 
@@ -90,15 +88,17 @@ func TestProtocolFourBootstrapRefusedWhenModeIsNotInterpretation(t *testing.T) {
 	}
 }
 
-// TestUnansweredProbeOfProtocolFourRunNamesTheProtocol: a node whose dispat
-// predates protocol 4 reads the signed bootstrap as unreadable and never
+// TestUnansweredProbeOfProtocolFiveRunNamesTheProtocol: a node whose dispat
+// predates protocol 5 reads the signed bootstrap as unreadable and never
 // answers the probe; the first node's E225 preflight refusal names the
-// protocol and the node.
-func TestUnansweredProbeOfProtocolFourRunNamesTheProtocol(t *testing.T) {
-	coordinator := &Coordinator{Mode: string(DistributionInterpretation)}
-	timedOut := fmt.Errorf("waiting for the node to report: %w", context.DeadlineExceeded)
-	err := coordinator.explainUnansweredProbe("build-a", timedOut)
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.ErrorContains(t, err, fmt.Sprintf(UnsupportedInterpretationProtocolErrorFormat,
-		"build-a", ChoreographyInterpretationProtocolVersion))
+// protocol and the node, in every mode.
+func TestUnansweredProbeOfProtocolFiveRunNamesTheProtocol(t *testing.T) {
+	for _, mode := range []DistributionMode{DistributionInterpretation, DistributionCompilation, DistributionHybrid} {
+		coordinator := &Coordinator{Mode: string(mode)}
+		timedOut := fmt.Errorf("waiting for the node to report: %w", context.DeadlineExceeded)
+		err := coordinator.explainUnansweredProbe("build-a", timedOut)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.ErrorContains(t, err, fmt.Sprintf(UnsupportedCoordinationProtocolErrorFormat,
+			"build-a", ChoreographyDependencyScopedProtocolVersion))
+	}
 }

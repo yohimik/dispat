@@ -12,6 +12,14 @@ const (
 	// ChoreographyProtocolVersion; only the signed bootstrap names 4, so a
 	// node that does not implement it refuses the run before effects.
 	ChoreographyInterpretationProtocolVersion = 4
+	// ChoreographyDependencyScopedProtocolVersion is the bootstrap protocol of
+	// a run, in any mode, whose first node may admit a claim bound to an
+	// earlier ledger position that nothing the claim depends on followed
+	// (§28.3). In interpretation it also carries protocol 4's pinned input
+	// identity. A reader that predates it refuses the run before effects, so
+	// no reader that requires a claim's bound position to be its event's
+	// parent ever replays such a ledger.
+	ChoreographyDependencyScopedProtocolVersion = 5
 	// ChoreographyInputIdentityPinned marks a task whose prepared input
 	// identity is the pinned source snapshot set of its input closure.
 	ChoreographyInputIdentityPinned = "pinned"
@@ -30,7 +38,7 @@ type DistributionPolicy struct {
 }
 
 // NewDistributionPolicy reads the policy a signed bootstrap binds. Protocol 4
-// is valid only with interpretation.
+// is valid only with interpretation; protocols 3 and 5 with every mode.
 func NewDistributionPolicy(bootstrap RunBootstrap) (DistributionPolicy, error) {
 	mode := DistributionMode(bootstrap.Mode)
 	if !mode.IsValid() {
@@ -48,18 +56,15 @@ func NewRunDistributionPolicy(mode DistributionMode) DistributionPolicy {
 }
 
 // ChoreographyBootstrapProtocol is the protocol this binary signs into a new
-// run's bootstrap: 4 for interpretation, and 3, unchanged, for compilation
-// and hybrid.
+// run's bootstrap: 5 in every mode. Runs signed with 3 or 4 are still read
+// with their own protocol's rules.
 func ChoreographyBootstrapProtocol(mode DistributionMode) int {
-	if mode == DistributionInterpretation {
-		return ChoreographyInterpretationProtocolVersion
-	}
-	return ChoreographyProtocolVersion
+	return ChoreographyDependencyScopedProtocolVersion
 }
 
 func isBootstrapProtocolSignedForMode(protocol int, mode DistributionMode) bool {
 	switch protocol {
-	case ChoreographyProtocolVersion:
+	case ChoreographyProtocolVersion, ChoreographyDependencyScopedProtocolVersion:
 		return true
 	case ChoreographyInterpretationProtocolVersion:
 		return mode == DistributionInterpretation
@@ -79,14 +84,27 @@ func (p DistributionPolicy) IsInterpreted() bool {
 	return p.mode == DistributionInterpretation
 }
 
+// IsClaimAdmissionDependencyScoped answers whether the run's first node may
+// admit a claim bound to an earlier ledger position, and so whether its
+// readers accept such a claim on replay.
+func (p DistributionPolicy) IsClaimAdmissionDependencyScoped() bool {
+	return IsDependencyScopedClaimProtocol(p.protocol)
+}
+
+// IsDependencyScopedClaimProtocol answers whether a signed bootstrap protocol
+// carries dependency-scoped claim admission.
+func IsDependencyScopedClaimProtocol(protocol int) bool {
+	return protocol == ChoreographyDependencyScopedProtocolVersion
+}
+
 // IsInputIdentityPinned answers whether a graph's tasks take their input
-// identity from the pinned snapshots: an interpretation run of protocol 4
-// whose graph has no native-writer task. A native writer changes the first
+// identity from the pinned snapshots: an interpretation run of protocol 4 or
+// 5 whose graph has no native-writer task. A native writer changes the first
 // node's checkout during the run, so its consumers keep the signed
 // preparation event.
 func (p DistributionPolicy) IsInputIdentityPinned(specs []ChoreographyTaskSpec) bool {
 	_, found := FindChoreographyNativeWriter(specs)
-	return p.IsInterpreted() && p.protocol == ChoreographyInterpretationProtocolVersion && !found
+	return p.IsInterpreted() && p.protocol != ChoreographyProtocolVersion && !found
 }
 
 // BindInputIdentity marks every executable task of a pinned graph. It

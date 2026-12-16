@@ -52,14 +52,16 @@ func TestChoreographerReportsAnUnimplementedModeWithItsVersion(t *testing.T) {
 }
 
 // The first node's preflight refusal for a node that never answered names the
-// run's mode with the same wording the refusing node logs.
+// run's protocol and mode: every mode signs protocol 5, so a node that does
+// not implement either refuses the probe and never answers.
 func TestUnansweredProbeNamesTheRunMode(t *testing.T) {
 	coordinator := &Coordinator{Mode: bootstrapHybridModeName}
 	timedOut := fmt.Errorf("waiting for the node to report: %w", context.DeadlineExceeded)
 	err := coordinator.explainUnansweredProbe("build-a", timedOut)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
-	require.ErrorContains(t, err, fmt.Sprintf(UnsupportedDistributionModeErrorFormat,
-		"build-a", unsupportedModeUnknownVersion, bootstrapHybridModeName))
+	require.ErrorContains(t, err, fmt.Sprintf(UnsupportedCoordinationProtocolErrorFormat,
+		"build-a", ChoreographyDependencyScopedProtocolVersion))
+	require.ErrorContains(t, err, "does not implement distribution mode "+bootstrapHybridModeName)
 	other := errors.New("platform mismatch")
 	require.Equal(t, other, coordinator.explainUnansweredProbe("build-a", other))
 }
