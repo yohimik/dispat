@@ -8,7 +8,10 @@ import (
 	"fmt"
 )
 
-const choreographyClaimReplayIdentityError = "execution: accepted claim differs from signed node, lease or complete graph identity"
+const (
+	choreographyClaimReplayIdentityError        = "execution: accepted claim differs from signed node, lease or complete graph identity"
+	choreographyClaimReplayRefusedProposalError = "execution: accepted claim is of a proposal an earlier ledger refusal binds"
+)
 
 func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
 	event ChoreographyEvent, priorLedgerOID string) error {
@@ -32,6 +35,11 @@ func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
 	digest, err := ChoreographyProposalDigest(claim)
 	if err != nil {
 		return err
+	}
+	if _, refused := g.refused[digest]; refused {
+		// A refusal is no dependency, so the binding test alone would accept
+		// a claim of the very proposal an earlier event refused.
+		return fmt.Errorf(choreographyClaimReplayRefusedProposalError)
 	}
 	if claim.validate() != nil || claim.ChoreographyRunBinding != g.opts.Binding ||
 		claim.GraphRootOID != g.opts.GraphRootOID || !g.isReplayedClaimBindingValidLocked(claim, priorLedgerOID) ||

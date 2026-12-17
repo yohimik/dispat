@@ -446,8 +446,12 @@ func TestClaimDependencyDecisionTable(t *testing.T) {
 	appendEvent(g, "a", claimBindingPeerB, ChoreographyClaimRefused)
 	require.True(t, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p2").IsAdmissible(),
 		"another node's written refusal of the task is no dependency")
+	appendEvent(g, choreographyMembershipTaskID, claimBindingPeerA, ChoreographyMemberJoinRefused)
+	require.True(t, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p2").IsAdmissible(),
+		"a join refusal naming the node is no dependency")
+	require.False(t, g.IsClaimProposalFenced("a", claimBindingPeerA, 2))
 	require.Equal(t, ChoreographyDependencyPosition, g.judgeClaimBindingLocked("a", claimBindingPeerA, "unknown").Changed)
-	require.True(t, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p3").IsAtHead())
+	require.True(t, g.judgeClaimBindingLocked("a", claimBindingPeerA, "p4").IsAtHead())
 }
 
 // TestClaimBindingIsJudgedAgainAtTheLedgerWrite: a dependency that changes

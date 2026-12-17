@@ -37,12 +37,14 @@ func (s *recoveredNodeSlot) settlementEvidence(fence claimProposalFence, priorSe
 		}
 		return s.terminalOID
 	}
-	if s.claimOID == nodeSlotAbsentIdentityText &&
-		fence.IsClaimProposalFenced(s.lease.Intent.Task, s.lease.Intent.Recovery.Node, priorSequence) {
-		// The bound position cannot win a later CAS: under protocol 5 an event
-		// the claim depends on followed it, earlier any later event did. The
-		// complete signed replay found no matching accepted claim, even if
-		// HTTP was ambiguous.
+	if s.claimOID == nodeSlotAbsentIdentityText && (s.refused ||
+		fence.IsClaimProposalFenced(s.lease.Intent.Task, s.lease.Intent.Recovery.Node, priorSequence)) {
+		// A refusal event binds the exact proposal, or the bound position
+		// cannot win a later CAS: under protocol 5 an event the claim depends
+		// on followed it, earlier any later event did. The complete signed
+		// replay found no matching accepted claim, even if HTTP was ambiguous.
+		// Under protocol 5 a refusal event is no dependency, so it settles the
+		// proposal by itself.
 		return head.OID
 	}
 	return nodeSlotAbsentIdentityText

@@ -97,3 +97,43 @@ func TestRetainedCancelledPickupUsesSideAckAfterSuccessorClaim(t *testing.T) {
 		TaskOID: "successor-claim", PriorTaskOID: "successor-claim", ClaimOID: "claim-a", ResultReceiptOID: "ack-a"}))
 	require.Equal(t, head.OID, state.settlementEvidence(laterPositionFence{head: head}, 1, head))
 }
+
+// unchangedDependencyFence is protocol 5's fence when no event the claim
+// depends on followed its bound position.
+type unchangedDependencyFence struct{}
+
+func (unchangedDependencyFence) IsClaimProposalFenced(string, string, uint64) bool { return false }
+
+// changedDependencyFence is protocol 5's fence when such an event followed.
+type changedDependencyFence struct{}
+
+func (changedDependencyFence) IsClaimProposalFenced(string, string, uint64) bool { return true }
+
+// TestRetainedNodeSlotIsSettledByItsRefusalEventUnderProtocol5: under
+// protocol 5 a refusal event is no dependency, so the fence does not see it;
+// the refusal event that binds the exact proposal settles the lease by
+// itself. The node's own claim in the feed settles it as admitted, whatever
+// follows its bound position.
+func TestRetainedNodeSlotIsSettledByItsRefusalEventUnderProtocol5(t *testing.T) {
+	head := ChoreographyEventCursor{OID: "ledger-after-refusal", Sequence: 5}
+	refused := &recoveredNodeSlot{lease: NodeSlotLease{Intent: NodeSlotIntent{
+		Task: "pkg:build", Attempt: 1, Recovery: &NodeSlotRecoveryLocator{
+			Node: "node", AssignmentOID: "assignment", ProposalDigest: "exact"}}}}
+	require.Empty(t, refused.settlementEvidence(unchangedDependencyFence{}, 3, head), "nothing settles it yet")
+	require.NoError(t, refused.apply(ChoreographyEvent{Kind: ChoreographyClaimRefused,
+		Task: "pkg:build", Attempt: 1, Node: "node", ProposalDigest: "another", TaskOID: "assignment"}))
+	require.Empty(t, refused.settlementEvidence(unchangedDependencyFence{}, 3, head), "another proposal's refusal")
+	require.NoError(t, refused.apply(ChoreographyEvent{Kind: ChoreographyClaimRefused,
+		Task: "pkg:build", Attempt: 1, Node: "node", ProposalDigest: "exact", TaskOID: "assignment"}))
+	require.Equal(t, head.OID, refused.settlementEvidence(unchangedDependencyFence{}, 3, head),
+		"its refusal event settles it though no dependency event followed")
+
+	admitted := &recoveredNodeSlot{lease: NodeSlotLease{Intent: NodeSlotIntent{
+		Task: "pkg:build", Attempt: 1, Recovery: &NodeSlotRecoveryLocator{
+			Node: "node", AssignmentOID: "assignment", ProposalDigest: "exact"}}}}
+	require.NoError(t, admitted.apply(ChoreographyEvent{Kind: ChoreographyClaimAccepted,
+		Task: "pkg:build", Attempt: 1, Node: "node", ProposalDigest: "exact",
+		PriorTaskOID: "assignment", TaskOID: "claim"}))
+	require.Empty(t, admitted.settlementEvidence(changedDependencyFence{}, 3, head),
+		"its own claim settles it as admitted: the lease stays held for the claim")
+}

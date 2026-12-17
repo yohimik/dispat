@@ -1507,7 +1507,8 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 		event := g.events[index]
 		if event.ProposalID == q.ProposalID &&
 			((q.Kind == choreographyResultKind && event.Kind == ChoreographyResultAccepted) ||
-				(q.Kind == choreographyClaimKind && event.Kind == ChoreographyClaimAccepted) ||
+				(q.Kind == choreographyClaimKind &&
+					(event.Kind == ChoreographyClaimAccepted || event.Kind == ChoreographyClaimRefused)) ||
 				(q.Kind == MessageAck && event.Kind == ChoreographyAckAccepted)) &&
 			event.ProposalDigest != q.ProposalDigest {
 			return ChoreographyReceipt{}, choreographyGitReceiptMissing,

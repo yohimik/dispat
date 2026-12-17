@@ -89,9 +89,11 @@ func newChoreographyClaimDependencies(protocol int) *choreographyClaimDependenci
 }
 
 // record moves the mark of whatever a durable signed event names. Every
-// event names a task, the membership or the run.
+// event names a task, the membership or the run. A claim refusal and a join
+// refusal are no dependency: neither changes anything a claim's validation
+// reads.
 func (d *choreographyClaimDependencies) record(event ChoreographyEvent) {
-	if event.Kind == ChoreographyClaimRefused {
+	if event.Kind == ChoreographyClaimRefused || event.Kind == ChoreographyMemberJoinRefused {
 		return
 	}
 	switch event.Task {
