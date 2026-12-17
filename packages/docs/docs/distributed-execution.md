@@ -425,20 +425,32 @@ stale.
 This rule is part of coordination protocol 5. In a run started by an earlier dispat, which signs protocol 3 or 4, the
 orchestrator refuses every proposal that is not bound to the current position, as before.
 
-### Input identity in interpretation
+### Preparing inputs ahead in compilation and hybrid
 
 In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state: it snapshots its
 checkout and signs a preparation event. It does so as soon as the task is ready, for as many ready tasks as the
-admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task waits for a
-first-node-only step that does not follow it only when that step can write a folder the task's inputs are compared
-over: its package's folder, the folders of the providers its build reads and of its version group, and the
-`commit.include` paths. A version, sign, publish or record step writes its own package's folder; a lock-file step, a
-`beforeAll` hook and any other stage placed on the orchestrator may write anywhere and hold back every task that does
-not precede them. In a release, a package's build is therefore prepared while other packages are still being
-versioned, published and recorded. A node proposes prepared tasks first and, among equally ready tasks, the one with
-the most tasks waiting behind it in the graph, such as the build of the package whose publication a repository
-records first. A task proposed before it is prepared, or while such a step can still change what
-it reads, is prepared when first proposed: the orchestrator refuses that first proposal, and the node proposes again. In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source
+admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task waits for an
+unfinished first-node-only step that it does not precede only when that step can write a folder the task's inputs
+are compared over: its package's folder, the folders of the providers its build reads and of its version group, and
+the `commit.include` paths. dispat takes a version, sign, publish or record step to write its own package's folder
+and nothing else; a lock-file step, a `beforeAll` hook and any other stage placed on the orchestrator may write
+anywhere and hold back every task that does not precede them. In a release, a package's build is therefore prepared
+while other packages are still being versioned, published and recorded.
+
+That assumption extends to the commands you give those steps: `beforeVersion` and `postVersion`, `beforeSign` and
+`postSign`, and `beforePublish`, the publish commands and `postPublish`. A preparation does not wait for them. If
+one of them writes another package's folder, or a `commit.include` path, after a task that reads it was prepared,
+the task is built from a snapshot without that write, and the check before that package's publication finds the
+write as a changed input and withholds the package with `E227`. Keep these commands to their own package's folder.
+
+A node proposes prepared tasks first and, among equally ready tasks, the one with the most tasks waiting behind it
+in the graph, such as the build of the package whose publication a repository records first. A task proposed before
+it is prepared, or while such a step can still change what it reads, is prepared when first proposed: the
+orchestrator refuses that first proposal, and the node proposes again.
+
+### Input identity in interpretation
+
+In `interpretation`, when the run's graph contains no first-node-only task, every node takes each task's source
 state from the source snapshots the run pinned before planning, which the signed bootstrap names. No preparation event
 is signed, and a node proposes each task once. Each claim carries a digest of the complete inputs the node derived:
 source snapshots, provider results, exported values and environment. The orchestrator derives the same inputs from
