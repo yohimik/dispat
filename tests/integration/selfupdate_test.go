@@ -29,7 +29,6 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -539,7 +538,7 @@ func TestSelfUpdateNamesWhatStandsInTheBackupPlace(t *testing.T) {
 				require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "elsewhere"), backup))
 			}},
 			{kind: "named pipe", place: func(t *testing.T, backup string) {
-				require.NoError(t, syscall.Mkfifo(backup, 0o600))
+				require.NoError(t, makeSelfUpdateNamedPipe(backup))
 			}},
 		} {
 			t.Run(row.kind, func(t *testing.T) {
