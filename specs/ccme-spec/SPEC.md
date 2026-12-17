@@ -7417,10 +7417,9 @@ deployment order: infrastructure before the application that runs on it, a schem
 * **Failure is §19.3's.** Under `build` and `none`, `C` may prepare or build while `P`'s publication is pending. Under
   these two relations a stage of `C` that consumes a selected provider version, its version frame in particular, MAY
   read `P`'s planned version (§19.5) before `P`'s outcome is known, without a rebuild, exactly where `P`'s failure
-  blocks `C` under §19.3: in a run in which `P` is the only package that fails, §19.3 blocks `C`. Which contributions
-  count as a cause of `C`'s own when they reach `C` only through a failed or blocked package is §19.3's question, and
-  this condition follows whatever §19.3 answers. Under every reading of §19.3, blocking only grows with the set of
-  failed packages, so such a `C` is blocked, or has itself failed, in every run in which `P` fails or is blocked. No
+  blocks `C` under §19.3: in a run in which `P` is the only package that fails, §19.3 blocks `C`, counting the causes
+  of `C`'s own as §19.3 lists them. Blocking under §19.3 only grows with the set of failed packages, so such a `C` is
+  blocked, or has itself failed, in every run in which `P` fails or is blocked. No
   wider condition is sound without a rebuild: where `P`'s failure alone leaves `C` unblocked, `C` proceeds past it.
   Vector 80g shows a consumer owed contributions by two providers. Such a stage is **speculative**. Under `publish`,
   and in every other case where the implementation does not rebuild as below, the stage waits for `P`'s record.
@@ -7498,7 +7497,15 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
   dependent depends on over `publish.blockingKinds`: every path from its source to the dependent over
   `propagation.kinds` passes one of them. A failed or blocked package the dependent depends on only over other kinds,
   such as `optionalDependencies`, cuts nothing: it leaves the dependent its baseline, and the contribution behind it
-  still arrives (vector 79). A dependent with a cause of its own **proceeds**, its manifests reconciled to what its
+  still arrives (vector 79). The other kinds are not cut by a path. A picked-up version is the new version of a direct
+  provider, over an edge of any kind, that the dependent's manifests take up (§9.4): the provider releases in this run,
+  or published in an earlier run and owes the dependent a catch-up (§13.7a). It counts whatever brought the provider
+  into the plan: with `theme → ui → core`, the default `propagation.depth` of 0, and `feat(core)^^: x` and
+  `feat(ui): y` in one run in which `core` fails, `ui` publishes for its own change and `theme` proceeds on `ui`'s new
+  version, although `core`'s contribution to `theme` is cut. A channel change is carried by the unit that propagated
+  it, not by the packages between that unit's source and the dependent, which need not release for it (§13.4a); it is
+  lost only where that source failed or was blocked, since the dependent would otherwise move onto a line its source
+  did not reach in this run. A dependent with a cause of its own **proceeds**, its manifests reconciled to what its
   providers have published (§19.5), and what the failed provider owed it stays owed (§13.4a) and arrives as a catch-up
   when that provider publishes. A package that had causes and has none left is not attempted either, whatever the kind
   of the edges between it and the failed packages, and is marked `W194` too: publishing it would deliver nothing, and
@@ -7540,9 +7547,11 @@ run(plan):
 
 ownCauses(P, plan, dead, bad):                     # the causes of P's own that survive the packages in dead
     causes = freshOwnCauses(P, plan)               # a fresh direct bump, an applicable exact Release-As
-    if channelChanged(P, plan) and channelSource(P, plan) not in dead:   # none for P's own channel
-        causes.add(channel)
-    causes |= { D in directProviders(P, graph) : pickedUp(P, D, plan) and D not in dead }    # §9.4
+    if channelChanged(P, plan) and channelSource(P, plan) not in dead:   # the source of the unit whose channel
+        causes.add(channel)                        # P takes (§9.3); none where P's own units set it
+    causes |= { D in directProviders(P, graph) : pickedUp(P, D, plan) and D not in dead }
+                                                   # pickedUp: P's manifests take up a new version of D (§9.4),
+                                                   # D releasing in this run or owing P a catch-up (§13.7a)
     causes |= { S in owedSources(P, plan) : S not in dead                                     # §13.4a
                 and some path S -> P over propagation.kinds has no package of bad between S and P }
     return causes

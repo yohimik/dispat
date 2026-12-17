@@ -1494,10 +1494,11 @@ cause of its own, and `publish.blockingKinds` alone then decides no blocking out
 contribution from a source that published a cause: `@acme/theme` in vector 70 and row 91 would publish against a
 `ui` that never did.
 
-The owner chose A. It keeps the distinction section 19.3 draws between ordering and blocking: a failed optional
-dependency leaves its dependent the dependency's published version, which installs, so what came to the dependent
-from further up still arrives, while over a required edge the dependent would name a version that does not exist. B
-makes the edge kind irrelevant whenever a contribution passes the failed package, and C publishes broken artefacts.
+The owner chose A. It keeps the role section 19.3 gives `publish.blockingKinds`: a failure propagates over the kinds
+it selects and over no other, as vector 79 and row 100 already said, so a failed optional dependency leaves its
+dependent the dependency's published version, which installs, and what came to the dependent from further up still
+arrives. B would let a failure propagate over every kind wherever a contribution passes the failed package, and C
+over none, which would publish `@acme/theme` in vector 70 with a cause that never reached it.
 A is recorded as a correction (`fix`) rather than a new rule: it is the reading under which vector 79 and row 100
 already held, and the other readings contradicted one of the vectors or left `run()` undefined.
 
@@ -1509,9 +1510,13 @@ or blocked package the package depends on over `publish.blockingKinds`, transiti
 lost, which keeps the earlier rule that a package whose every cause was lost is blocked whatever the edge kinds. The
 picked-up version was the engine's cause already, and the prose's "contribution from a provider ..., including one
 that published in an earlier run"; it stays its own kind, so a package that picks up a live provider's new version
-publishes when another contribution is cut. Under A it changes no outcome below four packages; at four it lets a
-package proceed on a direct provider that published past an optional failed package the first one depends on over a
-blocking edge, a case the earlier model, tracing every cause to a source, blocked. Vector 79 states its plan and both
+publishes when another contribution is cut, whatever brought that provider into the plan. Where every change reaches
+every package below it, as in the earlier model, this changes no outcome below four packages; with propagation depth
+it does at three, and section 19.3 now states that case: with `theme -> ui -> core`, the default depth of 0 and
+`feat(core)^^: x` and `feat(ui): y`, `core` fails, `ui` publishes for its own change and `theme` proceeds on `ui`'s
+new version, which the earlier model, tracing every cause to a source, blocked. (This entry first said the cause
+changed nothing below four packages; checkers A and C found the depth case, which decides 80 cases at three packages
+and 33,760 at four in A's model with depth.) Vector 79 states its plan and both
 runs, vectors 70 and 80h and rows 91 and 100 say why, and section 13.11 separates the closure, `O(P + E)` per run,
 from the path question, `O(P + E)` per package left with no cause of another kind.
 
@@ -1523,10 +1528,11 @@ naming `ui`'s baseline; over a `dependencies` edge it is still blocked. The sign
 run carries each package's propagation providers, so a peer decides alike, and a peer of an earlier release refuses
 the graph because the logical digest it recomputes differs. The kernel was checked against the rule on every
 workspace of up to four packages, the speculation index for soundness there, and vector 79 and its counterpart over a
-`dependencies` edge end to end; the second run of vector 79 releases `ui` alone, as a catch-up, since `core`
-delivered its contribution to `docs-site` in the first. The optional WolframScript checks name this reading, "kinds",
-as the normative one, add the picked-up version to it and check it on vectors 70 and 79, rows 91 and 100 and the
-four-package case; "run" and "path" stay as non-normative comparisons.
+`dependencies` edge end to end. In the second run of vector 79 `docs-site` is not in the plan, since `core` delivered
+its contribution to it in the first; `ui` releases as a catch-up and `@acme/theme`, which `ui`'s failure blocked,
+after it (the end-to-end fixture has no `@acme/theme`, so there `ui` releases alone). The optional WolframScript checks
+name this reading, "kinds", as the normative one, add the picked-up version to it and check it on vectors 70 and 79,
+rows 91 and 100 and the four-package case; "run" and "path" stay as non-normative comparisons.
 
 Alternatives rejected: B and C above, and A without the picked-up version, which would block a package that has a
 new version of a live provider to ship.
