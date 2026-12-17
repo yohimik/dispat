@@ -271,9 +271,9 @@ func (r *relevantInputs) checkRelevantInputs(ctx context.Context, rel *plan.Rele
 // checkCompiledRelevantInputs compares the accepted build's prepared tree to
 // the current captured worktree. Native version and syncLock scripts can
 // change tracked or untracked input bytes without moving HEAD. The folders of
-// the publication commands running meanwhile are read as they are, and the
-// window of each command decides what of them is the command's (see
-// execution_folder_writes.go).
+// the publication commands running meanwhile are captured as their commands'
+// checks read them, and the window of each command decides what of them is
+// the command's (see execution_folder_writes.go).
 func (r *relevantInputs) checkCompiledRelevantInputs(ctx context.Context, check compiledRelevantInputCheck) error {
 	git, root, rel := check.Git, check.Root, check.Release
 	if len(check.Running) != compiledRelevantNoPaths {
@@ -329,13 +329,12 @@ func (r *relevantInputs) checkCompiledRelevantInputsWithCapture(ctx context.Cont
 		return r.refuse(rel, err)
 	}
 	paths := r.resolveRelevantPaths(root, rel)
-	pathspecs := paths.formatPathspecs(compiledRelevantRecordsLeftOut)
-	if len(pathspecs) == compiledRelevantNoPaths {
-		return nil
-	}
-	changed, err := git.ChangedPathsBetween(ctx, baseline, current, pathspecs)
+	changed, err := r.resolveRelevantChanges(ctx, git, baseline, current, paths, compiledRelevantRecordsLeftOut)
 	if err != nil {
 		return r.refuse(rel, err)
+	}
+	if len(changed) == compiledRelevantNoPaths {
+		return nil
 	}
 	changed, err = r.filterTrustedFolderWrites(ctx, trustedFolderWriteCheck{Git: git, Release: rel,
 		Baseline: baseline, ReadAt: r.coordinator.CaptureSequence(baseline), Current: current,
@@ -530,37 +529,28 @@ func (r *relevantInputs) resolveChangedInputs(ctx context.Context, git *gitx.Loc
 	if baseline == compiledRelevantNoIdentity {
 		baseline = r.app.plannedHeads[rel.Pkg.Repository]
 	}
-	pathspecs := r.formatRelevantPathspecs(root, rel)
-	if len(pathspecs) == compiledRelevantNoPaths {
-		return nil, nil
-	}
-	changed, err := git.ChangedPathsBetween(ctx, baseline, head, pathspecs)
-	if err != nil {
-		return nil, err
-	}
-	return changed, nil
-}
-
-// formatRelevantPathspecs is what the comparison before a publication
-// looks at: the folders of this package and of every package its build could
-// have read, minus the record files each of them writes.
-//
-// The exclusions are the point of the whole check being narrow. A release
-// writes a changelog into the folder of every package it publishes, so a
-// second package of the same repository would find its provider's folder
-// changed by the act of releasing it, and every run of more than one package
-// would withhold its own publications.
-func (r *relevantInputs) formatRelevantPathspecs(root string, rel *plan.Release) []string {
-	return r.resolveRelevantPaths(root, rel).formatPathspecs(compiledRelevantRecordsLeftOut)
+	return r.resolveRelevantChanges(ctx, git, baseline, head, r.resolveRelevantPaths(root, rel),
+		compiledRelevantRecordsLeftOut)
 }
 
 // relevantPaths is what a check of one package's relevant inputs compares:
 // the folders of the packages its build could have read, the record files
-// those packages write, and the shared includes every build captures.
+// those packages write, the shared includes every build captures, and the
+// folder of every package of its repository, which says who holds a changed
+// path.
 type relevantPaths struct {
 	folders  []string
 	records  []string
 	includes []string
+	holders  []relevantHolder
+}
+
+// relevantHolder is the folder of one package of the checked package's
+// repository, and whether that package is in the checked package's
+// relevantPackages set.
+type relevantHolder struct {
+	folder     string
+	isRelevant bool
 }
 
 // The two ways a check treats record files: left out before a publication,
@@ -572,21 +562,36 @@ const (
 	compiledRelevantRecordsCompared = true
 )
 
+// How deep a folder holding a changed path lies: no folder at all, the
+// repository root, and otherwise the length of its path, which is longer for
+// the deeper of two folders that both hold the path.
+const (
+	relevantNoHolderDepth = -1
+	relevantRootDepth     = 0
+)
+
 // resolveRelevantPaths is rel's relevant paths, in the owner's spelling.
 func (r *relevantInputs) resolveRelevantPaths(root string, rel *plan.Release) relevantPaths {
 	var paths relevantPaths
+	relevant := make(map[string]bool)
 	for _, name := range r.resolveRelevantPackages(rel) {
-		relevant := r.plan.Releases[name]
-		if relevant == nil || relevant.Pkg.Repository != rel.Pkg.Repository {
+		relevant[name] = compiledRelevantPackageSelected
+	}
+	for name, other := range r.plan.Releases {
+		if other == nil || other.Pkg == nil || other.Pkg.Repository != rel.Pkg.Repository {
 			// A provider in another repository is guarded by that
 			// repository's own lock and its own planned head, and a diff of
 			// this repository could say nothing about it.
 			continue
 		}
-		folder := relativeRepositoryPath(root, relevant.Pkg.Dir)
+		folder := relativeRepositoryPath(root, other.Pkg.Dir)
+		paths.holders = append(paths.holders, relevantHolder{folder: folder, isRelevant: relevant[name]})
+		if !relevant[name] {
+			continue
+		}
 		paths.folders = append(paths.folders, folder)
-		if relevant.Pkg.Changelog.Enabled {
-			paths.records = append(paths.records, path.Join(folder, resolveChangelogFile(relevant)))
+		if other.Pkg.Changelog.Enabled {
+			paths.records = append(paths.records, path.Join(folder, resolveChangelogFile(other)))
 		}
 	}
 	if r.coordinator != nil && r.coordinator.GraphRootOID != compiledRelevantNoIdentity && r.fleet == nil {
@@ -599,8 +604,75 @@ func (r *relevantInputs) resolveRelevantPaths(root string, rel *plan.Release) re
 	return paths
 }
 
+// resolveRelevantChanges is the paths under paths that differ between two
+// states of the owner, with the record files left out or compared, less the
+// ones another package holds (see isComparedChange).
+func (r *relevantInputs) resolveRelevantChanges(ctx context.Context, git *gitx.LocalGitx, from, to string,
+	paths relevantPaths, isRecordCompared bool) ([]string, error) {
+	pathspecs := paths.formatPathspecs(isRecordCompared)
+	if len(pathspecs) == compiledRelevantNoPaths {
+		return nil, nil
+	}
+	changed, err := git.ChangedPathsBetween(ctx, from, to, pathspecs)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(changed, func(changedPath string) bool {
+		return !paths.isComparedChange(changedPath)
+	}), nil
+}
+
+// isComparedChange reports whether a changed path is a relevant input
+// (§28.6): one the package with the deepest folder holding it is relevant,
+// one no package holds, which is a shared file, or one an include names, by
+// itself or by a folder of it, inside the folder of the package that holds
+// it, a shared input declared there (the workspace lockfile of a repository
+// whose root is a package). A path an include reaches only through a folder
+// holding package folders, such as the folder they share or the root, or a
+// relevant folder reaches only because another package lies inside it, is
+// that other package's: its record and its version frame write there after
+// this package's build read it, and it is no input of this package.
+func (p relevantPaths) isComparedChange(changedPath string) bool {
+	held, isRelevant := relevantNoHolderDepth, true
+	for _, holder := range p.holders {
+		depth := resolveFolderDepth(holder.folder)
+		if depth > held && isUnderAnyFolder(changedPath, []string{holder.folder}) {
+			held, isRelevant = depth, holder.isRelevant
+		}
+	}
+	if isRelevant {
+		return true
+	}
+	for _, include := range p.includes {
+		folder, isLiteral := formatPreparationInclude(include)
+		if !isLiteral || folder == preparationRootFolderPath {
+			// A pattern, like the root, holds every package folder.
+			continue
+		}
+		if resolveFolderDepth(folder) > held && isUnderAnyFolder(changedPath, []string{folder}) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveFolderDepth is how deep a repository folder lies (see
+// relevantNoHolderDepth).
+func resolveFolderDepth(folder string) int {
+	if folder == compiledOutputRootWholeRepository || folder == preparationRootFolderPath {
+		return relevantRootDepth
+	}
+	return len(folder)
+}
+
 // formatPathspecs is the pathspecs of a comparison over paths, with the
 // record files left out or compared.
+//
+// Leaving them out before a publication is the point of the check being
+// narrow. A release writes a changelog into the folder of every package it
+// publishes, so a second package of the same repository would find its
+// provider's folder changed by the act of releasing it, and every run of more
+// than one package would withhold its own publications.
 func (p relevantPaths) formatPathspecs(isRecordCompared bool) []string {
 	folders := append(slices.Clone(p.folders), p.includes...)
 	if len(folders) == compiledRelevantNoPaths {
@@ -711,8 +783,7 @@ func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Rele
 		return nil
 	}
 	paths := r.resolveRelevantPaths(root, rel)
-	pathspecs := paths.formatPathspecs(compiledRelevantRecordsCompared)
-	if len(pathspecs) == compiledRelevantNoPaths {
+	if len(paths.formatPathspecs(compiledRelevantRecordsCompared)) == compiledRelevantNoPaths {
 		return nil
 	}
 	names := strings.Join(overlapped, compiledRelevantPathListSeparator)
@@ -720,7 +791,7 @@ func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Rele
 	if err != nil {
 		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
 	}
-	changed, err := git.ChangedPathsBetween(ctx, before, after, pathspecs)
+	changed, err := r.resolveRelevantChanges(ctx, git, before, after, paths, compiledRelevantRecordsCompared)
 	if err != nil {
 		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
 	}

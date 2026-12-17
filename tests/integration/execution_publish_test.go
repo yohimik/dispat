@@ -962,12 +962,6 @@ func TestExecutionFirstNodeKeepsItsResultPackOutOfTheCheckout(t *testing.T) {
 	assert.True(t, rig.repo.IsTagged("c@1.0.1"), "tags: %v", rig.repo.TagList())
 }
 
-// executionCommitIncludeSkipReason keeps the scenario below out of the suite
-// until the defect it reproduces is fixed.
-const executionCommitIncludeSkipReason = "known defect: the relevant-input check compares every package " +
-	"folder a commit.include path reaches, not only the shared files outside them (§28.6), and withholds b " +
-	"with E227"
-
 // TestExecutionCommitIncludeHoldingPackageFoldersWithholdsNothing: a
 // commit.include path that holds the package folders (the folder they share,
 // or the repository root) reaches every package's folder. What a check of a
@@ -979,17 +973,36 @@ const executionCommitIncludeSkipReason = "known defect: the relevant-input check
 // publication waits for that frame, so the check after the frame compares
 // `b`'s accepted build. Neither write withholds `b` or fails `c`, and every
 // package is published, as a local release of the same plan, which has no
-// such check, publishes them.
+// such check, publishes them. A shared file under the include that something
+// else writes once `b` was built is still a changed input: `b` is withheld
+// with E227 naming that file alone, after `a` was published.
 func TestExecutionCommitIncludeHoldingPackageFoldersWithholdsNothing(t *testing.T) {
-	t.Skip(executionCommitIncludeSkipReason)
-	for _, include := range []string{"packages", "."} {
-		t.Run(include, func(t *testing.T) {
+	for _, scenario := range []struct {
+		name    string
+		include string
+		shared  string
+		foreign bool
+	}{
+		{name: "the package folders' folder", include: "packages", shared: "packages/shared.json"},
+		{name: "the repository root", include: ".", shared: "shared.json"},
+		{name: "a shared file in the package folders' folder written by something else", include: "packages",
+			shared: "packages/shared.json", foreign: true},
+		{name: "a shared file at the repository root written by something else", include: ".",
+			shared: "shared.json", foreign: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
 			repo := harness.New(t)
 			mailbox := executionMailbox(t)
+			gates := t.TempDir()
+			gated := func(name string) string { return harness.ShQuote(filepath.Join(gates, name)) }
 			cfg := harness.BaseFile(4, 4)
+			bGate := lockLossWait(`grep -q '"1.0.1"' ../c/package.json`)
+			if scenario.foreign {
+				bGate += " && touch " + gated("b.checking") + " && " + lockLossWait("[ -f "+gated("foreign.done")+" ]")
+			}
 			gate := `[ "$DISPAT_PACKAGE" != a ] || { ` +
 				lockLossWait(`grep -q ' b ' "$`+executionBuildLogEnv+`"`) + `; }; [ "$DISPAT_PACKAGE" != b ] || { ` +
-				lockLossWait(`grep -q '"1.0.1"' ../c/package.json`) + "; }"
+				bGate + "; }"
 			cfg.Scripts = map[string]models.Script{
 				"build":   {executionRecordingScript},
 				"gate":    {gate},
@@ -1002,7 +1015,7 @@ func TestExecutionCommitIncludeHoldingPackageFoldersWithholdsNothing(t *testing.
 						Publish: []string{"publish"}}},
 			}
 			cfg.Dependencies = []models.DependencyConfig{{Consumer: "c", Provider: "a"}}
-			cfg.Commit = &models.CommitConfig{Include: []string{include}}
+			cfg.Commit = &models.CommitConfig{Include: []string{scenario.include}}
 			cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyOrchestrator}
 			cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
 				Concurrency: models.Int(failedInputsFirstNodeCapacity),
@@ -1013,25 +1026,44 @@ func TestExecutionCommitIncludeHoldingPackageFoldersWithholdsNothing(t *testing.
 			repo.WriteFile("packages/b/package.json", `{"name": "@acme/b", "version": "1.0.0"}`)
 			repo.WriteFile("packages/c/package.json",
 				`{"name": "@acme/c", "version": "1.0.0", "dependencies": {"@acme/a": "workspace:*"}}`)
+			repo.WriteFile(scenario.shared, "{}\n")
 			repo.Commit("chore: lay out the workspace")
 			for _, name := range []string{"a", "b", "c"} {
 				tagExecutionBaseline(repo, name, executionPrepareBaseline)
 				repo.WriteFile(filepath.Join("packages", name, "own.txt"), "own\n")
 			}
 			repo.Commit("fix(a,b,c): changes of their own")
+			var foreign <-chan error
+			if scenario.foreign {
+				foreign = startForeignWriter(filepath.Join(gates, "b.checking"),
+					repo.Path(strings.Split(scenario.shared, "/")...), filepath.Join(gates, "foreign.done"))
+			}
 			rig := newExecutionRigOver(t, repo, mailbox)
 			workers := rig.startWorkers([]string{executionNode}, 2)
 
 			res := rig.release()
 
 			stopAll(t, workers)
-			require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-			assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
-				"another package's own writes are no change to what this package was built from\nstdout:\n%s",
-				res.Stdout)
-			for _, tag := range []string{"a@1.0.1", "b@1.0.1", "c@1.0.1"} {
-				assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+			if foreign != nil {
+				require.NoError(t, <-foreign)
 			}
+			if !scenario.foreign {
+				require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+				assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
+					"another package's own writes are no change to what this package was built from\nstdout:\n%s",
+					res.Stdout)
+				for _, tag := range []string{"a@1.0.1", "b@1.0.1", "c@1.0.1"} {
+					assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+				}
+				return
+			}
+			require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+			assert.True(t, harness.IsCodePresentForPackage(executionEvents(res), executionIntegrityCode, "b"),
+				"a shared file written after b's build is a changed input\nstdout:\n%s", res.Stdout)
+			assert.Contains(t, res.Stdout, "1 file(s) this package's build read changed after it was built ("+
+				scenario.shared+")")
+			assert.False(t, repo.IsTagged("b@1.0.1"), "tags: %v", repo.TagList())
+			assert.True(t, repo.IsTagged("a@1.0.1"), "a published before b's check; tags: %v", repo.TagList())
 		})
 	}
 }
