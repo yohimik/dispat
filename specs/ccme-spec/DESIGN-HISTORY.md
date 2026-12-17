@@ -1355,28 +1355,31 @@ publication that has revalidated and waits to start (checkers A and C found that
 engine never had it, as its lane tests under a budget below the count show). A publish task takes its budget slot
 before the lane and holds it until its record ends, the slot-first discipline that section 13.11 now states beside the
 slot-last one, which the liveness argument covered before. Under the slot-first discipline the least end of commands
-of 1, 2 and 1 units with records of 1 at a budget of 2 is 6 with or without the order, against 5 for an implementation
-that has neither. Measured with that benchmark at each budget (commands 1, 1 and 2 units of 20 ms, records 1 unit, 20
-iterations, three runs each): at a budget of 1 the model gives 7 and the engine took 8.48 to 8.68 units with one
-command at a time; at 2, model 6, measured 7.24 to 7.29 units with two commands at once for 1.28 to 1.30 units; at 3,
-model 5, measured 5.98 to 6.08 units with three at once and two or more together for 1.30 to 1.31 units. Commands do
-overlap at a budget of 2, and every budget runs about 1.0 to 1.7 units above its model, the fixed cost of the
-benchmark's lane and hooks at a 20 ms unit. Commands overlap where the publish budget and the orchestrator's
-`execution.concurrency` are both at least 2 and two publications with no preparing write are ready at the same time; a
-third starts only after an earlier task's command and record have both ended. A fleet keeps the whole-task
+of 1, 2 and 1 units with records of 1 at a budget of 2 is 6 in the lane of section 13.11, with or without the
+revalidation order, since a waiting record already holds new shared spans back. Without that preference for writers
+it is 6 with or without the order where the slot is held until the record ends, the engine's choice, and where it is
+released when the command ends the order raises it from 5 to 6. Measured with that benchmark at each budget (commands 1,
+1 and 2 units of 20 ms, records 1 unit, 20 iterations, three runs each): at a budget of 1 the model gives 7 and the
+engine took 8.48 to 8.68 units with one command at a time; at 2, model 6, measured 7.24 to 7.29 units with two commands
+at once for 1.28 to 1.30 units; at 3, model 5, measured 5.98 to 6.08 units with three at once and two or more together
+for 1.30 to 1.31 units. Commands do overlap at a budget of 2. Every budget runs above its model, by 1.48 to 1.68 units
+at 1, 1.24 to 1.29 at 2 and 0.98 to 1.08 at 3: the overhead of the benchmark's lane and hooks at a 20 ms unit, which
+falls as more of the work runs at once, so it is not a fixed cost. Commands overlap where the publish budget and the
+orchestrator's `execution.concurrency` are both at least 2 and two publications with no preparing write are ready at the
+same time; a third starts only after an earlier task's command and record have both ended. A fleet keeps the whole-task
 serialization of section 27.2, whose records create commits. Section 13.11 states the owner term with exclusive
-preparation and record durations and the floor `max(p_i) + sum(r_i)` for overlapping commands, and vector 19 gains
-19a. The optional WolframScript checks gained the owner-lane schedules; the owner runs them, since they were not
-executed where they were written. The design predicted the three consumer publications of the distributed timing
-fixture to fall from about 0.87 s to about 0.45 s, from the measured publication median of 0.21 s and a record
-duration of 0.08 s that the design assumed and did not measure. That model has no preparing write. Measured on one
-shared 4-CPU VM (compilation, one choreographer, `execution.concurrency: 4` on both nodes, from the first consumer's
-publish start to the last consumer's publication), the span fell from 0.80 to 0.51 s (median of five runs each) when
-the engine change was made, and from 0.76 to 0.56 s (three runs each) in the independent check of this date. With
-`buildOutputs` declared on the three consumers, so that each installs admitted output sets before its revalidation, no
-two of their commands overlapped in any run and the span went from 0.81 to 0.71 s (three and four runs); that smaller
-gain comes from publishing whichever consumer is ready first rather than in plan order. Section 13.11's term `O'`
-states why: under the engine's lane two publications with preparing writes never overlap.
+preparation and record durations and the floor `max(p_i) + sum(r_i)` for overlapping commands, and vector 19 gains 19a.
+The optional WolframScript checks gained the owner-lane schedules; the owner runs them, since they were not executed
+where they were written. The design predicted the three consumer publications of the distributed timing fixture to fall
+from about 0.87 s to about 0.45 s, from the measured publication median of 0.21 s and a record duration of 0.08 s that
+the design assumed and did not measure. That model has no preparing write. Measured on one shared 4-CPU VM (compilation,
+one choreographer, `execution.concurrency: 4` on both nodes, from the first consumer's publish start to the last
+consumer's publication), the span fell from 0.80 to 0.51 s (median of five runs each) when the engine change was made,
+and from 0.76 to 0.56 s (three runs each) in the independent check of this date. With `buildOutputs` declared on the
+three consumers, so that each installs admitted output sets before its revalidation, no two of their commands overlapped
+in any run and the span went from 0.81 to 0.71 s (three and four runs); that smaller gain comes from publishing
+whichever consumer is ready first rather than in plan order. Section 13.11's term `O'` states why: under the engine's
+lane two publications with preparing writes never overlap.
 
 ## 2026-12-16: Pinned input identity in interpretation, and the modes' implementation status
 
@@ -1536,3 +1539,41 @@ rows 91 and 100 and the four-package case; "run" and "path" stay as non-normativ
 
 Alternatives rejected: B and C above, and A without the picked-up version, which would block a package that has a
 new version of a live provider to ship.
+
+## 2026-12-17: A span without a command, what the revalidations compare, and the run's own folder writers
+
+Section 28.6 ended a publication's span only with its command, and a revalidation waited for every overlapping
+publication to end its command. A publication that never runs one, withheld by its revalidation before the command,
+failed, cancelled or stopped, therefore kept its span open by the letter: every revalidation it overlapped waited for
+ever, and with the bar on new spans the owner's lane stopped (checkers A and C, stuck states under every slot
+discipline). Sections 13.11 and 28.6 now end the span where the publication leaves its shared hold without a command,
+which frees its slot where it holds one; the engine already did so, since its publish task releases its lane hold and
+its budget slot whenever it ends. The clause saying where a span begins now agrees with the lane: a publication with a
+preparing write revalidates under the exclusive hold, and its span begins at the downgrade after that revalidation.
+Section 28.6 also states what the two revalidations compare, as the engine does: the one before the command compares
+the relevant inputs with what the build read, the one after it with what the first read; the files a record writes
+are left out because a provider's record writes them after its consumers' builds read its folder; and a revalidation
+that runs while another publication's command runs reads that command's folder as it was when the command started.
+
+Vector 19e said that C starts at 2. Under the lane of section 13.11, which grants no new shared hold while a writer
+waits, C's span waits for A's revalidation and then for A's and B's records, so C starts at 4 under either slot
+discipline; 2 held only where nothing but the revalidation order held C back and the slot was released at the
+command's end. The three end at 6 in every case. A timed model of the lane, with releases and the order of waiting
+writers, gives 4 and 6 for every discipline.
+
+The engine's agent made three of the run's own writes of a package folder trusted, as the package's publication command
+already was: the restoration of the folder of a package that failed or was blocked, which a consumer proceeding past
+it under section 19.3 had been withheld for in a distributed run, and the sign or version frame of a member of a
+version group, which nothing orders before its siblings' builds and which had withheld an already published sibling and
+split the group. Sections 28.3 and 28.6 state the rule, and vectors 19f and 19g show both cases. Vector 19e said that a
+write by C's version frame during A's command is reported where A's command overlapped another, so the same legitimate
+write failed a run or passed it depending on scheduling. Under the rule it is C's own in every revalidation, whether or
+not A's command overlapped another; a write into C's folder by anything else is still reported. The engine's
+revalidation after an overlapped command does not apply the rule yet, an open engine change.
+
+The optional WolframScript checks split the span-lane check into six parts, each well within the time bound under
+Mathics, and pruned the enumeration to test the gating and an unrecorded slot before placing records; they add a case
+where spans open before the commands and the bar on spans, not on commands, decides, and a publication withheld after
+its revalidation whose span ends where it leaves. The section 19.3 model gains a set of owed pairs, so a propagation
+depth can be stated, and pins the picked-up version at three packages with depth and over an optional edge at four.
+Two `\[Equivalent]` operators became `Equivalent`, which Mathics parses.

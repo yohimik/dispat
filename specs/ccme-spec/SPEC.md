@@ -4896,9 +4896,9 @@ is the last resource it takes and is held only for the publication command, and 
 that waits for a lane then holds at most a recording capacity and the earlier lanes in the order, one that holds its
 lanes waits only for a slot, and a slot is held only by a task that a node has claimed or runs (§28.2), which waits on
 no record unit. *Slot first,* as in the dispat engine: the publication task takes its slot and publish budget, then
-its recording capacity where it has one, before any lane, holds the slot until its command or its record ends, and
-then takes its lanes in the order. A task that waits for a lane then holds a slot and the earlier resources, and a
-task that holds a lane never waits for a slot. Taking the lanes before the slot and holding the slot until the record
+its recording capacity where it has one, and then its lanes in the order, and it holds the slot until its command or
+its record ends. A task that waits for a lane holds at most a slot and the earlier resources, and a task that holds a
+lane never waits for a slot. Taking the lanes before the slot and holding the slot until the record
 ends is not permitted: a publication that holds the lane shared and waits for a slot, and one that holds the slot and
 waits for the lane to record, wait on each other. `rec_p` is ready when `publish` ends where `p` publishes, and
 otherwise when the stages outside `A_p` end. §28.6 states what has to hold where one owner's publication commands
@@ -4908,20 +4908,22 @@ reconciliation, no native step) takes it shared at once; any other takes it excl
 the exclusive hold and then downgrades to shared without letting go. A shared hold is granted only while no writer
 holds or waits for the lane, and a shared holder that has not yet revalidated does so under the hold. A publication's
 span runs from its shared grant, or its downgrade, to the end of its command, and two spans that were held at the
-same time overlap. Its command starts once no other holder's revalidation is in progress; a waiting writer does not
-hold back the command of a publication that already holds the lane shared, only new shared holds. When its command
-ends, the publication leaves its shared hold and, in the same step, waits for the lane exclusively: to revalidate
-where its span overlapped another, else to record. Waiting writers are granted the lane in the order revalidations,
-records, preparations, and in arrival order within each, so a revalidation runs after every overlapping span has
-ended and before any record, hook or preparation; a publication that has revalidated lets every other waiting
-revalidation go first, then records, and its records and hooks after the command run under that exclusive hold. A
-shared holder waits on nothing but other holders' revalidations, which wait on nothing, and its own command; a
-waiting writer waits only for shared holders to end their commands and for writers ahead of it, which hold the lane
-and wait on no other task; so re-taking the lane for the revalidation and for `rec_p` forms no wait cycle, under
-either slot discipline. Under this protocol a publication with a preparing write overlaps no other publication that
-has one. Its builds can
-run meanwhile (§28.6), and so can its other stages, since §28.6 serializes only the writes of publication and the
-records.
+same time overlap. A publication that leaves its shared hold without running its command, because its revalidation
+withheld it or it failed, was cancelled or was stopped before the command, ends its span there, waits for nothing
+more and frees its slot where it holds one. Its command starts once no other holder's revalidation is in progress; a
+waiting writer does not hold back the command of a publication that already holds the lane shared, only new shared
+holds. When its command ends, the publication leaves its shared hold and, in the same step, waits for the lane
+exclusively: to revalidate where its span overlapped another, else to record. Waiting writers are granted the lane in
+the order revalidations, records, preparations, and in arrival order within each, so a revalidation runs after every
+overlapping span has ended and before any record, hook or preparation; a publication that has revalidated lets every
+other waiting revalidation go first, then records, and its records and hooks after the command run under that exclusive
+hold. A shared holder waits on nothing but other holders' revalidations, which wait on nothing, its own command and,
+under slot last, a slot, which only a task that a node has claimed or runs holds; a waiting writer waits only for shared
+holders to end their spans and for writers ahead of it, each of which waits only for the same and, once granted the
+lane, on no other task; so re-taking the lane for the revalidation and for `rec_p` forms no wait cycle, under either
+slot discipline. Under this protocol a publication with a preparing write overlaps no other publication that has one.
+Its builds can run meanwhile (§28.6), and so can its other stages, since §28.6 serializes only the writes of publication
+and the records.
 
 *The compiled plan.* The plan of the dispat theorem is the union over the planned packages of their package graphs with
 the cross-package edges, and its `R` holds the publications and the records. For a realisable configuration whose
@@ -6413,13 +6415,14 @@ command of the owner. A smaller budget or recording capacity can only lengthen t
 1 and three publications, a budget of 2 ends at 7, above the owner term 6 (vector 19c). With preparing writes the
 lane of *Records and capacity* runs their publications one at a time, as the term `O'` of clause 1 states. §28.6's
 order lengthens some schedules further: no new span begins while a revalidation waits, so where a publication takes
-its slot before its span begins, a slot freed by an ended command is not refilled until every command that
+its slot before its span begins, a slot freed by an ended command is not refilled until every span that
 overlapped it has ended. That refilling is what the order removes; `O` and `O'` remain lower bounds, and with equal
 commands the `sum(p_i) / m_p` term is still attained (four unit commands with unit records at a budget of 2 end at
 6 = `O`). Commands of 1, 2 and 1, records of 1 and a budget of 2 end at 6 under the slot-first discipline, whether
-the slot is held until the command ends or until the record ends, against `O` = 5 (vector 19e). Under the slot-last
-discipline a publication can hold its span while it waits for a slot, overlaps the commands that end meanwhile and
-starts when a slot frees, so 5 is reachable there.
+the slot is held until the command ends or until the record ends, against `O` = 5. Under the slot-last discipline
+a publication can hold its span while it waits for a slot, overlaps the commands that end meanwhile and starts when a
+slot frees, so 5 is reachable there; where the third becomes ready only when the first command ends, as in vector
+19e, both disciplines end at 6.
 
 These durations assume that a consumer's version frame is speculative where §19.2a lets it be. A frame that waits
 for its provider's record puts that consumer under `publish` for this computation, whatever its declared relation.
@@ -10769,7 +10772,14 @@ publication's own revalidation before its command (§27.2, §28.6). A record fol
 and is not withheld for such a write, the reported publication's own record included.
 The invalidation event binds the old
 and new prepared state OIDs and affected tasks; replay applies it before any later readiness or publication
-decision. Unrelated native writes do not invalidate a Result.
+decision. Unrelated native writes do not invalidate a Result. Nor does a write by one of the run's own writers of a
+package folder, where nothing else wrote the folder: the package's publication command (§28.6), the restoration of the
+folder of a package that failed or was blocked, and the sign or version frame of a member of a version group. Such a
+write supersedes no accepted Result of another package and withholds no dependent effect. The orchestrator captures
+the folder as each such writer finds it and as it leaves it, and a path the writer changed counts as unchanged for a
+Result whose build read it as the first of consecutive such writers of the folder found it and that now holds what
+the last of them left, with nothing written there between one writer and the next. A change by any other writer,
+before, between or after them, still supersedes.
 
 A claim proposal is bound to the ledger position its proposer read, its expected ledger epoch. Every signed ledger
 event names one task, the run's membership or the run itself. The dependencies of a claim of task t by node n are:
@@ -11275,33 +11285,46 @@ trusts a command to write only its own package. Second, the package's relevant i
 outside the folders of the publications that overlapped it are revalidated after its command, and a change there is an
 `io-integrity` failure. A package's relevant inputs are the folders, held by the owner, of the packages in its
 `relevantPackages` set of §27.2, without the files their own records write, and the shared files outside every package
-folder that its build captured (§28.5). A publication's span begins at or before its revalidation before its command,
-once no write that belongs to publication will come before its command (in a lane, at its shared grant or its
-downgrade), and ends with the command; two publications overlap where their spans are open at the same time for more
-than an instant, and spans that only touch do not overlap. That revalidation runs once every publication that
-overlapped it has ended its command, and before the owner's next write that belongs to publication, its own record
-included; where several publications that overlapped wait for their revalidations, all of them run before any of those
-writes. While it waits, no new span of the owner begins; the command of a publication whose span has already begun may
-start, since that publication overlaps it. So it sees a stray write by another overlapping command however late it
-lands, and no write that belongs to publication and no command that does not overlap it; a write one command makes
-inside another overlapping package's folder is not detected. Where a publication takes its budget slot before its span
-begins, a slot that an ended command frees is therefore not refilled until every command that overlapped it has ended
-(§13.11). An implementation that instead bars the commands, rather than the spans, while a revalidation waits can
-leave a publication that has revalidated and the revalidation it overlaps waiting on each other. Writes that do not
-belong to publication are not ordered against a command or its revalidations: a version frame's manifest write, the
-restoration of a blocked package's folder (§19.2a) and a stage that writes the shared checkout can land while a
-command runs or between a revalidation and its command. A revalidation reports such a write only where it changes that
-package's relevant inputs, and the run then fails closed, also where the write was legitimate. The publication so
-reported stays published and recorded: under §19.3 it counts as published and blocks no consumer, the run fails at its
-end while publications the write does not affect still run, and `publish.onFailure` does not apply, since no
-publication failed; and a later publication of another package whose relevant inputs the write changed is withheld by
-its revalidation before its command (§27.2, §28.3). The first condition is normative for the installation of admitted
-output sets as for every other such write; the lane of §13.11 *Records and capacity*, with its downgrade, is one
-protocol that meets it. A fleet keeps the serialization of §27.2. Isolated builds within that owner
-MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level hooks,
-native recording, hooks that observe a completed publication, failure hooks, and restoration of a package's working
-tree after failure execute under the orchestrator. Hooks that bracket a delegated build-side stage execute with that
-stage under choreographer task authority.
+folder that its build captured (§28.5). The revalidation before a command compares them with what the package's build
+read, and the revalidation after the command with what that first revalidation read. The files a record writes, a
+changelog among them, are left out because a provider's record writes them after its consumers' builds read its
+folder, so they would withhold every consumer of a provider published earlier in the run. A revalidation before a
+command that runs while another publication's command runs reads that command's package folder as it was when the
+command started: what the command writes there is its own, and a change made there before it started is still seen.
+A publication's span begins once no write that belongs to publication will come before its command: at or before its
+revalidation before the command where it has no such write, and where it has one, once that revalidation, which
+follows its last such write, is done (in a lane, at its shared grant, or at its downgrade after the revalidation under
+the exclusive hold). It ends with the command, or, where the publication leaves without running its command because
+its revalidation withheld it or it failed, was cancelled or was stopped before the command, when it leaves. Two
+publications overlap where their spans are open at the same time for more than an instant, and spans that only touch
+do not overlap. That revalidation runs once every publication that overlapped it has ended its span, and before the
+owner's next write that belongs to publication, its own record included; where several publications that overlapped wait
+for their revalidations, all of them run before any of those writes. While it waits, no new span of the owner begins;
+the command of a publication whose span has already begun may start, since that publication overlaps it. So it sees a
+stray write by another overlapping command however late it lands, and no write that belongs to publication and no
+command that does not overlap it; a write one command makes inside another overlapping package's folder is not detected.
+Where a publication takes its budget slot before its span begins, a slot that an ended command frees is therefore not
+refilled until every span that overlapped it has ended (§13.11). An implementation that instead bars the commands,
+rather than the spans, while a revalidation waits can leave a publication that has revalidated and the revalidation it
+overlaps waiting on each other. Writes that do not belong to publication are not ordered against a command or its
+revalidations: a version frame's manifest write, the restoration of a blocked package's folder (§19.2a) and a stage that
+writes the shared checkout can land while a command runs or between a revalidation and its command. A revalidation
+reports such a write only where it changes that package's relevant inputs, and the run then fails closed, also where the
+write was legitimate. Three writes are no change to another package's relevant inputs, wherever they land, and no
+revalidation reports them: a publication command's write inside its own package's folder, the restoration of the folder
+of a package that failed or was blocked (§19.2a), which takes back what the run wrote there, and the write of the sign
+or version frame of a member of a version group inside its own folder, which nothing orders before its siblings' builds.
+Each is recognised by the rule of §28.3, so a write into the same folder by anything else is still reported (vectors 19f
+and 19g). The publication so reported stays published and recorded: under §19.3 it counts as published and blocks no
+consumer, the run fails at its end while publications the write does not affect still run, and `publish.onFailure` does
+not apply, since no publication failed; and a later publication of another package whose relevant inputs the write
+changed is withheld by its revalidation before its command (§27.2, §28.3). The first condition is normative for the
+installation of admitted output sets as for every other such write; the lane of §13.11 *Records and capacity*, with its
+downgrade, is one protocol that meets it. A fleet keeps the serialization of §27.2. Isolated builds within that owner
+MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level hooks, native
+recording, hooks that observe a completed publication, failure hooks, and restoration of a package's working tree after
+failure execute under the orchestrator. Hooks that bracket a delegated build-side stage execute with that stage under
+choreographer task authority.
 
 The orchestrator MUST retain and verify lock ownership while it dispatches work and publishes. Claims, assignments
 and results bind to its ownership generation; stale state cannot authorize publication or native recording.
@@ -11479,11 +11502,30 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     command to end. C's command then overlaps nothing of A, so a write C's command makes inside C's own folder is
     never reported against A; B's record and hooks, which follow A's revalidation, are not either. An
     implementation that runs A's revalidation after C's command started or after B's record, and reports such a
-    write as an `io-integrity` failure of A, fails conformance. A write by C's version frame while A's command
-    runs is different: it belongs to no publication, so A's revalidation reports it where A's command overlapped
-    another, and the run fails closed (§28.6). The order has a cost under the slot-first discipline of §13.11: with
-    commands of 1 for A, 2 for B and 1 for C, records of 1 and a publish budget of 2, C starts at 2, not at 1, and
-    the three end at 6, not at 5.
+    write as an `io-integrity` failure of A, fails conformance. A write by C's version frame inside C's own folder
+    while A's command runs belongs to no publication, and as the frame of a member of A's version group it is no
+    change to A's relevant inputs: neither of A's revalidations reports it, whether or not A's command overlapped
+    another (§28.6, vector 19g). A write into C's folder by anything else while A's command overlaps B's is reported
+    by A's revalidation after its command, and the run fails closed. Under the lane of §13.11, with commands of 1 for
+    A, 2 for B and 1 for C, records of 1 and a publish budget of 2, C's span waits for A's revalidation and then for
+    A's and B's records, so C's command starts at 4 and the three end at 6, under either slot discipline.
+
+    **19f.** `docs` consumes `ui` over `optionalDependencies` and `ui` consumes `core`, the plan from
+    `feat(core)^^: x`, `docs`'s version frame reading nothing of `ui` and its build reading `ui`'s folder while that
+    folder holds `ui`'s version edit. `ui` fails before its command and the run restores its folder (§19.2a). `docs`
+    keeps `core`'s contribution (vector 79), and neither its revalidations nor the check before its publication
+    report the restoration: `docs` publishes, naming `ui`'s published version, on one machine and with its build on
+    a choreographer alike. A write into `ui`'s folder by anything else, after `docs`'s build read it and before or
+    after the restoration, is still reported, naming only that write. An implementation that withholds `docs` for
+    the restoration alone fails conformance.
+
+    **19g.** A fixed version group of `a` and `b` in one repository, each reading the other's folder. `a` has a fix
+    of its own and picks up a provider `p`'s version, so its version frame waits for `p`'s record (§19.2a), while
+    `b` builds, and may publish, first. `a`'s frame then writes `a`'s folder after `b`'s build read it. Neither
+    `b`'s revalidations nor the check that follows `a`'s frame report that write, whether or not `b`'s command
+    overlapped another's, and both publish at the group's version. A write into `a`'s folder by anything else after
+    `b`'s build read it is reported. An implementation that withholds `b`, or fails `a`'s frame, for the frame's own
+    write fails conformance.
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.
