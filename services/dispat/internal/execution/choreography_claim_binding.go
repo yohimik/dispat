@@ -266,6 +266,21 @@ func (b *FirstNodeBroker) logStaleClaim(p ChoreographyClaimProposal, verdict cho
 		Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence).Msg(choreographyClaimStaleMessage)
 }
 
+// logLookupStaleClaim names the dependency of a stale refusal that the
+// lookup derived from the ledger before any decision, as logStaleClaim does
+// for one the decision judges. It judges the binding again only when debug
+// lines are written; a verdict it cannot read leaves the refusal line alone.
+func (b *FirstNodeBroker) logLookupStaleClaim(ctx context.Context, p ChoreographyClaimProposal) {
+	if !b.log.Debug().Enabled() {
+		return
+	}
+	verdict, judged, err := b.judgeClaimBinding(ctx, p)
+	if err != nil || !judged || verdict.IsAdmissible() {
+		return
+	}
+	b.logStaleClaim(p, verdict)
+}
+
 func (b *FirstNodeBroker) logLaterHeadAdmission(p ChoreographyClaimProposal, verdict choreographyClaimVerdict) {
 	b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
 		Str(ChoreographyWorkerLogField, p.Node).Str(choreographyDependenciesLogField, choreographyCheckedDependencies).

@@ -888,6 +888,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			}
 			b.mu.Unlock()
 		}
+		if old.Refused && old.RefusalReason == ChoreographyRefusalStale {
+			b.logLookupStaleClaim(ctx, p)
+		}
 		return old, nil
 	}
 	b.nativeInputLane.RLock()

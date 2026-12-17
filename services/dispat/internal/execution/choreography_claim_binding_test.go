@@ -4,11 +4,15 @@
 package execution
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -347,6 +351,57 @@ func TestClaimBindingAnotherNodesRefusalIsNoDependency(t *testing.T) {
 	receipt := f.accept(t, second)
 	require.True(t, receipt.Refused)
 	require.Equal(t, ChoreographyRefusalCapacity, receipt.RefusalReason, "not stale: the refusal is no dependency")
+}
+
+// claimBindingStaleLine is the part of a stale refusal's debug line this
+// file reads.
+type claimBindingStaleLine struct {
+	Message    string `json:"message"`
+	Worker     string `json:"worker"`
+	Task       string `json:"task"`
+	Dependency string `json:"dependency"`
+	Bound      uint64 `json:"boundSequence"`
+	Head       uint64 `json:"headSequence"`
+}
+
+// claimBindingStaleLines are the stale refusal lines of a JSON log, in order.
+func claimBindingStaleLines(t *testing.T, logs string) []claimBindingStaleLine {
+	t.Helper()
+	var lines []claimBindingStaleLine
+	for _, text := range strings.Split(strings.TrimSpace(logs), "\n") {
+		var line claimBindingStaleLine
+		require.NoError(t, json.Unmarshal([]byte(text), &line), "%s", text)
+		if line.Message == choreographyClaimStaleMessage {
+			lines = append(lines, line)
+		}
+	}
+	return lines
+}
+
+// TestClaimBindingLogsTheDependencyOfAStaleRefusalTheLookupFinds: a
+// proposal bound before another node's claim of its task is refused as stale
+// by the lookup, before any decision, and the debug log names the dependency
+// that made it stale and both positions, as it does for a stale refusal the
+// decision judges (here a position of another ledger); each is logged once.
+func TestClaimBindingLogsTheDependencyOfAStaleRefusalTheLookupFinds(t *testing.T) {
+	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 2)
+	var logs bytes.Buffer
+	f.broker.log = zerolog.New(&logs).Level(zerolog.DebugLevel)
+	first := f.proposal(t, claimBindingPeerA, "a")
+	stale := f.proposal(t, claimBindingPeerB, "a")
+	foreign := f.proposal(t, claimBindingPeerB, "b")
+	foreign.ExpectedLedgerOID = f.persist.opts.GraphRootOID
+	require.True(t, f.accept(t, first).Accepted)
+	head := f.head(t)
+	require.Equal(t, ChoreographyRefusalStale, f.accept(t, stale).RefusalReason)
+	require.Equal(t, ChoreographyRefusalStale, f.accept(t, foreign).RefusalReason)
+	lines := claimBindingStaleLines(t, logs.String())
+	require.Len(t, lines, 2, "%s", logs.String())
+	require.Equal(t, claimBindingStaleLine{Message: choreographyClaimStaleMessage, Worker: claimBindingPeerB, Task: "a",
+		Dependency: ChoreographyDependencyTask, Bound: head.Sequence - 1, Head: head.Sequence}, lines[0])
+	require.Equal(t, claimBindingPeerB, lines[1].Worker)
+	require.Equal(t, "b", lines[1].Task)
+	require.Equal(t, ChoreographyDependencyPosition, lines[1].Dependency)
 }
 
 // TestClaimBindingAdmitsNothingAfterLockLoss: a first node that lost its
