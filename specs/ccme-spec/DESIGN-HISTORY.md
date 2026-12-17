@@ -1500,7 +1500,12 @@ claim; and a join refusal is no dependency (the engine writes none). A reader al
 that an earlier claim or refusal of its task binds with another digest. The proposer's rule had said that a node gives
 a proposal ID to no other proposal at all, while the lookup and the reader compare IDs only within a task; it now
 says the same. The engine's IDs are a digest over the run, task, attempt and the state the proposal reads, so they
-are distinct across tasks anyway, and an ID meets no other task's in any index.
+are distinct across tasks anyway, and an ID meets no other task's in any index. "After lock loss only a proposal it
+decided before gets a signed answer" left open whether a stale refusal, which writes no event, is repeated. The
+engine's lookup derives it from the replayed ledger before any lock check, so a proposal bound to a ledger position
+that a dependency event follows is refused as stale after lock loss whether or not it was decided before, while one
+bound to a position the ledger does not hold reaches the decision, which needs the lock, and gets no answer. Both
+readings were safe, since the ledger alone determines such a refusal; the text now states the engine's.
 
 ## 2026-12-17: Contributions past a failed optional dependency
 

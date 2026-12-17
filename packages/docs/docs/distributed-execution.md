@@ -424,7 +424,9 @@ Capacity and run budgets are still charged one claim at a time against the curre
 claim, the second proposal is refused with `capacity`. Every refusal that is not stale is recorded on the signed
 ledger before the node gets its answer, so a node that restarts before the answer reaches it finds the refusal there
 and frees the slot it held for the proposal. A refused node reads the newer events and proposes again. After the
-orchestrator loses its lock it decides no new proposal: only a proposal it decided before gets an answer.
+orchestrator loses its lock it decides no new proposal: a proposal it admitted or refused on the ledger gets that answer
+again, and one that something it depends on changed for is still refused as stale, since the ledger shows that; any
+other proposal gets no answer.
 
 The orchestrator's debug log says how it decided. `claim admitted at a later ledger head: nothing it depends on
 changed` names the position the node read (`boundSequence`) and the current one (`headSequence`). `claim refused as

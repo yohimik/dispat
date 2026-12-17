@@ -351,14 +351,22 @@ func TestClaimBindingAnotherNodesRefusalIsNoDependency(t *testing.T) {
 
 // TestClaimBindingAdmitsNothingAfterLockLoss: a first node that lost its
 // lock makes no new decision: a proposal bound to an earlier position that
-// would pass validation, and one it would refuse in writing, get no signed
-// answer, though a signed run's rule says such a proposal is admitted. A
-// decision written before the loss is still answered from the ledger.
+// would pass validation, one it would refuse in writing, and one bound to a
+// position that is not of the ledger get no signed answer, though a signed
+// run's rule says the first is admitted. A decision written before the loss
+// is still answered from the ledger, and so is a stale refusal, which the
+// ledger alone determines: a proposal bound to a ledger position that a
+// dependency event follows is refused as stale, decided before or not.
 func TestClaimBindingAdmitsNothingAfterLockLoss(t *testing.T) {
 	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 2)
 	first := f.proposal(t, claimBindingPeerA, "a")
 	second := f.proposal(t, claimBindingPeerB, "b")
+	staleDecided := f.proposal(t, claimBindingPeerB, "a")
+	staleUndecided := f.proposal(t, claimBindingPeerB, "a")
+	foreign := f.proposal(t, claimBindingPeerB, "c")
+	foreign.ExpectedLedgerOID = f.persist.opts.GraphRootOID
 	require.True(t, f.accept(t, first).Accepted)
+	require.Equal(t, ChoreographyRefusalStale, f.accept(t, staleDecided).RefusalReason)
 	busy := f.proposal(t, claimBindingPeerB, "a")
 	before := f.head(t)
 	lost := errors.New("lock lost")
@@ -367,6 +375,14 @@ func TestClaimBindingAdmitsNothingAfterLockLoss(t *testing.T) {
 	require.ErrorIs(t, err, lost)
 	_, err = f.broker.AcceptClaim(t.Context(), busy)
 	require.ErrorIs(t, err, lost, "no written refusal either")
+	_, err = f.broker.AcceptClaim(t.Context(), foreign)
+	require.ErrorIs(t, err, lost, "a position that is not of the ledger needs a decision")
+	for _, stale := range []ChoreographyClaimProposal{staleDecided, staleUndecided} {
+		receipt, err := f.broker.AcceptClaim(t.Context(), stale)
+		require.NoError(t, err)
+		require.True(t, receipt.Refused)
+		require.Equal(t, ChoreographyRefusalStale, receipt.RefusalReason, "the ledger shows the claim it depends on")
+	}
 	require.True(t, f.accept(t, first).Accepted, "the receipt of a claim written before the loss")
 	require.Equal(t, before, f.head(t))
 	require.Equal(t, 1, f.broker.used["build"])

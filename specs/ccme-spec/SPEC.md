@@ -10811,7 +10811,10 @@ state exactly as one bound to the current head: readiness, inputs, membership, a
 run budget that every earlier admission left, one admission at a time. In a run whose bootstrap signs this rule an
 orchestrator that holds the run's lock MUST admit such a proposal that passes: a decline would be written, would
 move the head past the positions other nodes read, and could refuse every proposal of a busy run. After lock loss it
-makes no new decision (§28.6), and only a proposal it decided before gets a signed answer, its receipt or refusal.
+makes no new decision (§28.6): a proposal it admitted or refused in writing gets its receipt or refusal, and one
+bound to a position of the run's ledger that a dependency event follows gets its stale refusal, which that ledger
+alone determines, whether or not it was decided before; any other proposal, including one bound to a position that
+is not of the ledger, gets no signed answer.
 It advances the task ref and the ledger by compare-and-swap on the current head, never on the bound position, so the
 claim event's parent is the head it was admitted at. Every refusal that is not stale, of a proposal bound to the
 current head or to an earlier position, is written as a ledger refusal event that binds the proposal's identity, and
@@ -11727,7 +11730,9 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     lies between them, no earlier refusal event binds its proposal, no earlier claim or refusal of its task binds
     its proposal ID with other fields, and it passes the validation of replay; it rejects a claim bound to a
     position that is not, with a dependency event in between, of a refused proposal, or under a reused proposal ID.
-    After lock loss the orchestrator answers only proposals it decided before. A node whose receipt was lost settles
+    After lock loss the orchestrator decides nothing new: a proposal it admitted or refused in writing gets its
+    receipt or refusal, one bound to a ledger position that a dependency event follows is refused as stale again,
+    and one bound to a position that is not of the ledger gets no answer. A node whose receipt was lost settles
     its proposal as admitted by its own claim in the feed, and as refused by a refusal event that binds it or by the
     first dependency event after its bound position when that is not its own claim. A node or reader that does not
     implement the rule refuses such a run before any effect, under `execution-configuration`.
