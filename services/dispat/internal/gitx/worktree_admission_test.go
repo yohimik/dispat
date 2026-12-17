@@ -4,8 +4,12 @@
 package gitx
 
 import (
+	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,37 +21,104 @@ import (
 // show that it does.
 const worktreeAdmissionWait = 100 * time.Millisecond
 
-// worktreeAdmissionFetches is how many fetches the race test makes beside the
+// worktreeAdmissionFetches is how many fetches the race tests make beside the
 // worktrees being added. Without the order about one fetch in twenty-five
 // read a new worktree's HEAD while it was the null object id, so this many
 // fail at least once with a probability of about 0.998.
 const worktreeAdmissionFetches = 150
 
-// TestWorktreeAdmissionOrdersAddsAgainstFetches: a worktree add waits for a
-// running fetch, a fetch waits for a running worktree add, fetches run beside
-// each other, and every other invocation never waits.
+// The environment of the helper process TestFetchBesideAnotherProcessAdding
+// Worktrees starts: the repository it adds worktrees to, the commit, and the
+// file whose existence tells it to stop.
+const (
+	worktreeAdmissionHelperRepositoryEnv = "DISPAT_GITX_ADMISSION_HELPER_REPOSITORY"
+	worktreeAdmissionHelperCommitEnv     = "DISPAT_GITX_ADMISSION_HELPER_COMMIT"
+	worktreeAdmissionHelperStopEnv       = "DISPAT_GITX_ADMISSION_HELPER_STOP"
+	worktreeAdmissionHelperStartedFile   = "started"
+)
+
+var (
+	admissionFetch = []string{"fetch", "--no-tags", "--", "origin"}
+	admissionAdd   = []string{"worktree", "add", "--detach", "--", "dir", "HEAD"}
+)
+
+// TestWorktreeAdmissionOrdersAddsAgainstFetches: within one process a
+// worktree add waits for a running fetch of the same repository, a fetch
+// waits for a running worktree add, fetches run beside each other, and every
+// other invocation never waits.
 func TestWorktreeAdmissionOrdersAddsAgainstFetches(t *testing.T) {
-	fetch := []string{"fetch", "--no-tags", "--", "origin"}
-	add := []string{"worktree", "add", "--detach", "--", "dir", "HEAD"}
-	var admission worktreeAdmission
+	for name, dir := range map[string]string{"a repository": initRepoDir(t), "a folder that is none": t.TempDir()} {
+		t.Run(name, func(t *testing.T) {
+			admission := newTestWorktreeAdmission()
 
-	leaveFetch := admission.enter(fetch)
-	leaveOtherFetch := admission.enter(fetch)
-	leaveOtherFetch()
-	for _, other := range [][]string{
-		{"worktree", "remove", "--force", "--", "dir"}, {"worktree", "prune"}, {"rev-parse", "HEAD"}, {},
-	} {
-		admission.enter(other)()
+			leaveFetch := admission.enter(t.Context(), dir, admissionFetch, nil)
+			admission.enter(t.Context(), dir, admissionFetch, nil)()
+			for _, other := range [][]string{
+				{"worktree", "remove", "--force", "--", "dir"}, {"worktree", "prune"}, {"rev-parse", "HEAD"}, {},
+			} {
+				admission.enter(t.Context(), dir, other, nil)()
+			}
+			added := enterInBackground(admission, dir, admissionAdd)
+			assertStillWaiting(t, added, "a worktree add waits for the running fetch")
+			leaveFetch()
+			leaveAdd := requireEntered(t, added, "the worktree add starts once the fetch ended")
+
+			fetched := enterInBackground(admission, dir, admissionFetch)
+			assertStillWaiting(t, fetched, "a fetch waits for the running worktree add")
+			leaveAdd()
+			requireEntered(t, fetched, "the fetch starts once the worktree add ended")()
+		})
 	}
-	added := enterInBackground(&admission, add)
-	assertStillWaiting(t, added, "a worktree add waits for the running fetch")
-	leaveFetch()
-	leaveAdd := requireEntered(t, added, "the worktree add starts once the fetch ended")
+}
 
-	fetched := enterInBackground(&admission, fetch)
-	assertStillWaiting(t, fetched, "a fetch waits for the running worktree add")
-	leaveAdd()
-	requireEntered(t, fetched, "the fetch starts once the worktree add ended")()
+// TestWorktreeAdmissionOrdersOtherProcesses: the lock file in the
+// repository's common git folder orders this process against another one,
+// whose holds are played here by locks on the same file through descriptions
+// of their own: a fetch waits for another process's worktree add, a worktree
+// add waits for another process's fetch, and a fetch does not wait for
+// another process's fetch. A linked worktree of the repository takes the
+// same file.
+func TestWorktreeAdmissionOrdersOtherProcesses(t *testing.T) {
+	root := initRepoDir(t)
+	linked := filepath.Join(t.TempDir(), "linked")
+	runGit(t, root, "worktree", "add", "-q", "--detach", linked, "HEAD")
+	lockFile := filepath.Join(root, ".git", worktreeAdmissionLockFileName)
+
+	for _, dir := range []string{root, linked} {
+		admission := newTestWorktreeAdmission()
+		other, err := lockWorktreeAdmissionFile(t.Context(), lockFile, true)
+		require.NoError(t, err)
+		fetched := enterInBackground(admission, dir, admissionFetch)
+		assertStillWaiting(t, fetched, "a fetch waits for another process's worktree add")
+		unlockWorktreeAdmissionFile(other)
+		requireEntered(t, fetched, "the fetch starts once the other process's add ended")()
+
+		other, err = lockWorktreeAdmissionFile(t.Context(), lockFile, false)
+		require.NoError(t, err)
+		requireEntered(t, enterInBackground(admission, dir, admissionFetch),
+			"a fetch runs beside another process's fetch")()
+		added := enterInBackground(admission, dir, admissionAdd)
+		assertStillWaiting(t, added, "a worktree add waits for another process's fetch")
+		unlockWorktreeAdmissionFile(other)
+		requireEntered(t, added, "the worktree add starts once the other process's fetch ended")()
+	}
+}
+
+// TestWorktreeAdmissionLeavesAStoppedWaiter: a fetch waiting for another
+// process's worktree add stops waiting when its context ends.
+func TestWorktreeAdmissionLeavesAStoppedWaiter(t *testing.T) {
+	root := initRepoDir(t)
+	other, err := lockWorktreeAdmissionFile(t.Context(), filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
+	require.NoError(t, err)
+	defer unlockWorktreeAdmissionFile(other)
+	ctx, cancel := context.WithCancel(t.Context())
+	fetched := make(chan func(), 1)
+	go func() { fetched <- newTestWorktreeAdmission().enter(ctx, root, admissionFetch, nil) }()
+	assertStillWaiting(t, fetched, "the fetch waits for the other process")
+
+	cancel()
+
+	requireEntered(t, fetched, "a stopped waiter leaves")()
 }
 
 // TestFetchBesideAddedWorktreesReadsNoUnfinishedHead: fetches into a
@@ -62,40 +133,110 @@ func TestFetchBesideAddedWorktreesReadsNoUnfinishedHead(t *testing.T) {
 	ctx := t.Context()
 	root, git := initRepo(t)
 	commit := revParseHead(t, root)
-	source, _ := initRepo(t)
-	runGit(t, source, "checkout", "-q", "-b", "dispat-admission")
 	stop := make(chan struct{})
 	worktrees := make(chan error, 1)
 	go func() {
-		checkout := filepath.Join(t.TempDir(), "checkout")
-		for {
+		worktrees <- addWorktreesUntil(ctx, git, commit, filepath.Join(t.TempDir(), "checkout"), func() bool {
 			select {
 			case <-stop:
-				worktrees <- nil
-				return
+				return true
 			default:
+				return false
 			}
-			plumbing := NewPlumbing(git)
-			plumbing.WorktreeAdd(ctx, checkout, commit)
-			plumbing.WorktreeRemove(ctx, checkout)
-			if err := plumbing.Err(); err != nil {
-				worktrees <- err
-				return
-			}
-		}
+		})
 	}()
+	failed, lastErr := fetchBeside(t, git)
+	close(stop)
+	require.NoError(t, <-worktrees)
+	assert.Zero(t, failed, "of %d fetches; the last failure: %v", worktreeAdmissionFetches, lastErr)
+}
+
+// TestFetchBesideAnotherProcessAddingWorktrees: fetches into a repository
+// while another process adds worktrees to it and removes them again all
+// succeed, as `dispat preview` does to the checkout a run fetches into.
+func TestFetchBesideAnotherProcessAddingWorktrees(t *testing.T) {
+	if testing.Short() {
+		t.Skip("races git processes for seconds")
+	}
+	root, git := initRepo(t)
+	control := t.TempDir()
+	helper := exec.Command(os.Args[0], "-test.run=^TestWorktreeAdmissionHelperProcess$", "-test.count=1")
+	helper.Env = append(os.Environ(), worktreeAdmissionHelperRepositoryEnv+"="+root,
+		worktreeAdmissionHelperCommitEnv+"="+revParseHead(t, root),
+		worktreeAdmissionHelperStopEnv+"="+filepath.Join(control, "stop"))
+	helper.Dir = control
+	output := &lockedBuffer{}
+	helper.Stdout, helper.Stderr = output, output
+	require.NoError(t, helper.Start())
+	require.Eventually(t, func() bool {
+		_, err := os.Stat(filepath.Join(control, worktreeAdmissionHelperStartedFile))
+		return err == nil
+	}, 10*time.Second, 10*time.Millisecond, "the helper started adding worktrees: %s", output)
+
+	failed, lastErr := fetchBeside(t, git)
+
+	require.NoError(t, os.WriteFile(filepath.Join(control, "stop"), nil, 0o600))
+	require.NoError(t, helper.Wait(), "the helper process: %s", output)
+	assert.Zero(t, failed, "of %d fetches; the last failure: %v", worktreeAdmissionFetches, lastErr)
+}
+
+// TestWorktreeAdmissionHelperProcess is the other process of
+// TestFetchBesideAnotherProcessAddingWorktrees: run on its own, it does
+// nothing.
+func TestWorktreeAdmissionHelperProcess(t *testing.T) {
+	root := os.Getenv(worktreeAdmissionHelperRepositoryEnv)
+	if root == "" {
+		t.Skip("run by TestFetchBesideAnotherProcessAddingWorktrees only")
+	}
+	stop := os.Getenv(worktreeAdmissionHelperStopEnv)
+	require.NoError(t, os.WriteFile(filepath.Join(filepath.Dir(stop), worktreeAdmissionHelperStartedFile), nil, 0o600))
+	require.NoError(t, addWorktreesUntil(t.Context(), &LocalGitx{Dir: root}, os.Getenv(worktreeAdmissionHelperCommitEnv),
+		filepath.Join(t.TempDir(), "checkout"), func() bool {
+			_, err := os.Stat(stop)
+			return err == nil
+		}))
+}
+
+// addWorktreesUntil adds a worktree of commit at checkout and removes it
+// again until isDone answers true.
+func addWorktreesUntil(ctx context.Context, git *LocalGitx, commit, checkout string, isDone func() bool) error {
+	for !isDone() {
+		plumbing := NewPlumbing(git)
+		plumbing.WorktreeAdd(ctx, checkout, commit)
+		plumbing.WorktreeRemove(ctx, checkout)
+		if err := plumbing.Err(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// fetchBeside fetches a branch that gains a commit before every fetch into
+// git, so that every fetch checks what it received, and counts the failures.
+func fetchBeside(t *testing.T, git *LocalGitx) (int, error) {
+	t.Helper()
+	source, _ := initRepo(t)
+	runGit(t, source, "checkout", "-q", "-b", "dispat-admission")
 	failed := 0
 	var lastErr error
 	for i := range worktreeAdmissionFetches {
 		runGit(t, source, "commit", "-q", "--allow-empty", "-m", "beside "+strconv.Itoa(i))
-		if err := git.FetchRefs(ctx, source, []string{"dispat-admission"}); err != nil {
+		if err := git.FetchRefs(t.Context(), source, []string{"dispat-admission"}); err != nil {
 			failed++
 			lastErr = err
 		}
 	}
-	close(stop)
-	require.NoError(t, <-worktrees)
-	assert.Zero(t, failed, "of %d fetches; the last failure: %v", worktreeAdmissionFetches, lastErr)
+	return failed, lastErr
+}
+
+func newTestWorktreeAdmission() *worktreeAdmission {
+	return &worktreeAdmission{repositories: make(map[string]*sync.RWMutex)}
+}
+
+func initRepoDir(t *testing.T) string {
+	t.Helper()
+	root, _ := initRepo(t)
+	return root
 }
 
 func revParseHead(t *testing.T, dir string) string {
@@ -106,9 +247,9 @@ func revParseHead(t *testing.T, dir string) string {
 
 // enterInBackground enters the admission on another goroutine and hands over
 // the way out once it got in.
-func enterInBackground(admission *worktreeAdmission, args []string) <-chan func() {
+func enterInBackground(admission *worktreeAdmission, dir string, args []string) <-chan func() {
 	entered := make(chan func(), 1)
-	go func() { entered <- admission.enter(args) }()
+	go func() { entered <- admission.enter(context.Background(), dir, args, nil) }()
 	return entered
 }
 
@@ -131,4 +272,23 @@ func requireEntered(t *testing.T, entered <-chan func(), msg string) func() {
 		require.FailNow(t, msg)
 		return nil
 	}
+}
+
+// lockedBuffer is a helper process's output, written by two pipes at once.
+type lockedBuffer struct {
+	mu   sync.Mutex
+	data []byte
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.data = append(b.data, p...)
+	return len(p), nil
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(b.data)
 }
