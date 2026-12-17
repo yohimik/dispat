@@ -310,6 +310,9 @@ blocking a consumer, although a successful optional provider is still ordered fi
 reason to release: its own commits, or a change from a package behind the optional provider, which reaches it past the
 failure and is released against the optional provider's published version. A consumer whose only reason was the
 optional provider's own change is skipped with `W194`, because it has nothing left to release.
+A consumer whose every release reason comes from packages releasing in this run also waits for the outcome of each of
+them before dispat decides whether it publishes, over any kind of edge, `devDependencies` included, so a version it
+releases to pick up has really been published.
 
 ```yaml
 publish:

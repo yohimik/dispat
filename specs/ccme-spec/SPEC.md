@@ -7505,15 +7505,18 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
   or published in an earlier run and owes the dependent a catch-up (§13.7a). It counts whatever brought the provider
   into the plan: with `theme → ui → core`, the default `propagation.depth` of 0, and `feat(core)^^: x` and
   `feat(ui): y` in one run in which `core` fails, `ui` publishes for its own change and `theme` proceeds on `ui`'s new
-  version, although `core`'s contribution to `theme` is cut. A channel change is carried by the unit that propagated
-  it, not by the packages between that unit's source and the dependent, which need not release for it (§13.4a); it is
-  lost only where that source failed or was blocked, since the dependent would otherwise move onto a line its source
-  did not reach in this run. A dependent with a cause of its own **proceeds**, its manifests reconciled to what its
-  providers have published (§19.5), and what the failed provider owed it stays owed (§13.4a) and arrives as a catch-up
-  when that provider publishes. A package that had causes and has none left is not attempted either, whatever the kind
-  of the edges between it and the failed packages, and is marked `W194` too: publishing it would deliver nothing, and
-  over an edge kind outside `publish.blockingKinds` it would otherwise be republished with nothing new on every run its
-  provider keeps failing;
+  version, although `core`'s contribution to `theme` is cut. A picked-up version counts only once its provider has
+  published: a dependent with no cause of its own that survives every failure in the run is decided only once each
+  package whose version, contribution or channel it would count has an outcome, whatever the kind of the edge, so its
+  publication waits for theirs where `publish.orderKinds` does not order them before it, as over `devDependencies`. A
+  channel change is carried by the unit that propagated it, not by the packages between that unit's source and the
+  dependent, which need not release for it (§13.4a); it is lost only where that source failed or was blocked, since the
+  dependent would otherwise move onto a line its source did not reach in this run. A dependent with a cause of its own
+  **proceeds**, its manifests reconciled to what its providers have published (§19.5), and what the failed provider owed
+  it stays owed (§13.4a) and arrives as a catch-up when that provider publishes. A package that had causes and has none
+  left is not attempted either, whatever the kind of the edges between it and the failed packages, and is marked `W194`
+  too: publishing it would deliver nothing, and over an edge kind outside `publish.blockingKinds` it would otherwise be
+  republished with nothing new on every run its provider keeps failing;
 * continue publishing packages that are not blocked: an unrelated subtree has no reason to be punished for another's
   failure;
 * not release a package at the baseline commit of a consumer it still owes (§13.4a) unless that consumer is in the plan
@@ -7532,7 +7535,7 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
 ```
 run(plan):
     published, failed, blocked = {}, {}, {}
-    for P in publishOrder(plan, graph):            # a flat sequence, §19.2
+    for P in publishOrder(plan, graph):            # a flat sequence, §19.2, with §19.3's outcome waits
         dead = failed | blocked
         bad = transitiveBlockingDeps(P, graph) & dead                 # full graph, §19.3
         if ownCauses(P, plan, dead, bad) is empty and (bad or ownCauses(P, plan, {}, {})):

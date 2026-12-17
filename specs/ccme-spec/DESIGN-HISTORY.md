@@ -1534,10 +1534,15 @@ every package below it, as in the earlier model, this changes no outcome below f
 it does at three, and section 19.3 now states that case: with `theme -> ui -> core`, the default depth of 0 and
 `feat(core)^^: x` and `feat(ui): y`, `core` fails, `ui` publishes for its own change and `theme` proceeds on `ui`'s
 new version, which the earlier model, tracing every cause to a source, blocked. (This entry first said the cause
-changed nothing below four packages; checkers A and C found the depth case, which decides 80 cases at three packages
-and 33,760 at four in A's model with depth.) Vector 79 states its plan and both
+changed nothing below four packages; checker A found the depth case. In A's model, where each source's depth is 0, 1,
+2 or unbounded, the cause decides 80 cases at three packages and 33,760 at four; in checker C's, with depths 0, 1 or
+unbounded measured along shortest paths, 52 and 31,624.) Vector 79 states its plan and both
 runs, vectors 70 and 80h and rows 91 and 100 say why, and section 13.11 separates the closure, `O(P + E)` per run,
-from the path question, `O(P + E)` per package left with no cause of another kind.
+from the path question, `O(P + E)` per package left with no cause of another kind. A picked-up version counts only once
+its provider has published: the engine already holds a package whose every cause comes from packages releasing in the
+run until each of them has an outcome, whatever the kind of the edge, so one picked up over `devDependencies`, which
+`publish.orderKinds` leaves unordered, is counted only once it is out (checker C's question, answered by the text and
+the configuration reference since).
 
 The engine changed where it reads the rule. The plan records the edges `propagation.kinds` selects. Where no provider
 version a package picks up survives, the section 19.3 kernel walks those edges back from the package to a live source
