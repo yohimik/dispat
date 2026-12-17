@@ -310,7 +310,10 @@ func (tc *taskCtx) isProviderDead(name string) bool {
 // guarantee exists — which is exactly what W221 flags.
 func (tc *taskCtx) providerVersion(name string) (version string, prerelease, releasing bool) {
 	pr := tc.plan.Releases[name]
-	if pr.IsReleasing() && !tc.isProviderDead(name) {
+	// A provider on a cycle with this package outside the publication order
+	// publishes after it, so this release keeps the version that provider
+	// published before the run (§19.3, §9.4).
+	if pr.IsReleasing() && !tc.isProviderDead(name) && !tc.plan.IsPickupDeferred(tc.t.pkg, name) {
 		return pr.Next.String(), pr.IsPrerelease(), true
 	}
 	if pr.HasBaseline {

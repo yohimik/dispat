@@ -20,6 +20,10 @@ import (
 // §13.1 workspace
 // ---------------------------------------------------------------------------
 
+// workspacePairOrdered marks a provider and consumer joined by an edge over
+// publish.orderKinds or propagation.kinds.
+const workspacePairOrdered = true
+
 func (cp *computation) loadWorkspace(opts Options) error {
 	orderGraph := graph.New()
 	configuredGraph := graph.New()
@@ -74,6 +78,7 @@ func (cp *computation) loadWorkspace(opts Options) error {
 	}
 
 	seen := make(map[model.Dependency]bool)
+	ordered := make(map[dependencyPair]bool)
 	var orderEdges, configuredEdges []model.Dependency
 	for _, d := range opts.Dependencies {
 		if seen[d] {
@@ -112,6 +117,7 @@ func (cp *computation) loadWorkspace(opts Options) error {
 				return err
 			}
 			orderEdges = append(orderEdges, d)
+			ordered[dependencyPair{provider: d.Provider, consumer: d.Consumer}] = workspacePairOrdered
 		}
 		provider := cp.byName[d.Provider]
 		if provider == nil {
@@ -151,7 +157,52 @@ func (cp *computation) loadWorkspace(opts Options) error {
 			"unrealizable execution configuration", cp.pkgs, configuredEdges))
 		return errFatalPlan
 	}
+	cp.deferredPickups = resolveDeferredPickups(cp.pkgs, cp.providers, ordered)
 	return nil
+}
+
+// dependencyPair is one provider and one consumer of the workspace graph.
+type dependencyPair struct {
+	provider, consumer string
+}
+
+// resolveDeferredPickups lists, per consumer and sorted, the providers whose
+// new version it does not take up in the run that releases both (§19.3,
+// §9.4): a provider on a common cycle of the workspace graph with the
+// consumer, over edges of any kind, that no edge over publish.orderKinds or
+// propagation.kinds orders before the consumer. Such a cycle runs through
+// kinds outside both, devDependencies in the common case (§13.1), and waiting
+// for that provider's outcome would wait for a package that waits for this
+// one. Every other provider keeps its pickup, so the waits that remain follow
+// edges between cycles or ordered edges and never close a cycle.
+func resolveDeferredPickups(pkgs []*model.Package, providers map[string][]string,
+	ordered map[dependencyPair]bool) map[string][]string {
+	index := make(map[string]int, len(pkgs))
+	for i, p := range pkgs {
+		index[p.Name] = i
+	}
+	out := make([][]int, len(pkgs))
+	for consumer, provs := range providers {
+		for _, provider := range provs {
+			out[index[provider]] = append(out[index[provider]], index[consumer])
+		}
+	}
+	component, _ := stronglyConnected(out)
+	deferred := make(map[string][]string)
+	for consumer, provs := range providers {
+		for _, provider := range provs {
+			if component[index[provider]] != component[index[consumer]] || provider == consumer ||
+				ordered[dependencyPair{provider: provider, consumer: consumer}] ||
+				slices.Contains(deferred[consumer], provider) {
+				continue
+			}
+			deferred[consumer] = append(deferred[consumer], provider)
+		}
+	}
+	for _, names := range deferred {
+		sort.Strings(names)
+	}
+	return deferred
 }
 
 // cycleMessage uses strongly connected components: a failed topological sort's

@@ -43,6 +43,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rs/zerolog"
@@ -1055,7 +1056,13 @@ type Plan struct {
 	// contribution still reaches its consumer when a package between them
 	// failed or was blocked. Nil keeps a hand-built plan on Providers.
 	PropagationProviders map[string][]string `json:"-"`
-	Diagnostics          []Diagnostic
+	// DeferredPickups is, per consumer, the providers whose new version it
+	// does not take up in this run: they lie on a cycle with it that runs
+	// outside the publication order, so it publishes before them, keeps the
+	// version each had published and takes up the new one at its next
+	// release (§19.3). Nil for a hand-built plan.
+	DeferredPickups map[string][]string `json:"-"`
+	Diagnostics     []Diagnostic
 	// RepositoryHeads is the immutable source snapshot planning read, keyed by
 	// stable repository identity. The release recorder uses it to detect an
 	// intervening checkout mutation before any script or tag-only record can
@@ -1074,6 +1081,12 @@ type Plan struct {
 // IsInvalid reports whether any error-severity diagnostic was raised, of any
 // blast radius. Whether that stops the run is a policy question the caller
 // answers; see Fatal for the errors that stop it regardless.
+// IsPickupDeferred reports whether consumer leaves provider's new version to
+// a later release, the two lying on a cycle outside the publication order.
+func (p *Plan) IsPickupDeferred(consumer, provider string) bool {
+	return slices.Contains(p.DeferredPickups[consumer], provider)
+}
+
 func (p *Plan) IsInvalid() bool {
 	for _, d := range p.Diagnostics {
 		if d.Level == LevelError {
@@ -1316,7 +1329,10 @@ type computation struct {
 	blockingProviders map[string][]string
 	// propagationProviders is providers restricted to propagation.kinds.
 	propagationProviders map[string][]string
-	edges                map[string][]edge
+	// deferredPickups is, per consumer, the providers on a cycle with it
+	// that the publication order does not put first (resolveDeferredPickups).
+	deferredPickups map[string][]string
+	edges           map[string][]edge
 
 	parser *ccme.Parser
 
@@ -1757,6 +1773,7 @@ func (cp *computation) emitPlan() *Plan {
 		PublishProviders:     cp.publishProviders,
 		BlockingProviders:    cp.blockingProviders,
 		PropagationProviders: cp.propagationProviders,
+		DeferredPickups:      cp.deferredPickups,
 		Diagnostics:          cp.diags,
 		RepositoryHeads:      cp.repositoryHeads,
 		RepositoryInputOrder: repositoryInputOrder,

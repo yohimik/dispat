@@ -5,6 +5,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 
@@ -236,7 +237,7 @@ func (cp *computation) providerUpdates(rel *Release, name string) []ProviderUpda
 	out := make([]ProviderUpdate, 0, len(rel.DueTo)+len(provs))
 	seen := make(map[string]bool, len(rel.DueTo)+len(provs))
 	add := func(prov string) {
-		if seen[prov] {
+		if seen[prov] || slices.Contains(cp.deferredPickups[name], prov) {
 			return
 		}
 		pr := cp.rel[prov]
