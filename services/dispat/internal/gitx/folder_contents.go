@@ -24,6 +24,9 @@ const (
 	folderContentsFieldSep    = "\t"
 	folderContentsStageFields = 3
 	folderContentsStageZero   = "0"
+	// folderContentsHashPathFlag hashes stdin as the file at the path that
+	// follows, with that path's attributes and filters.
+	folderContentsHashPathFlag = "--path"
 )
 
 // PathContent is what one path of a tree or of the index holds: its mode and
@@ -113,11 +116,26 @@ func (c *LocalGitx) RevertDirContents(ctx context.Context, dir string) (map[stri
 }
 
 // HashBlob answers the object id data would have as a blob of this
-// repository, without writing it.
+// repository, without writing it, as it is: no path's attributes or filters
+// apply, which is right for the target of a symbolic link.
 func (c *LocalGitx) HashBlob(ctx context.Context, data []byte) (string, error) {
 	out, err := c.runStream(ctx, gitStream{stdin: bytes.NewReader(data)}, "hash-object", "--stdin")
 	if err != nil {
 		return "", fmt.Errorf("gitx: hashing a blob: %w", err)
+	}
+	return strings.TrimSpace(out), nil
+}
+
+// HashBlobAt answers the object id of the blob `git add` would store for a
+// file at path, a path from the repository root, holding data: the path's
+// attributes apply, its end-of-line conversion and its clean filter
+// included, as they do to every capture of the working tree. Nothing is
+// written.
+func (c *LocalGitx) HashBlobAt(ctx context.Context, path string, data []byte) (string, error) {
+	out, err := c.runStream(ctx, gitStream{stdin: bytes.NewReader(data)},
+		"hash-object", "--stdin", folderContentsHashPathFlag, path)
+	if err != nil {
+		return "", fmt.Errorf("gitx: hashing a blob for %s: %w", path, err)
 	}
 	return strings.TrimSpace(out), nil
 }

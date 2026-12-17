@@ -132,15 +132,18 @@ type nativeStepRegistration struct {
 }
 
 // RegisterNativeWrite registers one file of the step's own folder with the
-// bytes it will hold. Its mode is left to the repository: a capture records
-// it the way the repository's settings make git record it.
+// blob a capture will store for the bytes it will hold: the path's
+// attributes apply, so a manifest checked out with CRLF line ends or through
+// a clean filter is registered as `git add` stores it. Its mode is left to
+// the repository: a capture records it the way the repository's settings
+// make git record it.
 func (n *nativeStepRegistration) RegisterNativeWrite(ctx context.Context, path string, data []byte, _ os.FileMode) {
 	relative := relativeRepositoryPath(n.root, path)
 	if !isUnderAnyFolder(relative, []string{n.folder}) {
 		n.inputs.app.log.Debug().Str("package", n.rel.Pkg.Name).Str("path", relative).Msg(nativeWriteOutsideFolderLogText)
 		return
 	}
-	object, err := n.git.HashBlob(ctx, data)
+	object, err := n.git.HashBlobAt(ctx, relative, data)
 	if err != nil {
 		n.inputs.app.log.Warn().Err(err).Str("package", n.rel.Pkg.Name).Str("path", relative).
 			Msg(nativeWriteUnregisteredLogText)

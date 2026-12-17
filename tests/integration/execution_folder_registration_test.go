@@ -60,12 +60,14 @@ func startForeignWriter(gate, path, done string) <-chan error {
 }
 
 // groupFrameCase is one shape of `a`'s version frame: whether something
-// that is none of the run's writes `a`'s folder while the frame runs, and
-// whether a script of the frame writes there.
+// that is none of the run's writes `a`'s folder while the frame runs,
+// whether a script of the frame writes there, and whether git checks the
+// manifests out with CRLF line ends and stores them with LF ones.
 type groupFrameCase struct {
 	name      string
 	isForeign bool
 	isScript  bool
+	isCRLF    bool
 	written   string
 }
 
@@ -80,10 +82,13 @@ type groupFrameCase struct {
 // file that something else writes into `a`'s folder while the frame runs,
 // held at the frame's prepublication hook until it has, is reported against
 // `b`, and so is a file a script of the frame writes there, which registers
-// nothing; neither report names the native step's own write.
+// nothing; neither report names the native step's own write. Where the
+// manifests are checked out with CRLF line ends, the step's write is
+// registered as git stores it, after the conversion, and is still its own.
 func TestExecutionGroupFrameRegistersOnlyItsNativeStep(t *testing.T) {
 	for _, scenario := range []groupFrameCase{
 		{name: "the native step's write"},
+		{name: "the native step's write, CRLF manifests", isCRLF: true},
 		{name: "a write by something else while the frame runs", isForeign: true, written: "foreign.txt"},
 		{name: "a write by a script of the frame", isScript: true, written: "script.txt"},
 	} {
@@ -136,10 +141,20 @@ func runGroupFrameRegistration(t *testing.T, scenario groupFrameCase) {
 		Timeouts:    &models.ExecutionTimeoutsConfig{Preflight: 30},
 	}
 	repo.WriteConfigModel(cfg)
-	repo.WriteFile("packages/core/p/package.json", `{"name": "@acme/p", "version": "1.0.0"}`)
-	repo.WriteFile("packages/apps/a/package.json",
-		`{"name": "@acme/a", "version": "1.0.0", "dependencies": {"@acme/p": "workspace:*"}}`)
-	repo.WriteFile("packages/apps/b/package.json", `{"name": "@acme/b", "version": "1.0.0"}`)
+	manifests := map[string]string{
+		"packages/core/p/package.json": `{"name": "@acme/p", "version": "1.0.0"}`,
+		"packages/apps/a/package.json": `{"name": "@acme/a", "version": "1.0.0", "dependencies": {"@acme/p": "workspace:*"}}`,
+		"packages/apps/b/package.json": `{"name": "@acme/b", "version": "1.0.0"}`,
+	}
+	for path, manifest := range manifests {
+		if scenario.isCRLF {
+			manifest = strings.ReplaceAll(manifest, ", ", ",\r\n ") + "\r\n"
+		}
+		repo.WriteFile(path, manifest)
+	}
+	if scenario.isCRLF {
+		repo.WriteFile(".gitattributes", "*.json text eol=crlf\n")
+	}
 	repo.Commit("chore: lay out the workspace")
 	for _, name := range []string{"p", "a", "b"} {
 		tagExecutionBaseline(repo, name, executionPrepareBaseline)
