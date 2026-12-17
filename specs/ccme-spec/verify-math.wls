@@ -216,11 +216,11 @@ Print[horizontalWidthReportPrefix, horizontalWidthGraphCount,
   horizontalWidthReportSuffix];
 
 requireTrue[horizontalCrossoverLabel,
-  FullSimplify[
-    Equivalent[W/(h c v) <= L/v, h >= W/(c L)],
-    Element[{W, L, h, c, v}, Reals] && W >= horizontalZeroWork &&
-      L > horizontalZeroDuration && h > horizontalZeroCount &&
-      c > horizontalZeroCount && v >= horizontalOneSpeedup]];
+  Module[{spanBound = W/(h c v) <= L/v, hostBound = h >= W/(c L)},
+    FullSimplify[(spanBound && hostBound) || (!spanBound && !hostBound),
+      Element[{W, L, h, c, v}, Reals] && W >= horizontalZeroWork &&
+        L > horizontalZeroDuration && h > horizontalZeroCount &&
+        c > horizontalZeroCount && v >= horizontalOneSpeedup]]];
 horizontalPackingDurations = {horizontalPackingLongestDuration,
   horizontalLongDuration, horizontalLongDuration, horizontalLongDuration};
 horizontalPackingAllSlots = Length[horizontalPackingDurations];
@@ -251,13 +251,12 @@ requireTrue[horizontalTailLabel,
       horizontalRunTime[h, n, c, d, v, a] == a,
     horizontalModelAssumptions && h >= Ceiling[n/c]]];
 requireTrue[horizontalImprovementLabel,
-  FullSimplify[
-    Equivalent[
-      horizontalRunTime[h + horizontalOneCount, n, c, d, v, a] <
-        horizontalRunTime[h, n, c, d, v, a],
-      (d/v) (Ceiling[n/(h c)] -
-        Ceiling[n/((h + horizontalOneCount) c)]) > a],
-    horizontalModelAssumptions]];
+  Module[{isFaster = horizontalRunTime[h + horizontalOneCount, n, c, d, v, a] <
+      horizontalRunTime[h, n, c, d, v, a],
+    isSavingMore = (d/v) (Ceiling[n/(h c)] -
+      Ceiling[n/((h + horizontalOneCount) c)]) > a},
+    FullSimplify[(isFaster && isSavingMore) || (!isFaster && !isSavingMore),
+      horizontalModelAssumptions]]];
 
 (* Mandatory serial work and delayed predecessor edges may overlap in elapsed
    time; their maximum is a lower bound, while their sum could double count. *)

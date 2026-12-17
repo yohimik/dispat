@@ -1645,3 +1645,25 @@ two remaining conditions: the provider must be planned, and the plan comes from 
 The engine changes this entry asks for are its next round's: registrations for restorations and native frame steps in
 place of captures, the command window in every revalidation, including the folders of overlapping publications after a
 command, and record files compared after a command.
+
+## 2026-12-17: A blocked consumer's build placed on a node, and the graph a node decides over
+
+Section 19.3 computes a package's blocking closure over the whole workspace graph, packages the run does not release
+included (vector 104). The first node's executor walks the plan's graph; a node and the first node's shared evaluator
+walk the package policies signed into the graph root. A computed plan holds a release for every workspace package, its
+unreleased ones included, so those policies already carried every edge the walk can cross, and the two agreed. A plan
+built by hand that named a package only in its edges did not: a consumer blocked through such a package was blocked by
+the executor and let through by the evaluator. The signed policies now include every package the plan's graph names,
+with its edges and without a release of its own, which leaves the policies of a computed plan unchanged. Section 28
+states that the signed graph carries those edges.
+
+A consumer whose delegated build was placed while its provider was alive, and which the shared evaluator then blocked
+before any node claimed the build, ended `failed`, with the error that the compiled task was blocked, where a run
+without nodes skips it with `W194` at its next admission. Nothing of its work ran, and section 19.3's decision is a
+block, so it is now settled as the block it is: skipped with `W194` naming the provider, the `package.skipped` event
+and its `onSkip` script, and the signed Blocked terminal carrying the skipped outcome. Section 28 says so beside the
+sentence on no-claim blocked outcomes.
+
+The two equivalences among the optional WolframScript checks of section 13.11, the work/span crossover and the
+exact improvement of one more host, are written with `And`, `Or` and `Not` rather than `Equivalent`, which means the
+same in Wolfram and which Mathics's `FullSimplify` leaves unevaluated.

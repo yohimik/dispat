@@ -10889,7 +10889,12 @@ or same-package outcome gate waits for the signed package settlement required by
 or a terminal event with no settled package status cannot make a publish-dependent consumer ready. A causal
 failure may wait for in-flight siblings and first-node onFail or revert hooks before the package outcome is
 signed. Nodes apply the same indexed skip predicate to that accepted outcome; they do not infer it from a
-command exit code or a blank status. No-claim blocked outcomes use the same typed graph policy.
+command exit code or a blank status. No-claim blocked outcomes use the same typed graph policy. The signed graph
+carries the edges over `publish.blockingKinds` and `propagation.kinds` of every workspace package that §19.3's
+closure and contribution walks can cross, released or not (vector 104), so every node decides the block over the
+full workspace graph, as the first node's executor does. A task that this predicate blocks before any claim
+settles its package as §19.3 blocks it in a run without nodes: blocked (`W194`, naming the same provider, with
+the same events and `onSkip` script), not failed.
 Under a live return route, an admitted node with free physical capacity and at least one verified ready,
 compatible task keeps selecting eligible work; it does not wait for the first node to place each command.
 A lost claim race removes that task from the local frontier until a signed retry or terminal event, allowing
