@@ -70,6 +70,17 @@ func (c *LocalGitx) PathContents(ctx context.Context, revision string, paths []s
 // untracked file git does not ignore, with no content, which `git clean`
 // removes. Paths are repository-relative. An untracked folder holding a
 // repository of its own is left out, as `git clean -d` leaves it.
+//
+// The index's blob is what a capture stores for the file the checkout
+// writes wherever the path's filters give the blob back. Where they do not,
+// for a blob committed with CRLF line ends before a `text` attribute or
+// ahead of a clean filter, what a capture stores depends on whether git
+// trusts the file's cached stat: the blob where it does, the filtered bytes
+// where it hashes the file again. No one registered content matches both, so
+// a check may report such a path after a restoration. Git reports the path
+// modified whenever it hashes it, which usually makes the release refuse the
+// folder before anything runs (the release paths' local-changes check), and
+// `git add --renormalize` once removes the case.
 func (c *LocalGitx) RevertDirContents(ctx context.Context, dir string) (map[string]PathContent, error) {
 	specs := c.withoutLinks([]string{c.pathspec(dir)})
 	modified, err := c.run(ctx, append([]string{"diff", "--name-only", "-z", "--no-renames", "--"}, specs...)...)
