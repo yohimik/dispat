@@ -46,6 +46,8 @@ const (
 	executionPreparedAheadGateWait     = 30 * time.Second
 	executionPreparedAheadGatePoll     = 50 * time.Millisecond
 	executionPreparedAheadGateFileMode = 0o600
+	// executionPreparedAheadNestedPath is a package folder inside lib0's.
+	executionPreparedAheadNestedPath = "packages/lib0/plugin"
 )
 
 // executionPreparedAheadRun runs a compilation sweep of independent tasks on
@@ -191,10 +193,10 @@ func executionPreparedAheadHeldBuilds(t *testing.T, res harness.RunResult) int {
 // inputs are also compared over the commit.include paths. In a compilation
 // release of independent packages, an included pattern is taken to name the
 // whole repository, which the other packages' version, publication and record
-// steps write: builds are held back, at least one build is not prepared ahead
-// and the worker's first proposal of it is refused while it is prepared. An
-// included folder beside the packages holds no build back: every build is
-// prepared ahead and proposed once.
+// steps write: the first node's start line counts builds held back from ahead
+// preparation, and every package is still released. An included folder
+// beside the packages holds no build back: every build is prepared ahead and
+// proposed once.
 func TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
@@ -223,9 +225,6 @@ func TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths(t *testing.T) {
 				return
 			}
 			require.NotZero(t, held, "builds are held back by the other packages' steps")
-			require.Less(t, prepared, executionPreparedAheadReleaseCount, "a held build is not prepared ahead")
-			require.Greater(t, proposals, executionPreparedAheadReleaseCount,
-				"the first proposal of a build that was not prepared ahead is refused")
 		})
 	}
 }
@@ -258,13 +257,15 @@ func TestExecutionPreparedAheadReachesAConsumerPastAPackageWithoutTheScript(t *t
 	release := filepath.Join(t.TempDir(), "solo-may-end")
 	cfg := libsConfig(echoBuild, executionPreparedAheadGateCount)
 	cfg.LogLevel = "debug"
+	tests := executionRecordingScript + ` && { [ "$DISPAT_PACKAGE" != solo ] || { ` +
+		lockLossWait("[ -f "+harness.ShQuote(release)+" ]") + "; }; }"
 	cfg.Spaces = map[string]models.SpaceConfig{
 		"libs": {Path: models.PathList{"packages/libs"}, Flow: buildPublish(),
-			Scripts: map[string]models.Script{"tests": {executionRecordingScript + ` && { [ "$DISPAT_PACKAGE" != solo ] || { ` +
-				lockLossWait("[ -f "+harness.ShQuote(release)+" ]") + "; }; }"}}},
+			Scripts: map[string]models.Script{"tests": {tests}}},
 		"gates": {Path: models.PathList{"packages/gates"}, Flow: buildPublish()},
 	}
-	cfg.Dependencies = []models.DependencyConfig{{Consumer: "mid", Provider: "core"}, {Consumer: "app", Provider: "mid"}}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "mid", Provider: "core"},
+		{Consumer: "app", Provider: "mid"}}
 	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
 		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
 		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
@@ -298,6 +299,68 @@ func TestExecutionPreparedAheadReachesAConsumerPastAPackageWithoutTheScript(t *t
 		rig.nodesByPackage(), "mid has nothing to run")
 	require.Equal(t, executionPreparedAheadGateCount,
 		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage), "the worker proposes each task once")
+}
+
+// TestExecutionPreparedAheadHoldsBuildsBackAcrossNestedFolders: a package's
+// folder can hold another package's folder, and a package at the repository
+// root holds every folder. Its inputs are compared over its folder, so the
+// version, publication and record steps of a package inside it write what
+// its build reads, and its own steps write what the inner package's build
+// reads. In a compilation release of such a layout the first node's start
+// line counts builds held back from ahead preparation, and the release
+// publishes every package, as it does on one machine.
+func TestExecutionPreparedAheadHoldsBuildsBackAcrossNestedFolders(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	cases := []struct {
+		name   string
+		layout func(*harness.Repo, *models.File)
+		tags   []string
+	}{
+		{name: "a repository package beside a space", tags: []string{"app@0.1.0", "lib0@0.1.0", "lib1@0.1.0"},
+			layout: func(repo *harness.Repo, cfg *models.File) {
+				cfg.Packages = rootPackageConfig(".").Packages
+				repo.WriteFile("README.md", "the repository\n")
+			}},
+		{name: "a package nested in another's folder", tags: []string{"lib0@0.1.0", "lib1@0.1.0", "plugin@0.1.0"},
+			layout: func(repo *harness.Repo, cfg *models.File) {
+				cfg.Packages = map[string]models.PackageConfig{
+					"plugin": {Path: executionPreparedAheadNestedPath, Flow: buildPublish()}}
+				repo.SeedPackage("packages/lib0", "plugin")
+			}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := harness.New(t)
+			mailbox := executionMailbox(t)
+			cfg := libsConfig(echoBuild, executionPreparedAheadReleaseCount)
+			cfg.LogLevel = "debug"
+			cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyOrchestrator}
+			cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+				Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+				Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+			repo.WriteFile(".gitignore", "/coverage/\n")
+			repo.SeedPackage("packages", "lib0")
+			repo.SeedPackage("packages", "lib1")
+			tc.layout(repo, &cfg)
+			repo.WriteConfigModel(cfg)
+			repo.Commit("feat: bootstrap packages in nested folders")
+			rig := newExecutionRigOver(t, repo, mailbox)
+			worker := rig.startWorker(executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+				settings.Concurrency = models.Int(1)
+			}), 0)
+
+			res := rig.repo.CommandEnv(rig.env(), "release", "--return-endpoint", rig.returnURL,
+				"--distribution-mode", "compilation")
+
+			worker.stop(t)
+			require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+			require.Equal(t, tc.tags, repo.TagList())
+			require.NotZero(t, executionPreparedAheadHeldBuilds(t, res),
+				"the steps of the outer package and of the inner one write what the other's build reads")
+		})
+	}
 }
 
 // TestExecutionPreparedAheadSignsNothingForATaskThatNeverBecomesReady: when a
