@@ -403,16 +403,18 @@ type Executor struct {
 	// on the signed broker. Zero leaves them in the build budget.
 	FirstNodeConcurrency int
 	// FolderRestorations is told when a failed or skipped package's folder
-	// is about to be restored and once it has been, so the run's captures
-	// can tell the restoration from anybody else's write in that folder: a
-	// consumer that proceeds past the package was not built from a change
-	// the run made itself (§19.3, §28.6). nil tells nobody.
+	// is about to be restored and once it has been, so the restoration can
+	// register what it writes and the checks tell it from anybody else's
+	// write in that folder: a consumer that proceeds past the package was not
+	// built from a change the run made itself (§19.3, §28.3). nil tells
+	// nobody.
 	FolderRestorations FolderRestorationObserverx
-	// PreparationFrames is told around every sign and version frame this
-	// node runs, while the frame holds its guard, so the run's captures can
-	// tell what the frame wrote in its own folder from anybody else's write:
-	// nothing orders it before the builds of its version group's other
-	// members, which read that folder (§28.6). nil tells nobody.
+	// PreparationFrames is told about the native step of every sign and
+	// version frame this node runs, while the frame holds its guard, so the
+	// step can register what it writes in its own folder and the checks tell
+	// it from anybody else's write: nothing orders it before the builds of its
+	// version group's other members, which read that folder (§28.3). nil
+	// tells nobody.
 	PreparationFrames PreparationFrameObserverx
 	// BlockOnRecordFailure requires durable records before consumers proceed.
 	// Legacy runs leave this false; composed repositories enable it because
@@ -1760,6 +1762,10 @@ type taskCtx struct {
 	// lane is this task's hold on its owner's publication lane, nil where
 	// the run has none.
 	lane *laneHold
+	// nativeWrites registers the writes of this task's native step while it
+	// runs, nil otherwise (see native_writes.go). Owned by the task's own
+	// goroutine.
+	nativeWrites *nativeWrites
 	// publicationInputChanged is what the revalidation after an overlapped
 	// publication command found; the tail reports it once the records are
 	// written.
@@ -2832,7 +2838,10 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		}
 	}
 	if s.native != nil {
-		if err := s.native(ctx); err != nil {
+		endNativeStep := tc.beginNativeStep(ctx)
+		err := s.native(ctx)
+		endNativeStep(ctx)
+		if err != nil {
 			return formatNativeFailure(kind), err
 		}
 		tc.log.Debug().Msg(label.Name + ": native version edit applied")
@@ -3199,13 +3208,6 @@ func (e *Executor) revert(ctx context.Context, rel *plan.Release, log zerolog.Lo
 	if e.Reverter == nil {
 		return
 	}
-	if e.FolderRestorations != nil {
-		// Told outside the guard below: the observer captures the checkout
-		// under the guard's exclusive side, which a writer holding its
-		// shared side would wait for forever.
-		e.FolderRestorations.FolderRestorationStarted(ctx, rel)
-		defer e.FolderRestorations.FolderRestorationEnded(ctx, rel)
-	}
 	if e.Remote != nil {
 		releaseGuard, err := e.Remote.Guard(ctx, "revert", "")
 		if err != nil {
@@ -3213,6 +3215,13 @@ func (e *Executor) revert(ctx context.Context, rel *plan.Release, log zerolog.Lo
 			return
 		}
 		defer releaseGuard()
+	}
+	if e.FolderRestorations != nil {
+		// Told under the guard: no capture runs between the registration of
+		// what the restoration writes and its end, so a build reads the
+		// folder either before the restoration or after it.
+		e.FolderRestorations.FolderRestorationStarted(ctx, rel)
+		defer e.FolderRestorations.FolderRestorationEnded(ctx, rel)
 	}
 	if err := e.Reverter.RevertDir(ctx, rel.Pkg.Dir); err != nil {
 		log.Error().Err(err).Msg("reverting package folder failed")

@@ -5,6 +5,7 @@ package release
 
 import (
 	"context"
+	"os"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -19,20 +20,31 @@ type PublicationCommandObserverx interface {
 	PublicationCommandEnded(ctx context.Context, rel *plan.Release)
 }
 
-// PreparationFrameObserverx is told about every sign or version frame the
-// orchestrator runs in its checkout: once the frame holds its guard, right
-// before the frame, and once the frame has run, whatever it ended with,
-// before the check that follows a native frame. stage is the frame's stage
-// name as its configuration spells it.
+// PreparationFrameObserverx is told about the native step of every sign or
+// version frame the orchestrator runs in its checkout, while the frame holds
+// its guard: NativeStepStarted answers the registrar of the step's writes,
+// or nil where nothing the step writes is registered. stage is the frame's
+// stage name as its configuration spells it.
 type PreparationFrameObserverx interface {
-	PreparationFrameStarted(ctx context.Context, rel *plan.Release, stage string)
-	PreparationFrameEnded(ctx context.Context, rel *plan.Release, stage string)
+	NativeStepStarted(ctx context.Context, rel *plan.Release, stage string) NativeWriteRegistrarx
+}
+
+// NativeWriteRegistrarx registers what one native step writes (CCME §28.3):
+// RegisterNativeWrite each file with the bytes and mode it will hold, before
+// it is written, and EndNativeStep once the step has ended, whatever it ended
+// with. Both report their own failures: a write that could not be registered
+// is still made, and the checks read it as anybody else's.
+type NativeWriteRegistrarx interface {
+	RegisterNativeWrite(ctx context.Context, path string, data []byte, mode os.FileMode)
+	EndNativeStep(ctx context.Context)
 }
 
 // FolderRestorationObserverx is told about every restoration of a package's
-// folder after the package failed or was skipped: right before the folder is
-// restored and once it has been, whatever the restoration ended with. Ended
-// reports its own failures, because the restoration has already run.
+// folder after the package failed or was skipped, while the restoration holds
+// its guard: right before the folder is restored, when the restoration
+// registers what it will write, and once it has been, whatever the
+// restoration ended with. Both report their own failures, because the
+// restoration runs either way.
 type FolderRestorationObserverx interface {
 	FolderRestorationStarted(ctx context.Context, rel *plan.Release)
 	FolderRestorationEnded(ctx context.Context, rel *plan.Release)

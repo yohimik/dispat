@@ -4,8 +4,11 @@
 package release
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 
@@ -105,11 +108,14 @@ func TestRunTellsTheObserverAroundEveryRestoration(t *testing.T) {
 	}
 }
 
-// journalingFrameObserver writes every sign and version frame it is told
-// about into the journal, with whether the frame's guard was held.
+// journalingFrameObserver opens a journaling registration for the native
+// step of every sign and version frame it is told about, noting whether the
+// frame's guard was held.
 type journalingFrameObserver struct {
 	journal *observerJournal
 	remote  *fakeRemote
+	// written is what each registered path was registered with, by path.
+	written map[string][]byte
 }
 
 func (o journalingFrameObserver) note(event, stage string) {
@@ -122,29 +128,49 @@ func (o journalingFrameObserver) note(event, stage string) {
 	o.journal.note(event + " " + stage)
 }
 
-func (o journalingFrameObserver) PreparationFrameStarted(_ context.Context, _ *plan.Release, stage string) {
+func (o journalingFrameObserver) NativeStepStarted(_ context.Context, _ *plan.Release, stage string) NativeWriteRegistrarx {
 	o.note("started", stage)
+	return journalingRegistrar{observer: o, stage: stage}
 }
 
-func (o journalingFrameObserver) PreparationFrameEnded(_ context.Context, _ *plan.Release, stage string) {
-	o.note("ended", stage)
+// journalingRegistrar notes every write it registers, and whether the file
+// still held its old bytes when it was registered.
+type journalingRegistrar struct {
+	observer journalingFrameObserver
+	stage    string
 }
 
-// TestPreparationFramesAreToldInsideTheirGuard: the sign and version frames
-// of a package, which write its own folder, are announced inside the guard
+func (r journalingRegistrar) RegisterNativeWrite(_ context.Context, path string, data []byte, _ os.FileMode) {
+	held, err := os.ReadFile(path)
+	event := "registered " + filepath.Base(path)
+	if err == nil && !bytes.Equal(held, data) {
+		event += " before its write"
+	}
+	r.observer.journal.mu.Lock()
+	r.observer.written[path] = append([]byte(nil), data...)
+	r.observer.journal.mu.Unlock()
+	r.observer.note(event, r.stage)
+}
+
+func (r journalingRegistrar) EndNativeStep(context.Context) { r.observer.note("ended", r.stage) }
+
+// TestNativeStepsRegisterTheirWritesInsideTheirGuard: the native step of the
+// sign and version frames of a package, which write its own folder, register
+// each file with the bytes it will hold before writing it, inside the guard
 // they write under, and each has ended before the check that follows a
 // native frame reads the checkout. The lock-file frame, which may write
-// anywhere, is not announced.
-func TestPreparationFramesAreToldInsideTheirGuard(t *testing.T) {
+// anywhere, registers nothing.
+func TestNativeStepsRegisterTheirWritesInsideTheirGuard(t *testing.T) {
 	root := t.TempDir()
 	seedFile(t, root, "a/package.json", `{"name": "@acme/a", "version": "1.0.0"}`)
 	p := avPlan(root, signedSpace(model.ScopeRoot, "locksync"), "a")
 	fillUpdates(p)
 	remote := &fakeRemote{}
 	journal := &observerJournal{}
+	observer := journalingFrameObserver{journal: journal, remote: remote, written: map[string][]byte{}}
 	executor := newExecutor(execSpec{Runner: &fakeRunner{}, Tagger: &fakeTagger{}, Build: 2, Publish: 2})
 	executor.Remote = remote
-	executor.PreparationFrames = journalingFrameObserver{journal: journal, remote: remote}
+	executor.PreparationFrames = observer
 	executor.AfterNativeFrame = func(_ context.Context, check NativeFrameCheck) error {
 		journal.note("checked " + check.Stage)
 		return nil
@@ -153,6 +179,53 @@ func TestPreparationFramesAreToldInsideTheirGuard(t *testing.T) {
 	results := executor.Run(context.Background(), p)
 
 	require.Equal(t, StatusPublished, results["a"].Status, "%v", results["a"].Err)
-	assert.Equal(t, []string{"started sign", "ended sign", "checked sign", "started version", "ended version",
-		"checked version", "checked syncLock"}, journal.list())
+	assert.Equal(t, []string{"started sign", "registered package.json before its write sign", "ended sign",
+		"checked sign", "started version", "ended version", "checked version", "checked syncLock"}, journal.list(),
+		"the version step finds the version the sign step wrote, so it writes nothing")
+	manifest := filepath.Join(root, "a", "package.json")
+	written, err := os.ReadFile(manifest)
+	require.NoError(t, err)
+	assert.Equal(t, string(observer.written[manifest]), string(written), "the file holds what was registered")
+}
+
+// guardNotingObserver notes every restoration it is told about with whether
+// the restoration's guard was held.
+type guardNotingObserver struct {
+	journal *observerJournal
+	remote  *fakeRemote
+}
+
+func (o guardNotingObserver) note(event string) {
+	o.remote.mu.Lock()
+	held := o.remote.held
+	o.remote.mu.Unlock()
+	if held == 0 {
+		event += " unguarded"
+	}
+	o.journal.note(event)
+}
+
+func (o guardNotingObserver) FolderRestorationStarted(context.Context, *plan.Release) {
+	o.note("started")
+}
+
+func (o guardNotingObserver) FolderRestorationEnded(context.Context, *plan.Release) { o.note("ended") }
+
+// TestRestorationIsToldInsideItsGuard: in a run that guards its checkout, a
+// restoration registers what it writes and ends inside the guard it writes
+// under, so no capture runs between its registration and its end.
+func TestRestorationIsToldInsideItsGuard(t *testing.T) {
+	p := mkPlan(planSpec{Names: []string{"a"}})
+	p.Releases["a"].Pkg.Space.RevertOnFail = true
+	journal := &observerJournal{}
+	remote := &fakeRemote{failBuild: "a", failPart: PartCommands}
+	ex := newExecutor(execSpec{Runner: &fakeRunner{}, Build: 2, Publish: 2})
+	ex.Remote = remote
+	ex.Reverter = journalingReverter{journal: journal}
+	ex.FolderRestorations = guardNotingObserver{journal: journal, remote: remote}
+
+	res := ex.Run(context.Background(), p)
+
+	require.Equal(t, StatusFailed, res["a"].Status)
+	assert.Equal(t, []string{"started", "restore a", "ended"}, journal.list())
 }

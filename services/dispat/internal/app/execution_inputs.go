@@ -39,6 +39,7 @@ import (
 	"fmt"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -190,13 +191,20 @@ type relevantInputs struct {
 	// overlapped command compares with. Written by concurrent checks.
 	mu      sync.Mutex
 	checked map[string]string
+	// restorations is the registration of each restoration of a package's
+	// folder in progress, by package.
+	restorations map[string]execution.FolderRegistrationID
+	// windowChanges is, by an ended publication command's two captures and
+	// its folder, the paths of the folder where they differ.
+	windowChanges map[string][]string
 }
 
 // newRelevantInputs opens the check over one run's plan.
 func (a *App) newRelevantInputs(pl *plan.Plan, fleet *workspaceRecorder,
 	coordinator *execution.Coordinator) *relevantInputs {
 	return &relevantInputs{app: a, plan: pl, fleet: fleet, coordinator: coordinator,
-		checked: make(map[string]string)}
+		checked: make(map[string]string), restorations: make(map[string]execution.FolderRegistrationID),
+		windowChanges: make(map[string][]string)}
 }
 
 // checkRelevantInputs withholds a publication whose relevant inputs moved
@@ -256,15 +264,20 @@ func (r *relevantInputs) checkRelevantInputs(ctx context.Context, rel *plan.Rele
 
 // checkCompiledRelevantInputs compares the accepted build's prepared tree to
 // the current captured worktree. Native version and syncLock scripts can
-// change tracked or untracked input bytes without moving HEAD.
+// change tracked or untracked input bytes without moving HEAD. The folders of
+// the publication commands running meanwhile are read as they are, and the
+// window of each command decides what of them is the command's (see
+// execution_folder_writes.go).
 func (r *relevantInputs) checkCompiledRelevantInputs(ctx context.Context, check compiledRelevantInputCheck) error {
 	git, root, rel := check.Git, check.Root, check.Release
-	kept := r.resolveKeptFolders(root, rel, check.Running)
+	if len(check.Running) != compiledRelevantNoPaths {
+		r.app.log.Trace().Str("package", rel.Pkg.Name).Strs("running", check.Running).Msg(overlappedRunningLogText)
+	}
 	var captured string
 	err := r.checkCompiledRelevantInputsWithCapture(ctx, compiledRelevantInputCaptureCheck{
 		Git: git, Root: root, Release: rel,
 		Capture: func(ctx context.Context, name, repository string) (string, error) {
-			current, err := r.captureKeeping(ctx, name, repository, kept)
+			current, err := r.coordinator.CaptureCurrentPreparedSnapshot(ctx, name, repository)
 			captured = current
 			return current, err
 		}})
@@ -284,38 +297,6 @@ type compiledRelevantInputCheck struct {
 	Root    string
 	Release *plan.Release
 	Running []string
-}
-
-// resolveKeptFolders is, for each package in running, the folder its
-// command may write and the state that folder had when the command started:
-// the capture its own check accepted right before it. A package with no
-// accepted capture keeps nothing, so its folder is read as it is.
-func (r *relevantInputs) resolveKeptFolders(root string, rel *plan.Release,
-	running []string) []execution.KeptFolder {
-	folders := r.resolveOverlappingFolders(root, rel, running)
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	kept := make([]execution.KeptFolder, compiledRelevantNoPaths, len(folders))
-	for _, folder := range folders {
-		if snapshot, isChecked := r.checked[folder.name]; isChecked {
-			kept = append(kept, execution.KeptFolder{Path: folder.path, Snapshot: snapshot})
-		}
-	}
-	if len(kept) != compiledRelevantNoPaths {
-		r.app.log.Debug().Str("package", rel.Pkg.Name).Strs("running", running).
-			Msg(overlappedKeptFoldersLogText)
-	}
-	return kept
-}
-
-// captureKeeping captures the owner's current state, with every kept folder
-// as its snapshot holds it.
-func (r *relevantInputs) captureKeeping(ctx context.Context, name, repository string,
-	kept []execution.KeptFolder) (string, error) {
-	if len(kept) == compiledRelevantNoPaths {
-		return r.coordinator.CaptureCurrentPreparedSnapshot(ctx, name, repository)
-	}
-	return r.coordinator.CaptureCurrentPreparedSnapshotKeeping(ctx, name, repository, kept)
 }
 
 type compiledRelevantInputCaptureCheck struct {
@@ -341,7 +322,8 @@ func (r *relevantInputs) checkCompiledRelevantInputsWithCapture(ctx context.Cont
 	if err != nil {
 		return r.refuse(rel, err)
 	}
-	pathspecs := r.formatRelevantPathspecs(root, rel)
+	paths := r.resolveRelevantPaths(root, rel)
+	pathspecs := paths.formatPathspecs(compiledRelevantRecordsLeftOut)
 	if len(pathspecs) == compiledRelevantNoPaths {
 		return nil
 	}
@@ -349,13 +331,14 @@ func (r *relevantInputs) checkCompiledRelevantInputsWithCapture(ctx context.Cont
 	if err != nil {
 		return r.refuse(rel, err)
 	}
-	changed, err = r.filterAdmittedOutputChanges(ctx, compiledOutputChangeFilter{
-		Git: git, Root: root, Release: rel, CurrentSnapshot: current, Changed: changed})
+	changed, err = r.filterTrustedFolderWrites(ctx, trustedFolderWriteCheck{Git: git, Release: rel,
+		Baseline: baseline, ReadAt: r.coordinator.CaptureSequence(baseline), Current: current,
+		Folders: paths.folders, Excluded: paths.records, Changed: changed})
 	if err != nil {
 		return r.refuse(rel, err)
 	}
-	changed, err = r.filterFolderTransitionChanges(ctx, folderTransitionChangeFilter{
-		Git: git, Release: rel, Baseline: baseline, Current: current, Changed: changed})
+	changed, err = r.filterAdmittedOutputChanges(ctx, compiledOutputChangeFilter{
+		Git: git, Root: root, Release: rel, CurrentSnapshot: current, Changed: changed})
 	if err != nil {
 		return r.refuse(rel, err)
 	}
@@ -552,9 +535,9 @@ func (r *relevantInputs) resolveChangedInputs(ctx context.Context, git *gitx.Loc
 	return changed, nil
 }
 
-// formatRelevantPathspecs is what the comparison looks at: the folders of this
-// package and of every package its build could have read, minus the changelog
-// file each of them writes.
+// formatRelevantPathspecs is what the comparison before a publication
+// looks at: the folders of this package and of every package its build could
+// have read, minus the record files each of them writes.
 //
 // The exclusions are the point of the whole check being narrow. A release
 // writes a changelog into the folder of every package it publishes, so a
@@ -562,7 +545,30 @@ func (r *relevantInputs) resolveChangedInputs(ctx context.Context, git *gitx.Loc
 // changed by the act of releasing it, and every run of more than one package
 // would withhold its own publications.
 func (r *relevantInputs) formatRelevantPathspecs(root string, rel *plan.Release) []string {
-	var folders, exclusions []string
+	return r.resolveRelevantPaths(root, rel).formatPathspecs(compiledRelevantRecordsLeftOut)
+}
+
+// relevantPaths is what a check of one package's relevant inputs compares:
+// the folders of the packages its build could have read, the record files
+// those packages write, and the shared includes every build captures.
+type relevantPaths struct {
+	folders  []string
+	records  []string
+	includes []string
+}
+
+// The two ways a check treats record files: left out before a publication,
+// where a provider's record lands after its consumers' builds read its
+// folder, and compared after an overlapped command, where none lands between
+// the revalidation before the command and the one after it (§28.6).
+const (
+	compiledRelevantRecordsLeftOut  = false
+	compiledRelevantRecordsCompared = true
+)
+
+// resolveRelevantPaths is rel's relevant paths, in the owner's spelling.
+func (r *relevantInputs) resolveRelevantPaths(root string, rel *plan.Release) relevantPaths {
+	var paths relevantPaths
 	for _, name := range r.resolveRelevantPackages(rel) {
 		relevant := r.plan.Releases[name]
 		if relevant == nil || relevant.Pkg.Repository != rel.Pkg.Repository {
@@ -572,23 +578,36 @@ func (r *relevantInputs) formatRelevantPathspecs(root string, rel *plan.Release)
 			continue
 		}
 		folder := relativeRepositoryPath(root, relevant.Pkg.Dir)
-		folders = append(folders, folder)
-		if !relevant.Pkg.Changelog.Enabled {
-			continue
+		paths.folders = append(paths.folders, folder)
+		if relevant.Pkg.Changelog.Enabled {
+			paths.records = append(paths.records, path.Join(folder, resolveChangelogFile(relevant)))
 		}
-		exclusions = append(exclusions, ":(exclude)"+path.Join(folder, resolveChangelogFile(relevant)))
 	}
 	if r.coordinator != nil && r.coordinator.GraphRootOID != compiledRelevantNoIdentity && r.fleet == nil {
 		// A shared include (commonly a workspace lockfile) is captured by
 		// every build even when it lies outside every package folder.
-		folders = append(folders, r.app.cfg.Commit.Include...)
+		paths.includes = append(paths.includes, r.app.cfg.Commit.Include...)
 	}
+	sort.Strings(paths.folders)
+	sort.Strings(paths.records)
+	return paths
+}
+
+// formatPathspecs is the pathspecs of a comparison over paths, with the
+// record files left out or compared.
+func (p relevantPaths) formatPathspecs(isRecordCompared bool) []string {
+	folders := append(slices.Clone(p.folders), p.includes...)
 	if len(folders) == compiledRelevantNoPaths {
 		return nil
 	}
 	sort.Strings(folders)
-	sort.Strings(exclusions)
-	return append(folders, exclusions...)
+	if isRecordCompared {
+		return folders
+	}
+	for _, record := range p.records {
+		folders = append(folders, ":(exclude)"+record)
+	}
+	return folders
 }
 
 // resolveChangelogFile is the file one package's changelog record writes, in
@@ -652,9 +671,9 @@ const (
 		"published may not be what its build described"
 	overlappedInputUnverifiedErrorFormat = "the relevant inputs could not be read again after the publication " +
 		"command overlapped the publication commands of %s: %w"
-	overlappedNoCheckLogText     = "no pre-publication capture to compare after the overlapped publication command"
-	overlappedKeptFoldersLogText = "the folders of the publication commands running beside this check are " +
-		"compared as they were when each command started"
+	overlappedNoCheckLogText = "no pre-publication capture to compare after the overlapped publication command"
+	overlappedRunningLogText = "the folders of the publication commands running beside this check are read " +
+		"under their windows"
 	overlappedInputChangedLogText = "relevant input changed while the publication command ran"
 )
 
@@ -662,15 +681,16 @@ const (
 // others of its owner has ended, whether anything this package was built from
 // changed while it ran (§28.6).
 //
-// It is narrower than the check before the command in one way, on purpose:
-// the folders of this package and of the packages whose commands overlapped
-// it are left out, because a publication command may write its own package,
-// and a change there cannot be told apart from that. Like every other check,
-// it reads what one of the run's own writers of a package folder wrote there
-// (a restoration, the sign or version frame of a member of the package's
-// version group) as that writer's, wherever the write lands. What is left is a write
-// no overlapping command was trusted to make, such as one into a provider's
-// folder or a shared include. The lane is held exclusively again, so no
+// It compares every relevant input with what this package's revalidation
+// before the command read, the record files included, since no record lands
+// between the two. The folders of this package and of the packages whose
+// commands overlapped it are compared too, each under its command's window:
+// what a command wrote in its own folder while it ran is its own, and
+// anything else written there, before that command's revalidation or after
+// it ended, is not. Like every other check, it reads what one of the run's
+// own registered writers of a package folder (a restoration, the native step
+// of a sign or version frame of a member of the package's version group)
+// wrote there as that writer's. The lane is held exclusively again, so no
 // command of the owner runs while the worktree is captured.
 func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Release, overlapped []string) error {
 	r.mu.Lock()
@@ -684,7 +704,8 @@ func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Rele
 	if git == nil {
 		return nil
 	}
-	pathspecs := r.formatRelevantPathspecs(root, rel)
+	paths := r.resolveRelevantPaths(root, rel)
+	pathspecs := paths.formatPathspecs(compiledRelevantRecordsCompared)
 	if len(pathspecs) == compiledRelevantNoPaths {
 		return nil
 	}
@@ -697,9 +718,9 @@ func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Rele
 	if err != nil {
 		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
 	}
-	changed = r.excludeOverlappingFolders(root, rel, overlapped, changed)
-	changed, err = r.filterFolderTransitionChanges(ctx, folderTransitionChangeFilter{
-		Git: git, Release: rel, Baseline: before, Current: after, Changed: changed})
+	changed, err = r.filterTrustedFolderWrites(ctx, trustedFolderWriteCheck{Git: git, Release: rel,
+		Baseline: before, ReadAt: r.coordinator.CaptureSequence(before), Current: after,
+		Folders: paths.folders, Changed: changed})
 	if err != nil {
 		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
 	}
@@ -708,48 +729,6 @@ func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Rele
 	}
 	return r.reportInputChanged(rel, fmt.Errorf(overlappedInputChangedErrorFormat,
 		len(changed), names, strings.Join(changed, compiledRelevantPathListSeparator)))
-}
-
-// overlappingFolder is the folder of a package whose publication command
-// overlapped another's, relative to the owner's root.
-type overlappingFolder struct {
-	name string
-	path string
-}
-
-// resolveOverlappingFolders is the one definition, for both revalidations of
-// §28.6, of what a publication command is trusted to write: the folder of
-// each named package that publishes into rel's repository. The check before
-// a command reads those folders as they were when each command started; the
-// revalidation after it leaves them out, with rel's own folder.
-func (r *relevantInputs) resolveOverlappingFolders(root string, rel *plan.Release,
-	names []string) []overlappingFolder {
-	folders := make([]overlappingFolder, compiledRelevantNoPaths, len(names))
-	for _, name := range names {
-		other := r.plan.Releases[name]
-		if other == nil || other.Pkg == nil || other.Pkg.Repository != rel.Pkg.Repository {
-			continue
-		}
-		folders = append(folders, overlappingFolder{name: name, path: relativeRepositoryPath(root, other.Pkg.Dir)})
-	}
-	return folders
-}
-
-// excludeOverlappingFolders drops the changed paths under the folder of rel or
-// of a package whose command overlapped it.
-func (r *relevantInputs) excludeOverlappingFolders(root string, rel *plan.Release,
-	overlapped []string, changed []string) []string {
-	folders := []string{relativeRepositoryPath(root, rel.Pkg.Dir)}
-	for _, folder := range r.resolveOverlappingFolders(root, rel, overlapped) {
-		folders = append(folders, folder.path)
-	}
-	kept := make([]string, compiledRelevantNoPaths, len(changed))
-	for _, changedPath := range changed {
-		if !isUnderAnyFolder(changedPath, folders) {
-			kept = append(kept, changedPath)
-		}
-	}
-	return kept
 }
 
 // isUnderAnyFolder reports whether a repository path lies in one of folders.

@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package gitx
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"strings"
+)
+
+const (
+	// folderContentsBatch is how many paths one git invocation names, well
+	// under every platform's argument limit.
+	folderContentsBatch       = 512
+	folderContentsLiteralPath = ":(top,literal)"
+	folderContentsDirSuffix   = "/"
+	folderContentsRecordSep   = "\x00"
+	folderContentsFieldSep    = "\t"
+	folderContentsStageFields = 3
+	folderContentsStageZero   = "0"
+)
+
+// PathContent is what one path of a tree or of the index holds: its mode and
+// object id. The zero value is a path that holds nothing.
+type PathContent struct {
+	Mode   string
+	Object string
+}
+
+// PathContents reads, for each path, what revision holds there, as a
+// repository-relative path. A path revision does not hold is absent from the
+// answer.
+func (c *LocalGitx) PathContents(ctx context.Context, revision string, paths []string) (map[string]PathContent, error) {
+	contents := make(map[string]PathContent, len(paths))
+	for start := 0; start < len(paths); start += folderContentsBatch {
+		batch := paths[start:min(start+folderContentsBatch, len(paths))]
+		args := []string{"ls-tree", "-z", "--full-tree", revision, "--"}
+		args = append(args, batch...)
+		out, err := c.run(ctx, args...)
+		if err != nil {
+			return nil, fmt.Errorf("gitx: reading %d paths of %s: %w", len(batch), revision, err)
+		}
+		for _, record := range strings.Split(out, folderContentsRecordSep) {
+			if record == "" {
+				continue
+			}
+			meta, path, isRecord := strings.Cut(record, folderContentsFieldSep)
+			fields := strings.Fields(meta)
+			if !isRecord || len(fields) != folderContentsStageFields {
+				return nil, fmt.Errorf("gitx: malformed ls-tree record %q", record)
+			}
+			contents[path] = PathContent{Mode: fields[0], Object: fields[2]}
+		}
+	}
+	return contents, nil
+}
+
+// RevertDirContents is what RevertDir would write in dir, read without
+// writing anything: every tracked path whose working file differs from the
+// index, with the index's content, which `git checkout` puts back, and every
+// untracked file git does not ignore, with no content, which `git clean`
+// removes. Paths are repository-relative. An untracked folder holding a
+// repository of its own is left out, as `git clean -d` leaves it.
+func (c *LocalGitx) RevertDirContents(ctx context.Context, dir string) (map[string]PathContent, error) {
+	specs := c.withoutLinks([]string{c.pathspec(dir)})
+	modified, err := c.run(ctx, append([]string{"diff", "--name-only", "-z", "--no-renames", "--"}, specs...)...)
+	if err != nil {
+		return nil, fmt.Errorf("gitx: listing the changes in %s: %w", dir, err)
+	}
+	contents := make(map[string]PathContent)
+	var tracked []string
+	for _, path := range strings.Split(modified, folderContentsRecordSep) {
+		if path != "" {
+			tracked = append(tracked, folderContentsLiteralPath+path)
+		}
+	}
+	for start := 0; start < len(tracked); start += folderContentsBatch {
+		batch := tracked[start:min(start+folderContentsBatch, len(tracked))]
+		staged, err := c.run(ctx, append([]string{"ls-files", "-s", "-z", "--"}, batch...)...)
+		if err != nil {
+			return nil, fmt.Errorf("gitx: reading the index of %s: %w", dir, err)
+		}
+		for _, record := range strings.Split(staged, folderContentsRecordSep) {
+			if record == "" {
+				continue
+			}
+			meta, path, isRecord := strings.Cut(record, folderContentsFieldSep)
+			fields := strings.Fields(meta)
+			if !isRecord || len(fields) != folderContentsStageFields {
+				return nil, fmt.Errorf("gitx: malformed ls-files record %q", record)
+			}
+			if fields[2] == folderContentsStageZero {
+				contents[path] = PathContent{Mode: fields[0], Object: fields[1]}
+			}
+		}
+	}
+	untracked, err := c.run(ctx, append([]string{"ls-files", "--others", "--exclude-standard", "-z", "--"}, specs...)...)
+	if err != nil {
+		return nil, fmt.Errorf("gitx: listing the untracked files in %s: %w", dir, err)
+	}
+	for _, path := range strings.Split(untracked, folderContentsRecordSep) {
+		if path != "" && !strings.HasSuffix(path, folderContentsDirSuffix) {
+			contents[path] = PathContent{}
+		}
+	}
+	return contents, nil
+}
+
+// HashBlob answers the object id data would have as a blob of this
+// repository, without writing it.
+func (c *LocalGitx) HashBlob(ctx context.Context, data []byte) (string, error) {
+	out, err := c.runStream(ctx, gitStream{stdin: bytes.NewReader(data)}, "hash-object", "--stdin")
+	if err != nil {
+		return "", fmt.Errorf("gitx: hashing a blob: %w", err)
+	}
+	return strings.TrimSpace(out), nil
+}

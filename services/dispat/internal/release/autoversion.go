@@ -175,10 +175,17 @@ func (tc *taskCtx) resolveOwnVersion(m scanner.Manifest) string {
 // format the writer cannot recognise by its file name alone is named to it.
 func (tc *taskCtx) rewriteManifest(m scanner.Manifest, version string, edits []writer.Edit) (writer.Result, error) {
 	path := filepath.Join(tc.rel.Pkg.Dir, filepath.FromSlash(m.Path))
-	if m.Ecosystem == scanner.EcosystemAqua {
-		return writer.RewriteAs(path, manifest.FormatAqua, version, edits)
-	}
-	return writer.Rewrite(path, version, edits)
+	return writeNative(tc.nativeWrites, path, func(target string) (writer.Result, error) {
+		var res writer.Result
+		var err error
+		if m.Ecosystem == scanner.EcosystemAqua {
+			res, err = writer.RewriteAs(target, manifest.FormatAqua, version, edits)
+		} else {
+			res, err = writer.Rewrite(target, version, edits)
+		}
+		res.Path = path
+		return res, err
+	})
 }
 
 // markManifestsChanged records — under mu — that this package's sign or

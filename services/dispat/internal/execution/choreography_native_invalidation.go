@@ -6,8 +6,6 @@ package execution
 import (
 	"context"
 	"fmt"
-
-	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 const choreographyNativeInvalidationBrokerError = "execution: native input invalidation has no signed complete graph broker"
@@ -57,39 +55,6 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshot(ctx context.Context,
 	return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)
 }
 
-// KeptFolder is a folder of a repository whose state a capture takes from an
-// earlier capture, Snapshot, instead of reading the working tree beneath it.
-type KeptFolder struct {
-	Path     string
-	Snapshot string
-}
-
-// CaptureCurrentPreparedSnapshotKeeping is CaptureCurrentPreparedSnapshot
-// for the one repository, with every kept folder as its snapshot holds it.
-// It is for a revalidation that runs while other processes are trusted to
-// write those folders: their writes are neither read nor able to fail it.
-func (c *Coordinator) CaptureCurrentPreparedSnapshotKeeping(ctx context.Context,
-	packageName, repository string, kept []KeptFolder) (string, error) {
-	if c == nil || c.dispatch.Sources == nil || c.dispatch.OpenRepository == nil || c.snapshots == nil {
-		return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)
-	}
-	keeps := make([]gitx.TreeKeep, 0, len(kept))
-	c.guard.Lock()
-	defer c.guard.Unlock()
-	keeps = append(keeps, c.resolveRunningFolderWriteKeeps(repository)...)
-	for _, folder := range kept {
-		keeps = append(keeps, gitx.TreeKeep{Tree: folder.Snapshot, Paths: []string{folder.Path}})
-	}
-	for _, source := range c.dispatch.Sources(packageName) {
-		if source.Name != repository {
-			continue
-		}
-		return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-			source: source, log: c.Log, kept: keeps})
-	}
-	return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)
-}
-
 // CaptureCurrentPreparedSnapshotGuarded is called only from a native frame
 // holding Coordinator.Guard. That guard excludes concurrent snapshot capture;
 // its repository lane excludes a second writer to this source.
@@ -101,7 +66,7 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshotGuarded(ctx context.Context,
 	for _, source := range c.dispatch.Sources(packageName) {
 		if source.Name == repository {
 			return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-				source: source, log: c.Log, kept: c.resolveRunningFolderWriteKeeps(source.Name)})
+				source: source, log: c.Log})
 		}
 	}
 	return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)

@@ -560,37 +560,42 @@ nothing left to publish: a file its failing hook left in its folder stops nothin
 publishes checks that folder as one of its own inputs.
 
 A publish command may write files into its own package's folder, such as a temporary file it removes again or a file
-it leaves behind. While the command runs, every build dispatched from the checkout reads that folder as the package's
-input check accepted it, and once the command ends the orchestrator records what it left there. A consumer's input
-check then treats what the command wrote in its own folder as that package's output, so it withholds no consumer; a
-consumer built while the command ran is built without those files. A change in that folder made by anything else,
-before or after the command, is still a changed input. The record costs one extra capture of the checkout per publish
-command.
+it leaves behind. The orchestrator knows what the command did from its window: the checkout as the command's input check
+read it, and as the command left it, captured once when it ends. While the command runs, every other package's input
+check takes a file of that folder for the command's where it differs from what the command's check read, and every file
+of it where its own build read the folder after that check; once the command has ended, it expects those files to hold
+what the command left. So no consumer is withheld for what a command wrote in its own folder, a consumer built while the
+command ran included, which reads the folder as it then is. A change in that folder made by anything else before the
+command's check or after the command ended is a changed input; one made while the command runs cannot be told from the
+command's own and is not reported. The window costs one extra capture of the checkout per publish command.
 
 The restoration of a package's folder after the package failed or was skipped, under `revertOnFail` or in a folder the
-run owns, is treated the same way. While the folder is restored, every capture reads it as the restoration found it,
-and once the restoration ends the orchestrator records what it left. A consumer that proceeds past that package, such
-as one that depends on it only under `optionalDependencies`, may have been built while the folder held the package's
-version edit. Its input check treats the restoration as no change to what it was built from, so it is published as it
-is on one machine, and its manifests still name only what the package has published. A change in that folder made by
-anything else, before or after the restoration, is still a changed input. Each restored folder costs two captures of
-the checkout.
+run owns, states what it writes instead. Before it writes anything it registers every file it takes back, with the
+content it restores, and every untracked file it removes. A consumer that proceeds past that package, such as one that
+depends on it only under `optionalDependencies`, may have been built while the folder held the package's version edit.
+Its input check takes a registered file that holds what the restoration registered as no change to what it was built
+from, so it is published as it is on one machine, and its manifests still name only what the package has published. Any
+other change in that folder, one made while the restoration ran included, is a changed input, unless the restoration
+then overwrote it. A restoration costs three reads of the index and none of the checkout.
 
 The members of a version group read each other's folders, because they release as one version, but nothing orders
 one member's version stage before another member's build. A member whose version stage waits for a provider's record
-can write its folder after another member was built from it. The orchestrator captures the folder as that stage finds
-it and as it leaves it, so the other member's input check treats what the stage wrote there as the stage's own write
-and withholds nothing. Each sign or version stage of a package that another releasing member of its group reads costs
-two captures of the checkout.
+can write its folder after another member was built from it. The stage's native step, the version edit `autoVersion`
+or `autoSign` makes, registers each file with the bytes it will write before writing it, so the other member's input
+check treats what the step wrote there as the step's own write and withholds nothing. A file the stage's scripts or
+hooks write there registers nothing and is a changed input for the other member, and so is a file anything else writes
+there while the stage runs. Each file the native step writes costs one `git hash-object`.
 
 With [`execution.overlapPublications`](./configuration/execution.md#overlappublications) on, the publish commands of
 one repository may run at once within the publish budget and the orchestrator's `concurrency`. The output
 installation, the hooks and the records still run one at a time and never beside a publish command, and each command
 still follows its own lock and input check, so packages that install build outputs or run a `beforePublish` hook
 never publish beside each other. A publish command that changes another package's build input, even after that
-package's own command ended, is reported with `E234` once both are recorded. The check after a command reads a
-restoration and a version group member's version stage as their own writes too, wherever they land, so neither is
-reported with `E234`. A fleet keeps one publication at a time per repository.
+package's own command ended, is reported with `E234` once both are recorded. The check after a command compares the
+folders of the commands that overlapped it under their windows, and the changelogs and other record files too, since
+no record lands between a command's input check and the check after it: anything else written into such a folder
+outside its command's window is reported with `E234`. It reads the registered writes of a restoration and of a
+version group member's version stage as their own, so neither is reported. A fleet keeps one publication at a time per repository.
 
 Keep registry credentials on the orchestrator. Configuration `env` values such as `$NPM_TOKEN` are expanded on the
 machine that runs the command, so a publish secret need not reach a worker. A worker needs the shared

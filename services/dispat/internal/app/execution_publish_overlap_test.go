@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
-	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -96,41 +95,27 @@ func TestPublicationLanesOnlyForADistributedSingleHistoryThatAsks(t *testing.T) 
 	require.Nil(t, on.resolvePublishLanes(&workspaceRecorder{}))
 }
 
-func TestOverlappedRecheckLeavesOutTheOverlappingPackagesOwnFolders(t *testing.T) {
-	root := t.TempDir()
-	release := func(name string) *plan.Release {
-		return &plan.Release{Pkg: &model.Package{Name: name, Dir: filepath.Join(root, "packages", name)}}
-	}
-	pl := &plan.Plan{Releases: map[string]*plan.Release{
-		"app": release("app"), "web": release("web"), "core": release("core")}}
-	inputs := (&App{cfg: &config.File{}}).newRelevantInputs(pl, nil, nil)
-	kept := inputs.excludeOverlappingFolders(root, pl.Releases["app"], []string{"web"}, []string{
-		"packages/app/dist/app.tgz", "packages/web/index.js", "packages/core/index.js",
-		"packages/webapp/index.js", "shared.lock",
-	})
-	require.Equal(t, []string{"packages/core/index.js", "packages/webapp/index.js", "shared.lock"}, kept)
-}
-
-// TestRevalidationBesideRunningCommandsKeepsTheirFoldersAsTheyStarted: the
-// check before a publication command reads the folder of each package whose
-// command runs as the capture that package's own check accepted right before
-// its command. A running package of another repository, or one with no
-// accepted capture, keeps nothing, so its folder is read as it is.
-func TestRevalidationBesideRunningCommandsKeepsTheirFoldersAsTheyStarted(t *testing.T) {
+// TestRelevantPathsLeaveRecordsOutOnlyBeforeACommand: the check before a
+// publication command leaves out the record files of the packages it
+// compares, which a provider's record writes after its consumers' builds read
+// its folder; the check after an overlapped command compares them, since no
+// record lands between the two; and a package of another repository is in
+// neither.
+func TestRelevantPathsLeaveRecordsOutOnlyBeforeACommand(t *testing.T) {
 	root := t.TempDir()
 	release := func(name, repository string) *plan.Release {
 		return &plan.Release{Pkg: &model.Package{Name: name, Repository: repository,
-			Dir: filepath.Join(root, "packages", name)}}
+			Dir: filepath.Join(root, "packages", name), Changelog: model.ChangelogSpec{Enabled: true},
+			Space: &model.Space{}}}
 	}
-	pl := &plan.Plan{Releases: map[string]*plan.Release{
-		"docs": release("docs", "mono"), "ui": release("ui", "mono"),
-		"web": release("web", "mono"), "tool": release("tool", "other")}}
+	pl := &plan.Plan{Releases: map[string]*plan.Release{"app": release("app", "mono"),
+		"core": release("core", "mono"), "tool": release("tool", "other")},
+		Providers: map[string][]string{"app": {"core", "tool"}}}
 	inputs := (&App{cfg: &config.File{}, log: zerolog.Nop()}).newRelevantInputs(pl, nil, nil)
-	inputs.checked["ui"] = "ui-check-capture"
-	inputs.checked["tool"] = "tool-check-capture"
 
-	kept := inputs.resolveKeptFolders(root, pl.Releases["docs"], []string{"tool", "ui", "web"})
+	paths := inputs.resolveRelevantPaths(root, pl.Releases["app"])
 
-	require.Equal(t, []execution.KeptFolder{{Path: "packages/ui", Snapshot: "ui-check-capture"}}, kept)
-	require.Empty(t, inputs.resolveKeptFolders(root, pl.Releases["docs"], nil), "beside no command nothing is kept")
+	require.Equal(t, []string{"packages/app", "packages/core", ":(exclude)packages/app/CHANGELOG.md",
+		":(exclude)packages/core/CHANGELOG.md"}, paths.formatPathspecs(compiledRelevantRecordsLeftOut))
+	require.Equal(t, []string{"packages/app", "packages/core"}, paths.formatPathspecs(compiledRelevantRecordsCompared))
 }

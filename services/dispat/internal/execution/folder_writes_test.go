@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+)
+
+const publicationCommandTestFolder = "pkg"
+
+// newPublicationCommandCoordinator is a coordinator over fixture whose one
+// package publishes from the folder pkg.
+func newPublicationCommandCoordinator(t testing.TB) (*Coordinator, *snapshotFixture) {
+	t.Helper()
+	fixture := newSnapshotFixture(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(fixture.dir, publicationCommandTestFolder), 0o755))
+	fixture.write(t, filepath.Join(publicationCommandTestFolder, "main.txt"), "main\n")
+	fixture.run(t, "add", "-A")
+	fixture.run(t, "commit", "-q", "-m", "package")
+	fixture.head = fixture.run(t, "rev-parse", "HEAD")[:40]
+	coordinator := &Coordinator{Log: zerolog.Nop(), snapshots: newSnapshots()}
+	coordinator.dispatch = Dispatch{
+		Sources:        func(string) []Source { return []Source{fixture.source()} },
+		OpenRepository: func(string) *gitx.LocalGitx { return fixture.git },
+	}
+	return coordinator, fixture
+}
+
+// TestPublicationWindowRecordsWhatItsCommandLeft: a publication command's
+// window opens at the capture its check accepted; a capture while it runs
+// reads its folder as it is; and once it has ended the window holds what it
+// left, each event ordered on the run's clock after the check.
+func TestPublicationWindowRecordsWhatItsCommandLeft(t *testing.T) {
+	coordinator, fixture := newPublicationCommandCoordinator(t)
+	checked, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
+	require.NoError(t, err)
+	command := PublicationCommand{Package: "pkg", Folder: publicationCommandTestFolder, Checked: checked}
+	coordinator.MarkPublicationCommandStarted(command)
+	fixture.write(t, filepath.Join(publicationCommandTestFolder, "publishing.tmp"), "transient\n")
+	fixture.write(t, "elsewhere.txt", "outside\n")
+
+	during, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
+	require.NoError(t, err)
+	running := coordinator.FolderWriteHistory("")
+	require.NoError(t, coordinator.CapturePublicationCommandOutput(t.Context(), command))
+
+	assert.Contains(t, fixture.listing(t, during), "pkg/publishing.tmp", "a running command's folder is read as it is")
+	require.Len(t, running.Windows, 1)
+	assert.Zero(t, running.Windows[0].Ended, "the window is open while the command runs")
+	windows := coordinator.FolderWriteHistory("").Windows
+	require.Len(t, windows, 1)
+	window := windows[0]
+	assert.Equal(t, checked, window.Checked)
+	assert.Contains(t, fixture.listing(t, window.Left), "pkg/publishing.tmp", "what the command left is captured")
+	assert.Equal(t, coordinator.CaptureSequence(checked), window.CheckedAt)
+	assert.Less(t, window.CheckedAt, window.Started)
+	assert.Less(t, window.Started, coordinator.CaptureSequence(during))
+	assert.Less(t, coordinator.CaptureSequence(during), window.Ended)
+	assert.Empty(t, coordinator.FolderWriteHistory("another").Windows, "windows are per repository")
+}
+
+// TestPublicationWithoutACheckedCaptureMarksNothing: a command whose check
+// accepted no capture opens no window, so its writes are read as anybody's
+// and nothing is captured when it ends.
+func TestPublicationWithoutACheckedCaptureMarksNothing(t *testing.T) {
+	coordinator, fixture := newPublicationCommandCoordinator(t)
+	command := PublicationCommand{Package: "pkg", Folder: publicationCommandTestFolder}
+	coordinator.MarkPublicationCommandStarted(command)
+	fixture.write(t, filepath.Join(publicationCommandTestFolder, "publishing.tmp"), "transient\n")
+
+	require.NoError(t, coordinator.CapturePublicationCommandOutput(t.Context(), command))
+
+	assert.Empty(t, coordinator.FolderWriteHistory("").Windows)
+}
+
+// TestFolderRegistrationsKeepTheirOrderAndContents: a registration takes
+// paths while it is open and none once it has ended; its opening, the end of
+// its writes and its end are ordered on the run's clock with the captures
+// taken meanwhile; and its end marks its writes done where nobody did.
+func TestFolderRegistrationsKeepTheirOrderAndContents(t *testing.T) {
+	coordinator, _ := newPublicationCommandCoordinator(t)
+	request := FolderRegistrationRequest{Package: "pkg", Folder: publicationCommandTestFolder,
+		Writer: FolderWriterRestoration}
+	restored := map[string]FolderContent{"pkg/main.txt": {Mode: "100644", Object: "abc"}, "pkg/stray.txt": {}}
+
+	first := coordinator.OpenFolderRegistration(request)
+	require.NoError(t, coordinator.RegisterFolderContents(first, restored))
+	captured, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
+	require.NoError(t, err)
+	coordinator.MarkFolderRegistrationWritten(first)
+	coordinator.CloseFolderRegistration(first)
+	second := coordinator.OpenFolderRegistration(FolderRegistrationRequest{Package: "pkg",
+		Folder: publicationCommandTestFolder, Writer: FormatPreparationFrameWriter("version")})
+	coordinator.CloseFolderRegistration(second)
+
+	require.ErrorIs(t, coordinator.RegisterFolderContents(first, map[string]FolderContent{"pkg/late.txt": {}}),
+		ErrFolderRegistrationClosed, "an ended registration takes nothing")
+	registrations := coordinator.FolderWriteHistory("").Registrations
+	require.Len(t, registrations, 2)
+	assert.Equal(t, restored, registrations[0].Contents)
+	assert.True(t, registrations[0].Contents["pkg/stray.txt"].IsAbsent(), "a removed file is registered as absent")
+	at := coordinator.CaptureSequence(captured)
+	assert.Less(t, registrations[0].Opened, at)
+	assert.Less(t, at, registrations[0].Written)
+	assert.Less(t, registrations[0].Written, registrations[0].Closed)
+	assert.Equal(t, registrations[1].Closed, registrations[1].Written, "an end marks the writes done")
+	assert.Equal(t, FolderWriter("version frame"), registrations[1].Writer)
+}
+
+// BenchmarkPublicationCommandCaptures runs a publication command's start and
+// end around a write into its folder. captures/publication counts the
+// repository captures the run takes per publication command to know what the
+// command left; git-invocations/publication counts the processes they start.
+func BenchmarkPublicationCommandCaptures(b *testing.B) {
+	coordinator, fixture := newPublicationCommandCoordinator(b)
+	checked, err := coordinator.CaptureCurrentPreparedSnapshot(context.Background(), "pkg", "")
+	require.NoError(b, err)
+	command := PublicationCommand{Package: "pkg", Folder: publicationCommandTestFolder, Checked: checked}
+	before := gitx.GitInvocations()
+	publications := 0
+	for b.Loop() {
+		coordinator.MarkPublicationCommandStarted(command)
+		fixture.write(b, filepath.Join(publicationCommandTestFolder, "published.txt"), "left\n")
+		require.NoError(b, coordinator.CapturePublicationCommandOutput(context.Background(), command))
+		publications++
+	}
+	b.ReportMetric(float64(len(coordinator.FolderWriteHistory("").Windows))/float64(publications), "captures/publication")
+	b.ReportMetric(float64(gitx.GitInvocations()-before)/float64(publications), "git-invocations/publication")
+}

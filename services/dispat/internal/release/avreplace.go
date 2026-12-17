@@ -15,6 +15,7 @@ package release
 
 import (
 	"context"
+	"github.com/yohimik/dispat/pkg/writer"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -38,6 +39,13 @@ func (tc *taskCtx) reconcileReplace(ctx context.Context, av *model.AutoVersion) 
 		},
 		Providers: tc.providerFacts(av),
 		Log:       tc.log,
+		Replace: func(path string, reps []writer.Replacement) (writer.ReplaceResult, error) {
+			return writeNative(tc.nativeWrites, path, func(target string) (writer.ReplaceResult, error) {
+				res, err := writer.Replace(target, reps)
+				res.Path = path
+				return res, err
+			})
+		},
 	}.Run(ctx)
 	if err != nil {
 		return err

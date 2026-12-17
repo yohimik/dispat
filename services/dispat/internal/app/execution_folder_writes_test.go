@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package app
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/yohimik/dispat/services/dispat/internal/execution"
+)
+
+const (
+	folderWriteTestPath   = "packages/ui/package.json"
+	folderWriteTestFolder = "packages/ui"
+	folderWriteTestReadAt = uint64(10)
+)
+
+var (
+	readContent       = execution.FolderContent{Mode: "100644", Object: "read"}
+	registeredContent = execution.FolderContent{Mode: "100644", Object: "registered"}
+	foreignContent    = execution.FolderContent{Mode: "100644", Object: "foreign"}
+	checkedContent    = execution.FolderContent{Mode: "100644", Object: "checked"}
+	leftContent       = execution.FolderContent{Mode: "100644", Object: "left"}
+	commandContent    = execution.FolderContent{Mode: "100644", Object: "command"}
+)
+
+// registrationOf is one registered writer of folderWriteTestPath.
+func registrationOf(content execution.FolderContent, opened, written, closed uint64) execution.FolderRegistration {
+	return execution.FolderRegistration{Folder: folderWriteTestFolder, Writer: execution.FolderWriterRestoration,
+		Contents: map[string]execution.FolderContent{folderWriteTestPath: content},
+		Opened:   opened, Written: written, Closed: closed}
+}
+
+// windowOf is one publication command of folderWriteTestFolder.
+func windowOf(checkedAt, ended uint64) execution.PublicationWindow {
+	return execution.PublicationWindow{Package: "ui", Folder: folderWriteTestFolder, CheckedAt: checkedAt,
+		Started: checkedAt + 1, Ended: ended}
+}
+
+// TestRegisteredWritesAreTheWritersOwnAndNothingElse: what a registered
+// writer, a restoration or a frame's native step, wrote after the reader read
+// a path is its own once the path holds the registered content, and any other
+// content is a change by something else, one that landed while the writer
+// ran included; a foreign write the writer then overwrote leaves nothing.
+// While the registration is open, a check landing between the write and the
+// end takes either the content expected before it or the registered one.
+func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		registrations []execution.FolderRegistration
+		current       execution.FolderContent
+		isForeign     bool
+	}{
+		{name: "written after the read, as registered",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13)},
+			current:       registeredContent},
+		{name: "written after the read, then by something else (while it ran or after)",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13)},
+			current:       foreignContent, isForeign: true},
+		{name: "written after the read, then put back by something else",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13)},
+			current:       readContent, isForeign: true},
+		{name: "a check between the write and the end takes the registered content",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 0)},
+			current:       registeredContent},
+		{name: "a check between the registration and the write takes what it expected before",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 0, 0)},
+			current:       readContent},
+		{name: "a check while it is open takes no other content",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 0)},
+			current:       foreignContent, isForeign: true},
+		{name: "open when the reader read, written before the read",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 9, 13)},
+			current:       registeredContent},
+		{name: "open when the reader read, written after it",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 12, 13)},
+			current:       readContent, isForeign: true},
+		{name: "a frame's step, then the restoration that took it back",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13),
+				registrationOf(readContent, 14, 15, 16)},
+			current: readContent},
+		{name: "a frame's step, then a restoration, then the frame's content again",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13),
+				registrationOf(readContent, 14, 15, 16)},
+			current: registeredContent, isForeign: true},
+		{name: "bytes registered with no mode hold under the repository's mode",
+			registrations: []execution.FolderRegistration{registrationOf(
+				execution.FolderContent{Object: "registered"}, 11, 12, 13)},
+			current: execution.FolderContent{Mode: "100755", Object: "registered"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := folderPathFacts{read: readContent, current: tc.current}
+
+			isForeign := isForeignFolderChange(folderWriteTestPath, folderWriteTestReadAt, facts,
+				folderWriters{registrations: tc.registrations})
+
+			assert.Equal(t, tc.isForeign, isForeign)
+		})
+	}
+}
+
+// TestPublicationCommandWindowsTakeOnlyTheirOwnWrites: while a publication
+// command runs, a path of its folder that differs from what its revalidation
+// read is the command's, and every path is where the reader read the folder
+// after that revalidation; a path the command has not changed is compared as
+// before, so a write that landed before the revalidation is reported. Once
+// the command has ended, the paths it took are expected to hold what it left.
+func TestPublicationCommandWindowsTakeOnlyTheirOwnWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		window    execution.PublicationWindow
+		checked   execution.FolderContent
+		left      execution.FolderContent
+		current   execution.FolderContent
+		isForeign bool
+	}{
+		{name: "running, a path it changed", window: windowOf(11, 0), checked: readContent,
+			current: commandContent},
+		{name: "running, a path it did not change, written before its revalidation", window: windowOf(11, 0),
+			checked: foreignContent, current: foreignContent, isForeign: true},
+		{name: "running, a reader that read after its revalidation", window: windowOf(8, 0),
+			checked: readContent, current: foreignContent},
+		{name: "ended, as it left the path", window: windowOf(11, 14), checked: readContent, left: leftContent,
+			current: leftContent},
+		{name: "ended, then written by something else", window: windowOf(11, 14), checked: readContent,
+			left: leftContent, current: foreignContent, isForeign: true},
+		{name: "ended, a path it did not change, written after", window: windowOf(11, 14),
+			checked: readContent, left: readContent, current: foreignContent, isForeign: true},
+		{name: "ended, the reader read after its revalidation", window: windowOf(8, 14),
+			checked: readContent, left: commandContent, current: commandContent},
+		{name: "ended, the reader read after its revalidation, then written", window: windowOf(8, 14),
+			checked: readContent, left: commandContent, current: readContent, isForeign: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			facts := folderPathFacts{read: readContent, current: tc.current,
+				checked: map[int]execution.FolderContent{0: tc.checked},
+				left:    map[int]execution.FolderContent{0: tc.left}}
+
+			isForeign := isForeignFolderChange(folderWriteTestPath, folderWriteTestReadAt, facts,
+				folderWriters{windows: []execution.PublicationWindow{tc.window}})
+
+			assert.Equal(t, tc.isForeign, isForeign)
+		})
+	}
+}
+
+// TestFolderWritersAreThoseTheReaderDidNotRead: a check takes the writers
+// of the folders it compares that had not ended when its reader read them,
+// a registration or a window still open included, and no other.
+func TestFolderWritersAreThoseTheReaderDidNotRead(t *testing.T) {
+	elsewhere := registrationOf(registeredContent, 11, 12, 13)
+	elsewhere.Folder = "packages/docs"
+	history := execution.FolderWriteHistory{
+		Registrations: []execution.FolderRegistration{registrationOf(registeredContent, 1, 2, 3),
+			registrationOf(registeredContent, 8, 9, 0), registrationOf(registeredContent, 11, 12, 13), elsewhere},
+		Windows: []execution.PublicationWindow{windowOf(1, 4), windowOf(8, 0), windowOf(11, 14)},
+	}
+
+	writers := resolveFolderWriters(history, trustedFolderWriteCheck{ReadAt: folderWriteTestReadAt,
+		Folders: []string{"packages/core", folderWriteTestFolder}})
+
+	assert.Equal(t, []execution.FolderRegistration{history.Registrations[1], history.Registrations[2]},
+		writers.registrations)
+	assert.Equal(t, []execution.PublicationWindow{history.Windows[1], history.Windows[2]}, writers.windows)
+}

@@ -67,6 +67,9 @@ type Replacer struct {
 	Owned func(rel string) bool
 	// Log carries the per-file events and the rule diagnostics.
 	Log zerolog.Logger
+	// Replace rewrites one file with its replacements. nil is writer.Replace;
+	// a release's native step passes one that registers the write first.
+	Replace func(path string, reps []writer.Replacement) (writer.ReplaceResult, error)
 }
 
 // ReplaceReport is what one Run did.
@@ -120,7 +123,11 @@ func (s Replacer) Run(ctx context.Context) (ReplaceReport, error) {
 		}
 		reps := fileReplacements(expansions, f.rules)
 		path := filepath.Join(s.Dir, filepath.FromSlash(f.path))
-		res, err := writer.Replace(path, reps)
+		replace := s.Replace
+		if replace == nil {
+			replace = writer.Replace
+		}
+		res, err := replace(path, reps)
 		if err != nil {
 			// A file too large to read or holding binary data is not a
 			// failure of the rule: a glob reaching one is ordinary.

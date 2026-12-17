@@ -1,0 +1,400 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+// What the run's own writers of a package's folder did there, as the checks
+// of relevant inputs read it (CCME §28.3, §28.6).
+//
+// Two kinds of writer are trusted there, and they are known in two different
+// ways. A writer that registers states its writes itself: the restoration of
+// a failed or blocked package's folder (§19.2a) and the native step of a sign
+// or version frame of a member of a version group register, before they
+// write, each path they will write and the content they will leave there, an
+// absent file included. The registration is the writer's own statement, not
+// two captures of the folder around it, which would take for the writer's
+// whatever else landed in the folder meanwhile. A publication command is a
+// script and registers nothing, so what it does is known from the capture
+// its own revalidation took right before it and the capture taken once it
+// has ended: its window.
+//
+// Every capture, registration and window event takes a number from one
+// clock, so a check can tell what happened after the build it guards read
+// the folder from what that build already read.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+)
+
+const (
+	publicationCommandNoCheckedSnapshot = ""
+	folderWriteNoSnapshot               = ""
+	folderWriteNoSequence               = uint64(0)
+	folderWriteSourceErrorFormat        = "execution: package %s has no source for repository %s to capture what the %s of its folder left"
+	publicationCommandStartedLogText    = "the publication command's window opens at the capture its check accepted"
+	folderWriteOutputLogText            = "the state the publication command left is captured"
+	folderRegistrationOpenedLogText     = "a writer of a package's own folder registered what it will write"
+	folderRegistrationClosedLogText     = "a writer of a package's own folder ended"
+	folderWriteFolderLogKey             = "folder"
+	folderWritePackageLogKey            = "package"
+	folderWriteRepositoryLogKey         = "repository"
+	folderWriteWriterLogKey             = "writer"
+	folderWritePathsLogKey              = "paths"
+	folderWriteAfterSnapshotLogKey      = "after"
+	preparationFrameWriterFormat        = "%s frame"
+)
+
+// FolderWriter names a trusted writer of a package's own folder: its
+// publication command, the restoration of its folder, or the native step of
+// one of its sign and version frames, named after the frame's stage.
+type FolderWriter string
+
+const (
+	// FolderWriterPublicationCommand is the package's publication command.
+	FolderWriterPublicationCommand FolderWriter = "publication command"
+	// FolderWriterRestoration is the restoration of the package's folder
+	// after the package failed or was skipped.
+	FolderWriterRestoration FolderWriter = "restoration"
+)
+
+// FormatPreparationFrameWriter names the native step of a package's frame of
+// one sign or version stage.
+func FormatPreparationFrameWriter(stage string) FolderWriter {
+	return FolderWriter(fmt.Sprintf(preparationFrameWriterFormat, stage))
+}
+
+// FolderContent is what one path holds, as git records it: the mode and the
+// object id. The zero value is an absent path.
+type FolderContent struct {
+	Mode   string
+	Object string
+}
+
+// IsAbsent reports whether the content is no file at all.
+func (c FolderContent) IsAbsent() bool { return c.Object == "" }
+
+// FolderRegistration is one registered writer of a package's own folder:
+// the paths it writes, each with the content it leaves there, and the clock
+// readings of its registration, of the end of its writes and of its end.
+// Written and Closed are zero while they have not happened.
+type FolderRegistration struct {
+	Package    string
+	Repository string
+	Folder     string
+	Writer     FolderWriter
+	Contents   map[string]FolderContent
+	Opened     uint64
+	Written    uint64
+	Closed     uint64
+}
+
+// PublicationWindow is one publication command run in this checkout: its
+// package, the folder it may write, the capture its own revalidation accepted
+// right before it (Checked, taken at CheckedAt), and once it has ended the
+// capture of what it left (Left, at Ended). Ended is zero while the command
+// runs.
+type PublicationWindow struct {
+	Package    string
+	Repository string
+	Folder     string
+	Checked    string
+	CheckedAt  uint64
+	Started    uint64
+	Left       string
+	Ended      uint64
+}
+
+// FolderWriteHistory is what the writers of the package folders of one
+// repository did, in the order they began.
+type FolderWriteHistory struct {
+	Registrations []FolderRegistration
+	Windows       []PublicationWindow
+}
+
+// FolderRegistrationID names one registration of a writer.
+type FolderRegistrationID uint64
+
+// FolderRegistrationRequest is a writer about to write a package's own
+// folder: the package, its repository, the folder relative to that
+// repository's root, and the writer.
+type FolderRegistrationRequest struct {
+	Package    string
+	Repository string
+	Folder     string
+	Writer     FolderWriter
+}
+
+// PublicationCommand is one publication command about to run in this
+// checkout: its package, the repository and the folder (relative to that
+// repository's root) it may write, and Checked, the capture its own check
+// accepted right before it.
+type PublicationCommand struct {
+	Package    string
+	Repository string
+	Folder     string
+	Checked    string
+}
+
+// folderWrites is the record of the writers of this checkout's package
+// folders.
+type folderWrites struct {
+	mu            sync.Mutex
+	registrations []FolderRegistration
+	windows       []PublicationWindow
+	running       map[string]int
+}
+
+// open records a registration and answers its id.
+func (f *folderWrites) open(request FolderRegistrationRequest, at uint64) FolderRegistrationID {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.registrations = append(f.registrations, FolderRegistration{Package: request.Package,
+		Repository: request.Repository, Folder: request.Folder, Writer: request.Writer,
+		Contents: make(map[string]FolderContent), Opened: at})
+	return FolderRegistrationID(len(f.registrations))
+}
+
+// register adds paths to an open registration, before they are written.
+func (f *folderWrites) register(id FolderRegistrationID, contents map[string]FolderContent) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	registration := f.find(id)
+	if registration == nil || registration.Closed != folderWriteNoSequence {
+		return false
+	}
+	maps.Copy(registration.Contents, contents)
+	return true
+}
+
+// markWritten records that a registration's writes are done.
+func (f *folderWrites) markWritten(id FolderRegistrationID, at uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if registration := f.find(id); registration != nil && registration.Written == folderWriteNoSequence {
+		registration.Written = at
+	}
+}
+
+// close ends a registration, its writes done if they were not marked so.
+func (f *folderWrites) close(id FolderRegistrationID, at uint64) (FolderRegistration, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	registration := f.find(id)
+	if registration == nil || registration.Closed != folderWriteNoSequence {
+		return FolderRegistration{}, false
+	}
+	if registration.Written == folderWriteNoSequence {
+		registration.Written = at
+	}
+	registration.Closed = at
+	return *registration, true
+}
+
+func (f *folderWrites) find(id FolderRegistrationID) *FolderRegistration {
+	index := int(id) - 1
+	if index < 0 || index >= len(f.registrations) {
+		return nil
+	}
+	return &f.registrations[index]
+}
+
+// startWindow records a publication command that starts.
+func (f *folderWrites) startWindow(window PublicationWindow) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running == nil {
+		f.running = make(map[string]int)
+	}
+	f.running[window.Package] = len(f.windows)
+	f.windows = append(f.windows, window)
+}
+
+// runningWindow answers the window of packageName's running command.
+func (f *folderWrites) runningWindow(packageName string) (PublicationWindow, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	index, isRunning := f.running[packageName]
+	if !isRunning {
+		return PublicationWindow{}, false
+	}
+	return f.windows[index], true
+}
+
+// endWindow records what packageName's command left.
+func (f *folderWrites) endWindow(packageName, left string, at uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	index, isRunning := f.running[packageName]
+	if !isRunning {
+		return
+	}
+	delete(f.running, packageName)
+	f.windows[index].Left, f.windows[index].Ended = left, at
+}
+
+// history is what the writers of repository's folders did, copied.
+func (f *folderWrites) history(repository string) FolderWriteHistory {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var history FolderWriteHistory
+	for _, registration := range f.registrations {
+		if registration.Repository == repository {
+			registration.Contents = maps.Clone(registration.Contents)
+			history.Registrations = append(history.Registrations, registration)
+		}
+	}
+	for _, window := range f.windows {
+		if window.Repository == repository {
+			history.Windows = append(history.Windows, window)
+		}
+	}
+	return history
+}
+
+// OpenFolderRegistration opens the registration of a writer of a package's
+// own folder, before its first write, and answers its id. Its paths follow
+// with RegisterFolderContents, each before it is written.
+func (c *Coordinator) OpenFolderRegistration(request FolderRegistrationRequest) FolderRegistrationID {
+	if c == nil {
+		return 0
+	}
+	id := c.folderWrites.open(request, c.nextFolderWriteSequence())
+	c.Log.Trace().Str(folderWritePackageLogKey, request.Package).Str(folderWriteWriterLogKey, string(request.Writer)).
+		Msg(folderRegistrationOpenedLogText)
+	return id
+}
+
+// ErrFolderRegistrationClosed is a registration that takes no more paths:
+// it has ended, or it was never opened.
+var ErrFolderRegistrationClosed = errors.New("execution: the folder registration is not open")
+
+// RegisterFolderContents adds paths, each with the content the writer will
+// leave there, to an open registration. A registration that is not open
+// takes nothing.
+func (c *Coordinator) RegisterFolderContents(id FolderRegistrationID, contents map[string]FolderContent) error {
+	if c == nil || !c.folderWrites.register(id, contents) {
+		return ErrFolderRegistrationClosed
+	}
+	return nil
+}
+
+// MarkFolderRegistrationWritten records that a registered writer's writes
+// are done, while it has not ended yet.
+func (c *Coordinator) MarkFolderRegistrationWritten(id FolderRegistrationID) {
+	if c == nil {
+		return
+	}
+	c.folderWrites.markWritten(id, c.nextFolderWriteSequence())
+}
+
+// CloseFolderRegistration ends a registered writer. Until then a check
+// accepts, at each registered path, either the content it expected before
+// the writer or the registered one; afterwards, for a build that read the
+// folder before the writes, the registered one alone.
+func (c *Coordinator) CloseFolderRegistration(id FolderRegistrationID) {
+	if c == nil {
+		return
+	}
+	registration, isClosed := c.folderWrites.close(id, c.nextFolderWriteSequence())
+	if !isClosed {
+		return
+	}
+	paths := slices.Sorted(maps.Keys(registration.Contents))
+	c.Log.Debug().Str(folderWritePackageLogKey, registration.Package).
+		Str(folderWriteWriterLogKey, string(registration.Writer)).Strs(folderWritePathsLogKey, paths).
+		Msg(folderRegistrationClosedLogText)
+}
+
+// MarkPublicationCommandStarted records that a publication command starts in
+// this checkout: its window opens at the capture its own check accepted. A
+// command whose check captured nothing marks nothing, and its writes are read
+// as anybody's.
+func (c *Coordinator) MarkPublicationCommandStarted(command PublicationCommand) {
+	if c == nil || command.Checked == publicationCommandNoCheckedSnapshot {
+		return
+	}
+	c.folderWrites.startWindow(PublicationWindow{Package: command.Package, Repository: command.Repository,
+		Folder: command.Folder, Checked: command.Checked, CheckedAt: c.CaptureSequence(command.Checked),
+		Started: c.nextFolderWriteSequence()})
+	c.Log.Trace().Str(folderWritePackageLogKey, command.Package).
+		Str(folderWriteFolderLogKey, command.Folder).Msg(publicationCommandStartedLogText)
+}
+
+// CapturePublicationCommandOutput is called once command has ended: under
+// the exclusive guard it captures the repository as the command left it and
+// closes the window. A capture that fails leaves the window open, so every
+// later check reads the paths the command changed as the command's, the
+// blind spot of a running command, rather than as changes it cannot
+// attribute.
+func (c *Coordinator) CapturePublicationCommandOutput(ctx context.Context, command PublicationCommand) error {
+	if c == nil || command.Checked == publicationCommandNoCheckedSnapshot {
+		return nil
+	}
+	if _, isRunning := c.folderWrites.runningWindow(command.Package); !isRunning {
+		return nil
+	}
+	if c.dispatch.Sources == nil || c.dispatch.OpenRepository == nil || c.snapshots == nil {
+		return fmt.Errorf(folderWriteSourceErrorFormat, command.Package, command.Repository,
+			FolderWriterPublicationCommand)
+	}
+	c.guard.Lock()
+	defer c.guard.Unlock()
+	for _, source := range c.dispatch.Sources(command.Package) {
+		if source.Name != command.Repository {
+			continue
+		}
+		left, err := c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
+			source: source, log: c.Log})
+		if err != nil {
+			return err
+		}
+		c.folderWrites.endWindow(command.Package, left, c.nextFolderWriteSequence())
+		c.Log.Debug().Str(folderWritePackageLogKey, command.Package).
+			Str(folderWriteRepositoryLogKey, command.Repository).
+			Str(folderWriteAfterSnapshotLogKey, left).Msg(folderWriteOutputLogText)
+		return nil
+	}
+	return fmt.Errorf(folderWriteSourceErrorFormat, command.Package, command.Repository,
+		FolderWriterPublicationCommand)
+}
+
+// FolderWriteHistory is what the writers of the package folders of
+// repository did, in the order they began.
+func (c *Coordinator) FolderWriteHistory(repository string) FolderWriteHistory {
+	if c == nil {
+		return FolderWriteHistory{}
+	}
+	return c.folderWrites.history(repository)
+}
+
+// nextFolderWriteSequence reads the clock every capture, registration and
+// window event of this run is ordered by.
+func (c *Coordinator) nextFolderWriteSequence() uint64 {
+	if c.snapshots == nil {
+		return folderWriteNoSequence
+	}
+	return c.snapshots.tick()
+}
+
+// CaptureSequence is the clock reading of the first capture this run took
+// that produced commit, and zero for a state this run did not capture, such
+// as a pinned source or a state a run before a restart captured: such a
+// state was read before anything this run's writers did.
+//
+// The first capture, because consecutive captures of an unchanged
+// repository produce the same commit: the state a build read was the same at
+// every one of them, so the earliest reading can only take a later write for
+// one made after the read. Where a writer's write was then put back to the
+// state the build read before the next capture, that can report the
+// put-back write, never miss a change.
+func (c *Coordinator) CaptureSequence(commit string) uint64 {
+	if c == nil || c.snapshots == nil {
+		return folderWriteNoSequence
+	}
+	return c.snapshots.capturedSequence(commit)
+}

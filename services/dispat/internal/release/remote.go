@@ -307,14 +307,7 @@ func (tc *taskCtx) guardedStage(ctx context.Context, s stage) (string, error) {
 	}
 	defer releaseGuard()
 	tc.log.Trace().Str("stage", stage).Msg("stage guarded against a concurrent snapshot")
-	isObserved := tc.stage.isOwnFolderPreparation() && tc.PreparationFrames != nil
-	if isObserved {
-		tc.PreparationFrames.PreparationFrameStarted(ctx, tc.rel, stage)
-	}
 	what, frameErr := tc.stageFrame(ctx, s)
-	if isObserved {
-		tc.PreparationFrames.PreparationFrameEnded(ctx, tc.rel, stage)
-	}
 	if tc.AfterNativeFrame != nil {
 		if invalidationErr := tc.AfterNativeFrame(ctx, NativeFrameCheck{Stage: stage, Writer: tc.t.pkg,
 			IsPublicationStarted: tc.isPublicationStarted, IsSettled: tc.isSettled}); invalidationErr != nil {

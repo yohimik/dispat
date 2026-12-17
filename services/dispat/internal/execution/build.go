@@ -844,7 +844,7 @@ func (c *Coordinator) captureInputs(ctx context.Context, sources []Source) ([]st
 	captured := make([]string, buildNoCapturedRepositoriesCount, len(sources))
 	for _, source := range sources {
 		commit, err := c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-			source: source, log: c.Log, kept: c.resolveRunningFolderWriteKeeps(source.Name)})
+			source: source, log: c.Log})
 		if err != nil {
 			return nil, err
 		}

@@ -5,9 +5,9 @@ package integration
 
 // Goal 57, distributed execution: a build dispatched while a provider's
 // publication command writes a file of its own in its folder is built from
-// that folder as the publication's check accepted it, and what the command
-// writes there, whether it removes the file again or leaves it, is the
-// publication's own output rather than a change to the consumer's inputs.
+// that folder as it then is, and what the command writes there, whether it
+// removes the file again or leaves it, is the publication's own output rather
+// than a change to the consumer's inputs.
 
 import (
 	"os"
@@ -48,10 +48,11 @@ fi`
 // TestExecutionBuildDispatchedDuringAPublicationReadsItsFolderAsChecked:
 // assets' publication command writes a file into assets' folder and app's
 // build, which reads every provider's folder, is dispatched while that command
-// runs. app is built from assets' folder as assets' check accepted it, and
-// app's own check reads the file the command removed again, or left behind,
-// as assets' output: nobody is withheld and every package is recorded, with
-// execution.overlapPublications off and on.
+// runs. app is built from assets' folder as it then is, so after assets'
+// check, and app's own check takes every path of that folder for the
+// command's while it runs and expects what it left once it ended, the file it
+// removed again or left behind included: nobody is withheld and every package
+// is recorded, with execution.overlapPublications off and on.
 func TestExecutionBuildDispatchedDuringAPublicationReadsItsFolderAsChecked(t *testing.T) {
 	for _, scenario := range []publicationCaptureCase{
 		{name: "removed, overlap off", isRemoved: true},

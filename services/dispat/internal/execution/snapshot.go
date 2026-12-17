@@ -75,6 +75,12 @@ type snapshots struct {
 	// artefact was built from, and "the working tree as it was then" has no
 	// other name once the tree has moved on.
 	consumed map[string]string
+	// clock orders every capture of this run against the registrations and
+	// windows of the writers of package folders (see folder_writes.go), and
+	// capturedAt is the reading of the first capture that produced each
+	// commit.
+	clock      uint64
+	capturedAt map[string]uint64
 	// indexPaths is where each repository keeps its index, by folder. Git is
 	// asked once per repository because the answer does not move during a
 	// run, and every capture runs under the exclusive guard, where one
@@ -117,18 +123,14 @@ type stateTreeCapture struct {
 	log          zerolog.Logger
 	excluded     []string
 	baselineTree string
-	// kept are the paths whose entries come from earlier captures rather
-	// than from the working tree; empty for an ordinary capture.
-	kept []gitx.TreeKeep
 }
 
 // stateRequest is one capture of a repository's current state: its
-// repository, its source and log, and the paths kept from earlier captures.
+// repository, its source and log.
 type stateRequest struct {
 	git    *gitx.LocalGitx
 	source Source
 	log    zerolog.Logger
-	kept   []gitx.TreeKeep
 }
 
 // scanOutputRootFiles records the original bytes under declared roots. A
@@ -203,7 +205,7 @@ type capturedState struct {
 
 // newSnapshots opens an empty memory of captures.
 func newSnapshots() *snapshots {
-	return &snapshots{captured: map[string]capturedState{}, consumed: map[string]string{},
+	return &snapshots{captured: map[string]capturedState{}, consumed: map[string]string{}, capturedAt: map[string]uint64{},
 		indexPaths: map[string]string{}, baselines: map[string]baselineIndex{},
 		cleanedRoots: map[string]bool{}, preparedRoots: map[string]bool{}}
 }
@@ -454,8 +456,9 @@ func (s *snapshots) capture(ctx context.Context, git *gitx.LocalGitx, source Sou
 	return s.captureState(ctx, stateRequest{git: git, source: source, log: log})
 }
 
-// captureState is capture with the paths of request.kept taken from earlier
-// captures.
+// captureState is capture for one request: it hashes the repository's
+// current working state, reuses the commit of an unchanged one, and reads
+// the run's clock for the capture.
 func (s *snapshots) captureState(ctx context.Context, request stateRequest) (string, error) {
 	git, source, log := request.git, request.source, request.log
 	baseline, isSeeded := s.baselines[source.Dir]
@@ -476,7 +479,7 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 	err = withSnapshotWrite(ctx, git, func() error {
 		var captureErr error
 		tree, captureErr = writeStateTree(ctx, stateTreeCapture{git: git, index: index, source: source,
-			log: log, excluded: baseline.roots, baselineTree: baseline.tree, kept: request.kept})
+			log: log, excluded: baseline.roots, baselineTree: baseline.tree})
 		return captureErr
 	})
 	if err != nil {
@@ -484,6 +487,7 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 	}
 	plumbing := gitx.NewPlumbing(git)
 	if commit, isUnchanged := s.reuse(source.Dir, tree); isUnchanged {
+		s.observeCapture(commit)
 		log.Debug().Str("repository", source.Name).Str("tree", tree).Str("commit", commit).
 			Msg("the prepared input state is unchanged and is reused")
 		return commit, nil
@@ -493,6 +497,7 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 		return "", fmt.Errorf("execution: writing the input state of %s: %w", source.Dir, err)
 	}
 	s.remember(source.Dir, tree, commit)
+	s.observeCapture(commit)
 	log.Debug().Str("repository", source.Name).Str("tree", tree).Str("commit", commit).
 		Str("head", source.Head).Msg("input state prepared")
 	return commit, nil
@@ -529,9 +534,7 @@ func writeStateTree(ctx context.Context, request stateTreeCapture) (string, erro
 		// build output is has not been declared yet at this point in the run.
 		plumbing := gitx.NewPlumbing(git)
 		var tree string
-		if len(request.kept) > 0 {
-			tree = plumbing.WriteTreeKeepingPaths(ctx, git.Dir, index, resolveTreeKeeps(request))
-		} else if len(excluded) > 0 {
+		if len(excluded) > 0 {
 			tree = plumbing.WriteTreeExceptPaths(ctx, git.Dir, index, baselineTree, excluded)
 		} else {
 			tree = plumbing.WriteTreeFromPaths(ctx, git.Dir, index, []string{"."}, false)
@@ -548,17 +551,6 @@ func writeStateTree(ctx context.Context, request stateTreeCapture) (string, erro
 	}
 }
 
-// resolveTreeKeeps is what a capture with kept paths takes from elsewhere:
-// the declared output roots from the baseline, as an ordinary capture does,
-// and then the kept paths, which win where they overlap a root.
-func resolveTreeKeeps(request stateTreeCapture) []gitx.TreeKeep {
-	keeps := make([]gitx.TreeKeep, 0, len(request.kept)+1)
-	if len(request.excluded) > 0 {
-		keeps = append(keeps, gitx.TreeKeep{Tree: request.baselineTree, Paths: request.excluded, IsWalked: true})
-	}
-	return append(keeps, request.kept...)
-}
-
 // reuse answers the commit a repository's unchanged state was last captured
 // as.
 func (s *snapshots) reuse(dir, tree string) (string, bool) {
@@ -569,6 +561,36 @@ func (s *snapshots) reuse(dir, tree string) (string, bool) {
 		return "", false
 	}
 	return state.commit, true
+}
+
+// tick reads the run's clock once.
+func (s *snapshots) tick() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock++
+	return s.clock
+}
+
+// observeCapture reads the clock for one capture that produced commit, and
+// keeps the reading of the first such capture.
+func (s *snapshots) observeCapture(commit string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.clock++
+	if s.capturedAt == nil {
+		s.capturedAt = make(map[string]uint64)
+	}
+	if _, isKnown := s.capturedAt[commit]; !isKnown {
+		s.capturedAt[commit] = s.clock
+	}
+}
+
+// capturedSequence is the clock reading of the first capture that produced
+// commit, and zero for one this run never produced.
+func (s *snapshots) capturedSequence(commit string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.capturedAt[commit]
 }
 
 // remember records what a repository's state was last captured as.
