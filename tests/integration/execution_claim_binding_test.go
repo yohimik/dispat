@@ -32,6 +32,11 @@ const (
 	executionClaimBindingExtraProposals = 4
 	executionClaimBindingLaterHead      = "claim admitted at a later ledger head"
 	executionClaimBindingPreviousEnv    = "DISPAT_IT_PREVIOUS_BINARY"
+	// executionClaimBindingPreviousSkip is why a mixed-version scenario
+	// skips: it is run by hand, and CI names no earlier binary by design.
+	executionClaimBindingPreviousSkip = "run by hand: set " + executionClaimBindingPreviousEnv +
+		" to an earlier dispat release binary (CI does not set it)"
+	executionClaimBindingWindowsSkip    = "the durable distributed node-slot backend is unavailable on Windows"
 	executionClaimBindingProtocolText   = "does not implement coordination protocol 5"
 	executionClaimBindingUnreadableText = "bootstrap is not authentic"
 )
@@ -111,7 +116,7 @@ func executionLoggedClaimProposals(replies []harness.RunResult) int {
 // later ledger head than the one its node read.
 func TestExecutionClaimBindingAdmitsTwoNodesFromOneFeedPosition(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+		t.Skip(executionClaimBindingWindowsSkip)
 	}
 	run := newExecutionClaimBindingRig(t, "")
 	res := run.rig.sweep(run.env, "--distribution-mode", "compilation")
@@ -132,7 +137,7 @@ func TestExecutionClaimBindingAdmitsTwoNodesFromOneFeedPosition(t *testing.T) {
 // then runs its own work.
 func TestExecutionClaimBindingReconcilesALedgerWithLaterHeadClaims(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+		t.Skip(executionClaimBindingWindowsSkip)
 	}
 	run := newExecutionClaimBindingRig(t, "")
 	first := run.rig.sweep(run.env, "--distribution-mode", "compilation")
@@ -157,15 +162,27 @@ func TestExecutionClaimBindingReconcilesALedgerWithLaterHeadClaims(t *testing.T)
 	require.ErrorIs(t, err, os.ErrNotExist, "the earlier run was retired")
 }
 
+// executionClaimBindingPreviousBinary is the earlier dispat binary a
+// mixed-version scenario runs, named by DISPAT_IT_PREVIOUS_BINARY. These
+// scenarios are run by hand; where the variable is unset, as in CI, they skip.
+func executionClaimBindingPreviousBinary(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip(executionClaimBindingWindowsSkip)
+	}
+	previous := os.Getenv(executionClaimBindingPreviousEnv)
+	if previous == "" {
+		t.Skip(executionClaimBindingPreviousSkip)
+	}
+	return previous
+}
+
 // TestExecutionClaimBindingPreviousReleaseNodeRefusesTheRun: a node of a
 // release that does not implement protocol 5 refuses the run before any
 // task runs, and the orchestrator's preflight refusal names the protocol.
 // It needs the earlier binary in DISPAT_IT_PREVIOUS_BINARY.
 func TestExecutionClaimBindingPreviousReleaseNodeRefusesTheRun(t *testing.T) {
-	previous := os.Getenv(executionClaimBindingPreviousEnv)
-	if previous == "" || runtime.GOOS == "windows" {
-		t.Skip("set " + executionClaimBindingPreviousEnv + " to an earlier dispat binary")
-	}
+	previous := executionClaimBindingPreviousBinary(t)
 	run := newExecutionClaimBindingRig(t, previous)
 	res := run.rig.sweep(run.env, "--distribution-mode", "compilation")
 	stopAll(t, run.nodes)
@@ -181,10 +198,7 @@ func TestExecutionClaimBindingPreviousReleaseNodeRefusesTheRun(t *testing.T) {
 // any work, and the run stays for the release that started it. It needs the
 // earlier binary in DISPAT_IT_PREVIOUS_BINARY.
 func TestExecutionClaimBindingPreviousReleaseRefusesToRetireTheRun(t *testing.T) {
-	previous := os.Getenv(executionClaimBindingPreviousEnv)
-	if previous == "" || runtime.GOOS == "windows" {
-		t.Skip("set " + executionClaimBindingPreviousEnv + " to an earlier dispat binary")
-	}
+	previous := executionClaimBindingPreviousBinary(t)
 	run := newExecutionClaimBindingRig(t, "")
 	first := run.rig.sweep(run.env, "--distribution-mode", "compilation")
 	stopAll(t, run.nodes)
@@ -216,10 +230,7 @@ func TestExecutionClaimBindingPreviousReleaseRefusesToRetireTheRun(t *testing.T)
 // protocol: every task is claimed once and the run succeeds. It needs the
 // earlier binary in DISPAT_IT_PREVIOUS_BINARY.
 func TestExecutionClaimBindingNodeServesAPreviousReleaseRun(t *testing.T) {
-	previous := os.Getenv(executionClaimBindingPreviousEnv)
-	if previous == "" || runtime.GOOS == "windows" {
-		t.Skip("set " + executionClaimBindingPreviousEnv + " to an earlier dispat binary")
-	}
+	previous := executionClaimBindingPreviousBinary(t)
 	run := newExecutionClaimBindingRig(t, "")
 	res := run.rig.repo.CommandBinEnv(previous, run.rig.env(run.env...), "run", "tests", "--since", "all",
 		"--return-endpoint", run.rig.returnURL, "--distribution-mode", "compilation")
