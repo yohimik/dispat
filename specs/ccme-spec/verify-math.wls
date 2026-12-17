@@ -1211,7 +1211,15 @@ requireTrue["revalidation order: a publication withheld after its revalidation e
    its end, a path that differs from what the revalidation captured, and
    every path if the build read the folder after that revalidation, is the
    command's; when it ends, those paths are expected to hold what it left. A
-   publication that leaves without its command opens no window. Kept as
+   publication that leaves without its command opens no window. Two more
+   commands: folderChurnCommand creates a file on path 2 and deletes it
+   again twice, as a pack step does in its own folder, which fails no
+   check, since captures keep a running command's folder as its
+   revalidation read it and a path it changed is its own; and
+   folderUncapturedCommand, whose folder cannot be captured at its end: its
+   window then closes taking nothing, and the folder is compared as any
+   other, the command's own writes and those its window took included, which
+   the time lines' truth states for it. Kept as
    falsifications: folderCapture, the frame and restoration judged by
    captures around them; folderAtCommandStart, a running command's folder
    read as at its revalidation; folderSkipAfterCommand, the folder left out
@@ -1223,13 +1231,17 @@ requireTrue["revalidation order: a publication withheld after its revalidation e
    folderLeaverWindowToLeave, a publication that leaves without its command
    given a window that never closes or one that closes at the leave; and
    folderKeepOpenAtClose, a registration's close that keeps admitting what
-   the path held before, which misses a later revert. *)
+   the path held before, which misses a later revert; and
+   folderUncapturedEndKeepsWindow, a window left open where the end was not
+   captured, which takes every later change for the command's. *)
 folderOriginal = "original";
 folderForeign = "foreign";
 folderNone = "none";
 folderRead = "read";
 folderCommand = "command";
 folderLeaver = "leaver";
+folderChurnCommand = "churnCommand";
+folderUncapturedCommand = "uncapturedCommand";
 folderFrame = "frame";
 folderRestoration = "restoration";
 folderCheckStep = "check";
@@ -1245,10 +1257,13 @@ folderBaseAtCommandStart = "baseAtCommandStart";
 folderLeaverWindowOpen = "leaverWindowOpen";
 folderLeaverWindowToLeave = "leaverWindowToLeave";
 folderKeepOpenAtClose = "keepOpenAtClose";
-folderWrites[kind_] := If[kind === folderCommand, {{1, "commandOutput"}},
-  If[kind === folderFrame, {{1, "versionEdit"}},
-    If[kind === folderRestoration, {{1, folderOriginal}, {2, folderOriginal}}, {}]]];
-folderIsPublication[kind_] := kind === folderCommand || kind === folderLeaver;
+folderUncapturedEndKeepsWindow = "uncapturedEndKeepsWindow";
+folderWrites[kind_] := If[kind === folderCommand || kind === folderUncapturedCommand, {{1, "commandOutput"}},
+  If[kind === folderChurnCommand, {{2, "tarball"}, {2, folderOriginal}, {2, "tarball"}, {2, folderOriginal}},
+    If[kind === folderFrame, {{1, "versionEdit"}},
+      If[kind === folderRestoration, {{1, folderOriginal}, {2, folderOriginal}}, {}]]]];
+folderIsCommand[kind_] := kind === folderCommand || kind === folderChurnCommand || kind === folderUncapturedCommand;
+folderIsPublication[kind_] := folderIsCommand[kind] || kind === folderLeaver;
 folderWindows[kinds_] := Flatten[Table[
     Join[If[folderIsPublication[kinds[[writer]]], {{kinds[[writer]], folderCheckStep, writer}}, {}],
       If[kinds[[writer]] === folderLeaver, {}, {{kinds[[writer]], folderStart, writer}}],
@@ -1258,12 +1273,14 @@ folderWindows[kinds_] := Flatten[Table[
 folderCheckRun[events_, rule_] := Module[
   {state = {folderOriginal, folderOriginal}, clean = {folderOriginal, folderOriginal}, read = folderNone,
     expected = {{}, {}}, registered = {folderNone, folderNone}, written = {}, checked = folderNone,
-    checkedKind = folderNone, inCommand = False, gap = {}, window = False, base = folderNone, readAfter = False,
+    checkedKind = folderNone, inCommand = False, gap = {}, strict = {folderOriginal, folderOriginal},
+    window = False, base = folderNone, readAfter = False,
     skipAfter = False, captureStart = folderNone, results = {}, kind, paths, content, isKept},
   Do[
     If[event[[1]] === folderRead,
       read = state;
       clean = state;
+      strict = state;
       gap = {};
       readAfter = checked =!= folderNone && rule =!= folderAtCommandStart;
       expected = Table[If[registered[[path]] =!= folderNone, {state[[path]], registered[[path]]}, {state[[path]]}],
@@ -1272,7 +1289,7 @@ folderCheckRun[events_, rule_] := Module[
       state = Table[If[path == event[[2]], event[[3]], state[[path]]], {path, 2}];
       If[read === folderNone || inCommand,
         clean = Table[If[path == event[[2]], event[[3]], clean[[path]]], {path, 2}],
-        If[checkedKind === folderCommand, gap = Append[gap, event[[2]]]]]];
+        If[folderIsCommand[checkedKind], gap = Append[gap, event[[2]]]]]];
     If[Length[event] >= 3 && event[[1]] =!= folderForeign,
       kind = event[[1]];
       paths = First /@ folderWrites[kind];
@@ -1280,17 +1297,17 @@ folderCheckRun[events_, rule_] := Module[
       If[event[[2]] === folderCheckStep,
         checked = state;
         checkedKind = kind;
-        If[(kind === folderCommand && rule === folderWindowFromCheck) || (kind === folderLeaver &&
+        If[(folderIsCommand[kind] && rule === folderWindowFromCheck) || (kind === folderLeaver &&
             (rule === folderLeaverWindowOpen || rule === folderLeaverWindowToLeave)),
           window = True;
           base = state]];
-      If[event[[2]] === folderStart && kind === folderCommand,
+      If[event[[2]] === folderStart && folderIsCommand[kind],
         inCommand = True;
         clean = Table[If[MemberQ[gap, path], state[[path]], clean[[path]]], {path, 2}];
         gap = {};
         window = True;
         base = If[rule === folderBaseAtCommandStart, state, checked]];
-      If[event[[2]] === folderStart && kind =!= folderCommand,
+      If[event[[2]] === folderStart && !folderIsCommand[kind],
         captureStart = state;
         registered = Table[If[MemberQ[paths, path], content, registered[[path]]], {path, 2}];
         If[read =!= folderNone && rule =!= folderCapture,
@@ -1299,10 +1316,14 @@ folderCheckRun[events_, rule_] := Module[
       If[event[[2]] === folderWriteStep,
         state = Table[If[path == event[[4]], event[[5]], state[[path]]], {path, 2}];
         clean = Table[If[path == event[[4]], event[[5]], clean[[path]]], {path, 2}];
-        If[read =!= folderNone && kind =!= folderCommand, written = Join[written, {{event[[3]], event[[4]]}}]]];
+        If[read === folderNone || !folderIsCommand[kind],
+          strict = Table[If[path == event[[4]], event[[5]], strict[[path]]], {path, 2}]];
+        If[read =!= folderNone && !folderIsCommand[kind], written = Join[written, {{event[[3]], event[[4]]}}]]];
       If[event[[2]] === folderEnd && folderIsPublication[kind],
-        isKept = kind === folderLeaver && rule === folderLeaverWindowOpen;
-        If[window && read =!= folderNone && !isKept,
+        isKept = (kind === folderLeaver && rule === folderLeaverWindowOpen) ||
+          (kind === folderUncapturedCommand && rule === folderUncapturedEndKeepsWindow);
+        If[kind === folderUncapturedCommand && read =!= folderNone, clean = strict];
+        If[window && read =!= folderNone && !isKept && kind =!= folderUncapturedCommand,
           expected = Table[If[readAfter || state[[path]] =!= base[[path]], {state[[path]]}, expected[[path]]],
             {path, 2}]];
         If[!isKept,
@@ -1313,7 +1334,7 @@ folderCheckRun[events_, rule_] := Module[
         inCommand = False;
         gap = {};
         readAfter = False;
-        If[rule === folderSkipAfterCommand && kind === folderCommand, skipAfter = True]];
+        If[rule === folderSkipAfterCommand && folderIsCommand[kind], skipAfter = True]];
       If[event[[2]] === folderEnd && !folderIsPublication[kind],
         registered = Table[If[MemberQ[paths, path], folderNone, registered[[path]]], {path, 2}];
         If[read =!= folderNone && rule =!= folderCapture,
@@ -1346,9 +1367,10 @@ folderIsRegistrationDue[events_, position_] :=
 folderForeignWrites = {{1, folderForeign}, {2, folderForeign}, {1, folderOriginal}};
 (* Every placement of the read and of one foreign write around every
    sequence of the writers that keeps their order, with a check at every
-   moment after the read: 1655 time lines, 1130 of them with a publication
-   that runs its command or with none and 525 with one that leaves without
-   it. *)
+   moment after the read: 3099 time lines, 1130 of them with a publication
+   that runs its command or with none, 525 with one that leaves without it,
+   944 with the command that creates and deletes a file and 500 with the
+   one whose end is not captured. *)
 folderTimelinesOf[kindsList_] := Flatten[Table[
     Module[{base = folderWindows[kinds], withRead},
       Table[
@@ -1364,11 +1386,19 @@ folderTimelines = folderTimelinesOf[{{}, {folderCommand}, {folderFrame}, {folder
   {folderFrame, folderCommand, folderRestoration}}];
 folderLeaverTimelines = folderTimelinesOf[{{folderLeaver}, {folderFrame, folderLeaver},
   {folderLeaver, folderRestoration}, {folderFrame, folderLeaver, folderRestoration}}];
+folderChurnTimelines = folderTimelinesOf[{{folderChurnCommand}, {folderFrame, folderChurnCommand},
+  {folderChurnCommand, folderRestoration}}];
+folderUncapturedTimelines = folderTimelinesOf[{{folderUncapturedCommand}, {folderFrame, folderUncapturedCommand},
+  {folderUncapturedCommand, folderRestoration}}];
 requireTrue["trusted folder writers: a revalidation reports exactly the foreign writes that persist, from what the frame and the restoration register and around each command",
   Length[folderTimelines] == 1130 && AllTrue[folderTimelines, folderCheckExact[#, folderSpec] &]];
 requireTrue["trusted folder writers: a publication that leaves without its command opens no window",
   Length[folderLeaverTimelines] == 525 && AllTrue[folderLeaverTimelines, folderCheckExact[#, folderSpec] &]];
-requireTrue["trusted folder writers: captures around a frame, a command's folder read as at its revalidation or left out after it, a window open from the revalidation or compared with the command's start, a window for a publication without its command, and a close that keeps the open set misreport",
+requireTrue["trusted folder writers: a command that creates and deletes a file in its folder fails no check",
+  Length[folderChurnTimelines] == 944 && AllTrue[folderChurnTimelines, folderCheckExact[#, folderSpec] &]];
+requireTrue["trusted folder writers: a command whose end is not captured leaves its folder compared as any other",
+  Length[folderUncapturedTimelines] == 500 && AllTrue[folderUncapturedTimelines, folderCheckExact[#, folderSpec] &]];
+requireTrue["trusted folder writers: captures around a frame, a command's folder read as at its revalidation or left out after it, a window open from the revalidation or compared with the command's start, a window for a publication without its command or left open after an uncaptured end, and a close that keeps the open set misreport",
   !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderForeign, 2, folderForeign}, {folderFrame, folderEnd, 1}}, folderCapture] &&
     !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
@@ -1391,6 +1421,9 @@ requireTrue["trusted folder writers: captures around a frame, a command's folder
       {folderLeaver, folderEnd, 1}}, folderLeaverWindowToLeave] &&
     !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderFrame, folderEnd, 1}, {folderForeign, 1, folderOriginal}}, folderKeepOpenAtClose] &&
+    !folderCheckExact[{{folderRead}, {folderUncapturedCommand, folderCheckStep, 1},
+      {folderUncapturedCommand, folderStart, 1}, {folderUncapturedCommand, folderWriteStep, 1, 1, "commandOutput"},
+      {folderUncapturedCommand, folderEnd, 1}, {folderForeign, 2, folderForeign}}, folderUncapturedEndKeepsWindow] &&
     folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderForeign, 2, folderForeign}, {folderFrame, folderEnd, 1}}, folderSpec]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s

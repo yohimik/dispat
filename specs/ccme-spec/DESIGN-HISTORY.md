@@ -1710,3 +1710,14 @@ the start takes for the command's whatever changed since the revalidation, so a 
 can end up in its artefact, and a publication that leaves without its command has no window. The WolframScript folder
 block gained the revalidation as an event of its own, publications that leave without their command and foreign
 reverts after a registration closes: 1,655 time lines, all exact, against five new falsifications.
+
+The engine's next round made three changes that the text now states. Every capture of the checkout taken while a
+publication command runs reads that command's folder as the command's revalidation captured it, and a command starts
+only once a capture in progress has ended; a revalidation that would report a path there reads it in the working tree,
+and a path the command changed is the command's, so a file a pack step creates and removes in its own folder fails no
+other capture or check. This is the command window as section 28.6 has it, read at a different moment, and the folder
+block's command that creates and deletes a file twice is exact on its 944 time lines. Where the folder cannot be
+captured at the command's end, the window closes taking nothing and the folder is compared as any other, the command's
+own writes included, which is exact on 500 more; leaving that window open, as before, misses every later foreign write.
+A registered native write is registered as the repository stores it at its path, its clean filters and line-ending
+conversion applied, which section 28.3 now says.

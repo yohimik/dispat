@@ -10797,16 +10797,18 @@ and new prepared state OIDs and affected tasks; replay applies it before any lat
 decision. Unrelated native writes do not invalidate a Result. Nor does a registered write of the run's own writer of a
 package's folder: the restoration of the folder of a package that failed or was blocked, and the native step of a sign
 or version frame of a member of a version group in that member's own folder. Before its first write such a writer
-registers with the orchestrator each path it will write and the content it will leave there, an absent file included:
-a restoration the paths it takes back and the contents it restores, a frame's native step the files it writes and
-their bytes. What a frame's scripts write is not registered. For a Result whose build read the folder, a path counts
+registers with the orchestrator each path it will write and the content it will leave there, an absent file included,
+as the repository stores that content at that path, after the clean filters and line-ending conversion its attributes
+apply: a restoration the paths it takes back and the contents it restores, a frame's native step the files it writes
+and their bytes. What a frame's scripts write is not registered. For a Result whose build read the folder, a path counts
 as unchanged where it holds what the build read or, once a registered writer has written it after that read, what
 that writer registered; while a registration is open, the path may hold either the content expected before it or the
 registered one. Any other content is a change by something else and supersedes, wherever and whenever it landed,
 while a registered writer ran included; a change that a registered writer then overwrote leaves nothing to supersede.
 The registration is the writer's own statement of its writes, not two captures of the folder around them, which would
 take for the writer's whatever else landed in the folder meanwhile. A package's publication command, a script that
-registers nothing, is §28.6's.
+registers nothing, is §28.6's, and every capture of the checkout taken while such a command runs reads that command's
+folder as the command's revalidation captured it (§28.6).
 
 A claim proposal is bound to the ledger position its proposer read, its expected ledger epoch. Every signed ledger
 event names one task, the run's membership or the run itself. The dependencies of a claim of task t by node n are:
@@ -11342,7 +11344,14 @@ package, before its own command or after it, made once the command has started a
 that folder for the command's where the path differs from what the command's revalidation read, and takes every path
 of it so where its own build read the folder after that revalidation; once the command has ended, it expects those
 paths to hold what the command left, and every other path what it expected before. A revalidation made between the
-command's revalidation and its start compares the folder as any other. A write that anything else, another command
+command's revalidation and its start compares the folder as any other. While a command runs, every capture of the
+checkout, other than the one at its own end, reads its folder as the command's revalidation captured it, and a
+command starts only once a capture already in progress has ended; a revalidation that would report a path of that
+folder reads the path in the working tree, and a path the command has changed since its revalidation is the
+command's. What a command does inside its own folder, a file it creates and deletes again included, therefore fails no
+capture or check of another package. Where the folder cannot be captured at the command's end, the window still closes
+and takes nothing: every later revalidation compares that folder as any other, the command's own writes and those its
+window took included. A write that anything else, another command
 included, makes in a package's folder from that package's revalidation before its command to the end of the command is
 therefore not detected by a revalidation made after the command started: one made before the command starts is in the
 folder the command reads, so it can end up in the artefact the command publishes. One made there before that

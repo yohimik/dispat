@@ -143,20 +143,23 @@ or runs a `beforePublish` hook holds the repository alone until its check is don
 publish command runs. Two such packages never publish at once, and a repository in which every package has outputs
 or a hook gains nothing from the setting. Only packages with neither overlap one another.
 
-When it is on, a publish command must write only inside its own package folder and its temporary space. dispat
-cannot enforce that. After a command that ran beside others, and once every command that ran beside it has ended,
-dispat checks again that the files the package was built from, its changelogs and other record files included, are
-unchanged, so a change made after this package's command ended is found too. In the folder of a package whose command
-overlapped it, what that command wrote while it ran is that command's own. Any other change is `E234`: the package is
-published and recorded, and the run fails. A later publication built from the changed file is withheld. A change one
-command makes inside another overlapping package's folder, from that package's check before its command to the end of
-its command, cannot be told apart from that package's own and is not detected once that command has started; made
-before the command starts, it can end up in what that command publishes. A publish that ends without running its
-command, because it failed or was stopped after its check, has no such allowance: any change in its folder is
-reported, apart from the restoration of that folder. The version edit that `autoVersion` or `autoSign` makes in the
-folder of a member of the same version group, and the restoration of a failed or skipped package's folder, state what
-they write before they write it, so the check takes their writes for theirs and reports nothing. A file that a hook or script of
-that version stage writes there states nothing, and the check reports it as `E234`.
+When it is on, a publish command must write only inside its own package folder and its temporary space. dispat cannot
+enforce that. After a command that ran beside others, and once every command that ran beside it has ended, dispat
+checks again that the files the package was built from, its changelogs and other record files included, are unchanged,
+so a change made after this package's command ended is found too. In the folder of a package whose command overlapped
+it, what that command wrote while it ran is that command's own. Any other change is `E234`: the package is published
+and recorded, and the run fails. A later publication built from the changed file is withheld. A change one command
+makes inside another overlapping package's folder, from that package's check before its command to the end of its
+command, cannot be told apart from that package's own and is not detected once that command has started; made before
+the command starts, it can end up in what that command publishes. A publish that ends without running its command,
+because it failed or was stopped after its check, has no such allowance: any change in its folder is reported, apart
+from the restoration of that folder. What a command does inside its own folder while it runs, such as a tarball a pack
+step writes and removes, disturbs no other package's check. If dispat cannot read the folder once the command has
+ended, it compares that folder strictly from then on, the command's own changes included. The version edit that
+`autoVersion` or `autoSign` makes in the folder of a member of the same version group, and the restoration of a failed
+or skipped package's folder, state what they write before they write it, so the check takes their writes for theirs
+and reports nothing. A file that a hook or script of that version stage writes there states nothing, and the check
+reports it as `E234`.
 
 If the run finds its [release lock](../reference/releasing/release-lock.md) gone while publish commands run, it
 starts no new publication and reports `E336`. A command that has already ended is still recorded. When the run stops,
