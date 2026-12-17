@@ -57,6 +57,13 @@ func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive boo
 	}
 }
 
-// unlockWorktreeAdmissionFile gives the lock file back. Closing the handle is
-// what drops the lock.
-func unlockWorktreeAdmissionFile(file *os.File) { _ = file.Close() }
+// unlockWorktreeAdmissionFile gives the lock file back: it unlocks the byte
+// range before it closes the handle, because Windows may release the lock of a
+// closed handle only some time later, and a process waiting for it would wait
+// that long. Closing still drops the lock where the unlock fails.
+func unlockWorktreeAdmissionFile(file *os.File) {
+	var overlapped windows.Overlapped
+	_ = windows.UnlockFileEx(windows.Handle(file.Fd()), worktreeAdmissionWindowsReserved,
+		worktreeAdmissionWindowsByteCount, worktreeAdmissionWindowsHighByteCnt, &overlapped)
+	_ = file.Close()
+}
