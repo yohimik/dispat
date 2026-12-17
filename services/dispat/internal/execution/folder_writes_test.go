@@ -130,6 +130,34 @@ func TestPublicationCommandStartsBetweenCapturesAndBesideFrames(t *testing.T) {
 	assert.True(t, isRunning)
 }
 
+// TestPublicationWindowWhoseEndIsNotCapturedTakesNothing: where the capture
+// at a command's end fails, the window still closes, with nothing left, so
+// later checks take no path of its folder for the command's, and later
+// captures read that folder as it is.
+func TestPublicationWindowWhoseEndIsNotCapturedTakesNothing(t *testing.T) {
+	coordinator, fixture := newPublicationCommandCoordinator(t)
+	checked, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
+	require.NoError(t, err)
+	command := PublicationCommand{Package: "pkg", Folder: publicationCommandTestFolder, Checked: checked}
+	coordinator.MarkPublicationCommandStarted(command)
+	fixture.write(t, filepath.Join(publicationCommandTestFolder, "published.txt"), "left\n")
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	require.Error(t, coordinator.CapturePublicationCommandOutput(ended, command))
+	after, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
+	require.NoError(t, err)
+
+	windows := coordinator.FolderWriteHistory("").Windows
+	require.Len(t, windows, 1)
+	assert.NotZero(t, windows[0].Ended, "the window is closed")
+	assert.Empty(t, windows[0].Left)
+	assert.True(t, windows[0].IsEndUncaptured())
+	assert.Contains(t, fixture.listing(t, after), "pkg/published.txt", "the folder is no longer kept")
+	assert.False(t, PublicationWindow{Ended: windows[0].Ended, Left: checked}.IsEndUncaptured())
+	assert.False(t, PublicationWindow{}.IsEndUncaptured(), "a running command has not ended")
+}
+
 // TestPublicationWithoutACheckedCaptureMarksNothing: a command whose check
 // accepted no capture opens no window, so its writes are read as anybody's
 // and nothing is captured when it ends.

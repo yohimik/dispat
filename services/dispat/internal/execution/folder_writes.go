@@ -101,7 +101,8 @@ type FolderRegistration struct {
 // package, the folder it may write, the capture its own revalidation accepted
 // right before it (Checked, taken at CheckedAt), and once it has ended the
 // capture of what it left (Left, at Ended). Ended is zero while the command
-// runs.
+// runs; Left is empty where the capture at its end failed, and the window
+// then takes nothing.
 type PublicationWindow struct {
 	Package    string
 	Repository string
@@ -111,6 +112,12 @@ type PublicationWindow struct {
 	Started    uint64
 	Left       string
 	Ended      uint64
+}
+
+// IsEndUncaptured reports whether the command has ended and what it left
+// could not be captured.
+func (w PublicationWindow) IsEndUncaptured() bool {
+	return w.Ended != folderWriteNoSequence && w.Left == folderWriteNoSnapshot
 }
 
 // FolderWriteHistory is what the writers of the package folders of one
@@ -373,10 +380,11 @@ func (c *Coordinator) MarkPublicationCommandStarted(command PublicationCommand) 
 // CapturePublicationCommandOutput is called once command has ended: under
 // the exclusive guard it captures the repository as the command left it, the
 // folders of the commands still running kept from their windows, and closes
-// the window. A capture that fails leaves the window open, so every
-// later check reads the paths the command changed as the command's, the
-// blind spot of a running command, rather than as changes it cannot
-// attribute.
+// the window. A capture that fails closes the window with nothing left, which
+// takes no path of the folder for the command's: every later check compares
+// that folder as anybody's, the command's own writes included, which is the
+// stricter answer, rather than leaving the folder to a command that no
+// longer runs.
 func (c *Coordinator) CapturePublicationCommandOutput(ctx context.Context, command PublicationCommand) error {
 	if c == nil || command.Checked == publicationCommandNoCheckedSnapshot {
 		return nil
@@ -384,27 +392,36 @@ func (c *Coordinator) CapturePublicationCommandOutput(ctx context.Context, comma
 	if _, isRunning := c.folderWrites.runningWindow(command.Package); !isRunning {
 		return nil
 	}
-	if c.dispatch.Sources == nil || c.dispatch.OpenRepository == nil || c.snapshots == nil {
-		return fmt.Errorf(folderWriteSourceErrorFormat, command.Package, command.Repository,
-			FolderWriterPublicationCommand)
-	}
 	c.guard.Lock()
 	defer c.guard.Unlock()
-	for _, source := range c.dispatch.Sources(command.Package) {
-		if source.Name != command.Repository {
-			continue
-		}
-		left, err := c.captureKeepingRunningFolders(ctx, source, command.Package)
-		if err != nil {
-			return err
-		}
-		c.folderWrites.endWindow(command.Package, left, c.nextFolderWriteSequence())
-		c.Log.Debug().Str(folderWritePackageLogKey, command.Package).
-			Str(folderWriteRepositoryLogKey, command.Repository).
-			Str(folderWriteAfterSnapshotLogKey, left).Msg(folderWriteOutputLogText)
-		return nil
+	left, err := c.capturePublicationCommandLeft(ctx, command)
+	c.folderWrites.endWindow(command.Package, left, c.nextFolderWriteSequence())
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf(folderWriteSourceErrorFormat, command.Package, command.Repository,
+	c.Log.Debug().Str(folderWritePackageLogKey, command.Package).
+		Str(folderWriteRepositoryLogKey, command.Repository).
+		Str(folderWriteAfterSnapshotLogKey, left).Msg(folderWriteOutputLogText)
+	return nil
+}
+
+// capturePublicationCommandLeft captures command's repository as the command
+// left it, and answers no capture where it cannot.
+func (c *Coordinator) capturePublicationCommandLeft(ctx context.Context, command PublicationCommand) (string, error) {
+	if c.dispatch.Sources == nil || c.dispatch.OpenRepository == nil || c.snapshots == nil {
+		return folderWriteNoSnapshot, fmt.Errorf(folderWriteSourceErrorFormat, command.Package, command.Repository,
+			FolderWriterPublicationCommand)
+	}
+	for _, source := range c.dispatch.Sources(command.Package) {
+		if source.Name == command.Repository {
+			left, err := c.captureKeepingRunningFolders(ctx, source, command.Package)
+			if err != nil {
+				return folderWriteNoSnapshot, err
+			}
+			return left, nil
+		}
+	}
+	return folderWriteNoSnapshot, fmt.Errorf(folderWriteSourceErrorFormat, command.Package, command.Repository,
 		FolderWriterPublicationCommand)
 }
 

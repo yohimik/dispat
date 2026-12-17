@@ -255,7 +255,8 @@ func (r *relevantInputs) filterTrustedFolderWrites(ctx context.Context,
 }
 
 // resolveFolderWriters is the writers of history whose writes the reader of
-// check did not read, in folders the check compares.
+// check did not read, in folders the check compares, but for the publication
+// commands whose end was not captured.
 func resolveFolderWriters(history execution.FolderWriteHistory, check trustedFolderWriteCheck) folderWriters {
 	var writers folderWriters
 	for _, registration := range history.Registrations {
@@ -268,6 +269,11 @@ func resolveFolderWriters(history execution.FolderWriteHistory, check trustedFol
 	}
 	for _, window := range history.Windows {
 		if window.Ended != folderWriteNoClock && window.Ended <= check.ReadAt {
+			continue
+		}
+		// A command whose end was not captured takes nothing: its folder is
+		// compared as anybody's, its own writes there included.
+		if window.IsEndUncaptured() {
 			continue
 		}
 		if isUnderAnyFolder(window.Folder, check.Folders) {

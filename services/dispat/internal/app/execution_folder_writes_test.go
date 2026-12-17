@@ -34,10 +34,15 @@ func registrationOf(content execution.FolderContent, opened, written, closed uin
 		Opened:   opened, Written: written, Closed: closed}
 }
 
-// windowOf is one publication command of folderWriteTestFolder.
+// windowOf is one publication command of folderWriteTestFolder, what it
+// left captured once it has ended.
 func windowOf(checkedAt, ended uint64) execution.PublicationWindow {
-	return execution.PublicationWindow{Package: "ui", Folder: folderWriteTestFolder, CheckedAt: checkedAt,
-		Started: checkedAt + 1, Ended: ended}
+	window := execution.PublicationWindow{Package: "ui", Folder: folderWriteTestFolder, Checked: "checked",
+		CheckedAt: checkedAt, Started: checkedAt + 1, Ended: ended}
+	if ended != folderWriteNoClock {
+		window.Left = "left"
+	}
+	return window
 }
 
 // TestRegisteredWritesAreTheWritersOwnAndNothingElse: what a registered
@@ -171,14 +176,18 @@ func unreadLive(t *testing.T) func() (execution.FolderContent, error) {
 
 // TestFolderWritersAreThoseTheReaderDidNotRead: a check takes the writers
 // of the folders it compares that had not ended when its reader read them,
-// a registration or a window still open included, and no other.
+// a registration or a window still open included, and no other; a command
+// whose end was not captured is no writer at all, so its folder is compared
+// as anybody's.
 func TestFolderWritersAreThoseTheReaderDidNotRead(t *testing.T) {
 	elsewhere := registrationOf(registeredContent, 11, 12, 13)
 	elsewhere.Folder = "packages/docs"
+	uncaptured := windowOf(11, 15)
+	uncaptured.Left = ""
 	history := execution.FolderWriteHistory{
 		Registrations: []execution.FolderRegistration{registrationOf(registeredContent, 1, 2, 3),
 			registrationOf(registeredContent, 8, 9, 0), registrationOf(registeredContent, 11, 12, 13), elsewhere},
-		Windows: []execution.PublicationWindow{windowOf(1, 4), windowOf(8, 0), windowOf(11, 14)},
+		Windows: []execution.PublicationWindow{windowOf(1, 4), windowOf(8, 0), windowOf(11, 14), uncaptured},
 	}
 
 	writers := resolveFolderWriters(history, trustedFolderWriteCheck{ReadAt: folderWriteTestReadAt,

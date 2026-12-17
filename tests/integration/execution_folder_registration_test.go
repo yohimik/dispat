@@ -197,12 +197,13 @@ func runGroupFrameRegistration(t *testing.T, scenario groupFrameCase) {
 // commandWindowCase is one shape of `x`'s and `y`'s gated scripts and of
 // what happens in `x`'s folder.
 type commandWindowCase struct {
-	name       string
-	scripts    map[string]commandWindowScripts
-	isOverlap  bool
-	isOrdered  bool
-	isForeign  bool
-	isReported bool
+	name            string
+	scripts         map[string]commandWindowScripts
+	isOverlap       bool
+	isOrdered       bool
+	isForeign       bool
+	isReported      bool
+	isEndUncaptured bool
 }
 
 // TestExecutionPublicationCommandWindowTakesItsOwnFolder: `x` and `y` share
@@ -213,7 +214,9 @@ type commandWindowCase struct {
 // left (vector 19g's G3 trace). Where `y` publishes after `x` and was built
 // before `x`'s command, a file something else writes into `x`'s folder while
 // that command runs is not detected, which §28.6 states, and one that `x`'s
-// postPublish hook writes once the command has ended is reported against `y`.
+// postPublish hook writes once the command has ended is reported against `y`,
+// also where the capture at the command's end failed, on a file the command
+// left that nobody may read: the window then takes nothing.
 func TestExecutionPublicationCommandWindowTakesItsOwnFolder(t *testing.T) {
 	built := lockLossWait("[ -f {y.built} ]")
 	for _, scenario := range []commandWindowCase{
@@ -228,6 +231,10 @@ func TestExecutionPublicationCommandWindowTakesItsOwnFolder(t *testing.T) {
 		{name: "a write by something else after the command ended", isOrdered: true, isReported: true,
 			scripts: map[string]commandWindowScripts{
 				"x": {hold: built, post: `printf 'after\n' > foreign.txt`}}},
+		{name: "a write after the command ended, its end not captured", isOrdered: true, isReported: true,
+			isEndUncaptured: true, scripts: map[string]commandWindowScripts{
+				"x": {hold: built, publish: `: > locked.tmp && chmod 000 locked.tmp`,
+					post: `rm -f locked.tmp && printf 'after\n' > foreign.txt`}}},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			runCommandWindow(t, scenario)
@@ -239,6 +246,9 @@ func TestExecutionPublicationCommandWindowTakesItsOwnFolder(t *testing.T) {
 // TestExecutionPublicationCommandWindowTakesItsOwnFolder.
 func runCommandWindow(t *testing.T, scenario commandWindowCase) {
 	t.Helper()
+	if scenario.isEndUncaptured && os.Geteuid() == 0 {
+		t.Skip("root reads a file without permissions, so the capture at the command's end cannot fail on one")
+	}
 	repo := harness.New(t)
 	mailbox := executionMailbox(t)
 	gate := t.TempDir()
@@ -272,6 +282,9 @@ func runCommandWindow(t *testing.T, scenario commandWindowCase) {
 		return
 	}
 	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	if scenario.isEndUncaptured {
+		assert.Contains(t, res.Stdout, "what the publication command left in its folder could not be captured")
+	}
 	assert.True(t, harness.IsCodePresentForPackage(executionEvents(res), executionIntegrityCode, "y"),
 		"a write after the command ended is reported\nstdout:\n%s", res.Stdout)
 	assert.Contains(t, res.Stdout, "changed after it was built (packages/apps/x/foreign.txt)")

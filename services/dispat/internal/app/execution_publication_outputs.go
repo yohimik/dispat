@@ -27,8 +27,9 @@ func (r *relevantInputs) PublicationCommandStarted(rel *plan.Release) {
 
 // PublicationCommandEnded captures what rel's publication command left in
 // its folder. A failed capture is a warning, not a failure of the package:
-// the command has run, and without the capture a later check only reads the
-// command's own writes as changes, which is the stricter answer.
+// the command has run, and its window closes taking nothing, so every later
+// check compares the folder as anybody's and reads the command's own writes
+// there as changes, which is the stricter answer.
 func (r *relevantInputs) PublicationCommandEnded(ctx context.Context, rel *plan.Release) {
 	command, isChecked := r.resolvePublicationCommand(rel)
 	if !isChecked {
