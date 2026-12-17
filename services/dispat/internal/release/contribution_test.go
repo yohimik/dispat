@@ -388,3 +388,48 @@ func TestOutcomeEvaluatorPassesAFailedOptionalProviderOnAComputedGraph(t *testin
 		})
 	}
 }
+
+// signedPolicyGraph walks the graph the way a peer does: from the signed
+// policies alone, each package's Direct and Propagation lists.
+type signedPolicyGraph map[string]CompiledPackagePolicy
+
+func (g signedPolicyGraph) BlockingProvidersOf(pkg string) []string    { return g[pkg].Direct }
+func (g signedPolicyGraph) PropagationProvidersOf(pkg string) []string { return g[pkg].Propagation }
+
+// TestSignedPoliciesDecideThroughAPackageThePlanDoesNotRelease: §19.3's
+// closure crosses packages the run does not release. `c` depends on `u` and
+// `u` on `d` over a blocking kind, and `d` carries `s`'s contribution to `c`
+// over an optional edge. With `d` failed the closure reaches it through `u`,
+// so `c` is blocked; a peer deciding from the signed policies reaches the
+// same answer only if `u`'s edges are signed, though the plan has no release
+// for `u`.
+func TestSignedPoliciesDecideThroughAPackageThePlanDoesNotRelease(t *testing.T) {
+	p := mkPlan(planSpec{Deps: map[string][]string{"d": {"s"}, "c": {"d"}},
+		Names: []string{"s", "d", "c"}, OwnBump: map[string]ccme.Bump{"s": ccme.BumpMinor}})
+	p.Providers["c"] = []string{"d", "u"}
+	p.Providers["u"] = []string{"d"}
+	p.Releases["c"].DueTo = []string{"s"}
+	p.Releases["c"].Updates = []plan.ProviderUpdate{{Name: "d"}}
+	p.BlockingProviders = map[string][]string{"d": {"s"}, "c": {"u"}, "u": {"d"}}
+	p.PropagationProviders = map[string][]string{"d": {"s"}, "c": {"d"}}
+	compiled, err := newExecutor(execSpec{}).CompileTaskGraph(p)
+	require.NoError(t, err)
+	evaluator := compiled.NewOutcomeEvaluator()
+	require.NoError(t, evaluator.Apply("s", OutcomePublished))
+	require.NoError(t, evaluator.Apply("d", OutcomeFailed))
+	skip, blocker, err := evaluator.ShouldSkip("c")
+	require.NoError(t, err)
+	require.True(t, skip, "the full-graph closure reaches d through u")
+	assert.Equal(t, "d", blocker)
+
+	signed := make(signedPolicyGraph)
+	for _, policy := range compiled.PackagePolicies() {
+		signed[policy.Package] = policy
+	}
+	outcomes := map[string]PackageOutcome{"s": OutcomePublished, "d": OutcomeFailed}
+	signedSkip, signedBlocker := EvaluateCompiledPackagePolicy(signed["c"], signed,
+		func(name string) PackageOutcome { return outcomes[name] })
+	assert.Equal(t, skip, signedSkip, "the peer decides as the executor does")
+	assert.Equal(t, blocker, signedBlocker)
+	assert.Equal(t, []string{"d"}, signed["u"].Direct, "the plan's graph names u, so its edges are signed")
+}

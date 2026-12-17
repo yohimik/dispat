@@ -82,23 +82,35 @@ func (c *CompiledTaskGraph) PackagePolicies() []CompiledPackagePolicy {
 		}
 		policies = append(policies, compilePackagePolicy(name, c.plan, c.blocking.Indirect(name)))
 	}
+	for _, name := range unplannedGraphPackages(c.plan) {
+		policies = append(policies, compileGraphPackagePolicy(name, c.plan, c.blocking.Indirect(name)))
+	}
 	slices.SortFunc(policies, func(a, b CompiledPackagePolicy) int { return compareString(a.Package, b.Package) })
 	return policies
 }
 
 func compilePackagePolicy(name string, pl *plan.Plan, reached []string) CompiledPackagePolicy {
 	rel := pl.Releases[name]
-	graph := newPlanContributionGraph(pl)
-	providers := graph.BlockingProvidersOf(name)
-	p := CompiledPackagePolicy{Package: name, Providers: slices.Clone(pl.Providers[name]),
-		Propagation: slices.Clone(graph.PropagationProvidersOf(name)),
-		Reached:     slices.Clone(reached), DueTo: slices.Clone(rel.DueTo),
-		ChannelFrom: rel.ChannelFrom, Direct: slices.Clone(providers),
-		Blocking: make(map[string]bool), OwnCause: rel.IsFreshOwnBump() || rel.Pinned,
-		ChannelChanged: rel.IsChannelChanged()}
+	p := compileGraphPackagePolicy(name, pl, reached)
+	p.DueTo, p.ChannelFrom = slices.Clone(rel.DueTo), rel.ChannelFrom
+	p.OwnCause, p.ChannelChanged = rel.IsFreshOwnBump() || rel.Pinned, rel.IsChannelChanged()
 	for _, update := range rel.Updates {
 		p.Updates = append(p.Updates, update.Name)
 	}
+	return p
+}
+
+// compileGraphPackagePolicy is the part of a package's policy the graph alone
+// gives: its edges and its providers' relations. §19.3's closure and
+// contribution walks cross every package of the workspace graph, so a peer
+// deciding from the signed policies needs these for a package the plan does
+// not release as much as for one it does.
+func compileGraphPackagePolicy(name string, pl *plan.Plan, reached []string) CompiledPackagePolicy {
+	graph := newPlanContributionGraph(pl)
+	p := CompiledPackagePolicy{Package: name, Providers: slices.Clone(pl.Providers[name]),
+		Propagation: slices.Clone(graph.PropagationProvidersOf(name)),
+		Reached:     slices.Clone(reached), Direct: slices.Clone(graph.BlockingProvidersOf(name)),
+		Blocking: make(map[string]bool)}
 	for _, provider := range append(slices.Clone(p.Direct), p.Reached...) {
 		if pr := pl.Releases[provider]; pr != nil && pr.Pkg != nil && pr.Pkg.Space != nil &&
 			pr.Pkg.Space.ProviderRelation.IsBlocking {
@@ -106,6 +118,32 @@ func compilePackagePolicy(name string, pl *plan.Plan, reached []string) Compiled
 		}
 	}
 	return p
+}
+
+// unplannedGraphPackages lists the packages the plan's graph names without a
+// release of their own, sorted. A computed plan has a release for every
+// workspace package, so this is empty there; a plan built by hand can name a
+// package only in its edges, and the executor's walk still crosses it.
+func unplannedGraphPackages(pl *plan.Plan) []string {
+	seen := make(map[string]bool)
+	var names []string
+	add := func(name string) {
+		if seen[name] || pl.Releases[name] != nil {
+			return
+		}
+		seen[name] = compiledPackageVisited
+		names = append(names, name)
+	}
+	for _, edges := range []map[string][]string{pl.Providers, pl.BlockingProviders, pl.PropagationProviders} {
+		for consumer, providers := range edges {
+			add(consumer)
+			for _, provider := range providers {
+				add(provider)
+			}
+		}
+	}
+	slices.Sort(names)
+	return names
 }
 
 // EvaluateCompiledPackagePolicy is the shared §19.3 decision kernel for the
