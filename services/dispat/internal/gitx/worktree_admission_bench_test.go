@@ -6,6 +6,8 @@ package gitx
 import (
 	"os/exec"
 	"testing"
+
+	"github.com/rs/zerolog"
 )
 
 // BenchmarkWorktreeAdmissionFetchTurn is what one fetch pays for its turn:
@@ -18,14 +20,14 @@ func BenchmarkWorktreeAdmissionFetchTurn(b *testing.B) {
 	b.Run("repository", func(b *testing.B) {
 		admission := newTestWorktreeAdmission()
 		for b.Loop() {
-			admission.enter(b.Context(), root, admissionFetch, nil)()
+			admission.enter(b.Context(), root, admissionFetch, zerolog.Nop())()
 		}
 	})
 	b.Run("in-process", func(b *testing.B) {
 		admission := newTestWorktreeAdmission()
 		folder := b.TempDir()
 		for b.Loop() {
-			admission.enter(b.Context(), folder, admissionFetch, nil)()
+			admission.enter(b.Context(), folder, admissionFetch, zerolog.Nop())()
 		}
 	})
 	b.Run("fetch", func(b *testing.B) {

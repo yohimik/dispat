@@ -73,7 +73,6 @@ const (
 	transportTagIdentityHeaderPrefixText      = "tag "
 	transportCommitTagTypeHeaderText          = "type commit"
 	transportBranchRefPrefixText              = "refs/heads/"
-	transportFetchCommandName                 = "fetch"
 	transportNoTagsFlag                       = "--no-tags"
 	transportNoFetchHeadWriteFlag             = "--no-write-fetch-head"
 	transportArgumentSeparatorText            = "--"

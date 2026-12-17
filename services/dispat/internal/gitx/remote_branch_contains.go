@@ -49,7 +49,7 @@ func (c *LocalGitx) VerifyRemoteBranchContains(ctx context.Context,
 			branch, RedactURL(remote))
 	}
 	if _, err := c.runEnv(ctx, []string{gitNoReplaceObjectsEnvironment},
-		transportFetchCommandName, transportNoTagsFlag, transportNoFetchHeadWriteFlag, transportArgumentSeparatorText, remote, ref); err != nil {
+		gitFetchCommandName, transportNoTagsFlag, transportNoFetchHeadWriteFlag, transportArgumentSeparatorText, remote, ref); err != nil {
 		return transportError(err, remote, gitReleaseBranchFetchOperationFormat, ref)
 	}
 	current, err := c.remoteRefObject(ctx, remote, ref)

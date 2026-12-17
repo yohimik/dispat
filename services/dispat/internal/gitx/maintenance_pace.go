@@ -9,11 +9,16 @@ import (
 	"time"
 )
 
+// automaticMaintenancePacedText is the trace line of a fetch that runs
+// without automatic maintenance because its repository ran it within the
+// pace interval.
+const automaticMaintenancePacedText = "the fetch runs without automatic maintenance: the repository ran it " +
+	"within the pace interval"
+
 const (
 	// automaticMaintenancePaceSeconds is how often one repository's fetches
 	// may run Git's automatic maintenance in this process.
-	automaticMaintenancePaceSeconds  = 60
-	automaticMaintenanceFetchCommand = "fetch"
+	automaticMaintenancePaceSeconds = 60
 )
 
 // automaticMaintenanceOffOptions turn automatic maintenance off for one
@@ -79,7 +84,7 @@ func (p *automaticMaintenancePacer) forgetElapsed(now time.Time) {
 // maintenance: none, except for a fetch whose repository already ran it
 // within the pace interval.
 func (p *automaticMaintenancePacer) maintenanceOptions(dir string, args []string) []string {
-	if len(args) == 0 || args[0] != automaticMaintenanceFetchCommand || p.isDue(dir) {
+	if len(args) == 0 || args[0] != gitFetchCommandName || p.isDue(dir) {
 		return nil
 	}
 	return automaticMaintenanceOffOptions

@@ -9,12 +9,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
 )
 
 const (
 	worktreeAdmissionWorktreeCommand = "worktree"
 	worktreeAdmissionAddSubcommand   = "add"
-	worktreeAdmissionFetchCommand    = "fetch"
 	// worktreeAdmissionLockFileName is the file in a repository's common git
 	// folder whose advisory lock orders the processes that use it.
 	worktreeAdmissionLockFileName = "dispat-worktree-admission.lock"
@@ -26,6 +28,14 @@ const (
 	worktreeAdmissionObjectsDir   = "objects"
 	worktreeAdmissionUnlockedText = "worktree adds and fetches of this repository are ordered within this " +
 		"process only: its admission lock file could not be locked"
+	worktreeAdmissionWaitedText = "the git invocation waited for its turn in the repository: a worktree add " +
+		"waits for the fetches into it, and a fetch for a worktree add"
+	worktreeAdmissionStoppedText = "the git invocation stopped waiting for its turn in the repository"
+	worktreeAdmissionTurnLogKey  = "turn"
+	worktreeAdmissionWaitLogKey  = "waited"
+	worktreeAdmissionRepoLogKey  = "repository"
+	worktreeAdmissionTurnProcess = "process"
+	worktreeAdmissionTurnFile    = "lock file"
 )
 
 // worktreeAdmissionKind is what one git invocation is to the admission.
@@ -58,18 +68,23 @@ const (
 // the same repository at the same moment: `dispat preview` adds a history
 // worktree to the checkout a distributed run fetches its replies into, and a
 // second command started in a busy checkout fetches before it learns that the
-// checkout is taken. Within this process a read-write lock per repository
-// orders the invocations; across processes an advisory lock on a file in the
-// repository's common git folder does, shared by a fetch and exclusive for a
-// worktree add, and taken only after the in-process turn, so a process never
-// holds the file lock exclusively while one of its own fetches waits for it.
-// The kernel drops an advisory lock with the process that held it, so a
-// process that died holding one leaves no stale lock, only the empty file. A
-// folder whose filesystem gives no advisory lock, or a repository whose common
-// folder cannot be found, keeps the in-process order alone.
+// checkout is taken. Within this process a turn per repository orders the
+// invocations, keyed by the repository's common git folder, so a worktree add
+// waits for the fetches into its own repository and for nothing else, however
+// slow a fetch into another repository is; a waiting add goes before the
+// fetches that arrive after it, and a waiter leaves when its context ends.
+// Across processes an advisory lock on a file in that common folder does the
+// same, shared by a fetch and exclusive for a worktree add, and taken only
+// after the in-process turn, so a process never holds the file lock
+// exclusively while one of its own fetches waits for it. The kernel drops an
+// advisory lock with the process that held it, so a process that died
+// holding one leaves no stale lock, only the empty file. A folder whose
+// filesystem gives no advisory lock, or a repository whose common folder
+// cannot be found, keeps the in-process order alone. An invocation that had to
+// wait says so at trace level, with how long.
 type worktreeAdmission struct {
 	mu           sync.Mutex
-	repositories map[string]*sync.RWMutex
+	repositories map[string]*admissionTurn
 	commons      sync.Map
 	// unlocked are the repositories whose lock file could not be locked,
 	// remembered so that this is said once per repository.
@@ -77,37 +92,47 @@ type worktreeAdmission struct {
 }
 
 // worktreeAdmissions is the one order every LocalGitx of this process keeps.
-var worktreeAdmissions = &worktreeAdmission{repositories: make(map[string]*sync.RWMutex)}
+var worktreeAdmissions = &worktreeAdmission{repositories: make(map[string]*admissionTurn)}
 
 // enter waits until one git invocation in dir may start and answers how to
 // leave again once it has ended. An invocation that is neither a worktree add
-// nor a fetch never waits, and costs nothing.
-func (a *worktreeAdmission) enter(ctx context.Context, dir string, args []string, warn func(error)) (leave func()) {
+// nor a fetch never waits, and costs nothing. One whose context ends while it
+// waits stops waiting and runs into its own cancellation.
+func (a *worktreeAdmission) enter(ctx context.Context, dir string, args []string, log zerolog.Logger) (leave func()) {
 	kind := resolveWorktreeAdmissionKind(args)
 	if kind == worktreeAdmissionNone {
 		return func() {}
 	}
+	isExclusive := kind == worktreeAdmissionExclusive
 	common, isResolved := a.resolveCommonDir(dir)
 	turn := a.repository(common)
-	if kind == worktreeAdmissionExclusive {
-		turn.Lock()
-	} else {
-		turn.RLock()
+	started := time.Now()
+	isWaited, err := turn.enter(ctx, isExclusive)
+	if err != nil {
+		log.Trace().Err(err).Str(worktreeAdmissionRepoLogKey, common).Dur(worktreeAdmissionWaitLogKey,
+			time.Since(started)).Msg(worktreeAdmissionStoppedText)
+		return func() {}
 	}
-	leaveTurn := turn.RUnlock
-	if kind == worktreeAdmissionExclusive {
-		leaveTurn = turn.Unlock
+	if isWaited {
+		log.Trace().Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnProcess).
+			Dur(worktreeAdmissionWaitLogKey, time.Since(started)).Msg(worktreeAdmissionWaitedText)
 	}
+	leaveTurn := func() { turn.leave(isExclusive) }
 	if !isResolved {
 		return leaveTurn
 	}
-	file, err := lockWorktreeAdmissionFile(ctx, filepath.Join(common, worktreeAdmissionLockFileName),
-		kind == worktreeAdmissionExclusive)
+	locked := time.Now()
+	file, isWaited, err := lockWorktreeAdmissionFile(ctx, filepath.Join(common, worktreeAdmissionLockFileName),
+		isExclusive)
 	if err != nil {
-		if _, isSaid := a.unlocked.LoadOrStore(common, true); !isSaid && warn != nil && ctx.Err() == nil {
-			warn(err)
+		if _, isSaid := a.unlocked.LoadOrStore(common, true); !isSaid && ctx.Err() == nil {
+			log.Debug().Err(err).Str(worktreeAdmissionRepoLogKey, common).Msg(worktreeAdmissionUnlockedText)
 		}
 		return leaveTurn
+	}
+	if isWaited {
+		log.Trace().Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).
+			Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionWaitedText)
 	}
 	return func() {
 		unlockWorktreeAdmissionFile(file)
@@ -116,15 +141,85 @@ func (a *worktreeAdmission) enter(ctx context.Context, dir string, args []string
 }
 
 // repository answers the in-process turn of one repository, made on first use.
-func (a *worktreeAdmission) repository(common string) *sync.RWMutex {
+func (a *worktreeAdmission) repository(common string) *admissionTurn {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	turn, isKnown := a.repositories[common]
 	if !isKnown {
-		turn = &sync.RWMutex{}
+		turn = newAdmissionTurn()
 		a.repositories[common] = turn
 	}
 	return turn
+}
+
+// admissionTurn is one repository's turn within this process: fetches share
+// it, a worktree add takes it alone, a waiting add goes before the fetches
+// that arrive after it, and a waiter leaves when its context ends.
+type admissionTurn struct {
+	mu          sync.Mutex
+	fetches     int
+	isAdding    bool
+	waitingAdds int
+	changed     chan struct{}
+}
+
+func newAdmissionTurn() *admissionTurn {
+	return &admissionTurn{changed: make(chan struct{})}
+}
+
+// enter takes the turn, exclusively for a worktree add, and answers whether
+// it had to wait for it.
+func (t *admissionTurn) enter(ctx context.Context, isExclusive bool) (isWaited bool, err error) {
+	t.mu.Lock()
+	if isExclusive {
+		t.waitingAdds++
+	}
+	for {
+		if isExclusive && !t.isAdding && t.fetches == 0 {
+			t.waitingAdds--
+			t.isAdding = true
+			t.mu.Unlock()
+			return isWaited, nil
+		}
+		if !isExclusive && !t.isAdding && t.waitingAdds == 0 {
+			t.fetches++
+			t.mu.Unlock()
+			return isWaited, nil
+		}
+		changed := t.changed
+		t.mu.Unlock()
+		isWaited = true
+		select {
+		case <-changed:
+		case <-ctx.Done():
+			t.mu.Lock()
+			if isExclusive {
+				t.waitingAdds--
+				t.announceLocked()
+			}
+			t.mu.Unlock()
+			return isWaited, ctx.Err()
+		}
+		t.mu.Lock()
+	}
+}
+
+// leave gives the turn back.
+func (t *admissionTurn) leave(isExclusive bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if isExclusive {
+		t.isAdding = false
+	} else {
+		t.fetches--
+	}
+	t.announceLocked()
+}
+
+// announceLocked wakes every waiter to look at the turn again.
+func (t *admissionTurn) announceLocked() {
+	close(t.changed)
+	t.changed = make(chan struct{})
 }
 
 // resolveCommonDir answers the common git folder of the repository dir is the
@@ -213,7 +308,7 @@ func resolveWorktreeAdmissionKind(args []string) worktreeAdmissionKind {
 	switch {
 	case len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand && args[1] == worktreeAdmissionAddSubcommand:
 		return worktreeAdmissionExclusive
-	case len(args) > 0 && args[0] == worktreeAdmissionFetchCommand:
+	case len(args) > 0 && args[0] == gitFetchCommandName:
 		return worktreeAdmissionShared
 	}
 	return worktreeAdmissionNone

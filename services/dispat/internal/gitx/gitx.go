@@ -636,6 +636,11 @@ type ChangedFilesx interface {
 // window at a time instead.
 var ErrBoundaryNotBehindHead = errors.New("gitx: a union history boundary is not an ancestor of HEAD")
 
+// gitFetchCommandName is git's fetch, which a few things in this package
+// recognise an invocation by: the admission beside worktree adds, the pace of
+// automatic maintenance and the fetch of a remote branch.
+const gitFetchCommandName = "fetch"
+
 // LocalGitx implements Gitx through the local git executable.
 type LocalGitx struct {
 	Dir string // repository root
@@ -794,7 +799,10 @@ func (c *LocalGitx) newCommand(ctx context.Context, args ...string) *exec.Cmd {
 	if c.Email != "" {
 		base = append(base, "-c", "user.email="+c.Email)
 	}
-	base = append(base, automaticMaintenance.maintenanceOptions(c.Dir, args)...)
+	if options := automaticMaintenance.maintenanceOptions(c.Dir, args); len(options) > 0 {
+		c.Log.Trace().Msg(automaticMaintenancePacedText)
+		base = append(base, options...)
+	}
 	base = append(base, "-C", c.Dir)
 	return exec.CommandContext(ctx, "git", append(base, args...)...)
 }
@@ -836,9 +844,7 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 	// escapes it.
 	script.SetProcessGroup(cmd)
 	cmd.WaitDelay = 10 * time.Second
-	leave := worktreeAdmissions.enter(ctx, c.Dir, args, func(err error) {
-		c.Log.Debug().Err(err).Msg(worktreeAdmissionUnlockedText)
-	})
+	leave := worktreeAdmissions.enter(ctx, c.Dir, args, c.Log)
 	started := time.Now()
 	err := cmd.Run()
 	leave()

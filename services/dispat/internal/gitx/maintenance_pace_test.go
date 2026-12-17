@@ -4,12 +4,14 @@
 package gitx
 
 import (
+	"bytes"
 	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -59,4 +61,22 @@ func TestAutomaticMaintenancePacerForgetsRepositoriesWhoseIntervalPassed(t *test
 	now = now.Add(automaticMaintenancePaceSeconds * time.Second)
 	assert.Empty(t, pacer.maintenanceOptions("/task/next", fetch))
 	assert.Len(t, pacer.last, 1, "only the repository inside its interval is kept")
+}
+
+// TestPacedFetchSaysItRanWithoutMaintenance: a fetch that skips automatic
+// maintenance because its repository ran it within the pace interval says
+// so at trace level; the fetch that ran it says nothing.
+func TestPacedFetchSaysItRanWithoutMaintenance(t *testing.T) {
+	f := newTransportFixture(t)
+	ctx := t.Context()
+	require.NoError(t, f.git.PushCreate(ctx, f.bare, f.first, "dispat-worker-paced"))
+	var lines bytes.Buffer
+	f.git.Log = zerolog.New(&lines).Level(zerolog.TraceLevel)
+
+	require.NoError(t, f.git.FetchRefs(ctx, f.bare, []string{"dispat-worker-paced"}))
+	first := lines.String()
+	require.NoError(t, f.git.FetchRefs(ctx, f.bare, []string{"dispat-worker-paced"}))
+
+	assert.NotContains(t, first, automaticMaintenancePacedText)
+	assert.Contains(t, strings.TrimPrefix(lines.String(), first), automaticMaintenancePacedText)
 }

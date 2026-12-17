@@ -24,12 +24,14 @@ const (
 )
 
 // lockWorktreeAdmissionFile takes the lock file of a repository, shared or
-// exclusive, waiting for it until ctx ends.
-func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive bool) (*os.File, error) {
+// exclusive, waiting for it until ctx ends, and answers whether it had to
+// wait.
+func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive bool) (*os.File, bool, error) {
 	file, err := fsx.OpenLockFile(path, worktreeAdmissionLockFileMode)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
+	isWaited := false
 	flags := uint32(windows.LOCKFILE_FAIL_IMMEDIATELY)
 	if isExclusive {
 		flags |= windows.LOCKFILE_EXCLUSIVE_LOCK
@@ -39,16 +41,17 @@ func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive boo
 		err := windows.LockFileEx(windows.Handle(file.Fd()), flags, worktreeAdmissionWindowsReserved,
 			worktreeAdmissionWindowsByteCount, worktreeAdmissionWindowsHighByteCnt, &overlapped)
 		if err == nil {
-			return file, nil
+			return file, isWaited, nil
 		}
 		if !errors.Is(err, windows.ERROR_LOCK_VIOLATION) {
 			_ = file.Close()
-			return nil, err
+			return nil, isWaited, err
 		}
+		isWaited = true
 		select {
 		case <-ctx.Done():
 			_ = file.Close()
-			return nil, ctx.Err()
+			return nil, isWaited, ctx.Err()
 		case <-time.After(worktreeAdmissionLockRetryDelay):
 		}
 	}
