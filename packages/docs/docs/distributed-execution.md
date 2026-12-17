@@ -555,6 +555,15 @@ consumer built while the command ran is built without those files. A change in t
 before or after the command, is still a changed input. The record costs one extra capture of the checkout per publish
 command.
 
+The restoration of a package's folder after the package failed or was skipped, under `revertOnFail` or in a folder the
+run owns, is treated the same way. While the folder is restored, every capture reads it as the restoration found it,
+and once the restoration ends the orchestrator records what it left. A consumer that proceeds past that package, such
+as one that depends on it only under `optionalDependencies`, may have been built while the folder held the package's
+version edit. Its input check treats the restoration as no change to what it was built from, so it is published as it
+is on one machine, and its manifests still name only what the package has published. A change in that folder made by
+anything else, before or after the restoration, is still a changed input. Each restored folder costs two captures of
+the checkout.
+
 With [`execution.overlapPublications`](./configuration/execution.md#overlappublications) on, the publish commands of
 one repository may run at once within the publish budget and the orchestrator's `concurrency`. The output
 installation, the hooks and the records still run one at a time and never beside a publish command, and each command

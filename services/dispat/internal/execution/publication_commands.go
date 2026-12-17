@@ -3,18 +3,20 @@
 
 package execution
 
-// Captures beside publication commands. A publication command is trusted to
-// write its own package's folder (CCME §28.6), both files it removes again
-// before it ends and files it leaves. A capture taken while such a command
+// Captures beside the trusted writers of a package's own folder. A
+// publication command is trusted to write its own package's folder (CCME
+// §28.6), both files it removes again before it ends and files it leaves, and
+// the restoration of a failed or skipped package's folder (§19.2a) rewrites
+// that folder to the committed state. A capture taken while such a writer
 // runs, for a build's dispatch, a preparation or a revalidation, would record
-// whatever its files looked like at that instant, and a later check would
-// find them gone or changed and withhold a dependent for a write the rules
-// allow. So while a command runs, every capture of the checkout reads that
-// package's folder as the package's own accepted check captured it, right
-// before the command, and never walks it. When the command ends its folder is
-// captured once more, under the same exclusive guard, so a later check can
-// tell the command's own writes, which turn the checked state into the state
-// the command left, from a write by anybody else, which does not.
+// whatever its files looked like at that instant, and a later check would find
+// them gone or changed and withhold a dependent for a write the rules allow.
+// So while a writer runs, every capture of the checkout reads that package's
+// folder as it was when the writer started, and never walks it. When the
+// writer ends its folder is captured once more, under the same exclusive
+// guard, so a later check can tell the writer's own writes, which turn the
+// state it started from into the state it left, from a write by anybody else,
+// which does not.
 
 import (
 	"context"
@@ -26,14 +28,27 @@ import (
 )
 
 const (
-	publicationCommandNoCheckedSnapshot  = ""
-	publicationCommandSourceErrorFormat  = "execution: package %s has no source for repository %s to capture what its publication command left"
-	publicationCommandStartedLogText     = "the publication command's folder is read as its check accepted it while the command runs"
-	publicationCommandOutputLogText      = "the state the publication command left in its folder is captured"
-	publicationCommandFolderLogKey       = "folder"
-	publicationCommandPackageLogKey      = "package"
-	publicationCommandRepositoryLogKey   = "repository"
-	publicationCommandPostSnapshotLogKey = "post"
+	publicationCommandNoCheckedSnapshot = ""
+	folderWriteNoSnapshot               = ""
+	folderWriteSourceErrorFormat        = "execution: package %s has no source for repository %s to capture what the %s of its folder left"
+	publicationCommandStartedLogText    = "the publication command's folder is read as its check accepted it while the command runs"
+	folderWriteOutputLogText            = "the state the writer of a package's own folder left is captured"
+	folderWriteFolderLogKey             = "folder"
+	folderWritePackageLogKey            = "package"
+	folderWriteRepositoryLogKey         = "repository"
+	folderWriteWriterLogKey             = "writer"
+	folderWriteAfterSnapshotLogKey      = "after"
+)
+
+// FolderWriter names a trusted writer of a package's own folder.
+type FolderWriter string
+
+const (
+	// FolderWriterPublicationCommand is the package's publication command.
+	FolderWriterPublicationCommand FolderWriter = "publication command"
+	// FolderWriterRestoration is the restoration of the package's folder
+	// after the package failed or was skipped.
+	FolderWriterRestoration FolderWriter = "restoration"
 )
 
 // PublicationCommand is one publication command run in this checkout: its
@@ -47,106 +62,109 @@ type PublicationCommand struct {
 	Checked    string
 }
 
-// PublicationOutput is what one ended publication command did to its folder:
-// the folder as its check accepted it (Checked) and as the command left it
-// (Post), both captures of the whole repository.
-type PublicationOutput struct {
+// FolderTransition is what one ended writer did to its package's own folder:
+// the folder as the writer found it (Before) and as it left it (After), both
+// captures of the whole repository. A publication command's Before is the
+// capture its own check accepted.
+type FolderTransition struct {
 	Package    string
 	Repository string
 	Folder     string
-	Checked    string
-	Post       string
+	Writer     FolderWriter
+	Before     string
+	After      string
 }
 
-// publicationCommands is what the captures of one checkout know of its
-// publication commands: those running, and what each ended one left. Every
-// change is made under the coordinator's exclusive snapshot guard as well, so
-// a capture sees a command either running for the whole capture or not at all.
-type publicationCommands struct {
+// folderWrite is one writer running in its package's folder, which every
+// capture reads as Before meanwhile.
+type folderWrite struct {
+	packageName string
+	repository  string
+	folder      string
+	writer      FolderWriter
+	before      string
+}
+
+// folderWriters is what the captures of one checkout know of the writers of
+// package folders: those running, and what each ended one did, in the order
+// they ended. Every change is made under the coordinator's exclusive snapshot
+// guard as well, so a capture sees a writer either running for the whole
+// capture or not at all.
+type folderWriters struct {
 	mu       sync.Mutex
-	running  map[string]PublicationCommand
-	ended    map[string]PublicationOutput
+	running  map[string]folderWrite
+	ended    []FolderTransition
 	captures uint64
 }
 
-// start registers command as running; a later start of the same package (a
-// retried publication) replaces what the earlier one left.
-func (p *publicationCommands) start(command PublicationCommand) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.running == nil {
-		p.running = make(map[string]PublicationCommand)
+// start registers write as running.
+func (f *folderWriters) start(write folderWrite) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running == nil {
+		f.running = make(map[string]folderWrite)
 	}
-	p.running[command.Package] = command
-	delete(p.ended, command.Package)
+	f.running[write.packageName] = write
 }
 
-// stop takes packageName out of the running commands.
-func (p *publicationCommands) stop(packageName string) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	delete(p.running, packageName)
+// stop takes packageName's writer out of the running ones and returns it.
+func (f *folderWriters) stop(packageName string) (folderWrite, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	write, isRunning := f.running[packageName]
+	delete(f.running, packageName)
+	return write, isRunning
 }
 
-// keep records what an ended command left.
-func (p *publicationCommands) keep(output PublicationOutput) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.ended == nil {
-		p.ended = make(map[string]PublicationOutput)
-	}
-	p.ended[output.Package] = output
-	p.captures++
+// keep records what an ended writer did. A writer of a package that ended
+// before keeps its own transition, so a later check can follow the folder
+// through both.
+func (f *folderWriters) keep(transition FolderTransition) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, transition)
+	f.captures++
 }
 
-// resolveKeeps is what a capture of repository takes from the checks of the
-// commands running in it, in package order.
-func (p *publicationCommands) resolveKeeps(repository string) []gitx.TreeKeep {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	names := make([]string, 0, len(p.running))
-	for name, command := range p.running {
-		if command.Repository == repository {
+// resolveKeeps is what a capture of repository takes from the writers
+// running in it, in package order.
+func (f *folderWriters) resolveKeeps(repository string) []gitx.TreeKeep {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	names := make([]string, 0, len(f.running))
+	for name, write := range f.running {
+		if write.repository == repository {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
 	keeps := make([]gitx.TreeKeep, 0, len(names))
 	for _, name := range names {
-		command := p.running[name]
-		keeps = append(keeps, gitx.TreeKeep{Tree: command.Checked, Paths: []string{command.Folder}})
+		write := f.running[name]
+		keeps = append(keeps, gitx.TreeKeep{Tree: write.before, Paths: []string{write.folder}})
 	}
 	return keeps
 }
 
-// resolveOutputs is what every ended command of repository left, in package
-// order.
-func (p *publicationCommands) resolveOutputs(repository string) []PublicationOutput {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	outputs := make([]PublicationOutput, 0, len(p.ended))
-	for _, output := range p.ended {
-		if output.Repository == repository {
-			outputs = append(outputs, output)
+// resolveTransitions is what every ended writer of repository did, in the
+// order the writers ended.
+func (f *folderWriters) resolveTransitions(repository string) []FolderTransition {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	transitions := make([]FolderTransition, 0, len(f.ended))
+	for _, transition := range f.ended {
+		if transition.Repository == repository {
+			transitions = append(transitions, transition)
 		}
 	}
-	slices.SortFunc(outputs, func(a, b PublicationOutput) int {
-		switch {
-		case a.Package < b.Package:
-			return -1
-		case a.Package > b.Package:
-			return 1
-		}
-		return 0
-	})
-	return outputs
+	return transitions
 }
 
-// capturedOutputs is how many post-command captures were taken.
-func (p *publicationCommands) capturedOutputs() uint64 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.captures
+// capturedTransitions is how many captures of what a writer left were taken.
+func (f *folderWriters) capturedTransitions() uint64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.captures
 }
 
 // MarkPublicationCommandStarted records that a publication command starts in
@@ -160,56 +178,75 @@ func (c *Coordinator) MarkPublicationCommandStarted(command PublicationCommand) 
 	}
 	c.guard.Lock()
 	defer c.guard.Unlock()
-	c.publications.start(command)
-	c.Log.Trace().Str(publicationCommandPackageLogKey, command.Package).
-		Str(publicationCommandFolderLogKey, command.Folder).Msg(publicationCommandStartedLogText)
+	c.folderWriters.start(folderWrite{packageName: command.Package, repository: command.Repository,
+		folder: command.Folder, writer: FolderWriterPublicationCommand, before: command.Checked})
+	c.Log.Trace().Str(folderWritePackageLogKey, command.Package).
+		Str(folderWriteFolderLogKey, command.Folder).Msg(publicationCommandStartedLogText)
 }
 
 // CapturePublicationCommandOutput is called once command has ended: under
 // the exclusive guard it stops reading the command's folder as checked and
 // captures the repository as the command left it. A capture that fails leaves
-// no output behind, so every later check reads the command's writes as
+// no transition behind, so every later check reads the command's writes as
 // changes, which can withhold a dependent but never admits a stray write.
 func (c *Coordinator) CapturePublicationCommandOutput(ctx context.Context, command PublicationCommand) error {
 	if c == nil || command.Checked == publicationCommandNoCheckedSnapshot {
 		return nil
 	}
-	c.guard.Lock()
-	defer c.guard.Unlock()
-	c.publications.stop(command.Package)
-	if c.dispatch.Sources == nil || c.dispatch.OpenRepository == nil || c.snapshots == nil {
-		return fmt.Errorf(publicationCommandSourceErrorFormat, command.Package, command.Repository)
-	}
-	for _, source := range c.dispatch.Sources(command.Package) {
-		if source.Name != command.Repository {
-			continue
-		}
-		post, err := c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-			source: source, log: c.Log, kept: c.publications.resolveKeeps(source.Name)})
-		if err != nil {
-			return err
-		}
-		c.publications.keep(PublicationOutput{Package: command.Package, Repository: command.Repository,
-			Folder: command.Folder, Checked: command.Checked, Post: post})
-		c.Log.Debug().Str(publicationCommandPackageLogKey, command.Package).
-			Str(publicationCommandRepositoryLogKey, command.Repository).
-			Str(publicationCommandPostSnapshotLogKey, post).Msg(publicationCommandOutputLogText)
-		return nil
-	}
-	return fmt.Errorf(publicationCommandSourceErrorFormat, command.Package, command.Repository)
+	return c.captureFolderWriteOutput(ctx, command.Package)
 }
 
-// PublicationOutputs is what every ended publication command of repository
-// left in its folder, in package order.
-func (c *Coordinator) PublicationOutputs(repository string) []PublicationOutput {
+// FolderTransitions is what every ended writer of a package folder of
+// repository did to it, in the order the writers ended.
+func (c *Coordinator) FolderTransitions(repository string) []FolderTransition {
 	if c == nil {
 		return nil
 	}
-	return c.publications.resolveOutputs(repository)
+	return c.folderWriters.resolveTransitions(repository)
 }
 
-// resolveRunningPublicationKeeps is what a capture of repository keeps from
-// the publication commands running in it. Call with the guard held.
-func (c *Coordinator) resolveRunningPublicationKeeps(repository string) []gitx.TreeKeep {
-	return c.publications.resolveKeeps(repository)
+// captureFolderWriteOutput stops reading packageName's folder as its running
+// writer found it and records the transition to what the writer left.
+func (c *Coordinator) captureFolderWriteOutput(ctx context.Context, packageName string) error {
+	c.guard.Lock()
+	defer c.guard.Unlock()
+	write, isRunning := c.folderWriters.stop(packageName)
+	if !isRunning {
+		return nil
+	}
+	after, err := c.captureRepositoryHoldingGuard(ctx, write)
+	if err != nil {
+		return err
+	}
+	c.folderWriters.keep(FolderTransition{Package: write.packageName, Repository: write.repository,
+		Folder: write.folder, Writer: write.writer, Before: write.before, After: after})
+	c.Log.Debug().Str(folderWritePackageLogKey, write.packageName).
+		Str(folderWriteRepositoryLogKey, write.repository).Str(folderWriteWriterLogKey, string(write.writer)).
+		Str(folderWriteAfterSnapshotLogKey, after).Msg(folderWriteOutputLogText)
+	return nil
+}
+
+// captureRepositoryHoldingGuard captures write's repository, reading the
+// folders of the writers still running as they found them. Call with the
+// guard held exclusively.
+func (c *Coordinator) captureRepositoryHoldingGuard(ctx context.Context, write folderWrite) (string, error) {
+	if c.dispatch.Sources == nil || c.dispatch.OpenRepository == nil || c.snapshots == nil {
+		return folderWriteNoSnapshot, fmt.Errorf(folderWriteSourceErrorFormat, write.packageName,
+			write.repository, write.writer)
+	}
+	for _, source := range c.dispatch.Sources(write.packageName) {
+		if source.Name != write.repository {
+			continue
+		}
+		return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
+			source: source, log: c.Log, kept: c.folderWriters.resolveKeeps(source.Name)})
+	}
+	return folderWriteNoSnapshot, fmt.Errorf(folderWriteSourceErrorFormat, write.packageName,
+		write.repository, write.writer)
+}
+
+// resolveRunningFolderWriteKeeps is what a capture of repository keeps from
+// the writers running in its package folders. Call with the guard held.
+func (c *Coordinator) resolveRunningFolderWriteKeeps(repository string) []gitx.TreeKeep {
+	return c.folderWriters.resolveKeeps(repository)
 }

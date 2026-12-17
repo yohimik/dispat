@@ -348,7 +348,7 @@ func (r *relevantInputs) checkCompiledRelevantInputsWithCapture(ctx context.Cont
 	if err != nil {
 		return r.refuse(rel, err)
 	}
-	changed, err = r.filterPublicationOutputChanges(ctx, publicationOutputChangeFilter{
+	changed, err = r.filterFolderTransitionChanges(ctx, folderTransitionChangeFilter{
 		Git: git, Release: rel, Baseline: baseline, Current: current, Changed: changed})
 	if err != nil {
 		return r.refuse(rel, err)

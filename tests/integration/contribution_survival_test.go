@@ -14,6 +14,11 @@ package integration
 // and its version frame waits for `ui`'s outcome rather than reading the
 // planned version that never shipped. Over a `dependencies` edge the same
 // failure cuts the contribution, and `docs` is blocked with W194.
+//
+// When `docs`'s build reads `ui`'s folder before `ui` fails or is blocked, and
+// that folder is restored, the restoration is no change to what `docs` was
+// built from: `docs` still publishes, on one machine and when its build ran
+// on another.
 
 import (
 	"os"
@@ -35,6 +40,9 @@ const (
 	contributionBuildSleep      = 100 * time.Millisecond
 	contributionGateSleep       = 200 * time.Millisecond
 	contributionConcurrency     = 4
+	// contributionWorkerCapacity is the one choreographer's slots in the
+	// distributed case: room for every build at once.
+	contributionWorkerCapacity = 2
 )
 
 // contributionRig is `core <- ui <- docs`, every package released once at
@@ -161,4 +169,209 @@ func TestReleaseContributionCutByAFailedRequiredDependency(t *testing.T) {
 	require.Zero(t, retry.Code, "stdout:\n%s", retry.Stdout)
 	assert.True(t, rig.repo.IsTagged("ui@1.0.1"), "tags: %v", rig.repo.TagList())
 	assert.True(t, rig.repo.IsTagged("docs@1.0.1"), "tags: %v", rig.repo.TagList())
+}
+
+// restoredContributionCase is one shape of vector 79's plan in which
+// `docs`'s build reads `ui`'s folder, `ui`'s version edit included, before
+// `ui` fails or is blocked and its folder is restored. `docs` sits in a space
+// of its own that reconciles no manifest, so its version frame reads nothing
+// of `ui` and waits for nothing of it, while its build reads `ui`'s build (the
+// `build` relation). A gate waits until `docs`'s build has started and then
+// fails: `ui`'s own prepublication gate, or the test stage of `theme`, a
+// provider of `ui` whose relation blocks its consumers, so that `ui` is
+// skipped after its build. The test stage runs beside the builds, where a
+// prepublication gate would hold the repository's native lane and with it
+// `ui`'s version frame. `revertOnFail` restores every folder that failed or
+// was skipped. isDistributed places the builds and tests on a choreographer
+// while publication stays here.
+type restoredContributionCase struct {
+	name          string
+	isBlocked     bool
+	isDistributed bool
+}
+
+// failing is the package whose gate fails.
+func (c restoredContributionCase) failing() string {
+	if c.isBlocked {
+		return "theme"
+	}
+	return "ui"
+}
+
+// writeRestoredContributionWorkspace lays the case's workspace out in repo
+// and returns the file its publications are uploaded to.
+func writeRestoredContributionWorkspace(t *testing.T, repo *harness.Repo, scenario restoredContributionCase,
+	adjust func(*models.File)) string {
+	t.Helper()
+	gate := t.TempDir()
+	registry := filepath.Join(gate, "registry")
+	building := harness.ShQuote(filepath.Join(gate, "docs.building"))
+	cfg := harness.BaseFile(contributionConcurrency)
+	cfg.Scripts = map[string]models.Script{
+		"build": {repo.TsmarkCommandScript(harness.TsmarkCommandOptions{LogFile: "timeline.log",
+			Label: "$DISPAT_PACKAGE-build", Sleep: contributionBuildSleep,
+			Command: `[ "$DISPAT_PACKAGE" != docs ] || touch ` + building})},
+		"gate": {repo.TsmarkCommandScript(harness.TsmarkCommandOptions{LogFile: "timeline.log",
+			Label: "$DISPAT_PACKAGE-gate", Command: `[ "$DISPAT_PACKAGE" != ` + scenario.failing() +
+				` ] || { ` + lockLossWait("[ -f "+building+" ]") + `; exit 1; }`})},
+		"publish": {`printf '%s\n' "$DISPAT_PACKAGE@$DISPAT_NEW_VERSION" >> ` + harness.ShQuote(registry)},
+	}
+	libraryFlow := &models.SpaceFlowConfig{Build: []string{"build"}, BeforePublish: []string{"gate"},
+		Publish: []string{"publish"}}
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"libs": {Path: models.PathList{"packages/libs"}, IsBuildWaitingPublish: models.StageRelationOf(false),
+			RevertOnFail: models.Bool(true), AutoVersion: &models.AutoVersionConfig{Match: []string{"workspace:*"}},
+			Flow: libraryFlow},
+		"site": {Path: models.PathList{"packages/site"}, IsBuildWaitingPublish: models.StageRelationOf(false),
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, Publish: []string{"publish"}}},
+	}
+	cfg.Dependencies = []models.DependencyConfig{
+		{Consumer: "ui", Provider: "core"}, {Consumer: "docs", Provider: "ui", Kind: "optionalDependencies"},
+	}
+	if scenario.isBlocked {
+		cfg.Spaces["themes"] = models.SpaceConfig{Path: models.PathList{"packages/themes"},
+			IsBuildWaitingPublish: &models.StageRelation{Build: models.StageWaitBuild, IsBlocking: models.Bool(true)},
+			RevertOnFail:          models.Bool(true), Flow: &models.SpaceFlowConfig{Build: []string{"build"},
+				Test: []string{"gate"}, Publish: []string{"publish"}}}
+		cfg.Dependencies = append(cfg.Dependencies, models.DependencyConfig{Consumer: "ui", Provider: "theme"})
+	}
+	adjust(&cfg)
+	repo.WriteConfigModel(cfg)
+	repo.WriteFile("packages/libs/core/package.json",
+		`{"name": "@acme/core", "version": "`+contributionBaselineVersion+`"}`)
+	repo.WriteFile("packages/libs/ui/package.json", `{"name": "@acme/ui", "version": "`+
+		contributionBaselineVersion+`", "dependencies": {"@acme/core": "workspace:*"}}`)
+	repo.WriteFile("packages/site/docs/package.json",
+		`{"name": "@acme/docs", "version": "`+contributionBaselineVersion+`"}`)
+	packages := []string{"core", "ui", "docs"}
+	if scenario.isBlocked {
+		repo.WriteFile("packages/themes/theme/package.json",
+			`{"name": "@acme/theme", "version": "`+contributionBaselineVersion+`"}`)
+		packages = append(packages, "theme")
+	}
+	repo.Commit("chore: lay out the workspace")
+	for _, name := range packages {
+		repo.Git("tag", name+"@"+contributionBaselineVersion)
+	}
+	if scenario.isBlocked {
+		repo.WriteFile("packages/themes/theme/change.txt", "x\n")
+		repo.Commit("fix(theme): a change of the theme's own")
+	}
+	repo.WriteFile("packages/libs/core/change.txt", "x\n")
+	repo.Commit("feat(core)^^: the change reaches docs through ui")
+	return registry
+}
+
+// placeRestoredContributionBuilds places the builds and tests on one
+// choreographer reading mailbox, and records where each build ran.
+func placeRestoredContributionBuilds(mailbox string) func(*models.File) {
+	return func(cfg *models.File) {
+		cfg.Scripts["build"] = append(models.Script{executionRecordingScript}, cfg.Scripts["build"]...)
+		cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyBoth}
+		cfg.Execution = &models.ExecutionConfig{
+			SecretEnv: executionSecretEnv,
+			Workers:   []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+			Timeouts:  &models.ExecutionTimeoutsConfig{Preflight: 30},
+		}
+	}
+}
+
+// releaseRestoredContribution runs the case's release: here, or with one
+// choreographer that must have built `docs`.
+func releaseRestoredContribution(t *testing.T, repo *harness.Repo, scenario restoredContributionCase,
+	mailbox string) harness.RunResult {
+	t.Helper()
+	if !scenario.isDistributed {
+		return repo.Release()
+	}
+	execution := newExecutionRigOver(t, repo, mailbox)
+	workers := execution.startWorkers([]string{executionNode}, contributionWorkerCapacity)
+	res := execution.release()
+	stopAll(t, workers)
+	assert.Equal(t, executionNode, execution.nodesByPackage()["docs"],
+		"docs built on the choreographer: %v", execution.runs())
+	return res
+}
+
+// TestReleaseContributionSurvivesTheRestorationOfAFailedOptionalDependency:
+// vector 79 where `docs`'s build read `ui`'s folder, `ui`'s version edit
+// included, before `ui` failed at its prepublication gate, or was skipped
+// behind a blocking provider whose test failed, and `revertOnFail` restored
+// that folder. The restoration takes back a
+// version that never shipped and is no change to what `docs` was built from,
+// so `docs` publishes without W194 or E227, here and with its build on a
+// choreographer, and `ui`'s folder is back at its baseline.
+func TestReleaseContributionSurvivesTheRestorationOfAFailedOptionalDependency(t *testing.T) {
+	for _, scenario := range []restoredContributionCase{
+		{name: "ui fails, local"},
+		{name: "ui fails, distributed", isDistributed: true},
+		{name: "ui blocked, local", isBlocked: true},
+		{name: "ui blocked, distributed", isBlocked: true, isDistributed: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			repo := harness.New(t)
+			var mailbox string
+			adjust := func(*models.File) {}
+			if scenario.isDistributed {
+				mailbox = executionMailbox(t)
+				adjust = placeRestoredContributionBuilds(mailbox)
+			}
+			registry := writeRestoredContributionWorkspace(t, repo, scenario, adjust)
+
+			res := releaseRestoredContribution(t, repo, scenario, mailbox)
+
+			require.Equal(t, 1, res.Code, "the failure fails the run\nstdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+			assert.False(t, harness.IsCodePresentForPackage(res.Events, executionIntegrityCode, "docs"),
+				"the restoration of ui's folder withholds nothing\nstdout:\n%s", res.Stdout)
+			assert.False(t, harness.IsCodePresentForPackage(res.Events, "W194", "docs"), "stdout:\n%s", res.Stdout)
+			assert.Equal(t, scenario.isBlocked, harness.IsCodePresentForPackage(res.Events, "W194", "ui"),
+				"stdout:\n%s", res.Stdout)
+			tl := repo.Timeline("timeline.log")
+			assert.True(t, harness.Find(t, tl, "docs-build").Start.Before(
+				harness.Find(t, tl, scenario.failing()+"-gate").End),
+				"docs's build read ui's folder before %s failed", scenario.failing())
+			assert.True(t, repo.IsTagged("core@1.1.0"), "tags: %v", repo.TagList())
+			assert.True(t, repo.IsTagged("docs@1.0.1"), "tags: %v", repo.TagList())
+			assert.Zero(t, repo.TagCount("ui@1.0.1"))
+			uploads, err := os.ReadFile(registry)
+			require.NoError(t, err)
+			assert.Contains(t, string(uploads), "docs@1.0.1")
+			assert.NotContains(t, string(uploads), "ui@")
+			manifest, err := os.ReadFile(repo.Path("packages", "libs", "ui", "package.json"))
+			require.NoError(t, err)
+			assert.Contains(t, string(manifest), `"version": "`+contributionBaselineVersion+`"`,
+				"ui's folder is restored")
+		})
+	}
+}
+
+// TestExecutionContributionRestorationStillReportsALaterWrite: the
+// restoration of `ui`'s folder is admitted as exactly what it rewrote. When
+// `docs`'s own prepublication hook then writes a file into `ui`'s folder,
+// `docs`'s check reads that write as a change to what it was built from and
+// withholds `docs` with E227, as it would without the restoration.
+func TestExecutionContributionRestorationStillReportsALaterWrite(t *testing.T) {
+	scenario := restoredContributionCase{isDistributed: true}
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	place := placeRestoredContributionBuilds(mailbox)
+	registry := writeRestoredContributionWorkspace(t, repo, scenario, func(cfg *models.File) {
+		place(cfg)
+		cfg.Scripts["stray"] = models.Script{`printf 'stray\n' > ../../libs/ui/stray.txt`}
+		site := cfg.Spaces["site"]
+		site.Flow.BeforePublish = []string{"stray"}
+		cfg.Spaces["site"] = site
+	})
+
+	res := releaseRestoredContribution(t, repo, scenario, mailbox)
+
+	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.True(t, harness.IsCodePresentForPackage(res.Events, executionIntegrityCode, "docs"),
+		"a write into the restored folder after its restoration is reported\nstdout:\n%s", res.Stdout)
+	assert.Contains(t, res.Stdout, "changed after it was built (packages/libs/ui/stray.txt)",
+		"the restoration's own rewrite of ui's manifest is not among the changes")
+	assert.Zero(t, repo.TagCount("docs@1.0.1"), "tags: %v", repo.TagList())
+	uploads, err := os.ReadFile(registry)
+	require.NoError(t, err)
+	assert.NotContains(t, string(uploads), "docs@")
 }

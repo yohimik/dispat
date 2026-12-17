@@ -156,9 +156,10 @@ type Coordinator struct {
 	// guard is the snapshot guard: shared by the frames that write the working
 	// tree, exclusive while one is captured.
 	guard sync.RWMutex
-	// publications are the publication commands of this checkout that every
-	// capture reads around (see MarkPublicationCommandStarted).
-	publications publicationCommands
+	// folderWriters are the writers of package folders of this checkout that
+	// every capture reads around: publication commands and restorations (see
+	// MarkPublicationCommandStarted and MarkFolderRestorationStarted).
+	folderWriters folderWriters
 	// local is this node's own capacity, as a slot per frame it keeps.
 	local chan struct{}
 	// snapshots is what this run has already captured for assignment carriers.

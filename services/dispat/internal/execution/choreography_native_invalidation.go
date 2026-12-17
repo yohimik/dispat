@@ -76,7 +76,7 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshotKeeping(ctx context.Context,
 	keeps := make([]gitx.TreeKeep, 0, len(kept))
 	c.guard.Lock()
 	defer c.guard.Unlock()
-	keeps = append(keeps, c.resolveRunningPublicationKeeps(repository)...)
+	keeps = append(keeps, c.resolveRunningFolderWriteKeeps(repository)...)
 	for _, folder := range kept {
 		keeps = append(keeps, gitx.TreeKeep{Tree: folder.Snapshot, Paths: []string{folder.Path}})
 	}
@@ -101,7 +101,7 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshotGuarded(ctx context.Context,
 	for _, source := range c.dispatch.Sources(packageName) {
 		if source.Name == repository {
 			return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-				source: source, log: c.Log, kept: c.resolveRunningPublicationKeeps(source.Name)})
+				source: source, log: c.Log, kept: c.resolveRunningFolderWriteKeeps(source.Name)})
 		}
 	}
 	return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)

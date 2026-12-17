@@ -958,6 +958,7 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 		executor.BeforePublish = a.composePrePublishCheck(nil, inputs)
 		if inputs != nil {
 			executor.PublicationCommands = inputs
+			executor.FolderRestorations = inputs
 		}
 		executor.Durable = a.newDurableRecorder()
 		executor.PendingRecord = a.receipts.pendingRecord
@@ -977,6 +978,7 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 	if coordinator != nil {
 		inputs = a.newRelevantInputs(pl, fleet, coordinator)
 		executor.PublicationCommands = inputs
+		executor.FolderRestorations = inputs
 	}
 	executor.BeforePublish = a.composePrePublishCheck(fleet, inputs)
 	return executor

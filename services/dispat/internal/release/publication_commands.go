@@ -19,6 +19,15 @@ type PublicationCommandObserverx interface {
 	PublicationCommandEnded(ctx context.Context, rel *plan.Release)
 }
 
+// FolderRestorationObserverx is told about every restoration of a package's
+// folder after the package failed or was skipped: right before the folder is
+// restored and once it has been, whatever the restoration ended with. Ended
+// reports its own failures, because the restoration has already run.
+type FolderRestorationObserverx interface {
+	FolderRestorationStarted(ctx context.Context, rel *plan.Release)
+	FolderRestorationEnded(ctx context.Context, rel *plan.Release)
+}
+
 // notePublicationCommandStarted tells the observer that this task's
 // publication command starts. Other stages tell nothing.
 func (tc *taskCtx) notePublicationCommandStarted(label Stage) {

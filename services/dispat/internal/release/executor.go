@@ -392,6 +392,12 @@ type Executor struct {
 	// the command wrote in its own folder from anybody else's write (§28.6).
 	// nil tells nobody.
 	PublicationCommands PublicationCommandObserverx
+	// FolderRestorations is told when a failed or skipped package's folder
+	// is about to be restored and once it has been, so the run's captures
+	// can tell the restoration from anybody else's write in that folder: a
+	// consumer that proceeds past the package was not built from a change
+	// the run made itself (§19.3, §28.6). nil tells nobody.
+	FolderRestorations FolderRestorationObserverx
 	// BlockOnRecordFailure requires durable records before consumers proceed.
 	// Legacy runs leave this false; composed repositories enable it because
 	// a missing source record or control checkpoint invalidates consumption.
@@ -3111,6 +3117,13 @@ func (e *Executor) isRevertedOnSkip(rel *plan.Release) bool {
 func (e *Executor) revert(ctx context.Context, rel *plan.Release, log zerolog.Logger) {
 	if e.Reverter == nil {
 		return
+	}
+	if e.FolderRestorations != nil {
+		// Told outside the guard below: the observer captures the checkout
+		// under the guard's exclusive side, which a writer holding its
+		// shared side would wait for forever.
+		e.FolderRestorations.FolderRestorationStarted(ctx, rel)
+		defer e.FolderRestorations.FolderRestorationEnded(ctx, rel)
 	}
 	if e.Remote != nil {
 		releaseGuard, err := e.Remote.Guard(ctx, "revert", "")

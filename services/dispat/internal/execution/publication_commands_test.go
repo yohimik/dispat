@@ -57,12 +57,13 @@ func TestCaptureBesideARunningPublicationReadsItsFolderAsChecked(t *testing.T) {
 
 	assert.NotContains(t, fixture.listing(t, during), "pkg/publishing.tmp", "the running command's folder is read as checked")
 	assert.Contains(t, fixture.listing(t, during), "elsewhere.txt", "a path outside it is read as it is")
-	outputs := coordinator.PublicationOutputs("")
-	require.Len(t, outputs, 1)
-	assert.Equal(t, checked, outputs[0].Checked)
-	assert.Contains(t, fixture.listing(t, outputs[0].Post), "pkg/publishing.tmp", "what the command left is captured")
+	transitions := coordinator.FolderTransitions("")
+	require.Len(t, transitions, 1)
+	assert.Equal(t, checked, transitions[0].Before)
+	assert.Equal(t, FolderWriterPublicationCommand, transitions[0].Writer)
+	assert.Contains(t, fixture.listing(t, transitions[0].After), "pkg/publishing.tmp", "what the command left is captured")
 	assert.Contains(t, fixture.listing(t, after), "pkg/publishing.tmp", "an ended command's folder is read again")
-	assert.Empty(t, coordinator.PublicationOutputs("another"), "outputs are per repository")
+	assert.Empty(t, coordinator.FolderTransitions("another"), "transitions are per repository")
 }
 
 // TestPublicationWithoutACheckedCaptureMarksNothing: a command whose check
@@ -79,7 +80,7 @@ func TestPublicationWithoutACheckedCaptureMarksNothing(t *testing.T) {
 	require.NoError(t, coordinator.CapturePublicationCommandOutput(t.Context(), command))
 
 	assert.Contains(t, fixture.listing(t, during), "pkg/publishing.tmp")
-	assert.Empty(t, coordinator.PublicationOutputs(""))
+	assert.Empty(t, coordinator.FolderTransitions(""))
 }
 
 // BenchmarkPublicationCommandCaptures runs a publication command's start and
@@ -99,6 +100,6 @@ func BenchmarkPublicationCommandCaptures(b *testing.B) {
 		require.NoError(b, coordinator.CapturePublicationCommandOutput(context.Background(), command))
 		publications++
 	}
-	b.ReportMetric(float64(coordinator.publications.capturedOutputs())/float64(publications), "captures/publication")
+	b.ReportMetric(float64(coordinator.folderWriters.capturedTransitions())/float64(publications), "captures/publication")
 	b.ReportMetric(float64(gitx.GitInvocations()-before)/float64(publications), "git-invocations/publication")
 }
