@@ -6,10 +6,13 @@ package release
 // The native step of a sign or version frame registers each file it writes,
 // with the bytes it leaves there, before it writes it (CCME §28.3). The
 // manifest writers read a file, rewrite it and replace it in one call, so the
-// step runs each of them on a private copy first, in a folder of its own
-// beside the file: what the copy holds afterwards is what the file will hold,
-// which is registered, and only then renamed over the file itself, as the
-// writer would have renamed its own temporary file.
+// step runs each of them on a private copy first, under the file's own name
+// in a folder of its own in the system's temporary folder: what the copy
+// holds afterwards is what the file will hold, which is registered, and only
+// then written over the file itself through a temporary file beside it, as
+// the writer would have written it. The copy is never in the checkout, so no
+// capture reads it, and a process killed while it exists leaves no second
+// manifest in the package's folder.
 
 import (
 	"bytes"
@@ -21,7 +24,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
-const nativeWriteStagingPattern = ".dispat-native-write-"
+const nativeWriteStagingPattern = "dispat-native-write-"
 
 // nativeWrites is the registrar of one native step while it runs, and the
 // context its registrations are made under: the step's own, which ends with
@@ -51,10 +54,10 @@ func (tc *taskCtx) beginNativeStep(ctx context.Context) func(context.Context) {
 
 // writeNative runs apply, a writer that rewrites the file at the path it is
 // given, for the file at path. Outside a registered native step it runs on
-// the file itself. Inside one it runs on a private copy, registers what the
-// copy then holds, and writes that over the file; a copy left as it was is
-// no write at all. A path that is not a regular file is the writer's to
-// refuse, so it is given the file itself.
+// the file itself. Inside one it runs on a private copy outside the checkout,
+// registers what the copy then holds, and writes that over the file, its mode
+// kept; a copy left as it was is no write at all. A path that is not a
+// regular file is the writer's to refuse, so it is given the file itself.
 func writeNative[R any](writes *nativeWrites, path string, apply func(string) (R, error)) (R, error) {
 	info, err := os.Lstat(path)
 	if writes == nil || err != nil || !info.Mode().IsRegular() {
@@ -64,9 +67,7 @@ func writeNative[R any](writes *nativeWrites, path string, apply func(string) (R
 	if err != nil {
 		return apply(path)
 	}
-	// Beside the file, so the copy the writer has already made durable is
-	// renamed over it rather than written a second time.
-	staging, err := os.MkdirTemp(filepath.Dir(path), nativeWriteStagingPattern)
+	staging, err := os.MkdirTemp("", nativeWriteStagingPattern)
 	if err != nil {
 		return apply(path)
 	}
@@ -88,7 +89,7 @@ func writeNative[R any](writes *nativeWrites, path string, apply func(string) (R
 		return result, nil
 	}
 	writes.registrar.RegisterNativeWrite(writes.ctx, path, written, info.Mode())
-	return result, os.Rename(staged, path)
+	return result, fsx.WriteFileAtomic(path, written, info.Mode().Perm())
 }
 
 // stagedWriteError is a writer's error about the private copy, told about

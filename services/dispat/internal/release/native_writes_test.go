@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,13 +34,16 @@ func (r *recordingRegistrar) EndNativeStep(context.Context) {}
 var errStagedWriter = errors.New("refused")
 
 // TestNativeWriteRegistersItsBytesBeforeWritingThem: inside a registered
-// native step a writer runs on a private copy, the bytes the copy then holds
-// are registered while the file still holds its old ones, and only then
-// written over the file, mode kept. A writer that changes nothing registers
-// nothing, and one that fails leaves the file alone with an error about the
-// file itself. Outside a registered step the writer runs on the file.
+// native step a writer runs on a private copy under the file's name outside
+// the file's folder, the bytes the copy then holds are registered while the
+// file still holds its old ones, and only then written over the file, mode
+// kept, leaving nothing else in its folder. A writer that changes nothing
+// registers nothing, and one that fails leaves the file alone with an error
+// about the file itself. Outside a registered step the writer runs on the
+// file.
 func TestNativeWriteRegistersItsBytesBeforeWritingThem(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "package.json")
+	folder := t.TempDir()
+	path := filepath.Join(folder, "package.json")
 	require.NoError(t, os.WriteFile(path, []byte("old"), 0o755))
 	registrar := &recordingRegistrar{}
 	writes := &nativeWrites{ctx: t.Context(), registrar: registrar}
@@ -52,6 +56,10 @@ func TestNativeWriteRegistersItsBytesBeforeWritingThem(t *testing.T) {
 	staged, err := writeNative(writes, path, rewrite("new"))
 	require.NoError(t, err)
 	assert.NotEqual(t, path, staged, "the writer runs on a copy")
+	assert.Equal(t, filepath.Base(path), filepath.Base(staged), "the copy keeps the file's name")
+	relative, err := filepath.Rel(folder, staged)
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(relative, ".."), "the copy is outside the file's folder: %s", staged)
 	_, err = writeNative(writes, path, rewrite("new"))
 	require.NoError(t, err)
 	_, err = writeNative(writes, path, func(target string) (string, error) {
@@ -68,6 +76,9 @@ func TestNativeWriteRegistersItsBytesBeforeWritingThem(t *testing.T) {
 	info, err := os.Stat(path)
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o755), info.Mode().Perm(), "the file keeps its mode")
+	entries, err := os.ReadDir(folder)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "nothing but the file is left in its folder")
 
 	target, err := writeNative(nil, path, rewrite("direct"))
 	require.NoError(t, err)
