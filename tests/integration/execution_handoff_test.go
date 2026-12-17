@@ -66,6 +66,14 @@ const (
 	executionHandoffEndMark     = "handoff-end"
 )
 
+// executionFrameOrderConsumers are the consumers of `core` in
+// TestExecutionFirstNodeVersionsFramesReadyTogetherInPlanOrder, in plan order.
+var executionFrameOrderConsumers = []string{"api", "cli", "ui", "web"}
+
+// executionFrameOrderVersionedMessage is the line the first node logs when
+// one package's version frame ends.
+const executionFrameOrderVersionedMessage = "version succeeded"
+
 // executionHandoffChain is the chain of the fixture: each package consumes
 // the one before it, and the one in the middle runs on the first node.
 var executionHandoffChain = []string{"core", "api", "web"}
@@ -235,4 +243,47 @@ func skipWithoutNanosecondDate(t *testing.T) {
 		strings.Trim(strings.TrimSpace(string(out)), "0123456789") != "" {
 		t.Skip("this date(1) prints no nanoseconds, which the scenario's times are read from")
 	}
+}
+
+// TestExecutionFirstNodeVersionsFramesReadyTogetherInPlanOrder: four
+// consumers of `core` become ready to be versioned together, when `core` is
+// recorded, on a first node of capacity one. The first node starts its own
+// version frames no faster than its capacity and in the order they became
+// ready, which among frames ready together is the plan's, so `api`, `cli`,
+// `ui` and `web` are versioned in that order instead of in the order their
+// waits for the slot happen to end.
+func TestExecutionFirstNodeVersionsFramesReadyTogetherInPlanOrder(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	names := append([]string{"core"}, executionFrameOrderConsumers...)
+	cfg := libsConfig(executionRecordingScript, len(names))
+	cfg.RunOnly = placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator)
+	for _, name := range executionFrameOrderConsumers {
+		cfg.Dependencies = append(cfg.Dependencies, models.DependencyConfig{Consumer: name, Provider: "core"})
+	}
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv, Concurrency: models.Int(1),
+		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	seedIndependentPackages(repo, names)
+	repo.WriteConfigModel(cfg)
+	repo.Commit("chore: let four consumers wait for core")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.Concurrency = models.Int(1)
+	}), 0)
+
+	res := rig.repo.CommandEnv(rig.env(), "release", "--return-endpoint", rig.returnURL,
+		"--distribution-mode", "compilation")
+
+	worker.stop(t)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	var versioned []string
+	for _, event := range executionEvents(res) {
+		if event.Str("message") == executionFrameOrderVersionedMessage && event.Package() != "core" {
+			versioned = append(versioned, event.Package())
+		}
+	}
+	assert.Equal(t, executionFrameOrderConsumers, versioned, "the consumers are versioned in plan order")
+	assert.Len(t, repo.TagList(), len(names), "every package released: %v", repo.TagList())
 }

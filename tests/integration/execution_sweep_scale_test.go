@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,13 +52,103 @@ const (
 	// before every feed read.
 	executionSweepScaleListingPerTaskBound = 45
 	executionSweepScaleTraceFile           = "coordinator-git-trace.json"
+	// executionMaintenancePackages is the size of the sweep whose fetches
+	// TestExecutionRunSweepPacesFetchMaintenancePerRepository counts.
+	executionMaintenancePackages = 12
+	// executionMaintenancePaceSeconds is how often one repository's fetches
+	// may run Git's automatic maintenance in one dispat process.
+	executionMaintenancePaceSeconds = 60
+	executionMaintenanceFetchVerb   = "fetch"
+	executionMaintenanceVerb        = "maintenance"
+	executionGitTraceChildSeparator = "/"
+	// executionLargeDocumentEnvBytes is the size of a static environment
+	// value every task of TestExecutionRunSweepCarriesTaskDocumentsAboveTheReplyCeiling
+	// carries: its documents then pass the 64 KiB reply ceiling, while the
+	// run's signed manifest bound (8 MiB by default) still holds them.
+	executionLargeDocumentEnvBytes = 80 * 1024
+	executionLargeDocumentPackages = 3
+	executionLargeDocumentEnvName  = "LARGE_TASK_VALUE"
+	executionLargeDocumentEnvByte  = "x"
+	// executionLargeDocumentRunBound is the hard limit of that sweep: it
+	// takes about two seconds, and a first node that refuses its own large
+	// documents builds nothing and waits.
+	executionLargeDocumentRunBound = 60 * time.Second
 )
+
+// executionGitTraceProcess is one Git process of a trace2 event file: the
+// repository it ran in (its -C option) and its subcommand.
+type executionGitTraceProcess struct {
+	dir  string
+	verb string
+}
+
+// parseExecutionGitTraceProcess reads the repository and the subcommand from
+// a Git process's argv, past the -c and -C options.
+func parseExecutionGitTraceProcess(argv []string) executionGitTraceProcess {
+	var process executionGitTraceProcess
+	for index := 1; index < len(argv); index++ {
+		switch argv[index] {
+		case "-c":
+			index++
+		case "-C":
+			index++
+			if index < len(argv) {
+				process.dir = argv[index]
+			}
+		default:
+			process.verb = argv[index]
+			return process
+		}
+	}
+	return process
+}
+
+// countFirstNodeFetchMaintenance reads a trace2 event file and counts, per
+// repository the first node fetched into, its fetches and how many of them
+// started Git's automatic maintenance as a child.
+func countFirstNodeFetchMaintenance(t *testing.T, trace string) (fetches, maintained map[string]int) {
+	t.Helper()
+	data, err := os.ReadFile(trace)
+	require.NoError(t, err)
+	processes := map[string]executionGitTraceProcess{}
+	children := map[string]executionGitTraceProcess{}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var event struct {
+			Event string   `json:"event"`
+			SID   string   `json:"sid"`
+			Argv  []string `json:"argv"`
+		}
+		if json.Unmarshal([]byte(line), &event) != nil || event.Event != "start" {
+			continue
+		}
+		if strings.Contains(event.SID, executionGitTraceChildSeparator) {
+			children[event.SID] = parseExecutionGitTraceProcess(event.Argv)
+			continue
+		}
+		processes[event.SID] = parseExecutionGitTraceProcess(event.Argv)
+	}
+	fetches, maintained = map[string]int{}, map[string]int{}
+	for _, process := range processes {
+		if process.verb == executionMaintenanceFetchVerb {
+			fetches[process.dir]++
+		}
+	}
+	for sid, child := range children {
+		parent, isKnown := processes[sid[:strings.LastIndex(sid, executionGitTraceChildSeparator)]]
+		if isKnown && parent.verb == executionMaintenanceFetchVerb && child.verb == executionMaintenanceVerb {
+			maintained[parent.dir]++
+		}
+	}
+	return fetches, maintained
+}
 
 type executionSweepScaleMeasure struct {
 	tasks          int
 	seconds        float64
 	gitPerTask     float64
 	listingPerTask float64
+	// trace is the first node's trace2 event file.
+	trace string
 }
 
 // countFirstNodeGit reads a trace2 event file and counts the Git processes
@@ -124,7 +215,8 @@ func measureExecutionSweepScale(t *testing.T, packages int) executionSweepScaleM
 	require.Len(t, rig.nodesByPackage(), packages, "every package ran once on a node")
 	processes, listings := countFirstNodeGit(t, trace)
 	return executionSweepScaleMeasure{tasks: packages, seconds: elapsed,
-		gitPerTask: float64(processes) / float64(packages), listingPerTask: float64(listings) / float64(packages)}
+		gitPerTask: float64(processes) / float64(packages), listingPerTask: float64(listings) / float64(packages),
+		trace: trace}
 }
 
 // TestExecutionRunSweepCostPerTaskStaysFlat: a sweep of 96 zero-length
@@ -145,4 +237,69 @@ func TestExecutionRunSweepCostPerTaskStaysFlat(t *testing.T) {
 	require.LessOrEqual(t, large.listingPerTask, float64(executionSweepScaleListingPerTaskBound))
 	require.LessOrEqual(t, large.gitPerTask, small.gitPerTask*executionSweepScaleGrowthRatio)
 	require.LessOrEqual(t, large.listingPerTask, small.listingPerTask*executionSweepScaleGrowthRatio)
+}
+
+// TestExecutionRunSweepPacesFetchMaintenancePerRepository: the first node of a
+// sweep fetches into the same repositories many times. Git's automatic
+// maintenance stays attached to a fetch but runs at most once per repository
+// and minute in one process, so while the sweep lasts less than a minute no
+// repository the first node fetched into has more than one fetch that
+// started `git maintenance run`.
+func TestExecutionRunSweepPacesFetchMaintenancePerRepository(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the distributed durable node-slot backend is not available on Windows")
+	}
+	measure := measureExecutionSweepScale(t, executionMaintenancePackages)
+	require.Less(t, measure.seconds, float64(executionMaintenancePaceSeconds), "the sweep fits in one pace interval")
+	fetches, maintained := countFirstNodeFetchMaintenance(t, measure.trace)
+	t.Logf("fetches %v maintained %v", fetches, maintained)
+	repeated := 0
+	for dir, count := range fetches {
+		if count > 1 {
+			repeated++
+		}
+		require.LessOrEqual(t, maintained[dir], 1, "%s: %d fetches", dir, count)
+	}
+	require.Positive(t, repeated, "the first node fetched into a repository more than once: %v", fetches)
+	require.NotEmpty(t, maintained, "a first fetch keeps the automatic maintenance: %v", fetches)
+}
+
+// TestExecutionRunSweepCarriesTaskDocumentsAboveTheReplyCeiling: every task
+// of a compilation sweep carries an 80 KiB static environment value, so each
+// task's prepared carrier and assignment are larger than the 64 KiB reply
+// ceiling. The first node reads them back under the manifest bound the run
+// signed, as it wrote them: every task runs on the node with the whole value
+// and the sweep succeeds.
+func TestExecutionRunSweepCarriesTaskDocumentsAboveTheReplyCeiling(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the distributed durable node-slot backend is not available on Windows")
+	}
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	value := strings.Repeat(executionLargeDocumentEnvByte, executionLargeDocumentEnvBytes)
+	cfg := libsConfig(echoBuild, executionLargeDocumentPackages)
+	cfg.Env = map[string]string{executionLargeDocumentEnvName: value}
+	cfg.Scripts["tests"] = models.Script{`[ "${#` + executionLargeDocumentEnvName + `}" -eq ` +
+		strconv.Itoa(executionLargeDocumentEnvBytes) + ` ] && ` + executionRecordingScript}
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	executionSweepPinnedToWorkers(&cfg)
+	names := packageNames(executionLargeDocumentPackages, executionSweepScalePackagePrefix)
+	seedIndependentPackages(repo, names)
+	repo.WriteConfigModel(cfg)
+	repo.Commit("chore: give every task a large environment")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
+
+	res := rig.repo.StartReleaseEnv(rig.env(), "run", "tests", "--since", "all", "--distribution-mode",
+		"compilation", "--return-endpoint", rig.returnURL).WaitFor(executionLargeDocumentRunBound)
+
+	worker.stop(t)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	nodes := rig.nodesByPackage()
+	require.Len(t, nodes, executionLargeDocumentPackages, "every task ran with the whole value: %v", nodes)
+	for _, name := range names {
+		require.Equal(t, executionNode, nodes[name], "%s ran on the node", name)
+	}
 }

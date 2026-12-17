@@ -14,6 +14,7 @@ package integration
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,7 +45,15 @@ const (
 	executionFirstPickupProposalsPerTask = 5
 	executionClaimPath                   = "/dispat/choreography/v1/claim"
 	executionFirstPickupMark             = "pickup-start"
+	// executionLongestPathChainHead heads the chain of three tasks in
+	// TestExecutionNodeProposesTheTaskWithTheMostWorkBehindItFirst; its name
+	// sorts after the two tasks nothing waits for.
+	executionLongestPathChainHead = "z0"
 )
+
+// executionLongestPathPackages are the sweep's packages: two that nothing
+// waits for, then a chain z0 <- z1 <- z2.
+var executionLongestPathPackages = []string{"a0", "a1", executionLongestPathChainHead, "z1", "z2"}
 
 // TestExecutionFirstPickupDoesNotWalkTheFrontier: with sixteen zero-length
 // tasks on two one-slot workers, the first task command starts within
@@ -138,4 +147,49 @@ func executionClaimProposals(res harness.RunResult) (int, int) {
 		}
 	}
 	return before, total
+}
+
+// TestExecutionNodeProposesTheTaskWithTheMostWorkBehindItFirst: an
+// interpretation sweep signs no preparation event, so the one one-slot worker
+// chooses among three tasks that are ready at once: `a0` and `a1`, which
+// nothing waits for, and `z0`, which two tasks wait for in a chain. It
+// proposes and claims `z0` first, although both other packages sort before
+// it, and every task is claimed with one proposal.
+func TestExecutionNodeProposesTheTaskWithTheMostWorkBehindItFirst(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	cfg := libsConfig(echoBuild, len(executionLongestPathPackages))
+	cfg.Scripts["tests"] = models.Script{executionRecordingScript}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "z1", Provider: executionLongestPathChainHead},
+		{Consumer: "z2", Provider: "z1"}}
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	executionSweepPinnedToWorkers(&cfg)
+	for _, name := range executionLongestPathPackages {
+		repo.SeedPackage("packages", name)
+	}
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("feat(a0,a1,z0,z1,z2): bootstrap two free tasks and a chain")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.Concurrency = models.Int(1)
+	}), 0)
+
+	res := rig.sweep(nil, "--distribution-mode", "interpretation")
+
+	reply := worker.stop(t)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnode:\n%s", res.Stdout, res.Stderr, reply.Stdout)
+	claims := interpretationWorkerClaims(t, rig.mailbox)
+	require.Len(t, claims, len(executionLongestPathPackages), "%+v", claims)
+	order := make([]string, 0, len(claims))
+	for _, claim := range claims {
+		order = append(order, claim.Task)
+	}
+	t.Logf("claim order: %v", order)
+	assert.Equal(t, executionLongestPathChainHead+":run", order[0], "the chain's head is claimed first: %v", order)
+	assert.Equal(t, len(executionLongestPathPackages),
+		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage), "each task is proposed once")
 }

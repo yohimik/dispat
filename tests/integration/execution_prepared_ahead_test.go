@@ -8,10 +8,14 @@ package integration
 // being refused while its preparation event is signed.
 
 import (
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/models"
@@ -26,6 +30,22 @@ const (
 	executionPreparedAheadReleaseCount = 3
 	executionPreparedAheadFailScript   = `[ "$DISPAT_PACKAGE" != core ]`
 	executionPreparedAheadMessage      = "a ready task's inputs were prepared before its first proposal"
+	executionPreparationStartedMessage = "the first node prepares ready tasks ahead once no native writer can " +
+		"still write what they read"
+	executionPreparationHeldField = "heldByWriters"
+	// executionPreparedAheadIncludedPattern is a commit.include pattern, which
+	// the ahead preparation takes to name the whole repository.
+	executionPreparedAheadIncludedPattern = "*.lock"
+	// executionPreparedAheadIncludedFolder is a commit.include folder that
+	// holds no package's folder.
+	executionPreparedAheadIncludedFolder = "shared"
+	// executionPreparedAheadGateCount is the tasks of the gated sweep, and
+	// executionPreparedAheadGatedTask the one behind the gate.
+	executionPreparedAheadGateCount    = 3
+	executionPreparedAheadGatedTask    = "app:run"
+	executionPreparedAheadGateWait     = 30 * time.Second
+	executionPreparedAheadGatePoll     = 50 * time.Millisecond
+	executionPreparedAheadGateFileMode = 0o600
 )
 
 // executionPreparedAheadRun runs a compilation sweep of independent tasks on
@@ -99,16 +119,13 @@ func TestExecutionPreparedAheadClaimsEachTaskWithOneProposal(t *testing.T) {
 	})
 }
 
-// TestExecutionPreparedAheadPreparesIndependentReleaseBuilds: in a compilation
-// release of independent packages whose builds run on one one-slot worker,
-// the orchestrator prepares every build before the worker first proposes it,
-// although the other packages' versions, publications and records, which
-// write only their own folders, are still to run; so every build is claimed
-// with one proposal.
-func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
-	}
+// executionPreparedAheadRelease runs a compilation release of independent
+// packages whose builds run on one one-slot worker, with adjust applied to the
+// configuration first, and returns the release, the worker's output and the
+// signed ledger counts.
+func executionPreparedAheadRelease(t *testing.T, adjust func(*models.File)) (harness.RunResult, harness.RunResult,
+	map[string]int) {
+	t.Helper()
 	names := packageNames(executionPreparedAheadReleaseCount, "lib")
 	repo := harness.New(t)
 	mailbox := executionMailbox(t)
@@ -118,6 +135,9 @@ func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
 	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
 		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
 		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	if adjust != nil {
+		adjust(&cfg)
+	}
 	seedIndependentPackages(repo, names)
 	repo.WriteFile(".gitignore", "/coverage/\n")
 	repo.WriteConfigModel(cfg)
@@ -133,13 +153,151 @@ func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
 	reply := worker.stop(t)
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	require.Len(t, rig.repo.TagList(), executionPreparedAheadReleaseCount, "every package released")
+	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
+	return res, reply, counts
+}
+
+// TestExecutionPreparedAheadPreparesIndependentReleaseBuilds: in a compilation
+// release of independent packages whose builds run on one one-slot worker,
+// the orchestrator prepares every build before the worker first proposes it,
+// although the other packages' versions, publications and records, which
+// write only their own folders, are still to run; so every build is claimed
+// with one proposal.
+func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	res, reply, counts := executionPreparedAheadRelease(t, nil)
 	require.Equal(t, executionPreparedAheadReleaseCount,
 		strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage), "every build is prepared ahead")
-	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
 	require.Equal(t, executionPreparedAheadReleaseCount,
 		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage),
 		"the worker proposes each build once: %+v", counts)
 	require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
+}
+
+// executionPreparedAheadHeldBuilds is how many tasks the first node's start
+// line says native writers hold back from ahead preparation.
+func executionPreparedAheadHeldBuilds(t *testing.T, res harness.RunResult) int {
+	t.Helper()
+	started, ok := executionLine(res, executionPreparationStartedMessage)
+	require.True(t, ok, "the first node logs how it prepares ready tasks\nstdout:\n%s", res.Stdout)
+	held, ok := started[executionPreparationHeldField].(float64)
+	require.True(t, ok, "%+v", started)
+	return int(held)
+}
+
+// TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths: a build's
+// inputs are also compared over the commit.include paths. In a compilation
+// release of independent packages, an included pattern is taken to name the
+// whole repository, which the other packages' version, publication and record
+// steps write: builds are held back, at least one build is not prepared ahead
+// and the worker's first proposal of it is refused while it is prepared. An
+// included folder beside the packages holds no build back: every build is
+// prepared ahead and proposed once.
+func TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	cases := []struct {
+		name    string
+		include string
+		isHeld  bool
+	}{
+		{name: "a pattern", include: executionPreparedAheadIncludedPattern, isHeld: true},
+		{name: "a folder beside the packages", include: executionPreparedAheadIncludedFolder, isHeld: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, reply, counts := executionPreparedAheadRelease(t, func(cfg *models.File) {
+				cfg.Commit = &models.CommitConfig{Include: []string{tc.include}}
+			})
+			prepared := strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage)
+			proposals := strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage)
+			held := executionPreparedAheadHeldBuilds(t, res)
+			t.Logf("held %d, prepared ahead %d, proposals %d, ledger %+v", held, prepared, proposals, counts)
+			if !tc.isHeld {
+				require.Zero(t, held, "no build is held back")
+				require.Equal(t, executionPreparedAheadReleaseCount, prepared, "every build is prepared ahead")
+				require.Equal(t, executionPreparedAheadReleaseCount, proposals, "the worker proposes each build once")
+				return
+			}
+			require.NotZero(t, held, "builds are held back by the other packages' steps")
+			require.Less(t, prepared, executionPreparedAheadReleaseCount, "a held build is not prepared ahead")
+			require.Greater(t, proposals, executionPreparedAheadReleaseCount,
+				"the first proposal of a build that was not prepared ahead is refused")
+		})
+	}
+}
+
+// executionPreparedAheadTaskPrepared reports whether the first node's output
+// says it prepared task ahead.
+func executionPreparedAheadTaskPrepared(started *harness.Proc, task string) bool {
+	stdout, stderr := started.CapturedOutput()
+	for _, event := range executionEvents(harness.RunResult{Stdout: stdout, Stderr: stderr}) {
+		if event.Str("message") == executionPreparedAheadMessage && event.Str("task") == task {
+			return true
+		}
+	}
+	return false
+}
+
+// TestExecutionPreparedAheadReachesAConsumerPastAPackageWithoutTheScript: in
+// a compilation sweep, `mid` has no script of the swept name, so it is a gate
+// with no task of its own between `core` and `app`. The one one-slot worker
+// runs `core`, then `solo`, which waits until the test releases it. While
+// `solo` runs, `core`'s end makes `app` ready through the gate, and the first
+// node prepares it before the worker could propose it: the worker proposes
+// each of its three tasks once.
+func TestExecutionPreparedAheadReachesAConsumerPastAPackageWithoutTheScript(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	release := filepath.Join(t.TempDir(), "solo-may-end")
+	cfg := libsConfig(echoBuild, executionPreparedAheadGateCount)
+	cfg.LogLevel = "debug"
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"libs": {Path: models.PathList{"packages/libs"}, Flow: buildPublish(),
+			Scripts: map[string]models.Script{"tests": {executionRecordingScript + ` && { [ "$DISPAT_PACKAGE" != solo ] || { ` +
+				lockLossWait("[ -f "+harness.ShQuote(release)+" ]") + "; }; }"}}},
+		"gates": {Path: models.PathList{"packages/gates"}, Flow: buildPublish()},
+	}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "mid", Provider: "core"}, {Consumer: "app", Provider: "mid"}}
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	executionSweepPinnedToWorkers(&cfg)
+	for _, name := range []string{"core", "app", "solo"} {
+		repo.SeedPackage("packages/libs", name)
+	}
+	repo.SeedPackage("packages/gates", "mid")
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("feat(core,mid,app,solo): bootstrap a chain through a gate")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	node := executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.Concurrency = models.Int(1)
+	})
+	node.LogLevel = "debug"
+	worker := rig.startWorker(node, 0)
+
+	started := rig.repo.StartReleaseEnv(rig.env(), "run", "tests", "--since", "all",
+		"--return-endpoint", rig.returnURL, "--distribution-mode", "compilation")
+	isPreparedWhileBusy := assert.Eventually(t, func() bool {
+		return executionPreparedAheadTaskPrepared(started, executionPreparedAheadGatedTask)
+	}, executionPreparedAheadGateWait, executionPreparedAheadGatePoll, "app is prepared while solo still runs")
+	require.NoError(t, os.WriteFile(release, nil, executionPreparedAheadGateFileMode))
+	res := started.Wait()
+
+	reply := worker.stop(t)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	require.True(t, isPreparedWhileBusy)
+	require.Equal(t, map[string]string{"core": executionNode, "app": executionNode, "solo": executionNode},
+		rig.nodesByPackage(), "mid has nothing to run")
+	require.Equal(t, executionPreparedAheadGateCount,
+		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage), "the worker proposes each task once")
 }
 
 // TestExecutionPreparedAheadSignsNothingForATaskThatNeverBecomesReady: when a

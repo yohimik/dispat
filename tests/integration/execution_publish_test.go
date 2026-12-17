@@ -792,3 +792,97 @@ func TestExecutionFailedPackageInputsAreNotCheckedAgain(t *testing.T) {
 	_, err = os.Stat(settled)
 	require.NoError(t, err, "b's failure hook ran")
 }
+
+// skippedInputsFirstNodeCapacity is the first node's slots in
+// TestExecutionSkippedPackageInputsAreNotCheckedAgain: one for p's
+// publication frame, whose gate waits for b's skip hook, one for f's, whose
+// gate fails, and one for b's skip hook.
+const skippedInputsFirstNodeCapacity = 3
+
+// executionBlockedCode is the warning a package skipped behind a failed
+// provider carries.
+const executionBlockedCode = "W194"
+
+// TestExecutionSkippedPackageInputsAreNotCheckedAgain: `b` releases only
+// because it picks up `f`'s version, so `f`'s failure would withhold it: its
+// version frame runs over `f`'s planned version and its build is accepted; `f`'s
+// beforePublish gate then fails, so `b` is skipped with W194 and its skip
+// hook writes into a file of its own folder. `z` has a fix of its own and
+// picks up `p`'s version, and `p`'s gate waits for `b`'s skip hook, so `z`'s
+// version frame runs after `b` was skipped. `b`'s folder is among the inputs
+// of `b`'s accepted build, but nothing of this run uses that build any more,
+// so the check after `z`'s version frame neither reports `b` nor stops the
+// run: `p` and `z` are tagged, and the run exits 1 for `f`'s failure alone.
+func TestExecutionSkippedPackageInputsAreNotCheckedAgain(t *testing.T) {
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	settled := filepath.Join(t.TempDir(), "b-settled")
+	own := filepath.Join("packages", "apps", "b", "own.txt")
+	cfg := harness.BaseFile(4, 4)
+	cfg.Scripts = map[string]models.Script{
+		"build": {executionRecordingScript},
+		"gate": {`if [ "$DISPAT_PACKAGE" = f ]; then ` +
+			lockLossWait(`grep -q ' b ' "$`+executionBuildLogEnv+`"`) + `; exit 1; fi`,
+			lockLossWait("[ -f " + harness.ShQuote(settled) + " ]")},
+		"skipped": {`[ "$DISPAT_PACKAGE" != b ] || { printf 'hooked\n' >> own.txt && ` +
+			"printf 'settled\\n' > " + harness.ShQuote(settled) + "; }"},
+		"publish": {"echo publishing"},
+	}
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"core": {Path: models.PathList{"packages/core"}, IsBuildWaitingPublish: models.StageRelationOf(false),
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, BeforePublish: []string{"gate"},
+				Publish: []string{"publish"}}},
+		"apps": {Path: models.PathList{"packages/apps"},
+			AutoVersion: &models.AutoVersionConfig{Match: []string{"workspace:*"}},
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, Publish: []string{"publish"},
+				OnSkip: []string{"skipped"}}},
+	}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "z", Provider: "p"}, {Consumer: "b", Provider: "f"}}
+	cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyBoth}
+	cfg.Execution = &models.ExecutionConfig{
+		SecretEnv:   executionSecretEnv,
+		Concurrency: models.Int(skippedInputsFirstNodeCapacity),
+		Workers:     []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts:    &models.ExecutionTimeoutsConfig{Preflight: 30},
+	}
+	repo.WriteConfigModel(cfg)
+	repo.WriteFile("packages/core/p/package.json", `{"name": "@acme/p", "version": "1.0.0"}`)
+	repo.WriteFile("packages/core/f/package.json", `{"name": "@acme/f", "version": "1.0.0"}`)
+	repo.WriteFile("packages/apps/z/package.json",
+		`{"name": "@acme/z", "version": "1.0.0", "dependencies": {"@acme/p": "workspace:*"}}`)
+	repo.WriteFile("packages/apps/b/package.json",
+		`{"name": "@acme/b", "version": "1.0.0", "dependencies": {"@acme/f": "workspace:*"}}`)
+	repo.WriteFile(own, "own\n")
+	repo.Commit("chore: lay out the workspace")
+	for _, name := range []string{"p", "f", "z", "b"} {
+		tagExecutionBaseline(repo, name, executionPrepareBaseline)
+	}
+	repo.WriteFile("packages/apps/z/own.txt", "own\n")
+	repo.Commit("fix(z): a change of its own")
+	repo.WriteFile("packages/core/f/change.txt", "change\n")
+	repo.Commit("feat(f)^: b releases only for its provider")
+	repo.WriteFile("packages/core/p/change.txt", "change\n")
+	repo.Commit("feat(p)^: z follows its provider")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := rig.startWorkers([]string{executionNode}, 2)
+
+	res := rig.release()
+
+	stopAll(t, workers)
+	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	events := executionEvents(res)
+	assert.True(t, harness.IsCodePresentForPackage(events, executionBlockedCode, "b"),
+		"b is skipped behind its failed provider\nstdout:\n%s", res.Stdout)
+	assert.False(t, harness.IsCodePresent(events, executionIntegrityCode),
+		"a skipped package's inputs are not checked again\nstdout:\n%s", res.Stdout)
+	assert.NotContains(t, res.Stdout, "publication is withheld")
+	for _, tag := range []string{"p@1.1.0", "z@1.0.1"} {
+		assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+	}
+	assert.Equal(t, 0, repo.TagCount("b@1.0.1")+repo.TagCount("f@1.1.0"), "tags: %v", repo.TagList())
+	written, err := os.ReadFile(repo.Path(own))
+	require.NoError(t, err)
+	assert.Equal(t, "own\nhooked\n", string(written), "b's skip hook wrote into its folder")
+	_, err = os.Stat(settled)
+	require.NoError(t, err, "b's skip hook ran")
+}

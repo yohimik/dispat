@@ -46,6 +46,13 @@ const (
 	heldCapacityAdmissionSeconds = 3
 	heldCapacityNoClaimKind      = "no-claim-expired"
 	heldCapacityDrainKind        = "member-draining"
+	// heldCapacityUnsentVerify is the advice of the warning a recovered node
+	// logs when it cannot reach the first node of a run that admitted it as
+	// another member.
+	heldCapacityUnsentVerify = "the node's state folder, capacity or platform changed since the run admitted it, " +
+		"as after its node-state folder was removed; this node could not leave the run as that member, so the run " +
+		"waits for it until it is interrupted"
+	heldCapacityLaterLabel = "late"
 )
 
 // heldCapacityRig is one single-package release whose build runs on the
@@ -256,4 +263,51 @@ func TestExecutionRecoveredNodeLetsTheWaitingReleaseEnd(t *testing.T) {
 	require.Equal(t, executionNode, waited.nodesByPackage()["core"])
 	require.Equal(t, 1, strings.Count(node, heldCapacityOtherMember),
 		"the node says once that it left the waiting release:\n%s", node)
+}
+
+// TestExecutionRecoveredNodeWarnsOnceWhenTheWaitingReleaseIsGone: a release
+// waits for a node whose slot a killed run still holds, and that release is
+// then killed itself, so its run never ends and its first node no longer
+// answers. The node is killed and recovered as the guide's second recovery
+// says. It cannot leave the abandoned run as the member that run admitted,
+// says so once with the advice that the run waits for it, and still serves a
+// new release from another repository on the same coordination repository,
+// which publishes.
+func TestExecutionRecoveredNodeWarnsOnceWhenTheWaitingReleaseIsGone(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	held := heldCapacityRig(t, true)
+	first := held.startWorker(executionWorkerConfig(held.mailbox), heldCapacityWorkerIdle)
+	heldCapacityKill(t, held, first)
+	require.NoError(t, os.RemoveAll(held.mailbox), "the held run's coordination repository is gone")
+
+	waited := heldCapacityRig(t, false)
+	restarted := startWorkerOver(t, waited, first.stateDir)
+	waiting := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL)
+	heldCapacityWarningLine(t, restarted)
+	waiting.Signal(syscall.SIGKILL)
+	_ = waiting.Wait()
+	restarted.proc.Signal(syscall.SIGKILL)
+	_ = restarted.proc.Wait()
+
+	removeNodeSlots(t, first.stateDir, executionNode)
+	later := newExecutionRepositoryOn(t, waited.mailbox, heldCapacityLaterLabel)
+	recovered := startWorkerOver(t, later, first.stateDir)
+	res := later.repo.StartReleaseEnv(later.env(), "release", "--return-endpoint", later.returnURL).
+		WaitFor(heldCapacityReleaseWait)
+	after := stopAll(t, []*executionWorker{recovered})[0]
+	node := after.Stdout + after.Stderr
+
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnode:\n%s", res.Stdout, res.Stderr, node)
+	require.Equal(t, []string{heldCapacityLaterLabel + "@0.1.0"}, later.repo.TagList())
+	require.Equal(t, executionNode, later.nodesByPackage()[heldCapacityLaterLabel])
+	require.Zero(t, waited.repo.TagCount("core@"), "the killed release published nothing: %v", waited.repo.TagList())
+	var warnings []harness.Event
+	for _, event := range executionEvents(after) {
+		if event.Str("message") == heldCapacityOtherMember {
+			warnings = append(warnings, event)
+		}
+	}
+	require.Len(t, warnings, 1, "the node says once that it could not leave the abandoned run:\n%s", node)
+	require.Equal(t, heldCapacityUnsentVerify, warnings[0].Str(heldCapacityVerifyField))
+	require.NotContains(t, node, heldCapacityUnserved, "no poll failed on the abandoned run's notice")
 }
