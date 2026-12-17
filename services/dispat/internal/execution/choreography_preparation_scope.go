@@ -19,10 +19,24 @@ const (
 
 // ChoreographyFolder is one folder of one repository, as a slash path from
 // the repository's root. An empty Path is the whole repository and an empty
-// Repository is every repository.
+// Repository is every repository. Except names folders inside Path that a
+// read leaves out: a writer that writes only inside one of them does not
+// write what the read covers.
 type ChoreographyFolder struct {
 	Repository string
 	Path       string
+	Except     []string
+}
+
+// isExcepted reports whether a written path lies in a folder the read leaves
+// out.
+func (f ChoreographyFolder) isExcepted(path string) bool {
+	for _, except := range f.Except {
+		if path == except || strings.HasPrefix(path, except+choreographyFolderSeparator) {
+			return true
+		}
+	}
+	return false
 }
 
 // choreographyEverywhere is the scope of a task or writer nobody could
@@ -83,7 +97,7 @@ func (w *choreographyWriterFolders) seal() {
 }
 
 // collectMeeting adds to meeting every writer that may write a path the read
-// folder holds or a folder that holds it.
+// folder holds, outside the folders it leaves out, or a folder that holds it.
 func (w *choreographyWriterFolders) collectMeeting(read ChoreographyFolder, meeting map[string]bool) {
 	for _, writer := range w.everywhere {
 		meeting[writer] = true
@@ -99,7 +113,11 @@ func (w *choreographyWriterFolders) collectMeeting(read ChoreographyFolder, meet
 		return
 	}
 	if read.Path == choreographyWholeRepository {
-		repository.collectAll(meeting)
+		for _, path := range repository.paths {
+			if !read.isExcepted(path) {
+				repository.collectAt(path, meeting)
+			}
+		}
 		return
 	}
 	repository.collectAt(choreographyWholeRepository, meeting)
@@ -114,7 +132,9 @@ func (w *choreographyWriterFolders) collectMeeting(read ChoreographyFolder, meet
 	inside := read.Path + choreographyFolderSeparator
 	for index := sort.SearchStrings(repository.paths, inside); index < len(repository.paths) &&
 		strings.HasPrefix(repository.paths[index], inside); index++ {
-		repository.collectAt(repository.paths[index], meeting)
+		if !read.isExcepted(repository.paths[index]) {
+			repository.collectAt(repository.paths[index], meeting)
+		}
 	}
 }
 

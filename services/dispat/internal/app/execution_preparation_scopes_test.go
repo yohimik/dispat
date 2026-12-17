@@ -18,9 +18,10 @@ import (
 
 // The first node's ahead preparation compares what a task reads with what a
 // native writer writes: a build reads the folders its package's relevance
-// check compares and the shared includes; a version, sign, publication or
-// record task writes its package's folder; a writer that runs other commands
-// is left unanswered and so writes everything.
+// check compares and the shared includes, each less the folders of the
+// packages it was not built from; a version, sign, publication or record task
+// writes its package's folder; a writer that runs other commands is left
+// unanswered and so writes everything.
 func TestPreparationScopesNameWhatABuildReadsAndANativeWriterWrites(t *testing.T) {
 	root := t.TempDir()
 	release := func(name string) *plan.Release {
@@ -54,8 +55,19 @@ func TestPreparationScopesNameWhatABuildReadsAndANativeWriterWrites(t *testing.T
 	scopes = a.newRelevantInputs(pl, nil, &execution.Coordinator{GraphRootOID: "signed-root"}).newPreparationScopes()
 	reads, ok = scopes.ResolveReadFolders(execution.ChoreographyTaskSpec{Package: "ui", Kind: execution.KindBuild})
 	require.True(t, ok)
-	require.Contains(t, reads, execution.ChoreographyFolder{Repository: root},
-		"a pattern include reads the whole repository")
+	require.Contains(t, reads, execution.ChoreographyFolder{Repository: root, Except: []string{"packages/api"}},
+		"a pattern include reads the whole repository but the folders of packages ui was not built from")
 	_, ok = scopes.ResolveReadFolders(execution.ChoreographyTaskSpec{Package: "unplanned", Kind: execution.KindBuild})
 	require.False(t, ok, "a package the plan does not hold reads everything")
+
+	a.cfg.Commit.Include = []string{"packages", "packages/api", "packages/api/generated.json"}
+	scopes = a.newRelevantInputs(pl, nil, &execution.Coordinator{GraphRootOID: "signed-root"}).newPreparationScopes()
+	reads, ok = scopes.ResolveReadFolders(execution.ChoreographyTaskSpec{Package: "ui", Kind: execution.KindBuild})
+	require.True(t, ok)
+	require.ElementsMatch(t, []execution.ChoreographyFolder{
+		{Repository: root, Path: "packages/core"}, {Repository: root, Path: "packages/ui"},
+		{Repository: root, Path: "packages", Except: []string{"packages/api"}},
+		{Repository: root, Path: "packages/api/generated.json"}}, reads,
+		"an include holding package folders leaves the irrelevant ones out, one that is such a folder reads "+
+			"nothing, and one naming a file inside it reads that file")
 }

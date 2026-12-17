@@ -443,7 +443,8 @@ checkout and signs a preparation event. It does so as soon as the task is ready,
 admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task waits for an
 unfinished first-node-only step that it does not precede only when that step can write a folder the task's inputs
 are compared over: its package's folder, the folders of the providers its build reads and of its version group, and
-the `commit.include` paths. dispat takes a version, sign, publish or record step to write its own package's folder
+the `commit.include` paths, each less the folders of other packages inside it. dispat takes a version, sign, publish
+or record step to write its own package's folder
 and nothing else; a lock-file step, a `beforeAll` hook and any other stage placed on the orchestrator may write
 anywhere and hold back every task that does not precede them. In a release, a package's build is therefore prepared
 while other packages are still being versioned, published and recorded.

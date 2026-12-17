@@ -39,6 +39,9 @@ const (
 	// executionPreparedAheadIncludedFolder is a commit.include folder that
 	// holds no package's folder.
 	executionPreparedAheadIncludedFolder = "shared"
+	// executionPreparedAheadIncludedFile is a commit.include file inside
+	// another package's folder.
+	executionPreparedAheadIncludedFile = "packages/lib1/generated.lock"
 	// executionPreparedAheadGateCount is the tasks of the gated sweep, and
 	// executionPreparedAheadGatedTask the one behind the gate.
 	executionPreparedAheadGateCount    = 3
@@ -190,13 +193,15 @@ func executionPreparedAheadHeldBuilds(t *testing.T, res harness.RunResult) int {
 }
 
 // TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths: a build's
-// inputs are also compared over the commit.include paths. In a compilation
-// release of independent packages, an included pattern is taken to name the
-// whole repository, which the other packages' version, publication and record
-// steps write: the first node's start line counts builds held back from ahead
-// preparation, and every package is still released. An included folder
-// beside the packages holds no build back: every build is prepared ahead and
-// proposed once.
+// inputs are also compared over the commit.include paths, less the folders
+// of the packages it was not built from (§28.6). In a compilation release of
+// independent packages, an included file inside another package's folder is
+// written by that package's version, publication and record steps: the first
+// node's start line counts builds held back from ahead preparation, and every
+// package is still released. An included pattern, taken to name the whole
+// repository, and an included folder beside the packages hold no build back,
+// since the other packages' steps write only their own folders: every build
+// is prepared ahead and proposed once.
 func TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
@@ -206,7 +211,8 @@ func TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths(t *testing.T) {
 		include string
 		isHeld  bool
 	}{
-		{name: "a pattern", include: executionPreparedAheadIncludedPattern, isHeld: true},
+		{name: "a file inside another package's folder", include: executionPreparedAheadIncludedFile, isHeld: true},
+		{name: "a pattern", include: executionPreparedAheadIncludedPattern, isHeld: false},
 		{name: "a folder beside the packages", include: executionPreparedAheadIncludedFolder, isHeld: false},
 	}
 	for _, tc := range cases {

@@ -94,12 +94,14 @@ func (s readyPreparationScopes) ResolveWriteFolders(spec ChoreographyTaskSpec) (
 
 // A task is not prepared ahead while a native writer that it does not
 // precede can still write a folder its inputs are compared over; a writer of
-// other folders, or one the task precedes, does not hold it back, and once
-// the writer is terminal nothing does.
+// other folders, of a folder its read leaves out, or one the task precedes,
+// does not hold it back, and once the writer is terminal nothing does.
 func TestReadyPreparationWaitsOnlyForAWriterOfAFolderItReads(t *testing.T) {
 	const repository, folder = "repo", "packages/app"
+	leftOut := []string{"packages/application"}
 	for _, tc := range []struct {
 		name        string
+		reads       []ChoreographyFolder
 		writes      []ChoreographyFolder
 		isUnknown   bool
 		isFollowing bool
@@ -113,6 +115,21 @@ func TestReadyPreparationWaitsOnlyForAWriterOfAFolderItReads(t *testing.T) {
 		{name: "writer of another package's folder", writes: []ChoreographyFolder{{Repository: repository, Path: "packages/application"}}},
 		{name: "writer of the same folder in another repository", writes: []ChoreographyFolder{{Repository: "other", Path: folder}}},
 		{name: "writer the task precedes", isUnknown: true, isFollowing: true},
+		{name: "writer of a folder its read leaves out",
+			reads:  []ChoreographyFolder{{Repository: repository, Path: "packages", Except: leftOut}},
+			writes: []ChoreographyFolder{{Repository: repository, Path: "packages/application"}}},
+		{name: "writer inside a folder its read leaves out",
+			reads:  []ChoreographyFolder{{Repository: repository, Path: "packages", Except: leftOut}},
+			writes: []ChoreographyFolder{{Repository: repository, Path: "packages/application/dist"}}},
+		{name: "writer of the rest of a folder whose read leaves one out", isHeld: true,
+			reads:  []ChoreographyFolder{{Repository: repository, Path: "packages", Except: leftOut}},
+			writes: []ChoreographyFolder{{Repository: repository, Path: "packages/shared"}}},
+		{name: "writer of a folder a whole-repository read leaves out",
+			reads:  []ChoreographyFolder{{Repository: repository, Except: leftOut}},
+			writes: []ChoreographyFolder{{Repository: repository, Path: "packages/application"}}},
+		{name: "writer of the root under a whole-repository read leaving a folder out", isHeld: true,
+			reads:  []ChoreographyFolder{{Repository: repository, Except: leftOut}},
+			writes: []ChoreographyFolder{{Repository: repository}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newFrameReadyCASTestFixture(t)
@@ -124,8 +141,12 @@ func TestReadyPreparationWaitsOnlyForAWriterOfAFolderItReads(t *testing.T) {
 			if tc.isFollowing {
 				broker.tasks[task].children = append(broker.tasks[task].children, readyPreparationWriterTask)
 			}
+			reads := tc.reads
+			if reads == nil {
+				reads = []ChoreographyFolder{{Repository: repository, Path: folder}}
+			}
 			scopes := readyPreparationScopes{
-				reads:  map[string][]ChoreographyFolder{task: {{Repository: repository, Path: folder}}},
+				reads:  map[string][]ChoreographyFolder{task: reads},
 				writes: map[string][]ChoreographyFolder{}}
 			if !tc.isUnknown {
 				scopes.writes[readyPreparationWriterTask] = tc.writes
