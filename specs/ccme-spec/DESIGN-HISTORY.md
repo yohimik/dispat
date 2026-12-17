@@ -1590,7 +1590,8 @@ split the group. Sections 28.3 and 28.6 state the rule, and vectors 19f and 19g 
 write by C's version frame during A's command is reported where A's command overlapped another, so the same legitimate
 write failed a run or passed it depending on scheduling. Under the rule it is C's own in every revalidation, whether or
 not A's command overlapped another; a write into C's folder by anything else is still reported. The engine's
-revalidation after an overlapped command does not apply the rule yet, an open engine change.
+revalidation after an overlapped command did not apply the rule then; the engine's next round made it do so, and the
+entry below replaces the captures that rule rested on.
 
 The optional WolframScript checks split the span-lane check into six parts, each well within the time bound under
 Mathics, and pruned the enumeration to test the gating and an unrecorded slot before placing records; they add a case
@@ -1598,3 +1599,43 @@ where spans open before the commands and the bar on spans, not on commands, deci
 its revalidation whose span ends where it leaves. The section 19.3 model gains a set of owed pairs, so a propagation
 depth can be stated, and pins the picked-up version at three packages with depth and over an optional edge at four.
 Two `\[Equivalent]` operators became `Equivalent`, which Mathics parses.
+
+## 2026-12-17: Trusted folder writes by registration, and what a revalidation compares in a command's folder
+
+The rule of the entry above recognised the run's own writes of a package folder from two captures of the folder, one
+as the writer found it and one as it left it. Checkers A and C showed that a write by anything else that lands while
+such a writer runs, on one of its paths or another, is then taken for the writer's and reported by nothing, for the
+restoration, the group member's frame and the publication command alike; that a revalidation between the writer's
+write and its closing capture reports the legitimate write; that reading a running command's folder as it was when the
+command started misreports a build that read the folder after the command wrote; and that a revalidation after a
+command left the folders of overlapping publications out, so a write there after their commands ended went unseen.
+Holding the folder exclusively while a trusted writer runs would close the first two, at the cost of ordering every
+restoration and frame against the owner's commands, which the overlap of commands exists to avoid; it was not taken.
+
+A restoration and a frame's native step know what they will write before they write it, so section 28.3 now has them
+register each path and the content they will leave there, an absent file included, before their first write. A check
+takes a path for theirs only where it holds what was registered, or, while the registration is open, what was expected
+before it; any other content is foreign whenever it landed, and a foreign write the writer then overwrote leaves
+nothing to report. What a frame's scripts write is not registered, so a group member whose version frame runs scripts
+withholds a sibling built from its folder again, as before the engine's round 4. A publication command is a script, so
+section 28.6 keeps attributing to it what changes in its package's folder from its revalidation before the command to
+the end of the command, and states that a write landing there meanwhile, by another command or anything else, is not
+detected. Outside that window the folder is compared: a revalidation takes the paths the command changed, or every path
+where its build read the folder after the command's revalidation, for the command's until it ends and then expects what
+the command left; the revalidation after a command compares the folders of the publications that overlapped it by the
+same rule rather than leaving them out, and it compares the files records write as well, since no record lands between
+a command's two revalidations, so the reason for leaving them out of the first does not arise there. A model of one
+folder of two paths, read at any moment, with a command, a frame and a restoration in turn, one foreign write anywhere
+and a check at every moment after the read, gives exactly the persisting foreign writes under these rules on 856 time
+lines, and misreports under captures, under the folder read as at the command's start and with the folder left out
+after the command; the optional WolframScript checks gained that model.
+
+Vector 19f states that `docs`'s build
+reads `ui`'s build under the `build` relation and consumes no version of `ui`, which is why it needs no rebuild when
+`ui` fails, as vector 80b's consumer needs none. A publication that leaves its hold without a command frees its
+recording capacity and the lane as well as its slot. The optional WolframScript checks pin the picked-up version's
+two remaining conditions: the provider must be planned, and the plan comes from the owed pairs, not from reachability.
+
+The engine changes this entry asks for are its next round's: registrations for restorations and native frame steps in
+place of captures, the command window in every revalidation, including the folders of overlapping publications after a
+command, and record files compared after a command.

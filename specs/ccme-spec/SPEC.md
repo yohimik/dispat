@@ -4910,20 +4910,20 @@ holds or waits for the lane, and a shared holder that has not yet revalidated do
 span runs from its shared grant, or its downgrade, to the end of its command, and two spans that were held at the
 same time overlap. A publication that leaves its shared hold without running its command, because its revalidation
 withheld it or it failed, was cancelled or was stopped before the command, ends its span there, waits for nothing
-more and frees its slot where it holds one. Its command starts once no other holder's revalidation is in progress; a
-waiting writer does not hold back the command of a publication that already holds the lane shared, only new shared
-holds. When its command ends, the publication leaves its shared hold and, in the same step, waits for the lane
-exclusively: to revalidate where its span overlapped another, else to record. Waiting writers are granted the lane in
-the order revalidations, records, preparations, and in arrival order within each, so a revalidation runs after every
-overlapping span has ended and before any record, hook or preparation; a publication that has revalidated lets every
-other waiting revalidation go first, then records, and its records and hooks after the command run under that exclusive
-hold. A shared holder waits on nothing but other holders' revalidations, which wait on nothing, its own command and,
-under slot last, a slot, which only a task that a node has claimed or runs holds; a waiting writer waits only for shared
-holders to end their spans and for writers ahead of it, each of which waits only for the same and, once granted the
-lane, on no other task; so re-taking the lane for the revalidation and for `rec_p` forms no wait cycle, under either
-slot discipline. Under this protocol a publication with a preparing write overlaps no other publication that has one.
-Its builds can run meanwhile (§28.6), and so can its other stages, since §28.6 serializes only the writes of publication
-and the records.
+more and frees everything it holds: its slot, its recording capacity where it has one, and the lane. Its command starts
+once no other holder's revalidation is in progress; a waiting writer does not hold back the command of a publication
+that already holds the lane shared, only new shared holds. When its command ends, the publication leaves its shared hold
+and, in the same step, waits for the lane exclusively: to revalidate where its span overlapped another, else to record.
+Waiting writers are granted the lane in the order revalidations, records, preparations, and in arrival order within
+each, so a revalidation runs after every overlapping span has ended and before any record, hook or preparation; a
+publication that has revalidated lets every other waiting revalidation go first, then records, and its records and hooks
+after the command run under that exclusive hold. A shared holder waits on nothing but other holders' revalidations,
+which wait on nothing, its own command and, under slot last, a slot, which only a task that a node has claimed or runs
+holds; a waiting writer waits only for shared holders to end their spans and for writers ahead of it, each of which
+waits only for the same and, once granted the lane, on no other task; so re-taking the lane for the revalidation and for
+`rec_p` forms no wait cycle, under either slot discipline. Under this protocol a publication with a preparing write
+overlaps no other publication that has one. Its builds can run meanwhile (§28.6), and so can its other stages, since
+§28.6 serializes only the writes of publication and the records.
 
 *The compiled plan.* The plan of the dispat theorem is the union over the planned packages of their package graphs with
 the cross-package edges, and its `R` holds the publications and the records. For a realisable configuration whose
@@ -10775,14 +10775,19 @@ publication's own revalidation before its command (§27.2, §28.6). A record fol
 and is not withheld for such a write, the reported publication's own record included.
 The invalidation event binds the old
 and new prepared state OIDs and affected tasks; replay applies it before any later readiness or publication
-decision. Unrelated native writes do not invalidate a Result. Nor does a write by one of the run's own writers of a
-package folder, where nothing else wrote the folder: the package's publication command (§28.6), the restoration of the
-folder of a package that failed or was blocked, and the sign or version frame of a member of a version group. Such a
-write supersedes no accepted Result of another package and withholds no dependent effect. The orchestrator captures
-the folder as each such writer finds it and as it leaves it, and a path the writer changed counts as unchanged for a
-Result whose build read it as the first of consecutive such writers of the folder found it and that now holds what
-the last of them left, with nothing written there between one writer and the next. A change by any other writer,
-before, between or after them, still supersedes.
+decision. Unrelated native writes do not invalidate a Result. Nor does a registered write of the run's own writer of a
+package's folder: the restoration of the folder of a package that failed or was blocked, and the native step of a sign
+or version frame of a member of a version group in that member's own folder. Before its first write such a writer
+registers with the orchestrator each path it will write and the content it will leave there, an absent file included:
+a restoration the paths it takes back and the contents it restores, a frame's native step the files it writes and
+their bytes. What a frame's scripts write is not registered. For a Result whose build read the folder, a path counts
+as unchanged where it holds what the build read or, once a registered writer has written it after that read, what
+that writer registered; while a registration is open, the path may hold either the content expected before it or the
+registered one. Any other content is a change by something else and supersedes, wherever and whenever it landed,
+while a registered writer ran included; a change that a registered writer then overwrote leaves nothing to supersede.
+The registration is the writer's own statement of its writes, not two captures of the folder around them, which would
+take for the writer's whatever else landed in the folder meanwhile. A package's publication command, a script that
+registers nothing, is §28.6's.
 
 A claim proposal is bound to the ledger position its proposer read, its expected ledger epoch. Every signed ledger
 event names one task, the run's membership or the run itself. The dependencies of a claim of task t by node n are:
@@ -11291,16 +11296,22 @@ command of the owner, in every case. An implementation MAY let the publication c
 the run's publish budget where two conditions hold. First, no write that belongs to publication falls between a
 command's own revalidation and the end of that command. This guarantees only that no such write changes a package's
 inputs while its command runs; it does not keep an arbitrary command out of other packages' files, and the engine
-trusts a command to write only its own package. Second, the package's relevant inputs outside its own folder and
-outside the folders of the publications that overlapped it are revalidated after its command, and a change there is an
-`io-integrity` failure. A package's relevant inputs are the folders, held by the owner, of the packages in its
-`relevantPackages` set of §27.2, without the files their own records write, and the shared files outside every package
-folder that its build captured (§28.5). The revalidation before a command compares them with what the package's build
-read, and the revalidation after the command with what that first revalidation read. The files a record writes, a
-changelog among them, are left out because a provider's record writes them after its consumers' builds read its
-folder, so they would withhold every consumer of a provider published earlier in the run. A revalidation before a
-command that runs while another publication's command runs reads that command's package folder as it was when the
-command started: what the command writes there is its own, and a change made there before it started is still seen.
+trusts a command to write only its own package. Second, the package's relevant inputs are revalidated after its
+command, and a change there that no rule below attributes to the run's own writer of a folder is an `io-integrity`
+failure. A package's relevant inputs are the folders, held by the owner, of the packages in its `relevantPackages` set
+of §27.2, and the shared files outside every package folder that its build captured (§28.5). The revalidation before a
+command compares them with what the package's build read, leaving out the files the packages' own records write, a
+changelog among them: a provider's record writes them after its consumers' builds read its folder, so they would
+withhold every consumer of a provider published earlier in the run. The revalidation after the command compares them,
+those files included, with what that first revalidation read, since no record lands between the two. A publication
+command is a script and registers nothing, so the changes a package's folder undergoes from that package's
+revalidation before its command to the end of the command are taken for the command's: a revalidation of another
+package, before its own command or after it, takes a path of that folder for the command's while the command runs
+where the path differs from what the command's revalidation read, and takes every path of it so where its own build
+read the folder after that revalidation; once the command has ended, it expects those paths to hold what the command
+left, and every other path what it expected before. A write that anything else, another command included, makes in a
+package's folder while that package's command runs is therefore not detected; one made there before that command's
+revalidation or after the command ended is.
 A publication's span begins once no write that belongs to publication will come before its command: at or before its
 revalidation before the command where it has no such write, and where it has one, once that revalidation, which
 follows its last such write, is done (in a lane, at its shared grant, or at its downgrade after the revalidation under
@@ -11312,7 +11323,8 @@ owner's next write that belongs to publication, its own record included; where s
 for their revalidations, all of them run before any of those writes. While it waits, no new span of the owner begins;
 the command of a publication whose span has already begun may start, since that publication overlaps it. So it sees a
 stray write by another overlapping command however late it lands, and no write that belongs to publication and no
-command that does not overlap it; a write one command makes inside another overlapping package's folder is not detected.
+command that does not overlap it; a write one command makes inside another package's folder while that package's own
+command runs is not detected (above).
 Where a publication takes its budget slot before its span begins, a slot that an ended command frees is therefore not
 refilled until every span that overlapped it has ended (§13.11). An implementation that instead bars the commands,
 rather than the spans, while a revalidation waits can leave a publication that has revalidated and the revalidation it
@@ -11320,21 +11332,22 @@ overlaps waiting on each other. Writes that do not belong to publication are not
 revalidations: a version frame's manifest write, the restoration of a blocked package's folder (§19.2a) and a stage that
 writes the shared checkout can land while a command runs or between a revalidation and its command. A revalidation
 reports such a write only where it changes that package's relevant inputs, and the run then fails closed, also where the
-write was legitimate. Three writes are no change to another package's relevant inputs, wherever they land, and no
-revalidation reports them: a publication command's write inside its own package's folder, the restoration of the folder
-of a package that failed or was blocked (§19.2a), which takes back what the run wrote there, and the write of the sign
-or version frame of a member of a version group inside its own folder, which nothing orders before its siblings' builds.
-Each is recognised by the rule of §28.3, so a write into the same folder by anything else is still reported (vectors 19f
-and 19g). The publication so reported stays published and recorded: under §19.3 it counts as published and blocks no
-consumer, the run fails at its end while publications the write does not affect still run, and `publish.onFailure` does
-not apply, since no publication failed; and a later publication of another package whose relevant inputs the write
-changed is withheld by its revalidation before its command (§27.2, §28.3). The first condition is normative for the
-installation of admitted output sets as for every other such write; the lane of §13.11 *Records and capacity*, with its
-downgrade, is one protocol that meets it. A fleet keeps the serialization of §27.2. Isolated builds within that owner
-MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level hooks, native
-recording, hooks that observe a completed publication, failure hooks, and restoration of a package's working tree after
-failure execute under the orchestrator. Hooks that bracket a delegated build-side stage execute with that stage under
-choreographer task authority.
+write was legitimate. No revalidation reports the writes that the rule above or the rule of §28.3 attributes to the
+run's own writer of a package's folder: a publication command's in its own package's folder, and the registered writes
+of the restoration of the folder of a package that failed or was blocked (§19.2a), which takes back what the run wrote
+there, and of the native step of a sign or version frame of a member of a version group in its own folder, which
+nothing orders before its siblings' builds. A write by anything else into such a folder is reported where it lands
+outside that package's command, while a restoration or a frame runs included, unless a registered writer then
+overwrote it (vectors 19f and 19g). The publication so reported stays published and recorded: under §19.3 it counts as
+published and blocks no consumer, the run fails at its end while publications the write does not affect still run, and
+`publish.onFailure` does not apply, since no publication failed; and a later publication of another package whose
+relevant inputs the write changed is withheld by its revalidation before its command (§27.2, §28.3). The first condition
+is normative for the installation of admitted output sets as for every other such write; the lane of §13.11 *Records and
+capacity*, with its downgrade, is one protocol that meets it. A fleet keeps the serialization of §27.2. Isolated builds
+within that owner MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level
+hooks, native recording, hooks that observe a completed publication, failure hooks, and restoration of a package's
+working tree after failure execute under the orchestrator. Hooks that bracket a delegated build-side stage execute with
+that stage under choreographer task authority.
 
 The orchestrator MUST retain and verify lock ownership while it dispatches work and publishes. Claims, assignments
 and results bind to its ownership generation; stale state cannot authorize publication or native recording.
@@ -11520,22 +11533,26 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     A, 2 for B and 1 for C, records of 1 and a publish budget of 2, C's span waits for A's revalidation and then for
     A's and B's records, so C's command starts at 4 and the three end at 6, under either slot discipline.
 
-    **19f.** `docs` consumes `ui` over `optionalDependencies` and `ui` consumes `core`, the plan from
-    `feat(core)^^: x`, `docs`'s version frame reading nothing of `ui` and its build reading `ui`'s folder while that
-    folder holds `ui`'s version edit. `ui` fails before its command and the run restores its folder (§19.2a). `docs`
-    keeps `core`'s contribution (vector 79), and neither its revalidations nor the check before its publication
-    report the restoration: `docs` publishes, naming `ui`'s published version, on one machine and with its build on
-    a choreographer alike. A write into `ui`'s folder by anything else, after `docs`'s build read it and before or
-    after the restoration, is still reported, naming only that write. An implementation that withholds `docs` for
-    the restoration alone fails conformance.
+    **19f.** `docs` consumes `ui` over `optionalDependencies` under the `build` relation and `ui` consumes `core`,
+    the plan from `feat(core)^^: x`. `docs`'s build reads what `ui`'s build left in `ui`'s folder, `ui`'s manifest
+    with its version edit among the inputs it captured, but neither `docs`'s version frame nor its build consumes a
+    version of `ui` (§19.2a), as vector 80b's consumer reads `core`'s build. `ui` fails before its command and the
+    run restores its folder (§19.2a). `docs` keeps `core`'s contribution (vector 79), and neither its revalidations
+    nor the check before its publication report the restoration's registered writes: `docs` publishes, naming
+    `ui`'s published version (§19.5), on one machine and with its build on a choreographer alike. A write into
+    `ui`'s folder by anything else after `docs`'s build read it is still reported, naming only that write, one that
+    lands while the restoration runs included, unless the restoration then overwrote it. An implementation that
+    withholds `docs` for the restoration alone, or takes such a write for the restoration's, fails conformance.
 
     **19g.** A fixed version group of `a` and `b` in one repository, each reading the other's folder. `a` has a fix
     of its own and picks up a provider `p`'s version, so its version frame waits for `p`'s record (§19.2a), while
     `b` builds, and may publish, first. `a`'s frame then writes `a`'s folder after `b`'s build read it. Neither
     `b`'s revalidations nor the check that follows `a`'s frame report that write, whether or not `b`'s command
     overlapped another's, and both publish at the group's version. A write into `a`'s folder by anything else after
-    `b`'s build read it is reported. An implementation that withholds `b`, or fails `a`'s frame, for the frame's own
-    write fails conformance.
+    `b`'s build read it is reported, one that lands while `a`'s frame runs included, unless the frame's native step
+    then overwrote it; so is a file that a script of `a`'s frame writes there, since only the native step registers
+    its writes. An implementation that withholds `b`, or fails `a`'s frame, for the native step's registered writes,
+    or takes another write for the frame's, fails conformance.
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.
