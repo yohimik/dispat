@@ -350,16 +350,25 @@ func TestClaimBindingAnotherNodesRefusalIsNoDependency(t *testing.T) {
 }
 
 // TestClaimBindingAdmitsNothingAfterLockLoss: a first node that lost its
-// lock admits no claim bound to an earlier position.
+// lock makes no new decision: a proposal bound to an earlier position that
+// would pass validation, and one it would refuse in writing, get no signed
+// answer, though a signed run's rule says such a proposal is admitted. A
+// decision written before the loss is still answered from the ledger.
 func TestClaimBindingAdmitsNothingAfterLockLoss(t *testing.T) {
 	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 2)
 	first := f.proposal(t, claimBindingPeerA, "a")
 	second := f.proposal(t, claimBindingPeerB, "b")
 	require.True(t, f.accept(t, first).Accepted)
+	busy := f.proposal(t, claimBindingPeerB, "a")
+	before := f.head(t)
 	lost := errors.New("lock lost")
 	f.persist.opts.VerifyFirst = func(context.Context) error { return lost }
 	_, err := f.broker.AcceptClaim(t.Context(), second)
 	require.ErrorIs(t, err, lost)
+	_, err = f.broker.AcceptClaim(t.Context(), busy)
+	require.ErrorIs(t, err, lost, "no written refusal either")
+	require.True(t, f.accept(t, first).Accepted, "the receipt of a claim written before the loss")
+	require.Equal(t, before, f.head(t))
 	require.Equal(t, 1, f.broker.used["build"])
 }
 

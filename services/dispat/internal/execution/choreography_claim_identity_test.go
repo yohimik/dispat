@@ -121,3 +121,23 @@ func TestClaimBindingRefusesAReusedProposalIDWithoutASignedAnswer(t *testing.T) 
 	}
 	require.Equal(t, before, f.head(t))
 }
+
+// TestClaimBindingReaderRejectsAClaimUnderAReusedProposalID: a ledger reader
+// rejects a claim under a proposal ID that an earlier claim or refusal event
+// of the task binds with another digest. The broker gives such a proposal no
+// signed answer; the persistence below it writes the claim when handed one.
+func TestClaimBindingReaderRejectsAClaimUnderAReusedProposalID(t *testing.T) {
+	f := newClaimBindingFixture(t, ChoreographyDependencyScopedProtocolVersion, 1)
+	require.True(t, f.accept(t, f.proposal(t, claimBindingPeerA, "a")).Accepted)
+	refused := f.proposal(t, claimBindingPeerB, "b")
+	require.Equal(t, ChoreographyRefusalCapacity, f.accept(t, refused).RefusalReason)
+	reused := f.proposal(t, claimBindingPeerB, "b")
+	reused.ProposalID = refused.ProposalID
+	reused.resolvedBindings = &ChoreographyTaskBindings{}
+	_, err := f.persist.PersistClaim(t.Context(), reused)
+	require.NoError(t, err)
+	reader, err := NewGitChoreographyPersist(f.persist.opts)
+	require.NoError(t, err)
+	_, err = reader.LedgerHead(t.Context())
+	require.ErrorContains(t, err, choreographyClaimReplayReusedProposalIDError)
+}

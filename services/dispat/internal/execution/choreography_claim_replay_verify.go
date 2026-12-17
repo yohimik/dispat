@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	choreographyClaimReplayIdentityError        = "execution: accepted claim differs from signed node, lease or complete graph identity"
-	choreographyClaimReplayRefusedProposalError = "execution: accepted claim is of a proposal an earlier ledger refusal binds"
+	choreographyClaimReplayIdentityError         = "execution: accepted claim differs from signed node, lease or complete graph identity"
+	choreographyClaimReplayRefusedProposalError  = "execution: accepted claim is of a proposal an earlier ledger refusal binds"
+	choreographyClaimReplayReusedProposalIDError = "execution: accepted claim reuses a proposal ID an earlier claim or refusal of the task binds"
 )
 
 func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
@@ -40,6 +41,16 @@ func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
 		// A refusal is no dependency, so the binding test alone would accept
 		// a claim of the very proposal an earlier event refused.
 		return fmt.Errorf(choreographyClaimReplayRefusedProposalError)
+	}
+	// A proposal ID names one proposal: a claim under an ID that an earlier
+	// claim or refusal of the task binds with another digest is no claim the
+	// broker writes, which answers such a proposal without a signature.
+	for _, index := range g.taskEvents[event.Task] {
+		prior := g.events[index]
+		if (prior.Kind == ChoreographyClaimAccepted || prior.Kind == ChoreographyClaimRefused) &&
+			prior.ProposalID == claim.ProposalID && prior.ProposalDigest != digest {
+			return fmt.Errorf(choreographyClaimReplayReusedProposalIDError)
+		}
 	}
 	if claim.validate() != nil || claim.ChoreographyRunBinding != g.opts.Binding ||
 		claim.GraphRootOID != g.opts.GraphRootOID || !g.isReplayedClaimBindingValidLocked(claim, priorLedgerOID) ||
