@@ -665,7 +665,8 @@ func TestExecutionRunSweepUnderRunOnlyWorkerWithoutLinksIsRefused(t *testing.T) 
 // TestExecutionRunSweepFailuresAreThePackagesOwn: a sweep task that fails,
 // on a worker or on the orchestrator, fails its package the way a failing
 // script always has: the sweep exits 1, the dependents are skipped, and the
-// summary reports the failed computation where it happened.
+// summary reports the failed computation where it happened, and no line
+// about the package carries a code.
 func TestExecutionRunSweepFailuresAreThePackagesOwn(t *testing.T) {
 	for name, tc := range map[string]struct {
 		runOnly string
@@ -696,6 +697,11 @@ func TestExecutionRunSweepFailuresAreThePackagesOwn(t *testing.T) {
 			assert.Equal(t, "failed", outcomes["core"].Str("computation"))
 			assert.Equal(t, tc.worker, outcomes["core"].Str("worker"))
 			assert.Equal(t, tc.isHere, outcomes["core"]["here"])
+			for _, event := range executionEvents(res) {
+				if event.Package() == "core" {
+					assert.Empty(t, event.Str("code"), "a failing script carries no code wherever it ran: %v", event)
+				}
+			}
 			stopAll(t, []*executionWorker{worker})
 		})
 	}

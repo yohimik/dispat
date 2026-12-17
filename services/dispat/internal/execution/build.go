@@ -43,6 +43,9 @@ const (
 	buildRevertStageName                      = "revert"
 	buildMissingPackageRepositoryError        = "the package's input closure does not name the repository %q it belongs to"
 	buildOutputAdmissionRejected              = true
+	nodeScriptFailedErrorFormat               = "the node %s reported that a command of the %s frame failed%s"
+	nodeScriptExitStatusFormat                = ": exit status %d"
+	nodeScriptFailedLogText                   = "the node reported a failed script; the package fails as it would here"
 )
 
 // Dispatch is what a coordinator needs of the run before it places any work:
@@ -752,12 +755,42 @@ func (c *Coordinator) readReportedOutcome(task string, attempt int, outcome rele
 			Str("category", CategoryTransportCleanup).
 			Msg("the task wrote tracked files outside what it declared, and they are not admitted")
 	}
+	if isScriptFailure(result) {
+		c.Log.Debug().Str("run", c.Run).Str("task", task).Str("worker", result.Node).Int("attempt", attempt).
+			Str("part", result.FailedPart).Int("exit", result.Exit).Msg(nodeScriptFailedLogText)
+		return outcome, fmt.Errorf(nodeScriptFailedErrorFormat, result.Node, result.Kind,
+			formatScriptExitStatus(result.Exit))
+	}
 	if result.Status != StatusSucceeded {
 		return outcome, c.refuseTask(task, result.Node, attempt, fmt.Errorf(
 			"the node reported the %s frame as %s%s%s",
 			result.Kind, result.Status, formatFailedPart(result), formatExitStatus(result.Exit)))
 	}
 	return outcome, nil
+}
+
+// isScriptFailure reports whether a node reports that a command or hook of
+// the frame failed. That is the package's own failure, which a frame run here
+// reports with no profile code (§19.3), not a fault of the data the frame was
+// given or produced (§28.9 io-integrity): the node ran what it was given.
+func isScriptFailure(result Result) bool {
+	if result.Status != StatusFailed {
+		return false
+	}
+	switch result.FailedPart {
+	case release.PartBefore, release.PartCommands, release.PartAfter:
+		return true
+	}
+	return false
+}
+
+// formatScriptExitStatus is the exit status of the failed command in the words
+// a frame run here reports it in, and nothing where the node reported none.
+func formatScriptExitStatus(exit int) string {
+	if exit == 0 {
+		return ""
+	}
+	return fmt.Sprintf(nodeScriptExitStatusFormat, exit)
 }
 
 // formatExitStatus names the exit status a node reported for the command that

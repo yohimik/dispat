@@ -951,6 +951,11 @@ authority, data integrity and cleanup problems.
 Existing record and lock diagnostics keep their codes and use the `native-recording-or-lock` category:
 `E220`, `E221` and `E222` for a tag or a record, and `E335` and `E336` for a lock.
 
+A hook or script that fails on a worker is the package's own failure, as it is on one machine: the package fails at
+its stage with no distributed code, and the message names the node and the command's exit status, such as
+`the node build-a reported that a command of the build frame failed: exit status 4`. A frame that failed at its
+inputs, at its outputs or at its deadline keeps `E227`.
+
 [Diagnostic codes](./reference/plan-errors.md#distributed-execution-diagnostics) gives the recovery for each one.
 
 ## What to watch for

@@ -579,7 +579,9 @@ func TestExecutionWorkerTaskRefusesNestedRelease(t *testing.T) {
 // TestExecutionRemoteBuildFailureFailsThePackageLocally: a node reporting a
 // failure fails that package here, at its build stage, with the outcome script
 // running on the orchestrator, while the node stays healthy enough to take
-// every other task of the same run.
+// every other task of the same run. A script that failed on the node is the
+// package's own failure, as it is on one machine: no line about the package
+// carries a code, and the failure names the script's exit status.
 func TestExecutionRemoteBuildFailureFailsThePackageLocally(t *testing.T) {
 	for name, adjust := range map[string]func(*models.SpaceFlowConfig){
 		"a hook before the stage": func(flow *models.SpaceFlowConfig) {
@@ -610,8 +612,14 @@ func TestExecutionRemoteBuildFailureFailsThePackageLocally(t *testing.T) {
 				"the package failed at its build stage\nstdout:\n%s", res.Stdout)
 			assert.Equal(t, "orchestrator", executionProbeValue(t, rig, "onfail", "ui"),
 				"the outcome script ran here, never on the node")
-			assert.Contains(t, res.Stdout, "(exit 4)",
+			assert.Contains(t, executionFailedErrors(res)["ui"], "failed: exit status 4",
 				"the run names the exit status of the command that failed on the node\nstdout:\n%s", res.Stdout)
+			for _, event := range executionEvents(res) {
+				if event.Package() == "ui" {
+					assert.Empty(t, event.Str("code"),
+						"a script that failed on the node is the package's own failure, as it is here: %v", event)
+				}
+			}
 			placed := rig.nodesByPackage()
 			assert.Equal(t, executionNode, placed["docs"], "an unrelated package still built: %v", rig.runs())
 			assert.Equal(t, executionNode, placed["app"],
@@ -626,6 +634,18 @@ func TestExecutionRemoteBuildFailureFailsThePackageLocally(t *testing.T) {
 // executionOnFailScript records that the outcome script ran and where.
 const executionOnFailScript = `printf '%s %s %s\n' probe-onfail "$DISPAT_PACKAGE" ` +
 	`"${DISPAT_EXECUTION_NODE:-orchestrator}" >> "$DISPAT_IT_EXECUTION_LOG"`
+
+// executionFailedErrors is the error each failed package's summary line
+// gives, by package.
+func executionFailedErrors(res harness.RunResult) map[string]string {
+	failed := make(map[string]string)
+	for _, event := range executionEvents(res) {
+		if event.Str("message") == "summary" && event.Str("status") == "failed" {
+			failed[event.Package()] = event.Str("error")
+		}
+	}
+	return failed
+}
 
 // executionFailedStages is the stage each failed package failed at, read off
 // the run's own summary lines.
