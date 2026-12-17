@@ -819,7 +819,12 @@ requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shap
    4. Three packages with depth, section 19.3's example: core 1 <- ui 2 <-
    theme 3, feat(core)^^ owes ui and theme, feat(ui) at the default depth 0
    owes nobody, and core fails: ui publishes for its own change and theme
-   proceeds on ui's new version, which the reading without it blocks. *)
+   proceeds on ui's new version, which the reading without it blocks. The
+   picked-up version is a planned provider's: with 3 consuming 1 and 2, 1
+   the only change and failed, 2 has no new version and 3 is blocked. The
+   plan comes from the owed pairs, not from reachability: ui consuming core
+   with core's change at depth 0 owes ui nothing, so core's failure leaves
+   ui out of the plan and blocks nothing. *)
 requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 and rows 91 and 100 of section 15",
   Module[{fixture = Function[docsKind, {{1, 2, releaseBlockingKind}, {1, 3, releaseBlockingKind},
       {1, 4, releaseBlockingKind}, {3, 5, docsKind}, {3, 6, releaseBlockingKind}}]},
@@ -844,7 +849,10 @@ requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 
       releaseKindSettleOwed[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}}, {1, 2},
         {{1, 2}, {1, 3}}, {1}, releaseRunReading] === {3} &&
       releaseKindSettle[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}}, {1, 2}, {1},
-        releaseRunReading] === {}]];
+        releaseRunReading] === {} &&
+      releaseKindSettle[3, {{1, 3, releaseBlockingKind}, {2, 3, releaseBlockingKind}}, {1}, {1},
+        releaseKindsReading] === {3} &&
+      releaseKindSettleOwed[2, {{1, 2, releaseBlockingKind}}, {1}, {}, {1}, releaseKindsReading] === {}]];
 (* Where the two release models overlap, every edge blocking and every
    package releasing (the sources are the packages with a cause of their
    own and the packages with no provider), releaseSettle and
@@ -1158,6 +1166,136 @@ requireTrue["revalidation order: a publication withheld after its revalidation e
   laneSpanGatingAdmits[{1, 0, 1}, {0, 0, 2}, {0, 2, 2}, laneBarOnSpans] &&
     !laneSpanGatingAdmits[{1, 0, 1}, {0, 0, 1}, {0, 2, 1}, laneBarOnSpans] &&
     !laneSpanGatingAdmits[{1, 0, 1}, {0, 0, 2}, {0, 100, 2}, laneBarOnSpans]];
+(* What a revalidation of a package A may report in the folder of another
+   package X, a relevant input of A (SPEC.md sections 28.3 and 28.6). The
+   folder has paths 1 and 2, both folderOriginal at first. On one time line:
+   A's build reads the folder (folderRead); X's trusted writers run one after
+   another: its publication command (a script: only the folder at its start
+   and at its end are known), its version frame where X is in A's version
+   group, and the restoration of its folder; and one foreign write. The frame
+   and the restoration register the paths and contents they will leave
+   before they write. A check after the read must report a path exactly
+   where it differs from the same run without the foreign writes that landed
+   after the read and outside a command (a write inside a command is
+   attributed to it: the blind spot section 28.6 states). Rule folderSpec,
+   the specification's: a path is expected to hold what the build read, or a
+   content registered by a writer whose registration is still open; when a
+   registered writer ends, the paths it wrote after the read are expected to
+   hold what it registered; while a command runs, a path it has changed, and
+   every path if the build read the folder during the command, is the
+   command's; when it ends, those paths are expected to hold what it left.
+   Kept as falsifications: folderCapture, the frame and restoration judged
+   by captures around them (a foreign write inside them is hidden, and a
+   check between a write and the end capture reports the write);
+   folderAtCommandStart, a running command's folder read as at the command's
+   start; folderSkipAfterCommand, the folder left out once a command ended. *)
+folderOriginal = "original";
+folderForeign = "foreign";
+folderNone = "none";
+folderRead = "read";
+folderCommand = "command";
+folderFrame = "frame";
+folderRestoration = "restoration";
+folderStart = "start";
+folderWriteStep = "write";
+folderEnd = "end";
+folderSpec = "spec";
+folderCapture = "capture";
+folderAtCommandStart = "atCommandStart";
+folderSkipAfterCommand = "skipAfterCommand";
+folderWrites[kind_] := If[kind === folderCommand, {{1, "commandOutput"}},
+  If[kind === folderFrame, {{1, "versionEdit"}}, {{1, folderOriginal}, {2, folderOriginal}}]];
+folderWindows[kinds_] := Flatten[Table[
+    Join[{{kinds[[writer]], folderStart, writer}},
+      Table[{kinds[[writer]], folderWriteStep, writer, write[[1]], write[[2]]}, {write, folderWrites[kinds[[writer]]]}],
+      {{kinds[[writer]], folderEnd, writer}}],
+    {writer, Length[kinds]}], 1];
+folderCheckRun[events_, rule_] := Module[
+  {state = {folderOriginal, folderOriginal}, clean = {folderOriginal, folderOriginal}, read = folderNone,
+    expected = {{}, {}}, registered = {folderNone, folderNone}, commandStart = folderNone, readInCommand = False,
+    written = {}, skipAfter = False, captureStart = folderNone, results = {}, kind, paths, content},
+  Do[
+    If[event[[1]] === folderRead,
+      read = state;
+      clean = state;
+      readInCommand = commandStart =!= folderNone && rule =!= folderAtCommandStart;
+      expected = Table[If[registered[[path]] =!= folderNone, {state[[path]], registered[[path]]}, {state[[path]]}],
+        {path, 2}]];
+    If[event[[1]] === folderForeign,
+      state = Table[If[path == event[[2]], folderForeign, state[[path]]], {path, 2}];
+      If[read === folderNone || commandStart =!= folderNone,
+        clean = Table[If[path == event[[2]], folderForeign, clean[[path]]], {path, 2}]]];
+    If[Length[event] >= 3,
+      kind = event[[1]];
+      paths = folderWrites[kind][[All, 1]];
+      content = folderWrites[kind][[1, 2]];
+      If[event[[2]] === folderStart && kind === folderCommand, commandStart = state];
+      If[event[[2]] === folderStart && kind =!= folderCommand,
+        captureStart = state;
+        registered = Table[If[MemberQ[paths, path], content, registered[[path]]], {path, 2}];
+        If[read =!= folderNone && rule =!= folderCapture,
+          expected = Table[If[MemberQ[paths, path], Join[expected[[path]], {content}], expected[[path]]],
+            {path, 2}]]];
+      If[event[[2]] === folderWriteStep,
+        state = Table[If[path == event[[4]], event[[5]], state[[path]]], {path, 2}];
+        clean = Table[If[path == event[[4]], event[[5]], clean[[path]]], {path, 2}];
+        If[read =!= folderNone && kind =!= folderCommand, written = Join[written, {{event[[3]], event[[4]]}}]]];
+      If[event[[2]] === folderEnd && kind === folderCommand,
+        If[read =!= folderNone,
+          expected = Table[If[readInCommand || state[[path]] =!= commandStart[[path]], {state[[path]]},
+            expected[[path]]], {path, 2}]];
+        commandStart = folderNone;
+        readInCommand = False;
+        If[rule === folderSkipAfterCommand, skipAfter = True]];
+      If[event[[2]] === folderEnd && kind =!= folderCommand,
+        registered = Table[If[MemberQ[paths, path], folderNone, registered[[path]]], {path, 2}];
+        If[read =!= folderNone && rule =!= folderCapture,
+          expected = Table[If[MemberQ[paths, path] && MemberQ[written, {event[[3]], path}], {content},
+            expected[[path]]], {path, 2}]];
+        If[read =!= folderNone && rule === folderCapture,
+          expected = Table[If[state[[path]] =!= captureStart[[path]], {state[[path]]}, expected[[path]]],
+            {path, 2}]]]];
+    If[read =!= folderNone,
+      results = Append[results, {
+        Select[{1, 2}, Function[path, !skipAfter &&
+          If[commandStart =!= folderNone,
+            If[rule === folderAtCommandStart, !MemberQ[expected[[path]], commandStart[[path]]],
+              !(readInCommand || state[[path]] =!= commandStart[[path]]) &&
+                !MemberQ[expected[[path]], state[[path]]]],
+            !MemberQ[expected[[path]], state[[path]]]]]],
+        Select[{1, 2}, state[[#]] =!= clean[[#]] &]}]],
+    {event, events}];
+  results];
+folderCheckExact[events_, rule_] := AllTrue[folderCheckRun[events, rule], #[[1]] === #[[2]] &];
+(* Every placement of the read and of one foreign write, on either path or
+   none, around every sequence of the command, the frame and the
+   restoration that keeps their order, with a check at every moment after
+   the read: 856 time lines. *)
+folderTimelines = Flatten[Table[
+    Module[{base = folderWindows[kinds], withRead},
+      Table[
+        withRead = Join[Take[base, readAt], {{folderRead}}, Drop[base, readAt]];
+        Join[{withRead}, Flatten[Table[
+          Join[Take[withRead, foreignAt], {{folderForeign, path}}, Drop[withRead, foreignAt]],
+          {path, 2}, {foreignAt, 0, Length[withRead]}], 1]],
+        {readAt, 0, Length[base]}]],
+    {kinds, {{}, {folderCommand}, {folderFrame}, {folderRestoration}, {folderFrame, folderCommand},
+      {folderFrame, folderRestoration}, {folderCommand, folderRestoration},
+      {folderFrame, folderCommand, folderRestoration}}}], 2];
+requireTrue["trusted folder writers: a revalidation reports exactly the foreign writes that persist, from what the frame and the restoration register and around each command",
+  Length[folderTimelines] == 856 && AllTrue[folderTimelines, folderCheckExact[#, folderSpec] &]];
+requireTrue["trusted folder writers: captures around a frame hide a foreign write and report the frame's own; a running command's folder read as at its start, or left out after it, misreports",
+  !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
+      {folderForeign, 2}, {folderFrame, folderEnd, 1}}, folderCapture] &&
+    !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
+      {folderFrame, folderEnd, 1}}, folderCapture] &&
+    !folderCheckExact[{{folderCommand, folderStart, 1}, {folderCommand, folderWriteStep, 1, 1, "commandOutput"},
+      {folderRead}, {folderCommand, folderEnd, 1}}, folderAtCommandStart] &&
+    !folderCheckExact[{{folderRead}, {folderCommand, folderStart, 1},
+      {folderCommand, folderWriteStep, 1, 1, "commandOutput"}, {folderCommand, folderEnd, 1}, {folderForeign, 2}},
+      folderSkipAfterCommand] &&
+    folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
+      {folderForeign, 2}, {folderFrame, folderEnd, 1}}, folderSpec]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)
