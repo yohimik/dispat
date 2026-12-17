@@ -1181,33 +1181,44 @@ Print["Owner lane checks: ", laneCount, " owners; 1 <= publications <= ",
    is bound beyond the head. A proposal is {task, node, bound, tip, epoch,
    prepared, state}; its identity is its index in the list of proposals. The
    first node decides one proposal at a time, in the engine's order: it looks
-   the proposal's identity up among the written refusals, refuses as stale
-   where a dependency follows the bound position, then validates against the
-   current state. The rule under test ("new" or a broken variant) decides
-   with its own view of the dependencies and of the refusals; the properties
+   the proposal's identity up among its claims and written refusals and
+   answers a proposal found there as before, refuses as stale where a
+   dependency follows the bound position, then validates against the current
+   state. The rule under test ("new" or a broken variant) decides with its
+   own view of the dependencies, the claims and the refusals; the properties
    use one canonical scan of the ledger: the dependencies of a claim of t by
    n are every event naming t except a refusal, every membership event naming
    n, and run stopping. Every decision must give a signed answer; refuse as
    stale where a dependency follows the bound position or the position is
    not one (the text's MUST), the preparation the first node signs at its
-   decision included, since it is written before the answer; write any other
-   decline; agree with the old rule at the bound head; answer a proposal
-   refused in writing, delivered again, with that refusal, and never admit a
-   refused proposal; admit only what a proposal refreshed at the head would
-   get from the old rule, keeping one claim per task, node capacity and the
-   run budget; write each written refusal as an event; leave a ledger whose
-   every claim a reader accepts (its bound position is one before it and no
-   dependency event lies between); and never let the node's feed rule settle
-   an admitted proposal as refused. A restart of the first node rebuilds the
-   marks and the refused identities from the ledger, so it changes nothing
-   the rule reads; four variants model restarts that do not. Nineteen broken
-   variants are run through scripted schedules (the cases of vector 56) and
-   through the search. Each must fail at least two schedules (restart-floor
-   one: its only case is a proposal bound before the restart head that no
-   dependency follows), and fail them still with each property that rejected
-   it switched off. The same model in Python, kept outside the repository
-   with this check's results, counts the same states and outcomes. Finite
-   enumeration below is evidence for small cases, not a proof for all runs. *)
+   decision included, since it is written before the answer; admit, where no
+   dependency follows, every proposal a refreshed one would be admitted for
+   (the text's MUST for a signed run); write any other decline; agree with
+   the old rule at the bound head; answer an admitted proposal delivered
+   again with its receipt and one refused in writing with that refusal,
+   answer no other proposal with them, and never admit a refused proposal;
+   admit only what a proposal refreshed at the head would get from the old
+   rule, keeping one claim per task, node capacity and the run budget; write
+   each written refusal as an event; leave a ledger whose every claim a
+   reader accepts (its bound position is one before it, no dependency event
+   lies between, and no earlier refusal event binds its proposal); and never
+   let the node's feed rule settle an admitted proposal as refused. Apart
+   from the decisions, no state may hold more claims than a node's admitted
+   capacity or the run budget; a capacity decrease never falls below the
+   node's claims. Reader cases check each of the reader's tests on a ledger
+   no conforming writer leaves. A restart of the first node rebuilds the
+   marks and the index of claims and refusals from the ledger, so it changes
+   nothing the rule reads; four variants model restarts that do not, and
+   three a lookup keyed or ordered otherwise. Twenty-two broken variants are
+   run through scripted schedules (the cases of vector 56) and through the
+   search. Each must fail at least two schedules and, with each property
+   that rejected it switched off, still fail at least one. The search
+   rejects restart-floor only at the committed depths (B 6) and
+   restart-forgets-refusals in A at 6 and C at 4, so a depth reduction can
+   lose them there; their schedules do not depend on depth. The same model
+   in Python, kept outside the repository with this check's results, counts
+   the same states and outcomes. Finite enumeration below is evidence for
+   small cases, not a proof for all runs. *)
 (* 0: the committed depths, whose state and outcome counts are asserted. A
    positive value lowers every depth by that much, for an interpreter run of
    the whole logic; the counts and the search's rejections are then not
@@ -1250,22 +1261,23 @@ claimUsed = 11;
 claimUsedEpoch = 1; claimUsedCapacity = 2; claimUsedOther = 3; claimUsedRestart = 4; claimUsedForeign = 5;
 claimReachedNames = {"later-head admission", "stale task", "stale membership", "stale run",
   "stale position", "stale preparation", "written budget", "written node capacity", "restart",
-  "successor admitted", "written again"};
+  "successor admitted", "written again", "admitted again"};
 claimBrokenRules = {"no-node-dependency", "no-task-dependency", "no-capacity",
   "node-mark-only-dropped", "task-mark-only-dropped", "no-run-dependency",
   "derived-capacity-refusal", "head-refusal-unwritten", "refusal-is-dependency",
   "claim-not-task-dependency", "stop-not-run-dependency", "refusal-not-an-event",
   "accept-foreign-position", "restart-forgets-marks", "inverted-dependencies", "no-node-capacity",
-  "restart-forgets-node-marks", "restart-forgets-refusals", "restart-floor"};
-claimSingleSchedule = {"restart-floor"};
+  "restart-forgets-node-marks", "restart-forgets-refusals", "restart-floor", "lookup-refusals-only",
+  "lookup-by-task-and-node", "lookup-after-stale"};
 (* Counted by the Python mirror at the committed depths: states of B, A and C,
    and the outcomes in the order of claimReachedNames. *)
-claimStatesExpected = {28338, 74804, 37206};
-claimReachedExpected = {3400, 1690, 12757, 6830, 9467, 95, 809, 1234, 6296, 4, 1047};
+claimStatesExpected = {28338, 74804, 37200};
+claimReachedExpected = {3400, 1690, 12757, 6830, 9467, 95, 809, 1234, 6296, 4, 1047, 10681};
 (* Properties switched off, to show a second rejection path. *)
 claimAblated = {};
 claimReached = ConstantArray[0, Length[claimReachedNames]];
-claimCount[name_] := Module[{index = First[Flatten[Position[claimReachedNames, name]]]},
+claimCount[name_] := Module[{index},
+  index = Position[claimReachedNames, name][[1, 1]];
   claimReached[[index]] = claimReached[[index]] + 1];
 claimInitial[config_] := Module[{tasks = Length[config[[1]]], nodes = Length[config[[3]]]},
   {Table[If[config[[1, task]] === {}, claimReady, claimWaiting], {task, tasks}],
@@ -1273,6 +1285,10 @@ claimInitial[config_] := Module[{tasks = Length[config[[1]]], nodes = Length[con
    ConstantArray[False, nodes], config[[5]], False, {}, {}, -1, ConstantArray[0, 5]}];
 claimNodeUsed[state_, node_] := Count[state[[claimStatus]], node];
 claimBudgetUsed[state_] := Count[state[[claimStatus]], status_ /; 1 <= status < claimTerminal];
+(* A state invariant, apart from the admission properties: no node holds more
+   claims than its admitted capacity and the run no more than its budget. *)
+claimWithinCapacity[config_, state_] := claimBudgetUsed[state] <= config[[4]] &&
+  AllTrue[Range[Length[config[[3]]]], claimNodeUsed[state, #] <= state[[claimCapacity, #]] &];
 claimInflightCount[state_] := Count[state[[claimProposals]], {_, _, _, _, _, _, claimInflight}];
 claimOutstanding[state_, node_] := claimNodeUsed[state, node] +
   Count[state[[claimProposals]], {_, node, _, _, _, _, claimInflight}];
@@ -1310,22 +1326,32 @@ claimRuleDependency[state_, task_, node_, bound_, rule_] := Module[
   AnyTrue[Range[first, Length[ledger]],
     claimRuleNames[ledger[[#]], task, node, rule] &&
       !(rule === "restart-forgets-node-marks" && ledger[[#, 1]] === claimMemberKind && # <= restart) &]];
-(* The identity lookup: a written refusal of proposal index is in the ledger.
-   A restart that does not rebuild the refused identities sees only the
-   refusals written after it. *)
-claimRefusedBefore[state_, index_, rule_] := Module[{ledger, first = 1},
+(* The identity lookup: proposal index's written refusal or its claim in the
+   ledger, answered again, or None. A restart that does not rebuild the index
+   sees only the refusals written after it; the other variants look only
+   among refusals, or match by task and node. *)
+claimLookup[state_, proposal_, index_, rule_] := Module[{ledger, restart, byTaskAndNode, refused, claimed},
   ledger = state[[claimLedger]];
-  If[rule === "restart-forgets-refusals" && state[[claimRestart]] >= 0, first = state[[claimRestart]] + 1];
-  AnyTrue[Range[first, Length[ledger]], ledger[[#, 1]] === claimRefuseKind && ledger[[#, 4]] == index &]];
+  restart = state[[claimRestart]];
+  byTaskAndNode = rule === "lookup-by-task-and-node";
+  refused = AnyTrue[
+    Range[If[rule === "restart-forgets-refusals" && restart >= 0, restart + 1, 1], Length[ledger]],
+    ledger[[#, 1]] === claimRefuseKind && If[byTaskAndNode,
+      ledger[[#, 2]] == proposal[[1]] && ledger[[#, 3]] == proposal[[2]], ledger[[#, 4]] == index] &];
+  claimed = rule =!= "lookup-refusals-only" && AnyTrue[Range[1, Length[ledger]],
+    ledger[[#, 1]] === claimClaimKind && If[byTaskAndNode,
+      ledger[[#, 2]] == proposal[[1]] && ledger[[#, 3]] == proposal[[2]], ledger[[#, 4]] == index] &];
+  Which[refused, {claimWritten, claimAgainEffect}, claimed, {claimAdmit, claimAgainEffect}, True, None]];
 (* The answer to proposal index; index 0 is a proposal with no identity of
    its own, the refreshed probe. *)
 claimDecide[config_, state_, proposal_, index_, rule_] := Module[
   {task = proposal[[1]], node = proposal[[2]], bound = proposal[[3]], head, depends, later,
-   written, status},
+   written, status, found},
   head = Length[state[[claimLedger]]];
   Catch[
-    If[index > 0 && claimRefusedBefore[state, index, rule],
-      Throw[{claimWritten, claimAgainEffect}, claimDecisionTag]];
+    If[index > 0 && rule =!= "lookup-after-stale",
+      found = claimLookup[state, proposal, index, rule];
+      If[found =!= None, Throw[found, claimDecisionTag]]];
     If[rule === claimOldRule,
       If[bound != head, Throw[{claimStale, claimNone}, claimDecisionTag]],
       If[bound < 0 || bound > head,
@@ -1334,6 +1360,9 @@ claimDecide[config_, state_, proposal_, index_, rule_] := Module[
         If[rule === "inverted-dependencies", depends = bound != head && !depends];
         If[rule === "restart-floor" && 0 <= bound < state[[claimRestart]], depends = True];
         If[depends, Throw[{claimStale, claimNone}, claimDecisionTag]]]];
+    If[index > 0 && rule === "lookup-after-stale",
+      found = claimLookup[state, proposal, index, rule];
+      If[found =!= None, Throw[found, claimDecisionTag]]];
     later = bound != head;
     written = If[later && rule === "derived-capacity-refusal" ||
         !later && rule === "head-refusal-unwritten", claimStale, claimWritten];
@@ -1374,25 +1403,34 @@ claimCheckReader[state_] := Do[
       proposal = state[[claimProposals, state[[claimLedger, position, 4]]]];
       If[!(0 <= proposal[[3]] < position),
         claimFail["a reader rejects an admitted claim: its bound position is not one before it", proposal]];
+      If[AnyTrue[Range[1, position - 1], state[[claimLedger, #, 1]] === claimRefuseKind &&
+          state[[claimLedger, #, 4]] == state[[claimLedger, position, 4]] &],
+        claimFail["a reader rejects a claim of a proposal an earlier refusal event binds", proposal]];
       If[AnyTrue[Range[Max[proposal[[3]] + 1, 1], position - 1],
           claimIsDependency[state[[claimLedger, #]], proposal[[1]], proposal[[2]]] &],
         claimFail["a reader rejects an admitted claim", proposal]]]],
   {position, Length[state[[claimLedger]]]}];
 (* The next state after deciding proposal index, or Null for an admitted one
-   delivered again and for a written refusal the rule gives again. *)
+   the rule answers with its receipt again and for a written refusal the rule
+   gives again. *)
 claimHandle[config_, state_, index_, rule_] := Module[
   {proposal, task, node, bound, head, outcome, effect, isPosition, dependency, fresh, next},
   proposal = state[[claimProposals, index]];
   task = proposal[[1]]; node = proposal[[2]]; bound = proposal[[3]];
   head = Length[state[[claimLedger]]];
   Catch[
-    If[proposal[[7]] == claimAccepted, Throw[Null, claimHandleTag]];
     {outcome, effect} = claimDecide[config, state, proposal, index, rule];
+    If[proposal[[7]] == claimAccepted,
+      If[{outcome, effect} === {claimAdmit, claimAgainEffect},
+        claimCount["admitted again"];
+        Throw[Null, claimHandleTag]];
+      claimFail["an admitted proposal delivered again got another answer", proposal]];
     If[proposal[[7]] == claimWrittenState,
       If[{outcome, effect} === {claimWritten, claimAgainEffect},
         claimCount["written again"];
         Throw[Null, claimHandleTag]];
       claimFail["a proposal refused in writing got another answer when delivered again", proposal]];
+    If[effect === claimAgainEffect, claimFail["a proposal got the answer given to another proposal", proposal]];
     (* A preparation the first node signs at its decision is written before
        its answer, so the properties read the ledger with it. *)
     next = If[effect === claimPrepareEffect, claimPrepareEvent[state, task], state];
@@ -1402,6 +1440,10 @@ claimHandle[config_, state_, index_, rule_] := Module[
       claimFail["a proposal the text says MUST be refused as stale was not", proposal]];
     If[isPosition && dependency === {} && outcome === claimStale,
       claimFail["a proposal no dependency event follows was declined without a written refusal", proposal]];
+    If[isPosition && dependency === {} && outcome =!= claimAdmit && rule =!= claimOldRule &&
+        First[claimDecide[config, state, {task, node, head, state[[claimTip, task]], state[[claimEpoch, node]],
+          state[[claimPrepared, task]]}, 0, claimOldRule]] === claimAdmit,
+      claimFail["a proposal no dependency event follows was not admitted though it passes validation", proposal]];
     If[outcome === claimError, claimFail["an honest proposal got no signed answer", proposal]];
     If[bound == head && rule =!= claimOldRule &&
         claimDecide[config, state, proposal, index, claimOldRule] =!= {outcome, effect},
@@ -1497,7 +1539,8 @@ claimSuccessors[config_, state_, rule_] := Module[
       next[[claimEpoch, node]] = next[[claimEpoch, node]] + 1;
       next[[claimUsed, claimUsedEpoch]] = 1;
       AppendTo[out, claimAppend[next, {claimMemberKind, 0, node, 0}]]];
-    If[state[[claimUsed, claimUsedCapacity]] < 1 && state[[claimCapacity, node]] > 1,
+    If[state[[claimUsed, claimUsedCapacity]] < 1 && state[[claimCapacity, node]] > 1 &&
+        state[[claimCapacity, node]] - 1 >= claimNodeUsed[state, node],
       next = state;
       next[[claimCapacity, node]] = next[[claimCapacity, node]] - 1;
       next[[claimEpoch, node]] = next[[claimEpoch, node]] + 1;
@@ -1523,6 +1566,11 @@ claimSuccessors[config_, state_, rule_] := Module[
     next[[claimRestart]] = head;
     claimCount["restart"];
     AppendTo[out, next]];
+  Do[
+    If[!claimWithinCapacity[config, successor],
+      claimFail["a state holds more claims than a node's admitted capacity or the run budget",
+        successor[[claimStatus]]]],
+    {successor, out}];
   out];
 (* Breadth first to the depth; each new state is expanded once. *)
 claimExplore[config_, rule_, depth_] := Module[{seen, frontier, next},
@@ -1638,7 +1686,23 @@ claimSchedules = {
   {"a proposal bound to the head a restart started at", claimConfigA,
    {{"read", 1, 1}, {"restart"}, {"other"}, {"decide", 1}}, {claimAdmit}},
   {"a proposal bound before the head a restart started at", claimConfigA,
-   {{"read", 1, 1}, {"other"}, {"restart"}, {"decide", 1}}, {claimAdmit}}};
+   {{"read", 1, 1}, {"other"}, {"restart"}, {"decide", 1}}, {claimAdmit}},
+  {"proposals bound before the head a restart started at: one admitted, one refused in writing", claimConfigA,
+   {{"read", 1, 1}, {"read", 2, 2}, {"other"}, {"restart"}, {"decide", 1}, {"decide", 2}},
+   {claimAdmit, claimWritten}},
+  {"an admitted proposal delivered again after a lost receipt", claimConfigA,
+   {{"read", 1, 1}, {"decide", 1}, {"other"}, {"decide", 1}}, {claimAdmit, claimAdmit}},
+  {"an admitted proposal delivered again after a restart", claimConfigA,
+   {{"read", 1, 1}, {"decide", 1}, {"restart"}, {"decide", 1}}, {claimAdmit, claimAdmit}},
+  {"a written refusal delivered again after its node's membership event", claimConfigA,
+   {{"read", 1, 1}, {"read", 2, 2}, {"decide", 1}, {"decide", 2}, {"member", 2}, {"decide", 2}},
+   {claimAdmit, claimWritten, claimWritten}},
+  {"a node's refreshed proposal after its written refusal is judged on its own", claimConfigA,
+   {{"read", 1, 1}, {"read", 2, 2}, {"decide", 1}, {"decide", 2}, {"term", 1}, {"read", 2, 2}, {"decide", 3}},
+   {claimAdmit, claimWritten, claimAdmit}},
+  {"after a restart, a refreshed proposal of a node refused in writing is admitted", claimConfigA,
+   {{"read", 1, 1}, {"read", 2, 2}, {"decide", 1}, {"decide", 2}, {"restart"}, {"term", 1}, {"read", 2, 2},
+    {"decide", 3}}, {claimAdmit, claimWritten, claimAdmit}}};
 (* Every schedule whose outcomes differ from the text's, as {label, the
    property violated} or {label, the outcomes}. *)
 claimScheduleFailures[rule_] := Module[{failures},
@@ -1651,6 +1715,9 @@ claimScheduleFailures[rule_] := Module[{failures},
         Do[
           step = claimAct[schedule[[2]], state, action, rule];
           state = step[[1]];
+          If[!claimWithinCapacity[schedule[[2]], state],
+            claimFail["a state holds more claims than a node's admitted capacity or the run budget",
+              state[[claimStatus]]]];
           If[step[[2]] =!= claimNone, AppendTo[outcomes, step[[2]]]],
           {action, schedule[[3]]}];
         None, claimViolationTag];
@@ -1659,6 +1726,34 @@ claimScheduleFailures[rule_] := Module[{failures},
         outcomes =!= schedule[[4]], AppendTo[failures, {schedule[[1]], outcomes}]]],
     {schedule, claimSchedules}];
   failures];
+(* Reader cases: ledgers a writer that breaks the rule could leave, with the
+   reader's verdict (None: accepted). In the search the MUST property fires
+   before the reader's position test can, so these cases observe each of the
+   reader's tests on its own. *)
+claimReaderCases = {
+  {"a claim bound to a position of no ledger", {{claimClaimKind, 1, 1, 1}},
+   {{1, 1, -1, 0, 0, False, claimAccepted}},
+   "a reader rejects an admitted claim: its bound position is not one before it"},
+  {"a claim bound to its own position", {{claimOtherKind, 0, 0, 0}, {claimClaimKind, 1, 1, 1}},
+   {{1, 1, 2, 0, 0, False, claimAccepted}},
+   "a reader rejects an admitted claim: its bound position is not one before it"},
+  {"a dependency event between the bound position and the claim",
+   {{claimMemberKind, 0, 1, 0}, {claimClaimKind, 1, 1, 1}}, {{1, 1, 0, 0, 0, False, claimAccepted}},
+   "a reader rejects an admitted claim"},
+  {"a claim of a proposal an earlier refusal event binds",
+   {{claimRefuseKind, 1, 1, 1}, {claimClaimKind, 1, 1, 1}}, {{1, 1, 0, 0, 0, False, claimAccepted}},
+   "a reader rejects a claim of a proposal an earlier refusal event binds"},
+  {"another proposal of the node and task after a refusal of one",
+   {{claimRefuseKind, 1, 1, 1}, {claimClaimKind, 1, 1, 2}},
+   {{1, 1, 0, 0, 0, False, claimWrittenState}, {1, 1, 0, 0, 0, False, claimAccepted}}, None},
+  {"a claim directly after its bound position", {{claimOtherKind, 0, 0, 0}, {claimClaimKind, 1, 1, 1}},
+   {{1, 1, 1, 0, 0, False, claimAccepted}}, None}};
+claimReaderVerdict[ledger_, proposals_] := Module[{state},
+  state = claimInitial[claimConfigA];
+  state[[claimLedger]] = ledger;
+  state[[claimProposals]] = proposals;
+  state = Catch[claimCheckReader[state]; None, claimViolationTag];
+  If[state === None, None, First[state]]];
 (* For each property that rejected a broken rule in the schedules, how many
    schedules still reject it with that property switched off. *)
 claimSchedulePaths[rule_, failures_] := Module[{paths},
@@ -1674,7 +1769,7 @@ claimSchedulePaths[rule_, failures_] := Module[{paths},
    a decrease to zero while idle; node 2 has two, which a capacity decrease
    can lower; budget 2: node capacity binds from the first decision. Counted
    by the Python mirror for the true rule, with the states expanded (all but
-   the last level) in brackets: B 28,338 (7,513), A 74,804 (17,926), C 37,206
+   the last level) in brackets: B 28,338 (7,513), A 74,804 (17,926), C 37,200
    (6,471). At 1 to 3 ms per expanded state the largest run, A, takes 18 to
    54 s against its own bound of 170 s; a broken variant stops at its first
    rejecting run, and B, the smallest, runs first. *)
@@ -1696,6 +1791,11 @@ If[claimScheduleResult =!= {},
   Print["FAIL claim admission schedule: ", InputForm[First[claimScheduleResult]]];
   Exit[1]];
 Print["PASS claim admission: every schedule of vector 56 has the outcomes the text requires"];
+claimReaderFailures = Select[claimReaderCases, claimReaderVerdict[#[[2]], #[[3]]] =!= #[[4]] &];
+If[claimReaderFailures =!= {},
+  Print["FAIL claim admission reader: ", InputForm[First[claimReaderFailures]]];
+  Exit[1]];
+Print["PASS claim admission: the reader gives each reader case its verdict"];
 If[claimDepthReduction != 0,
   Print["claim admission: depth reduction ", claimDepthReduction, " active, depths ", claimChecks[[All, 3]],
     ": state and outcome counts and the search's rejections are not asserted"]];
@@ -1720,8 +1820,8 @@ If[claimDepthReduction == 0 && (claimStates =!= claimStatesExpected || claimReac
   Print["FAIL claim admission: the counts differ from the Python mirror's: states ", claimStates, " against ",
     claimStatesExpected, ", outcomes ", claimReached, " against ", claimReachedExpected];
   Exit[1]];
-(* A broken variant must fail two schedules (claimSingleSchedule one), fail
-   one still without each property that rejected it, and fail the search
+(* A broken variant must fail two schedules, still fail at least one without
+   each property that rejected it, and fail the search
    (with a depth reduction, where it can); the search stops at the first
    rejecting run. *)
 claimVariantResults = Table[
@@ -1738,7 +1838,7 @@ Do[
     If[failures === {},
       Print["FAIL claim admission: the broken rule ", rule, " passes every schedule"];
       Exit[1]];
-    If[Length[failures] < 2 && !MemberQ[claimSingleSchedule, rule],
+    If[Length[failures] < 2,
       Print["FAIL claim admission: the broken rule ", rule, " fails one schedule only: ", InputForm[failures]];
       Exit[1]];
     Do[
