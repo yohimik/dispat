@@ -45,6 +45,9 @@ type compiledUnavailableDrainPreparation struct {
 	Notice    SlotNotice
 	Bootstrap RunBootstrap
 	State     *workerCompiledUnavailable
+	// Admitted is the admission to drain when the run admitted this node's
+	// name as another member; left empty, the node drains its own.
+	Admitted ChoreographyRuntimeNode
 }
 
 func (w *Worker) compiledUnavailableState(notice SlotNotice) (*workerCompiledUnavailable, error) {
@@ -109,10 +112,15 @@ func (w *Worker) prepareCompiledUnavailableDrain(ctx context.Context,
 	index := slices.IndexFunc(roster.Nodes, func(node ChoreographyRuntimeNode) bool {
 		return node.Name == w.Node
 	})
-	if index < compiledFirstRosterIndex || roster.Nodes[index].First ||
-		roster.Nodes[index].AuthorityID != w.Report.AuthorityID ||
-		roster.Nodes[index].Capacity != w.Report.Capacity ||
-		roster.Nodes[index].Platform != w.Report.OS+nodePlatformSeparator+w.Report.Arch {
+	admitted := preparation.Admitted
+	if admitted.Name == compiledMissingIdentity {
+		admitted = ChoreographyRuntimeNode{Name: w.Node, AuthorityID: w.Report.AuthorityID,
+			Capacity: w.Report.Capacity, Platform: w.Report.OS + nodePlatformSeparator + w.Report.Arch}
+	}
+	if index < compiledFirstRosterIndex || roster.Nodes[index].First || roster.Nodes[index].Name != admitted.Name ||
+		roster.Nodes[index].AuthorityID != admitted.AuthorityID ||
+		roster.Nodes[index].Capacity != admitted.Capacity ||
+		roster.Nodes[index].Platform != admitted.Platform {
 		return fmt.Errorf(compiledGraphDrainIdentityError)
 	}
 	if state.channel == nil {
@@ -138,7 +146,7 @@ func (w *Worker) prepareCompiledUnavailableDrain(ctx context.Context,
 	epoch := page.Events[compiledFirstSelectionIndex].LedgerOID
 	proposal := ChoreographyDrainProposal{ChoreographyRunBinding: bootstrap.ChoreographyRunBinding,
 		BootstrapOID: notice.BootstrapOID, GraphRootOID: notice.GraphRootOID,
-		Node: w.Node, CapacityAuthorityID: w.Report.AuthorityID,
+		Node: w.Node, CapacityAuthorityID: admitted.AuthorityID,
 		MembershipEpochOID: epoch, ExpectedLedgerOID: page.Head.OID,
 		RequestID: returnProposalID(returnProposalIdentity{Kind: choreographyDrainKind,
 			Run: bootstrap.Run, Task: w.Node, Attempt: minimumCompiledAttempt,
@@ -154,34 +162,9 @@ func (w *Worker) prepareCompiledUnavailableDrain(ctx context.Context,
 
 func (w *Worker) settleCompiledUnavailableDrain(ctx context.Context,
 	state *workerCompiledUnavailable) (bool, error) {
-	if state == nil || state.channel == nil || state.proposal == nil {
-		return compiledGraphDrainNoProgress, fmt.Errorf(compiledGraphDrainIdentityError)
-	}
-	client, ok := state.channel.client.(workerDrainReturnx)
-	if !ok {
-		return compiledGraphDrainNoProgress, fmt.Errorf(compiledGraphDrainIdentityError)
-	}
-	query, err := FormatChoreographyDrainReceiptQuery(*state.proposal)
+	receipt, err := exchangeCompiledDrain(ctx, state)
 	if err != nil {
 		return compiledGraphDrainNoProgress, err
-	}
-	receipt, submitErr := client.SubmitDrain(ctx, *state.proposal)
-	if submitErr != nil {
-		var found bool
-		receipt, found, err = client.LookupDrain(ctx, query)
-		if err != nil {
-			return compiledGraphDrainNoProgress, err
-		}
-		if !found {
-			return compiledGraphDrainNoProgress,
-				fmt.Errorf(compiledGraphDrainUnknownErrorFormat, submitErr)
-		}
-	}
-	if receipt.ChoreographyRunBinding != state.proposal.ChoreographyRunBinding ||
-		receipt.BootstrapOID != state.bootstrapOID || receipt.GraphRootOID != state.rootOID ||
-		receipt.Node != state.proposal.Node || receipt.RequestID != state.proposal.RequestID ||
-		receipt.RequestDigest != query.RequestDigest || receipt.Cursor.OID == compiledMissingIdentity {
-		return compiledGraphDrainNoProgress, fmt.Errorf(compiledGraphDrainIdentityError)
 	}
 	if receipt.Refused && receipt.Reason == choreographyDrainRefusalStale &&
 		receipt.Cursor.OID != state.proposal.ExpectedLedgerOID {
@@ -198,6 +181,41 @@ func (w *Worker) settleCompiledUnavailableDrain(ctx context.Context,
 	state.channel = nil
 	state.proposal = nil
 	return compiledGraphDrainProgress, nil
+}
+
+// exchangeCompiledDrain sends a drain's exact proposal, or reads back the
+// receipt of one whose answer was lost, and answers the receipt once it
+// names that proposal.
+func exchangeCompiledDrain(ctx context.Context, state *workerCompiledUnavailable) (ChoreographyDrainReceipt, error) {
+	if state == nil || state.channel == nil || state.proposal == nil {
+		return ChoreographyDrainReceipt{}, fmt.Errorf(compiledGraphDrainIdentityError)
+	}
+	client, ok := state.channel.client.(workerDrainReturnx)
+	if !ok {
+		return ChoreographyDrainReceipt{}, fmt.Errorf(compiledGraphDrainIdentityError)
+	}
+	query, err := FormatChoreographyDrainReceiptQuery(*state.proposal)
+	if err != nil {
+		return ChoreographyDrainReceipt{}, err
+	}
+	receipt, submitErr := client.SubmitDrain(ctx, *state.proposal)
+	if submitErr != nil {
+		var found bool
+		receipt, found, err = client.LookupDrain(ctx, query)
+		if err != nil {
+			return ChoreographyDrainReceipt{}, err
+		}
+		if !found {
+			return ChoreographyDrainReceipt{}, fmt.Errorf(compiledGraphDrainUnknownErrorFormat, submitErr)
+		}
+	}
+	if receipt.ChoreographyRunBinding != state.proposal.ChoreographyRunBinding ||
+		receipt.BootstrapOID != state.bootstrapOID || receipt.GraphRootOID != state.rootOID ||
+		receipt.Node != state.proposal.Node || receipt.RequestID != state.proposal.RequestID ||
+		receipt.RequestDigest != query.RequestDigest || receipt.Cursor.OID == compiledMissingIdentity {
+		return ChoreographyDrainReceipt{}, fmt.Errorf(compiledGraphDrainIdentityError)
+	}
+	return receipt, nil
 }
 
 // forgetVanishedNotices drops a drained run's record once its signed notice

@@ -41,6 +41,11 @@ const (
 	heldCapacityOtherMember     = "the run admitted this node as another member, so this node takes no task of it"
 	heldCapacityUnserved        = "the mailbox could not be served"
 	heldCapacityReleaseWait     = 60 * time.Second
+	// heldCapacityAdmissionSeconds is the waiting release's admission
+	// deadline: short, so a build no node can take fails soon.
+	heldCapacityAdmissionSeconds = 3
+	heldCapacityNoClaimKind      = "no-claim-expired"
+	heldCapacityDrainKind        = "member-draining"
 )
 
 // heldCapacityRig is one single-package release whose build runs on the
@@ -170,9 +175,10 @@ func TestExecutionKilledNodeNamesHeldCapacityUntilItsSlotFolderIsRemoved(t *test
 // the guide's second recovery (stop the node, remove its node-state folder,
 // start it again), the node serves a new release started from the same
 // checkout and coordination repository as the run that waited for its held
-// slot. That run admitted the node under its old capacity authority, so the
-// node says once that it takes no task of it and serves the new run's notice
-// beside it instead of failing every poll on the old one.
+// slot. That run admitted the node under its old capacity authority and was
+// interrupted, so it has ended: the node sets its leftover notice aside
+// without a warning and serves the new run's notice beside it instead of
+// failing every poll on the old one.
 func TestExecutionRecoveredNodeServesTheNextReleaseFromTheSameCheckout(t *testing.T) {
 	skipDistributedModeOnWindows(t)
 	held := heldCapacityRig(t, true)
@@ -198,7 +204,56 @@ func TestExecutionRecoveredNodeServesTheNextReleaseFromTheSameCheckout(t *testin
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnode:\n%s", res.Stdout, res.Stderr, node)
 	require.Equal(t, []string{"core@0.1.0"}, waited.repo.TagList())
 	require.Equal(t, executionNode, waited.nodesByPackage()["core"])
-	require.Equal(t, 1, strings.Count(node, heldCapacityOtherMember),
-		"the interrupted run is set aside once:\n%s", node)
+	require.NotContains(t, node, heldCapacityOtherMember,
+		"the interrupted run has ended, so its notice is set aside quietly:\n%s", node)
 	require.NotContains(t, node, heldCapacityUnserved, "no poll failed on the interrupted run's notice")
+}
+
+// TestExecutionRecoveredNodeLetsTheWaitingReleaseEnd: a release waits for a
+// node whose slot a killed run still holds; the node is killed and recovered
+// as the guide's second recovery says while that release still waits. The recovered
+// node leaves the waiting release as the member it admitted, so the release
+// ends at its admission deadline with the signed no-claim failure instead of
+// waiting with no end, and the next release from the same checkout runs and
+// publishes as usual.
+func TestExecutionRecoveredNodeLetsTheWaitingReleaseEnd(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	held := heldCapacityRig(t, true)
+	first := held.startWorker(executionWorkerConfig(held.mailbox), heldCapacityWorkerIdle)
+	heldCapacityKill(t, held, first)
+	require.NoError(t, os.RemoveAll(held.mailbox), "the held run's coordination repository is gone")
+
+	waited := newExecutionRig(t, func(cfg *models.File) {
+		cfg.Scripts["build"] = models.Script{executionRecordingScript}
+		cfg.RunOnly = placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator)
+		cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 30,
+			Admission: heldCapacityAdmissionSeconds, Task: heldCapacityTaskSeconds, Cancel: heldCapacityCancelSeconds}
+	})
+	restarted := startWorkerOver(t, waited, first.stateDir)
+	waiting := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL)
+	heldCapacityWarningLine(t, restarted)
+	// Killed, the node does not drain itself from the waiting release, which
+	// therefore still counts it.
+	restarted.proc.Signal(syscall.SIGKILL)
+	_ = restarted.proc.Wait()
+
+	removeNodeSlots(t, first.stateDir, executionNode)
+	recovered := startWorkerOver(t, waited, first.stateDir)
+	ended := waiting.WaitFor(heldCapacityReleaseWait)
+	require.NotZero(t, ended.Code, "the waiting release fails its unclaimable build\nstdout:\n%s", ended.Stdout)
+	require.Empty(t, waited.repo.TagList(), "nothing was published")
+	require.Zero(t, executionBuildCount(waited, "core"), "%v", waited.runs())
+	counts, _ := pinnedLedgerCounts(t, waited.mailbox)
+	require.Equal(t, 1, counts[heldCapacityNoClaimKind], "the build ended with the signed no-claim failure: %+v", counts)
+	require.Equal(t, 1, counts[heldCapacityDrainKind], "the recovered node left as the admitted member: %+v", counts)
+
+	res := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL).
+		WaitFor(heldCapacityReleaseWait)
+	after := stopAll(t, []*executionWorker{recovered})[0]
+	node := after.Stdout + after.Stderr
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnode:\n%s", res.Stdout, res.Stderr, node)
+	require.Equal(t, []string{"core@0.1.0"}, waited.repo.TagList())
+	require.Equal(t, executionNode, waited.nodesByPackage()["core"])
+	require.Equal(t, 1, strings.Count(node, heldCapacityOtherMember),
+		"the node says once that it left the waiting release:\n%s", node)
 }

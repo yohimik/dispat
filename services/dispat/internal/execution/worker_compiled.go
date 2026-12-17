@@ -180,6 +180,9 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 		return compiledNoSelectionProgress, fmt.Errorf(compiledNoticeIdentityError)
 	}
 	if handled, err := w.skipMismatchedRun(notice); handled {
+		if err == nil {
+			w.leaveRunAdmittedAsAnotherNode(ctx, notice.Run)
+		}
 		return compiledNoSelectionProgress, err
 	}
 	if prior := w.compiledRuns[notice.Run]; prior != nil {
@@ -314,7 +317,8 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 		if run.member.AuthorityID != w.Report.AuthorityID ||
 			run.member.Capacity != w.Report.Capacity ||
 			run.member.Platform != w.Report.OS+nodePlatformSeparator+w.Report.Arch {
-			return compiledNoSelectionProgress, w.skipRunAdmittedAsAnotherNode(notice, head.Name, run.member)
+			return compiledNoSelectionProgress, w.skipRunAdmittedAsAnotherNode(ctx, compiledOtherMemberRun{
+				Notice: notice, Head: head.Name, Bootstrap: bootstrap, Admitted: run.member})
 		}
 		if err := run.openFrontier(w.Node); err != nil {
 			return compiledNoSelectionProgress, err

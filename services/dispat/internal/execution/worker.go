@@ -217,6 +217,10 @@ type Worker struct {
 	// not reproduce, or that admitted this node's name as another member;
 	// their notices are not opened again.
 	mismatchedRuns map[string]compiledMismatchedRun
+	// leavingRuns are the runs of mismatchedRuns that admitted this node's
+	// name as another member, which this node leaves as that member. Only
+	// the poll goroutine reads or changes the map.
+	leavingRuns map[string]*workerCompiledLeave
 	// Set by the app only when it can independently reconstruct pinned plans.
 	// A verified bootstrap mode, never local config, selects this callback.
 	PrepareInterpretedRun PrepareInterpretedRun

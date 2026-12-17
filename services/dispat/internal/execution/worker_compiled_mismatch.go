@@ -4,6 +4,7 @@
 package execution
 
 import (
+	"context"
 	"fmt"
 	"slices"
 )
@@ -16,8 +17,22 @@ const (
 	compiledMismatchDerivedSemanticField = "derivedSemanticGraphDigest"
 	compiledMismatchNoDigest             = ""
 	compiledOtherMemberMessage           = "the run admitted this node as another member, so this node takes no task of it"
-	compiledOtherMemberVerify            = "the node's state folder, capacity or platform changed since the run admitted it, " +
-		"as after its node-state folder was removed; the run waits for another node or ends at its deadline"
+	compiledOtherMemberLeftVerify        = "the node's state folder, capacity or platform changed since the run admitted it, " +
+		"as after its node-state folder was removed; this node left the run as that member, so a task no other " +
+		"node can take fails at the run's admission deadline"
+	compiledOtherMemberUnsentVerify = "the node's state folder, capacity or platform changed since the run admitted it, " +
+		"as after its node-state folder was removed; this node could not leave the run as that member, so the run " +
+		"waits for it until it is interrupted"
+	compiledOtherMemberRefusedVerify = "the node's state folder, capacity or platform changed since the run admitted it, " +
+		"as after its node-state folder was removed; the run refused to let this node leave as that member, so it " +
+		"may wait for it until it is interrupted"
+	compiledOtherMemberEndedMessage = "a run that admitted this node as another member has already ended; its notice is set aside"
+	compiledLeaveAbandonedMessage   = "this node stopped trying to leave a run that admitted it as another member"
+	compiledLeaveAttemptsLogField   = "attempts"
+	// compiledLeaveAttemptLimit bounds how many polls try to deliver a drain
+	// of an earlier admission: the run's first node may be gone for good.
+	compiledLeaveAttemptLimit         = 3
+	compiledLeaveFirstAttempt         = 1
 	compiledAdmittedAuthorityLogField = "admittedAuthority"
 	compiledOwnAuthorityLogField      = "ownAuthority"
 	compiledOtherMemberVerifyLogField = "verify"
@@ -92,25 +107,156 @@ func (w *Worker) forgetVanishedMismatchedRuns(branches []string) {
 	for run, mismatched := range w.mismatchedRuns {
 		if slices.Contains(branches, mismatched.notice) {
 			delete(w.mismatchedRuns, run)
+			if leave := w.leavingRuns[run]; leave != nil {
+				leave.end()
+				delete(w.leavingRuns, run)
+			}
 		}
 	}
+}
+
+// compiledOtherMemberRun is a run whose signed roster admitted this node's
+// name as another member, as this node read it.
+type compiledOtherMemberRun struct {
+	Notice    SlotNotice
+	Head      string
+	Bootstrap RunBootstrap
+	Admitted  ChoreographyRuntimeNode
+}
+
+// workerCompiledLeave is this node leaving a run as the member the run
+// admitted under its name.
+type workerCompiledLeave struct {
+	drain    *workerCompiledUnavailable
+	admitted ChoreographyRuntimeNode
+	attempts int
+	isEnded  bool
 }
 
 // skipRunAdmittedAsAnotherNode sets aside a run whose signed roster admitted
 // this node's name with another capacity authority, capacity or platform:
 // the node that was admitted no longer exists, as after its node-state
 // folder was removed, so this process can never claim in that run. It is
-// reported once and remembered like a mismatched run, so its notice is not
-// opened again on every poll and the notices of other runs are still served.
-func (w *Worker) skipRunAdmittedAsAnotherNode(notice SlotNotice, head string, admitted ChoreographyRuntimeNode) error {
+// remembered like a mismatched run, so its notice is not opened again on
+// every poll and the notices of other runs are still served.
+//
+// The node then leaves the run as the member it admitted, with the signed
+// drain any leaving node sends (§28.4). Without it the run counted a member
+// that can never answer as eligible and waited for it with no end; drained,
+// that member no longer counts, so a task no other node may claim reaches
+// the signed no-claim failure at the run's admission deadline. A drain
+// releases nothing: claims the run accepted from the earlier member settle as
+// they would have.
+func (w *Worker) skipRunAdmittedAsAnotherNode(ctx context.Context, other compiledOtherMemberRun) error {
 	if w.mismatchedRuns == nil {
 		w.mismatchedRuns = make(map[string]compiledMismatchedRun)
 	}
-	w.mismatchedRuns[notice.Run] = compiledMismatchedRun{bootstrapOID: notice.BootstrapOID,
-		rootOID: notice.GraphRootOID, notice: head}
-	w.Log.Warn().Str(ChoreographyRunLogField, notice.Run).
+	w.mismatchedRuns[other.Notice.Run] = compiledMismatchedRun{bootstrapOID: other.Notice.BootstrapOID,
+		rootOID: other.Notice.GraphRootOID, notice: other.Head}
+	drain := &workerCompiledUnavailable{notice: other.Head, bootstrapOID: other.Notice.BootstrapOID,
+		rootOID: other.Notice.GraphRootOID}
+	leave := &workerCompiledLeave{drain: drain, admitted: other.Admitted}
+	if w.leavingRuns == nil {
+		w.leavingRuns = make(map[string]*workerCompiledLeave)
+	}
+	w.leavingRuns[other.Notice.Run] = leave
+	if isStopped, err := w.isRunStopped(ctx, other); err == nil && isStopped {
+		leave.end()
+		w.Log.Debug().Str(ChoreographyRunLogField, other.Notice.Run).
+			Str(compiledAdmittedAuthorityLogField, other.Admitted.AuthorityID).Msg(compiledOtherMemberEndedMessage)
+		return nil
+	}
+	if err := w.prepareCompiledUnavailableDrain(ctx, compiledUnavailableDrainPreparation{Notice: other.Notice,
+		Bootstrap: other.Bootstrap, State: drain, Admitted: other.Admitted}); err != nil {
+		leave.end()
+		w.logRunAdmittedAsAnotherNode(other.Notice.Run, other.Admitted, compiledOtherMemberUnsentVerify, err)
+		return nil
+	}
+	w.leaveRunAdmittedAsAnotherNode(ctx, other.Notice.Run)
+	return nil
+}
+
+// leaveRunAdmittedAsAnotherNode sends the pending drain of a run's earlier
+// admission, a bounded number of times, and reports the outcome once: a
+// warning when the run now ends without that member, or still waits for it,
+// and a debug line when the run had already ended.
+func (w *Worker) leaveRunAdmittedAsAnotherNode(ctx context.Context, run string) {
+	leave := w.leavingRuns[run]
+	if leave == nil || leave.isEnded {
+		return
+	}
+	admitted := leave.admitted
+	leave.attempts++
+	receipt, err := exchangeCompiledDrain(ctx, leave.drain)
+	switch {
+	case err != nil && leave.attempts < compiledLeaveAttemptLimit:
+		if leave.attempts == compiledLeaveFirstAttempt {
+			w.logRunAdmittedAsAnotherNode(run, admitted, compiledOtherMemberUnsentVerify, err)
+		}
+		return
+	case err != nil:
+		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, run).Int(compiledLeaveAttemptsLogField, leave.attempts).
+			Msg(compiledLeaveAbandonedMessage)
+	case receipt.Accepted:
+		w.logRunAdmittedAsAnotherNode(run, admitted, compiledOtherMemberLeftVerify, nil)
+	case receipt.Refused && receipt.Reason == choreographyDrainRefusalStopping:
+		w.Log.Debug().Str(ChoreographyRunLogField, run).Str(compiledAdmittedAuthorityLogField, admitted.AuthorityID).
+			Msg(compiledOtherMemberEndedMessage)
+	default:
+		w.logRunAdmittedAsAnotherNode(run, admitted, compiledOtherMemberRefusedVerify,
+			fmt.Errorf(compiledGraphDrainRefusedErrorFormat, receipt.Node, receipt.Reason))
+	}
+	leave.end()
+}
+
+// isRunStopped reads the run's signed ledger from the coordination
+// repository and answers whether the run already stopped. A leftover notice
+// of such a run needs no drain, and its first node may be gone.
+func (w *Worker) isRunStopped(ctx context.Context, other compiledOtherMemberRun) (bool, error) {
+	mailbox, ok := w.Mailbox.(*GitMailbox)
+	if !ok {
+		return false, fmt.Errorf(compiledNoticeMailboxError)
+	}
+	feed, err := OpenRetainedChoreographyFeed(ctx, RetainedChoreographyFeedOptions{Mailbox: mailbox,
+		Binding: other.Bootstrap.ChoreographyRunBinding, BootstrapOID: other.Notice.BootstrapOID,
+		MaxDocumentBytes: w.Report.Limits.MaxManifestBytes, MaxTagBytes: w.Report.Limits.MaxPackBytes})
+	if err != nil {
+		return false, err
+	}
+	cursor := ChoreographyEventCursor{}
+	for {
+		page, err := feed.ReadEvents(ctx, cursor, compiledEventPageSize)
+		if err != nil {
+			return false, err
+		}
+		for _, event := range page.Events {
+			if event.Kind == ChoreographyRunStopping || event.Kind == ChoreographyRunSealed {
+				return true, nil
+			}
+		}
+		cursor = page.Cursor
+		if !page.More {
+			return false, nil
+		}
+	}
+}
+
+// end closes the drain's return channel: nothing more is sent for the run.
+func (l *workerCompiledLeave) end() {
+	l.isEnded = true
+	if l.drain.channel != nil {
+		l.drain.channel.client.Close()
+		l.drain.channel = nil
+	}
+}
+
+func (w *Worker) logRunAdmittedAsAnotherNode(run string, admitted ChoreographyRuntimeNode, verify string, cause error) {
+	event := w.Log.Warn()
+	if cause != nil {
+		event = event.Err(cause)
+	}
+	event.Str(ChoreographyRunLogField, run).
 		Str(compiledAdmittedAuthorityLogField, admitted.AuthorityID).
 		Str(compiledOwnAuthorityLogField, w.Report.AuthorityID).
-		Str(compiledOtherMemberVerifyLogField, compiledOtherMemberVerify).Msg(compiledOtherMemberMessage)
-	return nil
+		Str(compiledOtherMemberVerifyLogField, verify).Msg(compiledOtherMemberMessage)
 }

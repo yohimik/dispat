@@ -729,11 +729,15 @@ Removing a node's slot folder discards its record of every task it held. Do it o
 Several nodes that share one account need distinct names, or they share one set of slots.
 
 After the second recovery the node starts as a new member under the same name. A run that admitted it before, such as
-a release that was waiting for the held slot, can no longer give it a task: the node warns
+a release that was waiting for the held slot, can no longer give it a task. If that run is still running, the node
+leaves it as the member it admitted, with the signed drain any leaving node sends, and warns
 `the run admitted this node as another member, so this node takes no task of it` once per start, naming that run in
-`run`, and serves every other run. Such a release still counts the node as admitted and waits for it with no end, so interrupt it.
-Its notice stays in the coordination repository, and the next release from the same checkout, with the node serving,
-runs as usual.
+`run`. The run then no longer counts the node: a task no other node can take fails at the run's admission deadline
+(`execution.timeouts.admission`) with `no eligible node claimed the task before its admission deadline`, and the run
+ends. If the node cannot reach the run's orchestrator, the `verify` field says so, and the run waits for the node until
+you interrupt it. The node serves every other run meanwhile. A run that has already ended keeps its notice in the
+coordination repository; the node sets it aside without a warning, and the next release from the same checkout, with
+the node serving, runs as usual.
 
 ### An uncertain publication
 
