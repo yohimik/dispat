@@ -34,6 +34,10 @@ const (
 	// BudgetPendingExternal counts finite signed-graph observers. They wait for
 	// a peer's claim/result without holding an execution or physical slot.
 	BudgetPendingExternal
+	// BudgetFirstNode starts the first node's own build-budget frames of a
+	// compiled run, its sign and version frames among them, no faster than
+	// the node's capacity (see Executor.FirstNodeConcurrency).
+	BudgetFirstNode
 )
 
 // StagePlacement is where a stage's frame may run: on the orchestrator alone,

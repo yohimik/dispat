@@ -106,6 +106,7 @@ func (a *App) installChoreographyReleaseSlots(options choreographyReleaseSlotOpt
 		}
 		shapes[shape.ID] = firstReleaseSlotShape{weight: weight}
 	}
+	executor.FirstNodeConcurrency = capacity
 	slots := a.localNodeSlots
 	wait := config.ResolveExecutionDurations(a.cfg.Execution).Task
 	executor.LocalTaskLifecycle = func(ctx context.Context, taskID string) (func(context.Context, string) error, error) {

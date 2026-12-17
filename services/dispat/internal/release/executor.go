@@ -49,6 +49,7 @@ const (
 	executorNoSkipBlocker                = ""
 	executorNoLocalOutcomeHook           = ""
 	executorNoActiveTasks                = 0
+	executorNoFirstNodeConcurrency       = 0
 	executorLocalTaskSettled             = true
 	executorOutcomeHookIsPrelude         = false
 	executorUnresolvedEffect             = true
@@ -392,6 +393,15 @@ type Executor struct {
 	// the command wrote in its own folder from anybody else's write (§28.6).
 	// nil tells nobody.
 	PublicationCommands PublicationCommandObserverx
+	// FirstNodeConcurrency is this node's capacity in a compiled run, where
+	// each of its own sign, version and other build-budget frames holds one
+	// of its slots. Those frames start no faster than that, in the order they
+	// became ready, which is the plan's order among frames ready together:
+	// started all at once they would wait for a slot each and take it in
+	// whatever order their polls land, and the first package to publish
+	// could be versioned, and built, last. The run's budgets still bound them
+	// on the signed broker. Zero leaves them in the build budget.
+	FirstNodeConcurrency int
 	// FolderRestorations is told when a failed or skipped package's folder
 	// is about to be restored and once it has been, so the run's captures
 	// can tell the restoration from anybody else's write in that folder: a
@@ -863,6 +873,7 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 	// A compiled delegated task owns no node or run execution budget while it
 	// observes its signed task ref. Bound observers by the finite graph size.
 	budgets[BudgetPendingExternal] = sched.Len()
+	budgets[BudgetFirstNode] = r.FirstNodeConcurrency
 	stageBudget := func(t task) StageBudget {
 		if t.kind == taskPrepared {
 			if r.Remote != nil {
@@ -874,6 +885,9 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 			return BudgetBuild
 		}
 		stage := r.plans[t.pkg].stage(t)
+		if r.isFirstNodeFrame(t, stage) {
+			return BudgetFirstNode
+		}
 		if stage.Placement == PlacementByBuild && !stage.IsObserving && r.Remote != nil {
 			if pending, ok := r.Remote.(interface{ IsPendingExternalStage(string) bool }); ok &&
 				pending.IsPendingExternalStage(taskGraphID(t)) {
@@ -906,6 +920,14 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 			}
 		},
 		func(t task) { r.execute(tasks, t) })
+}
+
+// isFirstNodeFrame reports whether a task is one of the first node's own
+// build-budget frames of a compiled run, which start in BudgetFirstNode. The
+// lock-file frames keep their own budget, which serializes them.
+func (r *run) isFirstNodeFrame(t task, stage Stage) bool {
+	return r.FirstNodeConcurrency > executorNoFirstNodeConcurrency && r.Remote != nil &&
+		r.BeginFirstOnlyTask != nil && stage.Budget == BudgetBuild && firstOnlyTask(t, stage)
 }
 
 // reportStopped settles a task graph that did not drain.
