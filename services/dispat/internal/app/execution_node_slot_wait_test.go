@@ -60,3 +60,15 @@ func TestLocalSlotWaitTakesASlotReleasedHere(t *testing.T) {
 	assert.Equal(t, "lease", lease.ID)
 	assert.Equal(t, 2, slot.attempts, "one refusal, then the released slot")
 }
+
+// TestLocalSlotWaitRefusesAnAbsentAuthority: a wait with no authority, or
+// with a nil one of the concrete type, is refused rather than tried.
+func TestLocalSlotWaitRefusesAnAbsentAuthority(t *testing.T) {
+	var absent *execution.NodeSlotAuthority
+
+	_, nilErr := waitLocalSweepSlot(t.Context(), nil, execution.NodeSlotIntent{}, localSlotWaitShorterThanAPoll)
+	_, typedErr := waitLocalSweepSlot(t.Context(), absent, execution.NodeSlotIntent{}, localSlotWaitShorterThanAPoll)
+
+	require.Error(t, nilErr)
+	require.Error(t, typedErr, "a nil authority of the concrete type is no authority")
+}

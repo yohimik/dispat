@@ -876,6 +876,7 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 	// observes its signed task ref. Bound observers by the finite graph size.
 	budgets[BudgetPendingExternal] = sched.Len()
 	budgets[BudgetFirstNode] = r.FirstNodeConcurrency
+	firstNodeWaits := newFirstNodeWaits()
 	stageBudget := func(t task) StageBudget {
 		if t.kind == taskPrepared {
 			if r.Remote != nil {
@@ -888,6 +889,7 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 		}
 		stage := r.plans[t.pkg].stage(t)
 		if r.isFirstNodeFrame(t, stage) {
+			firstNodeWaits.ready(t)
 			return BudgetFirstNode
 		}
 		if stage.Placement == PlacementByBuild && !stage.IsObserving && r.Remote != nil {
@@ -921,7 +923,55 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 				return pkg.BuildWeight
 			}
 		},
-		func(t task) { r.execute(tasks, t) })
+		func(t task) {
+			if waited, isWaited := firstNodeWaits.start(t); isWaited {
+				r.Log.Debug().Str("package", t.pkg).Str("stage", r.plans[t.pkg].stage(t).Name).Dur("waited", waited).
+					Int("capacity", r.FirstNodeConcurrency).Msg(firstNodeFrameWaitedLogText)
+			}
+			r.execute(tasks, t)
+		})
+}
+
+// firstNodeFrameWaitedLogText is the debug line of a first node frame that
+// was ready before a slot of the first node's own budget was free.
+const firstNodeFrameWaitedLogText = "the first node's frame waited for a slot of the first node's budget"
+
+// firstNodeFrameWaitThreshold is the shortest wait for a first node slot
+// worth a line: shorter is the scheduler's own turnaround.
+const firstNodeFrameWaitThreshold = time.Millisecond
+
+// firstNodeWaits is when each first node frame of one drain became ready,
+// read once when it starts.
+type firstNodeWaits struct {
+	mu      sync.Mutex
+	readyAt map[task]time.Time
+}
+
+func newFirstNodeWaits() *firstNodeWaits {
+	return &firstNodeWaits{readyAt: make(map[task]time.Time)}
+}
+
+// ready records when t became ready, the first time it is asked about.
+func (w *firstNodeWaits) ready(t task) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, isKnown := w.readyAt[t]; !isKnown {
+		w.readyAt[t] = time.Now()
+	}
+}
+
+// start answers how long t waited for its slot, and whether that was long
+// enough to say so. A task is answered for once.
+func (w *firstNodeWaits) start(t task) (time.Duration, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	since, isKnown := w.readyAt[t]
+	if !isKnown || since.IsZero() {
+		return 0, false
+	}
+	w.readyAt[t] = time.Time{}
+	waited := time.Since(since)
+	return waited, waited >= firstNodeFrameWaitThreshold
 }
 
 // isFirstNodeFrame reports whether a task is one of the first node's own

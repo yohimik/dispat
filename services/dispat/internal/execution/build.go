@@ -46,6 +46,8 @@ const (
 	nodeScriptFailedErrorFormat               = "the node %s reported that a command of the %s frame failed%s"
 	nodeScriptExitStatusFormat                = ": exit status %d"
 	nodeScriptFailedLogText                   = "the node reported a failed script; the package fails as it would here"
+	nodeScriptPartLogField                    = "part"
+	nodeScriptExitLogField                    = "exit"
 )
 
 // Dispatch is what a coordinator needs of the run before it places any work:
@@ -756,8 +758,10 @@ func (c *Coordinator) readReportedOutcome(task string, attempt int, outcome rele
 			Msg("the task wrote tracked files outside what it declared, and they are not admitted")
 	}
 	if isScriptFailure(result) {
-		c.Log.Debug().Str("run", c.Run).Str("task", task).Str("worker", result.Node).Int("attempt", attempt).
-			Str("part", result.FailedPart).Int("exit", result.Exit).Msg(nodeScriptFailedLogText)
+		c.Log.Debug().Str(ChoreographyRunLogField, c.Run).Str(ChoreographyTaskLogField, task).
+			Str(ChoreographyWorkerLogField, result.Node).Int(ChoreographyAttemptLogField, attempt).
+			Str(nodeScriptPartLogField, result.FailedPart).Int(nodeScriptExitLogField, result.Exit).
+			Msg(nodeScriptFailedLogText)
 		return outcome, fmt.Errorf(nodeScriptFailedErrorFormat, result.Node, result.Kind,
 			formatScriptExitStatus(result.Exit))
 	}

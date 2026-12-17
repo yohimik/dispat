@@ -145,14 +145,15 @@ or a hook gains nothing from the setting. Only packages with neither overlap one
 
 When it is on, a publish command must write only inside its own package folder and its temporary space. dispat
 cannot enforce that. After a command that ran beside others, and once every command that ran beside it has ended,
-dispat checks again that the files the package was built from are unchanged, outside the folders of the packages
-whose commands overlapped it, so a change made after this package's command ended is found too. A change there is
-`E234`: the package is published and recorded, and the run fails. A later publication built from the changed file is
-withheld. A change one command makes inside another overlapping
-package's folder cannot be told apart from that package's own and is not detected. A version stage of another
-package that writes, while a publish command runs, into files the publishing package was built from (a member of
-the same version group, for example) is not a publish command either: where the check after the command runs, it
-reports that write as `E234` and the run fails, even though the write is part of the release.
+dispat checks again that the files the package was built from, its changelogs and other record files included, are
+unchanged, so a change made after this package's command ended is found too. In the folder of a package whose command
+overlapped it, what that command wrote while it ran is that command's own. Any other change is `E234`: the package is
+published and recorded, and the run fails. A later publication built from the changed file is withheld. A change one
+command makes inside another overlapping package's folder while that package's command runs cannot be told apart from
+that package's own and is not detected. The version edit that `autoVersion` or `autoSign` makes in the folder of a
+member of the same version group, and the restoration of a failed or skipped package's folder, state what they write
+before they write it, so the check takes their writes for theirs and reports nothing. A file that a hook or script of
+that version stage writes there states nothing, and the check reports it as `E234`.
 
 If the run finds its [release lock](../reference/releasing/release-lock.md) gone while publish commands run, it
 starts no new publication and reports `E336`. A command that has already ended is still recorded. When the run stops,

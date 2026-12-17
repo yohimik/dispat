@@ -64,6 +64,12 @@ const defaultChangelogFile = "CHANGELOG.md"
 const nativeFramePublishedSkipLogText = "the build of a package whose publication command started is not checked " +
 	"again after a native frame"
 
+// The fields of the trace lines of the check after a native frame.
+const (
+	nativeFrameCheckPackageLogKey = "package"
+	nativeFrameCheckStageLogKey   = "stage"
+)
+
 const nativeFrameSettledSkipLogText = "the build of a package whose outcome settled is not checked again after a " +
 	"native frame"
 
@@ -494,12 +500,12 @@ func (r *relevantInputs) resolveNativeFrameChecks(check release.NativeFrameCheck
 			continue
 		}
 		if check.IsPublicationStarted != nil && check.IsPublicationStarted(name) {
-			r.app.log.Trace().Str("package", name).Str("stage", check.Stage).
+			r.app.log.Trace().Str(nativeFrameCheckPackageLogKey, name).Str(nativeFrameCheckStageLogKey, check.Stage).
 				Msg(nativeFramePublishedSkipLogText)
 			continue
 		}
 		if check.IsSettled != nil && check.IsSettled(name) {
-			r.app.log.Trace().Str("package", name).Str("stage", check.Stage).
+			r.app.log.Trace().Str(nativeFrameCheckPackageLogKey, name).Str(nativeFrameCheckStageLogKey, check.Stage).
 				Msg(nativeFrameSettledSkipLogText)
 			continue
 		}

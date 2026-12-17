@@ -61,6 +61,17 @@ type localSlotReservable interface {
 	ReleaseWake() <-chan struct{}
 }
 
+// isAbsentSlotAuthority reports whether there is no authority to wait on:
+// none at all, or a nil *execution.NodeSlotAuthority, which a caller holding
+// the concrete type passes as an interface that is not nil itself.
+func isAbsentSlotAuthority(authority localSlotReservable) bool {
+	if authority == nil {
+		return true
+	}
+	concrete, isConcrete := authority.(*execution.NodeSlotAuthority)
+	return isConcrete && concrete == nil
+}
+
 // waitLocalSweepSlot waits on the durable cross-process capacity authority.
 // A release by a task of this process wakes it at once; the timer only
 // schedules another atomic TryReserve for a slot another process gave back,
@@ -68,7 +79,7 @@ type localSlotReservable interface {
 // released its lease.
 func waitLocalSweepSlot(ctx context.Context, authority localSlotReservable,
 	intent execution.NodeSlotIntent, wait time.Duration) (execution.NodeSlotLease, error) {
-	if authority == nil || wait <= sharedNodeSlotNoCapacityCount {
+	if isAbsentSlotAuthority(authority) || wait <= sharedNodeSlotNoCapacityCount {
 		return execution.NodeSlotLease{}, fmt.Errorf(sharedNodeSlotUnconfiguredWaitErrorText)
 	}
 	bounded, cancel := context.WithTimeout(ctx, wait)
