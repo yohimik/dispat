@@ -552,9 +552,10 @@ outputs are admitted into that checkout before the publish frame starts. One rep
 record in order; independent repositories retain their dependency-safe concurrency.
 
 After each version, sign or lock-file stage, the orchestrator also checks the packages of that repository whose builds
-it has accepted and that are not published yet; a changed input there stops the run before those packages publish. A
-package that is already published is not checked again, so a file its announce stage or another later step writes
-into its folder stops nothing.
+it has accepted and whose publish command has not started; a changed input there stops the run before those packages
+publish. A package whose publish command has started, or that is published, is not checked again, so a file its
+announce stage or another later step writes into its folder stops nothing; a write during an overlapping publish
+command is reported by the check after that command instead.
 
 A publish command may write files into its own package's folder, such as a temporary file it removes again or a file
 it leaves behind. While the command runs, every build dispatched from the checkout reads that folder as the package's

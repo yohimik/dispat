@@ -931,22 +931,39 @@ func (r *run) isFirstNodeFrame(t task, stage Stage) bool {
 }
 
 // NativeFrameCheck is the check that follows one native frame: the frame's
-// stage, the package it wrote for, and IsPublished, which answers whether a
-// package of the run is already published. A published package's accepted
-// build feeds no effect of the run any more: its publication has run and its
-// record is not withheld for a later write (§28.3).
+// stage, the package it wrote for, and IsPublicationStarted, which answers
+// whether a package of the run is published or its publication command has
+// started. Such a package's accepted build feeds no effect the check could
+// still withhold: its command runs or has run, and its record is not withheld
+// for a later write (§28.3). A write during an overlapped command is the
+// revalidation after that command's to report (§28.6).
 type NativeFrameCheck struct {
-	Stage       string
-	Writer      string
-	IsPublished func(string) bool
+	Stage                string
+	Writer               string
+	IsPublicationStarted func(string) bool
 }
 
-// isPackagePublished reports whether a package of the run is published.
-func (r *run) isPackagePublished(name string) bool {
+// isPublicationStarted reports whether a package of the run is published or
+// its publication command has started.
+func (r *run) isPublicationStarted(name string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.publicationStarted[name] {
+		return true
+	}
 	res := r.results[name]
 	return res != nil && res.Status == StatusPublished
+}
+
+// markPublicationStarted records, under mu, that a package's publication
+// command starts.
+func (r *run) markPublicationStarted(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.publicationStarted == nil {
+		r.publicationStarted = make(map[string]bool)
+	}
+	r.publicationStarted[name] = true
 }
 
 // reportStopped settles a task graph that did not drain.
@@ -1103,6 +1120,9 @@ type run struct {
 	touched map[string]bool
 	// A refused existing publication prevents later publish attempts in this run.
 	isPublicationRefused bool
+	// publicationStarted (guarded by mu) names the packages whose publication
+	// command has started.
+	publicationStarted map[string]bool
 }
 
 // touch records, under mu, that something ran in a package's folder.
@@ -2811,6 +2831,7 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		tc.log.Info().Msg(label.Name + " started")
 		if kind == taskPublish {
 			tc.isPublicationAttempted = publicationAttemptStartedState
+			tc.markPublicationStarted(tc.t.pkg)
 		}
 		if label.IsAuthorized {
 			// The downgrade admits no writer: the revalidation above still

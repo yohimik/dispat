@@ -46,9 +46,9 @@ func TestCompiledOutputExceptionKeepsOverlappingSharedIncludesRelevant(t *testin
 
 // TestNativeFrameChecksLeavePublishedPackagesOut: the check after a native
 // frame compares the accepted builds of the writer's repository in plan
-// order, except those of packages already published, whose builds no effect
-// of the run uses any more; a package of another repository is never
-// compared.
+// order, except those of packages whose publication command started or that
+// are published, whose builds feed no effect the check could still withhold;
+// a package of another repository is never compared.
 func TestNativeFrameChecksLeavePublishedPackagesOut(t *testing.T) {
 	releaseIn := func(name, repository string) *plan.Release {
 		return &plan.Release{Pkg: &model.Package{Name: name, Repository: repository}}
@@ -66,7 +66,7 @@ func TestNativeFrameChecksLeavePublishedPackagesOut(t *testing.T) {
 	}
 
 	published := inputs.resolveNativeFrameChecks(release.NativeFrameCheck{Stage: "version", Writer: "z",
-		IsPublished: func(name string) bool { return name == "b" }})
+		IsPublicationStarted: func(name string) bool { return name == "b" }})
 	unknown := inputs.resolveNativeFrameChecks(release.NativeFrameCheck{Stage: "version", Writer: "z"})
 
 	require.Equal(t, []string{"p", "z"}, names(published))

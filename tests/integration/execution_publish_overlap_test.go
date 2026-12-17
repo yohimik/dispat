@@ -553,7 +553,9 @@ const groupFrameOverlapFirstNodeCapacity = 4
 // own: neither that revalidation nor any other check reports it, and every
 // package is recorded. When `d`'s command also writes a file into `a`'s
 // folder before `a` is versioned and built, that write alone is reported
-// against `b` (E234), `b` and `d` stay recorded and the run fails.
+// against `b` (E234) by the revalidation after `b`'s command, not by the check
+// after `a`'s frame, which would fail `a`: every package is recorded and the
+// run fails.
 func TestExecutionGroupMemberFrameDuringAnOverlappedCommandIsItsOwn(t *testing.T) {
 	for _, scenario := range []struct {
 		name      string
@@ -631,9 +633,11 @@ esac`},
 	res := rig.release()
 
 	stopAll(t, workers)
-	for _, tag := range []string{"b@1.0.1", "d@1.0.1"} {
+	for _, tag := range []string{"a@1.0.1", "b@1.0.1", "d@1.0.1"} {
 		assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
 	}
+	assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
+		"nothing is withheld, and a's frame is not failed for b, whose command runs\nstdout:\n%s", res.Stdout)
 	if isStrayed {
 		require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 		assert.True(t, harness.IsCodePresentForPackage(executionEvents(res), publishOverlapInputChangedCode, "b"),
@@ -643,9 +647,6 @@ esac`},
 		return
 	}
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-	for _, code := range []string{publishOverlapInputChangedCode, executionIntegrityCode} {
-		assert.False(t, harness.IsCodePresent(executionEvents(res), code),
-			"a's own frame write is no change to b's inputs (%s)\nstdout:\n%s", code, res.Stdout)
-	}
-	assert.True(t, repo.IsTagged("a@1.0.1"), "tags: %v", repo.TagList())
+	assert.False(t, harness.IsCodePresent(executionEvents(res), publishOverlapInputChangedCode),
+		"a's own frame write is no change to b's inputs\nstdout:\n%s", res.Stdout)
 }
