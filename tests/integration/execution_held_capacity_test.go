@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/models"
@@ -99,11 +100,12 @@ func heldCapacityKill(t *testing.T, rig *executionRig, worker *executionWorker) 
 }
 
 // heldCapacityWarningLine waits for the node to log that held capacity kept
-// it from proposing ready work, and returns that line.
-func heldCapacityWarningLine(t *testing.T, worker *executionWorker) harness.Event {
+// it from proposing ready work, and returns that line. When it never does,
+// the node's and the waiting release's output so far say why.
+func heldCapacityWarningLine(t *testing.T, worker *executionWorker, waiting *harness.Proc) harness.Event {
 	t.Helper()
 	var line harness.Event
-	require.Eventually(t, func() bool {
+	isNamed := assert.Eventually(t, func() bool {
 		stdout, stderr := worker.proc.CapturedOutput()
 		for _, event := range executionEvents(harness.RunResult{Stdout: stdout, Stderr: stderr}) {
 			if event.Str("message") == heldCapacityClaimWarning {
@@ -113,6 +115,12 @@ func heldCapacityWarningLine(t *testing.T, worker *executionWorker) harness.Even
 		}
 		return false
 	}, heldCapacityWarningWait, heldCapacityWarningPoll, "the restarted node never named its held capacity")
+	if !isNamed {
+		nodeOut, nodeErr := worker.proc.CapturedOutput()
+		releaseOut, releaseErr := waiting.CapturedOutput()
+		require.FailNow(t, "the restarted node never named its held capacity", "node:\n%s\n%s\nrelease:\n%s\n%s",
+			nodeOut, nodeErr, releaseOut, releaseErr)
+	}
 	return line
 }
 
@@ -152,7 +160,7 @@ func TestExecutionKilledNodeNamesHeldCapacityUntilItsSlotFolderIsRemoved(t *test
 	blocked := heldCapacityRig(t, false)
 	restarted := startWorkerOver(t, blocked, first.stateDir)
 	waiting := blocked.repo.StartReleaseEnv(blocked.env(), "release", "--return-endpoint", blocked.returnURL)
-	warning := heldCapacityWarningLine(t, restarted)
+	warning := heldCapacityWarningLine(t, restarted, waiting)
 	waiting.Signal(syscall.SIGINT)
 	interrupted := waiting.Wait()
 	served := stopAll(t, []*executionWorker{restarted})[0]
@@ -196,7 +204,7 @@ func TestExecutionRecoveredNodeServesTheNextReleaseFromTheSameCheckout(t *testin
 	waited := heldCapacityRig(t, false)
 	restarted := startWorkerOver(t, waited, first.stateDir)
 	waiting := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL)
-	heldCapacityWarningLine(t, restarted)
+	heldCapacityWarningLine(t, restarted, waiting)
 	waiting.Signal(syscall.SIGINT)
 	require.NotZero(t, waiting.Wait().Code, "the run that waited for the held slot was interrupted")
 	stopAll(t, []*executionWorker{restarted})
@@ -238,7 +246,7 @@ func TestExecutionRecoveredNodeLetsTheWaitingReleaseEnd(t *testing.T) {
 	})
 	restarted := startWorkerOver(t, waited, first.stateDir)
 	waiting := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL)
-	heldCapacityWarningLine(t, restarted)
+	heldCapacityWarningLine(t, restarted, waiting)
 	// Killed, the node does not drain itself from the waiting release, which
 	// therefore still counts it.
 	restarted.proc.Signal(syscall.SIGKILL)
@@ -283,7 +291,7 @@ func TestExecutionRecoveredNodeWarnsOnceWhenTheWaitingReleaseIsGone(t *testing.T
 	waited := heldCapacityRig(t, false)
 	restarted := startWorkerOver(t, waited, first.stateDir)
 	waiting := waited.repo.StartReleaseEnv(waited.env(), "release", "--return-endpoint", waited.returnURL)
-	heldCapacityWarningLine(t, restarted)
+	heldCapacityWarningLine(t, restarted, waiting)
 	waiting.Signal(syscall.SIGKILL)
 	_ = waiting.Wait()
 	restarted.proc.Signal(syscall.SIGKILL)
