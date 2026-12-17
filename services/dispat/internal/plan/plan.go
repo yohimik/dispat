@@ -1057,10 +1057,10 @@ type Plan struct {
 	// failed or was blocked. Nil keeps a hand-built plan on Providers.
 	PropagationProviders map[string][]string `json:"-"`
 	// DeferredPickups is, per consumer, the providers whose new version it
-	// does not take up in this run: they lie on a cycle with it that runs
-	// outside the publication order, so it publishes before them, keeps the
-	// version each had published and takes up the new one at its next
-	// release (§19.3). Nil for a hand-built plan.
+	// does not take up in this run: waiting for them would close a cycle with
+	// the publication order, so it keeps the version each had published and
+	// takes up the new one at its next release (§19.3). Nil for a hand-built
+	// plan.
 	DeferredPickups map[string][]string `json:"-"`
 	Diagnostics     []Diagnostic
 	// RepositoryHeads is the immutable source snapshot planning read, keyed by
@@ -1329,8 +1329,11 @@ type computation struct {
 	blockingProviders map[string][]string
 	// propagationProviders is providers restricted to propagation.kinds.
 	propagationProviders map[string][]string
-	// deferredPickups is, per consumer, the providers on a cycle with it
-	// that the publication order does not put first (resolveDeferredPickups).
+	// orderedPairs holds the provider and consumer of every edge over
+	// publish.orderKinds or propagation.kinds.
+	orderedPairs map[dependencyPair]bool
+	// deferredPickups is, per consumer, the providers whose new version it
+	// leaves to its next release (resolveDeferredPickups).
 	deferredPickups map[string][]string
 	edges           map[string][]edge
 

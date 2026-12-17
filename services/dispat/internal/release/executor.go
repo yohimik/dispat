@@ -846,14 +846,13 @@ func addEdges(sched *graph.Scheduler[task], before task, after []task) {
 }
 
 // addPublishGroupEdges chains the recording tasks of each publish group in
-// plan order.
+// plan order, as far as the edges stated so far allow: a record that the
+// waits of §19.3 or a build put after a later package's record is chained
+// after it, so the chain closes no cycle the graph did not already have.
 func (e *Executor) addPublishGroupEdges(sched *graph.Scheduler[task], p *plan.Plan, changed map[string]bool,
 	plans map[string]*stagePlan) {
 	last := make(map[string]string)
-	for _, name := range p.Order {
-		if !changed[name] {
-			continue
-		}
+	for _, name := range resolveRecordingOrder(sched, p, changed, plans) {
 		group := e.PublishGroup(p.Releases[name])
 		if group == "" {
 			continue

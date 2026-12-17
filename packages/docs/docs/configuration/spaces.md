@@ -313,10 +313,12 @@ optional provider's own change is skipped with `W194`, because it has nothing le
 A consumer whose every release reason comes from packages releasing in this run also waits for the outcome of each of
 them before dispat decides whether it publishes, over any kind of edge, `devDependencies` included, so a version it
 releases to pick up has really been published.
-It does not wait for a provider that also depends on it, as a test utility that a library lists in its
-`devDependencies` usually does: that provider publishes after it, so the library keeps the version the utility
-published before the run and takes up the new one at its next release. The builds of such a cycle wait for each other,
-and the plan is refused with `E233`, unless the utility's space builds its consumers under `build: none`.
+Where such a wait would wait for itself, as when a test utility that depends on a library is also in the library's
+`devDependencies` and the library has no reason of its own, the library gives that version up for the run: it keeps the
+version the utility published before the run, whenever the utility publishes, and takes up the new one at its next
+release. dispat gives up only the versions whose waits would close such a cycle, first those of packages with a reason
+of their own, in plan order. The builds of such a cycle wait for each other, and the plan is refused with `E233`,
+unless the utility's space builds its consumers under `build: none`.
 
 ```yaml
 publish:

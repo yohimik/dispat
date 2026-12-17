@@ -5,6 +5,7 @@ package plan
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -72,11 +73,21 @@ func (cp *computation) finalise() {
 	// before its consumers are visited, but a second pass keeps the guarantee
 	// independent of the loop above ever changing shape.
 	for _, name := range cp.order {
+		if rel := cp.rel[name]; rel != nil {
+			rel.Updates = cp.providerUpdates(rel, name)
+		}
+	}
+	// A picked-up version whose wait would close a cycle with the
+	// publication order is left to the consumer's next release (§19.3).
+	cp.deferredPickups = cp.resolveDeferredPickups()
+	for _, name := range cp.order {
 		rel := cp.rel[name]
 		if rel == nil {
 			continue
 		}
-		rel.Updates = cp.providerUpdates(rel, name)
+		rel.Updates = slices.DeleteFunc(rel.Updates, func(update ProviderUpdate) bool {
+			return slices.Contains(cp.deferredPickups[name], update.Name)
+		})
 		rel.owedBoundaries = cp.collectOwedBoundaries(rel)
 	}
 
