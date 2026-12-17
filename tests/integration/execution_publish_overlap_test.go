@@ -11,6 +11,7 @@ package integration
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -533,4 +534,118 @@ esac`)
 	assert.True(t, rig.repo.IsTagged("docs@0.1.0"), "the command in flight finished and is recorded")
 	assert.False(t, rig.repo.IsTagged("ui@0.1.0"))
 	stopAll(t, workers)
+}
+
+// groupFrameOverlapFirstNodeCapacity is the first node's slots in
+// TestExecutionGroupMemberFrameDuringAnOverlappedCommandIsItsOwn: two
+// overlapping publication commands, `a`'s beforeAll hook and `a`'s version
+// frame each hold one.
+const groupFrameOverlapFirstNodeCapacity = 4
+
+// TestExecutionGroupMemberFrameDuringAnOverlappedCommandIsItsOwn: vector 19g
+// with the overlap forced. `a` and `b` share a fixed version group. `b`'s
+// publication command waits until `a`'s version frame has written `a`'s
+// folder, which `a`'s beforeAll hook holds back until `d`'s command has seen
+// `b`'s start, and `d`'s command waits for `b`'s to end, so the two commands
+// overlap and `a`'s frame writes `a`'s folder while `b`'s command runs; `a`'s
+// own publication starts only once no command runs, so its folder is among
+// what the revalidation after `b`'s command compares. That write is `a`'s
+// own: neither that revalidation nor any other check reports it, and every
+// package is recorded. When `d`'s command also writes a file into `a`'s
+// folder before `a` is versioned and built, that write alone is reported
+// against `b` (E234), `b` and `d` stay recorded and the run fails.
+func TestExecutionGroupMemberFrameDuringAnOverlappedCommandIsItsOwn(t *testing.T) {
+	for _, scenario := range []struct {
+		name      string
+		isStrayed bool
+	}{{name: "the frame's own write"}, {name: "and a write by another command", isStrayed: true}} {
+		t.Run(scenario.name, func(t *testing.T) {
+			runGroupFrameDuringOverlappedCommand(t, scenario.isStrayed)
+		})
+	}
+}
+
+// runGroupFrameDuringOverlappedCommand is one case of
+// TestExecutionGroupMemberFrameDuringAnOverlappedCommandIsItsOwn.
+func runGroupFrameDuringOverlappedCommand(t *testing.T, isStrayed bool) {
+	t.Helper()
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	gate := t.TempDir()
+	started := harness.ShQuote(filepath.Join(gate, "b.publishing"))
+	ended := harness.ShQuote(filepath.Join(gate, "b.done"))
+	strayed := harness.ShQuote(filepath.Join(gate, "d.strayed"))
+	versioned := `grep -q '"version": "1.0.1"' ` + harness.ShQuote(repo.Path("packages", "apps", "a", "package.json"))
+	stray := "true"
+	if isStrayed {
+		stray = `printf 'stray\n' > ` + harness.ShQuote(repo.Path("packages", "apps", "a", "stray.txt"))
+	}
+	cfg := harness.BaseFile(4, 4)
+	cfg.Scripts = map[string]models.Script{
+		"build":     {executionRecordingScript},
+		"beforeall": {`[ "$DISPAT_PACKAGE" != a ] || { ` + lockLossWait("[ -f "+strayed+" ]") + `; }`},
+		"publish": {`case "$DISPAT_PACKAGE" in
+b) touch ` + started + ` && ` + lockLossWait(versioned) + ` && sleep 0.3 && touch ` + ended + ` ;;
+d) ` + lockLossWait("[ -f "+started+" ]") + ` && ` + stray + ` && touch ` + strayed + ` && ` +
+			lockLossWait("[ -f "+ended+" ]") + ` ;;
+esac`},
+	}
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"apps": {Path: models.PathList{"packages/apps"}, Versioning: models.VersioningFixed,
+			AutoVersion: &models.AutoVersionConfig{Match: []string{"workspace:*"}},
+			Flow: &models.SpaceFlowConfig{BeforeAll: []string{"beforeall"}, Build: []string{"build"},
+				Publish: []string{"publish"}}},
+		"solo": {Path: models.PathList{"packages/solo"},
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, Publish: []string{"publish"}}},
+	}
+	// a's prepublication hook makes a's publication start only while no
+	// publication command runs, so a's command never overlaps b's and a's
+	// folder stays among what b's revalidation after its command compares.
+	cfg.Scripts["hold"] = models.Script{"true"}
+	cfg.Packages = map[string]models.PackageConfig{
+		"a": {Flow: &models.SpaceFlowConfig{BeforePublish: []string{"hold"}}},
+	}
+	cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyBoth}
+	cfg.Execution = &models.ExecutionConfig{
+		SecretEnv:           executionSecretEnv,
+		Concurrency:         models.Int(groupFrameOverlapFirstNodeCapacity),
+		OverlapPublications: true,
+		Workers:             []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts:            &models.ExecutionTimeoutsConfig{Preflight: 30},
+	}
+	repo.WriteConfigModel(cfg)
+	for _, name := range []string{"a", "b"} {
+		repo.WriteFile("packages/apps/"+name+"/package.json", `{"name": "@acme/`+name+`", "version": "1.0.0"}`)
+	}
+	repo.WriteFile("packages/solo/d/package.json", `{"name": "@acme/d", "version": "1.0.0"}`)
+	repo.Commit("chore: lay out the workspace")
+	for _, name := range []string{"a", "b", "d"} {
+		tagExecutionBaseline(repo, name, executionPrepareBaseline)
+	}
+	repo.WriteFile("packages/apps/a/own.txt", "own\n")
+	repo.WriteFile("packages/solo/d/own.txt", "own\n")
+	repo.Commit("fix(a,d): changes of their own")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := rig.startWorkers([]string{executionNode}, 2)
+
+	res := rig.release()
+
+	stopAll(t, workers)
+	for _, tag := range []string{"b@1.0.1", "d@1.0.1"} {
+		assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+	}
+	if isStrayed {
+		require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+		assert.True(t, harness.IsCodePresentForPackage(executionEvents(res), publishOverlapInputChangedCode, "b"),
+			"another command's write into a's folder is reported\nstdout:\n%s", res.Stdout)
+		assert.Contains(t, res.Stdout, "overlapped the publication commands of d (packages/apps/a/stray.txt)",
+			"and it alone, not a's own frame write")
+		return
+	}
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	for _, code := range []string{publishOverlapInputChangedCode, executionIntegrityCode} {
+		assert.False(t, harness.IsCodePresent(executionEvents(res), code),
+			"a's own frame write is no change to b's inputs (%s)\nstdout:\n%s", code, res.Stdout)
+	}
+	assert.True(t, repo.IsTagged("a@1.0.1"), "tags: %v", repo.TagList())
 }

@@ -585,8 +585,9 @@ one repository may run at once within the publish budget and the orchestrator's 
 installation, the hooks and the records still run one at a time and never beside a publish command, and each command
 still follows its own lock and input check, so packages that install build outputs or run a `beforePublish` hook
 never publish beside each other. A publish command that changes another package's build input, even after that
-package's own command ended, is reported with `E234` once both are recorded. A fleet keeps one publication at a time
-per repository.
+package's own command ended, is reported with `E234` once both are recorded. The check after a command reads a
+restoration and a version group member's version stage as their own writes too, wherever they land, so neither is
+reported with `E234`. A fleet keeps one publication at a time per repository.
 
 Keep registry credentials on the orchestrator. Configuration `env` values such as `$NPM_TOKEN` are expanded on the
 machine that runs the command, so a publish secret need not reach a worker. A worker needs the shared

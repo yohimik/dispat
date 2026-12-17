@@ -651,7 +651,10 @@ const (
 // It is narrower than the check before the command in one way, on purpose:
 // the folders of this package and of the packages whose commands overlapped
 // it are left out, because a publication command may write its own package,
-// and a change there cannot be told apart from that. What is left is a write
+// and a change there cannot be told apart from that. Like every other check,
+// it reads what one of the run's own writers of a package folder wrote there
+// (a restoration, the sign or version frame of a member of the package's
+// version group) as that writer's, wherever the write lands. What is left is a write
 // no overlapping command was trusted to make, such as one into a provider's
 // folder or a shared include. The lane is held exclusively again, so no
 // command of the owner runs while the worktree is captured.
@@ -681,6 +684,11 @@ func (r *relevantInputs) recheckAfterCommand(ctx context.Context, rel *plan.Rele
 		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
 	}
 	changed = r.excludeOverlappingFolders(root, rel, overlapped, changed)
+	changed, err = r.filterFolderTransitionChanges(ctx, folderTransitionChangeFilter{
+		Git: git, Release: rel, Baseline: before, Current: after, Changed: changed})
+	if err != nil {
+		return r.reportInputChanged(rel, fmt.Errorf(overlappedInputUnverifiedErrorFormat, names, err))
+	}
 	if len(changed) == compiledRelevantNoPaths {
 		return nil
 	}
