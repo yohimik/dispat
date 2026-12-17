@@ -63,6 +63,9 @@ const defaultChangelogFile = "CHANGELOG.md"
 const nativeFramePublishedSkipLogText = "the build of a package whose publication command started is not checked " +
 	"again after a native frame"
 
+const nativeFrameSettledSkipLogText = "the build of a package whose outcome settled is not checked again after a " +
+	"native frame"
+
 const compiledRelevantInputChangedErrorFormat = "%d file(s) this package's build read changed after it was built (%s): the artefact does not describe the repository any more, so the publication is withheld and a new plan is required"
 
 const (
@@ -465,7 +468,10 @@ func (r *relevantInputs) sharedIncludeOverlapsOutputRoot(root string) bool {
 // command started is not checked again, because that command runs or has run
 // and its record is not withheld for a later write (§28.3), so a change there
 // could only stop the run for nothing; the revalidation after an overlapped
-// command reports a write during it (§28.6).
+// command reports a write during it (§28.6). Nor is the build of a package
+// that failed or was skipped, which has no publication or record left to
+// withhold; a consumer that still publishes compares that package's folder
+// as one of its own inputs.
 func (r *relevantInputs) afterNativeFrame(ctx context.Context, check release.NativeFrameCheck) error {
 	for _, rel := range r.resolveNativeFrameChecks(check) {
 		_, accepted, err := r.coordinator.AcceptedPreparedSnapshot(ctx,
@@ -491,7 +497,8 @@ func (r *relevantInputs) afterNativeFrame(ctx context.Context, check release.Nat
 
 // resolveNativeFrameChecks is the packages, in plan order, whose accepted
 // builds the check after a native frame compares: those of the writer's
-// repository whose publication command has not started.
+// repository whose publication command has not started and whose outcome has
+// not settled.
 func (r *relevantInputs) resolveNativeFrameChecks(check release.NativeFrameCheck) []*plan.Release {
 	writerRelease := r.plan.Releases[check.Writer]
 	if writerRelease == nil || writerRelease.Pkg == nil {
@@ -506,6 +513,11 @@ func (r *relevantInputs) resolveNativeFrameChecks(check release.NativeFrameCheck
 		if check.IsPublicationStarted != nil && check.IsPublicationStarted(name) {
 			r.app.log.Trace().Str("package", name).Str("stage", check.Stage).
 				Msg(nativeFramePublishedSkipLogText)
+			continue
+		}
+		if check.IsSettled != nil && check.IsSettled(name) {
+			r.app.log.Trace().Str("package", name).Str("stage", check.Stage).
+				Msg(nativeFrameSettledSkipLogText)
 			continue
 		}
 		checked = append(checked, rel)

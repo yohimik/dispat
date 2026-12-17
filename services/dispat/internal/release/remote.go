@@ -317,7 +317,7 @@ func (tc *taskCtx) guardedStage(ctx context.Context, s stage) (string, error) {
 	}
 	if tc.AfterNativeFrame != nil {
 		if invalidationErr := tc.AfterNativeFrame(ctx, NativeFrameCheck{Stage: stage, Writer: tc.t.pkg,
-			IsPublicationStarted: tc.isPublicationStarted}); invalidationErr != nil {
+			IsPublicationStarted: tc.isPublicationStarted, IsSettled: tc.isSettled}); invalidationErr != nil {
 			if frameErr != nil {
 				return what, errors.Join(frameErr, invalidationErr)
 			}

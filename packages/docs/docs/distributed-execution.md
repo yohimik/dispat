@@ -555,7 +555,9 @@ After each version, sign or lock-file stage, the orchestrator also checks the pa
 it has accepted and whose publish command has not started; a changed input there stops the run before those packages
 publish. A package whose publish command has started, or that is published, is not checked again, so a file its
 announce stage or another later step writes into its folder stops nothing; a write during an overlapping publish
-command is reported by the check after that command instead.
+command is reported by the check after that command instead. Nor is a package that failed or was skipped, which has
+nothing left to publish: a file its failing hook left in its folder stops nothing either, while a consumer that still
+publishes checks that folder as one of its own inputs.
 
 A publish command may write files into its own package's folder, such as a temporary file it removes again or a file
 it leaves behind. While the command runs, every build dispatched from the checkout reads that folder as the package's

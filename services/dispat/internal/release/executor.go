@@ -931,16 +931,29 @@ func (r *run) isFirstNodeFrame(t task, stage Stage) bool {
 }
 
 // NativeFrameCheck is the check that follows one native frame: the frame's
-// stage, the package it wrote for, and IsPublicationStarted, which answers
-// whether a package of the run is published or its publication command has
-// started. Such a package's accepted build feeds no effect the check could
-// still withhold: its command runs or has run, and its record is not withheld
-// for a later write (§28.3). A write during an overlapped command is the
-// revalidation after that command's to report (§28.6).
+// stage, the package it wrote for, and two questions about a package of the
+// run whose accepted build the check would compare. IsPublicationStarted
+// answers whether it is published or its publication command has started:
+// its command runs or has run, and its record is not withheld for a later
+// write (§28.3); a write during an overlapped command is the revalidation
+// after that command's to report (§28.6). IsSettled answers whether its
+// outcome has settled: published, failed, skipped or cancelled, so no
+// publication or record of it is still to come. Either way the package's
+// accepted build feeds no effect the check could still withhold. A consumer
+// that still publishes compares its providers' folders as its own inputs.
 type NativeFrameCheck struct {
 	Stage                string
 	Writer               string
 	IsPublicationStarted func(string) bool
+	IsSettled            func(string) bool
+}
+
+// isSettled reports whether a package's outcome in this run has settled.
+func (r *run) isSettled(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res := r.results[name]
+	return res != nil && res.Status != StatusPending
 }
 
 // isPublicationStarted reports whether a package of the run is published or

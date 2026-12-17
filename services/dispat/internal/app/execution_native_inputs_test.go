@@ -73,3 +73,25 @@ func TestNativeFrameChecksLeavePublishedPackagesOut(t *testing.T) {
 	require.Equal(t, []string{"b", "p", "z"}, names(unknown), "without an answer every package is compared")
 	require.Empty(t, inputs.resolveNativeFrameChecks(release.NativeFrameCheck{Writer: "absent"}))
 }
+
+// TestNativeFrameChecksLeaveSettledPackagesOut: the check after a native
+// frame leaves out the accepted build of a package whose outcome settled, a
+// failed or skipped one included, which has no publication or record left to
+// withhold, and still compares every package whose outcome is to come.
+func TestNativeFrameChecksLeaveSettledPackagesOut(t *testing.T) {
+	releaseIn := func(name string) *plan.Release {
+		return &plan.Release{Pkg: &model.Package{Name: name, Repository: "owner"}}
+	}
+	pl := &plan.Plan{Order: []string{"b", "p", "s", "z"}, Releases: map[string]*plan.Release{
+		"b": releaseIn("b"), "p": releaseIn("p"), "s": releaseIn("s"), "z": releaseIn("z")}}
+	inputs := (&App{log: zerolog.Nop()}).newRelevantInputs(pl, nil, &execution.Coordinator{GraphRootOID: "signed-root"})
+	var compared []string
+
+	for _, rel := range inputs.resolveNativeFrameChecks(release.NativeFrameCheck{Stage: "version", Writer: "z",
+		IsPublicationStarted: func(string) bool { return false },
+		IsSettled:            func(name string) bool { return name == "b" || name == "s" }}) {
+		compared = append(compared, rel.Pkg.Name)
+	}
+
+	require.Equal(t, []string{"p", "z"}, compared)
+}

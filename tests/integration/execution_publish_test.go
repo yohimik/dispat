@@ -712,3 +712,83 @@ func TestExecutionPublishedPackageInputsAreNotCheckedAgain(t *testing.T) {
 	require.NoError(t, err, "b's announce stage ran")
 	assert.Equal(t, "announced\n", string(written))
 }
+
+// failedInputsFirstNodeCapacity is the first node's slots in
+// TestExecutionFailedPackageInputsAreNotCheckedAgain: one for p's publication
+// frame, whose gate waits for b to settle, and one for b's publication frame
+// and then its failure hook.
+const failedInputsFirstNodeCapacity = 2
+
+// TestExecutionFailedPackageInputsAreNotCheckedAgain: `b`'s build is
+// accepted, and its beforePublish hook then writes into a file of its own
+// folder and fails, so `b` fails with its publication never started and its
+// failure hook runs. `z` has a fix of its own and picks up `p`'s version, and
+// `p`'s gate waits for `b`'s failure hook, so `z`'s version frame runs after
+// `b` failed. `b`'s folder is among the inputs of `b`'s accepted build, but
+// nothing of this run uses that build any more, so the check after `z`'s
+// version frame neither reports `b` nor stops the run: `p` and `z` are
+// tagged, and the run exits 1 for `b`'s own failure alone.
+func TestExecutionFailedPackageInputsAreNotCheckedAgain(t *testing.T) {
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	settled := filepath.Join(t.TempDir(), "b-settled")
+	own := filepath.Join("packages", "apps", "b", "own.txt")
+	cfg := harness.BaseFile(4, 4)
+	cfg.Scripts = map[string]models.Script{
+		"build":   {executionRecordingScript},
+		"hook":    {`[ "$DISPAT_PACKAGE" != b ] || { printf 'hooked\n' >> own.txt && exit 1; }`},
+		"settled": {"printf 'settled\n' > " + harness.ShQuote(settled)},
+		"gate":    {lockLossWait("[ -f " + harness.ShQuote(settled) + " ]")},
+		"publish": {"echo publishing"},
+	}
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"core": {Path: models.PathList{"packages/core"}, IsBuildWaitingPublish: models.StageRelationOf(false),
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, BeforePublish: []string{"gate"},
+				Publish: []string{"publish"}}},
+		"apps": {Path: models.PathList{"packages/apps"},
+			AutoVersion: &models.AutoVersionConfig{Match: []string{"workspace:*"}},
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, BeforePublish: []string{"hook"},
+				Publish: []string{"publish"}, OnFail: []string{"settled"}}},
+	}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "z", Provider: "p"}}
+	cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyBoth}
+	cfg.Execution = &models.ExecutionConfig{
+		SecretEnv:   executionSecretEnv,
+		Concurrency: models.Int(failedInputsFirstNodeCapacity),
+		Workers:     []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts:    &models.ExecutionTimeoutsConfig{Preflight: 30},
+	}
+	repo.WriteConfigModel(cfg)
+	repo.WriteFile("packages/core/p/package.json", `{"name": "@acme/p", "version": "1.0.0"}`)
+	repo.WriteFile("packages/apps/z/package.json",
+		`{"name": "@acme/z", "version": "1.0.0", "dependencies": {"@acme/p": "workspace:*"}}`)
+	repo.WriteFile("packages/apps/b/package.json", `{"name": "@acme/b", "version": "1.0.0"}`)
+	repo.Commit("chore: lay out the workspace")
+	for _, name := range []string{"p", "z", "b"} {
+		tagExecutionBaseline(repo, name, executionPrepareBaseline)
+	}
+	repo.WriteFile(own, "own\n")
+	repo.WriteFile("packages/apps/z/own.txt", "own\n")
+	repo.Commit("fix(b,z): changes of their own")
+	repo.WriteFile("packages/core/p/change.txt", "change\n")
+	repo.Commit("feat(p)^: z follows its provider")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := rig.startWorkers([]string{executionNode}, 2)
+
+	res := rig.release()
+
+	stopAll(t, workers)
+	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
+		"a failed package's inputs are not checked again\nstdout:\n%s", res.Stdout)
+	assert.NotContains(t, res.Stdout, "publication is withheld")
+	for _, tag := range []string{"p@1.1.0", "z@1.0.1"} {
+		assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+	}
+	assert.False(t, repo.IsTagged("b@1.0.1"), "b failed at its beforePublish hook")
+	written, err := os.ReadFile(repo.Path(own))
+	require.NoError(t, err)
+	assert.Equal(t, "own\nhooked\n", string(written), "b's hook wrote into its folder before it failed")
+	_, err = os.Stat(settled)
+	require.NoError(t, err, "b's failure hook ran")
+}
