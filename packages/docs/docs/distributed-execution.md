@@ -403,24 +403,33 @@ unrelated ready work continues while the task waits.
 
 ### When a claim is refused
 
-A node proposes a task bound to the position of the signed feed it last read. The orchestrator refuses the proposal
-with `stale-epoch` only when something the claim depends on changed after that position:
+A node proposes a task bound to the position of the signed feed it last read. The orchestrator first looks the
+proposal up: a proposal it already decided gets the same answer again, its claim receipt or its recorded refusal, at
+any later position and after the orchestrator restarts. This is how a node whose reply was lost learns the answer. A
+proposal that reuses the ID of another proposal of the same task with different contents gets no signed answer at all.
+Any other proposal the orchestrator refuses with `stale-epoch` only when something the claim depends on changed after
+that position:
 
 - another claim, preparation event, cancellation or decision for the same task;
 - a membership change of the proposing node: it joined again, drained or changed capacity;
 - a run-level event, such as the run stopping.
 
-Another node's claim of another task, the end of an unrelated task, or a preparation event for another task does not
-refuse it. Two nodes that read the feed at the same moment both get their tasks on their first proposal. Capacity and
-run budgets are still charged one claim at a time against the current state: with room for one more claim, the
-second proposal is refused with `capacity`, and that refusal is recorded on the signed ledger. A refused node reads
-the newer events and proposes again.
+Another node's claim of another task, the end of an unrelated task, a preparation event for another task, a refusal
+of another proposal (also of the same task), or a refused join does not refuse it. A proposal bound to a position the
+orchestrator cannot find in the run's ledger is refused as stale. After a restart the orchestrator rebuilds what it
+needs from the ledger it replays and judges a proposal bound to an earlier position the same way, by its
+dependencies. Two nodes that read the feed at the same moment both get their tasks on their first proposal: while it
+holds the run's lock, the orchestrator admits a proposal that nothing it depends on has changed for and that fits.
+Capacity and run budgets are still charged one claim at a time against the current state: with room for one more
+claim, the second proposal is refused with `capacity`. Every refusal that is not stale is recorded on the signed
+ledger before the node gets its answer, so a node that restarts before the answer reaches it finds the refusal there
+and frees the slot it held for the proposal. A refused node reads the newer events and proposes again. After the
+orchestrator loses its lock it decides no new proposal: only a proposal it decided before gets an answer.
 
 The orchestrator's debug log says how it decided. `claim admitted at a later ledger head: nothing it depends on
 changed` names the position the node read (`boundSequence`) and the current one (`headSequence`). `claim refused as
 stale: something it depends on changed after its ledger position` names the `dependency`: `task`, `membership`, `run`
-or `ledger-position`. A proposal bound to a position from before the orchestrator last started is always refused as
-stale.
+or `ledger-position`.
 
 This rule is part of coordination protocol 5. In a run started by an earlier dispat, which signs protocol 3 or 4, the
 orchestrator refuses every proposal that is not bound to the current position, as before.
