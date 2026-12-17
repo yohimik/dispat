@@ -836,8 +836,10 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 	// escapes it.
 	script.SetProcessGroup(cmd)
 	cmd.WaitDelay = 10 * time.Second
+	leave := worktreeAdmissions.enter(args)
 	started := time.Now()
 	err := cmd.Run()
+	leave()
 	if input != nil && input.err != nil && !errors.Is(err, input.err) {
 		err = errors.Join(err, input.err)
 	}
