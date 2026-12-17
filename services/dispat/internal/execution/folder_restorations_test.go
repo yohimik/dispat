@@ -4,12 +4,18 @@
 package execution
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// preparationFrameTestWait bounds how long a frame's captures may take in
+// the test before they count as waiting for the guard.
+const preparationFrameTestWait = 10 * time.Second
 
 // TestCaptureBesideARunningRestorationReadsItsFolderAsFound: while pkg's
 // folder is restored, a capture reads it as the restoration found it, so it
@@ -62,4 +68,41 @@ func TestRestorationWithoutASourceMarksNothing(t *testing.T) {
 
 	assert.Equal(t, "restored", fixture.listing(t, during)["pkg/main.txt"])
 	assert.Empty(t, coordinator.FolderTransitions("another"))
+}
+
+// TestPreparationFrameRecordsItsOwnFolderUnderItsGuard: a version frame's
+// captures are taken while the frame holds the guard's shared side, without
+// waiting for its exclusive side, and record the frame's write of its own
+// folder under the frame's stage.
+func TestPreparationFrameRecordsItsOwnFolderUnderItsGuard(t *testing.T) {
+	coordinator, fixture := newPublicationCommandCoordinator(t)
+	frame := PreparationFrame{Package: "pkg", Folder: publicationCommandTestFolder, Stage: "version"}
+	recorded := make(chan error, 1)
+
+	coordinator.guard.RLock()
+	go func() {
+		if err := coordinator.MarkPreparationFrameStarted(t.Context(), frame); err != nil {
+			recorded <- err
+			return
+		}
+		manifest := filepath.Join(fixture.dir, publicationCommandTestFolder, "main.txt")
+		if err := os.WriteFile(manifest, []byte("versioned\n"), 0o644); err != nil {
+			recorded <- err
+			return
+		}
+		recorded <- coordinator.CapturePreparationFrameOutput(t.Context(), frame)
+	}()
+	select {
+	case err := <-recorded:
+		require.NoError(t, err)
+	case <-time.After(preparationFrameTestWait):
+		t.Fatal("the frame's captures waited for the guard the frame holds")
+	}
+	coordinator.guard.RUnlock()
+
+	transitions := coordinator.FolderTransitions("")
+	require.Len(t, transitions, 1)
+	assert.Equal(t, FolderWriter("version frame"), transitions[0].Writer)
+	assert.Equal(t, "main", fixture.listing(t, transitions[0].Before)["pkg/main.txt"])
+	assert.Equal(t, "versioned", fixture.listing(t, transitions[0].After)["pkg/main.txt"])
 }

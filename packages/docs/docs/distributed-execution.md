@@ -564,6 +564,13 @@ is on one machine, and its manifests still name only what the package has publis
 anything else, before or after the restoration, is still a changed input. Each restored folder costs two captures of
 the checkout.
 
+The members of a version group read each other's folders, because they release as one version, but nothing orders
+one member's version stage before another member's build. A member whose version stage waits for a provider's record
+can write its folder after another member was built from it. The orchestrator captures the folder as that stage finds
+it and as it leaves it, so the other member's input check treats what the stage wrote there as the stage's own write
+and withholds nothing. Each sign or version stage of a package that another releasing member of its group reads costs
+two captures of the checkout.
+
 With [`execution.overlapPublications`](./configuration/execution.md#overlappublications) on, the publish commands of
 one repository may run at once within the publish budget and the orchestrator's `concurrency`. The output
 installation, the hooks and the records still run one at a time and never beside a publish command, and each command

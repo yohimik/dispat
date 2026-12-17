@@ -398,6 +398,12 @@ type Executor struct {
 	// consumer that proceeds past the package was not built from a change
 	// the run made itself (§19.3, §28.6). nil tells nobody.
 	FolderRestorations FolderRestorationObserverx
+	// PreparationFrames is told around every sign and version frame this
+	// node runs, while the frame holds its guard, so the run's captures can
+	// tell what the frame wrote in its own folder from anybody else's write:
+	// nothing orders it before the builds of its version group's other
+	// members, which read that folder (§28.6). nil tells nobody.
+	PreparationFrames PreparationFrameObserverx
 	// BlockOnRecordFailure requires durable records before consumers proceed.
 	// Legacy runs leave this false; composed repositories enable it because
 	// a missing source record or control checkpoint invalidates consumption.

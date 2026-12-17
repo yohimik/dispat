@@ -112,6 +112,13 @@ func (s Stage) userName() string {
 	return ""
 }
 
+// isOwnFolderPreparation reports whether the stage is a sign or version
+// frame, which writes its own package's folder ahead of the build and
+// nothing else (§19.2a, §28.6).
+func (s Stage) isOwnFolderPreparation() bool {
+	return s.kind == taskSign || s.kind == taskVersion
+}
+
 // stageTable is every built-in stage in the order a package's release runs
 // them by default. The preparing stages always come first, in this order; the
 // others take the places the package's flow gives them.

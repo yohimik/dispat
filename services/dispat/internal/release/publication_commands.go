@@ -19,6 +19,16 @@ type PublicationCommandObserverx interface {
 	PublicationCommandEnded(ctx context.Context, rel *plan.Release)
 }
 
+// PreparationFrameObserverx is told about every sign or version frame the
+// orchestrator runs in its checkout: once the frame holds its guard, right
+// before the frame, and once the frame has run, whatever it ended with,
+// before the check that follows a native frame. stage is the frame's stage
+// name as its configuration spells it.
+type PreparationFrameObserverx interface {
+	PreparationFrameStarted(ctx context.Context, rel *plan.Release, stage string)
+	PreparationFrameEnded(ctx context.Context, rel *plan.Release, stage string)
+}
+
 // FolderRestorationObserverx is told about every restoration of a package's
 // folder after the package failed or was skipped: right before the folder is
 // restored and once it has been, whatever the restoration ended with. Ended

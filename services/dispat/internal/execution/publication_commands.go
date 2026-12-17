@@ -16,7 +16,8 @@ package execution
 // writer ends its folder is captured once more, under the same exclusive
 // guard, so a later check can tell the writer's own writes, which turn the
 // state it started from into the state it left, from a write by anybody else,
-// which does not.
+// which does not. A sign or version frame holds the guard's shared side while
+// it writes, so no capture runs beside it at all (see preparation_frames.go).
 
 import (
 	"context"
@@ -40,7 +41,10 @@ const (
 	folderWriteAfterSnapshotLogKey      = "after"
 )
 
-// FolderWriter names a trusted writer of a package's own folder.
+// FolderWriter names a trusted writer of a package's own folder: its
+// publication command, the restoration of its folder, or one of its sign and
+// version frames, named after the frame's stage (see
+// MarkPreparationFrameStarted).
 type FolderWriter string
 
 const (
@@ -210,6 +214,12 @@ func (c *Coordinator) FolderTransitions(repository string) []FolderTransition {
 func (c *Coordinator) captureFolderWriteOutput(ctx context.Context, packageName string) error {
 	c.guard.Lock()
 	defer c.guard.Unlock()
+	return c.captureFolderWriteOutputHoldingGuard(ctx, packageName)
+}
+
+// captureFolderWriteOutputHoldingGuard is captureFolderWriteOutput for a
+// caller that holds the guard, as captureRepositoryHoldingGuard requires.
+func (c *Coordinator) captureFolderWriteOutputHoldingGuard(ctx context.Context, packageName string) error {
 	write, isRunning := c.folderWriters.stop(packageName)
 	if !isRunning {
 		return nil
@@ -228,7 +238,8 @@ func (c *Coordinator) captureFolderWriteOutput(ctx context.Context, packageName 
 
 // captureRepositoryHoldingGuard captures write's repository, reading the
 // folders of the writers still running as they found them. Call with the
-// guard held exclusively.
+// guard held exclusively, or shared by a native frame whose repository lane
+// keeps every other native writer of the repository out.
 func (c *Coordinator) captureRepositoryHoldingGuard(ctx context.Context, write folderWrite) (string, error) {
 	if c.dispatch.Sources == nil || c.dispatch.OpenRepository == nil || c.snapshots == nil {
 		return folderWriteNoSnapshot, fmt.Errorf(folderWriteSourceErrorFormat, write.packageName,

@@ -4,8 +4,9 @@
 package app
 
 // What a check admits of the writes the run's trusted writers made in their
-// own package folders: a publication command (§28.6) and the restoration of a
-// failed or skipped package's folder (§19.2a). A changed path in such a folder
+// own package folders: a publication command (§28.6), the restoration of a
+// failed or skipped package's folder (§19.2a), and a sign or version frame read
+// by another member of its version group. A changed path in such a folder
 // is no change to what a consumer was built from when the consumer read the
 // path as the first of those writers found it, and it is now as the last of
 // them left it, with nothing written there between one writer and the next.
@@ -34,6 +35,8 @@ const (
 	folderTransitionCompareErrorFormat = "comparing the folder %s with what the %s of %s did to it: %w"
 	folderRestorationUncapturedLogText = "the restoration of the package's folder could not be captured, so " +
 		"later checks read what it rewrote as changes"
+	preparationFrameUncapturedLogText = "what the frame wrote in its package's folder could not be captured, so " +
+		"the checks of its version group's other members read it as a change"
 	folderTransitionFirstIndex = 0
 	folderTransitionCountOfOne = 1
 )
@@ -77,6 +80,70 @@ func (r *relevantInputs) resolveFolderRestoration(rel *plan.Release) (execution.
 	}
 	return execution.FolderRestoration{Package: rel.Pkg.Name, Repository: rel.Pkg.Repository,
 		Folder: relativeRepositoryPath(root, rel.Pkg.Dir)}, true
+}
+
+// PreparationFrameStarted captures rel's repository as its sign or version
+// frame finds it, while the frame holds its guard, where another releasing
+// member of rel's version group reads rel's folder: nothing orders the frame
+// before that member's build. Elsewhere every reader of the folder is ordered
+// after the frame, and nothing is captured.
+func (r *relevantInputs) PreparationFrameStarted(ctx context.Context, rel *plan.Release, stage string) {
+	frame, isResolved := r.resolvePreparationFrame(rel, stage)
+	if !isResolved {
+		return
+	}
+	if err := r.coordinator.MarkPreparationFrameStarted(ctx, frame); err != nil {
+		r.app.log.Warn().Err(err).Str("package", rel.Pkg.Name).Str("stage", stage).
+			Msg(preparationFrameUncapturedLogText)
+	}
+}
+
+// PreparationFrameEnded captures what rel's sign or version frame left. A
+// failed capture is a warning: later checks only read the frame's writes as
+// changes, which is the stricter answer.
+func (r *relevantInputs) PreparationFrameEnded(ctx context.Context, rel *plan.Release, stage string) {
+	frame, isResolved := r.resolvePreparationFrame(rel, stage)
+	if !isResolved {
+		return
+	}
+	if err := r.coordinator.CapturePreparationFrameOutput(ctx, frame); err != nil {
+		r.app.log.Warn().Err(err).Str("package", rel.Pkg.Name).Str("stage", stage).
+			Msg(preparationFrameUncapturedLogText)
+	}
+}
+
+// resolvePreparationFrame is rel's frame as the coordinator tracks it, and
+// false where no other releasing member of rel's version group publishes
+// into rel's repository.
+func (r *relevantInputs) resolvePreparationFrame(rel *plan.Release, stage string) (execution.PreparationFrame, bool) {
+	if r.coordinator == nil || rel == nil || rel.Pkg == nil || !r.isReadByAGroupSibling(rel) {
+		return execution.PreparationFrame{}, false
+	}
+	git, root := r.resolveOwner(rel)
+	if git == nil {
+		return execution.PreparationFrame{}, false
+	}
+	return execution.PreparationFrame{Package: rel.Pkg.Name, Repository: rel.Pkg.Repository,
+		Folder: relativeRepositoryPath(root, rel.Pkg.Dir), Stage: stage}, true
+}
+
+// isReadByAGroupSibling reports whether another releasing member of rel's
+// version group publishes into rel's repository, so its check reads rel's
+// folder (see resolveRelevantPackages).
+func (r *relevantInputs) isReadByAGroupSibling(rel *plan.Release) bool {
+	group := rel.Pkg.VersionGroupIdentity()
+	if group == compiledRelevantNoIdentity {
+		return false
+	}
+	for name, other := range r.plan.Releases {
+		if name == rel.Pkg.Name || other == nil || other.Pkg == nil || !other.IsReleasing() {
+			continue
+		}
+		if other.Pkg.VersionGroupIdentity() == group && other.Pkg.Repository == rel.Pkg.Repository {
+			return true
+		}
+	}
+	return false
 }
 
 // folderTransitionChangeFilter is one check's changed paths, with the two
