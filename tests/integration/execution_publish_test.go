@@ -886,3 +886,78 @@ func TestExecutionSkippedPackageInputsAreNotCheckedAgain(t *testing.T) {
 	_, err = os.Stat(settled)
 	require.NoError(t, err, "b's skip hook ran")
 }
+
+// executionCommitIncludeSkipReason keeps the scenario below out of the suite
+// until the defect it reproduces is fixed.
+const executionCommitIncludeSkipReason = "known defect: the relevant-input check compares every package " +
+	"folder a commit.include path reaches, not only the shared files outside them (§28.6), and withholds b " +
+	"with E227; the repository-root case also needs the first node to keep its local result pack out of the " +
+	"checkout"
+
+// TestExecutionCommitIncludeHoldingPackageFoldersWithholdsNothing: a
+// commit.include path that holds the package folders (the folder they share,
+// or the repository root) reaches every package's folder. What a check of a
+// package's relevant inputs compares there is the shared files outside every
+// package folder that its build captured (§28.6), not another package's
+// folder. `a` publishes once `b` was built, so `a`'s record writes `a`'s
+// changelog after `b`'s build read the include; `c` picks up `a`'s version,
+// so `c`'s version frame writes `c`'s manifest after that too, and `b`'s
+// publication waits for that frame, so the check after the frame compares
+// `b`'s accepted build. Neither write withholds `b` or fails `c`, and every
+// package is published, as a local release of the same plan, which has no
+// such check, publishes them.
+func TestExecutionCommitIncludeHoldingPackageFoldersWithholdsNothing(t *testing.T) {
+	t.Skip(executionCommitIncludeSkipReason)
+	for _, include := range []string{"packages", "."} {
+		t.Run(include, func(t *testing.T) {
+			repo := harness.New(t)
+			mailbox := executionMailbox(t)
+			cfg := harness.BaseFile(4, 4)
+			gate := `[ "$DISPAT_PACKAGE" != a ] || { ` +
+				lockLossWait(`grep -q ' b ' "$`+executionBuildLogEnv+`"`) + `; }; [ "$DISPAT_PACKAGE" != b ] || { ` +
+				lockLossWait(`grep -q '"1.0.1"' ../c/package.json`) + "; }"
+			cfg.Scripts = map[string]models.Script{
+				"build":   {executionRecordingScript},
+				"gate":    {gate},
+				"publish": {"echo publishing"},
+			}
+			cfg.Spaces = map[string]models.SpaceConfig{
+				"apps": {Path: models.PathList{"packages"},
+					AutoVersion: &models.AutoVersionConfig{Match: []string{"workspace:*"}},
+					Flow: &models.SpaceFlowConfig{Build: []string{"build"}, BeforePublish: []string{"gate"},
+						Publish: []string{"publish"}}},
+			}
+			cfg.Dependencies = []models.DependencyConfig{{Consumer: "c", Provider: "a"}}
+			cfg.Commit = &models.CommitConfig{Include: []string{include}}
+			cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyOrchestrator}
+			cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+				Concurrency: models.Int(failedInputsFirstNodeCapacity),
+				Workers:     []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+				Timeouts:    &models.ExecutionTimeoutsConfig{Preflight: 30}}
+			repo.WriteConfigModel(cfg)
+			repo.WriteFile("packages/a/package.json", `{"name": "@acme/a", "version": "1.0.0"}`)
+			repo.WriteFile("packages/b/package.json", `{"name": "@acme/b", "version": "1.0.0"}`)
+			repo.WriteFile("packages/c/package.json",
+				`{"name": "@acme/c", "version": "1.0.0", "dependencies": {"@acme/a": "workspace:*"}}`)
+			repo.Commit("chore: lay out the workspace")
+			for _, name := range []string{"a", "b", "c"} {
+				tagExecutionBaseline(repo, name, executionPrepareBaseline)
+				repo.WriteFile(filepath.Join("packages", name, "own.txt"), "own\n")
+			}
+			repo.Commit("fix(a,b,c): changes of their own")
+			rig := newExecutionRigOver(t, repo, mailbox)
+			workers := rig.startWorkers([]string{executionNode}, 2)
+
+			res := rig.release()
+
+			stopAll(t, workers)
+			require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+			assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
+				"another package's own writes are no change to what this package was built from\nstdout:\n%s",
+				res.Stdout)
+			for _, tag := range []string{"a@1.0.1", "b@1.0.1", "c@1.0.1"} {
+				assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+			}
+		})
+	}
+}
