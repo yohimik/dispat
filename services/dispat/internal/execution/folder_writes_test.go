@@ -173,9 +173,8 @@ func TestPublicationWithoutACheckedCaptureMarksNothing(t *testing.T) {
 }
 
 // TestFolderRegistrationsKeepTheirOrderAndContents: a registration takes
-// paths while it is open and none once it has ended; its opening, the end of
-// its writes and its end are ordered on the run's clock with the captures
-// taken meanwhile; and its end marks its writes done where nobody did.
+// paths while it is open and none once it has ended; its opening and its end
+// are ordered on the run's clock with the captures taken meanwhile.
 func TestFolderRegistrationsKeepTheirOrderAndContents(t *testing.T) {
 	coordinator, _ := newPublicationCommandCoordinator(t)
 	request := FolderRegistrationRequest{Package: "pkg", Folder: publicationCommandTestFolder,
@@ -186,7 +185,6 @@ func TestFolderRegistrationsKeepTheirOrderAndContents(t *testing.T) {
 	require.NoError(t, coordinator.RegisterFolderContents(first, restored))
 	captured, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
 	require.NoError(t, err)
-	coordinator.MarkFolderRegistrationWritten(first)
 	coordinator.CloseFolderRegistration(first)
 	second := coordinator.OpenFolderRegistration(FolderRegistrationRequest{Package: "pkg",
 		Folder: publicationCommandTestFolder, Writer: FormatPreparationFrameWriter("version")})
@@ -200,9 +198,9 @@ func TestFolderRegistrationsKeepTheirOrderAndContents(t *testing.T) {
 	assert.True(t, registrations[0].Contents["pkg/stray.txt"].IsAbsent(), "a removed file is registered as absent")
 	at := coordinator.CaptureSequence(captured)
 	assert.Less(t, registrations[0].Opened, at)
-	assert.Less(t, at, registrations[0].Written)
-	assert.Less(t, registrations[0].Written, registrations[0].Closed)
-	assert.Equal(t, registrations[1].Closed, registrations[1].Written, "an end marks the writes done")
+	assert.Less(t, at, registrations[0].Closed)
+	assert.Less(t, registrations[0].Closed, registrations[1].Opened)
+	assert.Less(t, registrations[1].Opened, registrations[1].Closed)
 	assert.Equal(t, FolderWriter("version frame"), registrations[1].Writer)
 }
 

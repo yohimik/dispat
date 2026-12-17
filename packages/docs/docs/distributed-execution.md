@@ -603,7 +603,8 @@ depends on it only under `optionalDependencies`, may have been built while the f
 Its input check takes a registered file that holds what the restoration registered as no change to what it was built
 from, so it is published as it is on one machine, and its manifests still name only what the package has published. Any
 other change in that folder, one made while the restoration ran included, is a changed input, unless the restoration
-then overwrote it. A restoration costs three reads of the index and none of the checkout.
+then overwrote it. A restoration costs no capture: git lists the folder's changed and untracked files in the checkout,
+and reads the index once for every 512 changed files.
 
 The members of a version group read each other's folders, because they release as one version, but nothing orders
 one member's version stage before another member's build. A member whose version stage waits for a provider's record

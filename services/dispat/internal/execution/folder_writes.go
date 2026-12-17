@@ -84,8 +84,8 @@ func (c FolderContent) IsAbsent() bool { return c.Object == "" }
 
 // FolderRegistration is one registered writer of a package's own folder:
 // the paths it writes, each with the content it leaves there, and the clock
-// readings of its registration, of the end of its writes and of its end.
-// Written and Closed are zero while they have not happened.
+// readings of its registration and of its end, after its last write. Closed
+// is zero while it has not ended.
 type FolderRegistration struct {
 	Package    string
 	Repository string
@@ -93,7 +93,6 @@ type FolderRegistration struct {
 	Writer     FolderWriter
 	Contents   map[string]FolderContent
 	Opened     uint64
-	Written    uint64
 	Closed     uint64
 }
 
@@ -187,25 +186,13 @@ func (f *folderWrites) register(id FolderRegistrationID, contents map[string]Fol
 	return true
 }
 
-// markWritten records that a registration's writes are done.
-func (f *folderWrites) markWritten(id FolderRegistrationID, at uint64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if registration := f.find(id); registration != nil && registration.Written == folderWriteNoSequence {
-		registration.Written = at
-	}
-}
-
-// close ends a registration, its writes done if they were not marked so.
+// close ends a registration, its writes done.
 func (f *folderWrites) close(id FolderRegistrationID, at uint64) (FolderRegistration, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	registration := f.find(id)
 	if registration == nil || registration.Closed != folderWriteNoSequence {
 		return FolderRegistration{}, false
-	}
-	if registration.Written == folderWriteNoSequence {
-		registration.Written = at
 	}
 	registration.Closed = at
 	return *registration, true
@@ -329,15 +316,6 @@ func (c *Coordinator) RegisterFolderContents(id FolderRegistrationID, contents m
 		return ErrFolderRegistrationClosed
 	}
 	return nil
-}
-
-// MarkFolderRegistrationWritten records that a registered writer's writes
-// are done, while it has not ended yet.
-func (c *Coordinator) MarkFolderRegistrationWritten(id FolderRegistrationID) {
-	if c == nil {
-		return
-	}
-	c.folderWrites.markWritten(id, c.nextFolderWriteSequence())
 }
 
 // CloseFolderRegistration ends a registered writer. Until then a check

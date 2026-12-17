@@ -28,10 +28,9 @@ var (
 )
 
 // registrationOf is one registered writer of folderWriteTestPath.
-func registrationOf(content execution.FolderContent, opened, written, closed uint64) execution.FolderRegistration {
+func registrationOf(content execution.FolderContent, opened, closed uint64) execution.FolderRegistration {
 	return execution.FolderRegistration{Folder: folderWriteTestFolder, Writer: execution.FolderWriterRestoration,
-		Contents: map[string]execution.FolderContent{folderWriteTestPath: content},
-		Opened:   opened, Written: written, Closed: closed}
+		Contents: map[string]execution.FolderContent{folderWriteTestPath: content}, Opened: opened, Closed: closed}
 }
 
 // windowOf is one publication command of folderWriteTestFolder, what it
@@ -50,8 +49,8 @@ func windowOf(checkedAt, ended uint64) execution.PublicationWindow {
 // a path is its own once the path holds the registered content, and any other
 // content is a change by something else, one that landed while the writer
 // ran included; a foreign write the writer then overwrote leaves nothing.
-// While the registration is open, a check landing between the write and the
-// end takes either the content expected before it or the registered one.
+// While the registration is open, a check takes either the content expected
+// before it or the registered one; a mode registered is compared too.
 func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
@@ -60,40 +59,43 @@ func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
 		isForeign     bool
 	}{
 		{name: "written after the read, as registered",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13)},
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 13)},
 			current:       registeredContent},
 		{name: "written after the read, then by something else (while it ran or after)",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13)},
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 13)},
 			current:       foreignContent, isForeign: true},
 		{name: "written after the read, then put back by something else",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13)},
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 13)},
 			current:       readContent, isForeign: true},
-		{name: "a check between the write and the end takes the registered content",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 0)},
+		{name: "a check while it is open takes the registered content",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 0)},
 			current:       registeredContent},
-		{name: "a check between the registration and the write takes what it expected before",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 0, 0)},
+		{name: "a check while it is open takes what it expected before",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 0)},
 			current:       readContent},
 		{name: "a check while it is open takes no other content",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 0)},
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 0)},
 			current:       foreignContent, isForeign: true},
-		{name: "open when the reader read, written before the read",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 9, 13)},
+		{name: "open when the reader read, ended after it, as registered",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 13)},
 			current:       registeredContent},
-		{name: "open when the reader read, written after it",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 12, 13)},
+		{name: "open when the reader read, ended after it, put back",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 13)},
 			current:       readContent, isForeign: true},
 		{name: "a frame's step, then the restoration that took it back",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13),
-				registrationOf(readContent, 14, 15, 16)},
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 13),
+				registrationOf(readContent, 14, 16)},
 			current: readContent},
 		{name: "a frame's step, then a restoration, then the frame's content again",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 12, 13),
-				registrationOf(readContent, 14, 15, 16)},
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 13),
+				registrationOf(readContent, 14, 16)},
 			current: registeredContent, isForeign: true},
+		{name: "registered with its mode, then given another by something else",
+			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 13)},
+			current:       execution.FolderContent{Mode: "100755", Object: "registered"}, isForeign: true},
 		{name: "bytes registered with no mode hold under the repository's mode",
 			registrations: []execution.FolderRegistration{registrationOf(
-				execution.FolderContent{Object: "registered"}, 11, 12, 13)},
+				execution.FolderContent{Object: "registered"}, 11, 13)},
 			current: execution.FolderContent{Mode: "100755", Object: "registered"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,13 +182,13 @@ func unreadLive(t *testing.T) func() (execution.FolderContent, error) {
 // whose end was not captured is no writer at all, so its folder is compared
 // as anybody's.
 func TestFolderWritersAreThoseTheReaderDidNotRead(t *testing.T) {
-	elsewhere := registrationOf(registeredContent, 11, 12, 13)
+	elsewhere := registrationOf(registeredContent, 11, 13)
 	elsewhere.Folder = "packages/docs"
 	uncaptured := windowOf(11, 15)
 	uncaptured.Left = ""
 	history := execution.FolderWriteHistory{
-		Registrations: []execution.FolderRegistration{registrationOf(registeredContent, 1, 2, 3),
-			registrationOf(registeredContent, 8, 9, 0), registrationOf(registeredContent, 11, 12, 13), elsewhere},
+		Registrations: []execution.FolderRegistration{registrationOf(registeredContent, 1, 3),
+			registrationOf(registeredContent, 8, 0), registrationOf(registeredContent, 11, 13), elsewhere},
 		Windows: []execution.PublicationWindow{windowOf(1, 4), windowOf(8, 0), windowOf(11, 14), uncaptured},
 	}
 

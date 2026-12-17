@@ -457,7 +457,9 @@ func isForeignFolderChange(path string, readAt uint64, facts folderPathFacts, wr
 		case opened:
 			expected = append(expected, writers.registrations[e.index].Contents[path])
 		case closed:
-			if registration := writers.registrations[e.index]; registration.Written > readAt {
+			// Its writes are done by its end, so an end after the read
+			// stands for a write after it.
+			if registration := writers.registrations[e.index]; registration.Closed > readAt {
 				expected = []execution.FolderContent{registration.Contents[path]}
 			}
 		case ended:
