@@ -1675,3 +1675,38 @@ sentence on no-claim blocked outcomes.
 The two equivalences among the optional WolframScript checks of section 13.11, the work/span crossover and the
 exact improvement of one more host, are written with `And`, `Or` and `Not` rather than `Equivalent`, which means the
 same in Wolfram and which Mathics's `FullSimplify` leaves unevaluated.
+
+## 2026-12-17: A cycle through devDependencies, and the window of a publication command
+
+Section 19.3 makes a dependent with no cause of its own that survives every failure wait for the outcome of every
+package whose version it would count, whatever the kind of the edge. Checker C found, and checker A counted in 2,976 of
+100,980 plans of up to three packages, that this meets the publication order head on along a cycle that runs through
+`devDependencies`, which section 13.1 allows: `lib` depends on `core`, `testutils` on `lib`, and `lib` dev-depends on
+`testutils`, and the plan from `feat(core)^^` makes `lib` wait for `testutils`, which the order puts after `lib`. The
+engine did not hang: the plan check of section 13.11 refused the ordinary release as `E233` before dispatch, here and
+distributed, and with the default `build` relation the workspace itself was refused, because the two builds wait for
+each other. A provider on a cycle with its dependent that no edge of the publication or propagation order puts first
+now supplies the dependent no picked-up version in that run, and the dependent does not wait for it: it publishes
+first, keeps the version that provider published before the run, and takes up the new one at its next release. Section
+9.4 names this as the one exception to reconciling every workspace dependency to its end-of-run version, section 13.1
+says what a package on such a cycle does and that its builds still need the `none` relation on the dev provider's
+space, section 13.11 says that the waits for a picked-up version, a contribution or a channel can no longer close a
+cycle, and vector 99d states the case. The waits that remain run between cycles of the workspace graph or along the
+publication order, so they cannot close one. The WolframScript normative reading gained the vector and a conjunct for
+checker C's second case: a picked-up version counts whatever brought its provider into the plan, also where the only
+source that provider is owed has failed.
+
+Section 28 said that the signed graph carries the edges over `publish.blockingKinds` and `propagation.kinds`, while
+section 19.3 also reads a package's direct providers over every kind and the versions it picks up. The signed package
+policies already carried both; the sentence now says so, and that the outcome waits are edges of the signed task graph
+that nodes follow rather than decide.
+
+Section 28.6 attributed to a publication command what changes in its folder from its revalidation to its end, but its
+blind-spot sentence spoke only of the time the command runs, and it did not say what happens to a publication that
+passes its revalidation and then leaves without its command. The engine opens the window when the command starts, with
+the revalidation's capture as its base, and opens none for a publication that leaves. The text now says exactly that:
+a revalidation made between the command's revalidation and its start compares the folder as any other, one made after
+the start takes for the command's whatever changed since the revalidation, so a write landing before the command starts
+can end up in its artefact, and a publication that leaves without its command has no window. The WolframScript folder
+block gained the revalidation as an event of its own, publications that leave without their command and foreign
+reverts after a registration closes: 1,655 time lines, all exact, against five new falsifications.

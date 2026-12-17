@@ -149,10 +149,13 @@ dispat checks again that the files the package was built from, its changelogs an
 unchanged, so a change made after this package's command ended is found too. In the folder of a package whose command
 overlapped it, what that command wrote while it ran is that command's own. Any other change is `E234`: the package is
 published and recorded, and the run fails. A later publication built from the changed file is withheld. A change one
-command makes inside another overlapping package's folder while that package's command runs cannot be told apart from
-that package's own and is not detected. The version edit that `autoVersion` or `autoSign` makes in the folder of a
-member of the same version group, and the restoration of a failed or skipped package's folder, state what they write
-before they write it, so the check takes their writes for theirs and reports nothing. A file that a hook or script of
+command makes inside another overlapping package's folder, from that package's check before its command to the end of
+its command, cannot be told apart from that package's own and is not detected once that command has started; made
+before the command starts, it can end up in what that command publishes. A publish that ends without running its
+command, because it failed or was stopped after its check, has no such allowance: any change in its folder is
+reported, apart from the restoration of that folder. The version edit that `autoVersion` or `autoSign` makes in the
+folder of a member of the same version group, and the restoration of a failed or skipped package's folder, state what
+they write before they write it, so the check takes their writes for theirs and reports nothing. A file that a hook or script of
 that version stage writes there states nothing, and the check reports it as `E234`.
 
 If the run finds its [release lock](../reference/releasing/release-lock.md) gone while publish commands run, it
