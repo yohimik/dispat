@@ -177,18 +177,26 @@ func TestReleaseContributionCutByAFailedRequiredDependency(t *testing.T) {
 // of its own that reconciles no manifest, so its version frame reads nothing
 // of `ui` and waits for nothing of it, while its build reads `ui`'s build (the
 // `build` relation). A gate waits until `docs`'s build has started and then
-// fails: `ui`'s own prepublication gate, or the test stage of `theme`, a
-// provider of `ui` whose relation blocks its consumers, so that `ui` is
-// skipped after its build. The test stage runs beside the builds, where a
-// prepublication gate would hold the repository's native lane and with it
-// `ui`'s version frame. `revertOnFail` restores every folder that failed or
-// was skipped. isDistributed places the builds and tests on a choreographer
-// while publication stays here.
+// fails: `ui`'s own prepublication gate, or a gate of `theme`, a provider of
+// `ui` whose relation blocks its consumers, so that `ui` is skipped after its
+// build. `theme`'s gate is its test stage, which runs beside the builds, or,
+// with isProviderGatePrepublish, its prepublication gate. A publication holds
+// one of the first node's slots for its whole frame, hooks included, and
+// `ui`'s version frame needs one too, so that case gives the first node two
+// slots (execution.concurrency defaults to one). `revertOnFail` restores every
+// folder that failed or was skipped. isDistributed places the builds and tests
+// on a choreographer while publication stays here.
 type restoredContributionCase struct {
-	name          string
-	isBlocked     bool
-	isDistributed bool
+	name                     string
+	isBlocked                bool
+	isDistributed            bool
+	isProviderGatePrepublish bool
 }
+
+// restoredContributionFirstNodeCapacity is the first node's slots in the case
+// whose provider fails at its prepublication gate: one for the publication
+// waiting at the gate and one for `ui`'s version frame beside it.
+const restoredContributionFirstNodeCapacity = 2
 
 // failing is the package whose gate fails.
 func (c restoredContributionCase) failing() string {
@@ -233,6 +241,9 @@ func writeRestoredContributionWorkspace(t *testing.T, repo *harness.Repo, scenar
 			IsBuildWaitingPublish: &models.StageRelation{Build: models.StageWaitBuild, IsBlocking: models.Bool(true)},
 			RevertOnFail:          models.Bool(true), Flow: &models.SpaceFlowConfig{Build: []string{"build"},
 				Test: []string{"gate"}, Publish: []string{"publish"}}}
+		if scenario.isProviderGatePrepublish {
+			cfg.Spaces["themes"].Flow.Test, cfg.Spaces["themes"].Flow.BeforePublish = nil, []string{"gate"}
+		}
 		cfg.Dependencies = append(cfg.Dependencies, models.DependencyConfig{Consumer: "ui", Provider: "theme"})
 	}
 	adjust(&cfg)
@@ -296,8 +307,8 @@ func releaseRestoredContribution(t *testing.T, repo *harness.Repo, scenario rest
 // TestReleaseContributionSurvivesTheRestorationOfAFailedOptionalDependency:
 // vector 79 where `docs`'s build read `ui`'s folder, `ui`'s version edit
 // included, before `ui` failed at its prepublication gate, or was skipped
-// behind a blocking provider whose test failed, and `revertOnFail` restored
-// that folder. The restoration takes back a
+// behind a blocking provider whose test or prepublication gate failed, and
+// `revertOnFail` restored that folder. The restoration takes back a
 // version that never shipped and is no change to what `docs` was built from,
 // so `docs` publishes without W194 or E227, here and with its build on a
 // choreographer, and `ui`'s folder is back at its baseline.
@@ -307,6 +318,8 @@ func TestReleaseContributionSurvivesTheRestorationOfAFailedOptionalDependency(t 
 		{name: "ui fails, distributed", isDistributed: true},
 		{name: "ui blocked, local", isBlocked: true},
 		{name: "ui blocked, distributed", isBlocked: true, isDistributed: true},
+		{name: "ui blocked at the provider's prepublication gate, distributed", isBlocked: true,
+			isDistributed: true, isProviderGatePrepublish: true},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			repo := harness.New(t)
@@ -314,7 +327,13 @@ func TestReleaseContributionSurvivesTheRestorationOfAFailedOptionalDependency(t 
 			adjust := func(*models.File) {}
 			if scenario.isDistributed {
 				mailbox = executionMailbox(t)
-				adjust = placeRestoredContributionBuilds(mailbox)
+				place := placeRestoredContributionBuilds(mailbox)
+				adjust = func(cfg *models.File) {
+					place(cfg)
+					if scenario.isProviderGatePrepublish {
+						cfg.Execution.Concurrency = models.Int(restoredContributionFirstNodeCapacity)
+					}
+				}
 			}
 			registry := writeRestoredContributionWorkspace(t, repo, scenario, adjust)
 

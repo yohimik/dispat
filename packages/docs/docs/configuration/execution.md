@@ -90,7 +90,10 @@ many builds and publishes the run has in flight across every machine, and it is 
 workers.
 
 On an orchestrator, this also limits the local node in the task pool. Stages pinned with `runOnly: orchestrator` wait
-for that capacity. The value must be at least `1`; here, `0` does not mean the number of CPUs.
+for that capacity. The orchestrator's own sign, version and lock-file stages, and each publication with its
+`beforePublish` hook, also take one of these slots while they run. With the default of `1`, a long `beforePublish` hook
+holds back the version stages of other packages until it ends; with `2` they run beside it. The value must be at
+least `1`; here, `0` does not mean the number of CPUs.
 
 ### `retryAfterUncertainAttempt`
 
