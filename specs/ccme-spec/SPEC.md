@@ -10862,8 +10862,9 @@ while its durable physical capacity permits. Before proposing, it records one ex
 intent under its admitted durable capacity authority. It proposes the exact task, attempt, unique pickup ID,
 input bindings,
 node, admitted membership epoch, capacity-authority ID and lease-intent ID and weight, its expected ledger epoch
-and a proposal ID it gives no other proposal to
-the first node over §28.4. It does not recompute `Plan(input)` or the graph compiler. The first node validates
+and a proposal ID it gives no other proposal of that task, to
+the first node over §28.4; proposal IDs are compared only among a task's claims and refusals. It does not recompute
+`Plan(input)` or the graph compiler. The first node validates
 current graph readiness, inputs, eligibility, weighted run budget, membership and task/ledger CAS state, then
 persists or refuses that exact proposal. It cannot substitute another task or node. An exact signed accepted
 claim receipt is necessary but does not alone permit the command to start. Before any command or hook, the

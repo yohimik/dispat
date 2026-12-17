@@ -1446,7 +1446,7 @@ event binds the proposal's identity, its ID and the digest of its exact fields, 
 proposal delivered again by that identity among its claims and written refusals before it judges anything: an
 admitted proposal whose receipt was lost gets its receipt, though its own claim is a dependency event after its
 bound position, and a written refusal stays final when the state would now admit the proposal. A proposal ID names
-one proposal; one reused with other fields gets no signed answer, and a reader rejects a claim under an ID that an
+one proposal of its task; one reused with other fields gets no signed answer, and a reader rejects a claim under an ID that an
 earlier claim or refusal of its task binds with another digest. In a run that signs the rule every refusal that is
 not stale is therefore a ledger write, where the earlier rule gave an unwritten stale refusal followed by the node's
 second proposal. A stale refusal is final without an event, because the dependency event that made it stale stays
@@ -1497,7 +1497,10 @@ a node that restarts settles a proposal by the refusal event that binds it, whic
 dependency and had left the lease held until the next dependency event; a reader rejects a claim of a proposal an
 earlier refusal binds; a proposal ID reused with other fields after a refusal gets no signed answer, as after a
 claim; and a join refusal is no dependency (the engine writes none). A reader also rejects a claim under a proposal ID
-that an earlier claim or refusal of its task binds with another digest.
+that an earlier claim or refusal of its task binds with another digest. The proposer's rule had said that a node gives
+a proposal ID to no other proposal at all, while the lookup and the reader compare IDs only within a task; it now
+says the same. The engine's IDs are a digest over the run, task, attempt and the state the proposal reads, so they
+are distinct across tasks anyway, and an ID meets no other task's in any index.
 
 ## 2026-12-17: Contributions past a failed optional dependency
 
