@@ -8,6 +8,7 @@ package integration
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
@@ -638,4 +639,76 @@ func executionProbedPackages(rig *executionRig, probe string) []string {
 		}
 	}
 	return names
+}
+
+// publishedInputsFirstNodeCapacity is the first node's slots in
+// TestExecutionPublishedPackageInputsAreNotCheckedAgain.
+const publishedInputsFirstNodeCapacity = 2
+
+// TestExecutionPublishedPackageInputsAreNotCheckedAgain: `b` is published
+// and recorded first, and its announce stage then writes a file into its own
+// folder. `z` has a fix of its own and picks up `p`'s version, so its version
+// frame waits for `p`'s record and runs after that write. `b`'s folder is
+// among the inputs of `b`'s accepted build, but nothing of this run uses that
+// build any more, so the check after `z`'s version frame neither reports `b`
+// nor stops the run: every package is tagged and the run exits 0.
+func TestExecutionPublishedPackageInputsAreNotCheckedAgain(t *testing.T) {
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	announced := filepath.Join("packages", "apps", "b", "announced.txt")
+	cfg := harness.BaseFile(4, 4)
+	cfg.Scripts = map[string]models.Script{
+		"build":    {executionRecordingScript},
+		"announce": {`[ "$DISPAT_PACKAGE" != b ] || printf 'announced\n' > announced.txt`},
+		"gate":     {lockLossWait("[ -f " + harness.ShQuote(repo.Path(announced)) + " ]")},
+		"publish":  {"echo publishing"},
+	}
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"core": {Path: models.PathList{"packages/core"}, IsBuildWaitingPublish: models.StageRelationOf(false),
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, BeforePublish: []string{"gate"},
+				Publish: []string{"publish"}}},
+		"apps": {Path: models.PathList{"packages/apps"},
+			AutoVersion: &models.AutoVersionConfig{Match: []string{"workspace:*"}},
+			Flow: &models.SpaceFlowConfig{Build: []string{"build"}, Publish: []string{"publish"},
+				Announce: []string{"announce"}}},
+	}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "z", Provider: "p"}}
+	cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyBoth}
+	// Two slots here, so b's announce stage need not wait for the slot p's
+	// publication frame holds while its gate waits for that stage.
+	cfg.Execution = &models.ExecutionConfig{
+		SecretEnv:   executionSecretEnv,
+		Concurrency: models.Int(publishedInputsFirstNodeCapacity),
+		Workers:     []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts:    &models.ExecutionTimeoutsConfig{Preflight: 30},
+	}
+	repo.WriteConfigModel(cfg)
+	repo.WriteFile("packages/core/p/package.json", `{"name": "@acme/p", "version": "1.0.0"}`)
+	repo.WriteFile("packages/apps/z/package.json",
+		`{"name": "@acme/z", "version": "1.0.0", "dependencies": {"@acme/p": "workspace:*"}}`)
+	repo.WriteFile("packages/apps/b/package.json", `{"name": "@acme/b", "version": "1.0.0"}`)
+	repo.Commit("chore: lay out the workspace")
+	for _, name := range []string{"p", "z", "b"} {
+		tagExecutionBaseline(repo, name, executionPrepareBaseline)
+	}
+	repo.WriteFile("packages/apps/b/own.txt", "own\n")
+	repo.WriteFile("packages/apps/z/own.txt", "own\n")
+	repo.Commit("fix(b,z): changes of their own")
+	repo.WriteFile("packages/core/p/change.txt", "change\n")
+	repo.Commit("feat(p)^: z follows its provider")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := rig.startWorkers([]string{executionNode}, 2)
+
+	res := rig.release()
+
+	stopAll(t, workers)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
+		"a published package's inputs are not checked again\nstdout:\n%s", res.Stdout)
+	for _, tag := range []string{"b@1.0.1", "p@1.1.0", "z@1.0.1"} {
+		assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+	}
+	written, err := os.ReadFile(repo.Path(announced))
+	require.NoError(t, err, "b's announce stage ran")
+	assert.Equal(t, "announced\n", string(written))
 }

@@ -60,6 +60,8 @@ const codeLockLost = execution.CodeLockLost
 // back to.
 const defaultChangelogFile = "CHANGELOG.md"
 
+const nativeFramePublishedSkipLogText = "a published package's build is not checked again after a native frame"
+
 const compiledRelevantInputChangedErrorFormat = "%d file(s) this package's build read changed after it was built (%s): the artefact does not describe the repository any more, so the publication is withheld and a new plan is required"
 
 const (
@@ -457,19 +459,15 @@ func (r *relevantInputs) sharedIncludeOverlapsOutputRoot(root string) bool {
 
 // afterNativeFrame runs before a native writer releases its repository lane.
 // It checks every earlier accepted build in that repository, including shared
-// include paths which may sit outside all package folders.
-func (r *relevantInputs) afterNativeFrame(ctx context.Context, _, writer string) error {
-	writerRelease := r.plan.Releases[writer]
-	if writerRelease == nil || writerRelease.Pkg == nil {
-		return nil
-	}
-	for _, name := range r.plan.Order {
-		rel := r.plan.Releases[name]
-		if rel == nil || rel.Pkg == nil || rel.Pkg.Repository != writerRelease.Pkg.Repository {
-			continue
-		}
+// include paths which may sit outside all package folders, that a later
+// effect of the run still uses: a published package's build is not checked
+// again, because its publication has run and its record is not withheld for
+// a later write (§28.3), so a change there could only stop the run for
+// nothing.
+func (r *relevantInputs) afterNativeFrame(ctx context.Context, check release.NativeFrameCheck) error {
+	for _, rel := range r.resolveNativeFrameChecks(check) {
 		_, accepted, err := r.coordinator.AcceptedPreparedSnapshot(ctx,
-			rel.Pkg.Repository, name)
+			rel.Pkg.Repository, rel.Pkg.Name)
 		if err != nil {
 			return r.refuse(rel, err)
 		}
@@ -487,6 +485,30 @@ func (r *relevantInputs) afterNativeFrame(ctx context.Context, _, writer string)
 		}
 	}
 	return nil
+}
+
+// resolveNativeFrameChecks is the packages, in plan order, whose accepted
+// builds the check after a native frame compares: those of the writer's
+// repository that are not published yet.
+func (r *relevantInputs) resolveNativeFrameChecks(check release.NativeFrameCheck) []*plan.Release {
+	writerRelease := r.plan.Releases[check.Writer]
+	if writerRelease == nil || writerRelease.Pkg == nil {
+		return nil
+	}
+	var checked []*plan.Release
+	for _, name := range r.plan.Order {
+		rel := r.plan.Releases[name]
+		if rel == nil || rel.Pkg == nil || rel.Pkg.Repository != writerRelease.Pkg.Repository {
+			continue
+		}
+		if check.IsPublished != nil && check.IsPublished(name) {
+			r.app.log.Trace().Str("package", name).Str("stage", check.Stage).
+				Msg(nativeFramePublishedSkipLogText)
+			continue
+		}
+		checked = append(checked, rel)
+	}
+	return checked
 }
 
 // resolveChangedInputs is the comparison itself: what differs, between the

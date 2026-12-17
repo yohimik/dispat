@@ -145,8 +145,8 @@ func TestPreparationFramesAreToldInsideTheirGuard(t *testing.T) {
 	executor := newExecutor(execSpec{Runner: &fakeRunner{}, Tagger: &fakeTagger{}, Build: 2, Publish: 2})
 	executor.Remote = remote
 	executor.PreparationFrames = journalingFrameObserver{journal: journal, remote: remote}
-	executor.AfterNativeFrame = func(_ context.Context, stage, _ string) error {
-		journal.note("checked " + stage)
+	executor.AfterNativeFrame = func(_ context.Context, check NativeFrameCheck) error {
+		journal.note("checked " + check.Stage)
 		return nil
 	}
 

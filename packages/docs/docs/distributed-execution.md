@@ -549,6 +549,11 @@ the release lock and relevant inputs after `beforePublish` and before the irreve
 outputs are admitted into that checkout before the publish frame starts. One repository's packages publish and
 record in order; independent repositories retain their dependency-safe concurrency.
 
+After each version, sign or lock-file stage, the orchestrator also checks the packages of that repository whose builds
+it has accepted and that are not published yet; a changed input there stops the run before those packages publish. A
+package that is already published is not checked again, so a file its announce stage or another later step writes
+into its folder stops nothing.
+
 A publish command may write files into its own package's folder, such as a temporary file it removes again or a file
 it leaves behind. While the command runs, every build dispatched from the checkout reads that folder as the package's
 input check accepted it, and once the command ends the orchestrator records what it left there. A consumer's input

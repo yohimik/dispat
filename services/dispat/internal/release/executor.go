@@ -364,7 +364,7 @@ type Executor struct {
 	BeforePublish func(context.Context, *plan.Release, []string) error
 	// AfterNativeFrame checks prepared inputs while the native writer's
 	// repository and snapshot guards are still held.
-	AfterNativeFrame func(context.Context, string, string) error
+	AfterNativeFrame func(context.Context, NativeFrameCheck) error
 	// AcquirePublish serializes publish and recording for packages which share
 	// mutable repository state. Its release function is held through the
 	// publish tail and called on every success or failure path.
@@ -928,6 +928,25 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 func (r *run) isFirstNodeFrame(t task, stage Stage) bool {
 	return r.FirstNodeConcurrency > executorNoFirstNodeConcurrency && r.Remote != nil &&
 		r.BeginFirstOnlyTask != nil && stage.Budget == BudgetBuild && firstOnlyTask(t, stage)
+}
+
+// NativeFrameCheck is the check that follows one native frame: the frame's
+// stage, the package it wrote for, and IsPublished, which answers whether a
+// package of the run is already published. A published package's accepted
+// build feeds no effect of the run any more: its publication has run and its
+// record is not withheld for a later write (§28.3).
+type NativeFrameCheck struct {
+	Stage       string
+	Writer      string
+	IsPublished func(string) bool
+}
+
+// isPackagePublished reports whether a package of the run is published.
+func (r *run) isPackagePublished(name string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	res := r.results[name]
+	return res != nil && res.Status == StatusPublished
 }
 
 // reportStopped settles a task graph that did not drain.

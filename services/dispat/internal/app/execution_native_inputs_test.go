@@ -7,12 +7,14 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
 func TestCompiledRelevantPathsIncludeSharedLockfile(t *testing.T) {
@@ -40,4 +42,34 @@ func TestCompiledOutputExceptionKeepsOverlappingSharedIncludesRelevant(t *testin
 		"a repository-wide include must keep generated paths under the native source fence")
 	a.cfg.Commit.Include = []string{"./"}
 	require.True(t, inputs.sharedIncludeOverlapsOutputRoot("packages/docs/dist"))
+}
+
+// TestNativeFrameChecksLeavePublishedPackagesOut: the check after a native
+// frame compares the accepted builds of the writer's repository in plan
+// order, except those of packages already published, whose builds no effect
+// of the run uses any more; a package of another repository is never
+// compared.
+func TestNativeFrameChecksLeavePublishedPackagesOut(t *testing.T) {
+	releaseIn := func(name, repository string) *plan.Release {
+		return &plan.Release{Pkg: &model.Package{Name: name, Repository: repository}}
+	}
+	pl := &plan.Plan{Order: []string{"b", "p", "z", "other"}, Releases: map[string]*plan.Release{
+		"b": releaseIn("b", "owner"), "p": releaseIn("p", "owner"), "z": releaseIn("z", "owner"),
+		"other": releaseIn("other", "elsewhere")}}
+	inputs := (&App{log: zerolog.Nop()}).newRelevantInputs(pl, nil, &execution.Coordinator{GraphRootOID: "signed-root"})
+	names := func(checked []*plan.Release) []string {
+		var listed []string
+		for _, rel := range checked {
+			listed = append(listed, rel.Pkg.Name)
+		}
+		return listed
+	}
+
+	published := inputs.resolveNativeFrameChecks(release.NativeFrameCheck{Stage: "version", Writer: "z",
+		IsPublished: func(name string) bool { return name == "b" }})
+	unknown := inputs.resolveNativeFrameChecks(release.NativeFrameCheck{Stage: "version", Writer: "z"})
+
+	require.Equal(t, []string{"p", "z"}, names(published))
+	require.Equal(t, []string{"b", "p", "z"}, names(unknown), "without an answer every package is compared")
+	require.Empty(t, inputs.resolveNativeFrameChecks(release.NativeFrameCheck{Writer: "absent"}))
 }
