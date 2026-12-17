@@ -249,7 +249,9 @@ ordinary read, and logs `a held event request was answered at once: the listener
 worker whose request comes back with nothing new in less than half the wait polls every 250 milliseconds and asks
 again on its next poll. An orchestrator from an earlier dispat answers that request with `404`; the worker then polls
 every 250 milliseconds while the run can still offer it work. A worker whose slot waits for its own task's signed outcome holds the same request, so the
-slot is free for the next task when the orchestrator signs that outcome rather than on the next poll.
+slot is free for the next task when the orchestrator signs that outcome rather than on the next poll. On one machine,
+a task waiting for one of the node's `execution.concurrency` slots takes it as soon as another task of the same
+process gives it back; a slot another process on the machine gives back is found within 100 milliseconds.
 
 At `--log-level trace`, every exchange on that channel is one line on the worker (`return exchange`) and one on the
 orchestrator (`return exchange served`), with its path, status, bytes and duration. JSON log timestamps carry

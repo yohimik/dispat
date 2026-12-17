@@ -53,10 +53,20 @@ func (a *App) prepareExplicitLocalSlots(ctx context.Context) error {
 	return nil
 }
 
+// localSlotReservable is the node slot authority as a waiter for one of its
+// slots uses it: an atomic reservation, and the signal of a release by a task
+// of this process.
+type localSlotReservable interface {
+	TryReserve(context.Context, execution.NodeSlotIntent) (execution.NodeSlotLease, bool, error)
+	ReleaseWake() <-chan struct{}
+}
+
 // waitLocalSweepSlot waits on the durable cross-process capacity authority.
-// The timer only schedules another atomic TryReserve; it is never treated as
-// evidence that an unresolved task has stopped or released its lease.
-func waitLocalSweepSlot(ctx context.Context, authority *execution.NodeSlotAuthority,
+// A release by a task of this process wakes it at once; the timer only
+// schedules another atomic TryReserve for a slot another process gave back,
+// and is never treated as evidence that an unresolved task has stopped or
+// released its lease.
+func waitLocalSweepSlot(ctx context.Context, authority localSlotReservable,
 	intent execution.NodeSlotIntent, wait time.Duration) (execution.NodeSlotLease, error) {
 	if authority == nil || wait <= sharedNodeSlotNoCapacityCount {
 		return execution.NodeSlotLease{}, fmt.Errorf(sharedNodeSlotUnconfiguredWaitErrorText)
@@ -66,6 +76,7 @@ func waitLocalSweepSlot(ctx context.Context, authority *execution.NodeSlotAuthor
 	ticker := time.NewTicker(sharedNodeSlotPollIntervalMilliseconds * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		released := authority.ReleaseWake()
 		lease, ok, err := authority.TryReserve(bounded, intent)
 		if err != nil {
 			return execution.NodeSlotLease{}, err
@@ -76,6 +87,7 @@ func waitLocalSweepSlot(ctx context.Context, authority *execution.NodeSlotAuthor
 		select {
 		case <-bounded.Done():
 			return execution.NodeSlotLease{}, fmt.Errorf(sharedNodeSlotUnavailableCapacityErrorFormat, bounded.Err())
+		case <-released:
 		case <-ticker.C:
 		}
 	}

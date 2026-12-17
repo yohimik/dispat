@@ -285,7 +285,11 @@ func (a *NodeSlotAuthority) ReleaseSettled(ctx context.Context, leaseID, evidenc
 		if err != nil {
 			return err
 		}
-		return a.releaseLease(&summary, lease, evidenceOID)
+		if err := a.releaseLease(&summary, lease, evidenceOID); err != nil {
+			return err
+		}
+		nodeSlotReleases.broadcast()
+		return nil
 	})
 }
 
@@ -315,7 +319,11 @@ func (a *NodeSlotAuthority) ReleaseLocalSettled(ctx context.Context,
 		if err := a.writeNewDocument(a.settlementPath(leaseID), terminal); err != nil {
 			return err
 		}
-		return a.finishLocalSettlement(&summary, terminal)
+		if err := a.finishLocalSettlement(&summary, terminal); err != nil {
+			return err
+		}
+		nodeSlotReleases.broadcast()
+		return nil
 	})
 }
 
