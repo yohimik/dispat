@@ -45,6 +45,11 @@ type fakeRemote struct {
 	noClaimBuild string
 	// unresolvedBuild has an offered frame whose Claim may still be running.
 	unresolvedBuild string
+	// blockedBuild is placed and never claimed: blockPlaced is closed once it
+	// is placed and, once blockRelease is closed, the placement proves no
+	// claim with blockedBy as the shared outcome policy's blocker.
+	blockedBuild, blockedBy   string
+	blockPlaced, blockRelease chan struct{}
 	// guardErr fails every guard.
 	guardErr error
 	// beforeBuild runs inside Build, before it answers, which is how a
@@ -167,6 +172,16 @@ func (f *fakeRemote) Build(ctx context.Context, request StageRequest, here Local
 		outcome.FailedPart = f.failPart
 		return outcome, errors.New("the node reported a failure")
 	}
+	if f.blockedBuild == request.Release.Pkg.Name {
+		close(f.blockPlaced)
+		select {
+		case <-f.blockRelease:
+		case <-ctx.Done():
+			return StageOutcome{UnresolvedOffer: true}, ctx.Err()
+		}
+		return StageOutcome{NoClaim: &NoClaimFinality{Blocker: f.blockedBy}},
+			errors.New("the shared outcome policy blocked the task before any claim")
+	}
 	if f.unresolvedBuild == request.Release.Pkg.Name {
 		outcome.UnresolvedOffer = true
 		return outcome, errors.New("the accepted claim has no verified stop or result")
@@ -282,6 +297,79 @@ func TestDelegatedNoClaimFailureBlocksAfterOutcomeHookWithoutSettlingResult(t *t
 	results := e.Run(t.Context(), p)
 	require.Equal(t, StatusFailed, results["a"].Status)
 	require.True(t, blocked)
+}
+
+// delegatedBlockPlacementWaitSeconds bounds how long the provider's publish
+// waits for the consumer's build to be placed.
+const delegatedBlockPlacementWaitSeconds = 5
+
+// providerFailureObserver closes failed once the provider's package.failed
+// event is told, which is after its result is settled.
+type providerFailureObserver struct {
+	*fakeObserver
+	provider string
+	failed   chan struct{}
+	once     sync.Once
+}
+
+func (o *providerFailureObserver) Event(ev Event) {
+	o.fakeObserver.Event(ev)
+	if ev.Package == o.provider && ev.Name == EventPackageFailed {
+		o.once.Do(func() { close(o.failed) })
+	}
+}
+
+// TestDelegatedTaskBlockedBeforeAnyClaimSkipsThePackage: `b`'s build is
+// placed while its provider `a` is alive, and `a`'s publish, which waits for
+// that placement, then fails before any node claims the build. The placement proves no claim with `a` as the
+// blocker, and `b` is skipped with W194 naming `a`, as a release that kept
+// the build here skips it: its package.skipped event, its onSkip script and
+// not its onFail, and a signed Blocked terminal that carries the skip.
+func TestDelegatedTaskBlockedBeforeAnyClaimSkipsThePackage(t *testing.T) {
+	p := mkPlan(planSpec{Deps: map[string][]string{"b": {"a"}}, Names: []string{"a", "b"}})
+	p.Releases["b"].Pkg.Space.OnFailScript = []string{"on-fail"}
+	p.Releases["b"].Pkg.Space.OnSkipScript = []string{"on-skip"}
+	placed := make(chan struct{})
+	runner := &fakeRunner{fail: map[string]bool{"publish a": true}, guard: func(dir, command string) {
+		if dir != "a" || command != "publish" {
+			return
+		}
+		select {
+		case <-placed:
+		case <-time.After(delegatedBlockPlacementWaitSeconds * time.Second):
+		}
+	}}
+	obs := &providerFailureObserver{fakeObserver: &fakeObserver{}, provider: "a", failed: make(chan struct{})}
+	e := newExecutor(execSpec{Runner: runner, Tagger: &fakeTagger{},
+		Changelog: &fakeChangelog{}, Build: 2, Publish: 2})
+	e.Observer = obs
+	e.Remote = &fakeRemote{blockedBuild: "b", blockedBy: "a", blockPlaced: placed, blockRelease: obs.failed}
+	buildTask := taskGraphID(task{pkg: "b", kind: taskBuild})
+	var blockedBy string
+	var blockedOutcome PackageOutcome
+	e.BlockDelegatedTask = func(_ context.Context, taskID, blocker string, status PackageOutcome) error {
+		if taskID == buildTask {
+			blockedBy, blockedOutcome = blocker, status
+		}
+		return nil
+	}
+
+	results := e.Run(t.Context(), p)
+
+	require.Equal(t, StatusFailed, results["a"].Status)
+	require.Equal(t, StatusSkipped, results["b"].Status, "err: %v", results["b"].Err)
+	assert.True(t, results["b"].Blocked)
+	assert.Equal(t, "a", results["b"].BlockedBy)
+	skipped, isSkipped := obs.find("b", EventPackageSkipped)
+	require.True(t, isSkipped, "events: %v", obs.forPackage("b"))
+	assert.Equal(t, plan.CodeBlocked, skipped.Code)
+	assert.Equal(t, "a", skipped.BlockedBy)
+	_, isFailed := obs.find("b", EventPackageFailed)
+	assert.False(t, isFailed)
+	assert.Contains(t, runner.events, "on-skip b")
+	assert.NotContains(t, runner.events, "on-fail b")
+	assert.Equal(t, "a", blockedBy)
+	assert.Equal(t, OutcomeSkipped, blockedOutcome)
 }
 
 func TestDelegatedPreludeFailureUsesExactNoClaimProof(t *testing.T) {

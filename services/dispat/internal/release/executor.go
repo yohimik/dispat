@@ -38,6 +38,11 @@ const (
 	executorNoCausalPackage              = ""
 	executorNoPackageOutcome             = ""
 	executorNoTaskBlocker                = ""
+	executorNoSkipReason                 = ""
+	executorPackageSkipped               = true
+	executorPackageNotSkipped            = false
+	executorUnclaimedBlockSettled        = true
+	executorUnclaimedBlockNotSettled     = false
 	executorSignedRunStoppingBlocker     = "run-stopping"
 	executorSignedPreEffectCancelText    = "release: pre-effect task was cancelled by a signed run stop"
 	executorSignedInertTerminal          = true
@@ -2005,13 +2010,7 @@ func (r *run) settleAdmission(ctx context.Context, tc *taskCtx, res *Result) adm
 			Msg("publish not started: this run met an artefact it may not adopt, and starts no further publication")
 		return admission{isCancelled: true}
 	}
-	if skip, blocker := shouldSkip(t.pkg, r.plan, r.results, r.resolveReachedProviders(t.pkg)); skip {
-		reason := formatSkipReason(blocker,
-			r.plan.Releases[blocker].Pkg.Space.ProviderRelation,
-			r.results[blocker].RecordBlocked)
-		if read := r.resolveDeadPickups(t.pkg); len(read) > 0 {
-			reason = formatSpeculativeSkipReason(reason, read[0], r.builtPackages[t.pkg])
-		}
+	if skip, blocker, reason := r.resolveSkip(t.pkg); skip {
 		return r.markBlocked(tc, res, blocker, reason)
 	}
 	// A consumer proceeding past a provider that died after its version stage
@@ -2062,6 +2061,68 @@ func (r *run) resolveReachedProviders(pkg string) []string {
 	reached := r.publishReach.Indirect(pkg)
 	r.reachedProviders[pkg] = reached
 	return reached
+}
+
+// resolveSkip asks §19.3's question of one package, with mu held: whether a
+// dead provider blocks it, which one, and the sentence its W194 line carries.
+func (r *run) resolveSkip(pkg string) (bool, string, string) {
+	skip, blocker := shouldSkip(pkg, r.plan, r.results, r.resolveReachedProviders(pkg))
+	if !skip {
+		return executorPackageNotSkipped, executorNoTaskBlocker, executorNoSkipReason
+	}
+	reason := formatSkipReason(blocker,
+		r.plan.Releases[blocker].Pkg.Space.ProviderRelation,
+		r.results[blocker].RecordBlocked)
+	if read := r.resolveDeadPickups(pkg); len(read) > 0 {
+		reason = formatSpeculativeSkipReason(reason, read[0], r.builtPackages[pkg])
+	}
+	return executorPackageSkipped, blocker, reason
+}
+
+// settleUnclaimedBlock settles a delegated task that the shared §19.3
+// evaluator blocked before any node claimed it the way admission settles the
+// same decision in a local release: the package is skipped with W194 and its
+// blocker, not failed, since none of its work ran on a node. It answers false,
+// leaving the failure to the caller, for any other stop without a claim: the
+// package's own death, a stopping run, or a blocker this executor's own
+// evaluation does not name.
+func (r *run) settleUnclaimedBlock(ctx context.Context, tc *taskCtx, res *Result) bool {
+	if !tc.isBlockedByProvider() {
+		return false
+	}
+	verdict, isSettled := r.markUnclaimedBlock(tc, res)
+	if !isSettled {
+		return false
+	}
+	if verdict.blocker != executorNoTaskBlocker {
+		r.reportBlocked(ctx, tc, verdict)
+	}
+	return true
+}
+
+// markUnclaimedBlock is settleUnclaimedBlock's decision under mu. A package a
+// sibling task already skipped for the same blocker is settled with nothing
+// more to report.
+func (r *run) markUnclaimedBlock(tc *taskCtx, res *Result) (admission, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if res.Status == StatusSkipped && res.BlockedBy == tc.noClaim.Blocker {
+		return admission{}, executorUnclaimedBlockSettled
+	}
+	if res.Status != StatusPending {
+		return admission{}, executorUnclaimedBlockNotSettled
+	}
+	skip, blocker, reason := r.resolveSkip(tc.t.pkg)
+	if !skip || blocker != tc.noClaim.Blocker {
+		return admission{}, executorUnclaimedBlockNotSettled
+	}
+	return r.markBlocked(tc, res, blocker, reason), executorUnclaimedBlockSettled
+}
+
+// isBlockedByProvider reports whether the placement proved that no node ever
+// claimed this task because another package's outcome blocks it.
+func (tc *taskCtx) isBlockedByProvider() bool {
+	return tc.noClaim != nil && tc.noClaim.Blocker != executorNoTaskBlocker && tc.noClaim.Blocker != tc.t.pkg
 }
 
 // markBlocked records, with mu held, a package the run planned and will not
@@ -2595,6 +2656,9 @@ func (r *run) execute(ctx context.Context, t task) {
 	}
 	if tc.unresolvedEffect {
 		r.failLocalLifecycle(err)
+		return
+	}
+	if err != nil && r.settleUnclaimedBlock(ctx, tc, res) {
 		return
 	}
 	if err != nil {
