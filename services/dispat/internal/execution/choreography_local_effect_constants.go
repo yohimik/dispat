@@ -60,3 +60,9 @@ const (
 	choreographyLocalUncertainPackChangedErrorText         = "execution: first-local result pack changed after an uncertain return"
 	choreographyLocalVertexIneligibleErrorText             = "execution: task is not an eligible first-local vertex"
 )
+
+// choreographyLocalResultPackFolder is where the first node writes the result
+// pack of a task it ran itself: the process's temporary folder, never the
+// checkout, where any capture of the worktree would read it as a file of the
+// repository.
+const choreographyLocalResultPackFolder = ""

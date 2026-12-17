@@ -252,7 +252,7 @@ func (t *ChoreographyLocalTicket) Finish(ctx context.Context, taskSucceeded bool
 		if maxPack <= choreographyLocalNoObjectBytes {
 			return fmt.Errorf(choreographyLocalPackBoundMissingErrorText)
 		}
-		pack, err := os.CreateTemp(m.plumbing.Dir, choreographyLocalResultPackFilePattern)
+		pack, err := os.CreateTemp(choreographyLocalResultPackFolder, choreographyLocalResultPackFilePattern)
 		if err != nil {
 			return err
 		}

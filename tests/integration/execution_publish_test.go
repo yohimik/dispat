@@ -7,6 +7,7 @@ package integration
 // publishes, records, and keeps release credentials outside worker mailboxes.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -887,12 +888,85 @@ func TestExecutionSkippedPackageInputsAreNotCheckedAgain(t *testing.T) {
 	require.NoError(t, err, "b's skip hook ran")
 }
 
+// The first node's own result pack: the git command that writes it, the
+// first push of a task's claim (the first node's own claims are the first
+// task refs it pushes, so the exports before it are not a task's result),
+// and the name of the file the pack is written to.
+const (
+	executionLocalResultPackCommandPattern = "*pack-objects --stdout --revs*"
+	executionLocalResultPackArmPattern     = "*push*refs/heads/dispat-task-*"
+	executionLocalResultPackFileGlob       = "dispat-local-result-*"
+	executionLocalResultPackTempFolder     = "tmp"
+	executionLocalResultPackWait           = 60 * time.Second
+	executionLocalResultPackPoll           = 50 * time.Millisecond
+)
+
+// TestExecutionFirstNodeKeepsItsResultPackOutOfTheCheckout: the first node
+// hands the result of a task it runs itself, here a version frame, to its own
+// broker as a pack file. While it writes that file, held inside the git
+// command that writes it, the file is in the process's temporary folder and
+// the checkout being released holds no such file: no capture of the checkout
+// (a build's preparation, the check of a package at the repository root or
+// under an included root) can read it, and a run killed meanwhile leaves
+// nothing in the checkout. The release then publishes as usual.
+func TestExecutionFirstNodeKeepsItsResultPackOutOfTheCheckout(t *testing.T) {
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	temporary := filepath.Join(t.TempDir(), executionLocalResultPackTempFolder)
+	require.NoError(t, os.MkdirAll(temporary, 0o700))
+	cfg := harness.BaseFile(4, 4)
+	cfg.Scripts = map[string]models.Script{"build": {executionRecordingScript}, "publish": {"echo publishing"}}
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"apps": {Path: models.PathList{"packages"},
+			AutoVersion: &models.AutoVersionConfig{Match: []string{"workspace:*"}},
+			Flow:        &models.SpaceFlowConfig{Build: []string{"build"}, Publish: []string{"publish"}}},
+	}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "c", Provider: "a"}}
+	cfg.RunOnly = placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator)
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+		Concurrency: models.Int(failedInputsFirstNodeCapacity),
+		Workers:     []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts:    &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	repo.WriteConfigModel(cfg)
+	repo.WriteFile("packages/a/package.json", `{"name": "@acme/a", "version": "1.0.0"}`)
+	repo.WriteFile("packages/c/package.json",
+		`{"name": "@acme/c", "version": "1.0.0", "dependencies": {"@acme/a": "workspace:*"}}`)
+	repo.Commit("chore: lay out the workspace")
+	for _, name := range []string{"a", "c"} {
+		tagExecutionBaseline(repo, name, executionPrepareBaseline)
+		repo.WriteFile(filepath.Join("packages", name, "own.txt"), "own\n")
+	}
+	repo.Commit("fix(a,c): changes of their own")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	pack := harness.NewGitFault(t, harness.GitFault{Pattern: executionLocalResultPackCommandPattern,
+		ArmAfter: executionLocalResultPackArmPattern, Nth: 1, Hold: true})
+	defer pack.Resume()
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
+
+	started := rig.repo.StartReleaseEnv(rig.env(append(pack.Env(), "TMPDIR="+temporary)...),
+		"release", "--return-endpoint", rig.returnURL)
+	isHeld := assert.Eventually(t, pack.IsHeld, executionLocalResultPackWait, executionLocalResultPackPoll,
+		"the first node writes the result pack of a task it ran itself")
+	inCheckout, checkoutErr := filepath.Glob(rig.repo.Path(executionLocalResultPackFileGlob))
+	inTemporary, temporaryErr := filepath.Glob(filepath.Join(temporary, executionLocalResultPackFileGlob))
+	pack.Resume()
+	res := started.Wait()
+
+	worker.stop(t)
+	require.NoError(t, errors.Join(checkoutErr, temporaryErr))
+	require.True(t, isHeld)
+	require.Len(t, append(inCheckout, inTemporary...), 1, "the held command writes the first node's result pack")
+	assert.Empty(t, inCheckout, "the result pack is written outside the checkout being released")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.True(t, rig.repo.IsTagged("a@1.0.1"), "tags: %v", rig.repo.TagList())
+	assert.True(t, rig.repo.IsTagged("c@1.0.1"), "tags: %v", rig.repo.TagList())
+}
+
 // executionCommitIncludeSkipReason keeps the scenario below out of the suite
 // until the defect it reproduces is fixed.
 const executionCommitIncludeSkipReason = "known defect: the relevant-input check compares every package " +
 	"folder a commit.include path reaches, not only the shared files outside them (§28.6), and withholds b " +
-	"with E227; the repository-root case also needs the first node to keep its local result pack out of the " +
-	"checkout"
+	"with E227"
 
 // TestExecutionCommitIncludeHoldingPackageFoldersWithholdsNothing: a
 // commit.include path that holds the package folders (the folder they share,
