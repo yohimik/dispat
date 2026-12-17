@@ -217,7 +217,7 @@ Print[horizontalWidthReportPrefix, horizontalWidthGraphCount,
 
 requireTrue[horizontalCrossoverLabel,
   FullSimplify[
-    (W/(h c v) <= L/v) \[Equivalent] (h >= W/(c L)),
+    Equivalent[W/(h c v) <= L/v, h >= W/(c L)],
     Element[{W, L, h, c, v}, Reals] && W >= horizontalZeroWork &&
       L > horizontalZeroDuration && h > horizontalZeroCount &&
       c > horizontalZeroCount && v >= horizontalOneSpeedup]];
@@ -252,10 +252,11 @@ requireTrue[horizontalTailLabel,
     horizontalModelAssumptions && h >= Ceiling[n/c]]];
 requireTrue[horizontalImprovementLabel,
   FullSimplify[
-    (horizontalRunTime[h + horizontalOneCount, n, c, d, v, a] <
-      horizontalRunTime[h, n, c, d, v, a]) \[Equivalent]
-      ((d/v) (Ceiling[n/(h c)] -
-        Ceiling[n/((h + horizontalOneCount) c)]) > a),
+    Equivalent[
+      horizontalRunTime[h + horizontalOneCount, n, c, d, v, a] <
+        horizontalRunTime[h, n, c, d, v, a],
+      (d/v) (Ceiling[n/(h c)] -
+        Ceiling[n/((h + horizontalOneCount) c)]) > a],
     horizontalModelAssumptions]];
 
 (* Mandatory serial work and delayed predecessor edges may overlap in elapsed
@@ -665,26 +666,41 @@ requireTrue["greedy under budgets: 4 waiting, 5 speculative in package order, an
 
 (* Section 19.3 with edge kinds, for vector 79's shape. An edge {i, j, kind}
    means j consumes i; kind blocking is in publish.blockingKinds, optional is
-   not. sources are the packages with a fresh change; the plan is the sources
-   and every package a source reaches over any edge. A contribution of source
-   s to j survives when s neither failed nor was blocked and a path from s
-   to j avoids a set of packages; a planned package that is no source and did
-   not fail is blocked when no cause survives, with one exception.
+   not. sources are the packages with a fresh change, and owed lists the pairs
+   {s, j} of a source s and a package j that s's change reaches and is owed
+   to: by default (releaseKindSettle) every package a source reaches over any
+   edge, as with unbounded depth; a propagation depth, a scope or a delivered
+   contribution leaves pairs out (releaseKindSettleOwed). The plan is the
+   sources and every package some source is owed to. A contribution of s to j
+   survives when s neither failed nor was blocked and a path from s to j
+   avoids a set of packages; a planned package that is no source and did not
+   fail is blocked when no cause survives, with one exception.
    "kinds" is the normative reading, section 19.3 as the owner ruled on
    2026-12-17: the avoided set is the failed or blocked packages j depends
    on over blocking edges, through any package (run()'s bad set), j is
    blocked wherever no cause survives, and a version j picks up from a
    direct provider that is planned and neither failed nor blocked is a
-   cause as well (ownCauses in run()). That last cause changes no outcome
-   below four packages; the check after the next one pins a four-package
-   case where it does. Two earlier readings stay as non-normative
+   cause as well (ownCauses in run()), over an edge of any kind and whatever
+   brought that provider into the plan. With every pair owed, that last
+   cause changes no outcome below four packages; with pairs left out, as a
+   propagation depth of 0 leaves them, it does at three. The check after the
+   next one pins both. Two earlier readings stay as non-normative
    comparisons: "run", run()'s pseudo-code before the ruling, filled
    without the picked-up version and blocking only where the bad set is
    not empty; and "path", every failed or blocked package avoided (the
    dispat engine before the ruling). In all three a failed source's
    contribution is lost. Section 19.2a's rule, speculative exactly where
    the provider's failure alone blocks the consumer, must be sound and
-   exact under each. *)
+   exact under each; the loop below checks it up to three packages. At four
+   it would cover 28,468 provider pairs per reading, about 120 times the
+   work, past the time bound of these checks; the Python mirror of this
+   block runs it at four. That loop compares the rule with soundness under
+   the same reading, so it tests their consistency, not the readings: a
+   change to a reading that keeps blocking monotone passes it. The readings
+   are pinned by the two checks after it, the vectors' shapes and the
+   normative reading on the vectors. Avoiding only the failed packages, not
+   the blocked ones, gives the same "path" reading, since every path from a
+   live source to a package that reading blocks passes a failed one. *)
 releaseBlockingKind = "blocking";
 releaseOptionalKind = "optional";
 releaseKindsReading = "kinds";
@@ -701,9 +717,16 @@ releaseKindReaches[edges_, source_, target_, avoid_] := Module[{reached = {sourc
 releaseKindPlan[packageCount_, edges_, sources_] := Select[Range[packageCount], Function[package,
   MemberQ[sources, package] ||
     AnyTrue[sources, Function[source, source < package && releaseKindReaches[edges, source, package, {}]]]]];
-releaseKindSettle[packageCount_, edges_, sources_, failed_, reading_] := Module[
+releaseKindOwedAll[packageCount_, edges_, sources_] := Select[
+  Flatten[Table[{source, package}, {source, sources}, {package, packageCount}], 1],
+  Function[pair, pair[[1]] < pair[[2]] && releaseKindReaches[edges, pair[[1]], pair[[2]], {}]]];
+releaseKindSettle[packageCount_, edges_, sources_, failed_, reading_] :=
+  releaseKindSettleOwed[packageCount, edges, sources, releaseKindOwedAll[packageCount, edges, sources],
+    failed, reading];
+releaseKindSettleOwed[packageCount_, edges_, sources_, owed_, failed_, reading_] := Module[
   {plan, blocked = {}, bad, avoid},
-  plan = releaseKindPlan[packageCount, edges, sources];
+  plan = Select[Range[packageCount], Function[package,
+    MemberQ[sources, package] || AnyTrue[owed, Function[pair, pair[[2]] == package]]]];
   Do[
     If[MemberQ[plan, package] && !MemberQ[failed, package] && !MemberQ[sources, package],
       bad = Select[Join[failed, blocked], Function[provider, provider < package &&
@@ -712,8 +735,8 @@ releaseKindSettle[packageCount_, edges_, sources_, failed_, reading_] := Module[
       If[(reading =!= releaseRunReading || bad =!= {}) &&
           !(reading === releaseKindsReading && AnyTrue[edges, Function[edge, edge[[2]] == package &&
             MemberQ[plan, edge[[1]]] && !MemberQ[Join[failed, blocked], edge[[1]]]]]) &&
-          !AnyTrue[sources, Function[source, source < package && !MemberQ[Join[failed, blocked], source] &&
-            releaseKindReaches[edges, source, package, avoid]]],
+          !AnyTrue[owed, Function[pair, pair[[2]] == package && !MemberQ[Join[failed, blocked], pair[[1]]] &&
+            releaseKindReaches[edges, pair[[1]], package, avoid]]],
         AppendTo[blocked, package]]],
     {package, packageCount}];
   blocked];
@@ -788,11 +811,15 @@ requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shap
    blocks @acme/theme alone. Row 91 is core -> ui -> theme with ui failed.
    Row 100: a dependent past a failed optional dependency keeps a
    contribution that passes it and a change of its own, and is blocked only
-   where the dependency's own change was its whole cause. The last line is
-   the four-package case of the picked-up version: 3 consumes 2 over an
-   optional edge and publishes on 1's contribution when 2 fails, and 4,
-   which depends on 2 over a blocking edge, picks up 3's version; the
-   readings without that cause block 4. *)
+   where the dependency's own change was its whole cause. The last lines pin
+   the picked-up version. Four packages, every pair owed: 3 consumes 2 over
+   an optional edge and publishes on 1's contribution when 2 fails, and 4,
+   which depends on 2 over a blocking edge, picks up 3's version whether its
+   edge to 3 is blocking or optional; the readings without that cause block
+   4. Three packages with depth, section 19.3's example: core 1 <- ui 2 <-
+   theme 3, feat(core)^^ owes ui and theme, feat(ui) at the default depth 0
+   owes nobody, and core fails: ui publishes for its own change and theme
+   proceeds on ui's new version, which the reading without it blocks. *)
 requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 and rows 91 and 100 of section 15",
   Module[{fixture = Function[docsKind, {{1, 2, releaseBlockingKind}, {1, 3, releaseBlockingKind},
       {1, 4, releaseBlockingKind}, {3, 5, docsKind}, {3, 6, releaseBlockingKind}}]},
@@ -807,11 +834,24 @@ requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 
       releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}, {2, 4, releaseBlockingKind},
         {3, 4, releaseBlockingKind}}, {1}, {2}, releaseKindsReading] === {} &&
       releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}, {2, 4, releaseBlockingKind},
-        {3, 4, releaseBlockingKind}}, {1}, {2}, releaseRunReading] === {4}]];
+        {3, 4, releaseBlockingKind}}, {1}, {2}, releaseRunReading] === {4} &&
+      releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}, {2, 4, releaseBlockingKind},
+        {3, 4, releaseOptionalKind}}, {1}, {2}, releaseKindsReading] === {} &&
+      releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {2, 3, releaseOptionalKind}, {2, 4, releaseBlockingKind},
+        {3, 4, releaseOptionalKind}}, {1}, {2}, releaseRunReading] === {4} &&
+      releaseKindSettleOwed[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}}, {1, 2},
+        {{1, 2}, {1, 3}}, {1}, releaseKindsReading] === {} &&
+      releaseKindSettleOwed[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}}, {1, 2},
+        {{1, 2}, {1, 3}}, {1}, releaseRunReading] === {3} &&
+      releaseKindSettle[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}}, {1, 2}, {1},
+        releaseRunReading] === {}]];
 (* Where the two release models overlap, every edge blocking and every
    package releasing (the sources are the packages with a cause of their
    own and the packages with no provider), releaseSettle and
-   releaseKindSettle block the same packages under each reading. *)
+   releaseKindSettle block the same packages under each reading. With every
+   edge blocking, the readings' differences over edge kinds do not show:
+   this check tests that the two models agree, and the readings themselves
+   are pinned by the checks on the vectors above. *)
 releaseModelsCount = 0;
 releaseModelsResult = Module[{edges, sources},
  Check[TimeConstrained[Catch[
@@ -1034,6 +1074,9 @@ requireTrue["owner lane: three publications can end above O' (5 against 9/2)",
    [e_i, k_i), no new span begins (rule laneBarOnSpans, section 28.6) or, in
    the round-3 sentence kept as a falsification, no command starts (rule
    laneBarOnCommands). A record never overlaps a span or another record.
+   A publication that leaves its shared hold without running its command
+   (withheld by its revalidation, cancelled) is a publication of length 0
+   whose command start is the moment it leaves: its span ends there.
    The budget slot is held over the command (slot last, or slot first
    released at the command's end) or, where slotThroughRecord, from the
    span's start to the record's end (slot first, held to the record: the
@@ -1056,19 +1099,20 @@ laneSpanMakespans[publications_, records_, slots_, horizon_, spanStarts_, rule_,
   Do[
     spans = If[spanStarts === laneSpanAtCommand, starts, spanStarts];
     ends = starts + publications;
-    recordChoices = Tuples[Table[Range[ends[[package]], horizon - records[[package]]], {package, count}]];
-    Do[
-      intervals = Join[
-        Table[{spans[[package]], ends[[package]], laneSharedKind}, {package, count}],
-        Table[{recordStarts[[package]], recordStarts[[package]] + records[[package]], laneExclusiveKind},
-          {package, count}]];
-      If[laneAdmits[intervals, count] &&
-          If[slotThroughRecord,
-            laneRecordingAdmits[starts - spans, records, starts, recordStarts, slots, horizon],
-            laneRecordingAdmits[ConstantArray[0, count], ConstantArray[0, count], starts, ends, slots, horizon]] &&
-          laneSpanGatingAdmits[publications, spans, starts, rule],
-        AppendTo[makespans, Max[intervals[[All, 2]]]]],
-      {recordStarts, recordChoices}],
+    If[laneSpanGatingAdmits[publications, spans, starts, rule] &&
+        (slotThroughRecord ||
+          laneRecordingAdmits[ConstantArray[0, count], ConstantArray[0, count], starts, ends, slots, horizon]),
+      recordChoices = Tuples[Table[Range[ends[[package]], horizon - records[[package]]], {package, count}]];
+      Do[
+        intervals = Join[
+          Table[{spans[[package]], ends[[package]], laneSharedKind}, {package, count}],
+          Table[{recordStarts[[package]], recordStarts[[package]] + records[[package]], laneExclusiveKind},
+            {package, count}]];
+        If[laneAdmits[intervals, count] &&
+            (!slotThroughRecord ||
+              laneRecordingAdmits[starts - spans, records, starts, recordStarts, slots, horizon]),
+          AppendTo[makespans, Max[intervals[[All, 2]]]]],
+        {recordStarts, recordChoices}]],
     {starts, startChoices}];
   makespans];
 (* Section 13.11 and vector 19e: commands of 1, 2 and 1, records of 1, a
@@ -1077,19 +1121,43 @@ laneSpanMakespans[publications_, records_, slots_, horizon_, spanStarts_, rule_,
    end. Where all three spans open at 0 and the slot is held only over the
    command (slot last), the rule of section 28.6 admits the waiting
    publication's command and ends at 5, while barring commands admits no
-   schedule within the serial horizon 7. Vector 19c under the engine's slot:
-   5 at a budget of 3, 7 at 2. *)
-requireTrue["revalidation order: spans barred, not commands; 1, 2, 1 at budget 2 ends at 6 slot first and 5 slot last; vector 19c unchanged",
+   schedule within the serial horizon 7. Where the spans open at 0, 0 and 1,
+   before the commands, and the slot is held over the command, the bar on
+   spans is what decides: without it the three end at 5, with it at 6, and
+   barring commands instead admits no schedule within 7. Vector 19c under
+   the engine's slot: 5 at a budget of 3, 7 at 2. Last, a publication
+   withheld after its revalidation: A's command runs 0 to 1 beside W's span
+   from 0, and W leaves its hold at 2, which ends its span, so A's
+   revalidation waits until 2 and a new span may begin at 2, not at 1; were
+   W's span left open, as by the letter of a span ending only with a
+   command (here: W leaving at the horizon 100), no new span could begin.
+   The check is split in six so that each part stays well within the time
+   bound of requireTrue under every kernel these checks run on. *)
+requireTrue["revalidation order, slot first and held to the record: 1, 2, 1 at budget 2 ends at 6",
   Module[{publications = {1, 2, 1}, records = {1, 1, 1}},
     laneSpanMakespans[publications, records, 2, 5, laneSpanAtCommand, laneBarOnSpans, True] === {} &&
-      Min[laneSpanMakespans[publications, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, True]] == 6 &&
-      laneSpanMakespans[publications, records, 2, 5, laneSpanAtCommand, laneBarOnSpans, False] === {} &&
-      Min[laneSpanMakespans[publications, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, False]] == 6 &&
-      Min[laneSpanMakespans[publications, records, 2, 5, {0, 0, 0}, laneBarOnSpans, False]] == 5 &&
+      Min[laneSpanMakespans[publications, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, True]] == 6]];
+requireTrue["revalidation order, slot first and held to the command: 1, 2, 1 at budget 2 ends at 6",
+  Module[{publications = {1, 2, 1}, records = {1, 1, 1}},
+    laneSpanMakespans[publications, records, 2, 5, laneSpanAtCommand, laneBarOnSpans, False] === {} &&
+      Min[laneSpanMakespans[publications, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, False]] == 6]];
+requireTrue["revalidation order, spans opened before the commands: spans barred, not commands; 5 with spans at 0, 6 with spans at 0, 0 and 1",
+  Module[{publications = {1, 2, 1}, records = {1, 1, 1}},
+    Min[laneSpanMakespans[publications, records, 2, 5, {0, 0, 0}, laneBarOnSpans, False]] == 5 &&
       laneSpanMakespans[publications, records, 2, 7, {0, 0, 0}, laneBarOnCommands, False] === {} &&
-      Min[laneSpanMakespans[{2, 2, 2}, records, 3, 5, laneSpanAtCommand, laneBarOnSpans, True]] == 5 &&
-      laneSpanMakespans[{2, 2, 2}, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, True] === {} &&
-      Min[laneSpanMakespans[{2, 2, 2}, records, 2, 7, laneSpanAtCommand, laneBarOnSpans, True]] == 7]];
+      laneSpanMakespans[publications, records, 2, 5, {0, 0, 1}, laneBarOnSpans, False] === {} &&
+      Min[laneSpanMakespans[publications, records, 2, 6, {0, 0, 1}, laneBarOnSpans, False]] == 6 &&
+      laneSpanMakespans[publications, records, 2, 7, {0, 0, 1}, laneBarOnCommands, False] === {}]];
+requireTrue["revalidation order under the engine's slot: vector 19c unchanged, 5 at a budget of 3 and none within 6 at 2",
+  Module[{records = {1, 1, 1}},
+    Min[laneSpanMakespans[{2, 2, 2}, records, 3, 5, laneSpanAtCommand, laneBarOnSpans, True]] == 5 &&
+      laneSpanMakespans[{2, 2, 2}, records, 2, 6, laneSpanAtCommand, laneBarOnSpans, True] === {}]];
+requireTrue["revalidation order under the engine's slot: vector 19c unchanged, 7 at a budget of 2",
+  Min[laneSpanMakespans[{2, 2, 2}, {1, 1, 1}, 2, 7, laneSpanAtCommand, laneBarOnSpans, True]] == 7];
+requireTrue["revalidation order: a publication withheld after its revalidation ends its span where it leaves its hold",
+  laneSpanGatingAdmits[{1, 0, 1}, {0, 0, 2}, {0, 2, 2}, laneBarOnSpans] &&
+    !laneSpanGatingAdmits[{1, 0, 1}, {0, 0, 1}, {0, 2, 1}, laneBarOnSpans] &&
+    !laneSpanGatingAdmits[{1, 0, 1}, {0, 0, 2}, {0, 100, 2}, laneBarOnSpans]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)
