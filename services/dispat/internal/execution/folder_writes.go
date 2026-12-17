@@ -29,24 +29,28 @@ import (
 	"maps"
 	"slices"
 	"sync"
+
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 const (
 	publicationCommandNoCheckedSnapshot = ""
 	folderWriteNoSnapshot               = ""
 	folderWriteNoSequence               = uint64(0)
-	folderWriteSourceErrorFormat        = "execution: package %s has no source for repository %s to capture what the %s of its folder left"
-	publicationCommandStartedLogText    = "the publication command's window opens at the capture its check accepted"
-	folderWriteOutputLogText            = "the state the publication command left is captured"
-	folderRegistrationOpenedLogText     = "a writer of a package's own folder registered what it will write"
-	folderRegistrationClosedLogText     = "a writer of a package's own folder ended"
-	folderWriteFolderLogKey             = "folder"
-	folderWritePackageLogKey            = "package"
-	folderWriteRepositoryLogKey         = "repository"
-	folderWriteWriterLogKey             = "writer"
-	folderWritePathsLogKey              = "paths"
-	folderWriteAfterSnapshotLogKey      = "after"
-	preparationFrameWriterFormat        = "%s frame"
+	// folderWriteNoExceptedPackage keeps the folder of every running command.
+	folderWriteNoExceptedPackage     = ""
+	folderWriteSourceErrorFormat     = "execution: package %s has no source for repository %s to capture what the %s of its folder left"
+	publicationCommandStartedLogText = "the publication command's window opens at the capture its check accepted"
+	folderWriteOutputLogText         = "the state the publication command left is captured"
+	folderRegistrationOpenedLogText  = "a writer of a package's own folder registered what it will write"
+	folderRegistrationClosedLogText  = "a writer of a package's own folder ended"
+	folderWriteFolderLogKey          = "folder"
+	folderWritePackageLogKey         = "package"
+	folderWriteRepositoryLogKey      = "repository"
+	folderWriteWriterLogKey          = "writer"
+	folderWritePathsLogKey           = "paths"
+	folderWriteAfterSnapshotLogKey   = "after"
+	preparationFrameWriterFormat     = "%s frame"
 )
 
 // FolderWriter names a trusted writer of a package's own folder: its
@@ -147,6 +151,11 @@ type folderWrites struct {
 	registrations []FolderRegistration
 	windows       []PublicationWindow
 	running       map[string]int
+	// starting orders the commands' starts against the captures: a capture
+	// holds it shared from reading which commands run until it has hashed
+	// the tree, and a window opens under it exclusively, so a folder a
+	// capture walked was no running command's while it did.
+	starting sync.RWMutex
 }
 
 // open records a registration and answers its id.
@@ -205,6 +214,8 @@ func (f *folderWrites) find(id FolderRegistrationID) *FolderRegistration {
 
 // startWindow records a publication command that starts.
 func (f *folderWrites) startWindow(window PublicationWindow) {
+	f.starting.Lock()
+	defer f.starting.Unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.running == nil {
@@ -235,6 +246,36 @@ func (f *folderWrites) endWindow(packageName, left string, at uint64) {
 	}
 	delete(f.running, packageName)
 	f.windows[index].Left, f.windows[index].Ended = left, at
+}
+
+// holdRunningKeeps is what a capture of repository takes from the windows of
+// the publication commands running there, other than except's: each such
+// folder as the command's check read it. The folder is the command's while it
+// runs (see the window rule in the checks), and a command creates and removes
+// files there as it works, which a capture walking it could not read. No
+// command starts until the capture calls release.
+func (f *folderWrites) holdRunningKeeps(repository, except string) ([]gitx.TreeKeep, func()) {
+	f.starting.RLock()
+	return f.resolveRunningKeeps(repository, except), f.starting.RUnlock
+}
+
+// resolveRunningKeeps reads the keeps holdRunningKeeps answers.
+func (f *folderWrites) resolveRunningKeeps(repository, except string) []gitx.TreeKeep {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	names := make([]string, 0, len(f.running))
+	for name, index := range f.running {
+		if name != except && f.windows[index].Repository == repository {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	keeps := make([]gitx.TreeKeep, 0, len(names))
+	for _, name := range names {
+		window := f.windows[f.running[name]]
+		keeps = append(keeps, gitx.TreeKeep{Tree: window.Checked, Paths: []string{window.Folder}})
+	}
+	return keeps
 }
 
 // history is what the writers of repository's folders did, copied.
@@ -311,13 +352,17 @@ func (c *Coordinator) CloseFolderRegistration(id FolderRegistrationID) {
 }
 
 // MarkPublicationCommandStarted records that a publication command starts in
-// this checkout: its window opens at the capture its own check accepted. A
-// command whose check captured nothing marks nothing, and its writes are read
-// as anybody's.
+// this checkout: its window opens at the capture its own check accepted, and
+// every capture until it ends keeps the command's folder as that capture
+// holds it. A command whose check captured nothing marks nothing, and its
+// writes are read as anybody's.
 func (c *Coordinator) MarkPublicationCommandStarted(command PublicationCommand) {
 	if c == nil || command.Checked == publicationCommandNoCheckedSnapshot {
 		return
 	}
+	// The window opens between captures, never during one, so a capture
+	// either ended before the command started or keeps its folder. It waits
+	// for no frame: the guard is not taken.
 	c.folderWrites.startWindow(PublicationWindow{Package: command.Package, Repository: command.Repository,
 		Folder: command.Folder, Checked: command.Checked, CheckedAt: c.CaptureSequence(command.Checked),
 		Started: c.nextFolderWriteSequence()})
@@ -326,8 +371,9 @@ func (c *Coordinator) MarkPublicationCommandStarted(command PublicationCommand) 
 }
 
 // CapturePublicationCommandOutput is called once command has ended: under
-// the exclusive guard it captures the repository as the command left it and
-// closes the window. A capture that fails leaves the window open, so every
+// the exclusive guard it captures the repository as the command left it, the
+// folders of the commands still running kept from their windows, and closes
+// the window. A capture that fails leaves the window open, so every
 // later check reads the paths the command changed as the command's, the
 // blind spot of a running command, rather than as changes it cannot
 // attribute.
@@ -348,8 +394,7 @@ func (c *Coordinator) CapturePublicationCommandOutput(ctx context.Context, comma
 		if source.Name != command.Repository {
 			continue
 		}
-		left, err := c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-			source: source, log: c.Log})
+		left, err := c.captureKeepingRunningFolders(ctx, source, command.Package)
 		if err != nil {
 			return err
 		}
@@ -370,6 +415,17 @@ func (c *Coordinator) FolderWriteHistory(repository string) FolderWriteHistory {
 		return FolderWriteHistory{}
 	}
 	return c.folderWrites.history(repository)
+}
+
+// captureKeepingRunningFolders captures source's working state with the
+// folder of every publication command running there, other than except's,
+// kept as that command's check read it. Every capture of a run's checkout
+// after its commands may have started is taken here.
+func (c *Coordinator) captureKeepingRunningFolders(ctx context.Context, source Source, except string) (string, error) {
+	kept, release := c.folderWrites.holdRunningKeeps(source.Name, except)
+	defer release()
+	return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
+		source: source, log: c.Log, kept: kept})
 }
 
 // nextFolderWriteSequence reads the clock every capture, registration and

@@ -847,8 +847,7 @@ func (c *Coordinator) captureInputs(ctx context.Context, sources []Source) ([]st
 	defer c.guard.Unlock()
 	captured := make([]string, buildNoCapturedRepositoriesCount, len(sources))
 	for _, source := range sources {
-		commit, err := c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-			source: source, log: c.Log})
+		commit, err := c.captureKeepingRunningFolders(ctx, source, folderWriteNoExceptedPackage)
 		if err != nil {
 			return nil, err
 		}

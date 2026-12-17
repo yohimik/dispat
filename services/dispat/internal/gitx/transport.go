@@ -1397,6 +1397,70 @@ func (p *Plumbing) WriteTreeExceptPaths(ctx context.Context, dir, indexFile, bas
 	return strings.TrimSpace(out)
 }
 
+// TreeKeep is a set of repository paths whose entries a capture takes from
+// Tree, a commit or tree, rather than from the working tree.
+type TreeKeep struct {
+	Tree  string
+	Paths []string
+	// IsWalked leaves the paths in the staging walk, which then reads them
+	// as an ordinary capture does before their entries are restored from
+	// Tree. It is for paths git ignores, such as declared build outputs:
+	// naming an ignored path in an exclusion fails git add.
+	IsWalked bool
+}
+
+const (
+	// keptPathExcludeMagic leaves one kept path out of the staging walk:
+	// from the repository root, read literally.
+	keptPathExcludeMagic = ":(exclude,top,literal)"
+	// keptWholeRepositoryPath is the kept path of a package at the root:
+	// nothing is staged from the working tree at all.
+	keptWholeRepositoryPath = "."
+)
+
+// WriteTreeKeepingPaths stages the current state of dir outside every kept
+// path, and each kept path as its keep's tree holds it. Nothing beneath a
+// kept path is read from the working tree, so files another process creates
+// and removes there while this runs, as a running publication command does
+// with a tarball or a build folder, cannot fail the capture. A later keep wins
+// over an earlier one for a path both name.
+func (p *Plumbing) WriteTreeKeepingPaths(ctx context.Context, dir, indexFile string, keeps []TreeKeep) string {
+	if p.err != nil {
+		return ""
+	}
+	env := []string{"GIT_INDEX_FILE=" + indexFile}
+	add := []string{"-C", dir, "add", "--all", "--", "."}
+	isWholeRepositoryKept := false
+	for _, keep := range keeps {
+		if keep.IsWalked {
+			continue
+		}
+		for _, kept := range keep.Paths {
+			isWholeRepositoryKept = isWholeRepositoryKept || kept == keptWholeRepositoryPath
+			add = append(add, keptPathExcludeMagic+kept)
+		}
+	}
+	if !isWholeRepositoryKept {
+		if _, err := p.git.runStream(ctx, gitStream{env: env}, add...); err != nil {
+			p.fail(fmt.Errorf("gitx: staging source paths outside kept paths: %w", err))
+			return ""
+		}
+	}
+	for _, keep := range keeps {
+		reset := append([]string{"--literal-pathspecs", "reset", "-q", keep.Tree, "--"}, keep.Paths...)
+		if _, err := p.git.runStream(ctx, gitStream{env: env}, reset...); err != nil {
+			p.fail(fmt.Errorf("gitx: restoring kept paths from %s: %w", keep.Tree, err))
+			return ""
+		}
+	}
+	out, err := p.git.runStream(ctx, gitStream{env: env}, "write-tree")
+	if err != nil {
+		p.fail(fmt.Errorf("gitx: writing the staged source tree: %w", err))
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // stagedPath is one entry of a forced capture: the mode git records for it,
 // its path from the repository root, and where its bytes are.
 type stagedPath struct {

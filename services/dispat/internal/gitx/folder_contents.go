@@ -6,7 +6,11 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -116,4 +120,49 @@ func (c *LocalGitx) HashBlob(ctx context.Context, data []byte) (string, error) {
 		return "", fmt.Errorf("gitx: hashing a blob: %w", err)
 	}
 	return strings.TrimSpace(out), nil
+}
+
+const (
+	worktreeContentRegularMode    = "100644"
+	worktreeContentExecutableMode = "100755"
+	worktreeContentSymlinkMode    = "120000"
+	worktreeContentExecutableBits = 0o111
+)
+
+// WorktreePathContent reads what one repository-relative path of the working
+// tree holds now, as a capture would record it: absent where nothing is
+// there, a symbolic link as its target, and a regular file as git hashes it
+// under the path's attributes. It reads that one path and walks nothing, so
+// files created and removed beside it cannot fail it. A path it cannot read
+// as either, a folder or a file that vanished while it was read, answers an
+// error.
+func (c *LocalGitx) WorktreePathContent(ctx context.Context, path string) (PathContent, error) {
+	full := filepath.Join(c.Dir, filepath.FromSlash(path))
+	info, err := os.Lstat(full)
+	if errors.Is(err, fs.ErrNotExist) {
+		return PathContent{}, nil
+	}
+	if err != nil {
+		return PathContent{}, err
+	}
+	switch {
+	case info.Mode()&fs.ModeSymlink != 0:
+		target, err := os.Readlink(full)
+		if err != nil {
+			return PathContent{}, err
+		}
+		object, err := c.HashBlob(ctx, []byte(target))
+		return PathContent{Mode: worktreeContentSymlinkMode, Object: object}, err
+	case info.Mode().IsRegular():
+		out, err := c.run(ctx, "hash-object", "--", path)
+		if err != nil {
+			return PathContent{}, fmt.Errorf("gitx: hashing %s: %w", path, err)
+		}
+		mode := worktreeContentRegularMode
+		if info.Mode().Perm()&worktreeContentExecutableBits != 0 {
+			mode = worktreeContentExecutableMode
+		}
+		return PathContent{Mode: mode, Object: strings.TrimSpace(out)}, nil
+	}
+	return PathContent{}, fmt.Errorf("gitx: %s is neither a file nor a link", path)
 }

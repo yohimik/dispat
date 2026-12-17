@@ -584,13 +584,17 @@ publishes checks that folder as one of its own inputs.
 
 A publish command may write files into its own package's folder, such as a temporary file it removes again or a file
 it leaves behind. The orchestrator knows what the command did from its window: the checkout as the command's input check
-read it, and as the command left it, captured once when it ends. While the command runs, every other package's input
-check takes a file of that folder for the command's where it differs from what the command's check read, and every file
-of it where its own build read the folder after that check; once the command has ended, it expects those files to hold
-what the command left. So no consumer is withheld for what a command wrote in its own folder, a consumer built while the
-command ran included, which reads the folder as it then is. A change in that folder made by anything else before the
-command's check or after the command ended is a changed input; one made while the command runs cannot be told from the
-command's own and is not reported. The window costs one extra capture of the checkout per publish command.
+read it, and as the command left it, captured once when it ends. While the command runs, every capture of the checkout,
+for a build, an input check or the end of another publish command, reads that folder as the command's check read it
+instead of walking it, so a command that keeps creating and removing files there, as `npm pack` does with its tarball
+and `cargo publish` with `target/package`, makes no capture fail, and a consumer built meanwhile is built from the folder
+as that check read it. Every other package's input check takes a file of that folder for the command's where the file on
+disk differs from what the command's check read, and every file of it where its own build read the folder after that
+check; once the command has ended, it expects those files to hold what the command left. So no consumer is withheld for
+what a command wrote in its own folder, a consumer built while the command ran included. A change in that folder made by
+anything else before the command's check or after the command ended is a changed input; one made while the command runs
+cannot be told from the command's own and is not reported. The window costs one extra capture of the checkout per
+publish command.
 
 The restoration of a package's folder after the package failed or was skipped, under `revertOnFail` or in a folder the
 run owns, states what it writes instead. Before it writes anything it registers every file it takes back, with the

@@ -65,8 +65,7 @@ func (c *Coordinator) CaptureCurrentPreparedSnapshotGuarded(ctx context.Context,
 	}
 	for _, source := range c.dispatch.Sources(packageName) {
 		if source.Name == repository {
-			return c.snapshots.captureState(ctx, stateRequest{git: c.dispatch.OpenRepository(source.Dir),
-				source: source, log: c.Log})
+			return c.captureKeepingRunningFolders(ctx, source, folderWriteNoExceptedPackage)
 		}
 	}
 	return choreographyNativeNoSourceSnapshotOID, fmt.Errorf(choreographyNativeSnapshotSourceErrorFormat, packageName, repository)

@@ -48,8 +48,8 @@ fi`
 // TestExecutionBuildDispatchedDuringAPublicationReadsItsFolderAsChecked:
 // assets' publication command writes a file into assets' folder and app's
 // build, which reads every provider's folder, is dispatched while that command
-// runs. app is built from assets' folder as it then is, so after assets'
-// check, and app's own check takes every path of that folder for the
+// runs. app is built from assets' folder as assets' check read it, so after
+// that check, and app's own check takes every path of that folder for the
 // command's while it runs and expects what it left once it ended, the file it
 // removed again or left behind included: nobody is withheld and every package
 // is recorded, with execution.overlapPublications off and on.

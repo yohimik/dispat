@@ -233,7 +233,11 @@ func (r *relevantInputs) filterTrustedFolderWrites(ctx context.Context,
 	}
 	var foreign, admitted []string
 	for _, path := range paths {
-		if isForeignFolderChange(path, check.ReadAt, facts[path], writers) {
+		readLive := func() (execution.FolderContent, error) {
+			live, err := check.Git.WorktreePathContent(ctx, path)
+			return execution.FolderContent{Mode: live.Mode, Object: live.Object}, err
+		}
+		if isForeignFolderChange(path, check.ReadAt, facts[path], writers, readLive) {
 			foreign = append(foreign, path)
 		} else if slices.Contains(check.Changed, path) {
 			admitted = append(admitted, path)
@@ -403,8 +407,11 @@ func readPathContents(ctx context.Context, git *gitx.LocalGitx, revision string,
 // isForeignFolderChange judges one path: whether what it holds now is a
 // change by something other than the run's own writers of the folder it
 // lies in, given what it held at each moment and the writers the reader,
-// which read it at readAt, did not read.
-func isForeignFolderChange(path string, readAt uint64, facts folderPathFacts, writers folderWriters) bool {
+// which read it at readAt, did not read. readLive reads what the path holds
+// in the working tree now; it is asked only for a path in the folder of a
+// running publication command that would otherwise be reported.
+func isForeignFolderChange(path string, readAt uint64, facts folderPathFacts, writers folderWriters,
+	readLive func() (execution.FolderContent, error)) bool {
 	const (
 		opened = iota
 		closed
@@ -451,17 +458,28 @@ func isForeignFolderChange(path string, readAt uint64, facts folderPathFacts, wr
 			}
 		}
 	}
+	if slices.ContainsFunc(expected, func(content execution.FolderContent) bool {
+		return isSameFolderContent(content, facts.current)
+	}) {
+		return false
+	}
 	for index, window := range writers.windows {
 		if window.Ended != folderWriteNoClock || !isUnderAnyFolder(path, []string{window.Folder}) {
 			continue
 		}
-		if window.CheckedAt < readAt || facts.current != facts.checked[index] {
+		// A capture keeps a running command's folder as its check read it,
+		// so what the path holds now in the working tree decides whether
+		// the command took it; reading it fails only where the command is
+		// changing it.
+		if window.CheckedAt < readAt {
+			return false
+		}
+		live, err := readLive()
+		if err != nil || live != facts.checked[index] {
 			return false
 		}
 	}
-	return !slices.ContainsFunc(expected, func(content execution.FolderContent) bool {
-		return isSameFolderContent(content, facts.current)
-	})
+	return true
 }
 
 // isSameFolderContent reports whether a path holds what was expected there.

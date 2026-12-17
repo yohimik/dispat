@@ -320,12 +320,13 @@ func TestExecutionOverlappedCommandComparesTheOtherFoldersAfterwards(t *testing.
 }
 
 // commandWindowScripts is one package's gated scripts: its beforeAll hook,
-// its prepublication hook, its publication command and its postPublish
-// hook, with {name} standing for the file name name in the gate folder. An
+// what its build does besides recording itself, its prepublication hook, its
+// publication command and its postPublish hook, with {name} standing for the file name name in the gate folder. An
 // empty hook is not configured, since a publication hook takes the owner's
 // lane on its own; an empty command is "true".
 type commandWindowScripts struct {
 	all     string
+	build   string
 	hold    string
 	publish string
 	post    string
@@ -357,8 +358,8 @@ func commandWindowConfig(gate, mailbox string, scripts map[string]commandWindowS
 	}
 	cfg := harness.BaseFile(4, 4)
 	cfg.Scripts = map[string]models.Script{
-		"build": {executionRecordingScript + ` && { [ "$DISPAT_PACKAGE" != y ] || touch ` +
-			harness.ShQuote(filepath.Join(gate, "y.built")) + `; }`},
+		"build": {executionRecordingScript, dispatch(func(s commandWindowScripts) string { return s.build })[0] +
+			` && { [ "$DISPAT_PACKAGE" != y ] || touch ` + harness.ShQuote(filepath.Join(gate, "y.built")) + `; }`},
 		"all":     dispatch(func(s commandWindowScripts) string { return s.all }),
 		"hold":    dispatch(func(s commandWindowScripts) string { return s.hold }),
 		"publish": dispatch(func(s commandWindowScripts) string { return s.publish }),
@@ -406,4 +407,87 @@ func writeCommandWindowWorkspace(repo *harness.Repo, cfg models.File, names []st
 		repo.WriteFile("packages/apps/"+name+"/own.txt", "own\n")
 	}
 	repo.Commit("fix: changes of their own")
+}
+
+// publicationChurnScript is `x`'s publication command while something reads
+// the checkout: it keeps creating and removing files in its own folder, as
+// `npm pack` does with its tarball and `cargo publish` with target/package,
+// or holds there a file nobody else may read, until `until` exists.
+func publicationChurnScript(isUnreadable bool, until string) string {
+	if isUnreadable {
+		return `: > locked.tmp && chmod 000 locked.tmp && touch {x.churning} && ` + lockLossWait("[ -f "+until+" ]") +
+			` && rm -f locked.tmp`
+	}
+	// The loops stop with the command, however it ends, and reuse a few
+	// names, so a killed run leaves neither a loop nor a heap of files.
+	return `( i=0; while [ ! -f {churn.stop} ] && kill -0 $$ 2>/dev/null; do
+  : > churn.$((i % 64)).tmp; i=$((i+1)); done ) &
+( while [ ! -f {churn.stop} ] && kill -0 $$ 2>/dev/null; do rm -f churn.*.tmp; done ) &
+touch {x.churning} && ( ` + lockLossWait("[ -f "+until+" ]") + ` )
+status=$?
+touch {churn.stop}
+wait
+rm -f churn.*.tmp
+exit $status`
+}
+
+// TestExecutionPublicationCommandChurnFailsNoCapture: while `x`'s
+// publication command churns files in its own folder, or holds one nobody
+// else may read, `y`, a member of its group, is built from the checkout and,
+// with overlap on, revalidated before its own command. Every capture keeps
+// `x`'s folder as `x`'s check read it, which the window rule takes for the
+// command's anyway, so no capture fails and nothing is reported: both are
+// recorded, with overlap on and off. Where `y` was dispatched before the
+// churn, its revalidation before its command is the one capture beside it
+// (pass 2's F-LANE-3).
+func TestExecutionPublicationCommandChurnFailsNoCapture(t *testing.T) {
+	for _, scenario := range []struct {
+		name         string
+		isOverlap    bool
+		isUnreadable bool
+		isBuiltFirst bool
+	}{
+		{name: "churn, overlap on", isOverlap: true},
+		{name: "churn, overlap off"},
+		{name: "an unreadable file, overlap on", isOverlap: true, isUnreadable: true},
+		{name: "an unreadable file, overlap off", isUnreadable: true},
+		{name: "churn beside a revalidation alone, overlap on", isOverlap: true, isBuiltFirst: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			repo := harness.New(t)
+			mailbox := executionMailbox(t)
+			gate := t.TempDir()
+			// With overlap on, x's command ends once y's has started, so y's
+			// revalidation ran during the churn; with it off, once y is built.
+			until, yPublish := "{y.publishing}", "touch {y.publishing}"
+			if !scenario.isOverlap {
+				until, yPublish = "{y.built}", "true"
+			}
+			x := commandWindowScripts{publish: publicationChurnScript(scenario.isUnreadable, until)}
+			y := commandWindowScripts{all: lockLossWait("[ -f {x.churning} ]"), publish: yPublish}
+			if scenario.isBuiltFirst {
+				// y's build has started, so it was dispatched, before x
+				// churns, and ends during the churn: its revalidation is the
+				// capture of it that runs beside the churn.
+				x.publish = lockLossWait("[ -f {y.building} ]") + " && " + x.publish
+				y = commandWindowScripts{build: "touch {y.building} && " + lockLossWait("[ -f {x.churning} ]"),
+					publish: yPublish}
+			}
+			cfg := commandWindowConfig(gate, mailbox, map[string]commandWindowScripts{"x": x, "y": y},
+				nil, scenario.isOverlap)
+			writeCommandWindowWorkspace(repo, cfg, []string{"x", "y"})
+			rig := newExecutionRigOver(t, repo, mailbox)
+			workers := rig.startWorkers([]string{executionNode}, 2)
+
+			res := rig.release()
+
+			stopAll(t, workers)
+			require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+			assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
+				"no capture failed for the running command's folder\nstdout:\n%s", res.Stdout)
+			for _, tag := range []string{"x@1.0.1", "y@1.0.1"} {
+				assert.True(t, repo.IsTagged(tag), "tags: %v", repo.TagList())
+			}
+		})
+	}
 }

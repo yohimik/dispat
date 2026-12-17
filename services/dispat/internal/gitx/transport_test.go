@@ -814,3 +814,85 @@ func TestTransportPlumbingCapturesBytesUntouchedByAttributes(t *testing.T) {
 	assert.Equal(t, library, captured.Bytes(), "every byte the build wrote, CRLF pairs included")
 	assert.Equal(t, "tool", strings.TrimSpace(runGit(t, f.root, "cat-file", "blob", tree+":packages/core/dist/lib/alias")))
 }
+
+// TestWriteTreeKeepingPathsTakesKeptFoldersFromTheirSnapshot: a capture that
+// keeps one folder takes everything in it from the kept snapshot, new files,
+// changed files and removed files alike, and everything else from the working
+// tree. A folder another command is writing is therefore not read at all.
+func TestWriteTreeKeepingPathsTakesKeptFoldersFromTheirSnapshot(t *testing.T) {
+	f := newTransportFixture(t)
+	ctx := t.Context()
+	write := func(name, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(f.root, name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(f.root, name), []byte(content), 0o644))
+	}
+	write("kept/stays.txt", "kept before")
+	write("kept/removed.txt", "removed later")
+	write("read/file.txt", "read before")
+	runGit(t, f.root, "add", "-A")
+	runGit(t, f.root, "commit", "-q", "-m", "folders")
+	snapshot := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
+
+	write("kept/stays.txt", "written by the running command")
+	write("kept/new.txt", "created by the running command")
+	require.NoError(t, os.Remove(filepath.Join(f.root, "kept", "removed.txt")))
+	write("read/file.txt", "changed outside the kept folder")
+	write("read/new.txt", "new outside the kept folder")
+
+	plumbing := NewPlumbing(f.git)
+	index := filepath.Join(t.TempDir(), "index")
+	tree := plumbing.WriteTreeKeepingPaths(ctx, f.root, index, []TreeKeep{{Tree: snapshot, Paths: []string{"kept"}}})
+	require.NoError(t, plumbing.Err())
+
+	listed := map[string]string{}
+	plumbing.ListTree(ctx, tree, func(entry TreeEntry) error {
+		var content bytes.Buffer
+		reader := NewPlumbing(f.git)
+		reader.ReadBlob(ctx, entry.OID, &content, 64)
+		listed[entry.Name] = content.String()
+		return reader.Err()
+	})
+	require.NoError(t, plumbing.Err())
+	assert.Equal(t, map[string]string{
+		"kept/stays.txt":   "kept before",
+		"kept/removed.txt": "removed later",
+		"read/file.txt":    "changed outside the kept folder",
+		"read/new.txt":     "new outside the kept folder",
+		// The fixture's own file, untouched.
+		"packages/core/main.txt": "original",
+	}, listed)
+}
+
+// TestWriteTreeKeepingPathsWalksAnIgnoredKeptPath: a declared build output
+// is usually ignored, and git add refuses an exclusion that names an ignored
+// path. A walked keep stays in the staging walk, which skips it as ignored,
+// and its entries still come from its tree, beside a folder kept unread.
+func TestWriteTreeKeepingPathsWalksAnIgnoredKeptPath(t *testing.T) {
+	f := newTransportFixture(t)
+	ctx := t.Context()
+	write := func(name, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(f.root, name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(f.root, name), []byte(content), 0o644))
+	}
+	write(".gitignore", "dist\n")
+	write("kept/stays.txt", "kept before")
+	runGit(t, f.root, "add", "-A")
+	runGit(t, f.root, "commit", "-q", "-m", "folders")
+	snapshot := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
+	write("out/dist/lib.txt", "built")
+	write("kept/new.txt", "created by the running command")
+
+	plumbing := NewPlumbing(f.git)
+	index := filepath.Join(t.TempDir(), "index")
+	tree := plumbing.WriteTreeKeepingPaths(ctx, f.root, index, []TreeKeep{
+		{Tree: snapshot, Paths: []string{"out/dist"}, IsWalked: true},
+		{Tree: snapshot, Paths: []string{"kept"}}})
+	require.NoError(t, plumbing.Err())
+
+	listed := runGit(t, f.root, "ls-tree", "-r", "--name-only", tree)
+	assert.Contains(t, listed, "kept/stays.txt")
+	assert.NotContains(t, listed, "kept/new.txt", "the kept folder is not read")
+	assert.NotContains(t, listed, "out/dist/lib.txt", "the walked output root holds its tree's entries")
+}

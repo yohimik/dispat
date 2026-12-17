@@ -4,6 +4,7 @@
 package app
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,7 +95,7 @@ func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
 			facts := folderPathFacts{read: readContent, current: tc.current}
 
 			isForeign := isForeignFolderChange(folderWriteTestPath, folderWriteTestReadAt, facts,
-				folderWriters{registrations: tc.registrations})
+				folderWriters{registrations: tc.registrations}, unreadLive(t))
 
 			assert.Equal(t, tc.isForeign, isForeign)
 		})
@@ -102,26 +103,36 @@ func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
 }
 
 // TestPublicationCommandWindowsTakeOnlyTheirOwnWrites: while a publication
-// command runs, a path of its folder that differs from what its revalidation
-// read is the command's, and every path is where the reader read the folder
-// after that revalidation; a path the command has not changed is compared as
-// before, so a write that landed before the revalidation is reported. Once
-// the command has ended, the paths it took are expected to hold what it left.
+// command runs, a capture keeps its folder as the command's revalidation read
+// it, and a path of that folder that would be reported is the command's where
+// the working tree now holds something else there, or cannot be read as a
+// file, and every path is where the reader read the folder after that
+// revalidation; a path the command has not changed is compared as before, so
+// a write that landed before the revalidation is reported. Once the command
+// has ended, the paths it took are expected to hold what it left.
 func TestPublicationCommandWindowsTakeOnlyTheirOwnWrites(t *testing.T) {
+	errVanished := errors.New("vanished while read")
 	for _, tc := range []struct {
 		name      string
 		window    execution.PublicationWindow
 		checked   execution.FolderContent
 		left      execution.FolderContent
 		current   execution.FolderContent
+		live      execution.FolderContent
+		liveErr   error
+		isLive    bool
 		isForeign bool
 	}{
-		{name: "running, a path it changed", window: windowOf(11, 0), checked: readContent,
-			current: commandContent},
-		{name: "running, a path it did not change, written before its revalidation", window: windowOf(11, 0),
-			checked: foreignContent, current: foreignContent, isForeign: true},
+		{name: "running, written before its revalidation, changed by it since", window: windowOf(11, 0),
+			checked: foreignContent, current: foreignContent, isLive: true, live: commandContent},
+		{name: "running, written before its revalidation, not changed by it", window: windowOf(11, 0),
+			checked: foreignContent, current: foreignContent, isLive: true, live: foreignContent, isForeign: true},
+		{name: "running, a path it is rewriting", window: windowOf(11, 0),
+			checked: foreignContent, current: foreignContent, isLive: true, liveErr: errVanished},
 		{name: "running, a reader that read after its revalidation", window: windowOf(8, 0),
-			checked: readContent, current: foreignContent},
+			checked: foreignContent, current: foreignContent},
+		{name: "running, a path that holds what was read", window: windowOf(11, 0),
+			checked: readContent, current: readContent},
 		{name: "ended, as it left the path", window: windowOf(11, 14), checked: readContent, left: leftContent,
 			current: leftContent},
 		{name: "ended, then written by something else", window: windowOf(11, 14), checked: readContent,
@@ -137,12 +148,24 @@ func TestPublicationCommandWindowsTakeOnlyTheirOwnWrites(t *testing.T) {
 			facts := folderPathFacts{read: readContent, current: tc.current,
 				checked: map[int]execution.FolderContent{0: tc.checked},
 				left:    map[int]execution.FolderContent{0: tc.left}}
+			readLive := unreadLive(t)
+			if tc.isLive {
+				readLive = func() (execution.FolderContent, error) { return tc.live, tc.liveErr }
+			}
 
 			isForeign := isForeignFolderChange(folderWriteTestPath, folderWriteTestReadAt, facts,
-				folderWriters{windows: []execution.PublicationWindow{tc.window}})
+				folderWriters{windows: []execution.PublicationWindow{tc.window}}, readLive)
 
 			assert.Equal(t, tc.isForeign, isForeign)
 		})
+	}
+}
+
+// unreadLive is a reading of the working tree a case must not need.
+func unreadLive(t *testing.T) func() (execution.FolderContent, error) {
+	return func() (execution.FolderContent, error) {
+		t.Errorf("the working tree was read for a path the window does not decide")
+		return execution.FolderContent{}, nil
 	}
 }
 

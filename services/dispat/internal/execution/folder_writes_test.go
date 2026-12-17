@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -16,7 +17,15 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
-const publicationCommandTestFolder = "pkg"
+const (
+	publicationCommandTestFolder = "pkg"
+	// publicationStartWaitLimit is how long a start that must not wait may
+	// take before the test gives up on it.
+	publicationStartWaitLimit = 5 * time.Second
+	// publicationStartHeldPause is how long a start that must wait is given
+	// to show it does not.
+	publicationStartHeldPause = 100 * time.Millisecond
+)
 
 // newPublicationCommandCoordinator is a coordinator over fixture whose one
 // package publishes from the folder pkg.
@@ -38,8 +47,9 @@ func newPublicationCommandCoordinator(t testing.TB) (*Coordinator, *snapshotFixt
 
 // TestPublicationWindowRecordsWhatItsCommandLeft: a publication command's
 // window opens at the capture its check accepted; a capture while it runs
-// reads its folder as it is; and once it has ended the window holds what it
-// left, each event ordered on the run's clock after the check.
+// keeps its folder as that capture holds it and reads everything else as it
+// is; and once it has ended the window holds what it left, each event ordered
+// on the run's clock after the check.
 func TestPublicationWindowRecordsWhatItsCommandLeft(t *testing.T) {
 	coordinator, fixture := newPublicationCommandCoordinator(t)
 	checked, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
@@ -54,7 +64,9 @@ func TestPublicationWindowRecordsWhatItsCommandLeft(t *testing.T) {
 	running := coordinator.FolderWriteHistory("")
 	require.NoError(t, coordinator.CapturePublicationCommandOutput(t.Context(), command))
 
-	assert.Contains(t, fixture.listing(t, during), "pkg/publishing.tmp", "a running command's folder is read as it is")
+	assert.NotContains(t, fixture.listing(t, during), "pkg/publishing.tmp",
+		"a running command's folder is kept as its check read it, so its churn cannot fail a capture")
+	assert.Contains(t, fixture.listing(t, during), "elsewhere.txt", "a path outside it is read as it is")
 	require.Len(t, running.Windows, 1)
 	assert.Zero(t, running.Windows[0].Ended, "the window is open while the command runs")
 	windows := coordinator.FolderWriteHistory("").Windows
@@ -67,6 +79,55 @@ func TestPublicationWindowRecordsWhatItsCommandLeft(t *testing.T) {
 	assert.Less(t, window.Started, coordinator.CaptureSequence(during))
 	assert.Less(t, coordinator.CaptureSequence(during), window.Ended)
 	assert.Empty(t, coordinator.FolderWriteHistory("another").Windows, "windows are per repository")
+}
+
+// markPublicationCommandStartedAsync starts command's window on its own
+// goroutine and answers a channel closed once the window is open.
+func markPublicationCommandStartedAsync(coordinator *Coordinator, command PublicationCommand) <-chan struct{} {
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		coordinator.MarkPublicationCommandStarted(command)
+	}()
+	return started
+}
+
+// TestPublicationCommandStartsBetweenCapturesAndBesideFrames: a command's
+// window opens while frames that write hold the snapshot guard, for it waits
+// for no frame, but never while a capture that has read which commands run is
+// still hashing the tree, so a folder that capture walked was not yet the
+// command's.
+func TestPublicationCommandStartsBetweenCapturesAndBesideFrames(t *testing.T) {
+	coordinator, _ := newPublicationCommandCoordinator(t)
+	checked, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
+	require.NoError(t, err)
+	command := PublicationCommand{Package: "pkg", Folder: publicationCommandTestFolder, Checked: checked}
+
+	coordinator.guard.RLock()
+	select {
+	case <-markPublicationCommandStartedAsync(coordinator, command):
+	case <-time.After(publicationStartWaitLimit):
+		t.Fatal("a command's start waited for a frame holding the snapshot guard")
+	}
+	coordinator.guard.RUnlock()
+	require.NoError(t, coordinator.CapturePublicationCommandOutput(t.Context(), command))
+
+	kept, release := coordinator.folderWrites.holdRunningKeeps("", folderWriteNoExceptedPackage)
+	assert.Empty(t, kept, "no command runs")
+	started := markPublicationCommandStartedAsync(coordinator, command)
+	select {
+	case <-started:
+		t.Fatal("a command started during a capture that read no command running")
+	case <-time.After(publicationStartHeldPause):
+	}
+	release()
+	select {
+	case <-started:
+	case <-time.After(publicationStartWaitLimit):
+		t.Fatal("a command did not start once the capture had ended")
+	}
+	_, isRunning := coordinator.folderWrites.runningWindow("pkg")
+	assert.True(t, isRunning)
 }
 
 // TestPublicationWithoutACheckedCaptureMarksNothing: a command whose check
