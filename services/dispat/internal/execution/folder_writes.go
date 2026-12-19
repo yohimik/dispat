@@ -108,11 +108,20 @@ type PublicationWindow struct {
 	Package    string
 	Repository string
 	Folder     string
-	Checked    string
-	CheckedAt  uint64
-	Started    uint64
-	Left       string
-	Ended      uint64
+	// Nested is the folders of the packages nested in Folder, which the
+	// command does not hold (see HeldFolder).
+	Nested    []string
+	Checked   string
+	CheckedAt uint64
+	Started   uint64
+	Left      string
+	Ended     uint64
+}
+
+// IsHolding reports whether a repository path lies in the folder the command
+// holds: its package's folder less the nested package folders.
+func (w PublicationWindow) IsHolding(repositoryPath string) bool {
+	return HeldFolder{Folder: w.Folder, Nested: w.Nested}.IsHolding(repositoryPath)
 }
 
 // IsEndUncaptured reports whether the command has ended and what it left
@@ -144,11 +153,13 @@ type FolderRegistrationRequest struct {
 // PublicationCommand is one publication command about to run in this
 // checkout: its package, the repository and the folder (relative to that
 // repository's root) it may write, and Checked, the capture its own check
-// accepted right before it.
+// accepted right before it. Nested is the folders of the packages nested in
+// Folder, which the command does not hold (see HeldFolder).
 type PublicationCommand struct {
 	Package    string
 	Repository string
 	Folder     string
+	Nested     []string
 	Checked    string
 }
 
@@ -281,10 +292,12 @@ func (f *folderWrites) endWindow(packageName, left string, at uint64) {
 
 // holdRunningKeeps is what a capture of repository takes from the windows of
 // the publication commands running there, other than except's: each such
-// folder as the command's check read it. The folder is the command's while it
-// runs (see the window rule in the checks), and a command creates and removes
-// files there as it works, which a capture walking it could not read. No
-// command starts until the capture calls release.
+// held folder as the command's check read it. The folder is the command's
+// while it runs (see the window rule in the checks), and a command creates
+// and removes files there as it works, which a capture walking it could not
+// read. A package folder nested in it is not the command's and is read as
+// it is, so a nested package versioned meanwhile is built from its own
+// version. No command starts until the capture calls release.
 func (f *folderWrites) holdRunningKeeps(repository, except string) ([]gitx.TreeKeep, func()) {
 	f.starting.RLock()
 	return f.resolveRunningKeeps(repository, except), f.starting.RUnlock
@@ -304,7 +317,8 @@ func (f *folderWrites) resolveRunningKeeps(repository, except string) []gitx.Tre
 	keeps := make([]gitx.TreeKeep, 0, len(names))
 	for _, name := range names {
 		window := f.windows[f.running[name]]
-		keeps = append(keeps, gitx.TreeKeep{Tree: window.Checked, Paths: []string{window.Folder}})
+		keeps = append(keeps, gitx.TreeKeep{Tree: window.Checked, Paths: []string{window.Folder},
+			Except: window.Nested})
 	}
 	return keeps
 }
@@ -408,8 +422,9 @@ func (c *Coordinator) MarkPublicationCommandStarted(command PublicationCommand) 
 	// either ended before the command started or keeps its folder. It waits
 	// for no frame: the guard is not taken.
 	c.folderWrites.startWindow(PublicationWindow{Package: command.Package, Repository: command.Repository,
-		Folder: command.Folder, Checked: command.Checked, CheckedAt: c.CaptureSequence(command.Checked),
-		Started: c.nextFolderWriteSequence()})
+		Folder: command.Folder, Nested: command.Nested, Checked: command.Checked,
+		CheckedAt: c.CaptureSequence(command.Checked),
+		Started:   c.nextFolderWriteSequence()})
 	c.Log.Trace().Str(folderWritePackageLogKey, command.Package).
 		Str(folderWriteFolderLogKey, command.Folder).Msg(publicationCommandStartedLogText)
 }

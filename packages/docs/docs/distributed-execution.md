@@ -635,8 +635,10 @@ disk differs from what the command's check read, and every file of it where its 
 check; once the command has ended, it expects those files to hold what the command left. So no consumer is withheld for
 what a command wrote in its own folder, a consumer built while the command ran included. A change in that folder made by
 anything else before the command's check or after the command ended is a changed input; one made while the command runs
-cannot be told from the command's own and is not reported. The window costs one extra capture of the checkout per
-publish command.
+cannot be told from the command's own and is not reported. The folders of other packages nested in the command's
+folder, every other package's for a package at the repository root, are not the command's: captures read them from the
+working tree, so a nested package versioned while the command runs is built from its own version, and their files are
+compared as those packages' own. The window costs one extra capture of the checkout per publish command.
 
 The restoration of a package's folder after the package failed or was skipped, under `revertOnFail` or in a folder the
 run owns, states what it writes instead. Before it writes anything it registers every file it takes back, with the

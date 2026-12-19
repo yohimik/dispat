@@ -56,6 +56,10 @@ func (r *relevantInputs) resolvePublicationCommand(rel *plan.Release) (execution
 	if !isChecked {
 		return execution.PublicationCommand{}, false
 	}
+	held, isPlanned := r.resolveHeldFolders(root, rel.Pkg.Repository)[rel.Pkg.Name]
+	if !isPlanned {
+		held = execution.HeldFolder{Folder: relativeRepositoryPath(root, rel.Pkg.Dir)}
+	}
 	return execution.PublicationCommand{Package: rel.Pkg.Name, Repository: rel.Pkg.Repository,
-		Folder: relativeRepositoryPath(root, rel.Pkg.Dir), Checked: checked}, true
+		Folder: held.Folder, Nested: held.Nested, Checked: checked}, true
 }

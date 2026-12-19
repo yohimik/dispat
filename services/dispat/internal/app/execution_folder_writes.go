@@ -50,6 +50,7 @@ const (
 		"for its own"
 	folderWriteNoClock             = uint64(0)
 	trustedFolderWriteLiteralPath  = ":(top,literal)"
+	trustedFolderWriteExcludedPath = ":(exclude,top,literal)"
 	trustedFolderWriteKeySeparator = "\x00"
 )
 
@@ -359,6 +360,9 @@ func (r *relevantInputs) resolveTrustedFolderCandidates(ctx context.Context, che
 func (r *relevantInputs) resolveWindowChanges(ctx context.Context, check trustedFolderWriteCheck,
 	window execution.PublicationWindow) ([]string, error) {
 	folder := []string{trustedFolderWriteLiteralPath + window.Folder}
+	for _, nested := range window.Nested {
+		folder = append(folder, trustedFolderWriteExcludedPath+nested)
+	}
 	if window.CheckedAt < check.ReadAt {
 		return check.Git.ChangedPathsBetween(ctx, check.Baseline, window.Left, folder)
 	}
@@ -399,7 +403,7 @@ func readFolderPathFacts(ctx context.Context, check trustedFolderWriteCheck, wri
 	for index, window := range writers.windows {
 		var held []string
 		for _, path := range paths {
-			if isUnderAnyFolder(path, []string{window.Folder}) {
+			if window.IsHolding(path) {
 				held = append(held, path)
 			}
 		}
@@ -472,7 +476,7 @@ func isForeignFolderChange(path string, readAt uint64, facts folderPathFacts, wr
 		}
 	}
 	for index, window := range writers.windows {
-		if window.Ended != folderWriteNoClock && isUnderAnyFolder(path, []string{window.Folder}) {
+		if window.Ended != folderWriteNoClock && window.IsHolding(path) {
 			events = append(events, event{at: window.Ended, kind: ended, index: index})
 		}
 	}
@@ -508,7 +512,7 @@ func isForeignFolderChange(path string, readAt uint64, facts folderPathFacts, wr
 		return false
 	}
 	for index, window := range writers.windows {
-		if window.Ended != folderWriteNoClock || !isUnderAnyFolder(path, []string{window.Folder}) {
+		if window.Ended != folderWriteNoClock || !window.IsHolding(path) {
 			continue
 		}
 		// A capture keeps a running command's folder as its check read it,

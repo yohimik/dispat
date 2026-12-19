@@ -41,6 +41,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -1407,12 +1408,20 @@ type TreeKeep struct {
 	// Tree. It is for paths git ignores, such as declared build outputs:
 	// naming an ignored path in an exclusion fails git add.
 	IsWalked bool
+	// Except is the folders beneath Paths that are not kept: the capture
+	// stages them from the working tree, as it does a path outside every
+	// kept one. They are the folders of the packages nested inside a kept
+	// package folder, which that package does not hold.
+	Except []string
 }
 
 const (
 	// keptPathExcludeMagic leaves one kept path out of the staging walk:
 	// from the repository root, read literally.
 	keptPathExcludeMagic = ":(exclude,top,literal)"
+	// keptPathLiteralMagic names one excepted folder: from the repository
+	// root, read literally.
+	keptPathLiteralMagic = ":(top,literal)"
 	// keptWholeRepositoryPath is the kept path of a package at the root:
 	// nothing is staged from the working tree at all.
 	keptWholeRepositoryPath = "."
@@ -1424,6 +1433,11 @@ const (
 // and removes there while this runs, as a running publication command does
 // with a tarball or a build folder, cannot fail the capture. A later keep wins
 // over an earlier one for a path both name.
+//
+// A keep's Except folders are read from the working tree after all, but for
+// the paths of other keeps that lie in them, which their keeps still take:
+// the deepest of the kept paths and the excepted folders holding a path
+// decides where it comes from, a kept path over an excepted folder it equals.
 func (p *Plumbing) WriteTreeKeepingPaths(ctx context.Context, dir, indexFile string, keeps []TreeKeep) string {
 	if p.err != nil {
 		return ""
@@ -1447,9 +1461,12 @@ func (p *Plumbing) WriteTreeKeepingPaths(ctx context.Context, dir, indexFile str
 		}
 	}
 	for _, keep := range keeps {
-		reset := append([]string{"--literal-pathspecs", "reset", "-q", keep.Tree, "--"}, keep.Paths...)
-		if _, err := p.git.runStream(ctx, gitStream{env: env}, reset...); err != nil {
-			p.fail(fmt.Errorf("gitx: restoring kept paths from %s: %w", keep.Tree, err))
+		if !p.restoreKeptPaths(ctx, env, keep, keep.Paths) {
+			return ""
+		}
+	}
+	for _, folder := range resolveExceptedFolders(keeps) {
+		if !p.stageExceptedFolder(ctx, env, dir, folder, keeps) {
 			return ""
 		}
 	}
@@ -1459,6 +1476,74 @@ func (p *Plumbing) WriteTreeKeepingPaths(ctx context.Context, dir, indexFile str
 		return ""
 	}
 	return strings.TrimSpace(out)
+}
+
+// restoreKeptPaths stages paths, kept paths of keep, as keep's tree holds
+// them.
+func (p *Plumbing) restoreKeptPaths(ctx context.Context, env []string, keep TreeKeep, paths []string) bool {
+	reset := append([]string{"--literal-pathspecs", "reset", "-q", keep.Tree, "--"}, paths...)
+	if _, err := p.git.runStream(ctx, gitStream{env: env}, reset...); err != nil {
+		p.fail(fmt.Errorf("gitx: restoring kept paths from %s: %w", keep.Tree, err))
+		return false
+	}
+	return true
+}
+
+// stageExceptedFolder stages folder, an excepted folder of a keep, from the
+// working tree, and then restores every kept path inside it, or equal to it,
+// from its keep's tree, in the order of keeps. An excepted folder inside it
+// is staged afterwards, being deeper (see resolveExceptedFolders). A folder
+// the working tree no longer holds is staged as removed.
+func (p *Plumbing) stageExceptedFolder(ctx context.Context, env []string, dir, folder string, keeps []TreeKeep) bool {
+	pathspecs := []string{keptPathLiteralMagic + folder}
+	inside := make([][]string, len(keeps))
+	for index, keep := range keeps {
+		for _, kept := range keep.Paths {
+			if !isInsideFolder(kept, folder) {
+				continue
+			}
+			inside[index] = append(inside[index], kept)
+			if !keep.IsWalked {
+				pathspecs = append(pathspecs, keptPathExcludeMagic+kept)
+			}
+		}
+	}
+	stage := append([]string{"-C", dir, "add", "--all", "--"}, pathspecs...)
+	if _, err := os.Lstat(filepath.Join(dir, filepath.FromSlash(folder))); errors.Is(err, os.ErrNotExist) {
+		// git add refuses a pathspec that matches nothing at all.
+		stage = append([]string{"-C", dir, "rm", "-r", "-q", "--cached", "--ignore-unmatch", "--"}, pathspecs...)
+	} else if err != nil {
+		p.fail(fmt.Errorf("gitx: reading the excepted folder %s: %w", folder, err))
+		return false
+	}
+	if _, err := p.git.runStream(ctx, gitStream{env: env}, stage...); err != nil {
+		p.fail(fmt.Errorf("gitx: staging the excepted folder %s: %w", folder, err))
+		return false
+	}
+	for index, keep := range keeps {
+		if len(inside[index]) > 0 && !p.restoreKeptPaths(ctx, env, keep, inside[index]) {
+			return false
+		}
+	}
+	return true
+}
+
+// resolveExceptedFolders is every keep's excepted folders once, the shallower
+// of two nested ones first, so the deeper one is staged over it.
+func resolveExceptedFolders(keeps []TreeKeep) []string {
+	var folders []string
+	for _, keep := range keeps {
+		folders = append(folders, keep.Except...)
+	}
+	sort.Strings(folders)
+	folders = slices.Compact(folders)
+	sort.SliceStable(folders, func(i, j int) bool { return len(folders[i]) < len(folders[j]) })
+	return folders
+}
+
+// isInsideFolder reports whether a repository path is folder or lies in it.
+func isInsideFolder(repositoryPath, folder string) bool {
+	return repositoryPath == folder || strings.HasPrefix(repositoryPath, folder+"/")
 }
 
 // stagedPath is one entry of a forced capture: the mode git records for it,

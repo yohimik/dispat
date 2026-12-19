@@ -47,6 +47,13 @@ func windowOf(checkedAt, ended uint64) execution.PublicationWindow {
 	return window
 }
 
+// outerWindowOf is window as the command of a package at the repository
+// root, whose folder holds folderWriteTestFolder, another package's.
+func outerWindowOf(window execution.PublicationWindow) execution.PublicationWindow {
+	window.Package, window.Folder, window.Nested = "root", ".", []string{folderWriteTestFolder}
+	return window
+}
+
 // TestRegisteredWritesAreTheWritersOwnAndNothingElse: what a registered
 // writer, a restoration or a frame's native step, wrote after the reader read
 // a path is its own once the path holds the registered content, and any other
@@ -138,7 +145,9 @@ func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
 // file, and every path is where the reader read the folder after that
 // revalidation; a path the command has not changed is compared as before, so
 // a write that landed before the revalidation is reported. Once the command
-// has ended, the paths it took are expected to hold what it left.
+// has ended, the paths it took are expected to hold what it left. A path of
+// a package folder nested in the command's is that package's, and the
+// command takes it neither running nor ended.
 func TestPublicationCommandWindowsTakeOnlyTheirOwnWrites(t *testing.T) {
 	errVanished := errors.New("vanished while read")
 	for _, tc := range []struct {
@@ -172,6 +181,10 @@ func TestPublicationCommandWindowsTakeOnlyTheirOwnWrites(t *testing.T) {
 			checked: readContent, left: commandContent, current: commandContent},
 		{name: "ended, the reader read after its revalidation, then written", window: windowOf(8, 14),
 			checked: readContent, left: commandContent, current: readContent, isForeign: true},
+		{name: "ended, a path of a package nested in its folder", window: outerWindowOf(windowOf(8, 14)),
+			checked: readContent, left: commandContent, current: commandContent, isForeign: true},
+		{name: "running, a path of a package nested in its folder", window: outerWindowOf(windowOf(11, 0)),
+			checked: foreignContent, current: foreignContent, isForeign: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			facts := folderPathFacts{read: readContent, current: tc.current,

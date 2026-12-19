@@ -5,6 +5,7 @@ package app
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -37,9 +38,9 @@ func TestCompiledRelevantPathsIncludeSharedLockfile(t *testing.T) {
 // package folders, or a relevant folder holding another package's, reaches
 // in an irrelevant package's folder is that package's own (§28.6).
 func TestRelevantChangesLeaveOtherPackagesFoldersOut(t *testing.T) {
-	holders := []relevantHolder{{folder: "packages/a"}, {folder: "packages/b", isRelevant: true},
-		{folder: "packages/b/nested"}, {folder: "packages/c"}, {folder: "packages/c/inner", isRelevant: true}}
-	rooted := append([]relevantHolder{{folder: "."}}, holders...)
+	folders := []string{"packages/a", "packages/b", "packages/b/nested", "packages/c", "packages/c/inner"}
+	holders := holdersOf(folders, "packages/b", "packages/c/inner")
+	rooted := holdersOf(append([]string{"."}, folders...), "packages/b", "packages/c/inner")
 	for _, tc := range []struct {
 		name       string
 		holders    []relevantHolder
@@ -78,6 +79,21 @@ func TestRelevantChangesLeaveOtherPackagesFoldersOut(t *testing.T) {
 	}
 }
 
+// holdersOf is the holders of folders, one package each, relevant where
+// relevant names the folder.
+func holdersOf(folders []string, relevant ...string) []relevantHolder {
+	named := make(map[string]string, len(folders))
+	for _, folder := range folders {
+		named[folder] = folder
+	}
+	held := execution.ResolveHeldFolders(named)
+	holders := make([]relevantHolder, 0, len(folders))
+	for _, folder := range folders {
+		holders = append(holders, relevantHolder{held: held[folder], isRelevant: slices.Contains(relevant, folder)})
+	}
+	return holders
+}
+
 // TestRelevantPathsHoldEveryPackageOfTheRepository: the holders of a check
 // are the folders of every package of the checked package's repository,
 // marked relevant where the package is, and none of another repository.
@@ -93,8 +109,8 @@ func TestRelevantPathsHoldEveryPackageOfTheRepository(t *testing.T) {
 
 	paths := inputs.resolveRelevantPaths(root, pl.Releases["app"])
 
-	assert.ElementsMatch(t, []relevantHolder{{folder: "packages/app", isRelevant: true}, {folder: "packages/docs"}},
-		paths.holders)
+	assert.ElementsMatch(t, []relevantHolder{{held: execution.HeldFolder{Folder: "packages/app"}, isRelevant: true},
+		{held: execution.HeldFolder{Folder: "packages/docs"}}}, paths.holders)
 	assert.Equal(t, []string{"packages/app"}, paths.folders)
 }
 

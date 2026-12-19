@@ -203,6 +203,8 @@ type relevantInputs struct {
 	// windowChanges is, by an ended publication command's two captures and
 	// its folder, the paths of the folder where they differ.
 	windowChanges map[string][]string
+	// heldFolders is, by repository, the folder each of its packages holds.
+	heldFolders map[string]map[string]execution.HeldFolder
 }
 
 // newRelevantInputs opens the check over one run's plan.
@@ -545,11 +547,11 @@ type relevantPaths struct {
 	holders  []relevantHolder
 }
 
-// relevantHolder is the folder of one package of the checked package's
-// repository, and whether that package is in the checked package's
+// relevantHolder is the folder one package of the checked package's
+// repository holds, and whether that package is in the checked package's
 // relevantPackages set.
 type relevantHolder struct {
-	folder     string
+	held       execution.HeldFolder
 	isRelevant bool
 }
 
@@ -577,20 +579,17 @@ func (r *relevantInputs) resolveRelevantPaths(root string, rel *plan.Release) re
 	for _, name := range r.resolveRelevantPackages(rel) {
 		relevant[name] = compiledRelevantPackageSelected
 	}
-	for name, other := range r.plan.Releases {
-		if other == nil || other.Pkg == nil || other.Pkg.Repository != rel.Pkg.Repository {
-			// A provider in another repository is guarded by that
-			// repository's own lock and its own planned head, and a diff of
-			// this repository could say nothing about it.
-			continue
-		}
-		folder := relativeRepositoryPath(root, other.Pkg.Dir)
-		paths.holders = append(paths.holders, relevantHolder{folder: folder, isRelevant: relevant[name]})
+	// A provider in another repository is guarded by that repository's own
+	// lock and its own planned head, and a diff of this repository could say
+	// nothing about it.
+	for name, held := range r.resolveHeldFolders(root, rel.Pkg.Repository) {
+		paths.holders = append(paths.holders, relevantHolder{held: held, isRelevant: relevant[name]})
 		if !relevant[name] {
 			continue
 		}
+		folder := held.Folder
 		paths.folders = append(paths.folders, folder)
-		if other.Pkg.Changelog.Enabled {
+		if other := r.plan.Releases[name]; other.Pkg.Changelog.Enabled {
 			paths.records = append(paths.records, path.Join(folder, resolveChangelogFile(other)))
 		}
 	}
@@ -635,10 +634,13 @@ func (r *relevantInputs) resolveRelevantChanges(ctx context.Context, git *gitx.L
 func (p relevantPaths) isComparedChange(changedPath string) bool {
 	held, isRelevant := relevantNoHolderDepth, true
 	for _, holder := range p.holders {
-		depth := resolveFolderDepth(holder.folder)
-		if depth > held && isUnderAnyFolder(changedPath, []string{holder.folder}) {
-			held, isRelevant = depth, holder.isRelevant
+		if !holder.held.IsHolding(changedPath) {
+			continue
 		}
+		// Packages that share a folder hold it together: the path is
+		// compared where one of them is relevant.
+		isRelevant = (held != relevantNoHolderDepth && isRelevant) || holder.isRelevant
+		held = resolveFolderDepth(holder.held.Folder)
 	}
 	if isRelevant {
 		return true
@@ -654,6 +656,28 @@ func (p relevantPaths) isComparedChange(changedPath string) bool {
 		}
 	}
 	return false
+}
+
+// resolveHeldFolders is the folder each package of repository in the plan
+// holds, by package, read from the plan once per repository.
+func (r *relevantInputs) resolveHeldFolders(root, repository string) map[string]execution.HeldFolder {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if held, isResolved := r.heldFolders[repository]; isResolved {
+		return held
+	}
+	folders := make(map[string]string)
+	for name, other := range r.plan.Releases {
+		if other != nil && other.Pkg != nil && other.Pkg.Repository == repository {
+			folders[name] = relativeRepositoryPath(root, other.Pkg.Dir)
+		}
+	}
+	held := execution.ResolveHeldFolders(folders)
+	if r.heldFolders == nil {
+		r.heldFolders = make(map[string]map[string]execution.HeldFolder)
+	}
+	r.heldFolders[repository] = held
+	return held
 }
 
 // resolveFolderDepth is how deep a repository folder lies (see

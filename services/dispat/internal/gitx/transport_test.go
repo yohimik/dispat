@@ -15,6 +15,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -862,6 +863,80 @@ func TestWriteTreeKeepingPathsTakesKeptFoldersFromTheirSnapshot(t *testing.T) {
 		// The fixture's own file, untouched.
 		"packages/core/main.txt": "original",
 	}, listed)
+}
+
+// TestWriteTreeKeepingPathsStagesExceptedFoldersFromTheWorkingTree: a kept
+// folder's excepted folders, the package folders nested in it, are read from
+// the working tree, a removed or absent one as removed, while a kept path
+// inside one, the folder of a nested command still running, comes from its
+// own keep even where that keep is listed before the outer one. A root keep
+// reads nothing else from the working tree.
+func TestWriteTreeKeepingPathsStagesExceptedFoldersFromTheWorkingTree(t *testing.T) {
+	f := newTransportFixture(t)
+	ctx := t.Context()
+	write := func(name, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(f.root, name)), 0o755))
+		require.NoError(t, os.WriteFile(filepath.Join(f.root, name), []byte(content), 0o644))
+	}
+	write("outer/own.txt", "outer at its check")
+	write("outer/inner/package.json", "1.0.0")
+	write("outer/gone/file.txt", "removed later")
+	write("outer/running/file.txt", "running at the outer check")
+	write("outer/running/deeper/file.txt", "deeper at the outer check")
+	write("elsewhere.txt", "before")
+	runGit(t, f.root, "add", "-A")
+	runGit(t, f.root, "commit", "-q", "-m", "folders")
+	outerChecked := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
+	write("outer/running/file.txt", "running at its own check")
+	runGit(t, f.root, "add", "-A")
+	runGit(t, f.root, "commit", "-q", "-m", "the running command's check")
+	runningChecked := strings.TrimSpace(runGit(t, f.root, "rev-parse", "HEAD"))
+
+	write("outer/own.txt", "written by the outer command")
+	write("outer/inner/package.json", "1.0.1")
+	require.NoError(t, os.RemoveAll(filepath.Join(f.root, "outer", "gone")))
+	write("outer/running/file.txt", "written by the running command")
+	write("outer/running/deeper/file.txt", "deeper versioned meanwhile")
+	write("elsewhere.txt", "after")
+
+	for _, tc := range []struct {
+		name  string
+		outer string
+		want  map[string]string
+	}{
+		{name: "a package folder", outer: "outer", want: map[string]string{"elsewhere.txt": "after"}},
+		{name: "the root package", outer: ".", want: map[string]string{"elsewhere.txt": "before"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// outer/never is a package folder neither the working tree nor
+			// the outer check holds, which git add refuses to name.
+			except := []string{"outer/gone", "outer/inner", "outer/never", "outer/running"}
+			if tc.outer == "." {
+				except = append(except, "packages/core")
+			}
+			plumbing := NewPlumbing(f.git)
+			index := filepath.Join(t.TempDir(), "index")
+			tree := plumbing.WriteTreeKeepingPaths(ctx, f.root, index, []TreeKeep{
+				{Tree: runningChecked, Paths: []string{"outer/running"}, Except: []string{"outer/running/deeper"}},
+				{Tree: outerChecked, Paths: []string{tc.outer}, Except: except}})
+			require.NoError(t, plumbing.Err())
+
+			listed := map[string]string{}
+			for _, name := range strings.Fields(runGit(t, f.root, "ls-tree", "-r", "--name-only", tree)) {
+				listed[name] = runGit(t, f.root, "cat-file", "blob", tree+":"+name)
+			}
+			want := map[string]string{
+				"outer/own.txt":                 "outer at its check",
+				"outer/inner/package.json":      "1.0.1",
+				"outer/running/file.txt":        "running at its own check",
+				"outer/running/deeper/file.txt": "deeper versioned meanwhile",
+				"packages/core/main.txt":        "original",
+			}
+			maps.Copy(want, tc.want)
+			assert.Equal(t, want, listed)
+		})
+	}
 }
 
 // TestWriteTreeKeepingPathsWalksAnIgnoredKeptPath: a declared build output
