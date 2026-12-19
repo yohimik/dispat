@@ -7,6 +7,7 @@ import {DispatEscrow} from "./DispatEscrow.sol";
 import {DispatReputation} from "./DispatReputation.sol";
 import {DispatStake} from "./DispatStake.sol";
 import {DispatJury} from "./DispatJury.sol";
+import {DispatBondedSettlement as Settlement} from "./DispatBondedSettlement.sol";
 
 /// @notice Permissionless job offers. The opening client is the first node and attests the Git result off-chain.
 contract DispatMarketplace is DispatVerification {
@@ -223,49 +224,13 @@ contract DispatMarketplace is DispatVerification {
         stake.burnPot(jobId);
     }
 
-    /// @dev A bonded job whose disclosure window passed with a miner revealed and another silent ends at once. Each
-    /// silent committer pays one juror fee, burned, and its share of the rank shares the disclosers would have
-    /// earned, paid to them; the sponsors are refunded in full and the disclosers unlocked.
+    /// @dev See DispatBondedSettlement.endSilence.
     function endSilence(bytes32 jobId, Job storage job) private returns (bool) {
-        Round storage round = rounds[jobId];
-        if (!round.closed) return false;
-        address[] storage order = round.commitmentOrder;
-        uint256 silent;
-        uint256 owed;
-        for (uint256 i; i < order.length; ++i) {
-            Assignment storage assignment = round.assignments[order[i]];
-            if (assignment.phase == Phase.Revealed) {
-                owed += rankShare(job, i);
-            } else if (assignment.phase == Phase.Committed && block.timestamp >= timeoutAt(job, round, assignment)) {
-                ++silent;
-            }
-        }
-        if (silent == 0 || owed == 0) return false;
-        uint256 fee = jurorFee(jobId);
-        for (uint256 i; i < order.length; ++i) {
-            address miner = order[i];
-            if (round.assignments[miner].phase != Phase.Committed) continue;
-            uint256 amount = locks[jobId][miner];
-            uint256 charge = fee + owed / silent;
-            charge = charge < amount ? charge : amount;
-            delete locks[jobId][miner];
-            stake.slash(miner, charge, jobId);
-            stake.unlock(miner, amount - charge);
-            round.assignments[miner].phase = Phase.TimedOut;
-            reputation.timeout(jobId, job.client, miner);
-            emit AssignmentTimedOut(jobId, miner);
-        }
-        for (uint256 i; i < order.length; ++i) {
-            if (round.assignments[order[i]].phase != Phase.Revealed) continue;
-            stake.payPot(jobId, order[i], rankShare(job, i));
-            releaseLock(jobId, order[i]);
-        }
-        stake.burnPot(jobId);
-        delete round.active;
-        job.status = Status.Expired;
-        escrow.cancel(jobId);
-        emit JobExpired(jobId);
-        return true;
+        return Settlement.endSilence(job, rounds[jobId], locks[jobId], jobId, jurorFee(jobId), settlement());
+    }
+
+    function settlement() private view returns (Settlement.Contracts memory) {
+        return Settlement.Contracts(stake, escrow, reputation);
     }
 
     function releaseLock(bytes32 jobId, address miner) private {
@@ -518,7 +483,17 @@ contract DispatMarketplace is DispatVerification {
         (bool isFinal, bool hasMajority, bytes32 verdict, bool isUnseated) = jury.verdict(jobId);
         if (!isFinal) revert NotReady();
         uint256 fee = jurorFee(jobId);
-        chargeMiners(jobId, hasMajority, verdict, fee * jury.revealedSeats(jobId, 0));
+        Settlement.chargeMiners(
+            rounds[jobId],
+            locks[jobId],
+            jobId,
+            job.client,
+            challengers[jobId] == address(0),
+            hasMajority,
+            verdict,
+            fee * jury.revealedSeats(jobId, 0),
+            settlement()
+        );
         (bool isAppellantRight, uint256 feesPaid) = jury.settleJurors(jobId);
         if (isAppellantRight) stake.payPot(jobId, jury.appellant(jobId), APPEAL_SIZE * fee);
         address challenger = challengers[jobId];
@@ -546,31 +521,6 @@ contract DispatMarketplace is DispatVerification {
         }
         stake.burnPot(jobId);
         emit JobResolved(jobId, hasMajority, verdict);
-    }
-
-    /// @dev A neutral escalation charges the disclosing miners pro rata the fees of the first-round seats that
-    /// revealed, at most JURY_SIZE fees, and nothing when no jury sat.
-    function chargeMiners(bytes32 jobId, bool hasMajority, bytes32 verdict, uint256 fees) private {
-        Round storage round = rounds[jobId];
-        address[] storage order = round.commitmentOrder;
-        uint256 disclosed;
-        for (uint256 i; i < order.length; ++i) {
-            if (round.assignments[order[i]].digest != EMPTY_HASH) ++disclosed;
-        }
-        bool isNeutralEscalation = !hasMajority && challengers[jobId] == address(0) && disclosed != 0;
-        uint256 charge = isNeutralEscalation ? fees / disclosed : 0;
-        for (uint256 i; i < order.length; ++i) {
-            address miner = order[i];
-            uint256 amount = locks[jobId][miner];
-            if (amount == 0) continue;
-            bytes32 digest = round.assignments[miner].digest;
-            uint256 slashed = hasMajority && digest != verdict ? amount : (digest != EMPTY_HASH ? charge : 0);
-            if (slashed > amount) slashed = amount;
-            delete locks[jobId][miner];
-            stake.slash(miner, slashed, jobId);
-            stake.unlock(miner, amount - slashed);
-            if (hasMajority && digest != verdict) reputation.timeout(jobId, jobs[jobId].client, miner);
-        }
     }
 
     function pay(bytes32 jobId, Job storage job, bytes32 digest, address[] memory ranked) private {
