@@ -23,6 +23,8 @@ type choreographyPickupDecisionOptions struct {
 	OutputOID     string
 	OutputEntries []gitx.TreeEntry
 	Proposal      ChoreographyResultProposal
+	// TaskTip is the canonical task tip the decision commit follows.
+	TaskTip string
 }
 
 // persistPickupDecision advances the canonical task branch from its current
@@ -31,33 +33,50 @@ type choreographyPickupDecisionOptions struct {
 // pickup the first-parent ancestor of newer accepted work.
 func (g *GitChoreographyPersist) persistPickupDecision(ctx context.Context,
 	options choreographyPickupDecisionOptions) (string, error) {
+	taskTip, err := g.opts.Mailbox.readRemoteTip(ctx, options.Decision.Branch)
+	if err != nil {
+		return choreographyPickupDecisionNoIdentity, err
+	}
+	options.TaskTip = taskTip
+	mutation, err := g.preparePickupDecisionMutation(ctx, options)
+	if err != nil {
+		return choreographyPickupDecisionNoIdentity, err
+	}
+	if err := g.persistAtomic(ctx, mutation); err != nil {
+		return choreographyPickupDecisionNoIdentity, err
+	}
+	return mutation.NewTaskOID, nil
+}
+
+// preparePickupDecisionMutation writes the decision commit on options.TaskTip
+// and answers the ledger event that makes it the task's tip, unwritten.
+func (g *GitChoreographyPersist) preparePickupDecisionMutation(ctx context.Context,
+	options choreographyPickupDecisionOptions) (choreographyLedgerMutation, error) {
 	d, m := options.Decision, g.opts.Mailbox
 	if options.Proposal.ChoreographyRunBinding != d.ChoreographyRunBinding ||
 		options.Proposal.Task != d.Task || options.Proposal.Branch != d.Branch ||
 		options.Proposal.Attempt != d.Attempt || options.Proposal.Node != d.Node ||
 		options.Proposal.PickupID == choreographyPickupDecisionNoIdentity {
-		return choreographyPickupDecisionNoIdentity, fmt.Errorf(choreographyGitInvalidTaskDecisionError)
+		return choreographyLedgerMutation{}, fmt.Errorf(choreographyGitInvalidTaskDecisionError)
 	}
-	taskTip, err := m.readRemoteTip(ctx, d.Branch)
-	if err != nil {
-		return choreographyPickupDecisionNoIdentity, err
-	}
+	taskTip := options.TaskTip
 	if taskTip == choreographyPickupDecisionNoIdentity {
-		return choreographyPickupDecisionNoIdentity, fmt.Errorf(choreographyPickupDecisionTipErrorText)
+		return choreographyLedgerMutation{}, fmt.Errorf(choreographyPickupDecisionTipErrorText)
 	}
 	oid := g.pendingTaskOID(options.Identity)
 	if oid == choreographyPickupDecisionNoIdentity {
+		var err error
 		oid, err = m.commitMessage(ctx, choreographyDecisionKind, options.Document,
 			[]string{taskTip, d.ResultOID}, options.OutputEntries)
 		if err != nil {
-			return choreographyPickupDecisionNoIdentity, err
+			return choreographyLedgerMutation{}, err
 		}
 	}
 	kind := ChoreographyTerminal
 	if d.Retry {
 		kind = ChoreographyRetryReady
 	}
-	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
+	return choreographyLedgerMutation{
 		Identity: options.Identity, TaskBranch: d.Branch,
 		OldTaskOID: taskTip, NewTaskOID: oid,
 		Budget: options.Spec.Budget, Node: d.Node, Delta: -options.Spec.Weight,
@@ -69,8 +88,5 @@ func (g *GitChoreographyPersist) persistPickupDecision(ctx context.Context,
 			Budget:       options.Spec.Budget, Weight: options.Spec.Weight,
 			Succeeded: d.Succeeded, Package: options.Spec.Package,
 			PackageOutcome: d.PackageOutcome},
-	}); err != nil {
-		return choreographyPickupDecisionNoIdentity, err
-	}
-	return oid, nil
+	}, nil
 }

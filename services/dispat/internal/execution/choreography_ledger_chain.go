@@ -557,3 +557,14 @@ func (g *GitChoreographyPersist) isPendingIndexedLocked(pending *choreographyAto
 	}
 	return choreographyPendingEventIndexed, nil
 }
+
+// pendingTransactionOf answers how many events the pending transaction that
+// holds identity has, so a retry rebuilds the transaction it retries.
+func (g *GitChoreographyPersist) pendingTransactionOf(identity string) (int, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if _, found := g.pending.findMutation(identity); !found {
+		return choreographyLedgerNoItems, false
+	}
+	return len(g.pending.mutations), true
+}

@@ -759,25 +759,32 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 
 func (g *GitChoreographyPersist) PersistResult(ctx context.Context, p ChoreographyResultProposal,
 	payload *os.File) (ChoreographyReceipt, error) {
+	receipt, _, err := g.persistResult(ctx, ChoreographySettledResultRequest{Proposal: p, Payload: payload})
+	return receipt, err
+}
+
+func (g *GitChoreographyPersist) persistResult(ctx context.Context,
+	request ChoreographySettledResultRequest) (ChoreographyReceipt, string, error) {
+	p, payload := request.Proposal, request.Payload
 	if err := g.opts.VerifyFirst(ctx); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if err := p.validate(g.opts.MaxPackBytes); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if err := validateChoreographySignedPickupID(g.opts.JoinPolicy, g.tasks[p.Task], p.PickupID); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	digest, err := ChoreographyProposalDigest(p)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if payload == nil {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitResultPackIsMissingError)
+		return ChoreographyReceipt{}, choreographyGitAbsentState, fmt.Errorf(choreographyGitResultPackIsMissingError)
 	}
 	m := g.opts.Mailbox
 	if _, err := payload.Seek(choreographyGitSeekStartOffset, io.SeekStart); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	// The HTTPS handler checks these fields while receiving the stream. Keep
 	// the same bound and digest gate here for first-local in-process returns.
@@ -785,68 +792,69 @@ func (g *GitChoreographyPersist) PersistResult(ctx context.Context, p Choreograp
 	count, err := io.CopyBuffer(hasher, io.LimitReader(payload, g.opts.MaxPackBytes+choreographyGitResultReadOverflowBytes),
 		make([]byte, choreographyGitResultCopyBufferBytes))
 	if err != nil {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitResultPackDiffersFromSignedTransferIdentityCauseErrorFormat, err)
+		return ChoreographyReceipt{}, choreographyGitAbsentState, fmt.Errorf(choreographyGitResultPackDiffersFromSignedTransferIdentityCauseErrorFormat, err)
 	}
 	if count != p.PayloadBytes || count > g.opts.MaxPackBytes ||
 		hex.EncodeToString(hasher.Sum(nil)) != p.PayloadSHA256 {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyResultPackMismatchError)
+		return ChoreographyReceipt{}, choreographyGitAbsentState, fmt.Errorf(choreographyResultPackMismatchError)
 	}
 	if _, err := payload.Seek(choreographyGitSeekStartOffset, io.SeekStart); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if err := m.plumbing.ImportCommitPack(ctx, p.ResultDigest, payload, g.opts.MaxPackBytes); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	carried, err := m.readTree(ctx, p.ResultDigest)
 	if err != nil || carried.kind != MessageResult {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitImportedResultIsNotASignedResultCommitError)
+		return ChoreographyReceipt{}, choreographyGitAbsentState, fmt.Errorf(choreographyGitImportedResultIsNotASignedResultCommitError)
 	}
 	document, err := m.Read(ctx, ChainTip{Kind: carried.kind, document: carried.document,
 		signature: carried.signature}, g.opts.MaxPackBytes)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	var result Result
 	if err := strictJSON(document, &result); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if result.Run != p.Run || result.Generation != p.Generation || result.PlanDigest != p.PlanDigest ||
 		result.Task != p.Task || result.Attempt != p.Attempt || result.Node != p.Node ||
 		result.Branch != p.Branch || result.Assignment != p.ClaimOID {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitImportedResultAnswersAnotherClaimError)
+		return ChoreographyReceipt{}, choreographyGitAbsentState, fmt.Errorf(choreographyGitImportedResultAnswersAnotherClaimError)
 	}
 	if err := g.opts.VerifyResult(ctx, p, result, m.plumbing); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if err := m.VerifyChoreographyResultFromClaim(ctx, ChoreographyResultClaimProof{
 		Proposal: p, Result: result, Store: m.plumbing,
 		MaxDocumentBytes: g.opts.MaxPackBytes}); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if p.PickupID != choreographyGitAbsentState {
 		if err := m.VerifyChoreographyPickupResult(ctx, ChoreographyPickupResultProof{
 			Proposal: p, Result: result, Mode: g.opts.JoinPolicy.pickupMode(),
 			MaxDocumentBytes: g.opts.MaxPackBytes}); err != nil {
-			return ChoreographyReceipt{}, err
+			return ChoreographyReceipt{}, choreographyGitAbsentState, err
 		}
 	}
 	outputs, err := m.exactChoreographyOutputEntry(ctx, p.ResultDigest, result)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	if p.PickupID != choreographyGitAbsentState {
-		return g.persistPickupResult(ctx, p, digest, outputs)
+		return g.persistPickupResult(ctx, choreographyPickupResultRequest{Proposal: p, Digest: digest,
+			Outputs: outputs, Result: result, Decide: request.Decide})
 	}
 	record, err := json.Marshal(p)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	newOID := g.pendingTaskOID(digest)
 	if newOID == choreographyGitAbsentState {
 		newOID, err = m.commitMessage(ctx, choreographyResultKind, record,
 			[]string{p.ClaimOID, p.ResultDigest}, outputs)
 		if err != nil {
-			return ChoreographyReceipt{}, err
+			return ChoreographyReceipt{}, choreographyGitAbsentState, err
 		}
 	}
 	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
@@ -858,14 +866,14 @@ func (g *GitChoreographyPersist) PersistResult(ctx context.Context, p Choreograp
 			ProposalDigest: digest, ProposalID: p.ProposalID, OutputOID: p.ResultDigest,
 			PickupID: p.PickupID},
 	}); err != nil {
-		return ChoreographyReceipt{}, err
+		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	return ChoreographyReceipt{ChoreographyRunBinding: p.ChoreographyRunBinding,
 		Kind: choreographyResultKind,
 		Task: p.Task, Attempt: p.Attempt, Node: p.Node, Branch: p.Branch,
 		ProposalID: p.ProposalID, ProposalDigest: digest, OID: newOID,
 		PickupID: p.PickupID,
-		Accepted: choreographyGitReceiptAccepted, Cursor: g.acceptedCursor(digest)}, nil
+		Accepted: choreographyGitReceiptAccepted, Cursor: g.acceptedCursor(digest)}, choreographyGitAbsentState, nil
 }
 
 // PersistCancel atomically advances Claim to a signed Cancel and records the

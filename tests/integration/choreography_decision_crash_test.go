@@ -24,10 +24,12 @@ import (
 	"github.com/yohimik/dispat/tests/integration/internal/harness"
 )
 
-// Kill the first node after it has accepted a signed Result but before its
-// terminal decision push. Recovery verifies the retained carried Assignment
-// and Result and settles that attempt without running the command again.
-func TestChoreographyCompiledSweepRecoversAcceptedResultBeforeDecision(t *testing.T) {
+// Kill the first node while the push of the transaction that accepts a
+// signed Result and decides its attempt is held. Until the push lands no
+// reader sees either event (§28.4). The Result was never answered, so it was
+// never accepted: recovery cancels and settles the attempt once, and the
+// command does not run again.
+func TestChoreographyCompiledSweepSettlesAHeldResultTransactionOnce(t *testing.T) {
 	const script = `printf 'result-start %s\n' "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG"`
 	rig := newExecutionSweepRig(t, script, func(cfg *models.File) {
 		cfg.Execution.Workers = cfg.Execution.Workers[:1]
@@ -46,12 +48,12 @@ func TestChoreographyCompiledSweepRecoversAcceptedResultBeforeDecision(t *testin
 			peer.stop(t)
 		}
 	}()
-	// The first task-and-ledger push after this signed receipt is
-	// ResultAccepted; the next is its terminal Decision. Earlier ledger
-	// traffic varies as the graph and pickup protocol evolve.
+	// The first task-and-ledger push after this signed receipt is the
+	// transaction of ResultAccepted and its terminal. Earlier ledger traffic
+	// varies as the graph and pickup protocol evolve.
 	decisionGate := harness.NewGitFault(t, harness.GitFault{
 		ArmAfter: "*dispat transport choreography-result unpack-objects*",
-		Pattern:  "*push*refs/heads/dispat-task-*", Nth: 2, Hold: true,
+		Pattern:  "*push*refs/heads/dispat-task-*", Nth: 1, Hold: true,
 	})
 	env := append(rig.env("HOME="+firstHome,
 		"XDG_CONFIG_HOME="+filepath.Join(firstHome, "config")), decisionGate.Env()...)
@@ -72,25 +74,13 @@ func TestChoreographyCompiledSweepRecoversAcceptedResultBeforeDecision(t *testin
 		case <-time.After(25 * time.Millisecond):
 		}
 	}
-	acceptedResult := executionLateJoinLedgerEvent{}
-	decisionPresent := false
 	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
-		if event.Task != "core:run" {
-			continue
+		if event.Task == "core:run" && (event.Kind == "result-accepted" || event.Kind == "terminal") {
+			decisionGate.Resume()
+			result := first.Wait()
+			t.Fatalf("a reader saw %s while its transaction's push was held; stdout:\n%s\nstderr:\n%s",
+				event.Kind, result.Stdout, result.Stderr)
 		}
-		if event.Kind == "result-accepted" {
-			acceptedResult = event
-		}
-		if event.Kind == "terminal" {
-			decisionPresent = true
-		}
-	}
-	if acceptedResult.Kind != "result-accepted" || acceptedResult.OutputOID == "" ||
-		acceptedResult.ResultReceiptOID == "" || decisionPresent {
-		decisionGate.Resume()
-		result := first.Wait()
-		t.Fatalf("held push did not follow an accepted Result before Decision; matches=%d result=%+v terminal=%t stdout:\n%s\nstderr:\n%s",
-			decisionGate.Matches(), acceptedResult, decisionPresent, result.Stdout, result.Stderr)
 	}
 	first.Signal(syscall.SIGKILL)
 	require.NoError(t, syscall.Kill(decisionGate.HeldPID(), syscall.SIGKILL))
@@ -110,20 +100,26 @@ func TestChoreographyCompiledSweepRecoversAcceptedResultBeforeDecision(t *testin
 		firstResult.Stdout, firstResult.Stderr, second.Stdout, second.Stderr,
 		peerResult.Stdout, peerResult.Stderr, rig.branches())
 	require.Equal(t, 1, strings.Count(string(content), "result-start core\n"))
-	terminal := executionLateJoinLedgerEvent{}
+	kinds := []string{}
 	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
-		if event.Task == "core:run" && event.Kind == "terminal" {
-			terminal = event
+		if event.Task == "core:run" {
+			kinds = append(kinds, event.Kind)
 		}
 	}
-	require.Equal(t, "terminal", terminal.Kind, "recovery signs core's logical finality")
-	require.Equal(t, acceptedResult.ResultReceiptOID, terminal.ResultReceiptOID,
-		"recovery uses the exact accepted Result receipt")
-	require.Equal(t, acceptedResult.OutputOID, terminal.OutputOID,
-		"recovery retains the accepted raw Result identity")
-	require.Contains(t, strings.Fields(bareGit(t, rig.mailbox, "rev-list", "--parents", "-n", "1", terminal.TaskOID)),
-		acceptedResult.ResultReceiptOID, "the terminal commit directly carries the signed receipt")
+	require.Equal(t, 1, countLedgerKinds(kinds, "terminal"), "recovery signs core's finality once: %v", kinds)
+	require.Zero(t, countLedgerKinds(kinds, "result-accepted"),
+		"a Result whose transaction never landed was never accepted: %v", kinds)
 	_, err = os.Stat(filepath.Join(base, "active-run"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.Zero(t, peerGit.Matches())
+}
+
+func countLedgerKinds(kinds []string, kind string) int {
+	count := 0
+	for _, candidate := range kinds {
+		if candidate == kind {
+			count++
+		}
+	}
+	return count
 }

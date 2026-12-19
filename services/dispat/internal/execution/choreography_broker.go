@@ -649,6 +649,10 @@ type FirstNodeBroker struct {
 	// preparation is the ahead preparer's state, while RunReadyPreparation
 	// runs.
 	preparation *choreographyReadyPreparation
+	// resultValidators are the coordinator's output checks of the tasks it
+	// waits for; a Result a task's check passes is decided with its
+	// acceptance (see choreography_result_settlement_broker.go).
+	resultValidators map[string]func(Result) error
 }
 
 func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
@@ -1466,7 +1470,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 			p.InputsDigest != task.inputsDigest {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerResultDoesNotAnswerTheActiveClaimError)
 		}
-		receipt, err := b.persist.PersistResult(ctx, p, payload)
+		receipt, settlement, err := b.persistPickupResult(ctx, task, pickup, p, payload)
 		if err != nil {
 			return ChoreographyReceipt{}, err
 		}
@@ -1479,6 +1483,12 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 		b.wakeBudgetWaiters()
 		if task.claim == p.ClaimOID {
 			task.result, task.resultOutputOID = receipt.OID, p.ResultDigest
+		}
+		if settlement.decisionOID != choreographyBrokerAbsentState {
+			settlement.decision.ResultOID = receipt.OID
+			if err := b.applyPickupDecision(task, pickup, settlement.decision, settlement.decisionOID); err != nil {
+				return ChoreographyReceipt{}, err
+			}
 		}
 		return receipt, nil
 	}

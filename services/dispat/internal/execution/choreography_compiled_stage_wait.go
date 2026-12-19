@@ -127,6 +127,7 @@ func (c *Coordinator) waitCompiledTask(ctx context.Context,
 	if task == nil || !started || deadlineUTC == compiledStageAbsentIdentity {
 		return release.StageOutcome{}, fmt.Errorf(compiledStageWaitIdentityErrorFormat, taskID)
 	}
+	defer c.choreographyBroker.RegisterResultValidator(taskID, validate)()
 	ctx, settled := c.watchOwnership(ctx)
 	defer func() {
 		if value, ok := c.choreographyPending.Load(taskID); ok {
