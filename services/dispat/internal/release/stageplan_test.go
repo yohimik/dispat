@@ -505,3 +505,38 @@ func TestOutcomeHookReadsProviderResultsUnderTheRunLock(t *testing.T) {
 // outcomeSettlementPause is how long the test above leaves the provider's
 // settlement to run before the outcome hook reads it.
 const outcomeSettlementPause = 20 * time.Millisecond
+
+// TestUnclaimedBlockSettlesOnlyForTheBlockerThisRunNames: a task no node
+// claimed because the placement found it blocked is skipped for that blocker
+// only where this executor's own evaluation names the same one; where it
+// names another, the package is left to the caller's failure, not skipped
+// for a blocker the placement did not prove.
+func TestUnclaimedBlockSettlesOnlyForTheBlockerThisRunNames(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		blocker   string
+		isSettled bool
+	}{
+		{name: "the blocker this run names", blocker: "a", isSettled: true},
+		{name: "another blocker", blocker: "c"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := mkPlan(planSpec{Deps: map[string][]string{"b": {"a"}}, Names: []string{"a", "b", "c"}})
+			r := newRunFor(p, map[string]bool{"a": true, "b": true, "c": true}, &fakeRunner{})
+			r.failedAfterBuild("a")
+			res := r.results["b"]
+			task := &taskCtx{run: r, t: task{"b", taskBuild, ""}, rel: p.Releases["b"], log: r.Log,
+				noClaim: &NoClaimFinality{Blocker: tc.blocker}}
+
+			_, isSettled := r.markUnclaimedBlock(task, res)
+
+			assert.Equal(t, tc.isSettled, isSettled)
+			if tc.isSettled {
+				assert.Equal(t, StatusSkipped, res.Status)
+				assert.Equal(t, "a", res.BlockedBy)
+				return
+			}
+			assert.Equal(t, StatusPending, res.Status, "the package is left to the caller")
+		})
+	}
+}

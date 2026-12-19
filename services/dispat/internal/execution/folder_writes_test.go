@@ -259,3 +259,22 @@ func TestRestoredRegistrationMarksItsUnmarkedPathsWritten(t *testing.T) {
 	assert.Less(t, registration.Written["pkg/stray.txt"], at, "marked once restored, before the next capture")
 	assert.Less(t, at, registration.Closed)
 }
+
+// TestRegisteringAPathAgainClearsItsWrittenMark: a path registered again
+// is to be written again, so the mark of its earlier write goes: until the
+// new write is marked, the registration's end is its time, as for a path
+// never marked, and a check does not take the earlier write's time for it.
+func TestRegisteringAPathAgainClearsItsWrittenMark(t *testing.T) {
+	var writes folderWrites
+	id := writes.open(FolderRegistrationRequest{Package: "pkg", Folder: publicationCommandTestFolder}, 1)
+	path := publicationCommandTestFolder + "/package.json"
+	require.True(t, writes.register(id, map[string]FolderContent{path: {Object: "first"}}))
+	writes.markWritten(id, path, 2)
+	require.True(t, writes.register(id, map[string]FolderContent{path: {Object: "second"}}))
+
+	registration, isClosed := writes.close(id, 5)
+
+	require.True(t, isClosed)
+	assert.Equal(t, uint64(5), registration.Written[path], "the second write was never marked")
+	assert.Equal(t, FolderContent{Object: "second"}, registration.Contents[path])
+}

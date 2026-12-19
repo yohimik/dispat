@@ -148,6 +148,37 @@ func TestSnapshotKeepsPreExecutionOutputRootsWhileUpdatingOtherInputs(t *testing
 	assert.Equal(t, "authorized preparation", listing["tracked.txt"])
 }
 
+// TestKeepingCaptureStillTakesOutputRootsFromTheBaseline: a capture taken
+// while a publication command runs keeps the command's folder, and still
+// takes the declared output roots from the baseline, as every capture does:
+// an output a stage wrote into the checkout is no input of a later build.
+func TestKeepingCaptureStillTakesOutputRootsFromTheBaseline(t *testing.T) {
+	fixture := newSnapshotFixture(t)
+	for _, folder := range []string{"dist", "pkg"} {
+		require.NoError(t, os.MkdirAll(filepath.Join(fixture.dir, folder), 0o755))
+	}
+	fixture.write(t, "dist/seed", "preexisting\n")
+	fixture.write(t, "pkg/main.txt", "checked\n")
+	fixture.run(t, "add", "-A")
+	fixture.run(t, "commit", "-qm", "an output root and a package")
+	fixture.head = strings.TrimSpace(fixture.run(t, "rev-parse", "HEAD"))
+	s := newSnapshots()
+	require.NoError(t, s.captureBaselines(t.Context(), baselineCapture{sources: []Source{fixture.source()},
+		roots: map[string][]string{fixture.dir: {"dist"}},
+		open:  func(string) *gitx.LocalGitx { return fixture.git }, log: zerolog.Nop()}))
+	defer s.closeBaselines()
+	fixture.write(t, "dist/seed", "a stage built this\n")
+	fixture.write(t, "pkg/main.txt", "the running command wrote this\n")
+
+	commit, err := s.captureState(t.Context(), stateRequest{git: fixture.git, source: fixture.source(),
+		log: zerolog.Nop(), kept: []gitx.TreeKeep{{Tree: fixture.head, Paths: []string{"pkg"}}}})
+
+	require.NoError(t, err)
+	listing := fixture.listing(t, commit)
+	assert.Equal(t, "preexisting", listing["dist/seed"], "the output root is the baseline's")
+	assert.Equal(t, "checked", listing["pkg/main.txt"], "the running command's folder is kept")
+}
+
 func TestSnapshotIncludesPreparationInsideTrackedIgnoredRootButNotLaterOutputs(t *testing.T) {
 	fixture := newSnapshotFixture(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(fixture.dir, "dist"), 0o755))
