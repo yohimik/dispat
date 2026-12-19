@@ -394,3 +394,50 @@ func TestEvidenceListingAndPruningScaleToTenThousandRefs(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{r.job.ID + verifiedSuffix}, slices.Collect(maps.Keys(refs)))
 }
+
+func TestPaidMinersAreReadTogetherAndOnlyAnUndeliveredWindowIsDisputed(t *testing.T) {
+	project, _ := localMailbox(t)
+	public, secret, err := box.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	job := Work{ID: nonce(), JobID: "paid", Recipient: *public, Outputs: []string{"out"}, Terms: Offer{Matches: 2, MaximumMiners: 2}}
+	good := outcome{Offer: "offer", Success: true, Artifacts: artifactList{{Path: "out", Data: []byte("artifact")}}}
+	hash, err := good.digest(job)
+	require.NoError(t, err)
+	silent, late := roundPeer(t), roundPeer(t)
+	miners := []assignment{{oid: "silent", key: silent.identity(), wallet: "0xsilent", hash: hash}, {oid: "late", key: late.identity(), wallet: "0xlate", hash: hash}}
+	deliver := func(peer *mailbox, a assignment, result outcome) {
+		result.Approval = a.oid
+		cipher, err := result.seal(*public)
+		require.NoError(t, err)
+		_, err = peer.publish(t.Context(), peer.result, job.ID+"/outcome/"+a.oid, cipher)
+		require.NoError(t, err)
+	}
+	t.Run("the second miner delivers while the first stays silent", func(t *testing.T) {
+		chain := &roundChain{}
+		r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: "offer", job: job, secret: secret, admitted: miners, deliveryWindow: 20 * time.Second}
+		go func() {
+			time.Sleep(3 * pollInterval / 2)
+			deliver(late, miners[1], good)
+		}()
+		result, err := r.collectPaid(t.Context(), hash)
+		require.NoError(t, err)
+		require.Equal(t, "late", result.Approval)
+		require.Empty(t, chain.disputed, "a silent miner is disputed only when nobody delivered")
+	})
+	t.Run("a wrong delivery and a silent window are both disputed", func(t *testing.T) {
+		job := job
+		job.ID = nonce()
+		chain := &roundChain{}
+		r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: "offer", job: job, secret: secret, admitted: miners, deliveryWindow: 3 * pollInterval}
+		wrong := good
+		wrong.Artifacts = artifactList{{Path: "out", Data: []byte("different")}}
+		cipher, err := (outcome{Offer: "offer", Approval: "late", Success: true, Artifacts: wrong.Artifacts}).seal(*public)
+		require.NoError(t, err)
+		_, err = late.publish(t.Context(), late.result, job.ID+"/outcome/late", cipher)
+		require.NoError(t, err)
+		_, err = r.collectPaid(t.Context(), hash)
+		require.ErrorContains(t, err, undeliveredResultError)
+		slices.Sort(chain.disputed)
+		require.Equal(t, []string{"0xlate", "0xsilent"}, chain.disputed, "the wrong delivery and the miner silent for the whole window")
+	})
+}

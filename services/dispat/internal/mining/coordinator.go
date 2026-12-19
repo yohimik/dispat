@@ -50,6 +50,8 @@ type round struct {
 	seen     map[string]bool
 	// delivery outlives the job deadline: a quorum paid at expiry still delivers its artifacts.
 	delivery context.Context
+	// deliveryWindow is how long paid miners have to deliver; zero means deliveryTimeout.
+	deliveryWindow time.Duration
 }
 
 type assignment struct {
@@ -464,38 +466,95 @@ func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
 	}
 }
 
-// collectPaid reads the artifacts a paid miner releases after settlement and
-// checks them against the paid digest. A miner that delivers nothing or a
-// different result is disputed on chain and the next paid miner is read.
+// collectPaid waits for the paid miners together and installs the first
+// delivery whose artifacts hash to the paid digest. A miner that delivers other
+// artifacts is disputed at once; when nobody delivers a valid result, every paid
+// miner that let its whole window pass without delivering is disputed too.
 func (r *round) collectPaid(ctx context.Context, hash [32]byte) (outcome, error) {
 	if r.delivery != nil {
 		ctx = r.delivery
 	}
-	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
+	window := r.deliveryWindow
+	if window == 0 {
+		window = deliveryTimeout
+	}
+	wait, cancel := context.WithTimeout(ctx, window)
 	defer cancel()
+	pending := map[string]assignment{}
+	var patterns []string
 	for _, a := range r.admitted {
-		if a.hash != hash {
-			continue
-		}
-		result, evidence, err := r.delivered(ctx, a, hash)
-		if err == nil {
-			return result, nil
-		}
-		r.log.Warn().Err(err).Str("assignment", a.oid).Msg("paid miner did not deliver the accepted result")
-		if err := r.chain.Dispute(ctx, r.job.JobID, a.wallet, evidence); err != nil {
-			r.log.Error().Err(err).Str("assignment", a.oid).Msg("Sonic dispute not recorded")
+		if a.hash == hash {
+			pending[r.job.ID+"/outcome/"+a.oid] = a
+			patterns = append(patterns, r.job.ID+"/outcome/"+a.oid)
 		}
 	}
-	return outcome{}, errors.New(undeliveredResultError)
+	var invalid []disputed
+	for len(pending) > 0 {
+		refs, err := r.list(wait, r.result, patterns...)
+		if err != nil {
+			break
+		}
+		for ref, id := range refs {
+			a, ok := pending[ref]
+			if !ok {
+				continue
+			}
+			delete(pending, ref)
+			result, evidence, err := r.delivered(wait, a, ref, id, hash)
+			if err == nil {
+				r.dispute(ctx, invalid)
+				return result, nil
+			}
+			r.log.Warn().Err(err).Str("assignment", a.oid).Msg("paid miner delivered artifacts that differ from the paid digest")
+			invalid = append(invalid, disputed{a, evidence})
+		}
+		select {
+		case <-wait.Done():
+			return outcome{}, r.undelivered(ctx, invalid, pending)
+		case <-time.After(pollInterval):
+		}
+	}
+	return outcome{}, r.undelivered(ctx, invalid, pending)
 }
 
-func (r *round) delivered(ctx context.Context, a assignment, hash [32]byte) (outcome, [32]byte, error) {
+type disputed struct {
+	assignment
+	evidence [32]byte
+}
+
+// undelivered disputes every paid miner once no valid delivery arrived: those
+// that sent other artifacts and those that sent nothing during the whole window.
+func (r *round) undelivered(ctx context.Context, invalid []disputed, silent map[string]assignment) error {
 	missing := sha256.Sum256([]byte(undeliveredResultError))
-	var ciphertext []byte
-	if _, err := r.await(ctx, r.result, r.job.ID+"/outcome/"+a.oid, a.key, &ciphertext); err != nil {
-		return outcome{}, missing, err
+	for _, a := range silent {
+		invalid = append(invalid, disputed{a, missing})
 	}
+	r.dispute(ctx, invalid)
+	return errors.New(undeliveredResultError)
+}
+
+// dispute records each dispute with its own bounded context: the delivery
+// window may already be over, and a dispute is the finalization of a paid job.
+func (r *round) dispute(ctx context.Context, miners []disputed) {
+	for _, m := range miners {
+		finalization, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+		if err := r.chain.Dispute(finalization, r.job.JobID, m.wallet, m.evidence); err != nil {
+			r.log.Error().Err(err).Str("assignment", m.oid).Msg("Sonic dispute not recorded")
+		}
+		cancel()
+	}
+}
+
+func (r *round) delivered(ctx context.Context, a assignment, ref, id string, hash [32]byte) (outcome, [32]byte, error) {
+	var ciphertext []byte
+	key, err := r.read(ctx, r.result, ref, id, &ciphertext)
 	evidence := sha256.Sum256(ciphertext)
+	if err != nil {
+		return outcome{}, evidence, err
+	}
+	if key != a.key {
+		return outcome{}, evidence, errors.New(badSignature)
+	}
 	result, err := openResult(ciphertext, &r.job.Recipient, r.secret)
 	if err != nil {
 		return outcome{}, evidence, err
