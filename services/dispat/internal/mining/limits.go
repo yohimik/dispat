@@ -26,6 +26,8 @@ const (
 	// A bonded job waits for its challenge window, then for its jury when challenged.
 	jobStatusChallengeable = "challengeable"
 	jobStatusDisputed      = "disputed"
+	// A bonded job a committed miner left silent: sponsors refunded, the disclosers' pay held for the window.
+	jobStatusSilenced = "silenced"
 )
 
 // MaxShards is the execution bound applied when reading the policy.

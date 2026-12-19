@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"math/big"
 	"testing"
 	"time"
 
@@ -152,4 +153,12 @@ func TestABondedMinerHoldsItsResultUntilThePayoutIsFinal(t *testing.T) {
 	encoded, err := json.Marshal(record)
 	require.NoError(t, err)
 	require.Contains(t, string(encoded), offerLocationPrefix)
+}
+
+func TestBondsFollowTheJurorFee(t *testing.T) {
+	two := new(big.Int).Mul(big.NewInt(2), big.NewInt(1e18))
+	hundred := new(big.Int).Mul(big.NewInt(100), big.NewInt(1e18))
+	require.Equal(t, new(big.Int).Mul(big.NewInt(5), big.NewInt(1e17)), challengeBond(two), "five fees of the 0.1 S floor")
+	require.Equal(t, new(big.Int).Mul(big.NewInt(25), big.NewInt(1e18)), challengeBond(hundred), "five fees of 5 S")
+	require.Equal(t, new(big.Int).Mul(big.NewInt(55), big.NewInt(1e18)), appealBond(hundred), "eleven fees")
 }

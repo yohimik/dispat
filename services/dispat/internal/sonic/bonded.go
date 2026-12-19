@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"os"
 	"slices"
+	"strconv"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -554,7 +555,16 @@ func (c *Client) Announcements(ctx context.Context, id [32]byte, from, to uint64
 	return locations, err
 }
 
+// pagesAny visits logs whose first topic is any of topics[0].
+func (c *Client) pagesAny(ctx context.Context, address common.Address, topics [][]common.Hash, from, to uint64, visit func(*ethereumLog) error) error {
+	return c.scan(ctx, address, topics, from, to, visit, func(topic common.Hash) bool { return slices.Contains(topics[0], topic) })
+}
+
 func (c *Client) pages(ctx context.Context, address common.Address, topics [][]common.Hash, from, to uint64, visit func(*ethereumLog) error) error {
+	return c.scan(ctx, address, topics, from, to, visit, func(topic common.Hash) bool { return topic == topics[0][0] })
+}
+
+func (c *Client) scan(ctx context.Context, address common.Address, topics [][]common.Hash, from, to uint64, visit func(*ethereumLog) error, isWanted func(common.Hash) bool) error {
 	for from <= to {
 		last := min(from+logPageBlocks-1, to)
 		c.cfg.Log.Trace().Uint64("from", from).Uint64("to", last).Str("contract", address.Hex()).Msg("Reading Sonic events")
@@ -563,7 +573,7 @@ func (c *Client) pages(ctx context.Context, address common.Address, topics [][]c
 			return fmt.Errorf(announcementPageError, from, last)
 		}
 		for i := range logs {
-			if logs[i].Address != address || logs[i].Removed || len(logs[i].Topics) == 0 || logs[i].Topics[0] != topics[0][0] {
+			if logs[i].Address != address || logs[i].Removed || len(logs[i].Topics) == 0 || !isWanted(logs[i].Topics[0]) {
 				continue
 			}
 			if err := visit(&logs[i]); err != nil {
@@ -641,4 +651,97 @@ func (c *Client) Balance(ctx context.Context) (*big.Int, error) {
 		return nil, err
 	}
 	return c.rpc.BalanceAt(ctx, sender, nil)
+}
+
+const (
+	// participationRounds is how many of the latest seated jury rounds the participation measure keeps.
+	participationRounds = 64
+)
+
+// RoundTurnout is one seated jury round: its seats and how many of them revealed a vote.
+type RoundTurnout struct {
+	JobID        [32]byte
+	Round        uint8
+	Seats, Voted int
+}
+
+type turnoutCursor struct {
+	Next   uint64
+	Rounds []RoundTurnout
+	// Seated holds, per job and round, the seat holders not yet seen voting.
+	Seated map[string][]string
+}
+
+// Turnout returns the latest seated jury rounds with their seats and revealed seats, read incrementally from the
+// jury's JurorDrawn and VoteRevealed events; a wallet's one vote counts for every seat it holds.
+func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
+	if err := c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	path, err := c.journalPath(c.jury.Hex() + ".turnout")
+	if err != nil {
+		return nil, err
+	}
+	cursor := turnoutCursor{Next: c.cfg.FirstBlock, Seated: map[string][]string{}}
+	if data, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(data, &cursor) != nil || cursor.Seated == nil {
+			return nil, errors.New(cursorUnavailableError)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	head, err := c.Head(ctx)
+	if err != nil || cursor.Next > head {
+		return cursor.Rounds, err
+	}
+	metadata, err := bindings.JuryMetaData.ParseABI()
+	if err != nil {
+		return nil, err
+	}
+	drawn, revealed := metadata.Events[bindings.JuryJurorDrawnEventName].ID, metadata.Events[bindings.JuryVoteRevealedEventName].ID
+	index := func(job [32]byte, round uint8) int {
+		for i := range cursor.Rounds {
+			if cursor.Rounds[i].JobID == job && cursor.Rounds[i].Round == round {
+				return i
+			}
+		}
+		cursor.Rounds = append(cursor.Rounds, RoundTurnout{JobID: job, Round: round})
+		return len(cursor.Rounds) - 1
+	}
+	visit := func(log *ethereumLog) error {
+		switch log.Topics[0] {
+		case drawn:
+			event, err := c.court.UnpackJurorDrawnEvent(log)
+			if err != nil {
+				return err
+			}
+			key := common.Hash(event.JobId).Hex() + recordSeparator + strconv.Itoa(int(event.Round))
+			cursor.Rounds[index(event.JobId, event.Round)].Seats++
+			cursor.Seated[key] = append(cursor.Seated[key], event.Juror.Hex())
+		case revealed:
+			event, err := c.court.UnpackVoteRevealedEvent(log)
+			if err != nil {
+				return err
+			}
+			key := common.Hash(event.JobId).Hex() + recordSeparator + strconv.Itoa(int(event.Round))
+			i := index(event.JobId, event.Round)
+			for _, juror := range cursor.Seated[key] {
+				if juror == event.Juror.Hex() {
+					cursor.Rounds[i].Voted++
+				}
+			}
+		}
+		return nil
+	}
+	if err = c.pagesAny(ctx, c.jury, [][]common.Hash{{drawn, revealed}}, cursor.Next, head, visit); err != nil {
+		return nil, err
+	}
+	if len(cursor.Rounds) > participationRounds {
+		for _, old := range cursor.Rounds[:len(cursor.Rounds)-participationRounds] {
+			delete(cursor.Seated, common.Hash(old.JobID).Hex()+recordSeparator+strconv.Itoa(int(old.Round)))
+		}
+		cursor.Rounds = cursor.Rounds[len(cursor.Rounds)-participationRounds:]
+	}
+	cursor.Next = head + 1
+	return cursor.Rounds, writeRecord(path, cursor)
 }

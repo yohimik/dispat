@@ -159,6 +159,7 @@ func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacit
 	}
 	for {
 		d.sweep(ctx)
+		d.challengeSilenced(ctx)
 		if d.isJuror {
 			if err := d.serveJury(ctx); err != nil {
 				log.Warn().Err(err).Msg("jury duty interrupted, retrying")
@@ -216,6 +217,40 @@ func (d *duty) sweep(ctx context.Context) {
 			}
 		}
 		d.advance(ctx, id, log)
+	}
+}
+
+// challengeSilenced looks at the jobs this miner committed to and never disclosed. When such a job was ended by the
+// silence rule and the disclosers' digest differs from the one this miner's double run produced, it challenges that
+// digest inside the window, so a wrong discloser is not paid from its lock.
+func (d *duty) challengeSilenced(ctx context.Context) {
+	client := d.market.client
+	pending, err := client.PendingReveals()
+	if err != nil {
+		d.log.Warn().Err(err).Msg("journaled Sonic reveals not read")
+		return
+	}
+	for _, result := range pending {
+		id := common.Hash(result.JobID).Hex()
+		log := d.log.With().Str("job", id).Logger()
+		job, err := client.Job(ctx, id)
+		if err != nil || job.Status != jobStatusSilenced {
+			continue
+		}
+		end, err := client.ChallengeEnd(ctx, result.JobID)
+		if err != nil {
+			continue
+		}
+		if job.Result != result.Digest && uint64(time.Now().Unix()) < end {
+			if _, err := client.Challenge(d.market.budget(ctx, job), result.JobID); err != nil {
+				log.Error().Err(err).Msg("the disclosers' digest that differs from this miner's result was not challenged")
+				continue
+			}
+			log.Warn().Msg("challenged the disclosers' digest of a job this miner left silent")
+		}
+		if err := client.ForgetReveal(result.JobID); err != nil {
+			log.Warn().Err(err).Msg("journaled reveal not removed")
+		}
 	}
 }
 

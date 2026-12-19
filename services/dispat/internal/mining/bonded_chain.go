@@ -22,16 +22,19 @@ const (
 	invalidOfferError = "announced bonded offer does not hash to the job's recipe"
 	// A pool check asks for this many seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
-	// Values: the appeal bond, the wallet balance.
-	appealReserveFormat = "a bonded miner keeps the appeal bond of %s in its wallet to answer a false conviction; it holds %s"
+	// Values: the reserve, the bonded jobs it covers, the wallet balance.
+	appealReserveFormat = "a bonded miner keeps an appeal bond per open bonded job in its wallet, %s for %d jobs with this one; it holds %s"
 	// Below this many tickets no override offers or accepts a bonded job.
 	hardPoolTickets = 32
 	// At least 4/5 of the bond outside the parties must be usable as tickets.
 	usableShareNumerator   = 4
 	usableShareDenominator = 5
 	maximumWalletShare     = 10
-	// Values: seat-equivalents, the largest wallet's, the seat lock.
-	shallowPoolFormat = "the juror pool holds %d seat-equivalents outside the job's parties, the largest wallet %d, at a %s seat lock: a bonded job needs 64 holding 4/5 of the bond and none above a tenth (allowShallowPool takes the risk down to 32)"
+	// Values: seat-equivalents, the largest wallet's, the seat lock, voted and seated seats of past juries.
+	shallowPoolFormat = "the juror pool holds %d seat-equivalents outside the job's parties, the largest wallet %d, at a %s seat lock, and past juries voted %d of %d seats: a bonded job needs 64 holding 4/5 of the bond, none above a tenth and 9/10 of seats voting (allowShallowPool takes the risk down to 32)"
+	// Past juries must have voted at least this share of their seats.
+	turnoutNumerator   = 9
+	turnoutDenominator = 10
 )
 
 // announcedOffer decodes an announced offer and accepts it only when it hashes to the job's recipe.
@@ -94,7 +97,7 @@ func (market *marketplace) Advance(ctx context.Context, id string) (string, erro
 			return "escalate", nil
 		}
 		return "", nil
-	case jobStatusChallengeable:
+	case jobStatusChallengeable, jobStatusSilenced:
 		end, err := market.client.ChallengeEnd(ctx, hash)
 		if err != nil || now < end {
 			return "", err
@@ -205,13 +208,24 @@ func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, allowS
 		total += tickets.Uint64()
 		largest = max(largest, tickets.Uint64())
 	}
+	turnout, err := market.client.Turnout(ctx)
+	if err != nil {
+		return err
+	}
+	var seats, voted int
+	for _, round := range turnout {
+		seats, voted = seats+round.Seats, voted+round.Voted
+	}
+	isTurnedOut := seats == 0 || voted*turnoutDenominator >= seats*turnoutNumerator
 	reachable := new(big.Int).Div(bonded, lock)
 	isUsable := new(big.Int).Mul(new(big.Int).SetUint64(total), big.NewInt(usableShareDenominator)).Cmp(new(big.Int).Mul(reachable, big.NewInt(usableShareNumerator))) >= 0
-	if total >= minimumPoolTickets && isUsable && largest*maximumWalletShare <= total {
-		log.Debug().Uint64("tickets", total).Msg("juror pool deep enough; its online share in past cases is assumed, not measured")
+	if total >= minimumPoolTickets && isUsable && largest*maximumWalletShare <= total && isTurnedOut {
+		if seats == 0 {
+			log.Warn().Uint64("tickets", total).Msg("no jury has sat yet: the pool's online share is assumed, not measured")
+		}
 		return nil
 	}
-	err = fmt.Errorf(shallowPoolFormat, total, largest, sonic.FormatAmount(lock))
+	err = fmt.Errorf(shallowPoolFormat, total, largest, sonic.FormatAmount(lock), voted, seats)
 	if !allowShallow || total < hardPoolTickets {
 		return err
 	}
@@ -219,16 +233,32 @@ func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, allowS
 	return nil
 }
 
-// checkAppealReserve refuses a bonded job unless the miner's wallet holds the appeal bond (11 juror fees), so it can
-// appeal a false conviction within the day the appeal window lasts.
+// checkAppealReserve refuses a bonded job unless the miner's wallet holds an appeal bond (11 juror fees) for it and
+// for every bonded job it still holds stake in, so it can appeal a false conviction or challenge a wrong discloser in
+// each of them within the window.
 func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.Int) error {
 	balance, err := market.client.Balance(ctx)
 	if err != nil {
 		return err
 	}
-	reserve := new(big.Int).Mul(new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize)), big.NewInt(appealSize))
+	reserve := appealBond(gross)
+	records, err := market.BondedRecords()
+	if err != nil {
+		return err
+	}
+	for id := range records {
+		job, err := market.client.Job(ctx, id)
+		if err != nil {
+			continue
+		}
+		reserve.Add(reserve, appealBond(job.RewardWei))
+	}
 	if balance.Cmp(reserve) < 0 {
-		return fmt.Errorf(appealReserveFormat, sonic.FormatAmount(reserve), sonic.FormatAmount(balance))
+		return fmt.Errorf(appealReserveFormat, sonic.FormatAmount(reserve), len(records)+1, sonic.FormatAmount(balance))
 	}
 	return nil
+}
+
+func appealBond(gross *big.Int) *big.Int {
+	return new(big.Int).Mul(new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize)), big.NewInt(appealSize))
 }

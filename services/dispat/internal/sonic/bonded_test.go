@@ -129,6 +129,15 @@ func TestBondedEventsSkipOtherEvents(t *testing.T) {
 	cases, err := c.SeededCases(ctx, 1, head)
 	require.NoError(t, err)
 	require.Empty(t, cases)
+	turnout, err := c.Turnout(ctx)
+	require.NoError(t, err)
+	require.Empty(t, turnout, "no jury has sat")
+	pool, err := c.JurorPool(ctx)
+	require.NoError(t, err)
+	require.Empty(t, pool)
+	again, err := c.Turnout(ctx)
+	require.NoError(t, err)
+	require.Empty(t, again, "the cursor resumes")
 }
 
 func TestTicketKeysMatchTheJurysEncoding(t *testing.T) {

@@ -11,7 +11,7 @@ for name in Marketplace Escrow Reputation Stake Jury; do
         Escrow) methods='COMMISSION_BPS fund contributions credits withdraw refund isFunded' ;;
         Reputation) methods='minerHistory clientScore clientHistory clientActivity' ;;
         Stake) methods='UNBONDING_SECONDS MINIMUM_JUROR_BOND deposit requestWithdraw withdraw setJurorBond free locked unbonding unbondingAt credits jurorBond seatLocked bondBefore totalBonded JurorBonded' ;;
-        Jury) methods='JURY_SIZE APPEAL_SIZE JUROR_LOCK_MULTIPLE NO_INPUTS draw ticketKey claimSeat seatJury commitVote voteCommitment revealVote rule appeal close verdict getCase getRound getSeats SeedDrawn' ;;
+        Jury) methods='JURY_SIZE APPEAL_SIZE JUROR_LOCK_MULTIPLE NO_INPUTS draw ticketKey claimSeat seatJury commitVote voteCommitment revealVote rule appeal close verdict getCase getRound getSeats SeedDrawn JurorDrawn VoteRevealed' ;;
     esac
     path="$artifacts/Dispat$name.sol/Dispat$name.json"
     node -e '

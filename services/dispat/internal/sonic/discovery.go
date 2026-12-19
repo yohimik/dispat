@@ -51,7 +51,7 @@ func (c *Client) Job(ctx context.Context, id string) (Job, error) {
 	if err != nil {
 		return Job{}, err
 	}
-	states := [...]string{"missing", "open", "accepted", "cancelled", "expired", "challengeable", "disputed"}
+	states := [...]string{"missing", "open", "accepted", "cancelled", "expired", "challengeable", "disputed", "silenced"}
 	if entry.Status == 0 || int(entry.Status) >= len(states) {
 		return Job{}, ErrUnknownJob
 	}

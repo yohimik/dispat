@@ -388,7 +388,7 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 		return false, err
 	}
 	ctx = sonic.WithBudget(ctx, job.Run, market.rewardBudget)
-	if job.Status == jobStatusChallengeable || job.Status == jobStatusDisputed {
+	if job.Status == jobStatusChallengeable || job.Status == jobStatusDisputed || job.Status == jobStatusSilenced {
 		// Anyone may move a bonded job on; the escrow is final only once it leaves these states.
 		_, err := market.Advance(ctx, id)
 		return false, err
@@ -471,6 +471,10 @@ func (market *marketplace) resumeReveal(ctx context.Context, wallet string, resu
 	assignment, err := market.client.Assignment(ctx, result.JobID, wallet)
 	if err != nil {
 		return err
+	}
+	if job.Status == jobStatusSilenced {
+		// The duty loop may still challenge the disclosers' digest with this record.
+		return nil
 	}
 	if job.Status != jobStatusOpen || sonic.AssignmentPhase(assignment.Phase) != sonic.PhaseCommitted {
 		return market.client.ForgetReveal(result.JobID)
