@@ -30,7 +30,9 @@ const (
 	dockerBuildMissingEnvError = "Docker build refers to unavailable variable %q"
 	dockerCommitError          = "cannot resolve the commit for the Docker build: %w"
 	dockerBuildArgError        = "Docker build argument or context name is invalid"
-	dockerBuilderErrorFormat   = "cannot create the shared Buildx builder %s: %w"
+	// %v on purpose: a failed builder is no exit status of the build, and a
+	// wrapped *exec.ExitError would make `dispat exec` exit with it silently.
+	dockerBuilderErrorFormat = "cannot create the shared Buildx builder %s: %v"
 	// One BuildKit image digest gives one builder name: 12 hexadecimal
 	// characters keep names short and distinct for any realistic set of pins.
 	dockerSharedBuilderPrefix      = "dispat-buildkit-"

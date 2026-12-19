@@ -53,7 +53,7 @@ case "$1" in
       if [ "$4" = --raw ]; then echo "$MANIFEST_INDEX"; else echo "$DIGEST"; fi
       ;;
     inspect) test -e "$CALLS.builder" ;;
-    create) touch "$CALLS.builder" ;;
+    create) [ -z "${CREATE_EXIT:-}" ] || exit "$CREATE_EXIT"; touch "$CALLS.builder" ;;
     build|rm) exit 0 ;;
     *) exit 83 ;;
    esac
@@ -487,6 +487,10 @@ func TestExecDockerBuildxTranslatesEveryBuildSetting(t *testing.T) {
 	fromGit := r.CommandEnv(append(env, "GITHUB_SHA="), bundle...)
 	require.Equal(t, 0, fromGit.Code, fromGit.Stdout+fromGit.Stderr)
 	require.Contains(t, readDockerCalls(t, r), "--build-arg TEST_COMMIT="+strings.TrimSpace(r.Git("rev-parse", "HEAD")))
+	require.NoError(t, os.Remove(r.Path("calls.builder")))
+	noBuilder := r.CommandEnv(append(env, "CREATE_EXIT=7"), bundle...)
+	require.Equal(t, 1, noBuilder.Code, "a builder that cannot be created is no exit status of the build")
+	require.Contains(t, noBuilder.Stdout+noBuilder.Stderr, "cannot create the shared Buildx builder dispat-buildkit-"+strings.Repeat("c", 12))
 	r.WriteConfig(strings.Replace(readFileText(t, r.Path("dispat.json")), `"bundle":"dispat:build"`, `"bundle":"echo not a build"`, 1))
 	wrong := r.CommandEnv(hostEnv, bundle...)
 	require.Equal(t, 1, wrong.Code)
