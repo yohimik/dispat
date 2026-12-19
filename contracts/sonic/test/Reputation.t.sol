@@ -57,6 +57,26 @@ contract ReputationTest {
         reputation.clientTimeout(JOB, address(0));
     }
 
+    function testEveryOutcomeRejectsMissingIdentity() public {
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.success(bytes32(0), CLIENT, MINER);
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.success(TASK, address(0), MINER);
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.timeout(JOB, address(0), MINER);
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.clientTimeout(bytes32(0), CLIENT);
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.funded(bytes32(0), CLIENT);
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.funded(JOB, address(0));
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.cancelled(bytes32(0), CLIENT);
+        vm.expectRevert(Reputation.InvalidOutcome.selector);
+        reputation.cancelled(JOB, address(0));
+        require(reputation.minerScore(MINER) == 0 && reputation.clientScore(CLIENT) == 0);
+    }
+
     function testFirstUnpaidTaskQualifiesMinerAndKeepsRolesSeparate() public {
         require(reputation.minerScore(MINER) == 0 && reputation.clientScore(CLIENT) == 0);
         reputation.success(TASK, CLIENT, MINER);

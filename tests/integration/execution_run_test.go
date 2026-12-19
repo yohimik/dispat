@@ -232,13 +232,20 @@ func TestExecutionRunSweepWithoutLinksIsLocalAndLockless(t *testing.T) {
 		}
 		assert.Zero(t, fault.Matches(), "and pushes no lock")
 		assert.Empty(t, executionWorkerRefs(t, rig.origin), "and writes nothing to the remote")
+		events := executionEvents(res)
+		if execution != nil {
+			require.NotEmpty(t, events)
+			require.Equal(t, "warn", events[0].Str("level"))
+			require.Equal(t, "Unitless execution limits are deprecated. Add time or byte units such as 60s and 4GB.", events[0].Str("message"))
+			events = events[1:]
+		}
 		var sequence []string
-		for _, event := range executionEvents(res) {
+		for _, event := range events {
 			sequence = append(sequence, event.Str("message")+" "+event.Package()+" "+event.Str("stage"))
 		}
 		sequences = append(sequences, sequence)
 	}
-	assert.Equal(t, sequences[0], sequences[1], "an execution object with no link changes no line of a sweep")
+	assert.Equal(t, sequences[0], sequences[1], "the legacy warning leaves every sweep event unchanged")
 }
 
 // TestExecutionRunWorkerFlagNamesAMachineTheFileDoesNot: a pipeline names the
