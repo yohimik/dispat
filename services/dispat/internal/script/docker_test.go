@@ -520,3 +520,13 @@ func TestSharedBuilderIsCreatedOnceAndToleratesAnotherCreator(t *testing.T) {
 	require.Equal(t, 2, strings.Count(calls(), "buildx create"))
 	require.Equal(t, "dispat-buildkit-", dockerBuilderName("image:tag"))
 }
+
+func TestDockerImageRuntimeRefusesAWindowsHostBeforeDocker(t *testing.T) {
+	root, calls := recordDocker(t)
+	original := dockerHostOS
+	dockerHostOS = windowsHostOS
+	t.Cleanup(func() { dockerHostOS = original })
+	runner := NewDockerRuntime(root, models.Runtime{Image: imagePin}, nil, zerolog.Nop())
+	require.ErrorContains(t, runner.Run(t.Context(), root, "true", nil, nil, nil), "run dispat in WSL")
+	require.NotContains(t, calls(), "run --rm")
+}

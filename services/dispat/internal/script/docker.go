@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,8 @@ const (
 	dockerOutputError       = "DISPAT_OUTPUT must name a regular Dispat output file"
 	dockerPathError         = "Docker runtime path must stay inside the repository root"
 	dockerMountError        = "Docker mount paths cannot contain commas, quotes or line breaks"
+	dockerWindowsHostError  = "a Docker image runtime mounts the checkout at its own path inside a Linux container, which a Windows path cannot be: run dispat in WSL or select runtime.type os"
+	windowsHostOS           = "windows"
 	dockerWarning           = "Docker image uses a mutable tag, run dispat compute docker --write to pin it"
 	dockerRuntimeDebug      = "resolved Docker runtime"
 	dockerFinishedTrace     = "Docker command finished"
@@ -51,6 +54,9 @@ const (
 	dockerImageKey          = "image"
 	dockerDurationKey       = "duration"
 )
+
+// dockerHostOS is a variable so a test on any host can take the Windows path.
+var dockerHostOS = runtime.GOOS
 
 var dockerDigestPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 var dockerEnvPattern = regexp.MustCompile("^[A-Za-z_][A-Za-z_0-9]*$")
@@ -237,6 +243,9 @@ func dockerMount(path string) (string, error) {
 }
 
 func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command string) (result error) {
+	if dockerHostOS == windowsHostOS {
+		return errors.New(dockerWindowsHostError)
+	}
 	root, err := filepath.Abs(r.root)
 	if err != nil {
 		return err

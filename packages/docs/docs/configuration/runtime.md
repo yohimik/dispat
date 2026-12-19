@@ -51,6 +51,10 @@ container. Install tools in the image if they need to survive across commands. T
 configured shell and any executable your scripts call, including `dispat` for nested commands.
 Docker needs access to the repository directory and to the temporary output file for commands that export
 [script outputs](./scripts.md).
+Because the checkout keeps its host path inside a Linux container, an image runtime needs a Linux or macOS
+host. On Windows, dispat refuses such a command before starting Docker: run dispat inside WSL or select
+`type: os`. A [Buildx target](#building-a-dockerfile-target) sends the checkout as its build context
+instead of mounting it, so this refusal does not apply to it.
 
 Declare the environment your command needs. Docker commands receive the values dispat passes to the
 runner, byte for byte, including multi-line values such as `DISPAT_FEATURES`. The host's entire
