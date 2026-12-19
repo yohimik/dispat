@@ -443,8 +443,9 @@ checkout and signs a preparation event. It does so as soon as the task is ready,
 admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task waits for an
 unfinished first-node-only step that it does not precede only when that step can write a folder the task's inputs
 are compared over: its package's folder, the folders of the providers its build reads and of its version group, and
-the `commit.include` paths, each less the folders of other packages inside it. dispat takes a version, sign, publish
-or record step to write its own package's folder
+the `commit.include` paths, less the folders inside them of packages its input check does not compare (below). An
+include that is such a package's folder reads nothing, so `include: [packages]` holds no task back for a step that
+writes only another package's folder. dispat takes a version, sign, publish or record step to write its own package's folder
 and nothing else; a lock-file step, a `beforeAll` hook and any other stage placed on the orchestrator may write
 anywhere and hold back every task that does not precede them. In a release, a package's build is therefore prepared
 while other packages are still being versioned, published and recorded.
@@ -589,6 +590,16 @@ announce stage or another later step writes into its folder stops nothing; a wri
 command is reported by the check after that command instead. Nor is a package that failed or was skipped, which has
 nothing left to publish: a file its failing hook left in its folder stops nothing either, while a consumer that still
 publishes checks that folder as one of its own inputs.
+
+A package's input check compares the folders of the packages it reads: its own, those of the providers its build reads
+and of its version group. It also compares the shared files its build read, the [`commit.include`](./configuration/records.md#commit)
+paths among them. Every changed file belongs to the package with the deepest folder that holds it, so a package nested
+inside another's folder owns its files, and the file is compared only where the check reads that package. A file that
+no package folder holds, such as a workspace lock file at the root, is compared for every package. So is a file an
+include names, by itself or by a folder of it, deeper than the folder of the package that holds it: an include of
+`package-lock.json` keeps that file compared where the root package is not read. A pattern include counts as naming
+the root. So `include: [packages]` or `include: ["."]` withholds no package for another package's record or version
+edit.
 
 A publish command may write files into its own package's folder, such as a temporary file it removes again or a file
 it leaves behind. The orchestrator knows what the command did from its window: the checkout as the command's input check
