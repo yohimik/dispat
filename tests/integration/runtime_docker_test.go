@@ -390,3 +390,112 @@ func TestRunDockerCarriesMultilineReleaseNotesExactly(t *testing.T) {
 	require.Contains(t, refused.Stdout+refused.Stderr, "HTTPS_PROXY")
 	require.Contains(t, refused.Stdout+refused.Stderr, "Docker client")
 }
+
+func TestExecDockerResolvesMutableTagsAndRefusesBadDigests(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	r.WriteConfig(`{"runtime":{"type":"docker","image":"registry.example:5000/team/node:24"},"scripts":{"verify":"true"},"spaces":{"libs":{"path":"packages"}}}`)
+	resolved := r.CommandEnv(env, "exec", "verify", "--in", "pkg:api")
+	require.Equal(t, 0, resolved.Code, resolved.Stdout+resolved.Stderr)
+	require.Contains(t, resolved.Stdout+resolved.Stderr, "mutable tag")
+	calls := readDockerCalls(t, r)
+	require.Contains(t, calls, "buildx imagetools inspect --format {{.Manifest.Digest}} registry.example:5000/team/node:24")
+	require.Contains(t, calls, "registry.example:5000/team/node@sha256:"+strings.Repeat("a", 64))
+	badDigest := r.CommandEnv(append(env, "DIGEST=sha256:short"), "exec", "verify", "--in", "pkg:api")
+	require.Equal(t, 1, badDigest.Code)
+	require.Contains(t, badDigest.Stdout+badDigest.Stderr, "registry did not return a valid Docker manifest SHA-256 digest")
+	r.WriteFile("bin/docker", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CALLS\"\ncase \"$1\" in version) exit 0 ;; esac\nexit 9\n")
+	unreachable := r.CommandEnv(env, "exec", "verify", "--in", "pkg:api")
+	require.Equal(t, 1, unreachable.Code)
+	require.Contains(t, unreachable.Stdout+unreachable.Stderr, "cannot resolve Docker image manifest")
+	require.Equal(t, 1, strings.Count(readDockerCalls(t, r), "run --rm"))
+}
+
+func TestRunDockerRefusesVariablesDockerCannotCarryAndPassesLongOnes(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	long := strings.Repeat("l", 40000)
+	write := func(variables string) {
+		r.WriteConfig(fmt.Sprintf(`{"runtime":{"type":"docker","image":"node:24@sha256:%s"},"scripts":{"verify":"true"},"env":{%s},"spaces":{"libs":{"path":"packages"}}}`, strings.Repeat("a", 64), variables))
+	}
+	write(`"LONG_VALUE":"` + long + `"`)
+	r.Commit("feat(api,app): introduce packages")
+	dump := filepath.Join(t.TempDir(), "dump")
+	passed := r.CommandEnv(append(env, "ENV_DUMP="+dump), "run", "verify", "--since", "all", "--package", "api")
+	require.Equal(t, 0, passed.Code, passed.Stdout+passed.Stderr)
+	require.Equal(t, long, readContainerEnvironment(t, dump)["LONG_VALUE"])
+	require.Contains(t, readDockerCalls(t, r), "--env LONG_VALUE ")
+	for variables, message := range map[string]string{
+		`"BAD-NAME":"x"`: `BAD-NAME\" is not a portable environment name`,
+		`"HUGE_VALUE":"` + strings.Repeat("h", 140000) + `"`: "HUGE_VALUE needs 140012 bytes, more than the 131072 bytes",
+	} {
+		write(variables)
+		refused := r.CommandEnv(env, "run", "verify", "--since", "all", "--package", "api")
+		require.Equal(t, 1, refused.Code, refused.Stdout+refused.Stderr)
+		require.Contains(t, refused.Stdout+refused.Stderr, message)
+	}
+}
+
+func TestExecDockerBuildxTranslatesEveryBuildSetting(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	build := func(settings string) {
+		r.WriteConfig(fmt.Sprintf(`{"runtimes":{"scripts":{"bundle":{"build":{"image":"moby/buildkit:stable@sha256:%s",%s}}}},"scripts":{"bundle":"dispat:build","plain":"echo no"},"spaces":{"libs":{"path":"packages"}}}`, strings.Repeat("c", 64), settings))
+	}
+	build(`"context":".","dockerfile":"build/Dockerfile","target":"export-$DISPAT_PACKAGE",
+	  "args":{"FROM_TASK":"$DISPAT_PACKAGE","FROM_HOST":"$FROM_HOST","LITERAL":"fixed"},
+	  "contexts":{"assets":"assets"},"secrets":{"token":"BUILD_TOKEN","absent":"ABSENT_TOKEN"},
+	  "platforms":["linux/amd64","linux/arm64"],
+	  "cacheFrom":["type=gha,scope=bundle-$DISPAT_PACKAGE","type=local,src=cache/in","type=registry,ref=registry.example/team/cache:bundle"],
+	  "cacheTo":["type=gha,scope=bundle-$DISPAT_PACKAGE,mode=max","type=local,dest=cache/out,mode=min"],
+	  "output":{"type":"local","destination":"dist"}`)
+	r.WriteFile("packages/api/build/Dockerfile", "FROM scratch\n")
+	r.Commit("feat(api,app): introduce packages")
+	hostEnv := append(env, "FROM_HOST=host-value", "BUILD_TOKEN=build-secret", "GITHUB_ACTIONS=true", "GITHUB_SHA=feedface")
+	bundle := []string{"exec", "bundle", "--for", "pkg:api", "--script-from", "root", "--in", "pkg:api", "--env", "dispat"}
+	result := r.CommandEnv(hostEnv, bundle...)
+	require.Equal(t, 0, result.Code, result.Stdout+result.Stderr)
+	calls := readDockerCalls(t, r)
+	api := r.Path("packages/api")
+	for _, argument := range []string{
+		"buildx build --builder dispat-buildkit-" + strings.Repeat("c", 12) + " --file " + api + "/build/Dockerfile --target export-api",
+		"--platform linux/amd64,linux/arm64",
+		"--build-arg FROM_HOST --build-arg FROM_TASK=api --build-arg LITERAL=fixed",
+		"--build-context assets=" + api + "/assets",
+		"--secret id=token,env=BUILD_TOKEN",
+		"--cache-from type=gha,scope=bundle-api --cache-from type=local,src=" + api + "/cache/in --cache-from type=registry,ref=registry.example/team/cache:bundle",
+		"--cache-to type=gha,scope=bundle-api,mode=max --cache-to type=local,dest=" + api + "/cache/out,mode=min",
+		"--output type=local,dest=" + api + "/dist " + api,
+	} {
+		require.Contains(t, calls, argument)
+	}
+	require.NotContains(t, calls, "build-secret")
+	require.NotContains(t, calls, "ABSENT_TOKEN")
+	local := r.CommandEnv(append(env, "FROM_HOST=host-value"), bundle...)
+	require.Equal(t, 0, local.Code, local.Stdout+local.Stderr)
+	require.Equal(t, 1, strings.Count(readDockerCalls(t, r), "type=gha,scope=bundle-api,mode=max"), "GitHub Actions caches are skipped elsewhere")
+	for settings, message := range map[string]string{
+		`"cacheTo":["type=local,dest=../../outside"]`:        "invalid Docker cache",
+		`"cacheFrom":["type=registry,ref=user:pw@x/y"]`:      "invalid Docker cache",
+		`"args":{"MISSING":"$NOT_DECLARED"}`:                 `Docker build refers to unavailable variable \"NOT_DECLARED\"`,
+		`"output":{"type":"local","destination":"../../.."}`: "repository root",
+		`"secrets":{"bad id":"BUILD_TOKEN"}`:                 "Docker build secrets require a simple ID",
+	} {
+		build(settings)
+		refused := r.CommandEnv(hostEnv, bundle...)
+		require.Equal(t, 1, refused.Code, settings)
+		require.Contains(t, refused.Stdout+refused.Stderr, message, settings)
+	}
+	build(`"target":"x","args":{"TEST_COMMIT":"$TEST_COMMIT"}`)
+	fromGit := r.CommandEnv(append(env, "GITHUB_SHA="), bundle...)
+	require.Equal(t, 0, fromGit.Code, fromGit.Stdout+fromGit.Stderr)
+	require.Contains(t, readDockerCalls(t, r), "--build-arg TEST_COMMIT="+strings.TrimSpace(r.Git("rev-parse", "HEAD")))
+	r.WriteConfig(strings.Replace(readFileText(t, r.Path("dispat.json")), `"bundle":"dispat:build"`, `"bundle":"echo not a build"`, 1))
+	wrong := r.CommandEnv(hostEnv, bundle...)
+	require.Equal(t, 1, wrong.Code)
+	require.Contains(t, wrong.Stdout+wrong.Stderr, "runtime.build requires dispat:build as the script command")
+}
+
+func readFileText(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(data)
+}
