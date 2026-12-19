@@ -32,6 +32,8 @@ import (
 // File mirrors the configuration at the monorepo root. The file extension
 // decides the format (yaml, json, toml, ...).
 type File struct {
+	HasLegacyLimits bool         `json:"-"`
+	Miner           *MinerConfig `json:"miner,omitempty"`
 	// Polyrepo makes configured packages repository-aware. In central mode the
 	// paths still start at the control repository, but every package belongs to
 	// the initialized Git repository containing it.
@@ -157,7 +159,10 @@ type File struct {
 	// pair. It is how an operator keeps work that must not leave this machine
 	// on it, a build that signs its artefact above all. Overridable per
 	// space and per package, where the nearest statement wins whole.
-	RunOnly *RunOnly `json:"runOnly,omitempty"`
+	RunOnly  *RunOnly  `json:"runOnly,omitempty"`
+	Runtime  *Runtime  `json:"runtime,omitempty"`
+	Runtimes *Runtimes `json:"runtimes,omitempty"`
+	Mining   *Mining   `json:"mining,omitempty"`
 
 	// The repository-wide defaults for the space-shaped keys. Each is the
 	// bottom of the same ladder a package's configuration is folded through —
@@ -954,7 +959,10 @@ type SpaceConfig struct {
 	BuildPlatforms []string `json:"buildPlatforms,omitempty"`
 	// RunOnly replaces the inherited placement for this level; see
 	// File.RunOnly.
-	RunOnly *RunOnly `json:"runOnly,omitempty"`
+	RunOnly  *RunOnly  `json:"runOnly,omitempty"`
+	Runtime  *Runtime  `json:"runtime,omitempty"`
+	Runtimes *Runtimes `json:"runtimes,omitempty"`
+	Mining   *Mining   `json:"mining,omitempty"`
 	// Versioning selects how versions relate across the space's packages:
 	// "independent" (default) or one of the shared modes. See the Versioning*
 	// constants.
@@ -1066,6 +1074,9 @@ type SpaceFile struct {
 	BuildOutputs   []string           `json:"buildOutputs,omitempty"`
 	BuildPlatforms []string           `json:"buildPlatforms,omitempty"`
 	RunOnly        *RunOnly           `json:"runOnly,omitempty"`
+	Runtime        *Runtime           `json:"runtime,omitempty"`
+	Runtimes       *Runtimes          `json:"runtimes,omitempty"`
+	Mining         *Mining            `json:"mining,omitempty"`
 	Versioning     string             `json:"versioning,omitempty"`
 	VersionGroup   string             `json:"versionGroup,omitempty"`
 	Scripts        map[string]Script  `json:"scripts,omitempty"`
@@ -1195,7 +1206,10 @@ type PackageConfig struct {
 	// RunOnly replaces the inherited placement for this level; see
 	// File.RunOnly. It is the narrowest place to pin one package's build to
 	// the machine that may run it.
-	RunOnly *RunOnly `json:"runOnly,omitempty"`
+	RunOnly  *RunOnly  `json:"runOnly,omitempty"`
+	Runtime  *Runtime  `json:"runtime,omitempty"`
+	Runtimes *Runtimes `json:"runtimes,omitempty"`
+	Mining   *Mining   `json:"mining,omitempty"`
 	// Versioning overrides how the package relates to its space's shared
 	// version — most usefully "independent", opting one package out of a
 	// fixed space. Mutually exclusive with naming a declared versionGroup,

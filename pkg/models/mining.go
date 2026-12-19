@@ -1,0 +1,162 @@
+package models
+
+import (
+	"fmt"
+	"math/big"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	sonicDecimals      = 18
+	invalidSonicAmount = "expected a nonnegative amount in S with at most 18 fractional digits"
+	invalidDuration    = "expected a positive whole number of seconds with a duration unit, got %q"
+)
+
+var sonicAmountPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,18})? S$`)
+
+func ParseSonicAmount(amount string) (*big.Int, error) {
+	if len(amount) > 82 || !sonicAmountPattern.MatchString(amount) {
+		return nil, fmt.Errorf(invalidSonicAmount)
+	}
+	whole, part, _ := strings.Cut(strings.TrimSuffix(amount, " S"), ".")
+	value, ok := new(big.Int).SetString(whole+part+strings.Repeat("0", sonicDecimals-len(part)), 10)
+	if !ok || value.BitLen() > 256 {
+		return nil, fmt.Errorf(invalidSonicAmount)
+	}
+	return value, nil
+}
+
+func ParseTaskDuration(value string) (time.Duration, error) {
+	duration, err := time.ParseDuration(value)
+	if err != nil || duration <= 0 || duration%time.Second != 0 {
+		return 0, fmt.Errorf(invalidDuration, value)
+	}
+	return duration, nil
+}
+
+type SonicConfig struct {
+	ChainID     uint64 `json:"chainId,omitempty"`
+	RPCEnv      string `json:"rpcEnv,omitempty"`
+	SignerEnv   string `json:"signerEnv,omitempty"`
+	Marketplace string `json:"marketplace,omitempty"`
+}
+
+type RewardConfig struct {
+	PerTask           string `json:"perTask,omitempty"`
+	MaximumPerRun     string `json:"maximumPerRun,omitempty"`
+	MaximumGasPerRun  string `json:"maximumGasPerRun,omitempty"`
+	MaximumCommission string `json:"maximumCommission,omitempty"`
+}
+
+type MarketplaceConfig struct {
+	IdentityKeyEnv   string               `json:"identityKeyEnv,omitempty"`
+	ResultVisibility string               `json:"resultVisibility,omitempty"`
+	MinerKeys        map[string]string    `json:"minerKeys,omitempty"`
+	ResultRepository string               `json:"resultRepository,omitempty"`
+	Enabled          bool                 `json:"enabled,omitempty"`
+	Visibility       string               `json:"visibility,omitempty"`
+	Releases         bool                 `json:"releases,omitempty"`
+	Tasks            bool                 `json:"tasks,omitempty"`
+	Participate      *bool                `json:"participate,omitempty"`
+	MinReputation    *int                 `json:"minReputation,omitempty"`
+	Scheduling       *Scheduling          `json:"scheduling,omitempty"`
+	Verification     *Verification        `json:"verification,omitempty"`
+	Rewards          *RewardConfig        `json:"rewards,omitempty"`
+	Sonic            *SonicConfig         `json:"sonic,omitempty"`
+	Pools            map[string]MinerPool `json:"pools,omitempty"`
+}
+
+type MinerPool struct {
+	Visibility           string   `json:"visibility,omitempty"`
+	MinReputation        *int     `json:"minReputation,omitempty"`
+	Platforms            []string `json:"platforms,omitempty"`
+	MinimumCPU           string   `json:"minimumCPU,omitempty"`
+	MinimumMemory        string   `json:"minimumMemory,omitempty"`
+	MinimumCompletedJobs int      `json:"minimumCompletedJobs,omitempty"`
+	AllowedMiners        []string `json:"allowedMiners,omitempty"`
+}
+
+type Scheduling struct {
+	Strategy                 string `json:"strategy,omitempty"`
+	MaxConcurrentMiners      int    `json:"maxConcurrentMiners,omitempty"`
+	MaxConcurrentAssignments int    `json:"maxConcurrentAssignments,omitempty"`
+	Fallback                 string `json:"fallback,omitempty"`
+}
+
+type Verification struct {
+	Mode            string `json:"mode,omitempty"`
+	RequiredMatches int    `json:"requiredMatches,omitempty"`
+	MaximumMiners   int    `json:"maximumMiners,omitempty"`
+}
+
+type Mining struct {
+	Enabled       *bool             `json:"enabled,omitempty"`
+	Placement     string            `json:"placement,omitempty"`
+	Pool          string            `json:"pool,omitempty"`
+	Miners        []string          `json:"miners,omitempty"`
+	Reward        string            `json:"reward,omitempty"`
+	Timeout       string            `json:"timeout,omitempty"`
+	MinReputation *int              `json:"minReputation,omitempty"`
+	Verification  string            `json:"verification,omitempty"`
+	Shards        *Shards           `json:"shards,omitempty"`
+	Stages        map[string]Mining `json:"stages,omitempty"`
+	Scripts       map[string]Mining `json:"scripts,omitempty"`
+}
+
+type Shards struct {
+	Count int `json:"count,omitempty"`
+}
+
+type MinerConfig struct {
+	Name           string             `json:"name,omitempty"`
+	IdentityKeyEnv string             `json:"identityKeyEnv,omitempty"`
+	SignerEnv      string             `json:"signerEnv,omitempty"`
+	PayoutWallet   string             `json:"payoutWallet,omitempty"`
+	Sonic          *SonicConfig       `json:"sonic,omitempty"`
+	Repositories   *MinerRepositories `json:"repositories,omitempty"`
+	Concurrency    int                `json:"concurrency,omitempty"`
+	MaxTryDuration string             `json:"maxTryDuration,omitempty"`
+	Resources      *MinerResources    `json:"resources,omitempty"`
+	Isolation      *MinerIsolation    `json:"isolation,omitempty"`
+	Economics      *MinerEconomics    `json:"economics,omitempty"`
+}
+
+type MinerRepositories struct {
+	AllowPublic bool              `json:"allowPublic,omitempty"`
+	Include     []MinerRepository `json:"include,omitempty"`
+}
+
+type MinerRepository struct {
+	ProjectKey       string `json:"projectKey,omitempty"`
+	URL              string `json:"url,omitempty"`
+	ResultRepository string `json:"resultRepository,omitempty"`
+	AllowUnpaid      *bool  `json:"allowUnpaid,omitempty"`
+	MinimumReward    string `json:"minimumReward,omitempty"`
+	MaxTryDuration   string `json:"maxTryDuration,omitempty"`
+}
+
+type MinerResources struct {
+	CPU     string `json:"cpu,omitempty"`
+	Memory  string `json:"memory,omitempty"`
+	Storage string `json:"storage,omitempty"`
+}
+
+type MinerIsolation struct {
+	Runtime string `json:"runtime,omitempty"`
+	Network string `json:"network,omitempty"`
+	CPU     string `json:"cpu,omitempty"`
+	Memory  string `json:"memory,omitempty"`
+}
+
+type MinerEconomics struct {
+	StandardRewardFrom       string `json:"standardRewardFrom,omitempty"`
+	MediumRewardFrom         string `json:"mediumRewardFrom,omitempty"`
+	HighRewardFrom           string `json:"highRewardFrom,omitempty"`
+	MinimumReward            string `json:"minimumReward,omitempty"`
+	MinimumRewardPerHour     string `json:"minimumRewardPerHour,omitempty"`
+	MaximumGasPerAttempt     string `json:"maximumGasPerAttempt,omitempty"`
+	MinimumProjectReputation *int   `json:"minimumProjectReputation,omitempty"`
+	AllowUnpaid              bool   `json:"allowUnpaid,omitempty"`
+}

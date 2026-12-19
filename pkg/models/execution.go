@@ -90,6 +90,7 @@ const (
 // makes distributed execution an addition rather than a new code path every
 // existing repository travels.
 type ExecutionConfig struct {
+	Decentralized *MarketplaceConfig `json:"decentralized,omitempty"`
 	// MaxAttempts bounds total accepted pickups of a delegated
 	// task. Stating more than one asserts that a settled failed command and its
 	// hooks can safely be repeated. Contact-loss retry additionally requires
