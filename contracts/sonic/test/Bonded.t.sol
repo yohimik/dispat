@@ -264,7 +264,8 @@ contract BondedTest {
         require(stake.credits(CHALLENGER) == 0, "the false challenger loses its bond");
         require(stake.free(FIRST) == 100 ether && stake.free(SECOND) == 100 ether, "no slash");
         require(
-            stake.totalBurned() == 4 * market.jurorFee(id), "the bond's rest and the incoherent juror's lock burned"
+            stake.totalBurned() == (1 + jury.JUROR_LOCK_MULTIPLE()) * market.jurorFee(id),
+            "the bond's rest and the incoherent juror's lock burned"
         );
         assertConserved();
     }
@@ -310,7 +311,10 @@ contract BondedTest {
         require(escrow.credits(FIRST) == 3.575 ether && escrow.credits(SECOND) == 2.925 ether, "appeal pays the quorum");
         require(stake.credits(FIRST) == 11 * fee, "the right appellant gets its bond back");
         for (uint256 i; i < 3; ++i) {
-            require(stake.credits(cartel[i]) == 0 && stake.free(cartel[i]) == 10 ether - 3 * fee, "cartel slashed");
+            require(
+                stake.credits(cartel[i]) == 0 && stake.free(cartel[i]) == 10 ether - jury.JUROR_LOCK_MULTIPLE() * fee,
+                "cartel slashed"
+            );
         }
         assertConserved();
     }

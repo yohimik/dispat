@@ -19,7 +19,7 @@ contract DispatJury {
     uint64 public constant APPEAL_SECONDS = 1 days;
     uint64 public constant MAXIMUM_VOTING_SECONDS = 1 days;
     /// @dev A juror risks this multiple of its fee: an incoherent or absent juror loses it.
-    uint256 public constant JUROR_LOCK_MULTIPLE = 3;
+    uint256 public constant JUROR_LOCK_MULTIPLE = 11;
     uint256 private constant BLOCKHASH_HORIZON = 256;
     uint256 private constant CANDIDATES_PER_SEAT = 8;
 
