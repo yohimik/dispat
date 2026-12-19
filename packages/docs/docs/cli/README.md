@@ -44,8 +44,8 @@ dispat [command] [flags]
 | `for [item]...` | Run a shell command for each item, package, space, or group. [Options](./for.md). |
 | `trigger <event>` | Send a `script.<event>` webhook event. [Options](./trigger.md). |
 | `choreographer` | Accept assigned build and validation tasks. [Options](./choreographer.md) and [distributed execution](../distributed-execution.md). |
-| `miner` | Poll configured Git repositories for signed tasks or inspect the miner account. [Prepare a miner](../configuration/mining.md). |
-| `marketplace` | Estimate ranked payouts or inspect Sonic jobs and balances. [Rewards and settlement](../configuration/mining.md). |
+| `miner` | Poll configured Git repositories for signed tasks, inspect the miner account, or manage stake, juror bonds and bonded job steps. [Options](./miner.md). |
+| `marketplace` | Estimate ranked payouts, inspect Sonic jobs and balances, or measure the juror pool and move bonded jobs. [Options](./marketplace.md). |
 
 ### Read and edit files
 

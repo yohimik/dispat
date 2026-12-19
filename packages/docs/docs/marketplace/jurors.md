@@ -38,9 +38,20 @@ machine needs read access to public Git hosts and the image registry. The task i
 Deposit native S into the stake vault, then move part of your free stake into a juror bond. A bond is zero or at least
 1.1 S, and it can never drop below what your claimed seats lock. A change moves stake between free and bonded at once.
 
+```sh
+dispat miner stake deposit '110 S'
+dispat miner juror bond '110 S'
+dispat miner juror status --reward '100 S'
+```
+
+`juror bond` sets the bond to the amount given; it does not add to it. `juror status` shows the tickets the bond buys
+for a job of that reward, your open cases and seats, and the turnout of past juries.
+
 Each job reads your bond as it stood before the block the job was created in, and never more than you bond now. A
 bond you add after a job exists gives you no tickets for it, and a bond you remove takes your tickets away. To take
-stake out, lower the bond, then request a withdrawal of the free stake: it unbonds for 21 days.
+stake out, lower the bond or run `dispat miner juror unbond`, then `dispat miner stake request-withdraw <amount>`: the
+stake unbonds for 21 days, and `dispat miner stake withdraw` pays it out. Fees you earn are credited in the stake vault
+and paid out by the same `stake withdraw`, without waiting.
 
 ## Tickets and seats
 
@@ -81,6 +92,10 @@ escalation it agrees with the verdict, and against an escalation's majority it l
 The vote is committed during the commit window, which lasts the job's timeout plus one hour and at most 25 hours, and
 revealed during the following hour. The duty loop journals the vote and reveals it after a restart. A wallet with
 several seats votes once for all of them.
+
+When the loop could not serve a seat, `dispat miner case claim-seat <jobId>` claims your tickets, `dispat miner case
+vote <jobId> <digest>` or `vote <jobId> no-inputs` commits a vote, and `dispat miner case vote <jobId>` reveals the
+journaled vote after the commit window.
 
 ## What a seat locks, and for how long
 

@@ -52,9 +52,17 @@ first rank, the largest one, and refuses the job otherwise. The contract refuses
 | 100 S, three miners | 26 S, 22.75 S, 16.25 S | 234 S, 204.75 S, 146.25 S |
 | 10 S, two miners | 3.575 S, 2.925 S | 32.175 S, 26.325 S |
 
+```sh
+dispat miner stake deposit '400 S'
+dispat miner stake status
+dispat miner pool --reward '100 S'
+```
+
 A lock returns to your free stake when the job is paid, expires without a result, or a verdict clears you. Stake you
-want to take out goes through unbonding: a withdrawal request moves free stake into unbonding for 21 days, and a later
-request restarts the delay for the whole amount being unbonded. Locked stake cannot be requested until its job ends.
+want to take out goes through unbonding: `dispat miner stake request-withdraw '100 S'` moves free stake into unbonding
+for 21 days, and a later request restarts the delay for the whole amount being unbonded. Locked stake cannot be
+requested until its job ends. After the delay, `dispat miner stake withdraw` pays it out with any credits the vault
+holds for you, such as a returned appeal bond.
 
 ## Keep an appeal bond in the wallet
 
@@ -107,3 +115,9 @@ nothing. If you stayed silent and the digest the others disclosed differs from y
 challenges it inside the window; a conviction returns your part of the shares and leaves you only the fee.
 
 A network failure that keeps you from revealing in time costs the same as staying silent on purpose.
+
+## Inspect and step a job by hand
+
+`dispat miner case status <jobId>` shows a bonded job, its case and the step that is due. `dispat miner case next
+<jobId>` sends that step. The other [case actions](../cli/miner.md#bonded-job-steps) send one named step and refuse,
+with the reason, a step the contract would refuse.

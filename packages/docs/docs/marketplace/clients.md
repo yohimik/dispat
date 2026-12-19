@@ -62,6 +62,9 @@ names the exact source commit, and its commands and image must appear in that co
 must be readable by anyone, because jurors fetch them. Miners you do not know need write access to the result
 repository's `dispat-mining/` branches, so give them a separate result repository rather than the project's.
 
+Before you enable `openMarket`, run `dispat marketplace pool` to see whether the juror pool passes the
+[pool check](#the-pool-check) for `rewards.perTask`.
+
 Configuration loading refuses `openMarket: true` without `visibility: public`, without a `verification` block whose
 `requiredMatches` is 2 or 3 and whose `maximumMiners` equals it, or with a `bonded` value outside its bounds. A
 `bonded` block without `openMarket: true` is refused too.
@@ -79,19 +82,29 @@ and the stake multiple and challenge window bounds above.
 
 ## Budget for challenges
 
-A challenge bonds five juror fees, and the first node charges its challenges to the run budget like rewards. It
-refuses a bonded task unless `rewards.maximumPerRun` covers the task's reward and one challenge bond for each of its
-jobs. A juror fee is 5 % of a job's reward and at least 0.1 S, so a 10 S job needs 12.5 S of budget and a 100 S job
-125 S.
+A challenge bonds five juror fees, and the first node charges its challenges to the run budget like rewards. A juror
+fee is 5 % of a job's reward and at least 0.1 S.
+
+- To post, `rewards.maximumPerRun` must cover the task's reward and one challenge bond for each of its jobs: 12.5 S for
+  a 10 S job, 125 S for a 100 S job.
+- To challenge, both what the run budget has left and the signer's wallet must cover the challenge bond and an appeal
+  bond, sixteen fees in all: 8 S for a 10 S job, 80 S for a 100 S job. Without them the challenge is refused with the
+  amounts it needs, and the payout stays unchallenged.
+
+Size the budget and the wallet for the second rule: a run that can post a job but cannot challenge it has lost its
+sampling.
 
 ## What sampling costs
 
 The first node re-executes a paid digest with probability `challengeProbability`, on its own Docker runtime with the
 default miner limits. Each sample is one more run of the task. When the digest matches, nothing more happens. When it
-differs, the first node announces the offer on chain, bonds five fees and challenges, and the task fails in that run.
-As the job's client it gets its bond back when the jury convicts, without a bounty. When the jury upholds the paid
-digest by a strict majority, the bond pays the jurors. A sample that cannot run leaves the payout unchallenged and logs
-a warning.
+differs, the first node announces the offer on chain, journals its own digest, bonds five fees and challenges, and
+the task fails in that run. As the job's client it gets its bond back when the jury convicts, without a bounty. When
+the jury upholds the paid digest by a strict majority, the bond pays the jurors. A sample that cannot run leaves the
+payout unchallenged and logs a warning.
+
+Returned bonds and bounties are credited in the stake vault, not the escrow, so `dispat marketplace withdraw` does not
+move them. `dispat miner stake withdraw` does, run with a miner configuration whose signer is the project's.
 
 The floor exists because a cheating quorum loses `stakeMultiple` times its share when caught, so cheating pays while
 the chance of being caught is below about `1/(1+stakeMultiple)`. A quorum wallet that front-runs the client's
@@ -138,3 +151,16 @@ bond as it stood before the job was created, and never more than the juror still
 
 A challenged or escalated job outlives the run. The miners' and jurors' duty loops take it to its end, and the
 sponsors' money is refunded by a conviction, a neutral verdict or the silence rule without the first node.
+
+## Keep the client duty running
+
+A run does not appeal. When the first round upholds a payout your run challenged, only
+[`dispat marketplace duty`](../cli/marketplace.md#the-client-duty) appeals it, within the one-day appeal window. Run it
+on the project's signer while challenged or disputed jobs are open:
+
+```sh
+dispat marketplace duty
+```
+
+It also draws, seats, rules, closes and resolves the cases on your jobs, finalizes payouts and refunds the escrow of
+ended jobs. `dispat marketplace case status <jobId>` shows one job and the step that is due.

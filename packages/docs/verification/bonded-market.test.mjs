@@ -163,9 +163,58 @@ test('the contract constants the pages cite match the Solidity sources', async (
 
 test('the bonded pages are listed in the sidebar and carry no placeholders', async () => {
   const sidebars = await read('packages/docs/sidebars.ts');
+  for (const page of ['cli/miner', 'cli/marketplace']) assert.ok(sidebars.includes(`id: "${page}"`), `the sidebar lists ${page}`);
   for (const page of pages) {
     assert.ok(sidebars.includes(`id: "marketplace/${page}"`), `the sidebar lists marketplace/${page}`);
     const text = await docs(`marketplace/${page}.md`);
     assert.doesNotMatch(text, /\bTODO\b|\bTBD\b|FIXME/, `marketplace/${page}.md has no placeholder`);
+  }
+});
+
+test('the miner and marketplace reference pages list every command the CLI accepts', async () => {
+  const [bonded, usage, options, minerPage, marketplacePage, ...guides] = await Promise.all([
+    read('services/dispat/internal/cli/bonded.go'), read('services/dispat/internal/cli/usage.go'),
+    read('services/dispat/internal/cli/options.go'), docs('cli/miner.md'), docs('cli/marketplace.md'),
+    ...pages.map((name) => docs(`marketplace/${name}.md`)),
+  ]);
+  const word = (name) => goConstant(bonded, name).replace(/^"|"$/g, '');
+  const stake = ['stakeDeposit', 'stakeRequest', 'stakeWithdraw', 'bondedStatus'].map(word);
+  const juror = ['jurorBond', 'jurorUnbond', 'bondedStatus'].map(word);
+  const steps = ['bondedStatus', 'caseNext', 'caseChallenge', 'caseEscalate', 'caseFinalize', 'caseExpire', 'caseDraw',
+    'caseClaimSeat', 'caseSeat', 'caseVote', 'caseRule', 'caseAppeal', 'caseClose', 'caseResolve'].map(word);
+  const jurorOnly = ['caseClaimSeat', 'caseVote'].map(word);
+  for (const action of stake) assert.ok(minerPage.includes(`| \`stake ${action}`), `miner.md lists stake ${action}`);
+  for (const action of juror) assert.ok(minerPage.includes(`| \`juror ${action}`), `miner.md lists juror ${action}`);
+  for (const action of steps) assert.ok(minerPage.includes(`| \`${action}`), `miner.md lists case ${action}`);
+  for (const action of steps.filter((step) => !jurorOnly.includes(step))) {
+    assert.ok(marketplacePage.includes(`\`${action}\``), `marketplace.md lists case ${action}`);
+  }
+  assert.ok(marketplacePage.includes(`except \`${jurorOnly[0]}\` and \`${jurorOnly[1]}\``));
+  assert.match(bonded, /case caseClaimSeat:\n\t\treturn usage, rest == 1 && command == sonicMinerCommand/, 'claim-seat is a miner action');
+  assert.match(options, /fs\.String\("reward", ""/, 'the --reward flag exists');
+
+  // Every action word of the two commands, as their help states it, has a row or a section on its page.
+  const argsOf = (name) => {
+    const match = usage.match(new RegExp(`name: ${name}, args: "([^"]+)"`));
+    assert.ok(match, `${name} help states its actions`);
+    return match[1].replace(/[[\]]/g, '').split('|').map((action) => action.trim());
+  };
+  for (const action of argsOf('cmdMiner')) assert.match(minerPage, new RegExp(`\`${action}[ \`]`), `miner.md covers ${action}`);
+  for (const action of argsOf('cmdMarketplace')) {
+    assert.match(marketplacePage, new RegExp(`\`(dispat marketplace )?${action}[ \`]`), `marketplace.md covers ${action}`);
+  }
+
+  // A command a guide spells out must be one the CLI accepts.
+  const groups = {stake, juror, case: steps};
+  for (const text of guides) {
+    for (const [, command, group, action] of text.matchAll(/dispat\s+(miner|marketplace)\s+(stake|juror|case|pool|duty)(?:\s+([a-z-]+))?/g)) {
+      if (group === 'pool' || group === 'duty') {
+        assert.ok(group === 'pool' || command === 'marketplace', `${command} ${group} exists`);
+        continue;
+      }
+      assert.ok(command === 'miner' || group === 'case', `dispat ${command} ${group} exists`);
+      assert.ok(groups[group].includes(action), `dispat ${command} ${group} ${action} exists`);
+      if (command === 'marketplace') assert.ok(!jurorOnly.includes(action), `dispat marketplace case ${action} exists`);
+    }
   }
 });

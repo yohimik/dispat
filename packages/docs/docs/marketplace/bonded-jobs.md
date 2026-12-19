@@ -203,5 +203,6 @@ Inside **Disputed**, each round of the jury moves through these phases:
 | Expiry | Posting | At most 7 days | | Anyone calls `expire` |
 | Unbonding | A withdrawal request | 21 days | The owner withdraws | |
 
-Every exit is open to anyone. The first node, each miner's duty loop and each juror's duty loop try the next step every
-30 seconds for the jobs and cases they take part in.
+Every exit is open to anyone. The first node, `dispat marketplace duty`, each miner's duty loop and each juror's duty
+loop try the next step every 30 seconds for the jobs and cases they take part in. By hand, `dispat miner case next
+<jobId>` or `dispat marketplace case next <jobId>` sends whichever step is due.

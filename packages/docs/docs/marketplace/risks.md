@@ -79,7 +79,8 @@ re-executes a share of payouts and challenges a mismatch. Configuration loading 
 32.5 S per 100 S job, and one that never samples pays the full 65 S for garbage.
 
 The challenge must land inside the window. The dispat first node waits in the run for the window, so stopping the run
-early stops the sampling.
+early stops the sampling. A challenge needs sixteen juror fees in the run budget and the wallet, and an upheld first
+ruling is appealed only by `dispat marketplace duty`, which must be running during the appeal day.
 
 ## Miners must be able to fund an appeal
 

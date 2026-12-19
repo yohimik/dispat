@@ -80,6 +80,7 @@ COPY --from=counter-test /counter-test-ok /counter-test-ok
 # the source stage, so a code change does not invalidate the site build.
 COPY pkg/models/mining.go ./pkg/models/mining.go
 COPY services/dispat/internal/mining/bonded.go services/dispat/internal/mining/bonded_chain.go ./services/dispat/internal/mining/
+COPY services/dispat/internal/cli/bonded.go services/dispat/internal/cli/usage.go services/dispat/internal/cli/options.go ./services/dispat/internal/cli/
 COPY contracts/sonic/src/DispatMarketplace.sol contracts/sonic/src/DispatJury.sol contracts/sonic/src/DispatStake.sol contracts/sonic/src/DispatEscrow.sol ./contracts/sonic/src/
 RUN pnpm --filter dispat-docs typecheck \
  && pnpm --filter dispat-docs test

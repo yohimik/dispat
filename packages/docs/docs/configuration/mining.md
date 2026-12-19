@@ -298,6 +298,9 @@ what a miner sends.
   Logs can differ without changing the artifact digest.
 - Use `dispat miner status`, `dispat miner reputation`, `dispat miner earnings` and
   `dispat marketplace jobs` to inspect Sonic state. A withdrawal is a signed financial transaction.
+- For a bonded job, `dispat marketplace case status <jobId>` or `dispat miner case status <jobId>` shows the job, its
+  challenge window, its case and the step that is due. See [the miner command](../cli/miner.md) and
+  [the marketplace command](../cli/marketplace.md).
 - Preserve the transaction journal and signed refs after an interrupted submission. Reconcile the
   transaction hash and job state before retrying. Financial expiry cannot establish that a process
   has stopped. Confirm container cleanup before reusing its capacity.

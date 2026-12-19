@@ -42,6 +42,11 @@ services/dispat/internal/*
 services/dispat/internal/mining/*
 !services/dispat/internal/mining/bonded.go
 !services/dispat/internal/mining/bonded_chain.go
+!services/dispat/internal/cli
+services/dispat/internal/cli/*
+!services/dispat/internal/cli/bonded.go
+!services/dispat/internal/cli/usage.go
+!services/dispat/internal/cli/options.go
 !pkg
 pkg/*
 !pkg/models
