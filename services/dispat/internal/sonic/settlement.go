@@ -18,6 +18,8 @@ import (
 const (
 	revealRecordSuffix   = ".reveal"
 	openedRecordSuffix   = ".opened"
+	bondedRecordSuffix   = ".bonded"
+	invalidBondedRecord  = "Sonic bonded job record is invalid"
 	recordSeparator      = "-"
 	recordFileMode       = 0600
 	invalidRevealRecord  = "Sonic reveal record does not hold a nonzero digest and salt"
@@ -213,3 +215,42 @@ func (c *Client) RecordDisagreement(ctx context.Context, id [32]byte) (string, e
 func (c *Client) WithdrawFunding(ctx context.Context, id [32]byte) (string, error) {
 	return c.submit(ctx, c.jobs.PackWithdrawFunding(id))
 }
+
+// RememberBonded journals a bonded job this signer holds stake in, with the caller's record of it (where its
+// inputs are, what it delivers once paid), so a restarted node still finishes it.
+func (c *Client) RememberBonded(id [32]byte, record json.RawMessage) error {
+	if !json.Valid(record) {
+		return errors.New(invalidBondedRecord)
+	}
+	path, err := c.recordPath(id, bondedRecordSuffix)
+	if err != nil {
+		return err
+	}
+	return writeRecord(path, record)
+}
+
+// BondedJobs returns the journaled bonded jobs and their records.
+func (c *Client) BondedJobs() (map[[32]byte]json.RawMessage, error) {
+	ids, err := c.records(bondedRecordSuffix)
+	if err != nil {
+		return nil, err
+	}
+	jobs := make(map[[32]byte]json.RawMessage, len(ids))
+	for _, id := range ids {
+		path, err := c.recordPath(id, bondedRecordSuffix)
+		if err != nil {
+			return nil, err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		if !json.Valid(data) {
+			return nil, errors.New(invalidBondedRecord)
+		}
+		jobs[id] = data
+	}
+	return jobs, nil
+}
+
+func (c *Client) ForgetBonded(id [32]byte) error { return c.forgetRecord(id, bondedRecordSuffix) }

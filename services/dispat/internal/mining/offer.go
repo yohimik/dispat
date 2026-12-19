@@ -12,9 +12,10 @@ type Offer struct {
 	IsPrivate                                                          bool
 	// A bonded job's miners lock StakeMultiple times their share; its payout can be challenged for
 	// ChallengeWindowSeconds.
-	IsBonded               bool `json:",omitempty"`
-	StakeMultiple          int  `json:",omitempty"`
-	ChallengeWindowSeconds int  `json:",omitempty"`
+	IsBonded                bool `json:",omitempty"`
+	StakeMultiple           int  `json:",omitempty"`
+	ChallengeWindowSeconds  int  `json:",omitempty"`
+	DisclosureWindowSeconds int  `json:",omitempty"`
 }
 
 // Work describes a single repeat-safe partition. Never put host credentials here.
@@ -31,6 +32,8 @@ type Work struct {
 	Platform, Manifest                                               string
 	Miners                                                           []string
 	Outputs                                                          []string
+	// SourceDateEpoch is the source commit's time, given to a bonded task as SOURCE_DATE_EPOCH.
+	SourceDateEpoch int64 `json:",omitempty"`
 }
 
 type Chainx interface {

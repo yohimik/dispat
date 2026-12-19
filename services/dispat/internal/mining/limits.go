@@ -22,6 +22,10 @@ const (
 	jobStatusOpen      = "open"
 	jobStatusAccepted  = "accepted"
 	jobStatusCancelled = "cancelled"
+	jobStatusExpired   = "expired"
+	// A bonded job waits for its challenge window, then for its jury when challenged.
+	jobStatusChallengeable = "challengeable"
+	jobStatusDisputed      = "disputed"
 )
 
 // MaxShards is the execution bound applied when reading the policy.

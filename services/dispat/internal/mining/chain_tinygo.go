@@ -26,3 +26,15 @@ func verifyMinerHistory(context.Context, Chainx, string, int) error {
 }
 
 func resumeReveals(context.Context, *models.MinerConfig, zerolog.Logger) error { return nil }
+
+func rememberBonded(Chainx, Work) error { return errors.New(unsupportedSonicError) }
+
+func rememberDelivery(Chainx, *mailbox, Work, string, [32]byte, []byte) error {
+	return errors.New(unsupportedSonicError)
+}
+
+func serveDuty(context.Context, *models.MinerConfig, minerCapacity, zerolog.Logger) error { return nil }
+
+func sampleReexecution(context.Context, Work) ([32]byte, error) {
+	return [32]byte{}, errors.New(unsupportedSonicError)
+}

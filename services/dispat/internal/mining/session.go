@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -29,6 +30,7 @@ const (
 	unverifiedReleaseError = "a mined release stage runs only on miners pinned in minerKeys with private visibility or under a quorum of at least two matching results"
 	minimumReleaseMatches  = 2
 	unpinnedPaidWorkError  = "paid work runs only on miners pinned in minerKeys with private visibility, or as bonded jobs on the open market (openMarket)"
+	sourceDateError        = "bonded task source commit has no valid commit time"
 	bondedQuorumError      = "a bonded job needs verification.requiredMatches of 2 or 3 and maximumMiners equal to it"
 	unverifiableTaskError  = "a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys with private visibility"
 )
@@ -253,6 +255,16 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	if err != nil {
 		return job, err
 	}
+	if terms.IsBonded {
+		// Miners and jurors run later and elsewhere: fix the build date to the source commit's time.
+		epoch, err := source.git(ctx, nil, "show", "-s", "--format=%ct", job.Source)
+		if err != nil {
+			return job, err
+		}
+		if job.SourceDateEpoch, err = strconv.ParseInt(epoch, 10, 64); err != nil || job.SourceDateEpoch <= 0 {
+			return job, errors.New(sourceDateError)
+		}
+	}
 	if !terms.IsPrivate {
 		if err := source.checkPublished(ctx, job.Source, append(slices.Clone(t.Commands), t.Runtime.Image)); err != nil {
 			return job, err
@@ -332,6 +344,9 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		if !cfg.OpenMarket {
 			return t, errors.New(unpinnedPaidWorkError)
 		}
+		if err := CheckBondedMode(); err != nil {
+			return t, err
+		}
 		bonded, err := ParseBonded(cfg.Bonded)
 		if err != nil {
 			return t, err
@@ -341,6 +356,7 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		}
 		t.IsBonded, t.StakeMultiple, t.MinimumReputation = true, bonded.StakeMultiple, 0
 		t.ChallengeWindowSeconds = int(bonded.ChallengeWindow / time.Second)
+		t.DisclosureWindowSeconds = int(bondedDisclosureWindow / time.Second)
 	}
 	if gross.Sign() > 0 {
 		if s.cfg.Rewards == nil {
@@ -360,6 +376,14 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		return t, err
 	}
 	t.Reward = sonic.FormatAmount(share)
+	if t.IsBonded {
+		// Bonds are charged to the run budget like rewards: leave room to challenge every job once.
+		bonds := new(big.Int).Mul(challengeBond(share), big.NewInt(int64(count)))
+		ceiling, err := models.ParseSonicAmount(s.cfg.Rewards.MaximumPerRun)
+		if err != nil || new(big.Int).Add(gross, bonds).Cmp(ceiling) > 0 {
+			return t, errors.New(bondedBudgetError)
+		}
+	}
 	if s.cfg.Sonic == nil && (!t.IsPrivate || t.Reward != zeroReward || t.MaximumMiners != 1) {
 		return t, errors.New("paid, public or replicated tasks require Sonic")
 	}

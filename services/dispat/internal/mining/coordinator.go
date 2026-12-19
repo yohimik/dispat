@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	random "math/rand/v2"
 	"os"
 	"slices"
 	"strings"
@@ -52,6 +53,11 @@ type round struct {
 	delivery context.Context
 	// deliveryWindow is how long paid miners have to deliver; zero means deliveryTimeout.
 	deliveryWindow time.Duration
+	// sample decides whether a bonded payout is re-executed; reexecute runs it. Both are nil for pinned jobs.
+	sample    func() bool
+	reexecute func(context.Context, Work) ([32]byte, error)
+	// finalPollInterval overrides bondedPollInterval in tests.
+	finalPollInterval time.Duration
 }
 
 type assignment struct {
@@ -124,6 +130,9 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 			}
 		}
 		r.log.Warn().Int("miners", needed).Msg("independent miner results disagree")
+		if r.chain != nil && t.IsBonded {
+			return empty, r.escalate(ctx)
+		}
 		if r.chain != nil && needed < t.MaximumMiners {
 			// The contract opens a slot beyond the quorum only for a disagreement the client records.
 			if err := r.chain.RecordDisagreement(ctx, r.job.JobID); err != nil {
@@ -419,6 +428,15 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 		if err := r.awaitPayment(ctx, hash); err != nil {
 			return empty, fmt.Errorf("unresolved financial settlement for %s: %w", r.job.JobID, err)
 		}
+		// A bonded payout is sampled, then final only after its window: miners deliver after that.
+		if r.job.Terms.IsBonded {
+			if err := r.check(ctx, hash); err != nil {
+				return empty, err
+			}
+			if err := r.awaitFinal(ctx, hash); err != nil {
+				return empty, fmt.Errorf("unresolved bonded settlement for %s: %w", r.job.JobID, err)
+			}
+		}
 	}
 	proof, err := r.publish(ctx, r.source, r.job.ID+verifiedSuffix, hash)
 	if err != nil {
@@ -435,6 +453,115 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 	return r.collectPaid(ctx, hash)
 }
 
+// finalPoll paces awaitFinal: a challenge window lasts an hour or more.
+func (r *round) finalPoll() time.Duration {
+	if r.finalPollInterval != 0 {
+		return r.finalPollInterval
+	}
+	return bondedPollInterval
+}
+
+// awaitFinal finalizes an unchallenged bonded payout once its window has passed; anyone may, so a miner can be
+// first. It outlives the run's deadline like the delivery does.
+func (r *round) awaitFinal(ctx context.Context, hash [32]byte) error {
+	if r.delivery != nil {
+		ctx = r.delivery
+	}
+	bonded, ok := r.chain.(bondedChainx)
+	if !ok {
+		return errors.New(unbondedChainError)
+	}
+	for {
+		status, paid, err := r.chain.Settlement(ctx, r.job.JobID)
+		if err != nil {
+			return err
+		}
+		if status == jobStatusAccepted && paid == hash {
+			return nil
+		}
+		if status != jobStatusChallengeable {
+			return errors.New(unpaidResultError)
+		}
+		if step, err := bonded.Advance(ctx, r.job.JobID); err != nil {
+			r.log.Debug().Err(err).Str("step", step).Msg("bonded payout not yet final")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(r.finalPoll()):
+		}
+	}
+}
+
+// announce publishes the bonded offer on chain, so the jury can re-execute it.
+func (r *round) announce(ctx context.Context) error {
+	bonded, ok := r.chain.(bondedChainx)
+	if !ok {
+		return errors.New(unbondedChainError)
+	}
+	location, err := offerLocation(r.job)
+	if err != nil {
+		return err
+	}
+	return bonded.AnnounceInputs(ctx, r.job.JobID, location)
+}
+
+// check re-executes a bonded payout with the configured probability and challenges it when the digest
+// differs. The challenge outlives the run: it bonds the jury's fees from the run budget.
+func (r *round) check(ctx context.Context, hash [32]byte) error {
+	if r.sample == nil || r.reexecute == nil || !r.sample() {
+		r.log.Debug().Msg("bonded payout not sampled")
+		return nil
+	}
+	digest, err := r.reexecute(ctx, r.job)
+	if err != nil {
+		r.log.Warn().Err(err).Msg("bonded payout sample could not run; the payout stays unchallenged")
+		return nil
+	}
+	if digest == hash {
+		r.log.Info().Msg("bonded payout sample matches the paid digest")
+		return nil
+	}
+	finalization, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	// The jury re-executes the offer the client announces; a challenge without it would fail for want of evidence.
+	if err := r.announce(finalization); err != nil {
+		r.log.Error().Err(err).Msg("bonded offer not announced, payout left unchallenged")
+		return errors.Join(errors.New(challengedResultError), err)
+	}
+	if err := r.chain.(bondedChainx).Challenge(finalization, r.job.JobID); err != nil {
+		r.log.Error().Err(err).Msg("Sonic challenge not recorded")
+		return errors.Join(errors.New(challengedResultError), err)
+	}
+	r.log.Warn().Str("job", r.job.JobID).Msg("challenged a bonded payout whose re-execution differs")
+	return errors.New(challengedResultError)
+}
+
+// escalate sends a bonded job whose results disagree to the jury. Anyone may, so the miners' duty loops and
+// a later start of this node finish it when the job outlives this run.
+func (r *round) escalate(ctx context.Context) error {
+	failure := errors.New(disagreedBondedError)
+	bonded, ok := r.chain.(bondedChainx)
+	if !ok {
+		return failure
+	}
+	if err := r.announce(ctx); err != nil {
+		r.log.Warn().Err(err).Msg("bonded offer not announced; the miners' duty loops announce it")
+	}
+	for {
+		step, err := bonded.Advance(ctx, r.job.JobID)
+		if err == nil && step != "" {
+			r.log.Warn().Str("step", step).Msg("sent a disagreeing bonded job to the jury")
+			return failure
+		}
+		select {
+		case <-ctx.Done():
+			return failure
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
 // awaitPayment settles the quorum as soon as the contract allows. A miner may
 // settle it first: anyone can, so an accepted job with this digest is success.
 func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
@@ -443,7 +570,8 @@ func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
 		if err != nil {
 			return err
 		}
-		if status == jobStatusAccepted && paid == hash {
+		// A bonded quorum is settled once it is challengeable: its payout waits for the window.
+		if (status == jobStatusAccepted || status == jobStatusChallengeable && r.job.Terms.IsBonded) && paid == hash {
 			return nil
 		}
 		if status != jobStatusOpen {
@@ -536,6 +664,11 @@ func (r *round) undelivered(ctx context.Context, invalid []disputed, silent map[
 // dispute records each dispute with its own bounded context: the delivery
 // window may already be over, and a dispute is the finalization of a paid job.
 func (r *round) dispute(ctx context.Context, miners []disputed) {
+	if r.job.Terms.IsBonded && len(miners) > 0 {
+		// A delivery is no evidence on chain for a bonded job: its stake answers for the digest, not the transfer.
+		r.log.Warn().Int("miners", len(miners)).Msg("bonded miners did not deliver the paid result")
+		return
+	}
 	for _, m := range miners {
 		finalization, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 		if err := r.chain.Dispute(finalization, r.job.JobID, m.wallet, m.evidence); err != nil {
@@ -586,5 +719,13 @@ func (s *Session) partition(ctx context.Context, job Work) (outcome, error) {
 	}
 	log := s.log.With().Str("run", job.Run).Str("task", job.Task).Int("partition", job.Index).Int("attempt", job.Attempt).Logger()
 	r := round{mailbox: m, chain: s.chain, job: job, log: log, keys: s.cfg.MinerKeys}
+	if job.Terms.IsBonded {
+		bonded, err := ParseBonded(s.cfg.Bonded)
+		if err != nil {
+			return empty, err
+		}
+		r.sample = func() bool { return random.Float64() < bonded.ChallengeProbability }
+		r.reexecute = sampleReexecution
+	}
 	return r.perform(ctx, s.admission)
 }

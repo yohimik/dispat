@@ -115,6 +115,7 @@ func bondedConfigFields(dst *public.BondedConfig) fields {
 		"stakemultiple":        num(&dst.StakeMultiple),
 		"challengewindow":      str(&dst.ChallengeWindow),
 		"challengeprobability": str(&dst.ChallengeProbability),
+		"allowshallowpool":     flag(&dst.AllowShallowPool),
 	}
 }
 func minerRepositoriesFields(dst *public.MinerRepositories) fields {
@@ -157,6 +158,7 @@ func minerEconomicsFields(dst *public.MinerEconomics) fields {
 		"maximumgasperattempt":     str(&dst.MaximumGasPerAttempt),
 		"minimumprojectreputation": numPtr(&dst.MinimumProjectReputation),
 		"allowunpaid":              flag(&dst.AllowUnpaid),
+		"allowshallowjurypool":     flag(&dst.AllowShallowJuryPool),
 	}
 }
 

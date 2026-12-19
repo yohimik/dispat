@@ -136,13 +136,17 @@ func TestMiningTerms(t *testing.T) {
 	_, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.ErrorContains(t, err, bondedQuorumError, "a bonded job has no slot beyond its quorum")
 	cfg.Verification.MaximumMiners = 2
+	_, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
+	require.ErrorContains(t, err, bondedBudgetError, "the run budget must also hold one challenge bond per job")
+	cfg.Rewards.MaximumPerRun = "50 S"
 	terms, err := s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.NoError(t, err)
-	require.Equal(t, Offer{Reward: "5 S", GroupReward: "40 S", Matches: 2, MaximumMiners: 2, TimeoutSeconds: 60, IsBonded: true, StakeMultiple: 9, ChallengeWindowSeconds: 21600}, terms)
+	require.Equal(t, Offer{Reward: "5 S", GroupReward: "40 S", Matches: 2, MaximumMiners: 2, TimeoutSeconds: 60, IsBonded: true, StakeMultiple: 9, ChallengeWindowSeconds: 3600, DisclosureWindowSeconds: 900}, terms)
+	require.NoError(t, CheckBondedMode())
 	cfg.Bonded = &models.BondedConfig{StakeMultiple: 1}
 	_, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.ErrorContains(t, err, stakeMultipleError)
-	cfg.OpenMarket, cfg.Bonded, cfg.Verification.MaximumMiners = false, nil, 3
+	cfg.OpenMarket, cfg.Bonded, cfg.Verification.MaximumMiners, cfg.Rewards.MaximumPerRun = false, nil, 3, "40 S"
 	cfg.Visibility = "private"
 	terms, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.NoError(t, err)

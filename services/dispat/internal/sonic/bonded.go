@@ -30,6 +30,9 @@ const (
 
 type ethereumLog = types.Log
 
+// NoInputs is DispatJury.NO_INPUTS: the vote of a juror that could fetch no offer hashing to the recipe.
+var NoInputs = crypto.Keccak256Hash([]byte("dispat.jury.no-inputs"))
+
 // CasePhase follows DispatJury.Phase.
 type CasePhase uint8
 
@@ -460,6 +463,39 @@ func (c *Client) PendingVotes() ([]PendingVote, error) {
 
 func (c *Client) ForgetVote(id [32]byte) error { return c.forgetRecord(id, voteRecordSuffix) }
 
+// DutyCursor is the next block a juror reads JurorDrawn events from; zero before the first scan.
+func (c *Client) DutyCursor() (uint64, error) {
+	path, err := c.dutyPath()
+	if err != nil {
+		return 0, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	var next uint64
+	if err != nil || json.Unmarshal(data, &next) != nil {
+		return 0, errors.New(cursorUnavailableError)
+	}
+	return next, nil
+}
+
+func (c *Client) SaveDutyCursor(next uint64) error {
+	path, err := c.dutyPath()
+	if err != nil {
+		return err
+	}
+	return writeRecord(path, next)
+}
+
+func (c *Client) dutyPath() (string, error) {
+	sender, err := c.wallet("")
+	if err != nil {
+		return "", err
+	}
+	return c.journalPath(sender.Hex() + ".duty")
+}
+
 // Head is the latest block number.
 func (c *Client) Head(ctx context.Context) (uint64, error) {
 	head, err := c.rpc.HeaderByNumber(ctx, nil)
@@ -532,4 +568,60 @@ func (c *Client) pages(ctx context.Context, address common.Address, topics [][]c
 		from = last + 1
 	}
 	return nil
+}
+
+// jurorPool is the journaled scan of JurorBonded events: every wallet's latest bond.
+type jurorPool struct {
+	Next  uint64
+	Bonds map[string]*big.Int
+}
+
+// JurorPool returns every wallet's current juror bond, reading only the JurorBonded events since its last scan.
+func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
+	if err := c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	path, err := c.journalPath(c.stake.Hex() + ".pool")
+	if err != nil {
+		return nil, err
+	}
+	pool := jurorPool{Next: c.cfg.FirstBlock, Bonds: map[string]*big.Int{}}
+	if data, err := os.ReadFile(path); err == nil {
+		if json.Unmarshal(data, &pool) != nil || pool.Bonds == nil {
+			return nil, errors.New(cursorUnavailableError)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	head, err := c.Head(ctx)
+	if err != nil {
+		return nil, err
+	}
+	metadata, err := bindings.StakeMetaData.ParseABI()
+	if err != nil {
+		return nil, err
+	}
+	topics := [][]common.Hash{{metadata.Events[bindings.StakeJurorBondedEventName].ID}}
+	if pool.Next <= head {
+		err = c.pages(ctx, c.stake, topics, pool.Next, head, func(log *ethereumLog) error {
+			event, err := c.vault.UnpackJurorBondedEvent(log)
+			if err != nil {
+				return err
+			}
+			if event.Bond.Sign() == 0 {
+				delete(pool.Bonds, event.Account.Hex())
+			} else {
+				pool.Bonds[event.Account.Hex()] = event.Bond
+			}
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		pool.Next = head + 1
+		if err := writeRecord(path, pool); err != nil {
+			return nil, err
+		}
+	}
+	return pool.Bonds, nil
 }

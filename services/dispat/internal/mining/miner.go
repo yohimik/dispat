@@ -40,6 +40,9 @@ const (
 	claimInfix              = "/claim/"
 	minerFailureErrorFormat = "miner command failed for %s"
 	unpaidResultError       = "Sonic job ended without paying this miner's result"
+	irreproducibleError     = "a second run under another time zone, locale, path and CPU share gave a different digest"
+	// A rerun halves the CPU share only while it keeps at least one core.
+	minimumRerunCPU = 100
 )
 
 var taskRef = regexp.MustCompile(`^[a-f0-9]{32}/offer$`)
@@ -159,6 +162,11 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	workers.Go(func() {
 		if err := resumeReveals(ctx, cfg, log); err != nil {
 			log.Warn().Err(err).Msg("journaled Sonic reveals not resumed")
+		}
+	})
+	workers.Go(func() {
+		if err := serveDuty(ctx, cfg, limits, log); err != nil {
+			log.Warn().Err(err).Msg("bonded jobs and jury duty not served")
 		}
 	})
 	log.Info().Int("slots", count).Int64("storageBytesPerSlot", limits.storage).Msg("miner started")
@@ -306,22 +314,8 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err := checkStorage(); err != nil {
 		return err
 	}
-	root, err = filepath.EvalSymlinks(root)
+	task, err := prepareRun(ctx, root, job, m.limits.MinerLimits, m.log)
 	if err != nil {
-		return err
-	}
-	workdir := filepath.Join(root, job.Directory)
-	if resolved, err := filepath.EvalSymlinks(workdir); err != nil || resolved != workdir {
-		return errors.New(invalidMinerDirectory)
-	}
-	if info, err := os.Stat(workdir); err != nil || !info.IsDir() {
-		return errors.New(invalidMinerDirectory)
-	}
-	if err := validateOutputPaths(job.Outputs); err != nil {
-		return err
-	}
-	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Manifest}, nil, m.log, m.limits.MinerLimits)
-	if err := runner.Validate(ctx); err != nil {
 		return err
 	}
 	if err := box.probe(ctx); err != nil {
@@ -373,36 +367,19 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	}
 	attempt, stop := context.WithDeadline(ctx, time.Unix(deadline, 0))
 	defer stop()
-	// The log is not part of the digest, so truncating it cannot change the verdict.
-	logs := &boundedBuffer{limit: maxLogBytes, isTruncating: true}
-	env := []string{"DISPAT_SHARD_INDEX=" + strconv.Itoa(job.Index), "DISPAT_SHARD_COUNT=" + strconv.Itoa(job.Count), "DISPAT_TASK_ID=" + job.Task, "DISPAT_ASSIGNMENT_ID=" + pending}
 	m.log.Info().Str("assignment", pending).Int("partition", job.Index).Msg("miner started task")
-	commands := job.Commands
-	if len(commands) == 0 {
-		commands = []string{job.Command}
-	}
-	for _, command := range commands {
-		if err := checkStorage(); err != nil {
-			return err
-		}
-		err = runner.Run(attempt, workdir, command, env, logs, logs)
-		if storageErr := checkStorage(); storageErr != nil {
-			return errors.Join(err, storageErr)
-		}
-		if err != nil {
-			break
-		}
-	}
-	if errors.Is(err, script.ErrProcessGroupUnsettled) {
+	result, err := task.run(attempt, pending, checkStorage)
+	if err != nil {
 		return err
 	}
-	result := outcome{Offer: p.id, Approval: oid, Success: err == nil, Log: logs.String()}
-	if result.Success {
-		result.Artifacts, err = collect(root, job.Outputs)
-		if err != nil {
-			return err
+	if job.Terms.IsBonded && result.Success {
+		// A juror runs later and elsewhere: commit stake only to a result that survives a perturbed second run.
+		if err := m.rerun(attempt, dir, p.repo, key, job, pending, result, checkStorage); err != nil {
+			m.log.Warn().Err(err).Str("assignment", pending).Msg("bonded task is not reproducible, reporting a failure instead of committing")
+			result = outcome{Success: false, Log: err.Error()}
 		}
 	}
+	result.Offer, result.Approval = p.id, oid
 	ciphertext, err := result.seal(job.Recipient)
 	if err != nil {
 		return err
@@ -433,6 +410,11 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		}
 	}
 	if result.Success {
+		if job.Terms.IsBonded {
+			if err := rememberBonded(chain, job); err != nil {
+				return err
+			}
+		}
 		if err := chain.Commit(ctx, job.JobID, hash, salt); err != nil {
 			return err
 		}
@@ -478,6 +460,14 @@ func deliver(ctx context.Context, chain Chainx, box *mailbox, job Work, ref stri
 		if status == jobStatusAccepted && paid == hash {
 			_, err = box.publish(ctx, box.result, ref, ciphertext)
 			return err
+		}
+		// A bonded payout waits for its challenge window and maybe a jury: the duty sweep delivers once paid.
+		if job.Terms.IsBonded && (status == jobStatusChallengeable && paid == hash || status == jobStatusDisputed) {
+			if err := rememberDelivery(chain, box, job, ref, hash, ciphertext); err != nil {
+				return err
+			}
+			log.Info().Str("job", job.JobID).Msg("bonded result held until its payout is final")
+			return nil
 		}
 		if status != jobStatusOpen {
 			return errors.New(unpaidResultError)
@@ -568,4 +558,123 @@ func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body an
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+// preparedRun is a materialized task ready to run in the pinned Docker runtime.
+type preparedRun struct {
+	runner        *script.DockerRuntime
+	root, workdir string
+	job           Work
+	// extraEnv perturbs a reproducibility rerun.
+	extraEnv []string
+}
+
+func prepareRun(ctx context.Context, root string, job Work, limits script.MinerLimits, log zerolog.Logger) (preparedRun, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return preparedRun{}, err
+	}
+	workdir := filepath.Join(root, job.Directory)
+	if resolved, err := filepath.EvalSymlinks(workdir); err != nil || resolved != workdir {
+		return preparedRun{}, errors.New(invalidMinerDirectory)
+	}
+	if info, err := os.Stat(workdir); err != nil || !info.IsDir() {
+		return preparedRun{}, errors.New(invalidMinerDirectory)
+	}
+	if err := validateOutputPaths(job.Outputs); err != nil {
+		return preparedRun{}, err
+	}
+	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Manifest}, nil, log, limits)
+	if err := runner.Validate(ctx); err != nil {
+		return preparedRun{}, err
+	}
+	return preparedRun{runner: runner, root: root, workdir: workdir, job: job}, nil
+}
+
+// run executes the task's commands and collects its declared outputs. A failed command is a result, not an
+// error; an error means the run itself cannot be trusted.
+func (p preparedRun) run(attempt context.Context, assignment string, checkStorage func() error) (outcome, error) {
+	job := p.job
+	// The log is not part of the digest, so truncating it cannot change the verdict.
+	logs := &boundedBuffer{limit: maxLogBytes, isTruncating: true}
+	env := []string{"DISPAT_SHARD_INDEX=" + strconv.Itoa(job.Index), "DISPAT_SHARD_COUNT=" + strconv.Itoa(job.Count), "DISPAT_TASK_ID=" + job.Task, "DISPAT_ASSIGNMENT_ID=" + assignment}
+	if job.SourceDateEpoch > 0 {
+		env = append(env, "SOURCE_DATE_EPOCH="+strconv.FormatInt(job.SourceDateEpoch, 10))
+	}
+	env = append(env, p.extraEnv...)
+	commands := job.Commands
+	if len(commands) == 0 {
+		commands = []string{job.Command}
+	}
+	var err error
+	for _, command := range commands {
+		if err := checkStorage(); err != nil {
+			return outcome{}, err
+		}
+		err = p.runner.Run(attempt, p.workdir, command, env, logs, logs)
+		if storageErr := checkStorage(); storageErr != nil {
+			return outcome{}, errors.Join(err, storageErr)
+		}
+		if err != nil {
+			break
+		}
+	}
+	if errors.Is(err, script.ErrProcessGroupUnsettled) {
+		return outcome{}, err
+	}
+	result := outcome{Success: err == nil, Log: logs.String()}
+	if result.Success {
+		result.Artifacts, err = collect(p.root, job.Outputs)
+		if err != nil {
+			return outcome{}, err
+		}
+	}
+	return result, nil
+}
+
+// rerunEnv perturbs what a reproducible task must not depend on: time zone and locale. The container's
+// hostname and the host path of the source already differ per run. A dependence on the date or on a time
+// bomb cannot be detected this way: the rerun happens minutes, not days, after the first.
+var rerunEnv = []string{"TZ=Pacific/Kiritimati", "LANG=tr_TR.UTF-8", "LC_ALL=tr_TR.UTF-8"}
+
+// rerun materializes the source again under another path, runs the task with a perturbed environment and half
+// the CPU, and refuses a different digest.
+func (m *miner) rerun(ctx context.Context, dir string, repo models.MinerRepository, key ed25519.PrivateKey, job Work, pending string, first outcome, checkStorage func() error) error {
+	second := filepath.Join(dir, "rerun")
+	if err := os.Mkdir(second, 0700); err != nil {
+		return err
+	}
+	box, err := newMailbox(ctx, second, repo, key)
+	if err != nil {
+		return err
+	}
+	root, err := box.materialize(ctx, job.Source)
+	if err != nil {
+		return err
+	}
+	limits := m.limits.MinerLimits
+	if limits.CPUPercent >= 2*minimumRerunCPU {
+		limits.CPUPercent /= 2
+	}
+	task, err := prepareRun(ctx, root, job, limits, m.log)
+	if err != nil {
+		return err
+	}
+	task.extraEnv = rerunEnv
+	again, err := task.run(ctx, pending, checkStorage)
+	if err != nil {
+		return err
+	}
+	want, err := first.digest(job)
+	if err != nil {
+		return err
+	}
+	got, err := again.digest(job)
+	if err != nil {
+		return err
+	}
+	if want != got {
+		return errors.New(irreproducibleError)
+	}
+	return nil
 }

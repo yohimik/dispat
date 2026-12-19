@@ -3,6 +3,7 @@
 package sonic
 
 import (
+	"encoding/json"
 	"math/big"
 	"os"
 	"testing"
@@ -139,4 +140,37 @@ func TestTicketKeysMatchTheJurysEncoding(t *testing.T) {
 	encoded, err := arguments.Pack(seed, [32]byte(jobHash), uint8(1), juror, big.NewInt(300))
 	require.NoError(t, err)
 	require.Equal(t, crypto.Keccak256Hash(encoded), TicketKey(seed, jobHash, 1, juror, 300))
+}
+
+func TestBondedJobsAndTheDutyCursorSurviveARestart(t *testing.T) {
+	c, _ := setupClient(t)
+	next, err := c.DutyCursor()
+	require.NoError(t, err)
+	require.Zero(t, next)
+	require.NoError(t, c.SaveDutyCursor(77))
+	require.Error(t, c.RememberBonded(jobHash, json.RawMessage("{")))
+	require.NoError(t, c.RememberBonded(jobHash, json.RawMessage(`"dispat-offer:e30"`)))
+	restarted, err := NewClient(t.Context(), c.cfg)
+	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
+	next, err = restarted.DutyCursor()
+	require.NoError(t, err)
+	require.Equal(t, uint64(77), next)
+	jobs, err := restarted.BondedJobs()
+	require.NoError(t, err)
+	require.Equal(t, map[[32]byte]json.RawMessage{jobHash: json.RawMessage(`"dispat-offer:e30"`)}, jobs)
+	require.NoError(t, restarted.ForgetBonded(jobHash))
+	jobs, err = restarted.BondedJobs()
+	require.NoError(t, err)
+	require.Empty(t, jobs)
+	path, err := c.recordPath(jobHash, bondedRecordSuffix)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("{"), 0600))
+	_, err = c.BondedJobs()
+	require.ErrorContains(t, err, "bonded job record")
+	duty, err := c.dutyPath()
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(duty, []byte("x"), 0600))
+	_, err = c.DutyCursor()
+	require.Error(t, err)
 }

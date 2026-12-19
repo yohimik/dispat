@@ -1,8 +1,12 @@
 package mining
 
 import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"strconv"
 	"time"
 
@@ -12,23 +16,58 @@ import (
 // The marketplace refuses bonded jobs outside these bounds: MINIMUM_STAKE_MULTIPLE, MAXIMUM_STAKE_MULTIPLE,
 // MINIMUM_CHALLENGE_SECONDS and MAXIMUM_CHALLENGE_SECONDS.
 const (
-	minimumStakeMultiple        = 3
-	maximumStakeMultiple        = 19
-	defaultStakeMultiple        = 9
-	minimumChallengeWindow      = time.Hour
-	maximumChallengeWindow      = 72 * time.Hour
-	defaultChallengeWindow      = 6 * time.Hour
+	minimumStakeMultiple = 3
+	maximumStakeMultiple = 19
+	defaultStakeMultiple = 9
+	// bondedPollInterval paces the first node while a bonded payout waits for its window.
+	bondedPollInterval      = 30 * time.Second
+	minimumDisclosureWindow = 10 * time.Minute
+	maximumDisclosureWindow = 24 * time.Hour
+	minimumChallengeWindow  = time.Hour
+	maximumChallengeWindow  = 72 * time.Hour
+	// The payout, and so the delivery, waits for the window: the shortest one keeps runs short.
+	defaultChallengeWindow = time.Hour
+	// A committed miner of a bonded job has this long to disclose once admission closes; a network failure past
+	// it costs stake, so it is longer than the pinned minute (DispatMarketplace allows 10 minutes to 1 day).
+	bondedDisclosureWindow      = 15 * time.Minute
 	defaultChallengeProbability = 0.2
 	stakeMultipleError          = "bonded.stakeMultiple must be between 3 and 19"
 	challengeWindowError        = "bonded.challengeWindow must be between 1h and 72h"
-	challengeProbabilityFormat  = "bonded.challengeProbability must be a number from %.4f (1/(1+stakeMultiple)) to 1: below it cheating pays"
+	// An announced location carries the offer itself, so a juror needs nothing the client could withhold
+	// except the project's public sources.
+	offerLocationPrefix = "dispat-offer:"
+	// The jury's price, as DispatMarketplace.jurorFee and DispatJury.JURY_SIZE set it.
+	jurorFeeBasisPoints        = 500
+	basisPoints                = 10000
+	jurySize                   = 5
+	minimumJurorFeeWei         = 1e17
+	unbondedChainError         = "Sonic chain does not support bonded jobs"
+	disagreedBondedError       = "independent miner results disagree: the bonded job goes to the jury"
+	bondedBudgetError          = "a bonded run budget (rewards.maximumPerRun) must cover the rewards and one challenge bond per job"
+	challengedResultError      = "the first node's re-execution differs from the paid digest: the bonded payout is challenged"
+	challengeProbabilityFormat = "bonded.challengeProbability must be above %.4f (1.2/(1+stakeMultiple)) and at most 1: below it cheating pays"
+	// isBondedModeReleased is the one switch that refuses the open market in this build. Set it to false to ship
+	// bonded mode built but refused: CheckBondedMode is the only place that reads it.
+	isBondedModeReleased   = true
+	bondedModeRefusedError = "openMarket is not enabled in this release: pin paid miners in minerKeys with private visibility"
 )
+
+// minimumBondedReward is DispatMarketplace's 2 S floor for bonded jobs, where 5 % of the reward reaches the fee floor.
+var minimumBondedReward = new(big.Int).Mul(big.NewInt(2), big.NewInt(1e18))
 
 // Bonded holds the resolved open-market parameters.
 type Bonded struct {
 	StakeMultiple        int
 	ChallengeWindow      time.Duration
 	ChallengeProbability float64
+}
+
+// CheckBondedMode refuses the open market when this build ships bonded mode refused.
+func CheckBondedMode() error {
+	if !isBondedModeReleased {
+		return errors.New(bondedModeRefusedError)
+	}
+	return nil
 }
 
 // ParseBonded applies the defaults (the probability defaults to max(0.2, 2/(1+stakeMultiple))) and refuses a sampling rate at which a garbage quorum profits: with
@@ -52,8 +91,10 @@ func ParseBonded(cfg *models.BondedConfig) (Bonded, error) {
 		}
 		b.ChallengeWindow = window
 	}
-	floor := 1 / float64(1+b.StakeMultiple)
-	b.ChallengeProbability = max(defaultChallengeProbability, 2*floor)
+	// A quorum wallet that front-runs the client's challenge recovers one bond of its slash, which moves the
+	// break-even from 1/(1+k) to about 1.2/(1+k).
+	floor := 1.2 / float64(1+b.StakeMultiple)
+	b.ChallengeProbability = max(defaultChallengeProbability, 2/float64(1+b.StakeMultiple))
 	if cfg.ChallengeProbability != "" {
 		q, err := strconv.ParseFloat(cfg.ChallengeProbability, 64)
 		if err != nil || q != q || q > 1 {
@@ -65,4 +106,47 @@ func ParseBonded(cfg *models.BondedConfig) (Bonded, error) {
 		return b, fmt.Errorf(challengeProbabilityFormat, floor)
 	}
 	return b, nil
+}
+
+// bondedChainx is what the bonded open market adds to Chainx.
+type bondedChainx interface {
+	AnnounceInputs(context.Context, string, string) error
+	Challenge(context.Context, string) error
+	// Advance makes the one permissionless step a bonded job is ready for, if any: expire or escalate an open
+	// job, finalize an unchallenged one, or draw, rule, close and resolve its jury. It reports the step taken.
+	Advance(context.Context, string) (string, error)
+	// RememberBonded journals a bonded job this node holds stake in until the job is final.
+	RememberBonded(string, bondedRecord) error
+	// BondedRecords reads them back.
+	BondedRecords() (map[string]bondedRecord, error)
+	ForgetBonded(string) error
+}
+
+// offerLocation encodes the offer as the marketplace's recipe hashes it: without its job ID.
+func offerLocation(work Work) (string, error) {
+	work.JobID = ""
+	data, err := json.Marshal(work)
+	return offerLocationPrefix + base64.RawURLEncoding.EncodeToString(data), err
+}
+
+// challengeBond is what a challenge of one job with this gross reward bonds: the first jury's fees.
+func challengeBond(gross *big.Int) *big.Int {
+	fee := new(big.Int).Div(new(big.Int).Mul(gross, big.NewInt(jurorFeeBasisPoints)), big.NewInt(basisPoints))
+	if minimum := big.NewInt(minimumJurorFeeWei); fee.Cmp(minimum) < 0 {
+		fee = minimum
+	}
+	return fee.Mul(fee, big.NewInt(jurySize))
+}
+
+// bondedRecord is what a miner keeps of a bonded job it committed to: where the jury fetches its offer, and once
+// the job is challengeable the sealed outcome it delivers only after its digest is paid.
+type bondedRecord struct {
+	Location string
+	Delivery *bondedDelivery `json:",omitempty"`
+}
+
+type bondedDelivery struct {
+	Project, Result, Ref string
+	Hash                 [32]byte
+	Ciphertext           []byte
 }

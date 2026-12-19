@@ -37,6 +37,9 @@ type marketplace struct {
 	client       *sonic.Client
 	gasBudget    string
 	rewardBudget *big.Int
+	// allowShallowPool offers or accepts bonded jobs whatever the juror pool; log reports that risk.
+	allowShallowPool bool
+	log              zerolog.Logger
 }
 
 func (market *marketplace) Close() { market.client.Close() }
@@ -71,7 +74,8 @@ func OpenChain(ctx context.Context, cfg *models.MarketplaceConfig, log zerolog.L
 		client.Close()
 		return nil, err
 	}
-	return &marketplace{client: client, rewardBudget: budget}, nil
+	allowShallow := cfg.Bonded != nil && cfg.Bonded.AllowShallowPool
+	return &marketplace{client: client, rewardBudget: budget, allowShallowPool: allowShallow, log: log}, nil
 }
 
 func MinerChain(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) (Chainx, error) {
@@ -86,7 +90,7 @@ func MinerChain(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger
 	if err != nil {
 		return nil, err
 	}
-	return &marketplace{client: client, gasBudget: cfg.Economics.MaximumGasPerAttempt}, nil
+	return &marketplace{client: client, gasBudget: cfg.Economics.MaximumGasPerAttempt, allowShallowPool: cfg.Economics.AllowShallowJuryPool, log: log}, nil
 }
 
 func connect(ctx context.Context, cfg models.SonicConfig, limit string, log zerolog.Logger) (*sonic.Client, error) {
@@ -110,9 +114,10 @@ func jobSpec(work Work) (sonic.JobSpec, error) {
 		return sonic.JobSpec{}, err
 	}
 	window := time.Duration(terms.ChallengeWindowSeconds) * time.Second
-	if terms.IsBonded && (gross.Sign() == 0 || terms.Matches < 2 || terms.MaximumMiners != terms.Matches || terms.MinimumReputation != 0 ||
+	disclosure := time.Duration(terms.DisclosureWindowSeconds) * time.Second
+	if terms.IsBonded && (gross.Cmp(minimumBondedReward) < 0 || disclosure < minimumDisclosureWindow || disclosure > maximumDisclosureWindow || terms.Matches < 2 || terms.MaximumMiners != terms.Matches || terms.MinimumReputation != 0 ||
 		terms.StakeMultiple < minimumStakeMultiple || terms.StakeMultiple > maximumStakeMultiple || window < minimumChallengeWindow || window > maximumChallengeWindow) ||
-		!terms.IsBonded && (terms.StakeMultiple != 0 || terms.ChallengeWindowSeconds != 0) {
+		!terms.IsBonded && (terms.StakeMultiple != 0 || terms.ChallengeWindowSeconds != 0 || terms.DisclosureWindowSeconds != 0) {
 		return sonic.JobSpec{}, errors.New(invalidWorkError)
 	}
 	work.JobID = ""
@@ -129,6 +134,7 @@ func jobSpec(work Work) (sonic.JobSpec, error) {
 		Partition: uint32(work.Index), Attempt: uint8(work.Attempt), Timeout: uint64(terms.TimeoutSeconds), ExpiresAt: uint64(work.ExpiresAt),
 		MinimumReputation: uint8(terms.MinimumReputation), Matches: uint8(terms.Matches), MaximumMiners: uint8(terms.MaximumMiners), Reward: gross,
 		Bonded: terms.IsBonded, StakeMultiple: uint8(terms.StakeMultiple), ChallengeWindow: uint64(terms.ChallengeWindowSeconds),
+		DisclosureWindow: uint64(terms.DisclosureWindowSeconds),
 	}, nil
 }
 
@@ -139,6 +145,15 @@ func (market *marketplace) Open(ctx context.Context, work Work) (string, error) 
 	}
 	if time.Until(time.Unix(work.ExpiresAt, 0)) > maximumJobLifetime {
 		return "", errors.New(jobBoundsError)
+	}
+	if spec.Bonded {
+		client, err := market.client.Address()
+		if err != nil {
+			return "", err
+		}
+		if err := market.checkPool(ctx, spec.Reward, market.allowShallowPool, market.log, client); err != nil {
+			return "", err
+		}
 	}
 	ctx = sonic.WithBudget(ctx, common.Hash(spec.Run).Hex(), market.rewardBudget)
 	id, _, err := market.client.OpenJob(ctx, spec)
@@ -191,6 +206,9 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 		if err := market.checkStake(ctx, work.JobID); err != nil {
 			return Offer{}, "", err
 		}
+		if err := market.checkPool(ctx, spec.Reward, market.allowShallowPool, market.log, job.Client, miner.Address); err != nil {
+			return Offer{}, "", err
+		}
 	}
 	terms := work.Terms
 	terms.ClientScore = int(client.ClientScore)
@@ -240,7 +258,8 @@ func (market *marketplace) Accept(ctx context.Context, id string, digest [32]byt
 		return err
 	}
 	_, err = market.client.Accept(market.budget(ctx, job), common.HexToHash(id), digest)
-	if err != nil {
+	if err != nil || job.Bonded {
+		// A bonded job only becomes challengeable here: its escrow stays journaled until it is final.
 		return err
 	}
 	return market.client.ForgetOpened(common.HexToHash(id))
@@ -366,6 +385,11 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 		return false, err
 	}
 	ctx = sonic.WithBudget(ctx, job.Run, market.rewardBudget)
+	if job.Status == jobStatusChallengeable || job.Status == jobStatusDisputed {
+		// Anyone may move a bonded job on; the escrow is final only once it leaves these states.
+		_, err := market.Advance(ctx, id)
+		return false, err
+	}
 	if job.Status == jobStatusOpen {
 		closed, err := market.close(ctx, job, isCancellable)
 		if !closed || err != nil {

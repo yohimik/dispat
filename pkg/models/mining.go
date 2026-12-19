@@ -106,6 +106,9 @@ type BondedConfig struct {
 	// ChallengeProbability is the share of payouts the first node re-executes, 0.2 by default and never below
 	// 1/(1+stakeMultiple).
 	ChallengeProbability string `json:"challengeProbability,omitempty"`
+	// AllowShallowPool offers bonded jobs although the juror pool is too small or concentrated to seat a fair
+	// jury: an unseatable jury leaves whatever digest was paid in force.
+	AllowShallowPool bool `json:"allowShallowPool,omitempty"`
 }
 
 type MinerPool struct {
@@ -201,4 +204,6 @@ type MinerEconomics struct {
 	MaximumGasPerAttempt     string `json:"maximumGasPerAttempt,omitempty"`
 	MinimumProjectReputation *int   `json:"minimumProjectReputation,omitempty"`
 	AllowUnpaid              bool   `json:"allowUnpaid,omitempty"`
+	// AllowShallowJuryPool accepts bonded jobs although the juror pool is too small or concentrated.
+	AllowShallowJuryPool bool `json:"allowShallowJuryPool,omitempty"`
 }

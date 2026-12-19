@@ -511,6 +511,9 @@ func validateTrustMode(c *public.MarketplaceConfig) error {
 		return errors.New(bondedWithoutOpenMarketError)
 	}
 	if c.OpenMarket {
+		if err := mining.CheckBondedMode(); err != nil {
+			return err
+		}
 		if c.Visibility != visibilityPublic {
 			return errors.New(bondedVisibilityError)
 		}

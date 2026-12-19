@@ -1,0 +1,409 @@
+//go:build !tinygo
+
+package mining
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
+	"math/big"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+)
+
+const (
+	// dutyInterval paces the bonded sweep and jury duty; their windows are hours long.
+	dutyInterval = 30 * time.Second
+	// A first scan, and an input search, look this many blocks back.
+	dutyLookbackBlocks = 4096
+	// A juror whose re-execution keeps failing votes NO_INPUTS this long before its commit window closes.
+	jurorCommitMargin = 10 * time.Minute
+	// DispatJury.JUROR_LOCK_MULTIPLE: a seat locks this many fees.
+	jurorLockMultiple      = 11
+	missingInputsError     = "no announced offer for this bonded job hashes to its recipe"
+	invalidReexecutionWork = "bonded offer has no valid project, source, directory or platform"
+)
+
+func rememberBonded(chain Chainx, job Work) error {
+	bonded, ok := chain.(bondedChainx)
+	if !ok {
+		return errors.New(unbondedChainError)
+	}
+	location, err := offerLocation(job)
+	if err != nil {
+		return err
+	}
+	return bonded.RememberBonded(job.JobID, bondedRecord{Location: location})
+}
+
+// rememberDelivery keeps a bonded outcome until its digest is paid: the duty sweep delivers it after finalize or a
+// jury's verdict, never before, so a client cannot keep work it then gets refunded for.
+func rememberDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte) error {
+	bonded, ok := chain.(bondedChainx)
+	if !ok {
+		return errors.New(unbondedChainError)
+	}
+	location, err := offerLocation(job)
+	if err != nil {
+		return err
+	}
+	delivery := &bondedDelivery{Project: box.source, Result: box.result, Ref: ref, Hash: hash, Ciphertext: ciphertext}
+	return bonded.RememberBonded(job.JobID, bondedRecord{Location: location, Delivery: delivery})
+}
+
+// sampleReexecution re-executes a bonded job for the first node with the default miner limits.
+func sampleReexecution(ctx context.Context, work Work) ([32]byte, error) {
+	limits, _, err := capacity(&models.MinerConfig{})
+	if err != nil {
+		return [32]byte{}, err
+	}
+	return reexecute(ctx, work, limits, zerolog.Nop())
+}
+
+// reexecute runs a bonded job's offer in the pinned Docker runtime, from the project's public sources, and
+// returns the digest an honest miner commits. A failing run yields the digest of a failure, which differs
+// from any success.
+func reexecute(ctx context.Context, work Work, limits minerCapacity, log zerolog.Logger) (_ [32]byte, failure error) {
+	if ValidateURL(work.Project) != nil || !filepath.IsLocal(work.Directory) || work.Platform != script.MinerPlatform || work.Terms.TimeoutSeconds <= 0 {
+		return [32]byte{}, errors.New(invalidReexecutionWork)
+	}
+	dir, err := os.MkdirTemp("", "dispat-reexecute-*")
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			failure = errors.Join(failure, errStorageCleanup, err)
+		}
+	}()
+	ctx, finish, err := watchStorage(ctx, dir, limits.storage)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	defer func() {
+		if err := finish(); err != nil {
+			failure = errors.Join(failure, err)
+		}
+	}()
+	checkStorage := func() error { _, err := remainingStorage(ctx, dir, limits.storage); return err }
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	box, err := newMailbox(ctx, dir, models.MinerRepository{URL: work.Project}, key)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	var manifests manifestCache
+	if err := manifests.verify(ctx, work); err != nil {
+		return [32]byte{}, err
+	}
+	root, err := box.materialize(ctx, work.Source)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	task, err := prepareRun(ctx, root, work, limits.MinerLimits, log)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	attempt, stop := context.WithTimeout(ctx, time.Duration(work.Terms.TimeoutSeconds)*time.Second)
+	defer stop()
+	result, err := task.run(attempt, "reexecution-"+nonce(), checkStorage)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	if !result.Success {
+		result.Artifacts = nil
+	}
+	return result.digest(work)
+}
+
+// duty keeps the bonded jobs this node staked on moving to their end and, for a juror, serves its seats.
+type duty struct {
+	market  *marketplace
+	limits  minerCapacity
+	log     zerolog.Logger
+	isJuror bool
+	// identityKeyEnv names the miner's Git signing key, used to deliver held results.
+	identityKeyEnv string
+	// cases are the juries this juror sits on; announced are the disputed jobs whose inputs it announced.
+	cases, announced map[[32]byte]bool
+	// revealed and claimed hold round + 1 once that round's vote was revealed or its tickets claimed.
+	revealed, claimed map[[32]byte]uint8
+}
+
+func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, log zerolog.Logger) error {
+	if cfg.Sonic == nil || cfg.Economics == nil {
+		return nil
+	}
+	chain, err := MinerChain(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer chain.Close()
+	d := duty{market: chain.(*marketplace), limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{}, announced: map[[32]byte]bool{}, revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}}
+	if d.isJuror {
+		log.Info().Msg("serving jury duty for bonded jobs")
+	}
+	for {
+		d.sweep(ctx)
+		if d.isJuror {
+			if err := d.serveJury(ctx); err != nil {
+				log.Warn().Err(err).Msg("jury duty interrupted, retrying")
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(dutyInterval):
+		}
+	}
+}
+
+// sweep finalizes, escalates, expires and resolves the journaled bonded jobs: none of these steps may depend
+// on a counterparty.
+func (d *duty) sweep(ctx context.Context) {
+	records, err := d.market.BondedRecords()
+	if err != nil {
+		d.log.Warn().Err(err).Msg("journaled bonded jobs not read")
+		return
+	}
+	for id, record := range records {
+		log := d.log.With().Str("job", id).Logger()
+		job, err := d.market.client.Job(ctx, id)
+		if err == nil && job.Status == jobStatusAccepted && record.Delivery != nil && job.Result == record.Delivery.Hash {
+			if err := d.deliver(ctx, *record.Delivery); err != nil {
+				log.Warn().Err(err).Msg("paid bonded result not yet delivered")
+				continue
+			}
+			log.Info().Msg("delivered a paid bonded result")
+		}
+		if errors.Is(err, sonic.ErrUnknownJob) || err == nil && (job.Status == jobStatusAccepted || job.Status == jobStatusCancelled || job.Status == jobStatusExpired) {
+			if err == nil {
+				log.Info().Str("status", job.Status).Msg("bonded job final, stake released")
+			}
+			if err := d.market.ForgetBonded(id); err != nil {
+				log.Warn().Err(err).Msg("bonded job record not removed")
+			}
+			continue
+		}
+		if err != nil {
+			log.Warn().Err(err).Msg("bonded job not read")
+			continue
+		}
+		hash := common.HexToHash(id)
+		if job.Status == jobStatusDisputed && !d.announced[hash] {
+			if err := d.market.AnnounceInputs(ctx, id, record.Location); err != nil {
+				log.Warn().Err(err).Msg("bonded job inputs not announced to its jury")
+			} else {
+				d.announced[hash] = true
+				log.Info().Msg("announced a disputed bonded job's inputs to its jury")
+			}
+		}
+		d.advance(ctx, id, log)
+	}
+}
+
+// deliver publishes a held bonded outcome to the client's result repository, signed by the miner's identity.
+func (d *duty) deliver(ctx context.Context, delivery bondedDelivery) (failure error) {
+	key, err := signingKey(d.identityKeyEnv)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "dispat-delivery-*")
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			failure = errors.Join(failure, err)
+		}
+	}()
+	box, err := newMailbox(ctx, dir, models.MinerRepository{URL: delivery.Project, ResultRepository: delivery.Result}, key)
+	if err != nil {
+		return err
+	}
+	_, err = box.publish(ctx, box.result, delivery.Ref, delivery.Ciphertext)
+	return err
+}
+
+func (d *duty) advance(ctx context.Context, id string, log zerolog.Logger) {
+	step, err := d.market.Advance(ctx, id)
+	if err != nil {
+		log.Warn().Err(err).Str("step", step).Msg("bonded job step not confirmed")
+		return
+	}
+	if step != "" {
+		log.Info().Str("step", step).Msg("moved a bonded job on")
+	}
+}
+
+func (d *duty) serveJury(ctx context.Context) error {
+	client := d.market.client
+	head, err := client.Head(ctx)
+	if err != nil {
+		return err
+	}
+	from, err := client.DutyCursor()
+	if err != nil {
+		return err
+	}
+	if from == 0 || from > head+1 {
+		from = max(head, dutyLookbackBlocks) - dutyLookbackBlocks
+	}
+	if from <= head {
+		seeded, err := client.SeededCases(ctx, from, head)
+		if err != nil {
+			return err
+		}
+		for _, round := range seeded {
+			d.cases[round.JobID] = true
+		}
+		if err := client.SaveDutyCursor(head + 1); err != nil {
+			return err
+		}
+	}
+	votes, err := client.PendingVotes()
+	if err != nil {
+		return err
+	}
+	journaled := map[[32]byte]sonic.PendingVote{}
+	for _, vote := range votes {
+		journaled[vote.JobID] = vote
+		d.cases[vote.JobID] = true
+	}
+	for id := range d.cases {
+		vote, hasVote := journaled[id]
+		done, err := d.judge(ctx, id, head, vote, hasVote)
+		if err != nil {
+			d.log.Warn().Err(err).Str("job", common.Hash(id).Hex()).Msg("jury seat not served")
+			continue
+		}
+		if done {
+			delete(d.cases, id)
+			delete(d.revealed, id)
+			if err := client.ForgetVote(id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// judge serves one case: it claims the signer's winning tickets while claims are open, re-executes and commits
+// when it holds a seat, reveals the journaled vote, and moves the case on like anyone may. It reports when the
+// case no longer concerns this juror.
+func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.PendingVote, hasVote bool) (bool, error) {
+	client := d.market.client
+	hex := common.Hash(id).Hex()
+	log := d.log.With().Str("job", hex).Logger()
+	job, err := client.Job(ctx, hex)
+	if errors.Is(err, sonic.ErrUnknownJob) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if job.Status != jobStatusDisputed {
+		return true, nil
+	}
+	current, err := client.Case(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	r, err := client.JuryRound(ctx, id, current.Round)
+	if err != nil {
+		return false, err
+	}
+	wallet, err := client.Address()
+	if err != nil {
+		return false, err
+	}
+	now := uint64(time.Now().Unix())
+	ctx = d.market.budget(ctx, job)
+	phase := sonic.CasePhase(current.Phase)
+	if phase == sonic.CaseClaiming && now < r.ClaimEnd && d.claimed[id] != current.Round+1 {
+		lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
+		tickets, err := client.WinningTickets(ctx, id, current.Round, lock)
+		if err != nil {
+			return false, err
+		}
+		for _, ticket := range tickets {
+			if _, err := client.ClaimSeat(ctx, id, ticket); err != nil {
+				log.Debug().Err(err).Uint64("ticket", ticket).Msg("winning ticket not seated")
+				continue
+			}
+			log.Info().Uint8("round", current.Round).Uint64("ticket", ticket).Msg("claimed a jury seat")
+		}
+		d.claimed[id] = current.Round + 1
+	}
+	seated, err := client.Seats(ctx, id, current.Round)
+	if err != nil {
+		return false, err
+	}
+	isSeated := slices.Contains(seated, wallet)
+	if phase == sonic.CaseVoting && isSeated {
+		switch {
+		case now < r.CommitEnd && (!hasVote || vote.Round != current.Round):
+			digest, err := d.verdict(ctx, job, r, head, now+uint64(jurorCommitMargin/time.Second) > r.CommitEnd, log)
+			if err != nil {
+				return false, err
+			}
+			if _, err := client.CommitVote(ctx, id, current.Round, digest); err != nil {
+				return false, err
+			}
+			log.Info().Uint8("round", current.Round).Msg("committed a juror vote")
+		case now >= r.CommitEnd && now < r.RevealEnd && hasVote && vote.Round == current.Round && d.revealed[id] != current.Round+1:
+			if _, err := client.RevealVote(ctx, id); err != nil {
+				return false, err
+			}
+			d.revealed[id] = current.Round + 1
+			log.Info().Uint8("round", current.Round).Msg("revealed a juror vote")
+		}
+	}
+	d.advance(ctx, hex, log)
+	// Past its claims, a round where this juror holds no seat and has no vote to reveal is no longer its duty.
+	return phase >= sonic.CaseVoting && !isSeated && !hasVote, nil
+}
+
+// verdict re-executes the announced offer. When no announced offer hashes to the recipe, or the run keeps failing
+// until the commit window is about to close, the juror votes NO_INPUTS: it upholds a challenged digest and is
+// neutral in an escalation, so missing inputs cost the juror nothing.
+func (d *duty) verdict(ctx context.Context, job sonic.Job, r sonic.JuryRound, head uint64, isLate bool, log zerolog.Logger) ([32]byte, error) {
+	from := max(r.OpenBlock, dutyLookbackBlocks) - dutyLookbackBlocks
+	locations, err := d.market.client.Announcements(ctx, common.HexToHash(job.ID), from, head)
+	if err != nil {
+		return [32]byte{}, err
+	}
+	for i := len(locations) - 1; i >= 0; i-- {
+		work, err := announcedOffer(locations[i], job)
+		if err != nil {
+			log.Debug().Err(err).Msg("ignored an announced offer")
+			continue
+		}
+		log.Info().Msg("re-executing a disputed bonded job")
+		digest, err := reexecute(ctx, work, d.limits, log)
+		if err == nil {
+			return digest, nil
+		}
+		if !isLate {
+			return [32]byte{}, err
+		}
+		log.Error().Err(err).Msg("re-execution failed until the commit deadline, voting NO_INPUTS")
+		return sonic.NoInputs, nil
+	}
+	if !isLate {
+		return [32]byte{}, errors.New(missingInputsError)
+	}
+	log.Warn().Msg("no announced offer hashes to the recipe, voting NO_INPUTS")
+	return sonic.NoInputs, nil
+}
