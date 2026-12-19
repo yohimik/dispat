@@ -116,6 +116,11 @@ else. Three consequences follow, and the mode cells measure each:
 - **Dependent levels.** Without a coordinator, a graph whose packages each wait for a whole level before them runs
   either on one executor or level by level, with a stop after each level. dispat starts each consumer as soon as its
   providers end. The `ladder` cell (5 levels of 2 builds of 1 second) sets dispat beside both.
+- **Chains of different lengths.** A run lasts at least as long as its longest chain. dispat's executors start the
+  longest chain first, counted in tasks, as described in
+  [which ready task a node proposes](#which-ready-task-a-node-proposes); a static split keeps each chain on one
+  executor and has to balance them by hand. The `chains` cell (chains of 1, 2, 4 and 8 builds of 750 ms beside 4
+  builds of 250 ms) sets dispat beside the splits by package order, by turns and by known durations.
 
 In every cell the `local` row runs the same fixture on one machine with the executors' slots together. All the cells
 run on one host, so the executors add no capacity and `local` is the fastest row. Distribute when the executors add
@@ -510,12 +515,45 @@ one of them writes another package's folder, or a `commit.include` path, after a
 the task is built from a snapshot without that write, and the check before that package's publication finds the
 write as a changed input and withholds the package with `E227`. Keep these commands to their own package's folder.
 
-A node proposes prepared tasks first and, among equally ready tasks, the one with the most tasks waiting behind it
-in the graph, such as the build of the package whose publication a repository records first. A task proposed before
+A node proposes prepared tasks first, in the order [below](#which-ready-task-a-node-proposes). A task proposed before
 it is prepared, or while such a step can still change what it reads, is prepared when first proposed: the
 orchestrator refuses that first proposal, and the node proposes again. When an event makes a task ready that the
 orchestrator is about to prepare, it holds a node's feed read for up to 150 milliseconds until the preparation event
 is signed, so the node reads both together and its first proposal of that task is accepted.
+
+### Which ready task a node proposes
+
+Every node starts the longest chain first. Each time a slot frees, a node looks at up to 64 ready tasks it may run,
+the prepared ones only when any are prepared, and orders them by the number of tasks on the longest path from the task
+to the end of the graph, the task included. The build of the package whose publication a repository records first
+comes early this way. A task the node put back without a proposal, or after a refused claim, comes after the tasks of
+the same length it has not tried yet. Remaining ties go by task name, so every node orders the same tasks the same
+way, whatever order it learned of them in.
+
+Nodes do not all take the first task. A node takes its share of the order. The first task names the executors it may
+run on. Among the tasks that may run on exactly those executors, the node takes the one at its place in the sorted
+list of those executors, scaled to the number of such tasks. With two executors, the first in name order takes the
+head and the second the task half way down; each further slot of a node takes its share of what is left. The first
+node counts only when it may run the task itself. A node that joined after the run started counts at the place its
+name takes in the list. Two executors of the same tasks never propose the same task while there are at least as
+many such tasks as executors.
+
+Taking the head on every node would be faster only when proposals cost nothing. Every node would propose the same
+task at the same moment, and the orchestrator refuses all but one. Each refusal costs the refused node a round trip
+before it proposes again. In a simulation of the claim order with a refusal costing 0.3 seconds, every node taking the
+head made runs 8 % slower on average and up to three times as long.
+
+dispat does not use task durations. No node can read a signed time for a task: the ledger records no start or end
+times and is removed with the run. A duration would be each node's own estimate, and nodes whose estimates differ
+order the tasks differently and propose the same task.
+
+The order counts tasks, not seconds. Among tasks with the same count, a long task's place is set by its name, so it
+can start last. In a simulation over 1,976 graphs and executor counts, this order was on average 3.4 % faster than
+taking the share among all nodes of the run, but slower in 310 cases. The two worst were a random graph of 26 tasks
+on 3 executors with 2 slots each, 40 % slower, where the one 6.4-second task had the same count as 20 short ones,
+and 4 tasks of 2 seconds among 28 of 200 ms on 8 executors with 2 slots, 17 % slower. In compilation and hybrid a
+node also chooses only among the tasks the orchestrator has prepared, and the orchestrator prepares ready tasks in
+task-name order, so a long chain whose head sorts late can wait until it is prepared.
 
 ### Input identity in interpretation
 
