@@ -30,15 +30,12 @@ func shareSpec(task string, executors []string, predecessors ...string) Choreogr
 		Placement: PlacementWorker, Budget: ChoreographyBudgetBuild, Predecessors: predecessors}
 }
 
-// newShareFrontier is node's frontier over specs, with the membership place
-// the roster gives it when the first node sorts first.
+// newShareFrontier is node's frontier over specs.
 func newShareFrontier(t testing.TB, node string, specs []ChoreographyTaskSpec) *ChoreographyFrontier {
 	t.Helper()
 	frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: testReturnBinding(), Node: node,
 		Tasks: slices.Clone(specs)})
 	require.NoError(t, err)
-	membership := append([]string{shareFirstNode}, shareExecutors...)
-	frontier.SpreadSelection(NewFrontierSelectionSpread(slices.Index(membership, node), len(membership)))
 	return frontier
 }
 

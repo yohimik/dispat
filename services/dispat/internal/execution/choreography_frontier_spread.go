@@ -15,7 +15,6 @@ package execution
 
 import (
 	"cmp"
-	"hash/fnv"
 	"slices"
 	"strings"
 )
@@ -24,47 +23,12 @@ const (
 	// frontierSpreadProbeLimit bounds how many queue entries one selection
 	// looks at to place its share, so a selection never walks a long queue.
 	frontierSpreadProbeLimit = 64
-	// frontierSpreadHashShares is how many shares a node outside the signed
-	// initial membership, a late joiner, picks its share among from a hash of
-	// its name.
-	frontierSpreadHashShares = 1024
 	frontierSpreadNoShare    = 0
 	frontierSpreadSingleNode = 1
 	frontierShareHeadIndex   = 0
 	frontierShareNoEntry     = -1
 	frontierShareEqualOrder  = 0
 )
-
-// FrontierSelectionSpread is a node's place in the signed membership. The
-// pick no longer reads it: a share taken among the whole membership counted
-// the first node, which often runs no executor task, so the executors started
-// past the head of the queue, the longest chain, and took it last. The share
-// is taken among the task's eligible executors instead (chooseFrontierShare).
-type FrontierSelectionSpread struct {
-	Rank, Count int
-}
-
-// NewFrontierSelectionSpread is the share of the node at index rank of a
-// signed membership of count nodes.
-func NewFrontierSelectionSpread(rank, count int) FrontierSelectionSpread {
-	if rank < frontierSpreadNoShare || count <= frontierSpreadSingleNode || rank >= count {
-		return FrontierSelectionSpread{}
-	}
-	return FrontierSelectionSpread{Rank: rank, Count: count}
-}
-
-// NewFrontierSelectionSpreadForName is the share of a node that is not in
-// the signed initial membership, derived from its name.
-func NewFrontierSelectionSpreadForName(node string) FrontierSelectionSpread {
-	hash := fnv.New64a()
-	_, _ = hash.Write([]byte(node))
-	return NewFrontierSelectionSpread(int(hash.Sum64()%frontierSpreadHashShares), frontierSpreadHashShares)
-}
-
-// SpreadSelection records this node's place in the signed membership.
-func (f *ChoreographyFrontier) SpreadSelection(spread FrontierSelectionSpread) {
-	f.spread = spread
-}
 
 // frontierShareCandidate is one task of a node's pool as the share reads it:
 // the tasks on the longest path from it to the graph's end, itself included,

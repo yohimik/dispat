@@ -146,7 +146,7 @@ func (w *Worker) RunCompiledLocal(ctx context.Context, broker *FirstNodeBroker,
 	}()
 	run := &workerCompiledRun{binding: broker.binding, bootstrapOID: bootstrapOID,
 		rootOID: rootOID, bootstrap: bootstrap, carrier: carrier, channel: channel,
-		member: roster.Nodes[index], selectionSpread: NewFrontierSelectionSpread(index, len(roster.Nodes)), interpreted: interpreted, templates: make(map[string]ChoreographyCompiledTemplate,
+		member: roster.Nodes[index], interpreted: interpreted, templates: make(map[string]ChoreographyCompiledTemplate,
 			len(carrier.Templates)), pending: make(map[string]*workerCompiledClaim, compiledLocalInitialPendingClaims),
 		parked: make(map[string]compiledParkedCapacity)}
 	for _, template := range carrier.Templates {

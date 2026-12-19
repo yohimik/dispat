@@ -67,9 +67,6 @@ type workerCompiledRun struct {
 	// readyFrames keeps the ready frames this node derived for pinned tasks
 	// whose derivation cannot change within the run (see readyFrameMemo).
 	readyFrames readyFrameMemo
-	// selectionSpread is this node's share of every ready queue, from its
-	// place in the signed membership.
-	selectionSpread FrontierSelectionSpread
 }
 
 type workerCompiledClaim struct {
@@ -316,7 +313,6 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	}
 	if memberIndex >= compiledFirstRosterIndex {
 		run.member = roster.Nodes[memberIndex]
-		run.selectionSpread = NewFrontierSelectionSpread(memberIndex, len(roster.Nodes))
 		if run.member.AuthorityID != w.Report.AuthorityID ||
 			run.member.Capacity != w.Report.Capacity ||
 			run.member.Platform != w.Report.OS+nodePlatformSeparator+w.Report.Arch {
@@ -368,7 +364,6 @@ func (r *workerCompiledRun) openFrontier(node string) error {
 	if err != nil {
 		return err
 	}
-	frontier.SpreadSelection(r.selectionSpread)
 	if r.interpreted != nil && r.interpreted.OutcomePolicy != nil {
 		if err := frontier.AttachOutcomePolicy(r.interpreted.OutcomePolicy); err != nil {
 			return err
@@ -490,7 +485,6 @@ func (w *Worker) joinCompiledRun(ctx context.Context, run *workerCompiledRun) (b
 		return compiledNoSelectionProgress, fmt.Errorf(compiledNoticeIdentityError)
 	}
 	run.member, run.membershipEpoch = receipt.Member, receipt.Cursor.OID
-	run.selectionSpread = NewFrontierSelectionSpreadForName(w.Node)
 	if err := run.openFrontier(w.Node); err != nil {
 		return compiledNoSelectionProgress, err
 	}

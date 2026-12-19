@@ -130,10 +130,8 @@ type ChoreographyFrontier struct {
 	// terminal, not the executor's own, and eligible under the current node
 	// policy. It decides how often the node looks for new events.
 	openEligible int
-	// spread is this node's place in the signed membership, which the pick
-	// no longer reads; isHeadPinned keeps a task put back to be proposed next
-	// at the head for one selection.
-	spread       FrontierSelectionSpread
+	// isHeadPinned keeps a task put back to be proposed next at the head for
+	// one selection.
 	isHeadPinned bool
 }
 

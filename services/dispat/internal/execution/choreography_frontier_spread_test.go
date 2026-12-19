@@ -49,7 +49,6 @@ func TestFrontierSpreadGivesEachMemberItsOwnFirstTask(t *testing.T) {
 	for rank := range members {
 		node := fmt.Sprintf("node-%d", rank)
 		frontier := newSpreadFrontier(t, node, taskCount, executors...)
-		frontier.SpreadSelection(NewFrontierSelectionSpread(rank, members))
 		first := selectSpread(t, frontier)
 		require.NotContains(t, seen, first, "%s and %s start on the same task", node, seen[first])
 		seen[first] = node
@@ -68,7 +67,6 @@ func TestFrontierSpreadGivesEachMemberItsOwnFirstTask(t *testing.T) {
 // exactly once.
 func TestFrontierSpreadSelectsEveryReadyTaskOnce(t *testing.T) {
 	frontier := newSpreadFrontier(t, "node-1", 10, "node-0", "node-1")
-	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 	selected := map[string]bool{}
 	for range 10 {
 		task := selectSpread(t, frontier)
@@ -84,7 +82,6 @@ func TestFrontierSpreadSelectsEveryReadyTaskOnce(t *testing.T) {
 // refusal) keeps the head: spreading never walks the node to another task.
 func TestFrontierSpreadKeepsATaskRequeuedNext(t *testing.T) {
 	frontier := newSpreadFrontier(t, "node-1", 8, "node-0", "node-1")
-	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 	first := selectSpread(t, frontier)
 	require.NoError(t, frontier.RequeueStaleNext(first))
 	require.Equal(t, first, selectSpread(t, frontier))
@@ -95,7 +92,6 @@ func TestFrontierSpreadKeepsATaskRequeuedNext(t *testing.T) {
 // A share is taken among the tasks that are still ready.
 func TestFrontierSpreadSkipsTasksThatAreNoLongerReady(t *testing.T) {
 	frontier := newSpreadFrontier(t, "node-1", 8, "node-0", "node-1")
-	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 	for _, task := range []string{"p00:build", "p01:build", "p02:build", "p03:build"} {
 		frontier.tasks[task].state = frontierPending
 	}
@@ -108,7 +104,6 @@ func TestFrontierSpreadSkipsTasksThatAreNoLongerReady(t *testing.T) {
 func TestFrontierSpreadPrefersPreparedTasks(t *testing.T) {
 	for _, executors := range [][]string{{"node-1"}, {"node-0", "node-1"}} {
 		frontier := newSpreadFrontier(t, "node-1", 8, executors...)
-		frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 		for _, task := range []string{"p02:build", "p05:build"} {
 			frontier.tasks[task].preparedInputOID = strings.Repeat("c", 40)
 		}
@@ -118,15 +113,6 @@ func TestFrontierSpreadPrefersPreparedTasks(t *testing.T) {
 		}
 		require.Equal(t, want, selectSpread(t, frontier))
 	}
-}
-
-func TestFrontierSelectionSpreadShares(t *testing.T) {
-	require.Equal(t, FrontierSelectionSpread{}, NewFrontierSelectionSpread(0, 1), "a single node has no share")
-	require.Equal(t, FrontierSelectionSpread{}, NewFrontierSelectionSpread(2, 2), "a rank outside the membership has no share")
-	require.Equal(t, FrontierSelectionSpread{Rank: 1, Count: 3}, NewFrontierSelectionSpread(1, 3))
-	late := NewFrontierSelectionSpreadForName("late-node")
-	require.Equal(t, late, NewFrontierSelectionSpreadForName("late-node"), "a late joiner's share is deterministic")
-	require.Equal(t, frontierSpreadHashShares, late.Count)
 }
 
 // BenchmarkFrontierSpreadCollisions counts how often nodes that select at the
