@@ -197,7 +197,8 @@ records showed `publish`, because a consumer's version frame waited for the prov
 only through its provider's propagation now versions and builds after the provider's build, so the timing records show
 `build` and the column reads `same`. Records measured before that change still show the longer `publish` chain there,
 which was the graph dispat ran then, not overhead. On the owner's runs of both revisions the release span fell from
-1.90 s to 1.60 s in `six` and from 7.18 s to 5.78 s in `wide`.
+1.90 s to 1.60 s in `six` and from 7.18 s to 5.78 s in `wide`, one run each; candidate 5077c62b recorded 1.58 s and
+5.23 s on 2026-12-16.
 
 **Planning** is the duration of the tool's plan command: `dispat status`, `lerna version` with nothing committed,
 tagged or pushed in a scratch clone (lerna has no dry run), `nx release --dry-run`, and `changeset status --verbose`.
@@ -341,25 +342,33 @@ under a compiler. They record what each mode does, in counted columns and in tim
 In this release, compilation does the least work. Interpretation also re-derives the plan on every node and checks
 each task frame, which costs Git processes on every node. Hybrid runs exactly as compilation does and keeps the
 command text of first-only, publish and record steps out of the graph every executor receives: 306 bytes reached the
-executors in the release cell under compilation and interpretation, and none under hybrid. In the campaign recorded
-before the interpretation change, three repetitions each, the wide cell took 6.35 s in compilation, 6.33 s in hybrid
-and 7.16 s in interpretation, and the narrow cell completed 3 of 3 in every mode.
+executors in the release cell under compilation and interpretation, and none under hybrid. On candidate 5077c62b,
+measured on 2026-12-16 on an arm64 Mac under Docker with three repetitions each, the wide cell took 5.09–5.12 s in
+compilation, 5.12–5.21 s in hybrid and 5.38–5.48 s in interpretation, and the narrow cell completed 3 of 3 in every
+mode.
 
-In that campaign dispat lost these short-task cells to the harness's fixed split by about 3 seconds: 6.35 s against 3.35 s for Nx and
-3.42 s for Lerna in the wide cell, and 6.25 s in compilation against 2.81 s for Nx in the chain. The split does no scheduling,
-transport or verification, so the gap is what dispat's coordination cost on tasks this short. Later changes shortened
-dispat's side, so read the gap of the revision you run from the table below.
+dispat still loses these short-task cells to the harness's fixed split. On that candidate the wide cell took 5.09–5.12 s
+in compilation against 3.31–3.42 s for Nx and 3.40–3.44 s for Lerna, and the chain 4.70–4.78 s against 2.75–2.81 s for Nx and
+2.87–2.95 s for Lerna: about 1.7 and 2 seconds more. The campaign recorded before the interpretation change lost by about
+3 seconds (6.35 s against 3.35 s in the wide cell). The split does no scheduling, transport or verification, so the gap
+is what dispat's coordination costs on tasks this short. Read the gap of the revision you run from the table below.
+
+Every tool also runs each cell locally: the same fixture on one machine, with the tool's own scheduler and the two
+executors' slots together. dispat runs without its `execution` object at a root budget of 2, Nx runs
+`run-many --parallel=2` and Lerna `run --concurrency=2`. The local row is the baseline a distributed run has to beat,
+and the one row in which the three tools schedule the same held tasks themselves. Campaigns recorded before this
+release have no local row.
 
 <ExperimentsModesTable />
 
 | Cell | Fixture | Tools and modes |
 |---|---|---|
-| `wide` | 16 independent packages, each build held 250 ms; two executors with one slot each; root budget 16 | dispat in all three modes; Nx and Lerna `manual-split`, eight packages per executor; Changesets `unsupported` |
-| `chain` | 12 packages in a chain, each build held 100 ms; root budget 12 | dispat in all three modes; Nx and Lerna `serial`, the whole chain on one executor in dependency order; Changesets `unsupported` |
-| `release` | a 6-package chain release; each build waits for its provider's publication (`isBuildWaitingPublish`); every package has a first-only sign step; builds and publications held 100 ms; the publication writes a file | dispat in all three modes; Nx, Lerna and Changesets `unsupported`: none has a distributed release executor that gates a consumer's build on its provider's publication |
-| `narrow` | `wide` with a root budget of 3, below its 16 tasks: the shape in which a distributed `dispat run` used to stall | dispat in all three modes; a stall is a timed-out trial and fails the cell |
+| `wide` | 16 independent packages, each build held 250 ms; two executors with one slot each; root budget 16 | dispat in all three modes and `local`; Nx and Lerna `manual-split`, eight packages per executor, and `local`; Changesets `unsupported` |
+| `chain` | 12 packages in a chain, each build held 100 ms; root budget 12 | dispat in all three modes and `local`; Nx and Lerna `serial`, the whole chain on one executor in dependency order, and `local`; Changesets `unsupported` |
+| `release` | a 6-package chain release; each build waits for its provider's publication (`isBuildWaitingPublish`); every package has a first-only sign step; builds and publications held 100 ms; the publication writes a file | dispat in all three modes and `local`; Nx, Lerna and Changesets `unsupported`: none has a distributed release executor that gates a consumer's build on its provider's publication |
+| `narrow` | `wide` with a root budget of 3, below its 16 tasks: the shape in which a distributed `dispat run` used to stall | dispat in all three modes and `local`; a stall is a timed-out trial and fails the cell |
 
-A dispat cell runs its three modes in one container, three repetitions each, interleaved and in rotated order. Every
+A dispat cell runs its three modes and `local` in one container, three repetitions each, interleaved and in rotated order. Every
 repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
 median with its range and sample count. A failed or timed-out repetition has no duration and counts as a trial.
 
@@ -393,8 +402,8 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
   graph every executor fetches holds it. Hybrid carries none. A sweep has no such task and shows `n/a`.
 - **First-node interpreted tasks**: tasks the graph labels with hybrid's interpreted segment.
 
-A dispat cell fails when a repetition does not complete, a task leaves no record, a build runs off a named executor,
-the modes fix different plan digests, hybrid carries effect command bytes, a chain or release runs out of order, or a
+A dispat cell fails when a repetition does not complete, a task leaves no record, a distributed build runs off a named
+executor, the distributed modes fix different plan digests, hybrid carries effect command bytes, a chain or release runs out of order, or a
 first-only step runs on an executor. A slower mode is a record, not a failure. Nx and Lerna cells are records of those
 tools, as in the other experiments.
 

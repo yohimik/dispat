@@ -74,6 +74,30 @@ publish on the orchestrator.
   4.21 s, 18.88 s against 19.72 s, ranges overlapping). Before that revision it was slower at every size. Choose it
   when each node must verify the run independently, not for speed.
 
+### Which mode for which workload
+
+The mode cells hold every task for a fixed time, so they show what each mode adds. On candidate 5077c62b, measured on
+2026-12-16 on an arm64 Mac under Docker with two one-slot executors and three repetitions each:
+
+| Workload | compilation | hybrid | interpretation | Choose |
+|---|---|---|---|---|
+| 16 independent builds of 250 ms (`wide`) | 5.09–5.12 s | 5.12–5.21 s | 5.38–5.48 s | compilation or hybrid |
+| 12 builds of 100 ms in a chain (`chain`) | 4.70–4.78 s | 4.70–4.75 s | 4.84–4.93 s | compilation or hybrid |
+| `wide` with a root budget of 3 (`narrow`) | 4.96–5.08 s | 4.96–5.12 s | 5.27–5.42 s | compilation or hybrid |
+| a 6-package chain release whose builds wait for their provider's publication (`release`) | 4.66–4.87 s | 4.43–4.94 s | 4.93–5.32 s | hybrid, which also keeps publish commands off the executors |
+
+Compilation and hybrid run the same code for a `dispat run` sweep, and their ranges overlap in every cell.
+Interpretation was the slowest in every cell, by 0.1 to 0.4 seconds, because every node plans again; choose it for
+its independent verification. In every cell the first build started about 0.8 seconds after the run began, and in a
+chain each hand-off from a finished build to the next one took about 0.23 seconds.
+
+The same cells show when distribution is slower than one machine. A run spends that start and every hand-off before
+the first remote task has saved anything, so a graph of short tasks, or a chain in which one task is ready at a time,
+finishes sooner on one machine. The `local` row of every cell runs the same fixture on one machine with the same two
+slots; read it beside the distributed rows of the revision you run. Distribution can pay off only where the
+executors add capacity the first machine lacks, or a platform it cannot build for, and each task is long enough to
+cover its hand-off. No cell yet measures executors on separate machines.
+
 The [experiments page](./internals/experiments.mdx#distribution-modes) has the full figures for each cell and
 revision.
 
