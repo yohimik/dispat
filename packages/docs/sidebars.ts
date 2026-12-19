@@ -228,6 +228,8 @@ const sidebars: SidebarsConfig = {
           label: "Packages and dependencies",
           collapsed: true,
           items: [
+            {type: 'doc', id: "configuration/runtime", label: "Command runtimes"},
+            {type: 'doc', id: "configuration/mining", label: "Miners and Sonic"},
             {type: 'doc', id: "configuration/spaces", label: "Spaces"},
             {type: 'doc', id: "configuration/packages", label: "Packages"},
             {type: 'doc', id: "configuration/dependencies", label: "Dependencies"},

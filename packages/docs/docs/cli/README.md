@@ -17,11 +17,12 @@ dispat [command] [flags]
 | Command | What it does |
 | --- | --- |
 | `init` | Write a starter config. [Options](./init.md). |
-| `status` | Show the release plan and version bumps without changing files. [Options](./status.md). |
+| `status` | Show the release plan, version bumps and configured runtimes without changing files. [Options](./status.md). |
 | `preview` | Read pending release notes. [Options](./preview.md). |
 | `diagnostics <message>` | Check a commit message against parser rules. [Options](./diagnostics.md). |
 | `semver parse|build` | Parse or construct one semantic version as JSON. [Options](./semver.md). |
 | `compute` | Suggest dependencies and starting versions from manifests. [Options](./compute.md). |
+| `compute docker` | Check and pin Docker and BuildKit image digests. [Options](./compute.md). |
 
 ### Release and record
 
@@ -43,6 +44,8 @@ dispat [command] [flags]
 | `for [item]...` | Run a shell command for each item, package, space, or group. [Options](./for.md). |
 | `trigger <event>` | Send a `script.<event>` webhook event. [Options](./trigger.md). |
 | `choreographer` | Accept assigned build and validation tasks. [Options](./choreographer.md) and [distributed execution](../distributed-execution.md). |
+| `miner` | Poll configured Git repositories for signed tasks or inspect the miner account. [Prepare a miner](../configuration/mining.md). |
+| `marketplace` | Estimate ranked payouts or inspect Sonic jobs and balances. [Rewards and settlement](../configuration/mining.md). |
 
 ### Read and edit files
 

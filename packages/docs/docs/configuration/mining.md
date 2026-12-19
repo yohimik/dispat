@@ -1,0 +1,197 @@
+# Running tasks on miners
+
+A first node can ask another machine to run an independent package script against a committed Git revision.
+Both machines run dispat. They exchange signed Git evidence without a hosted job API. The first node still
+owns preparation, verification, release records, publication and tags.
+
+Start with an unpaid task in a private repository. Use a disposable checkout, a dedicated miner account and
+a restricted result repository. A miner runs code from the project. Review that code before granting access.
+
+## Prepare the project
+
+Give each node its own Ed25519 key. Put the 32-byte seed in the environment variable named by
+`identityKeyEnv` and exchange the corresponding **public** keys over a trusted channel. Encode both as
+unpadded base64url. Replace the illustrative key values below. Keep the seeds outside Git.
+
+```yaml title="Project dispat.yaml"
+runtime:
+  type: docker
+  image: node:24-alpine
+
+execution:
+  timeouts:
+    admission: 5m
+    task: 30m
+  decentralized:
+    enabled: true
+    tasks: true
+    visibility: private
+    minReputation: 0
+    identityKeyEnv: PROJECT_SEED
+    minerKeys:
+      builder: "<miner public key>"
+    resultRepository: git@example.org:team/results.git
+    resultVisibility: private
+    scheduling:
+      maxConcurrentMiners: 4
+      maxConcurrentAssignments: 4
+
+spaces:
+  libraries:
+    path: packages
+
+scripts:
+  verify: node --test
+
+mining:
+  scripts:
+    verify:
+      placement: miner
+      timeout: 10m
+      reward: "0 S"
+```
+
+Run `dispat compute docker --write`, review the diff and commit the configuration. The project needs a
+clean tracked checkout and an `origin` that miners can fetch at the exact commit. Use a self-contained
+[Docker image](runtime.md) with the required tools and dependencies. A miner has no network during the task.
+
+## Prepare the miner
+
+```yaml title="Miner dispat.yaml"
+miner:
+  name: builder
+  identityKeyEnv: MINER_SEED
+  repositories:
+    include:
+      - url: git@example.org:team/source.git
+        projectKey: "<project public key>"
+        resultRepository: git@example.org:team/results.git
+        allowUnpaid: true
+  concurrency: 2
+  maxTryDuration: 15m
+  resources:
+    cpu: 400%
+    memory: 8GiB
+  isolation:
+    runtime: docker
+    network: disabled
+    cpu: 200%
+    memory: 4GiB
+```
+
+The source URL must match the project's origin. Use HTTPS, SSH or the Git SSH form above. Configure the
+local Git credential helper or SSH agent on the miner. Never embed credentials in URLs. Start
+`dispat miner` from the directory containing the miner configuration, then run
+`dispat run verify --since all` in the project.
+
+The miner checks read access, materializes the pinned source without its Git directory, validates Docker
+and creates and removes a signed probe in the result repository **before claiming**. If both configurations
+omit `resultRepository`, the project repository must allow the probe and result writes. The first node must
+have read access to the result repository. Protect the canonical branches and tags on the Git server.
+Reserve `refs/heads/dispat-mining/` for the protocol. Limit miner writes to probes, pending proposals,
+encrypted outcomes and reveal acknowledgements. Verify the actual repository visibility before choosing
+`resultVisibility`. It is an operator declaration.
+
+One logical CPU is `100%`. Aggregate CPU and memory determine how many concurrent slots fit on the miner.
+A shorter repository-specific `maxTryDuration` further limits admission. A skipped offer carries no
+penalty. The deadline binds after confirmation. The example admits a new operator with a score of
+zero. Git-only work records signed project-local history under `dispat-mining/history/`. One operator can
+earn at most five points a day and twenty points from one project. This score never transfers to Sonic.
+
+## Choose where work runs
+
+Set `mining` on a package or use `mining.scripts` for named run scripts and `mining.stages` for eligible
+release commands. Enable `execution.decentralized.releases` for release work. Use `runOnly: orchestrator`
+for signing or any task requiring trusted credentials. Set `participate: false` under `decentralized` to
+send eligible work to miners by default. Existing distribution modes are separate from placement.
+
+For a script which already knows how to partition its inputs, set `shards: {count: 4}` on the script's
+mining rule. Each partition receives a zero-based `DISPAT_SHARD_INDEX`, `DISPAT_SHARD_COUNT`,
+`DISPAT_TASK_ID` and `DISPAT_ASSIGNMENT_ID`. Each runs the full command list. Do not shard commands
+that write a common output directory. Divide the task budget evenly across the partitions in whole wei.
+
+With `placement: preferMiner` and `scheduling.fallback: local`, a single unpaid Git task can fall
+back to the configured local runtime when nobody claims it. A confirmed task, a shard or a task with
+uncertain approval never falls back. With `placement: miner`, a missed admission deadline fails the task.
+A verified command failure on unpaid Git work is retryable within `execution.maxAttempts`.
+
+## Route linked packages
+
+For a linked fleet, list the approved origins on the first node under `execution.decentralized.repositories`.
+Use the owning repository names from the workspace. Each repository uses its own origin for results
+unless it declares a separate result repository.
+
+```yaml
+execution:
+  decentralized:
+    repositories:
+      frontend:
+        url: https://example.org/team/frontend.git
+        visibility: public
+      backend:
+        url: git@example.org:team/backend.git
+        visibility: private
+        resultRepository: git@example.org:team/results.git
+        resultVisibility: private
+```
+
+Use explicitly approved repositories even with `allowPublic: true`. Public work needs Sonic, isolated
+Docker execution and inputs safe for every reader of the source repository. The offer contains command
+text. Never include secrets in it. The current miner path requires the complete provider graph to fit in one
+authorized Git tree. Public commands and image names must occur in the committed configuration of that
+tree. Configured package environments, forwarded command arguments, inherited outputs and cross-repository
+inputs are refused. Keep tasks that require a private library or its artifacts on authorized nodes.
+
+## Estimate a Sonic job
+
+```sh
+dispat marketplace estimate "100 S" 2
+```
+
+For a successful 100 S job the official contract credits 35 S to the treasury. The remaining 65 S goes
+to the matching miners in order of their first valid commitments.
+
+| Matches | First | Second | Third |
+| --- | ---: | ---: | ---: |
+| 1 | 65 S | | |
+| 2 | 35.75 S | 29.25 S | |
+| 3 | 26 S | 22.75 S | 16.25 S |
+
+The first matching miner receives any remainder. Transaction inclusion latency affects commitment order.
+Estimates exclude gas and assume a matching result. A rejected result earns nothing. The miner checks
+its lowest possible matching payout against its limits after allowing for gas.
+
+Configure the root project's `execution.decentralized.sonic` and the miner's `miner.sonic` with the same
+`chainId`, `marketplace` contract address and `rpcEnv` variable name. Use separate local `signerEnv`
+keys. For paid jobs specify `rewards.perTask`, `maximumPerRun`, `maximumGasPerRun` and
+`maximumCommission: "35%"` under the project's rewards. The miner needs
+`economics.maximumGasPerAttempt`. Review the contract address, spending limits and signer before
+enabling the marketplace. The standard Go build includes the Sonic client.
+
+Set `verification: {mode: quorum, requiredMatches: 2, maximumMiners: 3}` in the root decentralized
+policy to ask for a third result on disagreement. Signed results stay encrypted while miners commit.
+The first node verifies the artifacts and asks the contract to settle matching reveals. A valid failing
+command reported on time does not earn reputation or count as a missed deadline.
+
+Miner and client scores on Sonic start at zero. The default minimum miner score is one. A project can
+admit newcomers through a pool with `minReputation: 0` for zero-budget work. One accepted logical task
+can earn one point, with at most five points a day from the same counterparty. Confirmed missed deadlines
+cost two points. Higher scores require distinct counterparties. Reputation does not establish that a task
+is safe. Keep the isolation controls in place for every price tier.
+
+## Inspect failures
+
+- If no miner picks up an offer, compare the exact repository URLs, pinned public keys, platform,
+  image digest, time limit and unpaid-work policy. Check result write access on the miner.
+- If replicas disagree, inspect the prepared source, image, target architecture and declared outputs.
+  Logs can differ without changing the artifact digest.
+- Use `dispat miner status`, `dispat miner reputation`, `dispat miner earnings` and
+  `dispat marketplace jobs` to inspect Sonic state. A withdrawal is a signed financial transaction.
+- Preserve the transaction journal and signed refs after an interrupted submission. Reconcile the
+  transaction hash and job state before retrying. Financial expiry cannot establish that a process
+  has stopped. Confirm container cleanup before reusing its capacity.
+
+To credit unused escrow after cancellation or expiry, use `dispat marketplace refund <jobId>` with
+the sponsor's credentials. Review the network, account and gas allowance first. The command can submit
+a transaction. `dispat marketplace fund <jobId> "10 S"` likewise spends funds. Standard builds on
+Linux and macOS support signing. Windows builds support reads, and TinyGo builds omit Sonic access.

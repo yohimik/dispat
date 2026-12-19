@@ -214,6 +214,17 @@ Use with the seven sweeping commands and `if --changed` to additionally cover ev
 on a selected one. For `if`, the expansion runs before the selection narrows. See
 [the if command](./if.md#changed-packages).
 
+### `--runtime` {#runtime}
+
+Pass `--runtime os` or `--runtime docker` to override the [configured runtime](../configuration/runtime.md)
+for this invocation. Each selected package resolves the runtime of the named script. Docker needs a configured
+image or Buildx definition. The override does not edit the configuration or change release policy.
+
+```sh
+dispat run test --runtime docker --since all
+dispat run lint --runtime os --package web
+```
+
 ### `--on-error`
 
 The default is `skip`. Use with every sweeping command (`run`, `autowriter`, `autoreplacer`, `changelog`,

@@ -13,6 +13,13 @@ Start here when a release refuses its plan. You can inspect the planning diagnos
 make corrections. Read [Diagnostic codes](../reference/plan-errors.md) to understand what
 each error means.
 
+## Checking the runtime
+
+For each package in the plan that has a [runtime](../configuration/runtime.md), `status` shows the package
+default and any named stage or script overrides. Docker entries include the configured image and whether
+it has a digest. A Buildx entry describes the builder image. The preview does not contact Docker or the
+registry. Use [`dispat compute docker --check`](./compute.md) to compare pins with the current tags.
+
 ## Flags
 
 You can use these flags alongside the [global flags](./README.md#global-flags):

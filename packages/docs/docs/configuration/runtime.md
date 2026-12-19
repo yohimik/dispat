@@ -1,0 +1,163 @@
+# Choosing a script runtime
+
+Use `runtime` to run a package's commands in a Docker image or on the machine that picked up the work.
+Start with an image containing the shell and tools your script needs.
+
+```yaml title="dispat.yaml"
+runtime:
+  type: docker
+  image: node:24-bookworm
+
+scripts:
+  test: node --test
+
+spaces:
+  libraries:
+    path: packages
+```
+
+Pin the image and run the test script in every selected package.
+
+```sh
+dispat compute docker --write
+dispat run test --since all
+```
+
+[Computing Docker pins](../cli/compute.md#docker-image-pins) keeps the tag for future updates and adds the
+manifest digest to the same `image` value. Commit the resulting configuration so every node reads the same
+reference. A tag alone produces a warning and dispat resolves it at execution time. A tag that moves between
+invocations can then produce different results.
+
+## Selecting an image
+
+A Docker runtime accepts one `image` or one [Buildx definition](#building-a-dockerfile-target).
+An image reference may include a registry port, repository path, tag and SHA-256 manifest digest.
+For example, the following reference retains its readable tag but runs the pinned image.
+
+```yaml
+runtime:
+  type: docker
+  image: node:24-bookworm@sha256:4263982f73a031278ff65ad6b3ddcc9d1c636d841d09cc827b291030995dec3b
+```
+
+A multi-platform image can select different binaries for different machines. Use
+[`buildPlatforms`](../distributed-execution.md#where-a-stage-runs) to constrain the platform.
+A digest fixes the image. Your scripts still need to control network inputs, timestamps and other
+sources of variation.
+
+For ordinary Docker commands, the repository is mounted at the same path and the command starts in its
+selected working directory. Files written there persist between commands. Each command runs in a fresh
+container. Install tools in the image if they need to survive across commands. The image must supply the
+configured shell and any executable your scripts call, including `dispat` for nested commands.
+Docker needs access to the repository directory and to the temporary output file for commands that export
+[script outputs](./scripts.md).
+
+Declare the environment your command needs. Docker commands receive the values dispat passes to the
+runner. The host's entire environment stays outside the container. Use single-line values for Docker's
+environment file. An ordinary local Docker job can read and write the mounted checkout. Run only trusted
+scripts against that checkout.
+
+## Selecting the host
+
+Choose the host when a command needs tooling or credentials available only there.
+
+```yaml
+runtime:
+  type: os
+```
+
+The OS runtime uses the configured shell and emits a warning because host tools can vary. Combining
+`type: os` with `image` or `build` is a configuration error. In 1.11, a project with no runtime keeps
+its host behavior and receives a migration warning. Make that choice explicit before upgrading to the
+next major release.
+
+Upgrade the CLI before committing runtime keys and duration strings. If a nested command still says a
+timeout “wants a number”, check `dispat --version` and which executable the shell finds on `PATH`.
+A freshly built CLI and an older globally installed CLI can otherwise read the same file differently.
+Use the same binary for the outer command and nested calls.
+
+## Per-package and per-task settings
+
+The [configuration ladder](./packages.md) applies from the root through the space and package to the
+package's own configuration file. A closer `runtime` replaces the whole runtime. The `runtimes.scripts`
+and `runtimes.stages` maps inherit by name. Each named value also replaces the whole runtime.
+
+```yaml title="packages/web/dispat.yaml"
+runtime:
+  type: docker
+  image: node:24-bookworm
+
+runtimes:
+  scripts:
+    lint:
+      image: node:24-alpine
+  stages:
+    publish:
+      type: os
+```
+
+Here `dispat run lint` and `dispat exec lint --for pkg:web` choose the Alpine variant. A release
+selects by stage name, so the publish stage runs on the host. A stage and its hooks stay together.
+Runtime selection does not grant another machine permission to publish.
+
+Use [`run --runtime`](../cli/run.md#runtime) or [`exec --runtime`](../cli/exec.md#runtime)
+for a one-off override. A release always reads its configured policy.
+
+## Building a Dockerfile target
+
+For a multi-stage Dockerfile, bind the script to `dispat:build` and select a Buildx target.
+This example exports files from the `dist` stage of a Dockerfile at the repository root.
+
+```yaml title="dispat.yaml"
+scripts:
+  bundle: dispat:build
+
+runtimes:
+  scripts:
+    bundle:
+      type: docker
+      build:
+        image: moby/buildkit:buildx-stable-1
+        context: .
+        dockerfile: Dockerfile
+        target: dist
+        output:
+          type: local
+          destination: dist
+
+spaces:
+  libraries:
+    path: packages
+```
+
+```sh
+dispat compute docker --write
+dispat exec bundle --in root
+```
+
+Here `build.image` selects the BuildKit builder. The Dockerfile provides the images that run the build
+steps. Pin those base images separately. Dispat creates a named Docker container builder and removes it
+after the target finishes. Docker and the Buildx plugin must be available to the host running the task.
+
+| Setting | Meaning |
+| --- | --- |
+| `context`, `dockerfile` | Build context and optional Dockerfile. Relative paths start at the script's working directory. |
+| `target` | Dockerfile stage to build. Omit it for the final stage. |
+| `args` | Build argument names and values. Values can reference script variables such as `$DISPAT_PACKAGE`. |
+| `contexts` | Additional named local build contexts. |
+| `platforms` | Target platforms as a list, such as `[linux/amd64, linux/arm64]`. |
+| `secrets` | Mapping from secret IDs to host environment variable names. Only nonempty variables are forwarded. |
+| `cacheFrom`, `cacheTo` | Lists of Buildx cache settings. GitHub Actions cache entries are skipped outside Actions. |
+| `output` | `{type: cacheonly}` by default. Choose `local` and supply a `destination` to export files. |
+
+Keep local paths inside the repository. For a build argument with a computed value, export it in the
+calling script and reference it by the same name, for example `args: {VERSION: $VERSION}`. A declared
+task variable takes precedence. BuildKit can record build arguments in image history and caches.
+Pass credentials through `secrets` and consume them in a Dockerfile secret mount.
+
+For GitHub Actions use `type=gha,scope=tests`. For a local cache use `type=local,src=cache` on import
+and `type=local,dest=cache` on export. A registry cache uses `type=registry,ref=registry.example/team/cache`.
+An export can end with `,mode=max` or `,mode=min`.
+
+`dispat:build` runs one target. For a sequence that also needs host commands, call the named build
+from a host script with `dispat exec`.

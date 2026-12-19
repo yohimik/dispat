@@ -61,6 +61,7 @@ The larger objects have their own pages:
 | [Release records](./records.md)       | `changelog`, `github`, `commit`, and the shared entry format options.                                                                           |
 | [Commit parsing options](./parser.md) | `commitErrors`, `nonPackageScopes`, and `parser`.                                                                                               |
 | [`dependencies`](./dependencies.md)   | Consumer → provider relations between packages.                                                                                             |
+| [Script runtimes](./runtime.md) | `runtime` and `runtimes`. Select the host, a Docker image or a Buildx target. |
 | [Script sequences](./scripts.md)      | `scripts`. This covers binding a name to one command or to several, and what a failure inside a sequence does to the rest of it.                        |
 | [Run-level hooks](./run-hooks.md)     | The top-level `run` object. This includes the hooks that observe the run as a whole, the branch guard, and the stale-checkout guard.                          |
 | [Webhooks](./webhooks.md)             | `webhooks`. These are the HTTP endpoints a release run notifies of its progress, asynchronously and without ever gating the run.                                |
@@ -128,6 +129,8 @@ and
 | `execution`        | object                                     | no       | This node's role, its capacity and the worker nodes a release may delegate build and validation tasks to. It exists at the root only and is read from the configuration the run was started with. With the key absent, or `choreographers` empty, a release runs on one machine as it always did. See [`execution`](./execution.md) and [Distributed execution](../distributed-execution.md). |
 | `buildOutputs`     | array of strings                           | no       | The folders a package's build leaves behind, relative to the package folder, which is what travels to the nodes that consume them. You can override this per space and per package. See [Space options](./spaces.md#space-options). |
 | `buildPlatforms`   | array of strings                           | no       | The `os/arch` values a package's build may run on, in Go's spelling. Empty or absent means any node. You can override this per space and per package. See [Space options](./spaces.md#space-options). |
+| [`runtime`](./runtime.md) | object | no | A Docker image, a Buildx definition or explicit OS execution. |
+| [`runtimes`](./runtime.md) | object | no | Runtime overrides by script and stage name. |
 | `runOnly`          | string or `[string, string]`               | no       | Placement of a package's build and publish frames as one value or a `[build, publish]` pair. Build accepts `both` (the default), `choreographer` or `orchestrator`; publish accepts `both` or `orchestrator` and always stays on the orchestrator. Scalar `choreographer` is refused; use `[choreographer, orchestrator]`. You can override this per space and per package. See [Where a stage runs](../distributed-execution.md#where-a-stage-runs). |
 | `runOutputs`       | object of arrays of strings                | no       | The folders a `dispat run` sweep of a script writes, keyed by script name, relative to the root of each package's repository. A sweep executed on worker nodes carries them back and merges them into this checkout. It exists at the root only and is read from the configuration the run was started with. See [Running scripts on workers](../distributed-execution.md#running-scripts-on-workers). |
 | `unsafeDisableLock`| bool                                       | no       | Release without the [release lock](../reference/releasing/release-lock.md). The lock is the tag a release pushes to the remote so that two runs at once are refused rather than raced. The default is `false`. Use this for repositories with no remote to coordinate through. Set `DISPAT_UNSAFE_DISABLE_LOCK=true` to say the same for one invocation. In an orchestrated fleet only the control configuration's value counts, and a source's own is reported as ignored (`W331`); in a choreographed fleet each peer's value is its own.  |
@@ -181,6 +184,7 @@ Omitting a setting inherits it. For a boolean, write `false` explicitly to turn 
 | `src`, `ignore` | yes | yes | yes |
 | `buildOutputs` | yes | yes | yes |
 | `buildPlatforms` | yes | yes | yes |
+| `runtime`, `runtimes` | yes | yes | yes |
 | `runOnly` | yes | yes | yes |
 | `runOutputs` | yes | no | no |
 | `concurrency` | yes, as the budget | yes, as a weight | yes, as a weight |

@@ -18,6 +18,27 @@ packages' own declarations. Detection still reads every package's manifests whic
 name index resolves a declared dependency onto a provider, so an edge onto a package outside the selection stays
 recognised rather than being proposed for removal.
 
+## Docker image pins
+
+Run `dispat compute docker` to preview missing or changed [Docker runtime](../configuration/runtime.md)
+digests. This subcommand reads image manifests with `docker buildx imagetools inspect`. It needs registry
+access and the Buildx plugin. It does not start the images or require a running local Docker daemon.
+
+```sh
+dispat compute docker
+dispat compute docker --interactive
+dispat compute docker --write --package web
+dispat compute docker --check --space services
+```
+
+A tag such as `node:24-bookworm` keeps its name and gains an `@sha256:` digest. When the tag moves,
+the preview shows the old and new references. A digest-only reference has no tag to refresh.
+The check exits unsuccessfully if the selection still needs updates.
+
+Both runtime images and BuildKit builder images are included. Dispat updates the file that owns a
+declaration, following explicit references. A package selection can therefore update a shared image
+used by other packages. Review the preview before writing.
+
 ## Manifests and dependency matching
 
 The command scans every package folder for manifests. It reads the same twenty-one ecosystems

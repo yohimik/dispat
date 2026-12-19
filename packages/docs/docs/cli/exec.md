@@ -37,12 +37,26 @@ command line loops over a list, of packages or of anything else.
 ```
 dispat exec <script> [--for pkg:<name> | space:<name> | root | cwd] [--fallback]
                      [--script-from pkg:<name> | space:<name> | root | cwd]
-                     [--env static|dispat|both]
+                     [--env static|dispat|both] [--runtime os|docker]
                      [--in <folder> | pkg:<name> | space:<name> | root | cwd]
 ```
 
 The command needs a configuration file to find the script. It runs once in
 the current folder unless you pass `--in`.
+
+### Choosing a runtime {#runtime}
+
+The subject named by `--for` chooses the [runtime](../configuration/runtime.md). `--script-from`
+changes where dispat finds the command and `--in` changes the working directory. Neither changes the
+runtime owner. Pass `--runtime os` or `--runtime docker` to override that choice for one invocation.
+
+```sh
+dispat exec test --for pkg:core --in pkg:core --runtime docker
+dispat exec lint --runtime os
+```
+
+Docker needs an image or Buildx definition. An `exec` already inside a Dispat Docker task can reuse
+the same image. It cannot change images or switch to the host.
 
 ### One subject decides everything
 

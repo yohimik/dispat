@@ -312,6 +312,19 @@ When a release pipeline needs many toolchains, prefer containerized build and te
 
 Configure BuildKit cache import and export for ephemeral CI runners. Use `--cache-from` and `--cache-to` with the CI cache backend or a dedicated registry cache, scoped by package and branch to avoid competing writes. Keep credentials in BuildKit secrets, outside image layers. Check both a cold run and a cached run: cache availability must not determine correctness or replace release records. See [Docker's cache backend documentation](https://docs.docker.com/build/cache/backends/).
 
+### Review runtime and miner authority
+
+Inspect `runtime`, named `runtimes` and `mining` at each configuration level before executing a script.
+Use `dispat status` for a read-only runtime preview and `dispat compute docker --check` to inspect pins. Review and commit changes from `--write` deliberately.
+The `--runtime` flag applies to `run` and `exec` only. In 1.11 a missing runtime preserves host execution
+with a migration warning. State durations, CPU capacity and memory with units such as `60s`, `200%` and `4GiB`.
+
+Treat starting `dispat miner` as authorization to process matching offers and write signed Git evidence.
+Check the full input closure, repository visibility, public keys, result write permissions and Docker
+isolation. Keep release credentials on the first node. Inspect project and miner spending limits before
+authorizing a Sonic signer. Use `dispat marketplace estimate "100 S" 2` for an offline estimate.
+Keep unresolved Git writes, financial settlement and physical process termination separate during recovery.
+
 ## Install dispat and the tools a pipeline needs
 
 Install dispat through the channel that suits the machine, and pin the version in CI:
