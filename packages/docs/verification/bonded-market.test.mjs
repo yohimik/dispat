@@ -19,6 +19,8 @@ const contracts = {
   jury: 'contracts/sonic/src/DispatJury.sol',
   stake: 'contracts/sonic/src/DispatStake.sol',
   escrow: 'contracts/sonic/src/DispatEscrow.sol',
+  settlement: 'contracts/sonic/src/DispatBondedSettlement.sol',
+  deploy: 'contracts/sonic/script/DeployBondedMarket.s.sol',
 };
 const pages = ['README', 'bonded-jobs', 'clients', 'miners', 'jurors', 'risks', 'parameters'];
 
@@ -32,6 +34,21 @@ function solidityConstant(source, name) {
   const match = source.match(new RegExp(`constant ${name}\\s*=\\s*([^;]+);`));
   assert.ok(match, `Solidity constant ${name} exists`);
   return match[1].trim();
+}
+
+// A Solidity duration of whole days, hours and minutes, in seconds: "7 days + 2 * (1 hours + 1 hours)".
+function solidityDuration(expression) {
+  const units = {days: 86400, hours: 3600, minutes: 60};
+  const arithmetic = expression.replace(/(\d+) (days|hours|minutes)\b/g, (_, count, unit) => String(count * units[unit]));
+  assert.match(arithmetic, /^[\d+*() ]+$/, `${expression} is a sum of durations`);
+  return Function(`return ${arithmetic};`)();
+}
+
+// Wei as the pages write S: 35750000000000000000n is 35.75.
+function formatS(wei) {
+  const unit = 10n ** 18n;
+  const fraction = (wei % unit).toString().padStart(18, '0').replace(/0+$/, '');
+  return fraction ? `${wei / unit}.${fraction}` : `${wei / unit}`;
 }
 
 // Go durations as the configuration spells them: time.Hour is 1h, 72 * time.Hour is 72h.
@@ -113,6 +130,7 @@ test('the contract constants the pages cite match the Solidity sources', async (
   const expected = [
     [marketplace, 'MINIMUM_STAKE_MULTIPLE', '3'],
     [marketplace, 'MAXIMUM_STAKE_MULTIPLE', '19'],
+    [marketplace, 'MINIMUM_TRIO_STAKE_MULTIPLE', '5'],
     [marketplace, 'MINIMUM_CHALLENGE_SECONDS', '1 hours'],
     [marketplace, 'MAXIMUM_CHALLENGE_SECONDS', '3 days'],
     [marketplace, 'JUROR_FEE_BPS', '500'],
@@ -126,7 +144,8 @@ test('the contract constants the pages cite match the Solidity sources', async (
     [marketplace, 'JURY_MARGIN_SECONDS', '1 hours'],
     [jury, 'JURY_SIZE', '5'],
     [jury, 'APPEAL_SIZE', '2 * JURY_SIZE + 1'],
-    [jury, 'MAXIMUM_DRAWS', '3'],
+    [jury, 'SEED_SECONDS', '1 days'],
+    [jury, 'POOL_SEATS', '16'],
     [jury, 'DRAW_DELAY_BLOCKS', '5'],
     [jury, 'CLAIM_SECONDS', '1 hours'],
     [jury, 'REVEAL_SECONDS', '1 hours'],
@@ -137,6 +156,7 @@ test('the contract constants the pages cite match the Solidity sources', async (
     [jury, 'BLOCKHASH_HORIZON', '256'],
     [jury, 'NO_INPUTS', 'keccak256("dispat.jury.no-inputs")'],
     [stake, 'UNBONDING_SECONDS', '21 days'],
+    [stake, 'JUROR_RELEASE_SECONDS', 'LONGEST_BONDED_SECONDS'],
     [stake, 'MINIMUM_JUROR_BOND', '1.1 ether'],
     [stake, 'BURN_ADDRESS', '0x000000000000000000000000000000000000dEaD'],
     [escrow, 'COMMISSION_BPS', '3500'],
@@ -155,8 +175,12 @@ test('the contract constants the pages cite match the Solidity sources', async (
     '| Vote reveal window | 1 hour |',
     '| Appeal window | 1 day |',
     '| Seat lock | 11 `f` |',
+    '| Seed deadline | 1 day from the round\'s opening |',
+    '| Stake multiple with three miners | | At least 5 |',
+    '| Juror pool at creation | Bond before the creation block, outside the client\'s, for 16 seat locks |',
+    '`DispatStake.JURY_CODE_HASH`',
     '| Slash for absence or another wrong vote | 3 `f` |',
-    '| Unbonding delay | 21 days |',
+    '| Unbonding delay | 21 days | Longer than the longest bonded job, 15 days 6 hours;',
     '| Juror bond | | 0 or at least 1.1 S',
     '`keccak256("dispat.jury.no-inputs")`',
     '`0x000000000000000000000000000000000000dEaD`',
@@ -183,12 +207,21 @@ test('the miner and marketplace reference pages list every command the CLI accep
   ]);
   const word = (name) => goConstant(bonded, name).replace(/^"|"$/g, '');
   const stake = ['stakeDeposit', 'stakeRequest', 'stakeWithdraw', 'bondedStatus'].map(word);
-  const juror = ['jurorBond', 'jurorUnbond', 'bondedStatus'].map(word);
+  const juror = ['jurorBond', 'jurorUnbond', 'jurorRelease', 'bondedStatus'].map(word);
+  const projectStake = ['stakeWithdraw', 'bondedStatus'].map(word);
   const steps = ['bondedStatus', 'caseNext', 'caseChallenge', 'caseEscalate', 'caseFinalize', 'caseExpire', 'caseDraw',
     'caseClaimSeat', 'caseSeat', 'caseVote', 'caseRule', 'caseAppeal', 'caseClose', 'caseResolve'].map(word);
   const jurorOnly = ['caseClaimSeat', 'caseVote'].map(word);
   for (const action of stake) assert.ok(minerPage.includes(`| \`stake ${action}`), `miner.md lists stake ${action}`);
   for (const action of juror) assert.ok(minerPage.includes(`| \`juror ${action}`), `miner.md lists juror ${action}`);
+  for (const action of projectStake) {
+    assert.ok(marketplacePage.includes(`| \`stake ${action}`), `marketplace.md lists stake ${action}`);
+  }
+  assert.match(bonded, /return projectStakeUsage, \(action == stakeWithdraw \|\| action == bondedStatus\) && rest <= 1/,
+    'a project stake action is withdraw or status');
+  assert.equal(word('bondedVerifyGroup'), 'verify-deployment');
+  for (const page of [minerPage, marketplacePage]) assert.ok(page.includes('## Verify the deployment'), 'verify-deployment has a section');
+  assert.match(goConstant(bonded, 'deploymentFailedFormat'), /fails %d check/);
   for (const action of steps) assert.ok(minerPage.includes(`| \`${action}`), `miner.md lists case ${action}`);
   for (const action of steps.filter((step) => !jurorOnly.includes(step))) {
     assert.ok(marketplacePage.includes(`\`${action}\``), `marketplace.md lists case ${action}`);
@@ -209,16 +242,111 @@ test('the miner and marketplace reference pages list every command the CLI accep
   }
 
   // A command a guide spells out must be one the CLI accepts.
-  const groups = {stake, juror, case: steps};
+  const groups = {miner: {stake, juror, case: steps}, marketplace: {stake: projectStake, case: steps}};
   for (const text of guides) {
-    for (const [, command, group, action] of text.matchAll(/dispat\s+(miner|marketplace)\s+(stake|juror|case|pool|duty)(?:\s+([a-z-]+))?/g)) {
-      if (group === 'pool' || group === 'duty') {
-        assert.ok(group === 'pool' || command === 'marketplace', `${command} ${group} exists`);
+    for (const [, command, group, action] of text.matchAll(/dispat\s+(miner|marketplace)\s+(stake|juror|case|pool|duty|verify-deployment)(?:\s+([a-z-]+))?/g)) {
+      if (group === 'pool' || group === 'duty' || group === 'verify-deployment') {
+        assert.ok(group !== 'duty' || command === 'marketplace', `${command} ${group} exists`);
         continue;
       }
-      assert.ok(command === 'miner' || group === 'case', `dispat ${command} ${group} exists`);
-      assert.ok(groups[group].includes(action), `dispat ${command} ${group} ${action} exists`);
+      assert.ok(groups[command][group], `dispat ${command} ${group} exists`);
+      assert.ok(groups[command][group].includes(action), `dispat ${command} ${group} ${action} exists`);
       if (command === 'marketplace') assert.ok(!jurorOnly.includes(action), `dispat marketplace case ${action} exists`);
     }
   }
+});
+
+test('the R4 timing, pool gate and silent charge the pages state follow the contracts', async () => {
+  const [jury, stake, settlement, deploy, bonded, chain, ...texts] = await Promise.all([
+    read(contracts.jury), read(contracts.stake), read(contracts.settlement), read(contracts.deploy),
+    read(goSources.bonded), read(goSources.chain),
+    ...['bonded-jobs', 'parameters', 'risks', 'miners', 'jurors', 'clients'].map((name) => docs(`marketplace/${name}.md`)),
+  ]);
+  const [jobs, parameters, risks, miners, jurors, clients] = texts;
+
+  // The longest bonded job, which the unbonding delay and the juror bond release must outlast.
+  const longest = solidityDuration(solidityConstant(stake, 'LONGEST_BONDED_SECONDS'));
+  const days = Math.floor(longest / 86400);
+  const hours = (longest % 86400) / 3600;
+  assert.deepEqual([days, hours], [15, 6], 'the longest bonded job is still 15 d 6 h: update the pages with it');
+  assert.ok(solidityDuration(solidityConstant(stake, 'UNBONDING_SECONDS')) > longest);
+  for (const text of [jobs, jurors, risks]) assert.ok(text.includes(`${days} days and ${hours} hours`), 'the longest job is stated');
+  assert.ok(parameters.includes(`${days} days ${hours} hours`));
+  assert.ok(miners.includes(`at most ${days}\ndays and ${hours} hours`) || miners.includes(`at most ${days} days and ${hours} hours`));
+
+  // Seeds reschedule without limit and lapse after a day; no page may still count tries.
+  assert.match(jury, /emit SeedRescheduled\(jobId, c\.round, r\.drawBlock, \+\+r\.reschedules\)/, 'a lapsed seed block reschedules');
+  assert.match(jury, /if \(block\.timestamp >= r\.seedDeadline\) return lapse\(jobId, c, r\);/, 'a round with no seed lapses');
+  for (const event of ['SeedRescheduled', 'SeedLapsed', 'CaseFinal']) assert.match(jury, new RegExp(`event ${event}\\(`));
+  for (const event of ['JurorBondReleasing', 'JurorBondReleased']) assert.match(stake, new RegExp(`event ${event}\\(`));
+  assert.match(settlement, /event JobSilenced\(/);
+  assert.ok(jobs.includes('`SeedRescheduled`') && risks.includes('`SeedRescheduled`') && risks.includes('EIP-2935'));
+  for (const [name, text] of Object.entries({jobs, parameters, risks, jurors})) {
+    assert.doesNotMatch(text, /three (seed|tries)|3 seed blocks|MAXIMUM_DRAWS/, `${name} no longer limits seed draws`);
+  }
+  // The appeal window runs from the first round's reveals, not from the ruling.
+  assert.match(jury, /c\.appealEnd = rounds\[jobId\]\[0\]\.revealEnd \+ APPEAL_SECONDS;/);
+  assert.ok(jobs.includes("| Appeal window | End of the first round's reveals | 1 day |"));
+
+  // The pool gate: the contract's seats, the client's mirror of it and its refusal.
+  assert.equal(goConstant(chain, 'poolGateSeats'), solidityConstant(jury, 'POOL_SEATS'));
+  assert.match(goConstant(chain, 'poolGateFormat'), /ShallowPool.*needs 16/);
+  for (const [name, text] of Object.entries({jobs, clients, risks})) {
+    assert.ok(text.includes('`ShallowPool`') && text.includes('16 seat locks'), `${name} states the pool gate`);
+  }
+
+  // Three miners need a stake multiple of 5, in the contract and in configuration loading.
+  assert.equal(goConstant(bonded, 'minimumTrioStakeMultiple'), '5');
+  assert.match(goConstant(bonded, 'trioStakeMultipleError'), /at least 5/);
+
+  // A client sets aside a challenge bond and an appeal bond, 16 fees, per job.
+  assert.equal(Number(goConstant(bonded, 'jurySize')) + Number(goConstant(bonded, 'appealSize')), 16);
+  assert.match(goConstant(bonded, 'bondedBudgetError'), /16 juror fees/);
+  assert.ok(clients.includes('sixteen juror fees') && clients.includes('18 S for a 10 S job, 180 S for a 100 S job'));
+
+  // The silent committer's charge: one fee and the disclosers' shares grossed up by the commission.
+  assert.match(settlement, /uint256 charge = jurorFee\(spec\.reward\) \+ \(grossOf\(owed\) \+ silent - 1\) \/ silent;/);
+  assert.match(settlement, /return owed \* FULL_BPS \/ NET_BPS;/);
+  const net = BigInt(solidityConstant(settlement, 'NET_BPS'));
+  const full = BigInt(solidityConstant(settlement, 'FULL_BPS'));
+  const feeBps = BigInt(solidityConstant(settlement, 'JUROR_FEE_BPS'));
+  assert.equal(solidityConstant(settlement, 'MINIMUM_JUROR_FEE_WEI'), '0.1 ether');
+  for (const reward of [10n, 100n]) {
+    const gross = reward * 10n ** 18n;
+    const owed = (gross * net / full) * 5500n / full;
+    const fee = gross * feeBps / full > 10n ** 17n ? gross * feeBps / full : 10n ** 17n;
+    const commission = owed * full / net - owed;
+    const charge = fee + owed + commission;
+    assert.ok(jobs.includes(formatS(charge)) && jobs.includes(formatS(owed)) && jobs.includes(formatS(commission)),
+      `bonded-jobs.md states the ${reward} S silent charge ${formatS(charge)} = ${formatS(owed)} + ${formatS(commission)} + ${formatS(fee)}`);
+    if (reward === 100n) {
+      for (const text of [miners, risks]) assert.ok(text.includes(`${formatS(charge)} S`), 'the 100 S silent charge');
+    }
+  }
+
+  // The seat table, row by row, as DispatJury.settleJurors documents and settleSeat applies it.
+  assert.match(jury, /if \(vote == NO_INPUTS\) \{\n\s+if \(strict != bytes32\(0\) && strict != c\.paid\) return slash/);
+  assert.match(jury, /return slash\(jobId, juror, lock, vote == c\.paid \? lock : charge\);/);
+  for (const [source, page] of [
+    ['| NO_INPUTS | lock, no fee | 3 fees lost | lock, no fee |', '| `NO_INPUTS` | Lock back, no fee | Loses 3 fees | Lock back, no fee |'],
+    ['| absent | 3 fees lost | 3 fees lost | 3 fees lost |', '| No vote revealed | Loses 3 fees | Loses 3 fees | Loses 3 fees |'],
+    ['| another digest | 3 fees lost | 3 fees lost | lock + fee |', '| Another digest | Loses 3 fees | Loses 3 fees | Lock back and 1 fee |'],
+    ['| the paid digest | (the verdict) | 11 fees lost | lock + fee |', '| The paid digest | | Loses the whole lock, 11 fees | Lock back and 1 fee |'],
+  ]) {
+    assert.ok(jury.includes(`/// ${source}`), `DispatJury's seat table still has ${source}`);
+    assert.ok(jobs.includes(page), `bonded-jobs.md has ${page}`);
+  }
+
+  // Deployment: the library, then the jury, then the marketplace, and verify before staking.
+  assert.ok(deploy.indexOf('new DispatJury()') < deploy.indexOf('new DispatMarketplace('), 'the script deploys the jury first');
+  const order = ['The `DispatBondedSettlement` library.', '`DispatJury`.', '`DispatMarketplace(treasury, jury)`'].map((step) => parameters.indexOf(step));
+  assert.ok(order.every((at) => at >= 0) && order[0] < order[1] && order[1] < order[2], 'parameters.md deploys library, jury, marketplace');
+  assert.ok(parameters.includes('## Verify before you stake') && parameters.includes('dispat miner verify-deployment'));
+});
+
+test('the configuration reference no longer refuses openMarket while bonded mode is released', async () => {
+  const [bonded, reference] = await Promise.all([read(goSources.bonded), docs('configuration/mining.md')]);
+  if (goConstant(bonded, 'isBondedModeReleased') !== 'true') return;
+  assert.doesNotMatch(reference, /`openMarket: true` is refused until|is not available in\s+this release/);
+  assert.ok(reference.includes('`decentralized.openMarket`'));
 });

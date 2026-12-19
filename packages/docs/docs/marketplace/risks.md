@@ -149,8 +149,8 @@ Transaction ordering, mempool visibility and block hashes on Sonic were not veri
 
 ## What the pool check sees
 
-The contract refuses a bonded job unless the bond that stood before its creation block, outside the client's own,
-covers 16 seat locks. That gate counts bond, not wallets: one wallet holding all of it passes, yet first-round jurors
+The contract refuses a bonded job with `ShallowPool` unless the bond that stood before its creation block, outside the
+client's own, covers 16 seat locks. That gate counts bond, not wallets: one wallet holding all of it passes, yet first-round jurors
 cannot sit on the appeal, so that wallet could not seat one. The client and miner software warn when one wallet holds
 so much.
 

@@ -62,6 +62,10 @@ contracts/sonic/src/*
 !contracts/sonic/src/DispatJury.sol
 !contracts/sonic/src/DispatStake.sol
 !contracts/sonic/src/DispatEscrow.sol
+!contracts/sonic/src/DispatBondedSettlement.sol
+!contracts/sonic/script
+contracts/sonic/script/*
+!contracts/sonic/script/DeployBondedMarket.s.sol
 
 # .git is here on purpose: showLastUpdateTime reads the history of every page.
 !.git
