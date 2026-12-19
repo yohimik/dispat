@@ -232,11 +232,12 @@ func TestFleetMiningRequiresPinnedSourceAndCommittedPublicCommands(t *testing.T)
 	require.Equal(t, "linux/"+runtime.GOARCH, job.Platform)
 	require.Equal(t, image, job.Image)
 	require.Equal(t, "alpine@sha256:"+strings.Repeat("b", 64), job.Manifest)
-	require.NoError(t, verifyMinerImage(ctx, job))
+	var manifests manifestCache
+	require.NoError(t, manifests.verify(ctx, job))
 	job.Manifest = job.Image
-	require.ErrorContains(t, verifyMinerImage(ctx, job), "signed offer")
+	require.ErrorContains(t, manifests.verify(ctx, job), "signed offer")
 	job.Image = "mutable"
-	require.Error(t, verifyMinerImage(ctx, job))
+	require.Error(t, manifests.verify(ctx, job))
 	t.Setenv("MINING_INDEX", "invalid") // the second prepare should reuse the run's first resolution
 	require.False(t, job.Terms.IsPrivate)
 	require.Equal(t, 200, job.MinimumCPU)
@@ -267,4 +268,28 @@ func TestRetiredOfferDoesNotHoldMinerSlot(t *testing.T) {
 	_, err := b.await(ctx, b.source, nonce()+"/assigned/"+nonce(), b.identity(), &reply)
 	require.ErrorContains(t, err, "offer retired")
 	require.NoError(t, ctx.Err())
+}
+
+func TestMinerManifestCacheBoundedAndRetryable(t *testing.T) {
+	var cache manifestCache
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, cache.verify(ctx, Work{}), context.Canceled)
+	require.Error(t, cache.verify(t.Context(), Work{Image: strings.Repeat("x", maxImageBytes+1)}))
+	for i := range manifestCacheSize {
+		lookup, owner := cache.acquire(fmt.Sprint(i))
+		require.True(t, owner)
+		close(lookup.done)
+	}
+	require.Error(t, cache.verify(t.Context(), Work{Image: "mutable"}))
+	require.Len(t, cache.entries, manifestCacheSize-1)
+	lookup, owner := cache.acquire("mutable")
+	require.True(t, owner)
+	second, owner := cache.acquire("mutable")
+	require.False(t, owner)
+	require.Same(t, lookup, second)
+	wait, stop := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer stop()
+	require.ErrorIs(t, cache.verify(wait, Work{Image: "mutable"}), context.DeadlineExceeded)
+	close(lookup.done)
 }

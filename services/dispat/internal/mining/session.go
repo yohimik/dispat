@@ -83,11 +83,11 @@ func (s *Session) IsRequired(rule *models.Mining) bool {
 }
 
 type Task struct {
-	Repository, RepoRoot string
-	Name, Dir            string
-	Commands, Outputs    []string
-	Runtime              *models.Runtime
-	Rule                 models.Mining
+	Repository, RepoRoot                 string
+	Name, Dir                            string
+	Commands, Outputs, RepositoryOutputs []string
+	Runtime                              *models.Runtime
+	Rule                                 models.Mining
 }
 
 func (s *Session) Execute(ctx context.Context, t Task) error {
@@ -126,7 +126,11 @@ func (s *Session) Execute(ctx context.Context, t Task) error {
 			if err != nil {
 				return err
 			}
-			return winner.install(t.Dir)
+			destination := s.root
+			if t.Repository != "" {
+				destination = t.RepoRoot
+			}
+			return winner.install(destination)
 		})
 	}
 	if err := group.Wait(); err != nil {
@@ -155,11 +159,11 @@ func (s *Session) attempt(ctx context.Context, job Work) (outcome, error) {
 }
 
 func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
-	job := Work{Run: s.run, Task: t.Name, Commands: t.Commands, Outputs: t.Outputs, Attempt: 1, Count: 1, Platform: script.MinerPlatform}
+	job := Work{Run: s.run, Task: t.Name, Commands: t.Commands, Attempt: 1, Count: 1, Platform: script.MinerPlatform}
 	if t.Rule.Shards != nil {
 		job.Count = t.Rule.Shards.Count
 	}
-	if job.Count < 1 || job.Count > maxShards || job.Count > 1 && len(t.Outputs) > 0 {
+	if job.Count < 1 || job.Count > maxShards || job.Count > 1 && len(t.Outputs)+len(t.RepositoryOutputs) > 0 {
 		return job, errors.New("shards require a bounded count and independent output paths")
 	}
 	pool, ok := s.cfg.Pools[t.Rule.Pool]
@@ -244,6 +248,20 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	job.Directory, err = filepath.Rel(root, t.Dir)
 	if err != nil || !filepath.IsLocal(job.Directory) {
 		return job, errors.New("task requires inputs outside the authorized repository")
+	}
+	// Frame outputs are package-relative. Sweep roots belong to the
+	// repository. Commit one normalized set before asking for replicas.
+	for _, output := range t.Outputs {
+		if !safePath(output) {
+			return job, errors.New(unsafeOutput)
+		}
+		job.Outputs = append(job.Outputs, filepath.Join(job.Directory, output))
+	}
+	job.Outputs = append(job.Outputs, t.RepositoryOutputs...)
+	for _, output := range job.Outputs {
+		if !safePath(output) {
+			return job, errors.New(unsafeOutput)
+		}
 	}
 	dirty, err := source.git(ctx, nil, "status", "--porcelain", "--untracked-files=no")
 	if err != nil || dirty != "" {

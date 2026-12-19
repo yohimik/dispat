@@ -27,7 +27,16 @@ set -eu
 printf '%s\n' "$*" >> "$CALLS"
 case "$1" in
  version) exit "${DAEMON_EXIT:-0}" ;;
- run) echo "container ran"; exit "${TASK_EXIT:-0}" ;;
+ run)
+   case "$*" in
+    *write-report)
+     while [ "$1" != --workdir ]; do shift; done
+     cd "$2"
+     mkdir -p ../../coverage
+     printf 'from verified miner' > ../../coverage/api.out
+     ;;
+   esac
+   echo "container ran"; exit "${TASK_EXIT:-0}" ;;
  buildx)
    case "$2" in
     imagetools)

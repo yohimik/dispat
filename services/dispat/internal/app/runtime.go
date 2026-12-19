@@ -3,11 +3,11 @@ package app
 import (
 	"context"
 	"errors"
-	"github.com/rs/zerolog"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
@@ -21,6 +21,7 @@ const (
 )
 
 type runtimeSelection struct {
+	producesOutputs         bool
 	log                     *zerolog.Logger
 	runtime                 *public.Runtime
 	overrides               *public.Runtimes

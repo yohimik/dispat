@@ -164,6 +164,7 @@ func (o outcome) validate(outputs []string) error {
 		}
 		declared[path] = true
 	}
+	covered := make(map[string]bool, len(declared))
 	remaining := maxArtifactBytes
 	files := make(map[string]bool, len(o.Artifacts))
 	for _, file := range o.Artifacts {
@@ -181,15 +182,24 @@ func (o outcome) validate(outputs []string) error {
 	// in another entry, including on case-insensitive checkouts.
 	for _, file := range o.Artifacts {
 		allowed := declared[file.Path]
+		if allowed {
+			covered[file.Path] = true
+		}
 		for dir := filepath.Dir(file.Path); dir != "."; dir = filepath.Dir(dir) {
 			if files[strings.ToLower(dir)] {
 				return errors.New(unsafeOutput)
 			}
-			allowed = allowed || declared[dir]
+			if declared[dir] {
+				covered[dir] = true
+				allowed = true
+			}
 		}
 		if !allowed {
 			return errors.New(unsafeOutput)
 		}
+	}
+	if len(covered) != len(declared) {
+		return errors.New("miner result omitted a declared output root")
 	}
 	return nil
 }

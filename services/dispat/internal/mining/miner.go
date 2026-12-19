@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-
 	"slices"
 	"strconv"
 	"strings"
@@ -51,13 +50,14 @@ type pickup struct {
 	id, ref string
 }
 type miner struct {
-	cfg    *models.MinerConfig
-	log    zerolog.Logger
-	limits script.MinerLimits
+	manifests manifestCache
+	cfg       *models.MinerConfig
+	log       zerolog.Logger
+	limits    minerCapacity
 }
 
-func capacity(cfg *models.MinerConfig) (script.MinerLimits, int, error) {
-	limits := script.MinerLimits{CPUPercent: defaultCPU, MemoryBytes: defaultMemoryBytes, PIDs: defaultProcesses}
+func capacity(cfg *models.MinerConfig) (minerCapacity, int, error) {
+	limits := minerCapacity{MinerLimits: script.MinerLimits{CPUPercent: defaultCPU, MemoryBytes: defaultMemoryBytes, PIDs: defaultProcesses}, storage: defaultStorageBytes}
 	count := cfg.Concurrency
 	if count == 0 {
 		count = 1
@@ -96,13 +96,16 @@ func capacity(cfg *models.MinerConfig) (script.MinerLimits, int, error) {
 			count = min(count, int(memory/limits.MemoryBytes))
 		}
 		if aggregate.Storage != "" {
-			if _, err := models.ParseBytes(aggregate.Storage); err != nil {
+			if limits.storage, err = models.ParseBytes(aggregate.Storage); err != nil {
 				return limits, 0, err
 			}
 		}
 	}
 	if count < 1 || count > maximumSlots {
 		return limits, 0, errors.New("miner capacity cannot accommodate the configured resource limits")
+	}
+	if limits.storage/int64(count) < storageBlockBytes {
+		return limits, 0, errStorageLimit
 	}
 	return limits, count, nil
 }
@@ -124,6 +127,17 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 		return err
 	}
 	defer os.RemoveAll(root)
+	mailboxes := make([]*mailbox, len(cfg.Repositories.Include))
+	for i, repo := range cfg.Repositories.Include {
+		mailboxes[i], err = newMailbox(ctx, root, repo, key)
+		if err != nil {
+			return err
+		}
+	}
+	limits.storage, err = slotStorage(ctx, root, limits.storage, count)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -131,15 +145,12 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	active := make(chan struct{}, count)
 	stop := make(chan error, count)
 	seen := map[string]bool{}
-	m := miner{cfg, log, limits}
-	log.Info().Int("slots", count).Msg("miner started")
+	m := miner{cfg: cfg, log: log, limits: limits}
+	log.Info().Int("slots", count).Int64("storageBytesPerSlot", limits.storage).Msg("miner started")
 	for {
 		current := map[string]bool{}
-		for _, repo := range cfg.Repositories.Include {
-			box, err := newMailbox(ctx, root, repo, key)
-			if err != nil {
-				return err
-			}
+		for i, repo := range cfg.Repositories.Include {
+			box := mailboxes[i]
 			offers, err := box.list(ctx, box.source, "*"+taskSuffix)
 			if err != nil {
 				return err
@@ -162,7 +173,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 				workers.Go(func() {
 					defer func() { <-active }()
 					if err := m.pick(ctx, work); err != nil {
-						if errors.Is(err, script.ErrProcessGroupUnsettled) || errors.Is(err, errWriteDenied) {
+						if errors.Is(err, script.ErrProcessGroupUnsettled) || errors.Is(err, errWriteDenied) || errors.Is(err, errStorageCleanup) {
 							select {
 							case stop <- err:
 							default:
@@ -195,7 +206,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 
 var errWriteDenied = errors.New(resultAccessError)
 
-func (m miner) pick(ctx context.Context, p pickup) error {
+func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	key, err := signingKey(m.cfg.IdentityKeyEnv)
 	if err != nil {
 		return err
@@ -204,7 +215,21 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
+	defer func() {
+		if err := os.RemoveAll(dir); err != nil {
+			failure = errors.Join(failure, errStorageCleanup, err)
+		}
+	}()
+	ctx, finish, err := watchStorage(ctx, dir, m.limits.storage)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err := finish(); err != nil {
+			failure = errors.Join(failure, err)
+		}
+	}()
+	checkStorage := func() error { _, err := remainingStorage(ctx, dir, m.limits.storage); return err }
 	box, err := newMailbox(ctx, dir, p.repo, key)
 	if err != nil {
 		return err
@@ -212,6 +237,9 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 	var job Work
 	projectKey, err := box.read(ctx, box.source, p.ref, p.id, &job)
 	if err != nil {
+		return err
+	}
+	if err := checkStorage(); err != nil {
 		return err
 	}
 	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ResultRepository != box.result || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) || job.Platform != script.MinerPlatform {
@@ -244,26 +272,37 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 	} else if !terms.IsPrivate || terms.Reward != zeroReward || terms.MaximumMiners != 1 {
 		return errors.New("paid or public job requires Sonic")
 	}
+	if chain == nil {
+		// The coordinator reads the signed Git history during admission.
+		// Never rely on client-supplied scores or gas costs.
+		terms.MinimumReputation, terms.MinerScore, terms.ClientScore, terms.EstimatedGas = 0, 0, 0, ""
+	}
 	if err := Eligible(m.cfg, p.repo, terms); err != nil {
 		return err
 	}
-	if err := verifyMinerImage(ctx, job); err != nil {
+	if err := m.manifests.verify(ctx, job); err != nil {
 		return err
 	}
 	root, err := box.materialize(ctx, job.Source)
 	if err != nil {
 		return err
 	}
+	if err := checkStorage(); err != nil {
+		return err
+	}
 	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return err
 	}
-	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Manifest}, nil, m.log, m.limits)
+	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Manifest}, nil, m.log, m.limits.MinerLimits)
 	if err := runner.Validate(ctx); err != nil {
 		return err
 	}
 	if err := box.probe(ctx); err != nil {
 		return errors.Join(errWriteDenied, err)
+	}
+	if err := checkStorage(); err != nil {
+		return err
 	}
 	request := proposal{Offer: p.id, Name: m.cfg.Name, Wallet: wallet}
 	var verifier assignmentVerifierx
@@ -320,7 +359,14 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 		commands = []string{job.Command}
 	}
 	for _, command := range commands {
-		if err = runner.Run(attempt, workdir, command, env, logs, logs); err != nil {
+		if err := checkStorage(); err != nil {
+			return err
+		}
+		err = runner.Run(attempt, workdir, command, env, logs, logs)
+		if storageErr := checkStorage(); storageErr != nil {
+			return errors.Join(err, storageErr)
+		}
+		if err != nil {
 			break
 		}
 	}
@@ -329,7 +375,7 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 	}
 	result := outcome{Offer: p.id, Approval: oid, Success: err == nil, Log: logs.String()}
 	if result.Success {
-		result.Artifacts, err = collect(workdir, job.Outputs)
+		result.Artifacts, err = collect(root, job.Outputs)
 		if err != nil {
 			return err
 		}
@@ -407,15 +453,4 @@ func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body an
 		case <-time.After(pollInterval):
 		}
 	}
-}
-
-func verifyMinerImage(ctx context.Context, job Work) error {
-	manifest, err := script.ResolveMinerManifest(ctx, job.Image)
-	if err != nil {
-		return err
-	}
-	if job.Manifest != manifest {
-		return errors.New("miner Docker platform manifest does not match the signed offer")
-	}
-	return nil
 }

@@ -171,3 +171,10 @@ func TestArtifactListDecoder(t *testing.T) {
 		require.Error(t, list.UnmarshalJSON([]byte(raw)))
 	}
 }
+
+func TestMinerCannotOmitDeclaredArtifacts(t *testing.T) {
+	result := outcome{Success: true, Artifacts: []artifact{{Path: "dist/api"}}}
+	require.Error(t, result.validate([]string{"dist", "other"}))
+	require.Error(t, (outcome{Success: true}).validate([]string{"dist"}))
+	require.NoError(t, result.validate([]string{"dist"}))
+}

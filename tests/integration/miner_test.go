@@ -43,8 +43,9 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
  "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"private",
  "resultRepository":"%s","resultVisibility":"private","minReputation":0,"minerKeys":{"builder":"%s"}}},
  "runtime":{"type":"docker","image":"alpine@sha256:%s"},
- "scripts":{"verify":"echo work"},
- "mining":{"scripts":{"verify":{"placement":"miner","shards":{"count":2}}}},
+ "scripts":{"verify":"echo work","report":"write-report"},
+ "runOutputs":{"Report":["coverage"]},
+ "mining":{"scripts":{"report":{"placement":"miner"},"verify":{"placement":"miner","shards":{"count":2}}}},
  "spaces":{"libs":{"path":"packages"}}}`, dest, minerKey, strings.Repeat("a", 64)))
 	project.Commit("feat(api,app): introduce packages")
 	project.Git("push", "origin", "HEAD:refs/heads/main")
@@ -65,12 +66,17 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
 	require.Equal(t, 2, strings.Count(calls, "--network none"))
 	require.Equal(t, 2, strings.Count(calls, "--platform linux/"+runtime.GOARCH))
 	require.Equal(t, 2, strings.Count(calls, "--entrypoint /bin/sh alpine@sha256:"+strings.Repeat("b", 64)))
-	require.Equal(t, 3, strings.Count(calls, "imagetools inspect --raw alpine@sha256:"+strings.Repeat("a", 64)))
+	require.Equal(t, 2, strings.Count(calls, "imagetools inspect --raw alpine@sha256:"+strings.Repeat("a", 64)))
 	require.Equal(t, 2, strings.Count(project.Git("ls-remote", results), "/outcome/"))
 	refs := project.Git("ls-remote", source)
 	require.Equal(t, 2, strings.Count(refs, "/verified"))
 	require.NotContains(t, refs, "/offer")
 	require.NotContains(t, refs, "/outcome/")
+	report := project.CommandEnv(projectEnv, "run", "report", "--since", "all", "--package", "api")
+	require.Equal(t, 0, report.Code, "%s %s", report.Stdout, report.Stderr)
+	data, err := os.ReadFile(project.Path("coverage/api.out"))
+	require.NoError(t, err)
+	require.Equal(t, "from verified miner", string(data))
 }
 
 func TestMarketplaceEstimateUsesGrossBudget(t *testing.T) {

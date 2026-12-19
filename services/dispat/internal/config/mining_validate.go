@@ -437,6 +437,11 @@ func validateRepositoryRule(repo public.MinerRepository) error {
 
 func validateMining(c *File) error {
 	market := marketFor(c)
+	// Both transports currently own the full inventory. Do not let two
+	// independent admission protocols authorize the same task.
+	if c.Execution.IsDistributed() && market != nil && market.Enabled && (market.Tasks || market.Releases) {
+		return errors.New("cannot combine execution.choreographers with active decentralized task or release mining")
+	}
 	if err := validateMarket(market); err != nil {
 		return fmt.Errorf("%s: %w", marketLabel, err)
 	}

@@ -117,10 +117,6 @@ func checkScores(policy models.MinerEconomics, repo models.MinerRepository, job 
 			return errors.New(invalidPolicyError)
 		}
 	}
-	// Private, explicitly approved Git work has no on-chain identities or public scores.
-	if job.IsPrivate && repo.URL != "" && group.Sign() == 0 {
-		return nil
-	}
 	if job.MinerScore < job.MinimumReputation {
 		return fmt.Errorf(insufficientMinerScore, job.MinerScore, job.MinimumReputation)
 	}

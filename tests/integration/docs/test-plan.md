@@ -827,6 +827,7 @@ plausible release instead of an error, so dispat tracks them together in one sui
 
 | Test | Claim proven |
 |------|--------------|
+| `TestMiningCannotCompeteWithChoreography` | Refuse simultaneous admission through the choreography and mining protocols before opening task or release offers. |
 | `TestMiningConfigurationAndSpendingAuthority` | Load miner resource limits, pinned operator keys and a bounded Sonic budget. Reject invalid units, credentials, placement, verification and authority before starting a command. |
 | `TestExecutionAbsentKeepsLocalReleaseUnchanged` | One repository released with no `execution` key, with an empty worker list, and with an orchestrator role and a capacity of its own writes the same tag and the same sequence of log lines in all three, leaves no coordination branch on the remote, and needs no signing secret. |
 | `TestExecutionAcceptsEveryMailboxForm` | A mailbox may be written as an https, ssh or file URL, as an absolute path, or in the scp-like form with or without a user, or left out so that the link reaches the repository being released, and a configuration stating this node's own name, mailbox, secret variable, waits and ceilings loads unchanged: the plan `dispat status` reports is the plan it always was and nothing is reached. |
@@ -1454,7 +1455,7 @@ the fake GitHub API was handed: a feature that reaches only one of them is a bug
 | `TestStatusRuntimePreviewIsReadOnly` | Preview selected package, stage and script runtimes with no registry request, secret details or file changes. |
 | `TestRunDockerSignedSweepPinsOnceBeforeDispatch` | One first node resolves a mutable tag once and sends three signed tasks. The peer runs each task in the pinned Docker image without consulting its registry. |
 | `TestRunPrivateMinerUnclaimedFallback` | On a private Git job no worker claims, require explicit local fallback for preferMiner, retain the pinned container and block OS overrides. |
-| `TestRunPrivateMinerSeparateResults` | Run two signed private partitions with a separate result repository. Verify isolation, restricted refs, completed offer cleanup and secret redaction. |
+| `TestRunPrivateMinerSeparateResults` | Run two signed private partitions with a separate result repository. Verify the Linux platform manifest, isolation, restricted refs, completed offer cleanup and secret redaction. Collect a named script’s verified output at its repository-relative path. |
 | `TestMarketplaceEstimateUsesGrossBudget` | The offline estimate deducts 35% and ranks one, two or three matching miners using integer accounting. |
 | `TestRunDockerRuntimeOverridesAndPlacement` | Package runtimes choose the host or Docker. The invocation override preserves configuration and unrelated commands reject the flag. |
 | `TestRunExecutesChangedPackagesInTopologicalOrder` | The script runs once per changed package of the defining space, providers before consumers; a space without the name is skipped; nothing is tagged.                                                                                                                                                         |

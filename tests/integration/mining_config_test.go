@@ -149,7 +149,9 @@ func TestRunPrivateMinerUnclaimedFallback(t *testing.T) {
 			require.NoFileExists(t, project.Path("packages/api/forbidden-host-run"))
 			if placement == "miner" {
 				require.NotZero(t, run.Code)
-				require.NoFileExists(t, project.Path("calls"))
+				calls := readDockerCalls(t, project)
+				require.Contains(t, calls, "imagetools inspect --raw")
+				require.NotContains(t, calls, "run --rm")
 			} else {
 				require.Equal(t, 0, run.Code, "%s %s", run.Stdout, run.Stderr)
 				calls := readDockerCalls(t, project)
@@ -158,5 +160,19 @@ func TestRunPrivateMinerUnclaimedFallback(t *testing.T) {
 			}
 			require.NotContains(t, project.Git("ls-remote", source), "/offer")
 		})
+	}
+}
+
+func TestMiningCannotCompeteWithChoreography(t *testing.T) {
+	r := harness.New(t)
+	r.WorkFrom()
+	r.SeedPackage("packages", "api")
+	key, _ := minerIdentity(t)
+	for _, flag := range []string{"tasks", "releases"} {
+		r.WriteConfig(fmt.Sprintf(`{"execution":{"secretEnv":"SECRET","choreographers":[{"name":"peer","endpoint":"file:///tmp/peer"}],"decentralized":{"enabled":true,"%s":true,"identityKeyEnv":"PROJECT_IDENTITY","minerKeys":{"alpha":"%s"}}},"spaces":{"libs":{"path":"packages"}}}`, flag, key))
+		r.Commit("feat(api): configure execution")
+		result := r.Command("status")
+		require.Contains(t, result.Stdout+result.Stderr, "cannot combine execution.choreographers")
+		require.NotZero(t, result.Code)
 	}
 }

@@ -291,7 +291,7 @@ type Reverterx interface {
 // A package runs two of its tasks at once only where its graph leaves two
 // stages unordered.
 type Executor struct {
-	MineStage   func(context.Context, *plan.Release, string, []string) (bool, error)
+	MineStage   func(context.Context, *plan.Release, Stage, []string) (bool, error)
 	StageRunner func(*model.Space, string, script.Runnerx) script.Runnerx
 	// OnPublicationUnsettled retains the caller's durable release exclusion
 	// when a failed command has no verified destination settlement.
@@ -2672,8 +2672,8 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 			tc.isPublicationAttempted = publicationAttemptStartedState
 		}
 		handled := false
-		if tc.MineStage != nil && !label.IsAuthorized && (kind == taskBuild || kind == taskTest || kind == taskUser) {
-			handled, err = tc.MineStage(ctx, tc.rel, label.Name, s.commands)
+		if tc.MineStage != nil && label.Placement == PlacementByBuild && !label.IsAuthorized && (kind == taskBuild || kind == taskTest || kind == taskUser) {
+			handled, err = tc.MineStage(ctx, tc.rel, label, s.commands)
 		}
 		if !handled {
 			err = tc.sequence(ctx, label.Name, s.commands, true).RunMergingOutputs(ctx, tc.rel)

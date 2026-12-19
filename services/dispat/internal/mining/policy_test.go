@@ -109,3 +109,13 @@ func TestMalformedOfferAndLimits(t *testing.T) {
 	offer.Reward = "1"
 	require.Error(t, Eligible(&models.MinerConfig{}, repo, offer))
 }
+
+func TestPrivateZeroBudgetSonicRequiresClientHistory(t *testing.T) {
+	minScore := 12
+	config := &models.MinerConfig{Economics: &models.MinerEconomics{AllowUnpaid: true, MinimumProjectReputation: &minScore, MaximumGasPerAttempt: "0.1 S"}}
+	job := Offer{IsPrivate: true, EstimatedGas: "0.1 S", Reward: "0 S", TimeoutSeconds: 30, Matches: 1, MaximumMiners: 1}
+	repo := models.MinerRepository{URL: "git@example.org:project/source.git"}
+	require.ErrorContains(t, Eligible(config, repo, job), "client reputation")
+	job.ClientScore = minScore
+	require.NoError(t, Eligible(config, repo, job))
+}

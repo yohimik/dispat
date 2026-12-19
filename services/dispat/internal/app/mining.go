@@ -45,7 +45,10 @@ func (a *App) mine(ctx context.Context, session *mining.Session, pl *plan.Plan, 
 		}
 		t.Repository, t.RepoRoot = rel.Pkg.Repository, rel.Pkg.RepoRoot
 	}
-	if selection.stage == "build" || selection.script == "build" {
+	if selection.script != "" {
+		t.RepositoryOutputs, _ = a.cfg.FindRunOutputs(selection.script)
+	}
+	if selection.producesOutputs || selection.script == "build" {
 		t.Outputs = space.BuildOutputs
 	}
 	err := session.Execute(ctx, t)
