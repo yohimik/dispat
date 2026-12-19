@@ -219,3 +219,25 @@ func TestFolderWritersAreThoseTheReaderDidNotRead(t *testing.T) {
 		writers.registrations)
 	assert.Equal(t, []execution.PublicationWindow{history.Windows[1], history.Windows[2]}, writers.windows)
 }
+
+// TestALiveReaderComparesAFolderStrictlyAfterAnUncapturedEnd: a build that
+// ran in the checkout itself read no capture, so its check reads at no clock
+// reading, against the planned head. Where the command whose folder it read
+// ended without its end captured, the window takes nothing and the folder is
+// compared strictly, as for a read of the command's revalidation capture
+// (§28.3); where the end was captured, what the command left is its own.
+func TestALiveReaderComparesAFolderStrictlyAfterAnUncapturedEnd(t *testing.T) {
+	uncaptured := windowOf(5, 9)
+	uncaptured.Left = ""
+	check := trustedFolderWriteCheck{ReadAt: folderWriteNoClock, Folders: []string{folderWriteTestFolder}}
+	facts := folderPathFacts{read: readContent, current: leftContent,
+		checked: map[int]execution.FolderContent{0: readContent}, left: map[int]execution.FolderContent{0: leftContent}}
+
+	strict := resolveFolderWriters(execution.FolderWriteHistory{Windows: []execution.PublicationWindow{uncaptured}}, check)
+	captured := resolveFolderWriters(execution.FolderWriteHistory{
+		Windows: []execution.PublicationWindow{windowOf(5, 9)}}, check)
+
+	assert.True(t, isForeignFolderChange(folderWriteTestPath, folderWriteNoClock, facts, strict, unreadLive(t)),
+		"what the command left is reported once its end was not captured")
+	assert.False(t, isForeignFolderChange(folderWriteTestPath, folderWriteNoClock, facts, captured, unreadLive(t)))
+}

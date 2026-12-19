@@ -463,8 +463,10 @@ func (c *Coordinator) FolderWriteHistory(repository string) FolderWriteHistory {
 // in this checkout itself (runHere, a package with no declared output roots)
 // reads the live tree, a running command's in-progress files included, as on
 // one machine; it is recorded against no capture (PreparedSnapshot stays
-// empty, so its check compares the planned head), and it signs no result and
-// admits no outputs.
+// empty, so its check compares the planned head at no clock reading), and it
+// signs no result and admits no outputs. After a command whose end was not
+// captured its check compares that folder strictly, as a read of the
+// command's revalidation capture would be (§28.3).
 func (c *Coordinator) captureKeepingRunningFolders(ctx context.Context, source Source, except string) (string, error) {
 	kept, release := c.folderWrites.holdRunningKeeps(source.Name, except)
 	defer release()
