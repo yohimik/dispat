@@ -1900,6 +1900,25 @@ applied, and the check that passed ran on the unchanged block; they are added no
 runs the second step, both ways of `preserveMajorZero` and mixed baselines; the source check compares with a replay,
 negative cases included; the never-stable check adds the first-window case of #156.
 
+## 2026-12-19: The folder a package holds
+
+Verification pass 4 (F4-KEEP-1) ran a package `inner` whose folder lies in `host`'s while `host`'s publication command
+ran. Section 28.6 says that a changed path belongs to the package with the deepest folder that holds it, but its
+sentences on a command's window spoke only of the command's folder, and the engine read them as the whole folder:
+every capture taken while the command ran kept that folder as the command's revalidation read it, nested package
+folders included, and every check took a path there for the command's. For a package at the repository root that was
+the whole repository. `inner`'s version frame wrote its manifest while `host`'s command ran, and `inner` was built from
+a snapshot without its version edit (`E227`); with `host`'s command waiting for `inner`'s publication, `inner` was
+published and tagged before `E234` reported it. Section 28.6 now states once that wherever it speaks of a package's
+folder as written, kept or taken by its writers, it is the folder the package holds, without the folders of the
+packages nested in it, which a capture reads as any other package's and no window takes for the command's. Section
+28.3's capture sentence names that folder, section 19.2a's argument for keeping a nested speculative stage waiting
+no longer rests on the outer command's window, and vector 19h states the nested case. The engine defines the held
+folder once (`execution.HeldFolder`), and the integration test `TestExecutionNestedPackageFolderIsNotTheHostCommands`
+runs both orders, overlap on and off, a root host and three levels. The WolframScript folder checks had one folder and
+modelled no nesting; a check of a host and a nested package now enumerates the nested package's frame and build and a
+foreign write around the host's command, with the whole folder kept and taken as its negative control.
+
 ## 2026-12-19: Runtimes bound by protocol version
 
 Section 28.3's requirement that a node without runtimes refuse a frame naming one bound no earlier binary, which

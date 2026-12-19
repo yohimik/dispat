@@ -7578,11 +7578,11 @@ deployment order: infrastructure before the application that runs on it, a schem
   including between the write and its taking back. A stage of `C` whose folder is shared with another package's,
   holds another package's folder or lies inside one waits for `P`'s record (vector 80i). Where `C`'s folder lies
   inside another package's, §28.6 orders neither that stage's write nor its restoration against the other package's
-  publication command, and the revalidation after the command does not look inside the publishing package's own
-  folder, so nothing else would keep the write out of that package's artefact; where `C`'s folder holds or shares
-  another package's, restoring `C`'s folder after a block would reach that package's files, which may already be
-  published or recorded. An implementation that cannot otherwise keep every other package's record and artefact
-  from taking in those writes until `P`'s outcome settles keeps `C`'s stage waiting too.
+  publication command, and a write that lands while that command runs is reported, if at all, only by the revalidation
+  after it, once the artefact may hold it, so nothing else would keep the write out of that package's artefact; where
+  `C`'s folder holds or shares another package's, restoring `C`'s folder after a block would reach that package's
+  files, which may already be published or recorded. An implementation that cannot otherwise keep every other
+  package's record and artefact from taking in those writes until `P`'s outcome settles keeps `C`'s stage waiting too.
 * **Under §28.** A `build` edge is the local-output dependency of §28.5 and a `publish` edge its registry-availability
   edge. A `none` edge carries no output into the consumer's build task; the requirement that task inputs include every
   build dependency is met because the declaration says there is none. `C`'s publication task runs after `P`'s
@@ -10968,11 +10968,11 @@ registered one. Any other content is a change by something else and supersedes, 
 while a registered writer ran included; a change that a registered writer then overwrote leaves nothing to supersede.
 The registration is the writer's own statement of its writes, not two captures of the folder around them, which would
 take for the writer's whatever else landed in the folder meanwhile. A package's publication command, a script that
-registers nothing, is §28.6's, and every capture of the checkout taken while such a command runs reads that command's
-folder as the command's revalidation captured it (§28.6); so does the build of a Result while such a command runs,
-which therefore read that folder as at that revalidation. Every capture, and every path a revalidation reads in the
-working tree, compares content as the repository stores it at its path, after the same clean filters and line-ending
-conversion, so a checkout that differs only in its working-tree form changes nothing.
+registers nothing, is §28.6's, and every capture of the checkout taken while such a command runs reads the folder
+that command's package holds (§28.6) as the command's revalidation captured it; so does the build of a Result while
+such a command runs, which therefore read that folder as at that revalidation. Every capture, and every path a
+revalidation reads in the working tree, compares content as the repository stores it at its path, after the same clean
+filters and line-ending conversion, so a checkout that differs only in its working-tree form changes nothing.
 
 A claim proposal is bound to the ledger position its proposer read, its expected ledger epoch. Every signed ledger
 event names one task, the run's membership or the run itself. The dependencies of a claim of task t by node n are:
@@ -11504,7 +11504,12 @@ failure. A package's relevant inputs are the folders, held by the owner, of the 
 of §27.2, and its shared inputs: the paths the configuration names for the release commit to stage beyond the package
 folders (`commit.include`), which its build captures (§28.5). Only paths within those two are compared. A changed path
 belongs to the package with the deepest folder that holds it, so a package nested in another's folder holds its own
-paths, and the path is compared only where that package is in the checked package's `relevantPackages` set. A path
+paths, and the path is compared only where that package is in the checked package's `relevantPackages` set. Wherever
+this section speaks of a package's folder as written, kept or taken by its writers, it is the folder the package holds:
+its own folder without the folders, lying strictly within it, of the packages nested in it, which are those packages'
+own. A capture that keeps a running command's folder reads them as any other package's folder, from the working tree
+unless their own package's command runs, and no window takes a path of them for the command's; for a package at the
+repository root, they are the folders of every other package of its repository. A path
 within a shared input that no package folder holds is a shared file and is compared for every package. So is a path
 that a shared input names, by itself or by a folder of it, deeper than the folder of the package that holds it: a lock
 file named in a root package's folder stays compared where that package is not relevant. A pattern counts as naming
@@ -11778,6 +11783,18 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     then overwrote it; so is a file that a script of `a`'s frame writes there, since only the native step registers
     its writes. An implementation that withholds `b`, or fails `a`'s frame, for the native step's registered writes,
     or takes another write for the frame's, fails conformance.
+
+    **19h.** `host` and `inner` both change, and `inner`'s folder lies in `host`'s (`packages/libs/host/inner` in
+    `packages/libs/host`). `inner`'s version frame writes its manifest, and `inner` builds, while `host`'s publication
+    command runs; `inner`'s publication follows the end of that command, or, with overlapping commands, `inner`'s
+    command runs while `host`'s does; without overlapping commands `host` publishes first. `inner`'s build reads
+    `inner`'s folder from the working tree, its manifest with the version edit included, and no revalidation of either
+    package takes a path of `inner`'s folder for `host`'s command: both publish and nothing is reported. A write into
+    `inner`'s folder by anything else while `host`'s command runs is compared as in any other package's folder. The
+    same holds where `host` is the root package `.`, and three levels deep, with the command of `middle`, between
+    them, running too. An implementation whose captures keep `host`'s whole folder, so that `inner` is built from a
+    snapshot without its version edit, or that takes a path of `inner`'s folder for `host`'s command, fails
+    conformance (§28.6).
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.

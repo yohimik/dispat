@@ -1536,6 +1536,138 @@ requireTrue["trusted folder writers: captures around a frame, a command's folder
       {folderForeign, 1, "versionEdit"}}, folderCloseKeepsUnwritten] &&
     folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderForeign, 2, folderForeign}, {folderFrame, folderEnd, 1}}, folderSpec]];
+(* Four changes to folderCheckRun pass every check above (checker C's
+   Z14), and each is equivalent to folderSpec under the text rather than a
+   gap. A leaver's end that keeps checked: a package publishes once per
+   run, so no window of its folder opens after its publication left, and
+   readAfter is read only inside a window. A capture during a captured
+   command read live: a check during the window takes every path where the
+   reader read after the revalidation, and the window's end replaces what
+   it expected there, so the content read is never compared; what the
+   capture serves is checked below, where nestedKeepNothing fails. A close
+   that falls back to the read content alone, and a close that counts a
+   path written after the read by any registered writer: both differ from
+   folderSpec only where a writer closes while another registration of the
+   same path is open, or after another writer wrote the path since the
+   read, and the registered writers of one package's folder, its version
+   frame and the restoration after its failure, run one after the other
+   around its publication, as the families do. Two packages that share one
+   folder could register one path at once; that case is not modelled. *)
+(* A package nested in another's folder (SPEC.md section 28.6, vector
+   19h). The folder blocks above have one package folder; here host's
+   folder holds path 1, its own, and the folder of inner, which holds path
+   2. host runs its publication: revalidation, command start, the
+   command's write of path 1, end. inner runs its version frame, whose
+   native step registers its manifest on path 2 and writes it, then ends.
+   One capture reads both folders anywhere, for inner's build or for a
+   package whose relevant inputs are both folders, which then checks after
+   every later event; one foreign write of path 2 may land after it. Rule
+   nestedSpec, the folder each package holds: a capture during host's
+   command keeps path 1 alone as host's revalidation read it, and host's
+   window takes path 1 alone. The truth: a capture serves path 1 from
+   host's keep while its command runs and path 2 from the working tree, so
+   inner is built from its version edit; a check reports path 2 exactly
+   where it differs from the same run without the foreign write, and never
+   path 1, which only host's command writes. Falsifications:
+   nestedWholeFolder keeps and takes host's whole folder, path 2 included,
+   as the engine did before F4-KEEP-1; nestedWholeKeep keeps it whole and
+   takes path 1 alone; nestedWholeTake keeps path 1 alone and takes the
+   whole folder; nestedKeepNothing keeps nothing, so a capture reads host's
+   own path live while its command runs. *)
+nestedOriginal = "original";
+nestedNone = "none";
+nestedForeign = "foreign";
+nestedVersionEdit = "versionEdit";
+nestedCommandOutput = "commandOutput";
+nestedHost = "host";
+nestedFrame = "frame";
+nestedRead = "read";
+nestedCheckStep = "check";
+nestedStart = "start";
+nestedWriteStep = "write";
+nestedEnd = "end";
+nestedSpec = {{1}, {1}};
+nestedWholeFolder = {{1, 2}, {1, 2}};
+nestedWholeKeep = {{1, 2}, {1}};
+nestedWholeTake = {{1}, {1, 2}};
+nestedKeepNothing = {{}, {1}};
+nestedHostSteps = {{nestedHost, nestedCheckStep}, {nestedHost, nestedStart}, {nestedHost, nestedWriteStep},
+  {nestedHost, nestedEnd}};
+nestedInnerSteps = {{nestedFrame, nestedWriteStep}, {nestedFrame, nestedEnd}};
+(* A time line yields, per capture, {served, true} and, per check,
+   {reported, true}. *)
+nestedRun[events_, {kept_, taken_}] := Module[
+  {nestedState = {nestedOriginal, nestedOriginal}, nestedClean = {nestedOriginal, nestedOriginal},
+    nestedChecked = nestedNone, nestedRunning = False, nestedReadContent = nestedNone, nestedReadAfter = False,
+    nestedExpected = {{}, {}}, nestedRegistered = nestedNone, nestedFrameWritten = False, nestedCaptures = {},
+    nestedChecks = {}},
+  Do[
+    Which[
+      event === {nestedHost, nestedCheckStep}, nestedChecked = nestedState,
+      event === {nestedHost, nestedStart}, nestedRunning = True,
+      event === {nestedHost, nestedWriteStep},
+        nestedState = {nestedCommandOutput, nestedState[[2]]};
+        nestedClean = {nestedCommandOutput, nestedClean[[2]]},
+      event === {nestedHost, nestedEnd},
+        If[nestedReadContent =!= nestedNone,
+          nestedExpected = Table[If[MemberQ[taken, path] &&
+              (nestedReadAfter || nestedState[[path]] =!= nestedChecked[[path]]),
+            {nestedState[[path]]}, nestedExpected[[path]]], {path, 2}]];
+        nestedRunning = False; nestedChecked = nestedNone; nestedReadAfter = False,
+      event === {nestedFrame, nestedWriteStep},
+        nestedRegistered = nestedVersionEdit;
+        nestedState = {nestedState[[1]], nestedVersionEdit};
+        nestedClean = {nestedClean[[1]], nestedVersionEdit};
+        If[nestedReadContent =!= nestedNone,
+          nestedExpected = {nestedExpected[[1]], Append[nestedExpected[[2]], nestedVersionEdit]};
+          nestedFrameWritten = True],
+      event === {nestedFrame, nestedEnd},
+        nestedRegistered = nestedNone;
+        If[nestedReadContent =!= nestedNone,
+          nestedExpected = {nestedExpected[[1]], If[nestedFrameWritten, {nestedVersionEdit},
+            If[nestedReadContent[[2]] === nestedVersionEdit, nestedExpected[[2]],
+              DeleteCases[nestedExpected[[2]], nestedVersionEdit]]]}],
+      event === {nestedForeign},
+        nestedState = {nestedState[[1]], nestedForeign};
+        If[nestedReadContent === nestedNone, nestedClean = {nestedClean[[1]], nestedForeign}],
+      event === {nestedRead},
+        nestedReadContent = Table[If[nestedRunning && MemberQ[kept, path], nestedChecked[[path]],
+          nestedState[[path]]], {path, 2}];
+        nestedCaptures = Append[nestedCaptures, {nestedReadContent,
+          Table[If[nestedRunning && path == 1, nestedChecked[[path]], nestedState[[path]]], {path, 2}]}];
+        nestedReadAfter = nestedChecked =!= nestedNone;
+        nestedExpected = Table[If[path == 2 && nestedRegistered =!= nestedNone,
+          {nestedReadContent[[path]], nestedRegistered}, {nestedReadContent[[path]]}], {path, 2}]];
+    If[nestedReadContent =!= nestedNone,
+      nestedChecks = Append[nestedChecks, {
+        Select[{1, 2}, Function[path,
+          If[nestedRunning && MemberQ[taken, path],
+            !(nestedReadAfter || nestedState[[path]] =!= nestedChecked[[path]]) &&
+              !MemberQ[nestedExpected[[path]], nestedState[[path]]],
+            !MemberQ[nestedExpected[[path]], nestedState[[path]]]]]],
+        Select[{1, 2}, nestedState[[#]] =!= nestedClean[[#]] &]}]],
+    {event, events}];
+  {nestedCaptures, nestedChecks}];
+nestedAgree[outcome_] := AllTrue[Join[outcome[[1]], outcome[[2]]], #[[1]] === #[[2]] &];
+nestedExact[events_, rule_] := nestedAgree[nestedRun[events, rule]];
+(* Every interleaving of host's four steps with the frame's two (15),
+   the capture placed anywhere (7), and no foreign write or one placed
+   anywhere after the capture: 525 time lines. *)
+nestedBase[hostAt_] := Table[If[MemberQ[hostAt, position],
+    nestedHostSteps[[Count[hostAt, k_ /; k <= position]]],
+    nestedInnerSteps[[position - Count[hostAt, k_ /; k <= position]]]], {position, 6}];
+nestedWithRead[base_] := Table[Insert[base, {nestedRead}, readAt], {readAt, 1, Length[base] + 1}];
+nestedWithForeign[withRead_] := Join[{withRead}, Table[Insert[withRead, {nestedForeign}, foreignAt],
+  {foreignAt, First[FirstPosition[withRead, {nestedRead}]] + 1, Length[withRead] + 1}]];
+nestedTimelines = Flatten[Map[nestedWithForeign,
+  Flatten[Map[nestedWithRead, Map[nestedBase, Subsets[Range[6], {4}]]], 1]], 1];
+requireTrue["a package nested in another's folder: captures serve the host's own path from its keep and the nested folder from the working tree, and a check takes no path of the nested folder for the host's command",
+  Length[nestedTimelines] == 525 && AllTrue[nestedTimelines, nestedExact[#, nestedSpec] &]];
+requireTrue["a package nested in another's folder: the host's whole folder kept and taken, kept alone or taken alone, or the host's own path read live during its command, misreport",
+  !AllTrue[nestedTimelines, nestedExact[#, nestedWholeFolder] &] &&
+    !AllTrue[nestedTimelines, nestedExact[#, nestedWholeKeep] &] &&
+    !AllTrue[nestedTimelines, nestedExact[#, nestedWholeTake] &] &&
+    !AllTrue[nestedTimelines, nestedExact[#, nestedKeepNothing] &]];
 (* SPEC.md section 11.4: a breaking change arriving mid prerelease train
    moves the whole train. A version is {core, channel, counter}, a stable
    one on prereleaseStable with counter 0; bumps are ranked none < patch <
