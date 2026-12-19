@@ -574,13 +574,8 @@ installs its provider from a registry is ordered after the provider's publicatio
 The orchestrator runs `beforePublish`, the publish commands and the stage's after hook in its checkout. It checks
 the release lock and relevant inputs after `beforePublish` and before the irreversible command. A package's relevant
 inputs are the folders of the packages its build could read (its own, its providers' and its version group's) and
-the shared files outside every package folder. A file is held by the package with the deepest folder that holds it,
-so a `commit.include` path that holds package folders, such as `packages` or `.`, compares only the files no other
-package holds there: another package's changelog record or version edit there changes nothing this package was built
-from, while a change to a shared file under it, such as a workspace configuration, does. An include that names a
-file inside a package's folder, such as the lock file of a repository whose root is a package, is compared as a
-shared file. Verified worker
-outputs are admitted into that checkout before the publish frame starts. One repository's packages publish and
+the shared files outside every package folder; which files of a `commit.include` path count is said below. Verified
+worker outputs are admitted into that checkout before the publish frame starts. One repository's packages publish and
 record in order; independent repositories retain their dependency-safe concurrency.
 
 After each version, sign or lock-file stage, the orchestrator also checks the packages of that repository whose builds
