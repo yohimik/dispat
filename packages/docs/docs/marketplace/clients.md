@@ -62,37 +62,40 @@ names the exact source commit, and its commands and image must appear in that co
 must be readable by anyone, because jurors fetch them. Miners you do not know need write access to the result
 repository's `dispat-mining/` branches, so give them a separate result repository rather than the project's.
 
-Before you enable `openMarket`, run `dispat marketplace pool` to see whether the juror pool passes the
-[pool check](#the-pool-check) for `rewards.perTask`.
+Before you enable `openMarket`, run `dispat marketplace verify-deployment` to check the marketplace you configured,
+and `dispat marketplace pool` to see whether the juror pool passes the [pool check](#the-pool-check) for
+`rewards.perTask`.
 
 Configuration loading refuses `openMarket: true` without `visibility: public`, without a `verification` block whose
-`requiredMatches` is 2 or 3 and whose `maximumMiners` equals it, or with a `bonded` value outside its bounds. A
-`bonded` block without `openMarket: true` is refused too.
+`requiredMatches` is 2 or 3 and whose `maximumMiners` equals it, with a `bonded` value outside its bounds, or with
+`requiredMatches: 3` and a `bonded.stakeMultiple` below 5. A `bonded` block without `openMarket: true` is refused too.
 
 | Key under `decentralized` | Default | Bounds | What it does |
 | --- | --- | --- | --- |
 | `openMarket` | `false` | | Pays miners the project has not pinned, as bonded jobs. Needs `visibility: public`. |
-| `bonded.stakeMultiple` | `9` | 3 to 19 | How many times its own share each committing miner locks. |
+| `bonded.stakeMultiple` | `9` | 3 to 19 | How many times its own share each committing miner locks. Three matches need at least 5. |
 | `bonded.challengeWindow` | `1h` | `1h` to `72h` | How long a payout can be challenged before anyone may finalize it. The run waits this long for each bonded task. |
 | `bonded.challengeProbability` | `max(0.2, 2/(1+stakeMultiple))` | above `1.2/(1+stakeMultiple)`, at most 1 | The share of payouts the first node re-executes. |
 | `bonded.allowShallowPool` | `false` | | Lowers the pool check's 64 dependable tickets to 32; its other rules still apply. |
 
-The contract also enforces a 2 S minimum per job, a 10-minute to 1-day disclosure window (dispat offers 15 minutes)
-and the stake multiple and challenge window bounds above.
+The contract also enforces a 2 S minimum per job, a 10-minute to 1-day disclosure window (dispat offers 15 minutes),
+the stake multiple and challenge window bounds above, and the juror pool gate: it refuses a bonded job with
+`ShallowPool` unless bond from before the job's creation block, outside the client's own, covers 16 seat locks.
 
 ## Budget for challenges
 
-A challenge bonds five juror fees, and the first node charges its challenges to the run budget like rewards. A juror
-fee is 5 % of a job's reward and at least 0.1 S.
+A challenge bonds five juror fees, and an appeal of a ruling that upholds the paid digest eleven more. The first node
+charges both to the run budget like rewards. A juror fee is 5 % of a job's reward and at least 0.1 S.
 
-- To post, `rewards.maximumPerRun` must cover the task's reward and one challenge bond for each of its jobs: 12.5 S for
-  a 10 S job, 125 S for a 100 S job.
-- To challenge, both what the run budget has left and the signer's wallet must cover the challenge bond and an appeal
-  bond, sixteen fees in all: 8 S for a 10 S job, 80 S for a 100 S job. Without them the challenge is refused with the
-  amounts it needs, and the payout stays unchallenged.
+- Per task: `rewards.maximumPerRun` must cover the task's rewards and sixteen juror fees for each of its jobs, or the
+  first node refuses the task.
+- Posting: the first node posts a bonded job only when what the run budget has left and the signer's wallet both hold
+  its reward and those sixteen fees: 18 S for a 10 S job, 180 S for a 100 S job. Otherwise it refuses the job with the
+  amounts.
+- Challenging: both must still hold the challenge bond and an appeal bond, 8 S for a 10 S job and 80 S for a 100 S
+  job. Without them the challenge is refused with the amounts it needs.
 
-Size the budget and the wallet for the second rule: a run that can post a job but cannot challenge it has lost its
-sampling.
+Every job a run posts can therefore be challenged and appealed once from the money set aside for it.
 
 ## What sampling costs
 
@@ -100,11 +103,13 @@ The first node re-executes a paid digest with probability `challengeProbability`
 default miner limits. Each sample is one more run of the task. When the digest matches, nothing more happens. When it
 differs, the first node announces the offer on chain, journals its own digest, bonds five fees and challenges, and
 the task fails in that run. As the job's client it gets its bond back when the jury convicts, without a bounty. When
-the jury upholds the paid digest by a strict majority, the bond pays the jurors. A sample that cannot run leaves the
-payout unchallenged and logs a warning.
+the first round upholds the paid digest, [`dispat marketplace duty`](#keep-the-client-duty-running) appeals within the
+appeal day. When the final ruling upholds it by a strict majority, the bond pays the jurors. A sample that cannot run
+leaves the payout unchallenged and logs a warning.
 
 Returned bonds and bounties are credited in the stake vault, not the escrow, so `dispat marketplace withdraw` does not
-move them. `dispat miner stake withdraw` does, run with a miner configuration whose signer is the project's.
+move them. `dispat marketplace stake status` shows them and `dispat marketplace stake withdraw` pays them out to the
+project signer, or to the recipient it names.
 
 The floor exists because a cheating quorum loses `stakeMultiple` times its share when caught, so cheating pays while
 the chance of being caught is below about `1/(1+stakeMultiple)`. A quorum wallet that front-runs the client's
@@ -127,6 +132,10 @@ way: at the next block for a job the first node is about to post, and at the job
 inspecting a posted one. It counts tickets for the job's reward, each wallet's bond divided by the seat lock of 11
 juror fees, outside the job's parties: the client, and the miner when the miner checks.
 
+For a job not yet posted it first applies the contract's gate and names it: the bond outside the client must cover 16
+seat locks, or the chain would refuse the job with `ShallowPool`. That gate counts bond, not wallets. The stricter
+rules below follow.
+
 A ticket is **dependable** when its bond stood three days before the creation block, at the creation block, and still
 stands now. Three days exceed the longest challenge window. The rest of the snapshot is bond that arrived shortly
 before the job or has left since, and may return only to claim a seat. The check refuses the job unless:
@@ -137,9 +146,11 @@ before the job or has left since, and may return only to claim a seat. The check
 - the juries it has seen sit had at least nine tenths of their seats reveal a vote, over the last 64 seated rounds.
   When no jury has sat yet the check passes with a warning that the pool's online share is assumed, not measured.
 
-At 100 S a seat lock is 55 S, so 64 dependable tickets take 3,520 S of juror bond. `bonded.allowShallowPool: true`
-lowers only the first rule, to 32 dependable tickets, and logs a warning; the other rules still apply. An unseatable
-jury leaves whatever digest was paid in force, and a small pool lets a small cartel hold many seats.
+At 100 S a seat lock is 55 S, so the gate needs 880 S of juror bond and 64 dependable tickets take 3,520 S.
+`bonded.allowShallowPool: true` lowers only the first rule, to 32 dependable tickets, and logs a warning; the other
+rules still apply. An unseatable jury leaves whatever digest was paid in force, and a small pool lets a small cartel
+hold many seats. When one wallet holds so much of the pool that the others could not seat an appeal of eleven, the
+check passes with a warning: first-round jurors cannot sit on the appeal, so such an appeal would end unseated.
 `dispat marketplace pool` runs the check for `rewards.perTask`, and `dispat marketplace pool <jobId>` for a posted job.
 
 The check cannot see who owns a wallet: one operator with many wallets passes the tenth rule. It cannot see whether
@@ -149,7 +160,7 @@ claimed are not recorded on chain.
 
 ## A bonded task in a run
 
-1. The first node checks the pool and opens the job.
+1. The first node checks the deployment, the pool and its budget and wallet reserve, then opens the job.
 2. Miners commit with stake locked, then reveal. A matching quorum is accepted and the window starts.
 3. The first node samples the payout and challenges a mismatch.
 4. It waits for the window, then finalizes the payout itself if no miner has, and installs the first delivery whose
@@ -161,13 +172,19 @@ sponsors' money is refunded by a conviction, a neutral verdict or the silence ru
 
 ## Keep the client duty running
 
-A run does not appeal. When the first round upholds a payout your run challenged, only
-[`dispat marketplace duty`](../cli/marketplace.md#the-client-duty) appeals it, within the one-day appeal window. Run it
-on the project's signer while challenged or disputed jobs are open:
+A run does not appeal. When the first round upholds a payout your project challenged, by a run or by hand with
+`dispat marketplace case challenge <jobId> [digest]`, only [`dispat marketplace duty`](../cli/marketplace.md#the-client-duty)
+appeals it, within the one-day appeal window. Run it on the project's signer while challenged or disputed jobs are
+open:
 
 ```sh
 dispat marketplace duty
 ```
 
-It also draws, seats, rules, closes and resolves the cases on your jobs, finalizes payouts and refunds the escrow of
-ended jobs. `dispat marketplace case status <jobId>` shows one job and the step that is due.
+It also records, reschedules or lapses the seed of each case on your jobs, seats, rules, closes and resolves them,
+finalizes payouts and refunds the escrow of ended jobs. Recording the seed is every party's duty: a round whose seed
+nobody records within a day lapses, and a lapsed challenge loses its bond.
+
+The silence rule cancels a job's escrow at once, but the duty takes the deposit back only once the silenced job has
+ended after its window. `dispat marketplace refund <jobId>` takes it back right away.
+`dispat marketplace case status <jobId>` shows one job and the step that is due.
