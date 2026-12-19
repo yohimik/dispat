@@ -39,9 +39,9 @@ func TestModesCatalogueRecordsEveryToolsNearestEquivalent(t *testing.T) {
 		modes  []string
 		reason string
 	}{
-		{wide, dispatTool, []string{compilationMode, interpretationMode, hybridMode}, ""},
-		{wide, nxTool, []string{manualSplitMode}, ""},
-		{chain, lernaTool, []string{serialMode}, ""},
+		{wide, dispatTool, []string{compilationMode, interpretationMode, hybridMode, localMode}, ""},
+		{wide, nxTool, []string{manualSplitMode, localMode}, ""},
+		{chain, lernaTool, []string{serialMode, localMode}, ""},
 		{release, nxTool, nil, "nx " + releaseComparisonModesReason},
 		{wide, changesetsTool, nil, changesetsModesReason},
 	} {
@@ -156,7 +156,8 @@ func TestModesFixtureIsIdenticalAcrossRepetitions(t *testing.T) {
 		root := filepath.Join(t.TempDir(), modesRunDirectoryName)
 		heads := []string{}
 		for range 2 {
-			fixture, err := prepareModesFixture(context.Background(), root, cell, expected.tool, tools, io.Discard)
+			fixture, err := prepareModesFixture(context.Background(), modesFixtureRequest{Root: root, Cell: cell, Tool: expected.tool,
+				Tools: tools, Output: io.Discard})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -255,6 +256,67 @@ func TestModesChecksNeverGateOnTime(t *testing.T) {
 	moved.Modes[2] = modeRecord{Mode: hybridMode, Runs: []modeRun{misplaced}}
 	if areChecksHeld(modesChecks(release, dispatTool, moved)) {
 		t.Fatal("a first-only step on an executor held")
+	}
+}
+
+// TestLocalModeIsTheSameFixtureOnOneMachine: the local baseline keeps the
+// cell's packages, scripts and order, drops only the execution object and the
+// placement, and gets the executors' slots together, so a distributed mode
+// that loses to it loses to its own coordination and not to a larger budget.
+func TestLocalModeIsTheSameFixtureOnOneMachine(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{wideCellName, narrowCellName, chainCellName, releaseCellName} {
+		cell, _ := describeModesCell(name)
+		fixture := newModesFixture(filepath.Join(root, name), cell)
+		distributed := modesSweepConfiguration(fixture, cell)
+		local := localModesConfiguration(modesSweepConfiguration(fixture, cell), cell)
+		budget := any(executorCount * slotsPerExecutorCount)
+		if cell.IsRelease {
+			distributed = modesReleaseConfiguration(fixture, cell)
+			local = localModesConfiguration(modesReleaseConfiguration(fixture, cell), cell)
+			budget = []int{executorCount * slotsPerExecutorCount}
+		}
+		if _, isDistributed := local[modesExecutionKey]; isDistributed || local[modesPlacementKey] != nil {
+			t.Errorf("%s: the local configuration still distributes: %v", name, local)
+		}
+		if fmt.Sprint(local[modesBudgetKey]) != fmt.Sprint(budget) {
+			t.Errorf("%s: local budget %v, want the executors' %v slots", name, local[modesBudgetKey], budget)
+		}
+		packages := local[modesPackagesKey].(map[string]any)
+		if len(packages) != len(distributed[modesPackagesKey].(map[string]any)) || len(packages) != cell.TaskCount {
+			t.Errorf("%s: the local run has %d packages, the cell %d", name, len(packages), cell.TaskCount)
+		}
+		for packageName, entry := range packages {
+			if entry.(map[string]any)[modesPlacementKey] != nil {
+				t.Errorf("%s: package %s keeps a placement locally", name, packageName)
+			}
+		}
+		assignments := comparisonAssignments(fixture, cell, localMode)
+		if len(assignments) != 1 || len(assignments[0].Packages) != cell.TaskCount || assignments[0].Slots != executorCount*slotsPerExecutorCount {
+			t.Errorf("%s: the comparison tools' local run is %+v", name, assignments)
+		}
+		if command := comparisonCommand(nxTool, assignments[0]); !slices.Contains(command.Args, "--parallel=2") {
+			t.Errorf("%s: nx runs locally with %v", name, command.Args)
+		}
+		if command := comparisonCommand(lernaTool, assignments[0]); !slices.Contains(command.Args, "--concurrency=2") {
+			t.Errorf("%s: lerna runs locally with %v", name, command.Args)
+		}
+	}
+	wide, _ := describeModesCell(wideCellName)
+	onOneMachine := completedRun(1, "", 0)
+	onOneMachine.Tasks[0].Node = holdOrchestratorNode
+	result := modesResult{RepetitionsPlanned: 1, Modes: []modeRecord{
+		{Mode: compilationMode, Runs: []modeRun{completedRun(5, "plan", 0)}},
+		{Mode: localMode, Runs: []modeRun{onOneMachine}},
+	}}
+	if checks := modesChecks(wide, dispatTool, result); !areChecksHeld(checks) {
+		t.Fatalf("a local run on the first node failed the cell: %+v", checks)
+	}
+	offExecutor := result
+	offExecutor.Modes = slices.Clone(result.Modes)
+	offExecutor.Modes[0] = modeRecord{Mode: compilationMode, Runs: []modeRun{onOneMachine}}
+	if areChecksHeld(modesChecks(wide, dispatTool, offExecutor)) {
+		t.Fatal("a distributed build off the named executors held")
 	}
 }
 

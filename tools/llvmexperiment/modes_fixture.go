@@ -38,6 +38,10 @@ const (
 	modesPreflightTimeoutSeconds  = 120
 	modesWorkerIdleTimeoutSeconds = 3600
 	modesReleaseBudgetFactor      = 2
+	modesExecutionKey             = "execution"
+	modesPlacementKey             = "runOnly"
+	modesBudgetKey                = "concurrency"
+	modesPackagesKey              = "packages"
 )
 
 type modesFixture struct {
@@ -77,11 +81,24 @@ func newModesFixture(root string, cell modesCell) modesFixture {
 	return fixture
 }
 
+// modesFixtureRequest names the fixture one repetition runs: the cell, the
+// tool and its mode, where the comparison tools are installed and where the
+// fixture's Git output goes.
+type modesFixtureRequest struct {
+	Root   string
+	Cell   modesCell
+	Tool   string
+	Mode   string
+	Tools  string
+	Output io.Writer
+}
+
 // prepareModesFixture removes whatever the previous repetition left at root
 // and writes the cell's repository, origin and executor checkouts again.
-func prepareModesFixture(ctx context.Context, root string, cell modesCell, tool string, toolsPath string, output io.Writer) (modesFixture, error) {
-	fixture := newModesFixture(root, cell)
-	if err := os.RemoveAll(root); err != nil {
+func prepareModesFixture(ctx context.Context, request modesFixtureRequest) (modesFixture, error) {
+	cell, tool := request.Cell, request.Tool
+	fixture := newModesFixture(request.Root, cell)
+	if err := os.RemoveAll(request.Root); err != nil {
 		return fixture, err
 	}
 	if err := os.MkdirAll(fixture.Coordinator, directoryMode); err != nil {
@@ -90,20 +107,20 @@ func prepareModesFixture(ctx context.Context, root string, cell modesCell, tool 
 	if err := writeModesPackages(fixture, cell, tool); err != nil {
 		return fixture, err
 	}
-	if err := writeModesConfiguration(fixture, cell, tool); err != nil {
+	if err := writeModesConfiguration(fixture, request); err != nil {
 		return fixture, err
 	}
-	if err := commitModesFixture(ctx, fixture, cell, output); err != nil {
+	if err := commitModesFixture(ctx, fixture, cell, request.Output); err != nil {
 		return fixture, err
 	}
 	if tool == dispatTool {
 		return fixture, writeModesNodeConfigurations(fixture)
 	}
 	for _, node := range fixture.Nodes {
-		if err := runCommand(ctx, command{Dir: root, Name: "git", Args: []string{"clone", "-q", fixture.OriginURL, node.Root}, Output: output}); err != nil {
+		if err := runCommand(ctx, command{Dir: request.Root, Name: "git", Args: []string{"clone", "-q", fixture.OriginURL, node.Root}, Output: request.Output}); err != nil {
 			return fixture, err
 		}
-		if err := os.Symlink(toolsPath, filepath.Join(node.Root, "node_modules")); err != nil {
+		if err := os.Symlink(request.Tools, filepath.Join(node.Root, "node_modules")); err != nil {
 			return fixture, err
 		}
 	}
@@ -162,17 +179,41 @@ func writeModesPackages(fixture modesFixture, cell modesCell, tool string) error
 	return nil
 }
 
-func writeModesConfiguration(fixture modesFixture, cell modesCell, tool string) error {
+func writeModesConfiguration(fixture modesFixture, request modesFixtureRequest) error {
+	cell := request.Cell
 	if err := os.WriteFile(filepath.Join(fixture.Coordinator, ".gitignore"), []byte("node_modules/\n.nx/\nartifacts/\n"), fileMode); err != nil {
 		return err
 	}
-	if tool != dispatTool {
+	if request.Tool != dispatTool {
 		return writeComparisonConfiguration(fixture, cell)
 	}
+	configuration := modesSweepConfiguration(fixture, cell)
 	if cell.IsRelease {
-		return writeJSON(filepath.Join(fixture.Coordinator, modesConfigurationFileName), modesReleaseConfiguration(fixture, cell))
+		configuration = modesReleaseConfiguration(fixture, cell)
 	}
-	return writeJSON(filepath.Join(fixture.Coordinator, modesConfigurationFileName), modesSweepConfiguration(fixture, cell))
+	if request.Mode == localMode {
+		configuration = localModesConfiguration(configuration, cell)
+	}
+	return writeJSON(filepath.Join(fixture.Coordinator, modesConfigurationFileName), configuration)
+}
+
+// localModesConfiguration is the same fixture on one machine: no execution
+// object, no placement, and the executors' slots as the root budget, so the
+// local run has the capacity the distributed one has and nothing else differs.
+func localModesConfiguration(configuration map[string]any, cell modesCell) map[string]any {
+	delete(configuration, modesExecutionKey)
+	delete(configuration, modesPlacementKey)
+	configuration[modesBudgetKey] = countLocalSlots(cell)
+	if cell.IsRelease {
+		configuration[modesBudgetKey] = []int{countLocalSlots(cell)}
+	}
+	packages, _ := configuration[modesPackagesKey].(map[string]any)
+	for _, entry := range packages {
+		if settings, isMap := entry.(map[string]any); isMap {
+			delete(settings, modesPlacementKey)
+		}
+	}
+	return configuration
 }
 
 func modesExecutionSettings(fixture modesFixture) map[string]any {

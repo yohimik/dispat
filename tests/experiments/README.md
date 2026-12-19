@@ -325,13 +325,21 @@ llvmexperiment modes --cell <wide|chain|release|narrow> --tool <dispat|nx|lerna|
 
 | Cell      | Fixture                                                                                              | dispat                    | Nx, Lerna                                   | Changesets    |
 |-----------|------------------------------------------------------------------------------------------------------|---------------------------|---------------------------------------------|---------------|
-| `wide`    | 16 independent packages, builds held 250 ms, root budget 16                                          | all three modes           | `manual-split`, eight packages per executor | `unsupported` |
-| `chain`   | 12 packages in a chain, builds held 100 ms, root budget 12                                           | all three modes           | `serial`, the chain on one executor         | `unsupported` |
-| `release` | a 6-package chain release, consumer builds wait for the provider's publication, a first-only sign step per package, builds and publications held 100 ms | all three modes | `unsupported`: no distributed release executor that gates builds on publications | `unsupported` |
-| `narrow`  | `wide` with a root budget of 3                                                                       | all three modes           | as `wide`                                   | `unsupported` |
+| `wide`    | 16 independent packages, builds held 250 ms, root budget 16                                          | all three modes, `local`  | `manual-split`, eight packages per executor; `local` | `unsupported` |
+| `chain`   | 12 packages in a chain, builds held 100 ms, root budget 12                                           | all three modes, `local`  | `serial`, the chain on one executor; `local` | `unsupported` |
+| `release` | a 6-package chain release, consumer builds wait for the provider's publication, a first-only sign step per package, builds and publications held 100 ms | all three modes, `local` | `unsupported`: no distributed release executor that gates builds on publications | `unsupported` |
+| `narrow`  | `wide` with a root budget of 3                                                                       | all three modes, `local`  | as `wide`                                   | `unsupported` |
 
 Every cell has two executors with one slot each and an orchestrator that runs no build. A dispat cell runs all three
-modes in one container, `--repetitions` rounds of them, each round in rotated order so no mode always runs first.
+modes and `local` in one container, `--repetitions` rounds of them, each round in rotated order so no mode always runs
+first.
+
+`local` is the same fixture on one machine with each tool's own scheduler and the two executors' slots together:
+`dispat run build` or `dispat release` with no `execution` object, no `runOnly` placement and a root budget of 2
+(`concurrency: [2]` in the release), `nx run-many -t build --parallel=2`, and `lerna run build --concurrency=2`, the
+last two in one executor's checkout. It is the baseline a distributed run has to beat to be worth its coordination,
+and it compares the three tools' local schedulers on identical held tasks. Its builds may run on any node, and it
+fixes no distributed plan, so the plan-digest check leaves it out.
 Every repetition rebuilds the fixture at the same path with the same commit dates, so every run starts from the same
 commits and configuration, and each process gets its own `XDG_CONFIG_HOME`, so no node-slot journal outlives a run.
 Each repetition has a limit of its own (`--run-timeout`, two minutes); a repetition that reaches it is a `timeout`

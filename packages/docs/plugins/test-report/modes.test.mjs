@@ -49,6 +49,16 @@ test('recorded mode cells validate and render as the report tool renders them', 
   assert.deepEqual([timedOut.trials, timedOut.window, timedOut.firstBuild], ['0 / 1', 'not measured', 'r1 not measured']);
 });
 
+test('a local run validates for every tool and is labelled as no distribution', () => {
+  const cells = recordedCells();
+  const release = cells.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');
+  release.modes.modes[2].mode = 'local';
+  const rows = modeRows({cells: validateReport(report(cells)).experiments.cells});
+  const local = rows.find((row) => row.cell === 'release' && row.tool === 'dispat' && row.mode.startsWith('local'));
+  assert.match(local.mode, /one machine, the tool's own scheduler/);
+  assert.equal(local.trials, '1 / 1');
+});
+
 test('a failed trial is never a zero-duration success and summaries are their repetitions', () => {
   const mutations = [
     (modes) => { modes.modes[0].runs[0].status = 'failed'; modes.modes[0].runs[0].reason = 'stopped'; },

@@ -118,9 +118,9 @@ export interface ModeRow {
 const MODE_STATUSES = ['completed', 'failed', 'unsupported'];
 const RUN_STATUSES = ['completed', 'failed', 'timeout'];
 const MODES_BY_TOOL: Record<string, string[]> = {
-  dispat: ['compilation', 'interpretation', 'hybrid'],
-  nx: ['manual-split', 'serial'],
-  lerna: ['manual-split', 'serial'],
+  dispat: ['compilation', 'interpretation', 'hybrid', 'local'],
+  nx: ['manual-split', 'serial', 'local'],
+  lerna: ['manual-split', 'serial', 'local'],
 };
 const MODE_CELLS = ['wide', 'chain', 'release', 'narrow'];
 const MODE_EXECUTOR_COUNT = 2;
@@ -141,6 +141,7 @@ const RELEASE_KINDS_COUNT = 2;
 const FIRST_ONLY_RELEASE_KINDS_COUNT = 3;
 const MANUAL_SPLIT_LABEL = "manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph)";
 const SERIAL_LABEL = 'serial (one executor in dependency order: no scheduling, transport or verification)';
+const LOCAL_LABEL = "local (one machine, the tool's own scheduler, the executors' two slots together: no distribution)";
 
 class ModesError extends Error {
   constructor(at: string, reason: string) {
@@ -281,6 +282,9 @@ export function modeLabel(options: ModeLabelOptions): string {
   }
   if (mode === 'serial') {
     return SERIAL_LABEL;
+  }
+  if (mode === 'local') {
+    return LOCAL_LABEL;
   }
   return mode;
 }

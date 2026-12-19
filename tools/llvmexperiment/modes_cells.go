@@ -22,6 +22,7 @@ const (
 	independentShape               = "independent"
 	chainShape                     = "chain"
 	serialMode                     = "serial"
+	localMode                      = "local"
 	wideTaskCount                  = 16
 	wideBuildHoldMilliseconds      = 250
 	chainTaskCount                 = 12
@@ -89,13 +90,16 @@ func describeModesCell(name string) (modesCell, error) {
 // Nx and Lerna have no distributed executor of their own, so their nearest
 // honest equivalent is the harness's split of independent tasks over the two
 // executors, or one executor in dependency order where the graph is a chain.
+// Every tool that runs a cell also runs it locally: one machine, the tool's
+// own scheduler, as many task slots as the two executors have together. That
+// is the baseline a distributed run has to beat to be worth its coordination.
 func modesFor(cell modesCell, tool, requested string) ([]string, string) {
 	switch tool {
 	case dispatTool:
 		if requested != "" {
 			return []string{requested}, ""
 		}
-		return []string{compilationMode, interpretationMode, hybridMode}, ""
+		return []string{compilationMode, interpretationMode, hybridMode, localMode}, ""
 	case changesetsTool:
 		return nil, changesetsModesReason
 	}
@@ -103,9 +107,15 @@ func modesFor(cell modesCell, tool, requested string) ([]string, string) {
 		return nil, tool + " " + releaseComparisonModesReason
 	}
 	if cell.Shape == chainShape {
-		return []string{serialMode}, ""
+		return []string{serialMode, localMode}, ""
 	}
-	return []string{manualSplitMode}, ""
+	return []string{manualSplitMode, localMode}, ""
+}
+
+// countLocalSlots is the task capacity of a local run: the executors' slots
+// together, and never more than the root budget allows a distributed run.
+func countLocalSlots(cell modesCell) int {
+	return min(cell.Budget, cell.ExecutorCount*cell.SlotsPerExecutor)
 }
 
 type modesOptions struct {
@@ -129,7 +139,7 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	flags := flag.NewFlagSet("llvmexperiment modes", flag.ContinueOnError)
 	flags.StringVar(&cellName, "cell", wideCellName, "wide, chain, release or narrow")
 	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna or changesets")
-	flags.StringVar(&settings.Mode, "mode", "", "one dispat distribution mode; all three when omitted")
+	flags.StringVar(&settings.Mode, "mode", "", "one dispat distribution mode, or local; all four when omitted")
 	flags.IntVar(&settings.Repetitions, "repetitions", defaultModesRepetitionsCount, "timed repetitions of every mode")
 	flags.StringVar(&settings.Results, "results", defaultResultsPath, "campaign results directory")
 	flags.StringVar(&settings.Tools, "tools", defaultToolsPath, "installed pinned competitor node_modules directory")
@@ -163,7 +173,7 @@ func parseModesOptions(args []string) (modesOptions, error) {
 }
 
 func isDispatMode(mode string) bool {
-	return mode == compilationMode || mode == interpretationMode || mode == hybridMode
+	return mode == compilationMode || mode == interpretationMode || mode == hybridMode || mode == localMode
 }
 
 // rotatedModes starts each repetition one mode later, so no mode always runs

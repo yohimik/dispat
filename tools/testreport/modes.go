@@ -42,9 +42,9 @@ const (
 var modesCells = map[string]bool{"wide": true, "chain": true, "release": true, "narrow": true}
 
 var modesByTool = map[string][]string{
-	"dispat": {"compilation", "interpretation", "hybrid"},
-	"nx":     {"manual-split", "serial"},
-	"lerna":  {"manual-split", "serial"},
+	"dispat": {"compilation", "interpretation", "hybrid", "local"},
+	"nx":     {"manual-split", "serial", "local"},
+	"lerna":  {"manual-split", "serial", "local"},
 }
 
 // ModesResult is one mode cell: one fixture, one tool, every mode that tool
@@ -450,6 +450,8 @@ func modeLabel(mode string) string {
 		return "manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph)"
 	case "serial":
 		return "serial (one executor in dependency order: no scheduling, transport or verification)"
+	case "local":
+		return "local (one machine, the tool's own scheduler, the executors' two slots together: no distribution)"
 	}
 	return mode
 }

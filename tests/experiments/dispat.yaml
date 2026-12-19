@@ -272,8 +272,8 @@ scripts:
   # The mode cells: a synthetic workload whose tasks hold for a fixed time,
   # so the coordination terms in which dispat's three distribution modes
   # differ are visible instead of buried under a compiler. Each cell is one
-  # fixture and one tool; a dispat cell runs all three modes, their
-  # repetitions interleaved, in one container. The image is the experiments
+  # fixture and one tool; a dispat cell runs all three modes and the local
+  # baseline, their repetitions interleaved, in one container. The image is the experiments
   # image above plus the harness, built by the docker driver of the current
   # context for the same reason as the build experiments' images.
   mode-image: |

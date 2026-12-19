@@ -26,25 +26,26 @@ const (
 	// claimAcceptedMessage and claimRefusedMessage are the first node's debug
 	// lines for each claim proposal it decided; proposalLogField names the
 	// proposal, so one sent again after a lost reply counts once.
-	claimAcceptedMessage    = "claim accepted"
-	claimRefusedMessage     = "claim refused"
-	proposalLogField        = "proposal"
-	planFixedMessage        = "plan fixed"
-	planReadyMessage        = "release plan ready"
-	gitStartEvent           = "start"
-	unknownGitSubcommand    = "(none)"
-	gitProgramName          = "git"
-	medianHalvesCount       = 2
-	comparisonReadyReason   = "the harness starts each comparison executor with its tasks; the tool's own startup is inside the first task start"
-	unsharedHostReason      = "the task records do not name one shared host, so their wall-clock times cannot be placed on the window"
-	noGraphCarrierReason    = "the origin holds no graph carrier"
-	checkCompletedFormat    = "%s: all %d repetitions completed, every task left one record and every build ran on a named executor"
-	checkPlanText           = "every run of every mode fixed the same plan digest"
-	checkHybridExposureText = "hybrid carried no effect command bytes to the executors"
-	checkAlternationText    = "every publication followed its own build and every consumer build followed its provider's publication"
-	checkChainOrderText     = "every consumer build of the chain started after its provider's build ended"
-	checkFirstOnlyText      = "every first-only sign step ran on the orchestrator"
-	missingCheckReasonText  = "no expectations were recorded"
+	claimAcceptedMessage      = "claim accepted"
+	claimRefusedMessage       = "claim refused"
+	proposalLogField          = "proposal"
+	planFixedMessage          = "plan fixed"
+	planReadyMessage          = "release plan ready"
+	gitStartEvent             = "start"
+	unknownGitSubcommand      = "(none)"
+	gitProgramName            = "git"
+	medianHalvesCount         = 2
+	comparisonReadyReason     = "the harness starts each comparison executor with its tasks; the tool's own startup is inside the first task start"
+	unsharedHostReason        = "the task records do not name one shared host, so their wall-clock times cannot be placed on the window"
+	noGraphCarrierReason      = "the origin holds no graph carrier"
+	checkCompletedFormat      = "%s: all %d repetitions completed, every task left one record and every build ran on a named executor"
+	checkLocalCompletedFormat = "%s: all %d repetitions completed on one machine and every task left one record"
+	checkPlanText             = "every run of every distributed mode fixed the same plan digest"
+	checkHybridExposureText   = "hybrid carried no effect command bytes to the executors"
+	checkAlternationText      = "every publication followed its own build and every consumer build followed its provider's publication"
+	checkChainOrderText       = "every consumer build of the chain started after its provider's build ended"
+	checkFirstOnlyText        = "every first-only sign step ran on the orchestrator"
+	missingCheckReasonText    = "no expectations were recorded"
 )
 
 // gitValuedOptions are Git's global options that take their value as the
@@ -789,6 +790,11 @@ func modesChecks(cell modesCell, tool string, result modesResult) []check {
 		nodes[modesNodeNamePrefix+strconv.Itoa(index+1)] = true
 	}
 	for _, mode := range result.Modes {
+		if mode.Mode == localMode {
+			checks = append(checks, check{Name: fmt.Sprintf(checkLocalCompletedFormat, mode.Mode, result.RepetitionsPlanned),
+				OK: len(mode.Runs) == result.RepetitionsPlanned && areRunsComplete(mode.Runs, nil)})
+			continue
+		}
 		checks = append(checks, check{Name: fmt.Sprintf(checkCompletedFormat, mode.Mode, result.RepetitionsPlanned),
 			OK: len(mode.Runs) == result.RepetitionsPlanned && areRunsComplete(mode.Runs, nodes)})
 	}
@@ -808,13 +814,15 @@ func modesChecks(cell modesCell, tool string, result modesResult) []check {
 	return checks
 }
 
+// areRunsComplete holds every build to one of the named executors; a local
+// run passes no executors, and its builds may run wherever its tool puts them.
 func areRunsComplete(runs []modeRun, nodes map[string]bool) bool {
 	for _, run := range runs {
 		if run.Status != completedStatus || run.WallSeconds == nil {
 			return false
 		}
 		for _, task := range run.Tasks {
-			if task.Kind == holdBuildKind && !nodes[task.Node] {
+			if nodes != nil && task.Kind == holdBuildKind && !nodes[task.Node] {
 				return false
 			}
 		}
@@ -822,9 +830,17 @@ func areRunsComplete(runs []modeRun, nodes map[string]bool) bool {
 	return true
 }
 
+// isPlanShared compares the distributed modes, which fix a plan digest; a
+// local run fixes no distributed plan and is left out, so a cell that ran
+// only locally has nothing to compare.
 func isPlanShared(modes []modeRecord) bool {
 	digest := ""
+	isDistributed := false
 	for _, mode := range modes {
+		if mode.Mode == localMode {
+			continue
+		}
+		isDistributed = true
 		for _, run := range mode.Runs {
 			if run.PlanDigest == "" {
 				return false
@@ -837,7 +853,7 @@ func isPlanShared(modes []modeRecord) bool {
 			}
 		}
 	}
-	return digest != ""
+	return digest != "" || !isDistributed
 }
 
 func isHybridUnexposed(modes []modeRecord) bool {

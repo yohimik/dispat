@@ -129,6 +129,28 @@ func TestModeCellsRefuseImpossibleRecords(t *testing.T) {
 	}
 }
 
+// A local run is a mode of every tool that runs a cell, and the table says
+// that it is one machine and no distribution, so it is never read as a fourth
+// distribution mode.
+func TestALocalRunIsReadAndLabelledAsNoDistribution(t *testing.T) {
+	verdict := readModeVerdict(t, modeReleaseCell)
+	modes := verdict["modes"].(map[string]any)["modes"].([]any)
+	modes[2].(map[string]any)["mode"] = "local"
+	dir := t.TempDir()
+	writeModeCell(t, dir, modeReleaseCell, verdict)
+	campaign, err := readExperiments(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var markdown strings.Builder
+	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
+		t.Fatal(err)
+	}
+	if want := "| release | dispat | local (one machine, the tool's own scheduler, the executors' two slots together: no distribution) | 1 / 1 |"; !strings.Contains(markdown.String(), want) {
+		t.Fatalf("the mode table does not carry %q:\n%s", want, markdown.String())
+	}
+}
+
 func writeModeCell(t *testing.T, dir, cell string, verdict map[string]any) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, cell), 0o755); err != nil {

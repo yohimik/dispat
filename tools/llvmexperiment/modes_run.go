@@ -181,7 +181,8 @@ func executeModesRepetition(ctx context.Context, request modesRepetition, eviden
 	settings := request.Settings
 	window := modesWindow{Status: failedStatus, Mode: request.Mode, Nodes: []string{}}
 	root := filepath.Join(request.Work, modesRunDirectoryName)
-	fixture, err := prepareModesFixture(ctx, root, settings.Cell, settings.Tool, settings.Tools, request.Transcript)
+	fixture, err := prepareModesFixture(ctx, modesFixtureRequest{Root: root, Cell: settings.Cell, Tool: settings.Tool,
+		Mode: request.Mode, Tools: settings.Tools, Output: request.Transcript})
 	window.Packages = fixture.Packages
 	for _, node := range fixture.Nodes {
 		window.Nodes = append(window.Nodes, node.Name)
@@ -269,12 +270,12 @@ func exitCodeOf(err error) int {
 
 // executeDispatRepetition starts both choreographers and runs the
 // coordinator to its exit. The caller stops the choreographers after it has
-// closed the window.
+// closed the window. A local run starts no choreographer.
 func executeDispatRepetition(ctx context.Context, execution modesExecution, logs *stampedLogs) (*peerProcesses, error) {
 	settings := execution.Request.Settings
 	peerContext, cancel := context.WithCancel(ctx)
 	peers := &peerProcesses{Cancel: cancel}
-	for _, node := range execution.Fixture.Nodes {
+	for _, node := range executorsOf(execution) {
 		output, err := logs.open(filepath.Join(execution.Evidence, fmt.Sprintf(nodeLogFileFormat, node.Name)))
 		if err != nil {
 			return peers, err
@@ -295,12 +296,22 @@ func executeDispatRepetition(ctx context.Context, execution modesExecution, logs
 	if settings.Cell.IsRelease {
 		args = []string{"release"}
 	}
+	if execution.Request.Mode != localMode {
+		args = append(args, "--distribution-mode", execution.Request.Mode, "--return-endpoint", settings.ReturnEndpoint)
+	}
 	// Debug, for the first node's line per claim decision that
 	// proposals per accepted claim are counted from.
-	args = append(args, "--distribution-mode", execution.Request.Mode, "--return-endpoint", settings.ReturnEndpoint,
-		"--log-format", "json", "--log-level", "debug")
+	args = append(args, "--log-format", "json", "--log-level", "debug")
 	return peers, runCommand(ctx, command{Dir: execution.Fixture.Coordinator, Name: dispatTool, Output: output, Args: args,
 		Env: append(append([]string{}, execution.Environment...), traceEnvironment(execution.Fixture, coordinatorRole))})
+}
+
+// executorsOf is the choreographers a repetition starts: none in a local run.
+func executorsOf(execution modesExecution) []nodeFixture {
+	if execution.Request.Mode == localMode {
+		return nil
+	}
+	return execution.Fixture.Nodes
 }
 
 func traceEnvironment(fixture modesFixture, role string) string {
@@ -311,7 +322,7 @@ func traceEnvironment(fixture modesFixture, role string) string {
 // assigned: half of the independent tasks each, or the whole chain on the
 // first executor in dependency order.
 func executeComparisonRepetition(ctx context.Context, execution modesExecution, logs *stampedLogs) error {
-	assignments := comparisonAssignments(execution.Fixture, execution.Request.Mode)
+	assignments := comparisonAssignments(execution.Fixture, execution.Request.Settings.Cell, execution.Request.Mode)
 	errorsByNode := make([]error, len(assignments))
 	var group sync.WaitGroup
 	for index, assignment := range assignments {
@@ -333,18 +344,25 @@ func executeComparisonRepetition(ctx context.Context, execution modesExecution, 
 type comparisonAssignment struct {
 	Node     nodeFixture
 	Packages []string
+	Slots    int
 }
 
-func comparisonAssignments(fixture modesFixture, mode string) []comparisonAssignment {
+// comparisonAssignments is the harness's split for manual-split and serial,
+// one slot per executor. A local run hands every package to one checkout and
+// lets the tool's own scheduler use the executors' slots together.
+func comparisonAssignments(fixture modesFixture, cell modesCell, mode string) []comparisonAssignment {
+	if mode == localMode {
+		return []comparisonAssignment{{Node: fixture.Nodes[0], Packages: fixture.Packages, Slots: countLocalSlots(cell)}}
+	}
 	if mode == serialMode {
-		return []comparisonAssignment{{Node: fixture.Nodes[0], Packages: fixture.Packages}}
+		return []comparisonAssignment{{Node: fixture.Nodes[0], Packages: fixture.Packages, Slots: slotsPerExecutorCount}}
 	}
 	assignments := make([]comparisonAssignment, len(fixture.Nodes))
 	share := (len(fixture.Packages) + len(fixture.Nodes) - 1) / len(fixture.Nodes)
 	for index, node := range fixture.Nodes {
 		first := min(index*share, len(fixture.Packages))
 		last := min(first+share, len(fixture.Packages))
-		assignments[index] = comparisonAssignment{Node: node, Packages: fixture.Packages[first:last]}
+		assignments[index] = comparisonAssignment{Node: node, Packages: fixture.Packages[first:last], Slots: slotsPerExecutorCount}
 	}
 	return assignments
 }
@@ -352,9 +370,9 @@ func comparisonAssignments(fixture modesFixture, mode string) []comparisonAssign
 func comparisonCommand(tool string, assignment comparisonAssignment) command {
 	if tool == nxTool {
 		return command{Dir: assignment.Node.Root, Name: nxTool, Args: []string{"run-many", "-t", buildScriptName,
-			"--projects=" + strings.Join(assignment.Packages, ","), "--parallel=1", nxSkipCacheFlag, "--output-style=stream"}}
+			"--projects=" + strings.Join(assignment.Packages, ","), "--parallel=" + strconv.Itoa(assignment.Slots), nxSkipCacheFlag, "--output-style=stream"}}
 	}
-	args := []string{"run", buildScriptName, "--concurrency=1", "--stream"}
+	args := []string{"run", buildScriptName, "--concurrency=" + strconv.Itoa(assignment.Slots), "--stream"}
 	for _, name := range assignment.Packages {
 		args = append(args, "--scope", name)
 	}
