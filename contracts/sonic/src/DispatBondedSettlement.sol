@@ -15,7 +15,6 @@ library DispatBondedSettlement {
     uint256 private constant FULL_BPS = 10000;
 
     event AssignmentTimedOut(bytes32 indexed jobId, address indexed miner);
-    event JobExpired(bytes32 indexed jobId);
 
     /// @notice What the miner at `rank` earns from a full payout: its share of the reward net of commission.
     function rankShare(MarketTypesShare memory spec, uint256 rank) internal pure returns (uint256) {
@@ -34,9 +33,11 @@ library DispatBondedSettlement {
         DispatReputation reputation;
     }
 
-    /// @notice A bonded job whose disclosure window passed with a miner revealed and another silent ends at once.
-    /// Each silent committer pays one juror fee, burned, and its part of the rank shares the disclosers would have
-    /// earned, paid to them; the sponsors are refunded in full and the disclosers unlocked.
+    /// @notice A bonded job whose disclosure window passed with miners revealed, all on one digest, and another
+    /// committed miner silent ends at once for its sponsors, who are refunded in full. Each silent committer pays
+    /// one juror fee and its part of the rank shares the disclosers would have earned into the job's pot. That
+    /// compensation is held while the disclosers' digest, now the job's result, can be challenged like a paid one;
+    /// the disclosers stay locked. Disclosers that disagree are left to the jury through `escalate`.
     function endSilence(
         DispatMarketplace.Job storage job,
         DispatVerification.Round storage round,
@@ -53,10 +54,16 @@ library DispatBondedSettlement {
         deadline = deadline < forced ? deadline : forced;
         uint256 silent;
         uint256 owed;
+        bytes32 disclosed;
         for (uint256 i; i < order.length; ++i) {
-            DispatVerification.Phase phase = round.assignments[order[i]].phase;
-            if (phase == DispatVerification.Phase.Revealed) owed += rankShare(spec, i);
-            else if (phase == DispatVerification.Phase.Committed && block.timestamp >= deadline) ++silent;
+            DispatVerification.Assignment storage assignment = round.assignments[order[i]];
+            if (assignment.phase == DispatVerification.Phase.Revealed) {
+                if (disclosed != bytes32(0) && assignment.digest != disclosed) return false;
+                disclosed = assignment.digest;
+                owed += rankShare(spec, i);
+            } else if (assignment.phase == DispatVerification.Phase.Committed && block.timestamp >= deadline) {
+                ++silent;
+            }
         }
         if (silent == 0 || owed == 0) return false;
         for (uint256 i; i < order.length; ++i) {
@@ -72,20 +79,51 @@ library DispatBondedSettlement {
             c.reputation.timeout(jobId, job.client, miner);
             emit AssignmentTimedOut(jobId, miner);
         }
+        delete round.active;
+        job.status = DispatMarketplace.Status.Silenced;
+        job.result = disclosed;
+        c.escrow.cancel(jobId);
+        return true;
+    }
+
+    /// @notice Settles a silenced job's held compensation. Upheld: each discloser is paid its rank share and
+    /// unlocked. Convicted: each silent committer gets back its part of the shares and keeps only its fee charge;
+    /// the convicted disclosers are slashed by `chargeMiners`.
+    function payHeld(
+        DispatMarketplace.Job storage job,
+        DispatVerification.Round storage round,
+        mapping(address => uint256) storage locks,
+        bytes32 jobId,
+        bool isUpheld,
+        Contracts memory c
+    ) external {
+        address[] storage order = round.commitmentOrder;
+        MarketTypesShare memory spec = MarketTypesShare(job.spec.matches, job.spec.reward);
+        uint256 silent;
+        uint256 owed;
+        for (uint256 i; i < order.length; ++i) {
+            DispatVerification.Assignment storage assignment = round.assignments[order[i]];
+            if (assignment.phase == DispatVerification.Phase.Revealed) owed += rankShare(spec, i);
+            else if (isSilent(assignment)) ++silent;
+        }
         for (uint256 i; i < order.length; ++i) {
             address miner = order[i];
-            if (round.assignments[miner].phase != DispatVerification.Phase.Revealed) continue;
-            c.stake.payPot(jobId, miner, rankShare(spec, i));
-            uint256 amount = locks[miner];
-            delete locks[miner];
-            if (amount != 0) c.stake.unlock(miner, amount);
+            DispatVerification.Assignment storage assignment = round.assignments[miner];
+            if (isUpheld && assignment.phase == DispatVerification.Phase.Revealed) {
+                c.stake.payPot(jobId, miner, rankShare(spec, i));
+                uint256 amount = locks[miner];
+                delete locks[miner];
+                if (amount != 0) c.stake.unlock(miner, amount);
+            } else if (!isUpheld && isSilent(assignment)) {
+                c.stake.payPot(jobId, miner, owed / silent);
+            }
         }
-        c.stake.burnPot(jobId);
-        delete round.active;
-        job.status = DispatMarketplace.Status.Expired;
-        c.escrow.cancel(jobId);
-        emit JobExpired(jobId);
-        return true;
+    }
+
+    /// @dev A committer the silence rule timed out: it committed and never disclosed.
+    function isSilent(DispatVerification.Assignment storage assignment) private view returns (bool) {
+        return assignment.phase == DispatVerification.Phase.TimedOut && assignment.commitment != bytes32(0)
+            && assignment.digest == bytes32(0);
     }
 
     /// @notice Charges the miners of a jury-resolved job: a majority for a digest slashes every miner that revealed

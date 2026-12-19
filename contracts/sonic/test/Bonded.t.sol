@@ -425,13 +425,59 @@ contract BondedTest {
         vm.warp(block.timestamp + 1);
         vm.prank(OUTSIDER);
         market.timeoutAssignment(id, SECOND);
-        require(market.getJob(id).status == Market.Status.Expired, "the job ends at once");
+        require(market.getJob(id).status == Market.Status.Silenced, "the job ends at once for its sponsors");
         require(stake.free(SECOND) == 100 ether - fee - 3.575 ether && stake.locked(SECOND) == 0, "fee and share");
-        require(stake.credits(FIRST) == 3.575 ether, "the discloser gets the rank share it would have earned");
-        require(stake.totalBurned() == fee, "the fee is burned");
+        require(stake.credits(FIRST) == 0 && stake.locked(FIRST) != 0, "compensation held, discloser locked");
         escrow.refund(id);
         require(escrow.credits(address(this)) == REWARD, "sponsors refunded in full");
+        vm.expectRevert(Market.NotReady.selector);
+        market.finalize(id);
+        vm.warp(block.timestamp + spec.challengeWindow);
+        vm.prank(OUTSIDER);
+        market.finalize(id);
+        require(market.getJob(id).status == Market.Status.Expired);
+        require(
+            stake.credits(FIRST) == 3.575 ether, "after the window the discloser gets the share it would have earned"
+        );
+        require(stake.totalBurned() == fee, "the fee is burned");
         require(stake.free(FIRST) == 100 ether && stake.locked(FIRST) == 0, "the discloser is unlocked");
+        assertConserved();
+    }
+
+    /// Trace e3 R2-P4: a garbage discloser was paid its rank share from a silent honest partner's lock. The share is
+    /// now held for the challenge window; the partner challenges when it comes back, the jury convicts, the
+    /// discloser is slashed and the partner gets its share back, keeping only the one-fee charge for its silence.
+    function testTraceR2P4AGarbageDiscloserNoLongerProfitsFromASilentPartner() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        address[2] memory miners = [FIRST, SECOND];
+        bytes32[2] memory digests = [GARBAGE, TRUE_DIGEST];
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(miners[i]);
+            market.claim(id);
+            market.confirm(id, miners[i]);
+            bytes32 commitment = market.computeCommitment(id, miners[i], digests[i], SALT);
+            vm.prank(miners[i]);
+            market.commitResult(id, commitment);
+        }
+        vm.prank(FIRST);
+        market.reveal(id, GARBAGE, SALT);
+        vm.warp(block.timestamp + spec.disclosureWindow);
+        market.timeoutAssignment(id, SECOND);
+        uint256 fee = market.jurorFee(id);
+        vm.deal(SECOND, 5 * fee);
+        vm.prank(SECOND);
+        market.challenge{value: 5 * fee}(id);
+        vote(id, 0, votes(5, 5, TRUE_DIGEST, TRUE_DIGEST));
+        closeAndResolve(id);
+        require(market.getJob(id).status == Market.Status.Expired);
+        require(
+            stake.free(FIRST) == 100 ether - 9 * 3.575 ether && stake.credits(FIRST) == 0,
+            "the garbage discloser is slashed, unpaid"
+        );
+        require(stake.free(SECOND) == 100 ether - fee - 3.575 ether, "the partner was charged");
+        require(stake.credits(SECOND) == 3.575 ether + 2 * 5 * fee, "its share back, its bond and a bounty");
+        escrow.refund(id);
+        require(escrow.credits(address(this)) == REWARD, "sponsors refunded");
         assertConserved();
     }
 
@@ -980,6 +1026,18 @@ contract BondedActions {
             vm.warp(block.timestamp + 10 minutes);
             market.timeoutAssignment(id, MINER_B);
             ++reached[0];
+            if (seed % 2 == 0) {
+                vm.warp(block.timestamp + 1 hours);
+                market.finalize(id);
+                return;
+            }
+            // The silent partner challenges the discloser's digest; the jury decides who keeps the held shares.
+            uint256 bond = market.jury().JURY_SIZE() * market.jurorFee(id);
+            vm.deal(MINER_B, bond);
+            ghostIn += bond;
+            vm.prank(MINER_B);
+            market.challenge{value: bond}(id);
+            decide(id, seed);
             return;
         }
         for (uint256 m; m < 2; ++m) {

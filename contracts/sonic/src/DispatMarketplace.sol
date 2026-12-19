@@ -51,7 +51,10 @@ contract DispatMarketplace is DispatVerification {
         Cancelled,
         Expired,
         Challengeable,
-        Disputed
+        Disputed,
+        /// @dev A bonded job ended by a silent committer: sponsors refunded, the disclosers' compensation held for
+        /// the challenge window while their digest can be challenged like a paid one.
+        Silenced
     }
 
     struct Job {
@@ -71,6 +74,8 @@ contract DispatMarketplace is DispatVerification {
     mapping(bytes32 => address) public challengers;
     /// @notice The block a job was created in: its juries count juror bonds as they stood before it.
     mapping(bytes32 => uint64) public createdBlock;
+    /// @notice Jobs ended by a silent committer, whose disclosers' compensation is held for the challenge window.
+    mapping(bytes32 => bool) public silenced;
     mapping(bytes32 => Job) private jobs;
     mapping(bytes32 => bytes32) private lastAttempt;
     mapping(bytes32 => bool) private fundingRecorded;
@@ -229,7 +234,12 @@ contract DispatMarketplace is DispatVerification {
 
     /// @dev See DispatBondedSettlement.endSilence.
     function endSilence(bytes32 jobId, Job storage job) private returns (bool) {
-        return Settlement.endSilence(job, rounds[jobId], locks[jobId], jobId, jurorFee(jobId), settlement());
+        if (!Settlement.endSilence(job, rounds[jobId], locks[jobId], jobId, jurorFee(jobId), settlement())) {
+            return false;
+        }
+        silenced[jobId] = true;
+        disclosedAt[jobId] = uint64(block.timestamp);
+        return true;
     }
 
     function settlement() private view returns (Settlement.Contracts memory) {
@@ -418,10 +428,14 @@ contract DispatMarketplace is DispatVerification {
     /// jury's fees. The bond comes back with a bounty of at most the bond when the jury convicts the quorum.
     function challenge(bytes32 jobId) external payable {
         Job storage job = jobs[jobId];
-        if (job.status != Status.Challengeable || block.timestamp >= disclosedAt[jobId] + job.spec.challengeWindow) {
-            revert NotReady();
-        }
-        if (rounds[jobId].assignments[msg.sender].phase != Phase.Missing) revert Unauthorized();
+        bool isSilenced = job.status == Status.Silenced;
+        if (
+            job.status != Status.Challengeable && !isSilenced
+                || block.timestamp >= disclosedAt[jobId] + job.spec.challengeWindow
+        ) revert NotReady();
+        // A committer that stayed silent may challenge the disclosers it pays; no other miner of the job may.
+        Phase phase = rounds[jobId].assignments[msg.sender].phase;
+        if (phase != Phase.Missing && !(isSilenced && phase == Phase.TimedOut)) revert Unauthorized();
         if (msg.value != JURY_SIZE * jurorFee(jobId)) revert Unfunded();
         challengers[jobId] = msg.sender;
         stake.fundPot{value: msg.value}(jobId);
@@ -461,14 +475,26 @@ contract DispatMarketplace is DispatVerification {
     /// @notice Anyone pays an unchallenged bonded quorum once its window has passed.
     function finalize(bytes32 jobId) external {
         Job storage job = jobs[jobId];
-        if (job.status != Status.Challengeable || block.timestamp < disclosedAt[jobId] + job.spec.challengeWindow) {
-            revert NotReady();
-        }
+        bool isSilenced = job.status == Status.Silenced;
+        if (
+            job.status != Status.Challengeable && !isSilenced
+                || block.timestamp < disclosedAt[jobId] + job.spec.challengeWindow
+        ) revert NotReady();
+        if (isSilenced) return endHeld(jobId, job, true);
         address[] memory ranked = matching(rounds[jobId], job.result);
         for (uint256 i; i < ranked.length; ++i) {
             releaseLock(jobId, ranked[i]);
         }
         pay(jobId, job, job.result, ranked);
+    }
+
+    /// @dev Pays a silenced job's held compensation to its disclosers after an unchallenged window, releases their
+    /// locks and burns the silent committers' fees.
+    function endHeld(bytes32 jobId, Job storage job, bool isUpheld) private {
+        Settlement.payHeld(job, rounds[jobId], locks[jobId], jobId, isUpheld, settlement());
+        stake.burnPot(jobId);
+        job.status = Status.Expired;
+        emit JobExpired(jobId);
     }
 
     /// @notice Anyone applies the jury's final verdict. A majority for a digest pays the miners that revealed it
@@ -492,6 +518,11 @@ contract DispatMarketplace is DispatVerification {
             fee * jury.revealedSeats(jobId, 0),
             settlement()
         );
+        // The held compensation of a silenced job goes first: to the disclosers when their digest stands, back to
+        // the silent committers when it is convicted.
+        if (silenced[jobId]) {
+            Settlement.payHeld(job, rounds[jobId], locks[jobId], jobId, verdict == job.result, settlement());
+        }
         uint256 feesPaid = jury.settleJurors(jobId);
         address challenger = challengers[jobId];
         uint256 bond = JURY_SIZE * fee;
@@ -503,8 +534,10 @@ contract DispatMarketplace is DispatVerification {
             else if (isUnseated) stake.payPot(jobId, challenger, bond);
             else if (!isUpheld && bond > feesPaid) stake.payPot(jobId, challenger, bond - feesPaid);
         }
-        address[] memory winners = hasMajority ? matching(rounds[jobId], verdict) : new address[](0);
-        if (winners.length != 0) {
+        address[] memory winners = hasMajority && !silenced[jobId] ? matching(rounds[jobId], verdict) : new address[](0);
+        if (silenced[jobId]) {
+            job.status = Status.Expired;
+        } else if (winners.length != 0) {
             job.status = Status.Accepted;
             job.result = verdict;
             settledAt[jobId] = uint64(block.timestamp);
