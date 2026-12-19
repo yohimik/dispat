@@ -471,6 +471,7 @@ func (b *FirstNodeBroker) isPreparableLocked(ctx context.Context, task *indexedC
 // claim does, under the native input lane, then signs its preparation event
 // if the task is still ready, unclaimed and unprepared.
 func (b *FirstNodeBroker) prepareReadyTask(ctx context.Context, name string) error {
+	ctx = withLedgerReadStep(ctx)
 	b.nativeInputLane.RLock()
 	defer b.nativeInputLane.RUnlock()
 	resolved, err := b.resolveBindings(ctx, name, b.firstNode)

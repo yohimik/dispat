@@ -557,6 +557,7 @@ func (b *FirstNodeBroker) FenceUnclaimedOffer(ctx context.Context,
 // charged. The final exhausted attempt is held for release outcome policy.
 func (b *FirstNodeBroker) DecideUnclaimedOffer(ctx context.Context,
 	d ChoreographyDecision) error {
+	ctx = withLedgerReadStep(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	task := b.tasks[d.Task]
@@ -1388,6 +1389,7 @@ func (b *FirstNodeBroker) latchFrameReadyCASFailure(err error) {
 // retains capacity and predecessor counters until the first node persists a
 // retry/finality decision; Result alone is not a logical task outcome.
 func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResultProposal, payload *os.File) (ChoreographyReceipt, error) {
+	ctx = withLedgerReadStep(ctx)
 	if payload == nil || p.validate(p.PayloadBytes) != nil {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerResultPayloadIsMissingError)
 	}
@@ -1573,6 +1575,7 @@ func (b *FirstNodeBroker) AcceptAck(ctx context.Context, p ChoreographyAckPropos
 // finality releases precedence edges once; the shared package outcome rule
 // separately determines which newly ready descendants require Blocked.
 func (b *FirstNodeBroker) DecideAttempt(ctx context.Context, d ChoreographyDecision) error {
+	ctx = withLedgerReadStep(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	task := b.tasks[d.Task]

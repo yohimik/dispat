@@ -89,6 +89,7 @@ func (g *GitChoreographyPersist) taskEventPositionsLocked(taskID string) []int {
 // executor has settled same-package siblings and any failure hooks. Its
 // earlier signed terminal already released weighted run and node capacity.
 func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement ChoreographyTaskPackageSettlement) error {
+	ctx = withLedgerReadStep(ctx)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	taskID, packageOutcome := settlement.TaskID, settlement.PackageOutcome
