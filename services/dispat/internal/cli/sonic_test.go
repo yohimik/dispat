@@ -28,6 +28,12 @@ func TestSonicEstimateOffline(t *testing.T) {
 	project.Verification = &public.Verification{Mode: "single"}
 	require.NoError(t, runSonic(t.Context(), args, cfg, log))
 	require.Contains(t, output.String(), `"rankedPayments":["6.5 S"]`)
+	require.Contains(t, output.String(), `"trustMode":"pinned miners only"`)
+	output.Reset()
+	project.OpenMarket = true
+	require.NoError(t, runSonic(t.Context(), args, cfg, log))
+	require.Contains(t, output.String(), `"trustMode":"bonded open market"`)
+	project.OpenMarket = false
 	for _, values := range [][]string{{"bad"}, {"1 S", "invalid"}, {"1 S", "4"}, {"1 S", "2", "3"}} {
 		require.Error(t, runSonic(t.Context(), append(args, values...), cfg, log))
 	}

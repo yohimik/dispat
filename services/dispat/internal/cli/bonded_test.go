@@ -75,14 +75,14 @@ func TestBondedCommandLinesAreCheckedBeforeTheChain(t *testing.T) {
 	c := newBondedCLI(t)
 	for _, line := range [][]string{
 		{"miner", "stake"}, {"miner", "stake", "deposit"}, {"miner", "stake", "withdraw", "a", "b"}, {"miner", "stake", "lend", "1 S"},
-		{"miner", "juror", "bond"}, {"miner", "juror", "unbond", "x"}, {"miner", "pool", "x"},
+		{"miner", "juror", "bond"}, {"miner", "juror", "unbond", "x"}, {"miner", "pool", "x", "y"},
 		{"miner", "case", "draw"}, {"miner", "case", "vote", "0x01", "a", "b"}, {"miner", "case", "explode", "0x01"},
-		{"marketplace", "case", "claim-seat", "0x01"}, {"marketplace", "case", "vote", "0x01", "x"}, {"marketplace", "duty", "now"},
+		{"marketplace", "case", "claim-seat", "0x01"}, {"marketplace", "stake", "deposit", "1 S"}, {"marketplace", "case", "vote", "0x01", "x"}, {"marketplace", "duty", "now"},
 	} {
 		_, err := c.run(line...)
 		require.ErrorContains(t, err, "usage: dispat", line)
 	}
-	for _, line := range [][]string{{"marketplace", "stake", "status"}, {"marketplace", "juror", "status"}, {"miner", "duty"}, {"miner", "jobs", "--reward=1 S"}} {
+	for _, line := range [][]string{{"marketplace", "juror", "status"}, {"miner", "duty"}, {"miner", "jobs", "--reward=1 S"}} {
 		_, err := c.run(line...)
 		require.EqualError(t, err, invalidSonicArguments, line)
 	}

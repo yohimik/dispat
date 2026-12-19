@@ -18,7 +18,7 @@ import (
 )
 
 // The bonded open market's commands: `dispat miner stake|juror|pool|case ...` and
-// `dispat marketplace pool|case|duty ...`.
+// `dispat marketplace stake|pool|case|duty ...`.
 const (
 	bondedStakeGroup  = "stake"
 	bondedJurorGroup  = "juror"
@@ -45,10 +45,11 @@ const (
 	caseResolve       = "resolve"
 	caseNext          = "next"
 	minerStakeUsage   = "usage: dispat miner stake deposit <amount> | request-withdraw <amount> | withdraw [recipient] | status [wallet]"
+	projectStakeUsage = "usage: dispat marketplace stake withdraw [recipient] | status [wallet]"
 	minerJurorUsage   = "usage: dispat miner juror bond <amount> | unbond | status [--reward <amount>]"
 	poolUsage         = "usage: dispat %s pool [jobId] [--reward <amount>]"
-	minerCaseUsage    = "usage: dispat miner case status|challenge|escalate|finalize|expire|draw|claim-seat|seat|rule|appeal|close|resolve|next <jobId>, or vote <jobId> [digest|no-inputs]"
-	projectCaseUsage  = "usage: dispat marketplace case status|challenge|escalate|finalize|expire|draw|seat|rule|appeal|close|resolve|next <jobId>"
+	minerCaseUsage    = "usage: dispat miner case challenge <jobId> [digest], vote <jobId> [digest|no-inputs], or status|escalate|finalize|expire|draw|claim-seat|seat|rule|appeal|close|resolve|next <jobId>"
+	projectCaseUsage  = "usage: dispat marketplace case challenge <jobId> [digest], or status|escalate|finalize|expire|draw|seat|rule|appeal|close|resolve|next <jobId>"
 	projectDutyUsage  = "usage: dispat marketplace duty"
 	missingRewardText = "--reward needs a positive amount with its unit, for example '10 S'"
 	// The turnout the chain records: it says nothing of tickets that won and were never claimed.
@@ -62,7 +63,9 @@ func isBondedGroup(command, group string) bool {
 	switch group {
 	case bondedPoolGroup, bondedCaseGroup:
 		return true
-	case bondedStakeGroup, bondedJurorGroup:
+	case bondedStakeGroup:
+		return true
+	case bondedJurorGroup:
 		return command == sonicMinerCommand
 	case bondedDutyGroup:
 		return command == sonicMarketplaceCommand
@@ -78,6 +81,10 @@ func bondedUsage(command, group string, words []string) (string, bool) {
 	}
 	switch group {
 	case bondedStakeGroup:
+		if command == sonicMarketplaceCommand {
+			// A project holds no stake, only the bonds and bounties its challenges earned back.
+			return projectStakeUsage, (action == stakeWithdraw || action == bondedStatus) && rest <= 1
+		}
 		ok := (action == stakeDeposit || action == stakeRequest) && rest == 1 || (action == stakeWithdraw || action == bondedStatus) && rest <= 1
 		return minerStakeUsage, ok
 	case bondedJurorGroup:
@@ -93,7 +100,9 @@ func bondedUsage(command, group string, words []string) (string, bool) {
 		usage = minerCaseUsage
 	}
 	switch action {
-	case bondedStatus, caseChallenge, caseEscalate, caseFinalize, caseExpire, caseDraw, caseSeat, caseRule, caseAppeal, caseClose, caseResolve, caseNext:
+	case caseChallenge:
+		return usage, rest == 1 || rest == 2
+	case bondedStatus, caseEscalate, caseFinalize, caseExpire, caseDraw, caseSeat, caseRule, caseAppeal, caseClose, caseResolve, caseNext:
 		return usage, rest == 1
 	case caseClaimSeat:
 		return usage, rest == 1 && command == sonicMinerCommand
@@ -328,7 +337,11 @@ func runCase(ctx context.Context, desk *mining.Desk, words []string, log zerolog
 		}
 		return logSent(log, hash, err, "juror vote committed; its salt is journaled for the reveal")
 	case caseChallenge:
-		hash, err = desk.Challenge(ctx, id)
+		var digest string
+		if len(words) == 3 {
+			digest = words[2]
+		}
+		hash, err = desk.Challenge(ctx, id, digest)
 	case caseEscalate:
 		hash, err = desk.Escalate(ctx, id)
 	case caseFinalize:

@@ -57,7 +57,7 @@ const (
 	// Values: the job.
 	firstRoundJurorFormat = "this wallet sat in the first round of job %s and cannot appeal it"
 	// Values: the raw digest.
-	invalidDigestFormat = "vote digest %q must be 32 bytes of hex or no-inputs"
+	invalidDigestFormat = "digest %q must be 32 bytes of hex or no-inputs"
 	// NoInputsVote is the vote word for a juror that found no offer hashing to the recipe.
 	NoInputsVote   = "no-inputs"
 	utcTimeLayout  = time.RFC3339
@@ -410,9 +410,10 @@ func notAfter(r CaseReport, deadline uint64) error {
 
 func (r CaseReport) hash() common.Hash { return common.HexToHash(r.Job.ID) }
 
-// Challenge bonds the first jury's fees against the paid digest inside the challenge window; a project keeps an
-// appeal bond besides it.
-func (d *Desk) Challenge(ctx context.Context, id string) (string, error) {
+// Challenge bonds the first jury's fees against the paid digest inside the challenge window. A project keeps an
+// appeal bond besides it and journals the challenge first, with the digest its own run produced when given, so
+// its duty appeals a ruling that upholds the paid digest.
+func (d *Desk) Challenge(ctx context.Context, id, digest string) (string, error) {
 	r, err := d.Case(ctx, id)
 	if err != nil {
 		return "", err
@@ -422,6 +423,23 @@ func (d *Desk) Challenge(ctx context.Context, id string) (string, error) {
 	}
 	if unixNow() >= r.ChallengeEnd {
 		return "", fmt.Errorf(challengeWindowClosedFormat, r.Job.ID, formatTime(r.ChallengeEnd))
+	}
+	var own common.Hash
+	if digest != "" {
+		if own, err = parseVote(digest); err != nil {
+			return "", err
+		}
+	}
+	if d.market.rewardBudget != nil {
+		records, err := d.market.BondedRecords()
+		if err != nil {
+			return "", err
+		}
+		if _, isJournaled := records[r.Job.ID]; !isJournaled {
+			if err := d.market.RememberBonded(r.Job.ID, bondedRecord{Challenged: (*[32]byte)(&own)}); err != nil {
+				return "", err
+			}
+		}
 	}
 	return d.market.challenge(ctx, r.Job.ID)
 }

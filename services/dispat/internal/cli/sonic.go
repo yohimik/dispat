@@ -31,8 +31,9 @@ const (
 	sonicReputationCommand  = "reputation"
 	sonicWithdrawCommand    = "withdraw"
 	sonicDefaultMatchCount  = 1
-	// Paid work runs only on miners the project pinned; the open market needs the bonded mode.
+	// Paid work runs only on miners the project pinned unless openMarket admits bonded miners.
 	pinnedTrustMode = "pinned miners only"
+	bondedTrustMode = "bonded open market"
 )
 
 func validSonicAction(command, action string, count int) bool {
@@ -232,6 +233,10 @@ func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog
 	var amount string
 	// A project without a verification block runs one of one.
 	matches := sonicDefaultMatchCount
+	trustMode := pinnedTrustMode
+	if project != nil && project.OpenMarket {
+		trustMode = bondedTrustMode
+	}
 	if project != nil {
 		if project.Rewards != nil {
 			amount = project.Rewards.PerTask
@@ -266,6 +271,6 @@ func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog
 	for rank, payout := range quote.RankedWei {
 		ranked[rank] = sonic.FormatAmount(payout)
 	}
-	log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Str("trustMode", pinnedTrustMode).Msg("Sonic estimate before gas for a single successful job")
+	log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Str("trustMode", trustMode).Msg("Sonic estimate before gas for a single successful job")
 	return nil
 }

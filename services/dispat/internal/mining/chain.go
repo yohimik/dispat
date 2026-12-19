@@ -154,6 +154,9 @@ func (market *marketplace) Open(ctx context.Context, work Work) (string, error) 
 		if err := market.checkPool(ctx, spec.Reward, 0, market.allowShallowPool, market.log, client); err != nil {
 			return "", err
 		}
+		if err := market.checkPostingReserve(ctx, spec); err != nil {
+			return "", err
+		}
 	}
 	ctx = sonic.WithBudget(ctx, common.Hash(spec.Run).Hex(), market.rewardBudget)
 	id, _, err := market.client.OpenJob(ctx, spec)
@@ -279,7 +282,7 @@ func (market *marketplace) budget(ctx context.Context, job sonic.Job) context.Co
 		// a false conviction, and nothing more.
 		var bonds *big.Int
 		if job.Bonded && job.RewardWei != nil {
-			bonds = new(big.Int).Add(challengeBond(job.RewardWei), appealBond(job.RewardWei))
+			bonds = clientBondReserve(job.RewardWei)
 		}
 		return sonic.WithBudget(ctx, job.ID, bonds)
 	}

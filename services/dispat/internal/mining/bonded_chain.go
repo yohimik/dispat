@@ -19,6 +19,8 @@ import (
 )
 
 const (
+	// Values: the reward, the bond reserve, what the run budget has left, the wallet balance.
+	postingReserveFormat = "a bonded job of %s is posted only with %s more for a challenge and an appeal of it: rewards.maximumPerRun has %s left for this run and the wallet holds %s"
 	// Values: the challenge bond, the appeal bond, what the run budget has left, the wallet balance.
 	challengeReserveFormat = "a challenge bonds %s and keeps %s for an appeal of a ruling that upholds the paid digest: rewards.maximumPerRun has %s left for this run and the wallet holds %s"
 	invalidOfferError      = "announced bonded offer does not hash to the job's recipe"
@@ -98,10 +100,30 @@ func (market *marketplace) challenge(ctx context.Context, id string) (string, er
 	return market.client.Challenge(market.budget(ctx, job), common.HexToHash(id))
 }
 
+// checkPostingReserve refuses to post a bonded job unless the run budget and the wallet cover its reward and the
+// client's bond reserve for it, so every job posted can still be challenged and appealed.
+func (market *marketplace) checkPostingReserve(ctx context.Context, spec sonic.JobSpec) error {
+	reserve := clientBondReserve(spec.Reward)
+	need := new(big.Int).Add(spec.Reward, reserve)
+	spent, err := market.client.RewardSpent(common.Hash(spec.Run).Hex())
+	if err != nil {
+		return err
+	}
+	left := new(big.Int).Sub(market.rewardBudget, spent)
+	balance, err := market.client.Balance(ctx)
+	if err != nil {
+		return err
+	}
+	if left.Cmp(need) < 0 || balance.Cmp(need) < 0 {
+		return fmt.Errorf(postingReserveFormat, sonic.FormatAmount(spec.Reward), sonic.FormatAmount(reserve), sonic.FormatAmount(left), sonic.FormatAmount(balance))
+	}
+	return nil
+}
+
 // checkChallengeReserve refuses a client's challenge unless both the run budget and the wallet cover the
 // challenge bond and an appeal bond.
 func (market *marketplace) checkChallengeReserve(ctx context.Context, job sonic.Job) error {
-	need := new(big.Int).Add(challengeBond(job.RewardWei), appealBond(job.RewardWei))
+	need := clientBondReserve(job.RewardWei)
 	spent, err := market.client.RewardSpent(job.Run)
 	if err != nil {
 		return err
@@ -375,8 +397,4 @@ func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.In
 		return fmt.Errorf(appealReserveFormat, sonic.FormatAmount(reserve), len(records)+1, sonic.FormatAmount(balance))
 	}
 	return nil
-}
-
-func appealBond(gross *big.Int) *big.Int {
-	return new(big.Int).Mul(new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize)), big.NewInt(appealSize))
 }

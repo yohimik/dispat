@@ -377,8 +377,8 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	}
 	t.Reward = sonic.FormatAmount(share)
 	if t.IsBonded {
-		// Bonds are charged to the run budget like rewards: leave room to challenge every job once.
-		bonds := new(big.Int).Mul(challengeBond(share), big.NewInt(int64(count)))
+		// Bonds are charged to the run budget like rewards: leave room to challenge and appeal every job once.
+		bonds := new(big.Int).Mul(clientBondReserve(share), big.NewInt(int64(count)))
 		ceiling, err := models.ParseSonicAmount(s.cfg.Rewards.MaximumPerRun)
 		if err != nil || new(big.Int).Add(gross, bonds).Cmp(ceiling) > 0 {
 			return t, errors.New(bondedBudgetError)

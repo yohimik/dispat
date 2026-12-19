@@ -25,7 +25,7 @@ func disputedJob(t *testing.T, f *bondedFake, id common.Hash, client common.Addr
 	t.Helper()
 	f.challengeableJob(id, client, common.HexToHash("0xbad"), miners...)
 	watcher, _ := f.projectDesk("WATCHER", "50 S")
-	_, err := watcher.Challenge(t.Context(), id.Hex())
+	_, err := watcher.Challenge(t.Context(), id.Hex(), "")
 	require.NoError(t, err)
 }
 
@@ -115,7 +115,7 @@ func TestTheClientDutyDrawsACaseOnItsJobAndAppealsAnUpheldChallenge(t *testing.T
 	drawn := openBondedJob(t, client.market, 2)
 	f.node.Disclose(drawn, paid, miners, 60)
 	watcher, _ := f.projectDesk("WATCHER", "50 S")
-	_, err := watcher.Challenge(t.Context(), drawn.Hex())
+	_, err := watcher.Challenge(t.Context(), drawn.Hex(), "")
 	require.NoError(t, err)
 	client.market.sweepClient(t.Context(), zerolog.Nop())
 	require.Zero(t, countSent(f.node, "jury.draw", clientAddress))
@@ -126,7 +126,7 @@ func TestTheClientDutyDrawsACaseOnItsJobAndAppealsAnUpheldChallenge(t *testing.T
 	appealed := openBondedJob(t, client.market, 3)
 	f.node.Disclose(appealed, paid, miners, 60)
 	require.NoError(t, client.market.RememberBonded(appealed.Hex(), bondedRecord{Location: "dispat-offer:e30", Challenged: (*[32]byte)(&own)}))
-	_, err = client.Challenge(t.Context(), appealed.Hex())
+	_, err = client.Challenge(t.Context(), appealed.Hex(), "")
 	require.NoError(t, err)
 	f.node.Mine(6)
 	client.market.sweepClient(t.Context(), zerolog.Nop())
@@ -158,7 +158,7 @@ func TestAClientChallengeKeepsAnAppealBondInItsBudget(t *testing.T) {
 	client, clientAddress := f.projectDesk("CLIENT", "1 S")
 	id := common.HexToHash("0x10")
 	f.challengeableJob(id, clientAddress, common.HexToHash("0xbad"), common.HexToAddress("0x01"), common.HexToAddress("0x02"))
-	_, err := client.Challenge(t.Context(), id.Hex())
+	_, err := client.Challenge(t.Context(), id.Hex(), "")
 	require.EqualError(t, err, "a challenge bonds 0.5 S and keeps 1.1 S for an appeal of a ruling that upholds the paid digest: rewards.maximumPerRun has 1 S left for this run and the wallet holds 1000 S")
 	require.Empty(t, f.node.Methods())
 }

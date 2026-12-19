@@ -100,7 +100,7 @@ func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) 
 }
 
 // appealUpheld appeals a first-round ruling that upholds the paid digest against the digest this client's own
-// re-execution produced: without the client's appeal a third of the tickets would let garbage stand far more often.
+// re-execution produced (zero for a challenge sent by hand without one, which disputes the paid digest as such): without the client's appeal a third of the tickets would let garbage stand far more often.
 // The chain refuses a second appeal, and the duty reads the case before each attempt.
 func (market *marketplace) appealUpheld(ctx context.Context, job sonic.Job, own [32]byte, log zerolog.Logger) {
 	id := common.HexToHash(job.ID)

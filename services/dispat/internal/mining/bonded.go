@@ -37,13 +37,15 @@ const (
 	// except the project's public sources.
 	offerLocationPrefix = "dispat-offer:"
 	// The jury's price, as DispatMarketplace.jurorFee and DispatJury.JURY_SIZE set it.
-	jurorFeeBasisPoints        = 500
-	basisPoints                = 10000
-	jurySize                   = 5
+	jurorFeeBasisPoints = 500
+	basisPoints         = 10000
+	jurySize            = 5
+	// appealSize is DispatJury.APPEAL_SIZE: an appeal jury's seats and its bond in fees.
+	appealSize                 = 11
 	minimumJurorFeeWei         = 1e17
 	unbondedChainError         = "Sonic chain does not support bonded jobs"
 	disagreedBondedError       = "independent miner results disagree: the bonded job goes to the jury"
-	bondedBudgetError          = "a bonded run budget (rewards.maximumPerRun) must cover the rewards and one challenge bond per job"
+	bondedBudgetError          = "a bonded run budget (rewards.maximumPerRun) must cover the rewards and, per job, a challenge bond and an appeal bond (16 juror fees)"
 	challengedResultError      = "the first node's re-execution differs from the paid digest: the bonded payout is challenged"
 	challengeProbabilityFormat = "bonded.challengeProbability must be above %.4f (1.2/(1+stakeMultiple)) and at most 1: below it cheating pays"
 	// isBondedModeReleased is the one switch that refuses the open market in this build. Set it to false to ship
@@ -134,6 +136,17 @@ func offerLocation(work Work) (string, error) {
 	work.JobID = ""
 	data, err := json.Marshal(work)
 	return offerLocationPrefix + base64.RawURLEncoding.EncodeToString(data), err
+}
+
+// clientBondReserve is what a client keeps per bonded job, in its run budget and its wallet, from posting to the
+// end: a challenge bond (jurySize fees) and an appeal bond (appealSize fees), 16 juror fees in all. A miner's bonds
+// per job are bounded by the same sum.
+func clientBondReserve(gross *big.Int) *big.Int {
+	return new(big.Int).Add(challengeBond(gross), appealBond(gross))
+}
+
+func appealBond(gross *big.Int) *big.Int {
+	return new(big.Int).Mul(new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize)), big.NewInt(appealSize))
 }
 
 // challengeBond is what a challenge of one job with this gross reward bonds: the first jury's fees.

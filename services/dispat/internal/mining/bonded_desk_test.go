@@ -131,9 +131,9 @@ func TestAConvictedMinerAppealsFromItsReserveThroughTheChain(t *testing.T) {
 	f.challengeableJob(id, clientAddress, paid, minerAddress, common.HexToAddress("0x02"))
 	_, err := client.Finalize(ctx, id.Hex())
 	require.ErrorContains(t, err, "is open until")
-	_, err = client.Challenge(ctx, id.Hex())
+	_, err = client.Challenge(ctx, id.Hex(), "")
 	require.NoError(t, err)
-	_, err = client.Challenge(ctx, id.Hex())
+	_, err = client.Challenge(ctx, id.Hex(), "")
 	require.ErrorContains(t, err, "is disputed; this step needs it challengeable or silenced")
 	_, err = juror.Draw(ctx, id.Hex())
 	require.ErrorContains(t, err, "is not mined yet")
@@ -200,4 +200,30 @@ func TestBondedModeOverrideRefusesEveryDesk(t *testing.T) {
 	_, err = OpenProjectDesk(t.Context(), &models.MarketplaceConfig{Sonic: f.sonicConfig(), Rewards: &models.RewardConfig{}}, zerolog.Nop())
 	require.EqualError(t, err, bondedModeRefusedError)
 	require.EqualError(t, CheckBondedMode(), bondedModeRefusedError)
+}
+
+func TestABondedJobIsPostedOnlyWithItsChallengeAndAppealReserve(t *testing.T) {
+	f := newBondedFake(t)
+	client, _ := f.projectDesk("CLIENT", "3 S")
+	spec := sonic.JobSpec{Reward: sonictest.Wei(2), Run: common.HexToHash("0x7e")}
+	err := client.market.checkPostingReserve(t.Context(), spec)
+	require.EqualError(t, err, "a bonded job of 2 S is posted only with 1.6 S more for a challenge and an appeal of it: rewards.maximumPerRun has 3 S left for this run and the wallet holds 1000 S")
+	rich, _ := f.projectDesk("RICH", "3.6 S")
+	require.NoError(t, rich.market.checkPostingReserve(t.Context(), spec))
+	require.Equal(t, sonictest.Wei(16).String(), new(big.Int).Mul(clientBondReserve(sonictest.Wei(20)), big.NewInt(1)).String(), "16 fees of 1 S")
+}
+
+func TestAChallengeByHandIsJournaledForTheClientDutyToAppeal(t *testing.T) {
+	f := newBondedFake(t)
+	client, clientAddress := f.projectDesk("CLIENT", "50 S")
+	id := common.HexToHash("0x11")
+	f.challengeableJob(id, clientAddress, common.HexToHash("0xbad"), common.HexToAddress("0x01"), common.HexToAddress("0x02"))
+	_, err := client.Challenge(t.Context(), id.Hex(), "0x12")
+	require.ErrorContains(t, err, "must be 32 bytes of hex")
+	_, err = client.Challenge(t.Context(), id.Hex(), "")
+	require.NoError(t, err)
+	records, err := client.market.BondedRecords()
+	require.NoError(t, err)
+	require.NotNil(t, records[id.Hex()].Challenged, "the duty appeals an upheld ruling on it")
+	require.Equal(t, [32]byte{}, *records[id.Hex()].Challenged)
 }

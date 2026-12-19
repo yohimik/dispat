@@ -29,9 +29,7 @@ const (
 	// A juror whose re-execution keeps failing votes NO_INPUTS this long before its commit window closes.
 	jurorCommitMargin = 10 * time.Minute
 	// DispatJury.JUROR_LOCK_MULTIPLE: a seat locks this many fees.
-	jurorLockMultiple = 11
-	// DispatJury.APPEAL_SIZE: the first round has jurySize seats.
-	appealSize             = 11
+	jurorLockMultiple      = 11
 	missingInputsError     = "no announced offer for this bonded job hashes to its recipe"
 	invalidReexecutionWork = "bonded offer has no valid project, source, directory or platform"
 )

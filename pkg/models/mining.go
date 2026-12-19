@@ -101,13 +101,13 @@ type MarketplaceConfig struct {
 type BondedConfig struct {
 	// StakeMultiple is how many times its own share a miner locks, 3 to 19; 9 by default.
 	StakeMultiple int `json:"stakeMultiple,omitempty"`
-	// ChallengeWindow is how long a payout can be challenged, 1h to 72h; 6h by default.
+	// ChallengeWindow is how long a payout can be challenged, 1h to 72h; 1h by default.
 	ChallengeWindow string `json:"challengeWindow,omitempty"`
-	// ChallengeProbability is the share of payouts the first node re-executes, 0.2 by default and never below
-	// 1/(1+stakeMultiple).
+	// ChallengeProbability is the share of payouts the first node re-executes: max(0.2, 2/(1+stakeMultiple)) by
+	// default, at most 1, and refused at or below 1.2/(1+stakeMultiple).
 	ChallengeProbability string `json:"challengeProbability,omitempty"`
-	// AllowShallowPool offers bonded jobs although the juror pool is too small or concentrated to seat a fair
-	// jury: an unseatable jury leaves whatever digest was paid in force.
+	// AllowShallowPool offers bonded jobs on a juror pool of 32 to 63 dependable tickets, not 64; it relaxes
+	// nothing else: an unseatable jury leaves whatever digest was paid in force.
 	AllowShallowPool bool `json:"allowShallowPool,omitempty"`
 }
 
@@ -204,6 +204,6 @@ type MinerEconomics struct {
 	MaximumGasPerAttempt     string `json:"maximumGasPerAttempt,omitempty"`
 	MinimumProjectReputation *int   `json:"minimumProjectReputation,omitempty"`
 	AllowUnpaid              bool   `json:"allowUnpaid,omitempty"`
-	// AllowShallowJuryPool accepts bonded jobs although the juror pool is too small or concentrated.
+	// AllowShallowJuryPool accepts bonded jobs on a juror pool of 32 to 63 dependable tickets, not 64; nothing else.
 	AllowShallowJuryPool bool `json:"allowShallowJuryPool,omitempty"`
 }
