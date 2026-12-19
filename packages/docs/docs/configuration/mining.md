@@ -193,7 +193,7 @@ describes them, and [Risks and assumptions](../marketplace/risks.md) states what
 | Key | Default | Bounds | Meaning |
 | --- | --- | --- | --- |
 | `decentralized.openMarket` | `false` | Needs `visibility: public` and `verification.requiredMatches` of 2 or 3 equal to `maximumMiners` | Pay miners the project has not pinned, as bonded jobs. |
-| `decentralized.bonded.stakeMultiple` | `9` | 3 to 19 | How many times its share each committing miner locks. |
+| `decentralized.bonded.stakeMultiple` | `9` | 3 to 19 | How many times its share each committing miner locks. With `requiredMatches: 3` it must be at least 5. |
 | `decentralized.bonded.challengeWindow` | `1h` | `1h` to `72h` | How long each payout can be challenged; the run waits for it. |
 | `decentralized.bonded.challengeProbability` | `max(0.2, 2/(1+stakeMultiple))` | Above `1.2/(1+stakeMultiple)`, at most 1 | Share of payouts the first node re-executes and challenges on a mismatch. |
 | `decentralized.bonded.allowShallowPool` | `false` | Lowers only the 64 dependable tickets, to 32 | Post bonded jobs on a juror pool that fails the [pool check](../marketplace/clients.md#the-pool-check). |
@@ -227,7 +227,8 @@ between partitions of one task, so a partition can pay its miners 1 wei less tha
 its lowest possible matching payout against its limits after allowing for gas.
 
 The estimate needs no project, so it also runs outside a repository. Inside one, the amount defaults to
-`rewards.perTask`.
+`rewards.perTask`. In a project with `openMarket: true` it reports the trust mode `bonded open market` and, for two or
+three matches, each rank's stake lock and the charge that rank pays when it alone stays silent.
 
 Configure the root project's `execution.decentralized.sonic` and the miner's `miner.sonic` with the same
 `chainId`, `marketplace` contract address and `rpcEnv` variable name. Use separate local `signerEnv`
