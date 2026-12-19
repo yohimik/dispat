@@ -1,9 +1,19 @@
 //go:build !tinygo && !windows
 
-package sonic
+package sonic_test
 
 import (
 	"bufio"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"path/filepath"
+
+	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/mining"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+
 	"context"
 	"encoding/json"
 	"io"
@@ -67,9 +77,9 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 	require.NotEmpty(t, build.Bytecode.Object)
 	const chainID = 31337
 	one := big.NewInt(1_000_000_000_000_000_000)
-	conf := Config{ChainID: chainID, RPCEnv: "SONIC_LOCAL_RPC", MaximumGasWei: one, JournalDir: t.TempDir()}
+	conf := sonic.Config{ChainID: chainID, RPCEnv: "SONIC_LOCAL_RPC", MaximumGasWei: one, JournalDir: t.TempDir()}
 	require.NoError(t, os.Chmod(conf.JournalDir, 0700))
-	var clients []*Client
+	var clients []*sonic.Client
 	var wallets []common.Address
 	treasury := common.HexToAddress("0x5500")
 	for index, env := range []string{"LOCAL_FIRST_NODE", "LOCAL_MINER_A", "LOCAL_MINER_B"} {
@@ -91,13 +101,13 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 			require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
 			conf.Marketplace = address.Hex()
 		}
-		c, err := NewClient(ctx, conf)
+		c, err := sonic.NewClient(ctx, conf)
 		require.NoError(t, err)
 		t.Cleanup(c.Close)
 		clients = append(clients, c)
 	}
 	first, miners := clients[0], clients[1:]
-	spec := JobSpec{Run: [32]byte{1}, Task: [32]byte{2}, Recipe: [32]byte{3}, Policy: [32]byte{4}, Attempt: 1, Timeout: 300, ExpiresAt: uint64(time.Now().Unix()) + 3600, Matches: 2, MaximumMiners: 3, Reward: one}
+	spec := sonic.JobSpec{Run: [32]byte{1}, Task: [32]byte{2}, Recipe: [32]byte{3}, Policy: [32]byte{4}, Attempt: 1, Timeout: 300, ExpiresAt: uint64(time.Now().Unix()) + 3600, Matches: 2, MaximumMiners: 3, Reward: one}
 	raw, _, err := first.OpenJob(ctx, spec)
 	require.NoError(t, err)
 	jobs, err := first.Jobs(ctx)
@@ -108,7 +118,7 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 	funded, err := first.IsFunded(ctx, id)
 	require.NoError(t, err)
 	require.True(t, funded)
-	var results []Result
+	var results []sonic.Result
 	digest := [32]byte{42}
 	for i, miner := range miners {
 		_, err = miner.Claim(ctx, id)
@@ -118,7 +128,7 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 		a, err := miner.Assignment(ctx, id, wallets[i+1].Hex())
 		require.NoError(t, err)
 		require.Equal(t, uint8(2), a.Phase)
-		results = append(results, Result{JobID: id, Digest: digest, Salt: [32]byte{byte(i + 1)}})
+		results = append(results, sonic.Result{JobID: id, Digest: digest, Salt: [32]byte{byte(i + 1)}})
 		_, err = miner.CommitResult(ctx, results[i])
 		require.NoError(t, err)
 	}
@@ -143,4 +153,82 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 	require.Zero(t, account.CreditWei.Sign())
 	require.Equal(t, uint8(1), account.MinerScore)
 	require.Equal(t, uint64(1), account.CompletedTasks)
+	if os.Getenv("DISPAT_TEST_MINER_DOCKER") == "1" {
+		t.Run("GitDockerQuorum", func(t *testing.T) { paidGitQuorum(t, conf, clients, treasury) })
+	}
+}
+
+// This stage uses the reputations earned in the first round and distinct
+// Git signing identities. The only Docker input is a fixed test image.
+func paidGitQuorum(t *testing.T, conf sonic.Config, clients []*sonic.Client, treasury common.Address) {
+	const image = "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
+	const project = "git@project.invalid:team/source.git"
+	const results = "git@project.invalid:team/results.git"
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	git("init", "-q")
+	git("config", "--global", "url.file://"+dir+"/.insteadOf", "git@project.invalid:team/")
+	git("remote", "add", "origin", project)
+	git("init", "--bare", "source.git")
+	git("init", "--bare", "results.git")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "input"), []byte("verified"), 0600))
+	git("add", "input")
+	git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
+	git("push", "origin", "HEAD:refs/heads/main")
+	identity := func(name string) string {
+		key, secret, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		t.Setenv(name, base64.RawURLEncoding.EncodeToString(secret.Seed()))
+		return base64.RawURLEncoding.EncodeToString(key)
+	}
+	projectKey := identity("TEST_PROJECT_ID")
+	network := &models.SonicConfig{ChainID: conf.ChainID, RPCEnv: conf.RPCEnv, Marketplace: conf.Marketplace, SignerEnv: "LOCAL_FIRST_NODE"}
+	market := &models.MarketplaceConfig{IdentityKeyEnv: "TEST_PROJECT_ID", Enabled: true, Tasks: true, ResultRepository: results, ResultVisibility: "private", MinerKeys: map[string]string{}, Sonic: network,
+		Verification: &models.Verification{RequiredMatches: 2, MaximumMiners: 3}, Rewards: &models.RewardConfig{MaximumPerRun: "1 S", PerTask: "1 S", MaximumGasPerRun: "0.1 S"}}
+	var workers []*models.MinerConfig
+	for _, env := range []string{"LOCAL_MINER_A", "LOCAL_MINER_B"} {
+		id := env + "_ID"
+		market.MinerKeys[env] = identity(id)
+		workers = append(workers, &models.MinerConfig{Name: env, IdentityKeyEnv: id, SignerEnv: env, Sonic: network, Economics: &models.MinerEconomics{MaximumGasPerAttempt: "0.1 S"}, Repositories: &models.MinerRepositories{Include: []models.MinerRepository{{URL: project, ResultRepository: results, ProjectKey: projectKey}}}})
+	}
+	log := zerolog.New(os.Stderr)
+	session := mining.NewSession(dir, &models.ExecutionConfig{Decentralized: market, Timeouts: &models.ExecutionTimeoutsConfig{Admission: 45, Task: 45}}, log, false)
+	defer session.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Second)
+	defer cancel()
+	done := make(chan error, len(workers))
+	for _, worker := range workers {
+		go func() { done <- mining.Serve(ctx, worker, log) }()
+	}
+	started := time.Now()
+	err := session.Execute(ctx, mining.Task{Name: "compiler:test", Dir: dir, Commands: []string{"test -z \"$LOCAL_FIRST_NODE$LOCAL_MINER_A$LOCAL_MINER_B\" && test ! -e /var/run/docker.sock && cat input > output"}, Outputs: []string{"output"}, Runtime: &models.Runtime{Type: "docker", Image: image}})
+	cancel()
+	for range workers {
+		if stopped := <-done; stopped != nil {
+			t.Logf("worker shutdown: %v", stopped)
+		}
+	}
+	require.NoError(t, err)
+	t.Logf("two-worker paid round: %s", time.Since(started))
+	data, err := os.ReadFile(filepath.Join(dir, "output"))
+	require.NoError(t, err)
+	require.Equal(t, "verified", string(data))
+	fees, err := clients[0].Account(t.Context(), treasury.Hex())
+	require.NoError(t, err)
+	require.Equal(t, "700000000000000000", fees.CreditWei.String())
+	for _, worker := range clients[1:] {
+		account, err := worker.Account(t.Context(), "")
+		require.NoError(t, err)
+		require.Equal(t, uint64(2), account.CompletedTasks)
+	}
 }

@@ -319,6 +319,11 @@ sh services/dispat/internal/sonic/bindings/generate.sh
 DISPAT_TEST_ANVIL="$(command -v anvil)" go test -count=1 -run TestLocalEVM ./services/dispat/internal/sonic
 ```
 
+Set `DISPAT_TEST_MINER_DOCKER=1` on that invocation to run a second paid job with two isolated
+Docker workers and disposable source and result repositories. The test checks the artifact, treasury
+credit, miner histories and isolation from the signers and host Docker socket. It uses a pinned Alpine
+image and only the local test chain.
+
 ## Supported boundary and limits
 
 The Solidity code does not parse commit messages, authenticate external Git history, run shells, transfer build
