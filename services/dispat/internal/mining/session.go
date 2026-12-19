@@ -9,7 +9,7 @@ import (
 	"errors"
 	"math/big"
 	"path/filepath"
-	"runtime"
+
 	"slices"
 	"sync"
 	"time"
@@ -29,7 +29,10 @@ const (
 	publicVisibility   = "public"
 )
 
+type imagePins struct{ image, manifest string }
+
 type Session struct {
+	images                   sync.Map // per-run image reference -> func() (imagePins,error)
 	root, run                string
 	log                      zerolog.Logger
 	cfg                      *models.MarketplaceConfig
@@ -152,7 +155,7 @@ func (s *Session) attempt(ctx context.Context, job Work) (outcome, error) {
 }
 
 func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
-	job := Work{Run: s.run, Task: t.Name, Commands: t.Commands, Outputs: t.Outputs, Attempt: 1, Count: 1, Platform: runtime.GOOS + "/" + runtime.GOARCH}
+	job := Work{Run: s.run, Task: t.Name, Commands: t.Commands, Outputs: t.Outputs, Attempt: 1, Count: 1, Platform: script.MinerPlatform}
 	if t.Rule.Shards != nil {
 		job.Count = t.Rule.Shards.Count
 	}
@@ -246,7 +249,8 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	if err != nil || dirty != "" {
 		return job, errors.New("miner inputs must match committed project sources")
 	}
-	job.Image, err = script.ResolveDockerImage(ctx, t.Runtime.Image)
+	pins, err := s.pinImage(ctx, t.Runtime.Image)
+	job.Image, job.Manifest = pins.image, pins.manifest
 	return job, err
 }
 
@@ -310,4 +314,18 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		return t, errors.New("paid, public or replicated tasks require Sonic")
 	}
 	return t, nil
+}
+
+// Pin once before sharding so all replicas sign the same immutable identities.
+func (s *Session) pinImage(ctx context.Context, image string) (imagePins, error) {
+	resolve := sync.OnceValues(func() (imagePins, error) {
+		pinned, err := script.ResolveDockerImage(ctx, image)
+		if err != nil {
+			return imagePins{}, err
+		}
+		manifest, err := script.ResolveMinerManifest(ctx, pinned)
+		return imagePins{pinned, manifest}, err
+	})
+	cached, _ := s.images.LoadOrStore(image, resolve)
+	return cached.(func() (imagePins, error))()
 }

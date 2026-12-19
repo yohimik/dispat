@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +28,25 @@ func testIdentity(t *testing.T, env string) string {
 	require.NoError(t, err)
 	t.Setenv(env, base64.RawURLEncoding.EncodeToString(key.Seed()))
 	return base64.RawURLEncoding.EncodeToString(pub)
+}
+
+func miningImageFixture(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MINING_INDEX", fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"digest":"sha256:%s","platform":{"os":"linux","architecture":"%s"}}]}`, strings.Repeat("b", 64), runtime.GOARCH))
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(`#!/bin/sh
+set -eu
+case "$1" in
+ buildx) test "$4" = --raw; echo "$MINING_INDEX";;
+ run)
+  while [ "$1" != --workdir ]; do shift; done
+  cd "$2"
+  test ! -e .git
+  cat source.txt > result.txt
+ ;;
+esac
+`), 0700))
 }
 
 func TestPrivateGitMiningRoundTrip(t *testing.T) {
@@ -54,16 +74,7 @@ func TestPrivateGitMiningRoundTrip(t *testing.T) {
 	git("add", "source.txt")
 	git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
 	git("push", "origin", "HEAD:refs/heads/main")
-	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
-set -eu
-if [ "$1" = run ]; then
-  while [ "$1" != --workdir ]; do shift; done
-  cd "$2"
-  test ! -e .git
-  cat source.txt > result.txt
-fi
-`), 0700))
+	miningImageFixture(t)
 	projectKey := testIdentity(t, "PROJECT_ID")
 	minerKey := testIdentity(t, "MINER_ID")
 	starter := 0
@@ -203,6 +214,7 @@ func TestSessionAdmissionAndBudgetBoundaries(t *testing.T) {
 }
 
 func TestFleetMiningRequiresPinnedSourceAndCommittedPublicCommands(t *testing.T) {
+	miningImageFixture(t)
 	b, _ := localMailbox(t)
 	ctx := t.Context()
 	command := "node --test"
@@ -217,6 +229,15 @@ func TestFleetMiningRequiresPinnedSourceAndCommittedPublicCommands(t *testing.T)
 	task := Task{Repository: "frontend", RepoRoot: b.dir, Dir: b.dir, Commands: []string{command}, Rule: models.Mining{Pool: "ci"}, Runtime: &models.Runtime{Type: "docker", Image: image}}
 	job, err := s.prepare(ctx, task)
 	require.NoError(t, err)
+	require.Equal(t, "linux/"+runtime.GOARCH, job.Platform)
+	require.Equal(t, image, job.Image)
+	require.Equal(t, "alpine@sha256:"+strings.Repeat("b", 64), job.Manifest)
+	require.NoError(t, verifyMinerImage(ctx, job))
+	job.Manifest = job.Image
+	require.ErrorContains(t, verifyMinerImage(ctx, job), "signed offer")
+	job.Image = "mutable"
+	require.Error(t, verifyMinerImage(ctx, job))
+	t.Setenv("MINING_INDEX", "invalid") // the second prepare should reuse the run's first resolution
 	require.False(t, job.Terms.IsPrivate)
 	require.Equal(t, 200, job.MinimumCPU)
 	require.Equal(t, int64(2<<30), job.MinimumMemory)

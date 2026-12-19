@@ -373,5 +373,5 @@ func safeMinerEnvironment(key string) bool {
 func (l MinerLimits) flags() []string {
 	cpu := fmt.Sprintf("%d.%02d", l.CPUPercent/cpuPercentPerCore, l.CPUPercent%cpuPercentPerCore)
 	memory := strconv.FormatInt(l.MemoryBytes, 10)
-	return []string{"--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", minerHome + ":rw,nosuid,nodev", "--cpus", cpu, "--memory", memory, "--memory-swap", memory, "--pids-limit", strconv.Itoa(l.PIDs), "--env", "HOME=" + minerHome}
+	return []string{"--platform", MinerPlatform, "--network", "none", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", minerHome + ":rw,nosuid,nodev", "--cpus", cpu, "--memory", memory, "--memory-swap", memory, "--pids-limit", strconv.Itoa(l.PIDs), "--env", "HOME=" + minerHome}
 }

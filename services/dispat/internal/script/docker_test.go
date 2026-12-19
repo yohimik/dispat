@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -179,13 +180,13 @@ func TestDockerMinerLimits(t *testing.T) {
 		require.Error(t, create(imagePin).Validate(t.Context()))
 		return
 	}
-	runtime := create(imagePin)
-	require.NoError(t, runtime.Run(t.Context(), root, "test", nil, nil, nil))
+	runner := create(imagePin)
+	require.NoError(t, runner.Run(t.Context(), root, "test", nil, nil, nil))
 	log := calls()
-	for _, s := range []string{"--network none", "--cap-drop ALL", "--read-only", "--pids-limit 30", "--cpus 1.25", "--memory 1073741824"} {
+	for _, s := range []string{"--platform linux/" + runtime.GOARCH, "--network none", "--cap-drop ALL", "--read-only", "--pids-limit 30", "--cpus 1.25", "--memory 1073741824"} {
 		require.Contains(t, log, s)
 	}
-	require.ErrorContains(t, runtime.Run(t.Context(), root, "test", []string{"SSH_AUTH_SOCK=/sock"}, nil, nil), "environment")
+	require.ErrorContains(t, runner.Run(t.Context(), root, "test", []string{"SSH_AUTH_SOCK=/sock"}, nil, nil), "environment")
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0700))
 	require.ErrorContains(t, create(imagePin).Validate(t.Context()), "Git or SSH")
 }
@@ -359,4 +360,51 @@ func TestBuildxTaskSecretsCannotBecomeLiteralArguments(t *testing.T) {
 	err := r.Run(t.Context(), root, models.BuildCommand, []string{"PRIVATE_CREDENTIAL=sensitive-value"}, nil, nil)
 	require.Error(t, err)
 	require.NotContains(t, calls(), "sensitive-value")
+}
+
+func TestResolveMinerManifest(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir+string(filepath.ListSeparator)+os.Getenv("PATH"))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte(`#!/bin/sh
+set -eu
+if [ "$4" = "--raw" ]; then echo "$RAW"; else echo "$CONFIG"; fi
+`), 0700))
+	config := `{"os":"linux","architecture":"` + runtime.GOARCH + `"}`
+	digest := "sha256:" + strings.Repeat("a", 64)
+	native := `{"digest":"` + digest + `","platform":` + config + `}`
+	foreign := `{"digest":"` + manifestDigest + `","platform":{"os":"unknown","architecture":"unknown"}}`
+	index := func(entries ...string) string {
+		return `{"schemaVersion":2,"manifests":[` + strings.Join(entries, ",") + `]}`
+	}
+	resolve := func(raw string) (string, error) {
+		t.Setenv("RAW", raw)
+		return ResolveMinerManifest(t.Context(), imagePin)
+	}
+	selected, err := resolve(index(foreign, native))
+	require.NoError(t, err)
+	require.Equal(t, "registry.example:5000/org/image@"+digest, selected)
+	for _, raw := range []string{"malformed", "{}", index(foreign), index(native, native), index(strings.Replace(native, digest, "invalid", 1))} {
+		_, err = resolve(raw)
+		require.ErrorContains(t, err, manifestPlatformError)
+	}
+	single := `{"schemaVersion":2,"config":{"digest":"` + digest + `"}}`
+	t.Setenv("CONFIG", config)
+	selected, err = resolve(single)
+	require.NoError(t, err)
+	require.Equal(t, dockerPullReference(imagePin), selected)
+	for _, raw := range []string{"malformed", `{"os":"windows","architecture":"amd64"}`} {
+		t.Setenv("CONFIG", raw)
+		_, err = resolve(single)
+		require.ErrorContains(t, err, manifestPlatformError)
+	}
+	_, err = ResolveMinerManifest(t.Context(), imageTag)
+	require.Error(t, err)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = ResolveMinerManifest(ctx, imagePin)
+	require.ErrorIs(t, err, context.Canceled)
+	var output manifestOutput
+	_, err = output.Write(make([]byte, manifestInspectLimit+1))
+	require.Error(t, err)
+	require.Empty(t, output)
 }

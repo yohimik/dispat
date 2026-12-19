@@ -22,7 +22,7 @@ type Work struct {
 	Recipient                                                        [32]byte
 	ExpiresAt                                                        int64
 	Terms                                                            Offer
-	Platform                                                         string
+	Platform, Manifest                                               string
 	Miners                                                           []string
 	Outputs                                                          []string
 }

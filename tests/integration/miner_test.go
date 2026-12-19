@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -51,7 +52,7 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
 	miner.WriteConfig(fmt.Sprintf(`{"miner":{"name":"builder","identityKeyEnv":"MINER_SEED","concurrency":2,"maxTryDuration":"1m",
  "repositories":{"include":[{"url":"%s","resultRepository":"%s","projectKey":"%s","allowUnpaid":true}]}}}`, url, dest, projectKey))
 	routing := []string{"GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.file://" + source + ".insteadOf", "GIT_CONFIG_VALUE_0=" + url, "GIT_CONFIG_KEY_1=url.file://" + results + ".insteadOf", "GIT_CONFIG_VALUE_1=" + dest}
-	projectEnv := append(append([]string{}, routing...), "PROJECT_SEED="+projectSeed)
+	projectEnv := append(append(append([]string{}, env...), routing...), "PROJECT_SEED="+projectSeed)
 	minerEnv := append(append(env, routing...), "MINER_SEED="+minerSeed)
 	worker := miner.StartCommandEnv(minerEnv, "miner")
 	defer func() { worker.Signal(os.Interrupt); worker.WaitFor(10 * time.Second) }()
@@ -60,7 +61,11 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
 	require.Equal(t, 0, run.Code, "%s %s %s %s", run.Stdout, run.Stderr, stdout, stderr)
 	require.NotContains(t, stdout+stderr, minerSeed)
 	require.NotContains(t, run.Stdout+run.Stderr, projectSeed)
-	require.Equal(t, 2, strings.Count(readDockerCalls(t, project), "--network none"))
+	calls := readDockerCalls(t, project)
+	require.Equal(t, 2, strings.Count(calls, "--network none"))
+	require.Equal(t, 2, strings.Count(calls, "--platform linux/"+runtime.GOARCH))
+	require.Equal(t, 2, strings.Count(calls, "--entrypoint /bin/sh alpine@sha256:"+strings.Repeat("b", 64)))
+	require.Equal(t, 3, strings.Count(calls, "imagetools inspect --raw alpine@sha256:"+strings.Repeat("a", 64)))
 	require.Equal(t, 2, strings.Count(project.Git("ls-remote", results), "/outcome/"))
 	refs := project.Git("ls-remote", source)
 	require.Equal(t, 2, strings.Count(refs, "/verified"))

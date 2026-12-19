@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"runtime"
+
 	"slices"
 	"strconv"
 	"strings"
@@ -214,7 +214,7 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 	if err != nil {
 		return err
 	}
-	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ResultRepository != box.result || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) || job.Platform != runtime.GOOS+"/"+runtime.GOARCH {
+	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ResultRepository != box.result || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) || job.Platform != script.MinerPlatform {
 		return errors.New(invalidSourceError)
 	}
 	if m.limits.CPUPercent < job.MinimumCPU || m.limits.MemoryBytes < job.MinimumMemory {
@@ -247,6 +247,9 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 	if err := Eligible(m.cfg, p.repo, terms); err != nil {
 		return err
 	}
+	if err := verifyMinerImage(ctx, job); err != nil {
+		return err
+	}
 	root, err := box.materialize(ctx, job.Source)
 	if err != nil {
 		return err
@@ -255,7 +258,7 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 	if err != nil {
 		return err
 	}
-	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Image}, nil, m.log, m.limits)
+	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Manifest}, nil, m.log, m.limits)
 	if err := runner.Validate(ctx); err != nil {
 		return err
 	}
@@ -404,4 +407,15 @@ func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body an
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+func verifyMinerImage(ctx context.Context, job Work) error {
+	manifest, err := script.ResolveMinerManifest(ctx, job.Image)
+	if err != nil {
+		return err
+	}
+	if job.Manifest != manifest {
+		return errors.New("miner Docker platform manifest does not match the signed offer")
+	}
+	return nil
 }

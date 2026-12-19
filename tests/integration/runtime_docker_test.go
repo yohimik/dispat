@@ -30,7 +30,9 @@ case "$1" in
  run) echo "container ran"; exit "${TASK_EXIT:-0}" ;;
  buildx)
    case "$2" in
-    imagetools) echo "$DIGEST" ;;
+    imagetools)
+      if [ "$4" = --raw ]; then echo "$MANIFEST_INDEX"; else echo "$DIGEST"; fi
+      ;;
     create|build|rm) exit 0 ;;
     *) exit 83 ;;
    esac
@@ -43,6 +45,7 @@ esac
 		"PATH=" + r.Path("bin") + string(filepath.ListSeparator) + os.Getenv("PATH"),
 		"CALLS=" + r.Path("calls"),
 		"DIGEST=sha256:" + strings.Repeat("a", 64),
+		"MANIFEST_INDEX=" + fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"digest":"sha256:%s","platform":{"os":"linux","architecture":"%s"}}]}`, strings.Repeat("b", 64), runtime.GOARCH),
 	}
 }
 
