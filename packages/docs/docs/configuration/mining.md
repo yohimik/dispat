@@ -233,11 +233,14 @@ on-chain commit deadline to leave time for the commit transaction, so use a time
 seconds.
 
 Miner and client scores on Sonic start at zero. The default minimum miner score is one. A pool with
-`minReputation: 0` admits newcomers to every job of that pool, paid ones included. One accepted logical task
-can earn one point, with at most five points a day from the same counterparty. Confirmed missed deadlines,
-unexcused failure reports, commitments not revealed in their window and results outvoted by the quorum
-cost two points. A score costs gas, not value: zero-reward jobs count, so treat it as a history of
-completed work rather than a stake.
+`minReputation: 0` admits newcomers to every job of that pool, paid ones included. A settled task earns one
+point per whole S of its reward, at most three, with at most five points a day from the same counterparty;
+unpaid work and jobs under 1 S earn nothing. Confirmed missed deadlines, unexcused failure reports,
+commitments not revealed in their window, results outvoted by the quorum and disputes cost two points.
+Points therefore cost the commission on real payments: a self-dealing operator pays about 35 S to reach 100.
+The first node admits proposals in order of the miners' on-chain scores, and records a disagreement on chain
+before it admits a third miner; a disagreement the reveals refute costs the project two points. Wallets do
+not prove distinct owners: an operator with several funded wallets can still fill a quorum.
 
 By default a miner also requires the client's score to reach a tier that depends on the task's whole
 reward: 1 below 10 S, 10 from 10 S, 30 from 100 S and 60 from 1000 S. Change the thresholds with

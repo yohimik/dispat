@@ -63,6 +63,8 @@ contract DispatMarketplace is DispatVerification {
     event FailureExcused(bytes32 indexed jobId, address indexed miner);
     event ResultOutvoted(bytes32 indexed jobId, address indexed miner);
     event ResultDisputed(bytes32 indexed jobId, address indexed miner, bytes32 evidenceHash);
+    event DisagreementRecorded(bytes32 indexed jobId);
+    event DisagreementRefuted(bytes32 indexed jobId);
     event JobAccepted(bytes32 indexed jobId, bytes32 indexed digest);
     event JobCancelled(bytes32 indexed jobId);
     event JobExpired(bytes32 indexed jobId);
@@ -180,8 +182,43 @@ contract DispatMarketplace is DispatVerification {
         job = requireOpen(jobId);
         Round storage round = rounds[jobId];
         if (round.closed || round.active.length >= job.spec.maximumMiners) revert NotReady();
+        // A slot beyond the quorum exists only to resolve a disagreement the client recorded.
+        if (round.active.length >= job.spec.matches && !round.disagreement) revert NotReady();
         if (block.timestamp + job.spec.timeout + FINALIZATION_SECONDS >= job.spec.expiresAt) revert NotReady();
-        if (job.client == miner || reputation.minerScore(miner) < job.spec.minimumReputation) revert Ineligible();
+        // A sponsor of the job, like its client, cannot also be paid to mine it.
+        if (
+            job.client == miner || escrow.contributions(jobId, miner) != 0
+                || reputation.minerScore(miner) < job.spec.minimumReputation
+        ) revert Ineligible();
+    }
+
+    /// @notice The client records that the first committed results disagree, which opens the slot beyond the
+    /// quorum. A claim the reveals refute pays only the first committers and costs the client two points.
+    function recordDisagreement(bytes32 jobId) external {
+        Job storage job = requireOpen(jobId);
+        if (job.client != msg.sender) revert Unauthorized();
+        Round storage round = rounds[jobId];
+        if (
+            round.closed || round.disagreement || job.spec.matches == job.spec.maximumMiners
+                || round.active.length != job.spec.matches || round.commitmentOrder.length != job.spec.matches
+        ) revert NotReady();
+        round.disagreement = true;
+        emit DisagreementRecorded(jobId);
+    }
+
+    function isRefuted(Round storage round, uint8 quorum, bytes32 digest) private view returns (bool) {
+        if (round.commitmentOrder.length < quorum) return false;
+        for (uint256 i; i < quorum; ++i) {
+            if (round.assignments[round.commitmentOrder[i]].digest != digest) return false;
+        }
+        return true;
+    }
+
+    function firstRanks(address[] memory ranked, uint8 quorum) private pure returns (address[] memory first) {
+        first = new address[](quorum);
+        for (uint256 i; i < quorum; ++i) {
+            first[i] = ranked[i];
+        }
     }
 
     /// @notice Seal a complete matching pair early, or first invite a third miner on encrypted evidence of disagreement.
@@ -238,12 +275,19 @@ contract DispatMarketplace is DispatVerification {
 
     function pay(bytes32 jobId, Job storage job, bytes32 digest, address[] memory ranked) private {
         Round storage round = rounds[jobId];
+        if (round.disagreement && isRefuted(round, job.spec.matches, digest)) {
+            // The first committers agreed after all: the extra slot was not needed. Pay only them, so a wallet of
+            // the client's own admitted on a false claim recovers nothing, and charge the client for the claim.
+            ranked = firstRanks(ranked, job.spec.matches);
+            reputation.clientTimeout(jobId, job.client);
+            emit DisagreementRefuted(jobId);
+        }
         settledAt[jobId] = uint64(block.timestamp);
         job.status = Status.Accepted;
         job.result = digest;
         escrow.settle(jobId, ranked);
         for (uint256 i; i < ranked.length; ++i) {
-            reputation.success(job.groupId, job.client, ranked[i]);
+            reputation.success(job.groupId, job.client, ranked[i], job.spec.reward);
         }
         // A disclosed result outvoted by the quorum costs what a missed deadline costs.
         for (uint256 i; i < round.active.length; ++i) {

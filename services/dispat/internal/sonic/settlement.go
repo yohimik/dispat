@@ -205,6 +205,11 @@ func (c *Client) Dispute(ctx context.Context, id [32]byte, miner string, evidenc
 	return c.submit(ctx, c.jobs.PackDispute(id, address, evidence))
 }
 
+// RecordDisagreement opens the slot beyond the quorum after the first results disagreed.
+func (c *Client) RecordDisagreement(ctx context.Context, id [32]byte) (string, error) {
+	return c.submit(ctx, c.jobs.PackRecordDisagreement(id))
+}
+
 func (c *Client) WithdrawFunding(ctx context.Context, id [32]byte) (string, error) {
 	return c.submit(ctx, c.jobs.PackWithdrawFunding(id))
 }

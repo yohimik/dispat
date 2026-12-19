@@ -52,8 +52,8 @@ abstract contract DispatProjects {
     }
 
     /// @dev Only the first credited miner of each logical task contributes to client diversity.
-    function recordClientSuccess(bytes32 groupId, address client, address miner) internal {
-        if (clients[client].recordCompletion(groupId, miner)) {
+    function recordClientSuccess(bytes32 groupId, address client, address miner, uint8 points) internal {
+        if (clients[client].recordCompletion(groupId, miner, points)) {
             emit ClientCompleted(groupId, client, miner, clients[client].stats.score);
         }
     }

@@ -47,4 +47,5 @@ type Chainx interface {
 	Expire(context.Context, string) error
 	Dispute(context.Context, string, string, [32]byte) error
 	Commitments(context.Context, string) (int, error)
+	RecordDisagreement(context.Context, string) error
 }

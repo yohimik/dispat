@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -120,6 +121,12 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 			}
 		}
 		r.log.Warn().Int("miners", needed).Msg("independent miner results disagree")
+		if r.chain != nil && needed < t.MaximumMiners {
+			// The contract opens a slot beyond the quorum only for a disagreement the client records.
+			if err := r.chain.RecordDisagreement(ctx, r.job.JobID); err != nil {
+				return empty, err
+			}
+		}
 	}
 	return empty, errors.New("no matching miner quorum, settlement disputed")
 }
@@ -214,22 +221,56 @@ func (r *round) prune(ctx context.Context) {
 	}
 }
 
+type candidate struct {
+	proposal
+	key, id string
+	score   int
+}
+
+type minerScorex interface {
+	MinerScore(context.Context, string) (int, error)
+}
+
+// candidates reads the new proposals of this poll. On Sonic it orders them by
+// the miner's on-chain score, then by name: map order is random, so many
+// cheap identities of one operator would otherwise win seats by chance.
+func (r *round) candidates(ctx context.Context, refs map[string]string) []candidate {
+	var found []candidate
+	for ref, id := range refs {
+		if r.seen[id] {
+			continue
+		}
+		r.seen[id] = true
+		var p proposal
+		key, err := r.read(ctx, r.result, ref, id, &p)
+		if err != nil || p.Offer != r.advert || p.Name == "" {
+			continue
+		}
+		c := candidate{proposal: p, key: key, id: id}
+		if scorer, ok := r.chain.(minerScorex); ok && p.Wallet != "" {
+			if c.score, err = scorer.MinerScore(ctx, p.Wallet); err != nil {
+				continue
+			}
+		}
+		found = append(found, c)
+	}
+	slices.SortFunc(found, func(a, b candidate) int {
+		if a.score != b.score {
+			return b.score - a.score
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return found
+}
+
 func (r *round) admit(ctx context.Context, count int) error {
 	for {
 		refs, err := r.list(ctx, r.result, r.job.ID+"/pending/*")
 		if err != nil {
 			return err
 		}
-		for ref, id := range refs {
-			if r.seen[id] {
-				continue
-			}
-			r.seen[id] = true
-			var p proposal
-			key, err := r.read(ctx, r.result, ref, id, &p)
-			if err != nil || p.Offer != r.advert || p.Name == "" {
-				continue
-			}
+		for _, c := range r.candidates(ctx, refs) {
+			p, key, id := c.proposal, c.key, c.id
 			if len(r.job.Miners) > 0 && !slices.Contains(r.job.Miners, p.Name) {
 				continue
 			}

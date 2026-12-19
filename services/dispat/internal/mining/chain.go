@@ -286,6 +286,20 @@ func (market *marketplace) ExcuseFailure(ctx context.Context, id, wallet string,
 	return err
 }
 
+func (market *marketplace) RecordDisagreement(ctx context.Context, id string) error {
+	job, err := market.client.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = market.client.RecordDisagreement(market.budget(ctx, job), common.HexToHash(id))
+	return err
+}
+
+func (market *marketplace) MinerScore(ctx context.Context, wallet string) (int, error) {
+	account, err := market.client.Account(ctx, wallet)
+	return int(account.MinerScore), err
+}
+
 func (market *marketplace) Commitments(ctx context.Context, id string) (int, error) {
 	return market.client.Commitments(ctx, common.HexToHash(id))
 }

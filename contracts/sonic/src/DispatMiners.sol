@@ -12,6 +12,9 @@ library ReputationHistory {
     uint8 private constant TIMEOUT_PENALTY_POINTS = 2;
     uint8 private constant EMPTY_COUNT = 0;
     uint256 private constant DAY_SECONDS = 1 days;
+    /// @dev Points follow the settled reward, so a score costs the commission on real payments, not only gas.
+    uint256 internal constant SCORE_UNIT_WEI = 1 ether;
+    uint8 internal constant MAXIMUM_TASK_POINTS = 3;
 
     struct Stats {
         uint64 completedTasks;
@@ -32,9 +35,19 @@ library ReputationHistory {
         mapping(bytes32 => bool) penalized;
     }
 
-    /// @dev Mark even capped tasks complete so a later partition cannot score again tomorrow.
-    function recordCompletion(Account storage account, bytes32 groupId, address counterparty) internal returns (bool) {
-        if (account.completed[groupId]) return false;
+    /// @notice One point per whole S of the settled reward, at most three per logical task.
+    function taskPoints(uint256 rewardWei) internal pure returns (uint8) {
+        uint256 points = rewardWei / SCORE_UNIT_WEI;
+        return points < MAXIMUM_TASK_POINTS ? uint8(points) : MAXIMUM_TASK_POINTS;
+    }
+
+    /// @dev Mark even capped tasks complete so a later partition cannot score again tomorrow. A task paying less
+    /// than one point is not recorded at all: unpaid work must not count as history.
+    function recordCompletion(Account storage account, bytes32 groupId, address counterparty, uint8 points)
+        internal
+        returns (bool)
+    {
+        if (points == EMPTY_COUNT || account.completed[groupId]) return false;
         account.completed[groupId] = true;
         Stats storage stats = account.stats;
         ++stats.completedTasks;
@@ -45,9 +58,11 @@ library ReputationHistory {
             peer.day = day;
             peer.points = EMPTY_COUNT;
         }
-        if (peer.points == DAILY_PEER_LIMIT_POINTS) return true;
-        ++peer.points;
-        if (stats.score < scoreLimit(stats.distinctPeers)) ++stats.score;
+        uint8 earned = DAILY_PEER_LIMIT_POINTS - peer.points;
+        if (points < earned) earned = points;
+        peer.points += earned;
+        uint8 limit = scoreLimit(stats.distinctPeers);
+        if (stats.score < limit) stats.score = stats.score + earned < limit ? stats.score + earned : limit;
         return true;
     }
 
@@ -83,8 +98,8 @@ abstract contract DispatMiners {
         return miners[miner].stats;
     }
 
-    function recordMinerSuccess(bytes32 groupId, address client, address miner) internal {
-        if (miners[miner].recordCompletion(groupId, client)) {
+    function recordMinerSuccess(bytes32 groupId, address client, address miner, uint8 points) internal {
+        if (miners[miner].recordCompletion(groupId, client, points)) {
             emit MinerCompleted(groupId, miner, client, miners[miner].stats.score);
         }
     }

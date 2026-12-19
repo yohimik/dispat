@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity 0.8.28;
 
-import {DispatMiners} from "./DispatMiners.sol";
+import {DispatMiners, ReputationHistory} from "./DispatMiners.sol";
 import {DispatProjects} from "./DispatProjects.sol";
 
 /// @notice Settlement and missed deadlines reported by the deploying marketplace.
@@ -25,10 +25,15 @@ contract DispatReputation is DispatMiners, DispatProjects {
     }
 
     /// @param groupId Commits to client, run and task, excluding partition, replica and attempt.
-    function success(bytes32 groupId, address client, address miner) external onlyMarketplace(groupId, client) {
+    /// @param rewardWei The settled gross reward of the job; it sets the points both parties can earn.
+    function success(bytes32 groupId, address client, address miner, uint256 rewardWei)
+        external
+        onlyMarketplace(groupId, client)
+    {
         if (miner == EMPTY_ADDRESS || miner == client) revert InvalidOutcome();
-        recordMinerSuccess(groupId, client, miner);
-        recordClientSuccess(groupId, client, miner);
+        uint8 points = ReputationHistory.taskPoints(rewardWei);
+        recordMinerSuccess(groupId, client, miner, points);
+        recordClientSuccess(groupId, client, miner, points);
     }
 
     /// @param jobId Includes partition and attempt. Only a confirmed assignment can time out.

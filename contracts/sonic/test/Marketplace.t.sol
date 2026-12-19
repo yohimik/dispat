@@ -98,6 +98,15 @@ contract MarketplaceTest {
         assign(id, SECOND);
         commit(id, FIRST, OTHER);
         commit(id, SECOND, DIGEST);
+        vm.expectRevert(Market.NotReady.selector);
+        vm.prank(THIRD);
+        market.claim(id);
+        vm.expectRevert(Market.Unauthorized.selector);
+        vm.prank(THIRD);
+        market.recordDisagreement(id);
+        market.recordDisagreement(id);
+        vm.expectRevert(Market.NotReady.selector);
+        market.recordDisagreement(id);
         assign(id, THIRD);
         vm.expectRevert(Market.NotReady.selector);
         market.seal(id);
@@ -134,14 +143,14 @@ contract MarketplaceTest {
     }
 
     function testConcurrentStarterPartitionsScoreOnceAndQualifyForPaidWork() public {
-        spec.reward = 0;
+        spec.reward = 1 ether;
         spec.matches = 1;
         spec.maximumMiners = 1;
         MarketTypes.JobSpec[] memory specs = new MarketTypes.JobSpec[](2);
         specs[0] = spec;
         spec.partition = 1;
         specs[1] = spec;
-        bytes32[] memory ids = market.openJobs(specs);
+        bytes32[] memory ids = market.openJobs{value: 2 ether}(specs);
         bytes32[] memory results = new bytes32[](2);
         for (uint256 i; i < ids.length; ++i) {
             assign(ids[i], FIRST);
@@ -401,7 +410,7 @@ contract MarketplaceTest {
         vm.expectRevert(Verification.InvalidAssignment.selector);
         vm.prank(FIRST);
         market.reportFailure(id, OTHER);
-        vm.expectRevert(Verification.InvalidAssignment.selector);
+        vm.expectRevert(Market.NotReady.selector);
         vm.prank(FIRST);
         market.claim(id);
         require(market.getAssignment(id, FIRST).commitment == OTHER, "evidence recorded");
@@ -436,36 +445,38 @@ contract MarketplaceTest {
         bytes32 id = market.openJob{value: REWARD}(spec);
         assign(id, FIRST);
         assign(id, SECOND);
-        assign(id, THIRD);
-        commit(id, THIRD, DIGEST);
         commit(id, FIRST, DIGEST);
         commit(id, SECOND, DIGEST);
+        market.recordDisagreement(id);
+        assign(id, THIRD);
+        commit(id, THIRD, DIGEST);
         require(market.isDisclosable(id), "every slot committed");
         reveal(id, FIRST, DIGEST);
-        reveal(id, SECOND, DIGEST);
+        reveal(id, THIRD, DIGEST);
         uint256 closedAt = block.timestamp;
         require(!market.isAcceptable(id, DIGEST), "the earlier committer keeps one window to disclose");
         vm.expectRevert(Market.NotReady.selector);
         market.accept(id, DIGEST);
         vm.warp(closedAt + market.DISCLOSURE_SECONDS() - 1);
         vm.expectRevert(Market.NotReady.selector);
-        market.timeoutAssignment(id, THIRD);
+        market.timeoutAssignment(id, SECOND);
         vm.warp(closedAt + market.DISCLOSURE_SECONDS());
         require(market.isAcceptable(id, DIGEST) && !market.isAcceptable(id, OTHER));
         market.accept(id, DIGEST);
-        require(escrow.credits(FIRST) == 35.75 ether && escrow.credits(SECOND) == 29.25 ether, "quorum paid");
-        require(escrow.credits(THIRD) == 0 && escrow.credits(TREASURY) == 35 ether);
-        require(market.reputation().minerHistory(THIRD).timedOutAssignments == 1, "only the silent miner pays");
+        require(escrow.credits(FIRST) == 35.75 ether && escrow.credits(THIRD) == 29.25 ether, "quorum paid");
+        require(escrow.credits(SECOND) == 0 && escrow.credits(TREASURY) == 35 ether);
+        require(market.reputation().minerHistory(SECOND).timedOutAssignments == 1, "only the silent miner pays");
         require(market.reputation().clientHistory(address(this)).timedOutAssignments == 0);
     }
 
     function testOutvotedRevealDoesNotDelayAQuorumAndCostsItsMiner() public {
         bytes32 id = market.openJob{value: REWARD}(spec);
         assign(id, FIRST);
-        assign(id, SECOND);
         assign(id, THIRD);
-        commit(id, THIRD, OTHER);
         commit(id, FIRST, DIGEST);
+        commit(id, THIRD, OTHER);
+        market.recordDisagreement(id);
+        assign(id, SECOND);
         commit(id, SECOND, DIGEST);
         reveal(id, THIRD, OTHER);
         reveal(id, FIRST, DIGEST);
@@ -539,5 +550,36 @@ contract MarketplaceTest {
         market.confirm(id, FIRST);
         vm.expectRevert(Market.NotReady.selector);
         market.withdrawFunding(id);
+    }
+
+    function testFalseDisagreementPaysOnlyTheFirstCommittersAndCostsTheClient() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        assign(id, FIRST);
+        assign(id, SECOND);
+        commit(id, FIRST, DIGEST);
+        commit(id, SECOND, DIGEST);
+        market.recordDisagreement(id);
+        address ownWallet = address(0xC11E);
+        assign(id, ownWallet);
+        commit(id, ownWallet, DIGEST);
+        reveal(id, FIRST, DIGEST);
+        reveal(id, SECOND, DIGEST);
+        reveal(id, ownWallet, DIGEST);
+        market.accept(id, DIGEST);
+        require(escrow.credits(FIRST) == 35.75 ether && escrow.credits(SECOND) == 29.25 ether, "pair split kept");
+        require(escrow.credits(ownWallet) == 0, "the wallet admitted on a false claim recovers nothing");
+        require(market.reputation().clientHistory(address(this)).timedOutAssignments == 1, "the claim costs the client");
+        require(market.reputation().minerHistory(ownWallet).timedOutAssignments == 0);
+    }
+
+    function testSponsorOfAJobCannotMineIt() public {
+        address sponsor = address(0x501);
+        bytes32 id = market.openJob{value: REWARD - 1 ether}(spec);
+        vm.deal(sponsor, 1 ether);
+        vm.prank(sponsor);
+        escrow.fund{value: 1 ether}(id);
+        vm.expectRevert(Market.Ineligible.selector);
+        vm.prank(sponsor);
+        market.claim(id);
     }
 }

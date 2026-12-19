@@ -211,3 +211,30 @@ func TestMinerStatesItsDigestOnlyOnceAQuorumHasCommitted(t *testing.T) {
 	chain.committed, chain.disclosable = 0, true
 	require.NoError(t, awaitCommitments(t.Context(), chain, job), "the forced disclosure window releases it")
 }
+
+type scoredChain struct {
+	settlementChain
+	scores map[string]int
+}
+
+func (c *scoredChain) MinerScore(_ context.Context, wallet string) (int, error) {
+	return c.scores[wallet], nil
+}
+
+func TestProposalsAreAdmittedByOnChainScoreNotByChance(t *testing.T) {
+	chain := &scoredChain{scores: map[string]int{"0xsybil1": 0, "0xsybil2": 0, "0xknown": 40}}
+	r := settlementRound(t, chain)
+	ctx := t.Context()
+	refs := map[string]string{}
+	for _, name := range []string{"sybil1", "known", "sybil2"} {
+		peer := roundPeer(t)
+		ref := r.job.ID + "/pending/" + nonce()
+		oid, err := peer.publish(ctx, peer.result, ref, proposal{Offer: r.advert, Name: name, Wallet: "0x" + name})
+		require.NoError(t, err)
+		refs[ref] = oid
+	}
+	found := r.candidates(ctx, refs)
+	require.Len(t, found, 3)
+	require.Equal(t, []string{"known", "sybil1", "sybil2"}, []string{found[0].Name, found[1].Name, found[2].Name})
+	require.Empty(t, r.candidates(ctx, refs), "a proposal is read once")
+}

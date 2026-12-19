@@ -28,6 +28,7 @@ abstract contract DispatVerification {
         address[] commitmentOrder;
         bool closed;
         uint64 closedAt;
+        bool disagreement;
         mapping(address => Assignment) assignments;
     }
 

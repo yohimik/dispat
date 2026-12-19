@@ -27,7 +27,7 @@ contract ReputationTest {
         require(reputation.marketplace() == address(this));
         vm.expectRevert(Reputation.Unauthorized.selector);
         vm.prank(MINER);
-        reputation.success(TASK, CLIENT, MINER);
+        reputation.success(TASK, CLIENT, MINER, 1 ether);
         vm.expectRevert(Reputation.Unauthorized.selector);
         vm.prank(CLIENT);
         reputation.timeout(JOB, CLIENT, MINER);
@@ -44,9 +44,9 @@ contract ReputationTest {
 
     function testCannotScoreSelfDealingOrMissingParticipants() public {
         vm.expectRevert(Reputation.InvalidOutcome.selector);
-        reputation.success(TASK, CLIENT, CLIENT);
+        reputation.success(TASK, CLIENT, CLIENT, 1 ether);
         vm.expectRevert(Reputation.InvalidOutcome.selector);
-        reputation.success(TASK, CLIENT, address(0));
+        reputation.success(TASK, CLIENT, address(0), 1 ether);
         vm.expectRevert(Reputation.InvalidOutcome.selector);
         reputation.timeout(JOB, CLIENT, CLIENT);
         vm.expectRevert(Reputation.InvalidOutcome.selector);
@@ -59,9 +59,9 @@ contract ReputationTest {
 
     function testEveryOutcomeRejectsMissingIdentity() public {
         vm.expectRevert(Reputation.InvalidOutcome.selector);
-        reputation.success(bytes32(0), CLIENT, MINER);
+        reputation.success(bytes32(0), CLIENT, MINER, 1 ether);
         vm.expectRevert(Reputation.InvalidOutcome.selector);
-        reputation.success(TASK, address(0), MINER);
+        reputation.success(TASK, address(0), MINER, 1 ether);
         vm.expectRevert(Reputation.InvalidOutcome.selector);
         reputation.timeout(JOB, address(0), MINER);
         vm.expectRevert(Reputation.InvalidOutcome.selector);
@@ -79,9 +79,9 @@ contract ReputationTest {
 
     function testFirstUnpaidTaskQualifiesMinerAndKeepsRolesSeparate() public {
         require(reputation.minerScore(MINER) == 0 && reputation.clientScore(CLIENT) == 0);
-        reputation.success(TASK, CLIENT, MINER);
-        reputation.success(TASK, CLIENT, MINER);
-        reputation.success(TASK, CLIENT, PEER);
+        reputation.success(TASK, CLIENT, MINER, 1 ether);
+        reputation.success(TASK, CLIENT, MINER, 1 ether);
+        reputation.success(TASK, CLIENT, PEER, 1 ether);
         require(reputation.minerScore(MINER) == 1 && reputation.minerScore(PEER) == 1);
         require(reputation.clientScore(CLIENT) == 1);
         require(reputation.clientScore(MINER) == 0 && reputation.minerScore(CLIENT) == 0);
@@ -104,15 +104,15 @@ contract ReputationTest {
     function testDailyRateLimitDoesNotCountRepeatedWorkAfterMidnight() public {
         vm.warp(1 days - 1);
         for (uint256 i = 1; i <= 7; ++i) {
-            reputation.success(bytes32(i), CLIENT, MINER);
+            reputation.success(bytes32(i), CLIENT, MINER, 1 ether);
         }
-        reputation.success(TASK, PEER, MINER);
+        reputation.success(TASK, PEER, MINER, 1 ether);
         require(reputation.minerScore(MINER) == 6);
         require(reputation.clientScore(CLIENT) == 5);
         vm.warp(1 days);
-        reputation.success(bytes32(uint256(7)), CLIENT, MINER);
+        reputation.success(bytes32(uint256(7)), CLIENT, MINER, 1 ether);
         require(reputation.minerScore(MINER) == 6);
-        reputation.success(bytes32(uint256(8)), CLIENT, MINER);
+        reputation.success(bytes32(uint256(8)), CLIENT, MINER, 1 ether);
         ReputationHistory.Stats memory stats = reputation.minerHistory(MINER);
         require(stats.score == 7 && stats.distinctPeers == 2 && stats.completedTasks == 9);
         require(reputation.clientHistory(CLIENT).distinctPeers == 1);
@@ -122,7 +122,7 @@ contract ReputationTest {
         for (uint256 i = 1; i <= 112; ++i) {
             vm.warp(i * 1 days);
             address peer = i <= 25 ? CLIENT : address(uint160(1 + i % (i <= 60 ? 2 : 5)));
-            reputation.success(bytes32(i), peer, MINER);
+            reputation.success(bytes32(i), peer, MINER, 1 ether);
             if (i == 25) require(reputation.minerScore(MINER) == 20);
             if (i == 60) require(reputation.minerScore(MINER) == 50);
         }
@@ -135,7 +135,7 @@ contract ReputationTest {
         uint256 taskCount = tasks % 6;
         uint256 missedCount = misses % 5;
         for (uint256 i = 1; i <= taskCount; ++i) {
-            reputation.success(bytes32(i), CLIENT, MINER);
+            reputation.success(bytes32(i), CLIENT, MINER, 1 ether);
         }
         for (uint256 i = 1; i <= missedCount; ++i) {
             bytes32 job = keccak256(abi.encode(JOB, i));
@@ -152,5 +152,18 @@ contract ReputationTest {
         require(reputation.clientScore(CLIENT) == (taskCount > 2 ? taskCount - 2 : 0));
         require(reputation.clientHistory(CLIENT).timedOutAssignments == 1);
         require(reputation.minerScore(MINER) == expected);
+    }
+
+    function testPointsFollowTheSettledRewardAndTheDailyPeerCap() public {
+        reputation.success(keccak256("unpaid"), CLIENT, MINER, 0);
+        reputation.success(keccak256("cheap"), CLIENT, MINER, 0.99 ether);
+        require(reputation.minerHistory(MINER).completedTasks == 0, "work under one S is not history");
+        require(reputation.minerScore(MINER) == 0 && reputation.clientScore(CLIENT) == 0);
+        reputation.success(keccak256("two"), CLIENT, MINER, 2.5 ether);
+        require(reputation.minerScore(MINER) == 2 && reputation.clientScore(CLIENT) == 2);
+        reputation.success(keccak256("large"), CLIENT, MINER, 100 ether);
+        require(reputation.minerScore(MINER) == 5, "three points at most per task, five per peer and day");
+        reputation.success(keccak256("capped"), CLIENT, MINER, 100 ether);
+        require(reputation.minerScore(MINER) == 5 && reputation.minerHistory(MINER).completedTasks == 3);
     }
 }

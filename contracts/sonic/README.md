@@ -276,7 +276,7 @@ off-chain. Treat the public commitments, amounts and timing as observable.
    larger than the missing amount deposits the remainder and credits the excess to the sender.
 3. Each miner sends `commitResult` with the value returned by `computeCommitment(jobId, miner, digest, salt)`.
    Use a fresh private salt. Supported policies require one of one, two of two, two of three or three of three
-   matches. A third miner can resolve a disagreement before disclosure. The client can `seal` once all active
+   matches. A third miner can resolve a disagreement the client records before disclosure. The client can `seal` once all active
    miners have committed and the minimum count is met. Disclosure also opens at the maximum commitment count
    or two minutes before expiry. The first disclosure closes admission. `isDisclosable(jobId)` tells a miner
    that it can reveal; it does not need to wait for the client.
@@ -299,25 +299,37 @@ off-chain. Treat the public commitments, amounts and timing as observable.
    The optional `DispatTreasury` wrapper supports two-step changes of its owner. Only the configured treasury
    receives this marketplace's commission. An independent deployment can name a different treasury.
 
-Both reputation scores start at zero. Accepted paid or unpaid work earns one point per logical task, limited
-to five points per counterparty per UTC day. One peer caps the score at 20, two to four at 50 and five or more
-at 100. A missed confirmed deadline, an unexcused failure report, a commitment not disclosed in its window, and
-an outvoted disclosure each cost two points, floored at zero, and so does a client's dispute. Expiry alone cannot prove a process has stopped. Reconcile physical
-execution separately before reusing its capacity. Different wallets do not prove independent ownership, and
-a matching quorum does not prove that the underlying command was safe.
+Both reputation scores start at zero. A settled job earns one point per whole S of its gross reward, at most
+three per logical task (`SCORE_UNIT_WEI`, `MAXIMUM_TASK_POINTS`); a job paying less than 1 S, an unpaid one
+included, earns nothing and is not counted as a completed task. Both sides earn at most five points per
+counterparty per UTC day. One peer caps the score at 20, two to four at 50 and five or more at 100. A missed
+confirmed deadline, an unexcused failure report, a commitment not disclosed in its window, an outvoted
+disclosure and a client's dispute each cost the miner two points, floored at zero; a disagreement the reveals
+refute costs the client two points. Expiry alone cannot prove a process has stopped. Reconcile physical
+execution separately before reusing its capacity.
 
-Trust model. The client alone confirms miners, but payment of a disclosed quorum does not depend on it: anyone
-settles it, and expiry pays it too, commission included. The Go miner sends the client only its digest before
-settlement and releases the artifacts after the contract has paid that digest; the contract cannot see
-artifacts, so a quorum that agrees on a wrong result is paid, and the client's only remedy is a dispute that
-costs the miners points. Parties that trust each other can still agree off-chain and cancel: the contract
-charges commission only on work it settles. A sponsor of someone else's job trusts that client completely: the client may confirm its
-own second wallet and accept its result. Sponsors can leave only while no miner holds a confirmed slot. The
-reputation score records history, not stake: zero-reward jobs score, so a score costs gas, not value. The
-marketplace has no pause, upgrade or owner; commission and treasury are immutable, so a fix means a new
-deployment with a fresh reputation history. Check the treasury address before funding: an address that cannot
-call `escrow.withdraw` keeps its commission credit for ever. For `DispatRewards`, check `rewards.execution()`
-and its `orchestrator()` before funding.
+In two of three, the client confirms at most two miners until it calls `recordDisagreement(jobId)`, which is
+possible only while both have committed and admission is open. If the first two committers then reveal the
+same digest, the claim was false: only they are paid, at the pair split, and the client loses two points, so a
+wallet of the client's own admitted that way recovers nothing. Neither the client nor a sponsor of the job can
+hold a slot.
+
+Trust model. What the contracts enforce: escrow conservation and pull payments; payment of a disclosed
+quorum by anyone, and at expiry, with the commission; that a revealed result was committed before any
+disclosure and is bound to its miner and job; penalties for missed deadlines, unexcused failures, undisclosed
+commitments, outvoted results and refuted disagreements; that the client and a job's sponsors are not its
+miners; points only for paid work, so a score of 100 costs about 35 S of commission plus gas over four days
+with five counterparties, against about 5 S of gas before. What they cannot enforce: that two addresses
+belong to different people, so one operator with several funded wallets can still fill a quorum or supply
+the deciding third result in a genuine disagreement and recover a share; that a matching quorum ran the
+command or produced correct artifacts, which the contract never sees (the Go client refuses output-less
+tasks outside pinned miners and checks delivered artifacts against the paid digest, and a client's dispute
+costs a miner points but moves no money); that parties who trust each other do not settle off-chain and
+cancel, which avoids the commission. A sponsor of someone else's job trusts that client's choice of miners
+and can leave only while no miner holds a slot. The marketplace has no pause, upgrade or owner; commission
+and treasury are immutable, so a fix means a new deployment with a fresh reputation history. Check the
+treasury address before funding: an address that cannot call `escrow.withdraw` keeps its commission credit for
+ever. For `DispatRewards`, check `rewards.execution()` and its `orchestrator()` before funding.
 
 ### Go client and local verification
 
