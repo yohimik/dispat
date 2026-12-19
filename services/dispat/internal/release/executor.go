@@ -1689,7 +1689,10 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) {
 		return
 	}
 	tc := &taskCtx{run: r, t: task{owed.rel.Pkg.Name, taskBuild, ""}, rel: owed.rel, log: owed.log}
+	// Other packages' tasks settle their results under mu meanwhile.
+	r.mu.Lock()
 	tc.updates = liveProviderUpdates(owed.rel.Pkg.Name, r.plan, r.results)
+	r.mu.Unlock()
 	if err := tc.hook(ctx, owed.hook, owed.commands, executorOutcomeHookIsPrelude, owed.extra...); err != nil {
 		completion = executorLocalFailureStatus
 	}

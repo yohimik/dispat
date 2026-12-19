@@ -472,3 +472,36 @@ func TestExportsReachOnlyTheStagesAStageReaches(t *testing.T) {
 	}
 	assert.Equal(t, []string{"FROM_BUILD", "FROM_LINT", "FROM_TESTS"}, names, "the release carries what its record saw")
 }
+
+// TestOutcomeHookReadsProviderResultsUnderTheRunLock: the outcome hook of a
+// package nothing runs for any more reads which provider updates are live
+// while other packages' tasks settle their results under the run's lock, so
+// it reads them under that lock too. The writer below settles the provider
+// beside it without any other synchronization; `-race` reports the read
+// where it is not taken under the lock.
+func TestOutcomeHookReadsProviderResultsUnderTheRunLock(t *testing.T) {
+	p := mkPlan(planSpec{Deps: map[string][]string{"b": {"a"}}, Names: []string{"a", "b"}})
+	runner := &fakeRunner{}
+	r := newRunFor(p, map[string]bool{"a": true, "b": true}, runner)
+	settled := make(chan struct{})
+	go func() {
+		defer close(settled)
+		r.mu.Lock()
+		r.results["a"].Status = StatusPublished
+		r.mu.Unlock()
+	}()
+	// No channel or lock orders the settlement before the read: the pause
+	// only lets it happen first, as the provider's publish does in a run.
+	time.Sleep(outcomeSettlementPause)
+
+	r.settleOutcome(context.Background(), &pendingOutcome{rel: p.Releases["b"], log: r.Log,
+		hook: "onFail", commands: []string{"onfail"}})
+
+	<-settled
+	assert.Equal(t, "A", envValue(t, runner.envs["onfail b"], "DISPAT_UPDATED_PACKAGES"),
+		"the hook sees its published provider's update")
+}
+
+// outcomeSettlementPause is how long the test above leaves the provider's
+// settlement to run before the outcome hook reads it.
+const outcomeSettlementPause = 20 * time.Millisecond
