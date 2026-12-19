@@ -8,6 +8,7 @@ package script
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -26,6 +27,8 @@ const imageTag = "registry.example:5000/org/image:test"
 const manifestDigest = "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 const imagePin = imageTag + "@" + manifestDigest
 
+var sharedBuilder = dockerBuilderName(imagePin, dockerDefaultContext)
+
 func recordDocker(t *testing.T) (string, func() string) {
 	t.Helper()
 	bin := t.TempDir()
@@ -38,21 +41,40 @@ func recordDocker(t *testing.T) (string, func() string) {
 	t.Setenv("ERROR_CODE", "0")
 	t.Setenv("FAIL_CLEANUP", "")
 	t.Setenv("BLOCK_TASK", "")
-	t.Setenv("DUMP_NAME", "")
+	t.Setenv("DOCKER_TEST_DUMP_NAME", "")
 	t.Setenv("CREATE_RACE", "")
 	t.Setenv("CREATE_DELAY", "0")
+	t.Setenv("BOOT_CODE", "0")
+	t.Setenv("MISSING_IMAGE", "")
+	t.Setenv("PULL_FAILS", "")
+	t.Setenv("DOCKER_TEST_DUMP_ENV", "")
+	t.Setenv("DOCKER_HOST", "")
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(`#!/bin/sh
 echo "$*" >>"$DOCKER_LOG"
-if test -n "${DUMP_NAME:-}"; then eval "printf '%s' \"\${$DUMP_NAME}\"" >"$DOCKER_LOG.value"; fi
+printf '%s %s VALUE=%s\n' "$1" "$2" "${VALUE:+set}" >>"$DOCKER_LOG.seen"
+if test -n "${DOCKER_TEST_DUMP_NAME:-}"; then eval "printf '%s' \"\${$DOCKER_TEST_DUMP_NAME}\"" >"$DOCKER_LOG.value"; fi
 case "$1 $2" in
  "buildx imagetools") echo "$DIGEST";;
  "version --format") exit 0;;
- "buildx inspect") test -e "$DOCKER_LOG.builder";;
+ "buildx inspect")
+  test -e "$DOCKER_LOG.builder" || exit 1
+  if test "$3" = --bootstrap; then exit "${BOOT_CODE:-0}"; fi
+  cat "$DOCKER_LOG.builder";;
  "buildx create")
   sleep "${CREATE_DELAY:-0}"
-  if test -n "${CREATE_RACE:-}"; then touch "$DOCKER_LOG.builder"; exit 5; fi
-  test "${CREATE_CODE:-0}" = 0 && touch "$DOCKER_LOG.builder"; exit "${CREATE_CODE:-0}";;
- "buildx rm"|"rm --force") test -z "$FAIL_CLEANUP";;
+  describe() { printf 'Driver: docker-container\nDriver Options: %s\n' "$6" >"$DOCKER_LOG.builder"; }
+  if test -n "${CREATE_RACE:-}"; then describe "$@"; exit 5; fi
+  test "${CREATE_CODE:-0}" = 0 && describe "$@"; exit "${CREATE_CODE:-0}";;
+ "buildx rm") rm -f "$DOCKER_LOG.builder"; test -z "$FAIL_CLEANUP";;
+ "rm --force") test -z "$FAIL_CLEANUP";;
+ "context show") echo default;;
+ "image inspect") test -z "${MISSING_IMAGE:-}";;
+ "pull --quiet") test -z "${PULL_FAILS:-}";;
+ "run --rm") if test -n "${DOCKER_TEST_DUMP_ENV:-}"; then env >"$DOCKER_LOG.env"; fi
+  printf 'stdout'
+  printf 'stderr' >&2
+  if test -n "${BLOCK_TASK:-}"; then sleep 30; fi
+  exit "${ERROR_CODE:-0}";;
  *)
   printf 'stdout'
   printf 'stderr' >&2
@@ -120,7 +142,7 @@ func TestDockerRunnerPreservesOutputAndExitStatus(t *testing.T) {
 	nested := filepath.Join(t.TempDir(), "dispat-output-nested")
 	require.NoError(t, os.WriteFile(nested, nil, 0o600))
 	require.ErrorContains(t, runner.Run(t.Context(), root, "", []string{"DISPAT_OUTPUT=" + nested}, nil, nil), "DISPAT_OUTPUT")
-	require.ErrorContains(t, runner.Run(t.Context(), root, "", []string{"BAD NAME=a"}, nil, nil), "environment")
+	require.ErrorContains(t, runner.Run(t.Context(), root, "", []string{"BAD NAME=a"}, nil, nil), `name "BAD NAME" cannot reach a container`)
 	require.ErrorContains(t, runner.Run(t.Context(), filepath.Dir(root), "", nil, nil, nil), "repository root")
 }
 
@@ -144,7 +166,7 @@ func TestBuildxRunner(t *testing.T) {
 	require.ErrorContains(t, r.Run(t.Context(), root, "other", nil, nil, nil), "dispat:build")
 	require.NoError(t, run())
 	log := calls()
-	for _, s := range []string{"buildx create --driver docker-container --driver-opt image=registry.example:5000/org/image@" + manifestDigest + " --name dispat-buildkit-0123456789ab", "buildx build --builder dispat-buildkit-0123456789ab", "--target export-test", "--build-arg TEST_COMMIT=revision", "--build-context dist=" + root + "/dist", "--secret id=TOKEN,env=TEST_TOKEN", "--platform linux/amd64,linux/arm64", "--output type=local,dest=" + root + "/coverage/out"} {
+	for _, s := range []string{"buildx create --driver docker-container --driver-opt image=registry.example:5000/org/image@" + manifestDigest + " --name " + sharedBuilder, "buildx build --builder " + sharedBuilder, "--target export-test", "--build-arg TEST_COMMIT=revision", "--build-context dist=" + root + "/dist", "--secret id=TOKEN,env=TEST_TOKEN", "--platform linux/amd64,linux/arm64", "--output type=local,dest=" + root + "/coverage/out"} {
 		require.Contains(t, log, s)
 	}
 	require.NotContains(t, log, "secret_value")
@@ -155,7 +177,7 @@ func TestBuildxRunner(t *testing.T) {
 	require.Error(t, run())
 	require.Contains(t, calls(), "--cache-to type=gha,scope=tests,mode=max")
 	require.Equal(t, 1, strings.Count(calls(), "buildx create"))
-	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder dispat-buildkit-0123456789ab"))
+	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder "+sharedBuilder))
 	require.NotContains(t, calls(), "buildx rm")
 	isolated := NewDockerRuntime(root, models.Runtime{Build: &b}, nil, zerolog.Nop())
 	isolated.IsolateBuilder()
@@ -266,7 +288,7 @@ func TestBuildxInvalidPathsAndOutputContracts(t *testing.T) {
 	b.Target = "$DISPAT_TEST_LANE"
 	t.Setenv("CREATE_CODE", "5")
 	require.NoFileExists(t, os.Getenv("DOCKER_LOG")+".builder")
-	require.ErrorContains(t, run(), "cannot create the shared Buildx builder dispat-buildkit-0123456789ab")
+	require.ErrorContains(t, run(), "cannot create the shared Buildx builder "+sharedBuilder)
 	t.Setenv("CREATE_CODE", "0")
 	t.Setenv("GITHUB_SHA", "")
 	b.Args = map[string]string{"TEST_COMMIT": "$TEST_COMMIT"}
@@ -304,7 +326,7 @@ func TestDockerEnvironmentAndCacheNeverReachHostControls(t *testing.T) {
 	require.NotContains(t, calls(), "secret-token")
 	require.NotContains(t, calls(), "DOCKER_HOST=untrusted")
 	require.Contains(t, calls(), "--env-file")
-	t.Setenv("DUMP_NAME", "VALUE")
+	t.Setenv("DOCKER_TEST_DUMP_NAME", "VALUE")
 	require.NoError(t, run.Run(t.Context(), root, "true", []string{"VALUE=first\nSECOND=second"}, nil, nil))
 	require.Contains(t, calls(), "--env VALUE ")
 	require.NotContains(t, calls(), "SECOND=second")
@@ -477,8 +499,9 @@ func TestDockerEnvironmentChannels(t *testing.T) {
 
 	for pair, message := range map[string]string{
 		"NO_SEPARATOR":                  "NO_SEPARATOR",
-		"BAD-NAME=x":                    "BAD-NAME",
-		"1NAME=x":                       "1NAME",
+		"BAD NAME=x":                    `"BAD NAME" cannot reach a container`,
+		"#NAME=x":                       `"#NAME" cannot reach a container`,
+		"TAB\tNAME=x":                   "cannot reach a container",
 		"NUL=a\x00b":                    "NUL contains a NUL",
 		"LATIN=caf\xe9":                 "LATIN is not valid UTF-8",
 		"LARGEST=" + largestValue + "y": "LARGEST needs 131073 bytes",
@@ -487,13 +510,21 @@ func TestDockerEnvironmentChannels(t *testing.T) {
 		"PATH=" + longValue + "z":       "reads PATH",
 		"GODEBUG=a\rb":                  "reads GODEBUG",
 		"SSH_AUTH_SOCK=a\nb":            "reads SSH_AUTH_SOCK",
-		"BUILDKIT_PROGRESS=a\nb":        "reads BUILDKIT_PROGRESS",
+		"SSL_CERT_FILE=a\nb":            "reads SSL_CERT_FILE",
+		"GOMAXPROCS=" + longValue + "z": "reads GOMAXPROCS",
+		"DOCKER_CLI_HOOKS=a\nb":         "reads DOCKER_CLI_HOOKS",
 		"XDG_CONFIG_HOME=a\nb":          "reads XDG_CONFIG_HOME",
 	} {
 		_, err := runtime.environment([]string{pair})
 		require.ErrorContains(t, err, message)
 	}
 	require.False(t, isDockerClientVariable("GOOGLE_PROJECT"))
+	require.False(t, isDockerClientVariable("AWS_PROFILE"))
+	require.False(t, isDockerClientVariable("GIT_SSH_COMMAND"))
+	carried, err := runtime.environment([]string{"my-var=a\nb", "1NAME=x", "naïve=y"})
+	require.NoError(t, err)
+	require.Equal(t, []string{"my-var"}, carried.names)
+	require.Equal(t, []dockerVariable{{name: "1NAME", value: "x"}, {name: "naïve", value: "y"}}, carried.file)
 	require.False(t, isDockerClientVariable("DISPAT_FEATURES"))
 	miner := NewMinerDockerRuntime(t.TempDir(), models.Runtime{Image: imagePin}, nil, zerolog.Nop(), MinerLimits{CPUPercent: 100, MemoryBytes: 1, PIDs: 1})
 	_, err = miner.environment([]string{"CLOUD_PRIVATE_KEY=a"})
@@ -513,12 +544,13 @@ func TestSharedBuilderIsCreatedOnceAndToleratesAnotherCreator(t *testing.T) {
 	require.NoError(t, <-results)
 	require.NoError(t, <-results)
 	require.Equal(t, 1, strings.Count(calls(), "buildx create"))
-	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder dispat-buildkit-0123456789ab"))
+	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder "+sharedBuilder))
 	require.NoError(t, os.Remove(os.Getenv("DOCKER_LOG")+".builder"))
 	t.Setenv("CREATE_RACE", "1")
 	require.NoError(t, runtime.Run(t.Context(), root, models.BuildCommand, nil, io.Discard, io.Discard))
 	require.Equal(t, 2, strings.Count(calls(), "buildx create"))
-	require.Equal(t, "dispat-buildkit-", dockerBuilderName("image:tag"))
+	require.Equal(t, "dispat-buildkit--37a8eec1", dockerBuilderName("image:tag", "default"))
+	require.NotEqual(t, sharedBuilder, dockerBuilderName(imagePin, "ssh://other-daemon"))
 }
 
 func TestDockerImageRuntimeRefusesAWindowsHostBeforeDocker(t *testing.T) {
@@ -529,4 +561,84 @@ func TestDockerImageRuntimeRefusesAWindowsHostBeforeDocker(t *testing.T) {
 	runner := NewDockerRuntime(root, models.Runtime{Image: imagePin}, nil, zerolog.Nop())
 	require.ErrorContains(t, runner.Run(t.Context(), root, "true", nil, nil, nil), "run dispat in WSL")
 	require.NotContains(t, calls(), "run --rm")
+}
+
+func TestDockerClientCarryingTaskValuesGetsOnlyItsOwnEnvironment(t *testing.T) {
+	root, calls := recordDocker(t)
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "host-secret")
+	t.Setenv("SSL_CERT_FILE", "/etc/certs/bundle.pem")
+	t.Setenv("HTTPS_PROXY", "http://proxy.example:3128")
+	t.Setenv("DOCKER_CONFIG", "/home/user/.docker")
+	t.Setenv("DOCKER_TEST_DUMP_ENV", "1")
+	t.Setenv("MISSING_IMAGE", "1")
+	runner := NewDockerRuntime(root, models.Runtime{Image: imagePin}, nil, zerolog.Nop())
+	pem := "-----BEGIN KEY-----\nsecret\n-----END KEY-----"
+	require.NoError(t, runner.Run(t.Context(), root, "true", []string{"VALUE=" + pem, "AWS_PROFILE=first\nsecond", "PLAIN=single"}, nil, nil))
+	dumped, err := os.ReadFile(os.Getenv("DOCKER_LOG") + ".env")
+	require.NoError(t, err)
+	client := string(dumped)
+	for _, present := range []string{"VALUE=" + pem, "AWS_PROFILE=first\nsecond", "SSL_CERT_FILE=/etc/certs/bundle.pem", "HTTPS_PROXY=http://proxy.example:3128", "DOCKER_CONFIG=/home/user/.docker", "DOCKER_CLI_HOOKS=false", "PATH="} {
+		require.Contains(t, client, present)
+	}
+	for _, absent := range []string{"host-secret", "AWS_SECRET_ACCESS_KEY", "PLAIN=", "MISSING_IMAGE"} {
+		require.NotContains(t, client, absent)
+	}
+	log := calls()
+	reference := dockerPullReference(imagePin)
+	require.Contains(t, log, "image inspect --format {{.Id}} "+reference+"\npull --quiet "+reference+"\nrun --rm")
+	require.Contains(t, log, "--pull never")
+	seen, err := os.ReadFile(os.Getenv("DOCKER_LOG") + ".seen")
+	require.NoError(t, err)
+	require.Contains(t, string(seen), "image inspect VALUE=\npull --quiet VALUE=\nrun --rm VALUE=set")
+	t.Setenv("PULL_FAILS", "1")
+	require.ErrorContains(t, runner.Run(t.Context(), root, "true", []string{"VALUE=" + pem}, nil, nil), "cannot pull Docker image "+reference)
+	before := strings.Count(calls(), "image inspect")
+	require.NoError(t, runner.Run(t.Context(), root, "true", []string{"PLAIN=single"}, nil, nil))
+	require.Equal(t, before, strings.Count(calls(), "image inspect"), "single-line values keep the inherited client")
+}
+
+func TestDockerNamesTheMacOSArgumentLimit(t *testing.T) {
+	root, calls := recordDocker(t)
+	original := dockerHostOS
+	t.Cleanup(func() { dockerHostOS = original })
+	runner := NewDockerRuntime(root, models.Runtime{Image: imagePin}, nil, zerolog.Nop())
+	var values []string
+	for i := range 9 {
+		values = append(values, fmt.Sprintf("NOTES_%d=%s", i, strings.Repeat("n", 120*1024)))
+	}
+	values = append(values, "BIGGEST="+strings.Repeat("b", 125*1024))
+	dockerHostOS = darwinHostOS
+	err := runner.Run(t.Context(), root, "true", values, nil, nil)
+	require.ErrorContains(t, err, "more than the 1048576 bytes macOS accepts for one process; the largest task variable is BIGGEST with 128000 bytes")
+	require.NotContains(t, calls(), "run --rm")
+	require.NoError(t, runner.Run(t.Context(), root, "true", values[:7], nil, nil))
+	dockerHostOS = "linux"
+	require.NoError(t, runner.Run(t.Context(), root, "true", values, nil, nil))
+}
+
+func TestSharedBuilderIsVerifiedAndReplacedWhenItIsNotThePinnedOne(t *testing.T) {
+	root, calls := recordDocker(t)
+	build := models.RuntimeBuild{Image: imagePin}
+	runtime := NewDockerRuntime(root, models.Runtime{Build: &build}, nil, zerolog.Nop())
+	run := func() error { return runtime.Run(t.Context(), root, models.BuildCommand, nil, io.Discard, io.Discard) }
+	marker := os.Getenv("DOCKER_LOG") + ".builder"
+	require.NoError(t, os.WriteFile(marker, []byte("Driver: docker-container\nDriver Options: image=\"moby/buildkit@sha256:"+strings.Repeat("f", 64)+"\"\n"), 0o600))
+	require.NoError(t, run())
+	require.Equal(t, 1, strings.Count(calls(), "buildx rm --force "+sharedBuilder))
+	require.Equal(t, 1, strings.Count(calls(), "buildx create"))
+	require.NoError(t, run())
+	require.Equal(t, 1, strings.Count(calls(), "buildx create"), "a verified builder is reused")
+	require.Contains(t, calls(), "buildx inspect --bootstrap "+sharedBuilder)
+	t.Setenv("BOOT_CODE", "1")
+	require.NoError(t, run())
+	require.Equal(t, 2, strings.Count(calls(), "buildx rm --force "+sharedBuilder), "a builder that does not start is replaced")
+	t.Setenv("FAIL_CLEANUP", "1")
+	require.ErrorContains(t, run(), "cannot replace the Buildx builder "+sharedBuilder)
+	t.Setenv("FAIL_CLEANUP", "")
+	t.Setenv("BOOT_CODE", "0")
+	t.Setenv("DOCKER_HOST", "ssh://other-daemon")
+	require.NoError(t, run())
+	require.Contains(t, calls(), "buildx build --builder "+dockerBuilderName(imagePin, "ssh://other-daemon"))
+	require.False(t, isPinnedBuilder("Driver: docker\nDriver Options: image=\"x@"+manifestDigest+"\"", imagePin))
+	require.False(t, isPinnedBuilder("Driver: docker-container", "moby/buildkit:tag"))
 }

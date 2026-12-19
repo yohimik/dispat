@@ -58,12 +58,29 @@ instead of mounting it, so this refusal does not apply to it.
 
 Declare the environment your command needs. Docker commands receive the values dispat passes to the
 runner, byte for byte, including multi-line values such as `DISPAT_FEATURES`. The host's entire
-environment stays outside the container. Dispat writes single-line values to a temporary Docker
-environment file. A value with a line break or more than 32 KiB reaches the container through the Docker
-client's own environment, so dispat refuses such a value for a variable the client reads itself, such as
-`DOCKER_HOST`, `HTTPS_PROXY` or `PATH`. Docker cannot carry a NUL byte, text that is not valid UTF-8 or
-an entry longer than 128 KiB, and dispat names the variable when it refuses one. An ordinary local
-Docker job can read and write the mounted checkout. Run only trusted scripts against that checkout.
+environment stays outside the container. A variable name may be any UTF-8 text without whitespace, `=`
+or a leading `#`, so a name such as `my-var` reaches the container as it reaches a host command.
+
+Dispat writes single-line values to a temporary environment file that only your user can read. A value
+with a line break or more than 32 KiB cannot travel in that file, so the `docker run` client reads it from
+its own environment. That client then gets a minimal environment instead of the host's:
+
+- `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR`, `SSH_AUTH_SOCK`, `XDG_RUNTIME_DIR`,
+  `XDG_CONFIG_HOME`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, the proxy variables and every `DOCKER_*` variable,
+  each only when the host sets it;
+- `DOCKER_CLI_HOOKS=false`, so no CLI plugin runs after the command;
+- the multi-line and long task values.
+
+Dispat refuses a multi-line or long value for any name in that list, for a `DOCKER_*` name and for a Go
+runtime setting such as `GODEBUG`, and names the variable. Before such a run dispat checks for the image
+and pulls it if it is missing, with the host's own environment and no task value. The run itself then
+uses `--pull never`, so the client never needs a credential helper. The `docker` process and, with an
+`ssh://` `DOCKER_HOST`, the `ssh` connection it starts can see those values, as can other processes of
+your user that read a process environment. A command on the host sees them the same way. Docker cannot
+carry a NUL byte or text that is not valid UTF-8. Linux refuses an entry longer than 128 KiB, and macOS
+refuses a command whose arguments and environment together pass 1 MiB. Dispat names the variable when
+it refuses any of these. An ordinary local Docker job can read and write the mounted checkout. Run only
+trusted scripts against that checkout.
 
 ## Limits on a miner's result
 
@@ -165,11 +182,15 @@ Here `build.image` selects the BuildKit builder. The Dockerfile provides the ima
 steps. Pin those base images separately. Docker and the Buildx plugin must be available to the host
 running the task.
 
-Builds that use the same pinned `build.image` share one Docker container builder named
-`dispat-buildkit-` followed by the first 12 hexadecimal characters of the image digest. Dispat creates it
-on first use and keeps it, so a later build on the same Docker host reuses its layer cache. A new pin gets
-a new builder. Remove an unused builder with `docker buildx rm <name>`. A choreographer instead creates a
-builder for each task and removes it afterwards, so removing it proves that a cancelled build stopped.
+Builds that use the same pinned `build.image` on the same Docker daemon share one Docker container
+builder. Its name is `dispat-buildkit-`, the first 12 hexadecimal characters of the image digest, a dash
+and 8 characters that identify the daemon: `DOCKER_HOST` when it is set, otherwise the current Docker
+context. Dispat creates the builder on first use and keeps it, so a later build reuses its layer cache.
+Before each build dispat checks that the builder uses the `docker-container` driver with the pinned
+image and that it starts; otherwise it removes the builder and creates it again. A new pin or another
+daemon gets a new builder. Remove an unused builder with `docker buildx rm <name>`. A choreographer
+instead creates a builder for each task and removes it afterwards, so removing it proves that a
+cancelled build stopped.
 
 | Setting | Meaning |
 | --- | --- |

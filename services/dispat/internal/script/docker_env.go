@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -17,40 +18,45 @@ const (
 	dockerEnvFileValueBytes = 32 * 1024
 	// Linux refuses to start a process whose environment holds one entry
 	// longer than MAX_ARG_STRLEN (32 pages), counting NAME=value and its NUL.
-	dockerEnvEntryBytes         = 32 * 4096
-	dockerEnvTerminatorBytes    = 1
-	dockerEnvLineBreaks         = "\r\n"
-	dockerEnvNUL                = "\x00"
-	dockerEnvSeparator          = "="
-	dockerEnvFileLineFormat     = "%s=%s\n"
-	dockerEnvPairErrorFormat    = "Docker task variable %q has no NAME=value form"
-	dockerEnvNameErrorFormat    = "Docker task variable name %q is not a portable environment name ([A-Za-z_][A-Za-z0-9_]*)"
-	dockerEnvNULErrorFormat     = "Docker task variable %s contains a NUL byte, which no process environment can hold"
-	dockerEnvUTF8ErrorFormat    = "Docker task variable %s is not valid UTF-8: the Docker API carries environment values as JSON text and would replace the invalid bytes"
-	dockerEnvSizeErrorFormat    = "Docker task variable %s needs %d bytes, more than the %d bytes Linux accepts for one environment entry"
-	dockerEnvClientErrorFormat  = "Docker task variable %s holds a line break or more than %d bytes, which only the Docker client's own environment can carry, and the Docker client reads %s itself: use a single shorter value"
-	dockerEnvMinerSecretFormat  = "miner Docker execution does not pass the credential-like variable %s"
-	dockerEnvProxySuffix        = "_PROXY"
-	dockerEnvCGIRequestMethod   = "REQUEST_METHOD"
-	dockerEnvDockerPrefix       = "DOCKER_"
-	dockerEnvBuildKitPrefix     = "BUILDKIT_"
-	dockerEnvBuildxPrefix       = "BUILDX_"
-	dockerEnvComposePrefix      = "COMPOSE_"
-	dockerEnvTelemetryPrefix    = "OTEL_"
-	dockerEnvXDGPrefix          = "XDG_"
-	dockerEnvSSHPrefix          = "SSH_"
-	dockerEnvLinkerPrefix       = "LD_"
-	dockerEnvDarwinLinkerPrefix = "DYLD_"
+	dockerEnvEntryBytes = 32 * 4096
+	// macOS limits the arguments and environment of one exec together to
+	// ARG_MAX (1 MiB); each string also costs a pointer in the new image.
+	darwinArgumentBytes        = 1 << 20
+	darwinPointerBytes         = 8
+	darwinHostOS               = "darwin"
+	dockerEnvTerminatorBytes   = 1
+	dockerEnvLineBreaks        = "\r\n"
+	dockerEnvNUL               = "\x00"
+	dockerEnvSeparator         = "="
+	dockerEnvFileComment       = "#"
+	dockerEnvNameForbidden     = "=\x00"
+	dockerEnvFileLineFormat    = "%s=%s\n"
+	dockerEnvPairErrorFormat   = "Docker task variable %q has no NAME=value form"
+	dockerEnvNameErrorFormat   = "Docker task variable name %q cannot reach a container: a name must be valid UTF-8 without whitespace, '=' or a leading '#'"
+	dockerEnvNULErrorFormat    = "Docker task variable %s contains a NUL byte, which no process environment can hold"
+	dockerEnvUTF8ErrorFormat   = "Docker task variable %s is not valid UTF-8: the Docker API carries environment values as JSON text and would replace the invalid bytes"
+	dockerEnvSizeErrorFormat   = "Docker task variable %s needs %d bytes, more than the %d bytes Linux accepts for one environment entry"
+	dockerEnvTotalErrorFormat  = "the Docker command needs %d bytes of arguments and environment, more than the %d bytes macOS accepts for one process; the largest task variable is %s with %d bytes"
+	dockerEnvClientErrorFormat = "Docker task variable %s holds a line break or more than %d bytes, which only the Docker client's own environment can carry, and the Docker client reads %s itself: use a single shorter value"
+	dockerEnvMinerSecretFormat = "miner Docker execution does not pass the credential-like variable %s"
+	dockerEnvDockerPrefix      = "DOCKER_"
+	dockerEnvGoRuntimePrefix   = "GO"
+	dockerEnvWordSeparator     = "_"
+	// Plugin hooks run CLI plugins after a command. They only run on a
+	// terminal, which a task never is; turning them off keeps it that way.
+	dockerHooksSetting = "DOCKER_CLI_HOOKS=false"
 )
 
-// dockerClientPrefixes and dockerClientNames are the variables the Docker
-// client, its plugins, credential helpers and the Go runtime read. A task
-// value under one of them must never reach the client's own environment.
-var (
-	dockerClientPrefixes = []string{dockerEnvDockerPrefix, dockerEnvBuildKitPrefix, dockerEnvBuildxPrefix, dockerEnvComposePrefix, dockerEnvTelemetryPrefix, dockerEnvXDGPrefix, dockerEnvSSHPrefix, dockerEnvLinkerPrefix, dockerEnvDarwinLinkerPrefix}
-	dockerClientNames    = map[string]bool{"PATH": true, "HOME": true, "USERPROFILE": true, "TMPDIR": true, "TMP": true, "TEMP": true, "KUBECONFIG": true, dockerEnvCGIRequestMethod: true,
-		"GODEBUG": true, "GOMAXPROCS": true, "GOGC": true, "GOMEMLIMIT": true, "GOTRACEBACK": true}
-)
+// dockerClientHostNames are the host variables a Docker client that carries
+// task values is given, besides every DOCKER_* variable: what it needs to find
+// its configuration, reach its daemon (also over ssh) and trust its TLS peers.
+// The client sees nothing else from the host, so these names, DOCKER_* and the
+// Go runtime's own settings are all a task value could collide with there.
+var dockerClientHostNames = map[string]bool{
+	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "LANG": true, "LC_ALL": true, "TMPDIR": true,
+	"SSH_AUTH_SOCK": true, "XDG_RUNTIME_DIR": true, "XDG_CONFIG_HOME": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "ALL_PROXY": true,
+}
 
 // dockerEnvironment is a task's variables split over the two channels the
 // Docker client offers. The env-file keeps values out of the client's
@@ -119,7 +125,7 @@ func lastDockerPairs(env []string) ([]dockerVariable, error) {
 }
 
 func (r *DockerRuntime) validateDockerPair(name, value string) error {
-	if !dockerEnvPattern.MatchString(name) {
+	if !isDockerEnvName(name) {
 		return fmt.Errorf(dockerEnvNameErrorFormat, name)
 	}
 	if r.limits != nil && !safeMinerEnvironment(name) {
@@ -141,17 +147,60 @@ func isDockerEnvFileValue(value string) bool {
 	return len(value) <= dockerEnvFileValueBytes && !strings.ContainsAny(value, dockerEnvLineBreaks)
 }
 
+// isDockerClientVariable reports a name the Docker client process itself
+// reads: one dispat hands it from the host, or a Go runtime setting such as
+// GODEBUG, which never holds an underscore.
 func isDockerClientVariable(name string) bool {
 	upper := strings.ToUpper(name)
-	if dockerClientNames[upper] || strings.HasSuffix(upper, dockerEnvProxySuffix) {
+	if dockerClientHostNames[upper] || strings.HasPrefix(upper, dockerEnvDockerPrefix) {
 		return true
 	}
-	for _, prefix := range dockerClientPrefixes {
-		if strings.HasPrefix(upper, prefix) {
-			return true
+	return strings.HasPrefix(upper, dockerEnvGoRuntimePrefix) && !strings.Contains(upper, dockerEnvWordSeparator)
+}
+
+// dockerClientEnvironment is the whole environment of a Docker client that
+// carries task values: the host variables it needs, hooks off, and the task
+// pairs, which isDockerClientVariable keeps apart from the rest.
+func dockerClientEnvironment(host, task []string) []string {
+	env := make([]string, 0, len(task)+len(dockerClientHostNames)+1)
+	for _, pair := range host {
+		name, _, _ := strings.Cut(pair, dockerEnvSeparator)
+		if dockerClientHostNames[strings.ToUpper(name)] || strings.HasPrefix(name, dockerEnvDockerPrefix) {
+			env = append(env, pair)
 		}
 	}
-	return false
+	env = append(env, dockerHooksSetting)
+	return append(env, task...)
+}
+
+// checkDarwinArguments names the cause before macOS refuses an exec whose
+// arguments and environment together pass ARG_MAX.
+func checkDarwinArguments(args, env, task []string) error {
+	if dockerHostOS != darwinHostOS {
+		return nil
+	}
+	total := len(dockerCLI) + dockerEnvTerminatorBytes + darwinPointerBytes
+	for _, item := range append(append([]string{}, args...), env...) {
+		total += len(item) + dockerEnvTerminatorBytes + darwinPointerBytes
+	}
+	if total <= darwinArgumentBytes {
+		return nil
+	}
+	largest := ""
+	for _, pair := range task {
+		if len(pair) > len(largest) {
+			largest = pair
+		}
+	}
+	name, value, _ := strings.Cut(largest, dockerEnvSeparator)
+	return fmt.Errorf(dockerEnvTotalErrorFormat, total, darwinArgumentBytes, name, len(value))
+}
+
+// isDockerEnvName accepts what both Docker channels carry and a process
+// environment holds: the env-file only splits on '=' and skips '#' lines.
+func isDockerEnvName(name string) bool {
+	return name != "" && utf8.ValidString(name) && !strings.HasPrefix(name, dockerEnvFileComment) &&
+		!strings.ContainsAny(name, dockerEnvNameForbidden) && !strings.ContainsFunc(name, unicode.IsSpace)
 }
 
 func writeDockerEnvironmentFile(file io.Writer, pairs []dockerVariable) error {

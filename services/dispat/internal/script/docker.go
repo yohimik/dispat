@@ -47,6 +47,10 @@ const (
 	dockerMountError        = "Docker mount paths cannot contain commas, quotes or line breaks"
 	dockerWindowsHostError  = "a Docker image runtime mounts the checkout at its own path inside a Linux container, which a Windows path cannot be: run dispat in WSL or select runtime.type os"
 	windowsHostOS           = "windows"
+	dockerPullFlag          = "--pull"
+	dockerPullNever         = "never"
+	dockerImageIDFormat     = "{{.Id}}"
+	dockerPullErrorFormat   = "cannot pull Docker image %s: %v"
 	dockerWarning           = "Docker image uses a mutable tag, run dispat compute docker --write to pin it"
 	dockerRuntimeDebug      = "resolved Docker runtime"
 	dockerFinishedTrace     = "Docker command finished"
@@ -62,10 +66,21 @@ var dockerDigestPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 var dockerEnvPattern = regexp.MustCompile("^[A-Za-z_][A-Za-z_0-9]*$")
 var dockerTagPattern = regexp.MustCompile(`^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?$`)
 
+// IsDockerImageReference reports an image name with an optional tag and an
+// optional SHA-256 digest, the one form the configuration and the runtime
+// accept: a registry host must start with a letter or digit, so no
+// reference reaches Docker as something it could read as an option.
+func IsDockerImageReference(image string) bool {
+	name, digest, pinned := strings.Cut(image, dockerDigestDelimiter)
+	if pinned && !dockerDigestPattern.MatchString(digest) {
+		return false
+	}
+	return dockerTagPattern.MatchString(name) && !strings.Contains(name, "//")
+}
+
 // ValidateDockerPin checks the signed reference without contacting a registry.
 func ValidateDockerPin(image string) error {
-	name, digest, pinned := strings.Cut(image, dockerDigestDelimiter)
-	if !pinned || !dockerDigestPattern.MatchString(digest) || !dockerTagPattern.MatchString(name) || strings.Contains(name, "//") {
+	if !strings.Contains(image, dockerDigestDelimiter) || !IsDockerImageReference(image) {
 		return errors.New(dockerImageError)
 	}
 	return nil
@@ -80,7 +95,7 @@ func ResolveDockerImage(ctx context.Context, image string) (string, error) {
 		}
 		return image, nil
 	}
-	if !dockerTagPattern.MatchString(name) || strings.Contains(name, "//") {
+	if !IsDockerImageReference(name) {
 		return "", errors.New(dockerImageError)
 	}
 	ctx, cancel := context.WithTimeout(ctx, dockerMetadataTimeout)
@@ -185,16 +200,16 @@ func (r *DockerRuntime) prepare(ctx context.Context) error {
 type dockerProcess struct {
 	dir            string
 	stdout, stderr io.Writer
-	// env adds NAME=value pairs to the Docker client's own environment, the
-	// one channel that carries a value its env-file cannot.
+	// env replaces the Docker client's environment when it carries task
+	// values; nil inherits the host's.
 	env []string
 }
 
 func dockerRun(ctx context.Context, args []string, p dockerProcess) error {
 	cmd := exec.CommandContext(ctx, dockerCLI, args...)
 	cmd.Dir = p.dir
-	if len(p.env) > 0 {
-		cmd.Env = append(os.Environ(), p.env...)
+	if p.env != nil {
+		cmd.Env = p.env
 	}
 	cmd.Stdout = p.stdout
 	cmd.Stderr = p.stderr
@@ -288,7 +303,16 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 	for _, name := range environment.names {
 		args = append(args, "--env", name)
 	}
-	task.process.env = environment.client
+	if len(environment.client) > 0 {
+		// The client that carries task values gets a minimal environment and
+		// must not pull: a pull could start a credential helper, and every
+		// process the client starts inherits its environment.
+		if err := ensureDockerImage(ctx, dockerPullReference(r.image), task.process); err != nil {
+			return err
+		}
+		args = append(args, dockerPullFlag, dockerPullNever)
+		task.process.env = dockerClientEnvironment(os.Environ(), environment.client)
+	}
 	output := environment.output
 	if output != "" && !insideRoot(root, output) {
 		info, err := os.Lstat(output)
@@ -304,6 +328,9 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 	args = append(args, "--env", DockerImageEnv+"="+r.image, "--entrypoint", r.shell[0], dockerPullReference(r.image))
 	args = append(args, r.shell[1:]...)
 	args = append(args, command)
+	if err := checkDarwinArguments(args, task.process.env, environment.client); err != nil {
+		return err
+	}
 	err = dockerRun(ctx, args, task.process)
 	if ctx.Err() != nil || err != nil {
 		cleanupErr := removeDockerResource(ctx, []string{"rm", "--force", task.name})
@@ -313,6 +340,18 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 		return errors.Join(err, ctx.Err(), cleanupErr)
 	}
 	return err
+}
+
+// ensureDockerImage pulls a missing image with the host's own environment
+// and no task value, so a credential helper never sees one.
+func ensureDockerImage(ctx context.Context, image string, process dockerProcess) error {
+	if dockerRun(ctx, []string{"image", "inspect", "--format", dockerImageIDFormat, image}, dockerProcess{dir: process.dir}) == nil {
+		return nil
+	}
+	if err := dockerRun(ctx, []string{"pull", "--quiet", image}, dockerProcess{dir: process.dir, stderr: process.stderr}); err != nil {
+		return fmt.Errorf(dockerPullErrorFormat, image, err)
+	}
+	return nil
 }
 
 func removeDockerResource(ctx context.Context, args []string) error {

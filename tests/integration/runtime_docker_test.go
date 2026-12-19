@@ -24,16 +24,19 @@ func runtimeDockerFixture(t *testing.T) (*harness.Repo, []string) {
 	r.SeedPackage("packages", "app")
 	r.WriteFile("bin/docker", `#!/bin/sh
 set -eu
+CALLS=${CALLS:-$(cd "$(dirname "$0")/.." && pwd)/calls}
 printf '%s\n' "$*" >> "$CALLS"
 case "$1" in
  version) exit "${DAEMON_EXIT:-0}" ;;
  run)
-   if [ -n "${ENV_DUMP:-}" ]; then
+   ENV_DUMP=${DOCKER_TEST_ENV_DUMP:-}
+   if [ -n "$ENV_DUMP" ]; then
      mkdir -p "$ENV_DUMP"
+     if [ -r "/proc/$$/environ" ]; then tr '\000' '\n' < "/proc/$$/environ"; else env; fi > "$ENV_DUMP/.client-environment"
      for arg in "$@"; do
        case "${previous:-}" in
         --env-file) cat "$arg" >> "$ENV_DUMP/env-file" ;;
-        --env) case "$arg" in *=*) ;; *) eval "value=\${$arg-}"; printf '%s' "$value" > "$ENV_DUMP/$arg" ;; esac ;;
+        --env) case "$arg" in *=*) ;; *) awk -v name="$arg" 'BEGIN { printf "%s", ENVIRON[name] }' > "$ENV_DUMP/$arg" ;; esac ;;
        esac
        previous=$arg
      done
@@ -52,12 +55,15 @@ case "$1" in
     imagetools)
       if [ "$4" = --raw ]; then echo "$MANIFEST_INDEX"; else echo "$DIGEST"; fi
       ;;
-    inspect) test -e "$CALLS.builder" ;;
-    create) [ -z "${CREATE_EXIT:-}" ] || exit "$CREATE_EXIT"; touch "$CALLS.builder" ;;
-    build|rm) exit 0 ;;
+    inspect) test -e "$CALLS.builder" && { [ "$3" = --bootstrap ] || cat "$CALLS.builder"; } ;;
+    create) [ -z "${CREATE_EXIT:-}" ] || exit "$CREATE_EXIT"; printf 'Driver: docker-container\nDriver Options: %s\n' "$6" > "$CALLS.builder" ;;
+    rm) rm -f "$CALLS.builder" ;;
+    build) exit 0 ;;
     *) exit 83 ;;
    esac
    ;;
+ image|pull) exit 0 ;;
+ context) echo default ;;
  *) exit 81 ;;
 esac
 `)
@@ -66,9 +72,14 @@ esac
 		"PATH=" + r.Path("bin") + string(filepath.ListSeparator) + os.Getenv("PATH"),
 		"CALLS=" + r.Path("calls"),
 		"DIGEST=sha256:" + strings.Repeat("a", 64),
+		"DOCKER_HOST=",
 		"MANIFEST_INDEX=" + fmt.Sprintf(`{"schemaVersion":2,"manifests":[{"digest":"sha256:%s","platform":{"os":"linux","architecture":"%s"}}]}`, strings.Repeat("b", 64), runtime.GOARCH),
 	}
 }
+
+// defaultContextBuilderSuffix is the first 8 hexadecimal characters of the
+// SHA-256 of "default", the context the fake docker reports.
+const defaultContextBuilderSuffix = "-37a8eec1"
 
 func readDockerCalls(t *testing.T, r *harness.Repo) string {
 	t.Helper()
@@ -214,7 +225,7 @@ func TestExecDockerNestedRuntimeAndBuildx(t *testing.T) {
 		require.Equal(t, 0, compile.Code, compile.Stderr)
 	}
 	calls := readDockerCalls(t, r)
-	builder := "dispat-buildkit-" + strings.Repeat("a", 12)
+	builder := "dispat-buildkit-" + strings.Repeat("a", 12) + defaultContextBuilderSuffix
 	require.Equal(t, 1, strings.Count(calls, "buildx create --driver docker-container --driver-opt image=moby/buildkit@sha256:"+strings.Repeat("a", 64)+" --name "+builder))
 	require.Equal(t, 2, strings.Count(calls, "buildx build --builder "+builder))
 	require.Contains(t, calls, "--target output --output type=local,dest="+r.Path("artifacts"))
@@ -338,6 +349,9 @@ func readContainerEnvironment(t *testing.T, dump string) map[string]string {
 	entries, err := os.ReadDir(dump)
 	require.NoError(t, err)
 	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
 		data, err := os.ReadFile(filepath.Join(dump, entry.Name()))
 		require.NoError(t, err)
 		if entry.Name() != "env-file" {
@@ -358,7 +372,7 @@ func TestRunDockerCarriesMultilineReleaseNotesExactly(t *testing.T) {
 	r.WriteConfig(fmt.Sprintf(`{
   "runtime":{"type":"docker","image":"node:24@sha256:%s"},
   "scripts":{"verify":"true"},
-  "env":{"ODD_VALUE":%q,"PLAIN_VALUE":"single line ="},
+  "env":{"ODD_VALUE":%q,"PLAIN_VALUE":"single line =","my-var":"dashed\nname"},
   "spaces":{"libs":{"path":"packages"}}
  }`, strings.Repeat("a", 64), oddValue))
 	r.Commit("feat(api): add the first feature")
@@ -367,15 +381,27 @@ func TestRunDockerCarriesMultilineReleaseNotesExactly(t *testing.T) {
 	r.WriteFile("packages/api/fix.txt", "fix\n")
 	r.Commit("fix(api): repair the first feature")
 	dump := filepath.Join(t.TempDir(), "dump")
-	result := r.CommandEnv(append(env, "ENV_DUMP="+dump), "run", "verify", "--since", "all", "--package", "api")
+	result := r.CommandEnv(append(env, "DOCKER_TEST_ENV_DUMP="+dump, "AWS_SECRET_ACCESS_KEY=host-secret", "DOCKER_CONFIG="+r.Path("docker-config")), "run", "verify", "--since", "all", "--package", "api")
 	require.Equal(t, 0, result.Code, result.Stdout+result.Stderr)
 	container := readContainerEnvironment(t, dump)
+	client := readFileText(t, filepath.Join(dump, ".client-environment"))
+	if runtime.GOOS == "linux" {
+		// The shell of the fake drops a name it cannot hold, so the client's
+		// environment as exec delivered it is the evidence.
+		require.Contains(t, client, "my-var=dashed\nname")
+	}
+	require.Contains(t, readDockerCalls(t, r), "--env my-var ")
+	require.NotContains(t, client, "host-secret", "the client carrying task values gets no other host variable")
+	require.Contains(t, client, "DOCKER_CONFIG="+r.Path("docker-config"))
+	require.Contains(t, client, "DOCKER_CLI_HOOKS=false")
 	require.Equal(t, "add the second feature\nadd the first feature", container["DISPAT_FEATURES"])
 	require.Equal(t, "repair the first feature", container["DISPAT_FIXES"])
 	require.Equal(t, oddValue, container["ODD_VALUE"])
 	require.Equal(t, "single line =", container["PLAIN_VALUE"])
 	calls := readDockerCalls(t, r)
 	require.Contains(t, calls, "--env DISPAT_FEATURES ")
+	require.Contains(t, calls, "image inspect --format {{.Id}} node@sha256:")
+	require.Contains(t, calls, "--pull never")
 	require.NotContains(t, calls, "add the second feature")
 	require.NotContains(t, calls, "single line")
 
@@ -419,12 +445,12 @@ func TestRunDockerRefusesVariablesDockerCannotCarryAndPassesLongOnes(t *testing.
 	write(`"LONG_VALUE":"` + long + `"`)
 	r.Commit("feat(api,app): introduce packages")
 	dump := filepath.Join(t.TempDir(), "dump")
-	passed := r.CommandEnv(append(env, "ENV_DUMP="+dump), "run", "verify", "--since", "all", "--package", "api")
+	passed := r.CommandEnv(append(env, "DOCKER_TEST_ENV_DUMP="+dump), "run", "verify", "--since", "all", "--package", "api")
 	require.Equal(t, 0, passed.Code, passed.Stdout+passed.Stderr)
 	require.Equal(t, long, readContainerEnvironment(t, dump)["LONG_VALUE"])
 	require.Contains(t, readDockerCalls(t, r), "--env LONG_VALUE ")
 	for variables, message := range map[string]string{
-		`"BAD-NAME":"x"`: `BAD-NAME\" is not a portable environment name`,
+		`"BAD NAME":"x"`: `BAD NAME\" cannot reach a container`,
 		`"HUGE_VALUE":"` + strings.Repeat("h", 140000) + `"`: "HUGE_VALUE needs 140012 bytes, more than the 131072 bytes",
 	} {
 		write(variables)
@@ -455,7 +481,7 @@ func TestExecDockerBuildxTranslatesEveryBuildSetting(t *testing.T) {
 	calls := readDockerCalls(t, r)
 	api := r.Path("packages/api")
 	for _, argument := range []string{
-		"buildx build --builder dispat-buildkit-" + strings.Repeat("c", 12) + " --file " + api + "/build/Dockerfile --target export-api",
+		"buildx build --builder dispat-buildkit-" + strings.Repeat("c", 12) + defaultContextBuilderSuffix + " --file " + api + "/build/Dockerfile --target export-api",
 		"--platform linux/amd64,linux/arm64",
 		"--build-arg FROM_HOST --build-arg FROM_TASK=api --build-arg LITERAL=fixed",
 		"--build-context assets=" + api + "/assets",
@@ -490,7 +516,7 @@ func TestExecDockerBuildxTranslatesEveryBuildSetting(t *testing.T) {
 	require.NoError(t, os.Remove(r.Path("calls.builder")))
 	noBuilder := r.CommandEnv(append(env, "CREATE_EXIT=7"), bundle...)
 	require.Equal(t, 1, noBuilder.Code, "a builder that cannot be created is no exit status of the build")
-	require.Contains(t, noBuilder.Stdout+noBuilder.Stderr, "cannot create the shared Buildx builder dispat-buildkit-"+strings.Repeat("c", 12))
+	require.Contains(t, noBuilder.Stdout+noBuilder.Stderr, "cannot create the shared Buildx builder dispat-buildkit-"+strings.Repeat("c", 12)+defaultContextBuilderSuffix)
 	r.WriteConfig(strings.Replace(readFileText(t, r.Path("dispat.json")), `"bundle":"dispat:build"`, `"bundle":"echo not a build"`, 1))
 	wrong := r.CommandEnv(hostEnv, bundle...)
 	require.Equal(t, 1, wrong.Code)
