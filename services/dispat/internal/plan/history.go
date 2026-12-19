@@ -770,27 +770,35 @@ func (cp *computation) repositoryBoundary(pkg *model.Package, tag gitx.Tag, repo
 	if tag.Name == "" {
 		return "", nil
 	}
+	// What is left beyond the package's own history and an explicit tuple is
+	// the record layout's question: which revision of that repository this
+	// release already carried. Each layout proves it from what it records. The
+	// remedy is the same tuple either way, so the diagnostic is raised here
+	// rather than in each of them.
+	revision, remedy := cp.resolveTagBoundary(pkg, tag, repository, snapshots, ambiguous)
+	if revision == "" {
+		cp.err(CodeRepositoryBoundary, pkg.Name, "", remedy)
+		return "", errFatalPlan
+	}
+	return revision, nil
+}
+
+// resolveTagBoundary is the revision of a repository that a release tag of the
+// package carried, or "" with the remedy where nothing proves one.
+func (cp *computation) resolveTagBoundary(pkg *model.Package, tag gitx.Tag, repository string,
+	snapshots map[string]controlSnapshot, ambiguous map[string]bool) (string, string) {
 	if strings.EqualFold(pkg.Repository, repository) {
-		return historyKey(repository, tag.Commit), nil
+		return historyKey(repository, tag.Commit), ""
 	}
 	key := baselineKey{consumer: globx.Fold(pkg.Name), tag: tag.Name, repository: globx.Fold(repository)}
 	if revision := cp.baselines[key]; revision != "" {
 		cp.log.Trace().Str("consumer", pkg.Name).Str("releaseTag", tag.Name).
 			Str("repository", repository).Str("revision", rawHistoryKey(revision)).
 			Msg("plan: explicit repository baseline resolved")
-		return revision, nil
+		return revision, ""
 	}
-	// What is left is the record layout's question: which revision of that
-	// repository this release already carried. Each layout proves it from
-	// what it records. The remedy is the same tuple either way, so the
-	// diagnostic is raised here rather than in each of them.
-	revision, remedy := cp.evidenceFor().resolve(boundaryQuery{
+	return cp.evidenceFor().resolve(boundaryQuery{
 		pkg: pkg, tag: tag, repository: repository, snapshots: snapshots, ambiguous: ambiguous})
-	if revision == "" {
-		cp.err(CodeRepositoryBoundary, pkg.Name, "", remedy)
-		return "", errFatalPlan
-	}
-	return revision, nil
 }
 
 // evidenceFor answers which boundary evidence this computation reads. The

@@ -1400,11 +1400,14 @@ type computation struct {
 	stableTags          map[string]gitx.Tag
 	latestTags          map[string]gitx.Tag
 	controlSnapshots    map[string]controlSnapshot
-	controlAmbiguous    map[string]bool
-	commits             []*commitRec // newest first, deduplicated
-	byKey               map[string]*commitRec
-	parents             map[string][]string
-	linked              bool // whether parent pointers are available
+	// releaseTagBoundaries caches, per package, the revisions its release
+	// tags carried in each repository its windows cover (releaseTagCommits).
+	releaseTagBoundaries map[string][]string
+	controlAmbiguous     map[string]bool
+	commits              []*commitRec // newest first, deduplicated
+	byKey                map[string]*commitRec
+	parents              map[string][]string
+	linked               bool // whether parent pointers are available
 
 	cancels     []*cancelRec
 	cancelIndex *cancelIndex
@@ -1809,6 +1812,7 @@ func (cp *computation) releaseWorkspaceScratch() {
 	cp.stableTags = nil
 	cp.latestTags = nil
 	cp.controlSnapshots = nil
+	cp.releaseTagBoundaries = nil
 	cp.controlAmbiguous = nil
 	if cp.evidence != nil {
 		cp.evidence.drop()

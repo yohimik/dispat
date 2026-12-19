@@ -181,23 +181,45 @@ func (cp *computation) isShippedByATag(pkg, commitKey string, tagCommits []strin
 	return false
 }
 
-// releaseTagCommits lists the commits of every release tag of the package.
-// Across several histories they are its stable and published boundaries.
+// releaseTagCommits lists the commits of every release tag of the package,
+// the set of releases that can have shipped a unit (§13.4a shippedBy). One
+// history reads them as they are. Across several, each tag is read in every
+// repository the package's windows cover, at the revision of that repository
+// the release carried, exactly as the stable and published boundaries are; a
+// tag whose revision nothing proves there shipped nothing of that repository
+// that the plan can see, and is left out of it.
 func (cp *computation) releaseTagCommits(pkg string) []string {
-	var out []string
-	if len(cp.histories) > 0 {
-		for _, boundaries := range []map[string]map[string]string{cp.stableBoundaries, cp.publishedBoundaries} {
-			for _, boundary := range boundaries[pkg] {
-				out = append(out, boundary)
+	if len(cp.histories) == 0 {
+		var out []string
+		for _, tag := range cp.tags[pkg] {
+			if tag.Commit != "" {
+				out = append(out, tag.Commit)
 			}
 		}
 		return out
 	}
-	for _, tag := range cp.tags[pkg] {
-		if tag.Commit != "" {
-			out = append(out, tag.Commit)
+	if cached, ok := cp.releaseTagBoundaries[pkg]; ok {
+		return cached
+	}
+	p := cp.byName[pkg]
+	var out []string
+	if p != nil {
+		for _, tag := range cp.tags[pkg] {
+			if tag.Name == "" || tag.Commit == "" {
+				continue
+			}
+			for _, repository := range cp.relevantRepositories(pkg) {
+				revision, _ := cp.resolveTagBoundary(p, tag, repository, cp.controlSnapshots, cp.controlAmbiguous)
+				if revision != "" {
+					out = append(out, revision)
+				}
+			}
 		}
 	}
+	if cp.releaseTagBoundaries == nil {
+		cp.releaseTagBoundaries = make(map[string][]string)
+	}
+	cp.releaseTagBoundaries[pkg] = out
 	return out
 }
 
