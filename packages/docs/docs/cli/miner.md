@@ -32,7 +32,7 @@ which bonded mode is enabled.
 | `stake deposit <amount>` | Send S from the wallet into free stake. |
 | `stake request-withdraw <amount>` | Move free stake into unbonding. It can be withdrawn 21 days later; a later request restarts the delay for the whole amount unbonding. Locked stake and the juror bond are not free stake. |
 | `stake withdraw [recipient]` | Pay out matured unbonding stake and every credit the vault holds for the signer: juror fees, bounties and returned bonds. |
-| `stake status [wallet]` | Show free, locked and unbonding stake, credits, the juror bond, the part of it seats lock, the unbonding delay and when unbonding stake matures. |
+| `stake status [wallet]` | Show free, locked and unbonding stake, credits, the juror bond, the part of it seats lock, the releasing bond, the unbonding delay, when unbonding stake matures and when the releasing bond can be released. |
 
 Escrow credit and vault credit are separate: `withdraw` moves the first and `stake withdraw` the second.
 
@@ -40,9 +40,21 @@ Escrow credit and vault credit are separate: `withdraw` moves the first and `sta
 
 | Action | What it does |
 | --- | --- |
-| `juror bond <amount>` | Set the juror bond to this amount, moving the difference from or to free stake. A bond is at least 1.1 S, and never below what claimed seats lock. Jobs created from the next block on count it. |
-| `juror unbond` | Return the whole juror bond to free stake. |
-| `juror status [--reward <amount>]` | Show the bond, the tickets it buys at the seat lock of a job of this reward (2 S when not given), the open cases from the seeds of the last 4,096 blocks and the journaled votes, the seats held, and the turnout of past juries. |
+| `juror bond <amount>` | Set the juror bond to this amount. A bond is zero or at least 1.1 S. A rise takes back the releasing bond first, then free stake. A cut becomes releasing bond. Jobs created from the next block on count the new bond. |
+| `juror unbond` | Cut the whole juror bond: it becomes releasing bond. |
+| `juror release` | Return the releasing bond to free stake once its release time has passed, except what claimed seats still lock. |
+| `juror status [--reward <amount>]` | Show the bond, the tickets it buys at the seat lock of a job of this reward (2 S when not given), the open cases from the seeds of the last 4,096 blocks and the journaled votes, the seats held, the turnout of past juries, and the releasing bond with its release time. |
+
+A cut juror bond stops counting for new jobs at once, but seats of jobs created before the cut can still lock it for 15
+days and 6 hours. `juror bond` and `juror unbond` print the releasing amount and its `releaseAt`.
+
+## Verify the deployment
+
+`dispat miner verify-deployment` checks the configured marketplace against the contracts this build was made for and
+prints one line per check: the stake vault's, jury's, escrow's and reputation's links to the marketplace and to each
+other, the treasury, the jury's runtime code hash against the vault's pin, and the settlement library linked into the
+marketplace. It exits `1` when a check fails. The miner runs the same check before a stake deposit, a juror bond rise
+and taking a bonded job, and refuses them on a deployment that fails it.
 
 ## Juror pool
 
@@ -51,7 +63,9 @@ measures a job created now with this reward, 2 S when not given; with one it mea
 at its reward and without its client. It prints the seat lock, the dependable and other tickets, the creation and
 three-day-old blocks it read, the largest wallet's tickets, the wallets, and the seats past juries held and voted. It
 applies the [pool check](../marketplace/clients.md#the-pool-check) with `economics.allowShallowJuryPool`, prints the
-verdict, and exits `1` when the check refuses the pool.
+verdict, and exits `1` when the check refuses the pool. For a job not yet created it names the chain's `ShallowPool`
+gate first, 16 seat locks outside the client. It warns when one wallet holds so much that an appeal could not be
+seated.
 
 ## Bonded job steps
 
@@ -60,20 +74,20 @@ refuses, with the reason, a step the contract would refuse, so a refusal costs n
 
 | Action | What it does |
 | --- | --- |
-| `status` | Show the job, the paid digest, the challenge window's end, and the case's phase, round, seed block, seats, fee, verdict and deadlines, with the step that is due. |
-| `next` | Send whichever permissionless step is due now, as the duty loops do, or report that none is. |
-| `challenge` | Bond five juror fees against the paid digest inside the challenge window. |
+| `status` | Show the job, the paid digest, the challenge window's end, and the case's phase, round, seed block, seats, fee, verdict and deadlines, with the step that is due. Once the case is final it adds one line per jury seat with its round, juror, vote and outcome. |
+| `next` | Send whichever permissionless step is due now, as the duty loops do, or report that none is. A seed step is reported as `draw`, `reschedule` or `lapse`. |
+| `challenge [digest]` | Bond five juror fees against the paid digest, or a silenced job's digest, inside the challenge window. The digest is the one your own run produced. |
 | `escalate` | Send an open job whose revealed digests disagree to the jury. |
 | `finalize` | Pay an unchallenged result after its window. |
 | `expire` | End a job past its expiry. |
-| `draw` | Record the round's seed once its block exists, or schedule a new seed block past the 256-block horizon. |
+| `draw` | Record the round's seed once its block exists, schedule a new seed block past the 256-block horizon, or lapse the round when its day to record a seed has passed. |
 | `claim-seat` | Claim the signer's lowest tickets in the current round, at most the jury's size. |
-| `seat` | Seat the claimed jury after the claim window. |
+| `seat` | Seat the claimed jury after the claim window; a seated juror's first vote seats it too. |
 | `vote <digest>` or `vote no-inputs` | Commit a vote while the commit window is open. The salt is journaled first. |
 | `vote` | Reveal the journaled vote once the commit window has closed. |
 | `rule` | Rule a round after its reveal window. |
-| `appeal` | Bond eleven juror fees against the first ruling, within a day of it. A first-round juror cannot appeal. |
-| `close` | Make an unappealed first ruling final after the appeal day. |
+| `appeal` | Bond eleven juror fees against the first ruling, until one day after the first round's reveals ended. A first-round juror cannot appeal. |
+| `close` | Make an unappealed first ruling final after the appeal window. |
 | `resolve` | Pay out the final verdict. |
 
 A digest is 32 bytes of hex. A juror's duty loop votes with the digest of its own re-execution; vote by hand only to
@@ -84,5 +98,6 @@ A miner signer's bonds are limited per job to one challenge and one appeal.
 ## Exit status
 
 The command exits `0` when the action succeeded, and `1` with the reason when it was refused, the arguments were
-malformed, or the configuration lacks `miner.sonic`. A build in which bonded mode is not enabled refuses `stake`,
-`juror`, `pool` and `case` before reading the chain.
+malformed, or the configuration lacks `miner.sonic`. `verify-deployment` exits `1` when a check fails. A build in
+which bonded mode is not enabled refuses `stake`, `juror`, `pool`, `case` and `verify-deployment` before reading the
+chain.
