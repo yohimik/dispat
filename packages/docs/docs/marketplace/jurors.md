@@ -35,23 +35,30 @@ machine needs read access to public Git hosts and the image registry. The task i
 
 ## Bond stake
 
-Deposit native S into the stake vault, then move part of your free stake into a juror bond. A bond is zero or at least
-1.1 S, and it can never drop below what your claimed seats lock. A change moves stake between free and bonded at once.
+Check the marketplace with `dispat miner verify-deployment`, deposit native S into the stake vault, then move part of
+your free stake into a juror bond. A bond is zero or at least 1.1 S.
 
 ```sh
+dispat miner verify-deployment
 dispat miner stake deposit '110 S'
 dispat miner juror bond '110 S'
 dispat miner juror status --reward '100 S'
 ```
 
-`juror bond` sets the bond to the amount given; it does not add to it. `juror status` shows the tickets the bond buys
-for a job of that reward, your open cases and seats, and the turnout of past juries.
+`juror bond` sets the bond to the amount given; it does not add to it. A rise takes back any part of an earlier cut
+that is still releasing, then free stake. `juror status` shows the tickets the bond buys for a job of that reward,
+your open cases and seats, the turnout of past juries, and a releasing bond with its release time.
 
-Each job reads your bond as it stood before the block the job was created in, and never more than you bond now. A
-bond you add after a job exists gives you no tickets for it, and a bond you remove takes your tickets away. To take
-stake out, lower the bond or run `dispat miner juror unbond`, then `dispat miner stake request-withdraw <amount>`: the
-stake unbonds for 21 days, and `dispat miner stake withdraw` pays it out. Fees you earn are credited in the stake vault
-and paid out by the same `stake withdraw`, without waiting.
+Each job reads your bond as it stood before the block the job was created in. A bond you add after a job exists gives
+you no tickets for it. A cut, by a lower `juror bond` or by `dispat miner juror unbond`, does not return stake at once:
+the amount becomes a releasing bond. It stops counting for jobs created from the next block, but seats of jobs created
+before the cut can still lock it for 15 days and 6 hours, the longest a bonded job can run. After that,
+`dispat miner juror release` returns it to free stake, except what claimed seats still lock. Slashes take the
+releasing bond first.
+
+To take stake out: cut the bond, wait for the release time, run `dispat miner juror release`, then
+`dispat miner stake request-withdraw <amount>`. The stake unbonds for 21 days, and `dispat miner stake withdraw` pays it
+out. Fees you earn are credited in the stake vault and paid out by the same `stake withdraw`, without waiting.
 
 ## Tickets and seats
 
@@ -68,14 +75,15 @@ fee is 5 % of the job's reward and at least 0.1 S.
 A bond below a job's seat lock cannot sit on it. Seats follow bond however you split it across wallets, apart from the
 remainder each wallet loses to rounding.
 
-The duty loop checks for new cases every 30 seconds. While a round's one-hour claim window is open, it computes your
-ticket keys from the round's seed and claims your lowest ones, up to the number of seats, five or eleven. It scans at
+The duty loop checks for new cases every 30 seconds; on its first start it looks 4,096 blocks back. It records the seed
+of every case it holds a ticket for, seated or not, since a round whose seed nobody records within a day lapses. While
+a round's one-hour claim window is open, it computes your ticket keys from the round's seed and claims your lowest ones, up to the number of seats, five or eleven. It scans at
 most 4,096 of a wallet's tickets per round. Each claim locks one seat lock from the unlocked part of your bond. The
 lowest claimed keys in the whole pool sit; a lower claim by anyone evicts the highest seated one, and the evicted seat's
 lock is released. Missing a claim window costs nothing: you simply do not sit.
 
-You cannot claim a seat on a job whose client or challenger you are, or on which you reserved or held a miner slot. An
-appellant cannot sit on its own appeal.
+You cannot claim a seat on a job whose client or challenger you are, or on which you reserved or held a miner slot.
+Neither the appellant nor a juror of the first round can sit on the appeal.
 
 ## Re-execute and vote
 
@@ -86,11 +94,11 @@ Docker with the miner's limits and the job's timeout, and commits the digest of 
 digest too, and it differs from every success.
 
 It votes `NO_INPUTS` when no announced offer hashes to the recipe, or when re-execution keeps failing until ten
-minutes before the commit window closes. Under a challenge, `NO_INPUTS` counts with the paid digest. In a neutral
-escalation it agrees with the verdict, and against an escalation's majority it loses three fees.
+minutes before the commit window closes. Under a challenge, `NO_INPUTS` counts with the paid digest. It never earns a
+fee: it gets the lock back unless a majority voted a digest other than the paid one, and then loses three fees.
 
-The vote is committed during the commit window, which lasts the job's timeout plus one hour and at most 25 hours, and
-revealed during the following hour. The duty loop journals the vote and reveals it after a restart. A wallet with
+The vote is committed during the commit window, which starts when the claims end, lasts the job's timeout plus one
+hour and at most 25 hours, and revealed during the following hour. Your first commit seats the jury if nobody has. The duty loop journals the vote and reveals it after a restart. A wallet with
 several seats votes once for all of them.
 
 When the loop could not serve a seat, `dispat miner case claim-seat <jobId>` claims your tickets, `dispat miner case
@@ -100,19 +108,25 @@ journaled vote after the commit window.
 ## What a seat locks, and for how long
 
 A claimed seat locks eleven fees of your bond until the case is resolved: the claim hour, the commit window, the
-reveal hour, the appeal day, and when someone appeals, the appeal's own seed, claims, votes and reveals. For a job with a
-one-day timeout that is a little over three days. An evicted claim or an unseated round releases its lock
-at once.
+reveal hour, the appeal window up to one day after the reveals, and when someone appeals, the appeal's own seed, claims,
+votes and reveals. For a job with a one-day timeout that is about 2 days and 3 hours without an appeal and up to about 4
+days and 6 hours with one, until someone calls `resolve`. An evicted claim or an unseated round releases its lock at
+once.
+
+Seats of both rounds are settled by the deciding round, the appeal when it sat and otherwise the first round. A
+majority is a strict majority of its seats for one digest; `NO_INPUTS` never wins one.
 
 | Your seat | Outcome |
 | --- | --- |
-| Voted with the final verdict | Paid one fee; the lock returns |
-| `NO_INPUTS` under an upheld challenge, or any revealed vote in a neutral escalation | Paid one fee; the lock returns |
-| Voted the paid digest when the jury convicted it | Loses the whole lock, eleven fees |
-| Did not reveal, or voted against the final verdict in any other way | Loses three fees; the rest returns |
+| Voted the majority's digest | Paid one fee; the lock returns |
+| Revealed a digest when no majority formed | Paid one fee; the lock returns |
+| `NO_INPUTS`, with no majority for a digest other than the paid one | The lock returns, no fee |
+| Voted the paid digest when a majority voted another | Loses the whole lock, eleven fees |
+| Voted another losing digest, `NO_INPUTS` against a majority for another digest, or did not reveal | Loses three fees; the rest returns |
 
-A first-round seat is judged by the final verdict, so an appeal that reverses the first ruling can turn a paid vote
-into a slashed one. Fees are paid from the job's pot and never exceed what it holds.
+An appeal that reverses the first ruling can therefore turn a first-round seat's paid vote into a slashed one. Fees
+are paid from the job's pot and never exceed what it holds. `dispat miner case status <jobId>` prints every seat's
+outcome once the case is final, and the [seat table](./bonded-jobs.md#settlement-and-slashing) gives each case.
 
 ## Earnings against cost
 
@@ -121,7 +135,8 @@ must cover one re-execution: a task that costs more to run than its fee loses mo
 project's economics check found that challenges stay rare when miners are honest and clients sample, so income from
 fees is small and depends on how often others cheat or challenge.
 
-The capital cost is the bond, which unbonds for 21 days, and the seat locks while cases run. The risk is three fees per
+The capital cost is the bond, which stays lockable for 15 days and 6 hours after a cut and then unbonds for 21 days,
+and the seat locks while cases run. The risk is three fees per
 seat for each case you are seated on and miss, and eleven for confirming a wrong digest without re-executing.
 
 ## Turnout

@@ -38,13 +38,20 @@ each repository it accepts. `dispat miner` serves bonded jobs only when `miner.s
 those two start the duty loop that moves its bonded jobs to their end.
 
 Keep `dispat miner` running while any bonded job of yours is open. A job can stay open for its lifetime of up to seven
-days plus its challenge window, and a disputed one for up to two jury rounds and an appeal day after that.
+days plus its challenge window, and a disputed one for up to two jury rounds and an appeal day after that: at most 15
+days and 6 hours from its creation.
 
 ## Stake before you claim
 
+Check the marketplace first: `dispat miner verify-deployment` compares its wiring and code with the contracts this
+build was made for and exits `1` on a mismatch. A deposit, a juror bond rise and taking a bonded job are refused on a
+deployment that fails it.
+
 Deposit native S into the marketplace's stake vault. Committing to a bonded job locks `stakeMultiple` times the share
-your commitment rank can earn. Before it claims a job, the miner checks that its free stake covers the lock of the
-first rank, the largest one, and refuses the job otherwise. The contract refuses a commitment it cannot lock.
+your commitment rank can earn. The contract admits you to a bonded slot only when your free stake covers at least the
+lock of the last rank, and refuses a commitment it cannot lock. Before it claims a job, the miner checks that its free
+stake covers the lock of the first rank, the largest one, and before it commits, the lock of the rank it would take,
+since other jobs may have locked stake meanwhile. A three-miner job needs a stake multiple of at least 5.
 
 | Job | Rank shares | Locks at multiple 9 |
 | --- | --- | --- |
@@ -53,6 +60,7 @@ first rank, the largest one, and refuses the job otherwise. The contract refuses
 | 10 S, two miners | 3.575 S, 2.925 S | 32.175 S, 26.325 S |
 
 ```sh
+dispat miner verify-deployment
 dispat miner stake deposit '400 S'
 dispat miner stake status
 dispat miner pool --reward '100 S'
@@ -96,9 +104,10 @@ paid, so a client cannot keep work it then has refunded.
 
 ## Challenges and appeals
 
-When a challenge opens a case, the duty loop announces the job's offer on chain so jurors can re-execute it, and moves
-the case on like anyone may. When the first round of a challenge convicts the paid digest you committed, it appeals
-within the appeal day, bonding the eleven fees from your wallet. It does not appeal the ruling of an escalation. Without an appeal by the honest side, a cartel with a third of the claimed
+When a challenge opens a case, the duty loop announces the job's offer on chain so jurors can re-execute it, records
+the round's seed, and moves the case on like anyone may. When the first round of a challenge convicts the paid digest
+you committed, it appeals before the appeal window closes, one day after the first round's reveals, bonding the eleven
+fees from your wallet. It does not appeal the ruling of an escalation. Without an appeal by the honest side, a cartel with a third of the claimed
 tickets can make a false challenge pay; see [Risks and assumptions](./risks.md).
 
 The appeal bond comes back first from the pot when the appeal changes the verdict or cannot be seated. An appeal that
@@ -107,12 +116,18 @@ confirms the conviction pays its jurors from the bond.
 ## What silence costs
 
 A committed miner that does not reveal within its window triggers the silence rule. It pays one juror fee and its part
-of the shares the disclosing miners would have earned, at most its whole lock, and loses two reputation points. At 100 S
-a silent second miner pays 40.75 S, of which 35.75 S goes to the first miner if its digest stands and 5 S is burned.
+of the shares the disclosing miners would have earned, grossed up by the 35 % commission, at most its whole lock, and
+loses two reputation points. At 100 S a silent second miner pays 60 S: 35.75 S goes to the first miner and 19.25 S to
+the treasury if the first miner's digest stands, and 5 S is burned. `dispat marketplace estimate` prints each rank's
+lock and silent charge for a bonded project.
 
 That is cheaper than a conviction, which takes the whole lock (263.25 S for the second rank at 100 S), but it earns
 nothing. If you stayed silent and the digest the others disclosed differs from your own run's, the duty loop
-challenges it inside the window; a conviction returns your part of the shares and leaves you only the fee.
+challenges it inside the window; a conviction returns what you paid beyond the fee. Only a silent miner that had
+committed can challenge a silenced job; no other miner of the job can.
+
+When nobody revealed, or the revealed digests differ, a committed miner timed out after its window pays one fee,
+burned, and only when every slot of the job committed.
 
 A network failure that keeps you from revealing in time costs the same as staying silent on purpose.
 
