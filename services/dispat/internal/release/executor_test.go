@@ -36,6 +36,10 @@ type fakeRunner struct {
 	current map[string]int
 	maxCur  map[string]int
 	guard   func(dir, command string)
+	// recorded runs once the event is recorded, before the command's delay:
+	// a gate that orders another command after this one by the record
+	// signals from here, since guard runs before the record.
+	recorded func(dir, command string)
 }
 
 func (r *fakeRunner) Run(_ context.Context, dir, command string, env []string, _, _ io.Writer) error {
@@ -57,6 +61,9 @@ func (r *fakeRunner) Run(_ context.Context, dir, command string, env []string, _
 	}
 	shouldFail := r.fail[key]
 	r.mu.Unlock()
+	if r.recorded != nil {
+		r.recorded(dir, command)
+	}
 
 	if r.delay > 0 {
 		time.Sleep(r.delay)

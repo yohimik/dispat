@@ -51,10 +51,15 @@ func gateProviderPublishOnConsumerBuild(t *testing.T, runner *fakeRunner) {
 	t.Helper()
 	consumerBuilt := make(chan struct{})
 	var once sync.Once
+	// The consumer's build signals once it is recorded, so the provider's
+	// publish, which waits for it, is recorded after it.
+	runner.recorded = func(dir, command string) {
+		if command+" "+dir == "build b" {
+			once.Do(func() { close(consumerBuilt) })
+		}
+	}
 	runner.guard = func(dir, command string) {
 		switch command + " " + dir {
-		case "build b":
-			once.Do(func() { close(consumerBuilt) })
 		case "publish a":
 			select {
 			case <-consumerBuilt:
