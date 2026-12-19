@@ -222,3 +222,35 @@ func TestDeferredPickupsTakeBackWhatNoLongerClosesACycle(t *testing.T) {
 	assert.Equal(t, map[string][]string{"b": {"a"}}, p.DeferredPickups)
 	assert.ElementsMatch(t, []string{"b"}, updateNames(p.Releases["a"]))
 }
+
+// TestDeferredPickupsDoNotDependOnTheManifestOrder: `x` dev-depends on `y`
+// and `z`, which both dev-depend on `x`, all changed; one dependent with two
+// providers. The pickups given up are the same whichever order the edges are
+// listed in (674895d2): a cycle through one provider's wait never needs
+// another wait into the same dependent, so a dependent's providers are
+// independent of each other and the order only fixes the iteration.
+func TestDeferredPickupsDoNotDependOnTheManifestOrder(t *testing.T) {
+	deps := []model.Dependency{
+		{Consumer: "x", Provider: "y", Kind: model.KindDevDependencies},
+		{Consumer: "x", Provider: "z", Kind: model.KindDevDependencies},
+		{Consumer: "y", Provider: "x", Kind: model.KindDevDependencies},
+		{Consumer: "z", Provider: "x", Kind: model.KindDevDependencies},
+	}
+	var first map[string][]string
+	for _, order := range [][]int{{0, 1, 2, 3}, {1, 0, 3, 2}, {3, 2, 1, 0}} {
+		listed := make([]model.Dependency, 0, len(order))
+		for _, i := range order {
+			listed = append(listed, deps[i])
+		}
+		space := &model.Space{Name: "libs", AutoVersion: &model.AutoVersion{},
+			ProviderRelation: model.NewStageRelation(&models.StageRelation{Build: models.StageWaitNone})}
+		p := computeDeferralFixture(t, map[string]*model.Space{"x": space, "y": space, "z": space}, listed,
+			"feat(x): a", "feat(y): b", "feat(z): c")
+		if first == nil {
+			first = p.DeferredPickups
+			assert.Equal(t, map[string][]string{"x": {"y", "z"}}, first)
+			continue
+		}
+		assert.Equal(t, first, p.DeferredPickups, "order %v", order)
+	}
+}

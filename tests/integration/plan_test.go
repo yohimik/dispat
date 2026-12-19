@@ -1045,3 +1045,45 @@ func TestPlanCancelOutlivesAPrereleaseTag(t *testing.T) {
 	line = harness.GraphLine(r.StatusOK().Events, "core")
 	assert.Equal(t, "0.1.0-rc.1 -> 1.0.0-rc.0", line.Str("version"), "a genuine breaking change moves the train")
 }
+
+// TestPlanCancelledOnlyUnitLeavesItsPackageOut: in a release where another
+// package publishes, a package whose only unit was cancelled is not planned,
+// not built and not tagged, and its cancel, which discarded something, warns
+// nothing (§10.3).
+func TestPlanCancelledOnlyUnitLeavesItsPackageOut(t *testing.T) {
+	r := linkedRepo(t, "core", "util", markerBuild)
+	r.WriteFile("packages/core/a.txt", "x")
+	r.Commit("feat(core): kept")
+	r.WriteFile("packages/util/a.txt", "x")
+	r.Commit("feat(util): about to be cancelled")
+	r.CommitEmpty("cancel(util): not this one")
+
+	res := r.ReleaseOK()
+	assert.True(t, r.IsTagged("core@0.1.0"), "tags: %v", r.TagList())
+	assert.Zero(t, r.TagCount("util@"), "the cancelled package does not release; tags: %v", r.TagList())
+	assert.Equal(t, 1, buildRuns(r), "only core builds")
+	assert.False(t, harness.IsCodePresent(res.Events, "W170"), "the cancel discarded util's unit")
+}
+
+// TestPlanCancelOnATrainSaysWhatItKept: a cancel whose barrier covers the
+// unit beta.0 published and a pending one keeps the first, discards the
+// second and warns W171, so the partial cancel is not silent (§10.5).
+func TestPlanCancelOnATrainSaysWhatItKept(t *testing.T) {
+	r := singlePackageRepo(t, markerBuild)
+	r.WriteFile("packages/core/a.txt", "x")
+	r.Commit("feat(core)%beta: shipped by beta.0")
+	r.ReleaseOK()
+	require.True(t, r.IsTagged("core@0.1.0-beta.0"), "tags: %v", r.TagList())
+
+	r.WriteFile("packages/core/b.txt", "x")
+	r.Commit("feat(core)!: pending, about to be cancelled")
+	r.CommitEmpty("cancel(core): drop what is pending")
+	r.WriteFile("packages/core/c.txt", "x")
+	r.Commit("fix(core): after the barrier")
+
+	res := r.StatusOK()
+	assert.Equal(t, "0.1.0-beta.0 -> 0.1.0-beta.1", harness.GraphLine(res.Events, "core").Str("version"),
+		"the shipped feat still counts, the cancelled breaking change does not")
+	assert.True(t, harness.IsCodePresent(res.Events, "W171"), "the cancel says what it kept")
+	assert.False(t, harness.IsCodePresent(res.Events, "W170"))
+}
