@@ -28,6 +28,16 @@ printf '%s\n' "$*" >> "$CALLS"
 case "$1" in
  version) exit "${DAEMON_EXIT:-0}" ;;
  run)
+   if [ -n "${ENV_DUMP:-}" ]; then
+     mkdir -p "$ENV_DUMP"
+     for arg in "$@"; do
+       case "${previous:-}" in
+        --env-file) cat "$arg" >> "$ENV_DUMP/env-file" ;;
+        --env) case "$arg" in *=*) ;; *) eval "value=\${$arg-}"; printf '%s' "$value" > "$ENV_DUMP/$arg" ;; esac ;;
+       esac
+       previous=$arg
+     done
+   fi
    case "$*" in
     *write-report)
      while [ "$1" != --workdir ]; do shift; done
@@ -309,4 +319,65 @@ func TestStatusRuntimePreviewIsReadOnly(t *testing.T) {
 	require.NoFileExists(t, r.Path("calls"))
 	require.NoFileExists(t, r.Path("forbidden"))
 	require.Empty(t, r.Git("status", "--porcelain"))
+}
+
+// readContainerEnvironment rebuilds what the fake docker received for the
+// container: the env-file's NAME=value lines and every name-only --env value.
+func readContainerEnvironment(t *testing.T, dump string) map[string]string {
+	t.Helper()
+	values := map[string]string{}
+	entries, err := os.ReadDir(dump)
+	require.NoError(t, err)
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(dump, entry.Name()))
+		require.NoError(t, err)
+		if entry.Name() != "env-file" {
+			values[entry.Name()] = string(data)
+			continue
+		}
+		for _, line := range strings.Split(strings.TrimSuffix(string(data), "\n"), "\n") {
+			name, value, _ := strings.Cut(line, "=")
+			values[name] = value
+		}
+	}
+	return values
+}
+
+func TestRunDockerCarriesMultilineReleaseNotesExactly(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	const oddValue = " lead=a 'quoted' \"double\" #hash \\ tab\tcarriage\rline\nlast  "
+	r.WriteConfig(fmt.Sprintf(`{
+  "runtime":{"type":"docker","image":"node:24@sha256:%s"},
+  "scripts":{"verify":"true"},
+  "env":{"ODD_VALUE":%q,"PLAIN_VALUE":"single line ="},
+  "spaces":{"libs":{"path":"packages"}}
+ }`, strings.Repeat("a", 64), oddValue))
+	r.Commit("feat(api): add the first feature")
+	r.WriteFile("packages/api/second.txt", "second\n")
+	r.Commit("feat(api): add the second feature")
+	r.WriteFile("packages/api/fix.txt", "fix\n")
+	r.Commit("fix(api): repair the first feature")
+	dump := filepath.Join(t.TempDir(), "dump")
+	result := r.CommandEnv(append(env, "ENV_DUMP="+dump), "run", "verify", "--since", "all", "--package", "api")
+	require.Equal(t, 0, result.Code, result.Stdout+result.Stderr)
+	container := readContainerEnvironment(t, dump)
+	require.Equal(t, "add the second feature\nadd the first feature", container["DISPAT_FEATURES"])
+	require.Equal(t, "repair the first feature", container["DISPAT_FIXES"])
+	require.Equal(t, oddValue, container["ODD_VALUE"])
+	require.Equal(t, "single line =", container["PLAIN_VALUE"])
+	calls := readDockerCalls(t, r)
+	require.Contains(t, calls, "--env DISPAT_FEATURES ")
+	require.NotContains(t, calls, "add the second feature")
+	require.NotContains(t, calls, "single line")
+
+	r.WriteConfig(fmt.Sprintf(`{
+  "runtime":{"type":"docker","image":"node:24@sha256:%s"},
+  "scripts":{"verify":"true"},
+  "env":{"HTTPS_PROXY":"http://proxy.example\nsecond"},
+  "spaces":{"libs":{"path":"packages"}}
+ }`, strings.Repeat("a", 64)))
+	refused := r.CommandEnv(env, "run", "verify", "--since", "all", "--package", "api")
+	require.Equal(t, 1, refused.Code, refused.Stderr)
+	require.Contains(t, refused.Stdout+refused.Stderr, "HTTPS_PROXY")
+	require.Contains(t, refused.Stdout+refused.Stderr, "Docker client")
 }

@@ -38,8 +38,10 @@ func recordDocker(t *testing.T) (string, func() string) {
 	t.Setenv("ERROR_CODE", "0")
 	t.Setenv("FAIL_CLEANUP", "")
 	t.Setenv("BLOCK_TASK", "")
+	t.Setenv("DUMP_NAME", "")
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(`#!/bin/sh
 echo "$*" >>"$DOCKER_LOG"
+if test -n "${DUMP_NAME:-}"; then eval "printf '%s' \"\${$DUMP_NAME}\"" >"$DOCKER_LOG.value"; fi
 case "$1 $2" in
  "buildx imagetools") echo "$DIGEST";;
  "version --format") exit 0;;
@@ -186,7 +188,7 @@ func TestDockerMinerLimits(t *testing.T) {
 	for _, s := range []string{"--platform linux/" + runtime.GOARCH, "--network none", "--cap-drop ALL", "--read-only", "--pids-limit 30", "--cpus 1.25", "--memory 1073741824"} {
 		require.Contains(t, log, s)
 	}
-	require.ErrorContains(t, runner.Run(t.Context(), root, "test", []string{"SSH_AUTH_SOCK=/sock"}, nil, nil), "environment")
+	require.ErrorContains(t, runner.Run(t.Context(), root, "test", []string{"SSH_AUTH_SOCK=/sock"}, nil, nil), "credential-like variable SSH_AUTH_SOCK")
 	require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0700))
 	require.ErrorContains(t, create(imagePin).Validate(t.Context()), "Git or SSH")
 }
@@ -278,7 +280,14 @@ func TestDockerEnvironmentAndCacheNeverReachHostControls(t *testing.T) {
 	require.NotContains(t, calls(), "secret-token")
 	require.NotContains(t, calls(), "DOCKER_HOST=untrusted")
 	require.Contains(t, calls(), "--env-file")
-	require.Error(t, run.Run(t.Context(), root, "true", []string{"VALUE=first\nSECOND=second"}, nil, nil))
+	t.Setenv("DUMP_NAME", "VALUE")
+	require.NoError(t, run.Run(t.Context(), root, "true", []string{"VALUE=first\nSECOND=second"}, nil, nil))
+	require.Contains(t, calls(), "--env VALUE ")
+	require.NotContains(t, calls(), "SECOND=second")
+	value, err := os.ReadFile(os.Getenv("DOCKER_LOG") + ".value")
+	require.NoError(t, err)
+	require.Equal(t, "first\nSECOND=second", string(value))
+	require.ErrorContains(t, run.Run(t.Context(), root, "true", []string{"DOCKER_HOST=first\nsecond"}, nil, nil), "DOCKER_HOST")
 	t.Setenv("GITHUB_ACTIONS", "true")
 	for _, entry := range []string{"type=local,dest=../outside", "type=gha,scope=abc,url=https://untrusted.example", "type=registry,ref=server,token=secret", "type=registry,ref=x,insecure=true", "type=unknown"} {
 		build := models.RuntimeBuild{Image: imagePin, CacheTo: []string{entry}}
@@ -327,8 +336,7 @@ func TestDockerEnvironmentFileLifetime(t *testing.T) {
 	file, err := os.Open(os.DevNull)
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
-	_, err = r.environment(file, []string{"PROJECT_TOKEN=secret-token"})
-	require.ErrorIs(t, err, os.ErrClosed)
+	require.ErrorIs(t, writeDockerEnvironmentFile(file, []dockerVariable{{name: "PROJECT_TOKEN", value: "secret-token"}}), os.ErrClosed)
 }
 
 func TestBuildxExplicitHostInputsAndOptionalSecrets(t *testing.T) {
@@ -407,4 +415,63 @@ if [ "$4" = "--raw" ]; then echo "$RAW"; else echo "$CONFIG"; fi
 	_, err = output.Write(make([]byte, manifestInspectLimit+1))
 	require.Error(t, err)
 	require.Empty(t, output)
+}
+
+func TestDockerEnvironmentChannels(t *testing.T) {
+	runtime := NewDockerRuntime(t.TempDir(), models.Runtime{Image: imagePin}, nil, zerolog.Nop())
+	longValue := strings.Repeat("x", dockerEnvFileValueBytes)
+	largestValue := strings.Repeat("y", dockerEnvEntryBytes-len("LARGEST=")-dockerEnvTerminatorBytes)
+	env, err := runtime.environment([]string{
+		"PLAIN= lead 'quote' \"double\" $HOME #hash = tail  ",
+		"EMPTY=",
+		"NOTES=second\nfirst",
+		"OUTPUT_LINE=value\r",
+		"LONG=" + longValue,
+		"LONGER=" + longValue + "z",
+		"LARGEST=" + largestValue,
+		"DOCKER_HOST=tcp://single-line",
+		"REPEATED=first\nsecond",
+		"REPEATED=last",
+		DockerImageEnv + "=" + imagePin,
+		dockerOutputEnv + "=/tmp/dispat-output-1",
+	})
+	require.NoError(t, err)
+	require.Equal(t, []dockerVariable{
+		{name: "PLAIN", value: " lead 'quote' \"double\" $HOME #hash = tail  "},
+		{name: "EMPTY"},
+		{name: "LONG", value: longValue},
+		{name: "DOCKER_HOST", value: "tcp://single-line"},
+		{name: "REPEATED", value: "last"},
+		{name: dockerOutputEnv, value: "/tmp/dispat-output-1"},
+	}, env.file)
+	require.Equal(t, []string{"NOTES", "OUTPUT_LINE", "LONGER", "LARGEST"}, env.names)
+	require.Equal(t, []string{"NOTES=second\nfirst", "OUTPUT_LINE=value\r", "LONGER=" + longValue + "z", "LARGEST=" + largestValue}, env.client)
+	require.Equal(t, "/tmp/dispat-output-1", env.output)
+	var file bytes.Buffer
+	require.NoError(t, writeDockerEnvironmentFile(&file, env.file[:2]))
+	require.Equal(t, "PLAIN= lead 'quote' \"double\" $HOME #hash = tail  \nEMPTY=\n", file.String())
+
+	for pair, message := range map[string]string{
+		"NO_SEPARATOR":                  "NO_SEPARATOR",
+		"BAD-NAME=x":                    "BAD-NAME",
+		"1NAME=x":                       "1NAME",
+		"NUL=a\x00b":                    "NUL contains a NUL",
+		"LATIN=caf\xe9":                 "LATIN is not valid UTF-8",
+		"LARGEST=" + largestValue + "y": "LARGEST needs 131073 bytes",
+		"DOCKER_CONFIG=a\nb":            "reads DOCKER_CONFIG",
+		"https_proxy=a\nb":              "reads https_proxy",
+		"PATH=" + longValue + "z":       "reads PATH",
+		"GODEBUG=a\rb":                  "reads GODEBUG",
+		"SSH_AUTH_SOCK=a\nb":            "reads SSH_AUTH_SOCK",
+		"BUILDKIT_PROGRESS=a\nb":        "reads BUILDKIT_PROGRESS",
+		"XDG_CONFIG_HOME=a\nb":          "reads XDG_CONFIG_HOME",
+	} {
+		_, err := runtime.environment([]string{pair})
+		require.ErrorContains(t, err, message)
+	}
+	require.False(t, isDockerClientVariable("GOOGLE_PROJECT"))
+	require.False(t, isDockerClientVariable("DISPAT_FEATURES"))
+	miner := NewMinerDockerRuntime(t.TempDir(), models.Runtime{Image: imagePin}, nil, zerolog.Nop(), MinerLimits{CPUPercent: 100, MemoryBytes: 1, PIDs: 1})
+	_, err = miner.environment([]string{"CLOUD_PRIVATE_KEY=a"})
+	require.ErrorContains(t, err, "credential-like variable CLOUD_PRIVATE_KEY")
 }

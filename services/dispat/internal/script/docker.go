@@ -41,7 +41,6 @@ const (
 	dockerImageError        = "invalid Docker image reference"
 	dockerDigestError       = "registry did not return a valid Docker manifest SHA-256 digest"
 	dockerInspectError      = "cannot resolve Docker image manifest: %w"
-	dockerEnvError          = "invalid Docker environment name or multiline value"
 	dockerOutputError       = "DISPAT_OUTPUT must name a regular Dispat output file"
 	dockerPathError         = "Docker runtime path must stay inside the repository root"
 	dockerMountError        = "Docker mount paths cannot contain commas, quotes or line breaks"
@@ -54,8 +53,8 @@ const (
 )
 
 var dockerDigestPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
-var dockerTagPattern = regexp.MustCompile(`^(?:[a-zA-Z0-9.-]+:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?$`)
 var dockerEnvPattern = regexp.MustCompile("^[A-Za-z_][A-Za-z_0-9]*$")
+var dockerTagPattern = regexp.MustCompile(`^(?:[a-zA-Z0-9.-]+:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?$`)
 
 // ValidateDockerPin checks the signed reference without contacting a registry.
 func ValidateDockerPin(image string) error {
@@ -170,11 +169,17 @@ func (r *DockerRuntime) prepare(ctx context.Context) error {
 type dockerProcess struct {
 	dir            string
 	stdout, stderr io.Writer
+	// env adds NAME=value pairs to the Docker client's own environment, the
+	// one channel that carries a value its env-file cannot.
+	env []string
 }
 
 func dockerRun(ctx context.Context, args []string, p dockerProcess) error {
 	cmd := exec.CommandContext(ctx, dockerCLI, args...)
 	cmd.Dir = p.dir
+	if len(p.env) > 0 {
+		cmd.Env = append(os.Environ(), p.env...)
+	}
 	cmd.Stdout = p.stdout
 	cmd.Stderr = p.stderr
 	cmd.WaitDelay = dockerWaitDelay
@@ -244,8 +249,10 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 	if uid := os.Getuid(); uid >= 0 {
 		args = append(args, "--user", fmt.Sprintf("%d:%d", uid, os.Getgid()))
 	}
-	// The Docker client receives its own trusted host environment. Task values
-	// must neither control that client nor appear in its process arguments.
+	environment, err := r.environment(task.env)
+	if err != nil {
+		return err
+	}
 	file, err := os.CreateTemp("", "dispat-docker-env-*")
 	if err != nil {
 		return err
@@ -255,11 +262,15 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 			result = errors.Join(result, err)
 		}
 	}()
-	output, writeErr := r.environment(file, task.env)
-	if err := errors.Join(writeErr, file.Close()); err != nil {
+	if err := errors.Join(writeDockerEnvironmentFile(file, environment.file), file.Close()); err != nil {
 		return err
 	}
 	args = append(args, "--env-file", file.Name())
+	for _, name := range environment.names {
+		args = append(args, "--env", name)
+	}
+	task.process.env = environment.client
+	output := environment.output
 	if output != "" && !insideRoot(root, output) {
 		info, err := os.Lstat(output)
 		if err != nil || !info.Mode().IsRegular() || !strings.HasPrefix(filepath.Base(output), "dispat-output-") || filepath.Clean(filepath.Dir(output)) != filepath.Clean(os.TempDir()) {
@@ -283,28 +294,6 @@ func (r *DockerRuntime) container(ctx context.Context, task dockerTask, command 
 		return errors.Join(err, ctx.Err(), cleanupErr)
 	}
 	return err
-}
-
-func (r *DockerRuntime) environment(file io.Writer, env []string) (string, error) {
-	var output string
-	for _, pair := range env {
-		key, value, ok := strings.Cut(pair, "=")
-		if !ok || !dockerEnvPattern.MatchString(key) || strings.ContainsAny(value, "\x00\r\n") {
-			return "", errors.New(dockerEnvError)
-		}
-		if r.limits != nil && !safeMinerEnvironment(key) {
-			return "", errors.New(dockerEnvError)
-		}
-		if key == dockerOutputEnv {
-			output = value
-		}
-		if key != DockerImageEnv {
-			if _, err := fmt.Fprintln(file, pair); err != nil {
-				return "", err
-			}
-		}
-	}
-	return output, nil
 }
 
 func removeDockerResource(ctx context.Context, args []string) error {

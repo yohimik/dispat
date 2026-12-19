@@ -53,9 +53,13 @@ Docker needs access to the repository directory and to the temporary output file
 [script outputs](./scripts.md).
 
 Declare the environment your command needs. Docker commands receive the values dispat passes to the
-runner. The host's entire environment stays outside the container. Use single-line values for Docker's
-environment file. An ordinary local Docker job can read and write the mounted checkout. Run only trusted
-scripts against that checkout.
+runner, byte for byte, including multi-line values such as `DISPAT_FEATURES`. The host's entire
+environment stays outside the container. Dispat writes single-line values to a temporary Docker
+environment file. A value with a line break or more than 32 KiB reaches the container through the Docker
+client's own environment, so dispat refuses such a value for a variable the client reads itself, such as
+`DOCKER_HOST`, `HTTPS_PROXY` or `PATH`. Docker cannot carry a NUL byte, text that is not valid UTF-8 or
+an entry longer than 128 KiB, and dispat names the variable when it refuses one. An ordinary local
+Docker job can read and write the mounted checkout. Run only trusted scripts against that checkout.
 
 ## Selecting the host
 
