@@ -44,6 +44,10 @@ var (
 	JuryAddress       = common.HexToAddress("0x00000000000000000000000000000000000a0003")
 	EscrowAddress     = common.HexToAddress("0x00000000000000000000000000000000000a0004")
 	ReputationAddress = common.HexToAddress("0x00000000000000000000000000000000000a0005")
+	// SettlementAddress is the linked DispatBondedSettlement library.
+	SettlementAddress = common.HexToAddress("0x00000000000000000000000000000000000a0006")
+	// TreasuryAddress receives the escrow's commission.
+	TreasuryAddress = common.HexToAddress("0x00000000000000000000000000000000000a0007")
 )
 
 // Node is the loopback chain. Its clock is the wall clock: tests move a job or a case through time with Rewind,
@@ -63,7 +67,12 @@ type Node struct {
 	sent  []Sent
 	jobs  map[common.Hash]*Job
 	vault vault
-	cases map[common.Hash]*juryCase
+	// escrowCredits are DispatEscrow.credits: payouts, refunds and the treasury's commission.
+	escrowCredits map[common.Address]*big.Int
+	// wiring holds the addresses each contract reports for the others; codes the runtime code of each address.
+	wiring map[string]common.Address
+	codes  map[common.Address][]byte
+	cases  map[common.Hash]*juryCase
 	// failing names a "contract.method" every estimate of which reverts, to test a refused transaction.
 	failing string
 }
@@ -79,7 +88,7 @@ type Sent struct {
 func New() *Node {
 	n := &Node{contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
 		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, cases: map[common.Hash]*juryCase{}, vault: newVault(),
-		times: map[uint64]uint64{}}
+		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes()}
 	for block := range n.head + 1 {
 		n.times[block] = n.now() - (n.head - block)
 	}
@@ -203,7 +212,16 @@ func (n *Node) Rewind(seconds uint64) {
 		back(&job.DisclosedAt)
 		back(&job.Spec.ExpiresAt)
 	}
+	for _, job := range n.jobs {
+		back(&job.ClosedAt)
+		for _, a := range job.Assignments {
+			back(&a.Deadline)
+		}
+	}
 	for _, account := range n.vault.unbondingAt {
+		back(account)
+	}
+	for _, account := range n.vault.releaseAt {
 		back(account)
 	}
 	for _, c := range n.cases {
@@ -212,6 +230,7 @@ func (n *Node) Rewind(seconds uint64) {
 			if r == nil {
 				continue
 			}
+			back(&r.SeedDeadline)
 			back(&r.ClaimEnd)
 			back(&r.CommitEnd)
 			back(&r.RevealEnd)
@@ -223,7 +242,10 @@ func reverted(reason string) error { return fmt.Errorf(revertedFormat, reason) }
 
 // emit appends a log of the event at the current head; indexed arguments become topics.
 func (n *Node) emit(address common.Address, name string, values ...any) {
-	event := n.contract[address].Events[name]
+	event, isDeclared := n.contract[address].Events[name]
+	if !isDeclared {
+		return
+	}
 	topics := []common.Hash{event.ID}
 	var data []any
 	for i, input := range event.Inputs {
@@ -355,7 +377,14 @@ func (s *ethService) BlockNumber() hexutil.Uint64 { return hexutil.Uint64(s.n.He
 
 func (s *ethService) GasPrice() *hexutil.Big { return (*hexutil.Big)(big.NewInt(gasPriceWei)) }
 
-func (s *ethService) GetCode(common.Address, string) hexutil.Bytes { return []byte{1} }
+func (s *ethService) GetCode(address common.Address, _ string) hexutil.Bytes {
+	s.n.mu.Lock()
+	defer s.n.mu.Unlock()
+	if code, isKnown := s.n.codes[address]; isKnown {
+		return code
+	}
+	return []byte{1}
+}
 
 func (s *ethService) GetTransactionCount(account common.Address, _ string) hexutil.Uint64 {
 	s.n.mu.Lock()

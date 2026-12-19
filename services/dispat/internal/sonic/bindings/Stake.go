@@ -28,7 +28,7 @@ var (
 
 // StakeMetaData contains all meta data concerning the Stake contract.
 var StakeMetaData = bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"JUROR_RELEASE_SECONDS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"MINIMUM_JUROR_BOND\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UNBONDING_SECONDS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"bondBefore\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"blockNumber\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"credits\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"deposit\",\"inputs\":[],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"free\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"jurorBond\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"lockableBond\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"locked\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"releaseAt\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"releaseJurorBond\",\"inputs\":[],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"releasingBond\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"requestWithdraw\",\"inputs\":[{\"name\":\"amount\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"seatLocked\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"setJurorBond\",\"inputs\":[{\"name\":\"bond\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"totalBonded\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"totalBondedBefore\",\"inputs\":[{\"name\":\"blockNumber\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"unbonding\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"unbondingAt\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"withdraw\",\"inputs\":[{\"name\":\"recipient\",\"type\":\"address\",\"internalType\":\"addresspayable\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"event\",\"name\":\"JurorBonded\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"bond\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false}]",
+	ABI: "[{\"type\":\"function\",\"name\":\"JUROR_RELEASE_SECONDS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JURY_CODE_HASH\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"MINIMUM_JUROR_BOND\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"UNBONDING_SECONDS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"bondBefore\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"blockNumber\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"credits\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"deposit\",\"inputs\":[],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"free\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"jurorBond\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"jury\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"lockableBond\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"locked\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"marketplace\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"releaseAt\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"releaseJurorBond\",\"inputs\":[],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"releasingBond\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"requestWithdraw\",\"inputs\":[{\"name\":\"amount\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"seatLocked\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"setJurorBond\",\"inputs\":[{\"name\":\"bond\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"totalBonded\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"totalBondedBefore\",\"inputs\":[{\"name\":\"blockNumber\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"totalReleasing\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"unbonding\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"unbondingAt\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"withdraw\",\"inputs\":[{\"name\":\"recipient\",\"type\":\"address\",\"internalType\":\"addresspayable\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"event\",\"name\":\"JurorBondReleased\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"amount\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"JurorBondReleasing\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"releasing\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"releaseAt\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"JurorBonded\",\"inputs\":[{\"name\":\"account\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"bond\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"}],\"anonymous\":false}]",
 	ID:  "Stake",
 }
 
@@ -84,6 +84,41 @@ func (stake *Stake) UnpackJURORRELEASESECONDS(data []byte) (uint64, error) {
 		return *new(uint64), err
 	}
 	out0 := *abi.ConvertType(out[0], new(uint64)).(*uint64)
+	return out0, nil
+}
+
+// PackJURYCODEHASH is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x5950aa95.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function JURY_CODE_HASH() view returns(bytes32)
+func (stake *Stake) PackJURYCODEHASH() []byte {
+	enc, err := stake.abi.Pack("JURY_CODE_HASH")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackJURYCODEHASH is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x5950aa95.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function JURY_CODE_HASH() view returns(bytes32)
+func (stake *Stake) TryPackJURYCODEHASH() ([]byte, error) {
+	return stake.abi.Pack("JURY_CODE_HASH")
+}
+
+// UnpackJURYCODEHASH is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x5950aa95.
+//
+// Solidity: function JURY_CODE_HASH() view returns(bytes32)
+func (stake *Stake) UnpackJURYCODEHASH(data []byte) ([32]byte, error) {
+	out, err := stake.abi.Unpack("JURY_CODE_HASH", data)
+	if err != nil {
+		return *new([32]byte), err
+	}
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
 	return out0, nil
 }
 
@@ -319,6 +354,41 @@ func (stake *Stake) UnpackJurorBond(data []byte) (*big.Int, error) {
 	return out0, nil
 }
 
+// PackJury is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x09fd3f6e.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function jury() view returns(address)
+func (stake *Stake) PackJury() []byte {
+	enc, err := stake.abi.Pack("jury")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackJury is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x09fd3f6e.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function jury() view returns(address)
+func (stake *Stake) TryPackJury() ([]byte, error) {
+	return stake.abi.Pack("jury")
+}
+
+// UnpackJury is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x09fd3f6e.
+//
+// Solidity: function jury() view returns(address)
+func (stake *Stake) UnpackJury(data []byte) (common.Address, error) {
+	out, err := stake.abi.Unpack("jury", data)
+	if err != nil {
+		return *new(common.Address), err
+	}
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
+	return out0, nil
+}
+
 // PackLockableBond is the Go binding used to pack the parameters required for calling
 // the contract method with ID 0x5011667f.  This method will panic if any
 // invalid/nil inputs are passed.
@@ -386,6 +456,41 @@ func (stake *Stake) UnpackLocked(data []byte) (*big.Int, error) {
 		return new(big.Int), err
 	}
 	out0 := abi.ConvertType(out[0], new(big.Int)).(*big.Int)
+	return out0, nil
+}
+
+// PackMarketplace is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xabc8c7af.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function marketplace() view returns(address)
+func (stake *Stake) PackMarketplace() []byte {
+	enc, err := stake.abi.Pack("marketplace")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackMarketplace is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xabc8c7af.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function marketplace() view returns(address)
+func (stake *Stake) TryPackMarketplace() ([]byte, error) {
+	return stake.abi.Pack("marketplace")
+}
+
+// UnpackMarketplace is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xabc8c7af.
+//
+// Solidity: function marketplace() view returns(address)
+func (stake *Stake) UnpackMarketplace(data []byte) (common.Address, error) {
+	out, err := stake.abi.Unpack("marketplace", data)
+	if err != nil {
+		return *new(common.Address), err
+	}
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
 	return out0, nil
 }
 
@@ -630,6 +735,41 @@ func (stake *Stake) UnpackTotalBondedBefore(data []byte) (*big.Int, error) {
 	return out0, nil
 }
 
+// PackTotalReleasing is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x57919157.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function totalReleasing() view returns(uint256)
+func (stake *Stake) PackTotalReleasing() []byte {
+	enc, err := stake.abi.Pack("totalReleasing")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackTotalReleasing is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x57919157.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function totalReleasing() view returns(uint256)
+func (stake *Stake) TryPackTotalReleasing() ([]byte, error) {
+	return stake.abi.Pack("totalReleasing")
+}
+
+// UnpackTotalReleasing is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x57919157.
+//
+// Solidity: function totalReleasing() view returns(uint256)
+func (stake *Stake) UnpackTotalReleasing(data []byte) (*big.Int, error) {
+	out, err := stake.abi.Unpack("totalReleasing", data)
+	if err != nil {
+		return new(big.Int), err
+	}
+	out0 := abi.ConvertType(out[0], new(big.Int)).(*big.Int)
+	return out0, nil
+}
+
 // PackUnbonding is the Go binding used to pack the parameters required for calling
 // the contract method with ID 0xced4cd2e.  This method will panic if any
 // invalid/nil inputs are passed.
@@ -720,6 +860,91 @@ func (stake *Stake) PackWithdraw(recipient common.Address) []byte {
 // Solidity: function withdraw(address recipient) returns()
 func (stake *Stake) TryPackWithdraw(recipient common.Address) ([]byte, error) {
 	return stake.abi.Pack("withdraw", recipient)
+}
+
+// StakeJurorBondReleased represents a JurorBondReleased event raised by the Stake contract.
+type StakeJurorBondReleased struct {
+	Account common.Address
+	Amount  *big.Int
+	Raw     *types.Log // Blockchain specific contextual infos
+}
+
+const StakeJurorBondReleasedEventName = "JurorBondReleased"
+
+// ContractEventName returns the user-defined event name.
+func (StakeJurorBondReleased) ContractEventName() string {
+	return StakeJurorBondReleasedEventName
+}
+
+// UnpackJurorBondReleasedEvent is the Go binding that unpacks the event data emitted
+// by contract.
+//
+// Solidity: event JurorBondReleased(address indexed account, uint256 amount)
+func (stake *Stake) UnpackJurorBondReleasedEvent(log *types.Log) (*StakeJurorBondReleased, error) {
+	event := "JurorBondReleased"
+	if len(log.Topics) == 0 || log.Topics[0] != stake.abi.Events[event].ID {
+		return nil, errors.New("event signature mismatch")
+	}
+	out := new(StakeJurorBondReleased)
+	if len(log.Data) > 0 {
+		if err := stake.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
+			return nil, err
+		}
+	}
+	var indexed abi.Arguments
+	for _, arg := range stake.abi.Events[event].Inputs {
+		if arg.Indexed {
+			indexed = append(indexed, arg)
+		}
+	}
+	if err := abi.ParseTopics(out, indexed, log.Topics[1:]); err != nil {
+		return nil, err
+	}
+	out.Raw = log
+	return out, nil
+}
+
+// StakeJurorBondReleasing represents a JurorBondReleasing event raised by the Stake contract.
+type StakeJurorBondReleasing struct {
+	Account   common.Address
+	Releasing *big.Int
+	ReleaseAt uint64
+	Raw       *types.Log // Blockchain specific contextual infos
+}
+
+const StakeJurorBondReleasingEventName = "JurorBondReleasing"
+
+// ContractEventName returns the user-defined event name.
+func (StakeJurorBondReleasing) ContractEventName() string {
+	return StakeJurorBondReleasingEventName
+}
+
+// UnpackJurorBondReleasingEvent is the Go binding that unpacks the event data emitted
+// by contract.
+//
+// Solidity: event JurorBondReleasing(address indexed account, uint256 releasing, uint64 releaseAt)
+func (stake *Stake) UnpackJurorBondReleasingEvent(log *types.Log) (*StakeJurorBondReleasing, error) {
+	event := "JurorBondReleasing"
+	if len(log.Topics) == 0 || log.Topics[0] != stake.abi.Events[event].ID {
+		return nil, errors.New("event signature mismatch")
+	}
+	out := new(StakeJurorBondReleasing)
+	if len(log.Data) > 0 {
+		if err := stake.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
+			return nil, err
+		}
+	}
+	var indexed abi.Arguments
+	for _, arg := range stake.abi.Events[event].Inputs {
+		if arg.Indexed {
+			indexed = append(indexed, arg)
+		}
+	}
+	if err := abi.ParseTopics(out, indexed, log.Topics[1:]); err != nil {
+		return nil, err
+	}
+	out.Raw = log
+	return out, nil
 }
 
 // StakeJurorBonded represents a JurorBonded event raised by the Stake contract.

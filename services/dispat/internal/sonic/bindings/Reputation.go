@@ -36,7 +36,7 @@ type ReputationHistoryStats struct {
 
 // ReputationMetaData contains all meta data concerning the Reputation contract.
 var ReputationMetaData = bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"clientActivity\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"fundedJobs\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"cancelledJobs\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"disputes\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"clientHistory\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structReputationHistory.Stats\",\"components\":[{\"name\":\"completedTasks\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"timedOutAssignments\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"distinctPeers\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"score\",\"type\":\"uint8\",\"internalType\":\"uint8\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"clientScore\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"minerHistory\",\"inputs\":[{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structReputationHistory.Stats\",\"components\":[{\"name\":\"completedTasks\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"timedOutAssignments\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"distinctPeers\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"score\",\"type\":\"uint8\",\"internalType\":\"uint8\"}]}],\"stateMutability\":\"view\"}]",
+	ABI: "[{\"type\":\"function\",\"name\":\"clientActivity\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"fundedJobs\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"cancelledJobs\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"disputes\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"clientHistory\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structReputationHistory.Stats\",\"components\":[{\"name\":\"completedTasks\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"timedOutAssignments\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"distinctPeers\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"score\",\"type\":\"uint8\",\"internalType\":\"uint8\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"clientScore\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"marketplace\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"minerHistory\",\"inputs\":[{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structReputationHistory.Stats\",\"components\":[{\"name\":\"completedTasks\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"timedOutAssignments\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"distinctPeers\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"score\",\"type\":\"uint8\",\"internalType\":\"uint8\"}]}],\"stateMutability\":\"view\"}]",
 	ID:  "Reputation",
 }
 
@@ -173,6 +173,41 @@ func (reputation *Reputation) UnpackClientScore(data []byte) (uint8, error) {
 		return *new(uint8), err
 	}
 	out0 := *abi.ConvertType(out[0], new(uint8)).(*uint8)
+	return out0, nil
+}
+
+// PackMarketplace is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xabc8c7af.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function marketplace() view returns(address)
+func (reputation *Reputation) PackMarketplace() []byte {
+	enc, err := reputation.abi.Pack("marketplace")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackMarketplace is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xabc8c7af.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function marketplace() view returns(address)
+func (reputation *Reputation) TryPackMarketplace() ([]byte, error) {
+	return reputation.abi.Pack("marketplace")
+}
+
+// UnpackMarketplace is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xabc8c7af.
+//
+// Solidity: function marketplace() view returns(address)
+func (reputation *Reputation) UnpackMarketplace(data []byte) (common.Address, error) {
+	out, err := reputation.abi.Unpack("marketplace", data)
+	if err != nil {
+		return *new(common.Address), err
+	}
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
 	return out0, nil
 }
 

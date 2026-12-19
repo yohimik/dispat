@@ -206,11 +206,11 @@ func (n *sonicNode) call(input string) string {
 		value = stakeAddress
 	case "jury":
 		value = juryAddress
-	case "free", "locked", "unbonding", "jurorBond", "seatLocked", "MINIMUM_JUROR_BOND", "stakeFor":
+	case "free", "locked", "unbonding", "jurorBond", "seatLocked", "MINIMUM_JUROR_BOND", "stakeFor", "releasingBond":
 		value = big.NewInt(int64(len(method.Name)))
 	case "jurorFee":
 		value = big.NewInt(100)
-	case "unbondingAt", "UNBONDING_SECONDS", "disclosedAt":
+	case "unbondingAt", "UNBONDING_SECONDS", "disclosedAt", "releaseAt", "JUROR_RELEASE_SECONDS":
 		value = uint64(len(method.Name))
 	case "JURY_SIZE":
 		value = uint8(5)

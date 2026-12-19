@@ -26,6 +26,8 @@ func TestStakeStatusAndBondedCallsSignTheRightContracts(t *testing.T) {
 	require.Equal(t, uint64(11), status.UnbondingAt)
 	require.Equal(t, big.NewInt(9), status.JurorBondWei)
 	require.Equal(t, big.NewInt(10), status.SeatLockedWei)
+	require.Equal(t, big.NewInt(13), status.ReleasingWei)
+	require.Equal(t, uint64(9), status.ReleaseAt)
 	_, err = c.DepositStake(ctx, big.NewInt(0))
 	require.ErrorContains(t, err, "positive")
 	for _, call := range []struct {

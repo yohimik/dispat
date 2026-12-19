@@ -19,6 +19,7 @@ func Wei(s int64) *big.Int { return new(big.Int).Mul(big.NewInt(s), big.NewInt(1
 type JobOptions struct {
 	ID     common.Hash
 	Client common.Address
+	// Miners committed in this order; with a Result they disclosed it, and the job is sealed.
 	Miners []common.Address
 	// Reward is the gross reward in wei.
 	Reward           *hexutil.Big
@@ -29,29 +30,44 @@ type JobOptions struct {
 	DisclosedAgo  uint64
 	ExpiresIn     int64
 	TimeoutSecond uint64
+	// Disagrees has the second miner disclose another digest, so an escalation can open a case.
 	Disagrees     bool
 	StakeMultiple uint8
 }
 
-// AddJob places a bonded job created in a new block and locks each miner's stake for it from its free stake.
+// AddJob places a funded bonded job created in a new block, its miners committed and disclosed, and locks each
+// miner's stake for it from its free stake.
 func (n *Node) AddJob(options JobOptions) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.now()
 	n.advance()
-	job := &Job{Client: options.Client, Status: options.Status, Result: options.Result, Miners: options.Miners, CreatedBlock: n.head, Disagrees: options.Disagrees, Locks: map[common.Address]*big.Int{}}
-	job.Spec = bindings.MarketTypesJobSpec{Reward: (*big.Int)(options.Reward), Matches: uint8(max(2, len(options.Miners))), Bonded: true, StakeMultiple: max(options.StakeMultiple, 9),
-		ChallengeWindow: max(options.ChallengeSeconds, 3600), Timeout: max(options.TimeoutSecond, 60), ExpiresAt: uint64(int64(now) + max(options.ExpiresIn, 3600))}
+	reward := (*big.Int)(options.Reward)
+	job := &Job{Client: options.Client, Status: options.Status, Result: options.Result, CreatedBlock: n.head, Locks: map[common.Address]*big.Int{},
+		Assignments: map[common.Address]*Assignment{}, Balance: new(big.Int).Set(reward), Contributed: new(big.Int).Set(reward), PoolState: poolOpen,
+		Contributions: map[common.Address]*big.Int{options.Client: new(big.Int).Set(reward)}, Closed: true, ClosedAt: now}
+	job.Spec = bindings.MarketTypesJobSpec{Reward: reward, Matches: uint8(max(2, len(options.Miners))), Bonded: true, StakeMultiple: max(options.StakeMultiple, 9),
+		ChallengeWindow: max(options.ChallengeSeconds, 3600), DisclosureWindow: minimumBondedDisclosure, Timeout: max(options.TimeoutSecond, 60),
+		ExpiresAt: uint64(int64(now) + max(options.ExpiresIn, 3600))}
 	job.Spec.MaximumMiners = job.Spec.Matches
 	if options.DisclosedAgo > 0 {
 		job.DisclosedAt = now - options.DisclosedAgo
 	}
 	for rank, miner := range options.Miners {
-		lock := stakeFor(job, int64(rank))
+		digest := options.Result
+		if options.Disagrees && rank == 1 {
+			digest[0] ^= 1
+		}
+		job.Assignments[miner] = &Assignment{Phase: AssignmentRevealed, Commitment: digest, Digest: digest}
+		job.Miners = append(job.Miners, miner)
+		if options.Status == StatusOpen {
+			job.Active = append(job.Active, miner)
+		}
+		lock := stakeFor(job, rank)
 		job.Locks[miner] = lock
 		amount(n.vault.locked, miner).Add(amount(n.vault.locked, miner), lock)
 		free := amount(n.vault.free, miner)
-		free.Sub(free, minimum(free, lock))
+		free.Sub(free, minimum(new(big.Int).Set(free), lock))
 	}
 	n.jobs[options.ID] = job
 }
@@ -63,34 +79,12 @@ func (n *Node) Job(id common.Hash) Job {
 	return *n.job(id)
 }
 
-// SetStatus changes a job's status, for a transition the fake does not model (disclosure, silence).
-func (n *Node) SetStatus(id common.Hash, status uint8, disclosedAgo uint64) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	job := n.job(id)
-	job.Status = status
-	if disclosedAgo > 0 {
-		job.DisclosedAt = n.now() - disclosedAgo
-	}
-}
-
-// Disclose makes an open job challengeable: the miners disclosed the result the given seconds ago.
-func (n *Node) Disclose(id common.Hash, result common.Hash, miners []common.Address, disclosedAgo uint64) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	job := n.job(id)
-	job.Status, job.Result, job.Miners, job.DisclosedAt = StatusChallengeable, result, miners, n.now()-disclosedAgo
-}
-
 // Bond places stake bonded as a juror before the current block.
 func (n *Node) Bond(account common.Address, wei *big.Int) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.advance()
-	amount(n.vault.bond, account).Add(amount(n.vault.bond, account), wei)
-	bond := new(big.Int).Set(amount(n.vault.bond, account))
-	n.vault.history[account] = append(n.vault.history[account], checkpoint{since: n.head, bond: bond})
-	n.emit(StakeAddress, "JurorBonded", account, bond)
+	n.setBond(account, new(big.Int).Add(amount(n.vault.bond, account), wei))
 }
 
 // Deposit places free stake.
@@ -100,8 +94,12 @@ func (n *Node) Deposit(account common.Address, wei *big.Int) {
 	amount(n.vault.free, account).Add(amount(n.vault.free, account), wei)
 }
 
-// StakeOf is an account's free, locked and unbonding stake, credits, bond and seat locks.
-type StakeOf struct{ Free, Locked, Unbonding, Credits, Bond, SeatLocked *hexutil.Big }
+// StakeOf is an account's free, locked and unbonding stake, credits, bond, releasing bond and seat locks, its
+// escrow credits and the burned total.
+type StakeOf struct {
+	Free, Locked, Unbonding, Credits, Bond, SeatLocked, Releasing, EscrowCredits, Burned *hexutil.Big
+	ReleaseAt                                                                            uint64
+}
 
 func (n *Node) Stake(account common.Address) StakeOf {
 	n.mu.Lock()
@@ -110,7 +108,8 @@ func (n *Node) Stake(account common.Address) StakeOf {
 	c := func(values map[common.Address]*big.Int) *hexutil.Big {
 		return (*hexutil.Big)(new(big.Int).Set(amount(values, account)))
 	}
-	return StakeOf{c(v.free), c(v.locked), c(v.unbonding), c(v.credits), c(v.bond), c(v.seatLocked)}
+	return StakeOf{c(v.free), c(v.locked), c(v.unbonding), c(v.credits), c(v.bond), c(v.seatLocked), c(v.releasing), c(n.escrowCredits),
+		(*hexutil.Big)(new(big.Int).Set(v.burned)), at(v.releaseAt, account)}
 }
 
 // Case returns a case and its rounds' seats.
@@ -137,6 +136,9 @@ func (n *Node) Vote(id common.Hash, juror common.Address, digest common.Hash) {
 	current := n.cases[id]
 	r := current.rounds[current.Round]
 	r.votes[juror] = &vote{commitment: digest, digest: digest}
+	if digest == (common.Hash{}) {
+		delete(r.votes, juror)
+	}
 	n.emit(JuryAddress, "VoteRevealed", [32]byte(id), current.Round, juror, [32]byte(digest))
 }
 
@@ -147,25 +149,13 @@ func (n *Node) Seat(id common.Hash, juror common.Address, key common.Hash) {
 	current := n.cases[id]
 	r := current.rounds[current.Round]
 	amount(n.vault.seatLocked, juror).Add(amount(n.vault.seatLocked, juror), current.seatLock())
-	at := len(r.seats)
-	for at > 0 && new(big.Int).SetBytes(r.seats[at-1].Key[:]).Cmp(key.Big()) > 0 {
-		at--
-	}
-	r.seats = append(r.seats[:at], append([]bindings.DispatJurySeat{{Juror: juror, Key: key}}, r.seats[at:]...)...)
+	n.insertSeat(r, bindings.DispatJurySeat{Juror: juror, Key: key})
 }
 
 // adminService exposes the same controls as the fake_ RPC namespace to a test in another process.
 type adminService struct{ n *Node }
 
 func (s *adminService) AddJob(options JobOptions) { s.n.AddJob(options) }
-
-func (s *adminService) SetStatus(id common.Hash, status uint8, disclosedAgo uint64) {
-	s.n.SetStatus(id, status, disclosedAgo)
-}
-
-func (s *adminService) Disclose(id common.Hash, result common.Hash, miners []common.Address, disclosedAgo uint64) {
-	s.n.Disclose(id, result, miners, disclosedAgo)
-}
 
 func (s *adminService) Rewind(seconds uint64) { s.n.Rewind(seconds) }
 
@@ -198,6 +188,12 @@ func (s *adminService) Wallet(key string, wei *hexutil.Big) (common.Address, err
 
 func (s *adminService) Fail(method string) { s.n.Fail(method) }
 
+func (s *adminService) Rewire(link string, address common.Address) { s.n.Rewire(link, address) }
+
+func (s *adminService) SetCode(address common.Address, code hexutil.Bytes) {
+	s.n.SetCode(address, code)
+}
+
 func (s *adminService) Stake(account common.Address) StakeOf { return s.n.Stake(account) }
 
 func (s *adminService) Job(id common.Hash) Job { return s.n.Job(id) }
@@ -215,9 +211,14 @@ func (s *adminService) Vote(id common.Hash, juror common.Address, digest common.
 	s.n.Vote(id, juror, digest)
 }
 
-func minimum(a, b *big.Int) *big.Int {
-	if a.Cmp(b) < 0 {
-		return a
+// Disclose makes an open job challengeable: the miners committed and disclosed the result the given seconds ago.
+func (n *Node) Disclose(id common.Hash, result common.Hash, miners []common.Address, disclosedAgo uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	job := n.job(id)
+	job.Status, job.Result, job.Miners, job.DisclosedAt = StatusChallengeable, result, miners, n.now()-disclosedAgo
+	job.Closed, job.ClosedAt, job.Active = true, job.DisclosedAt, nil
+	for _, miner := range miners {
+		job.assignment(miner).Phase, job.assignment(miner).Commitment, job.assignment(miner).Digest = AssignmentRevealed, result, result
 	}
-	return b
 }

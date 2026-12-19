@@ -64,6 +64,10 @@ type StakeStatus struct {
 	FreeWei, LockedWei, UnbondingWei, CreditWei  *big.Int
 	JurorBondWei, SeatLockedWei, MinimumJurorWei *big.Int
 	UnbondingAt, UnbondingSeconds                uint64
+	// ReleasingWei is a cut juror bond: lockable by seats of jobs created before the cut until ReleaseAt, then
+	// returned to free stake by releaseJurorBond.
+	ReleasingWei            *big.Int
+	ReleaseAt, ReleaseDelay uint64
 }
 
 // voteRecord reaches the disk before the commitment is signed, so a restart reveals the same vote and never
@@ -119,6 +123,7 @@ func (c *Client) StakeStatus(ctx context.Context, wallet string) (StakeStatus, e
 		{&status.JurorBondWei, c.vault.PackJurorBond(address), c.vault.UnpackJurorBond},
 		{&status.SeatLockedWei, c.vault.PackSeatLocked(address), c.vault.UnpackSeatLocked},
 		{&status.MinimumJurorWei, c.vault.PackMINIMUMJURORBOND(), c.vault.UnpackMINIMUMJURORBOND},
+		{&status.ReleasingWei, c.vault.PackReleasingBond(address), c.vault.UnpackReleasingBond},
 	}
 	for _, read := range reads {
 		if *read.into, err = readContract(ctx, c, c.stake, read.input, read.decode); err != nil {
@@ -126,6 +131,12 @@ func (c *Client) StakeStatus(ctx context.Context, wallet string) (StakeStatus, e
 		}
 	}
 	if status.UnbondingAt, err = readContract(ctx, c, c.stake, c.vault.PackUnbondingAt(address), c.vault.UnpackUnbondingAt); err != nil {
+		return StakeStatus{}, err
+	}
+	if status.ReleaseAt, err = readContract(ctx, c, c.stake, c.vault.PackReleaseAt(address), c.vault.UnpackReleaseAt); err != nil {
+		return StakeStatus{}, err
+	}
+	if status.ReleaseDelay, err = readContract(ctx, c, c.stake, c.vault.PackJURORRELEASESECONDS(), c.vault.UnpackJURORRELEASESECONDS); err != nil {
 		return StakeStatus{}, err
 	}
 	status.UnbondingSeconds, err = readContract(ctx, c, c.stake, c.vault.PackUNBONDINGSECONDS(), c.vault.UnpackUNBONDINGSECONDS)
@@ -175,6 +186,35 @@ func (c *Client) SetJurorBond(ctx context.Context, bondWei *big.Int) (string, er
 		return "", err
 	}
 	return c.send(ctx, payment{c.stake, c.vault.PackSetJurorBond(bondWei), new(big.Int)})
+}
+
+// ReleaseJurorBond returns the signer's released juror bond to its free stake once the release delay has passed.
+func (c *Client) ReleaseJurorBond(ctx context.Context) (string, error) {
+	if err := c.bonded(ctx); err != nil {
+		return "", err
+	}
+	return c.send(ctx, payment{c.stake, c.vault.PackReleaseJurorBond(), new(big.Int)})
+}
+
+// TotalBondedBefore is the juror bond of every wallet as it stood before the block.
+func (c *Client) TotalBondedBefore(ctx context.Context, block uint64) (*big.Int, error) {
+	if err := c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	return readContract(ctx, c, c.stake, c.vault.PackTotalBondedBefore(new(big.Int).SetUint64(block)), c.vault.UnpackTotalBondedBefore)
+}
+
+// LockableBond is the bond a seat of a job created before the wallet's cut can still lock: the bond and its
+// releasing part.
+func (c *Client) LockableBond(ctx context.Context, wallet string) (*big.Int, error) {
+	address, err := c.wallet(wallet)
+	if err != nil {
+		return nil, err
+	}
+	if err = c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	return readContract(ctx, c, c.stake, c.vault.PackLockableBond(address), c.vault.UnpackLockableBond)
 }
 
 // BondBefore is the wallet's juror bond as it stood before the block.
@@ -547,6 +587,29 @@ func (c *Client) SeededCases(ctx context.Context, from, to uint64) ([]Seeded, er
 		return nil
 	})
 	return seeded, err
+}
+
+// OpenedCases lists the jury rounds opened in blocks from..to, a challenge's, an escalation's or an appeal's,
+// oldest first: a ticket holder draws their seed whether or not it will sit.
+func (c *Client) OpenedCases(ctx context.Context, from, to uint64) ([]Seeded, error) {
+	if err := c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	metadata, err := bindings.JuryMetaData.ParseABI()
+	if err != nil {
+		return nil, err
+	}
+	topics := [][]common.Hash{{metadata.Events[bindings.JuryCaseOpenedEventName].ID}}
+	var opened []Seeded
+	err = c.pages(ctx, c.jury, topics, from, to, func(log *ethereumLog) error {
+		event, err := c.court.UnpackCaseOpenedEvent(log)
+		if err != nil {
+			return err
+		}
+		opened = append(opened, Seeded{event.JobId, event.Round})
+		return nil
+	})
+	return opened, err
 }
 
 // Announcements lists the input locations announced for a job in blocks from..to, oldest first.

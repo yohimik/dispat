@@ -96,7 +96,7 @@ func TestAMinerDutyDrawsACaseAThirdWalletOpenedOnItsJob(t *testing.T) {
 func openBondedJob(t *testing.T, market *marketplace, reward int64) common.Hash {
 	t.Helper()
 	spec := sonic.JobSpec{Reward: sonictest.Wei(reward), Bonded: true, Matches: 2, MaximumMiners: 2, StakeMultiple: 9, ChallengeWindow: 3600, Timeout: 60, DisclosureWindow: 900,
-		ExpiresAt: uint64(time.Now().Add(time.Hour).Unix()), Run: common.HexToHash("0x7e"), Recipe: common.HexToHash("0x7f")}
+		ExpiresAt: uint64(time.Now().Add(time.Hour).Unix()), Run: common.HexToHash("0x7e"), Task: common.HexToHash("0x7a"), Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 	id, _, err := market.client.OpenJob(sonic.WithBudget(t.Context(), common.Hash(spec.Run).Hex(), market.rewardBudget), spec)
 	require.NoError(t, err)
 	return common.HexToHash(id)
@@ -109,7 +109,8 @@ func TestTheClientDutyDrawsACaseOnItsJobAndAppealsAnUpheldChallenge(t *testing.T
 	f := newBondedFake(t)
 	client, clientAddress := f.projectDesk("CLIENT", "50 S")
 	_, jurorAddress := f.minerDesk("JUROR")
-	f.node.Bond(jurorAddress, sonictest.Wei(6))
+	// 16 seat locks of the 3 S job's 1.65 S: DispatJury.admit's pool.
+	f.node.Bond(jurorAddress, sonictest.Wei(27))
 	miners := []common.Address{common.HexToAddress("0x01"), common.HexToAddress("0x02")}
 	paid, own := common.HexToHash("0xbad"), common.HexToHash("0x900d")
 	drawn := openBondedJob(t, client.market, 2)
@@ -136,7 +137,7 @@ func TestTheClientDutyDrawsACaseOnItsJobAndAppealsAnUpheldChallenge(t *testing.T
 	f.node.Rewind(3601)
 	client.market.sweepClient(t.Context(), zerolog.Nop())
 	f.node.Vote(appealed, jurorAddress, paid)
-	f.node.Rewind(90000 + 3601)
+	f.node.Rewind(3660 + 3601)
 	client.market.sweepClient(t.Context(), zerolog.Nop())
 	current, _ := f.node.Case(appealed)
 	require.Equal(t, sonictest.PhaseRuled, current.Phase, "the client rules the round")
