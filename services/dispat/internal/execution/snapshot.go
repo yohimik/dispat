@@ -645,6 +645,14 @@ func (s *snapshots) resolveIndexPath(ctx context.Context, git *gitx.LocalGitx) (
 // now ignored. Planning refuses a repository with no commits before any
 // snapshot is taken. The removal is answered rather than deferred here so the
 // caller holds it exactly as long as it uses the copy.
+//
+// The copy keeps the index's modification time. Git trusts an entry's cached
+// stat only where the entry is older than the index file holding it; an entry
+// as recent as the index is "racily clean" and its file is hashed again. A
+// copy stamped with the time it was made would make every such entry look
+// older than its index, so a file rewritten with the same size in the same
+// timestamp as the index was written, such as a version edit from 1.0.0 to
+// 1.0.1 right after the index was, would be captured with its old blob.
 func copyRepositoryIndex(git *gitx.LocalGitx, real string) (string, func(), error) {
 	folder, err := os.MkdirTemp("", "dispat-snapshot-index-")
 	if err != nil {
@@ -667,6 +675,14 @@ func copyRepositoryIndex(git *gitx.LocalGitx, real string) (string, func(), erro
 	if err := writeIndexCopy(real, copied); err != nil {
 		done()
 		return "", nil, err
+	}
+	info, err := os.Stat(real)
+	if err == nil {
+		err = os.Chtimes(path, info.ModTime(), info.ModTime())
+	}
+	if err != nil {
+		done()
+		return "", nil, fmt.Errorf("execution: keeping the time of the index %s on its copy: %w", real, err)
 	}
 	return path, done, nil
 }

@@ -553,3 +553,37 @@ func BenchmarkSnapshotCaptureUnchanged(b *testing.B) {
 	}
 	b.ReportMetric(float64(gitx.GitInvocations()-before)/float64(captured), "git-invocations/op")
 }
+
+// TestCaptureSeesASameSizeRewriteAsRecentAsTheIndex: a file rewritten with
+// the same size and the same timestamp as the index was written holds an
+// entry git calls racily clean, which it hashes again only because the entry
+// is not older than its index. The capture's copy of the index keeps the
+// index's time, so the rewrite is captured; a copy stamped when it was made
+// would hand git a stale entry it trusts, and the capture would hold the old
+// blob (a version edit from 1.0.0 to 1.0.1 right after a commit).
+func TestCaptureSeesASameSizeRewriteAsRecentAsTheIndex(t *testing.T) {
+	fixture := newSnapshotFixture(t)
+	// Only the cached size, mtime and inode decide, as on a file system whose
+	// change time moves within the same second.
+	fixture.run(t, "config", "core.trustctime", "false")
+	path := filepath.Join(fixture.dir, "version.txt")
+	// Seconds before the capture, so a copy stamped when it is made is
+	// newer than the entry and git would trust the entry.
+	stamp := time.Now().Add(-racyIndexTestAge).Truncate(time.Second)
+	fixture.write(t, "version.txt", "1.0.0\n")
+	require.NoError(t, os.Chtimes(path, stamp, stamp))
+	fixture.run(t, "add", "version.txt")
+	fixture.write(t, "version.txt", "1.0.1\n")
+	require.NoError(t, os.Chtimes(path, stamp, stamp))
+	index := filepath.Join(fixture.dir, ".git", "index")
+	require.NoError(t, os.Chtimes(index, stamp, stamp))
+
+	commit, err := newSnapshots().capture(t.Context(), fixture.git, fixture.source(), zerolog.Nop())
+
+	require.NoError(t, err)
+	assert.Equal(t, "1.0.1", fixture.listing(t, commit)["version.txt"])
+}
+
+// racyIndexTestAge is how long before the capture the racily clean entry
+// and its index were written.
+const racyIndexTestAge = 5 * time.Second
