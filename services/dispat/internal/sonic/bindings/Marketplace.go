@@ -1,0 +1,581 @@
+//go:build !tinygo
+
+// Code generated via abigen V2 - DO NOT EDIT.
+// This file is a generated binding and any manual changes will be lost.
+
+package bindings
+
+import (
+	"bytes"
+	"errors"
+	"math/big"
+
+	"github.com/ethereum/go-ethereum/accounts/abi"
+	"github.com/ethereum/go-ethereum/accounts/abi/bind/v2"
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/core/types"
+)
+
+// Reference imports to suppress errors if they are not otherwise used.
+var (
+	_ = bytes.Equal
+	_ = errors.New
+	_ = big.NewInt
+	_ = common.Big1
+	_ = types.BloomLookup
+	_ = abi.ConvertType
+)
+
+// DispatMarketplaceJob is an auto generated low-level Go binding around an user-defined struct.
+type DispatMarketplaceJob struct {
+	Spec    MarketTypesJobSpec
+	Client  common.Address
+	GroupId [32]byte
+	Status  uint8
+	Result  [32]byte
+}
+
+// DispatVerificationAssignment is an auto generated low-level Go binding around an user-defined struct.
+type DispatVerificationAssignment struct {
+	Phase      uint8
+	Deadline   uint64
+	Commitment [32]byte
+	Digest     [32]byte
+}
+
+// MarketTypesJobSpec is an auto generated low-level Go binding around an user-defined struct.
+type MarketTypesJobSpec struct {
+	Run               [32]byte
+	Task              [32]byte
+	Partition         uint32
+	Attempt           uint8
+	Recipe            [32]byte
+	Policy            [32]byte
+	Timeout           uint64
+	ExpiresAt         uint64
+	MinimumReputation uint8
+	Matches           uint8
+	MaximumMiners     uint8
+	Reward            *big.Int
+}
+
+// MarketplaceMetaData contains all meta data concerning the Marketplace contract.
+var MarketplaceMetaData = bind.MetaData{
+	ABI: "[{\"type\":\"function\",\"name\":\"accept\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"cancel\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"claim\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"commitResult\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"commitment\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"computeCommitment\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"confirm\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"escrow\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"contractDispatEscrow\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"expire\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"getAssignment\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatVerification.Assignment\",\"components\":[{\"name\":\"phase\",\"type\":\"uint8\",\"internalType\":\"enumDispatVerification.Phase\"},{\"name\":\"deadline\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"commitment\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getJob\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatMarketplace.Job\",\"components\":[{\"name\":\"spec\",\"type\":\"tuple\",\"internalType\":\"structMarketTypes.JobSpec\",\"components\":[{\"name\":\"run\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"task\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"partition\",\"type\":\"uint32\",\"internalType\":\"uint32\"},{\"name\":\"attempt\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"recipe\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"policy\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"timeout\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"expiresAt\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"minimumReputation\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"matches\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"maximumMiners\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"reward\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]},{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"groupId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"status\",\"type\":\"uint8\",\"internalType\":\"enumDispatMarketplace.Status\"},{\"name\":\"result\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"openJob\",\"inputs\":[{\"name\":\"spec\",\"type\":\"tuple\",\"internalType\":\"structMarketTypes.JobSpec\",\"components\":[{\"name\":\"run\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"task\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"partition\",\"type\":\"uint32\",\"internalType\":\"uint32\"},{\"name\":\"attempt\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"recipe\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"policy\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"timeout\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"expiresAt\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"minimumReputation\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"matches\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"maximumMiners\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"reward\",\"type\":\"uint256\",\"internalType\":\"uint256\"}]}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"releaseClaim\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"reportFailure\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"evidenceHash\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"reputation\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"contractDispatReputation\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"reveal\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"seal\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"timeoutAssignment\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"event\",\"name\":\"JobOpened\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"client\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"groupId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"}],\"anonymous\":false}]",
+	ID:  "Marketplace",
+}
+
+// Marketplace is an auto generated Go binding around an Ethereum contract.
+type Marketplace struct {
+	abi abi.ABI
+}
+
+// NewMarketplace creates a new instance of Marketplace.
+func NewMarketplace() *Marketplace {
+	parsed, err := MarketplaceMetaData.ParseABI()
+	if err != nil {
+		panic(errors.New("invalid ABI: " + err.Error()))
+	}
+	return &Marketplace{abi: *parsed}
+}
+
+// Instance creates a wrapper for a deployed contract instance at the given address.
+// Use this to create the instance object passed to abigen v2 library functions Call, Transact, etc.
+func (c *Marketplace) Instance(backend bind.ContractBackend, addr common.Address) *bind.BoundContract {
+	return bind.NewBoundContract(addr, c.abi, backend, backend, backend)
+}
+
+// PackAccept is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x531f4c40.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function accept(bytes32 jobId, bytes32 digest) returns()
+func (marketplace *Marketplace) PackAccept(jobId [32]byte, digest [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("accept", jobId, digest)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackAccept is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x531f4c40.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function accept(bytes32 jobId, bytes32 digest) returns()
+func (marketplace *Marketplace) TryPackAccept(jobId [32]byte, digest [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("accept", jobId, digest)
+}
+
+// PackCancel is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc4d252f5.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function cancel(bytes32 jobId) returns()
+func (marketplace *Marketplace) PackCancel(jobId [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("cancel", jobId)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackCancel is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc4d252f5.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function cancel(bytes32 jobId) returns()
+func (marketplace *Marketplace) TryPackCancel(jobId [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("cancel", jobId)
+}
+
+// PackClaim is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xbd66528a.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function claim(bytes32 jobId) returns()
+func (marketplace *Marketplace) PackClaim(jobId [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("claim", jobId)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackClaim is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xbd66528a.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function claim(bytes32 jobId) returns()
+func (marketplace *Marketplace) TryPackClaim(jobId [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("claim", jobId)
+}
+
+// PackCommitResult is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xdc2af29b.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function commitResult(bytes32 jobId, bytes32 commitment) returns()
+func (marketplace *Marketplace) PackCommitResult(jobId [32]byte, commitment [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("commitResult", jobId, commitment)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackCommitResult is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xdc2af29b.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function commitResult(bytes32 jobId, bytes32 commitment) returns()
+func (marketplace *Marketplace) TryPackCommitResult(jobId [32]byte, commitment [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("commitResult", jobId, commitment)
+}
+
+// PackComputeCommitment is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xe563f4cc.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function computeCommitment(bytes32 jobId, address miner, bytes32 digest, bytes32 salt) view returns(bytes32)
+func (marketplace *Marketplace) PackComputeCommitment(jobId [32]byte, miner common.Address, digest [32]byte, salt [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("computeCommitment", jobId, miner, digest, salt)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackComputeCommitment is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xe563f4cc.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function computeCommitment(bytes32 jobId, address miner, bytes32 digest, bytes32 salt) view returns(bytes32)
+func (marketplace *Marketplace) TryPackComputeCommitment(jobId [32]byte, miner common.Address, digest [32]byte, salt [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("computeCommitment", jobId, miner, digest, salt)
+}
+
+// UnpackComputeCommitment is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xe563f4cc.
+//
+// Solidity: function computeCommitment(bytes32 jobId, address miner, bytes32 digest, bytes32 salt) view returns(bytes32)
+func (marketplace *Marketplace) UnpackComputeCommitment(data []byte) ([32]byte, error) {
+	out, err := marketplace.abi.Unpack("computeCommitment", data)
+	if err != nil {
+		return *new([32]byte), err
+	}
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+	return out0, nil
+}
+
+// PackConfirm is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x95b45ee7.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function confirm(bytes32 jobId, address miner) returns()
+func (marketplace *Marketplace) PackConfirm(jobId [32]byte, miner common.Address) []byte {
+	enc, err := marketplace.abi.Pack("confirm", jobId, miner)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackConfirm is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x95b45ee7.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function confirm(bytes32 jobId, address miner) returns()
+func (marketplace *Marketplace) TryPackConfirm(jobId [32]byte, miner common.Address) ([]byte, error) {
+	return marketplace.abi.Pack("confirm", jobId, miner)
+}
+
+// PackEscrow is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xe2fdcc17.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function escrow() view returns(address)
+func (marketplace *Marketplace) PackEscrow() []byte {
+	enc, err := marketplace.abi.Pack("escrow")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackEscrow is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xe2fdcc17.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function escrow() view returns(address)
+func (marketplace *Marketplace) TryPackEscrow() ([]byte, error) {
+	return marketplace.abi.Pack("escrow")
+}
+
+// UnpackEscrow is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xe2fdcc17.
+//
+// Solidity: function escrow() view returns(address)
+func (marketplace *Marketplace) UnpackEscrow(data []byte) (common.Address, error) {
+	out, err := marketplace.abi.Unpack("escrow", data)
+	if err != nil {
+		return *new(common.Address), err
+	}
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
+	return out0, nil
+}
+
+// PackExpire is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc6441798.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function expire(bytes32 jobId) returns()
+func (marketplace *Marketplace) PackExpire(jobId [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("expire", jobId)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackExpire is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc6441798.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function expire(bytes32 jobId) returns()
+func (marketplace *Marketplace) TryPackExpire(jobId [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("expire", jobId)
+}
+
+// PackGetAssignment is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xecfffb5c.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function getAssignment(bytes32 jobId, address miner) view returns((uint8,uint64,bytes32,bytes32))
+func (marketplace *Marketplace) PackGetAssignment(jobId [32]byte, miner common.Address) []byte {
+	enc, err := marketplace.abi.Pack("getAssignment", jobId, miner)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackGetAssignment is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xecfffb5c.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function getAssignment(bytes32 jobId, address miner) view returns((uint8,uint64,bytes32,bytes32))
+func (marketplace *Marketplace) TryPackGetAssignment(jobId [32]byte, miner common.Address) ([]byte, error) {
+	return marketplace.abi.Pack("getAssignment", jobId, miner)
+}
+
+// UnpackGetAssignment is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xecfffb5c.
+//
+// Solidity: function getAssignment(bytes32 jobId, address miner) view returns((uint8,uint64,bytes32,bytes32))
+func (marketplace *Marketplace) UnpackGetAssignment(data []byte) (DispatVerificationAssignment, error) {
+	out, err := marketplace.abi.Unpack("getAssignment", data)
+	if err != nil {
+		return *new(DispatVerificationAssignment), err
+	}
+	out0 := *abi.ConvertType(out[0], new(DispatVerificationAssignment)).(*DispatVerificationAssignment)
+	return out0, nil
+}
+
+// PackGetJob is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xf729cf0d.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function getJob(bytes32 jobId) view returns(((bytes32,bytes32,uint32,uint8,bytes32,bytes32,uint64,uint64,uint8,uint8,uint8,uint256),address,bytes32,uint8,bytes32))
+func (marketplace *Marketplace) PackGetJob(jobId [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("getJob", jobId)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackGetJob is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xf729cf0d.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function getJob(bytes32 jobId) view returns(((bytes32,bytes32,uint32,uint8,bytes32,bytes32,uint64,uint64,uint8,uint8,uint8,uint256),address,bytes32,uint8,bytes32))
+func (marketplace *Marketplace) TryPackGetJob(jobId [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("getJob", jobId)
+}
+
+// UnpackGetJob is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xf729cf0d.
+//
+// Solidity: function getJob(bytes32 jobId) view returns(((bytes32,bytes32,uint32,uint8,bytes32,bytes32,uint64,uint64,uint8,uint8,uint8,uint256),address,bytes32,uint8,bytes32))
+func (marketplace *Marketplace) UnpackGetJob(data []byte) (DispatMarketplaceJob, error) {
+	out, err := marketplace.abi.Unpack("getJob", data)
+	if err != nil {
+		return *new(DispatMarketplaceJob), err
+	}
+	out0 := *abi.ConvertType(out[0], new(DispatMarketplaceJob)).(*DispatMarketplaceJob)
+	return out0, nil
+}
+
+// PackOpenJob is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xe7243eda.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function openJob((bytes32,bytes32,uint32,uint8,bytes32,bytes32,uint64,uint64,uint8,uint8,uint8,uint256) spec) payable returns(bytes32)
+func (marketplace *Marketplace) PackOpenJob(spec MarketTypesJobSpec) []byte {
+	enc, err := marketplace.abi.Pack("openJob", spec)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackOpenJob is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xe7243eda.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function openJob((bytes32,bytes32,uint32,uint8,bytes32,bytes32,uint64,uint64,uint8,uint8,uint8,uint256) spec) payable returns(bytes32)
+func (marketplace *Marketplace) TryPackOpenJob(spec MarketTypesJobSpec) ([]byte, error) {
+	return marketplace.abi.Pack("openJob", spec)
+}
+
+// UnpackOpenJob is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xe7243eda.
+//
+// Solidity: function openJob((bytes32,bytes32,uint32,uint8,bytes32,bytes32,uint64,uint64,uint8,uint8,uint8,uint256) spec) payable returns(bytes32)
+func (marketplace *Marketplace) UnpackOpenJob(data []byte) ([32]byte, error) {
+	out, err := marketplace.abi.Unpack("openJob", data)
+	if err != nil {
+		return *new([32]byte), err
+	}
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+	return out0, nil
+}
+
+// PackReleaseClaim is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x7bd1c8b9.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function releaseClaim(bytes32 jobId) returns()
+func (marketplace *Marketplace) PackReleaseClaim(jobId [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("releaseClaim", jobId)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackReleaseClaim is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x7bd1c8b9.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function releaseClaim(bytes32 jobId) returns()
+func (marketplace *Marketplace) TryPackReleaseClaim(jobId [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("releaseClaim", jobId)
+}
+
+// PackReportFailure is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x5832ae11.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function reportFailure(bytes32 jobId, bytes32 evidenceHash) returns()
+func (marketplace *Marketplace) PackReportFailure(jobId [32]byte, evidenceHash [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("reportFailure", jobId, evidenceHash)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackReportFailure is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x5832ae11.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function reportFailure(bytes32 jobId, bytes32 evidenceHash) returns()
+func (marketplace *Marketplace) TryPackReportFailure(jobId [32]byte, evidenceHash [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("reportFailure", jobId, evidenceHash)
+}
+
+// PackReputation is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc52164c6.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function reputation() view returns(address)
+func (marketplace *Marketplace) PackReputation() []byte {
+	enc, err := marketplace.abi.Pack("reputation")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackReputation is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc52164c6.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function reputation() view returns(address)
+func (marketplace *Marketplace) TryPackReputation() ([]byte, error) {
+	return marketplace.abi.Pack("reputation")
+}
+
+// UnpackReputation is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xc52164c6.
+//
+// Solidity: function reputation() view returns(address)
+func (marketplace *Marketplace) UnpackReputation(data []byte) (common.Address, error) {
+	out, err := marketplace.abi.Unpack("reputation", data)
+	if err != nil {
+		return *new(common.Address), err
+	}
+	out0 := *abi.ConvertType(out[0], new(common.Address)).(*common.Address)
+	return out0, nil
+}
+
+// PackReveal is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xf569fbd1.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function reveal(bytes32 jobId, bytes32 digest, bytes32 salt) returns()
+func (marketplace *Marketplace) PackReveal(jobId [32]byte, digest [32]byte, salt [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("reveal", jobId, digest, salt)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackReveal is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xf569fbd1.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function reveal(bytes32 jobId, bytes32 digest, bytes32 salt) returns()
+func (marketplace *Marketplace) TryPackReveal(jobId [32]byte, digest [32]byte, salt [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("reveal", jobId, digest, salt)
+}
+
+// PackSeal is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xb07eeda8.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function seal(bytes32 jobId) returns()
+func (marketplace *Marketplace) PackSeal(jobId [32]byte) []byte {
+	enc, err := marketplace.abi.Pack("seal", jobId)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackSeal is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xb07eeda8.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function seal(bytes32 jobId) returns()
+func (marketplace *Marketplace) TryPackSeal(jobId [32]byte) ([]byte, error) {
+	return marketplace.abi.Pack("seal", jobId)
+}
+
+// PackTimeoutAssignment is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x3e0ce337.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function timeoutAssignment(bytes32 jobId, address miner) returns()
+func (marketplace *Marketplace) PackTimeoutAssignment(jobId [32]byte, miner common.Address) []byte {
+	enc, err := marketplace.abi.Pack("timeoutAssignment", jobId, miner)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackTimeoutAssignment is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x3e0ce337.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function timeoutAssignment(bytes32 jobId, address miner) returns()
+func (marketplace *Marketplace) TryPackTimeoutAssignment(jobId [32]byte, miner common.Address) ([]byte, error) {
+	return marketplace.abi.Pack("timeoutAssignment", jobId, miner)
+}
+
+// MarketplaceJobOpened represents a JobOpened event raised by the Marketplace contract.
+type MarketplaceJobOpened struct {
+	JobId   [32]byte
+	Client  common.Address
+	GroupId [32]byte
+	Raw     *types.Log // Blockchain specific contextual infos
+}
+
+const MarketplaceJobOpenedEventName = "JobOpened"
+
+// ContractEventName returns the user-defined event name.
+func (MarketplaceJobOpened) ContractEventName() string {
+	return MarketplaceJobOpenedEventName
+}
+
+// UnpackJobOpenedEvent is the Go binding that unpacks the event data emitted
+// by contract.
+//
+// Solidity: event JobOpened(bytes32 indexed jobId, address indexed client, bytes32 indexed groupId)
+func (marketplace *Marketplace) UnpackJobOpenedEvent(log *types.Log) (*MarketplaceJobOpened, error) {
+	event := "JobOpened"
+	if len(log.Topics) == 0 || log.Topics[0] != marketplace.abi.Events[event].ID {
+		return nil, errors.New("event signature mismatch")
+	}
+	out := new(MarketplaceJobOpened)
+	if len(log.Data) > 0 {
+		if err := marketplace.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
+			return nil, err
+		}
+	}
+	var indexed abi.Arguments
+	for _, arg := range marketplace.abi.Events[event].Inputs {
+		if arg.Indexed {
+			indexed = append(indexed, arg)
+		}
+	}
+	if err := abi.ParseTopics(out, indexed, log.Topics[1:]); err != nil {
+		return nil, err
+	}
+	out.Raw = log
+	return out, nil
+}

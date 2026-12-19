@@ -1,0 +1,27 @@
+#!/bin/sh
+# Regenerate only the client-facing ABI from the local Forge artifacts.
+set -eu
+cd "$(dirname "$0")"
+artifacts=../../../../../contracts/sonic/out
+version=$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
+abigen --version | grep -F "${version#v}-" >/dev/null
+for name in Marketplace Escrow Reputation; do
+    case "$name" in
+        Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure computeCommitment seal reveal accept expire cancel timeoutAssignment JobOpened' ;;
+        Escrow) methods='fund credits withdraw refund isFunded' ;;
+        Reputation) methods='minerHistory clientScore' ;;
+    esac
+    path="$artifacts/Dispat$name.sol/Dispat$name.json"
+    node -e '
+        const names = new Set(process.argv[2].split(" "))
+        const entries = require(process.argv[1]).abi.filter(entry => names.has(entry.name))
+        if (entries.length !== names.size) throw new Error("Sonic contract ABI changed")
+        console.log(JSON.stringify(entries))
+    ' "$path" "$methods" >"$name.abi.tmp"
+    abigen --v2 --abi "$name.abi.tmp" --pkg bindings --type "$name" --out "$name.tmp"
+    {
+        printf '//go:build !tinygo\n\n'
+        cat "$name.tmp"
+    } >"$name.go"
+    rm -f "$name.tmp" "$name.abi.tmp"
+done

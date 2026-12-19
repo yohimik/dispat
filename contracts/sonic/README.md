@@ -61,6 +61,9 @@ deploy contracts or publish an npm package. No root pnpm lockfile or CI workflow
 | `DispatFederation` | Selects single, specified, or discovered repository histories and projects cross-repository boundaries. |
 | `DispatExecution` | Pins a plan and task graph, accepts node claims and results, and retains uncertain work for reconciliation. |
 | `DispatRewards` | Pools sponsor funds for open-source command tasks, pays accepted external builders, and refunds unused rewards. |
+| `DispatMarketplace`, `DispatVerification` | Admit independent miners, commit results and verify matching disclosures in commitment order. |
+| `DispatEscrow`, `DispatTreasury` | Hold native S, account for ranked payments and refunds, and control commission withdrawals. |
+| `DispatReputation`, `DispatMiners`, `DispatProjects` | Maintain independent miner and client histories for the marketplace. |
 | `DispatTaskGraph` | Validates command → publish → record prerequisites and provider ordering across the full package graph. |
 | `CCMEHistory` | Ancestry, baseline selection, fresh/train windows, source delivery, corrections, and cancellation. |
 | `CCMEChannels`, `CCMEVersion`, `CCMEGraph` | Channel precedence, version arithmetic, bounded propagation, and full-graph ordering. |
@@ -242,6 +245,79 @@ verify build outputs before acceptance. Keep Git push and registry publication c
 enforce repository/registry permissions there: on-chain task authorization alone cannot prevent a machine with its
 own credentials from writing to an external service. This package supplies the contract side of that workflow;
 GitHub workflow wiring and remote worker transport are separate integrations.
+
+## Sonic marketplace
+
+`DispatMarketplace(treasury)` creates its own escrow and reputation contracts. Its client is the wallet opening
+the job. The existing `DispatExecution` and `DispatRewards` APIs keep their separate sponsored-build policy.
+The Go first node retains Git and release authority. It checks the signed evidence before accepting a result.
+Contracts store commitments and wallet addresses. Keep repository URLs, scripts, logs, artifacts and secrets
+off-chain. Treat the public commitments, amounts and timing as observable.
+
+1. Call `openJob(spec)` with a `MarketTypes.JobSpec`. The ID is
+   `keccak256(abi.encode(block.chainid, address(this), msg.sender, spec))`. The recipe commits to the Go work
+   descriptor with an empty job ID. The policy commits to the offer terms. The first attempt is 1. Only a
+   cancelled or expired partition can advance to its next attempt, up to 64. Use `openJobs` and `acceptJobs`
+   for atomic batches of up to 32. Batch creation requires full funding.
+2. Set the gross reward to zero or at least 32 wei. Sponsors can complete a partial deposit through
+   `escrow.fund(jobId)`. Claims require full funding. A reservation lasts at most five minutes and occupies no
+   execution slot. The client checks the Git identity and wallet proof before `confirm(jobId, miner)`. This
+   starts the binding deadline. A timely `reportFailure` records a failed command without payment or penalty.
+3. Each miner sends `commitResult` with the value returned by `computeCommitment(jobId, miner, digest, salt)`.
+   Use a fresh private salt. Supported policies require one of one, two of two, two of three or three of three
+   matches. A third miner can resolve a disagreement before disclosure. The client can `seal` once all active
+   miners have committed and the minimum count is met. Disclosure also opens at the maximum commitment count
+   or two minutes before expiry. The first disclosure closes admission.
+4. Miners `reveal` before the final minute. The client calls `accept` with the matching digest after all
+   disclosures or the disclosure deadline. The escrow credits 35% of the gross reward to the immutable treasury
+   and splits the remaining 65% among matches. One miner receives the entire pool, two receive 55% and 45%,
+   and three receive 40%, 35% and 25%. The first match receives integer rounding residue. Commission fractions
+   carry across partitions of the same client, run and task. Ranking uses transaction inclusion order for valid
+   commitments. Network latency can affect it.
+5. The client can `cancel` before active work. Anyone can call `expire` after the absolute deadline. Each sponsor
+   then calls `escrow.refund(jobId)` for their own credit. Use `escrow.withdraw(recipient)` to transfer credits.
+   The optional `DispatTreasury` wrapper supports two-step changes of its owner. Only the configured treasury
+   receives this marketplace's commission. An independent deployment can name a different treasury.
+
+Both reputation scores start at zero. Accepted paid or unpaid work earns one point per logical task, limited
+to five points per counterparty per UTC day. One peer caps the score at 20, two to four at 50 and five or more
+at 100. A missed confirmed deadline costs two points, floored at zero. Expiry with a revealed quorum penalizes
+the client for withholding acceptance. Expiry alone cannot prove a process has stopped. Reconcile physical
+execution separately before reusing its capacity. Different wallets do not prove independent ownership, and
+a matching quorum does not prove that the underlying command was safe.
+
+### Go client and local verification
+
+The standard Go CLI reads the configured chain ID, marketplace address and RPC environment variable. Use a
+trusted endpoint. Signing requires an explicit signer environment variable and a positive gas cap. Concurrent
+shards queue on the signer journal. If a submission is uncertain, repeat the same operation with the same
+arguments to reconcile the original transaction. Keep the owner-only journal under the user configuration
+directory at `dispat/sonic`. Recent job discovery retains up to 128 IDs and starts with up to 2,048 blocks.
+Look up older jobs directly by ID.
+
+```sh
+dispat marketplace estimate '10 S' 2
+dispat marketplace jobs
+dispat marketplace jobs "$JOB_ID"
+dispat marketplace balance "$WALLET"
+dispat miner reputation "$WALLET"
+dispat miner earnings "$WALLET"
+```
+
+`dispat marketplace fund "$JOB_ID" '1 S'` sends a contribution. `dispat marketplace refund "$JOB_ID"` credits
+the sponsor after cancellation or expiry and can first finalize an elapsed deadline. `dispat miner withdraw`
+transfers the configured signer's available credit. These commands spend gas. Windows supports read-only
+queries. The TinyGo build requires the standard Go binary for Sonic operations.
+
+After `npm run build` in this directory, regenerate the client ABI subset from the repository root with the
+matching go-ethereum v1.16.7 generator. The optional test starts a disposable loopback Anvil process with
+fresh test identities and checks settlement through the generated Go bindings.
+
+```sh
+go install github.com/ethereum/go-ethereum/cmd/abigen@v1.16.7
+sh services/dispat/internal/sonic/bindings/generate.sh
+DISPAT_TEST_ANVIL="$(command -v anvil)" go test -count=1 -run TestLocalEVM ./services/dispat/internal/sonic
+```
 
 ## Supported boundary and limits
 
