@@ -91,6 +91,7 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
 		{`"name":"alpha"`, `"name":"alpha..invalid"`},
 		{`"network":"disabled"`, `"network":"host"`},
 		{`"path":"packages"`, `"path":"packages","miner":{"name":"other"}`},
+		{`"enabled":true,"tasks":true`, `"enabled":true,"openMarket":true,"tasks":true`},
 	} {
 		require.Contains(t, valid, bad.from)
 		r.WriteConfig(strings.Replace(valid, bad.from, bad.to, 1))

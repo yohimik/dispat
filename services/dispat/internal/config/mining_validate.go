@@ -55,6 +55,8 @@ const (
 	duplicateMinerRepositoryError             = "miner repository appears more than once"
 	invalidMinerRepositoryErrorFormat         = "repositories.include[%d]: %w"
 	choreographyWithMiningError               = "cannot combine execution.choreographers with active decentralized task or release mining"
+	unbondedOpenMarketError                   = "openMarket needs the bonded marketplace mode, which this build does not provide: pin paid miners in minerKeys with private visibility"
+	unpinnedPaidWorkError                     = "paid work runs only on miners pinned in minerKeys with private visibility; the open market (openMarket) needs the bonded marketplace mode"
 	unverifiedReleaseMiningError              = "release mining publishes what miners return: set visibility private with minerKeys, or verification quorum with requiredMatches of at least 2"
 	labelledMiningErrorFormat                 = "%s: %w"
 	invalidMinerErrorFormat                   = "miner: %w"
@@ -497,6 +499,24 @@ func validateReleaseMining(c *public.MarketplaceConfig) error {
 	return errors.New(unverifiedReleaseMiningError)
 }
 
+// validateTrustMode keeps paid work on pinned miners. A disclosed quorum is
+// paid whatever it delivered, so unpinned paid miners need the bonded mode.
+func validateTrustMode(c *public.MarketplaceConfig) error {
+	if c == nil {
+		return nil
+	}
+	if c.OpenMarket {
+		return errors.New(unbondedOpenMarketError)
+	}
+	if !c.Enabled || c.Visibility != visibilityPublic || c.Rewards == nil || c.Rewards.PerTask == "" {
+		return nil
+	}
+	if amount, err := public.ParseSonicAmount(c.Rewards.PerTask); err != nil || amount.Sign() == 0 {
+		return nil
+	}
+	return errors.New(unpinnedPaidWorkError)
+}
+
 func validateMining(c *File) error {
 	market := marketFor(c)
 	// Both transports currently own the full inventory. Do not let two
@@ -508,6 +528,9 @@ func validateMining(c *File) error {
 		return fmt.Errorf(labelledMiningErrorFormat, marketLabel, err)
 	}
 	if err := validateReleaseMining(market); err != nil {
+		return fmt.Errorf(labelledMiningErrorFormat, marketLabel, err)
+	}
+	if err := validateTrustMode(market); err != nil {
 		return fmt.Errorf(labelledMiningErrorFormat, marketLabel, err)
 	}
 	if err := validateMiner(c.Miner); err != nil {

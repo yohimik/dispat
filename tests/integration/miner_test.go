@@ -92,6 +92,7 @@ func TestMarketplaceEstimateUsesGrossBudget(t *testing.T) {
 	single := r.Command("marketplace", "estimate", "100 S")
 	require.Equal(t, 0, single.Code, single.Stderr)
 	require.Contains(t, single.Stdout+single.Stderr, "65 S", "a project without verification runs one of one")
+	require.Contains(t, single.Stdout+single.Stderr, "pinned miners only", "the estimate names the trust mode")
 	withdraw := r.Command("marketplace", "withdraw")
 	require.NotZero(t, withdraw.Code)
 	require.Contains(t, withdraw.Stdout+withdraw.Stderr, "configure the Sonic marketplace", "project-only withdrawal is a command")

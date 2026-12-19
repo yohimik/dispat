@@ -31,6 +31,8 @@ const (
 	sonicReputationCommand  = "reputation"
 	sonicWithdrawCommand    = "withdraw"
 	sonicDefaultMatchCount  = 1
+	// Paid work runs only on miners the project pinned; the open market needs the bonded mode.
+	pinnedTrustMode = "pinned miners only"
 )
 
 func validSonicAction(command, action string, count int) bool {
@@ -256,6 +258,6 @@ func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog
 	for rank, payout := range quote.RankedWei {
 		ranked[rank] = sonic.FormatAmount(payout)
 	}
-	log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Msg("Sonic estimate before gas for a single successful job")
+	log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Str("trustMode", pinnedTrustMode).Msg("Sonic estimate before gas for a single successful job")
 	return nil
 }

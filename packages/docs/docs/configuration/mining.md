@@ -173,6 +173,18 @@ authorized Git tree. Public commands and image names must occur in the committed
 tree. Configured package environments, forwarded command arguments, inherited outputs and cross-repository
 inputs are refused. Keep tasks that require a private library or its artifacts on authorized nodes.
 
+## Choose who may be paid
+
+Paid work runs only on miners the project pins in `minerKeys` with `visibility: private`. Configuration
+loading refuses a public project with a positive `rewards.perTask`, and the first node refuses a paid task on
+a public pool. `dispat marketplace estimate` prints the trust mode that applies.
+
+The open market, paid work for miners the project has not pinned, is experimental and is not available in
+this release: `openMarket: true` is refused until the bonded marketplace mode ships. Without bonds, a matching
+quorum is paid whatever it delivered, a dispute returns no money, the honest minority and the client can lose
+points when a colluding quorum wins, and every committed miner has a 60-second window to disclose after
+admission closes.
+
 ## Estimate a Sonic job
 
 ```sh

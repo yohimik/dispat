@@ -36,6 +36,7 @@ func marketplaceConfigFields(dst *public.MarketplaceConfig) fields {
 		"enabled":          flag(&dst.Enabled),
 		"visibility":       str(&dst.Visibility),
 		"releases":         flag(&dst.Releases),
+		"openmarket":       flag(&dst.OpenMarket),
 		"tasks":            flag(&dst.Tasks),
 		"participate":      flagPtr(&dst.Participate),
 		"minreputation":    numPtr(&dst.MinReputation),

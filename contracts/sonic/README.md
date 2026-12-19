@@ -315,7 +315,10 @@ same digest, the claim was false: only they are paid, at the pair split, and the
 wallet of the client's own admitted that way recovers nothing. Neither the client nor a sponsor of the job can
 hold a slot.
 
-Trust model. What the contracts enforce: escrow conservation and pull payments; payment of a disclosed
+Trust model. The Go client pays only miners the project pinned by key; its open market, paid work for unpinned
+miners, is experimental and refused until a bonded mode exists, because without bonds a matching quorum is
+paid whatever it delivered, a dispute returns no money, and an honest minority or the client can lose points
+when a colluding quorum wins. What the contracts enforce: escrow conservation and pull payments; payment of a disclosed
 quorum by anyone, and at expiry, with the commission; that a revealed result was committed before any
 disclosure and is bound to its miner and job; penalties for missed deadlines, unexcused failures, undisclosed
 commitments, outvoted results and refuted disagreements; that the client and a job's sponsors are not its

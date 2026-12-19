@@ -130,9 +130,12 @@ func TestMiningTerms(t *testing.T) {
 	defer s.Close()
 	require.False(t, s.IsRequired(nil))
 	require.True(t, s.IsRequired(&models.Mining{Placement: "miner"}))
+	_, err := s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
+	require.ErrorContains(t, err, unpinnedPaidWorkError, "paid work stays on pinned miners")
+	cfg.Visibility = "private"
 	terms, err := s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.NoError(t, err)
-	require.Equal(t, Offer{Reward: "5 S", GroupReward: "40 S", Matches: 2, MaximumMiners: 3, TimeoutSeconds: 60, MinimumReputation: 1}, terms)
+	require.Equal(t, Offer{Reward: "5 S", GroupReward: "40 S", Matches: 2, MaximumMiners: 3, TimeoutSeconds: 60, MinimumReputation: 1, IsPrivate: true}, terms)
 	for _, rule := range []models.Mining{{Timeout: "1"}, {Reward: "41 S"}, {Reward: "42"}, {Reward: "0.000000000000000001 S"}} {
 		_, err = s.terms(rule, models.MinerPool{}, 8)
 		require.Error(t, err)

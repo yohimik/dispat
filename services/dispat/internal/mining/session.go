@@ -28,6 +28,7 @@ const (
 	publicVisibility       = "public"
 	unverifiedReleaseError = "a mined release stage runs only on miners pinned in minerKeys with private visibility or under a quorum of at least two matching results"
 	minimumReleaseMatches  = 2
+	unpinnedPaidWorkError  = "paid work runs only on miners pinned in minerKeys with private visibility; the open market needs the bonded marketplace mode"
 	unverifiableTaskError  = "a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys with private visibility"
 )
 
@@ -323,6 +324,10 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	gross, err := models.ParseSonicAmount(t.Reward)
 	if err != nil {
 		return t, err
+	}
+	// A disclosed quorum is paid whatever it delivered; only pinned miners may be paid until the bonded mode exists.
+	if gross.Sign() > 0 && !t.IsPrivate {
+		return t, errors.New(unpinnedPaidWorkError)
 	}
 	if gross.Sign() > 0 {
 		if s.cfg.Rewards == nil {

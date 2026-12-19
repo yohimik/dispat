@@ -61,3 +61,15 @@ func TestReleaseMiningNeedsPinnedMinersOrAQuorum(t *testing.T) {
 		})
 	}
 }
+
+func TestPaidWorkStaysOnPinnedMinersUntilTheBondedMode(t *testing.T) {
+	key := "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+	paid := &public.RewardConfig{PerTask: "1 S", MaximumPerRun: "1 S"}
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "private", MinerKeys: map[string]string{"trusted": key}}), "bonded")
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, Visibility: "public", Rewards: paid}), "pinned in minerKeys")
+	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, Visibility: "private", MinerKeys: map[string]string{"trusted": key}, Rewards: paid}))
+	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, Visibility: "public", Rewards: &public.RewardConfig{PerTask: "0 S"}}))
+	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Rewards: paid}), "read-only lookups keep their budget")
+	_, err := loadModel(t, executionConfig(&ExecutionConfig{Decentralized: &public.MarketplaceConfig{OpenMarket: true}}), "pkgs/core")
+	require.ErrorContains(t, err, "openMarket needs the bonded marketplace mode")
+}

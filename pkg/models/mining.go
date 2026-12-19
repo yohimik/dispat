@@ -83,14 +83,16 @@ type MarketplaceConfig struct {
 	Enabled          bool                    `json:"enabled,omitempty"`
 	Visibility       string                  `json:"visibility,omitempty"`
 	Releases         bool                    `json:"releases,omitempty"`
-	Tasks            bool                    `json:"tasks,omitempty"`
-	Participate      *bool                   `json:"participate,omitempty"`
-	MinReputation    *int                    `json:"minReputation,omitempty"`
-	Scheduling       *Scheduling             `json:"scheduling,omitempty"`
-	Verification     *Verification           `json:"verification,omitempty"`
-	Rewards          *RewardConfig           `json:"rewards,omitempty"`
-	Sonic            *SonicConfig            `json:"sonic,omitempty"`
-	Pools            map[string]MinerPool    `json:"pools,omitempty"`
+	// OpenMarket admits paid work to miners the project has not pinned. It needs the bonded marketplace mode.
+	OpenMarket    bool                 `json:"openMarket,omitempty"`
+	Tasks         bool                 `json:"tasks,omitempty"`
+	Participate   *bool                `json:"participate,omitempty"`
+	MinReputation *int                 `json:"minReputation,omitempty"`
+	Scheduling    *Scheduling          `json:"scheduling,omitempty"`
+	Verification  *Verification        `json:"verification,omitempty"`
+	Rewards       *RewardConfig        `json:"rewards,omitempty"`
+	Sonic         *SonicConfig         `json:"sonic,omitempty"`
+	Pools         map[string]MinerPool `json:"pools,omitempty"`
 }
 
 type MinerPool struct {
