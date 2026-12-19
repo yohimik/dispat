@@ -313,8 +313,12 @@ func (tc *taskCtx) providerVersion(name string) (version string, prerelease, rel
 	// A provider on a cycle with this package outside the publication order
 	// publishes after it, so this release keeps the version that provider
 	// published before the run (§19.3, §9.4).
-	if pr.IsReleasing() && !tc.isProviderDead(name) && !tc.plan.IsPickupDeferred(tc.t.pkg, name) {
+	isDeferred := tc.plan.IsPickupDeferred(tc.t.pkg, name)
+	if pr.IsReleasing() && !tc.isProviderDead(name) && !isDeferred {
 		return pr.Next.String(), pr.IsPrerelease(), true
+	}
+	if isDeferred && pr.IsReleasing() {
+		tc.log.Debug().Str("provider", name).Msg("auto-versioning: provider's new version given up for this run (§19.3); writing its pre-run version")
 	}
 	if pr.HasBaseline {
 		return pr.Baseline.String(), len(pr.Baseline.Prerelease) > 0, false

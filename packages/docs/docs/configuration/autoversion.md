@@ -80,6 +80,11 @@ released version, even though the provider releases nothing in that run. The par
 resolving every declared provider against the plan, while lock-file scripts under `syncLock` like `npm install` or
 `go mod tidy` run afterwards to make the lock follow the manifest without choosing versions.
 
+A consumer can also be released without a provider's new version in the same run: where taking it would close a
+cycle through `devDependencies`, dispat gives that version up for the run and logs one info line naming the package
+and the provider (see [the provider relation](./spaces.md)). The consumer's manifests keep the provider's version from
+before the run, and its next release picks up the new one, with `W197`.
+
 You see this pickup as `W197` in the log and in the release commit's manifest diff, but it does not appear in the
 consumer's [changelog entry](./records.md#changelog) because the provider's own release already documented the change.
 Hold a provider back with the `match` filter or an explicit [`dependencies` range](./dependencies.md) if a consumer

@@ -154,6 +154,8 @@ func TestReleaseDevCycleLeavesTheBackPickupToALaterRelease(t *testing.T) {
 			assert.Contains(t, string(lib), `"@acme/core": "1.1.0"`)
 			assert.Contains(t, string(lib), `"@acme/testutils": "1.0.0"`,
 				"lib keeps the testutils version published before the run")
+			assert.True(t, isDeferredPickupReported(res.Events, "lib", "testutils"),
+				"the run says that lib gave up testutils's new version; stdout:\n%s", res.Stdout)
 			testutils, err := os.ReadFile(repo.Path("packages", "tools", "testutils", "package.json"))
 			require.NoError(t, err)
 			assert.Contains(t, string(testutils), `"@acme/lib": "1.0.1"`)
@@ -291,4 +293,15 @@ func TestReleaseDevCycleKeepsEveryPickupThatClosesNoCycle(t *testing.T) {
 			})
 		}
 	}
+}
+
+// isDeferredPickupReported reports whether the run logged that the package
+// gave up the provider's new version for the run (§19.3).
+func isDeferredPickupReported(events []harness.Event, pkg, provider string) bool {
+	for _, e := range events {
+		if e.Package() == pkg && e.Str("provider") == provider && strings.Contains(e.Str("message"), "given up for this run") {
+			return true
+		}
+	}
+	return false
 }

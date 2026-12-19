@@ -80,6 +80,7 @@ func (cp *computation) finalise() {
 	// A picked-up version whose wait would close a cycle with the
 	// publication order is left to the consumer's next release (§19.3).
 	cp.deferredPickups = cp.resolveDeferredPickups()
+	cp.reportDeferredPickups()
 	for _, name := range cp.order {
 		rel := cp.rel[name]
 		if rel == nil {
@@ -281,5 +282,17 @@ func (cp *computation) reportHeld() {
 		}
 		cp.pkgWarn(rel, CodeHeldVersion, "",
 			fmt.Sprintf("held by Release-As: none; would release %s", rel.Next.String()))
+	}
+}
+
+// reportDeferredPickups tells the user, once per pickup given up, that the
+// consumer keeps the provider's version from before the run in this release
+// and takes the new one at its next release (§19.3), where W197 reports it.
+func (cp *computation) reportDeferredPickups() {
+	for _, consumer := range cp.order {
+		for _, provider := range cp.deferredPickups[consumer] {
+			cp.log.Info().Str("package", consumer).Str("provider", provider).
+				Msg("plan: provider's new version given up for this run to avoid a dev-dependency cycle; the package keeps its pre-run version and picks up the new one at its next release (W197)")
+		}
 	}
 }
