@@ -31,6 +31,8 @@ import (
 // same way, as a Location: three flags asking where in the monorepo something
 // is, answered by one grammar rather than three.
 
+const execRuntimeError = "cannot prepare the script runtime"
+
 // What --env may ask the subject to contribute.
 const (
 	// EnvScopeStatic adds the subject's declared env. The default, because a
@@ -107,6 +109,7 @@ func (l Location) label() string {
 
 // ExecOptions is one `dispat exec` invocation.
 type ExecOptions struct {
+	Runtime string
 	// Script is the name to look up, not the shell text.
 	Script string
 	// Subject is what the invocation is about: the script's level and the
@@ -249,9 +252,19 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 	}
 	runner := opts.Runner
 	if runner == nil {
-		runner = a.packageRunner()
+		runner, err = a.execRunner(subject, opts.Script, opts.Runtime)
+		if err != nil {
+			return 1, err
+		}
 	}
 	log := a.log.With().Str("script", opts.Script).Logger()
+	// A Docker client exit during preflight is not a script's exit status.
+	if runtime, ok := runner.(interface{ Validate(context.Context) error }); ok {
+		if err := runtime.Validate(ctx); err != nil {
+			log.Error().Err(err).Msg(execRuntimeError)
+			return 1, err
+		}
+	}
 	log.Debug().Str("subject", subject.label()).Str("from", from.label()).
 		Str("dir", dir).Msg("running script")
 	return shellCall{

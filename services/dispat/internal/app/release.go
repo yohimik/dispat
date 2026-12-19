@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"os"
 	"strings"
 	"time"
@@ -326,6 +327,14 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	}
 
 	executor := a.newReleaseExecutor(pl, fleet, gh, runner, obs, coordinator)
+	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true)
+	defer session.Close()
+	if session != nil {
+		executor.MineStage = func(ctx context.Context, rel *plan.Release, stage string, commands []string) (bool, error) {
+			space := rel.Pkg.Space
+			return a.mine(ctx, session, pl, rel, runtimeSelection{runtime: space.Runtime, overrides: space.Runtimes, stage: stage}, commands)
+		}
+	}
 	executor.OnPublicationUnsettled = func(err error) {
 		a.publicationExclusionOnce.Do(func() { a.publicationExclusionErr = err })
 	}
@@ -895,6 +904,7 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 		BuildConcurrency:   a.cfg.BuildConcurrency,
 		PublishConcurrency: a.cfg.PublishConcurrency,
 		Runner:             runner,
+		StageRunner:        a.stageRunner,
 		Tagger:             tagger,
 		Recorders:          a.recorders(gh, commitMode),
 		Reverter:           serializedReverter{git: a.git},

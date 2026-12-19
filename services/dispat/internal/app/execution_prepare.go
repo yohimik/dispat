@@ -109,6 +109,7 @@ func (a *App) runPreparedFrame(ctx context.Context, runner script.Runnerx,
 			Msg("preparing the build outputs of a package this run does not release")
 		dir, activeRunner, env, outputPaths := release.ResolveLocalStageExecution(
 			ctx, request.Dir, runner, formatPreparedEnv(request, part.stage, carried))
+		activeRunner = a.stageRunner(rel.Pkg.Space, part.stage, activeRunner)
 		exported, err := release.Sequence{
 			Runner: activeRunner, Dir: dir, Stage: part.stage, Commands: part.commands,
 			Env: env, OutputPaths: outputPaths, Log: log, FailFast: true,

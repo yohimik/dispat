@@ -188,6 +188,12 @@ func (d *discovery) resolveSpaceConfig(sn string) (SpaceConfig, []string, []Spac
 			continue
 		}
 		label := fmt.Sprintf("space %q (%s)", sn, spaceSrc)
+		if err := validateMiningRule(marketFor(d.c), spaceFile.Mining, false); err != nil {
+			return SpaceConfig{}, nil, nil, nil, fmt.Errorf("config: %s: %w", label, err)
+		}
+		if err := validatePackageRules(marketFor(d.c), spaceFile.Packages); err != nil {
+			return SpaceConfig{}, nil, nil, nil, fmt.Errorf("config: %s: %w", label, err)
+		}
 		sc = mergePackageOverride(sc, spaceOverride(spaceFile))
 		if sc, err = validateSpaceAs(label, sc); err != nil {
 			return SpaceConfig{}, nil, nil, nil, fmt.Errorf("config: %w", err)

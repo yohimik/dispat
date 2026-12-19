@@ -1,0 +1,233 @@
+package config
+
+import (
+	"fmt"
+	"maps"
+
+	public "github.com/yohimik/dispat/pkg/models"
+)
+
+func sonicConfigFields(dst *public.SonicConfig) fields {
+	return fields{
+		"chainid":     chainID(&dst.ChainID),
+		"rpcenv":      str(&dst.RPCEnv),
+		"signerenv":   str(&dst.SignerEnv),
+		"marketplace": str(&dst.Marketplace),
+	}
+}
+func rewardConfigFields(dst *public.RewardConfig) fields {
+	return fields{
+		"pertask":           str(&dst.PerTask),
+		"maximumperrun":     str(&dst.MaximumPerRun),
+		"maximumgasperrun":  str(&dst.MaximumGasPerRun),
+		"maximumcommission": str(&dst.MaximumCommission),
+	}
+}
+func miningSourceFields(dst *public.MiningSource) fields {
+	return fields{"url": str(&dst.URL), "visibility": str(&dst.Visibility), "resultrepository": str(&dst.ResultRepository), "resultvisibility": str(&dst.ResultVisibility)}
+}
+func marketplaceConfigFields(dst *public.MarketplaceConfig) fields {
+	return fields{
+		"identitykeyenv":   str(&dst.IdentityKeyEnv),
+		"repositories":     objMap(&dst.Repositories, miningSourceFields),
+		"resultvisibility": str(&dst.ResultVisibility),
+		"minerkeys":        strMap(&dst.MinerKeys),
+		"resultrepository": str(&dst.ResultRepository),
+		"enabled":          flag(&dst.Enabled),
+		"visibility":       str(&dst.Visibility),
+		"releases":         flag(&dst.Releases),
+		"tasks":            flag(&dst.Tasks),
+		"participate":      flagPtr(&dst.Participate),
+		"minreputation":    numPtr(&dst.MinReputation),
+		"scheduling":       obj(&dst.Scheduling, schedulingFields),
+		"verification":     obj(&dst.Verification, verificationFields),
+		"rewards":          obj(&dst.Rewards, rewardConfigFields),
+		"sonic":            obj(&dst.Sonic, sonicConfigFields),
+		"pools":            objMap(&dst.Pools, minerPoolFields),
+	}
+}
+func minerPoolFields(dst *public.MinerPool) fields {
+	return fields{
+		"visibility":           str(&dst.Visibility),
+		"minreputation":        numPtr(&dst.MinReputation),
+		"platforms":            strs(&dst.Platforms),
+		"minimumcpu":           str(&dst.MinimumCPU),
+		"minimummemory":        str(&dst.MinimumMemory),
+		"minimumcompletedjobs": num(&dst.MinimumCompletedJobs),
+		"allowedminers":        strs(&dst.AllowedMiners),
+	}
+}
+func schedulingFields(dst *public.Scheduling) fields {
+	return fields{
+		"strategy":                 str(&dst.Strategy),
+		"maxconcurrentminers":      positiveMiningCount(&dst.MaxConcurrentMiners),
+		"maxconcurrentassignments": positiveMiningCount(&dst.MaxConcurrentAssignments),
+		"fallback":                 str(&dst.Fallback),
+	}
+}
+func verificationFields(dst *public.Verification) fields {
+	return fields{
+		"mode":            str(&dst.Mode),
+		"requiredmatches": positiveMiningCount(&dst.RequiredMatches),
+		"maximumminers":   positiveMiningCount(&dst.MaximumMiners),
+	}
+}
+func miningFields(dst *public.Mining) fields {
+	return fields{
+		"enabled":       flagPtr(&dst.Enabled),
+		"placement":     str(&dst.Placement),
+		"pool":          str(&dst.Pool),
+		"miners":        strs(&dst.Miners),
+		"reward":        str(&dst.Reward),
+		"timeout":       str(&dst.Timeout),
+		"minreputation": numPtr(&dst.MinReputation),
+		"verification":  str(&dst.Verification),
+		"shards":        obj(&dst.Shards, shardsFields),
+		"stages":        objMap(&dst.Stages, miningFields),
+		"scripts":       objMap(&dst.Scripts, miningFields),
+	}
+}
+func shardsFields(dst *public.Shards) fields {
+	return fields{
+		"count": positiveMiningCount(&dst.Count),
+	}
+}
+func minerConfigFields(dst *public.MinerConfig) fields {
+	return fields{
+		"name":           str(&dst.Name),
+		"identitykeyenv": str(&dst.IdentityKeyEnv),
+		"signerenv":      str(&dst.SignerEnv),
+		"payoutwallet":   str(&dst.PayoutWallet),
+		"sonic":          obj(&dst.Sonic, sonicConfigFields),
+		"repositories":   obj(&dst.Repositories, minerRepositoriesFields),
+		"concurrency":    positiveMiningCount(&dst.Concurrency),
+		"maxtryduration": str(&dst.MaxTryDuration),
+		"resources":      obj(&dst.Resources, minerResourcesFields),
+		"isolation":      obj(&dst.Isolation, minerIsolationFields),
+		"economics":      obj(&dst.Economics, minerEconomicsFields),
+	}
+}
+func minerRepositoriesFields(dst *public.MinerRepositories) fields {
+	return fields{
+		"allowpublic": flag(&dst.AllowPublic),
+		"include":     objList(&dst.Include, minerRepositoryFields),
+	}
+}
+func minerRepositoryFields(dst *public.MinerRepository) fields {
+	return fields{"projectkey": str(&dst.ProjectKey),
+		"url":              str(&dst.URL),
+		"resultrepository": str(&dst.ResultRepository),
+		"allowunpaid":      flagPtr(&dst.AllowUnpaid),
+		"minimumreward":    str(&dst.MinimumReward),
+		"maxtryduration":   str(&dst.MaxTryDuration),
+	}
+}
+func minerResourcesFields(dst *public.MinerResources) fields {
+	return fields{
+		"cpu":     str(&dst.CPU),
+		"memory":  str(&dst.Memory),
+		"storage": str(&dst.Storage),
+	}
+}
+func minerIsolationFields(dst *public.MinerIsolation) fields {
+	return fields{
+		"runtime": str(&dst.Runtime),
+		"network": str(&dst.Network),
+		"cpu":     str(&dst.CPU),
+		"memory":  str(&dst.Memory),
+	}
+}
+func minerEconomicsFields(dst *public.MinerEconomics) fields {
+	return fields{
+		"standardrewardfrom":       str(&dst.StandardRewardFrom),
+		"mediumrewardfrom":         str(&dst.MediumRewardFrom),
+		"highrewardfrom":           str(&dst.HighRewardFrom),
+		"minimumreward":            str(&dst.MinimumReward),
+		"minimumrewardperhour":     str(&dst.MinimumRewardPerHour),
+		"maximumgasperattempt":     str(&dst.MaximumGasPerAttempt),
+		"minimumprojectreputation": numPtr(&dst.MinimumProjectReputation),
+		"allowunpaid":              flag(&dst.AllowUnpaid),
+	}
+}
+
+func chainID(dst *uint64) setter {
+	return func(val any, at string) error {
+		id, err := weakInt(val, at)
+		if err != nil || id <= 0 {
+			return fmt.Errorf("%s must be a positive chain id", at)
+		}
+		*dst = uint64(id)
+		return nil
+	}
+}
+
+func mergeMining(base, over *public.Mining) *public.Mining {
+	if over == nil {
+		return base
+	}
+	if base == nil {
+		return over
+	}
+	out := *base
+	if over.Enabled != nil {
+		out.Enabled = over.Enabled
+	}
+	if over.Placement != "" {
+		out.Placement = over.Placement
+	}
+	if over.Pool != "" {
+		out.Pool = over.Pool
+	}
+	if over.Miners != nil {
+		out.Miners = over.Miners
+	}
+	if over.Reward != "" {
+		out.Reward = over.Reward
+	}
+	if over.Timeout != "" {
+		out.Timeout = over.Timeout
+	}
+	if over.MinReputation != nil {
+		out.MinReputation = over.MinReputation
+	}
+	if over.Verification != "" {
+		out.Verification = over.Verification
+	}
+	if over.Shards != nil {
+		out.Shards = over.Shards
+	}
+	out.Scripts = mergeTaskRules(base.Scripts, over.Scripts)
+	out.Stages = mergeTaskRules(base.Stages, over.Stages)
+	return &out
+}
+
+func mergeTaskRules(base, over map[string]public.Mining) map[string]public.Mining {
+	if len(over) == 0 {
+		return base
+	}
+	result := make(map[string]public.Mining, len(base)+len(over))
+	maps.Copy(result, base)
+	for name, rule := range over {
+		canonical, inherited, ok := public.FoldLookup(base, name)
+		if !ok {
+			canonical = name
+		}
+		result[canonical] = *mergeMining(&inherited, &rule)
+	}
+	return result
+}
+
+// ResolveMining applies the named task after the effective package policy.
+func ResolveMining(base *public.Mining, name string, stage bool) *public.Mining {
+	if base == nil {
+		return nil
+	}
+	overrides := base.Scripts
+	if stage {
+		overrides = base.Stages
+	}
+	if _, rule, ok := public.FoldLookup(overrides, name); ok {
+		return mergeMining(base, &rule)
+	}
+	return base
+}

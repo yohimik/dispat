@@ -95,6 +95,13 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 		return nil, nil
 	}
 	work, covered, returnChannel := request.work, request.covered, request.returnChannel
+	pins := a.newRuntimePins()
+	if err := pins.sweep(ctx, work, covered); err != nil {
+		return nil, a.reportSweepRefusal(err)
+	}
+	if request.pinnedInputs != nil && len(pins.images) > 0 {
+		request.pinnedInputs.DockerImages = pins.images
+	}
 	work.roots, _ = a.cfg.FindRunOutputs(work.name)
 	// The probe and the reserved task refs name the same fixed sweep. Build the
 	// task list once, before preflight, and reuse it for initialization.

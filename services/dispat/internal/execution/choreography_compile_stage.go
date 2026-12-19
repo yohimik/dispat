@@ -38,6 +38,7 @@ const missingCompiledStageInputsReason = "stage request or dispatch sources are 
 const missingCompiledSweepInputsReason = "sweep kind or script is absent"
 
 type ChoreographyStageTemplateOptions struct {
+	Script          string
 	Spec            ChoreographyTaskSpec
 	Request         release.StageRequest
 	SourcesFor      func(string) []Source
@@ -70,8 +71,7 @@ func CompileStageTemplateWithInputs(options ChoreographyStageTemplateOptions) (C
 			Repository: request.Release.Pkg.Repository, Dir: dir,
 			OutputRoots: slices.Clone(space.BuildOutputs),
 		},
-		Frame: &AssignmentFrame{Before: slices.Clone(request.Frame.Before),
-			Commands: slices.Clone(request.Frame.Commands), After: slices.Clone(request.Frame.After)},
+		Frame:     assignmentFrame(request, options.Script),
 		StaticEnv: slices.Clone(request.StaticEnv), Shell: slices.Clone(shellFor(request.Dir)),
 		Platforms:       slices.Clone(space.BuildPlatforms),
 		Outputs:         resolveDeclaredOutputs(request),
@@ -130,6 +130,7 @@ func CompileSweepTemplateWithInputs(options ChoreographySweepTemplateOptions) (C
 	template, err := CompileStageTemplateWithInputs(ChoreographyStageTemplateOptions{
 		Spec:            spec,
 		Request:         request,
+		Script:          script,
 		SourcesFor:      sources,
 		ShellFor:        shell,
 		DeadlineSeconds: deadlineSeconds,

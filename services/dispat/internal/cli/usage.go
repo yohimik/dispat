@@ -76,7 +76,7 @@ var ifFlags = []string{"then", "elif", "else", "changed", "file", "dir"}
 // flags nothing else reads.
 var forFlags = []string{"do", "keep-going", "unchanged", "require-items", "changed"}
 
-var execFlags = []string{"for", "fallback", "script-from", "env"}
+var execFlags = []string{"runtime", "for", "fallback", "script-from", "env"}
 
 // helperFlags are what the two shell helpers share.
 var helperFlags = []string{"on-failure", "in"}
@@ -137,7 +137,8 @@ This is what a bare "dispat" does.`,
 		short: "print the project graph and new versions, without building",
 		long: `Compute the same plan a release would and print it: every package, its
 new version, its channel transition and why it is releasing, without
-building, tagging or writing anything.
+building, tagging or writing anything. Preview configured package, stage and
+script runtimes without contacting Docker or an image registry.
 
 It takes the release's own selection flags and narrows the plan exactly as
 a release would, so the graph shows what "dispat release" with the same
@@ -179,7 +180,7 @@ carried back and merged into this checkout once every task has answered.
 A link with no endpoint reaches the repository being released.
 
 "dispat <script>" is a shorthand when <script> is not a command name.`,
-		flags: append(append([]string{}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName),
+		flags: append(append([]string{"runtime"}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName),
 	},
 	{
 		name:  cmdInit,
@@ -378,8 +379,13 @@ With no webhooks configured the command does nothing and exits 0.`,
 	},
 	{
 		name:  cmdCompute,
-		short: "derive the dependency graph and the starting versions from the manifests",
-		long: `Scan every package's manifests, the same twenty families the
+		short: "derive dependencies and starting versions, or resolve Docker image digests",
+		long: `Use dispat compute docker to resolve Docker and BuildKit image tags.
+Preview missing or outdated pins by default, use --check to detect drift,
+--write to apply all updates or --interactive to select them individually.
+Select packages with --package, --space or --group. Digest-only images stay fixed.
+
+Without docker, scan every package's manifests, the same twenty families the
 scanner command reads (npm, Go, Cargo, Python, Composer, Maven, NuGet, pub,
 Ruby, CocoaPods, Xcode, Apple bundles, Android, Gradle, Docker, Unity, Godot,
 Unreal, Defold, O3DE), and suggest
@@ -402,6 +408,12 @@ before extending the chain; --interactive applies only selected suggestions.
 Links are proposed without changes unless --write or --interactive is used.`,
 		flags: append([]string{"write", "interactive", "check", "topology"}, selectionFlags...),
 	},
+	{
+		name: cmdMiner, args: "[jobs | status | reputation | earnings | withdraw]",
+		short: "serve configured Git repositories or inspect Sonic assignments",
+		long:  "Use a local miner configuration. With no action, poll configured Git repositories. Use jobs or status [jobId], reputation or earnings [wallet], or withdraw [recipient].",
+	},
+	{name: cmdMarketplace, args: "jobs | estimate | balance | fund | refund", short: "inspect Sonic jobs, quote rewards or manage escrow", long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount> or refund <jobId>. Refund credits the original sponsor after cancellation or expiry. Quote amounts with their unit, for example '10 S'."},
 	{
 		name:  cmdChoreographer,
 		short: "serve the tasks an orchestrator addressed to this node",

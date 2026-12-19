@@ -27,6 +27,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
 	"github.com/yohimik/dispat/services/dispat/internal/install"
+	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
@@ -268,6 +269,14 @@ func (r *runner) validateFlags() (int, bool) {
 	}
 	if _, err := app.ValidateReturnAddress(*r.o.returnEndpoint, *r.o.returnListen); err != nil {
 		r.boot.Error().Err(err).Msg(invalidReturnChannelAddressErrorText)
+		return invalidInvocationExitCode, invocationValidationCompleteState
+	}
+	if r.fs.Changed("runtime") && ((cmd != cmdRun && cmd != cmdExec) || (*r.o.runtimeType != public.RuntimeOS && *r.o.runtimeType != public.RuntimeDocker)) {
+		r.boot.Error().Msg("--runtime accepts os or docker for run and exec only")
+		return invalidInvocationExitCode, invocationValidationCompleteState
+	}
+	if r.inv.computeDocker && *r.o.computeTopology != "minimal" {
+		r.boot.Error().Msg("--topology cannot change Docker image pins")
 		return invalidInvocationExitCode, invocationValidationCompleteState
 	}
 	if cmd == cmdCompute && *r.o.computeTopology != "minimal" && *r.o.computeTopology != "star" {
@@ -1011,6 +1020,29 @@ func (r *runner) runConfigured() int {
 		r.boot.Error().Err(err).Msg("config file not found")
 		return 1
 	}
+	if r.inv.cmd == cmdMiner || r.inv.cmd == cmdMarketplace {
+		cfg, err := config.LoadResolvedNode(found, r.fs)
+		if err != nil {
+			logConfigError(r.boot, err).Msg("invalid configuration")
+			return 1
+		}
+		log := newLogger(cfg.LogLevel, cfg.LogFormat, r.stdout)
+		if code, refused := r.refuseWorkerAuthority(log); refused {
+			return code
+		}
+		ctx, stop := signalCtx()
+		defer stop()
+		if r.inv.cmd == cmdMiner && len(r.inv.args) == 1 {
+			err = mining.Serve(ctx, cfg.Miner, log)
+		} else {
+			err = runSonic(ctx, r.inv.args, cfg, log)
+		}
+		if err != nil {
+			log.Error().Err(err).Msg("marketplace command failed")
+			return 1
+		}
+		return 0
+	}
 	if r.inv.cmd == cmdChoreographer {
 		// A serving node reads the node-startup settings of this file and
 		// nothing else: it plans nothing, so it composes no workspace, needs
@@ -1073,6 +1105,9 @@ func (r *runner) runConfigured() int {
 	log := sender.Attach(newLogger(cfg.LogLevel, cfg.LogFormat, r.stdout))
 	command := configuredCommand{config: cfg, root: resolvedRoot, path: cfgPath, log: log}
 	r.logConfiguration(command)
+	if cfg.HasLegacyLimits {
+		log.Warn().Msg("Unitless execution limits are deprecated. Add time or byte units such as 60s and 4GB.")
+	}
 	if standalone {
 		// The escape hatch, said out loud: the fleet this repository belongs to
 		// is not composed, so nothing outside it is planned, locked or recorded.
@@ -1226,7 +1261,7 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 			return 1
 		}
 	case cmdRun:
-		if a.RunScript(ctx, r.inv.script, app.RunOptions{OnError: *o.onError, Window: window, Args: r.inv.args,
+		if a.RunScript(ctx, r.inv.script, app.RunOptions{Runtime: *o.runtimeType, OnError: *o.onError, Window: window, Args: r.inv.args,
 			DistributionMode: public.DistributionMode(*o.distributionMode), ReturnEndpoint: *o.returnEndpoint,
 			ReturnListen: *o.returnListen}) != nil {
 			return 1
@@ -1252,7 +1287,11 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 			return 1
 		}
 	case cmdCompute:
-		open, err := a.Compute(ctx, cfgPath, app.ComputeOptions{
+		compute := a.Compute
+		if r.inv.computeDocker {
+			compute = a.ComputeDocker
+		}
+		open, err := compute(ctx, cfgPath, app.ComputeOptions{
 			Write:       *o.computeWrite,
 			Topology:    *o.computeTopology,
 			Interactive: *o.computeInteractive,
@@ -1420,7 +1459,7 @@ func (r *runner) refuseWorkerAuthority(log zerolog.Logger) (int, bool) {
 // is exactly what a placement decision must not be.
 func isRefusedUnderWorkerAuthority(command string) bool {
 	switch command {
-	case cmdRelease, cmdCommit, cmdGithub, cmdChangelog, cmdAutoversion, cmdCompute, cmdChoreographer:
+	case cmdRelease, cmdCommit, cmdGithub, cmdChangelog, cmdAutoversion, cmdCompute, cmdChoreographer, cmdMarketplace, cmdMiner:
 		return true
 	}
 	return false

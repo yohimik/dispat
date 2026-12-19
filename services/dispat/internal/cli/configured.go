@@ -58,6 +58,7 @@ func (r *runner) runConfiguredExec(ctx context.Context, command configuredComman
 	cfg, resolvedRoot, log := command.config, command.root, command.log
 	// Straight after the config, which is all it needs: no plan unless
 	// --env asked for one, and no update check, for the same reason as if.
+	r.execOpts.Runtime = *r.o.runtimeType
 	code, err := app.NewWorkspace(resolvedRoot, cfg, r.workspace, log).Exec(ctx, r.execOpts)
 	if err != nil {
 		return 1

@@ -379,6 +379,8 @@ func TestEveryDocumentedFlagIsAccepted(t *testing.T) {
 		// The serving command stops at the missing config file of this empty
 		// folder, well before it would poll anything.
 		cmdChoreographer: {"choreographer"},
+		cmdMiner:         {"miner", "jobs"},
+		cmdMarketplace:   {"marketplace", "estimate", "1 S"},
 		cmdIf:            {"if", "CI", "--then", "true"},
 		cmdFor:           {"for", "--do", "true"},
 		cmdExec:          {"exec", "build"},

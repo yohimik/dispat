@@ -389,7 +389,10 @@ type Space struct {
 	// resolved through the same ladder as BuildPlatforms. nil is the level
 	// nobody stated, which reads as "both" through the nil-safe resolvers, so
 	// a workspace that never says otherwise is placed wherever there is room.
-	RunOnly *public.RunOnly
+	RunOnly  *public.RunOnly
+	Runtime  *public.Runtime  `json:"runtime,omitempty"`
+	Runtimes *public.Runtimes `json:"runtimes,omitempty"`
+	Mining   *public.Mining   `json:"mining,omitempty"`
 	// AutoVersion is the space's resolved native manifest-rewriting policy
 	// for the version stage; nil means the feature is off and manifest
 	// syncing stays the VersionScript's job alone.

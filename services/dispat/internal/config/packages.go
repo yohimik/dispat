@@ -542,6 +542,11 @@ func mergePackageOverride(sc SpaceConfig, po PackageConfig) SpaceConfig {
 	// that states where this package publishes has stated where it builds as
 	// well, and half an inherited pair beside half a stated one would be a
 	// value no level ever wrote.
+	if po.Runtime != nil {
+		sc.Runtime = po.Runtime
+	}
+	sc.Mining = mergeMining(sc.Mining, po.Mining)
+	sc.Runtimes = mergeRuntimes(sc.Runtimes, po.Runtimes)
 	if po.RunOnly != nil {
 		sc.RunOnly = po.RunOnly
 	}
@@ -647,13 +652,14 @@ func rootDefaults(c *File) SpaceConfig {
 		BuildOutputs:          c.BuildOutputs,
 		BuildPlatforms:        c.BuildPlatforms,
 		RunOnly:               c.RunOnly,
-		Versioning:            c.Versioning,
-		AutoVersion:           c.AutoVersion,
-		AutoPropagate:         c.AutoPropagate,
-		AutoSign:              c.AutoSign,
-		Changelog:             c.Changelog,
-		GitHub:                c.GitHub,
-		Src:                   c.Src,
+		Runtime:               c.Runtime, Runtimes: c.Runtimes, Mining: c.Mining,
+		Versioning:    c.Versioning,
+		AutoVersion:   c.AutoVersion,
+		AutoPropagate: c.AutoPropagate,
+		AutoSign:      c.AutoSign,
+		Changelog:     c.Changelog,
+		GitHub:        c.GitHub,
+		Src:           c.Src,
 	}
 }
 
@@ -674,18 +680,19 @@ func spaceAsOverride(sc SpaceConfig) PackageConfig {
 		BuildOutputs:          sc.BuildOutputs,
 		BuildPlatforms:        sc.BuildPlatforms,
 		RunOnly:               sc.RunOnly,
-		Versioning:            sc.Versioning,
-		VersionGroup:          sc.VersionGroup,
-		Scripts:               sc.Scripts,
-		AutoVersion:           sc.AutoVersion,
-		AutoPropagate:         sc.AutoPropagate,
-		AutoSign:              sc.AutoSign,
-		Env:                   sc.Env,
-		Custom:                sc.Custom,
-		Changelog:             sc.Changelog,
-		GitHub:                sc.GitHub,
-		Src:                   sc.Src,
-		Concurrency:           sc.Concurrency,
+		Runtime:               sc.Runtime, Runtimes: sc.Runtimes, Mining: sc.Mining,
+		Versioning:    sc.Versioning,
+		VersionGroup:  sc.VersionGroup,
+		Scripts:       sc.Scripts,
+		AutoVersion:   sc.AutoVersion,
+		AutoPropagate: sc.AutoPropagate,
+		AutoSign:      sc.AutoSign,
+		Env:           sc.Env,
+		Custom:        sc.Custom,
+		Changelog:     sc.Changelog,
+		GitHub:        sc.GitHub,
+		Src:           sc.Src,
+		Concurrency:   sc.Concurrency,
 	}
 }
 
@@ -723,18 +730,19 @@ func spaceOverride(f SpaceFile) PackageConfig {
 		BuildOutputs:          f.BuildOutputs,
 		BuildPlatforms:        f.BuildPlatforms,
 		RunOnly:               f.RunOnly,
-		Versioning:            f.Versioning,
-		VersionGroup:          f.VersionGroup,
-		Scripts:               f.Scripts,
-		AutoVersion:           f.AutoVersion,
-		AutoPropagate:         f.AutoPropagate,
-		AutoSign:              f.AutoSign,
-		Env:                   f.Env,
-		Custom:                f.Custom,
-		Changelog:             f.Changelog,
-		GitHub:                f.GitHub,
-		Src:                   f.Src,
-		Concurrency:           f.Concurrency,
+		Runtime:               f.Runtime, Runtimes: f.Runtimes, Mining: f.Mining,
+		Versioning:    f.Versioning,
+		VersionGroup:  f.VersionGroup,
+		Scripts:       f.Scripts,
+		AutoVersion:   f.AutoVersion,
+		AutoPropagate: f.AutoPropagate,
+		AutoSign:      f.AutoSign,
+		Env:           f.Env,
+		Custom:        f.Custom,
+		Changelog:     f.Changelog,
+		GitHub:        f.GitHub,
+		Src:           f.Src,
+		Concurrency:   f.Concurrency,
 	}
 }
 
@@ -764,6 +772,9 @@ func applyLayers(c *File, base SpaceConfig, pkg string, layers []overrideLayer,
 	for _, l := range layers {
 		if err := validatePackageLayer(l.label, l.po); err != nil {
 			return base, ex, autoVersioned, declared, err
+		}
+		if err := validateMiningRule(marketFor(c), l.po.Mining, false); err != nil {
+			return base, ex, autoVersioned, declared, fmt.Errorf("%s: %w", l.label, err)
 		}
 		base = mergePackageOverride(base, l.po)
 		ex.apply(l.po)

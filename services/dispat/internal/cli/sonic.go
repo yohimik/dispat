@@ -1,0 +1,257 @@
+//go:build !tinygo
+
+package cli
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"time"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/rs/zerolog"
+	public "github.com/yohimik/dispat/pkg/models"
+
+	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+)
+
+const (
+	missingSonicConfig      = "configure the Sonic marketplace, chain ID and RPC environment variable for this command"
+	invalidSonicArguments   = "invalid Sonic command or arguments. See dispat miner --help or dispat marketplace --help"
+	missingSonicBudget      = "marketplace fund requires a positive amount within the configured maximumPerRun budget"
+	sonicMinerCommand       = "miner"
+	sonicMarketplaceCommand = "marketplace"
+	sonicEstimateCommand    = "estimate"
+	sonicFundCommand        = "fund"
+	sonicRefundCommand      = "refund"
+	sonicJobsCommand        = "jobs"
+	sonicStatusCommand      = "status"
+	sonicBalanceCommand     = "balance"
+	sonicEarningsCommand    = "earnings"
+	sonicReputationCommand  = "reputation"
+	sonicWithdrawCommand    = "withdraw"
+)
+
+func validSonicAction(command, action string, count int) bool {
+	switch command {
+	case sonicMinerCommand:
+		switch action {
+		case sonicJobsCommand, sonicStatusCommand, sonicEarningsCommand, sonicReputationCommand, sonicWithdrawCommand:
+			return count <= 1
+		}
+	case sonicMarketplaceCommand:
+		switch action {
+		case sonicJobsCommand, sonicBalanceCommand:
+			return count <= 1
+		case sonicEstimateCommand:
+			return count <= 2
+		case sonicFundCommand:
+			return count == 2
+		case sonicRefundCommand:
+			return count == 1
+		}
+	}
+	return false
+}
+
+func runSonic(ctx context.Context, args []string, cfg *config.File, log zerolog.Logger) error {
+	if len(args) < 2 || cfg == nil {
+		return errors.New(invalidSonicArguments)
+	}
+	command, action, params := args[0], args[1], args[2:]
+	if !validSonicAction(command, action, len(params)) {
+		return errors.New(invalidSonicArguments)
+	}
+	var project *public.MarketplaceConfig
+	if cfg.Execution != nil {
+		project = cfg.Execution.Decentralized
+	}
+	if command == sonicMarketplaceCommand && action == sonicEstimateCommand {
+		return estimateSonic(project, params, log)
+	}
+	options, err := sonicOptions(cfg, project, command)
+	if err != nil {
+		return err
+	}
+	options.Log = log
+	client, err := sonic.NewClient(ctx, options)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+	if command == sonicMarketplaceCommand && action == sonicFundCommand {
+		if project.Rewards == nil {
+			return errors.New(missingSonicBudget)
+		}
+		amount, err := public.ParseSonicAmount(params[1])
+		if err != nil {
+			return err
+		}
+		maximum, err := public.ParseSonicAmount(project.Rewards.MaximumPerRun)
+		if err != nil || amount.Sign() <= 0 || amount.Cmp(maximum) > 0 {
+			return errors.New(missingSonicBudget)
+		}
+		job, err := client.Job(ctx, params[0])
+		if err != nil {
+			return err
+		}
+		hash, err := client.Fund(sonic.WithBudget(ctx, job.Run, maximum), job.ID, amount)
+		if err == nil {
+			log.Info().Str("transaction", hash).Str("amount", params[1]).Msg("Sonic escrow funded")
+		}
+		return err
+	}
+
+	var value string
+	if len(params) == 1 {
+		value = params[0]
+	}
+	switch action {
+	case sonicRefundCommand:
+		job, err := client.Job(ctx, value)
+		if err != nil {
+			return err
+		}
+		ctx = sonic.WithBudget(ctx, job.Run, nil)
+		switch job.Status {
+		case "open":
+			if uint64(time.Now().Unix()) < job.ExpiresAt {
+				return errors.New("Sonic job is still active")
+			}
+			hash, err := client.Expire(ctx, common.HexToHash(job.ID))
+			if err != nil {
+				return err
+			}
+			log.Info().Str("transaction", hash).Str("job", job.ID).Msg("Sonic financial deadline reconciled")
+		case "cancelled", "expired":
+		default:
+			return errors.New("Sonic settlement already accepted")
+		}
+		hash, err := client.Refund(ctx, job.ID)
+		if err == nil {
+			log.Info().Str("transaction", hash).Str("job", job.ID).Msg("Sonic contribution credited to sponsor")
+		}
+		return err
+	case sonicJobsCommand, sonicStatusCommand:
+		if value != "" {
+			job, err := client.Job(ctx, value)
+			if err != nil {
+				return err
+			}
+			logSonicJob(log, job)
+			return nil
+		}
+		jobs, err := client.Jobs(ctx)
+		if err != nil {
+			return err
+		}
+		for _, job := range jobs {
+			logSonicJob(log, job)
+		}
+		log.Info().Int("jobs", len(jobs)).Msg("Recent Sonic marketplace jobs")
+		return nil
+	case sonicBalanceCommand, sonicEarningsCommand, sonicReputationCommand:
+		account, err := client.Account(ctx, value)
+		if err != nil {
+			return err
+		}
+		log.Info().Str("wallet", account.Address).Str("credit", sonic.FormatAmount(account.CreditWei)).Uint8("minerScore", account.MinerScore).Uint64("completedTasks", account.CompletedTasks).Uint8("clientScore", account.ClientScore).Msg("Sonic account")
+		return nil
+	case sonicWithdrawCommand:
+		if value == "" {
+			value = cfg.Miner.PayoutWallet
+		}
+		hash, err := client.Withdraw(ctx, value)
+		if err == nil {
+			log.Info().Str("transaction", hash).Msg("Sonic withdrawal confirmed")
+		}
+		return err
+	}
+	return errors.New(invalidSonicArguments)
+}
+
+func sonicOptions(cfg *config.File, project *public.MarketplaceConfig, command string) (sonic.Config, error) {
+	var chain *public.SonicConfig
+	var gas, signer string
+	switch command {
+	case sonicMinerCommand:
+		if cfg.Miner != nil {
+			chain = cfg.Miner.Sonic
+			signer = cfg.Miner.SignerEnv
+			if cfg.Miner.Economics != nil {
+				gas = cfg.Miner.Economics.MaximumGasPerAttempt
+			}
+		}
+	case sonicMarketplaceCommand:
+		if project != nil {
+			chain = project.Sonic
+			if project.Rewards != nil {
+				gas = project.Rewards.MaximumGasPerRun
+			}
+		}
+	default:
+		return sonic.Config{}, errors.New(invalidSonicArguments)
+	}
+	if chain == nil {
+		return sonic.Config{}, errors.New(missingSonicConfig)
+	}
+	if signer == "" {
+		signer = chain.SignerEnv
+	}
+	options := sonic.Config{RPCEnv: chain.RPCEnv, SignerEnv: signer, Marketplace: chain.Marketplace, ChainID: chain.ChainID}
+	if gas != "" {
+		maximum, err := public.ParseSonicAmount(gas)
+		if err != nil {
+			return sonic.Config{}, err
+		}
+		options.MaximumGasWei = maximum
+	}
+	return options, nil
+}
+
+func logSonicJob(log zerolog.Logger, job sonic.Job) {
+	log.Info().Str("job", job.ID).Str("client", job.Client).Str("status", job.Status).Str("gross", sonic.FormatAmount(job.RewardWei)).Uint64("timeoutSeconds", job.TimeoutSeconds).Uint8("minReputation", job.MinimumReputation).Uint8("matches", job.Matches).Msg("Sonic marketplace offer")
+}
+
+func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog.Logger) error {
+
+	var amount string
+	matches := 2
+	if project != nil {
+		if project.Rewards != nil {
+			amount = project.Rewards.PerTask
+		}
+		if policy := project.Verification; policy != nil {
+			if policy.RequiredMatches > 0 {
+				matches = policy.RequiredMatches
+			} else if policy.Mode == "single" {
+				matches = 1
+			}
+		}
+	}
+	if len(args) > 0 {
+		amount = args[0]
+	}
+	if len(args) == 2 {
+		count, err := strconv.Atoi(args[1])
+		if err != nil {
+			return errors.New(invalidSonicArguments)
+		}
+		matches = count
+	}
+	gross, err := public.ParseSonicAmount(amount)
+	if err != nil {
+		return err
+	}
+	quote, err := sonic.Estimate(gross, matches)
+	if err != nil {
+		return err
+	}
+	ranked := make([]string, len(quote.RankedWei))
+	for rank, payout := range quote.RankedWei {
+		ranked[rank] = sonic.FormatAmount(payout)
+	}
+	log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Msg("Sonic estimate before gas for a single successful job")
+	return nil
+}

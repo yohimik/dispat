@@ -18,6 +18,7 @@ import (
 // Pinned planning documents contain only path-independent policy and the
 // invocation's selection. Repository bytes and tags are pinned separately.
 type pinnedPlanningSelection struct {
+	Runtime        string   `json:"runtime,omitempty"`
 	Command        string   `json:"command"`
 	Packages       []string `json:"packages"`
 	Spaces         []string `json:"spaces"`
@@ -102,6 +103,7 @@ func (a *App) pinnedSweepDocuments(name string, opts RunOptions, covered []strin
 		return nil, nil, err
 	}
 	selection.Script, selection.Since, selection.Consumers = name, opts.Window.Since, opts.Window.Consumers
+	selection.Runtime = opts.Runtime
 	selection.OnError = opts.OnError
 	if selection.OnError == pinnedPlanningAbsentText {
 		selection.OnError = OnErrorSkip

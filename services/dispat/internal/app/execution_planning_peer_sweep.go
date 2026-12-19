@@ -100,8 +100,12 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 	if !slices.Equal(selected, selection.Covered) {
 		return nil, fmt.Errorf(pinnedPlanningPeerSweepCoverageMismatchErrorText)
 	}
-	work := &scriptWork{app: private, pl: computed, name: selection.Script,
+	work := &scriptWork{app: private, pl: computed, name: selection.Script, runtime: selection.Runtime,
 		covered: coveredReleases(computed, covered)}
+	pins := runtimePins{images: inputs.DockerImages}
+	if err := pins.sweep(ctx, work, covered); err != nil {
+		return nil, err
+	}
 	tasks := make([]execution.ReservationTask, pinnedPlanningInitialEntryCount, len(covered))
 	for _, rel := range work.resolveReachedReleases(covered) {
 		space := rel.Pkg.Space

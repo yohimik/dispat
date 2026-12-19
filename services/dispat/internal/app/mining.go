@@ -1,0 +1,83 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package app
+
+import (
+	"context"
+	"errors"
+
+	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/mining"
+	"github.com/yohimik/dispat/services/dispat/internal/plan"
+)
+
+func (a *App) mine(ctx context.Context, session *mining.Session, pl *plan.Plan, rel *plan.Release, selection runtimeSelection, commands []string, args ...string) (bool, error) {
+	space := rel.Pkg.Space
+	if session == nil || space.RunOnly.ResolveBuild() == public.RunOnlyOrchestrator {
+		return false, nil
+	}
+	name := selection.script
+	if selection.stage != "" {
+		name = selection.stage
+	}
+	policy := config.ResolveMining(space.Mining, name, selection.stage != "")
+	if !session.IsRequired(policy) {
+		return false, nil
+	}
+	if len(args) > 0 {
+		return true, errors.New("miner tasks cannot include unpublished command line arguments")
+	}
+	if policy == nil {
+		policy = &public.Mining{}
+	}
+	if selection.override == public.RuntimeOS {
+		return true, errors.New("OS override cannot authorize a remote miner")
+	}
+	if len(rel.Outputs) > 0 || len(space.Env) > 0 || space.RunOnly.ResolveBuild() == public.RunOnlyChoreographer {
+		return true, errors.New("cannot establish a self-contained mining input from linked sources, inherited outputs, configured environment or a pinned choreographer")
+	}
+	t := mining.Task{Name: rel.Pkg.Name + ":" + name, Commands: commands, Dir: rel.Pkg.Dir, Rule: *policy, Runtime: selection.resolve()}
+	if a.workspace != nil {
+		if err := checkMiningClosure(pl, rel); err != nil {
+			return true, err
+		}
+		t.Repository, t.RepoRoot = rel.Pkg.Repository, rel.Pkg.RepoRoot
+	}
+	if selection.stage == "build" || selection.script == "build" {
+		t.Outputs = space.BuildOutputs
+	}
+	err := session.Execute(ctx, t)
+	if session.IsLocalFallback(*policy, err) {
+		a.log.Warn().Str("task", t.Name).Msg("no eligible miner claimed the assignment, falling back to the configured local runtime")
+		return false, nil
+	}
+	return true, err
+}
+
+// A miner currently checks out one pinned Git tree. Prove the whole source
+// closure belongs to that tree before creating a public or private offer.
+func checkMiningClosure(pl *plan.Plan, rel *plan.Release) error {
+	owner := rel.Pkg
+	if owner.Repository == "" || owner.RepoRoot == "" {
+		return errors.New("unknown mining repository owner")
+	}
+	pending := []string{owner.Name}
+	seen := map[string]bool{}
+	for len(pending) > 0 {
+		i := len(pending) - 1
+		name := pending[i]
+		pending = pending[:i]
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		entry := pl.Releases[name]
+		if entry == nil || entry.Pkg == nil || entry.Pkg.Repository != owner.Repository || entry.Pkg.RepoRoot != owner.RepoRoot || len(entry.Outputs) > 0 {
+			return errors.New("cannot disclose a task with unknown or external repository inputs")
+		}
+		pending = append(pending, pl.Providers[name]...)
+	}
+	return nil
+}

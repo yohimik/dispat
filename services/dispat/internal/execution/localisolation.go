@@ -123,7 +123,7 @@ func (c *Coordinator) runIsolatedHere(ctx context.Context, frame localIsolatedFr
 	if err != nil {
 		return release.StageOutcome{FailedPart: release.PartInputs}, err
 	}
-	runner := &script.ShellRunner{Shell: c.dispatch.Shell(request.Dir), Log: c.Log, RequireStoppedGroup: localIsolatedFrameRequiresStoppedGroup}
+	runner := &script.ShellRunner{CheckoutRoot: checkoutRoot, Shell: c.dispatch.Shell(request.Dir), Log: c.Log, RequireStoppedGroup: localIsolatedFrameRequiresStoppedGroup}
 	what, err := here(release.WithLocalStageRuntime(ctx, release.LocalStageRuntime{
 		Dir: packageDir, Runner: runner, Env: formatInheritedBlanks(os.Environ()), OutputPaths: outputPaths}))
 	if err != nil {

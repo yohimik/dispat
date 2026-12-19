@@ -23,6 +23,8 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
 
+const computeDockerAction = "docker"
+
 // Commands accepted by Run.
 const (
 	cmdRelease     = "release"     // build and publish changed packages (default)
@@ -37,6 +39,8 @@ const (
 	// is the one command that starts nothing and finishes nothing: it reads
 	// the node-startup settings of the config file, so it needs neither
 	// packages nor a git repository, and it never plans.
+	cmdMiner         = "miner"
+	cmdMarketplace   = "marketplace"
 	cmdChoreographer = "choreographer"
 
 	// The shell helpers, which run one script rather than sweeping a
@@ -487,6 +491,7 @@ type invocation struct {
 	progress          *int
 	message           string
 	diagnosticMessage string // diagnostics: the commit message, preserved byte-for-byte
+	computeDocker     bool
 	semverAction      string
 	semverValues      []string
 }
@@ -545,7 +550,13 @@ func parseInvocation(rest []string, dash int, usage func(string), log zerolog.Lo
 // command line is unusable, already logged.
 func (inv *invocation) readPositionals(rest []string, usage func(string), log zerolog.Logger) (bad bool) {
 	switch inv.cmd {
+	case cmdMiner, cmdMarketplace:
+		inv.args = rest
 	case cmdRelease, cmdStatus, cmdInit, cmdCompute, cmdSelfUpdate, cmdChoreographer:
+		if inv.cmd == cmdCompute && len(rest) == 2 && rest[1] == computeDockerAction {
+			inv.computeDocker = true
+			return false
+		}
 		if len(rest) > 1 {
 			log.Error().Strs("args", rest[1:]).Msg("unexpected arguments")
 			return true

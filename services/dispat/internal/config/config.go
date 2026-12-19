@@ -530,6 +530,7 @@ func load(found ResolvedFile, flags *pflag.FlagSet, cliImports bool) (*File, err
 	if err := decodeRootConfig(t.Settings(loader, flagOverrides(flags)), &cfg); err != nil {
 		return nil, fmt.Errorf("config: invalid format in %s: %w", path, withSchemaHint(err))
 	}
+	cfg.HasLegacyLimits = hasLegacyLimits(t.Root)
 	cfg.SourceFiles = t.Files
 	if err := appendCommandLineWorkers(&cfg, flags); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
@@ -2515,16 +2516,17 @@ func buildSpace(c *File, scope scriptScope, label, spaceName, dir string, sc Spa
 		BuildOutputs:            sc.BuildOutputs,
 		BuildPlatforms:          sc.BuildPlatforms,
 		RunOnly:                 sc.RunOnly,
-		AutoVersion:             autoVersion,
-		SignScript:              scope.commands(sc.Flow.Sign),
-		BeforeSignScript:        scope.commands(sc.Flow.BeforeSign),
-		PostSignScript:          scope.commands(sc.Flow.PostSign),
-		AutoSign:                resolveAutoSign(sc.AutoSign),
-		VersionStage:            resolveVersionStage(sc),
-		UserStages:              resolveUserStages(scope, sc.Flow),
-		StageLabels:             resolveStageLabels(sc),
-		StageGraph:              stageGraph,
-		StageRefusals:           stageRefusals,
+		Runtime:                 sc.Runtime, Runtimes: sc.Runtimes, Mining: sc.Mining,
+		AutoVersion:      autoVersion,
+		SignScript:       scope.commands(sc.Flow.Sign),
+		BeforeSignScript: scope.commands(sc.Flow.BeforeSign),
+		PostSignScript:   scope.commands(sc.Flow.PostSign),
+		AutoSign:         resolveAutoSign(sc.AutoSign),
+		VersionStage:     resolveVersionStage(sc),
+		UserStages:       resolveUserStages(scope, sc.Flow),
+		StageLabels:      resolveStageLabels(sc),
+		StageGraph:       stageGraph,
+		StageRefusals:    stageRefusals,
 	}, nil
 }
 

@@ -22,7 +22,9 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -179,6 +181,7 @@ func isExecutionNodeName(name string) bool {
 // executionFields is the top-level `execution` object.
 func executionFields(dst *ExecutionConfig) fields {
 	return fields{
+		"decentralized":                 obj(&dst.Decentralized, marketplaceConfigFields),
 		executionConcurrencyFieldKey:    numPtr(&dst.Concurrency),
 		executionMaxAttemptsFieldKey:    numPtr(&dst.MaxAttempts),
 		executionNameFieldKey:           str(&dst.Name),
@@ -208,10 +211,10 @@ func executionWorkerFields(dst *ExecutionWorkerConfig) fields {
 // executionTimeoutsFields is `execution.timeouts`: the bounded waits.
 func executionTimeoutsFields(dst *ExecutionTimeoutsConfig) fields {
 	return fields{
-		executionPreflightFieldKey: num(&dst.Preflight),
-		executionAdmissionFieldKey: num(&dst.Admission),
-		executionTaskFieldKey:      num(&dst.Task),
-		executionCancelFieldKey:    num(&dst.Cancel),
+		executionPreflightFieldKey: executionDuration(&dst.Preflight),
+		executionAdmissionFieldKey: executionDuration(&dst.Admission),
+		executionTaskFieldKey:      executionDuration(&dst.Task),
+		executionCancelFieldKey:    executionDuration(&dst.Cancel),
 	}
 }
 
@@ -221,10 +224,10 @@ func executionTimeoutsFields(dst *ExecutionTimeoutsConfig) fields {
 func executionTransferFields(dst *ExecutionTransferConfig) fields {
 	return fields{
 		executionMaxFilesFieldKey:    num(&dst.MaxFiles),
-		executionMaxBytesFieldKey:    num64(&dst.MaxBytes),
-		executionMaxManifestBytesKey: num64(&dst.MaxManifestBytes),
-		executionMaxPackBytesKey:     num64(&dst.MaxPackBytes),
-		executionTransferTimeoutKey:  num(&dst.Timeout),
+		executionMaxBytesFieldKey:    executionBytes(&dst.MaxBytes),
+		executionMaxManifestBytesKey: executionBytes(&dst.MaxManifestBytes),
+		executionMaxPackBytesKey:     executionBytes(&dst.MaxPackBytes),
+		executionTransferTimeoutKey:  executionDuration(&dst.Timeout),
 	}
 }
 
@@ -249,6 +252,9 @@ func num64(dst *int64) setter {
 // rule: a configuration that states nothing travels the same sentences and
 // proves that what an absent key means is also what the loader accepts.
 func validateExecution(c *File) error {
+	if err := validateMining(c); err != nil {
+		return WithDiagnostic(DiagnosticExecution, err)
+	}
 	if err := validateExecutionBounds(c.Execution); err != nil {
 		return WithDiagnostic(DiagnosticExecution, err)
 	}
@@ -472,4 +478,47 @@ func readWorkerFlag(flags *pflag.FlagSet) []string {
 		return nil
 	}
 	return values.GetSlice()
+}
+
+func executionDuration(dst *int) setter {
+	return func(value any, at string) error {
+		raw, ok := value.(string)
+		if !ok || isLegacyQuantity(raw) {
+			return num(dst)(value, at)
+		}
+		duration, err := public.ParseTaskDuration(raw)
+		if err != nil || duration/time.Second > math.MaxInt {
+			return fmt.Errorf("%s must be a whole number of seconds with a unit such as 60s or 5m", at)
+		}
+		*dst = int(duration / time.Second)
+		return nil
+	}
+}
+func executionBytes(dst *int64) setter {
+	return func(value any, at string) error {
+		raw, ok := value.(string)
+		if !ok || isLegacyQuantity(raw) {
+			return num64(dst)(value, at)
+		}
+		n, err := public.ParseBytes(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", at, err)
+		}
+		*dst = n
+		return nil
+	}
+}
+func isLegacyQuantity(value string) bool {
+	_, err := strconv.ParseInt(value, 10, 64)
+	return err == nil
+}
+func hasLegacyLimits(raw map[string]any) bool {
+	for _, group := range []string{executionTimeoutsFieldKey, executionTransferFieldKey} {
+		for name, value := range rawEntries(raw, "execution", group) {
+			if !strings.EqualFold(name, executionMaxFilesFieldKey) && isLegacyQuantity(fmt.Sprint(value)) {
+				return true
+			}
+		}
+	}
+	return false
 }

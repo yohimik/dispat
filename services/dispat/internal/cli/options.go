@@ -27,8 +27,8 @@ type options struct {
 	showHelp            *bool
 
 	// run
-	onError, since *string
-	consumers      *bool
+	onError, since, runtimeType *string
+	consumers                   *bool
 
 	// selection, shared by every package-selecting command
 	pkgFilter, spaceFilter, groupFilter *[]string
@@ -180,6 +180,7 @@ func (o *options) declareGlobalFlags(fs *pflag.FlagSet) {
 // declareSelectionFlags declares the flags of `dispat run` and the package
 // selection every package-selecting command shares.
 func (o *options) declareSelectionFlags(fs *pflag.FlagSet) {
+	o.runtimeType = fs.String("runtime", "", "override command runtime for run or exec (os or docker)")
 	o.onError = fs.String("on-error", app.OnErrorSkip,
 		"what a failed package does to its dependents (skip or continue)")
 	o.since = fs.String("since", "",

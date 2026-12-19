@@ -879,11 +879,7 @@ func (c *Coordinator) formatAssignment(node, kind, task string, attempt int, dir
 			SourceDir:   canonicalPackageDir(request.Release.Pkg.Dir),
 			OutputRoots: request.Release.Pkg.Space.BuildOutputs,
 		},
-		Frame: &AssignmentFrame{
-			Before:   request.Frame.Before,
-			Commands: request.Frame.Commands,
-			After:    request.Frame.After,
-		},
+		Frame:           assignmentFrame(request, ""),
 		Env:             request.Env,
 		StaticEnv:       request.StaticEnv,
 		Stage:           resolveAssignmentStage(kind, request),

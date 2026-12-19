@@ -239,6 +239,10 @@ func recomputePeerReleasePlan(ctx context.Context, options peerReleasePlanningOp
 	if err := private.includePreparedReleaseGraph(computed, compiled); err != nil {
 		return nil, err
 	}
+	pins := runtimePins{images: inputs.DockerImages}
+	if err := pins.release(ctx, compiled); err != nil {
+		return nil, err
+	}
 	if compiled.Digest() != options.SemanticGraphDigest {
 		return nil, fmt.Errorf(pinnedPlanningPeerGraphMismatchErrorText)
 	}
@@ -250,7 +254,7 @@ func decodePinnedReleaseSelection(document json.RawMessage) (pinnedPlanningSelec
 	if err != nil || selection.Command != pinnedPlanningReleaseCommandName {
 		return pinnedPlanningSelection{}, fmt.Errorf(pinnedPlanningReleaseSelectionInvalidErrorText)
 	}
-	if selection.Script != pinnedPlanningAbsentText || selection.Since != pinnedPlanningAbsentText || selection.Consumers || selection.OnError != pinnedPlanningAbsentText ||
+	if selection.Runtime != pinnedPlanningAbsentText || selection.Script != pinnedPlanningAbsentText || selection.Since != pinnedPlanningAbsentText || selection.Consumers || selection.OnError != pinnedPlanningAbsentText ||
 		len(selection.Covered) != pinnedPlanningEmptyEntryCount ||
 		selection.ArgsSHA256 != pinnedPlanningAbsentText || filepath.IsAbs(selection.Dir) ||
 		selection.Dir == pinnedPlanningParentPath || strings.HasPrefix(filepath.Clean(selection.Dir), pinnedPlanningParentPath+string(filepath.Separator)) {

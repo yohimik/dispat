@@ -21,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	public "github.com/yohimik/dispat/pkg/models"
 )
 
 // ProtocolVersion is the version every message states and every reader
@@ -444,6 +446,8 @@ type PinnedNativeRef struct {
 // planner inputs. Repository snapshots are direct parents of the probe
 // commit, so the one probe ref transports the same exact bytes to peers.
 type PinnedRunInputs struct {
+	// DockerImages freezes mutable tags for independent plan interpretation.
+	DockerImages          map[string]string            `json:"dockerImages,omitempty"`
 	Repositories          []AssignmentRepository       `json:"repositories"`
 	RepositoryCoordinates []PinnedRepositoryCoordinate `json:"repositoryCoordinates,omitempty"`
 	ConfigFiles           []PinnedConfigFile           `json:"configFiles,omitempty"`
@@ -510,9 +514,12 @@ type AssignmentPackage struct {
 // mailbox: giving a space a `flow.login` is what pins its publishes to the
 // machine the release was started on.
 type AssignmentFrame struct {
-	Before   []string `json:"before,omitempty"`
-	Commands []string `json:"commands,omitempty"`
-	After    []string `json:"after,omitempty"`
+	BeforeRuntime *public.Runtime `json:"beforeRuntime,omitempty"`
+	Runtime       *public.Runtime `json:"runtime,omitempty"`
+	AfterRuntime  *public.Runtime `json:"afterRuntime,omitempty"`
+	Before        []string        `json:"before,omitempty"`
+	Commands      []string        `json:"commands,omitempty"`
+	After         []string        `json:"after,omitempty"`
 }
 
 // AssignmentInput is one provider's admitted output set as the consuming node

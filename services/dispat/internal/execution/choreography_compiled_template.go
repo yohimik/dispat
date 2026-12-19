@@ -95,6 +95,9 @@ func DigestChoreographyCompiledTemplate(template ChoreographyCompiledTemplate) (
 		template.Weight <= compiledTemplateNonpositiveWeight {
 		return compiledTemplateNoDigest, fmt.Errorf(invalidCompiledTemplateErrorFormat, template.Task, invalidCompiledTemplateIdentityReason)
 	}
+	if err := template.Frame.checkRuntimes(); err != nil {
+		return compiledTemplateNoDigest, fmt.Errorf(invalidCompiledTemplateErrorFormat, template.Task, err)
+	}
 	document, err := json.Marshal(template)
 	if err != nil {
 		return compiledTemplateNoDigest, fmt.Errorf(invalidCompiledTemplateErrorFormat, template.Task, err)
@@ -163,6 +166,9 @@ func BindChoreographyCompiledTemplate(options ChoreographyTemplateBindingOptions
 	}
 	if template.Frame != nil {
 		frame := *template.Frame
+		frame.BeforeRuntime = cloneRuntime(frame.BeforeRuntime)
+		frame.Runtime = cloneRuntime(frame.Runtime)
+		frame.AfterRuntime = cloneRuntime(frame.AfterRuntime)
 		frame.Before = slices.Clone(template.Frame.Before)
 		frame.Commands = slices.Clone(template.Frame.Commands)
 		frame.After = slices.Clone(template.Frame.After)

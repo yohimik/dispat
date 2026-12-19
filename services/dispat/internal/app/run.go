@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"sort"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ const SinceAll = "all"
 
 // RunOptions selects what RunScript runs over, beyond the script name.
 type RunOptions struct {
+	Runtime string
 	// DistributionMode selects compiled templates or independent interpretation.
 	// Empty preserves compilation for direct App callers.
 	DistributionMode public.DistributionMode
@@ -174,12 +176,14 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 		return err
 	}
 
-	work := &scriptWork{
+	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false)
+	defer session.Close()
+	work := &scriptWork{session: session,
 		app: a, pl: pl, name: name, args: opts.Args, onError: opts.OnError,
 		// The workspace listing depends only on the plan, so it is built once
 		// here and shared by every package's environment.
-		wsVars:  release.WorkspaceEnv(pl, a.log),
-		runner:  a.packageRunner(),
+		wsVars: release.WorkspaceEnv(pl, a.log),
+		runner: a.packageRunner(), runtime: opts.Runtime,
 		covered: coveredReleases(pl, covered),
 	}
 	if err := a.checkSweepPlacements(work, covered); err != nil {
@@ -425,6 +429,8 @@ func (a *App) scriptDefinedAnywhere(name string) bool {
 // package, in the package's folder, with the release environment the pipeline's
 // own stages see.
 type scriptWork struct {
+	session *mining.Session
+	runtime string
 	app     *App
 	pl      *plan.Plan
 	name    string
@@ -476,10 +482,15 @@ func (w *scriptWork) resolve(_ context.Context, rel *plan.Release) (task, error)
 	return func(ctx context.Context) error {
 		log := w.app.log.With().Str("package", pkg).Str("stage", w.stage()).Logger()
 		log.Info().Msg("run script started")
-		seq := release.Sequence{Runner: w.runner, Dir: rel.Pkg.Dir, Stage: w.stage(),
+		selection := runtimeSelection{runtime: rel.Pkg.Space.Runtime, overrides: rel.Pkg.Space.Runtimes, script: w.name, override: w.runtime}
+		runner := w.app.selectRunner(selection, w.runner)
+		seq := release.Sequence{Runner: runner, Dir: rel.Pkg.Dir, Stage: w.stage(),
 			Commands: script.AppendArgsToLast(cmds, w.args),
 			Env:      release.CommandEnv(w.pl, pkg, w.stage(), w.wsVars),
 			Log:      log, FailFast: true}
+		if handled, err := w.app.mine(ctx, w.session, w.pl, rel, selection, cmds, w.args...); handled {
+			return err
+		}
 		if w.coordinator == nil {
 			return seq.RunMergingOutputs(ctx, rel)
 		}

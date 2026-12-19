@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	public "github.com/yohimik/dispat/pkg/models"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -163,7 +164,7 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 		}
 	}
 	outcome = w.runFrame(ctx, taskFrameOptions{Task: task, Assignment: assignment,
-		Dir: checkout.Dir(owner, assignment.Package.Dir), Log: log})
+		CheckoutRoot: checkout.root, Dir: checkout.Dir(owner, assignment.Package.Dir), Log: log})
 	outcome.strayWrites = checkout.CountStrayWrites(ctx, owner, formatDeclaredPaths(assignment))
 	if outcome.status != StatusSucceeded {
 		if assignment.Protocol == ChoreographyProtocolVersion && assignment.Kind == KindRun &&
@@ -312,10 +313,11 @@ func ownerPathOf(assignment Assignment) string {
 }
 
 type taskFrameOptions struct {
-	Task       *claimedTask
-	Assignment Assignment
-	Dir        string
-	Log        zerolog.Logger
+	CheckoutRoot string
+	Task         *claimedTask
+	Assignment   Assignment
+	Dir          string
+	Log          zerolog.Logger
 }
 
 // runFrame runs the three sequences of one stage frame in order, each
@@ -327,6 +329,10 @@ type taskFrameOptions struct {
 // from what the ones before it produced.
 func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcome {
 	task, assignment, dir, log := opts.Task, opts.Assignment, opts.Dir, opts.Log
+	if err := assignment.Frame.checkRuntimes(); err != nil {
+		log.Error().Err(err).Msg(assignmentRuntimeError)
+		return taskOutcome{status: StatusFailed, failedPart: release.PartInputs}
+	}
 	mappings := workerOutputPathMappings(assignment, dir)
 	// carried is everything the run had exported before this frame plus
 	// everything the frame exports, which is what the scripts read; produced is
@@ -350,8 +356,19 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 		// Cancellation reports whether commands actually started, so the
 		// phase is recorded before the first process begins.
 		task.reportPhase(part.name, part.name == release.PartCommands)
+		runtime := assignment.Frame.Runtime
+		switch part.name {
+		case release.PartBefore:
+			runtime = assignment.Frame.BeforeRuntime
+		case release.PartAfter:
+			runtime = assignment.Frame.AfterRuntime
+		}
+		var runner script.Runnerx = &script.ShellRunner{Shell: assignment.Shell, Log: log, RequireStoppedGroup: taskRequiresStoppedProcessGroup}
+		if runtime != nil && runtime.Type == public.RuntimeDocker {
+			runner = script.NewDockerRuntime(opts.CheckoutRoot, *runtime, assignment.Shell, log)
+		}
 		sequence := release.Sequence{
-			Runner:   &script.ShellRunner{Shell: assignment.Shell, Log: log, RequireStoppedGroup: taskRequiresStoppedProcessGroup},
+			Runner:   runner,
 			Dir:      dir,
 			Stage:    part.stage,
 			Commands: part.commands,

@@ -76,6 +76,13 @@ func (a *App) preflightWorkers(ctx context.Context, request releasePreflightRequ
 			execution.CodeConfiguration, execution.CategoryConfiguration,
 			preflightMissingGraphErrorText))
 	}
+	pins := a.newRuntimePins()
+	if err := pins.release(ctx, compiled); err != nil {
+		return coordinator, a.reportPreflightFailure(err)
+	}
+	if request.pinnedInputs != nil && len(pins.images) > 0 {
+		request.pinnedInputs.DockerImages = pins.images
+	}
 	_, _, _, graphDigest, err := a.releaseChoreographyInventory(coordinator, pl, compiled)
 	if err != nil {
 		return coordinator, a.reportPreflightFailure(err)

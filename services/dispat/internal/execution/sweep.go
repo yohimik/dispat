@@ -171,7 +171,7 @@ func (c *Coordinator) formatSweepAssignment(node, task string, attempt int, dir 
 			Repository: request.Release.Pkg.Repository,
 			Dir:        dir,
 		},
-		Frame:           &AssignmentFrame{Commands: request.Frame.Commands},
+		Frame:           assignmentFrame(request, sweep.Script),
 		Script:          sweep.Script,
 		Env:             request.Env,
 		StaticEnv:       request.StaticEnv,

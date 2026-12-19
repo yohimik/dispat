@@ -36,11 +36,12 @@ import (
 // configuration, the logger the run reports through, the git client and the
 // manifest scanner (swappable in tests).
 type App struct {
-	root string
-	cfg  *config.File
-	log  zerolog.Logger
-	git  *gitx.LocalGitx
-	scan scanner.Scannerx
+	legacyRuntimeWarning, osRuntimeWarning sync.Once
+	root                                   string
+	cfg                                    *config.File
+	log                                    zerolog.Logger
+	git                                    *gitx.LocalGitx
+	scan                                   scanner.Scannerx
 	// workspace is nil for legacy single-repository behavior. In polyrepo
 	// mode it is the immutable ownership map shared by every command.
 	workspace *config.Workspace
@@ -234,6 +235,7 @@ func (a *App) Status(ctx context.Context, opts ReleaseOptions) error {
 	if err != nil {
 		return err
 	}
+	a.previewRuntimes(pl)
 	if blocked := a.releaseBlocked(pl); blocked != "" {
 		if pl.IsFatal() {
 			// No correct plan exists: the one case status itself fails on.

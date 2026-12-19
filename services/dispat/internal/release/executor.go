@@ -23,6 +23,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/graph"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
@@ -290,6 +291,8 @@ type Reverterx interface {
 // A package runs two of its tasks at once only where its graph leaves two
 // stages unordered.
 type Executor struct {
+	MineStage   func(context.Context, *plan.Release, string, []string) (bool, error)
+	StageRunner func(*model.Space, string, script.Runnerx) script.Runnerx
 	// OnPublicationUnsettled retains the caller's durable release exclusion
 	// when a failed command has no verified destination settlement.
 	OnPublicationUnsettled func(error)
@@ -1709,6 +1712,9 @@ func (tc *taskCtx) env(stage string) []string {
 // sequence assembles the task's command sequence in its package folder.
 func (tc *taskCtx) sequence(ctx context.Context, stage string, commands []string, failFast bool) Sequence {
 	dir, runner, env, mappings := ResolveLocalStageExecution(ctx, tc.rel.Pkg.Dir, tc.Runner, tc.env(stage))
+	if tc.StageRunner != nil {
+		runner = tc.StageRunner(tc.rel.Pkg.Space, stage, runner)
+	}
 	return Sequence{Runner: runner, Dir: dir, Stage: stage,
 		Commands: commands, Env: env, Log: tc.log, FailFast: failFast, OutputPaths: mappings}
 }
@@ -2665,7 +2671,14 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		if kind == taskPublish {
 			tc.isPublicationAttempted = publicationAttemptStartedState
 		}
-		if err := tc.sequence(ctx, label.Name, s.commands, true).RunMergingOutputs(ctx, tc.rel); err != nil {
+		handled := false
+		if tc.MineStage != nil && !label.IsAuthorized && (kind == taskBuild || kind == taskTest || kind == taskUser) {
+			handled, err = tc.MineStage(ctx, tc.rel, label.Name, s.commands)
+		}
+		if !handled {
+			err = tc.sequence(ctx, label.Name, s.commands, true).RunMergingOutputs(ctx, tc.rel)
+		}
+		if err != nil {
 			return label.Name + " script failed", err
 		}
 	}
