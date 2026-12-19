@@ -34,6 +34,7 @@ type      services/dispat/internal/gitx/compatibility.go       *                
 # --- External contracts ----------------------------------------------------
 # Names a standard-library or cross-package interface fixes for us.
 predicate services/dispat/internal/graph/graph.go              Less                   # sort.Interface, through container/heap
+predicate services/dispat/internal/release/recording_order.go    Less                   # sort.Interface, through container/heap
 predicate pkg/config/log.go                                    Enabled                # the Loggerx contract this package declares
 predicate services/dispat/internal/config/logger.go            Enabled                # the pkg/config Loggerx contract
 predicate pkg/config/log.go                                    Flag                   # a KindBool field's value, beside Text, Number and Cause
