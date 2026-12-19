@@ -3,10 +3,10 @@ package config
 import (
 	"fmt"
 	"maps"
-	"regexp"
 	"strings"
 
 	public "github.com/yohimik/dispat/pkg/models"
+	scriptruntime "github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
 const (
@@ -23,8 +23,6 @@ const (
 	cacheOutput               = "cacheonly"
 	localOutput               = "local"
 )
-
-var dockerReference = regexp.MustCompile(`^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$`)
 
 func runtimeFields(dst *public.Runtime) fields {
 	return fields{runtimeTypeKey: str(&dst.Type), runtimeImageKey: str(&dst.Image), runtimeBuildKey: obj(&dst.Build, buildFields)}
@@ -69,7 +67,7 @@ func readRuntime(val any, at string) (public.Runtime, error) {
 			return r, fmt.Errorf(runtimeOutputError, at)
 		}
 	}
-	if !dockerReference.MatchString(image) || strings.Contains(image, "//") {
+	if !scriptruntime.IsDockerImageReference(image) {
 		return r, fmt.Errorf(runtimeImageError, at)
 	}
 	return r, nil
