@@ -253,7 +253,8 @@ GitHub workflow wiring and remote worker transport are separate integrations.
 
 ## Sonic marketplace
 
-`DispatMarketplace(treasury)` creates its own escrow and reputation contracts. Its client is the wallet opening
+Deploy a `DispatJury` first, then `DispatMarketplace(treasury, jury)`: the marketplace creates its own escrow,
+reputation and stake contracts, and the jury attaches to it once. Its client is the wallet opening
 the job. The existing `DispatExecution` and `DispatRewards` APIs keep their separate sponsored-build policy.
 The Go first node retains Git and release authority. It checks the signed evidence before accepting a result.
 Contracts store commitments and wallet addresses. Keep repository URLs, scripts, logs, artifacts and secrets

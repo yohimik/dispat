@@ -34,6 +34,14 @@ contract DispatMarketplace is DispatVerification {
     uint256 private constant NET_BPS = 6500;
     uint256 private constant FULL_BPS = 10000;
     uint64 private constant JURY_MARGIN_SECONDS = 1 hours;
+    /// @dev DispatJury.JURY_SIZE and APPEAL_SIZE.
+    uint256 private constant JURY_SIZE = 5;
+    uint256 private constant APPEAL_SIZE = 11;
+    /// @dev Below 2 S the fee floor exceeds 5 % of the reward and the losers' stake does not fund the jury.
+    uint256 private constant MINIMUM_BONDED_REWARD = 2 ether;
+    uint64 private constant MINIMUM_BONDED_DISCLOSURE_SECONDS = 10 minutes;
+    uint64 private constant MAXIMUM_BONDED_DISCLOSURE_SECONDS = 1 days;
+    uint256 private constant MAXIMUM_LOCATION_BYTES = 16384;
 
     enum Status {
         Missing,
@@ -91,12 +99,15 @@ contract DispatMarketplace is DispatVerification {
     event JobResolved(bytes32 indexed jobId, bool hasMajority, bytes32 verdict);
     event InputsAnnounced(bytes32 indexed jobId, address indexed announcer, string location);
 
-    constructor(address treasury) {
+    /// @dev The jury is deployed first and attaches to the first marketplace that names it; a marketplace whose
+    /// jury is already attached fails to deploy, so a deployed pair always points at each other.
+    constructor(address treasury, DispatJury juryContract) {
         escrow = new DispatEscrow(treasury);
         reputation = new DispatReputation();
         stake = new DispatStake();
-        jury = new DispatJury(stake);
-        stake.setJury(address(jury));
+        jury = juryContract;
+        juryContract.attach(stake);
+        stake.setJury(address(juryContract));
     }
 
     function getJob(bytes32 jobId) external view returns (Job memory) {
@@ -156,15 +167,20 @@ contract DispatMarketplace is DispatVerification {
         }
         if (spec.matches == TRUSTED_MATCH_COUNT && spec.maximumMiners != TRUSTED_MATCH_COUNT) revert InvalidJob();
         if (!spec.bonded) {
-            if (spec.stakeMultiple != 0 || spec.challengeWindow != 0) revert InvalidJob();
+            if (spec.stakeMultiple != 0 || spec.challengeWindow != 0 || spec.disclosureWindow != 0) {
+                revert InvalidJob();
+            }
             return;
         }
         // Two independent runs must agree before a bonded payout, and the jury replaces the third slot.
         if (
             spec.matches == TRUSTED_MATCH_COUNT || spec.maximumMiners != spec.matches || spec.minimumReputation != 0
-                || spec.reward == 0 || spec.stakeMultiple < MINIMUM_STAKE_MULTIPLE
+                || spec.reward < MINIMUM_BONDED_REWARD || spec.stakeMultiple < MINIMUM_STAKE_MULTIPLE
                 || spec.stakeMultiple > MAXIMUM_STAKE_MULTIPLE || spec.challengeWindow < MINIMUM_CHALLENGE_SECONDS
                 || spec.challengeWindow > MAXIMUM_CHALLENGE_SECONDS
+                || spec.disclosureWindow < MINIMUM_BONDED_DISCLOSURE_SECONDS
+                || spec.disclosureWindow > MAXIMUM_BONDED_DISCLOSURE_SECONDS
+                || block.timestamp + spec.timeout + spec.disclosureWindow + ACCEPTANCE_SECONDS >= spec.expiresAt
         ) revert InvalidJob();
     }
 
@@ -176,9 +192,14 @@ contract DispatMarketplace is DispatVerification {
 
     /// @notice The stake a miner committing at `rank` locks: stakeMultiple times the share that rank can earn.
     function stakeFor(bytes32 jobId, uint256 rank) public view returns (uint256) {
-        MarketTypes.JobSpec storage spec = jobs[jobId].spec;
-        uint256 bps = spec.matches == 2 ? (rank == 0 ? 5500 : 4500) : (rank == 0 ? 4000 : rank == 1 ? 3500 : 2500);
-        return spec.stakeMultiple * (spec.reward * NET_BPS / FULL_BPS) * bps / FULL_BPS;
+        Job storage job = jobs[jobId];
+        return job.spec.stakeMultiple * rankShare(job, rank);
+    }
+
+    /// @dev What the miner at `rank` earns from a full payout: its share of the reward net of commission.
+    function rankShare(Job storage job, uint256 rank) private view returns (uint256) {
+        uint256 bps = job.spec.matches == 2 ? (rank == 0 ? 5500 : 4500) : (rank == 0 ? 4000 : rank == 1 ? 3500 : 2500);
+        return (job.spec.reward * NET_BPS / FULL_BPS) * bps / FULL_BPS;
     }
 
     function lockForCommitment(bytes32 jobId, address miner, uint256 rank) internal override {
@@ -202,6 +223,51 @@ contract DispatMarketplace is DispatVerification {
         stake.burnPot(jobId);
     }
 
+    /// @dev A bonded job whose disclosure window passed with a miner revealed and another silent ends at once. Each
+    /// silent committer pays one juror fee, burned, and its share of the rank shares the disclosers would have
+    /// earned, paid to them; the sponsors are refunded in full and the disclosers unlocked.
+    function endSilence(bytes32 jobId, Job storage job) private returns (bool) {
+        Round storage round = rounds[jobId];
+        if (!round.closed) return false;
+        address[] storage order = round.commitmentOrder;
+        uint256 silent;
+        uint256 owed;
+        for (uint256 i; i < order.length; ++i) {
+            Assignment storage assignment = round.assignments[order[i]];
+            if (assignment.phase == Phase.Revealed) {
+                owed += rankShare(job, i);
+            } else if (assignment.phase == Phase.Committed && block.timestamp >= timeoutAt(job, round, assignment)) {
+                ++silent;
+            }
+        }
+        if (silent == 0 || owed == 0) return false;
+        uint256 fee = jurorFee(jobId);
+        for (uint256 i; i < order.length; ++i) {
+            address miner = order[i];
+            if (round.assignments[miner].phase != Phase.Committed) continue;
+            uint256 amount = locks[jobId][miner];
+            uint256 charge = fee + owed / silent;
+            charge = charge < amount ? charge : amount;
+            delete locks[jobId][miner];
+            stake.slash(miner, charge, jobId);
+            stake.unlock(miner, amount - charge);
+            round.assignments[miner].phase = Phase.TimedOut;
+            reputation.timeout(jobId, job.client, miner);
+            emit AssignmentTimedOut(jobId, miner);
+        }
+        for (uint256 i; i < order.length; ++i) {
+            if (round.assignments[order[i]].phase != Phase.Revealed) continue;
+            stake.payPot(jobId, order[i], rankShare(job, i));
+            releaseLock(jobId, order[i]);
+        }
+        stake.burnPot(jobId);
+        delete round.active;
+        job.status = Status.Expired;
+        escrow.cancel(jobId);
+        emit JobExpired(jobId);
+        return true;
+    }
+
     function releaseLock(bytes32 jobId, address miner) private {
         uint256 amount = locks[jobId][miner];
         if (amount == 0) return;
@@ -209,17 +275,25 @@ contract DispatMarketplace is DispatVerification {
         stake.unlock(miner, amount);
     }
 
-    /// @notice Anyone points jurors to where a bonded job's signed offer and inputs can be fetched. The location is
-    /// untrusted: a juror accepts only an offer whose hash is the job's recipe.
+    /// @notice The client, a sponsor or a miner of a challengeable or disputed bonded job points jurors to its
+    /// signed offer and inputs. The location changes nothing: a juror accepts only an offer whose hash is the
+    /// job's recipe.
     function announceInputs(bytes32 jobId, string calldata location) external {
-        if (!jobs[jobId].spec.bonded || bytes(location).length == 0) revert InvalidJob();
+        Job storage job = jobs[jobId];
+        if (job.status != Status.Challengeable && job.status != Status.Disputed) revert NotReady();
+        if (bytes(location).length == 0 || bytes(location).length > MAXIMUM_LOCATION_BYTES) revert InvalidJob();
+        if (
+            msg.sender != job.client && escrow.contributions(jobId, msg.sender) == 0
+                && rounds[jobId].assignments[msg.sender].phase == Phase.Missing
+        ) revert Unauthorized();
         emit InputsAnnounced(jobId, msg.sender, location);
     }
 
-    /// @notice The job's client, its challenger, a sponsor or any miner that took part: never a juror for it.
-    function isParty(bytes32 jobId, address account) external view returns (bool) {
+    /// @notice The job's client, its challenger or any miner that took part: never a juror for it. Other sponsors
+    /// may sit: excluding an unbounded set would let a sponsor's idle bond starve the draw.
+    function isParty(bytes32 jobId, address account) public view returns (bool) {
         return account == jobs[jobId].client || account == challengers[jobId]
-            || escrow.contributions(jobId, account) != 0 || rounds[jobId].assignments[account].phase != Phase.Missing;
+            || rounds[jobId].assignments[account].phase != Phase.Missing;
     }
 
     function recordFunding(bytes32 jobId) private {
@@ -242,7 +316,7 @@ contract DispatMarketplace is DispatVerification {
             revert InvalidAssignment();
         }
         assignment.phase = Phase.Reserved;
-        uint64 lastStart = job.spec.expiresAt - FINALIZATION_SECONDS - job.spec.timeout;
+        uint64 lastStart = job.spec.expiresAt - finalization(job) - job.spec.timeout;
         uint256 limit = block.timestamp + RESERVATION_SECONDS;
         assignment.deadline = limit < lastStart ? uint64(limit) : lastStart;
         emit Claimed(jobId, msg.sender);
@@ -274,7 +348,7 @@ contract DispatMarketplace is DispatVerification {
         if (round.closed || round.active.length >= job.spec.maximumMiners) revert NotReady();
         // A slot beyond the quorum exists only to resolve a disagreement the client recorded.
         if (round.active.length >= job.spec.matches && !round.disagreement) revert NotReady();
-        if (block.timestamp + job.spec.timeout + FINALIZATION_SECONDS >= job.spec.expiresAt) revert NotReady();
+        if (block.timestamp + job.spec.timeout + finalization(job) >= job.spec.expiresAt) revert NotReady();
         // A sponsor of the job, like its client, cannot also be paid to mine it.
         if (
             job.client == miner || escrow.contributions(jobId, miner) != 0
@@ -335,7 +409,7 @@ contract DispatMarketplace is DispatVerification {
         if (job.status != Status.Open || block.timestamp >= job.spec.expiresAt - ACCEPTANCE_SECONDS) return false;
         Round storage round = rounds[jobId];
         return round.closed || round.commitmentOrder.length == job.spec.maximumMiners
-            || block.timestamp >= job.spec.expiresAt - FINALIZATION_SECONDS;
+            || block.timestamp >= job.spec.expiresAt - finalization(job);
     }
 
     /// @notice True when accept would settle now: a revealed quorum and no other miner still inside its window.
@@ -380,7 +454,7 @@ contract DispatMarketplace is DispatVerification {
             revert NotReady();
         }
         if (rounds[jobId].assignments[msg.sender].phase != Phase.Missing) revert Unauthorized();
-        if (msg.value != jury.JURY_SIZE() * jurorFee(jobId)) revert Unfunded();
+        if (msg.value != JURY_SIZE * jurorFee(jobId)) revert Unfunded();
         challengers[jobId] = msg.sender;
         stake.fundPot{value: msg.value}(jobId);
         openCase(jobId, job);
@@ -390,6 +464,7 @@ contract DispatMarketplace is DispatVerification {
     function escalate(bytes32 jobId) external {
         Job storage job = requireOpen(jobId);
         if (!job.spec.bonded || !isDisclosable(jobId)) revert NotReady();
+        if (endSilence(jobId, job)) return;
         settleTimeouts(jobId, job);
         Round storage round = rounds[jobId];
         if (quorumDigest(round, job.spec.matches) != EMPTY_HASH || !hasDisagreement(round)) revert NotReady();
@@ -409,8 +484,15 @@ contract DispatMarketplace is DispatVerification {
 
     function openCase(bytes32 jobId, Job storage job) private {
         job.status = Status.Disputed;
-        jury.open(jobId, jurorFee(jobId), job.spec.timeout + JURY_MARGIN_SECONDS);
-        emit JobDisputed(jobId, challengers[jobId]);
+        address challenger = challengers[jobId];
+        uint256 partyBond = stake.jurorBond(job.client) + (challenger != address(0) ? stake.jurorBond(challenger) : 0);
+        address[] storage order = rounds[jobId].commitmentOrder;
+        for (uint256 i; i < order.length; ++i) {
+            partyBond += stake.jurorBond(order[i]);
+        }
+        bytes32 paid = challenger != address(0) ? job.result : EMPTY_HASH;
+        jury.open(jobId, jurorFee(jobId), job.spec.timeout + JURY_MARGIN_SECONDS, paid, partyBond);
+        emit JobDisputed(jobId, challenger);
     }
 
     /// @notice Anyone pays an unchallenged bonded quorum once its window has passed.
@@ -433,20 +515,21 @@ contract DispatMarketplace is DispatVerification {
     function resolve(bytes32 jobId) external {
         Job storage job = jobs[jobId];
         if (job.status != Status.Disputed) revert NotReady();
-        (bool isFinal, bool hasMajority, bytes32 verdict) = jury.verdict(jobId);
+        (bool isFinal, bool hasMajority, bytes32 verdict, bool isUnseated) = jury.verdict(jobId);
         if (!isFinal) revert NotReady();
         uint256 fee = jurorFee(jobId);
-        chargeMiners(jobId, hasMajority, verdict, fee);
+        chargeMiners(jobId, hasMajority, verdict, fee * jury.revealedSeats(jobId, 0));
         (bool isAppellantRight, uint256 feesPaid) = jury.settleJurors(jobId);
-        if (isAppellantRight) stake.payPot(jobId, jury.appellant(jobId), jury.APPEAL_SIZE() * fee);
+        if (isAppellantRight) stake.payPot(jobId, jury.appellant(jobId), APPEAL_SIZE * fee);
         address challenger = challengers[jobId];
-        uint256 bond = jury.JURY_SIZE() * fee;
-        // Convicted: the bond back and a bounty of at most the bond. Neutral: what the jury's fees left of it.
-        if (challenger != address(0) && hasMajority && verdict != job.result) {
-            stake.payPot(jobId, challenger, 2 * bond);
-        }
-        if (challenger != address(0) && !hasMajority && bond > feesPaid) {
-            stake.payPot(jobId, challenger, bond - feesPaid);
+        uint256 bond = JURY_SIZE * fee;
+        if (challenger != address(0)) {
+            // Convicted: the bond back, with a bounty of at most the bond unless the challenger funded the job.
+            // Unseated: the whole bond back. Neutral: what the jury's fees left of it.
+            bool isSponsor = challenger == job.client || escrow.contributions(jobId, challenger) != 0;
+            if (hasMajority && verdict != job.result) stake.payPot(jobId, challenger, isSponsor ? bond : 2 * bond);
+            else if (isUnseated) stake.payPot(jobId, challenger, bond);
+            else if (!hasMajority && bond > feesPaid) stake.payPot(jobId, challenger, bond - feesPaid);
         }
         address[] memory winners = hasMajority ? matching(rounds[jobId], verdict) : new address[](0);
         if (winners.length != 0) {
@@ -465,8 +548,9 @@ contract DispatMarketplace is DispatVerification {
         emit JobResolved(jobId, hasMajority, verdict);
     }
 
-    /// @dev A neutral escalation charges the disclosing miners pro rata for the jury, at most JURY_SIZE fees.
-    function chargeMiners(bytes32 jobId, bool hasMajority, bytes32 verdict, uint256 fee) private {
+    /// @dev A neutral escalation charges the disclosing miners pro rata the fees of the first-round seats that
+    /// revealed, at most JURY_SIZE fees, and nothing when no jury sat.
+    function chargeMiners(bytes32 jobId, bool hasMajority, bytes32 verdict, uint256 fees) private {
         Round storage round = rounds[jobId];
         address[] storage order = round.commitmentOrder;
         uint256 disclosed;
@@ -474,7 +558,7 @@ contract DispatMarketplace is DispatVerification {
             if (round.assignments[order[i]].digest != EMPTY_HASH) ++disclosed;
         }
         bool isNeutralEscalation = !hasMajority && challengers[jobId] == address(0) && disclosed != 0;
-        uint256 charge = isNeutralEscalation ? jury.JURY_SIZE() * fee / disclosed : 0;
+        uint256 charge = isNeutralEscalation ? fees / disclosed : 0;
         for (uint256 i; i < order.length; ++i) {
             address miner = order[i];
             uint256 amount = locks[jobId][miner];
@@ -536,6 +620,7 @@ contract DispatMarketplace is DispatVerification {
     function expire(bytes32 jobId) external {
         Job storage job = jobs[jobId];
         if (job.status != Status.Open || block.timestamp < job.spec.expiresAt) revert NotReady();
+        if (job.spec.bonded && endSilence(jobId, job)) return;
         settleTimeouts(jobId, job);
         Round storage round = rounds[jobId];
         bytes32 digest = quorumDigest(round, job.spec.matches);
@@ -606,6 +691,7 @@ contract DispatMarketplace is DispatVerification {
     /// @dev Financial expiry is independent from the off-chain process and its physical capacity lease.
     function timeoutAssignment(bytes32 jobId, address miner) external {
         Job storage job = requireOpen(jobId);
+        if (job.spec.bonded && endSilence(jobId, job)) return;
         Round storage round = rounds[jobId];
         for (uint256 i; i < round.active.length; ++i) {
             if (round.active[i] != miner) continue;
@@ -646,8 +732,13 @@ contract DispatMarketplace is DispatVerification {
         if (assignment.phase != Phase.Committed) revert InvalidAssignment();
         uint64 forced = job.spec.expiresAt - ACCEPTANCE_SECONDS;
         if (!round.closed) return forced;
-        uint64 window = round.closedAt + DISCLOSURE_SECONDS;
+        uint64 window = round.closedAt + finalization(job) - ACCEPTANCE_SECONDS;
         return window < forced ? window : forced;
+    }
+
+    /// @dev The disclosure window after admission closes, plus the acceptance minute.
+    function finalization(Job storage job) private view returns (uint64) {
+        return (job.spec.bonded ? job.spec.disclosureWindow : DISCLOSURE_SECONDS) + ACCEPTANCE_SECONDS;
     }
 
     function removeActive(Round storage round, uint256 index) private {

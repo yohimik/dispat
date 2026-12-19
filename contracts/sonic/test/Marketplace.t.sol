@@ -5,6 +5,7 @@ import {MarketTypes} from "../src/MarketTypes.sol";
 import {DispatMarketplace as Market} from "../src/DispatMarketplace.sol";
 import {DispatVerification as Verification} from "../src/DispatVerification.sol";
 import {DispatEscrow} from "../src/DispatEscrow.sol";
+import {DispatJury} from "../src/DispatJury.sol";
 
 interface MarketplaceVm {
     function prank(address sender) external;
@@ -28,7 +29,7 @@ contract MarketplaceTest {
     MarketTypes.JobSpec private spec;
 
     function setUp() public {
-        market = new Market(TREASURY);
+        market = new Market(TREASURY, new DispatJury());
         escrow = market.escrow();
         spec = MarketTypes.JobSpec(
             keccak256("run"),
@@ -44,6 +45,7 @@ contract MarketplaceTest {
             3,
             REWARD,
             false,
+            0,
             0,
             0
         );

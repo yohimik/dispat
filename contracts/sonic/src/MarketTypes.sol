@@ -17,9 +17,11 @@ library MarketTypes {
         uint8 maximumMiners;
         uint256 reward;
         /// @dev Bonded open-market job: committed miners lock stakeMultiple x their rank share, and payment waits
-        /// for challengeWindow seconds after disclosure. Zero for a job on pinned miners.
+        /// for challengeWindow seconds after disclosure; each committed miner has disclosureWindow seconds to reveal
+        /// once admission closes. Zero for a job on pinned miners.
         bool bonded;
         uint8 stakeMultiple;
         uint64 challengeWindow;
+        uint64 disclosureWindow;
     }
 }

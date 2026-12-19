@@ -40,7 +40,7 @@ contract BondedTest {
     function setUp() public {
         vm.warp(1_800_000_000);
         vm.roll(100);
-        market = new Market(TREASURY);
+        market = new Market(TREASURY, new DispatJury());
         escrow = market.escrow();
         stake = market.stake();
         jury = market.jury();
@@ -59,17 +59,20 @@ contract BondedTest {
             REWARD,
             true,
             9,
-            1 hours
+            1 hours,
+            10 minutes
         );
         for (uint256 i; i < JUROR_COUNT; ++i) {
             fundStake(juror(i), 10 ether);
             vm.prank(juror(i));
-            stake.optInJuror();
+            stake.setJurorBond(10 ether);
         }
         fundStake(FIRST, 100 ether);
         fundStake(SECOND, 100 ether);
         vm.deal(address(this), 1000 ether);
         vm.deal(CHALLENGER, 100 ether);
+        // A case counts only bonds that stood before the block it opened in.
+        vm.roll(101);
     }
 
     receive() external payable {}
@@ -104,30 +107,65 @@ contract BondedTest {
         }
     }
 
-    /// Draws the jury of the current round and has juror i vote `digests[i]` (zero: absent).
+    /// Seats the jury of the current round from every juror's winning tickets and has seat i vote `digests[i]`
+    /// (zero: absent). A wallet holding several seats votes once, with its first seat's digest.
     function vote(bytes32 id, uint8 round, bytes32[] memory digests) private returns (address[] memory seated) {
-        DispatJury.Case memory c = jury.getCase(id);
-        vm.roll(c.drawBlock + 1);
-        vm.setBlockhash(c.drawBlock, keccak256(abi.encode("seed", id, round)));
-        vm.prank(OUTSIDER);
-        jury.draw(id);
-        seated = jury.getJurors(id, round);
+        seated = seat(id, round, JUROR_COUNT);
+        DispatJury.Round memory r = jury.getRound(id, round);
         for (uint256 i; i < seated.length; ++i) {
-            if (digests[i] == bytes32(0)) continue;
+            if (digests[i] == bytes32(0) || isRepeat(seated, i)) continue;
             bytes32 commitment = jury.voteCommitment(id, round, seated[i], digests[i], SALT);
             vm.prank(seated[i]);
             jury.commitVote(id, commitment);
         }
-        c = jury.getCase(id);
-        vm.warp(c.commitEnd);
+        vm.warp(r.commitEnd);
         for (uint256 i; i < seated.length; ++i) {
-            if (digests[i] == bytes32(0)) continue;
+            if (digests[i] == bytes32(0) || isRepeat(seated, i)) continue;
             vm.prank(seated[i]);
             jury.revealVote(id, digests[i], SALT);
         }
-        vm.warp(c.revealEnd);
+        vm.warp(r.revealEnd);
         vm.prank(OUTSIDER);
         jury.rule(id);
+    }
+
+    function isRepeat(address[] memory seated, uint256 i) private pure returns (bool) {
+        for (uint256 j; j < i; ++j) {
+            if (seated[j] == seated[i]) return true;
+        }
+        return false;
+    }
+
+    /// Records the seed, claims every winning ticket of the first `count` jurors and seats the jury.
+    function seat(bytes32 id, uint8 round, uint256 count) private returns (address[] memory seated) {
+        DispatJury.Round memory r = jury.getRound(id, round);
+        vm.roll(r.drawBlock + 1);
+        vm.setBlockhash(r.drawBlock, keccak256(abi.encode("seed", id, round)));
+        vm.prank(OUTSIDER);
+        jury.draw(id);
+        claimWinning(id, round, count);
+        vm.warp(jury.getRound(id, round).claimEnd);
+        vm.prank(OUTSIDER);
+        jury.seatJury(id);
+        DispatJury.Seat[] memory seats = jury.getSeats(id, round);
+        seated = new address[](seats.length);
+        for (uint256 i; i < seats.length; ++i) {
+            seated[i] = seats[i].juror;
+        }
+    }
+
+    function claimWinning(bytes32 id, uint8 round, uint256 count) private {
+        DispatJury.Round memory r = jury.getRound(id, round);
+        uint256 lock = jury.JUROR_LOCK_MULTIPLE() * market.jurorFee(id);
+        for (uint256 i; i < count; ++i) {
+            address account = juror(i);
+            uint256 tickets = stake.bondBefore(account, r.openBlock) / lock;
+            for (uint256 t; t < tickets; ++t) {
+                if (uint256(jury.ticketKey(id, round, account, t)) >= r.threshold) continue;
+                vm.prank(account);
+                try jury.claimSeat(id, t) {} catch {}
+            }
+        }
     }
 
     function votes(uint256 size, uint256 agreeing, bytes32 majorityDigest, bytes32 otherDigest)
@@ -203,20 +241,22 @@ contract BondedTest {
         assertConserved();
     }
 
-    function testInputsCanBeAnnouncedOnlyForBondedJobs() public {
+    function testInputsAreAnnouncedOnlyByTheJobsPartiesOnceItCanBeJudged() public {
         bytes32 id = market.openJob{value: REWARD}(spec);
+        vm.expectRevert(Market.NotReady.selector);
+        market.announceInputs(id, "dispat-offer:e30");
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        market.announceInputs(id, "dispat-offer:e30");
+        vm.prank(FIRST);
+        market.announceInputs(id, "dispat-offer:e30");
+        vm.expectRevert(Market.Unauthorized.selector);
         vm.prank(OUTSIDER);
-        market.announceInputs(id, "https://example.org/project.git");
+        market.announceInputs(id, "dispat-offer:e30");
         vm.expectRevert(Market.InvalidJob.selector);
         market.announceInputs(id, "");
-        MarketTypes.JobSpec memory pinned = spec;
-        pinned.bonded = false;
-        pinned.stakeMultiple = 0;
-        pinned.challengeWindow = 0;
-        pinned.run = keccak256("pinned");
-        bytes32 other = market.openJob{value: REWARD}(pinned);
         vm.expectRevert(Market.InvalidJob.selector);
-        market.announceInputs(other, "https://example.org/project.git");
+        market.announceInputs(id, string(new bytes(16385)));
     }
 
     function testCommitWithoutFreeStakeIsRefused() public {
@@ -246,7 +286,7 @@ contract BondedTest {
         require(stake.locked(FIRST) == 0 && stake.free(FIRST) == 100 ether - 9 * 3.575 ether, "quorum slashed");
         require(stake.credits(CHALLENGER) == 2 * 5 * fee, "bond back and a bounty of one bond");
         for (uint256 i; i < seated.length; ++i) {
-            require(stake.credits(seated[i]) == fee && stake.locked(seated[i]) == 0, "coherent jurors paid");
+            require(stake.credits(seated[i]) == fee && stake.seatLocked(seated[i]) == 0, "coherent jurors paid");
         }
         require(stake.totalBurned() == 9 * 6.5 ether - 5 * fee - 2 * 5 * fee + 5 * fee, "the rest is burned");
         require(stake.pots(id) == 0);
@@ -264,8 +304,8 @@ contract BondedTest {
         require(stake.credits(CHALLENGER) == 0, "the false challenger loses its bond");
         require(stake.free(FIRST) == 100 ether && stake.free(SECOND) == 100 ether, "no slash");
         require(
-            stake.totalBurned() == (1 + jury.JUROR_LOCK_MULTIPLE()) * market.jurorFee(id),
-            "the bond's rest and the incoherent juror's lock burned"
+            stake.totalBurned() == (1 + jury.ABSENCE_MULTIPLE()) * market.jurorFee(id),
+            "the bond's rest and three fees of the juror against the verdict burned"
         );
         assertConserved();
     }
@@ -312,8 +352,8 @@ contract BondedTest {
         require(stake.credits(FIRST) == 11 * fee, "the right appellant gets its bond back");
         for (uint256 i; i < 3; ++i) {
             require(
-                stake.credits(cartel[i]) == 0 && stake.free(cartel[i]) == 10 ether - jury.JUROR_LOCK_MULTIPLE() * fee,
-                "cartel slashed"
+                stake.jurorBond(cartel[i]) == 10 ether - jury.ABSENCE_MULTIPLE() * fee,
+                "a vote against an upheld paid digest costs three fees"
             );
         }
         assertConserved();
@@ -336,9 +376,10 @@ contract BondedTest {
         assertConserved();
     }
 
-    /// Griefing trace: one of two committed miners never discloses. It loses one juror fee (burned); the job ends
-    /// at expiry with the sponsors refunded in full and the disclosing miner unlocked and uncharged.
-    function testASilentCommitterPaysOneFeeAndTheJobEndsCleanly() public {
+    /// Griefing trace: one of two committed miners never discloses. At the disclosure deadline the job ends at
+    /// once: the silent miner pays one fee, burned, and the discloser's rank share, paid to it; the sponsors are
+    /// refunded in full and the discloser unlocked.
+    function testASilentCommitterPaysTheDiscloserAndTheJobEndsAtOnce() public {
         bytes32 id = market.openJob{value: REWARD}(spec);
         address[2] memory miners = [FIRST, SECOND];
         for (uint256 i; i < 2; ++i) {
@@ -352,45 +393,20 @@ contract BondedTest {
         vm.prank(FIRST);
         market.reveal(id, TRUE_DIGEST, SALT);
         uint256 fee = market.jurorFee(id);
-        vm.warp(block.timestamp + market.DISCLOSURE_SECONDS());
+        vm.warp(block.timestamp + spec.disclosureWindow - 1);
+        vm.expectRevert(Market.NotReady.selector);
+        market.timeoutAssignment(id, SECOND);
+        vm.warp(block.timestamp + 1);
         vm.prank(OUTSIDER);
         market.timeoutAssignment(id, SECOND);
-        require(stake.free(SECOND) == 100 ether - fee && stake.locked(SECOND) == 0, "the silent miner pays one fee");
-        require(stake.totalBurned() == fee, "burned, nobody gains");
-        vm.expectRevert(Market.NotReady.selector);
-        market.escalate(id);
-        vm.warp(spec.expiresAt);
-        vm.prank(OUTSIDER);
-        market.expire(id);
+        require(market.getJob(id).status == Market.Status.Expired, "the job ends at once");
+        require(stake.free(SECOND) == 100 ether - fee - 3.575 ether && stake.locked(SECOND) == 0, "fee and share");
+        require(stake.credits(FIRST) == 3.575 ether, "the discloser gets the rank share it would have earned");
+        require(stake.totalBurned() == fee, "the fee is burned");
         escrow.refund(id);
         require(escrow.credits(address(this)) == REWARD, "sponsors refunded in full");
-        require(stake.free(FIRST) == 100 ether && stake.locked(FIRST) == 0, "the discloser is unlocked, not charged");
+        require(stake.free(FIRST) == 100 ether && stake.locked(FIRST) == 0, "the discloser is unlocked");
         assertConserved();
-    }
-
-    function testDustCannotFillTheJurorPool() public {
-        address dust = address(0xD057);
-        fundStake(dust, 0.5 ether);
-        vm.expectRevert(DispatStake.InvalidAmount.selector);
-        vm.prank(dust);
-        stake.optInJuror();
-        uint256 filler = stake.MAXIMUM_JURORS() - stake.leafCount();
-        for (uint256 i; i < filler; ++i) {
-            address account = address(uint160(0x10000 + i));
-            fundStake(account, 1 ether);
-            vm.prank(account);
-            stake.optInJuror();
-        }
-        address equal = address(0xE0A1);
-        fundStake(equal, 1 ether);
-        vm.expectRevert(DispatStake.JurorPoolFull.selector);
-        vm.prank(equal);
-        stake.optInJuror();
-        address larger = address(0x1A26E);
-        fundStake(larger, 2 ether);
-        vm.prank(larger);
-        stake.optInJuror();
-        require(stake.leafOf(larger) != 0 && stake.leafCount() == stake.MAXIMUM_JURORS(), "replaces the smallest");
     }
 
     function testTheOpenMarketTracesNoLongerProfit() public {
@@ -409,6 +425,341 @@ contract BondedTest {
         market.expire(id);
         require(market.getJob(id).status == Market.Status.Challengeable);
         require(escrow.credits(FIRST) == 0, "no payment before the window");
+    }
+
+    function testBondedJobsNeedTwoSonicAndABoundedDisclosureWindow() public {
+        MarketTypes.JobSpec memory bad = spec;
+        bad.reward = 1.99 ether;
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.openJob{value: bad.reward}(bad);
+        bad = spec;
+        bad.disclosureWindow = 9 minutes;
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.openJob{value: REWARD}(bad);
+        bad.disclosureWindow = 1 days + 1;
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.openJob{value: REWARD}(bad);
+    }
+
+    function testAJurorBondBelowTheSmallestSeatLockIsRefused() public {
+        address dust = address(0xD057);
+        fundStake(dust, 2 ether);
+        vm.expectRevert(DispatStake.InvalidAmount.selector);
+        vm.prank(dust);
+        stake.setJurorBond(1 ether);
+        vm.prank(dust);
+        stake.setJurorBond(1.1 ether);
+        require(stake.free(dust) == 0.9 ether && stake.totalBonded() == 241.1 ether);
+    }
+
+    /// Trace B1: a pool member changed the live stake tree after the seed was known and re-rolled the jury. Now a
+    /// case reads bonds as they stood before it opened: a later deposit or bond adds no ticket and moves no key.
+    function testABondChangedAfterTheCaseOpenedCannotChangeTheJury() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        challenge(id);
+        DispatJury.Round memory before = jury.getRound(id, 0);
+        address whale = juror(0);
+        fundStake(whale, 1000 ether);
+        vm.prank(whale);
+        stake.setJurorBond(1010 ether);
+        vm.roll(before.drawBlock + 1);
+        vm.setBlockhash(before.drawBlock, keccak256("seed"));
+        jury.draw(id);
+        DispatJury.Round memory r = jury.getRound(id, 0);
+        require(r.tickets == before.tickets && r.openBlock == before.openBlock, "the ticket count is fixed at open");
+        vm.expectRevert(DispatJury.InvalidTicket.selector);
+        vm.prank(whale);
+        jury.claimSeat(id, 1);
+    }
+
+    /// A wallet holds one seat per seat lock of its bond, so seats follow stake however it is split.
+    function testAWalletHoldsOneSeatPerLockAndVotesForEach() public {
+        address whale = address(0x3A1E);
+        fundStake(whale, 600 ether);
+        vm.prank(whale);
+        stake.setJurorBond(600 ether);
+        vm.roll(block.number + 1);
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, GARBAGE, GARBAGE);
+        market.accept(id, GARBAGE);
+        challenge(id);
+        DispatJury.Round memory r = jury.getRound(id, 0);
+        vm.roll(r.drawBlock + 1);
+        vm.setBlockhash(r.drawBlock, keccak256("multi"));
+        jury.draw(id);
+        r = jury.getRound(id, 0);
+        uint256 lock = jury.JUROR_LOCK_MULTIPLE() * market.jurorFee(id);
+        for (uint256 t; t < 600 ether / lock; ++t) {
+            if (uint256(jury.ticketKey(id, 0, whale, t)) >= r.threshold) continue;
+            vm.prank(whale);
+            try jury.claimSeat(id, t) {} catch {}
+        }
+        claimWinning(id, 0, JUROR_COUNT);
+        vm.warp(r.claimEnd);
+        jury.seatJury(id);
+        DispatJury.Seat[] memory seats = jury.getSeats(id, 0);
+        uint256 whaleSeats;
+        for (uint256 i; i < seats.length; ++i) {
+            if (seats[i].juror == whale) ++whaleSeats;
+            if (i > 0) require(seats[i - 1].key < seats[i].key, "the lowest keys sit, in order");
+        }
+        require(whaleSeats >= 2 && stake.seatLocked(whale) == whaleSeats * lock, "several seats, one lock each");
+    }
+
+    /// A winning ticket its owner withholds is an absence anyone may report: withholding never seats anyone else's
+    /// chosen juror for free.
+    function testAWithheldWinningTicketIsReportedAsAnAbsence() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        challenge(id);
+        DispatJury.Round memory r = jury.getRound(id, 0);
+        vm.roll(r.drawBlock + 1);
+        vm.setBlockhash(r.drawBlock, keccak256(abi.encode("seed", id, uint8(0))));
+        jury.draw(id);
+        r = jury.getRound(id, 0);
+        address withholder;
+        for (uint256 i; i < JUROR_COUNT && withholder == address(0); ++i) {
+            if (uint256(jury.ticketKey(id, 0, juror(i), 0)) < r.threshold) withholder = juror(i);
+        }
+        for (uint256 i; i < JUROR_COUNT; ++i) {
+            if (juror(i) == withholder || uint256(jury.ticketKey(id, 0, juror(i), 0)) >= r.threshold) continue;
+            vm.prank(juror(i));
+            try jury.claimSeat(id, 0) {} catch {}
+        }
+        vm.warp(r.claimEnd);
+        jury.seatJury(id);
+        DispatJury.Seat[] memory seats = jury.getSeats(id, 0);
+        bytes32 key = jury.ticketKey(id, 0, withholder, 0);
+        uint256 fee = market.jurorFee(id);
+        if (seats.length == 5 && key >= seats[4].key) {
+            vm.expectRevert(DispatJury.InvalidTicket.selector);
+            jury.reportAbsence(id, 0, withholder, 0);
+            return;
+        }
+        vm.prank(OUTSIDER);
+        jury.reportAbsence(id, 0, withholder, 0);
+        require(stake.jurorBond(withholder) == 10 ether - jury.ABSENCE_MULTIPLE() * fee, "three fees");
+        vm.expectRevert(DispatJury.InvalidTicket.selector);
+        jury.reportAbsence(id, 0, withholder, 0);
+    }
+
+    /// Trace B2: a jury that cannot be seated used to end neutral, giving the client the work for gas. An unseated
+    /// challenge now leaves the paid digest in force and returns the bond.
+    function testAnUnseatedChallengeLeavesThePaidDigestInForce() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        challenge(id);
+        uint256 fee = market.jurorFee(id);
+        DispatJury.Round memory r = jury.getRound(id, 0);
+        vm.roll(r.drawBlock + 1);
+        vm.setBlockhash(r.drawBlock, keccak256("empty"));
+        jury.draw(id);
+        vm.warp(jury.getRound(id, 0).claimEnd);
+        jury.seatJury(id);
+        vm.expectRevert(Market.NotReady.selector);
+        market.resolve(id);
+        vm.warp(block.timestamp + jury.REVEAL_SECONDS());
+        market.resolve(id);
+        require(market.getJob(id).status == Market.Status.Accepted, "the paid digest stands");
+        require(escrow.credits(FIRST) == 3.575 ether && escrow.credits(SECOND) == 2.925 ether, "quorum paid");
+        require(stake.credits(CHALLENGER) == 5 * fee, "the whole bond comes back");
+        require(stake.free(FIRST) == 100 ether && stake.free(SECOND) == 100 ether, "nobody slashed");
+        assertConserved();
+    }
+
+    function testAnUnseatedEscalationIsNeutralAndChargesNobody() public {
+        for (uint256 i; i < JUROR_COUNT; ++i) {
+            vm.prank(juror(i));
+            stake.setJurorBond(0);
+        }
+        vm.roll(block.number + 1);
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, GARBAGE);
+        market.escalate(id);
+        for (uint256 i; i < 3; ++i) {
+            DispatJury.Round memory r = jury.getRound(id, 0);
+            vm.roll(r.drawBlock + 1);
+            jury.draw(id);
+        }
+        vm.warp(block.timestamp + jury.REVEAL_SECONDS());
+        market.resolve(id);
+        require(market.getJob(id).status == Market.Status.Cancelled, "neutral");
+        require(stake.free(FIRST) == 100 ether && stake.free(SECOND) == 100 ether, "no jury, no charge");
+        escrow.refund(id);
+        require(escrow.credits(address(this)) == REWARD);
+        assertConserved();
+    }
+
+    function testAnUnseatedAppealLeavesTheFirstRulingAndReturnsItsBond() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        challenge(id);
+        vote(id, 0, votes(5, 5, TRUE_DIGEST, TRUE_DIGEST));
+        uint256 fee = market.jurorFee(id);
+        vm.deal(OUTSIDER, 11 * fee);
+        vm.prank(OUTSIDER);
+        jury.appeal{value: 11 * fee}(id);
+        DispatJury.Round memory r = jury.getRound(id, 1);
+        vm.roll(r.drawBlock + 1);
+        vm.setBlockhash(r.drawBlock, keccak256("appeal"));
+        jury.draw(id);
+        vm.warp(jury.getRound(id, 1).claimEnd);
+        jury.seatJury(id);
+        vm.warp(block.timestamp + jury.REVEAL_SECONDS());
+        market.resolve(id);
+        require(market.getJob(id).status == Market.Status.Accepted, "the first ruling stands");
+        require(stake.credits(OUTSIDER) == 11 * fee, "the appeal bond comes back");
+        assertConserved();
+    }
+
+    /// M1: upholding a paid digest the final verdict rejects costs the whole seat lock; absence three fees.
+    function testUpholdingRejectedGarbageCostsTheWholeLockAndAbsenceThreeFees() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, GARBAGE, GARBAGE);
+        market.accept(id, GARBAGE);
+        challenge(id);
+        bytes32[] memory digests = votes(5, 3, TRUE_DIGEST, GARBAGE);
+        digests[4] = bytes32(0);
+        address[] memory seated = vote(id, 0, digests);
+        closeAndResolve(id);
+        uint256 fee = market.jurorFee(id);
+        require(stake.jurorBond(seated[3]) == 10 ether - jury.JUROR_LOCK_MULTIPLE() * fee, "confirmed garbage: 11 fees");
+        require(stake.jurorBond(seated[4]) == 10 ether - jury.ABSENCE_MULTIPLE() * fee, "absent: 3 fees");
+        require(stake.credits(seated[0]) == fee && stake.jurorBond(seated[0]) == 10 ether, "coherent: paid");
+        assertConserved();
+    }
+
+    /// A majority that could fetch no inputs upholds the challenged paid digest: the challenger carries the burden.
+    function testAMajorityWithoutInputsUpholdsTheChallengedDigest() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        challenge(id);
+        address[] memory seated = vote(id, 0, votes(5, 3, jury.NO_INPUTS(), GARBAGE));
+        closeAndResolve(id);
+        uint256 fee = market.jurorFee(id);
+        require(market.getJob(id).status == Market.Status.Accepted, "the paid digest stands");
+        require(stake.credits(seated[0]) == fee, "no-inputs voters are coherent with the upheld digest");
+        require(stake.jurorBond(seated[3]) == 10 ether - jury.ABSENCE_MULTIPLE() * fee, "the minority pays 3 fees");
+        assertConserved();
+    }
+
+    /// B3 (2): the client or a sponsor convicting garbage gets its bond back but no bounty.
+    function testASponsorChallengerGetsNoBounty() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, GARBAGE, GARBAGE);
+        market.accept(id, GARBAGE);
+        uint256 fee = market.jurorFee(id);
+        market.challenge{value: 5 * fee}(id);
+        vote(id, 0, votes(5, 5, TRUE_DIGEST, TRUE_DIGEST));
+        closeAndResolve(id);
+        require(stake.credits(address(this)) == 5 * fee, "the bond back, no bounty");
+        assertConserved();
+    }
+
+    /// Verifier trace e3 P1/P1b: a pool member re-rolled the jury with 1-wei deposits after the seed was known. Now
+    /// every winning ticket is fixed by the seed and the bonds before the case opened: bond changes by the cartel
+    /// and a newcomer after the open leave the winning set unchanged and give the newcomer no ticket.
+    function testTraceP1BondMovesAfterTheSeedLeaveTheWinningTicketsUnchanged() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        challenge(id);
+        DispatJury.Round memory r = jury.getRound(id, 0);
+        vm.roll(r.drawBlock + 1);
+        vm.setBlockhash(r.drawBlock, keccak256("honest seed"));
+        jury.draw(id);
+        r = jury.getRound(id, 0);
+        bool[24] memory before;
+        for (uint256 i; i < JUROR_COUNT; ++i) {
+            before[i] = uint256(jury.ticketKey(id, 0, juror(i), 0)) < r.threshold;
+        }
+        for (uint256 i; i < 8; ++i) {
+            fundStake(juror(i), 1);
+            vm.prank(juror(i));
+            stake.setJurorBond(10 ether + 1);
+        }
+        address newcomer = address(0x6E3C);
+        fundStake(newcomer, 100 ether);
+        vm.prank(newcomer);
+        stake.setJurorBond(100 ether);
+        DispatJury.Round memory again = jury.getRound(id, 0);
+        require(again.threshold == r.threshold && again.seed == r.seed, "the draw is fixed");
+        for (uint256 i; i < JUROR_COUNT; ++i) {
+            require(before[i] == (uint256(jury.ticketKey(id, 0, juror(i), 0)) < again.threshold), "same winners");
+        }
+        vm.expectRevert(DispatJury.InvalidTicket.selector);
+        vm.prank(newcomer);
+        jury.claimSeat(id, 0);
+    }
+
+    /// Verifier trace e3 P2: a reward whose seat lock exceeds every juror's bond made the jury unseatable, which
+    /// ended neutral and gave the client the work for gas. Now the paid digest stands and the miners are paid.
+    function testTraceP2AnUnseatableJuryNoLongerGivesFreeWork() public {
+        fundStake(FIRST, 300 ether);
+        fundStake(SECOND, 300 ether);
+        MarketTypes.JobSpec memory big = spec;
+        big.reward = 100 ether;
+        bytes32 id = market.openJob{value: 100 ether}(big);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        uint256 fee = market.jurorFee(id);
+        vm.prank(CHALLENGER);
+        market.challenge{value: 5 * fee}(id);
+        DispatJury.Round memory r = jury.getRound(id, 0);
+        vm.roll(r.drawBlock + 1);
+        vm.setBlockhash(r.drawBlock, keccak256("seed"));
+        jury.draw(id);
+        vm.expectRevert(DispatJury.InvalidTicket.selector);
+        vm.prank(juror(0));
+        jury.claimSeat(id, 0);
+        vm.warp(jury.getRound(id, 0).claimEnd);
+        jury.seatJury(id);
+        vm.warp(block.timestamp + jury.REVEAL_SECONDS());
+        market.resolve(id);
+        require(market.getJob(id).status == Market.Status.Accepted, "the paid digest stands");
+        require(escrow.credits(FIRST) == 35.75 ether && escrow.credits(SECOND) == 29.25 ether, "miners paid");
+        require(stake.credits(CHALLENGER) == 5 * fee, "the bond comes back, nothing more");
+        assertConserved();
+    }
+
+    /// Verifier trace e3 P3: a 32-wei bonded job left the jury unpaid and absent jurors slashed. Bonded jobs now
+    /// need 2 S, where 5 % of the reward reaches the fee floor.
+    function testTraceP3DustBondedJobsAreRefused() public {
+        MarketTypes.JobSpec memory dust = spec;
+        dust.reward = 32;
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.openJob{value: 32}(dust);
+    }
+
+    /// Verifier trace e3 P4: an appeal that turns a conviction into a neutral verdict pays its jurors from the
+    /// appeal bond and returns nothing, as the design note now states; the client is refunded and was never
+    /// delivered anything, so nobody gains from the neutral ending.
+    function testTraceP4AnAppealEndingNeutralPaysItsJurorsFromTheBond() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
+        market.accept(id, TRUE_DIGEST);
+        challenge(id);
+        vote(id, 0, votes(5, 5, GARBAGE, GARBAGE));
+        uint256 fee = market.jurorFee(id);
+        vm.deal(FIRST, 11 * fee);
+        vm.prank(FIRST);
+        jury.appeal{value: 11 * fee}(id);
+        bytes32[] memory split = votes(11, 5, TRUE_DIGEST, GARBAGE);
+        split[10] = keccak256("other");
+        vote(id, 1, split);
+        vm.prank(OUTSIDER);
+        market.resolve(id);
+        require(stake.credits(FIRST) == 0, "a neutral appeal does not return its bond");
+        require(market.getJob(id).status == Market.Status.Cancelled, "neutral: refund, no payout");
+        escrow.refund(id);
+        require(escrow.credits(address(this)) == REWARD, "the client is refunded");
+        assertConserved();
     }
 
     function testFuzzEveryBondedOutcomeConservesValueAndSlashesOnlyOnAMajority(
@@ -434,7 +785,7 @@ contract BondedTest {
         } else {
             closeAndResolve(id);
         }
-        (, bool hasMajority, bytes32 verdict) = jury.verdict(id);
+        (, bool hasMajority, bytes32 verdict,) = jury.verdict(id);
         bool convicted = hasMajority && verdict != paid;
         uint256 slashedMiners = 100 ether * 2 - stake.free(FIRST) - stake.free(SECOND);
         require(convicted == (slashedMiners != 0), "a quorum is slashed exactly when a majority convicts it");
@@ -454,6 +805,9 @@ contract BondedActions {
     Market public market;
     uint256 public ghostIn;
     uint256 public ghostOut;
+    /// Branch counters: silent endings, unseated rounds 0 and 1, wallets holding several seats, whole-lock slashes
+    /// and absence reports.
+    uint256[6] public reached;
     uint256 private jobs;
 
     constructor(Market marketplace) {
@@ -475,15 +829,16 @@ contract BondedActions {
         ghostIn += value;
     }
 
+    /// Bonds all free stake, or as little as the seats allow, so pools of every depth and split occur.
     function joinOrLeave(uint256 i) external {
         DispatStake stake = market.stake();
-        bool isJuror = stake.leafOf(account(i)) != 0;
-        vm.prank(account(i));
-        if (isJuror) {
-            stake.optOutJuror();
-            return;
-        }
-        try stake.optInJuror() {} catch {}
+        address juror = account(i);
+        uint256 bond = stake.jurorBond(juror);
+        uint256 target = bond > stake.seatLocked(juror) ? stake.seatLocked(juror) : bond + stake.free(juror);
+        if (target != 0 && target < stake.MINIMUM_JUROR_BOND()) target = stake.MINIMUM_JUROR_BOND();
+        vm.prank(juror);
+        try stake.setJurorBond(target) {} catch {}
+        vm.roll(block.number + 1);
     }
 
     function unbond(uint256 i, uint96 amount) external {
@@ -507,7 +862,7 @@ contract BondedActions {
 
     function bondedJob(uint256 seed) external {
         DispatStake stake = market.stake();
-        uint256 reward = 1 ether + seed % 9 ether;
+        uint256 reward = 2 ether + seed % 8 ether;
         for (uint256 m; m < 2; ++m) {
             address miner = m == 0 ? MINER_A : MINER_B;
             vm.deal(miner, 20 * reward);
@@ -530,7 +885,8 @@ contract BondedActions {
             reward,
             true,
             uint8(3 + seed % 17),
-            1 hours
+            1 hours,
+            10 minutes
         );
         vm.deal(address(this), reward);
         ghostIn += reward;
@@ -548,6 +904,15 @@ contract BondedActions {
             bytes32 commitment = market.computeCommitment(id, miners[m], digests[m], SALT);
             vm.prank(miners[m]);
             market.commitResult(id, commitment);
+        }
+        if (seed % 11 == 0) {
+            // The second miner stays silent: it pays the discloser and the job ends at the deadline.
+            vm.prank(MINER_A);
+            market.reveal(id, paid, SALT);
+            vm.warp(block.timestamp + 10 minutes);
+            market.timeoutAssignment(id, MINER_B);
+            ++reached[0];
+            return;
         }
         for (uint256 m; m < 2; ++m) {
             vm.prank(miners[m]);
@@ -571,34 +936,43 @@ contract BondedActions {
         decide(id, seed);
     }
 
+    /// Seeds, claims (some winners withhold and are reported), votes (some absent, some without inputs), rules,
+    /// appeals or closes, and resolves; unseated rounds take their own path.
     function decide(bytes32 id, uint256 seed) private {
         DispatJury jury = market.jury();
         for (uint8 round; round < 2; ++round) {
             DispatJury.Case memory c = jury.getCase(id);
-            while (c.phase == DispatJury.Phase.Drawing) {
-                vm.roll(c.drawBlock + 1);
-                vm.setBlockhash(c.drawBlock, keccak256(abi.encode(seed, round, c.drawsLeft)));
+            while (c.phase == DispatJury.Phase.Seeding) {
+                DispatJury.Round memory pending = jury.getRound(id, round);
+                vm.roll(pending.drawBlock + 1);
+                vm.setBlockhash(pending.drawBlock, keccak256(abi.encode(seed, round, pending.drawsLeft)));
                 jury.draw(id);
                 c = jury.getCase(id);
             }
-            if (c.phase != DispatJury.Phase.Voting) break;
-            address[] memory seated = jury.getJurors(id, round);
-            for (uint256 i; i < seated.length; ++i) {
-                uint256 choice = uint256(keccak256(abi.encode(seed, round, i))) % 4;
-                if (choice == 3) continue;
-                bytes32 digest = choice == 2 ? GARBAGE : TRUE_DIGEST;
-                bytes32 commitment = jury.voteCommitment(id, round, seated[i], digest, SALT);
-                vm.prank(seated[i]);
-                jury.commitVote(id, commitment);
+            if (c.phase != DispatJury.Phase.Claiming) break;
+            claim(jury, id, round, seed);
+            c = jury.getCase(id);
+            if (c.phase != DispatJury.Phase.Voting) {
+                ++reached[1 + round];
+                break;
             }
-            vm.warp(c.commitEnd);
-            for (uint256 i; i < seated.length; ++i) {
-                uint256 choice = uint256(keccak256(abi.encode(seed, round, i))) % 4;
-                if (choice == 3) continue;
-                vm.prank(seated[i]);
-                jury.revealVote(id, choice == 2 ? GARBAGE : TRUE_DIGEST, SALT);
+            DispatJury.Round memory r = jury.getRound(id, round);
+            DispatJury.Seat[] memory seats = jury.getSeats(id, round);
+            for (uint256 i; i < seats.length; ++i) {
+                bytes32 digest = choice(jury, seed, round, i);
+                if (digest == bytes32(0) || jury.getCase(id).phase != DispatJury.Phase.Voting) continue;
+                bytes32 commitment = jury.voteCommitment(id, round, seats[i].juror, digest, SALT);
+                vm.prank(seats[i].juror);
+                try jury.commitVote(id, commitment) {} catch {}
             }
-            vm.warp(c.revealEnd);
+            vm.warp(r.commitEnd);
+            for (uint256 i; i < seats.length; ++i) {
+                bytes32 digest = choice(jury, seed, round, i);
+                if (digest == bytes32(0)) continue;
+                vm.prank(seats[i].juror);
+                try jury.revealVote(id, digest, SALT) {} catch {}
+            }
+            vm.warp(r.revealEnd);
             jury.rule(id);
             c = jury.getCase(id);
             if (c.phase != DispatJury.Phase.Ruled) break;
@@ -614,7 +988,57 @@ contract BondedActions {
             jury.close(id);
             break;
         }
+        vm.warp(block.timestamp + jury.REVEAL_SECONDS());
+        DispatStake stake = market.stake();
+        uint256 lock = jury.JUROR_LOCK_MULTIPLE() * market.jurorFee(id);
+        uint256[16] memory bonds;
+        for (uint256 i; i < 16; ++i) {
+            bonds[i] = stake.jurorBond(account(i));
+        }
         market.resolve(id);
+        for (uint256 i; i < 16; ++i) {
+            if (bonds[i] - stake.jurorBond(account(i)) >= lock) ++reached[4];
+        }
+    }
+
+    function choice(DispatJury jury, uint256 seed, uint8 round, uint256 i) private view returns (bytes32) {
+        uint256 pick = uint256(keccak256(abi.encode(seed, round, i))) % 5;
+        if (pick == 3) return bytes32(0);
+        if (pick == 4) return jury.NO_INPUTS();
+        return pick == 2 ? GARBAGE : TRUE_DIGEST;
+    }
+
+    function claim(DispatJury jury, bytes32 id, uint8 round, uint256 seed) private {
+        DispatJury.Round memory r = jury.getRound(id, round);
+        DispatStake stake = market.stake();
+        uint256 lock = jury.JUROR_LOCK_MULTIPLE() * market.jurorFee(id);
+        // Some rounds nobody claims, so unseated challenges, escalations and appeals occur.
+        bool isEmpty = uint256(keccak256(abi.encode(seed, round, "empty"))) % 6 == 0;
+        for (uint256 i; i < 16 && !isEmpty; ++i) {
+            address juror = account(i);
+            uint256 tickets = stake.bondBefore(juror, r.openBlock) / lock;
+            for (uint256 t; t < tickets && t < 8; ++t) {
+                if (uint256(jury.ticketKey(id, round, juror, t)) >= r.threshold) continue;
+                if (uint256(keccak256(abi.encode(seed, round, i, t))) % 7 == 0) continue;
+                vm.prank(juror);
+                try jury.claimSeat(id, t) {} catch {}
+            }
+        }
+        vm.warp(r.claimEnd);
+        jury.seatJury(id);
+        DispatJury.Seat[] memory seats = jury.getSeats(id, round);
+        for (uint256 i; i < seats.length; ++i) {
+            for (uint256 j; j < i; ++j) {
+                if (seats[i].juror == seats[j].juror) ++reached[3];
+            }
+        }
+        for (uint256 i; i < 16; ++i) {
+            for (uint256 t; t < 8; ++t) {
+                try jury.reportAbsence(id, round, account(i), t) {
+                    ++reached[5];
+                } catch {}
+            }
+        }
     }
 }
 
@@ -625,11 +1049,23 @@ contract BondedInvariantTest {
     function setUp() public {
         vm.warp(1_800_000_000);
         vm.roll(100);
-        actions = new BondedActions(new Market(address(0xb0b)));
+        actions = new BondedActions(new Market(address(0xb0b), new DispatJury()));
         for (uint256 i; i < 16; ++i) {
-            actions.deposit(i, 10 ether);
+            actions.deposit(i, uint96(i * 3 ether));
             actions.joinOrLeave(i);
         }
+    }
+
+    /// The handler reaches every new branch: silent endings, unseated rounds, multi-seat wallets, whole-lock
+    /// slashes and absence reports.
+    function testTheHandlerReachesEveryBondedBranch() public {
+        for (uint256 seed = 1; seed < 120; ++seed) {
+            actions.bondedJob(seed);
+        }
+        for (uint256 i; i < 6; ++i) {
+            require(actions.reached(i) != 0, string(abi.encodePacked("branch ", bytes1(uint8(48 + i)), " not reached")));
+        }
+        invariantValueIsConservedAcrossStakeEscrowBondsAndBurn();
     }
 
     function testFuzzWholeBondedJobsComplete(uint256 seed) public {

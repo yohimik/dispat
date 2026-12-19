@@ -7,10 +7,17 @@ pragma solidity 0.8.28;
 contract DispatStake {
     /// @dev Longer than the longest bonded path: 7 d lifetime + 3 d challenge window + two jury rounds of at most
     /// 3 draws x (1 d commit + 1 h reveal) + the appeal window.
+    /// @dev Longer than the longest bonded path: 7 d lifetime + 3 d challenge window + two jury rounds of at most
+    /// 3 seedings x (1 h claims + 1 d commit + 1 h reveal) + the appeal window.
     uint64 public constant UNBONDING_SECONDS = 21 days;
-    uint256 public constant MINIMUM_JUROR_STAKE = 1 ether;
-    uint256 public constant MAXIMUM_JURORS = 1024;
+    /// @dev The smallest seat lock: 11 juror fees of the 0.1 S fee floor.
+    uint256 public constant MINIMUM_JUROR_BOND = 1.1 ether;
     address private constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
+
+    struct Checkpoint {
+        uint64 since;
+        uint192 bond;
+    }
 
     address public immutable marketplace;
     address public jury;
@@ -20,24 +27,22 @@ contract DispatStake {
     mapping(address => uint64) public unbondingAt;
     mapping(address => uint256) public credits;
     mapping(bytes32 => uint256) public pots;
+    /// @notice Stake a juror bonds to the pool; seats lock part of it.
+    mapping(address => uint256) public jurorBond;
+    mapping(address => uint256) public seatLocked;
+    /// @dev Every voluntary bond change, so a case reads each juror's bond as it stood before the case opened.
+    mapping(address => Checkpoint[]) private history;
+    uint256 public totalBonded;
     uint256 public totalStaked;
     uint256 public totalCredits;
     uint256 public totalPots;
     uint256 public totalBurned;
-
-    // Fenwick tree over the jurors' free stake, 1-indexed; holes left by leaving jurors are reused.
-    uint256[MAXIMUM_JURORS + 1] private tree;
-    address[MAXIMUM_JURORS + 1] private leafOwner;
-    mapping(address => uint256) public leafOf;
-    uint256 public leafCount;
-    uint256[] private holes;
     bool private withdrawing;
 
     error Unauthorized();
     error InvalidAmount();
     error NotReady();
     error TransferFailed();
-    error JurorPoolFull();
 
     event Deposited(address indexed account, uint256 amount);
     event WithdrawalRequested(address indexed account, uint256 amount, uint64 unlockAt);
@@ -47,8 +52,7 @@ contract DispatStake {
     event Slashed(address indexed account, bytes32 indexed pot, uint256 amount);
     event PotPaid(bytes32 indexed pot, address indexed account, uint256 amount);
     event PotBurned(bytes32 indexed pot, uint256 amount);
-    event JurorJoined(address indexed account, uint256 leaf);
-    event JurorLeft(address indexed account);
+    event JurorBonded(address indexed account, uint256 bond);
 
     constructor() {
         marketplace = msg.sender;
@@ -59,6 +63,11 @@ contract DispatStake {
         _;
     }
 
+    modifier onlyJury() {
+        if (msg.sender != jury || jury == address(0)) revert Unauthorized();
+        _;
+    }
+
     function setJury(address juryContract) external {
         if (msg.sender != marketplace || jury != address(0) || juryContract == address(0)) revert Unauthorized();
         jury = juryContract;
@@ -66,7 +75,7 @@ contract DispatStake {
 
     function deposit() external payable {
         if (msg.value == 0) revert InvalidAmount();
-        setFree(msg.sender, free[msg.sender] + msg.value);
+        free[msg.sender] += msg.value;
         totalStaked += msg.value;
         emit Deposited(msg.sender, msg.value);
     }
@@ -74,7 +83,7 @@ contract DispatStake {
     /// @notice Moves free stake into unbonding; a later request restarts the delay for the whole amount.
     function requestWithdraw(uint256 amount) external {
         if (amount == 0 || amount > free[msg.sender]) revert InvalidAmount();
-        setFree(msg.sender, free[msg.sender] - amount);
+        free[msg.sender] -= amount;
         unbonding[msg.sender] += amount;
         unbondingAt[msg.sender] = uint64(block.timestamp) + UNBONDING_SECONDS;
         emit WithdrawalRequested(msg.sender, amount, unbondingAt[msg.sender]);
@@ -98,64 +107,83 @@ contract DispatStake {
         emit Withdrawn(msg.sender, recipient, amount);
     }
 
-    /// @notice Joins the juror pool with the account's free stake as weight. When the pool is full, an account
-    /// replaces the smallest juror only with strictly more stake, so dust cannot fill it.
-    function optInJuror() external {
-        uint256 weight = free[msg.sender];
-        if (leafOf[msg.sender] != 0 || weight < MINIMUM_JUROR_STAKE) revert InvalidAmount();
-        uint256 leaf;
-        if (holes.length != 0) {
-            leaf = holes[holes.length - 1];
-            holes.pop();
-        } else if (leafCount < MAXIMUM_JURORS) {
-            leaf = ++leafCount;
+    /// @notice Sets the account's juror bond, moving the difference from or to its free stake at once. A case
+    /// counts only the bond that stood before the block it opened in, so a change never alters a known draw. A
+    /// bond is zero or at least MINIMUM_JUROR_BOND and never below what its seats lock.
+    function setJurorBond(uint256 bond) external {
+        uint256 current = jurorBond[msg.sender];
+        if (bond == current || bond != 0 && bond < MINIMUM_JUROR_BOND || bond < seatLocked[msg.sender]) {
+            revert InvalidAmount();
+        }
+        if (bond > current) {
+            if (bond - current > free[msg.sender]) revert InvalidAmount();
+            free[msg.sender] -= bond - current;
+            totalBonded += bond - current;
         } else {
-            leaf = smallestLeaf();
-            address evicted = leafOwner[leaf];
-            if (free[evicted] >= weight) revert JurorPoolFull();
-            addWeight(leaf, 0, free[evicted]);
-            delete leafOf[evicted];
-            emit JurorLeft(evicted);
+            free[msg.sender] += current - bond;
+            totalBonded -= current - bond;
         }
-        leafOwner[leaf] = msg.sender;
-        leafOf[msg.sender] = leaf;
-        addWeight(leaf, weight, 0);
-        emit JurorJoined(msg.sender, leaf);
-    }
-
-    function optOutJuror() external {
-        uint256 leaf = leafOf[msg.sender];
-        if (leaf == 0) revert NotReady();
-        addWeight(leaf, 0, free[msg.sender]);
-        delete leafOf[msg.sender];
-        delete leafOwner[leaf];
-        holes.push(leaf);
-        emit JurorLeft(msg.sender);
-    }
-
-    /// @notice The juror whose cumulative stake interval holds `seed` modulo the pool's total free stake.
-    function pick(uint256 seed) external view returns (address) {
-        uint256 total = prefix(MAXIMUM_JURORS);
-        if (total == 0) return address(0);
-        uint256 target = seed % total;
-        uint256 position;
-        for (uint256 step = MAXIMUM_JURORS; step != 0; step >>= 1) {
-            uint256 next = position + step;
-            if (next <= MAXIMUM_JURORS && tree[next] <= target) {
-                position = next;
-                target -= tree[next];
-            }
+        jurorBond[msg.sender] = bond;
+        Checkpoint[] storage changes = history[msg.sender];
+        if (changes.length != 0 && changes[changes.length - 1].since == block.number) {
+            changes[changes.length - 1].bond = uint192(bond);
+        } else {
+            changes.push(Checkpoint(uint64(block.number), uint192(bond)));
         }
-        return leafOwner[position + 1];
+        emit JurorBonded(msg.sender, bond);
     }
 
-    function jurorWeight() external view returns (uint256) {
-        return prefix(MAXIMUM_JURORS);
+    /// @notice The account's bond as it stood before `blockNumber`: changes in that block or later are not seen.
+    function bondBefore(address account, uint256 blockNumber) public view returns (uint256) {
+        Checkpoint[] storage changes = history[account];
+        uint256 low;
+        uint256 high = changes.length;
+        while (low < high) {
+            uint256 middle = (low + high) / 2;
+            if (changes[middle].since < blockNumber) low = middle + 1;
+            else high = middle;
+        }
+        return low == 0 ? 0 : changes[low - 1].bond;
+    }
+
+    function lockSeat(address account, uint256 amount) external onlyJury {
+        if (amount == 0 || jurorBond[account] - seatLocked[account] < amount) revert InvalidAmount();
+        seatLocked[account] += amount;
+    }
+
+    function unlockSeat(address account, uint256 amount) external onlyJury {
+        seatLocked[account] -= amount;
+    }
+
+    /// @notice Takes `amount` of a seat's lock into the pot and releases the rest of `lockAmount`.
+    function slashSeat(address account, uint256 lockAmount, uint256 amount, bytes32 pot) external onlyJury {
+        seatLocked[account] -= lockAmount;
+        if (amount == 0) return;
+        jurorBond[account] -= amount;
+        totalBonded -= amount;
+        toPot(account, amount, pot);
+    }
+
+    /// @notice Charges a juror that withheld a seat it drew, from its unlocked bond, then free and unbonding
+    /// stake; returns what it took.
+    function slashAbsent(address account, uint256 amount, bytes32 pot) external onlyJury returns (uint256 taken) {
+        uint256 part = jurorBond[account] - seatLocked[account];
+        part = part < amount ? part : amount;
+        jurorBond[account] -= part;
+        totalBonded -= part;
+        taken = part;
+        part = free[account] < amount - taken ? free[account] : amount - taken;
+        free[account] -= part;
+        taken += part;
+        part = unbonding[account] < amount - taken ? unbonding[account] : amount - taken;
+        unbonding[account] -= part;
+        taken += part;
+        if (taken != 0) toPot(account, taken, pot);
     }
 
     function lock(address account, uint256 amount) external onlyProtocol {
         if (amount == 0 || amount > free[account]) revert InvalidAmount();
-        setFree(account, free[account] - amount);
+        free[account] -= amount;
         locked[account] += amount;
         emit Locked(account, amount);
     }
@@ -163,13 +191,17 @@ contract DispatStake {
     function unlock(address account, uint256 amount) external onlyProtocol {
         if (amount == 0) return;
         locked[account] -= amount;
-        setFree(account, free[account] + amount);
+        free[account] += amount;
         emit Unlocked(account, amount);
     }
 
     function slash(address account, uint256 amount, bytes32 pot) external onlyProtocol {
         if (amount == 0) return;
         locked[account] -= amount;
+        toPot(account, amount, pot);
+    }
+
+    function toPot(address account, uint256 amount, bytes32 pot) private {
         totalStaked -= amount;
         pots[pot] += amount;
         totalPots += amount;
@@ -201,35 +233,5 @@ contract DispatStake {
         (bool success,) = BURN_ADDRESS.call{value: amount}("");
         if (!success) revert TransferFailed();
         emit PotBurned(pot, amount);
-    }
-
-    function setFree(address account, uint256 value) private {
-        uint256 leaf = leafOf[account];
-        if (leaf != 0) addWeight(leaf, value, free[account]);
-        free[account] = value;
-    }
-
-    function addWeight(uint256 leaf, uint256 added, uint256 removed) private {
-        for (uint256 i = leaf; i <= MAXIMUM_JURORS; i += i & (~i + 1)) {
-            tree[i] = tree[i] + added - removed;
-        }
-    }
-
-    function prefix(uint256 leaf) private view returns (uint256 sum) {
-        for (uint256 i = leaf; i != 0; i -= i & (~i + 1)) {
-            sum += tree[i];
-        }
-    }
-
-    /// @dev Bounded by the pool size; runs only when the pool is full.
-    function smallestLeaf() private view returns (uint256 smallest) {
-        uint256 minimum = type(uint256).max;
-        for (uint256 leaf = 1; leaf <= MAXIMUM_JURORS; ++leaf) {
-            uint256 weight = free[leafOwner[leaf]];
-            if (weight < minimum) {
-                minimum = weight;
-                smallest = leaf;
-            }
-        }
     }
 }
