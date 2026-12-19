@@ -700,13 +700,19 @@ requireTrue["greedy under budgets: 4 waiting, 5 speculative in package order, an
    normative reading on the vectors. Avoiding only the failed packages, not
    the blocked ones, gives the same "path" reading, since every path from a
    live source to a package that reading blocks passes a failed one. Kind
-   dev is in neither propagation.kinds nor the publication order: a dev edge
-   {j, i, dev} with j > i closes a cycle with the forward edges from i to j,
-   as vector 99d's devDependencies edge does. Packages are decided in
-   number order, the publication order, so a provider numbered above the
-   package publishes after it, and section 19.3 neither waits for it nor
-   counts its version: the picked-up version is read only from providers
-   numbered below the package. *)
+   dev is in neither propagation.kinds, so it carries no contribution, nor
+   publish.blockingKinds nor the publication order. In this model no version
+   stage reconciles a range and no build waits over a dev edge, so the only
+   wait a picked-up version causes is that of a package with no cause of its
+   own, which section 19.3 decides only once the provider has an outcome. A
+   forward dev edge {i, j, dev} closes no cycle and its version counts; a
+   backward one {j, i, dev}, j > i, closing a cycle with forward edges of
+   the orders from i to j, as #99d's devDependencies edge does, would close
+   a cycle of waits, so its version is given up. Packages are decided in
+   number order, the publication order, so the picked-up version is read
+   only from providers numbered below the package. A backward dev edge that
+   closes no cycle is outside the model: its provider would have to be
+   decided first. *)
 releaseBlockingKind = "blocking";
 releaseOptionalKind = "optional";
 releaseDevKind = "dev";
@@ -717,7 +723,8 @@ releaseKindReaches[edges_, source_, target_, avoid_] := Module[{reached = {sourc
   If[MemberQ[avoid, source], False,
     Do[
       If[(!MemberQ[avoid, vertex] || vertex == target) &&
-          AnyTrue[edges, Function[edge, edge[[2]] == vertex && MemberQ[reached, edge[[1]]]]],
+          AnyTrue[edges, Function[edge, edge[[2]] == vertex && MemberQ[reached, edge[[1]]] &&
+            edge[[3]] =!= releaseDevKind]],
         AppendTo[reached, vertex]],
       {vertex, source + 1, target}];
     MemberQ[reached, target]]];
@@ -835,11 +842,20 @@ requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shap
    whatever brought its provider into the plan: 3 consumes 1 and 2 and 4
    consumes 3, 1's change is owed to 3 and 4 and 2's, at depth 0, to nobody,
    and 1 fails; 3 publishes on 2's version and 4 on 3's, although the only
-   source 3 is owed is dead. Vector 99d: core 1 <- lib 2 <- testutils 3, with
+   source 3 is owed is dead. #99d: core 1 <- lib 2 <- testutils 3, with
    lib dev-depending on testutils; lib publishes first and does not count
    testutils's version, so core's failure blocks both, and testutils's
-   failure blocks nothing. *)
-requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 and rows 91, 99d and 100 of section 15",
+   failure blocks nothing. Forward dev edges: 3 consumes 1 and dev-depends
+   on 2, and with 1 failed it publishes on 2's version; a dev edge carries
+   no contribution, so 1's change does not bring 2 into the plan over it;
+   and a failed package a dependent depends on only over a dev edge cuts no
+   contribution, so 4, owed 1's change through 2 and 3 and dev-depending on
+   2, publishes with 2 and 3 failed, as past an optional one. Checker C's
+   case: app 3 depends on core 1, and app and fixtures 2 dev-depend on each
+   other; core's change is owed to app, fixtures has its own, core fails:
+   fixtures waits for nothing, so app keeps fixtures's version and
+   publishes. *)
+requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 and rows 91, 99d and 100 of section 15, with devDependencies edges",
   Module[{fixture = Function[docsKind, {{1, 2, releaseBlockingKind}, {1, 3, releaseBlockingKind},
       {1, 4, releaseBlockingKind}, {3, 5, docsKind}, {3, 6, releaseBlockingKind}}]},
     releaseKindSettle[6, fixture[releaseBlockingKind], {1}, {3}, releaseKindsReading] === {5, 6} &&
@@ -872,7 +888,14 @@ requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 
       releaseKindSettle[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}, {3, 2, releaseDevKind}}, {1},
         {1}, releaseKindsReading] === {2, 3} &&
       releaseKindSettle[3, {{1, 2, releaseBlockingKind}, {2, 3, releaseBlockingKind}, {3, 2, releaseDevKind}}, {1},
-        {3}, releaseKindsReading] === {}]];
+        {3}, releaseKindsReading] === {} &&
+      releaseKindSettle[3, {{1, 3, releaseBlockingKind}, {2, 3, releaseDevKind}}, {1, 2}, {1},
+        releaseKindsReading] === {} &&
+      releaseKindSettle[2, {{1, 2, releaseDevKind}}, {1}, {1}, releaseKindsReading] === {} &&
+      releaseKindSettle[4, {{1, 2, releaseOptionalKind}, {2, 3, releaseOptionalKind}, {3, 4, releaseOptionalKind},
+        {2, 4, releaseDevKind}}, {1}, {2, 3}, releaseKindsReading] === {} &&
+      releaseKindSettleOwed[3, {{1, 3, releaseBlockingKind}, {2, 3, releaseDevKind}, {3, 2, releaseDevKind}}, {1, 2},
+        {{1, 3}}, {1}, releaseKindsReading] === {}]];
 (* Where the two release models overlap, every edge blocking and every
    package releasing (the sources are the packages with a cause of their
    own and the packages with no provider), releaseSettle and
@@ -1207,7 +1230,11 @@ requireTrue["revalidation order: a publication withheld after its revalidation e
    folderSpec, the specification's: a path is expected to hold what the
    build read, or a content registered by a writer whose registration is
    still open; when a registered writer ends, the paths it wrote after the
-   read are expected to hold what it registered; from the command's start to
+   read are expected to hold what it registered, and on a path it wrote
+   before the read its content is no longer admitted unless the build read
+   it; a build that reads while a command runs reads the folder as that
+   command's revalidation captured it, and the truth compares with that;
+   from the command's start to
    its end, a path that differs from what the revalidation captured, and
    every path if the build read the folder after that revalidation, is the
    command's; when it ends, those paths are expected to hold what it left. A
@@ -1219,10 +1246,13 @@ requireTrue["revalidation order: a publication withheld after its revalidation e
    folderUncapturedCommand, whose folder cannot be captured at its end: its
    window then closes taking nothing, and the folder is compared as any
    other, the command's own writes and those its window took included, which
-   the time lines' truth states for it. Kept as
+   the time lines' truth states for it. A further family has two foreign
+   writes on path 1, the second of the frame's registered content or a
+   revert, landing where no registration is open or will open. Kept as
    falsifications: folderCapture, the frame and restoration judged by
    captures around them; folderAtCommandStart, a running command's folder
-   read as at its revalidation; folderSkipAfterCommand, the folder left out
+   compared with its revalidation's capture alone, as if no build had read
+   after that revalidation; folderSkipAfterCommand, the folder left out
    once a command ended; folderWindowFromCheck, the window open from the
    revalidation, so a check before the command starts misses a write made
    since; folderBaseAtCommandStart, the window compared with the folder at
@@ -1231,9 +1261,14 @@ requireTrue["revalidation order: a publication withheld after its revalidation e
    folderLeaverWindowToLeave, a publication that leaves without its command
    given a window that never closes or one that closes at the leave; and
    folderKeepOpenAtClose, a registration's close that keeps admitting what
-   the path held before, which misses a later revert; and
-   folderUncapturedEndKeepsWindow, a window left open where the end was not
-   captured, which takes every later change for the command's. *)
+   the path held before, which misses a later revert;
+   folderCloseKeepsUnwritten, a close that keeps admitting the registered
+   content on a path its writer wrote before the read, which misses a later
+   foreign write of that content; folderReadLive, a build's read during a
+   command taken from the working tree, which misjudges the folder after an
+   uncaptured end; and folderUncapturedEndKeepsWindow, a window left open
+   where the end was not captured, which takes every later change for the
+   command's. *)
 folderOriginal = "original";
 folderForeign = "foreign";
 folderNone = "none";
@@ -1258,6 +1293,8 @@ folderLeaverWindowOpen = "leaverWindowOpen";
 folderLeaverWindowToLeave = "leaverWindowToLeave";
 folderKeepOpenAtClose = "keepOpenAtClose";
 folderUncapturedEndKeepsWindow = "uncapturedEndKeepsWindow";
+folderReadLive = "readLive";
+folderCloseKeepsUnwritten = "closeKeepsUnwritten";
 folderWrites[kind_] := If[kind === folderCommand || kind === folderUncapturedCommand, {{1, "commandOutput"}},
   If[kind === folderChurnCommand, {{2, "tarball"}, {2, folderOriginal}, {2, "tarball"}, {2, folderOriginal}},
     If[kind === folderFrame, {{1, "versionEdit"}},
@@ -1278,12 +1315,12 @@ folderCheckRun[events_, rule_] := Module[
     skipAfter = False, captureStart = folderNone, results = {}, kind, paths, content, isKept},
   Do[
     If[event[[1]] === folderRead,
-      read = state;
+      read = If[inCommand && rule =!= folderReadLive, checked, state];
       clean = state;
-      strict = state;
+      strict = If[inCommand, checked, state];
       gap = {};
       readAfter = checked =!= folderNone && rule =!= folderAtCommandStart;
-      expected = Table[If[registered[[path]] =!= folderNone, {state[[path]], registered[[path]]}, {state[[path]]}],
+      expected = Table[If[registered[[path]] =!= folderNone, {read[[path]], registered[[path]]}, {read[[path]]}],
         {path, 2}]];
     If[event[[1]] === folderForeign,
       state = Table[If[path == event[[2]], event[[3]], state[[path]]], {path, 2}];
@@ -1338,8 +1375,12 @@ folderCheckRun[events_, rule_] := Module[
       If[event[[2]] === folderEnd && !folderIsPublication[kind],
         registered = Table[If[MemberQ[paths, path], folderNone, registered[[path]]], {path, 2}];
         If[read =!= folderNone && rule =!= folderCapture,
-          expected = Table[If[MemberQ[paths, path] && MemberQ[written, {event[[3]], path}],
-            If[rule === folderKeepOpenAtClose, Join[expected[[path]], {content}], {content}], expected[[path]]],
+          expected = Table[If[MemberQ[paths, path],
+            If[MemberQ[written, {event[[3]], path}],
+              If[rule === folderKeepOpenAtClose, Join[expected[[path]], {content}], {content}],
+              If[rule === folderCloseKeepsUnwritten || read[[path]] === content, expected[[path]],
+                Select[expected[[path]], # =!= content &]]],
+            expected[[path]]],
             {path, 2}]];
         If[read =!= folderNone && rule === folderCapture,
           expected = Table[If[state[[path]] =!= captureStart[[path]], {state[[path]]}, expected[[path]]],
@@ -1365,9 +1406,11 @@ folderIsRegistrationDue[events_, position_] :=
   AnyTrue[Drop[events, position], Function[event, Length[event] >= 3 && event[[1]] === folderRestoration &&
     event[[2]] === folderStart]];
 folderForeignWrites = {{1, folderForeign}, {2, folderForeign}, {1, folderOriginal}};
+folderSecondWrites = {{1, "versionEdit"}, {1, folderOriginal}};
 (* Every placement of the read and of one foreign write around every
    sequence of the writers that keeps their order, with a check at every
-   moment after the read: 3099 time lines, 1130 of them with a publication
+   moment after the read: 3099 time lines (878 more with two foreign
+   writes, below), 1130 of them with a publication
    that runs its command or with none, 525 with one that leaves without it,
    944 with the command that creates and deletes a file and 500 with the
    one whose end is not captured. *)
@@ -1381,6 +1424,24 @@ folderTimelinesOf[kindsList_] := Flatten[Table[
           {foreignWrite, folderForeignWrites}, {foreignAt, 0, Length[withRead]}], 2]],
         {readAt, 0, Length[base]}]],
     {kinds, kindsList}], 2];
+(* A foreign write of a foreign content on path 1 placed anywhere, then a
+   second foreign write on path 1, of the frame's registered content or of
+   the original one, placed after it where no registration is open or will
+   open: 878 time lines. *)
+folderSecondTimelinesOf[kindsList_] := Flatten[Table[
+    Module[{base = folderWindows[kinds], withRead, first},
+      Table[
+        withRead = Join[Take[base, readAt], {{folderRead}}, Drop[base, readAt]];
+        Table[
+          first = Join[Take[withRead, firstAt], {{folderForeign, 1, folderForeign}}, Drop[withRead, firstAt]];
+          Table[
+            If[folderIsRegistrationDue[first, secondAt] || AnyTrue[Drop[first, secondAt],
+                Function[event, Length[event] >= 3 && event[[1]] === folderFrame && event[[2]] === folderStart]], {},
+              {Join[Take[first, secondAt], {Join[{folderForeign}, secondWrite]}, Drop[first, secondAt]]}],
+            {secondWrite, folderSecondWrites}, {secondAt, firstAt + 1, Length[first]}],
+          {firstAt, 0, Length[withRead]}],
+        {readAt, 0, Length[base]}]],
+    {kinds, kindsList}], 5];
 folderTimelines = folderTimelinesOf[{{}, {folderCommand}, {folderFrame}, {folderRestoration},
   {folderFrame, folderCommand}, {folderFrame, folderRestoration}, {folderCommand, folderRestoration},
   {folderFrame, folderCommand, folderRestoration}}];
@@ -1390,6 +1451,8 @@ folderChurnTimelines = folderTimelinesOf[{{folderChurnCommand}, {folderFrame, fo
   {folderChurnCommand, folderRestoration}}];
 folderUncapturedTimelines = folderTimelinesOf[{{folderUncapturedCommand}, {folderFrame, folderUncapturedCommand},
   {folderUncapturedCommand, folderRestoration}}];
+folderSecondTimelines = folderSecondTimelinesOf[{{folderFrame}, {folderRestoration}, {folderFrame, folderCommand},
+  {folderFrame, folderRestoration}}];
 requireTrue["trusted folder writers: a revalidation reports exactly the foreign writes that persist, from what the frame and the restoration register and around each command",
   Length[folderTimelines] == 1130 && AllTrue[folderTimelines, folderCheckExact[#, folderSpec] &]];
 requireTrue["trusted folder writers: a publication that leaves without its command opens no window",
@@ -1398,14 +1461,16 @@ requireTrue["trusted folder writers: a command that creates and deletes a file i
   Length[folderChurnTimelines] == 944 && AllTrue[folderChurnTimelines, folderCheckExact[#, folderSpec] &]];
 requireTrue["trusted folder writers: a command whose end is not captured leaves its folder compared as any other",
   Length[folderUncapturedTimelines] == 500 && AllTrue[folderUncapturedTimelines, folderCheckExact[#, folderSpec] &]];
-requireTrue["trusted folder writers: captures around a frame, a command's folder read as at its revalidation or left out after it, a window open from the revalidation or compared with the command's start, a window for a publication without its command or left open after an uncaptured end, and a close that keeps the open set misreport",
+requireTrue["trusted folder writers: a registration's close keeps the registered content only where its writer wrote after the read, so a second foreign write is reported",
+  Length[folderSecondTimelines] == 878 && AllTrue[folderSecondTimelines, folderCheckExact[#, folderSpec] &]];
+requireTrue["trusted folder writers: captures around a frame, a command's folder compared with its revalidation alone or left out after it, a window open from the revalidation or compared with the command's start, a window for a publication without its command or left open after an uncaptured end, a close that keeps the open set or the registered content of a path written before the read, and a build's read during a command taken live misreport",
   !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderForeign, 2, folderForeign}, {folderFrame, folderEnd, 1}}, folderCapture] &&
     !folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderFrame, folderEnd, 1}}, folderCapture] &&
-    !folderCheckExact[{{folderCommand, folderCheckStep, 1}, {folderCommand, folderStart, 1},
-      {folderCommand, folderWriteStep, 1, 1, "commandOutput"}, {folderRead}, {folderCommand, folderEnd, 1}},
-      folderAtCommandStart] &&
+    !folderCheckExact[{{folderCommand, folderCheckStep, 1}, {folderForeign, 2, folderForeign}, {folderRead},
+      {folderCommand, folderStart, 1}, {folderCommand, folderWriteStep, 1, 1, "commandOutput"},
+      {folderCommand, folderEnd, 1}}, folderAtCommandStart] &&
     !folderCheckExact[{{folderRead}, {folderCommand, folderCheckStep, 1}, {folderCommand, folderStart, 1},
       {folderCommand, folderWriteStep, 1, 1, "commandOutput"}, {folderCommand, folderEnd, 1},
       {folderForeign, 2, folderForeign}}, folderSkipAfterCommand] &&
@@ -1424,8 +1489,101 @@ requireTrue["trusted folder writers: captures around a frame, a command's folder
     !folderCheckExact[{{folderRead}, {folderUncapturedCommand, folderCheckStep, 1},
       {folderUncapturedCommand, folderStart, 1}, {folderUncapturedCommand, folderWriteStep, 1, 1, "commandOutput"},
       {folderUncapturedCommand, folderEnd, 1}, {folderForeign, 2, folderForeign}}, folderUncapturedEndKeepsWindow] &&
+    !folderCheckExact[{{folderUncapturedCommand, folderCheckStep, 1}, {folderUncapturedCommand, folderStart, 1},
+      {folderUncapturedCommand, folderWriteStep, 1, 1, "commandOutput"}, {folderRead},
+      {folderUncapturedCommand, folderEnd, 1}}, folderReadLive] &&
+    !folderCheckExact[{{folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
+      {folderForeign, 1, folderForeign}, {folderRead}, {folderFrame, folderEnd, 1},
+      {folderForeign, 1, "versionEdit"}}, folderCloseKeepsUnwritten] &&
     folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderForeign, 2, folderForeign}, {folderFrame, folderEnd, 1}}, folderSpec]];
+(* SPEC.md section 11.4: a breaking change arriving mid prerelease train
+   moves the whole train. A version is {core, channel, counter}, a stable
+   one on prereleaseStable with counter 0; bumps are ranked none < patch <
+   minor < major, and a stable baseline S has a major of at least 1, so no
+   major-zero remapping applies. The rule, prereleaseSpec: the target is
+   applyBump(S, E), E the window's effective bump; the next version takes
+   the baseline's counter plus one where the baseline is a prerelease on
+   the target channel whose core is that target, and counter 0 otherwise;
+   on the stable channel it is the target. The checks: the six rows of the
+   section's table; for every S, a train on rc at applyBump(S, E1).N for E1
+   a patch or a minor and N up to 3, a breaking unit arriving moves it to
+   (S major + 1).0.0-rc.0, which ranks above the baseline, while a run that
+   brings nothing that moves the target continues at counter N + 1, as
+   does a train already on that major when another breaking unit lands; and in
+   a shared-version group with a fixed counter and channel on that train
+   (section 13.9a), where the moving major engages the group, a breaking
+   unit of one member moves every member to that version, the members with
+   no bump of their own included. Kept as falsifications:
+   prereleaseTargetFromBaseline, the target taken from the baseline's core,
+   which leaves the train at the next minor; prereleaseCounterContinues,
+   the counter carried over to the moved target; prereleaseTrainKeepsTarget,
+   a train holding its core while on its channel, which misses the break;
+   and prereleaseMemberAlone, each member versioned from its own window,
+   which leaves the other members on the old train. *)
+prereleaseNone = 0;
+prereleasePatch = 1;
+prereleaseMinor = 2;
+prereleaseMajor = 3;
+prereleaseStable = "stable";
+prereleaseBeta = "beta";
+prereleaseRc = "rc";
+prereleaseSpec = "spec";
+prereleaseTargetFromBaseline = "targetFromBaseline";
+prereleaseCounterContinues = "counterContinues";
+prereleaseTrainKeepsTarget = "trainKeepsTarget";
+prereleaseMemberAlone = "memberAlone";
+prereleaseApplyBump[core_, bump_] := Which[bump === prereleaseMajor, {core[[1]] + 1, 0, 0},
+  bump === prereleaseMinor, {core[[1]], core[[2]] + 1, 0},
+  bump === prereleasePatch, {core[[1]], core[[2]], core[[3]] + 1}, True, core];
+prereleaseNext[stable_, baseline_, channel_, bump_, rule_] := Module[{target},
+  target = Which[rule === prereleaseTargetFromBaseline, prereleaseApplyBump[baseline[[1]], bump],
+    rule === prereleaseTrainKeepsTarget && baseline[[2]] === channel, baseline[[1]],
+    True, prereleaseApplyBump[stable, bump]];
+  Which[channel === prereleaseStable, {target, prereleaseStable, 0},
+    baseline[[2]] === channel && (baseline[[1]] === target || rule === prereleaseCounterContinues),
+    {target, channel, baseline[[3]] + 1},
+    True, {target, channel, 0}]];
+(* Precedence within one channel and the stable line, the ranges below
+   being small: a stable version ranks above every prerelease of its core. *)
+prereleaseRank[version_] := version[[1, 1]] 10^6 + version[[1, 2]] 10^4 + version[[1, 3]] 10^2 +
+  If[version[[2]] === prereleaseStable, 99, version[[3]]];
+(* A group engaged by its moving prefix is versioned as one package from
+   the members' highest bump; prereleaseMemberAlone versions each member
+   from its own. *)
+prereleaseGroupNext[stable_, baseline_, channel_, bumps_, rule_] :=
+  If[rule === prereleaseMemberAlone,
+    Table[prereleaseNext[stable, baseline, channel, bump, prereleaseSpec], {bump, bumps}],
+    Table[prereleaseNext[stable, baseline, channel, Max[bumps], rule], {bump, bumps}]];
+prereleaseStables = {{1, 0, 0}, {1, 2, 3}, {3, 4, 5}};
+prereleaseTrainHolds[rule_] := Module[{s = {1, 2, 3}},
+  prereleaseNext[s, {s, prereleaseStable, 0}, prereleaseBeta, prereleaseMinor, rule] === {{1, 3, 0}, prereleaseBeta, 0} &&
+    prereleaseNext[s, {{1, 3, 0}, prereleaseBeta, 0}, prereleaseBeta, prereleaseMinor, rule] ===
+      {{1, 3, 0}, prereleaseBeta, 1} &&
+    prereleaseNext[s, {{1, 3, 0}, prereleaseBeta, 1}, prereleaseBeta, Max[prereleaseMinor, prereleasePatch], rule] ===
+      {{1, 3, 0}, prereleaseBeta, 2} &&
+    prereleaseNext[s, {{1, 3, 0}, prereleaseBeta, 2}, prereleaseBeta, prereleaseMajor, rule] ===
+      {{2, 0, 0}, prereleaseBeta, 0} &&
+    prereleaseNext[s, {{1, 3, 0}, prereleaseBeta, 2}, prereleaseRc, prereleaseMinor, rule] === {{1, 3, 0}, prereleaseRc, 0} &&
+    prereleaseNext[s, {{1, 3, 0}, prereleaseRc, 1}, prereleaseStable, prereleaseMinor, rule] ===
+      {{1, 3, 0}, prereleaseStable, 0} &&
+    AllTrue[Flatten[Table[
+      Module[{baseline = {prereleaseApplyBump[stable, first], prereleaseRc, counter},
+          moved = {{stable[[1]] + 1, 0, 0}, prereleaseRc, 0}, next},
+        next = prereleaseNext[stable, baseline, prereleaseRc, Max[first, prereleaseMajor], rule];
+        {next === moved && prereleaseRank[next] > prereleaseRank[baseline],
+          prereleaseNext[stable, baseline, prereleaseRc, first, rule] === {baseline[[1]], prereleaseRc, counter + 1},
+          AllTrue[prereleaseGroupNext[stable, baseline, prereleaseRc, Join[{prereleaseMajor}, riders], rule],
+            # === moved &],
+          prereleaseNext[stable, {moved[[1]], prereleaseRc, counter}, prereleaseRc, prereleaseMajor, rule] ===
+            {moved[[1]], prereleaseRc, counter + 1}}],
+      {stable, prereleaseStables}, {first, {prereleasePatch, prereleaseMinor}}, {counter, 0, 3},
+      {riders, {{prereleaseNone}, {first}, {prereleaseNone, first}}}]], TrueQ]];
+requireTrue["prerelease trains: the table of section 11.4 holds, and a breaking change arriving mid-train moves the whole train, every member of an engaged group included, to the next major with its counter reset",
+  prereleaseTrainHolds[prereleaseSpec]];
+requireTrue["prerelease trains: a target taken from the baseline, a counter carried over, a train holding its core, and members versioned alone each break the check",
+  !prereleaseTrainHolds[prereleaseTargetFromBaseline] && !prereleaseTrainHolds[prereleaseCounterContinues] &&
+    !prereleaseTrainHolds[prereleaseTrainKeepsTarget] && !prereleaseTrainHolds[prereleaseMemberAlone]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)

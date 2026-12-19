@@ -1672,10 +1672,11 @@ workspace dependency**, according to `rangeStrategy` (§14), not only for those 
 This is an implementation obligation, not part of the commit syntax, but it is normative: a released package MUST NOT be
 published with a range that excludes the version its workspace dependency carries at the end of the run: its planned
 version where it is being released in the same run, its baseline otherwise (§19.5).
-The one exception is a workspace dependency that lies on a cycle with the package outside the edge kinds of §13.1
-and that no edge over those kinds orders before it (§19.3, vector 99d): the package publishes before that dependency
-can, so its range keeps admitting the version the dependency carried at the start of the run, and the package's next
-release reconciles it like any range that fell behind (`W197`).
+The one exception is a workspace dependency whose new version the package gives up for the run because waiting for it
+would close a cycle with the run's order, along a cycle that runs outside the edge kinds of §13.1 (§19.3, #99d): the
+range keeps admitting the version the dependency carried at the start of the run, whether the dependency publishes
+before the package or after it, and the package's next release reconciles it like any range that fell behind
+(`W197`).
 
 The breadth of that obligation is load-bearing, and narrowing it is a tempting mistake. Restricting reconciliation to
 "released in the same run" is correct only if every propagation is discharged in the run that creates it. It is not:
@@ -2133,13 +2134,13 @@ executable prerequisites. It does not relax `E200`; all following normative phas
 
 `devDependencies` are not in either edge-kind list by default, so a cycle existing only through them is not a cycle for
 this purpose and does not trigger `E200`, which is the common and legitimate case, since test fixtures routinely depend
-back on the packages they exercise. A package on such a cycle does not wait for a dependency that depends back on it and takes up
-that dependency's new version only at its next release (§19.3). Builds are another matter: under a provider relation
-other than `none`, a consumer's build waits for its provider's build over a `devDependencies` edge as over any other, so
-such a cycle among packages that build is unrealisable (`E233`, §13.11, condition 4) unless the provider of one of its
-`devDependencies` edges is in a space that builds its consumers under `none` (vector 99d). Packages deleted before `HEAD` are not in the graph even if history mentions them;
-units scoping them resolve to `E130`/
-`W130` per §6.1.
+back on the packages they exercise. A package on such a cycle gives up, for the run, the new version of a dependency on
+it only where waiting for that version would close a cycle with the run's order, and takes it up at its next release
+(§19.3). Builds are another matter: under a provider relation other than `none`, a consumer's build waits for its
+provider's build over a `devDependencies` edge as over any other, so such a cycle among packages that build is
+unrealisable (`E233`, §13.11, condition 4) unless the provider of one of its `devDependencies` edges is in a space that
+builds its consumers under `none` (#99d). Packages deleted before `HEAD` are not in the graph even if history mentions
+them; units scoping them resolve to `E130`/`W130` per §6.1.
 
 ### 13.2 Load tags
 
@@ -4883,17 +4884,17 @@ release plan can also need provider outcome edges before a consumer's record or 
 which packages release and on whether a version frame consumes selected provider versions without being speculative
 (§19.2a). They can form a cycle even when conditions 1 to 4 hold, where `publish.blockingKinds` names a kind outside
 `publish.orderKinds` and an edge of that kind closes a cycle with the publication order. The waits for a picked-up
-version, a contribution or a channel cannot: a provider on a cycle with its dependent outside the publication order
-supplies it no picked-up version (§19.3, vector 99d). The implementation checks the full plan task graph before dispatch
-and refuses a cycle as `E233` under `execution-configuration`. Thus condition 4 is sufficient for the
-stated base graph, while the plan check establishes acyclicity for the graph actually executed. This adds no claim about
-its makespan.
+version, a contribution or a channel close none that those edges and the waits of builds do not close by themselves: a
+picked-up version whose wait would close one is given up (§19.3, #99d). The implementation checks the full plan task
+graph before dispatch and refuses a cycle as `E233` under `execution-configuration`. Thus condition 4 is sufficient for
+the stated base graph, while the plan check establishes acyclicity for the graph actually executed. This adds no claim
+about its makespan.
 
-A configuration that is not realisable is refused before any effect, under the `execution-configuration` identifier of
-§28.9, with diagnostics in the order §19.2a gives. `S_p`, `E_p` and `G_p` are functions of the resolved configuration
-and of the publish targets fixed at `HEAD`, and the graph of condition 4 is a function of the manifests at `HEAD` and
-the configuration. The same `HEAD` therefore gives the same answer for a release, for read-only planning and for a
-command sweep (§28.10).
+A configuration that is not realisable is refused before any effect as `E233`, the code the plan check above uses too,
+under the `execution-configuration` identifier of §28.9, with diagnostics in the order §19.2a gives. `S_p`, `E_p` and
+`G_p` are functions of the resolved configuration and of the publish targets fixed at `HEAD`, and the graph of condition
+4 is a function of the manifests at `HEAD` and the configuration. The same `HEAD` therefore gives the same answer for a
+release, for read-only planning and for a command sweep (§28.10).
 
 *Records and capacity.* Where an implementation gives records a capacity of their own and serializes one owner's
 records and the writes that prepare its publications (clause 1, §28.6), the *record unit* of `p` is `publish` with `rec_p` where `p` publishes, and
@@ -6810,7 +6811,7 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 97  | Consumer held by `Release-As: none` when its provider releases           | Recorded, not released (`W154`). Catches up on the run that lifts the hold, at the then-current `max()`.                                                                                            |
 | 98  | Private package in the plan, run fully successful                        | Plan is empty. Private packages are tagged like any other (§13.10a), so their ledger entries discharge; §19.6 still performs its post-success re-plan.                                                                    |
 | 99  | Dependency cycle over runtime edges, anywhere in the workspace           | `E200`, repository-scoped. The run aborts before planning, whether or not the cycle is in this run's plan (§13.1).                                                                                  |
-| 99a | Cycle existing only through `devDependencies`                            | Not a cycle for this purpose; those edges are in neither `propagation.kinds` nor `publish.orderKinds` (§13.1). Common and legitimate.                                                              |
+| 99a | Cycle existing only through `devDependencies`                            | Not a cycle for this purpose: no `E200`, since those edges are in neither `propagation.kinds` nor `publish.orderKinds` (§13.1). Common and legitimate. Where the packages on it build, their builds wait on each other under the default `build` relation, and the workspace is refused as `E233` (§13.11, condition 4) unless the provider of one of its edges is in a space that builds its consumers under `none` (vector 100a). |
 | 99b | A cycle among packages none of which have a bump this run                | Still `E200`. Acyclicity is a property of the workspace, checked at load, not of the plan.                                                                                                          |
 | 99c | A cycle is introduced by the commit being released                       | `E200`; nothing is published. The graph is read at `HEAD` (§13.1), so the offending commit is the one that must be fixed.                                                                           |
 | 99d | Cycle through `devDependencies` in a plan: `lib` depends on `core`, `testutils` on `lib`, `lib` dev-depends on `testutils`, whose space builds its consumers under `none`; `feat(core)^^` | `lib` publishes first, neither waiting for `testutils` nor taking up its new version: its `devDependencies` keep the version published before the run, which its next release reconciles (`W197`). `testutils` publishes after it on `lib`'s new version. If `core` fails, both are blocked (`W194`). Under a relation other than `none` the two builds wait on each other and the configuration is refused (`E233`, §13.11, condition 4) (§13.1, §19.3). |
@@ -7521,12 +7522,17 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
   published: a dependent with no cause of its own that survives every failure in the run is decided only once each
   package whose version, contribution or channel it would count has an outcome, whatever the kind of the edge, so its
   publication waits for theirs where `publish.orderKinds` does not order them before it, as over `devDependencies`. A
-  provider that also depends on the dependent, directly or through other packages and over edges of any kind, lies on a
-  cycle with it that runs outside the edge kinds of §13.1 (vector 99a). Unless an edge over `publish.orderKinds` or
-  `propagation.kinds` orders that provider before the dependent, it supplies the dependent no picked-up version in that
-  run and the dependent does not wait for it, since its own outcome would wait for the dependent's: the dependent's
-  manifests keep the version that provider published before the run (§9.4), and its next release takes up the new one
-  (vector 99d). A
+  picked-up version also makes the dependent's version stage wait for its provider's record (§19.2a). Along a cycle of
+  the workspace graph that runs through edge kinds outside those of §13.1 (#99a), these waits can close a cycle with
+  the rest of the run's order: the publication and propagation orders, `publish.blockingKinds`, the waits of builds
+  under the provider relation (§19.2a) and the other waits. Where they would, picked-up versions are given up for the
+  run one at a time, in the order of §19.2, for as long as one of the waits each causes lies on such a cycle
+  and that order does not already put its provider first by a path of its own edges: first those of dependents with a
+  cause of their own that survives every failure, whose version stage alone waits, then the others. A version whose
+  waits close no cycle is kept. A dependent that gives a version up neither waits for its provider nor counts that
+  version: its manifests keep the version that provider published before the run, whenever the provider publishes in
+  it (§9.4, §19.5), and its next release takes up the new one (#99d). The waits that remain close no cycle that the
+  order does not close by itself (§13.11). A
   channel change is carried by the unit that propagated it, not by the packages between that unit's source and the
   dependent, which need not release for it (§13.4a); it is lost only where that source failed or was blocked, since the
   dependent would otherwise move onto a line its source did not reach in this run. A dependent with a cause of its own
@@ -7558,7 +7564,8 @@ run(plan):
         bad = transitiveBlockingDeps(P, graph) & dead                 # full graph, §19.3
         if ownCauses(P, plan, dead, bad) is empty and (bad or ownCauses(P, plan, {}, {})):
             blocked[P] = W194; continue                # none left, and a blocking dependency died or a cause was lost
-        reconcileRanges(P, published)              # §9.4, §19.5: providers as published by now
+        reconcileRanges(P, published)              # §9.4, §19.5: providers as published by now, those P
+                                                   # gave up at their pre-run versions (§19.3)
         try:
             if publishTarget(P) != none:           # §13.10a
                 publishTo(publishTarget(P), P, plan[P].version)   # or adopt, §19.4
@@ -7576,7 +7583,7 @@ ownCauses(P, plan, dead, bad):                     # the causes of P's own that 
     causes |= { D in directProviders(P, graph) : pickedUp(P, D, plan) and D not in dead }
                                                    # pickedUp: P's manifests take up a new version of D (§9.4),
                                                    # D releasing in this run or owing P a catch-up (§13.7a), and
-                                                   # D not on a cycle with P outside the order (§19.3)
+                                                   # not given up because waiting for it closes a cycle (§19.3)
     causes |= { S in owedSources(P, plan) : S not in dead                                     # §13.4a
                 and some path S -> P over propagation.kinds has no package of bad between S and P }
     return causes
@@ -7687,17 +7694,19 @@ neither, and the next run meets it through the identity check above.
 Per §9.4, each released package's manifest MUST be updated so that no released package declares a range excluding the
 version each workspace dependency **has published** by the time the package is reconciled: its **planned** version when
 it is in this run's plan and published, and its current baseline otherwise (`W197` when that baseline came from an
-earlier run). A dependency that is in the plan but failed or was blocked has published nothing new: a dependent that
-proceeds past it (§19.3) is reconciled to the baseline, and `W193` follows when the dependency publishes.
+earlier run). A dependency whose new version the package gave up (§19.3) is reconciled to its baseline whenever it
+publishes, so the answer never depends on which of the two published first. A dependency that is in the plan but failed
+or was blocked has published nothing new: a dependent that proceeds past it (§19.3) is reconciled to the baseline, and
+`W193` follows when the dependency publishes.
 
-Because the graph is acyclic (§13.1) and §19.2 publishes every dependency before its dependents, the planned version and
-the published one coincide at the moment each package is reconciled whenever the dependency published. Reconciliation
-MAY therefore be computed once up front from the plan and corrected, before the dependent's publish, only for the
-providers that did not publish; a manifest naming a version that was never published MUST NOT be published, whatever
-was computed up front. In an engine that runs builds, correcting a manifest does not correct what was built over it:
-a stage that reads the up-front versions before the provider's outcome is a speculative stage of §19.2a, and a
-dependent that §19.3 lets proceed past that provider is then rebuilt as §19.2a requires, or its stage waits for the
-provider's record.
+Because the graph is acyclic (§13.1) and §19.2, with §19.3's waits, publishes every dependency whose version a dependent
+takes up before that dependent, the planned version and the published one coincide at the moment each package is
+reconciled whenever the dependency published. Reconciliation MAY therefore be computed once up front from the plan and
+corrected, before the dependent's publish, only for the providers that did not publish; a manifest naming a version that
+was never published MUST NOT be published, whatever was computed up front. In an engine that runs builds, correcting a
+manifest does not correct what was built over it: a stage that reads the up-front versions before the provider's outcome
+is a speculative stage of §19.2a, and a dependent that §19.3 lets proceed past that provider is then rebuilt as §19.2a
+requires, or its stage waits for the provider's record.
 
 These writes are part of the release's execution, made by the version frame or by the publication (§19.2a, §28.6),
 not of the plan, and MUST NOT be committed back in a way that creates a release
@@ -8970,8 +8979,10 @@ plan is computed. Nothing is published, and the diagnostic is identical whether 
 
 **Vector 100a**: the same two packages, but the mutual edges are under `devDependencies`.
 
-→ No error. Those edges are in neither `propagation.kinds` nor `publish.orderKinds`, so they are not part of the graph
-this rule constrains, and a test fixture depending back on the package it exercises stays legal.
+→ No `E200`. Those edges are in neither `propagation.kinds` nor `publish.orderKinds`, so they are not part of the graph
+this rule constrains, and a test fixture depending back on the package it exercises stays legal. Where both packages
+build, their builds wait on each other under the default `build` relation, so the workspace is refused as `E233`
+(§13.11, condition 4) unless one of the two is in a space that builds its consumers under `none`.
 
 **Vector 100b**: `alpha → beta → gamma → alpha`, a three-package cycle where only `gamma` has a bump.
 
@@ -10808,7 +10819,10 @@ while a registered writer ran included; a change that a registered writer then o
 The registration is the writer's own statement of its writes, not two captures of the folder around them, which would
 take for the writer's whatever else landed in the folder meanwhile. A package's publication command, a script that
 registers nothing, is §28.6's, and every capture of the checkout taken while such a command runs reads that command's
-folder as the command's revalidation captured it (§28.6).
+folder as the command's revalidation captured it (§28.6); so does the build of a Result while such a command runs,
+which therefore read that folder as at that revalidation. Every capture, and every path a revalidation reads in the
+working tree, compares content as the repository stores it at its path, after the same clean filters and line-ending
+conversion, so a checkout that differs only in its working-tree form changes nothing.
 
 A claim proposal is bound to the ledger position its proposer read, its expected ledger epoch. Every signed ledger
 event names one task, the run's membership or the run itself. The dependencies of a claim of task t by node n are:
@@ -10832,7 +10846,8 @@ state exactly as one bound to the current head: readiness, inputs, membership, a
 run budget that every earlier admission left, one admission at a time. In a run whose bootstrap signs this rule an
 orchestrator that holds the run's lock MUST admit such a proposal that passes: a decline would be written, would
 move the head past the positions other nodes read, and could refuse every proposal of a busy run. After lock loss it
-makes no new decision (§28.6): a proposal it admitted or refused in writing gets its receipt or refusal, and one
+makes no new decision (§28.6): a proposal it admitted or refused in writing gets its receipt or refusal, one whose ID
+an earlier claim or refusal event of its task binds with another digest gets no signed answer, and any other one
 bound to a position of the run's ledger that a dependency event follows gets its stale refusal, which that ledger
 alone determines, whether or not it was decided before; any other proposal, including one bound to a position that
 is not of the ledger, gets no signed answer.
@@ -10915,8 +10930,8 @@ or a terminal event with no settled package status cannot make a publish-depende
 failure may wait for in-flight siblings and first-node onFail or revert hooks before the package outcome is
 signed. Nodes apply the same indexed skip predicate to that accepted outcome; they do not infer it from a
 command exit code or a blank status. No-claim blocked outcomes use the same typed graph policy. The signed graph
-carries, for every workspace package that §19.3's closure and contribution walks can cross, released or not (vector
-104), its edges over `publish.blockingKinds` and `propagation.kinds`, and, for every package, its direct providers
+carries, for every workspace package that §19.3's closure and contribution walks can cross, released or not
+(#104), its edges over `publish.blockingKinds` and `propagation.kinds`, and, for every package, its direct providers
 over edges of every kind and the providers whose versions it picks up, so every node decides the block over the full
 workspace graph, as the first node's executor does. The outcome waits of §19.3 are edges of the signed task graph,
 which nodes follow and do not decide. A task that this predicate blocks before any claim
@@ -11333,7 +11348,16 @@ inputs while its command runs; it does not keep an arbitrary command out of othe
 trusts a command to write only its own package. Second, the package's relevant inputs are revalidated after its
 command, and a change there that no rule below attributes to the run's own writer of a folder is an `io-integrity`
 failure. A package's relevant inputs are the folders, held by the owner, of the packages in its `relevantPackages` set
-of §27.2, and the shared files outside every package folder that its build captured (§28.5). The revalidation before a
+of §27.2, and the shared files that its build captured (§28.5), the paths the release commit stages beyond the package
+folders (`commit.include`) among them. A changed path belongs to the package with the deepest folder that holds it, so a
+package nested in another's folder holds its own paths, and the path is compared only where that package is in the
+checked package's `relevantPackages` set. A path that no package folder holds is a shared file and is compared for
+every package. So is a path that a shared input names, by itself or by a folder of it, deeper than the folder of the
+package that holds it: a lock file named in a root package's folder stays compared where that package is not relevant.
+A pattern counts as naming the repository root, so it names no path deeper than its holder's folder. An implementation
+that prepares a task ahead of a first-node writer reads the same paths: a shared input's read leaves out the folders of
+packages outside the task's `relevantPackages` set, and a shared input that is such a folder reads nothing, so a
+writer confined to such a folder holds no preparation back. The revalidation before a
 command compares them with what the package's build read, leaving out the files the packages' own records write, a
 changelog among them: a provider's record writes them after its consumers' builds read its folder, so they would
 withhold every consumer of a provider published earlier in the run. The revalidation after the command compares them,
@@ -11345,57 +11369,55 @@ that folder for the command's where the path differs from what the command's rev
 of it so where its own build read the folder after that revalidation; once the command has ended, it expects those
 paths to hold what the command left, and every other path what it expected before. A revalidation made between the
 command's revalidation and its start compares the folder as any other. While a command runs, every capture of the
-checkout, other than the one at its own end, reads its folder as the command's revalidation captured it, and a
-command starts only once a capture already in progress has ended; a revalidation that would report a path of that
-folder reads the path in the working tree, and a path the command has changed since its revalidation is the
+checkout, a build's included, other than the one at its own end, reads its folder as the command's revalidation captured
+it, and a command starts only once a capture already in progress has ended; a revalidation that would report a path of
+that folder reads the path in the working tree, and a path the command has changed since its revalidation is the
 command's. What a command does inside its own folder, a file it creates and deletes again included, therefore fails no
 capture or check of another package. Where the folder cannot be captured at the command's end, the window still closes
 and takes nothing: every later revalidation compares that folder as any other, the command's own writes and those its
-window took included. A write that anything else, another command
-included, makes in a package's folder from that package's revalidation before its command to the end of the command is
-therefore not detected by a revalidation made after the command started: one made before the command starts is in the
-folder the command reads, so it can end up in the artefact the command publishes. One made there before that
-revalidation or after the command ended is detected, and so is one made before the command starts, by a revalidation
-made before it starts. A publication that leaves without running its command, because it failed, was cancelled or was
-stopped after its revalidation, has no such window: nothing of it wrote its folder, so every change there after its
-revalidation is compared as in any other folder, except what a registered writer, its folder's restoration included,
-wrote (§28.3).
-A publication's span begins once no write that belongs to publication will come before its command: at or before its
-revalidation before the command where it has no such write, and where it has one, once that revalidation, which
-follows its last such write, is done (in a lane, at its shared grant, or at its downgrade after the revalidation under
-the exclusive hold). It ends with the command, or, where the publication leaves without running its command because
-its revalidation withheld it or it failed, was cancelled or was stopped before the command, when it leaves. Two
-publications overlap where their spans are open at the same time for more than an instant, and spans that only touch
-do not overlap. That revalidation runs once every publication that overlapped it has ended its span, and before the
-owner's next write that belongs to publication, its own record included; where several publications that overlapped wait
-for their revalidations, all of them run before any of those writes. While it waits, no new span of the owner begins;
-the command of a publication whose span has already begun may start, since that publication overlaps it. So it sees a
-stray write by another overlapping command however late it lands, and no write that belongs to publication and no
-command that does not overlap it; a write one command makes inside another package's folder from that package's
-revalidation before its own command to the end of that command is not detected once that command has started (above).
-Where a publication takes its budget slot before its span begins, a slot that an ended command frees is therefore not
-refilled until every span that overlapped it has ended (§13.11). An implementation that instead bars the commands,
-rather than the spans, while a revalidation waits can leave a publication that has revalidated and the revalidation it
-overlaps waiting on each other. Writes that do not belong to publication are not ordered against a command or its
-revalidations: a version frame's manifest write, the restoration of a blocked package's folder (§19.2a) and a stage that
-writes the shared checkout can land while a command runs or between a revalidation and its command. A revalidation
-reports such a write only where it changes that package's relevant inputs, and the run then fails closed, also where the
-write was legitimate. No revalidation reports the writes that the rule above or the rule of §28.3 attributes to the
-run's own writer of a package's folder: a publication command's in its own package's folder, and the registered writes
-of the restoration of the folder of a package that failed or was blocked (§19.2a), which takes back what the run wrote
-there, and of the native step of a sign or version frame of a member of a version group in its own folder, which
-nothing orders before its siblings' builds. A write by anything else into such a folder is reported where it lands
-outside that package's command, while a restoration or a frame runs included, unless a registered writer then
-overwrote it (vectors 19f and 19g). The publication so reported stays published and recorded: under §19.3 it counts as
-published and blocks no consumer, the run fails at its end while publications the write does not affect still run, and
-`publish.onFailure` does not apply, since no publication failed; and a later publication of another package whose
-relevant inputs the write changed is withheld by its revalidation before its command (§27.2, §28.3). The first condition
-is normative for the installation of admitted output sets as for every other such write; the lane of §13.11 *Records and
-capacity*, with its downgrade, is one protocol that meets it. A fleet keeps the serialization of §27.2. Isolated builds
-within that owner MAY overlap. Independent owners retain allowed dependency-safe publication concurrency. Run-level
-hooks, native recording, hooks that observe a completed publication, failure hooks, and restoration of a package's
-working tree after failure execute under the orchestrator. Hooks that bracket a delegated build-side stage execute with
-that stage under choreographer task authority.
+window took included. A write that anything else, another command included, makes in a package's folder from that
+package's revalidation before its command to the end of the command is therefore not detected by a revalidation made
+after the command started: one made before the command starts is in the folder the command reads, so it can end up in
+the artefact the command publishes. One made there before that revalidation or after the command ended is detected, and
+so is one made before the command starts, by a revalidation made before it starts. A publication that leaves without
+running its command, because it failed, was cancelled or was stopped after its revalidation, has no such window: nothing
+of it wrote its folder, so every change there after its revalidation is compared as in any other folder, except what a
+registered writer, its folder's restoration included, wrote (§28.3). A publication's span begins once no write that
+belongs to publication will come before its command: at or before its revalidation before the command where it has no
+such write, and where it has one, once that revalidation, which follows its last such write, is done (in a lane, at its
+shared grant, or at its downgrade after the revalidation under the exclusive hold). It ends with the command, or, where
+the publication leaves without running its command because its revalidation withheld it or it failed, was cancelled or
+was stopped before the command, when it leaves. Two publications overlap where their spans are open at the same time for
+more than an instant, and spans that only touch do not overlap. That revalidation runs once every publication that
+overlapped it has ended its span, and before the owner's next write that belongs to publication, its own record
+included; where several publications that overlapped wait for their revalidations, all of them run before any of those
+writes. While it waits, no new span of the owner begins; the command of a publication whose span has already begun may
+start, since that publication overlaps it. So it sees a stray write by another overlapping command however late it
+lands, and no write that belongs to publication and no command that does not overlap it; a write one command makes
+inside another package's folder from that package's revalidation before its own command to the end of that command is
+not detected once that command has started (above). Where a publication takes its budget slot before its span begins, a
+slot that an ended command frees is therefore not refilled until every span that overlapped it has ended (§13.11). An
+implementation that instead bars the commands, rather than the spans, while a revalidation waits can leave a publication
+that has revalidated and the revalidation it overlaps waiting on each other. Writes that do not belong to publication
+are not ordered against a command or its revalidations: a version frame's manifest write, the restoration of a blocked
+package's folder (§19.2a) and a stage that writes the shared checkout can land while a command runs or between a
+revalidation and its command. A revalidation reports such a write only where it changes that package's relevant inputs,
+and the run then fails closed, also where the write was legitimate. No revalidation reports the writes that the rule
+above or the rule of §28.3 attributes to the run's own writer of a package's folder: a publication command's in its own
+package's folder, and the registered writes of the restoration of the folder of a package that failed or was blocked
+(§19.2a), which takes back what the run wrote there, and of the native step of a sign or version frame of a member of a
+version group in its own folder, which nothing orders before its siblings' builds. A write by anything else into such a
+folder is reported where it lands outside that package's command, while a restoration or a frame runs included, unless a
+registered writer then overwrote it (vectors 19f and 19g). The publication so reported stays published and recorded:
+under §19.3 it counts as published and blocks no consumer, the run fails at its end while publications the write does
+not affect still run, and `publish.onFailure` does not apply, since no publication failed; and a later publication of
+another package whose relevant inputs the write changed is withheld by its revalidation before its command (§27.2,
+§28.3). The first condition is normative for the installation of admitted output sets as for every other such write; the
+lane of §13.11 *Records and capacity*, with its downgrade, is one protocol that meets it. A fleet keeps the
+serialization of §27.2. Isolated builds within that owner MAY overlap. Independent owners retain allowed dependency-safe
+publication concurrency. Run-level hooks, native recording, hooks that observe a completed publication, failure hooks,
+and restoration of a package's working tree after failure execute under the orchestrator. Hooks that bracket a delegated
+build-side stage execute with that stage under choreographer task authority.
 
 The orchestrator MUST retain and verify lock ownership while it dispatches work and publishes. Claims, assignments
 and results bind to its ownership generation; stale state cannot authorize publication or native recording.
@@ -11768,8 +11790,9 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     its proposal ID with other fields, and it passes the validation of replay; it rejects a claim bound to a
     position that is not, with a dependency event in between, of a refused proposal, or under a reused proposal ID.
     After lock loss the orchestrator decides nothing new: a proposal it admitted or refused in writing gets its
-    receipt or refusal, one bound to a ledger position that a dependency event follows is refused as stale again,
-    and one bound to a position that is not of the ledger gets no answer. A node whose receipt was lost settles
+    receipt or refusal, one under a reused proposal ID with other fields gets no answer, any other one bound to a
+    ledger position that a dependency event follows is refused as stale, whether or not it was decided before, and
+    one bound to a position that is not of the ledger gets no answer. A node whose receipt was lost settles
     its proposal as admitted by its own claim in the feed, and as refused by a refusal event that binds it or by the
     first dependency event after its bound position when that is not its own claim. A node or reader that does not
     implement the rule refuses such a run before any effect, under `execution-configuration`.

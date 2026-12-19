@@ -1657,7 +1657,7 @@ command, and record files compared after a command.
 ## 2026-12-17: A blocked consumer's build placed on a node, and the graph a node decides over
 
 Section 19.3 computes a package's blocking closure over the whole workspace graph, packages the run does not release
-included (vector 104). The first node's executor walks the plan's graph; a node and the first node's shared evaluator
+included (#104). The first node's executor walks the plan's graph; a node and the first node's shared evaluator
 walk the package policies signed into the graph root. A computed plan holds a release for every workspace package, its
 unreleased ones included, so those policies already carried every edge the walk can cross, and the two agreed. A plan
 built by hand that named a package only in its edges did not: a consumer blocked through such a package was blocked by
@@ -1691,7 +1691,7 @@ first, keeps the version that provider published before the run, and takes up th
 9.4 names this as the one exception to reconciling every workspace dependency to its end-of-run version, section 13.1
 says what a package on such a cycle does and that its builds still need the `none` relation on the dev provider's
 space, section 13.11 says that the waits for a picked-up version, a contribution or a channel can no longer close a
-cycle, and vector 99d states the case. The waits that remain run between cycles of the workspace graph or along the
+cycle, and #99d states the case. The waits that remain run between cycles of the workspace graph or along the
 publication order, so they cannot close one. The WolframScript normative reading gained the vector and a conjunct for
 checker C's second case: a picked-up version counts whatever brought its provider into the plan, also where the only
 source that provider is owed has failed.
@@ -1718,6 +1718,60 @@ and a path the command changed is the command's, so a file a pack step creates a
 other capture or check. This is the command window as section 28.6 has it, read at a different moment, and the folder
 block's command that creates and deletes a file twice is exact on its 944 time lines. Where the folder cannot be
 captured at the command's end, the window closes taking nothing and the folder is compared as any other, the command's
-own writes included, which is exact on 500 more; leaving that window open, as before, misses every later foreign write.
+own writes included, which is exact on 500 more; leaving that window open, as before, misses a foreign write landing
+after the end on 112 of the 113 of those time lines where one is reported, all but a revert to the content the
+command's revalidation captured, made after a read that followed the end.
 A registered native write is registered as the repository stores it at its path, its clean filters and line-ending
 conversion applied, which section 28.3 now says.
+
+## 2026-12-19: Giving up only the picked-up versions that close a cycle, and what a close and a build's read keep
+
+The previous entry gave up a picked-up version wherever its provider lay on a cycle with the dependent outside the
+publication order and no edge of that order put the provider first. That rule was structural: checker C found 132 of
+118,588 outcomes at three packages where it blocked a package that the earlier text published, although no wait would
+have closed a cycle there, and checker A found that two packages that dev-depend on each other, each with a fix of its
+own, gave up both versions where one sufficed. The rule also left open, against sections 9.4 and 19.5, whether a
+dependency given up was reconciled to its old version or to its new one when it happened to publish first. Section 19.3
+now gives a version up only where one of the waits it causes, the dependent's version stage waiting for the provider's
+record or, for a dependent without a cause of its own, its record waiting for that record, lies on a cycle with the rest
+of the run's order: the publication and propagation orders, the blocking kinds, the build waits of the provider
+relation and the other waits that remain. Versions are given up one at a time in the plan's order, those of dependents
+with a cause of their own first, for as long as such a wait closes a cycle and the order does not already put the
+provider first by a path of its own edges (checker C's Y2: a path, not a direct edge). A dependent that gives a version
+up keeps the provider's version from before the run whenever the provider publishes, so the answer no longer depends on
+timing; sections 9.4 and 19.5 and the reconciliation comment of section 19.3's pseudocode say so. The engine computes
+the same greedy rule over its plan's version, build and record nodes, and a distributed run without lanes now chains a
+publish group's records in an order of the graph built so far rather than the bare plan order, which closed a cycle in
+checker C's case.
+
+On checker C's model, extended with the version-stage and record waits: no cycle among the 19,278 plans of three
+packages, nor among the 411,885 of four packages with up to two `devDependencies` edges; no outcome differs from the
+earlier text wherever that text formed no cycle. Of the 43,760 picked-up versions at up to three packages, the
+structural rule gave up 12,892, 12,388 of them where the earlier text had no cycle; the new rule gives up 312, none of
+them there. The rule over-approximates in one place: a version-stage wait counts even where a speculative version frame
+(section 19.2a) would read the version without waiting, so such a version may be given up although speculation would
+have kept it. The WolframScript reading of section 19.3 gained four conjuncts with `devDependencies` edges, checker C's
+case among them, with forward `devDependencies` edges and one that closes no cycle, which the reading's domain had left
+out: they kill three mutants that passed every release check before (no pickup over a `devDependencies` edge,
+contributions carried over one, and a failed provider over one blocking). Section 15's #99a and vector 100a now say that the cycle is no `E200`
+but that its builds still need the `none` relation on one provider's space, refused otherwise as `E233`, the code the
+plan check uses as well.
+
+Two cases of the folder block did not follow section 28.3. A registered writer's close kept admitting its registered
+content on a path it had written before the build's read, so a foreign write that put that content back after the
+close went unreported; the text was right, and the block now admits the registered content after the close only where
+the writer wrote the path after the read, or where the build read that content. And a build that read while a command
+ran read the folder live in the block, while the capture rule reads it as the command's revalidation captured it; the
+block now follows the capture rule, which matters only once that command's end is not captured. A family of 878 time
+lines with two foreign writes, the second of the registered content or a revert, joins the four: 3,977 time lines and
+21,617 checks, all exact, with two more falsifications. An independent model, which replays each time line without
+the foreign writes, agrees with the block's rule and truth at every check.
+
+Section 28.6 now states which changed paths a revalidation compares: a path belongs to the package with the deepest
+folder that holds it and is compared only where that package is relevant to the checked one; a path no package folder
+holds is compared for every package, and so is one a `commit.include` entry names more precisely than its holder's
+folder, a pattern counting as the root. Ahead preparation reads the same paths, so a writer confined to an irrelevant
+package's folder holds no preparation back. Section 11.4's rule that a breaking change arriving mid-train moves the
+whole train, the counter reset, and every member of an engaged shared-version group with it, had no check; the
+WolframScript now pins the section's table, every train on `rc` at up to three stable baselines, and the group case,
+against four falsifications.
