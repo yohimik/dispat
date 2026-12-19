@@ -31,7 +31,7 @@ scripts:
   # tidied it, resolving its providers from the tags this run just pushed,
   # with no workspace — exactly what `go get` will serve to a consumer. The
   # working-tree suite cannot prove that; this is the one gate that can.
-  tests:release: MODULE=pkg/$DISPAT_PACKAGE dispat exec release-test --for cwd --fallback
+  tests:release: MODULE=pkg/$DISPAT_PACKAGE dispat exec release-test --for cwd --fallback --in root
 # Publishing a Go library IS the record: the changelog written, the folder
 # committed (its go.mod already rewritten to the released providers by
 # autoVersion), the tag created at that commit and pushed — which is what the

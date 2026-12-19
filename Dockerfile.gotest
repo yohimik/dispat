@@ -535,7 +535,7 @@ COPY --chown=gopher:gopher ${MODULE} /src/${MODULE}
 RUN cd /src/${MODULE} && go mod tidy
 FROM scratch AS tidy-export
 ARG MODULE
-COPY --from=tidy /src/${MODULE}/go.mod /src/${MODULE}/go.su[m] /
+COPY --from=tidy /src/${MODULE}/go.mod /src/${MODULE}/go.su[m] /${MODULE}/
 
 # The coverage totals and the README badge, from the profiles a full suite
 # run left in coverage/. Only a `--since all` run produces a complete set,

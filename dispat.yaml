@@ -10,8 +10,8 @@ runtimes:
     tidy-export:
       build:
         image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-        context: ../..
-        dockerfile: ../../Dockerfile.gotest
+        context: .
+        dockerfile: Dockerfile.gotest
         target: tidy-export
         args:
           MODULE: $MODULE
@@ -22,8 +22,8 @@ runtimes:
     release-test:
       build:
         image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
-        context: ../..
-        dockerfile: ../../Dockerfile.gotest
+        context: .
+        dockerfile: Dockerfile.gotest
         target: release-test
         args:
           MODULE: $MODULE
@@ -93,11 +93,16 @@ runtimes:
         output: {type: local, destination: coverage}
 scripts:
   # Go lock sync is shared by both Go spaces. It runs as a build of the shared
-  # Dockerfile and exports the regenerated files over the working tree.
+  # Dockerfile and exports the regenerated files over the working tree. The
+  # build starts at the repository root, so a module at any depth works, and
+  # its cache scope names $DISPAT_PACKAGE: a release stage provides it, and a
+  # run by hand asks for it with `dispat exec go-mod-tidy --for pkg:<name>
+  # --in pkg:<name> --fallback --env dispat`. The spaces' tests:release starts
+  # release-test the same way.
   go-mod-tidy: |
     set -eu
     MODULE=$(git rev-parse --show-prefix)
-    MODULE=${MODULE%/} dispat exec tidy-export --for cwd --fallback
+    MODULE=${MODULE%/} dispat exec tidy-export --for cwd --fallback --in root
   tidy-export: dispat:build
   release-test: dispat:build
   # The two record steps more than one space writes mid-run: the pkg and
