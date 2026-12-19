@@ -90,6 +90,8 @@ func (g *GitChoreographyPersist) taskEventPositionsLocked(taskID string) []int {
 // earlier signed terminal already released weighted run and node capacity.
 func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement ChoreographyTaskPackageSettlement) error {
 	ctx = withLedgerReadStep(ctx)
+	preparations := b.prepareSettlementPreparations(ctx, settlement)
+	defer preparations.release()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	taskID, packageOutcome := settlement.TaskID, settlement.PackageOutcome
@@ -133,17 +135,31 @@ func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement Chor
 		PriorOutcome: b.packageState[task.spec.Package]}); err != nil {
 		return err
 	}
+	settlement.TerminalOID = task.tip
+	if err := b.persistTaskPackageSettlement(ctx, settlement,
+		b.filterSettlementPreparationsLocked(preparations.requests)); err != nil {
+		return err
+	}
+	return b.completeTaskPackageSettlement(task, settlement)
+}
+
+// persistTaskPackageSettlement writes the settlement, in one transaction with
+// the preparations when there are any.
+func (b *FirstNodeBroker) persistTaskPackageSettlement(ctx context.Context,
+	settlement ChoreographyTaskPackageSettlement, preparations []ChoreographyFrameReadyRequest) error {
+	if transactional, ok := b.persist.(interface {
+		PersistTaskPackageSettlementTransaction(context.Context, ChoreographySettlementTransaction) error
+	}); ok && len(preparations) != choreographyBrokerNoQueueEntries {
+		return transactional.PersistTaskPackageSettlementTransaction(ctx, ChoreographySettlementTransaction{
+			Settlement: settlement, Preparations: preparations})
+	}
 	persist, ok := b.persist.(interface {
 		PersistTaskPackageSettlement(context.Context, ChoreographyTaskPackageSettlement) error
 	})
 	if !ok {
 		return fmt.Errorf(choreographyTaskPackageSettlementPersistError)
 	}
-	settlement.TerminalOID = task.tip
-	if err := persist.PersistTaskPackageSettlement(ctx, settlement); err != nil {
-		return err
-	}
-	return b.completeTaskPackageSettlement(task, settlement)
+	return persist.PersistTaskPackageSettlement(ctx, settlement)
 }
 
 func (b *FirstNodeBroker) completeTaskPackageSettlement(task *indexedChoreographyTask,
@@ -157,6 +173,7 @@ func (b *FirstNodeBroker) completeTaskPackageSettlement(task *indexedChoreograph
 	}
 	task.pendingPackageSettlement = choreographyTaskPackageSettlementComplete
 	b.discharge(task)
+	b.adoptSettlementPreparationsLocked(task)
 	b.wakeBudgetWaiters()
 	return nil
 }
@@ -184,19 +201,31 @@ func (g *GitChoreographyPersist) LookupTaskPackageSettlement(ctx context.Context
 
 func (g *GitChoreographyPersist) PersistTaskPackageSettlement(ctx context.Context,
 	settlement ChoreographyTaskPackageSettlement) error {
-	taskID, terminalOID, packageOutcome := settlement.TaskID, settlement.TerminalOID, settlement.PackageOutcome
 	if err := g.opts.VerifyFirst(ctx); err != nil {
 		return err
 	}
+	mutation, isSettled, err := g.prepareTaskPackageSettlementMutation(ctx, settlement)
+	if err != nil || isSettled {
+		return err
+	}
+	return g.persistSingleTaskPackageSettlement(ctx, settlement, mutation)
+}
+
+// prepareTaskPackageSettlementMutation answers the settlement event of a
+// task's exact pending terminal, or that the same settlement is already
+// signed.
+func (g *GitChoreographyPersist) prepareTaskPackageSettlementMutation(ctx context.Context,
+	settlement ChoreographyTaskPackageSettlement) (choreographyLedgerMutation, bool, error) {
+	taskID, terminalOID, packageOutcome := settlement.TaskID, settlement.TerminalOID, settlement.PackageOutcome
 	spec := g.tasks[taskID]
 	if spec.Task == choreographyTaskPackageSettlementNoIdentity ||
 		spec.Package == choreographyTaskPackageSettlementNoIdentity ||
 		terminalOID == choreographyTaskPackageSettlementNoIdentity {
-		return fmt.Errorf(choreographyTaskPackageSettlementStateError)
+		return choreographyLedgerMutation{}, false, fmt.Errorf(choreographyTaskPackageSettlementStateError)
 	}
 	head, err := g.LedgerHead(ctx)
 	if err != nil {
-		return err
+		return choreographyLedgerMutation{}, false, err
 	}
 	g.mu.Lock()
 	found, settled := choreographyTaskPackageSettlementMissing, choreographyTaskPackageSettlementMissing
@@ -214,22 +243,22 @@ func (g *GitChoreographyPersist) PersistTaskPackageSettlement(ctx context.Contex
 		}
 	}
 	g.mu.Unlock()
-	if !found || settled {
-		if settled {
-			outcome, known, lookupErr := g.LookupTaskPackageSettlement(ctx, taskID, terminalOID)
-			if lookupErr != nil {
-				return lookupErr
-			}
-			if known && outcome.PackageOutcome == packageOutcome &&
-				outcome.OutputAdmissionRejected == settlement.OutputAdmissionRejected {
-				return nil
-			}
-			return fmt.Errorf(choreographyTaskPackageSettlementOutcomeMismatch)
+	if settled {
+		outcome, known, lookupErr := g.LookupTaskPackageSettlement(ctx, taskID, terminalOID)
+		if lookupErr != nil {
+			return choreographyLedgerMutation{}, false, lookupErr
 		}
-		return fmt.Errorf(choreographyTaskPackageSettlementStateError)
+		if known && outcome.PackageOutcome == packageOutcome &&
+			outcome.OutputAdmissionRejected == settlement.OutputAdmissionRejected {
+			return choreographyLedgerMutation{}, choreographyTaskPackageSettlementFound, nil
+		}
+		return choreographyLedgerMutation{}, false, fmt.Errorf(choreographyTaskPackageSettlementOutcomeMismatch)
+	}
+	if !found {
+		return choreographyLedgerMutation{}, false, fmt.Errorf(choreographyTaskPackageSettlementStateError)
 	}
 	if err := validateChoreographyTaskPackageSettlementOutcome(spec, succeeded, settlement); err != nil {
-		return err
+		return choreographyLedgerMutation{}, false, err
 	}
 	g.mu.Lock()
 	priorOutcome := g.packageState[spec.Package]
@@ -237,27 +266,40 @@ func (g *GitChoreographyPersist) PersistTaskPackageSettlement(ctx context.Contex
 	if err := validateTaskPackageSettlementOrder(choreographyTaskPackageSettlementCheck{
 		Task: spec, Outcome: packageOutcome, Succeeded: succeeded,
 		PriorOutcome: priorOutcome}); err != nil {
-		return err
+		return choreographyLedgerMutation{}, false, err
 	}
-	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
-		Identity: choreographyTaskPackageSettlementIdentityPrefix + terminalOID +
-			choreographyTaskPackageSettlementIdentitySeparator + packageOutcome +
-			choreographyTaskPackageSettlementIdentitySeparator + fmt.Sprint(settlement.OutputAdmissionRejected),
+	return choreographyLedgerMutation{
+		Identity:          formatTaskPackageSettlementIdentity(settlement),
 		ExpectedLedgerOID: head.OID, NewTaskOID: terminalOID,
 		Event: ChoreographyEvent{Kind: ChoreographyTaskPackageSettled, Task: taskID,
 			Attempt: attempt, TaskOID: terminalOID, PriorTaskOID: terminalOID,
 			GraphRootOID: g.opts.GraphRootOID, Package: spec.Package,
 			PackageOutcome:          packageOutcome,
 			OutputAdmissionRejected: settlement.OutputAdmissionRejected},
-	}); err != nil {
-		outcome, known, lookupErr := g.LookupTaskPackageSettlement(ctx, taskID, terminalOID)
-		if lookupErr == nil && known && outcome.PackageOutcome == packageOutcome &&
-			outcome.OutputAdmissionRejected == settlement.OutputAdmissionRejected {
-			return nil
-		}
-		return err
+	}, false, nil
+}
+
+func formatTaskPackageSettlementIdentity(settlement ChoreographyTaskPackageSettlement) string {
+	return choreographyTaskPackageSettlementIdentityPrefix + settlement.TerminalOID +
+		choreographyTaskPackageSettlementIdentitySeparator + settlement.PackageOutcome +
+		choreographyTaskPackageSettlementIdentitySeparator + fmt.Sprint(settlement.OutputAdmissionRejected)
+}
+
+// persistSingleTaskPackageSettlement writes the settlement alone. A failed
+// write whose settlement is nevertheless signed, as after a lost reply that
+// a later read resolved, is a success.
+func (g *GitChoreographyPersist) persistSingleTaskPackageSettlement(ctx context.Context,
+	settlement ChoreographyTaskPackageSettlement, mutation choreographyLedgerMutation) error {
+	err := g.persistAtomic(ctx, mutation)
+	if err == nil {
+		return nil
 	}
-	return nil
+	outcome, known, lookupErr := g.LookupTaskPackageSettlement(ctx, settlement.TaskID, settlement.TerminalOID)
+	if lookupErr == nil && known && outcome.PackageOutcome == settlement.PackageOutcome &&
+		outcome.OutputAdmissionRejected == settlement.OutputAdmissionRejected {
+		return nil
+	}
+	return err
 }
 
 func (g *GitChoreographyPersist) verifyTaskPackageSettlementEvent(ctx context.Context,

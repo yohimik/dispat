@@ -1681,12 +1681,7 @@ func (b *FirstNodeBroker) AcceptLocalOutcome(ctx context.Context, outcome Choreo
 }
 
 func (b *FirstNodeBroker) packageDead(pkg string) bool {
-	switch b.packageState[pkg] {
-	case choreographyBrokerOutcomeFailed, choreographyBrokerOutcomeSkipped, choreographyBrokerOutcomeCancelled, choreographyBrokerOutcomeRecordBlocked:
-		return choreographyBrokerPackageDead
-	default:
-		return choreographyBrokerPackageLive
-	}
+	return isChoreographyDeadOutcome(b.packageState[pkg])
 }
 
 func (b *FirstNodeBroker) applyPackageOutcome(pkg, outcome string) error {

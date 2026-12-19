@@ -418,28 +418,39 @@ type ChoreographyFrameReadyRequest struct {
 
 func (g *GitChoreographyPersist) PersistFrameReady(ctx context.Context,
 	request ChoreographyFrameReadyRequest) error {
-	taskID, attempt := request.TaskID, request.Attempt
-	taskOID, preparedInputOID, inputsDigest := request.TaskOID, request.PreparedInputOID, request.InputsDigest
 	if err := g.opts.VerifyFirst(ctx); err != nil {
 		return err
 	}
+	mutation, isWritten, err := g.prepareFrameReadyMutation(ctx, request)
+	if err != nil || isWritten {
+		return err
+	}
+	return g.persistAtomic(ctx, mutation)
+}
+
+// prepareFrameReadyMutation answers the preparation event of a ready task, or
+// that the same preparation is already signed.
+func (g *GitChoreographyPersist) prepareFrameReadyMutation(ctx context.Context,
+	request ChoreographyFrameReadyRequest) (choreographyLedgerMutation, bool, error) {
+	taskID, attempt := request.TaskID, request.Attempt
+	taskOID, preparedInputOID, inputsDigest := request.TaskOID, request.PreparedInputOID, request.InputsDigest
 	spec := g.tasks[taskID]
 	if spec.Task == choreographyGitAbsentState || attempt < choreographyGitFirstAttempt || taskOID == choreographyGitAbsentState || inputsDigest == choreographyGitAbsentState {
-		return fmt.Errorf(choreographyGitReadyFrameNamesNoCanonicalTaskOrInputError)
+		return choreographyLedgerMutation{}, false, fmt.Errorf(choreographyGitReadyFrameNamesNoCanonicalTaskOrInputError)
 	}
 	if spec.NeedsPreparedInput {
 		carrier, err := g.opts.Mailbox.ReadChoreographyPreparedCarrier(ctx, preparedInputOID, g.taskDocumentLimit(taskID))
 		if err != nil {
-			return err
+			return choreographyLedgerMutation{}, false, err
 		}
 		if carrier.ChoreographyRunBinding != g.opts.Binding || carrier.GraphRootOID != g.opts.GraphRootOID ||
 			carrier.Task != taskID || carrier.TemplateDigest != spec.TemplateDigest {
-			return fmt.Errorf(choreographyPreparedIdentityMismatchError)
+			return choreographyLedgerMutation{}, false, fmt.Errorf(choreographyPreparedIdentityMismatchError)
 		}
 	}
 	head, err := g.LedgerHead(ctx)
 	if err != nil {
-		return err
+		return choreographyLedgerMutation{}, false, err
 	}
 	g.mu.Lock()
 	for _, event := range g.events {
@@ -448,7 +459,7 @@ func (g *GitChoreographyPersist) PersistFrameReady(ctx context.Context,
 			event.TaskOID == taskOID && event.InputsDigest == inputsDigest &&
 			event.PreparedInputOID == preparedInputOID {
 			g.mu.Unlock()
-			return nil
+			return choreographyLedgerMutation{}, true, nil
 		}
 	}
 	g.mu.Unlock()
@@ -460,17 +471,17 @@ func (g *GitChoreographyPersist) PersistFrameReady(ctx context.Context,
 		PreparedInputOID string
 	}{taskID, attempt, taskOID, inputsDigest, preparedInputOID})
 	if err != nil {
-		return err
+		return choreographyLedgerMutation{}, false, err
 	}
 	identityHash := sha256.Sum256(identityDocument)
 	identity := hex.EncodeToString(identityHash[:])
-	return g.persistAtomic(ctx, choreographyLedgerMutation{
+	return choreographyLedgerMutation{
 		Identity: identity, ExpectedLedgerOID: head.OID, NewTaskOID: taskOID,
 		Event: ChoreographyEvent{Kind: ChoreographyFrameReady, Task: taskID, Attempt: attempt,
 			TaskOID: taskOID, PriorTaskOID: taskOID, InputsDigest: inputsDigest,
 			PreparedInputOID: preparedInputOID,
 			GraphRootOID:     g.opts.GraphRootOID},
-	})
+	}, false, nil
 }
 
 func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p ChoreographyClaimProposal) (ChoreographyReceipt, error) {

@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/require"
+)
+
+const settlementTransactionQuietPeriod = 200 * time.Millisecond
+
+// settlementTransactionFixture is a run of a build and a consumer the first
+// node prepares ahead. The build's Result is accepted and decided (T1); its
+// package settlement is next.
+type settlementTransactionFixture struct {
+	resultSettlementFixture
+	carrierOID      string
+	captures        *atomic.Int32
+	pendingCaptures *atomic.Int32
+}
+
+func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture {
+	t.Helper()
+	fixture, persist, binding, build := newChoreographyLedgerFixture(t,
+		ChoreographyTaskSpec{Task: "core:build", Package: "core"},
+		ChoreographyTaskSpec{Task: "consumer:build", Package: "consumer",
+			Predecessors: []string{"core:build"}, NeedsPreparedInput: true})
+	consumer := persist.opts.Tasks[1]
+	carrierOID, err := fixture.mailbox.PrepareChoreographyPreparedCarrier(t.Context(),
+		ChoreographyPreparedCarrier{ChoreographyRunBinding: binding, GraphRootOID: persist.opts.GraphRootOID,
+			Task: consumer.Task, TemplateDigest: consumer.TemplateDigest, PredecessorResultOIDs: []string{},
+			Bindings: ChoreographyTaskBindings{Repositories: []AssignmentRepository{{
+				Name: "repo", Path: ".", Snapshot: persist.opts.BootstrapOID}}}},
+		choreographyFixtureDefaultPackBytes)
+	require.NoError(t, err)
+	captures, pendingCaptures := &atomic.Int32{}, &atomic.Int32{}
+	opts := choreographyFixtureBrokerOptions(persist)
+	opts.OutcomePolicy = preparedBrokerPolicy{}
+	opts.ResolveBindings = func(ctx context.Context, task, _ string) (ChoreographyTaskBindings, error) {
+		if task != consumer.Task {
+			return ChoreographyTaskBindings{}, nil
+		}
+		captures.Add(1)
+		if _, found := findChoreographyPendingSettlement(ctx); found {
+			pendingCaptures.Add(1)
+		}
+		return ChoreographyTaskBindings{PreparedInputOID: carrierOID}, nil
+	}
+	broker, err := RecoverFirstNodeBroker(t.Context(), opts)
+	require.NoError(t, err)
+	proposal := ChoreographyClaimProposal{ChoreographyRunBinding: binding,
+		Task: build.Task, Attempt: 1, Node: "node-a", Branch: build.Branch,
+		ExpectedOID: build.ReservationOID, InputsDigest: build.InputsDigest,
+		PickupID: NewChoreographyPickupID(), ProposalID: "settlement-claim"}
+	completeChoreographyFixtureClaim(t, persist, &proposal)
+	claim, err := broker.AcceptClaim(t.Context(), proposal)
+	require.NoError(t, err)
+	require.True(t, claim.Accepted)
+	f := settlementTransactionFixture{resultSettlementFixture: resultSettlementFixture{fixture: fixture,
+		persist: persist, broker: broker, opts: opts, binding: binding, build: build,
+		consumer: consumer, claim: claim, proposal: proposal},
+		carrierOID: carrierOID, captures: captures, pendingCaptures: pendingCaptures}
+	t.Cleanup(broker.RegisterResultValidator(build.Task, func(Result) error { return nil }))
+	acceptPackageFixtureResult(t, fixture, broker, binding, build, claim, proposal,
+		"settlement-transaction-result", StatusSucceeded)
+	require.True(t, broker.tasks[build.Task].pendingPackageSettlement)
+	startReadyPreparation(t, broker)
+	require.Eventually(t, func() bool {
+		broker.mu.Lock()
+		defer broker.mu.Unlock()
+		return broker.preparation != nil
+	}, readyPreparationTestBound, readyPreparationTestPoll)
+	return f
+}
+
+func (f settlementTransactionFixture) settle(t *testing.T) error {
+	t.Helper()
+	return f.broker.SettleTaskPackage(t.Context(), ChoreographyTaskPackageSettlement{
+		TaskID: f.build.Task, PackageOutcome: resultSettlementBuiltOutcome})
+}
+
+func (f settlementTransactionFixture) frameReadyCount() int {
+	f.persist.mu.Lock()
+	defer f.persist.mu.Unlock()
+	count := 0
+	for _, event := range f.persist.events {
+		if event.Kind == ChoreographyFrameReady && event.Task == f.consumer.Task {
+			count++
+		}
+	}
+	return count
+}
+
+// TestSettlementTransactionWritesSettlementAndPreparationInOnePush: the
+// settlement and the preparation of the consumer it makes ready land in one
+// push, in that order. The preparer does not prepare the consumer again, and
+// a restarted first node replays the same prepared state.
+func TestSettlementTransactionWritesSettlementAndPreparationInOnePush(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	counter := &ledgerChainCountingTransport{transportx: f.fixture.mailbox.remote}
+	f.fixture.mailbox.remote = counter
+	require.NoError(t, f.settle(t))
+	require.Len(t, counter.pushes, 1, "settlement and preparation share one push")
+	events := f.lastEvents(2)
+	require.Equal(t, ChoreographyTaskPackageSettled, events[0].Kind)
+	require.Equal(t, f.build.Task, events[0].Task)
+	require.Equal(t, ChoreographyFrameReady, events[1].Kind)
+	require.Equal(t, f.consumer.Task, events[1].Task)
+	require.Equal(t, f.carrierOID, events[1].PreparedInputOID)
+	require.Equal(t, int32(1), f.pendingCaptures.Load(), "the capture reads the settlement as signed")
+
+	f.broker.mu.Lock()
+	consumer := f.broker.tasks[f.consumer.Task]
+	require.Zero(t, consumer.remaining)
+	require.True(t, consumer.frameReady)
+	require.Equal(t, f.carrierOID, consumer.preparedInputOID)
+	f.broker.mu.Unlock()
+	time.Sleep(settlementTransactionQuietPeriod)
+	require.Equal(t, 1, f.frameReadyCount(), "the preparer skips a task its settlement prepared")
+	require.Equal(t, int32(1), f.captures.Load())
+
+	restarted, err := NewGitChoreographyPersist(f.persist.opts)
+	require.NoError(t, err)
+	f.opts.Persist = restarted
+	cold, err := RecoverFirstNodeBroker(t.Context(), f.opts)
+	require.NoError(t, err)
+	require.True(t, cold.tasks[f.consumer.Task].frameReady)
+	require.Equal(t, f.carrierOID, cold.tasks[f.consumer.Task].preparedInputOID)
+	require.False(t, cold.tasks[f.build.Task].pendingPackageSettlement)
+}
+
+// TestSettlementTransactionReplaysAsTheSameEventsWrittenSingly: a reader of
+// the transaction sees exactly the events the settlement and the preparation
+// would have written one by one.
+func TestSettlementTransactionReplaysAsTheSameEventsWrittenSingly(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	copyEndpoint := filepath.Join(t.TempDir(), "single.git")
+	out, err := exec.Command("cp", "-a", f.fixture.endpoint, copyEndpoint).CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	require.NoError(t, f.settle(t))
+	settled, prepared := f.lastEvents(2)[0], f.lastEvents(2)[1]
+	require.Equal(t, ChoreographyTaskPackageSettled, settled.Kind)
+	require.Equal(t, ChoreographyFrameReady, prepared.Kind)
+
+	singleOpts := f.persist.opts
+	singleOpts.Mailbox = NewGitMailbox(copyEndpoint, f.fixture.git, f.fixture.signer, zerolog.Nop())
+	single, err := NewGitChoreographyPersist(singleOpts)
+	require.NoError(t, err)
+	require.NoError(t, single.PersistTaskPackageSettlement(t.Context(), ChoreographyTaskPackageSettlement{
+		TaskID: settled.Task, TerminalOID: settled.TaskOID, PackageOutcome: settled.PackageOutcome}))
+	require.NoError(t, single.PersistFrameReady(t.Context(), ChoreographyFrameReadyRequest{
+		TaskID: prepared.Task, Attempt: prepared.Attempt, TaskOID: prepared.TaskOID,
+		PreparedInputOID: prepared.PreparedInputOID, InputsDigest: prepared.InputsDigest}))
+
+	chain := ledgerChainFixture{fixture: f.fixture}
+	chained := chain.coldEvents(t, f.persist.opts)
+	written := chain.coldEvents(t, singleOpts)
+	require.Len(t, chained, len(written))
+	for i := range chained {
+		chained[i].LedgerOID, written[i].LedgerOID = "", ""
+	}
+	require.Equal(t, written, chained)
+	coldOpts := f.opts
+	coldOpts.Persist = single
+	cold, err := RecoverFirstNodeBroker(t.Context(), coldOpts)
+	require.NoError(t, err)
+	require.True(t, cold.tasks[f.consumer.Task].frameReady)
+}
+
+// TestSettlementTransactionFallsBackToSingleWritesWhenRefused: a remote that
+// refuses a ledger update of more than one commit still gets the settlement
+// alone, and the preparer then prepares the consumer with its own event.
+func TestSettlementTransactionFallsBackToSingleWritesWhenRefused(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	hook := "#!/bin/sh\n" +
+		"while read old new ref; do\n" +
+		"  case \"$ref\" in refs/heads/dispat-ledger-*)\n" +
+		"    if [ \"$(git rev-list --count --first-parent \"$old..$new\")\" -gt 1 ]; then\n" +
+		"      printf '%s\\n' 'pre-receive hook declined a transaction' >&2\n" +
+		"      exit 1\n" +
+		"    fi;;\n" +
+		"  esac\n" +
+		"done\n"
+	hookPath := filepath.Join(f.fixture.endpoint, "hooks", "pre-receive")
+	require.NoError(t, os.WriteFile(hookPath, []byte(hook), choreographyRefusalHookFileMode))
+	require.NoError(t, f.settle(t))
+	require.Nil(t, f.persist.pending)
+	require.Eventually(t, func() bool { return f.frameReadyCount() == 1 },
+		readyPreparationTestBound, readyPreparationTestPoll, "the preparer prepares the consumer")
+	f.persist.mu.Lock()
+	var kinds []ChoreographyEventKind
+	for _, event := range f.persist.events[len(f.persist.events)-2:] {
+		kinds = append(kinds, event.Kind)
+	}
+	f.persist.mu.Unlock()
+	require.Equal(t, []ChoreographyEventKind{ChoreographyTaskPackageSettled, ChoreographyFrameReady}, kinds)
+}
+
+// TestSettlementTransactionWithALostReplyStaysPending: a push whose outcome
+// is unknown releases no edge; the retry pushes the same transaction, which
+// then settles the package and prepares the consumer exactly once.
+func TestSettlementTransactionWithALostReplyStaysPending(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	original := f.fixture.mailbox.remote
+	f.fixture.mailbox.remote = &choreographyAtomicUnknownTransport{transportx: original, always: true}
+	require.ErrorIs(t, f.settle(t), errChoreographyAtomicUnresolved)
+	require.Len(t, f.persist.pending.mutations, 2, "the whole transaction stays pending")
+	pending := f.persist.pending.newLedger()
+	f.broker.mu.Lock()
+	require.Equal(t, 1, f.broker.tasks[f.consumer.Task].remaining)
+	require.True(t, f.broker.tasks[f.build.Task].pendingPackageSettlement)
+	f.broker.mu.Unlock()
+
+	f.fixture.mailbox.remote = original
+	require.NoError(t, f.settle(t))
+	require.Nil(t, f.persist.pending)
+	require.Equal(t, pending, remoteChoreographyOID(t, f.fixture, f.persist.opts.Ledger.Branch),
+		"the retry pushes the same commits")
+	require.Equal(t, 1, f.frameReadyCount())
+	f.broker.mu.Lock()
+	require.True(t, f.broker.tasks[f.consumer.Task].frameReady)
+	require.False(t, f.broker.tasks[f.build.Task].pendingPackageSettlement)
+	f.broker.mu.Unlock()
+}

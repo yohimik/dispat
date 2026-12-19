@@ -421,6 +421,13 @@ func (c *ChoreographyBindingCache) State(ctx context.Context, taskID string) (Ch
 	if err := c.sync(ctx); err != nil {
 		return ChoreographyVerifiedBindingState{}, err
 	}
+	if pending, found := findChoreographyPendingSettlement(ctx); found {
+		restore, err := c.applyPendingSettlement(ctx, pending)
+		if err != nil {
+			return ChoreographyVerifiedBindingState{}, err
+		}
+		defer restore()
+	}
 	task := c.tasks[taskID]
 	if task.Task == choreographyBindingMissingTask || task.Virtual {
 		return ChoreographyVerifiedBindingState{}, fmt.Errorf(choreographyBindingAbsentTaskErrorFormat, taskID)
