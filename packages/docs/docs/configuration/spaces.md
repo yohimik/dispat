@@ -317,7 +317,8 @@ Where such a wait would wait for itself, as when a test utility that depends on 
 `devDependencies` and the library has no reason of its own, the library gives that version up for the run: it keeps the
 version the utility published before the run, whenever the utility publishes, and takes up the new one at its next
 release. dispat gives up only the versions whose waits would close such a cycle, first those of packages with a reason
-of their own, in plan order. The builds of such a cycle wait for each other, and the plan is refused with `E233`,
+of their own, in plan order by the package taking the version and then by its providers, and at the end takes back
+every version whose waits no longer close one. The builds of such a cycle wait for each other, and the plan is refused with `E233`,
 unless the utility's space builds its consumers under `build: none`.
 
 ```yaml

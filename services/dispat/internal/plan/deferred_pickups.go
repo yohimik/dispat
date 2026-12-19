@@ -51,7 +51,8 @@ func (g pickupGraph) node(name string, step int) int {
 // cycle of the run's order and is not already implied by the edges no pickup
 // decides: first the pickups of consumers with a cause of their own, which
 // give up only their manifests' freshness, then the others. A pickup whose
-// waits close no cycle once the earlier ones are given up keeps its version.
+// waits close no cycle once the earlier ones are given up keeps its version,
+// and one given up is taken back at the end where its waits then close none.
 // A cycle left afterwards runs through the fixed edges alone, which section
 // 13.11 refuses whatever the pickups.
 func (cp *computation) resolveDeferredPickups() map[string][]string {
@@ -97,10 +98,45 @@ func (cp *computation) resolveDeferredPickups() map[string][]string {
 			}
 		}
 	}
+	cp.restoreDeferredPickups(waits, deferred, resolveGraph)
 	for _, names := range deferred {
 		sort.Strings(names)
 	}
 	return deferred
+}
+
+// restoreDeferredPickups takes back, in the same order, every pickup given up
+// whose waits close no cycle with everything still kept: a pickup examined
+// early can lie on a cycle only through a later one that was given up too
+// (§19.3). Taking one back never puts another on a cycle that the check
+// before it did not see, since each is kept only where the graph with it
+// stays acyclic.
+func (cp *computation) restoreDeferredPickups(waits []pickupWait, deferred map[string][]string,
+	resolveGraph func() [][]int) {
+	g := cp.newPickupGraph()
+	for _, w := range waits {
+		if !slices.Contains(deferred[w.consumer], w.provider) {
+			continue
+		}
+		kept := slices.DeleteFunc(slices.Clone(deferred[w.consumer]), func(p string) bool { return p == w.provider })
+		previous := deferred[w.consumer]
+		deferred[w.consumer] = kept
+		out := resolveGraph()
+		isCycle := false
+		for _, edge := range cp.resolvePickupEdges(g, w) {
+			if isReachable(out, edge[1], edge[0]) {
+				isCycle = true
+				break
+			}
+		}
+		if isCycle {
+			deferred[w.consumer] = previous
+			continue
+		}
+		if len(kept) == 0 {
+			delete(deferred, w.consumer)
+		}
+	}
 }
 
 // newPickupGraph builds the fixed edges of the run's order.
@@ -156,19 +192,28 @@ func (cp *computation) resolvePickupEdges(g pickupGraph, w pickupWait) [][2]int 
 }
 
 // resolvePickupWaits lists every releasing consumer's pickups of releasing
-// providers.
+// providers, dependents in the plan's order and, for one dependent, its
+// providers in that order (§19.3).
 func (cp *computation) resolvePickupWaits() []pickupWait {
+	rank := make(map[string]int, len(cp.order))
+	for i, name := range cp.order {
+		rank[name] = i
+	}
 	var waits []pickupWait
 	for _, name := range cp.order {
 		rel := cp.rel[name]
 		if rel == nil || !rel.IsReleasing() {
 			continue
 		}
+		start := len(waits)
 		for _, update := range rel.Updates {
 			if provider := cp.rel[update.Name]; update.Name != name && provider != nil && provider.IsReleasing() {
 				waits = append(waits, pickupWait{provider: update.Name, consumer: name})
 			}
 		}
+		// One dependent's providers in the plan's order too, so the versions
+		// given up never depend on the order its manifests list them in.
+		slices.SortStableFunc(waits[start:], func(a, b pickupWait) int { return rank[a.provider] - rank[b.provider] })
 	}
 	return waits
 }

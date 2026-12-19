@@ -119,7 +119,9 @@ func computeDeferralFixture(t *testing.T, spaces map[string]*model.Space, deps [
 // up its pickup of `app`, while `app` keeps `fixtures`'s. Where `app`'s own
 // version stage reconciles manifests too and `fixtures`'s build waits for
 // `app`'s under the default relation, `app`'s version stage cannot wait for
-// `fixtures`'s record either: both give their pickups up.
+// `fixtures`'s record either, so `app` gives its pickup up; `fixtures`, which
+// gave its own up first, takes it back at the end, since with `app`'s given
+// up its wait closes no cycle.
 func TestDeferredPickupsFollowTheWaitsTheyWouldClose(t *testing.T) {
 	none := model.NewStageRelation(&models.StageRelation{Build: models.StageWaitNone})
 	deps := []model.Dependency{
@@ -139,7 +141,8 @@ func TestDeferredPickupsFollowTheWaitsTheyWouldClose(t *testing.T) {
 		{name: "fixtures reconciles", isFixturesReconciling: true,
 			deferred: map[string][]string{"fixtures": {"app"}}, appUpdates: []string{"core", "fixtures"}},
 		{name: "both reconcile", isFixturesReconciling: true, isAppReconciling: true,
-			deferred: map[string][]string{"fixtures": {"app"}, "app": {"fixtures"}}, appUpdates: []string{"core"}},
+			deferred: map[string][]string{"app": {"fixtures"}}, appUpdates: []string{"core"},
+			fixturesUpdate: []string{"app"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			libs := &model.Space{Name: "libs"}
@@ -179,4 +182,43 @@ func TestDeferredPickupsKeepAProviderTheOrdersPutFirst(t *testing.T) {
 		"feat(base)^^: x")
 	assert.Equal(t, map[string][]string{"core": {"app"}}, p.DeferredPickups)
 	assert.ElementsMatch(t, []string{"core", "ui"}, updateNames(p.Releases["app"]))
+}
+
+// TestDeferredPickupsGoInTheDependentsOrder: vector 100a with both packages
+// changed. Each version stage waits for the other's record, so one version
+// is given up: the one `alpha`, first in the plan's order as a dependent,
+// would take from `beta`. `beta` keeps `alpha`'s new version, whatever order
+// the manifests list the edges in (§19.3).
+func TestDeferredPickupsGoInTheDependentsOrder(t *testing.T) {
+	pair := []model.Dependency{
+		{Consumer: "alpha", Provider: "beta", Kind: model.KindDevDependencies},
+		{Consumer: "beta", Provider: "alpha", Kind: model.KindDevDependencies},
+	}
+	for _, deps := range [][]model.Dependency{pair, {pair[1], pair[0]}} {
+		space := &model.Space{Name: "libs", AutoVersion: &model.AutoVersion{},
+			ProviderRelation: model.NewStageRelation(&models.StageRelation{Build: models.StageWaitNone})}
+		p := computeDeferralFixture(t, map[string]*model.Space{"alpha": space, "beta": space}, deps,
+			"feat(alpha): x", "feat(beta): y")
+		assert.Equal(t, map[string][]string{"alpha": {"beta"}}, p.DeferredPickups)
+		assert.Empty(t, updateNames(p.Releases["alpha"]))
+		assert.ElementsMatch(t, []string{"alpha"}, updateNames(p.Releases["beta"]))
+	}
+}
+
+// TestDeferredPickupsTakeBackWhatNoLongerClosesACycle: #99f. `a` and `b`
+// dev-depend on each other, each with a fix; `a`'s space builds its
+// consumers under `none`, `b`'s under `build`. `a`'s version of `b` is given
+// up first, then `b`'s of `a` for the cycle with `b`'s build wait; at the end
+// `a` takes `b`'s back, since with `b`'s given up its wait closes no cycle.
+func TestDeferredPickupsTakeBackWhatNoLongerClosesACycle(t *testing.T) {
+	none := &model.Space{Name: "nonespace", AutoVersion: &model.AutoVersion{},
+		ProviderRelation: model.NewStageRelation(&models.StageRelation{Build: models.StageWaitNone})}
+	build := &model.Space{Name: "buildspace", AutoVersion: &model.AutoVersion{}}
+	deps := []model.Dependency{
+		{Consumer: "a", Provider: "b", Kind: model.KindDevDependencies},
+		{Consumer: "b", Provider: "a", Kind: model.KindDevDependencies},
+	}
+	p := computeDeferralFixture(t, map[string]*model.Space{"a": none, "b": build}, deps, "fix(a): x", "fix(b): y")
+	assert.Equal(t, map[string][]string{"b": {"a"}}, p.DeferredPickups)
+	assert.ElementsMatch(t, []string{"b"}, updateNames(p.Releases["a"]))
 }
