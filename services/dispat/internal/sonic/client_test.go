@@ -26,6 +26,8 @@ var (
 	marketAddress     = common.HexToAddress("0x0123")
 	escrowAddress     = common.HexToAddress("0x0456")
 	reputationAddress = common.HexToAddress("0x0789")
+	stakeAddress      = common.HexToAddress("0x0a11")
+	juryAddress       = common.HexToAddress("0x0b22")
 	jobHash           = common.HexToHash("0xbeef")
 )
 
@@ -146,6 +148,14 @@ func (n *sonicNode) call(input string) string {
 		method, err = history.MethodById(data)
 	}
 	if err != nil {
+		vault, _ := bindings.StakeMetaData.ParseABI()
+		method, err = vault.MethodById(data)
+	}
+	if err != nil {
+		court, _ := bindings.JuryMetaData.ParseABI()
+		method, err = court.MethodById(data)
+	}
+	if err != nil {
 		n.t.Error(err)
 		return ""
 	}
@@ -188,6 +198,26 @@ func (n *sonicNode) call(input string) string {
 		value = big.NewInt(7)
 	case "COMMISSION_BPS":
 		value = big.NewInt(3500)
+	case "stake":
+		value = stakeAddress
+	case "jury":
+		value = juryAddress
+	case "free", "locked", "unbonding", "MINIMUM_JUROR_STAKE", "leafOf", "stakeFor":
+		value = big.NewInt(int64(len(method.Name)))
+	case "jurorFee":
+		value = big.NewInt(100)
+	case "unbondingAt", "UNBONDING_SECONDS", "disclosedAt":
+		value = uint64(len(method.Name))
+	case "JURY_SIZE":
+		value = uint8(5)
+	case "APPEAL_SIZE":
+		value = uint8(11)
+	case "voteCommitment":
+		value = common.HexToHash("0xc0")
+	case "getCase":
+		value = Case{Phase: uint8(CaseVoting), Fee: big.NewInt(100)}
+	case "getJurors":
+		value = []common.Address{marketAddress}
 	default:
 		n.t.Errorf("unexpected contract method %s", method.Name)
 		return ""

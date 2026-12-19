@@ -5,11 +5,13 @@ cd "$(dirname "$0")"
 artifacts=../../../../../contracts/sonic/out
 version=$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
 abigen --version | grep -F "${version#v}-" >/dev/null
-for name in Marketplace Escrow Reputation; do
+for name in Marketplace Escrow Reputation Stake Jury; do
     case "$name" in
-        Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure excuseFailure withdrawFunding dispute recordDisagreement getRound computeCommitment seal reveal isDisclosable accept isAcceptable expire cancel timeoutAssignment JobOpened' ;;
+        Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure excuseFailure withdrawFunding dispute recordDisagreement getRound computeCommitment seal reveal isDisclosable accept isAcceptable expire cancel timeoutAssignment JobOpened stake jury jurorFee stakeFor locks disclosedAt challengers challenge escalate finalize resolve announceInputs InputsAnnounced' ;;
         Escrow) methods='COMMISSION_BPS fund contributions credits withdraw refund isFunded' ;;
         Reputation) methods='minerHistory clientScore clientHistory clientActivity' ;;
+        Stake) methods='UNBONDING_SECONDS MINIMUM_JUROR_STAKE deposit requestWithdraw withdraw optInJuror optOutJuror free locked unbonding unbondingAt credits leafOf' ;;
+        Jury) methods='JURY_SIZE APPEAL_SIZE draw commitVote voteCommitment revealVote rule appeal close verdict getCase getJurors JurorDrawn' ;;
     esac
     path="$artifacts/Dispat$name.sol/Dispat$name.json"
     node -e '

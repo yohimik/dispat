@@ -37,6 +37,9 @@ type Job struct {
 	TimeoutSeconds, ExpiresAt                          uint64
 	Partition                                          uint32
 	MinimumReputation, Matches, MaximumMiners, Attempt uint8
+	Bonded                                             bool
+	StakeMultiple                                      uint8
+	ChallengeWindowSeconds                             uint64
 }
 
 func (c *Client) Job(ctx context.Context, id string) (Job, error) {
@@ -56,7 +59,8 @@ func (c *Client) Job(ctx context.Context, id string) (Job, error) {
 	return Job{ID: hash.Hex(), Client: entry.Client.Hex(), Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex(),
 		Run: common.Hash(spec.Run).Hex(), Task: common.Hash(spec.Task).Hex(), Status: states[entry.Status], Result: entry.Result,
 		RewardWei: spec.Reward, TimeoutSeconds: spec.Timeout, ExpiresAt: spec.ExpiresAt, Partition: spec.Partition,
-		MinimumReputation: spec.MinimumReputation, Matches: spec.Matches, MaximumMiners: spec.MaximumMiners, Attempt: spec.Attempt}, nil
+		MinimumReputation: spec.MinimumReputation, Matches: spec.Matches, MaximumMiners: spec.MaximumMiners, Attempt: spec.Attempt,
+		Bonded: spec.Bonded, StakeMultiple: spec.StakeMultiple, ChallengeWindowSeconds: spec.ChallengeWindow}, nil
 }
 
 type eventCursor struct {

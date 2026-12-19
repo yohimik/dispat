@@ -61,6 +61,10 @@ type Client struct {
 	jobs                       *bindings.Marketplace
 	rewards                    *bindings.Escrow
 	history                    *bindings.Reputation
+	// The bonded contracts are read on first use.
+	stake, jury common.Address
+	vault       *bindings.Stake
+	court       *bindings.Jury
 }
 
 func parseAddress(raw string) (common.Address, error) {
