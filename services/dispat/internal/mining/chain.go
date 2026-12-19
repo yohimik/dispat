@@ -147,6 +147,9 @@ func (market *marketplace) Open(ctx context.Context, work Work) (string, error) 
 		return "", errors.New(jobBoundsError)
 	}
 	if spec.Bonded {
+		if err := market.client.CheckDeployment(ctx); err != nil {
+			return "", err
+		}
 		client, err := market.client.Address()
 		if err != nil {
 			return "", err
@@ -206,6 +209,9 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 		return Offer{}, "", err
 	}
 	if spec.Bonded {
+		if err := market.client.CheckDeployment(ctx); err != nil {
+			return Offer{}, "", err
+		}
 		if err := market.checkStake(ctx, work.JobID); err != nil {
 			return Offer{}, "", err
 		}
@@ -244,7 +250,16 @@ func (market *marketplace) Confirm(ctx context.Context, id, wallet string) error
 }
 
 func (market *marketplace) Commit(ctx context.Context, id string, digest, salt [32]byte) error {
-	_, err := market.client.CommitResult(sonic.WithBudget(ctx, id, nil), sonic.Result{JobID: common.HexToHash(id), Digest: digest, Salt: salt})
+	job, err := market.client.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	if job.Bonded {
+		if err := market.checkCommitStake(ctx, id); err != nil {
+			return err
+		}
+	}
+	_, err = market.client.CommitResult(sonic.WithBudget(ctx, id, nil), sonic.Result{JobID: common.HexToHash(id), Digest: digest, Salt: salt})
 	return err
 }
 
@@ -548,6 +563,27 @@ func verifyMinerHistory(ctx context.Context, chain Chainx, wallet string, minimu
 
 // checkStake refuses a bonded job before claiming it when the miner's free stake cannot cover the lock of the
 // best rank, the largest one: the contract would refuse the commitment after the work was done.
+// checkCommitStake refuses a commitment the free stake cannot lock at the rank it would take: the contract
+// would revert, and other bonded jobs may have locked stake since the claim.
+func (market *marketplace) checkCommitStake(ctx context.Context, id string) error {
+	rank, err := market.client.Commitments(ctx, common.HexToHash(id))
+	if err != nil {
+		return err
+	}
+	status, err := market.client.StakeStatus(ctx, "")
+	if err != nil {
+		return err
+	}
+	lock, err := market.client.StakeFor(ctx, common.HexToHash(id), rank)
+	if err != nil {
+		return err
+	}
+	if status.FreeWei.Cmp(lock) < 0 {
+		return fmt.Errorf(insufficientStakeFormat, sonic.FormatAmount(lock), sonic.FormatAmount(status.FreeWei))
+	}
+	return nil
+}
+
 func (market *marketplace) checkStake(ctx context.Context, id string) error {
 	status, err := market.client.StakeStatus(ctx, "")
 	if err != nil {

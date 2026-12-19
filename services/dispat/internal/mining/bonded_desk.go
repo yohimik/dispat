@@ -22,18 +22,21 @@ const (
 	// Values: the amount asked, the wallet balance.
 	depositBalanceFormat = "stake deposit of %s needs that much in the wallet, which holds %s"
 	// Values: the amount asked, the free stake, the locked stake, the juror bond.
-	withdrawFreeFormat = "stake request-withdraw of %s exceeds the free stake %s: locked stake (%s) returns when its bonded jobs end, and a juror bond (%s) returns with dispat miner juror unbond"
+	withdrawFreeFormat = "stake request-withdraw of %s exceeds the free stake %s: locked stake (%s) returns when its bonded jobs end, and a juror bond (%s) returns with dispat miner juror unbond, then juror release after the release delay"
 	// Values: the unbonding amount, its UTC time.
 	immatureWithdrawalFormat = "stake withdraw has nothing to pay yet: %s unbonds at %s"
 	nothingToWithdrawError   = "stake withdraw has nothing to pay: request-withdraw free stake first and wait for the unbonding delay"
 	// Values: the minimum bond.
 	jurorBondMinimumFormat = "juror bond must be at least %s"
-	// Values: the bond asked, the increase, the free stake.
-	jurorBondFreeFormat = "juror bond of %s needs %s more than the current bond, and the free stake is %s: deposit first"
-	// Values: the seat locks, the bond asked.
-	jurorBondSeatsFormat = "juror seats lock %s of the bond until their cases end, more than %s"
+	// Values: the bond asked, the increase beyond the releasing bond it takes back, the free stake.
+	jurorBondFreeFormat  = "juror bond of %s needs %s of free stake beyond the releasing bond it takes back, and the free stake is %s: deposit first"
 	unchangedBondError   = "juror bond already has that value"
-	noJurorBondError     = "juror unbond has no bond to return"
+	noReleasingBondError = "juror release has nothing to release: a lower bond or juror unbond starts a release"
+	// Values: the releasing bond, the UTC time it can be released.
+	releaseNotDueFormat = "juror release of %s is due at %s: until then seats of jobs created before the cut can still lock it"
+	// Values: the releasing bond, the seat locks.
+	releaseLockedFormat = "juror release of %s waits for seats that lock %s: their cases must end first"
+	noJurorBondError    = "juror unbond has no bond to return"
 	// Values: the job, its status, the statuses the step needs.
 	jobStatusFormat = "job %s is %s; this step needs it %s"
 	// Values: the job, the end of the challenge window.
@@ -103,6 +106,9 @@ func formatTime(unix uint64) string { return time.Unix(int64(unix), 0).UTC().For
 func unixNow() uint64 { return uint64(time.Now().Unix()) }
 
 func (d *Desk) DepositStake(ctx context.Context, wei *big.Int) (string, error) {
+	if err := d.market.client.CheckDeployment(ctx); err != nil {
+		return "", err
+	}
 	balance, err := d.market.client.Balance(ctx)
 	if err != nil {
 		return "", err
@@ -156,13 +162,36 @@ func (d *Desk) SetJurorBond(ctx context.Context, wei *big.Int) (string, error) {
 		return "", errors.New(unchangedBondError)
 	case wei.Sign() > 0 && wei.Cmp(status.MinimumJurorWei) < 0:
 		return "", fmt.Errorf(jurorBondMinimumFormat, sonic.FormatAmount(status.MinimumJurorWei))
-	case wei.Cmp(status.SeatLockedWei) < 0:
-		return "", fmt.Errorf(jurorBondSeatsFormat, sonic.FormatAmount(status.SeatLockedWei), sonic.FormatAmount(wei))
 	}
-	if increase := new(big.Int).Sub(wei, status.JurorBondWei); increase.Cmp(status.FreeWei) > 0 {
+	// A rise takes the releasing bond back first; a cut starts a release and never needs free stake.
+	increase := new(big.Int).Sub(wei, status.JurorBondWei)
+	if increase.Sign() > 0 {
+		if err := d.market.client.CheckDeployment(ctx); err != nil {
+			return "", err
+		}
+	}
+	if increase.Sub(increase, status.ReleasingWei).Cmp(status.FreeWei) > 0 {
 		return "", fmt.Errorf(jurorBondFreeFormat, sonic.FormatAmount(wei), sonic.FormatAmount(increase), sonic.FormatAmount(status.FreeWei))
 	}
 	return d.market.client.SetJurorBond(ctx, wei)
+}
+
+// ReleaseJurorBond returns a cut juror bond to free stake once its release delay has passed and no seat locks it.
+func (d *Desk) ReleaseJurorBond(ctx context.Context) (string, error) {
+	status, err := d.StakeStatus(ctx, "")
+	if err != nil {
+		return "", err
+	}
+	if status.ReleasingWei.Sign() == 0 {
+		return "", errors.New(noReleasingBondError)
+	}
+	if unixNow() < status.ReleaseAt {
+		return "", fmt.Errorf(releaseNotDueFormat, sonic.FormatAmount(status.ReleasingWei), formatTime(status.ReleaseAt))
+	}
+	if new(big.Int).Add(status.JurorBondWei, status.ReleasingWei).Cmp(status.SeatLockedWei) <= 0 {
+		return "", fmt.Errorf(releaseLockedFormat, sonic.FormatAmount(status.ReleasingWei), sonic.FormatAmount(status.SeatLockedWei))
+	}
+	return d.market.client.ReleaseJurorBond(ctx)
 }
 
 // Unbond returns the whole juror bond to free stake.
@@ -177,11 +206,20 @@ func (d *Desk) Unbond(ctx context.Context) (string, error) {
 	return d.SetJurorBond(ctx, new(big.Int))
 }
 
+// VerifyDeployment reads every deployment check of the configured bonded market.
+func (d *Desk) VerifyDeployment(ctx context.Context) ([]sonic.DeploymentCheck, error) {
+	return d.market.client.VerifyDeployment(ctx)
+}
+
 // Pool measures the juror pool for a reward: for a job created now, or with a job ID for that job, outside its
 // client and miners.
 func (d *Desk) Pool(ctx context.Context, gross *big.Int, id string) (PoolReport, error) {
 	if id == "" {
-		return d.market.pool(ctx, gross, 0)
+		signer, err := d.market.client.Address()
+		if err != nil {
+			return PoolReport{}, err
+		}
+		return d.market.pool(ctx, gross, 0, signer)
 	}
 	r, err := d.Case(ctx, id)
 	if err != nil {
@@ -354,8 +392,8 @@ func (r CaseReport) due(at uint64) string {
 func (r CaseReport) dueInCase(at uint64) string {
 	switch sonic.CasePhase(r.Case.Phase) {
 	case sonic.CaseSeeding:
-		if r.Head > r.Round.DrawBlock {
-			return "draw"
+		if step := seedStep(r.Head, at, r.Round); step != nothingDueStep {
+			return step
 		}
 	case sonic.CaseClaiming:
 		if at >= r.Round.ClaimEnd {
@@ -498,7 +536,7 @@ func (d *Desk) Draw(ctx context.Context, id string) (string, error) {
 	if err := requirePhase(r, sonic.CaseSeeding); err != nil {
 		return "", err
 	}
-	if r.Head <= r.Round.DrawBlock {
+	if seedStep(r.Head, unixNow(), r.Round) == nothingDueStep {
 		return "", fmt.Errorf(seedBlockFormat, r.Round.DrawBlock, r.Head)
 	}
 	return d.market.client.Draw(d.market.budget(ctx, r.Job), r.hash())

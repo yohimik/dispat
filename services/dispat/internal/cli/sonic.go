@@ -5,6 +5,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"math/big"
 	"strconv"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
+	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 )
 
@@ -271,6 +273,27 @@ func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog
 	for rank, payout := range quote.RankedWei {
 		ranked[rank] = sonic.FormatAmount(payout)
 	}
-	log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Str("trustMode", trustMode).Msg("Sonic estimate before gas for a single successful job")
+	event := log.Info().Str("gross", sonic.FormatAmount(gross)).Str("commission", sonic.FormatAmount(quote.CommissionWei)).Strs("rankedPayments", ranked).Str("trustMode", trustMode)
+	if trustMode == bondedTrustMode && matches > 1 {
+		bonded, err := mining.ParseBonded(project.Bonded)
+		if err != nil {
+			return err
+		}
+		locks, err := sonic.EstimateBonded(gross, matches, bonded.StakeMultiple)
+		if err != nil {
+			return err
+		}
+		event = event.Strs("stakeLocks", formatAmounts(locks.LockWei)).Strs("silentCharges", formatAmounts(locks.SilentChargeWei))
+	}
+	event.Msg("Sonic estimate before gas for a single successful job")
 	return nil
+}
+
+// formatAmounts formats one amount per rank.
+func formatAmounts(amounts []*big.Int) []string {
+	formatted := make([]string, len(amounts))
+	for rank, amount := range amounts {
+		formatted[rank] = sonic.FormatAmount(amount)
+	}
+	return formatted
 }

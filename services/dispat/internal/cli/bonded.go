@@ -25,6 +25,8 @@ const (
 	bondedPoolGroup   = "pool"
 	bondedCaseGroup   = "case"
 	bondedDutyGroup   = "duty"
+	bondedVerifyGroup = "verify-deployment"
+	jurorRelease      = "release"
 	stakeDeposit      = "deposit"
 	stakeRequest      = "request-withdraw"
 	stakeWithdraw     = "withdraw"
@@ -46,12 +48,15 @@ const (
 	caseNext          = "next"
 	minerStakeUsage   = "usage: dispat miner stake deposit <amount> | request-withdraw <amount> | withdraw [recipient] | status [wallet]"
 	projectStakeUsage = "usage: dispat marketplace stake withdraw [recipient] | status [wallet]"
-	minerJurorUsage   = "usage: dispat miner juror bond <amount> | unbond | status [--reward <amount>]"
-	poolUsage         = "usage: dispat %s pool [jobId] [--reward <amount>]"
-	minerCaseUsage    = "usage: dispat miner case challenge <jobId> [digest], vote <jobId> [digest|no-inputs], or status|escalate|finalize|expire|draw|claim-seat|seat|rule|appeal|close|resolve|next <jobId>"
-	projectCaseUsage  = "usage: dispat marketplace case challenge <jobId> [digest], or status|escalate|finalize|expire|draw|seat|rule|appeal|close|resolve|next <jobId>"
-	projectDutyUsage  = "usage: dispat marketplace duty"
-	missingRewardText = "--reward needs a positive amount with its unit, for example '10 S'"
+	minerJurorUsage   = "usage: dispat miner juror bond <amount> | unbond | release | status [--reward <amount>]"
+	verifyUsage       = "usage: dispat %s verify-deployment"
+	// Values: the failed checks.
+	deploymentFailedFormat = "the bonded market's deployment fails %d check(s): do not stake into it or post bonded jobs on it"
+	poolUsage              = "usage: dispat %s pool [jobId] [--reward <amount>]"
+	minerCaseUsage         = "usage: dispat miner case challenge <jobId> [digest], vote <jobId> [digest|no-inputs], or status|escalate|finalize|expire|draw|claim-seat|seat|rule|appeal|close|resolve|next <jobId>"
+	projectCaseUsage       = "usage: dispat marketplace case challenge <jobId> [digest], or status|escalate|finalize|expire|draw|seat|rule|appeal|close|resolve|next <jobId>"
+	projectDutyUsage       = "usage: dispat marketplace duty"
+	missingRewardText      = "--reward needs a positive amount with its unit, for example '10 S'"
 	// The turnout the chain records: it says nothing of tickets that won and were never claimed.
 	turnoutMeaning = "seats that revealed a vote among seats seated in the latest juries; how many winning tickets were never claimed is not recorded and is assumed"
 )
@@ -61,7 +66,7 @@ var defaultBondedReward = new(big.Int).Mul(big.NewInt(2), big.NewInt(1e18))
 
 func isBondedGroup(command, group string) bool {
 	switch group {
-	case bondedPoolGroup, bondedCaseGroup:
+	case bondedPoolGroup, bondedCaseGroup, bondedVerifyGroup:
 		return true
 	case bondedStakeGroup:
 		return true
@@ -88,12 +93,14 @@ func bondedUsage(command, group string, words []string) (string, bool) {
 		ok := (action == stakeDeposit || action == stakeRequest) && rest == 1 || (action == stakeWithdraw || action == bondedStatus) && rest <= 1
 		return minerStakeUsage, ok
 	case bondedJurorGroup:
-		ok := action == jurorBond && rest == 1 || (action == jurorUnbond || action == bondedStatus) && rest == 0
+		ok := action == jurorBond && rest == 1 || (action == jurorUnbond || action == jurorRelease || action == bondedStatus) && rest == 0
 		return minerJurorUsage, ok
 	case bondedPoolGroup:
 		return fmt.Sprintf(poolUsage, command), len(words) <= 1
 	case bondedDutyGroup:
 		return projectDutyUsage, len(words) == 0
+	case bondedVerifyGroup:
+		return fmt.Sprintf(verifyUsage, command), len(words) == 0
 	}
 	usage := projectCaseUsage
 	if command == sonicMinerCommand {
@@ -144,6 +151,8 @@ func runBonded(ctx context.Context, inv sonicInvocation, cfg *config.File, proje
 		return runJuror(ctx, desk, words, inv.reward, log)
 	case bondedPoolGroup:
 		return runPool(ctx, desk, poolRequest{command: command, words: words, reward: inv.reward}, cfg, project, log)
+	case bondedVerifyGroup:
+		return runVerify(ctx, desk, log)
 	}
 	return runCase(ctx, desk, words, log)
 }
@@ -206,9 +215,13 @@ func runStake(ctx context.Context, desk *mining.Desk, words []string, log zerolo
 	}
 	event := log.Info().Str("wallet", status.Address).Str("free", sonic.FormatAmount(status.FreeWei)).Str("locked", sonic.FormatAmount(status.LockedWei)).
 		Str("unbonding", sonic.FormatAmount(status.UnbondingWei)).Str("credits", sonic.FormatAmount(status.CreditWei)).Str("jurorBond", sonic.FormatAmount(status.JurorBondWei)).
-		Str("seatLocked", sonic.FormatAmount(status.SeatLockedWei)).Str("unbondingDelay", (time.Duration(status.UnbondingSeconds) * time.Second).String())
+		Str("seatLocked", sonic.FormatAmount(status.SeatLockedWei)).Str("unbondingDelay", (time.Duration(status.UnbondingSeconds)*time.Second).String()).
+		Str("releasingBond", sonic.FormatAmount(status.ReleasingWei))
 	if status.UnbondingWei.Sign() > 0 {
 		event = event.Time("unbondsAt", time.Unix(int64(status.UnbondingAt), 0).UTC())
+	}
+	if status.ReleasingWei.Sign() > 0 {
+		event = event.Time("releaseAt", time.Unix(int64(status.ReleaseAt), 0).UTC())
 	}
 	event.Msg("Sonic stake")
 	return nil
@@ -232,10 +245,19 @@ func runJuror(ctx context.Context, desk *mining.Desk, words []string, reward str
 			return err
 		}
 		hash, err := desk.SetJurorBond(ctx, amount)
-		return logSent(log.With().Str("bond", sonic.FormatAmount(amount)).Logger(), hash, err, "juror bond set: cases of jobs created from the next block count it")
+		if err := logSent(log.With().Str("bond", sonic.FormatAmount(amount)).Logger(), hash, err, "juror bond set: cases of jobs created from the next block count it"); err != nil {
+			return err
+		}
+		return logRelease(ctx, desk, log)
 	case jurorUnbond:
 		hash, err := desk.Unbond(ctx)
-		return logSent(log, hash, err, "juror bond returned to free stake")
+		if err := logSent(log, hash, err, "juror bond cut to zero: new jobs no longer count it"); err != nil {
+			return err
+		}
+		return logRelease(ctx, desk, log)
+	case jurorRelease:
+		hash, err := desk.ReleaseJurorBond(ctx)
+		return logSent(log, hash, err, "released juror bond returned to free stake")
 	}
 	gross, err := bondedReward(reward, "")
 	if err != nil {
@@ -251,9 +273,48 @@ func runJuror(ctx context.Context, desk *mining.Desk, words []string, reward str
 		log.Info().Str("job", current.JobID).Str("phase", mining.PhaseName(current.Phase)).Uint8("round", current.Round).Int("seats", current.Seats).
 			Bool("voteJournaled", current.HasVote).Str("seatLock", sonic.FormatAmount(current.SeatLockWei)).Msg("open jury case")
 	}
+	if report.Stake.ReleasingWei.Sign() > 0 {
+		log.Info().Str("releasingBond", sonic.FormatAmount(report.Stake.ReleasingWei)).Time("releaseAt", time.Unix(int64(report.Stake.ReleaseAt), 0).UTC()).
+			Msg("juror bond releasing: seats of jobs created before the cut can still lock it")
+	}
 	log.Info().Str("reward", sonic.FormatAmount(gross)).Str("jurorBond", sonic.FormatAmount(report.Stake.JurorBondWei)).Str("seatLock", sonic.FormatAmount(report.SeatLockWei)).
 		Uint64("tickets", report.Tickets).Str("seatLocked", sonic.FormatAmount(report.Stake.SeatLockedWei)).Int("openCases", len(report.Cases)).Int("seatsHeld", held).
 		Uint64("scannedBlocks", report.ScannedBlocks).Int("seatsVoted", report.Voted).Int("seatsSeated", report.Seats).Str("turnout", turnoutMeaning).Msg("juror position")
+	return nil
+}
+
+// logRelease tells a juror whose bond was cut when the cut can be released.
+func logRelease(ctx context.Context, desk *mining.Desk, log zerolog.Logger) error {
+	status, err := desk.StakeStatus(ctx, "")
+	if err != nil {
+		return err
+	}
+	if status.ReleasingWei.Sign() > 0 {
+		log.Info().Str("releasingBond", sonic.FormatAmount(status.ReleasingWei)).Time("releaseAt", time.Unix(int64(status.ReleaseAt), 0).UTC()).
+			Msg("juror bond releasing: seats of jobs created before the cut can still lock it; dispat miner juror release returns it after releaseAt")
+	}
+	return nil
+}
+
+// runVerify prints each deployment check and exits non-zero when one fails.
+func runVerify(ctx context.Context, desk *mining.Desk, log zerolog.Logger) error {
+	checks, err := desk.VerifyDeployment(ctx)
+	if err != nil {
+		return err
+	}
+	failed := 0
+	for _, check := range checks {
+		event := log.Info()
+		if !check.IsPassed {
+			failed++
+			event = log.Error()
+		}
+		event.Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", check.IsPassed).Msg("deployment check")
+	}
+	if failed > 0 {
+		return fmt.Errorf(deploymentFailedFormat, failed)
+	}
+	log.Info().Int("checks", len(checks)).Msg("the bonded market's deployment matches this build")
 	return nil
 }
 

@@ -520,8 +520,11 @@ func validateTrustMode(c *public.MarketplaceConfig) error {
 		if v := c.Verification; v == nil || v.RequiredMatches < 2 || v.MaximumMiners != v.RequiredMatches {
 			return errors.New(bondedQuorumError)
 		}
-		_, err := mining.ParseBonded(c.Bonded)
-		return err
+		bonded, err := mining.ParseBonded(c.Bonded)
+		if err != nil {
+			return err
+		}
+		return mining.CheckTrioStake(c.Verification.RequiredMatches, bonded.StakeMultiple)
 	}
 	if !c.Enabled || c.Visibility != visibilityPublic || c.Rewards == nil || c.Rewards.PerTask == "" {
 		return nil

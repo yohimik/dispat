@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
@@ -131,3 +133,35 @@ func (c *Client) settlementLink(ctx context.Context) (DeploymentCheck, error) {
 
 // Marketplace is the configured marketplace address.
 func (c *Client) Marketplace() string { return c.market.Hex() }
+
+const (
+	deploymentRecordPrefix = "deployment-"
+	// Values: the marketplace, the failed checks.
+	deploymentFailedFormat = "the bonded market at %s fails its deployment check (%s): dispat marketplace verify-deployment lists each check; stake and bonded jobs are refused on it"
+)
+
+// CheckDeployment refuses a deployment that fails VerifyDeployment. The wiring and the code it reads cannot
+// change once deployed, so a passed check is journaled per marketplace address and not read again.
+func (c *Client) CheckDeployment(ctx context.Context) error {
+	path, err := c.journalPath(deploymentRecordPrefix + c.chainID.String() + "-" + c.market.Hex())
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	checks, err := c.VerifyDeployment(ctx)
+	if err != nil {
+		return err
+	}
+	var failed []string
+	for _, check := range checks {
+		if !check.IsPassed {
+			failed = append(failed, check.Name)
+		}
+	}
+	if len(failed) > 0 {
+		return fmt.Errorf(deploymentFailedFormat, c.market.Hex(), strings.Join(failed, ", "))
+	}
+	return writeRecord(path, checks)
+}

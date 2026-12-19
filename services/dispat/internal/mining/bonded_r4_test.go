@@ -1,0 +1,104 @@
+//go:build !tinygo && !windows
+
+package mining
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
+)
+
+func TestTheSeedStepFollowsTheDeadlineAndTheHashHorizon(t *testing.T) {
+	r := sonic.JuryRound{DrawBlock: 100, SeedDeadline: 5000}
+	for _, c := range []struct {
+		head, now uint64
+		want      string
+	}{
+		{100, 10, nothingDueStep}, {101, 10, seedDrawStep}, {355, 10, seedDrawStep}, {356, 10, seedRescheduleStep}, {90, 5000, seedLapseStep},
+	} {
+		require.Equal(t, c.want, seedStep(c.head, c.now, r), "head %d at %d", c.head, c.now)
+	}
+}
+
+func TestAThreeMinerQuorumNeedsAStakeMultipleOfFive(t *testing.T) {
+	require.ErrorContains(t, CheckTrioStake(3, 4), "at least 5 for a three-miner quorum")
+	require.NoError(t, CheckTrioStake(3, 5))
+	require.NoError(t, CheckTrioStake(2, 3))
+}
+
+func TestAPoolBelowTheChainsGateIsRefusedByName(t *testing.T) {
+	report := PoolReport{SeatLockWei: sonictest.Wei(1), IsNew: true, GateSeats: 15, Tickets: 100, Largest: 5}
+	require.ErrorContains(t, report.Check(true), "ShallowPool", "the override never relaxes the chain's own gate")
+	report.GateSeats = 16
+	require.NoError(t, report.Check(false))
+	report.IsNew = false
+	report.GateSeats = 0
+	require.NoError(t, report.Check(false), "a created job already passed the gate")
+	require.True(t, report.IsAppealSeatable())
+	report.Largest, report.Tickets = 90, 100
+	require.False(t, report.IsAppealSeatable(), "ten tickets outside the largest wallet cannot seat an appeal of 11")
+}
+
+func TestAJobPostedOnAShallowPoolIsRefusedBeforeTheChainWouldRevert(t *testing.T) {
+	f := newBondedFake(t)
+	client, _ := f.projectDesk("CLIENT", "50 S")
+	_, juror := f.minerDesk("JUROR")
+	f.node.Bond(juror, sonictest.Wei(15))
+	var logs bytes.Buffer
+	err := client.market.checkPool(t.Context(), sonictest.Wei(2), 0, true, zerolog.New(&logs))
+	require.ErrorContains(t, err, "ShallowPool", "15 S of bond is 13 locks of 1.1 S: the chain's gate needs 16 outside the client")
+}
+
+// TestAJurorDrawsTheSeedOfACaseItHoldsTicketsFor: a juror records the seed of every case its bond buys a ticket
+// in, seated or not, and leaves a case its bond does not reach.
+func TestAJurorDrawsTheSeedOfACaseItHoldsTicketsFor(t *testing.T) {
+	f := newBondedFake(t)
+	market, juror := f.minerMarket("JUROR", true)
+	poor, poorAddress := f.minerMarket("POOR", true)
+	f.node.Bond(juror, sonictest.Wei(6))
+	f.node.Bond(poorAddress, sonictest.Wei(1))
+	id := common.HexToHash("0x11")
+	disputedJob(t, f, id, common.HexToAddress("0xc1"), common.HexToAddress("0x01"), common.HexToAddress("0x02"))
+	f.node.Mine(6)
+	newDuty(poor, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop()).serveJury(t.Context())
+	require.Zero(t, countSent(f.node, "jury.draw", poorAddress), "1 S of bond buys no ticket at a 1.1 S lock")
+	require.NoError(t, newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop()).serveJury(t.Context()))
+	require.Equal(t, 1, countSent(f.node, "jury.draw", juror))
+	current, _ := f.node.Case(id)
+	require.Equal(t, sonictest.PhaseClaiming, current.Phase)
+}
+
+func TestAMinerLoopLapsesASeedNobodyDrewForADay(t *testing.T) {
+	f := newBondedFake(t)
+	market, miner := f.minerMarket("MINER", false)
+	id := common.HexToHash("0x12")
+	disputedJob(t, f, id, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
+	require.NoError(t, market.RememberBonded(id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+	f.node.Mine(300)
+	newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.Nop()).sweep(t.Context())
+	r, err := market.client.JuryRound(t.Context(), id, 0)
+	require.NoError(t, err)
+	require.Equal(t, uint16(1), r.Reschedules, "a seed block past the hash horizon is rescheduled by the miner's loop")
+	f.node.Rewind(86400)
+	newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.Nop()).sweep(t.Context())
+	current, _ := f.node.Case(id)
+	require.Equal(t, sonictest.PhaseFinal, current.Phase, "the lapse ends the case: the paid digest stands")
+	require.Equal(t, [32]byte(common.HexToHash("0xbad")), current.Verdict)
+}
+
+func TestTheBondedEstimateQuotesTheGrossedUpSilentCharge(t *testing.T) {
+	quote, err := sonic.EstimateBonded(sonictest.Wei(10), 2, 3)
+	require.NoError(t, err)
+	require.Equal(t, []string{"10.725 S", "8.775 S"}, []string{sonic.FormatAmount(quote.LockWei[0]), sonic.FormatAmount(quote.LockWei[1])})
+	require.Equal(t, []string{"5 S", "6 S"}, []string{sonic.FormatAmount(quote.SilentChargeWei[0]), sonic.FormatAmount(quote.SilentChargeWei[1])},
+		"one 0.5 S fee plus the other rank's share grossed up by the 35 % commission")
+	trio, err := sonic.EstimateBonded(sonictest.Wei(10), 3, 5)
+	require.NoError(t, err)
+	require.Equal(t, "8 S", sonic.FormatAmount(trio.SilentChargeWei[2]), "a fee and 4.875 S grossed up to 7.5 S, under the 8.125 S lock")
+}

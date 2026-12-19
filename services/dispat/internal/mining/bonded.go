@@ -32,6 +32,9 @@ const (
 	bondedDisclosureWindow      = 15 * time.Minute
 	defaultChallengeProbability = 0.2
 	stakeMultipleError          = "bonded.stakeMultiple must be between 3 and 19"
+	trioStakeMultipleError      = "bonded.stakeMultiple must be at least 5 for a three-miner quorum (verification.requiredMatches 3): a lower lock cannot pay a silent committer's charge"
+	trioMatches                 = 3
+	minimumTrioStakeMultiple    = 5
 	challengeWindowError        = "bonded.challengeWindow must be between 1h and 72h"
 	// An announced location carries the offer itself, so a juror needs nothing the client could withhold
 	// except the project's public sources.
@@ -115,6 +118,14 @@ func ParseBonded(cfg *models.BondedConfig) (Bonded, error) {
 		return b, fmt.Errorf(challengeProbabilityFormat, floor)
 	}
 	return b, nil
+}
+
+// CheckTrioStake refuses a three-miner bonded quorum below DispatMarketplace.MINIMUM_TRIO_STAKE_MULTIPLE.
+func CheckTrioStake(matches, stakeMultiple int) error {
+	if matches == trioMatches && stakeMultiple < minimumTrioStakeMultiple {
+		return errors.New(trioStakeMultipleError)
+	}
+	return nil
 }
 
 // bondedChainx is what the bonded open market adds to Chainx.

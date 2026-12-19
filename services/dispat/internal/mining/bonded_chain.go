@@ -26,6 +26,17 @@ const (
 	invalidOfferError      = "announced bonded offer does not hash to the job's recipe"
 	// A pool check asks for this many dependable seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
+	// poolGateSeats is DispatJury.POOL_SEATS: the seat locks of bond outside its client a bonded job needs to be
+	// created at all.
+	poolGateSeats = 16
+	// Values: the seat locks outside the client, the seat lock.
+	poolGateFormat    = "the chain refuses this bonded job (ShallowPool): its jurors' bond outside the client holds %d seat locks of %s before this block and DispatJury.admit needs 16"
+	appealPoolWarning = "one wallet holds so much of the juror pool that an appeal jury of 11 could not be seated from the others: an appeal would end unseated"
+	// blockhashHorizonBlocks is how far back the EVM serves a block hash: a later draw reschedules the seed.
+	blockhashHorizonBlocks = 256
+	seedDrawStep           = "draw"
+	seedRescheduleStep     = "reschedule"
+	seedLapseStep          = "lapse"
 	// Values: the reserve, the bonded jobs it covers, the wallet balance.
 	appealReserveFormat = "a bonded miner keeps an appeal bond per open bonded job in its wallet, %s for %d jobs with this one; it holds %s"
 	// Below this many tickets no override offers or accepts a bonded job.
@@ -171,6 +182,20 @@ func (market *marketplace) Advance(ctx context.Context, id string) (string, erro
 	return "", nil
 }
 
+// seedStep names what DispatJury.draw does now: past the round's seed deadline it lapses the round, past the
+// hash horizon it reschedules the seed block, after the seed block it records the seed; before, nothing is due.
+func seedStep(head, now uint64, r sonic.JuryRound) string {
+	switch {
+	case now >= r.SeedDeadline:
+		return seedLapseStep
+	case head <= r.DrawBlock:
+		return nothingDueStep
+	case head >= r.DrawBlock+blockhashHorizonBlocks:
+		return seedRescheduleStep
+	}
+	return seedDrawStep
+}
+
 func (market *marketplace) advanceCase(ctx context.Context, hash common.Hash, now uint64) (string, error) {
 	current, err := market.client.Case(ctx, hash)
 	if err != nil {
@@ -183,11 +208,15 @@ func (market *marketplace) advanceCase(ctx context.Context, hash common.Hash, no
 	switch sonic.CasePhase(current.Phase) {
 	case sonic.CaseSeeding:
 		head, err := market.client.Head(ctx)
-		if err != nil || head <= r.DrawBlock {
+		if err != nil {
 			return "", err
 		}
+		step := seedStep(head, now, r)
+		if step == nothingDueStep {
+			return step, nil
+		}
 		_, err = market.client.Draw(ctx, hash)
-		return "draw", err
+		return step, err
 	case sonic.CaseClaiming:
 		if now < r.ClaimEnd {
 			return "", nil
@@ -257,6 +286,10 @@ type PoolReport struct {
 	// to claim. Largest is the largest wallet's snapshot.
 	Tickets, Other, Largest uint64
 	Wallets                 int
+	// GateSeats is DispatJury.admit's measure: seat locks of all bond before FrozenBlock outside the client's.
+	// IsNew marks a job not yet created, which the chain refuses below poolGateSeats (ShallowPool).
+	GateSeats uint64
+	IsNew     bool
 	// Seats and Voted sum the latest seated jury rounds: seats that revealed a vote among seats seated. Tickets that
 	// won and were never claimed are not recorded on chain.
 	Seats, Voted int
@@ -278,8 +311,18 @@ func (p PoolReport) IsTurnedOut() bool {
 	return p.Seats == 0 || p.Voted*turnoutDenominator >= p.Seats*turnoutNumerator
 }
 
-// Check refuses a pool that is not deep; allowShallow lowers only the ticket count, to hardPoolTickets.
+// IsAppealSeatable reports whether the bond outside the largest wallet seats an appeal jury: first-round jurors
+// cannot sit on the appeal, so a wallet holding the rest of the pool could keep it unseated.
+func (p PoolReport) IsAppealSeatable() bool {
+	return p.Tickets+p.Other-p.Largest >= appealSize
+}
+
+// Check refuses a new job the chain's pool gate would refuse, then a pool that is not deep; allowShallow lowers
+// only the ticket count, to hardPoolTickets.
 func (p PoolReport) Check(allowShallow bool) error {
+	if p.IsNew && p.GateSeats < poolGateSeats {
+		return fmt.Errorf(poolGateFormat, p.GateSeats, sonic.FormatAmount(p.SeatLockWei))
+	}
 	if p.IsDeep() || allowShallow && p.Tickets >= hardPoolTickets && p.isFair() {
 		return nil
 	}
@@ -301,9 +344,9 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 	if err != nil {
 		return PoolReport{}, err
 	}
-	report := PoolReport{SeatLockWei: seatLock(gross), FrozenBlock: created}
+	report := PoolReport{SeatLockWei: seatLock(gross), FrozenBlock: created, IsNew: created == 0 || created > head}
 	frozenTime := unixNow()
-	if created == 0 || created > head {
+	if report.IsNew {
 		report.FrozenBlock = head + 1
 	} else if frozenTime, err = client.BlockTime(ctx, created); err != nil {
 		return PoolReport{}, err
@@ -323,6 +366,12 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 		if err != nil {
 			return PoolReport{}, err
 		}
+		if !report.IsNew {
+			// A cut after the job's creation stays lockable by its seats until the job has ended.
+			if live, err = client.LockableBond(ctx, wallet); err != nil {
+				return PoolReport{}, err
+			}
+		}
 		dependable := minimum(snapshot, aged, live)
 		all, held := new(big.Int).Div(snapshot, report.SeatLockWei), new(big.Int).Div(dependable, report.SeatLockWei)
 		if !all.IsUint64() || all.Sign() == 0 {
@@ -333,6 +382,9 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 		report.Other += all.Uint64() - held.Uint64()
 		report.Largest = max(report.Largest, all.Uint64())
 	}
+	if report.GateSeats, err = market.gateSeats(ctx, report, parties); err != nil {
+		return PoolReport{}, err
+	}
 	turnout, err := client.Turnout(ctx)
 	if err != nil {
 		return PoolReport{}, err
@@ -341,6 +393,27 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 		report.Seats, report.Voted = report.Seats+round.Seats, report.Voted+round.Voted
 	}
 	return report, nil
+}
+
+// gateSeats is what DispatJury.admit measures: all bond before the frozen block less the client's (the first
+// party), in seat locks.
+func (market *marketplace) gateSeats(ctx context.Context, report PoolReport, parties []string) (uint64, error) {
+	outside, err := market.client.TotalBondedBefore(ctx, report.FrozenBlock)
+	if err != nil {
+		return 0, err
+	}
+	if len(parties) > 0 {
+		own, err := market.client.BondBefore(ctx, parties[0], report.FrozenBlock)
+		if err != nil {
+			return 0, err
+		}
+		outside.Sub(outside, own)
+	}
+	seats := outside.Div(outside, report.SeatLockWei)
+	if !seats.IsUint64() {
+		return 0, nil
+	}
+	return seats.Uint64(), nil
 }
 
 func minimum(values ...*big.Int) *big.Int {
@@ -362,6 +435,9 @@ func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, create
 	}
 	if err := report.Check(allowShallow); err != nil {
 		return err
+	}
+	if !report.IsAppealSeatable() {
+		log.Warn().Uint64("largestWallet", report.Largest).Uint64("tickets", report.Tickets+report.Other).Msg(appealPoolWarning)
 	}
 	if !report.IsDeep() {
 		log.Warn().Err(report.Check(false)).Msg("bonded job on a shallow juror pool: an unseated jury upholds the paid digest and a small cartel holds many seats")

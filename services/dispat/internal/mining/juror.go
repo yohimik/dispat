@@ -333,7 +333,13 @@ func (d *duty) serveJury(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		for _, round := range seeded {
+		// A ticket holder records the seed of every case it could sit on, seated or not: a seed nobody draws
+		// within a day lapses the round.
+		opened, err := client.OpenedCases(ctx, from, head)
+		if err != nil {
+			return err
+		}
+		for _, round := range append(seeded, opened...) {
 			d.cases[round.JobID] = true
 		}
 		state.Next = head + 1
@@ -411,6 +417,14 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	now := uint64(time.Now().Unix())
 	ctx = d.market.budget(ctx, job)
 	phase := sonic.CasePhase(current.Phase)
+	if phase == sonic.CaseSeeding {
+		isHolder, err := d.holdsTicket(ctx, wallet, current)
+		if err != nil || !isHolder {
+			return !isHolder && !hasVote, err
+		}
+		d.advance(ctx, hex, log)
+		return false, nil
+	}
 	if phase == sonic.CaseClaiming && now < r.ClaimEnd && d.claimed[id] != current.Round+1 {
 		lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
 		seats := jurySize
@@ -461,6 +475,24 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	d.advance(ctx, hex, log)
 	// Past its claims, a round where this juror holds no seat and has no vote to reveal is no longer its duty.
 	return phase >= sonic.CaseVoting && !isSeated && !hasVote, nil
+}
+
+// holdsTicket reports whether the wallet's bond buys a ticket in the case's round: its bond before the job was
+// created, at most what it can still lock, covers a seat lock, and it did not sit in the first round of an appeal.
+func (d *duty) holdsTicket(ctx context.Context, wallet string, current sonic.Case) (bool, error) {
+	client := d.market.client
+	before, err := client.BondBefore(ctx, wallet, current.CreatedBlock)
+	if err != nil {
+		return false, err
+	}
+	lockable, err := client.LockableBond(ctx, wallet)
+	if err != nil {
+		return false, err
+	}
+	if minimum(before, lockable).Cmp(new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))) < 0 {
+		return false, nil
+	}
+	return true, nil
 }
 
 // verdict re-executes the announced offer. When no announced offer hashes to the recipe, or the run keeps failing

@@ -81,3 +81,49 @@ func MinimumShare(gross *big.Int, winners int) (*big.Int, error) {
 		return pool, nil
 	}
 }
+
+// BondedQuote is what each rank of a bonded quorum locks, and what it pays when it alone stays silent after the
+// others disclosed: one juror fee plus the disclosers' shares grossed up by the commission, at most its lock.
+type BondedQuote struct {
+	LockWei, SilentChargeWei []*big.Int
+}
+
+const (
+	jurorFeePercentNumerator = 5
+	minimumJurorFeeWei       = 1e17
+	netPercent               = totalPercent - platformCommissionPercent
+)
+
+// rankShareWei is DispatMarketplace.rankShare: the net reward's share of a rank, in its rounding.
+func rankShareWei(gross *big.Int, matching, rank int) *big.Int {
+	basis := map[int][]int64{2: {5500, 4500}, 3: {4000, 3500, 2500}}[matching][rank]
+	net := new(big.Int).Div(new(big.Int).Mul(gross, big.NewInt(netPercent*100)), big.NewInt(totalPercent*100))
+	return net.Div(net.Mul(net, big.NewInt(basis)), big.NewInt(totalPercent*100))
+}
+
+// EstimateBonded quotes the locks and the silent charges of a bonded quorum of two or three.
+func EstimateBonded(gross *big.Int, matching, stakeMultiple int) (BondedQuote, error) {
+	if matching < 2 || matching > 3 || gross == nil || gross.Sign() <= 0 {
+		return BondedQuote{}, errors.New("Sonic bonded estimate requires two or three matching miners and a positive reward")
+	}
+	fee := percent(gross, jurorFeePercentNumerator)
+	if fee.Cmp(big.NewInt(minimumJurorFeeWei)) < 0 {
+		fee = big.NewInt(minimumJurorFeeWei)
+	}
+	var quote BondedQuote
+	for rank := range matching {
+		lock := new(big.Int).Mul(rankShareWei(gross, matching, rank), big.NewInt(int64(stakeMultiple)))
+		owed := new(big.Int)
+		for other := range matching {
+			if other != rank {
+				owed.Add(owed, rankShareWei(gross, matching, other))
+			}
+		}
+		charge := owed.Div(owed.Mul(owed, big.NewInt(totalPercent)), big.NewInt(netPercent)).Add(owed, fee)
+		if charge.Cmp(lock) > 0 {
+			charge.Set(lock)
+		}
+		quote.LockWei, quote.SilentChargeWei = append(quote.LockWei, lock), append(quote.SilentChargeWei, charge)
+	}
+	return quote, nil
+}

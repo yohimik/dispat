@@ -354,6 +354,9 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		if t.Matches < 2 || t.MaximumMiners != t.Matches {
 			return t, errors.New(bondedQuorumError)
 		}
+		if err := CheckTrioStake(t.Matches, bonded.StakeMultiple); err != nil {
+			return t, err
+		}
 		t.IsBonded, t.StakeMultiple, t.MinimumReputation = true, bonded.StakeMultiple, 0
 		t.ChallengeWindowSeconds = int(bonded.ChallengeWindow / time.Second)
 		t.DisclosureWindowSeconds = int(bondedDisclosureWindow / time.Second)

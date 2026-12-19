@@ -69,6 +69,10 @@ func TestPaidWorkStaysOnPinnedMinersOrBondedJobs(t *testing.T) {
 	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "private", Verification: quorum, MinerKeys: map[string]string{"trusted": key}}), bondedVisibilityError)
 	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public", Verification: &public.Verification{RequiredMatches: 2, MaximumMiners: 3}}), bondedQuorumError)
 	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public"}), bondedQuorumError)
+	trio := &public.Verification{RequiredMatches: 3, MaximumMiners: 3}
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public", Verification: trio, Bonded: &public.BondedConfig{StakeMultiple: 4}}),
+		"at least 5 for a three-miner quorum")
+	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public", Verification: trio, Bonded: &public.BondedConfig{StakeMultiple: 5}}))
 	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{Visibility: "public", Bonded: &public.BondedConfig{}}), bondedWithoutOpenMarketError)
 	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public", Verification: quorum, Bonded: &public.BondedConfig{ChallengeProbability: "0.05"}}), "challengeProbability")
 	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, OpenMarket: true, Visibility: "public", Verification: quorum, Rewards: paid}))
