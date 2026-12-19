@@ -42,7 +42,10 @@ contract MarketplaceTest {
             0,
             2,
             3,
-            REWARD
+            REWARD,
+            false,
+            0,
+            0
         );
     }
 

@@ -66,9 +66,13 @@ abstract contract DispatVerification {
 
         assignment.phase = Phase.Committed;
         assignment.commitment = commitment;
+        lockForCommitment(jobId, msg.sender, round.commitmentOrder.length);
         round.commitmentOrder.push(msg.sender);
         emit ResultCommitted(jobId, msg.sender, commitment);
     }
+
+    /// @dev A bonded job locks the committing miner's stake for the share its rank can earn.
+    function lockForCommitment(bytes32 jobId, address miner, uint256 rank) internal virtual;
 
     function closeAdmission(bytes32 jobId) internal {
         Round storage round = rounds[jobId];

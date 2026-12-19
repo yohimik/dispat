@@ -30,6 +30,8 @@ contract DispatEscrow {
     mapping(bytes32 => Pool) public pools;
     mapping(bytes32 => mapping(address => uint256)) public contributions;
     mapping(bytes32 => uint256) public commissionRemainder;
+    /// @dev Sum of the contributions still held per job; refunds are pro rata to it after a partial settlement.
+    mapping(bytes32 => uint256) public contributed;
     mapping(address => uint256) public credits;
     uint256 public totalEscrowed;
     uint256 public totalCredits;
@@ -91,6 +93,7 @@ contract DispatEscrow {
     function deposit(bytes32 jobId, address sponsor, uint256 amount) private {
         pools[jobId].balance += amount;
         contributions[jobId][sponsor] += amount;
+        contributed[jobId] += amount;
         totalEscrowed += amount;
         emit Funded(jobId, sponsor, amount);
     }
@@ -119,10 +122,14 @@ contract DispatEscrow {
     }
 
     function returnContribution(bytes32 jobId, address sponsor) private {
-        uint256 amount = contributions[jobId][sponsor];
-        if (amount == 0) revert NoCredit();
+        uint256 contribution = contributions[jobId][sponsor];
+        if (contribution == 0) revert NoCredit();
+        Pool storage pool = pools[jobId];
+        // Equal to the contribution unless a partial settlement paid part of the pool; the last sponsor gets the rest.
+        uint256 amount = contribution * pool.balance / contributed[jobId];
         delete contributions[jobId][sponsor];
-        pools[jobId].balance -= amount;
+        contributed[jobId] -= contribution;
+        pool.balance -= amount;
         totalEscrowed -= amount;
         credit(sponsor, amount);
         emit Refunded(jobId, sponsor, amount);
@@ -130,15 +137,21 @@ contract DispatEscrow {
 
     /// @notice Accepts one to three distinct matching miners in commitment order.
     function settle(bytes32 jobId, address[] calldata ranked) external onlyMarketplace {
-        if (!isFunded(jobId)) revert InvalidJob();
+        settleShares(jobId, ranked, ranked.length);
+    }
+
+    /// @notice Pays `ranked` the first rank shares of a `slots`-way split; the unfilled shares return to the
+    /// sponsors pro rata. The commission is charged on the whole pool, as for a complete settlement.
+    function settleShares(bytes32 jobId, address[] calldata ranked, uint256 slots) public onlyMarketplace {
         validateRanking(ranked);
+        if (!isFunded(jobId) || slots < ranked.length || slots > TRIO_COUNT) revert InvalidJob();
         Pool storage pool = pools[jobId];
         uint256 amount = pool.balance;
-        pool.state = State.Settled;
-        pool.balance = 0;
-        totalEscrowed -= amount;
         uint256 commission = chargeCommission(pool.group, amount);
-        award(jobId, ranked, amount - commission);
+        uint256 unfilled = award(jobId, ranked, amount - commission, slots);
+        pool.balance = unfilled;
+        pool.state = unfilled == 0 ? State.Settled : State.Cancelled;
+        totalEscrowed -= amount - unfilled;
         emit Settled(jobId, amount, commission);
     }
 
@@ -160,17 +173,24 @@ contract DispatEscrow {
         credit(treasury, commission);
     }
 
-    function award(bytes32 jobId, address[] calldata ranked, uint256 net) private {
+    function award(bytes32 jobId, address[] calldata ranked, uint256 net, uint256 slots)
+        private
+        returns (uint256 unfilled)
+    {
         uint256 second;
         uint256 third;
-        if (ranked.length == PAIR_COUNT) {
+        if (slots == PAIR_COUNT) {
             second = share(net, PAIR_SECOND_BPS);
-        } else if (ranked.length == TRIO_COUNT) {
+        } else if (slots == TRIO_COUNT) {
             second = share(net, TRIO_SECOND_BPS);
             third = share(net, TRIO_THIRD_BPS);
         }
         uint256[3] memory amounts = [net - second - third, second, third];
-        for (uint256 i; i < ranked.length; ++i) {
+        for (uint256 i; i < slots; ++i) {
+            if (i >= ranked.length) {
+                unfilled += amounts[i];
+                continue;
+            }
             credit(ranked[i], amounts[i]);
             emit Awarded(jobId, ranked[i], i + 1, amounts[i]);
         }
