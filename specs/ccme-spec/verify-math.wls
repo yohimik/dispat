@@ -1584,6 +1584,71 @@ requireTrue["prerelease trains: the table of section 11.4 holds, and a breaking 
 requireTrue["prerelease trains: a target taken from the baseline, a counter carried over, a train holding its core, and members versioned alone each break the check",
   !prereleaseTrainHolds[prereleaseTargetFromBaseline] && !prereleaseTrainHolds[prereleaseCounterContinues] &&
     !prereleaseTrainHolds[prereleaseTrainKeepsTarget] && !prereleaseTrainHolds[prereleaseMemberAlone]];
+(* SPEC.md sections 10.3, 10.5 and 13.4a: a cancel against a prerelease
+   train. A history of one package from its stable baseline S is a list of
+   {prereleaseUnit, bump}, {prereleaseCancel}, which discards every earlier
+   unit, and {prereleaseTag}, a prerelease cut there on rc. Rule
+   prereleaseSpec: a unit counts unless a cancel follows it with no tag
+   between the two, since a tag cut before the cancel published it (section
+   10.5) and one cut after was computed without it. Falsification
+   prereleaseCancelLapses, the literal reading of discharged(P, C) = C not
+   in Wfresh(P): a unit the latest tag contains counts whatever cancelled it
+   first. The checks: cutting a prerelease never changes which units count,
+   over every history of up to four events (so a tag never revives a
+   cancelled unit); a unit cancelled before rc.0 was cut leaves the next run
+   at rc.1 (#52a); a unit cut into rc.0 before a cancel still counts (#52);
+   and a breaking unit after the tag moves the train. Then the reading of
+   sections 12.5 and 12.6 for major zero, which the engine does not follow
+   (a listed deviation): with preserveMajorZero a breaking change mid-train
+   on 0.3.1-rc.2 from a stable 0.3.0 moves the train to 0.4.0-rc.0, and a
+   package with no stable release has target initialVersion 0.1.0 whatever
+   its bump, so its train does not move. *)
+prereleaseUnit = "unit";
+prereleaseCancel = "cancel";
+prereleaseTag = "tag";
+prereleaseCancelLapses = "cancelLapses";
+prereleaseCounts[history_, index_, rule_] := Module[
+  {cancels = Select[Range[index + 1, Length[history]], history[[#, 1]] === prereleaseCancel &],
+    tags = Select[Range[Length[history]], history[[#, 1]] === prereleaseTag &]},
+  Which[cancels === {}, True,
+    rule === prereleaseCancelLapses, tags =!= {} && index < Max[tags],
+    True, AnyTrue[tags, index < # < Min[cancels] &]]];
+prereleaseCounted[history_, rule_] := Max[Join[{prereleaseNone},
+  Table[If[history[[index, 1]] === prereleaseUnit && prereleaseCounts[history, index, rule], history[[index, 2]],
+    prereleaseNone], {index, Length[history]}]]];
+prereleaseHistoryNext[stable_, history_, rule_] := Module[{baseline = {stable, prereleaseStable, 0}},
+  Do[If[history[[index, 1]] === prereleaseTag,
+      baseline = prereleaseNext[stable, baseline, prereleaseRc, prereleaseCounted[Take[history, index], rule],
+        prereleaseSpec]],
+    {index, Length[history]}];
+  prereleaseNext[stable, baseline, prereleaseRc, prereleaseCounted[history, rule], prereleaseSpec]];
+prereleaseHistories = Flatten[Table[Tuples[{{prereleaseUnit, prereleasePatch}, {prereleaseUnit, prereleaseMinor},
+    {prereleaseUnit, prereleaseMajor}, {prereleaseCancel}, {prereleaseTag}}, length], {length, 0, 4}], 1];
+prereleaseCancelHolds[rule_] := Module[{s = {1, 2, 3}},
+  AllTrue[prereleaseHistories,
+      prereleaseCounted[Append[#, {prereleaseTag}], rule] === prereleaseCounted[#, rule] &] &&
+    prereleaseHistoryNext[s, {{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
+      {prereleaseUnit, prereleaseMinor}, {prereleaseTag}, {prereleaseUnit, prereleasePatch}}, rule] ===
+      {{1, 3, 0}, prereleaseRc, 1} &&
+    prereleaseHistoryNext[s, {{prereleaseUnit, prereleaseMajor}, {prereleaseTag}, {prereleaseCancel},
+      {prereleaseUnit, prereleasePatch}}, rule] === {{2, 0, 0}, prereleaseRc, 1} &&
+    prereleaseHistoryNext[s, {{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
+      {prereleaseUnit, prereleaseMinor}, {prereleaseTag}, {prereleaseUnit, prereleaseMajor}}, rule] ===
+      {{2, 0, 0}, prereleaseRc, 0}];
+requireTrue["prerelease trains and cancel: cutting a prerelease never revives a cancelled unit, a unit a prerelease published survives a later cancel, and a breaking unit after the tag still moves the train",
+  prereleaseCancelHolds[prereleaseSpec]];
+requireTrue["prerelease trains and cancel: a cancel that lapses once a later tag contains its unit breaks the check",
+  !prereleaseCancelHolds[prereleaseCancelLapses]];
+prereleaseZeroBump[core_, bump_] := prereleaseApplyBump[core,
+  If[core[[1]] == 0, Which[bump === prereleaseMajor, prereleaseMinor, bump === prereleaseMinor, prereleasePatch,
+    True, bump], bump]];
+requireTrue["prerelease trains at major zero, as sections 12.5 and 12.6 read: a breaking change moves a 0.y train from a stable baseline, and a package never released stable stays at initialVersion",
+  Module[{s = {0, 3, 0}, baseline = {{0, 3, 1}, prereleaseRc, 2}, initial = {0, 1, 0}},
+    prereleaseZeroBump[s, prereleaseMinor] === baseline[[1]] &&
+      If[prereleaseZeroBump[s, prereleaseMajor] === baseline[[1]], {baseline[[1]], prereleaseRc, baseline[[3]] + 1},
+        {prereleaseZeroBump[s, prereleaseMajor], prereleaseRc, 0}] === {{0, 4, 0}, prereleaseRc, 0} &&
+      Module[{target = initial, train = {initial, prereleaseRc, 0}},
+        {target, prereleaseRc, If[train[[1]] === target, train[[3]] + 1, 0]} === {{0, 1, 0}, prereleaseRc, 1}]]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)

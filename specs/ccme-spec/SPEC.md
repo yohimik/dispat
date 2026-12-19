@@ -1743,7 +1743,13 @@ nothing else. Anything that must be explained belongs in the body or in a `rever
 ### 10.3 Semantics
 
 > For each package `P` in the resolved scope-set of a `cancel` unit in commit `C`: every unit in the pending window of
-> `P` that is contained in a commit which is an **ancestor of `C`, or `C` itself**, is discarded for `P`.
+> `P` that is contained in a commit which is an **ancestor of `C`, or `C` itself**, and that `P` has not already
+> released (`discharged`, §13.4a), is discarded for `P`.
+
+A discarded unit stays discarded for as long as it is in `P`'s pending window. A prerelease of `P` cut after the cancel
+was computed without the unit and so did not release it, even though its tag contains the unit's commit: the cancel
+keeps its effect on every later run of the train and on the train's graduation (§10.5). Only a release that leaves the
+commit behind `P`'s stable baseline ends the question, because the commit then leaves the window.
 
 Consequences:
 
@@ -1787,10 +1793,15 @@ Corollaries:
 * If a package sits at `1.3.0-beta.4` and every pending unit is cancelled, the package stays at `1.3.0-beta.4` and is
   not re-released.
 * Cancelling does not graduate. To leave a prerelease line, use `release(pkg)%stable`.
-* Because the pending window is measured from the last **stable** tag (§13.3), a `cancel` also discards units that
-  contributed to already-published prerelease versions. Those prereleases remain published, but the eventual stable
-  version will be computed without the cancelled units, which is precisely the "restate the changeset from scratch"
-  behaviour. `W171` is emitted when a cancel discards units that were already reflected in a published prerelease.
+* The pending window is measured from the last **stable** tag (§13.3), so a `cancel`'s barrier can cover units that
+  already-published prereleases carry. Those units are released (§13.4a): the cancel does not discard them, they keep
+  counting toward the train's target (§11.4) and its eventual stable version, and a cancel that discards nothing else
+  reports `W170`. Discarding them would put the train's next version below the prereleases it already published
+  (`E195`) for work that is public and cannot be unshipped. To restate a train from scratch, graduate it or move it
+  with `Release-As` first.
+* A unit a `cancel` discarded **before** a prerelease was cut is not carried by that prerelease, although the
+  prerelease's tag contains both the unit's commit and the cancel. It stays discarded on every later run of the train
+  and at its graduation: cutting a prerelease never revives a cancelled unit (#52a).
 
 ### 10.6 Migration recipe
 
@@ -2241,7 +2252,12 @@ contribution has been **suppressed**. There are two suppressors (cancellation (�
 **window-scoped** in exactly the same way:
 
 ```
-discharged(P, C) =  C not in Wfresh(P)     # P has already released the work in C
+discharged(P, C) =  C not in W(P)                    # P has already released the work in C: on its stable
+                    or shippedOnTrain(P, C)           # line, or in a prerelease of its train
+
+shippedOnTrain(P, C) =  some prerelease tag of P's train sits on a commit t with C in reach(t),
+                        and no cancel commit X in reach(t) whose resolved scope contains P
+                        has C as an ancestor-or-self     # that prerelease was not cut with C cancelled
 
 sourcePackages(u) =
     { P in resolve(u) :  discharged(P, C)
@@ -2249,7 +2265,12 @@ sourcePackages(u) =
 ```
 
 `cancelledFor(C, X)` is true when `C` is an ancestor-or-self of some `cancel` commit whose resolved scope contains `X`
-(§10.3). `held(P)` is true when `P`'s effective `Release-As` directive is `none` (§13.6a).
+(§10.3). The prerelease tags of `P`'s train are those since its stable baseline, up to `baselineCommit(P)`. Without
+the cancel clause `shippedOnTrain` is `C in reach(baselineCommit(P))`, and `discharged` is `C not in Wfresh(P)`: every
+commit a prerelease tag contains counts as released. But a prerelease whose own commit already holds a cancel that
+discarded `C` for `P` was computed without `C`, and a later prerelease of the train contains that cancel as well:
+such a `C` stays undischarged, so the cancel goes on discarding it, on the bump axis as here, for as long as `C` stays in
+`W(P)` (§10.3, §10.5). `held(P)` is true when `P`'s effective `Release-As` directive is `none` (§13.6a).
 
 **Delivery.** On the bump axis a source's contribution is admitted for a target until the source has **delivered** it:
 
@@ -6711,7 +6732,8 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 49 | `cancel` and a `feat` in the *same* commit, cancel first | Ancestor-or-**self**; the `feat` is discarded, regardless of unit order. Same-commit units are all at the barrier. |
 | 50 | Two `cancel`s in unrelated branches, both merged         | Union of discarded sets.                                                                                            |
 | 51 | `cancel(*)` followed by a `feat`                         | Only the `feat` remains.                                                                                            |
-| 52 | `cancel` after prereleases were published                | Published tags stand; the eventual stable version ignores the cancelled units; `W171`.                              |
+| 52 | `cancel` after prereleases were published                | Published tags stand; the units they carry are released and still count; only units still pending are discarded (`W170` if there are none). |
+| 52a | `cancel` before a prerelease, the prerelease then cut     | The cancelled units stay discarded on every later run of the train and at its graduation; the tag does not revive them (§10.3). |
 | 53 | `cancel` with `!`                                        | `E170`.                                                                                                             |
 | 54 | `cancel` with `^minor` or `Channel:`                     | `E171`.                                                                                                             |
 | 55 | `cancel` with no scope in an empty commit                | Derived set empty → inert `W131`. Always write `cancel(*)`.                                                         |
@@ -7039,7 +7061,7 @@ non-suppressible set is therefore `W155`, `W156`, `W172`, `W193`, `W194`, `W202`
 | `W159` | Exact `Release-As` lower than the computed version, accepted under lenient mode (§8.6, `E156`).                                                                                                                                                                                                           |
 | `W160` | Conflicting propagated channels; newest won.                                                                                                                                                                                                                                                              |
 | `W170` | `cancel` had nothing to discard.                                                                                                                                                                                                                                                                          |
-| `W171` | `cancel` discarded units already reflected in a published prerelease.                                                                                                                                                                                                                                     |
+| `W171` | Not emitted: a `cancel` does not discard units a published prerelease carries (§10.5). The code stays reserved.                                                                                                                                                                                                                                     |
 | `W172` | A commit contains a `cancel` unit alongside a bump-producing unit with an overlapping scope; the latter is discarded by the ancestor-or-self rule (§10.3).                                                                                                                                                |
 | `W185` | Graduating a package already stable.                                                                                                                                                                                                                                                                      |
 | `W186` | Conflicting channels; newest won.                                                                                                                                                                                                                                                                         |

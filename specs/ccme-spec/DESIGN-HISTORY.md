@@ -1775,3 +1775,31 @@ package's folder holds no preparation back. Section 11.4's rule that a breaking 
 whole train, the counter reset, and every member of an engaged shared-version group with it, had no check; the
 WolframScript now pins the section's table, every train on `rc` at up to three stable baselines, and the group case,
 against four falsifications.
+
+## 2026-12-19: A cancel a prerelease was cut with outlives the prerelease's tag
+
+`contracts/sonic` released `0.1.0-rc.0` while a breaking unit in its window was cancelled for it; once that tag
+existed, the next plan counted the unit again and moved the train to `1.0.0-rc.0`, although nothing breaking had
+arrived. The engine followed section 13.4a: `discharged(P, C) = C not in Wfresh(P)` treats every commit a prerelease
+tag contains as work the package released, and a cancel cannot reach released work. That reads "released past C" as
+"released the work in C", which fails for a unit the prerelease was computed without. The definition now says that a
+prerelease of the train shipped `C` only where its tag contains `C` without containing a cancel that discards `C` for
+the package; section 10.3 says that a discarded unit stays discarded for as long as it is in the pending window, and
+#52a states the case. The engine asks the same question of every prerelease tag of the train, so a cancel between
+two prereleases still cannot retract what the first one published.
+
+The text was also inconsistent with itself on the other half. Section 10.5, #52 and `W171` let a cancel discard units
+a published prerelease carries, while sections 10.3, 13.4a and 13.5a, the engine and its documentation made such a
+cancel a no-op (`W170`), because discarding them puts the train's next version below the prereleases it already
+published (`E195`) for work that is public. Section 10.5 and #52 now follow the rest: a prerelease's units are
+released, the cancel discards only what is still pending, and `W171` is reserved and no longer emitted. On the
+repository's own `rc` branch only `sol`'s plan changes, from `1.0.0-rc.0` to `0.1.0-rc.1`.
+
+The WolframScript prerelease block gained the cancel against a train: over every history of up to four units, cancels
+and tags, cutting a prerelease never changes which units count; #52 and #52a; and a breaking unit after the tag still
+moves the train. The literal `Wfresh` reading fails it, and an independent replay agrees on 19,531 histories. It also
+pins how sections 12.5 and 12.6 read for major zero, which the engine does not implement (a listed deviation): a
+breaking change on a `0.y` train with a stable `0.y` baseline moves the train to the next minor, and a package that
+was never released stable keeps the target `initialVersion` whatever its bump, so for it the train does not move; the
+engine moves it to `1.0.0`.
+
