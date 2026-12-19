@@ -253,9 +253,9 @@ GitHub workflow wiring and remote worker transport are separate integrations.
 
 ## Sonic marketplace
 
-Deploy a `DispatJury` first, then `DispatMarketplace(treasury, jury)` linked to the `DispatBondedSettlement`
-library: the marketplace creates its own escrow, reputation and stake contracts, and the jury attaches to it
-once. Deployment and verification are described in [Deploy and verify the bonded market](#deploy-and-verify-the-bonded-market).
+Deploy the `DispatBondedSettlement` library first, then a `DispatJury`, then `DispatMarketplace(treasury, jury)`
+linked to that library, all from one account: the marketplace creates its own escrow, reputation and stake
+contracts, and the jury attaches to it once. Deployment and verification are described in [Deploy and verify the bonded market](#deploy-and-verify-the-bonded-market).
 Its client is the wallet opening the job. The existing `DispatExecution` and `DispatRewards` APIs keep their separate sponsored-build policy.
 The Go first node retains Git and release authority. It checks the signed evidence before accepting a result.
 Contracts store commitments and wallet addresses. Keep repository URLs, scripts, logs, artifacts and secrets
@@ -298,7 +298,8 @@ off-chain. Treat the public commitments, amounts and timing as observable.
    `escrow.refund(jobId)` for their own credit. Within seven days of settlement (`DISPUTE_SECONDS`) the client
    can `dispute(jobId, miner, evidenceHash)` a paid miner whose delivered artifacts do not match the paid
    digest: the dispute moves no money, costs that miner two points and is counted in
-   `reputation.clientActivity(client).disputes`, so miners can refuse clients that dispute often. Use `escrow.withdraw(recipient)` to transfer credits.
+   `reputation.clientActivity(client).disputes`, so miners can refuse clients that dispute often. `dispute`
+   reverts with `NotReady` on a bonded job: its client challenges the digest inside the challenge window instead. Use `escrow.withdraw(recipient)` to transfer credits.
    The optional `DispatTreasury` wrapper supports two-step changes of its owner. Only the configured treasury
    receives this marketplace's commission. An independent deployment can name a different treasury.
 
