@@ -55,6 +55,7 @@ const (
 	duplicateMinerRepositoryError             = "miner repository appears more than once"
 	invalidMinerRepositoryErrorFormat         = "repositories.include[%d]: %w"
 	choreographyWithMiningError               = "cannot combine execution.choreographers with active decentralized task or release mining"
+	unverifiedReleaseMiningError              = "release mining publishes what miners return: set visibility private with minerKeys, or verification quorum with requiredMatches of at least 2"
 	labelledMiningErrorFormat                 = "%s: %w"
 	invalidMinerErrorFormat                   = "miner: %w"
 	invalidSpaceMiningErrorFormat             = "spaces[%q]: %w"
@@ -62,21 +63,23 @@ const (
 )
 
 const (
-	maxReputation        = 100
-	maxReplicas          = 3
-	commissionFloor      = 35
-	commissionCeiling    = 100
-	visibilityPrivate    = "private"
-	visibilityPublic     = "public"
-	verificationSingle   = "single"
-	verificationQuorum   = "quorum"
-	marketLabel          = "execution.decentralized"
-	invalidMiningCount   = "%s must be a positive whole number"
-	invalidMinerKey      = "%s must be a canonical base64url Ed25519 public key"
-	invalidMarketAddress = "%s requires a nonzero 20-byte Ethereum address"
-	invalidCommission    = "execution.decentralized.rewards.maximumCommission must be between 35% and 100%"
-	invalidVerification  = "verification requires single with one miner or quorum with two or three matching miners and at most three miners"
-	invalidBudget        = "paid work requires Sonic and a maximumPerRun budget covering the gross reward"
+	maxReputation      = 100
+	maxReplicas        = 3
+	commissionFloor    = 35
+	commissionCeiling  = 100
+	visibilityPrivate  = "private"
+	visibilityPublic   = "public"
+	verificationSingle = "single"
+	verificationQuorum = "quorum"
+	// A published artefact needs at least two independent matching results unless every miner is pinned.
+	minimumReleaseMatches = 2
+	marketLabel           = "execution.decentralized"
+	invalidMiningCount    = "%s must be a positive whole number"
+	invalidMinerKey       = "%s must be a canonical base64url Ed25519 public key"
+	invalidMarketAddress  = "%s requires a nonzero 20-byte Ethereum address"
+	invalidCommission     = "execution.decentralized.rewards.maximumCommission must be between 35% and 100%"
+	invalidVerification   = "verification requires single with one miner or quorum with two or three matching miners and at most three miners"
+	invalidBudget         = "paid work requires Sonic and a maximumPerRun budget covering the gross reward"
 )
 
 var walletAddress = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
@@ -479,6 +482,21 @@ func validateRepositoryRule(repo public.MinerRepository) error {
 	return validateAmounts(repo.MinimumReward)
 }
 
+// validateReleaseMining keeps a single anonymous miner's outputs out of a
+// publication: release stages run on pinned miners or under a quorum.
+func validateReleaseMining(c *public.MarketplaceConfig) error {
+	if c == nil || !c.Enabled || !c.Releases {
+		return nil
+	}
+	if c.Visibility == visibilityPrivate && len(c.MinerKeys) > 0 {
+		return nil
+	}
+	if c.Verification != nil && c.Verification.RequiredMatches >= minimumReleaseMatches {
+		return nil
+	}
+	return errors.New(unverifiedReleaseMiningError)
+}
+
 func validateMining(c *File) error {
 	market := marketFor(c)
 	// Both transports currently own the full inventory. Do not let two
@@ -487,6 +505,9 @@ func validateMining(c *File) error {
 		return errors.New(choreographyWithMiningError)
 	}
 	if err := validateMarket(market); err != nil {
+		return fmt.Errorf(labelledMiningErrorFormat, marketLabel, err)
+	}
+	if err := validateReleaseMining(market); err != nil {
 		return fmt.Errorf(labelledMiningErrorFormat, marketLabel, err)
 	}
 	if err := validateMiner(c.Miner); err != nil {

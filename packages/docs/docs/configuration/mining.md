@@ -123,6 +123,11 @@ Use `runOutputs` for repository-relative folders produced by a named run script.
 package-relative build artifacts and custom release stages that produce outputs. A verified result must
 contain a file under each declared root. Console logs do not participate in the hash.
 
+Release mining (`releases: true`) installs what miners return into a release that the first node then
+publishes, so it requires `visibility: private` with miners pinned in `minerKeys`, or a verification quorum
+with `requiredMatches` of at least 2. Configuration loading refuses any other release mining, and the first
+node refuses a mined release stage on a public pool with fewer than two matching results.
+
 A task without declared outputs runs only on miners pinned in `minerKeys` with `visibility: private`, and so
 does every sharded task, because shards cannot declare outputs. Its digest is a function of the public offer
 and the command's status: a miner can commit the matching digest without running anything, and replicas agree

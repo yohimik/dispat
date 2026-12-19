@@ -326,7 +326,8 @@ the deciding third result in a genuine disagreement and recover a share; that a 
 command or produced correct artifacts, which the contract never sees (the Go client refuses output-less
 tasks outside pinned miners and checks delivered artifacts against the paid digest, and a client's dispute
 costs a miner points but moves no money); that parties who trust each other do not settle off-chain and
-cancel, which avoids the commission. A sponsor of someone else's job trusts that client's choice of miners
+cancel, which avoids the commission. The Go first node mines release stages, whose outputs it publishes, only
+on miners pinned by key or under a quorum of at least two matching results. A sponsor of someone else's job trusts that client's choice of miners
 and can leave only while no miner holds a slot. The marketplace has no pause, upgrade or owner; commission
 and treasury are immutable, so a fix means a new deployment with a fresh reputation history. Check the
 treasury address before funding: an address that cannot call `escrow.withdraw` keeps its commission credit for

@@ -38,3 +38,26 @@ func TestMiningScriptOverridePreservesPolicyIgnoringKeyCase(t *testing.T) {
 	require.Equal(t, []string{"trusted"}, policy.Miners)
 	require.Equal(t, "10m", policy.Timeout)
 }
+
+func TestReleaseMiningNeedsPinnedMinersOrAQuorum(t *testing.T) {
+	key := "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
+	for name, tc := range map[string]struct {
+		market  *public.MarketplaceConfig
+		refused bool
+	}{
+		"public single":            {&public.MarketplaceConfig{Enabled: true, Releases: true, Visibility: "public"}, true},
+		"private without pins":     {&public.MarketplaceConfig{Enabled: true, Releases: true, Visibility: "private"}, true},
+		"private pinned":           {&public.MarketplaceConfig{Enabled: true, Releases: true, Visibility: "private", MinerKeys: map[string]string{"trusted": key}}, false},
+		"public quorum of two":     {&public.MarketplaceConfig{Enabled: true, Releases: true, Visibility: "public", Verification: &public.Verification{Mode: "quorum", RequiredMatches: 2, MaximumMiners: 3}}, false},
+		"task mining only, public": {&public.MarketplaceConfig{Enabled: true, Tasks: true, Visibility: "public"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := validateReleaseMining(tc.market)
+			if tc.refused {
+				require.ErrorContains(t, err, "release mining publishes what miners return")
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

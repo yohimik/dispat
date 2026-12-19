@@ -22,11 +22,13 @@ import (
 )
 
 const (
-	maxShards             = 1024
-	defaultAssignments    = 16
-	privateVisibility     = "private"
-	publicVisibility      = "public"
-	unverifiableTaskError = "a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys with private visibility"
+	maxShards              = 1024
+	defaultAssignments     = 16
+	privateVisibility      = "private"
+	publicVisibility       = "public"
+	unverifiedReleaseError = "a mined release stage runs only on miners pinned in minerKeys with private visibility or under a quorum of at least two matching results"
+	minimumReleaseMatches  = 2
+	unverifiableTaskError  = "a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys with private visibility"
 )
 
 type imagePins struct{ image, manifest string }
@@ -47,6 +49,8 @@ type Session struct {
 	key                      ed25519.PrivateKey
 	chain                    Chainx
 	initErr                  error
+	// isRelease marks a session whose outputs can feed a publication.
+	isRelease bool
 }
 
 func NewSession(root string, x *models.ExecutionConfig, log zerolog.Logger, release bool) *Session {
@@ -67,7 +71,7 @@ func NewSession(root string, x *models.ExecutionConfig, log zerolog.Logger, rele
 		}
 	}
 	times := x.ResolveTimeouts()
-	return &Session{root: root, attempts: x.ResolveMaxAttempts(), run: nonce(), log: log, cfg: cfg, admission: time.Duration(times.Admission) * time.Second, timeout: times.Task, limit: limit, slots: semaphore.NewWeighted(int64(limit))}
+	return &Session{isRelease: release, root: root, attempts: x.ResolveMaxAttempts(), run: nonce(), log: log, cfg: cfg, admission: time.Duration(times.Admission) * time.Second, timeout: times.Task, limit: limit, slots: semaphore.NewWeighted(int64(limit))}
 }
 
 func (s *Session) Close() {
@@ -340,6 +344,10 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	t.Reward = sonic.FormatAmount(share)
 	if s.cfg.Sonic == nil && (!t.IsPrivate || t.Reward != zeroReward || t.MaximumMiners != 1) {
 		return t, errors.New("paid, public or replicated tasks require Sonic")
+	}
+	// A release stage's outputs can be published: one unpinned miner must not decide them.
+	if s.isRelease && !t.IsPrivate && t.Matches < minimumReleaseMatches {
+		return t, errors.New(unverifiedReleaseError)
 	}
 	rounds := time.Duration(1 + t.MaximumMiners - t.Matches)
 	lifetime := rounds*(time.Duration(t.TimeoutSeconds)*time.Second+s.admission) + deadlineBuffer

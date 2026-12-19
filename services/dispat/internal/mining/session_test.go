@@ -108,6 +108,22 @@ func TestPrivateGitMiningRoundTrip(t *testing.T) {
 	require.NotContains(t, git("ls-remote", project), "/offer", "a new miner must not pick up a settled assignment")
 }
 
+func TestReleaseStageNeedsPinnedMinersOrAQuorum(t *testing.T) {
+	cfg := &models.MarketplaceConfig{Enabled: true, Releases: true, Visibility: "public", Sonic: &models.SonicConfig{}}
+	s := NewSession("", &models.ExecutionConfig{Decentralized: cfg}, zerolog.Nop(), true)
+	_, err := s.terms(models.Mining{}, models.MinerPool{}, 1)
+	require.ErrorContains(t, err, unverifiedReleaseError)
+	cfg.Verification = &models.Verification{RequiredMatches: 2, MaximumMiners: 3}
+	_, err = s.terms(models.Mining{}, models.MinerPool{}, 1)
+	require.NoError(t, err)
+	cfg.Verification = nil
+	_, err = s.terms(models.Mining{}, models.MinerPool{Visibility: "private"}, 1)
+	require.NoError(t, err, "a private pool admits only pinned miners")
+	task := NewSession("", &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Visibility: "public", Sonic: &models.SonicConfig{}}}, zerolog.Nop(), false)
+	_, err = task.terms(models.Mining{}, models.MinerPool{}, 1)
+	require.NoError(t, err, "task mining keeps its own rules")
+}
+
 func TestMiningTerms(t *testing.T) {
 	cfg := &models.MarketplaceConfig{Enabled: true, Tasks: true, Visibility: "public", Verification: &models.Verification{RequiredMatches: 2, MaximumMiners: 3}, Rewards: &models.RewardConfig{MaximumPerRun: "40 S", PerTask: "40 S"}, Sonic: &models.SonicConfig{}}
 	s := NewSession("", &models.ExecutionConfig{Decentralized: cfg}, zerolog.Nop(), false)
