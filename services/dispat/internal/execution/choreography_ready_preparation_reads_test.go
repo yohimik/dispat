@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 // TestReadyPreparationListsTheLedgerOncePerStep: signing a ready task's
@@ -27,4 +28,28 @@ func TestReadyPreparationListsTheLedgerOncePerStep(t *testing.T) {
 	require.Equal(t, 1, readback.pushes, "one preparation event, one atomic push")
 	assert.Equal(t, int64(2), counter.listings.Load(),
 		"one ledger listing before the write and one read-back of the write")
+}
+
+// BenchmarkReadyPreparationLedgerListings reports the ledger listings and
+// git invocations of signing one ready task's preparation on the first node.
+func BenchmarkReadyPreparationLedgerListings(b *testing.B) {
+	var listings, invocations int64
+	for range b.N {
+		b.StopTimer()
+		fixture := newFrameReadyCASTestFixture(b)
+		counter := &ledgerListingCounter{transportx: fixture.graph.endpoint.mailbox.remote}
+		fixture.graph.endpoint.mailbox.remote = counter
+		before := gitx.GitInvocations()
+		b.StartTimer()
+		err := fixture.broker.prepareReadyTask(b.Context(), fixture.graph.spec.Task)
+		b.StopTimer()
+		if err != nil || !fixture.broker.tasks[fixture.graph.spec.Task].frameReady {
+			b.Fatalf("the task was not prepared: %v", err)
+		}
+		invocations += int64(gitx.GitInvocations() - before)
+		listings += counter.listings.Load()
+		b.StartTimer()
+	}
+	b.ReportMetric(float64(listings)/float64(b.N), "ledger-listings/preparation")
+	b.ReportMetric(float64(invocations)/float64(b.N), "git-invocations/preparation")
 }
