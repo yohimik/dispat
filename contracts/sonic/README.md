@@ -231,9 +231,10 @@ Sponsors call `refund(runId, taskIndex)` to reclaim their own contributions afte
 after the run finishes with the command unsuccessful or unclaimed. A successful external builder's reward remains
 payable even when its run is cancelled or finished. Claimed, proposed, or unknown commands cannot be refunded
 until `refundableAfter(runId, taskIndex)`: 30 days (`REFUND_DELAY_SECONDS`) after the first funding, sponsors can
-reclaim any pool the orchestrator has not resolved, so a lost orchestrator key does not lock it. An accepted
-external success stays payable to its executor after that time; a result the orchestrator accepts after a sponsor
-has refunded is no longer payable. Workers should finish paid work well before the delay ends.
+reclaim its own contribution of a pool the orchestrator has not resolved, so a lost orchestrator key does not
+lock it. Each such refund lowers the pool (`getReward(runId, taskIndex).amount`); what remains stays payable to an
+external success the orchestrator accepts later, and an accepted external success cannot be refunded. Workers
+should finish paid work well before the delay ends, because sponsors may leave after it.
 Builders and sponsors withdraw their credited balance with `withdraw(payable(recipient))`. Settlement and refunds
 are recorded before native-token transfers; a failed withdrawal preserves the credit. There is no administrator
 withdrawal of escrowed funds.

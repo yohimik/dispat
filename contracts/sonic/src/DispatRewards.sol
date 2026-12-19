@@ -88,7 +88,7 @@ contract DispatRewards {
     }
 
     /// @notice Credits the caller's contribution after GitHub success, a finished unsuccessful run, or the refund
-    /// delay. An accepted external success stays payable to its executor: anyone can settle it.
+    /// delay. After the delay the remaining pool stays payable: a later accepted external success settles it.
     /// @dev Refunds are individual claims, so neither funding nor refunds require looping over contributors.
     function refund(uint256 runId, uint16 taskIndex) external {
         Reward storage reward = rewards[runId][taskIndex];
@@ -96,12 +96,13 @@ contract DispatRewards {
         uint256 amount = contributions[runId][taskIndex][msg.sender];
         if (amount == 0) revert Unauthorized();
         Execution.Task memory task = execution.getTask(runId, taskIndex);
-        if (task.status == Execution.Status.Succeeded) {
-            if (task.executor != execution.getRunPolicy(runId).githubNode) revert NotReady();
-        } else if (!execution.getRun(runId).isFinished && block.timestamp < refundableAfter[runId][taskIndex]) {
+        if (isRefundableForAll(runId, task)) {
+            reward.state = State.Refundable;
+        } else if (task.status == Execution.Status.Succeeded || block.timestamp < refundableAfter[runId][taskIndex]) {
             revert NotReady();
         }
-        reward.state = State.Refundable;
+        // A refund before the outcome is known leaves the rest of the pool payable to a later accepted executor.
+        reward.amount -= amount;
         delete contributions[runId][taskIndex][msg.sender];
         credit(msg.sender, amount);
         emit RewardRefunded(runId, taskIndex, msg.sender, amount);
@@ -124,6 +125,14 @@ contract DispatRewards {
 
     function getReward(uint256 runId, uint16 taskIndex) external view returns (Reward memory) {
         return rewards[runId][taskIndex];
+    }
+
+    /// @dev Nobody can be paid any more: the GitHub node succeeded, or the run finished without the command.
+    function isRefundableForAll(uint256 runId, Execution.Task memory task) private view returns (bool) {
+        if (task.status == Execution.Status.Succeeded) {
+            return task.executor == execution.getRunPolicy(runId).githubNode;
+        }
+        return execution.getRun(runId).isFinished;
     }
 
     function requireFunded(uint256 runId, uint16 taskIndex) private view returns (Reward storage reward) {

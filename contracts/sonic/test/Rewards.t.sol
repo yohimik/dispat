@@ -188,7 +188,93 @@ contract RewardsTest {
         rewards.refund(runId, 0);
         require(rewards.credits(address(this)) == 1 ether, "sponsor recovered an unresolved pool");
         execution.acceptResult(runId, 0, attempt, "build-result");
-        _reject(abi.encodeCall(rewards.settle, (runId, uint16(0))), Rewards.InvalidReward.selector);
+        rewards.settle(runId, 0);
+        require(rewards.credits(WORKER) == 0 && rewards.totalEscrowed() == 0, "nothing left for a late result");
+        _assertSolvent();
+    }
+
+    /// Regression for verify-sol re-verification R1: a 1 wei co-sponsor leaving after the delay must not lock
+    /// the other sponsor and the worker once the orchestrator accepts the proposed result.
+    function testEarlyRefundLeavesTheRestOfThePoolPayableToALateResult() public {
+        address griefer = address(0xBAD);
+        rewards.fund{value: 100 ether}(runId, 0);
+        vm.deal(griefer, 1);
+        vm.prank(griefer);
+        rewards.fund{value: 1}(runId, 0);
+        vm.prank(WORKER);
+        uint8 attempt = execution.claimCompiled(runId, 0);
+        vm.prank(WORKER);
+        execution.proposeResult(runId, 0, attempt, Execution.Outcome.Success, "build-result");
+        vm.warp(rewards.refundableAfter(runId, 0));
+        vm.prank(griefer);
+        rewards.refund(runId, 0);
+        require(rewards.credits(griefer) == 1 && rewards.getReward(runId, 0).amount == 100 ether);
+        execution.acceptResult(runId, 0, attempt, "build-result");
+        _reject(abi.encodeCall(rewards.refund, (runId, uint16(0))), Rewards.NotReady.selector);
+        vm.prank(OUTSIDER);
+        rewards.settle(runId, 0);
+        require(rewards.credits(WORKER) == 100 ether && rewards.totalEscrowed() == 0, "worker paid the remainder");
+        _assertSolvent();
+    }
+
+    /// Random funding, refunds, proposals, acceptance, settlement, cancellation and time; afterwards anyone can
+    /// drain the pool: every deposited wei ends paid to the worker or refunded to the sponsor that paid it.
+    function testFuzzEveryDepositEndsPaidOrRefunded(uint256 seed) public {
+        address[3] memory sponsors = [address(0x5001), address(0x5002), address(0x5003)];
+        uint256 deposited;
+        uint8 attempt;
+        bool proposed;
+        for (uint256 step; step < 12; ++step) {
+            uint256 action = uint256(keccak256(abi.encode(seed, step)));
+            address sponsor = sponsors[action % 3];
+            uint256 kind = (action >> 8) % 7;
+            if (kind == 0) {
+                uint256 amount = 1 + (action >> 16) % 5 ether;
+                vm.deal(sponsor, amount);
+                vm.prank(sponsor);
+                (bool ok,) = address(rewards).call{value: amount}(abi.encodeCall(rewards.fund, (runId, uint16(0))));
+                if (ok) deposited += amount;
+            } else if (kind == 1) {
+                vm.prank(sponsor);
+                (bool ok,) = address(rewards).call(abi.encodeCall(rewards.refund, (runId, uint16(0))));
+                ok;
+            } else if (kind == 2 && !proposed) {
+                vm.prank(WORKER);
+                try execution.claimCompiled(runId, 0) returns (uint8 claimed) {
+                    attempt = claimed;
+                    vm.prank(WORKER);
+                    execution.proposeResult(runId, 0, attempt, Execution.Outcome.Success, "build-result");
+                    proposed = true;
+                } catch {}
+            } else if (kind == 3 && proposed) {
+                try execution.acceptResult(runId, 0, attempt, "build-result") {} catch {}
+            } else if (kind == 4) {
+                (bool ok,) = address(rewards).call(abi.encodeCall(rewards.settle, (runId, uint16(0))));
+                ok;
+            } else if (kind == 5) {
+                vm.warp(block.timestamp + 10 days);
+            } else if (!proposed) {
+                try execution.cancel(runId) {} catch {}
+            }
+            _assertSolvent();
+        }
+        // Drain: settle an accepted result, otherwise let the delay pass; then every sponsor leaves.
+        if (proposed) try execution.acceptResult(runId, 0, attempt, "build-result") {} catch {}
+        (bool settled,) = address(rewards).call(abi.encodeCall(rewards.settle, (runId, uint16(0))));
+        settled;
+        vm.warp(block.timestamp + rewards.REFUND_DELAY_SECONDS());
+        uint256 refunded;
+        bool paid = rewards.getReward(runId, 0).state == Rewards.State.Settled;
+        for (uint256 i; i < 3; ++i) {
+            if (paid || rewards.contributions(runId, 0, sponsors[i]) == 0) continue;
+            vm.prank(sponsors[i]);
+            rewards.refund(runId, 0);
+        }
+        for (uint256 i; i < 3; ++i) {
+            refunded += rewards.credits(sponsors[i]);
+        }
+        require(rewards.totalEscrowed() == 0, "no wei stays escrowed");
+        require(refunded + rewards.credits(WORKER) == deposited, "every wei is paid or refunded");
         _assertSolvent();
     }
 
