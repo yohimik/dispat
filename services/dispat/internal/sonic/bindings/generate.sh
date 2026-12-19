@@ -7,11 +7,11 @@ version=$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
 abigen --version | grep -F "${version#v}-" >/dev/null
 for name in Marketplace Escrow Reputation Stake Jury; do
     case "$name" in
-        Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure excuseFailure withdrawFunding dispute recordDisagreement getRound computeCommitment seal reveal isDisclosable accept isAcceptable expire cancel timeoutAssignment JobOpened stake jury jurorFee stakeFor locks disclosedAt challengers createdBlock challenge escalate finalize resolve announceInputs InputsAnnounced' ;;
+        Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure excuseFailure withdrawFunding dispute recordDisagreement getRound computeCommitment seal reveal isDisclosable accept isAcceptable expire cancel timeoutAssignment JobOpened stake jury jurorFee stakeFor locks disclosedAt challengers createdBlock challenge escalate finalize resolve announceInputs InputsAnnounced JobSilenced' ;;
         Escrow) methods='COMMISSION_BPS fund contributions credits withdraw refund isFunded' ;;
         Reputation) methods='minerHistory clientScore clientHistory clientActivity' ;;
-        Stake) methods='UNBONDING_SECONDS MINIMUM_JUROR_BOND deposit requestWithdraw withdraw setJurorBond free locked unbonding unbondingAt credits jurorBond seatLocked bondBefore totalBonded JurorBonded' ;;
-        Jury) methods='JURY_SIZE APPEAL_SIZE JUROR_LOCK_MULTIPLE NO_INPUTS draw ticketKey claimSeat seatJury commitVote voteCommitment revealVote rule appeal close verdict getCase getRound getSeats SeedDrawn JurorDrawn VoteRevealed' ;;
+        Stake) methods='UNBONDING_SECONDS MINIMUM_JUROR_BOND deposit requestWithdraw withdraw setJurorBond free locked unbonding unbondingAt credits jurorBond seatLocked bondBefore totalBonded JurorBonded JUROR_RELEASE_SECONDS releaseJurorBond releasingBond releaseAt lockableBond totalBondedBefore' ;;
+        Jury) methods='JURY_SIZE APPEAL_SIZE JUROR_LOCK_MULTIPLE NO_INPUTS draw ticketKey claimSeat seatJury commitVote voteCommitment revealVote rule appeal close verdict getCase getRound getSeats SeedDrawn JurorDrawn VoteRevealed SEED_SECONDS POOL_SEATS admit SeedRescheduled SeedLapsed CaseFinal' ;;
     esac
     path="$artifacts/Dispat$name.sol/Dispat$name.json"
     node -e '

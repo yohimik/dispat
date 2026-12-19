@@ -47,13 +47,15 @@ type DispatJuryCase struct {
 
 // DispatJuryRound is an auto generated low-level Go binding around an user-defined struct.
 type DispatJuryRound struct {
-	Seed       [32]byte
-	DrawBlock  uint64
-	ClaimEnd   uint64
-	CommitEnd  uint64
-	RevealEnd  uint64
-	DrawsLeft  uint8
-	IsUnseated bool
+	Seed         [32]byte
+	DrawBlock    uint64
+	SeedDeadline uint64
+	ClaimEnd     uint64
+	CommitEnd    uint64
+	RevealEnd    uint64
+	Reschedules  uint16
+	IsUnseated   bool
+	IsLapsed     bool
 }
 
 // DispatJurySeat is an auto generated low-level Go binding around an user-defined struct.
@@ -64,7 +66,7 @@ type DispatJurySeat struct {
 
 // JuryMetaData contains all meta data concerning the Jury contract.
 var JuryMetaData = bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"APPEAL_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JUROR_LOCK_MULTIPLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JURY_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"NO_INPUTS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"appeal\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"claimSeat\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"ticket\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"close\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"commitVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"commitment\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"draw\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"getCase\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatJury.Case\",\"components\":[{\"name\":\"phase\",\"type\":\"uint8\",\"internalType\":\"enumDispatJury.Phase\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isUpheld\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isSettled\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"firstHasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"firstIsUpheld\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"createdBlock\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"appealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"votingSeconds\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"fee\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"paid\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"verdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"firstVerdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"appellant\",\"type\":\"address\",\"internalType\":\"address\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getRound\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatJury.Round\",\"components\":[{\"name\":\"seed\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"drawBlock\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"claimEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"commitEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"revealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"drawsLeft\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"isUnseated\",\"type\":\"bool\",\"internalType\":\"bool\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getSeats\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple[]\",\"internalType\":\"structDispatJury.Seat[]\",\"components\":[{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"key\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"revealVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"rule\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"seatJury\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"ticketKey\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"ticket\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"verdict\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"isFinal\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"isUnseated\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isUpheld\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"voteCommitment\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"event\",\"name\":\"JurorDrawn\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"SeedDrawn\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"seed\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"},{\"name\":\"claimEnd\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"VoteRevealed\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"}],\"anonymous\":false}]",
+	ABI: "[{\"type\":\"function\",\"name\":\"APPEAL_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JUROR_LOCK_MULTIPLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JURY_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"NO_INPUTS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"POOL_SEATS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"SEED_SECONDS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"admit\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"fee\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"appeal\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"claimSeat\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"ticket\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"close\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"commitVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"commitment\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"draw\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"getCase\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatJury.Case\",\"components\":[{\"name\":\"phase\",\"type\":\"uint8\",\"internalType\":\"enumDispatJury.Phase\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isUpheld\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isSettled\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"firstHasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"firstIsUpheld\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"createdBlock\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"appealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"votingSeconds\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"fee\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"paid\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"verdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"firstVerdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"appellant\",\"type\":\"address\",\"internalType\":\"address\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getRound\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatJury.Round\",\"components\":[{\"name\":\"seed\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"drawBlock\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"seedDeadline\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"claimEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"commitEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"revealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"reschedules\",\"type\":\"uint16\",\"internalType\":\"uint16\"},{\"name\":\"isUnseated\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isLapsed\",\"type\":\"bool\",\"internalType\":\"bool\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getSeats\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple[]\",\"internalType\":\"structDispatJury.Seat[]\",\"components\":[{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"key\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"revealVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"rule\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"seatJury\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"ticketKey\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"ticket\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"verdict\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"isFinal\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"isUnseated\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isUpheld\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"voteCommitment\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"event\",\"name\":\"CaseFinal\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"indexed\":false,\"internalType\":\"bool\"},{\"name\":\"verdict\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"JurorDrawn\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"SeedDrawn\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"seed\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"},{\"name\":\"claimEnd\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"SeedLapsed\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"SeedRescheduled\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"drawBlock\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"},{\"name\":\"reschedules\",\"type\":\"uint16\",\"indexed\":false,\"internalType\":\"uint16\"}],\"anonymous\":false},{\"type\":\"event\",\"name\":\"VoteRevealed\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"}],\"anonymous\":false}]",
 	ID:  "Jury",
 }
 
@@ -228,6 +230,98 @@ func (jury *Jury) UnpackNOINPUTS(data []byte) ([32]byte, error) {
 	return out0, nil
 }
 
+// PackPOOLSEATS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2993d418.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function POOL_SEATS() view returns(uint256)
+func (jury *Jury) PackPOOLSEATS() []byte {
+	enc, err := jury.abi.Pack("POOL_SEATS")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackPOOLSEATS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2993d418.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function POOL_SEATS() view returns(uint256)
+func (jury *Jury) TryPackPOOLSEATS() ([]byte, error) {
+	return jury.abi.Pack("POOL_SEATS")
+}
+
+// UnpackPOOLSEATS is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x2993d418.
+//
+// Solidity: function POOL_SEATS() view returns(uint256)
+func (jury *Jury) UnpackPOOLSEATS(data []byte) (*big.Int, error) {
+	out, err := jury.abi.Unpack("POOL_SEATS", data)
+	if err != nil {
+		return new(big.Int), err
+	}
+	out0 := abi.ConvertType(out[0], new(big.Int)).(*big.Int)
+	return out0, nil
+}
+
+// PackSEEDSECONDS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x8ca9d567.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function SEED_SECONDS() view returns(uint64)
+func (jury *Jury) PackSEEDSECONDS() []byte {
+	enc, err := jury.abi.Pack("SEED_SECONDS")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackSEEDSECONDS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x8ca9d567.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function SEED_SECONDS() view returns(uint64)
+func (jury *Jury) TryPackSEEDSECONDS() ([]byte, error) {
+	return jury.abi.Pack("SEED_SECONDS")
+}
+
+// UnpackSEEDSECONDS is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x8ca9d567.
+//
+// Solidity: function SEED_SECONDS() view returns(uint64)
+func (jury *Jury) UnpackSEEDSECONDS(data []byte) (uint64, error) {
+	out, err := jury.abi.Unpack("SEED_SECONDS", data)
+	if err != nil {
+		return *new(uint64), err
+	}
+	out0 := *abi.ConvertType(out[0], new(uint64)).(*uint64)
+	return out0, nil
+}
+
+// PackAdmit is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2a0274c2.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function admit(address client, uint256 fee) view returns()
+func (jury *Jury) PackAdmit(client common.Address, fee *big.Int) []byte {
+	enc, err := jury.abi.Pack("admit", client, fee)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackAdmit is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2a0274c2.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function admit(address client, uint256 fee) view returns()
+func (jury *Jury) TryPackAdmit(client common.Address, fee *big.Int) ([]byte, error) {
+	return jury.abi.Pack("admit", client, fee)
+}
+
 // PackAppeal is the Go binding used to pack the parameters required for calling
 // the contract method with ID 0xece1de44.  This method will panic if any
 // invalid/nil inputs are passed.
@@ -377,7 +471,7 @@ func (jury *Jury) UnpackGetCase(data []byte) (DispatJuryCase, error) {
 // the contract method with ID 0x03f2202f.  This method will panic if any
 // invalid/nil inputs are passed.
 //
-// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint64,uint64,uint64,uint64,uint8,bool))
+// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint64,uint64,uint64,uint64,uint64,uint16,bool,bool))
 func (jury *Jury) PackGetRound(jobId [32]byte, round uint8) []byte {
 	enc, err := jury.abi.Pack("getRound", jobId, round)
 	if err != nil {
@@ -390,7 +484,7 @@ func (jury *Jury) PackGetRound(jobId [32]byte, round uint8) []byte {
 // the contract method with ID 0x03f2202f.  This method will return an error
 // if any inputs are invalid/nil.
 //
-// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint64,uint64,uint64,uint64,uint8,bool))
+// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint64,uint64,uint64,uint64,uint64,uint16,bool,bool))
 func (jury *Jury) TryPackGetRound(jobId [32]byte, round uint8) ([]byte, error) {
 	return jury.abi.Pack("getRound", jobId, round)
 }
@@ -398,7 +492,7 @@ func (jury *Jury) TryPackGetRound(jobId [32]byte, round uint8) ([]byte, error) {
 // UnpackGetRound is the Go binding that unpacks the parameters returned
 // from invoking the contract method with ID 0x03f2202f.
 //
-// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint64,uint64,uint64,uint64,uint8,bool))
+// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint64,uint64,uint64,uint64,uint64,uint16,bool,bool))
 func (jury *Jury) UnpackGetRound(data []byte) (DispatJuryRound, error) {
 	out, err := jury.abi.Unpack("getRound", data)
 	if err != nil {
@@ -629,6 +723,49 @@ func (jury *Jury) UnpackVoteCommitment(data []byte) ([32]byte, error) {
 	return out0, nil
 }
 
+// JuryCaseFinal represents a CaseFinal event raised by the Jury contract.
+type JuryCaseFinal struct {
+	JobId       [32]byte
+	HasMajority bool
+	Verdict     [32]byte
+	Raw         *types.Log // Blockchain specific contextual infos
+}
+
+const JuryCaseFinalEventName = "CaseFinal"
+
+// ContractEventName returns the user-defined event name.
+func (JuryCaseFinal) ContractEventName() string {
+	return JuryCaseFinalEventName
+}
+
+// UnpackCaseFinalEvent is the Go binding that unpacks the event data emitted
+// by contract.
+//
+// Solidity: event CaseFinal(bytes32 indexed jobId, bool hasMajority, bytes32 verdict)
+func (jury *Jury) UnpackCaseFinalEvent(log *types.Log) (*JuryCaseFinal, error) {
+	event := "CaseFinal"
+	if len(log.Topics) == 0 || log.Topics[0] != jury.abi.Events[event].ID {
+		return nil, errors.New("event signature mismatch")
+	}
+	out := new(JuryCaseFinal)
+	if len(log.Data) > 0 {
+		if err := jury.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
+			return nil, err
+		}
+	}
+	var indexed abi.Arguments
+	for _, arg := range jury.abi.Events[event].Inputs {
+		if arg.Indexed {
+			indexed = append(indexed, arg)
+		}
+	}
+	if err := abi.ParseTopics(out, indexed, log.Topics[1:]); err != nil {
+		return nil, err
+	}
+	out.Raw = log
+	return out, nil
+}
+
 // JuryJurorDrawn represents a JurorDrawn event raised by the Jury contract.
 type JuryJurorDrawn struct {
 	JobId [32]byte
@@ -698,6 +835,92 @@ func (jury *Jury) UnpackSeedDrawnEvent(log *types.Log) (*JurySeedDrawn, error) {
 		return nil, errors.New("event signature mismatch")
 	}
 	out := new(JurySeedDrawn)
+	if len(log.Data) > 0 {
+		if err := jury.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
+			return nil, err
+		}
+	}
+	var indexed abi.Arguments
+	for _, arg := range jury.abi.Events[event].Inputs {
+		if arg.Indexed {
+			indexed = append(indexed, arg)
+		}
+	}
+	if err := abi.ParseTopics(out, indexed, log.Topics[1:]); err != nil {
+		return nil, err
+	}
+	out.Raw = log
+	return out, nil
+}
+
+// JurySeedLapsed represents a SeedLapsed event raised by the Jury contract.
+type JurySeedLapsed struct {
+	JobId [32]byte
+	Round uint8
+	Raw   *types.Log // Blockchain specific contextual infos
+}
+
+const JurySeedLapsedEventName = "SeedLapsed"
+
+// ContractEventName returns the user-defined event name.
+func (JurySeedLapsed) ContractEventName() string {
+	return JurySeedLapsedEventName
+}
+
+// UnpackSeedLapsedEvent is the Go binding that unpacks the event data emitted
+// by contract.
+//
+// Solidity: event SeedLapsed(bytes32 indexed jobId, uint8 indexed round)
+func (jury *Jury) UnpackSeedLapsedEvent(log *types.Log) (*JurySeedLapsed, error) {
+	event := "SeedLapsed"
+	if len(log.Topics) == 0 || log.Topics[0] != jury.abi.Events[event].ID {
+		return nil, errors.New("event signature mismatch")
+	}
+	out := new(JurySeedLapsed)
+	if len(log.Data) > 0 {
+		if err := jury.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
+			return nil, err
+		}
+	}
+	var indexed abi.Arguments
+	for _, arg := range jury.abi.Events[event].Inputs {
+		if arg.Indexed {
+			indexed = append(indexed, arg)
+		}
+	}
+	if err := abi.ParseTopics(out, indexed, log.Topics[1:]); err != nil {
+		return nil, err
+	}
+	out.Raw = log
+	return out, nil
+}
+
+// JurySeedRescheduled represents a SeedRescheduled event raised by the Jury contract.
+type JurySeedRescheduled struct {
+	JobId       [32]byte
+	Round       uint8
+	DrawBlock   uint64
+	Reschedules uint16
+	Raw         *types.Log // Blockchain specific contextual infos
+}
+
+const JurySeedRescheduledEventName = "SeedRescheduled"
+
+// ContractEventName returns the user-defined event name.
+func (JurySeedRescheduled) ContractEventName() string {
+	return JurySeedRescheduledEventName
+}
+
+// UnpackSeedRescheduledEvent is the Go binding that unpacks the event data emitted
+// by contract.
+//
+// Solidity: event SeedRescheduled(bytes32 indexed jobId, uint8 indexed round, uint64 drawBlock, uint16 reschedules)
+func (jury *Jury) UnpackSeedRescheduledEvent(log *types.Log) (*JurySeedRescheduled, error) {
+	event := "SeedRescheduled"
+	if len(log.Topics) == 0 || log.Topics[0] != jury.abi.Events[event].ID {
+		return nil, errors.New("event signature mismatch")
+	}
+	out := new(JurySeedRescheduled)
 	if len(log.Data) > 0 {
 		if err := jury.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
 			return nil, err

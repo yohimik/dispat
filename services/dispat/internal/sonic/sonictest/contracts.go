@@ -37,7 +37,6 @@ const (
 const (
 	jurySize           = 5
 	appealSize         = 2*jurySize + 1
-	maximumDraws       = 3
 	drawDelayBlocks    = 5
 	claimSeconds       = 3600
 	revealSeconds      = 3600
@@ -532,7 +531,7 @@ func (n *Node) openCase(id common.Hash, job *Job, paid [32]byte) {
 }
 
 func (n *Node) startRound(id common.Hash, current *juryCase) {
-	current.rounds[current.Round] = &juryRound{DispatJuryRound: bindings.DispatJuryRound{DrawsLeft: maximumDraws, DrawBlock: n.head + drawDelayBlocks},
+	current.rounds[current.Round] = &juryRound{DispatJuryRound: bindings.DispatJuryRound{DrawBlock: n.head + drawDelayBlocks},
 		claimed: map[common.Hash]bool{}, votes: map[common.Address]*vote{}}
 	current.Phase = PhaseSeeding
 }

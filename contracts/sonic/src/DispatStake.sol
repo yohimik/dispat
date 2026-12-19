@@ -1,24 +1,29 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity 0.8.28;
 
-/// @notice Miners' and jurors' native-S stake for the bonded open market. Only the marketplace and its jury lock,
-/// slash and pay; nobody else moves another account's stake. Slashed stake goes to a per-job pot that pays jurors
-/// and bounties; what the pot keeps after a verdict is burned, so no party profits from a conviction.
+/// @notice Miners' and jurors' native-S stake for the bonded open market. Only the marketplace that created this
+/// vault and the jury it attached (pinned by code hash) lock, slash and pay; nobody else moves another account's
+/// stake. Slashed stake goes to a per-job pot that pays jurors and bounties; what the pot keeps after a verdict is
+/// burned, so no party profits from a conviction.
 contract DispatStake {
-    /// @dev Longer than the longest bonded path: 7 d lifetime + 3 d challenge window + two jury rounds of at most
-    /// 3 draws x (1 d commit + 1 h reveal) + the appeal window.
-    /// @dev Longer than the longest bonded path: 7 d lifetime + 3 d challenge window + two jury rounds of at most
-    /// 3 seedings x (1 h claims + 1 d commit + 1 h reveal) + the appeal window.
+    /// @dev Stake leaving the vault waits longer than the longest bonded job, so a miner's or a juror's stake that
+    /// a job could still charge is never withdrawn first (see UNBONDING_MARGIN).
     uint64 public constant UNBONDING_SECONDS = 21 days;
-    /// @dev The longest bonded job, from creation to resolution: 7 d lifetime + 3 d challenge window + two jury rounds
-    /// of (1 h claims + 25 h commit + 1 h reveal), with an hour for seeding each + 1 d appeal window.
-    uint64 private constant LONGEST_BONDED_SECONDS =
-        7 days + 3 days + 2 * (1 hours + 25 hours + 1 hours + 1 hours) + 1 days;
-    /// @dev Fails to compile unless stake leaving the juror pool stays in the vault until every job it could judge
-    /// has ended: a bond counted at a job's creation is slashable until that job resolves.
+    /// @dev The longest a bonded job can open or continue a case, from its creation: 7 d lifetime, a disclosure no
+    /// later than expiry, a 3 d challenge window, two jury rounds of (1 d to record a seed + 1 h claims + 25 h
+    /// commit + 1 h reveal) and the 1 d appeal window between them: 15 d 6 h.
+    uint64 public constant LONGEST_BONDED_SECONDS =
+        7 days + 3 days + 2 * (1 days + 1 hours + 25 hours + 1 hours) + 1 days;
+    /// @dev Fails to compile unless unbonding outlasts the longest bonded job.
     uint64 private constant UNBONDING_MARGIN = UNBONDING_SECONDS - LONGEST_BONDED_SECONDS;
+    /// @notice A lowered juror bond stays lockable by seats this long: every job created while it counted can still
+    /// seat it until that job can no longer open or continue a case.
+    uint64 public constant JUROR_RELEASE_SECONDS = LONGEST_BONDED_SECONDS;
     /// @dev The smallest seat lock: 11 juror fees of the 0.1 S fee floor.
     uint256 public constant MINIMUM_JUROR_BOND = 1.1 ether;
+    /// @notice keccak256 of DispatJury's runtime code; a test keeps it equal to the compiled jury. setJury accepts
+    /// no other contract, so a marketplace cannot hand the vault to a jury of its deployer's choosing.
+    bytes32 public constant JURY_CODE_HASH = 0x1399c4859e8be1f1f82adbd44732c290a550b0bfc127d0ed8324658125f0f41b;
     address private constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
 
     struct Checkpoint {
@@ -34,12 +39,17 @@ contract DispatStake {
     mapping(address => uint64) public unbondingAt;
     mapping(address => uint256) public credits;
     mapping(bytes32 => uint256) public pots;
-    /// @notice Stake a juror bonds to the pool; seats lock part of it.
+    /// @notice The bond a juror holds in the pool: jobs created from the next block count it for tickets.
     mapping(address => uint256) public jurorBond;
+    /// @notice Bond the juror lowered: no new job counts it, but seats may still lock it until releaseAt.
+    mapping(address => uint256) public releasingBond;
+    mapping(address => uint64) public releaseAt;
     mapping(address => uint256) public seatLocked;
-    /// @dev Every voluntary bond change, so a case reads each juror's bond as it stood before the case opened.
+    /// @dev Every change of each bond and of their total, so a job reads them as they stood before it was created.
     mapping(address => Checkpoint[]) private history;
+    Checkpoint[] private totalHistory;
     uint256 public totalBonded;
+    uint256 public totalReleasing;
     uint256 public totalStaked;
     uint256 public totalCredits;
     uint256 public totalPots;
@@ -60,6 +70,8 @@ contract DispatStake {
     event PotPaid(bytes32 indexed pot, address indexed account, uint256 amount);
     event PotBurned(bytes32 indexed pot, uint256 amount);
     event JurorBonded(address indexed account, uint256 bond);
+    event JurorBondReleasing(address indexed account, uint256 releasing, uint64 releaseAt);
+    event JurorBondReleased(address indexed account, uint256 amount);
 
     constructor() {
         marketplace = msg.sender;
@@ -76,7 +88,9 @@ contract DispatStake {
     }
 
     function setJury(address juryContract) external {
-        if (msg.sender != marketplace || jury != address(0) || juryContract == address(0)) revert Unauthorized();
+        if (msg.sender != marketplace || jury != address(0) || juryContract.codehash != JURY_CODE_HASH) {
+            revert Unauthorized();
+        }
         jury = juryContract;
     }
 
@@ -114,35 +128,73 @@ contract DispatStake {
         emit Withdrawn(msg.sender, recipient, amount);
     }
 
-    /// @notice Sets the account's juror bond, moving the difference from or to its free stake at once. A case
-    /// counts only the bond that stood before the block it opened in, so a change never alters a known draw. A
-    /// bond is zero or at least MINIMUM_JUROR_BOND and never below what its seats lock.
+    /// @notice Sets the account's juror bond. A rise takes stake that is leaving the pool first, then free stake. A
+    /// cut stops counting for jobs created from the next block at once, but the stake stays lockable by seats until
+    /// JUROR_RELEASE_SECONDS from now, so every job that counted it can still seat it; releaseJurorBond then frees
+    /// it. A bond is zero or at least MINIMUM_JUROR_BOND.
     function setJurorBond(uint256 bond) external {
         uint256 current = jurorBond[msg.sender];
-        if (bond == current || bond != 0 && bond < MINIMUM_JUROR_BOND || bond < seatLocked[msg.sender]) {
-            revert InvalidAmount();
-        }
+        if (bond == current || bond != 0 && bond < MINIMUM_JUROR_BOND) revert InvalidAmount();
         if (bond > current) {
-            if (bond - current > free[msg.sender]) revert InvalidAmount();
-            free[msg.sender] -= bond - current;
-            totalBonded += bond - current;
+            uint256 rise = bond - current;
+            uint256 returning = releasingBond[msg.sender] < rise ? releasingBond[msg.sender] : rise;
+            if (rise - returning > free[msg.sender]) revert InvalidAmount();
+            free[msg.sender] -= rise - returning;
+            releasingBond[msg.sender] -= returning;
+            totalReleasing -= returning;
         } else {
-            free[msg.sender] += current - bond;
-            totalBonded -= current - bond;
+            releasingBond[msg.sender] += current - bond;
+            totalReleasing += current - bond;
+            releaseAt[msg.sender] = uint64(block.timestamp) + JUROR_RELEASE_SECONDS;
+            emit JurorBondReleasing(msg.sender, releasingBond[msg.sender], releaseAt[msg.sender]);
         }
-        jurorBond[msg.sender] = bond;
-        Checkpoint[] storage changes = history[msg.sender];
+        setBond(msg.sender, bond);
+    }
+
+    /// @notice Frees the account's lowered bond once its release time passed, except what seats still lock.
+    function releaseJurorBond() external {
+        if (block.timestamp < releaseAt[msg.sender]) revert NotReady();
+        uint256 unlocked = jurorBond[msg.sender] + releasingBond[msg.sender] - seatLocked[msg.sender];
+        uint256 amount = releasingBond[msg.sender] < unlocked ? releasingBond[msg.sender] : unlocked;
+        if (amount == 0) revert InvalidAmount();
+        releasingBond[msg.sender] -= amount;
+        totalReleasing -= amount;
+        free[msg.sender] += amount;
+        emit JurorBondReleased(msg.sender, amount);
+    }
+
+    /// @notice What seats can lock of the account: its bond and its lowered bond not yet released.
+    function lockableBond(address account) external view returns (uint256) {
+        return jurorBond[account] + releasingBond[account];
+    }
+
+    function setBond(address account, uint256 bond) private {
+        totalBonded = totalBonded + bond - jurorBond[account];
+        jurorBond[account] = bond;
+        checkpoint(history[account], bond);
+        checkpoint(totalHistory, totalBonded);
+        emit JurorBonded(account, bond);
+    }
+
+    function checkpoint(Checkpoint[] storage changes, uint256 value) private {
         if (changes.length != 0 && changes[changes.length - 1].since == block.number) {
-            changes[changes.length - 1].bond = uint192(bond);
+            changes[changes.length - 1].bond = uint192(value);
         } else {
-            changes.push(Checkpoint(uint64(block.number), uint192(bond)));
+            changes.push(Checkpoint(uint64(block.number), uint192(value)));
         }
-        emit JurorBonded(msg.sender, bond);
     }
 
     /// @notice The account's bond as it stood before `blockNumber`: changes in that block or later are not seen.
     function bondBefore(address account, uint256 blockNumber) public view returns (uint256) {
-        Checkpoint[] storage changes = history[account];
+        return valueBefore(history[account], blockNumber);
+    }
+
+    /// @notice The pool's total bond as it stood before `blockNumber`.
+    function totalBondedBefore(uint256 blockNumber) external view returns (uint256) {
+        return valueBefore(totalHistory, blockNumber);
+    }
+
+    function valueBefore(Checkpoint[] storage changes, uint256 blockNumber) private view returns (uint256) {
         uint256 low;
         uint256 high = changes.length;
         while (low < high) {
@@ -154,7 +206,9 @@ contract DispatStake {
     }
 
     function lockSeat(address account, uint256 amount) external onlyJury {
-        if (amount == 0 || jurorBond[account] - seatLocked[account] < amount) revert InvalidAmount();
+        if (amount == 0 || jurorBond[account] + releasingBond[account] - seatLocked[account] < amount) {
+            revert InvalidAmount();
+        }
         seatLocked[account] += amount;
     }
 
@@ -162,30 +216,16 @@ contract DispatStake {
         seatLocked[account] -= amount;
     }
 
-    /// @notice Takes `amount` of a seat's lock into the pot and releases the rest of `lockAmount`.
+    /// @notice Takes `amount` of a seat's lock into the pot and releases the rest of `lockAmount`. The lowered bond
+    /// pays first; what the bond itself pays stops counting for later jobs.
     function slashSeat(address account, uint256 lockAmount, uint256 amount, bytes32 pot) external onlyJury {
         seatLocked[account] -= lockAmount;
         if (amount == 0) return;
-        jurorBond[account] -= amount;
-        totalBonded -= amount;
+        uint256 releasing = releasingBond[account] < amount ? releasingBond[account] : amount;
+        releasingBond[account] -= releasing;
+        totalReleasing -= releasing;
+        if (amount > releasing) setBond(account, jurorBond[account] - (amount - releasing));
         toPot(account, amount, pot);
-    }
-
-    /// @notice Charges a juror that withheld a seat it drew, from its unlocked bond, then free and unbonding
-    /// stake; returns what it took.
-    function slashAbsent(address account, uint256 amount, bytes32 pot) external onlyJury returns (uint256 taken) {
-        uint256 part = jurorBond[account] - seatLocked[account];
-        part = part < amount ? part : amount;
-        jurorBond[account] -= part;
-        totalBonded -= part;
-        taken = part;
-        part = free[account] < amount - taken ? free[account] : amount - taken;
-        free[account] -= part;
-        taken += part;
-        part = unbonding[account] < amount - taken ? unbonding[account] : amount - taken;
-        unbonding[account] -= part;
-        taken += part;
-        if (taken != 0) toPot(account, taken, pot);
     }
 
     function lock(address account, uint256 amount) external onlyProtocol {

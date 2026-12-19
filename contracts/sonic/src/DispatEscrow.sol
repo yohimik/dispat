@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity 0.8.28;
 
+interface Stakedx {
+    function stake() external view returns (address);
+}
+
 /// @notice Holds native S for the marketplace. No transfer occurs during acceptance or cancellation.
 contract DispatEscrow {
     enum State {
@@ -210,6 +214,13 @@ contract DispatEscrow {
     function credit(address account, uint256 amount) private {
         credits[account] += amount;
         totalCredits += amount;
+    }
+
+    /// @notice The marketplace's stake vault forwards the commission a silent committer paid on the disclosers'
+    /// shares; it is credited to the treasury like any other commission.
+    receive() external payable {
+        if (msg.sender != address(Stakedx(marketplace).stake())) revert Unauthorized();
+        credit(treasury, msg.value);
     }
 
     function withdraw(address payable recipient) external {
