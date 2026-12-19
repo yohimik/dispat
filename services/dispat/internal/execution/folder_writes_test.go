@@ -232,3 +232,30 @@ func BenchmarkPublicationCommandCaptures(b *testing.B) {
 	b.ReportMetric(float64(len(coordinator.FolderWriteHistory("").Windows))/float64(publications), "captures/publication")
 	b.ReportMetric(float64(gitx.GitInvocations()-before)/float64(publications), "git-invocations/publication")
 }
+
+// TestRestoredRegistrationMarksItsUnmarkedPathsWritten: once a restoration's
+// checkout has run, every path it registered that no write was marked for
+// is marked written then, before the captures that follow and before its
+// end; a path marked already keeps its mark, and a registration that has
+// ended takes no mark.
+func TestRestoredRegistrationMarksItsUnmarkedPathsWritten(t *testing.T) {
+	coordinator, _ := newPublicationCommandCoordinator(t)
+	id := coordinator.OpenFolderRegistration(FolderRegistrationRequest{Package: "pkg",
+		Folder: publicationCommandTestFolder, Writer: FolderWriterRestoration})
+	require.NoError(t, coordinator.RegisterFolderContents(id, map[string]FolderContent{
+		"pkg/main.txt": {Mode: "100644", Object: "abc"}, "pkg/stray.txt": {}}))
+	coordinator.MarkFolderContentWritten(id, "pkg/main.txt")
+
+	coordinator.MarkFolderRegistrationWritten(id)
+	captured, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
+	require.NoError(t, err)
+	coordinator.CloseFolderRegistration(id)
+	coordinator.MarkFolderRegistrationWritten(id)
+
+	registration := coordinator.FolderWriteHistory("").Registrations[0]
+	at := coordinator.CaptureSequence(captured)
+	assert.Less(t, registration.Written["pkg/main.txt"], registration.Written["pkg/stray.txt"],
+		"a path marked already keeps its mark")
+	assert.Less(t, registration.Written["pkg/stray.txt"], at, "marked once restored, before the next capture")
+	assert.Less(t, at, registration.Closed)
+}

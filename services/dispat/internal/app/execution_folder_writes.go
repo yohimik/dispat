@@ -87,6 +87,21 @@ func (r *relevantInputs) FolderRestorationStarted(ctx context.Context, rel *plan
 	r.mu.Unlock()
 }
 
+// FolderRestored marks every path the restoration of rel's folder registered
+// written: its checkout and clean have run, so a later write there is not
+// the restoration's.
+func (r *relevantInputs) FolderRestored(_ context.Context, rel *plan.Release) {
+	if r.coordinator == nil || rel == nil || rel.Pkg == nil {
+		return
+	}
+	r.mu.Lock()
+	id, isRegistered := r.restorations[rel.Pkg.Name]
+	r.mu.Unlock()
+	if isRegistered {
+		r.coordinator.MarkFolderRegistrationWritten(id)
+	}
+}
+
 // FolderRestorationEnded ends the registration of the restoration of rel's
 // folder.
 func (r *relevantInputs) FolderRestorationEnded(_ context.Context, rel *plan.Release) {

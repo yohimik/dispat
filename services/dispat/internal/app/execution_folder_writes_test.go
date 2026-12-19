@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
+	"github.com/yohimik/dispat/services/dispat/internal/model"
+	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
 const (
@@ -240,4 +242,24 @@ func TestALiveReaderComparesAFolderStrictlyAfterAnUncapturedEnd(t *testing.T) {
 	assert.True(t, isForeignFolderChange(folderWriteTestPath, folderWriteNoClock, facts, strict, unreadLive(t)),
 		"what the command left is reported once its end was not captured")
 	assert.False(t, isForeignFolderChange(folderWriteTestPath, folderWriteNoClock, facts, captured, unreadLive(t)))
+}
+
+// TestFolderRestoredMarksTheRestorationsPathsWritten: told that a package's
+// folder has been restored, the check marks every path the restoration
+// registered written there and then, before the restoration ends.
+func TestFolderRestoredMarksTheRestorationsPathsWritten(t *testing.T) {
+	coordinator := &execution.Coordinator{}
+	rel := &plan.Release{Pkg: &model.Package{Name: "ui"}}
+	inputs := (&App{}).newRelevantInputs(&plan.Plan{}, nil, coordinator)
+	id := coordinator.OpenFolderRegistration(execution.FolderRegistrationRequest{Package: "ui",
+		Folder: folderWriteTestFolder, Writer: execution.FolderWriterRestoration})
+	assert.NoError(t, coordinator.RegisterFolderContents(id,
+		map[string]execution.FolderContent{folderWriteTestPath: registeredContent}))
+	inputs.restorations["ui"] = id
+
+	inputs.FolderRestored(t.Context(), rel)
+
+	registration := coordinator.FolderWriteHistory("").Registrations[0]
+	assert.Contains(t, registration.Written, folderWriteTestPath, "marked written before the end")
+	assert.Zero(t, registration.Closed, "the restoration has not ended")
 }

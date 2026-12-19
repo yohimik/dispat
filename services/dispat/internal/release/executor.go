@@ -3340,6 +3340,10 @@ func (e *Executor) revert(ctx context.Context, rel *plan.Release, log zerolog.Lo
 		log.Error().Err(err).Msg("reverting package folder failed")
 		return
 	}
+	if e.FolderRestorations != nil {
+		// Its writes are done: what it registered is now in the folder.
+		e.FolderRestorations.FolderRestored(ctx, rel)
+	}
 	log.Info().Msg("reverted local changes in package folder")
 }
 

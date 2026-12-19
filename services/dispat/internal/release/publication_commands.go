@@ -44,11 +44,12 @@ type NativeWriteRegistrarx interface {
 // FolderRestorationObserverx is told about every restoration of a package's
 // folder after the package failed or was skipped, while the restoration holds
 // its guard: right before the folder is restored, when the restoration
-// registers what it will write, and once it has been, whatever the
-// restoration ended with. Both report their own failures, because the
-// restoration runs either way.
+// registers what it will write, once the folder has been restored, and at
+// its end, whatever the restoration ended with. All report their own
+// failures, because the restoration runs either way.
 type FolderRestorationObserverx interface {
 	FolderRestorationStarted(ctx context.Context, rel *plan.Release)
+	FolderRestored(ctx context.Context, rel *plan.Release)
 	FolderRestorationEnded(ctx context.Context, rel *plan.Release)
 }
 

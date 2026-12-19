@@ -46,6 +46,10 @@ func (o journalingObserver) FolderRestorationStarted(_ context.Context, rel *pla
 	o.journal.note("started " + rel.Pkg.Dir)
 }
 
+func (o journalingObserver) FolderRestored(_ context.Context, rel *plan.Release) {
+	o.journal.note("restored " + rel.Pkg.Dir)
+}
+
 func (o journalingObserver) FolderRestorationEnded(_ context.Context, rel *plan.Release) {
 	o.journal.note("ended " + rel.Pkg.Dir)
 }
@@ -65,7 +69,8 @@ func (r journalingReverter) RevertDir(_ context.Context, dir string) error {
 // TestRunTellsTheObserverAroundEveryRestoration: a failed package's folder
 // restored under revertOnFail and a skipped consumer's folder the run owns
 // are each announced to the restoration observer right before the reverter
-// runs and once it has, also when the restoration fails, and a run with no
+// runs, once the folder is restored, which a failed restoration never is,
+// and at the end, also when the restoration fails; a run with no
 // restoration tells it nothing.
 func TestRunTellsTheObserverAroundEveryRestoration(t *testing.T) {
 	for _, tc := range []struct {
@@ -102,8 +107,12 @@ func TestRunTellsTheObserverAroundEveryRestoration(t *testing.T) {
 				assert.Empty(t, journal.list())
 				return
 			}
-			assert.Equal(t, []string{"started " + tc.restored, "restore " + tc.restored, "ended " + tc.restored},
-				journal.list())
+			want := []string{"started " + tc.restored, "restore " + tc.restored, "restored " + tc.restored,
+				"ended " + tc.restored}
+			if tc.revertErr != nil {
+				want = []string{"started " + tc.restored, "restore " + tc.restored, "ended " + tc.restored}
+			}
+			assert.Equal(t, want, journal.list())
 		})
 	}
 }
@@ -211,6 +220,8 @@ func (o guardNotingObserver) FolderRestorationStarted(context.Context, *plan.Rel
 	o.note("started")
 }
 
+func (o guardNotingObserver) FolderRestored(context.Context, *plan.Release) { o.note("restored") }
+
 func (o guardNotingObserver) FolderRestorationEnded(context.Context, *plan.Release) { o.note("ended") }
 
 // TestRestorationIsToldInsideItsGuard: in a run that guards its checkout, a
@@ -229,5 +240,5 @@ func TestRestorationIsToldInsideItsGuard(t *testing.T) {
 	res := ex.Run(context.Background(), p)
 
 	require.Equal(t, StatusFailed, res["a"].Status)
-	assert.Equal(t, []string{"started", "restore a", "ended"}, journal.list())
+	assert.Equal(t, []string{"started", "restore a", "restored", "ended"}, journal.list())
 }

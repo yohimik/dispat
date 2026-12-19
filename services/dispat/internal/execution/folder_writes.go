@@ -203,6 +203,20 @@ func (f *folderWrites) markWritten(id FolderRegistrationID, path string, at uint
 	}
 }
 
+// markAllWritten records that a registration's writer has written every
+// path it registered that no write was marked for yet.
+func (f *folderWrites) markAllWritten(id FolderRegistrationID, at uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if registration := f.find(id); registration != nil && registration.Closed == folderWriteNoSequence {
+		for path := range registration.Contents {
+			if _, isMarked := registration.Written[path]; !isMarked {
+				registration.Written[path] = at
+			}
+		}
+	}
+}
+
 // close ends a registration, every path no write was marked for written by
 // its end.
 func (f *folderWrites) close(id FolderRegistrationID, at uint64) (FolderRegistration, bool) {
@@ -351,6 +365,16 @@ func (c *Coordinator) MarkFolderContentWritten(id FolderRegistrationID, path str
 		return
 	}
 	c.folderWrites.markWritten(id, path, c.nextFolderWriteSequence())
+}
+
+// MarkFolderRegistrationWritten records that a registered writer has written
+// every path it registered and no write was marked for, such as a
+// restoration once its checkout has run: a write after this is not its own.
+func (c *Coordinator) MarkFolderRegistrationWritten(id FolderRegistrationID) {
+	if c == nil {
+		return
+	}
+	c.folderWrites.markAllWritten(id, c.nextFolderWriteSequence())
 }
 
 // CloseFolderRegistration ends a registered writer. Until then a check
