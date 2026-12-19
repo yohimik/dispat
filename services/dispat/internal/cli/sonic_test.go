@@ -55,8 +55,10 @@ func TestSonicCommandRequiresLocalAuthority(t *testing.T) {
 func TestSonicRejectsWrongActionBeforeDialing(t *testing.T) {
 	for _, args := range [][]string{
 		{"miner", "balance"}, {"miner", "estimate"}, {"miner", "refund", "job"}, {"miner", "fund", "job", "1 S"},
-		{"marketplace", "withdraw"}, {"marketplace", "status"}, {"marketplace", "earnings"}, {"marketplace", "reputation"}, {"marketplace", "refund"}, {"marketplace", "fund", "job"},
+		{"marketplace", "withdraw", "a", "b"}, {"marketplace", "status"}, {"marketplace", "earnings"}, {"marketplace", "reputation"}, {"marketplace", "refund"}, {"marketplace", "fund", "job"},
 	} {
 		require.EqualError(t, runSonic(t.Context(), args, &config.File{}, zerolog.Nop()), invalidSonicArguments, args)
 	}
+	// A project-only configuration withdraws its refunded escrow credit through the marketplace command.
+	require.EqualError(t, runSonic(t.Context(), []string{"marketplace", "withdraw"}, &config.File{}, zerolog.Nop()), missingSonicConfig)
 }

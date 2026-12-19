@@ -43,7 +43,7 @@ func TestInvalidMarketplaceOptionsFailBeforeSigning(t *testing.T) {
 	require.Error(t, err)
 	_, err = MinerChain(ctx, nil, log)
 	require.Error(t, err)
-	cfg := &models.MarketplaceConfig{Sonic: &models.SonicConfig{}, Rewards: &models.RewardConfig{MaximumCommission: "34%"}}
+	cfg := &models.MarketplaceConfig{Sonic: &models.SonicConfig{}, Rewards: &models.RewardConfig{MaximumCommission: "101%"}}
 	_, err = OpenChain(ctx, cfg, log)
 	require.ErrorContains(t, err, "commission")
 	cfg.Rewards.MaximumCommission = "35%"

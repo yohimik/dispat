@@ -35,6 +35,14 @@ func (c *Client) OpenJob(ctx context.Context, spec JobSpec) (string, string, err
 	}
 	// The selector precedes a static tuple identical to Solidity's abi.encode(spec).
 	id := crypto.Keccak256Hash(common.BigToHash(c.chainID).Bytes(), common.BytesToHash(c.market.Bytes()).Bytes(), common.BytesToHash(sender.Bytes()).Bytes(), data[4:])
+	// A first node that stops after this point finds the funded job again on its next start.
+	path, err := c.recordPath(id, openedRecordSuffix)
+	if err != nil {
+		return "", "", err
+	}
+	if err := writeRecord(path, spec.ExpiresAt); err != nil {
+		return "", "", err
+	}
 	hash, err := c.send(ctx, payment{c.market, data, spec.Reward})
 	return id.Hex(), hash, err
 }
@@ -67,8 +75,8 @@ func (c *Client) IsFunded(ctx context.Context, id [32]byte) (bool, error) {
 	return readContract(ctx, c, c.escrow, c.rewards.PackIsFunded(id), c.rewards.UnpackIsFunded)
 }
 
-// CommitResult keeps the salt and digest local until Reveal. The miner must
-// persist both before this call, including across ambiguous RPC failures.
+// CommitResult journals the salt and digest before signing, so a restarted
+// miner can still reveal; PendingReveals lists them until ForgetReveal.
 func (c *Client) CommitResult(ctx context.Context, result Result) (string, error) {
 	if result.Digest == ([32]byte{}) || result.Salt == ([32]byte{}) {
 		return "", errors.New("Sonic result requires a nonzero digest and salt")
@@ -79,6 +87,13 @@ func (c *Client) CommitResult(ctx context.Context, result Result) (string, error
 	}
 	input := c.jobs.PackComputeCommitment(result.JobID, miner, result.Digest, result.Salt)
 	digest := crypto.Keccak256Hash(common.BigToHash(c.chainID).Bytes(), common.BytesToHash(c.market.Bytes()).Bytes(), input[4:])
+	path, err := c.recordPath(result.JobID, revealRecordSuffix)
+	if err != nil {
+		return "", err
+	}
+	if err := writeRecord(path, revealRecord{Digest: result.Digest, Salt: result.Salt}); err != nil {
+		return "", err
+	}
 	return c.submit(ctx, c.jobs.PackCommitResult(result.JobID, digest))
 }
 
@@ -87,7 +102,11 @@ func (c *Client) Seal(ctx context.Context, id [32]byte) (string, error) {
 }
 
 func (c *Client) Reveal(ctx context.Context, result Result) (string, error) {
-	return c.submit(ctx, c.jobs.PackReveal(result.JobID, result.Digest, result.Salt))
+	hash, err := c.submit(ctx, c.jobs.PackReveal(result.JobID, result.Digest, result.Salt))
+	if err != nil {
+		return hash, err
+	}
+	return hash, c.ForgetReveal(result.JobID)
 }
 
 func (c *Client) Accept(ctx context.Context, id, digest [32]byte) (string, error) {

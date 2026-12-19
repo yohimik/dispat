@@ -174,6 +174,16 @@ func (n *sonicNode) call(input string) string {
 		value = bindings.DispatMarketplaceJob{Spec: JobSpec{Matches: 2, Reward: big.NewInt(21)}, Status: status}
 	case "getAssignment":
 		value = Assignment{Phase: 2, Deadline: 500}
+	case "isDisclosable", "isAcceptable":
+		value = true
+	case "getRound":
+		output, err := method.Outputs.Pack([]common.Address{marketAddress}, []common.Address{}, true)
+		require.NoError(n.t, err)
+		return hexutil.Encode(output)
+	case "contributions":
+		value = big.NewInt(7)
+	case "COMMISSION_BPS":
+		value = big.NewInt(3500)
 	default:
 		n.t.Errorf("unexpected contract method %s", method.Name)
 		return ""
@@ -537,4 +547,71 @@ func TestJournalCancellationMalformedReceiptsAndPaths(t *testing.T) {
 	require.Error(t, err)
 	_, err = c.Cancel(ctx, jobHash)
 	require.Error(t, err)
+}
+
+func TestCommitJournalsTheSaltUntilTheRevealAcrossRestarts(t *testing.T) {
+	c, _ := setupClient(t)
+	ctx := t.Context()
+	result := Result{JobID: jobHash, Digest: common.HexToHash("0xaa"), Salt: common.HexToHash("0xbb")}
+	_, err := c.CommitResult(ctx, result)
+	require.NoError(t, err)
+	restarted, err := NewClient(ctx, c.cfg)
+	require.NoError(t, err)
+	t.Cleanup(restarted.Close)
+	pending, err := restarted.PendingReveals()
+	require.NoError(t, err)
+	require.Equal(t, []Result{result}, pending, "a restarted miner still knows its salt")
+	_, err = restarted.Reveal(ctx, result)
+	require.NoError(t, err)
+	pending, err = c.PendingReveals()
+	require.NoError(t, err)
+	require.Empty(t, pending)
+	id, _, err := c.OpenJob(ctx, JobSpec{Reward: big.NewInt(0), ExpiresAt: 99})
+	require.NoError(t, err)
+	opened, err := restarted.OpenedJobs()
+	require.NoError(t, err)
+	require.Len(t, opened, 1)
+	require.Equal(t, id, common.Hash(opened[0]).Hex())
+	require.NoError(t, c.ForgetOpened(opened[0]))
+	opened, err = c.OpenedJobs()
+	require.NoError(t, err)
+	require.Empty(t, opened)
+	path, err := c.recordPath(jobHash, revealRecordSuffix)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, []byte("{}"), 0600))
+	_, err = c.PendingReveals()
+	require.ErrorContains(t, err, "nonzero digest")
+}
+
+func TestSettlementReadsAndClientActions(t *testing.T) {
+	c, node := setupClient(t)
+	ctx := t.Context()
+	disclosable, err := c.IsDisclosable(ctx, jobHash)
+	require.NoError(t, err)
+	require.True(t, disclosable)
+	acceptable, err := c.IsAcceptable(ctx, jobHash, common.HexToHash("0xaa"))
+	require.NoError(t, err)
+	require.True(t, acceptable)
+	active, err := c.ActiveMiners(ctx, jobHash)
+	require.NoError(t, err)
+	require.Equal(t, []string{marketAddress.Hex()}, active)
+	deposit, err := c.Contribution(ctx, jobHash)
+	require.NoError(t, err)
+	require.Equal(t, big.NewInt(7), deposit)
+	fee, err := c.CommissionBasisPoints(ctx)
+	require.NoError(t, err)
+	require.Equal(t, big.NewInt(3500), fee)
+	address, err := c.Address()
+	require.NoError(t, err)
+	require.True(t, common.IsHexAddress(address))
+	_, err = c.ExcuseFailure(ctx, jobHash, marketAddress.Hex())
+	require.NoError(t, err)
+	_, err = c.ExcuseFailure(ctx, jobHash, "not an address")
+	require.ErrorContains(t, err, "address")
+	_, err = c.WithdrawFunding(ctx, jobHash)
+	require.NoError(t, err)
+	require.Equal(t, int32(2), node.submissions.Load())
+	node.unknownJob.Store(true)
+	_, err = c.Job(ctx, jobHash.Hex())
+	require.ErrorIs(t, err, ErrUnknownJob)
 }

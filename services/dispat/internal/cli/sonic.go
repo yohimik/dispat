@@ -42,7 +42,7 @@ func validSonicAction(command, action string, count int) bool {
 		}
 	case sonicMarketplaceCommand:
 		switch action {
-		case sonicJobsCommand, sonicBalanceCommand:
+		case sonicJobsCommand, sonicBalanceCommand, sonicWithdrawCommand:
 			return count <= 1
 		case sonicEstimateCommand:
 			return count <= 2
@@ -159,7 +159,7 @@ func runSonic(ctx context.Context, args []string, cfg *config.File, log zerolog.
 		log.Info().Str("wallet", account.Address).Str("credit", sonic.FormatAmount(account.CreditWei)).Uint8("minerScore", account.MinerScore).Uint64("completedTasks", account.CompletedTasks).Uint8("clientScore", account.ClientScore).Msg("Sonic account")
 		return nil
 	case sonicWithdrawCommand:
-		if value == "" {
+		if value == "" && command == sonicMinerCommand {
 			value = cfg.Miner.PayoutWallet
 		}
 		hash, err := client.Withdraw(ctx, value)
@@ -217,7 +217,8 @@ func logSonicJob(log zerolog.Logger, job sonic.Job) {
 func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog.Logger) error {
 
 	var amount string
-	matches := 2
+	// A project without a verification block runs one of one.
+	matches := 1
 	if project != nil {
 		if project.Rewards != nil {
 			amount = project.Rewards.PerTask

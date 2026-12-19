@@ -27,6 +27,9 @@ const (
 	invalidJobError        = "Sonic marketplace returned an unknown job"
 )
 
+// ErrUnknownJob reports a job ID the marketplace has no record of.
+var ErrUnknownJob = errors.New(invalidJobError)
+
 type Job struct {
 	ID, Client, Recipe, Policy, Run, Task, Status      string
 	RewardWei                                          *big.Int
@@ -46,7 +49,7 @@ func (c *Client) Job(ctx context.Context, id string) (Job, error) {
 	}
 	states := [...]string{"missing", "open", "accepted", "cancelled", "expired"}
 	if entry.Status == 0 || int(entry.Status) >= len(states) {
-		return Job{}, errors.New(invalidJobError)
+		return Job{}, ErrUnknownJob
 	}
 	spec := entry.Spec
 	return Job{ID: hash.Hex(), Client: entry.Client.Hex(), Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex(),

@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/rs/zerolog"
@@ -19,13 +20,20 @@ import (
 )
 
 const (
-	chainPolicyError     = "Sonic participation requires local chain, signer and positive gas limit settings"
-	jobCommitmentError   = "Sonic offer differs from the signed Git task or is no longer funded and open"
-	invalidWorkError     = "Sonic job has invalid partition, attempt, duration, reputation or quorum"
-	commissionLimitError = "Sonic marketplace commission is 35% and must fit the configured maximum"
-	maxCommissionPercent = 100
-	commissionPercent    = 35
-	maxJobAttempts       = 64
+	jobStatusOpen      = "open"
+	jobStatusAccepted  = "accepted"
+	jobStatusCancelled = "cancelled"
+)
+
+const (
+	chainPolicyError      = "Sonic participation requires local chain, signer and positive gas limit settings"
+	jobCommitmentError    = "Sonic offer differs from the signed Git task or is no longer funded and open"
+	invalidWorkError      = "Sonic job has invalid partition, attempt, duration, reputation or quorum"
+	commissionLimitError  = "Sonic marketplace commission must fit the configured maximumCommission"
+	evidenceMismatchError = "Sonic failure evidence differs from the miner's signed outcome"
+	maxCommissionPercent  = 100
+	basisPointsPerPercent = 100
+	maxJobAttempts        = 64
 )
 
 type marketplace struct {
@@ -40,12 +48,14 @@ func OpenChain(ctx context.Context, cfg *models.MarketplaceConfig, log zerolog.L
 	if cfg == nil || cfg.Sonic == nil || cfg.Rewards == nil {
 		return nil, errors.New(chainPolicyError)
 	}
+	ceilingBasisPoints := int64(maxCommissionPercent * basisPointsPerPercent)
 	if ceiling := cfg.Rewards.MaximumCommission; ceiling != "" {
 		percent, ok := strings.CutSuffix(ceiling, "%")
 		value, err := strconv.Atoi(percent)
-		if !ok || err != nil || value < commissionPercent || value > maxCommissionPercent {
+		if !ok || err != nil || value < 0 || value > maxCommissionPercent {
 			return nil, errors.New(commissionLimitError)
 		}
+		ceilingBasisPoints = int64(value * basisPointsPerPercent)
 	}
 	budget, err := parseOrDefault(cfg.Rewards.MaximumPerRun, zeroReward)
 	if err != nil {
@@ -53,6 +63,15 @@ func OpenChain(ctx context.Context, cfg *models.MarketplaceConfig, log zerolog.L
 	}
 	client, err := connect(ctx, *cfg.Sonic, cfg.Rewards.MaximumGasPerRun, log)
 	if err != nil {
+		return nil, err
+	}
+	// Compare the configured ceiling with the fee the deployed escrow charges, not with this build's estimate.
+	deployed, err := client.CommissionBasisPoints(ctx)
+	if err == nil && deployed.Cmp(big.NewInt(ceilingBasisPoints)) > 0 {
+		err = errors.New(commissionLimitError)
+	}
+	if err != nil {
+		client.Close()
 		return nil, err
 	}
 	return &marketplace{client: client, rewardBudget: budget}, nil
@@ -83,6 +102,9 @@ func connect(ctx context.Context, cfg models.SonicConfig, limit string, log zero
 
 func jobSpec(work Work) (sonic.JobSpec, error) {
 	terms := work.Terms
+	if time.Duration(terms.TimeoutSeconds)*time.Second > maximumJobTimeout {
+		return sonic.JobSpec{}, errors.New(jobBoundsError)
+	}
 	if work.ID == "" || work.Run == "" || work.Task == "" || work.Index < 0 || work.Index >= work.Count || int64(work.Index) > math.MaxUint32 || work.Attempt < 1 || work.Attempt > maxJobAttempts || work.ExpiresAt <= 0 || terms.TimeoutSeconds <= 0 || terms.MinimumReputation < 0 || terms.MinimumReputation > maximumReputationPoints || terms.Matches < 1 || terms.Matches > terms.MaximumMiners || terms.MaximumMiners > 3 || terms.Matches == 1 && terms.MaximumMiners != 1 {
 		return sonic.JobSpec{}, errors.New(invalidWorkError)
 	}
@@ -111,13 +133,16 @@ func (market *marketplace) Open(ctx context.Context, work Work) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if time.Until(time.Unix(work.ExpiresAt, 0)) > maximumJobLifetime {
+		return "", errors.New(jobBoundsError)
+	}
 	ctx = sonic.WithBudget(ctx, common.Hash(spec.Run).Hex(), market.rewardBudget)
 	id, _, err := market.client.OpenJob(ctx, spec)
 	return id, err
 }
 
 func matchesJob(spec sonic.JobSpec, job sonic.Job) bool {
-	return job.Status == "open" && job.Recipe == common.Hash(spec.Recipe).Hex() && job.Policy == common.Hash(spec.Policy).Hex() &&
+	return job.Status == jobStatusOpen && job.Recipe == common.Hash(spec.Recipe).Hex() && job.Policy == common.Hash(spec.Policy).Hex() &&
 		job.Run == common.Hash(spec.Run).Hex() && job.Task == common.Hash(spec.Task).Hex() &&
 		spec.Reward.Cmp(job.RewardWei) == 0 && job.Partition == spec.Partition && job.Attempt == spec.Attempt &&
 		job.ExpiresAt == spec.ExpiresAt && job.TimeoutSeconds == spec.Timeout && job.MinimumReputation == spec.MinimumReputation &&
@@ -204,16 +229,177 @@ func (market *marketplace) Accept(ctx context.Context, id string, digest [32]byt
 		return err
 	}
 	_, err = market.client.Accept(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(id), digest)
+	if err != nil {
+		return err
+	}
+	return market.client.ForgetOpened(common.HexToHash(id))
+}
+
+// RecoverOpened refunds the jobs an earlier first node opened and left funded. A job still running is left alone:
+// it may belong to another process with the same signer, so only its expiry releases it.
+func (market *marketplace) RecoverOpened(ctx context.Context, log zerolog.Logger) {
+	ids, err := market.client.OpenedJobs()
+	if err != nil {
+		log.Warn().Err(err).Msg("earlier Sonic jobs not recovered")
+		return
+	}
+	for _, id := range ids {
+		job := common.Hash(id).Hex()
+		released, err := market.Release(ctx, job, false)
+		if err != nil {
+			log.Warn().Err(err).Str("job", job).Msg("earlier Sonic job not recovered")
+			continue
+		}
+		if released {
+			log.Info().Str("job", job).Msg("recovered the escrow of an earlier Sonic job")
+			continue
+		}
+		log.Debug().Str("job", job).Msg("earlier Sonic job still running")
+	}
+}
+
+func (market *marketplace) IsDisclosable(ctx context.Context, id string) (bool, error) {
+	return market.client.IsDisclosable(ctx, common.HexToHash(id))
+}
+
+func (market *marketplace) IsAcceptable(ctx context.Context, id string, digest [32]byte) (bool, error) {
+	return market.client.IsAcceptable(ctx, common.HexToHash(id), digest)
+}
+
+// ExcuseFailure releases a miner whose on-chain failure evidence is the digest of the signed outcome the client read.
+func (market *marketplace) ExcuseFailure(ctx context.Context, id, wallet string, evidence [32]byte) error {
+	assignment, err := market.client.Assignment(ctx, common.HexToHash(id), wallet)
+	if err != nil {
+		return err
+	}
+	if sonic.AssignmentPhase(assignment.Phase) != sonic.PhaseFailed || assignment.Commitment != evidence {
+		return errors.New(evidenceMismatchError)
+	}
+	job, err := market.client.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = market.client.ExcuseFailure(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(id), wallet)
 	return err
 }
 
+func (market *marketplace) TimeoutAssignment(ctx context.Context, id, wallet string) error {
+	job, err := market.client.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = market.client.TimeoutAssignment(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(id), wallet)
+	return err
+}
+
+// Release returns this client's deposit of a job that will not be accepted. It cancels only when isCancellable
+// and no miner holds a slot, expires an elapsed job, and reports false while the escrow must keep waiting.
+func (market *marketplace) Release(ctx context.Context, id string, isCancellable bool) (bool, error) {
+	hash := common.HexToHash(id)
+	job, err := market.client.Job(ctx, id)
+	if errors.Is(err, sonic.ErrUnknownJob) {
+		return true, market.client.ForgetOpened(hash)
+	}
+	if err != nil {
+		return false, err
+	}
+	ctx = sonic.WithBudget(ctx, job.Run, market.rewardBudget)
+	if job.Status == jobStatusOpen {
+		closed, err := market.close(ctx, job, isCancellable)
+		if !closed || err != nil {
+			return false, err
+		}
+		job.Status = jobStatusCancelled
+	}
+	if job.Status != jobStatusAccepted {
+		deposit, err := market.client.Contribution(ctx, hash)
+		if err != nil {
+			return false, err
+		}
+		if deposit.Sign() > 0 {
+			if _, err := market.client.Refund(ctx, id); err != nil {
+				return false, err
+			}
+		}
+	}
+	return true, market.client.ForgetOpened(hash)
+}
+
+func (market *marketplace) close(ctx context.Context, job sonic.Job, isCancellable bool) (bool, error) {
+	hash := common.HexToHash(job.ID)
+	if uint64(time.Now().Unix()) >= job.ExpiresAt {
+		_, err := market.client.Expire(ctx, hash)
+		return err == nil, err
+	}
+	if !isCancellable {
+		return false, nil
+	}
+	active, err := market.client.ActiveMiners(ctx, hash)
+	if err != nil || len(active) > 0 {
+		return false, err
+	}
+	_, err = market.client.Cancel(ctx, hash)
+	return err == nil, err
+}
+
+// resumeReveals discloses the commitments a previous miner process journaled
+// and did not reveal, so a restart between commit and reveal costs no points.
+func resumeReveals(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) error {
+	if cfg.Sonic == nil || cfg.Economics == nil {
+		return nil
+	}
+	chain, err := MinerChain(ctx, cfg, log)
+	if err != nil {
+		return err
+	}
+	defer chain.Close()
+	market := chain.(*marketplace)
+	pending, err := market.client.PendingReveals()
+	if err != nil {
+		return err
+	}
+	wallet, err := market.client.Address()
+	if err != nil {
+		return err
+	}
+	for _, result := range pending {
+		if err := market.resumeReveal(ctx, wallet, result); err != nil {
+			log.Warn().Err(err).Str("job", common.Hash(result.JobID).Hex()).Msg("journaled Sonic reveal not completed")
+		}
+	}
+	return nil
+}
+
+func (market *marketplace) resumeReveal(ctx context.Context, wallet string, result sonic.Result) error {
+	id := common.Hash(result.JobID).Hex()
+	job, err := market.client.Job(ctx, id)
+	if errors.Is(err, sonic.ErrUnknownJob) {
+		return market.client.ForgetReveal(result.JobID)
+	}
+	if err != nil {
+		return err
+	}
+	assignment, err := market.client.Assignment(ctx, result.JobID, wallet)
+	if err != nil {
+		return err
+	}
+	if job.Status != jobStatusOpen || sonic.AssignmentPhase(assignment.Phase) != sonic.PhaseCommitted {
+		return market.client.ForgetReveal(result.JobID)
+	}
+	wait, cancel := context.WithDeadline(ctx, time.Unix(int64(job.ExpiresAt), 0))
+	defer cancel()
+	if err := awaitDisclosure(wait, market, id); err != nil {
+		return err
+	}
+	return market.Reveal(wait, id, result.Digest, result.Salt)
+}
+
 func (market *marketplace) verifyAssignment(ctx context.Context, id, wallet string) (int64, error) {
-	const phaseExecuting = 2
 	assignment, err := market.client.Assignment(ctx, common.HexToHash(id), wallet)
 	if err != nil {
 		return 0, err
 	}
-	if assignment.Phase != phaseExecuting || assignment.Deadline > math.MaxInt64 {
+	if sonic.AssignmentPhase(assignment.Phase) != sonic.PhaseExecuting || assignment.Deadline > math.MaxInt64 {
 		return 0, errors.New("Sonic has no confirmed assignment for this operator")
 	}
 	return int64(assignment.Deadline), nil

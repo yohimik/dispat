@@ -8,6 +8,10 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -201,14 +205,19 @@ func TestRoundRejectsInvalidOutcomes(t *testing.T) {
 
 type roundChain struct {
 	Chainx
-	sealErr, acceptErr error
-	accepted           [32]byte
-	sealed             bool
+	sealErr, acceptErr, acceptableErr error
+	isAcceptable                      bool
+	accepted                          [32]byte
+	sealed                            bool
 }
 
 func (c *roundChain) Seal(context.Context, string) error {
 	c.sealed = true
 	return c.sealErr
+}
+
+func (c *roundChain) IsAcceptable(context.Context, string, [32]byte) (bool, error) {
+	return c.isAcceptable, c.acceptableErr
 }
 
 func (c *roundChain) Accept(_ context.Context, _ string, hash [32]byte) error {
@@ -219,35 +228,36 @@ func (c *roundChain) Accept(_ context.Context, _ string, hash [32]byte) error {
 func TestRoundFinancialSettlement(t *testing.T) {
 	project, _ := localMailbox(t)
 	peer := roundPeer(t)
-	ctx := t.Context()
 	hash := [32]byte{1}
 	unavailable := errors.New("offline")
 	for _, tc := range []struct {
-		name, reveal       string
-		sealErr, acceptErr error
-		want               string
+		name                              string
+		isAcceptable                      bool
+		sealErr, acceptErr, acceptableErr error
+		want                              string
 	}{
-		{"seal", "offer", unavailable, nil, "offline"},
-		{"wrong reveal", "stale", nil, nil, badSignature},
-		{"ambiguous", "offer", nil, unavailable, "unresolved financial settlement"},
-		{"accepted", "offer", nil, nil, ""},
+		{"seal", true, unavailable, nil, nil, "offline"},
+		{"quorum not yet acceptable", false, nil, nil, nil, "deadline exceeded"},
+		{"unreadable", true, nil, nil, unavailable, "offline"},
+		{"ambiguous", true, nil, unavailable, nil, "unresolved financial settlement"},
+		{"accepted", true, nil, nil, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			chain := &roundChain{sealErr: tc.sealErr, acceptErr: tc.acceptErr}
+			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+			defer cancel()
+			chain := &roundChain{sealErr: tc.sealErr, acceptErr: tc.acceptErr, acceptableErr: tc.acceptableErr, isAcceptable: tc.isAcceptable}
 			job := Work{ID: nonce(), JobID: "paid", Terms: Offer{MaximumMiners: 2}}
 			r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: "offer", job: job, admitted: []assignment{{oid: "id", key: peer.identity()}}}
-			_, err := peer.publish(ctx, peer.result, job.ID+"/revealed/id", tc.reveal)
-			require.NoError(t, err)
-			err = r.settle(ctx, hash)
+			err := r.settle(ctx, hash)
 			if tc.want != "" {
 				require.ErrorContains(t, err, tc.want)
 			} else {
 				require.NoError(t, err)
 			}
 			require.True(t, chain.sealed)
-			refs, err := project.list(ctx, project.source, job.ID+"/verified")
+			refs, err := project.list(t.Context(), project.source, job.ID+"/*")
 			require.NoError(t, err)
-			if tc.sealErr != nil || tc.reveal != r.advert {
+			if tc.acceptErr == nil && tc.want != "" {
 				require.Empty(t, chain.accepted)
 				require.Empty(t, refs)
 				return
@@ -295,29 +305,50 @@ func TestRoundCannotOverwriteDecisionOrPayWithoutEvidence(t *testing.T) {
 	project, _ := localMailbox(t)
 	ctx := t.Context()
 	peer := roundPeer(t)
-	chain := &roundChain{}
+	chain := &roundChain{isAcceptable: true}
 	r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: nonce(),
 		job:      Work{ID: nonce(), JobID: "paid", Terms: Offer{MaximumMiners: 1}},
 		admitted: []assignment{{oid: nonce(), key: peer.identity()}}}
-	_, err := project.publish(ctx, project.source, r.job.ID+"/sealed", "already sealed")
-	require.NoError(t, err)
-	require.Error(t, r.settle(ctx, [32]byte{1}))
-	require.Empty(t, chain.accepted)
-
-	r.job.ID = nonce()
-	_, err = peer.publish(ctx, peer.result, r.job.ID+"/revealed/"+r.admitted[0].oid, r.advert)
-	require.NoError(t, err)
-	_, err = project.publish(ctx, project.source, r.job.ID+"/verified", "different decision")
+	_, err := project.publish(ctx, project.source, r.job.ID+"/verified", "different decision")
 	require.NoError(t, err)
 	require.Error(t, r.settle(ctx, [32]byte{2}))
 	require.Empty(t, chain.accepted)
 
 	r.job.ID = nonce()
 	r.result = "https://example.invalid/unavailable.git"
-	require.ErrorContains(t, r.settle(ctx, [32]byte{3}), "Git ls-remote")
-	require.Empty(t, chain.accepted)
 	require.ErrorContains(t, r.admit(ctx, 2), "Git ls-remote")
 	session := Session{cfg: &models.MarketplaceConfig{}, key: project.private}
 	_, err = session.partition(ctx, Work{Project: "http://example.invalid/source"})
 	require.ErrorContains(t, err, badRemote)
+}
+
+func TestEvidenceListingAndPruningScaleToTenThousandRefs(t *testing.T) {
+	const otherJobRefCount = 10000
+	project, remote := localMailbox(t)
+	ctx := t.Context()
+	oid, err := project.publish(ctx, project.result, "seed/outcome/seed", "seed")
+	require.NoError(t, err)
+	var updates strings.Builder
+	for i := range otherJobRefCount {
+		fmt.Fprintf(&updates, "create %s%032x/outcome/%d %s\n", branchRoot, i, i, oid)
+	}
+	_, err = project.git(ctx, []byte(updates.String()), "--git-dir="+remote, "update-ref", "--stdin")
+	require.NoError(t, err)
+	_, err = project.list(ctx, project.result, "*")
+	require.ErrorContains(t, err, "ls-remote", "a repository-wide listing exceeds the response bound")
+	r := round{mailbox: project, log: zerolog.Nop(), job: Work{ID: nonce()}}
+	refs, err := r.list(ctx, r.result, r.job.ID+"/*")
+	require.NoError(t, err)
+	require.Empty(t, refs)
+	for _, name := range []string{"/pending/a", "/outcome/b", "/assigned/a", verifiedSuffix} {
+		_, err = project.publish(ctx, project.result, r.job.ID+name, name)
+		require.NoError(t, err)
+	}
+	refs, err = r.list(ctx, r.result, r.job.ID+"/pending/*")
+	require.NoError(t, err)
+	require.Len(t, refs, 1)
+	r.prune(ctx)
+	refs, err = r.list(ctx, r.result, r.job.ID+"/*")
+	require.NoError(t, err)
+	require.Equal(t, []string{r.job.ID + verifiedSuffix}, slices.Collect(maps.Keys(refs)))
 }

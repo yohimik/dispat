@@ -67,7 +67,7 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
 	require.Equal(t, 2, strings.Count(calls, "--platform linux/"+runtime.GOARCH))
 	require.Equal(t, 2, strings.Count(calls, "--entrypoint /bin/sh alpine@sha256:"+strings.Repeat("b", 64)))
 	require.Equal(t, 2, strings.Count(calls, "imagetools inspect --raw alpine@sha256:"+strings.Repeat("a", 64)))
-	require.Equal(t, 2, strings.Count(project.Git("ls-remote", results), "/outcome/"))
+	require.Zero(t, strings.Count(project.Git("ls-remote", results), "/outcome/"), "settled evidence is pruned")
 	refs := project.Git("ls-remote", source)
 	require.Equal(t, 2, strings.Count(refs, "/verified"))
 	require.NotContains(t, refs, "/offer")
@@ -89,4 +89,10 @@ func TestMarketplaceEstimateUsesGrossBudget(t *testing.T) {
 		require.Contains(t, result.Stdout+result.Stderr, expected)
 	}
 	require.NotZero(t, r.Command("marketplace", "estimate", "-1 S", "2").Code)
+	single := r.Command("marketplace", "estimate", "100 S")
+	require.Equal(t, 0, single.Code, single.Stderr)
+	require.Contains(t, single.Stdout+single.Stderr, "65 S", "a project without verification runs one of one")
+	withdraw := r.Command("marketplace", "withdraw")
+	require.NotZero(t, withdraw.Code)
+	require.Contains(t, withdraw.Stdout+withdraw.Stderr, "configure the Sonic marketplace", "project-only withdrawal is a command")
 }

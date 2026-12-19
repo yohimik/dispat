@@ -37,4 +37,9 @@ type Chainx interface {
 	Reveal(context.Context, string, [32]byte, [32]byte) error
 	Seal(context.Context, string) error
 	Accept(context.Context, string, [32]byte) error
+	IsDisclosable(context.Context, string) (bool, error)
+	IsAcceptable(context.Context, string, [32]byte) (bool, error)
+	ExcuseFailure(context.Context, string, string, [32]byte) error
+	TimeoutAssignment(context.Context, string, string) error
+	Release(context.Context, string, bool) (bool, error)
 }

@@ -30,6 +30,10 @@ const (
 
 type imagePins struct{ image, manifest string }
 
+type openedRecoverx interface {
+	RecoverOpened(context.Context, zerolog.Logger)
+}
+
 type Session struct {
 	images                   sync.Map // per-run image reference -> func() (imagePins,error)
 	root, run                string
@@ -101,6 +105,9 @@ func (s *Session) Execute(ctx context.Context, t Task) error {
 		s.key, s.initErr = signingKey(s.cfg.IdentityKeyEnv)
 		if s.initErr == nil && s.cfg.Sonic != nil {
 			s.chain, s.initErr = OpenChain(ctx, s.cfg, s.log)
+		}
+		if recoverer, ok := s.chain.(openedRecoverx); ok {
+			recoverer.RecoverOpened(ctx, s.log)
 		}
 	})
 	if s.initErr != nil {
@@ -327,6 +334,11 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	t.Reward = sonic.FormatAmount(share)
 	if s.cfg.Sonic == nil && (!t.IsPrivate || t.Reward != zeroReward || t.MaximumMiners != 1) {
 		return t, errors.New("paid, public or replicated tasks require Sonic")
+	}
+	rounds := time.Duration(1 + t.MaximumMiners - t.Matches)
+	lifetime := rounds*(time.Duration(t.TimeoutSeconds)*time.Second+s.admission) + deadlineBuffer
+	if s.cfg.Sonic != nil && (time.Duration(t.TimeoutSeconds)*time.Second > maximumJobTimeout || lifetime > maximumJobLifetime) {
+		return t, errors.New(jobBoundsError)
 	}
 	return t, nil
 }

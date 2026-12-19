@@ -24,3 +24,5 @@ func verifyProposal(proposal, string) bool { return false }
 func verifyMinerHistory(context.Context, Chainx, string, int) error {
 	return errors.New(unsupportedSonicError)
 }
+
+func resumeReveals(context.Context, *models.MinerConfig, zerolog.Logger) error { return nil }

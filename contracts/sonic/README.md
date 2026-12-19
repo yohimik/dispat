@@ -332,8 +332,11 @@ dispat miner earnings "$WALLET"
 ```
 
 `dispat marketplace fund "$JOB_ID" '1 S'` sends a contribution. `dispat marketplace refund "$JOB_ID"` credits
-the sponsor after cancellation or expiry and can first finalize an elapsed deadline. `dispat miner withdraw`
-transfers the configured signer's available credit. These commands spend gas. Windows supports read-only
+the sponsor after cancellation or expiry and can first finalize an elapsed deadline. `dispat marketplace
+withdraw` and `dispat miner withdraw` transfer the configured project or miner signer's available credit.
+The first node journals each job it opens and cancels or expires and refunds it when the job fails; a later
+run with the same signer refunds the expired jobs an earlier run left funded. A miner journals its salt and
+digest before `commitResult` and reveals journaled commitments after a restart. These commands spend gas. Windows supports read-only
 queries. The TinyGo build requires the standard Go binary for Sonic operations.
 
 After `npm run build` in this directory, regenerate the client ABI subset from the repository root with the

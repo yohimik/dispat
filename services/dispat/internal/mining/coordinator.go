@@ -20,6 +20,15 @@ import (
 var (
 	errUnclaimed      = errors.New("no miner claimed the task before the admission deadline")
 	errSettledFailure = errors.New("miner reported command failure")
+	errSilentMiner    = errors.New("confirmed miner published no outcome before its deadline")
+)
+
+const (
+	// A miner publishes its outcome right after the commit transaction; allow for Git propagation.
+	outcomeGrace   = 2 * time.Minute
+	verifiedSuffix = "/verified"
+	// Escrow recovery after a failed job is finalization: it must outlive the run's cancellation.
+	releaseTimeout = 3 * time.Minute
 )
 
 type round struct {
@@ -42,9 +51,10 @@ type assignment struct {
 	hash             [32]byte
 }
 
-func (r *round) perform(ctx context.Context, admission time.Duration) (outcome, error) {
+func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome, failure error) {
 	var empty outcome
-	if _, err := r.list(ctx, r.result, "*"); err != nil {
+	// Probe only this job's refs: listing every evidence ref fails once a repository holds thousands.
+	if _, err := r.list(ctx, r.result, r.job.ID+"/*"); err != nil {
 		return empty, fmt.Errorf("cannot read result repository: %w", err)
 	}
 	public, secret, err := box.GenerateKey(rand.Reader)
@@ -63,12 +73,18 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (outcome, 
 		if err != nil {
 			return empty, err
 		}
+		defer func() {
+			if failure != nil {
+				r.release(ctx)
+			}
+		}()
 	}
 	r.advert, err = r.publish(ctx, r.source, r.job.ID+taskSuffix, r.job)
 	if err != nil {
 		return empty, err
 	}
 	defer r.retire(ctx)
+	defer r.prune(ctx)
 	r.log.Info().Str("job", r.job.JobID).Str("offer", r.advert).Msg("opened miner assignment")
 	r.seen = map[string]bool{}
 	for needed := t.Matches; needed <= t.MaximumMiners; needed++ {
@@ -82,10 +98,8 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (outcome, 
 		if err != nil {
 			return empty, fmt.Errorf("miner admission: %w", err)
 		}
-		for i := first; i < needed; i++ {
-			if err = r.receive(ctx, &r.admitted[i]); err != nil {
-				return empty, err
-			}
+		if err = r.receiveAll(ctx, first, needed, admission); err != nil {
+			return empty, err
 		}
 		for _, candidate := range r.admitted {
 			matches := 0
@@ -118,6 +132,80 @@ func (r *round) retire(ctx context.Context) {
 		refs, readErr := r.list(cleanup, r.source, name)
 		if readErr != nil || refs[name] != "" {
 			r.log.Error().Err(errors.Join(err, readErr)).Str("offer", r.advert).Msg("offer cleanup requires reconciliation")
+		}
+	}
+}
+
+// receiveAll reads the outcomes of the miners admitted since first. On Sonic, a
+// miner that stays silent past its deadline is timed out and replaced while
+// admission is still possible.
+func (r *round) receiveAll(ctx context.Context, first, needed int, admission time.Duration) error {
+	for i := first; i < len(r.admitted); {
+		err := r.receive(ctx, &r.admitted[i])
+		if err == nil {
+			i++
+			continue
+		}
+		if r.chain == nil || !errors.Is(err, errSilentMiner) {
+			return err
+		}
+		silent := r.admitted[i]
+		if err := r.chain.TimeoutAssignment(ctx, r.job.JobID, silent.wallet); err != nil {
+			return errors.Join(errSilentMiner, err)
+		}
+		r.log.Warn().Str("assignment", silent.oid).Msg("replacing a silent miner")
+		r.admitted = slices.Delete(r.admitted, i, i+1)
+		wait, stop := context.WithTimeout(ctx, admission)
+		err = r.admit(wait, needed)
+		stop()
+		if err != nil {
+			return fmt.Errorf("miner replacement: %w", errors.Join(errSilentMiner, err))
+		}
+	}
+	return nil
+}
+
+// release returns the escrow of a job that failed. It runs after the job
+// context may be done, so it uses a bounded detached context.
+func (r *round) release(ctx context.Context) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	released, err := r.chain.Release(cleanup, r.job.JobID, true)
+	if err != nil {
+		r.log.Error().Err(err).Str("job", r.job.JobID).Msg("Sonic escrow of a failed job requires a refund")
+		return
+	}
+	if !released {
+		r.log.Warn().Str("job", r.job.JobID).Msg("Sonic escrow stays locked until the job expires")
+		return
+	}
+	r.log.Info().Str("job", r.job.JobID).Msg("Sonic escrow of a failed job refunded")
+}
+
+// prune deletes this job's working refs once the job is over; only the signed
+// decision under /verified stays. Evidence refs would otherwise grow without
+// bound in the result repository.
+func (r *round) prune(ctx context.Context) {
+	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
+	defer cancel()
+	for _, remote := range []string{r.result, r.source} {
+		refs, err := r.list(cleanup, remote, r.job.ID+"/*", r.job.ID+"/*/*")
+		if err != nil {
+			r.log.Warn().Err(err).Msg("mining evidence not pruned")
+			continue
+		}
+		deletions := []string{"push", remote}
+		for name := range refs {
+			if name == r.job.ID+verifiedSuffix || name == r.job.ID+taskSuffix {
+				continue
+			}
+			deletions = append(deletions, ":"+branchRoot+name)
+		}
+		if len(deletions) == len([]string{"push", remote}) {
+			continue
+		}
+		if _, err := r.git(cleanup, nil, deletions...); err != nil {
+			r.log.Warn().Err(err).Msg("mining evidence not pruned")
 		}
 	}
 }
@@ -167,8 +255,10 @@ func (r *round) admit(ctx context.Context, count int) error {
 					r.log.Debug().Err(err).Msg("miner does not meet completion requirement")
 					continue
 				}
+				// A proposal without a live reservation costs its author nothing; never let it end admission.
 				if err := r.chain.Confirm(ctx, r.job.JobID, p.Wallet); err != nil {
-					return err
+					r.log.Debug().Err(err).Str("miner", p.Name).Msg("miner proposal has no confirmable reservation")
+					continue
 				}
 			}
 			r.approvalStarted = true
@@ -194,6 +284,7 @@ func (r *round) admit(ctx context.Context, count int) error {
 func (r *round) receive(ctx context.Context, a *assignment) error {
 	// A Git-only approval has no contract enforcing its cutoff. Bound the
 	// evidence read to that approval, independently of the overall offer.
+	parent := ctx
 	if r.chain == nil {
 		if !time.Now().Before(a.deadline) {
 			return context.DeadlineExceeded
@@ -202,8 +293,16 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 		defer cancel()
 		ctx = wait
 	}
+	if r.chain != nil {
+		wait, cancel := context.WithDeadline(ctx, a.deadline.Add(outcomeGrace))
+		defer cancel()
+		ctx = wait
+	}
 	var ciphertext []byte
 	if _, err := r.await(ctx, r.result, r.job.ID+"/outcome/"+a.oid, a.key, &ciphertext); err != nil {
+		if r.chain != nil && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+			return errSilentMiner
+		}
 		return err
 	}
 	if err := ctx.Err(); err != nil {
@@ -217,7 +316,7 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 		return errors.New(badSignature)
 	}
 	if !result.Success {
-		return errSettledFailure
+		return r.excuse(parent, *a, result)
 	}
 	if err = result.validate(r.job.Outputs); err != nil {
 		return err
@@ -227,6 +326,22 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 	return err
 }
 
+// excuse releases a miner whose signed failure outcome matches the evidence it
+// reported on chain; an unmatched report times out like a missed deadline.
+func (r *round) excuse(ctx context.Context, a assignment, result outcome) error {
+	if r.chain == nil {
+		return errSettledFailure
+	}
+	evidence, err := result.digest(r.job)
+	if err != nil {
+		return err
+	}
+	if err := r.chain.ExcuseFailure(ctx, r.job.JobID, a.wallet, evidence); err != nil {
+		return errors.Join(errSettledFailure, err)
+	}
+	return errSettledFailure
+}
+
 func (r *round) settle(ctx context.Context, hash [32]byte) error {
 	if r.chain != nil {
 		if len(r.admitted) < r.job.Terms.MaximumMiners {
@@ -234,20 +349,11 @@ func (r *round) settle(ctx context.Context, hash [32]byte) error {
 				return err
 			}
 		}
-		if _, err := r.publish(ctx, r.source, r.job.ID+"/sealed", r.advert); err != nil {
+		if err := r.awaitAcceptable(ctx, hash); err != nil {
 			return err
 		}
-		for _, a := range r.admitted {
-			var offer string
-			if _, err := r.await(ctx, r.result, r.job.ID+"/revealed/"+a.oid, a.key, &offer); err != nil {
-				return err
-			}
-			if offer != r.advert {
-				return errors.New(badSignature)
-			}
-		}
 	}
-	proof, err := r.publish(ctx, r.source, r.job.ID+"/verified", hash)
+	proof, err := r.publish(ctx, r.source, r.job.ID+verifiedSuffix, hash)
 	if err != nil {
 		return err
 	}
@@ -263,6 +369,22 @@ func (r *round) settle(ctx context.Context, hash [32]byte) error {
 	}
 	r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner result")
 	return nil
+}
+
+// awaitAcceptable waits until the quorum has disclosed and every other miner
+// has disclosed or passed its window; a silent miner delays it by one window.
+func (r *round) awaitAcceptable(ctx context.Context, hash [32]byte) error {
+	for {
+		ready, err := r.chain.IsAcceptable(ctx, r.job.JobID, hash)
+		if err != nil || ready {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
 }
 
 func (s *Session) partition(ctx context.Context, job Work) (outcome, error) {

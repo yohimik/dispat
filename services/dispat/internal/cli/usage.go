@@ -413,7 +413,7 @@ Links are proposed without changes unless --write or --interactive is used.`,
 		short: "serve configured Git repositories or inspect Sonic assignments",
 		long:  "Use a local miner configuration. With no action, poll configured Git repositories. Use jobs or status [jobId], reputation or earnings [wallet], or withdraw [recipient].",
 	},
-	{name: cmdMarketplace, args: "jobs | estimate | balance | fund | refund", short: "inspect Sonic jobs, quote rewards or manage escrow", long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount> or refund <jobId>. Refund credits the original sponsor after cancellation or expiry. Quote amounts with their unit, for example '10 S'."},
+	{name: cmdMarketplace, args: "jobs | estimate | balance | fund | refund | withdraw", short: "inspect Sonic jobs, quote rewards or manage escrow", long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount>, refund <jobId> or withdraw [recipient]. Refund credits the original sponsor after cancellation or expiry; withdraw transfers the project signer's credit. The estimate defaults to the configured required matches, or one. Quote amounts with their unit, for example '10 S'."},
 	{
 		name:  cmdChoreographer,
 		short: "serve the tasks an orchestrator addressed to this node",

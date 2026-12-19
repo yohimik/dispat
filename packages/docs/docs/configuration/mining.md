@@ -125,7 +125,9 @@ agreement on command status. Console logs do not participate in the hash.
 For a script which already knows how to partition its inputs, set `shards: {count: 4}` on the script's
 mining rule. Each partition receives a zero-based `DISPAT_SHARD_INDEX`, `DISPAT_SHARD_COUNT`,
 `DISPAT_TASK_ID` and `DISPAT_ASSIGNMENT_ID`. Each runs the full command list. Do not shard commands
-that write a common output directory. Divide the task budget evenly across the partitions in whole wei.
+that write a common output directory. The task budget must divide exactly into whole-wei partition rewards
+of at least 32 wei each; otherwise the run refuses the task. `1 S` divides among 2, 4, 5 or 8 partitions,
+not among 3.
 
 With `placement: preferMiner` and `scheduling.fallback: local`, a single unpaid Git task can fall
 back to the configured local runtime when nobody claims it. A confirmed task, a shard or a task with
@@ -165,7 +167,10 @@ inputs are refused. Keep tasks that require a private library or its artifacts o
 dispat marketplace estimate "100 S" 2
 ```
 
-For a successful 100 S job the official contract credits 35 S to the treasury. The remaining 65 S goes
+Without a match count the estimate uses the configured `requiredMatches`, or one, which is what a project
+without a `verification` block runs. For a successful 100 S job a marketplace built from this repository's
+contract source credits 35 S to its treasury. The repository publishes no deployed marketplace address:
+the address you configure decides which treasury receives the commission. The remaining 65 S goes
 to the matching miners in order of their first valid commitments.
 
 | Matches | First | Second | Third |
@@ -175,25 +180,53 @@ to the matching miners in order of their first valid commitments.
 | 3 | 26 S | 22.75 S | 16.25 S |
 
 The first matching miner receives any remainder. Transaction inclusion latency affects commitment order.
-Estimates exclude gas and assume a matching result. A rejected result earns nothing. The miner checks
+Estimates exclude gas and assume a matching result. The contract carries sub-wei commission fractions
+between partitions of one task, so a partition can pay its miners 1 wei less than the estimate. A rejected result earns nothing. The miner checks
 its lowest possible matching payout against its limits after allowing for gas.
 
 Configure the root project's `execution.decentralized.sonic` and the miner's `miner.sonic` with the same
 `chainId`, `marketplace` contract address and `rpcEnv` variable name. Use separate local `signerEnv`
 keys. For paid jobs specify `rewards.perTask`, `maximumPerRun`, `maximumGasPerRun` and
-`maximumCommission: "35%"` under the project's rewards. The miner needs
+`maximumCommission: "35%"` under the project's rewards. The first node reads the commission the configured
+escrow charges and refuses a marketplace above `maximumCommission`. `maximumPerRun` counts gross deposits of
+one invocation; a refunded job does not return budget to that run. The miner needs
 `economics.maximumGasPerAttempt`. Review the contract address, spending limits and signer before
 enabling the marketplace. The standard Go build includes the Sonic client.
 
 Set `verification: {mode: quorum, requiredMatches: 2, maximumMiners: 3}` in the root decentralized
 policy to ask for a third result on disagreement. Signed results stay encrypted while miners commit.
-The first node verifies the artifacts and asks the contract to settle matching reveals. A valid failing
-command reported on time does not earn reputation or count as a missed deadline.
+The first node verifies the artifacts and accepts as soon as the contract allows: a matching quorum has
+revealed and every other confirmed miner has revealed or let its one-minute disclosure window pass. A
+silent miner delays payment by at most that minute and alone loses points. A miner reveals as soon as
+the contract allows it, without waiting for the first node, and journals its salt before committing, so
+a restarted miner still reveals. A confirmed miner that publishes no outcome before its deadline is timed
+out and replaced while admission is still open.
 
-Miner and client scores on Sonic start at zero. The default minimum miner score is one. A project can
-admit newcomers through a pool with `minReputation: 0` for zero-budget work. One accepted logical task
-can earn one point, with at most five points a day from the same counterparty. Confirmed missed deadlines
-cost two points. A miner’s explicit `economics.minimumProjectReputation` applies even to unpaid
+A failing command reported on time keeps the miner's slot until the first node checks the signed outcome
+against the reported evidence and excuses it: then it earns nothing and costs nothing. A report the first
+node does not excuse costs the same two points as a missed deadline. After a failure, an unclaimed offer
+or any other error, the first node cancels the job and refunds its deposit to escrow credit when no miner
+holds a slot; otherwise the deposit waits for the job to expire. The next run with the same signer expires
+and refunds the jobs an earlier run left funded once their deadline has passed. Use
+`dispat marketplace withdraw` to transfer the project signer's credit.
+
+A Sonic task timeout is at most one day and the job's expiry at most seven days ahead; the contract refuses
+longer jobs, and the first node refuses them before signing. The first node sets the expiry to the rounds
+of timeout plus admission time and five more minutes. A miner stops its command 30 seconds before its
+on-chain commit deadline to leave time for the commit transaction, so use a timeout of more than 30
+seconds.
+
+Miner and client scores on Sonic start at zero. The default minimum miner score is one. A pool with
+`minReputation: 0` admits newcomers to every job of that pool, paid ones included. One accepted logical task
+can earn one point, with at most five points a day from the same counterparty. Confirmed missed deadlines,
+unexcused failure reports, commitments not revealed in their window and results outvoted by the quorum
+cost two points. A score costs gas, not value: zero-reward jobs count, so treat it as a history of
+completed work rather than a stake.
+
+By default a miner also requires the client's score to reach a tier that depends on the task's whole
+reward: 1 below 10 S, 10 from 10 S, 30 from 100 S and 60 from 1000 S. Change the thresholds with
+`economics.standardRewardFrom`, `mediumRewardFrom` and `highRewardFrom`. The tier follows the reward the
+client declares for the task, so a project can avoid it by splitting work into smaller tasks. A miner’s explicit `economics.minimumProjectReputation` applies even to unpaid
 Sonic work. Git-only projects have no public score. Use a separate miner configuration with an explicit
 repository and no positive client floor to accept that work. Higher scores require distinct counterparties. Reputation does not establish that a task
 is safe. Keep the isolation controls in place for every price tier.

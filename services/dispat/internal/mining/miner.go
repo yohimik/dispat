@@ -30,7 +30,11 @@ const (
 	taskSuffix            = "/offer"
 	invalidMinerDirectory = "invalid miner working directory"
 	invalidSourceError    = "miner requires an explicit Git project URL and a pinned Docker workload"
-	deadlineBuffer        = 2 * time.Minute
+	// The contract needs two minutes after the last commit deadline for disclosure and acceptance; the rest is
+	// slack for the open transaction, the offer push and the last confirmation.
+	deadlineBuffer = 5 * time.Minute
+	// A miner stops its command early enough to send the commit transaction before the on-chain deadline.
+	commitMargin = 30 * time.Second
 )
 
 var taskRef = regexp.MustCompile(`^[a-f0-9]{32}/offer$`)
@@ -147,6 +151,11 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	stop := make(chan error, count)
 	seen := map[string]bool{}
 	m := miner{cfg: cfg, log: log, limits: limits}
+	workers.Go(func() {
+		if err := resumeReveals(ctx, cfg, log); err != nil {
+			log.Warn().Err(err).Msg("journaled Sonic reveals not resumed")
+		}
+	})
 	log.Info().Int("slots", count).Int64("storageBytesPerSlot", limits.storage).Msg("miner started")
 	for {
 		current := map[string]bool{}
@@ -351,7 +360,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		if err != nil {
 			return err
 		}
-		deadline = min(deadline, confirmed)
+		deadline = min(deadline, confirmed) - int64(commitMargin/time.Second)
 	}
 	if deadline <= time.Now().Unix() {
 		return errors.New("miner assignment expired before execution")
@@ -396,7 +405,9 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		return err
 	}
 	var salt [32]byte
-	rand.Read(salt[:])
+	if _, err := rand.Read(salt[:]); err != nil {
+		return err
+	}
 	if chain != nil && !result.Success && attempt.Err() == nil {
 		if err := verifier.reportFailure(ctx, job.JobID, hash); err != nil {
 			return err
@@ -415,19 +426,28 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		return fmt.Errorf("miner command failed for %s", pending)
 	}
 	if chain != nil {
-		var seal string
-		if _, err = box.await(ctx, box.source, job.ID+"/sealed", projectKey, &seal); err != nil {
+		// Disclose as soon as the contract allows; waiting for the client's seal ref would let a silent
+		// client cost this miner its points.
+		if err = awaitDisclosure(ctx, chain, job.JobID); err != nil {
 			return err
 		}
-		if seal != p.id {
-			return errors.New(badSignature)
-		}
-		if err = chain.Reveal(ctx, job.JobID, hash, salt); err != nil {
-			return err
-		}
-		_, err = box.publish(ctx, box.result, job.ID+"/revealed/"+oid, p.id)
+		return chain.Reveal(ctx, job.JobID, hash, salt)
 	}
-	return err
+	return nil
+}
+
+func awaitDisclosure(ctx context.Context, chain Chainx, id string) error {
+	for {
+		ready, err := chain.IsDisclosable(ctx, id)
+		if err != nil || ready {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
 }
 
 func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body any) (string, error) {

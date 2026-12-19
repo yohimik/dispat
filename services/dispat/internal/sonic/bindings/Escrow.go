@@ -28,7 +28,7 @@ var (
 
 // EscrowMetaData contains all meta data concerning the Escrow contract.
 var EscrowMetaData = bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"credits\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"fund\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"isFunded\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"refund\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"withdraw\",\"inputs\":[{\"name\":\"recipient\",\"type\":\"address\",\"internalType\":\"addresspayable\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"}]",
+	ABI: "[{\"type\":\"function\",\"name\":\"COMMISSION_BPS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"contributions\",\"inputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"credits\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"fund\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"isFunded\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"refund\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"withdraw\",\"inputs\":[{\"name\":\"recipient\",\"type\":\"address\",\"internalType\":\"addresspayable\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"}]",
 	ID:  "Escrow",
 }
 
@@ -50,6 +50,76 @@ func NewEscrow() *Escrow {
 // Use this to create the instance object passed to abigen v2 library functions Call, Transact, etc.
 func (c *Escrow) Instance(backend bind.ContractBackend, addr common.Address) *bind.BoundContract {
 	return bind.NewBoundContract(addr, c.abi, backend, backend, backend)
+}
+
+// PackCOMMISSIONBPS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x8f9d3c0e.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function COMMISSION_BPS() view returns(uint256)
+func (escrow *Escrow) PackCOMMISSIONBPS() []byte {
+	enc, err := escrow.abi.Pack("COMMISSION_BPS")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackCOMMISSIONBPS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x8f9d3c0e.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function COMMISSION_BPS() view returns(uint256)
+func (escrow *Escrow) TryPackCOMMISSIONBPS() ([]byte, error) {
+	return escrow.abi.Pack("COMMISSION_BPS")
+}
+
+// UnpackCOMMISSIONBPS is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x8f9d3c0e.
+//
+// Solidity: function COMMISSION_BPS() view returns(uint256)
+func (escrow *Escrow) UnpackCOMMISSIONBPS(data []byte) (*big.Int, error) {
+	out, err := escrow.abi.Unpack("COMMISSION_BPS", data)
+	if err != nil {
+		return new(big.Int), err
+	}
+	out0 := abi.ConvertType(out[0], new(big.Int)).(*big.Int)
+	return out0, nil
+}
+
+// PackContributions is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x1ac44b95.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function contributions(bytes32 , address ) view returns(uint256)
+func (escrow *Escrow) PackContributions(arg0 [32]byte, arg1 common.Address) []byte {
+	enc, err := escrow.abi.Pack("contributions", arg0, arg1)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackContributions is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x1ac44b95.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function contributions(bytes32 , address ) view returns(uint256)
+func (escrow *Escrow) TryPackContributions(arg0 [32]byte, arg1 common.Address) ([]byte, error) {
+	return escrow.abi.Pack("contributions", arg0, arg1)
+}
+
+// UnpackContributions is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x1ac44b95.
+//
+// Solidity: function contributions(bytes32 , address ) view returns(uint256)
+func (escrow *Escrow) UnpackContributions(data []byte) (*big.Int, error) {
+	out, err := escrow.abi.Unpack("contributions", data)
+	if err != nil {
+		return new(big.Int), err
+	}
+	out0 := abi.ConvertType(out[0], new(big.Int)).(*big.Int)
+	return out0, nil
 }
 
 // PackCredits is the Go binding used to pack the parameters required for calling

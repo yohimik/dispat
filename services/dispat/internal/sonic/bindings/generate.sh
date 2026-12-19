@@ -7,8 +7,8 @@ version=$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
 abigen --version | grep -F "${version#v}-" >/dev/null
 for name in Marketplace Escrow Reputation; do
     case "$name" in
-        Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure computeCommitment seal reveal accept expire cancel timeoutAssignment JobOpened' ;;
-        Escrow) methods='fund credits withdraw refund isFunded' ;;
+        Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure excuseFailure withdrawFunding getRound computeCommitment seal reveal isDisclosable accept isAcceptable expire cancel timeoutAssignment JobOpened' ;;
+        Escrow) methods='COMMISSION_BPS fund contributions credits withdraw refund isFunded' ;;
         Reputation) methods='minerHistory clientScore' ;;
     esac
     path="$artifacts/Dispat$name.sol/Dispat$name.json"

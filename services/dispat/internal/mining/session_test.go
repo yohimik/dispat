@@ -99,7 +99,8 @@ func TestPrivateGitMiningRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(data))
 	refs := git("ls-remote", results)
-	require.Contains(t, refs, "/outcome/")
+	require.NotContains(t, refs, "/outcome/", "settled evidence is pruned")
+	require.NotContains(t, refs, "/pending/")
 	require.NotContains(t, refs, "/probes/")
 	require.NotContains(t, refs, "/assigned/")
 	require.Contains(t, git("ls-remote", project), "/history/")
@@ -120,6 +121,14 @@ func TestMiningTerms(t *testing.T) {
 		_, err = s.terms(rule, models.MinerPool{}, 8)
 		require.Error(t, err)
 	}
+	// The contract refuses a timeout over one day or an expiry over seven days ahead: refuse before signing.
+	_, err = s.terms(models.Mining{Timeout: "24h1s"}, models.MinerPool{}, 8)
+	require.ErrorContains(t, err, jobBoundsError)
+	_, err = s.terms(models.Mining{Timeout: "24h"}, models.MinerPool{}, 8)
+	require.NoError(t, err)
+	s.admission = 3 * 24 * time.Hour
+	_, err = s.terms(models.Mining{Timeout: "24h"}, models.MinerPool{}, 8)
+	require.ErrorContains(t, err, jobBoundsError)
 }
 
 func BenchmarkShardTerms(b *testing.B) {
