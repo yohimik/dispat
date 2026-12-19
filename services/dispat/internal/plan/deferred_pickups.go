@@ -109,8 +109,8 @@ func (cp *computation) resolveDeferredPickups() map[string][]string {
 // whose waits close no cycle with everything still kept: a pickup examined
 // early can lie on a cycle only through a later one that was given up too
 // (§19.3). Taking one back never puts another on a cycle that the check
-// before it did not see, since each is kept only where the graph with it
-// stays acyclic.
+// before it did not see, since a cycle that taking one back closes runs
+// through that one's own waits, which its check reads.
 func (cp *computation) restoreDeferredPickups(waits []pickupWait, deferred map[string][]string,
 	resolveGraph func() [][]int) {
 	g := cp.newPickupGraph()

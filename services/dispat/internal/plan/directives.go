@@ -95,8 +95,9 @@ func (p propagation) allowsTarget(name string) bool {
 	return p.targets == nil || p.targets[name]
 }
 
-// reaches nobody reports the two inert shapes of §8.3b, which the parser has
-// already warned about (W152 / W201) and which cost a traversal to discover.
+// inert reports the two shapes of §8.3b that reach nobody, which the parser
+// has already warned about (W152 / W201) and which cost a traversal to
+// discover.
 func (p propagation) inert() bool { return p.Bump == ccme.BumpNone || p.Depth == 0 }
 
 // channelPropagation is the same for the channel axis (§8.3a, §8.5a).

@@ -893,7 +893,7 @@ func (r *Release) ChannelTransition() string {
 	return r.BaselineChannel + " -> " + r.Channel
 }
 
-// Changed reports whether the package has a reason to be released: a bump
+// IsChanged reports whether the package has a reason to be released: a bump
 // carried by work the baseline has not published (NewWork), a channel change,
 // or an exact pin (§13.9). A held package can be Changed and still not be
 // released. A package on a prerelease train whose bump comes entirely from
@@ -970,7 +970,7 @@ func (r *Release) IsReleasable() bool {
 	return r.Pkg == nil || r.Pkg.Space == nil || r.Pkg.Space.Versioning.IsReleasable()
 }
 
-// Releasing reports whether the package is in this run's plan: it is
+// IsReleasing reports whether the package is in this run's plan: it is
 // releasable at all, it has a reason, it is not held, and this invocation's
 // selection did not leave it out. Every released package is versioned and
 // tagged whatever its publish target — an exception there costs convergence
@@ -1029,7 +1029,7 @@ func (r *Release) Reason() string {
 	}
 }
 
-// FreshOwnBump reports whether the package's own pending changeset — the
+// IsFreshOwnBump reports whether the package's own pending changeset — the
 // units its baseline has not published — carries a bump. This is the
 // "direct" of a reason: own work the train has already shipped keeps
 // counting toward the target (OwnBump spans the train), but it does not
@@ -1082,15 +1082,15 @@ type Plan struct {
 	RepositoryInputs     map[string][]uint64 `json:"-"`
 }
 
-// IsInvalid reports whether any error-severity diagnostic was raised, of any
-// blast radius. Whether that stops the run is a policy question the caller
-// answers; see Fatal for the errors that stop it regardless.
 // IsPickupDeferred reports whether consumer leaves provider's new version to
 // a later release, the two lying on a cycle outside the publication order.
 func (p *Plan) IsPickupDeferred(consumer, provider string) bool {
 	return slices.Contains(p.DeferredPickups[consumer], provider)
 }
 
+// IsInvalid reports whether any error-severity diagnostic was raised, of any
+// blast radius. Whether that stops the run is a policy question the caller
+// answers; see IsFatal for the errors that stop it regardless.
 func (p *Plan) IsInvalid() bool {
 	for _, d := range p.Diagnostics {
 		if d.Level == LevelError {
