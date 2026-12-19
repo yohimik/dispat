@@ -128,7 +128,9 @@ func checkScores(policy models.MinerEconomics, repo models.MinerRepository, job 
 	if err != nil {
 		return err
 	}
-	if group.Sign() == 0 && repo.URL != "" {
+	// Reputation gates no money in a bonded job, where escrow, stake and the jury answer for each side: a new
+	// project starts at zero points and is served unless the miner asks for points itself.
+	if group.Sign() == 0 && repo.URL != "" || job.IsBonded {
 		required = 0
 	}
 	if policy.MinimumProjectReputation != nil {

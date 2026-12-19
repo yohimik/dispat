@@ -123,3 +123,16 @@ func TestPrivateZeroBudgetSonicRequiresClientHistory(t *testing.T) {
 	job.ClientScore = minScore
 	require.NoError(t, Eligible(config, repo, job))
 }
+
+func TestBondedJobOfANewProjectNeedsOnlyTheMinersOwnReputationFloor(t *testing.T) {
+	config := &models.MinerConfig{}
+	repo := models.MinerRepository{URL: "git@example.org:project/source.git"}
+	pinned := Offer{Reward: "2 S", TimeoutSeconds: 60, Matches: 2, MaximumMiners: 2}
+	require.ErrorContains(t, Eligible(config, repo, pinned), "client reputation 0 is below the required 1")
+	bonded := pinned
+	bonded.IsBonded = true
+	require.NoError(t, Eligible(config, repo, bonded), "a bonded job's escrow, stake and jury answer for a project with no history")
+	floor := 3
+	config.Economics = &models.MinerEconomics{MinimumProjectReputation: &floor}
+	require.ErrorContains(t, Eligible(config, repo, bonded), "client reputation 0 is below the required 3")
+}
