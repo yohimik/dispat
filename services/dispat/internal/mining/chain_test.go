@@ -28,6 +28,26 @@ func TestSignedOfferChecksEveryWorkCommitment(t *testing.T) {
 	require.False(t, matchesJob(changed, job))
 	job.RewardWei = big.NewInt(0)
 	require.False(t, matchesJob(spec, job))
+	bonded := work
+	bonded.Terms = Offer{TimeoutSeconds: 30, Matches: 2, MaximumMiners: 2, Reward: "1 S", IsBonded: true, StakeMultiple: 9, ChallengeWindowSeconds: 3600}
+	spec, err = jobSpec(bonded)
+	require.NoError(t, err)
+	require.True(t, spec.Bonded)
+	require.Equal(t, uint8(9), spec.StakeMultiple)
+	require.Equal(t, uint64(3600), spec.ChallengeWindow)
+	job = sonic.Job{Run: common.Hash(spec.Run).Hex(), Task: common.Hash(spec.Task).Hex(), Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex(), RewardWei: spec.Reward, Status: "open", TimeoutSeconds: 30, ExpiresAt: 1000, Attempt: 1, Matches: 2, MaximumMiners: 2, Bonded: true, StakeMultiple: 9, ChallengeWindowSeconds: 3600}
+	require.True(t, matchesJob(spec, job))
+	job.ChallengeWindowSeconds = 3601
+	require.False(t, matchesJob(spec, job), "the challenge window is part of the job")
+	for _, change := range []func(*Offer){
+		func(o *Offer) { o.MaximumMiners = 3 }, func(o *Offer) { o.MinimumReputation = 1 }, func(o *Offer) { o.StakeMultiple = 2 },
+		func(o *Offer) { o.ChallengeWindowSeconds = 60 }, func(o *Offer) { o.Reward = "0 S" }, func(o *Offer) { o.IsBonded = false },
+	} {
+		invalid := bonded
+		change(&invalid.Terms)
+		_, err = jobSpec(invalid)
+		require.ErrorContains(t, err, invalidWorkError)
+	}
 	work.Terms.Reward = "1"
 	_, err = jobSpec(work)
 	require.Error(t, err)

@@ -55,8 +55,10 @@ const (
 	duplicateMinerRepositoryError             = "miner repository appears more than once"
 	invalidMinerRepositoryErrorFormat         = "repositories.include[%d]: %w"
 	choreographyWithMiningError               = "cannot combine execution.choreographers with active decentralized task or release mining"
-	unbondedOpenMarketError                   = "openMarket needs the bonded marketplace mode, which this build does not provide: pin paid miners in minerKeys with private visibility"
-	unpinnedPaidWorkError                     = "paid work runs only on miners pinned in minerKeys with private visibility; the open market (openMarket) needs the bonded marketplace mode"
+	bondedVisibilityError                     = "openMarket runs bonded jobs that jurors must re-execute, so it needs public visibility"
+	bondedWithoutOpenMarketError              = "bonded settings apply only with openMarket"
+	bondedQuorumError                         = "openMarket needs verification.requiredMatches of 2 or 3 and maximumMiners equal to it"
+	unpinnedPaidWorkError                     = "paid work runs only on miners pinned in minerKeys with private visibility, or as bonded jobs on the open market (openMarket)"
 	unverifiedReleaseMiningError              = "release mining publishes what miners return: set visibility private with minerKeys, or verification quorum with requiredMatches of at least 2"
 	labelledMiningErrorFormat                 = "%s: %w"
 	invalidMinerErrorFormat                   = "miner: %w"
@@ -505,8 +507,18 @@ func validateTrustMode(c *public.MarketplaceConfig) error {
 	if c == nil {
 		return nil
 	}
+	if c.Bonded != nil && !c.OpenMarket {
+		return errors.New(bondedWithoutOpenMarketError)
+	}
 	if c.OpenMarket {
-		return errors.New(unbondedOpenMarketError)
+		if c.Visibility != visibilityPublic {
+			return errors.New(bondedVisibilityError)
+		}
+		if v := c.Verification; v == nil || v.RequiredMatches < 2 || v.MaximumMiners != v.RequiredMatches {
+			return errors.New(bondedQuorumError)
+		}
+		_, err := mining.ParseBonded(c.Bonded)
+		return err
 	}
 	if !c.Enabled || c.Visibility != visibilityPublic || c.Rewards == nil || c.Rewards.PerTask == "" {
 		return nil

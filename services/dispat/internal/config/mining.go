@@ -37,6 +37,7 @@ func marketplaceConfigFields(dst *public.MarketplaceConfig) fields {
 		"visibility":       str(&dst.Visibility),
 		"releases":         flag(&dst.Releases),
 		"openmarket":       flag(&dst.OpenMarket),
+		"bonded":           obj(&dst.Bonded, bondedConfigFields),
 		"tasks":            flag(&dst.Tasks),
 		"participate":      flagPtr(&dst.Participate),
 		"minreputation":    numPtr(&dst.MinReputation),
@@ -106,6 +107,14 @@ func minerConfigFields(dst *public.MinerConfig) fields {
 		"resources":      obj(&dst.Resources, minerResourcesFields),
 		"isolation":      obj(&dst.Isolation, minerIsolationFields),
 		"economics":      obj(&dst.Economics, minerEconomicsFields),
+		"juror":          flag(&dst.Juror),
+	}
+}
+func bondedConfigFields(dst *public.BondedConfig) fields {
+	return fields{
+		"stakemultiple":        num(&dst.StakeMultiple),
+		"challengewindow":      str(&dst.ChallengeWindow),
+		"challengeprobability": str(&dst.ChallengeProbability),
 	}
 }
 func minerRepositoriesFields(dst *public.MinerRepositories) fields {

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"math/big"
 	"strconv"
@@ -25,9 +26,11 @@ const (
 	invalidWorkError      = "Sonic job has invalid partition, attempt, duration, reputation or quorum"
 	commissionLimitError  = "Sonic marketplace commission must fit the configured maximumCommission"
 	evidenceMismatchError = "Sonic failure evidence differs from the miner's signed outcome"
-	maxCommissionPercent  = 100
-	basisPointsPerPercent = 100
-	maxJobAttempts        = 64
+	// Values are formatted Sonic amounts.
+	insufficientStakeFormat = "bonded job locks %s of stake and this miner has %s free: deposit with dispat sonic stake deposit"
+	maxCommissionPercent    = 100
+	basisPointsPerPercent   = 100
+	maxJobAttempts          = 64
 )
 
 type marketplace struct {
@@ -106,6 +109,12 @@ func jobSpec(work Work) (sonic.JobSpec, error) {
 	if err != nil {
 		return sonic.JobSpec{}, err
 	}
+	window := time.Duration(terms.ChallengeWindowSeconds) * time.Second
+	if terms.IsBonded && (gross.Sign() == 0 || terms.Matches < 2 || terms.MaximumMiners != terms.Matches || terms.MinimumReputation != 0 ||
+		terms.StakeMultiple < minimumStakeMultiple || terms.StakeMultiple > maximumStakeMultiple || window < minimumChallengeWindow || window > maximumChallengeWindow) ||
+		!terms.IsBonded && (terms.StakeMultiple != 0 || terms.ChallengeWindowSeconds != 0) {
+		return sonic.JobSpec{}, errors.New(invalidWorkError)
+	}
 	work.JobID = ""
 	recipe, err := json.Marshal(work)
 	if err != nil {
@@ -119,6 +128,7 @@ func jobSpec(work Work) (sonic.JobSpec, error) {
 		Run: sha256.Sum256([]byte(work.Run)), Task: sha256.Sum256([]byte(work.Task)), Recipe: sha256.Sum256(recipe), Policy: sha256.Sum256(policy),
 		Partition: uint32(work.Index), Attempt: uint8(work.Attempt), Timeout: uint64(terms.TimeoutSeconds), ExpiresAt: uint64(work.ExpiresAt),
 		MinimumReputation: uint8(terms.MinimumReputation), Matches: uint8(terms.Matches), MaximumMiners: uint8(terms.MaximumMiners), Reward: gross,
+		Bonded: terms.IsBonded, StakeMultiple: uint8(terms.StakeMultiple), ChallengeWindow: uint64(terms.ChallengeWindowSeconds),
 	}, nil
 }
 
@@ -140,7 +150,8 @@ func matchesJob(spec sonic.JobSpec, job sonic.Job) bool {
 		job.Run == common.Hash(spec.Run).Hex() && job.Task == common.Hash(spec.Task).Hex() &&
 		spec.Reward.Cmp(job.RewardWei) == 0 && job.Partition == spec.Partition && job.Attempt == spec.Attempt &&
 		job.ExpiresAt == spec.ExpiresAt && job.TimeoutSeconds == spec.Timeout && job.MinimumReputation == spec.MinimumReputation &&
-		job.Matches == spec.Matches && job.MaximumMiners == spec.MaximumMiners
+		job.Matches == spec.Matches && job.MaximumMiners == spec.MaximumMiners && job.Bonded == spec.Bonded &&
+		job.StakeMultiple == spec.StakeMultiple && job.ChallengeWindowSeconds == spec.ChallengeWindow
 }
 
 func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, string, error) {
@@ -175,6 +186,11 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 	}
 	if err := checkCompleted(miner.CompletedTasks, work.MinimumCompletedJobs); err != nil {
 		return Offer{}, "", err
+	}
+	if spec.Bonded {
+		if err := market.checkStake(ctx, work.JobID); err != nil {
+			return Offer{}, "", err
+		}
 	}
 	terms := work.Terms
 	terms.ClientScore = int(client.ClientScore)
@@ -484,4 +500,21 @@ func verifyMinerHistory(ctx context.Context, chain Chainx, wallet string, minimu
 		return err
 	}
 	return checkCompleted(miner.CompletedTasks, minimum)
+}
+
+// checkStake refuses a bonded job before claiming it when the miner's free stake cannot cover the lock of the
+// best rank, the largest one: the contract would refuse the commitment after the work was done.
+func (market *marketplace) checkStake(ctx context.Context, id string) error {
+	status, err := market.client.StakeStatus(ctx, "")
+	if err != nil {
+		return err
+	}
+	lock, err := market.client.StakeFor(ctx, common.HexToHash(id), 0)
+	if err != nil {
+		return err
+	}
+	if status.FreeWei.Cmp(lock) < 0 {
+		return fmt.Errorf(insufficientStakeFormat, sonic.FormatAmount(lock), sonic.FormatAmount(status.FreeWei))
+	}
+	return nil
 }

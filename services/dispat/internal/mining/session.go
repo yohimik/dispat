@@ -28,7 +28,8 @@ const (
 	publicVisibility       = "public"
 	unverifiedReleaseError = "a mined release stage runs only on miners pinned in minerKeys with private visibility or under a quorum of at least two matching results"
 	minimumReleaseMatches  = 2
-	unpinnedPaidWorkError  = "paid work runs only on miners pinned in minerKeys with private visibility; the open market needs the bonded marketplace mode"
+	unpinnedPaidWorkError  = "paid work runs only on miners pinned in minerKeys with private visibility, or as bonded jobs on the open market (openMarket)"
+	bondedQuorumError      = "a bonded job needs verification.requiredMatches of 2 or 3 and maximumMiners equal to it"
 	unverifiableTaskError  = "a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys with private visibility"
 )
 
@@ -325,9 +326,21 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	if err != nil {
 		return t, err
 	}
-	// A disclosed quorum is paid whatever it delivered; only pinned miners may be paid until the bonded mode exists.
+	// A disclosed quorum is paid whatever it delivered: unpinned miners are paid only as bonded jobs, where
+	// a payout waits for a challenge window and a staked jury rules on disputes.
 	if gross.Sign() > 0 && !t.IsPrivate {
-		return t, errors.New(unpinnedPaidWorkError)
+		if !cfg.OpenMarket {
+			return t, errors.New(unpinnedPaidWorkError)
+		}
+		bonded, err := ParseBonded(cfg.Bonded)
+		if err != nil {
+			return t, err
+		}
+		if t.Matches < 2 || t.MaximumMiners != t.Matches {
+			return t, errors.New(bondedQuorumError)
+		}
+		t.IsBonded, t.StakeMultiple, t.MinimumReputation = true, bonded.StakeMultiple, 0
+		t.ChallengeWindowSeconds = int(bonded.ChallengeWindow / time.Second)
 	}
 	if gross.Sign() > 0 {
 		if s.cfg.Rewards == nil {

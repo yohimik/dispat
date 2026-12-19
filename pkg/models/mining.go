@@ -83,8 +83,10 @@ type MarketplaceConfig struct {
 	Enabled          bool                    `json:"enabled,omitempty"`
 	Visibility       string                  `json:"visibility,omitempty"`
 	Releases         bool                    `json:"releases,omitempty"`
-	// OpenMarket admits paid work to miners the project has not pinned. It needs the bonded marketplace mode.
+	// OpenMarket admits paid work to miners the project has not pinned, as bonded jobs: miners lock stake, a
+	// challenge window follows each payout and a staked jury rules on disputes. It needs public visibility.
 	OpenMarket    bool                 `json:"openMarket,omitempty"`
+	Bonded        *BondedConfig        `json:"bonded,omitempty"`
 	Tasks         bool                 `json:"tasks,omitempty"`
 	Participate   *bool                `json:"participate,omitempty"`
 	MinReputation *int                 `json:"minReputation,omitempty"`
@@ -93,6 +95,17 @@ type MarketplaceConfig struct {
 	Rewards       *RewardConfig        `json:"rewards,omitempty"`
 	Sonic         *SonicConfig         `json:"sonic,omitempty"`
 	Pools         map[string]MinerPool `json:"pools,omitempty"`
+}
+
+// BondedConfig tunes the open market. Every field is optional.
+type BondedConfig struct {
+	// StakeMultiple is how many times its own share a miner locks, 3 to 19; 9 by default.
+	StakeMultiple int `json:"stakeMultiple,omitempty"`
+	// ChallengeWindow is how long a payout can be challenged, 1h to 72h; 6h by default.
+	ChallengeWindow string `json:"challengeWindow,omitempty"`
+	// ChallengeProbability is the share of payouts the first node re-executes, 0.2 by default and never below
+	// 1/(1+stakeMultiple).
+	ChallengeProbability string `json:"challengeProbability,omitempty"`
 }
 
 type MinerPool struct {
@@ -148,6 +161,8 @@ type MinerConfig struct {
 	Resources      *MinerResources    `json:"resources,omitempty"`
 	Isolation      *MinerIsolation    `json:"isolation,omitempty"`
 	Economics      *MinerEconomics    `json:"economics,omitempty"`
+	// Juror opts the miner into jury duty for bonded jobs; it stakes and opts in on chain separately.
+	Juror bool `json:"juror,omitempty"`
 }
 
 type MinerRepositories struct {

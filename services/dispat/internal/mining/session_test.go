@@ -132,8 +132,19 @@ func TestMiningTerms(t *testing.T) {
 	require.True(t, s.IsRequired(&models.Mining{Placement: "miner"}))
 	_, err := s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.ErrorContains(t, err, unpinnedPaidWorkError, "paid work stays on pinned miners")
-	cfg.Visibility = "private"
+	cfg.OpenMarket = true
+	_, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
+	require.ErrorContains(t, err, bondedQuorumError, "a bonded job has no slot beyond its quorum")
+	cfg.Verification.MaximumMiners = 2
 	terms, err := s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
+	require.NoError(t, err)
+	require.Equal(t, Offer{Reward: "5 S", GroupReward: "40 S", Matches: 2, MaximumMiners: 2, TimeoutSeconds: 60, IsBonded: true, StakeMultiple: 9, ChallengeWindowSeconds: 21600}, terms)
+	cfg.Bonded = &models.BondedConfig{StakeMultiple: 1}
+	_, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
+	require.ErrorContains(t, err, stakeMultipleError)
+	cfg.OpenMarket, cfg.Bonded, cfg.Verification.MaximumMiners = false, nil, 3
+	cfg.Visibility = "private"
+	terms, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.NoError(t, err)
 	require.Equal(t, Offer{Reward: "5 S", GroupReward: "40 S", Matches: 2, MaximumMiners: 3, TimeoutSeconds: 60, MinimumReputation: 1, IsPrivate: true}, terms)
 	for _, rule := range []models.Mining{{Timeout: "1"}, {Reward: "41 S"}, {Reward: "42"}, {Reward: "0.000000000000000001 S"}} {

@@ -62,14 +62,20 @@ func TestReleaseMiningNeedsPinnedMinersOrAQuorum(t *testing.T) {
 	}
 }
 
-func TestPaidWorkStaysOnPinnedMinersUntilTheBondedMode(t *testing.T) {
+func TestPaidWorkStaysOnPinnedMinersOrBondedJobs(t *testing.T) {
 	key := "11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"
 	paid := &public.RewardConfig{PerTask: "1 S", MaximumPerRun: "1 S"}
-	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "private", MinerKeys: map[string]string{"trusted": key}}), "bonded")
+	quorum := &public.Verification{RequiredMatches: 2, MaximumMiners: 2}
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "private", Verification: quorum, MinerKeys: map[string]string{"trusted": key}}), bondedVisibilityError)
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public", Verification: &public.Verification{RequiredMatches: 2, MaximumMiners: 3}}), bondedQuorumError)
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public"}), bondedQuorumError)
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{Visibility: "public", Bonded: &public.BondedConfig{}}), bondedWithoutOpenMarketError)
+	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{OpenMarket: true, Visibility: "public", Verification: quorum, Bonded: &public.BondedConfig{ChallengeProbability: "0.05"}}), "challengeProbability")
+	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, OpenMarket: true, Visibility: "public", Verification: quorum, Rewards: paid}))
 	require.ErrorContains(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, Visibility: "public", Rewards: paid}), "pinned in minerKeys")
 	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, Visibility: "private", MinerKeys: map[string]string{"trusted": key}, Rewards: paid}))
 	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Enabled: true, Visibility: "public", Rewards: &public.RewardConfig{PerTask: "0 S"}}))
 	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Rewards: paid}), "read-only lookups keep their budget")
 	_, err := loadModel(t, executionConfig(&ExecutionConfig{Decentralized: &public.MarketplaceConfig{OpenMarket: true}}), "pkgs/core")
-	require.ErrorContains(t, err, "openMarket needs the bonded marketplace mode")
+	require.ErrorContains(t, err, bondedVisibilityError)
 }

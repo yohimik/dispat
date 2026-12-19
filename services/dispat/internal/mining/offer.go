@@ -10,6 +10,11 @@ type Offer struct {
 	ClientCompletedTasks, ClientDisputes                               uint64
 	EstimatedGas                                                       string
 	IsPrivate                                                          bool
+	// A bonded job's miners lock StakeMultiple times their share; its payout can be challenged for
+	// ChallengeWindowSeconds.
+	IsBonded               bool `json:",omitempty"`
+	StakeMultiple          int  `json:",omitempty"`
+	ChallengeWindowSeconds int  `json:",omitempty"`
 }
 
 // Work describes a single repeat-safe partition. Never put host credentials here.
