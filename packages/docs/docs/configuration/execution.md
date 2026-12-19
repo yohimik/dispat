@@ -19,16 +19,16 @@ execution:
       lateJoin: true
       identityPublicKey: <base64url-ed25519-public-key>
   timeouts:
-    preflight: 60
-    admission: 600
-    task: 3600
-    cancel: 60
+    preflight: 60s
+    admission: 10m
+    task: 1h
+    cancel: 60s
   transfer:
     maxFiles: 20000
-    maxBytes: 2147483648
-    maxManifestBytes: 8388608
-    maxPackBytes: 4294967296
-    timeout: 1800
+    maxBytes: 2GiB
+    maxManifestBytes: 8MiB
+    maxPackBytes: 4GiB
+    timeout: 30m
 ```
 
 With the key absent, or with `choreographers` absent or empty, a release plans and executes on one
@@ -81,6 +81,7 @@ a transported checkout is never read for authority either.
 | `choreographers` | array of `{name, endpoint, lateJoin, identityPublicKey}` | empty | Preauthorized peer nodes. `lateJoin: true` requires a pinned independent public key and permits admission after tasks start. |
 | `timeouts`    | object                      | see below         | The bounded waits of a distributed run, in seconds.                                                   |
 | `transfer`    | object                      | see below         | What one task's declared build outputs may weigh, and how long moving them may take.                  |
+| `decentralized` | object | none | Placement of eligible tasks on miners. It cannot be combined with `choreographers`; see [miners and Sonic](./mining.md). |
 
 ### `concurrency`
 
@@ -287,7 +288,9 @@ part of the plan digest, and `dispat status --choreographer` prints that digest,
 
 ### `timeouts`
 
-Every value is in seconds, and `0` or an absent key keeps the default. A value above 31536000 seconds (one year) is
+Write each value as a whole number of seconds with a unit, such as `60s`, `10m` or `2h`. A plain number is still
+read as seconds, but it is deprecated and the run warns `Unitless execution limits are deprecated`. `0` or an absent
+key keeps the default. A value above 31536000 seconds (one year) is
 refused when the configuration loads, for example `execution.timeouts.task must be <= 31536000 seconds, got
 40000000`; `admission` has the shorter limit below. Earlier releases accepted larger values, so a configuration
 that set one stops loading after the upgrade until you lower it.
@@ -305,8 +308,10 @@ takes to exist and answer.
 ### `transfer`
 
 These settings limit the size of one task's build outputs and the time allowed to transfer them. dispat checks the
-limits both when capturing outputs and when installing them on another node. The value `0` or an absent key keeps the
-default.
+limits both when capturing outputs and when installing them on another node. Write the byte limits with a unit, such as
+`8MiB` or `2GiB` (`B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`), and `timeout` as a duration such as
+`30m`; a plain number is read as bytes or seconds, is deprecated and warns. `maxFiles` is a count without a unit.
+The value `0` or an absent key keeps the default.
 
 | Key                | Default      | Bounds                                                                                     |
 |--------------------|--------------|---------------------------------------------------------------------------------------------|

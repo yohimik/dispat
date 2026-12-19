@@ -77,9 +77,9 @@ execution:
   role: orchestrator
   secretEnv: DISPAT_EXECUTION_SECRET
   timeouts:
-    preflight: 600   # covers image pulls and new machines
-    task: 3600
-    cancel: 60
+    preflight: 10m   # covers image pulls and new machines
+    task: 1h
+    cancel: 60s
   choreographers:
     - {name: w-0}
     - {name: w-1}

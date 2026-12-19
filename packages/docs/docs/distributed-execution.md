@@ -125,10 +125,10 @@ execution:
       lateJoin: true
       identityPublicKey: <base64url-ed25519-public-key>
   timeouts:
-    preflight: 60
-    admission: 600
-    task: 3600
-    cancel: 60
+    preflight: 60s
+    admission: 10m
+    task: 1h
+    cancel: 60s
 ```
 
 ```yaml title="dispat.worker.yaml on a worker node"
