@@ -9,6 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -27,6 +28,10 @@ const (
 	maxPathDepth     = 128
 	maxLogBytes      = 128 << 10
 	unsafeOutput     = "artifact must be a regular file under a declared output root"
+	// The limits are fixed rather than part of the offer: the first node must accept exactly what a miner sends.
+	artifactCountErrorFormat = "declared outputs hold more than %d files, the most a miner result may carry"
+	artifactSizeErrorFormat  = "declared outputs hold more than %d bytes, the most a miner result may carry"
+	truncatedLogMarkerFormat = "\n[dispat: console output truncated at %d bytes]\n"
 )
 
 type artifact struct {
@@ -110,8 +115,11 @@ func collect(root string, outputs []string) ([]artifact, error) {
 			if d.IsDir() {
 				return nil
 			}
-			if !d.Type().IsRegular() || len(files) >= maxArtifactFiles {
+			if !d.Type().IsRegular() {
 				return errors.New(unsafeOutput)
+			}
+			if len(files) >= maxArtifactFiles {
+				return fmt.Errorf(artifactCountErrorFormat, maxArtifactFiles)
 			}
 			rel, err := filepath.Rel(root, path)
 			if err != nil || !safePath(rel) {
@@ -123,12 +131,18 @@ func collect(root string, outputs []string) ([]artifact, error) {
 			}
 			defer f.Close()
 			info, err := f.Stat()
-			if err != nil || !info.Mode().IsRegular() || info.Size() > remaining {
+			if err != nil || !info.Mode().IsRegular() {
 				return errors.New(unsafeOutput)
 			}
+			if info.Size() > remaining {
+				return fmt.Errorf(artifactSizeErrorFormat, maxArtifactBytes)
+			}
 			data, err := io.ReadAll(io.LimitReader(f, remaining+1))
-			if err != nil || int64(len(data)) > remaining {
-				return errors.New(unsafeOutput)
+			if err != nil {
+				return err
+			}
+			if int64(len(data)) > remaining {
+				return fmt.Errorf(artifactSizeErrorFormat, maxArtifactBytes)
 			}
 			remaining -= int64(len(data))
 			files = append(files, artifact{rel, info.Mode()&0111 != 0, data})

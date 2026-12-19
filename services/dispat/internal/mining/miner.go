@@ -373,7 +373,8 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	}
 	attempt, stop := context.WithDeadline(ctx, time.Unix(deadline, 0))
 	defer stop()
-	logs := &boundedBuffer{limit: maxLogBytes}
+	// The log is not part of the digest, so truncating it cannot change the verdict.
+	logs := &boundedBuffer{limit: maxLogBytes, isTruncating: true}
 	env := []string{"DISPAT_SHARD_INDEX=" + strconv.Itoa(job.Index), "DISPAT_SHARD_COUNT=" + strconv.Itoa(job.Count), "DISPAT_TASK_ID=" + job.Task, "DISPAT_ASSIGNMENT_ID=" + pending}
 	m.log.Info().Str("assignment", pending).Int("partition", job.Index).Msg("miner started task")
 	commands := job.Commands

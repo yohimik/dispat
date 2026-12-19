@@ -5,6 +5,7 @@ package mining
 
 import (
 	"crypto/rand"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,4 +185,42 @@ func TestOutputRootsMustBeDisjointBeforeAdmission(t *testing.T) {
 		require.ErrorContains(t, validateOutputPaths(paths), "artifact")
 	}
 	require.NoError(t, validateOutputPaths([]string{"api/dist", "docs/dist", "coverage"}))
+}
+
+func TestConsoleOutputBeyondTheLimitIsTruncatedWithoutChangingTheVerdict(t *testing.T) {
+	logs := &boundedBuffer{limit: maxLogBytes, isTruncating: true}
+	chunk := []byte(strings.Repeat("y", 4096))
+	for range 2 * maxLogBytes / len(chunk) {
+		written, err := logs.Write(chunk)
+		require.NoError(t, err, "a verbose command is not killed by its own log")
+		require.Equal(t, len(chunk), written)
+	}
+	require.Equal(t, maxLogBytes, logs.Len())
+	require.True(t, strings.HasSuffix(logs.String(), fmt.Sprintf(truncatedLogMarkerFormat, maxLogBytes)))
+	work := Work{ID: "job"}
+	full := outcome{Success: true, Log: logs.String()}
+	require.NoError(t, full.validate(nil))
+	truncated, err := full.digest(work)
+	require.NoError(t, err)
+	quiet, err := outcome{Success: true}.digest(work)
+	require.NoError(t, err)
+	require.Equal(t, quiet, truncated, "the log is not part of the digest")
+	strict := &boundedBuffer{limit: 1}
+	_, err = strict.Write([]byte("xy"))
+	require.Error(t, err, "Git transfers keep failing past their bound")
+}
+
+func TestArtifactCeilingsNameTheLimit(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "large"), make([]byte, maxArtifactBytes+1), 0644))
+	_, err = collect(dir, []string{"large"})
+	require.ErrorContains(t, err, fmt.Sprintf("more than %d bytes", maxArtifactBytes))
+	many := filepath.Join(dir, "many")
+	require.NoError(t, os.Mkdir(many, 0755))
+	for i := range maxArtifactFiles + 1 {
+		require.NoError(t, os.WriteFile(filepath.Join(many, fmt.Sprint(i)), nil, 0644))
+	}
+	_, err = collect(dir, []string{"many"})
+	require.ErrorContains(t, err, fmt.Sprintf("more than %d files", maxArtifactFiles))
 }

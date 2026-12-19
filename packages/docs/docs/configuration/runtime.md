@@ -91,9 +91,9 @@ them.
 
 | Limit | Value | When a task exceeds it |
 | --- | --- | --- |
-| Console output, standard output and error together | 128 KiB | The miner stops the container and reports a command failure. |
-| Files under the declared outputs | 1024 | The miner refuses the result as unsafe output. |
-| Bytes under the declared outputs | 8 MiB | The miner refuses the result as unsafe output. |
+| Console output, standard output and error together | 128 KiB | The miner keeps the first 128 KiB and replaces the rest with a marker. The command keeps running and its verdict does not change: the log is not part of the result digest. |
+| Files under the declared outputs | 1024 | The miner refuses the result with an error that names the 1024-file limit. |
+| Bytes under the declared outputs | 8 MiB | The miner refuses the result with an error that names the 8 MiB limit. |
 
 Keep a miner's console output short, for example with a quiet test reporter, and write detailed logs to a
 file that is not a declared output. Build a large artifact, such as a release binary, in a stage on the

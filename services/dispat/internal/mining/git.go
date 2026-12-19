@@ -116,13 +116,30 @@ func newMailbox(ctx context.Context, dir string, repo models.MinerRepository, ke
 type boundedBuffer struct {
 	bytes.Buffer
 	limit int
+	// isTruncating keeps the first bytes up to the limit and drops the rest
+	// behind one marker instead of failing the writer.
+	isTruncating, isTruncated bool
 }
 
 func (b *boundedBuffer) Write(p []byte) (int, error) {
-	if len(p) > b.limit-b.Len() {
+	if len(p) <= b.limit-b.Len() {
+		return b.Buffer.Write(p)
+	}
+	if !b.isTruncating {
 		return 0, errors.New("execution transfer exceeds its configured limit")
 	}
-	return b.Buffer.Write(p)
+	if b.isTruncated {
+		return len(p), nil
+	}
+	marker := fmt.Sprintf(truncatedLogMarkerFormat, b.limit)
+	kept := max(0, b.limit-len(marker))
+	if b.Len() > kept {
+		b.Truncate(kept)
+	}
+	b.Buffer.Write(p[:kept-b.Len()])
+	b.Buffer.WriteString(marker)
+	b.isTruncated = true
+	return len(p), nil
 }
 func (b *boundedBuffer) ReadFrom(r io.Reader) (int64, error) {
 	return io.Copy(struct{ io.Writer }{b}, r)
