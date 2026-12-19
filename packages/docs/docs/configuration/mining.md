@@ -196,9 +196,9 @@ describes them, and [Risks and assumptions](../marketplace/risks.md) states what
 | `decentralized.bonded.stakeMultiple` | `9` | 3 to 19 | How many times its share each committing miner locks. |
 | `decentralized.bonded.challengeWindow` | `1h` | `1h` to `72h` | How long each payout can be challenged; the run waits for it. |
 | `decentralized.bonded.challengeProbability` | `max(0.2, 2/(1+stakeMultiple))` | Above `1.2/(1+stakeMultiple)`, at most 1 | Share of payouts the first node re-executes and challenges on a mismatch. |
-| `decentralized.bonded.allowShallowPool` | `false` | Never below 32 tickets | Post bonded jobs on a juror pool that fails the [pool check](../marketplace/clients.md#the-pool-check). |
+| `decentralized.bonded.allowShallowPool` | `false` | Lowers only the 64 dependable tickets, to 32 | Post bonded jobs on a juror pool that fails the [pool check](../marketplace/clients.md#the-pool-check). |
 | `miner.juror` | `false` | Needs `miner.sonic` and `miner.economics` | Serve on juries for bonded jobs; see [Serve on a jury](../marketplace/jurors.md). |
-| `miner.economics.allowShallowJuryPool` | `false` | Never below 32 tickets | Accept bonded jobs on a juror pool that fails the pool check. |
+| `miner.economics.allowShallowJuryPool` | `false` | Lowers only the 64 dependable tickets, to 32 | Accept bonded jobs on a juror pool that fails the pool check. |
 
 A `bonded` block without `openMarket: true` is refused. See [Post bonded jobs](../marketplace/clients.md) and
 [Mine bonded jobs](../marketplace/miners.md).

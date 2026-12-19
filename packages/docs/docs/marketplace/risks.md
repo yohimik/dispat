@@ -113,13 +113,15 @@ Transaction ordering, mempool visibility and block hashes on Sonic were not veri
 
 ## What the pool check sees
 
-The [pool check](./clients.md#the-pool-check) refuses jobs on a pool with fewer than 64 tickets for the reward, with
-more than a fifth of the bond unable to sit, with a wallet above a tenth of the tickets, or whose recent juries voted
-fewer than nine tenths of their seats.
+The [pool check](./clients.md#the-pool-check) reads the pool as it stood at the job's creation block. It refuses
+jobs on a pool with fewer than 64 dependable tickets for the reward (bond that stood three days before the job, at its
+creation and now), with other bond above a quarter of that, with a wallet above a tenth of it, or whose recent juries
+had fewer than nine tenths of their seats vote.
 
 It cannot see who owns the wallets. One operator with eleven wallets passes the tenth rule, and the pool's honest share
-is not something any on-chain measure reveals. It cannot see whether jurors re-execute. It measures turnout only from
-juries it has seen; before the first jury sits it passes with a warning.
+is not something any on-chain measure reveals. Bond placed more than three days ahead counts as dependable, so a
+patient cartel passes. It cannot see whether jurors re-execute. It measures turnout only from juries it has seen, in
+seats that voted rather than tickets that won; before the first jury sits it passes with a warning.
 
 ## Silence and exits
 

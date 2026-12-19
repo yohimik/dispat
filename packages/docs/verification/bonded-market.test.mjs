@@ -94,10 +94,14 @@ test('the bonded configuration keys and their defaults match the Go client', asy
   assert.ok(parameters.includes('| Disclosure window | 15 minutes |'));
   const tickets = goConstant(chain, 'minimumPoolTickets');
   const override = goConstant(chain, 'hardPoolTickets');
-  assert.ok(parameters.includes(`| Pool size | ${tickets} tickets outside the job's parties | ${override} with the override |`));
-  assert.ok(guide.includes(`at least ${tickets} tickets`) && guide.includes(`never below ${override} tickets`));
-  assert.equal(goConstant(chain, 'usableShareNumerator') + '/' + goConstant(chain, 'usableShareDenominator'), '4/5');
+  assert.ok(parameters.includes(`| Pool size | ${tickets} dependable tickets outside the job's parties | ${override} with the override |`));
+  assert.ok(guide.includes(`at least ${tickets} dependable tickets`) && guide.includes(`to ${override} dependable tickets`));
   assert.equal(goConstant(chain, 'maximumWalletShare'), '10');
+  assert.ok(parameters.includes('| Largest wallet | At most 1/10 of the dependable tickets |'));
+  assert.equal(goConstant(chain, 'positionedShareDenominator'), '4');
+  assert.ok(parameters.includes('| Other bond | At most 1/4 of the dependable tickets |'));
+  assert.equal(goDuration(goConstant(chain, 'dependableBondAge')), '72h');
+  assert.ok(parameters.includes('| Dependable bond | Bonded 3 days before'));
   assert.equal(goConstant(chain, 'turnoutNumerator') + '/' + goConstant(chain, 'turnoutDenominator'), '9/10');
 });
 

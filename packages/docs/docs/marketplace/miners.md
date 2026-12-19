@@ -71,7 +71,7 @@ checks that its wallet holds one appeal bond for this job and for every bonded j
 refuses the job otherwise. At 100 S an appeal bond is 55 S; at 10 S it is 5.5 S.
 
 The miner also runs the [pool check](./clients.md#the-pool-check) a client runs, with the client and itself as
-parties. `economics.allowShallowJuryPool: true` accepts jobs on a pool that fails it, down to 32 tickets.
+parties, at the job's creation block. `economics.allowShallowJuryPool: true` lowers its 64 dependable tickets to 32.
 
 ## The double run
 

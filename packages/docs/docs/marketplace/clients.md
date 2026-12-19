@@ -75,7 +75,7 @@ Configuration loading refuses `openMarket: true` without `visibility: public`, w
 | `bonded.stakeMultiple` | `9` | 3 to 19 | How many times its own share each committing miner locks. |
 | `bonded.challengeWindow` | `1h` | `1h` to `72h` | How long a payout can be challenged before anyone may finalize it. The run waits this long for each bonded task. |
 | `bonded.challengeProbability` | `max(0.2, 2/(1+stakeMultiple))` | above `1.2/(1+stakeMultiple)`, at most 1 | The share of payouts the first node re-executes. |
-| `bonded.allowShallowPool` | `false` | | Posts jobs although the juror pool fails the pool check, down to 32 tickets. |
+| `bonded.allowShallowPool` | `false` | | Lowers the pool check's 64 dependable tickets to 32; its other rules still apply. |
 
 The contract also enforces a 2 S minimum per job, a 10-minute to 1-day disclosure window (dispat offers 15 minutes)
 and the stake multiple and challenge window bounds above.
@@ -122,23 +122,30 @@ cheating unprofitable; see [Risks and assumptions](./risks.md).
 
 ## The pool check
 
-Before it posts a bonded job, the first node reads every juror bond on chain and counts tickets for this job's reward:
-each wallet's bond divided by the seat lock, 11 juror fees. It leaves out the client's own wallet and refuses the job
-unless:
+A jury seats from bonds as they stood before the job's creation block, and the pool check reads the pool the same
+way: at the next block for a job the first node is about to post, and at the job's creation block for a miner
+inspecting a posted one. It counts tickets for the job's reward, each wallet's bond divided by the seat lock of 11
+juror fees, outside the job's parties: the client, and the miner when the miner checks.
 
-- the wallets outside the job's parties hold at least 64 tickets;
-- those tickets cover at least four fifths of the bond outside the parties, since bond below a seat lock cannot sit;
-- no wallet holds more than a tenth of the tickets;
-- the juries it has seen sit voted at least nine tenths of their seats over the last 64 seated rounds. When no jury
-  has sat yet the check passes with a warning that the pool's online share is assumed, not measured.
+A ticket is **dependable** when its bond stood three days before the creation block, at the creation block, and still
+stands now. Three days exceed the longest challenge window. The rest of the snapshot is bond that arrived shortly
+before the job or has left since, and may return only to claim a seat. The check refuses the job unless:
 
-At 100 S a seat lock is 55 S, so 64 tickets take 3,520 S of juror bond. `bonded.allowShallowPool: true` posts the job
-anyway with a warning, but never below 32 tickets. An unseatable jury leaves whatever digest was paid in force, and a
-small pool lets a small cartel hold many seats.
+- the pool holds at least 64 dependable tickets;
+- the other tickets are at most a quarter of the dependable ones;
+- no wallet holds more than a tenth of the dependable tickets;
+- the juries it has seen sit had at least nine tenths of their seats reveal a vote, over the last 64 seated rounds.
+  When no jury has sat yet the check passes with a warning that the pool's online share is assumed, not measured.
+
+At 100 S a seat lock is 55 S, so 64 dependable tickets take 3,520 S of juror bond. `bonded.allowShallowPool: true`
+lowers only the first rule, to 32 dependable tickets, and logs a warning; the other rules still apply. An unseatable
+jury leaves whatever digest was paid in force, and a small pool lets a small cartel hold many seats.
+`dispat marketplace pool` runs the check for `rewards.perTask`, and `dispat marketplace pool <jobId>` for a posted job.
 
 The check cannot see who owns a wallet: one operator with many wallets passes the tenth rule. It cannot see whether
-jurors re-execute or whether they will be online for this job. It reads bonds as they stand now; a jury counts each
-bond as it stood before the job was created, and never more than the juror still bonds.
+jurors re-execute or whether they will be online for this job, and bond a cartel placed more than three days ahead
+counts as dependable. Turnout counts seats that revealed a vote among seats seated; winning tickets that were never
+claimed are not recorded on chain.
 
 ## A bonded task in a run
 

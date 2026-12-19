@@ -46,10 +46,12 @@ Escrow credit and vault credit are separate: `withdraw` moves the first and `sta
 
 ## Juror pool
 
-`dispat miner pool [--reward <amount>]` measures the juror pool for a job of this reward, 2 S when not given: the seat
-lock, the tickets, the largest wallet's tickets, the wallets, and the seats past juries held and voted. It applies the
-[pool check](../marketplace/clients.md#the-pool-check) with `economics.allowShallowJuryPool`, prints the verdict, and
-exits `1` when the check refuses the pool.
+`dispat miner pool [jobId] [--reward <amount>]` measures the juror pool that would judge a job. Without a job ID it
+measures a job created now with this reward, 2 S when not given; with one it measures that job at its creation block,
+at its reward and without its client. It prints the seat lock, the dependable and other tickets, the creation and
+three-day-old blocks it read, the largest wallet's tickets, the wallets, and the seats past juries held and voted. It
+applies the [pool check](../marketplace/clients.md#the-pool-check) with `economics.allowShallowJuryPool`, prints the
+verdict, and exits `1` when the check refuses the pool.
 
 ## Bonded job steps
 

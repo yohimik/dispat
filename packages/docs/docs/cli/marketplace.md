@@ -25,9 +25,10 @@ with their unit, for example `'10 S'`.
 
 ## Juror pool
 
-`dispat marketplace pool [--reward <amount>]` measures the juror pool for a job of this reward, `rewards.perTask` when
-not given and 2 S without either. It prints the seat lock, the tickets, the largest wallet's tickets, the wallets, and
-the seats past juries held and voted, applies the [pool check](../marketplace/clients.md#the-pool-check) with
+`dispat marketplace pool [jobId] [--reward <amount>]` measures the juror pool that would judge a job. Without a job
+ID it measures a job created now with this reward, `rewards.perTask` when not given and 2 S without either; with one it
+measures that job at its creation block, at its reward and without its client. It prints the same figures as
+[`dispat miner pool`](./miner.md#juror-pool), applies the [pool check](../marketplace/clients.md#the-pool-check) with
 `bonded.allowShallowPool`, and exits `1` when the check refuses the pool. Run it before enabling `openMarket`.
 
 ## Bonded job steps

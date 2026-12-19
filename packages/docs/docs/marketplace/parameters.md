@@ -65,9 +65,10 @@ a new deployment. A client setting is read from the project's or the miner's con
 | Open market | Off | Needs `visibility: public` | Project: `openMarket` |
 | Challenge probability | `max(0.2, 2/(1+stakeMultiple))` | Above `1.2/(1+stakeMultiple)`, at most 1 | Project: `bonded.challengeProbability` |
 | Run budget | | Covers each task's reward and one challenge bond per job | Project: `rewards.maximumPerRun` |
-| Pool size | 64 tickets outside the job's parties | 32 with the override | Project: `bonded.allowShallowPool`; miner: `economics.allowShallowJuryPool` |
-| Usable bond | At least 4/5 of the bond outside the parties sits as tickets | | Client and miner, fixed |
-| Largest wallet | At most 1/10 of the tickets | | Client and miner, fixed |
+| Pool size | 64 dependable tickets outside the job's parties | 32 with the override | Project: `bonded.allowShallowPool`; miner: `economics.allowShallowJuryPool` |
+| Dependable bond | Bonded 3 days before the job's creation block, at it, and now | | Client and miner, fixed |
+| Other bond | At most 1/4 of the dependable tickets | | Client and miner, fixed |
+| Largest wallet | At most 1/10 of the dependable tickets | | Client and miner, fixed |
 | Turnout | At least 9/10 of seats voted over the last 64 seated rounds | Passes with a warning before any jury sat | Client and miner, fixed |
 | Free stake before a claim | The lock of the first rank | | Miner, fixed |
 | Wallet reserve | 11 `f` per open bonded job, the new one included | | Miner, fixed |
