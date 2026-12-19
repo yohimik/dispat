@@ -1312,7 +1312,7 @@ Both stop a release from happening. They differ in what survives.
 | Ends by                                | An explicit newer directive                                                              | Nothing; the barrier is permanent                                                                |
 | Affects the baseline of interpretation | No                                                                                       | Yes: history before it is invisible                                                             |
 | Propagation from these packages        | Suppressed while held                                                                    | Suppressed permanently, because there is no bump to propagate                                    |
-| Typical use                            | Embargo, coordinated launch, waiting on a downstream consumer, a broken publish pipeline | Migration artefacts, a mistyped commit on a protected branch, restating a changeset from scratch |
+| Typical use                            | Embargo, coordinated launch, waiting on a downstream consumer, a broken publish pipeline | Migration artefacts, a mistyped commit on a protected branch, restating an unreleased changeset from scratch |
 
 The one-line test: **if you would be upset to lose the changelog, you want a hold, not a cancel.**
 
@@ -1708,7 +1708,8 @@ in history where it cannot be edited:
   rewriting history.
 * A commit lands with an incorrect type, or a bot-generated commit is misclassified, on a protected branch where
   rewriting is not an option.
-* A release train is abandoned and the team wants to restate the changeset from scratch.
+* A changeset is abandoned before it was released and the team wants to restate it from scratch. On a prerelease
+  train this reaches only the units no prerelease has carried yet (§10.5).
 
 `revert` cannot do this: reverting a commit that was mis-tagged `feat!` produces a *second* release event, not the
 absence of one.
@@ -1757,7 +1758,8 @@ Consequences:
 * `cancel` never deletes, moves, or rewrites a git tag. Published versions are immutable; cancellation only affects what
   has *not* been released.
 * The baseline for `P` is unchanged. After a cancel, the next release for `P` is computed from the same baseline tag,
-  using only the units in commits after the barrier.
+  using only the units in commits after the barrier and, on a prerelease train, the units its prereleases already
+  carried (§10.5), which the cancel does not discard.
 * If no units remain for `P` after the barrier, `P` is not released. Its baseline stands.
 * Multiple `cancel` units for the same package are cumulative: a unit is discarded if its commit is an ancestor-or-self
   of **any** applicable cancel commit. No "latest cancel wins" rule is needed, and none is defined.
@@ -1795,8 +1797,8 @@ Corollaries:
 * Cancelling does not graduate. To leave a prerelease line, use `release(pkg)%stable`.
 * The pending window is measured from the last **stable** tag (§13.3), so a `cancel`'s barrier can cover units that
   already-published prereleases carry. Those units are released (§13.4a): the cancel does not discard them, they keep
-  counting toward the train's target (§11.4) and its eventual stable version, and a cancel that discards nothing else
-  reports `W170`. Discarding them would put the train's next version below the prereleases it already published
+  counting toward the train's target (§11.4) and its eventual stable version, and the cancel reports `W171` for them,
+  also where it discards other, still pending units, so that a partial cancel is never silent. Discarding them would put the train's next version below the prereleases it already published
   (`E195`) for work that is public and cannot be unshipped. To restate a train from scratch, graduate it or move it
   with `Release-As` first.
 * A unit a `cancel` discarded **before** a prerelease was cut is not carried by that prerelease, although the
@@ -2288,12 +2290,13 @@ contribution has been **suppressed**. There are two suppressors (cancellation (�
 **window-scoped** in exactly the same way:
 
 ```
-discharged(P, C) =  C not in W(P)                    # P has already released the work in C: on its stable
-                    or shippedOnTrain(P, C)           # line, or in a prerelease of its train
+discharged(P, C) =  ( C not in Wfresh(P)                # P has released past C, stable or on its train,
+                      and not cancelledFor(C, P) )      # with nothing cancelling C for P
+                    or shippedBy(P, C)                  # or a release of P shipped C before a cancel
 
-shippedOnTrain(P, C) =  some prerelease tag of P's train sits on a commit t with C in reach(t),
-                        and no cancel commit X in reach(t) whose resolved scope contains P
-                        has C as an ancestor-or-self     # that prerelease was not cut with C cancelled
+shippedBy(P, C) =  some release tag of P, stable or prerelease, sits on a commit t with C in reach(t),  # by ancestry
+                   and no cancel commit X in reach(t) whose resolved scope contains P
+                   has C as an ancestor-or-self       # that release was not cut with C cancelled
 
 sourcePackages(u) =
     { P in resolve(u) :  discharged(P, C)
@@ -2301,12 +2304,15 @@ sourcePackages(u) =
 ```
 
 `cancelledFor(C, X)` is true when `C` is an ancestor-or-self of some `cancel` commit whose resolved scope contains `X`
-(§10.3). The prerelease tags of `P`'s train are those since its stable baseline, up to `baselineCommit(P)`. Without
-the cancel clause `shippedOnTrain` is `C in reach(baselineCommit(P))`, and `discharged` is `C not in Wfresh(P)`: every
-commit a prerelease tag contains counts as released. But a prerelease whose own commit already holds a cancel that
-discarded `C` for `P` was computed without `C`, and a later prerelease of the train contains that cancel as well:
-such a `C` stays undischarged, so the cancel goes on discarding it, on the bump axis as here, for as long as `C` stays in
-`W(P)` (§10.3, §10.5). `held(P)` is true when `P`'s effective `Release-As` directive is `none` (§13.6a).
+(§10.3). `shippedBy` reads the tags by ancestry, not by version: a prerelease cut on another branch whose commit
+holds `C` shipped it, even after a stable release on a different branch has become the baseline. Without a cancel
+`discharged` is `C not in Wfresh(P)`: every commit a release tag of `P` contains, a
+prerelease tag included, counts as released. A release whose own commit already holds a cancel that discarded `C`
+for `P` was computed without `C`, on the stable line as on a train, and every later release contains that cancel as
+well: such a `C` is released only where an earlier release, cut before the cancel, shipped it. Otherwise it is never
+discharged, so the cancel goes on discarding it, on the bump axis while `C` stays in `W(P)` (§10.3, §10.5) and as a
+source for good: a cancelled unit never becomes `P`'s contribution again by a later release of `P` (#44b, #134).
+`held(P)` is true when `P`'s effective `Release-As` directive is `none` (§13.6a).
 
 **Delivery.** On the bump axis a source's contribution is admitted for a target until the source has **delivered** it:
 
@@ -2357,8 +2363,9 @@ Suppressing a catch-up that is genuinely unwanted is done where the pending cont
 consumer's ledger, with `cancel(<consumer>)` or a hold on the consumer. §13.7d is the operator-facing summary.
 
 Every operand is computed from tags and ancestry at `HEAD`, so the rule is deterministic for a fixed tag state
-(§17.2). A later source release can change `sourcePackages(u)` by discharging a previously suppressed source; that
-state transition is intentional and is not replay independence.
+(§17.2). A later source release can change `sourcePackages(u)` by discharging a previously held source, whose tuples
+that release counts; that state transition is intentional and is not replay independence. A release cut after a cancel
+discharges nothing the cancel discarded.
 
 ### 13.4b Apply corrections
 
@@ -2453,7 +2460,14 @@ dropped.
 has no unit of its own, so its treatment is stated explicitly:
 
 > A propagated contribution to package `D`, arising from a unit in commit `C`, is discarded if `C` is an
-> ancestor-or-self of a `cancel` commit whose resolved scope-set contains **`D`**.
+> ancestor-or-self of a `cancel` commit whose resolved scope-set contains **`D`**, unless `D` has already released it.
+
+`D` has released a contribution where a release tag of `D` contains `C` without containing such a cancel, as
+`shippedBy` of §13.4a reads it for a unit. A propagated contribution a prerelease of `D`'s train carried is released
+in this sense: it keeps counting toward the train's aggregate target (§11.4) and its graduation, as `D`'s own units
+do (§10.5), so a consumer taken onto a train by a propagated minor does not fall below its own prerelease at its next
+fix. A contribution a prerelease of `D` was cut without, because a `cancel(D)` it contains had discarded it, stays
+discarded.
 
 The scope that governs is the **target's**, because that is whose ledger the pending bump sits in. This is the same
 principle as §13.4a seen from the other end, and together they give a complete and symmetric account:
@@ -4951,7 +4965,9 @@ which packages release and on whether a version frame consumes selected provider
 (§19.2a). They can form a cycle even when conditions 1 to 4 hold, where `publish.blockingKinds` names a kind outside
 `publish.orderKinds` and an edge of that kind closes a cycle with the publication order. The waits for a picked-up
 version, a contribution or a channel close none that those edges and the waits of builds do not close by themselves: a
-picked-up version whose wait would close one is given up (§19.3, #99d). The implementation checks the full plan task
+picked-up version is given up wherever its wait would close one and those fixed edges do not already lead from the
+provider's record to the step that would wait (§19.3, #99d), which a kind of `publish.blockingKinds` outside
+`publish.orderKinds` does not change, since its edges are among the fixed ones. The implementation checks the full plan task
 graph before dispatch and refuses a cycle as `E233` under `execution-configuration`. Thus condition 4 is sufficient for
 the stated base graph, while the plan check establishes acyclicity for the graph actually executed. This adds no claim
 about its makespan.
@@ -6777,7 +6793,7 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 49 | `cancel` and a `feat` in the *same* commit, cancel first | Ancestor-or-**self**; the `feat` is discarded, regardless of unit order. Same-commit units are all at the barrier. |
 | 50 | Two `cancel`s in unrelated branches, both merged         | Union of discarded sets.                                                                                            |
 | 51 | `cancel(*)` followed by a `feat`                         | Only the `feat` remains.                                                                                            |
-| 52 | `cancel` after prereleases were published                | Published tags stand; the units they carry are released and still count; only units still pending are discarded (`W170` if there are none). |
+| 52 | `cancel` after prereleases were published                | Published tags stand; the units they carry are released and still count (`W171`); only units still pending are discarded. |
 | 52a | `cancel` before a prerelease, the prerelease then cut     | The cancelled units stay discarded on every later run of the train and at its graduation; the tag does not revive them (§10.3). |
 | 53 | `cancel` with `!`                                        | `E170`.                                                                                                             |
 | 54 | `cancel` with `^minor` or `Channel:`                     | `E171`.                                                                                                             |
@@ -6882,6 +6898,8 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 99b | A cycle among packages none of which have a bump this run                | Still `E200`. Acyclicity is a property of the workspace, checked at load, not of the plan.                                                                                                          |
 | 99c | A cycle is introduced by the commit being released                       | `E200`; nothing is published. The graph is read at `HEAD` (§13.1), so the offending commit is the one that must be fixed.                                                                           |
 | 99d | Cycle through `devDependencies` in a plan: `lib` depends on `core`, `testutils` on `lib`, `lib` dev-depends on `testutils`, whose space builds its consumers under `none`; `feat(core)^^` | `lib` publishes first, neither waiting for `testutils` nor taking up its new version: its `devDependencies` keep the version published before the run, which its next release reconciles (`W197`). `testutils` publishes after it on `lib`'s new version. If `core` fails, both are blocked (`W194`). Under a relation other than `none` the two builds wait on each other and the configuration is refused (`E233`, §13.11, condition 4) (§13.1, §19.3). |
+| 99e | `alpha` and `beta` dev-depend on each other, both changed, version stages that reconcile manifests, `none` relation | Each version stage would wait for the other's record, so one version is given up: the one `alpha`, first as a dependent in §19.2's order, takes from `beta`. `alpha` publishes first with `beta`'s old range; `beta` takes `alpha`'s new version (§19.3). |
+| 99f | `a` and `b` dev-depend on each other, each with a fix; `a`'s space builds its consumers under `none`, `b`'s under `build` | `a`'s version of `b` is given up first (a cycle through `b`'s wait), then `b`'s version of `a` (a cycle with `b`'s build wait); at the end `a`'s is taken back, since with `b`'s given up it closes no cycle. One version is given up, not two (§19.3). |
 | 100 | Optional dependency fails to publish                                     | Dependents are **not** blocked by it: an optional dependency is installable in its absence, and a contribution that passes it still reaches them (vector 79). Ordering still respects the edge (`publish.blockingKinds`, §19.3). A dependent whose only cause was that dependency's own change has nothing left to release and is blocked (`W194`). |
 | 101 | Every package in the plan fails to publish | The run made no progress and MUST report failure rather than partial success. A later retry may succeed; G6 gives no finite bound on attempts that make no progress. |
 | 102 | Registry is idempotent and silently accepts a republish                  | Still MUST NOT be relied upon. Tags, not the registry, decide what is released (§12.4); the tag-after-publish rule (§19.1) is what prevents the loop.                                               |
@@ -6921,7 +6939,7 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 131 | `Deletes: R` where `R` is a revert unit suppressing entries via `W212`   | `R`'s record is discarded and its changelog suppression is void: the reverted entry returns (§7.4.2, §7.3).                                                                                            |
 | 132 | Partial delete of a correction's own record, then the correction's turn  | Void only for the deleted packages (`W215` per package); the correction still applies for the rest (§13.4b).                                                                                           |
 | 133 | `P@1.1.0-beta.1` at `HEAD` already carries commit `C`; rerun with no new commits | `C` remains in train `W(P)` for aggregate target calculation but is absent from `Wfresh(P)` and cannot re-admit `P` (G4/G6). |
-| 134 | A cancelled source is nevertheless published before its consumer resumes | Its suppression may discharge and expose the consumer as a finite follow-up; this is permitted widening outside H2 and requires renewed review (G5, §18.1). |
+| 134 | A cancelled source is nevertheless published before its consumer resumes, by a release whose commit holds the unit but not the cancel | Its suppression discharges and may expose the consumer as a finite follow-up; this is permitted widening outside H2 and requires renewed review (G5, §18.1). A release cut with the cancel in its history ships nothing of the unit and exposes nothing (§13.4a, vector 44b). |
 | 135 | `staleSources(D)` reaches a provider on `beta` while `D` is on another prerelease line | No stale row: §9.3a resolvability rejects it, matching downward propagation. |
 | 136 | A bump is rejected by §9.3a but the same unit carries an admissible propagated channel | The channel still applies; reversing this implication is forbidden (G8). |
 | 137 | `Propagate-Channel: inherit`; the source baseline graduates between retries | The inherited channel and planned version may change; G3 applies only while the relevant baseline channels remain fixed. |
@@ -7003,7 +7021,7 @@ Errors (`E`) MUST be reported. Their blast radius depends on the code:
 * **Message-scoped** (`E001`, `E002`, `E158`): the commit contributes nothing.
 * **Repository-scoped** (`E182`, `E185`, `E191`, `E195`, `E196`, `E200`): the run cannot produce a correct plan and
   MUST abort. These are integrity failures, not authoring mistakes, and no partial release may be emitted.
-* **Run-scoped** (`E197`, `E198`, `E199`, `E300`–`E309`, `E320`–`E329`, `E335`–`E337`): the run's *publication* cannot be completed or trusted. Packages already
+* **Run-scoped** (`E197`, `E198`, `E199`, `E233`, `E300`–`E309`, `E320`–`E329`, `E335`–`E337`): the run's *publication* cannot be completed or trusted. Packages already
   published and tagged before the error remain published and tagged. An error found before package execution aborts
   the run. `E335`–`E337` found on an active package stop that publication or recording path and its dependent work;
   independent packages MAY continue. The run MUST report what completed and exit non-zero. These are recoverable by a
@@ -7077,6 +7095,7 @@ non-suppressible set is therefore `W155`, `W156`, `W172`, `W193`, `W194`, `W202`
 | `E211` | A correction's unit selector is out of range, or a bare sha names a multi-unit commit (§7.4.1).                                                                                                           |
 | `E212` | A correction targets a control unit (§7.4.2).                                                                                                                                                             |
 | `E213` | A correction's resolved scope-set is not a subset of a sha target's: it would widen the record to packages the target never claimed (§7.4.2, §13.4b). Narrowing is legal, and is how a record is corrected partially. |
+| `E233` | The execution cannot be realised: the workspace is refused by condition 4 of §13.11, or the full plan task graph has a cycle, found by the check before dispatch (§13.11, §19.3). Run-scoped and always found before any effect; reported under `execution-configuration` (§28.9). |
 
 ### Warnings
 
@@ -7108,7 +7127,7 @@ non-suppressible set is therefore `W155`, `W156`, `W172`, `W193`, `W194`, `W202`
 | `W159` | Exact `Release-As` lower than the computed version, accepted under lenient mode (§8.6, `E156`).                                                                                                                                                                                                           |
 | `W160` | Conflicting propagated channels; newest won.                                                                                                                                                                                                                                                              |
 | `W170` | `cancel` had nothing to discard.                                                                                                                                                                                                                                                                          |
-| `W171` | Not emitted: a `cancel` does not discard units a published prerelease carries (§10.5). The code stays reserved.                                                                                                                                                                                                                                     |
+| `W171` | A `cancel`'s barrier covers units a published prerelease already carries; they are kept and still count (§10.5), whatever else the cancel discards.                                                                                                                                                                                                                                     |
 | `W172` | A commit contains a `cancel` unit alongside a bump-producing unit with an overlapping scope; the latter is discarded by the ancestor-or-self rule (§10.3).                                                                                                                                                |
 | `W185` | Graduating a package already stable.                                                                                                                                                                                                                                                                      |
 | `W186` | Conflicting channels; newest won.                                                                                                                                                                                                                                                                         |
@@ -7591,17 +7610,24 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
   published: a dependent with no cause of its own that survives every failure in the run is decided only once each
   package whose version, contribution or channel it would count has an outcome, whatever the kind of the edge, so its
   publication waits for theirs where `publish.orderKinds` does not order them before it, as over `devDependencies`. A
-  picked-up version also makes the dependent's version stage wait for its provider's record (§19.2a). Along a cycle of
-  the workspace graph that runs through edge kinds outside those of §13.1 (#99a), these waits can close a cycle with
-  the rest of the run's order: the publication and propagation orders, `publish.blockingKinds`, the waits of builds
-  under the provider relation (§19.2a) and the other waits. Where they would, picked-up versions are given up for the
-  run one at a time, in the order of §19.2, for as long as one of the waits each causes lies on such a cycle
-  and that order does not already put its provider first by a path of its own edges: first those of dependents with a
-  cause of their own that survives every failure, whose version stage alone waits, then the others. A version whose
-  waits close no cycle is kept. A dependent that gives a version up neither waits for its provider nor counts that
-  version: its manifests keep the version that provider published before the run, whenever the provider publishes in
-  it (§9.4, §19.5), and its next release takes up the new one (#99d). The waits that remain close no cycle that the
-  order does not close by itself (§13.11). A
+  picked-up version also makes the dependent's version stage, where it has one that reads versions, wait for its
+  provider's record, unless that frame is speculative (§19.2a). Along a cycle of the workspace graph that runs through
+  edge kinds outside those of §13.1 (#99a), these waits can close a cycle with the rest of the run's order: the
+  publication and propagation orders, `publish.blockingKinds`, the waits of builds under the provider relation
+  (§19.2a) and the other waits. Where they would, picked-up versions are given up for the run one at a time, for as
+  long as one of the waits each causes lies on such a cycle of the graph as it then stands and the run's fixed edges
+  (the publication and propagation orders, `publish.blockingKinds` and the build waits, every edge that no picked-up
+  version decides) do not already lead from the provider's record to the step that would wait: first those of
+  dependents with a cause of their own that survives every failure, whose version stage alone waits, then the others,
+  and within each pass in the order §19.2 gives their dependents and, for one dependent, the order §19.2 gives its
+  providers (#99e). Once both passes are done, every version given up is taken back, in the same order, wherever its
+  waits then close no cycle with the versions kept, so that no version is given up only for a cycle through another
+  version given up later (#99f). In deciding what to give up, an implementation MAY count a version stage's wait
+  although that frame would speculate; this over-approximation gives up versions that speculation would have kept,
+  never closes a cycle, and MUST be applied the same way on every node. A dependent that gives a version up neither
+  waits for its provider nor counts that version: its manifests keep the version that provider published before the
+  run, whenever the provider publishes in it (§9.4, §19.5), and its next release takes up the new one (#99d). The waits
+  that remain close no cycle that the fixed edges do not close by themselves (§13.11). A
   channel change is carried by the unit that propagated it, not by the packages between that unit's source and the
   dependent, which need not release for it (§13.4a); it is lost only where that source failed or was blocked, since the
   dependent would otherwise move onto a line its source did not reach in this run. A dependent with a cause of its own
@@ -8607,8 +8633,9 @@ commits despite the caret on commit 1: a held package is not a propagation sourc
 **Vector 44e**: `none` at commit 2, `auto` at commit 4, `none` again at commit 6. → Held. The newest package-level
 directive wins outright; the engine does not replay the sequence.
 
-**Vector 45**: `cancel(*)` in a repo where `api` is at `1.0.0-beta.3` with pending units. → pending units discarded,
-`W171`; `api` stays at `1.0.0-beta.3`, still on channel `beta`.
+**Vector 45**: `cancel(*)` in a repo where `api` is at `1.0.0-beta.3` with pending units. → the units no prerelease
+carried are discarded; those `1.0.0-beta.3` and earlier prereleases carried are kept, with `W171`; `api` stays at
+`1.0.0-beta.3`, still on channel `beta`.
 
 ### B.5 Prereleases
 
@@ -10810,10 +10837,14 @@ semantic planner options, algorithm and protocol versions, run ID and ownership 
 execution runtime of every command-bearing part of a frame, the commands and, separately, their before and after hooks:
 the node's host, a container image named by digest, or a build definition whose builder image is named by digest. A
 mutable image tag is resolved to a digest once, by the orchestrator, before the envelope is fixed, and every node uses
-that digest. A node MUST refuse a frame whose runtime is neither the host nor an immutable image reference, and one that
-combines a build definition with any other command. The runtime is part of a frame's identity: two frames with equal
-commands and different runtimes are different frames. A frame that names no runtime keeps the earlier form and runs on
-the host. Annotated tag
+that digest. A node MUST refuse a frame whose runtime is not one of the three forms, a container image or a builder
+image named by a mutable tag alone among them, and one that combines a build definition with any other command. A build
+definition fixes only its builder image: images it pulls itself are the definition's business, outside the frame's
+identity, like any other input a trusted command fetches. The runtime is part of a frame's identity: two frames with
+equal commands and different runtimes are different frames. A frame that names no runtime keeps the earlier form and
+runs on the host; it is the same frame as one that names the host, so naming the host changes no identity. A node that
+does not implement runtimes MUST refuse a frame that names one other than the host, before running anything, rather
+than run its commands on the host. Annotated tag
 objects travel by exact OID, not by reconstructing them from peeled commits. No resolved secret belongs in the
 envelope. The planner MUST read an immutable materialization of those source/config bytes and exact ref map.
 A before/after sample of mutable live files alone does not prove that one coherent state was read: an input can
@@ -10892,7 +10923,8 @@ as the repository stores that content at that path, after the clean filters and 
 apply: a restoration the paths it takes back and the contents it restores, a frame's native step the files it writes
 and their bytes. What a frame's scripts write is not registered. For a Result whose build read the folder, a path counts
 as unchanged where it holds what the build read or, once a registered writer has written it after that read, what
-that writer registered; while a registration is open, the path may hold either the content expected before it or the
+that writer registered (a writer that writes several paths in one step, as a restoration's checkout does, has written
+each once that step has run, not at its own end); while a registration is open, the path may hold either the content expected before it or the
 registered one. Any other content is a change by something else and supersedes, wherever and whenever it landed,
 while a registered writer ran included; a change that a registered writer then overwrote leaves nothing to supersede.
 The registration is the writer's own statement of its writes, not two captures of the folder around them, which would
@@ -11415,7 +11447,10 @@ publication after all test, dependency, settlement, output and lock-ownership ch
 own checkout and revalidates immediately after that hook and before the irreversible publish command (§27.2).
 Within one owner, including a single-history monorepo, it serializes publication and recording: by default one
 publication, from its first write to the shared checkout or, where it has none before its command, from its
-revalidation, to the end of its record, completes before the next one's begins. The writes to the shared checkout that
+revalidation, to the end of its record, completes before the next one's begins. Where that serial order of an owner's
+records is fixed before the run, as a distributed run without lanes fixes it, it MUST follow a topological order of the
+run's task graph, ties broken by the order of §19.2: a wait that §19.3 keeps can run against §19.2's order, and records
+chained in that order alone could close a cycle the graph does not have. The writes to the shared checkout that
 belong to publication are the installation of admitted output sets, the reconciliation of the package's manifests to
 what its providers published (§19.5), publication hooks and native records. A version frame's manifest writes,
 speculative or not, are not among them: they precede the package's publication and stay in its own folder (§19.2a).
@@ -11427,16 +11462,18 @@ inputs while its command runs; it does not keep an arbitrary command out of othe
 trusts a command to write only its own package. Second, the package's relevant inputs are revalidated after its
 command, and a change there that no rule below attributes to the run's own writer of a folder is an `io-integrity`
 failure. A package's relevant inputs are the folders, held by the owner, of the packages in its `relevantPackages` set
-of §27.2, and the shared files that its build captured (§28.5), the paths the release commit stages beyond the package
-folders (`commit.include`) among them. A changed path belongs to the package with the deepest folder that holds it, so a
-package nested in another's folder holds its own paths, and the path is compared only where that package is in the
-checked package's `relevantPackages` set. A path that no package folder holds is a shared file and is compared for
-every package. So is a path that a shared input names, by itself or by a folder of it, deeper than the folder of the
-package that holds it: a lock file named in a root package's folder stays compared where that package is not relevant.
-A pattern counts as naming the repository root, so it names no path deeper than its holder's folder. An implementation
-that prepares a task ahead of a first-node writer reads the same paths: a shared input's read leaves out the folders of
-packages outside the task's `relevantPackages` set, and a shared input that is such a folder reads nothing, so a
-writer confined to such a folder holds no preparation back. The revalidation before a
+of §27.2, and its shared inputs: the paths the configuration names for the release commit to stage beyond the package
+folders (`commit.include`), which its build captures (§28.5). Only paths within those two are compared. A changed path
+belongs to the package with the deepest folder that holds it, so a package nested in another's folder holds its own
+paths, and the path is compared only where that package is in the checked package's `relevantPackages` set. A path
+within a shared input that no package folder holds is a shared file and is compared for every package. So is a path
+that a shared input names, by itself or by a folder of it, deeper than the folder of the package that holds it: a lock
+file named in a root package's folder stays compared where that package is not relevant. A pattern counts as naming
+the repository root, so it names no path deeper than its holder's folder. An implementation that prepares a task ahead
+of a first-node writer reads the same paths: a shared input's read leaves out the folders, lying strictly within it,
+of packages outside the task's `relevantPackages` set; a shared input that is such a folder reads nothing; and a path a
+shared input names more precisely than its holder's folder, the lock file above, is read. A writer confined to an
+irrelevant package's folder therefore holds no preparation back (vector 59). The revalidation before a
 command compares them with what the package's build read, leaving out the files the packages' own records write, a
 changelog among them: a provider's record writes them after its consumers' builds read its folder, so they would
 withhold every consumer of a provider published earlier in the run. The revalidation after the command compares them,
@@ -11876,13 +11913,21 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     first dependency event after its bound position when that is not its own claim. A node or reader that does not
     implement the rule refuses such a run before any effect, under `execution-configuration`.
 57. A frame whose runtime names a container image by a mutable tag alone, or that combines a build definition with
-    another command: the node refuses it before running anything. The orchestrator resolves a configured tag to a digest
-    once, and every node of the run runs that digest.
+    another command: the node refuses it before running anything, under `execution-configuration`. A node that does not
+    implement runtimes refuses a frame that names one the same way. The orchestrator resolves a configured tag to a
+    digest once, and every node of the run runs that digest.
 58. Where the implementation offers external executors (§28.11): a task whose inputs are not all in the one committed
     tree it would be offered, a dirty tree, configured environment, inherited outputs, forwarded arguments or another
-    repository among them, is refused before any offer. A result answering another approval than the one the executor
-    was admitted under, or arriving after the approval's deadline, is refused. A result with a file outside a declared
-    output root, a link, or a missing declared root is refused and nothing of it is installed.
+    repository among them, or whose runtime is the host or a build definition, fails before any offer. A result
+    answering another approval than the one the executor was admitted under, or arriving after the approval's deadline,
+    is refused under `io-integrity` and the task fails. A result with a file outside a declared output root, a link, or
+    a missing declared root is refused the same way and nothing of it is installed. A configuration naming
+    choreographers and external executors together is refused before the run.
+59. `commit.include` names `packages` and `package-lock.json`; the root package `.` and `packages/a`, `packages/b`
+    are packages, and `b`'s `relevantPackages` set holds `b` alone. A record of `a` writes `packages/a/CHANGELOG.md`
+    and a foreign write changes `package-lock.json`, both after `b`'s build: `b`'s revalidation reports the lock file,
+    which its include names more precisely than the root's folder, and not `a`'s changelog, which `a` holds. A task of
+    `b` prepared ahead waits for no step confined to `packages/a`.
 
 ### 28.9 Operational diagnostics
 
@@ -11953,32 +11998,41 @@ as load-time rules of its schema (§28.2).
 
 ### 28.11 External executors (optional profile)
 
-This profile is **OPTIONAL**. An external executor runs one command task of a package against one committed revision
-and returns its declared outputs. It is operated independently of the run and is outside the signed ledger, claim and
-membership rules of §28.3 and §28.4: those rules do not apply to it, it is not counted as a choreographer, and a run
-that uses one has no choreographers (§28.1). What follows is what an implementation that offers the profile MUST hold;
-how an executor is chosen among several, paid, rated or disputed is outside this specification.
+This profile is **OPTIONAL**. An external executor runs one command task of a release stage of a package against one
+committed revision and returns its declared outputs. It is operated independently of the run and is outside the signed
+ledger, claim and membership rules of §28.3 and §28.4: those rules do not apply to it, it is not counted as a
+choreographer, and a run that uses one has no choreographers (§28.1). A configuration that names both is refused as a
+configuration error before the run starts, so no choreographer can join such a run later. What follows is what an
+implementation that offers the profile MUST hold; how an executor is chosen among several, paid, rated or disputed is
+outside this specification.
 
 1. **Authority.** The orchestrator alone decides placement, admits an executor, verifies a result, installs outputs and
    performs every release-lock, publication, recording and tag effect. An executor MUST NOT receive release
    credentials and MUST NOT be given a publication, signing, record or version stage.
 2. **Offer.** The orchestrator signs an offer that fixes the repository identity, the exact source commit, the working
-   directory, the complete command list, the execution runtime as an immutable image digest for the stated platform,
-   the declared output roots, the result destination and an expiry. A task whose inputs are not all contained in that
-   one committed tree, such as a dirty tree, a configured environment, inherited outputs, forwarded arguments or another
-   repository, MUST be refused before an offer is made.
+   directory, the complete command list, the execution runtime as an immutable container image digest for the stated
+   platform, the declared output roots, the result destination and an expiry. A task that cannot be offered so fails
+   before any offer is made, and the run treats it as a failed task (§19.3): one whose inputs are not all contained in
+   that one committed tree, such as a dirty tree, a configured environment, inherited outputs, forwarded arguments or
+   another repository, and one whose runtime is the host or a build definition.
 3. **Transport.** Offers, proposals, approvals and results MAY be exchanged as signed objects under a reserved ref
-   namespace of a Git repository. Each object MUST be bound by its signature to its ref name, to the offer it answers
-   and, for a result, to the approval it was produced under; a moved or replayed object MUST be refused. These refs are
-   evidence, never canonical task, ledger, release or native refs.
+   namespace of a Git repository the project names for the purpose, the result destination of item 2. An executor
+   writes there and nowhere else. Each object MUST be bound by its signature to its ref name, to the offer it answers
+   and, for a result, to the approval it was produced under; a moved or replayed object MUST be refused. These refs
+   are evidence, never canonical task, ledger, release or native refs.
 4. **Admission.** For private work the project pins each executor's identity, a public key per named executor. An
    approval states a deadline no later than the offer's expiry, and a result arriving after it MUST be refused.
 5. **Result.** A result is the command's status and the files under the declared output roots. The orchestrator MUST
    verify that every file is a regular file under a declared root and that every declared root is present, and MUST
-   refuse a result that would write through a link or outside the checkout. Where several executors run one offer,
+   refuse a result that would write through a link or outside the checkout. Unlike a sweep (§28.10), which this
+   profile does not carry, a release task here has no empty root by default. Where several executors run one offer,
    results are compared over the status and the declared outputs only; console output takes no part.
-6. **Fallback.** The orchestrator MAY run an offered task itself only where no executor was approved before the
-   admission deadline, the task is a single unpaid task, and its configuration asks for it. A task with an approved
-   executor, or whose approval is uncertain, MUST NOT be run again locally.
+6. **Outcome and fallback.** A task whose result is refused, late or never arrives, or that no executor took before
+   the offer's expiry, has failed, with the consequences §19.3 gives its dependents, unless the orchestrator offers it
+   again within the attempts its configuration allows or runs it itself. It MAY do so only where no executor was approved, the configuration asks for that fallback, and the offer
+   was a single one, not one of several partitions of the task; a task with an approved executor, or whose approval
+   is uncertain, MUST NOT be run again locally.
 7. **Out of scope.** Settlement on an external ledger, rewards, quorums for payment, reputation and disputes are outside
-   this specification. Nothing of them changes a plan, a release record or the authority of item 1.
+   this specification. Nothing of them changes a plan, a release record or the authority of item 1. In particular this
+   profile does not make an output from an executor whose identity the project has not pinned trustworthy: what a
+   trusted command produces is the project's trust decision, as everywhere in §18.

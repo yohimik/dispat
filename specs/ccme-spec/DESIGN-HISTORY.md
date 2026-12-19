@@ -1719,8 +1719,9 @@ other capture or check. This is the command window as section 28.6 has it, read 
 block's command that creates and deletes a file twice is exact on its 944 time lines. Where the folder cannot be
 captured at the command's end, the window closes taking nothing and the folder is compared as any other, the command's
 own writes included, which is exact on 500 more; leaving that window open, as before, misses a foreign write landing
-after the end on 112 of the 113 of those time lines where one is reported, all but a revert to the content the
-command's revalidation captured, made after a read that followed the end.
+after the end on 104 of the 105 time lines where the specification reports that write (on 112 of the 113 where it
+reports anything after the end, counting eight reverts that hide the command's own output), all but a revert to the
+content the command's revalidation captured, made after a read that followed the end.
 A registered native write is registered as the repository stores it at its path, its clean filters and line-ending
 conversion applied, which section 28.3 now says.
 
@@ -1747,10 +1748,17 @@ checker C's case.
 On checker C's model, extended with the version-stage and record waits: no cycle among the 19,278 plans of three
 packages, nor among the 411,885 of four packages with up to two `devDependencies` edges; no outcome differs from the
 earlier text wherever that text formed no cycle. Of the 43,760 picked-up versions at up to three packages, the
-structural rule gave up 12,892, 12,388 of them where the earlier text had no cycle; the new rule gives up 312, none of
-them there. The rule over-approximates in one place: a version-stage wait counts even where a speculative version frame
-(section 19.2a) would read the version without waiting, so such a version may be given up although speculation would
-have kept it. The WolframScript reading of section 19.3 gained four conjuncts with `devDependencies` edges, checker C's
+structural rule gave up 12,892, 12,388 of them where the earlier text's record waits closed no cycle. The new rule's
+count depends on the waits it is given (corrected after checker C's round 11, Z1): with record waits alone, as the
+WolframScript reading models it, it gives up 312, none where the earlier text had no cycle; with the version-stage
+wait as well, every dependent having a version stage that reads versions, it gives up 11,154, none where the earlier
+text with those waits had no cycle but 10,658 where its record waits alone closed none, since two packages that
+dev-depend on each other and both change already close one (checker A's case). Keyed by provider instead of by
+dependent it would give up 11,426; the dependents' order is the one stated (#99e). The engine counts a version-stage
+wait even where a speculative version frame (section 19.2a) would read the version without waiting, an
+over-approximation section 19.3 now allows explicitly; such a version may be given up although speculation would
+have kept it: where every frame would speculate, that costs the 10,842 of the 43,760 versions that the 11,154 give
+up beyond the 312. The WolframScript reading of section 19.3 gained four conjuncts with `devDependencies` edges, checker C's
 case among them, with forward `devDependencies` edges and one that closes no cycle, which the reading's domain had left
 out: they kill three mutants that passed every release check before (no pickup over a `devDependencies` edge,
 contributions carried over one, and a failed provider over one blocking). Section 15's #99a and vector 100a now say that the cycle is no `E200`
@@ -1840,3 +1848,29 @@ breaking unit after `0.1.0-rc.0` and plans `1.0.0-rc.0`; with `preserveMajorZero
 The WolframScript block gained the case of a package never released stable, over every train of up to four events,
 both ways, against the earlier text, a first cut that moves and a target moved by every breaking unit, and the depth-1
 group, against members versioned alone. The constant conjunct of the earlier major-zero check is gone.
+
+## 2026-12-19: A cancel never revives a unit through a stable release, and the order in which versions are given up
+
+Round 11 kept a cancel in effect past a prerelease cut with it, but `discharged` still counted a unit as released once
+the package had released past its commit on the stable line, so the next plan at the same `HEAD` after a stable release
+cut with the cancel bumped the package's consumers by the cancelled unit, against section 13.5a, vector 44b and #134.
+`discharged` now asks of every release tag, stable or prerelease, read by ancestry, whether it shipped the unit before
+a cancel, and the engine does the same; a cancelled unit is no contribution after any later release. A cancel's barrier
+over units a prerelease carried keeps them and now reports `W171`, also where it discards other, pending units, so a
+partial cancel on a train is not silent; vector 45, section 10.3's consequences and the purposes of section 10.1 say
+so. Section 13.5a states that a propagated contribution a prerelease carried is released too, which the engine already
+counted toward the train.
+
+Section 19.3 now says exactly how picked-up versions are given up: by dependent in section 19.2's order and, for one
+dependent, by provider in that order (#99e; 1,240 of 19,278 plans at three packages differ by key), while the run's
+fixed edges, publication, propagation, blocking and build waits, do not already lead from the provider's record to the
+waiting step, which settles the three readings of "that order" and section 13.11's sentence for a blocking kind
+outside the publication order. Versions given up are taken back at the end wherever their waits then close no cycle,
+which removes the case of both versions given up where one sufficed (#99f); the engine does both. The engine counts a
+version stage's wait even where its frame would speculate, an over-approximation section 19.3 now allows and the
+corrected counts above measure. Records an owner chains in advance follow a topological order of the task graph,
+normatively. Section 28.6 defines a package's shared inputs as the `commit.include` paths and reads the ahead
+preparation's exception for the lock file the same way as the comparison (vector 59). Section 28.3 names the build
+definition among the refused forms correctly, makes an explicit host the same frame as no runtime, and makes a node
+without runtimes refuse one; section 28.11 states the outcome of a task an executor never answers, the repository the
+executor writes and why an executor's outputs carry no trust the project has not given. `E233` has a row in section 16.

@@ -1516,11 +1516,19 @@ requireTrue["trusted folder writers: captures around a frame, a command's folder
    unit of one member moves every member to that version, the members with
    no bump of their own included. Kept as falsifications:
    prereleaseTargetFromBaseline, the target taken from the baseline's core,
-   which leaves the train at the next minor; prereleaseCounterContinues,
+   which moves a train again on every run that brings a minor (a breaking
+   unit reaches the same next major either way);
+   prereleaseCounterContinues,
    the counter carried over to the moved target; prereleaseTrainKeepsTarget,
    a train holding its core while on its channel, which misses the break;
-   and prereleaseMemberAlone, each member versioned from its own window,
-   which leaves the other members on the old train. *)
+   prereleaseMemberAlone, each member versioned from its own window, which
+   leaves the other members on the old train; prereleaseMajorOnly, a train
+   that moves only on a breaking unit, which keeps a patch train in place
+   when a minor arrives; prereleaseGraduateCore, a graduation that publishes
+   the train's core although a breaking unit moved the target; and
+   prereleaseGroupFirst, a group taking its first member's bump. The
+   generated tuples also add a minor to every patch train and put the
+   breaking member last as well as first. *)
 prereleaseNone = 0;
 prereleasePatch = 1;
 prereleaseMinor = 2;
@@ -1533,12 +1541,18 @@ prereleaseTargetFromBaseline = "targetFromBaseline";
 prereleaseCounterContinues = "counterContinues";
 prereleaseTrainKeepsTarget = "trainKeepsTarget";
 prereleaseMemberAlone = "memberAlone";
+prereleaseMajorOnly = "majorOnly";
+prereleaseGraduateCore = "graduateCore";
+prereleaseGroupFirst = "groupFirst";
 prereleaseApplyBump[core_, bump_] := Which[bump === prereleaseMajor, {core[[1]] + 1, 0, 0},
   bump === prereleaseMinor, {core[[1]], core[[2]] + 1, 0},
   bump === prereleasePatch, {core[[1]], core[[2]], core[[3]] + 1}, True, core];
 prereleaseNext[stable_, baseline_, channel_, bump_, rule_] := Module[{target},
   target = Which[rule === prereleaseTargetFromBaseline, prereleaseApplyBump[baseline[[1]], bump],
     rule === prereleaseTrainKeepsTarget && baseline[[2]] === channel, baseline[[1]],
+    rule === prereleaseMajorOnly && baseline[[2]] === channel && bump =!= prereleaseMajor, baseline[[1]],
+    rule === prereleaseGraduateCore && channel === prereleaseStable && baseline[[2]] =!= prereleaseStable,
+    baseline[[1]],
     True, prereleaseApplyBump[stable, bump]];
   Which[channel === prereleaseStable, {target, prereleaseStable, 0},
     baseline[[2]] === channel && (baseline[[1]] === target || rule === prereleaseCounterContinues),
@@ -1552,9 +1566,10 @@ prereleaseRank[version_] := version[[1, 1]] 10^6 + version[[1, 2]] 10^4 + versio
    the members' highest bump; prereleaseMemberAlone versions each member
    from its own. *)
 prereleaseGroupNext[stable_, baseline_, channel_, bumps_, rule_] :=
-  If[rule === prereleaseMemberAlone,
+  Which[rule === prereleaseMemberAlone,
     Table[prereleaseNext[stable, baseline, channel, bump, prereleaseSpec], {bump, bumps}],
-    Table[prereleaseNext[stable, baseline, channel, Max[bumps], rule], {bump, bumps}]];
+    rule === prereleaseGroupFirst, Table[prereleaseNext[stable, baseline, channel, First[bumps], rule], {bump, bumps}],
+    True, Table[prereleaseNext[stable, baseline, channel, Max[bumps], rule], {bump, bumps}]];
 prereleaseStables = {{1, 0, 0}, {1, 2, 3}, {3, 4, 5}};
 prereleaseTrainHolds[rule_] := Module[{s = {1, 2, 3}},
   prereleaseNext[s, {s, prereleaseStable, 0}, prereleaseBeta, prereleaseMinor, rule] === {{1, 3, 0}, prereleaseBeta, 0} &&
@@ -1567,6 +1582,8 @@ prereleaseTrainHolds[rule_] := Module[{s = {1, 2, 3}},
     prereleaseNext[s, {{1, 3, 0}, prereleaseBeta, 2}, prereleaseRc, prereleaseMinor, rule] === {{1, 3, 0}, prereleaseRc, 0} &&
     prereleaseNext[s, {{1, 3, 0}, prereleaseRc, 1}, prereleaseStable, prereleaseMinor, rule] ===
       {{1, 3, 0}, prereleaseStable, 0} &&
+    prereleaseNext[s, {{1, 3, 0}, prereleaseRc, 1}, prereleaseStable, prereleaseMajor, rule] ===
+      {{2, 0, 0}, prereleaseStable, 0} &&
     AllTrue[Flatten[Table[
       Module[{baseline = {prereleaseApplyBump[stable, first], prereleaseRc, counter},
           moved = {{stable[[1]] + 1, 0, 0}, prereleaseRc, 0}, next},
@@ -1575,15 +1592,22 @@ prereleaseTrainHolds[rule_] := Module[{s = {1, 2, 3}},
           prereleaseNext[stable, baseline, prereleaseRc, first, rule] === {baseline[[1]], prereleaseRc, counter + 1},
           AllTrue[prereleaseGroupNext[stable, baseline, prereleaseRc, Join[{prereleaseMajor}, riders], rule],
             # === moved &],
+          AllTrue[prereleaseGroupNext[stable, baseline, prereleaseRc, Append[riders, prereleaseMajor], rule],
+            # === moved &],
+          prereleaseNext[stable, baseline, prereleaseRc, Max[first, prereleaseMinor], rule] ===
+            If[first === prereleasePatch, {prereleaseApplyBump[stable, prereleaseMinor], prereleaseRc, 0},
+              {baseline[[1]], prereleaseRc, counter + 1}],
           prereleaseNext[stable, {moved[[1]], prereleaseRc, counter}, prereleaseRc, prereleaseMajor, rule] ===
             {moved[[1]], prereleaseRc, counter + 1}}],
       {stable, prereleaseStables}, {first, {prereleasePatch, prereleaseMinor}}, {counter, 0, 3},
       {riders, {{prereleaseNone}, {first}, {prereleaseNone, first}}}]], TrueQ]];
 requireTrue["prerelease trains: the table of section 11.4 holds, and a breaking change arriving mid-train moves the whole train, every member of an engaged group included, to the next major with its counter reset",
   prereleaseTrainHolds[prereleaseSpec]];
-requireTrue["prerelease trains: a target taken from the baseline, a counter carried over, a train holding its core, and members versioned alone each break the check",
+requireTrue["prerelease trains: a target taken from the baseline, a counter carried over, a train holding its core, members versioned alone, a train moving only on a major, a graduation publishing the train's core and a group taking its first member's bump each break the check",
   !prereleaseTrainHolds[prereleaseTargetFromBaseline] && !prereleaseTrainHolds[prereleaseCounterContinues] &&
-    !prereleaseTrainHolds[prereleaseTrainKeepsTarget] && !prereleaseTrainHolds[prereleaseMemberAlone]];
+    !prereleaseTrainHolds[prereleaseTrainKeepsTarget] && !prereleaseTrainHolds[prereleaseMemberAlone] &&
+    !prereleaseTrainHolds[prereleaseMajorOnly] && !prereleaseTrainHolds[prereleaseGraduateCore] &&
+    !prereleaseTrainHolds[prereleaseGroupFirst]];
 (* SPEC.md sections 10.3, 10.5 and 13.4a: a cancel against a prerelease
    train. A history of one package from its stable baseline S is a list of
    {prereleaseUnit, bump}, {prereleaseCancel}, which discards every earlier
@@ -1593,15 +1617,28 @@ requireTrue["prerelease trains: a target taken from the baseline, a counter carr
    10.5) and one cut after was computed without it. Falsification
    prereleaseCancelLapses, the literal reading of discharged(P, C) = C not
    in Wfresh(P): a unit the latest tag contains counts whatever cancelled it
-   first. The checks: cutting a prerelease never changes which units count,
-   over every history of up to four events (so a tag never revives a
-   cancelled unit); a unit cancelled before rc.0 was cut leaves the next run
-   at rc.1 (#52a); a unit cut into rc.0 before a cancel still counts (#52);
-   and a breaking unit after the tag moves the train. *)
+   first. The checks: the rule equals an independent replay, in which a tag
+   releases every pending unit and a cancel discards every pending one,
+   over every history of up to five events (which tells any earlier tag,
+   the first tag or a tag before the last cancel apart from the right one);
+   cutting a prerelease never changes which units count; a unit cancelled
+   before rc.0 was cut leaves the next run at rc.1 (#52a); a unit cut into
+   rc.0 before a cancel still counts (#52); and a breaking unit after the
+   tag moves the train. Some histories cut a tag with nothing counted,
+   which no run does; they change no answer. Then section 13.4a's source
+   side, with {prereleaseStableRelease}, a stable release cut there: a unit
+   is the package's contribution unless a cancel follows it with no release,
+   stable or prerelease, between the two; prereleaseStableRevives, the
+   earlier first half of discharged (released past C counts as released),
+   makes a cancelled unit a contribution again after the next stable
+   release. Cutting any release never changes which units are
+   contributions (vector 44b, #134). *)
 prereleaseUnit = "unit";
 prereleaseCancel = "cancel";
 prereleaseTag = "tag";
+prereleaseStableRelease = "stableRelease";
 prereleaseCancelLapses = "cancelLapses";
+prereleaseStableRevives = "stableRevives";
 prereleaseCounts[history_, index_, rule_] := Module[
   {cancels = Select[Range[index + 1, Length[history]], history[[#, 1]] === prereleaseCancel &],
     tags = Select[Range[Length[history]], history[[#, 1]] === prereleaseTag &]},
@@ -1611,16 +1648,26 @@ prereleaseCounts[history_, index_, rule_] := Module[
 prereleaseCounted[history_, rule_] := Max[Join[{prereleaseNone},
   Table[If[history[[index, 1]] === prereleaseUnit && prereleaseCounts[history, index, rule], history[[index, 2]],
     prereleaseNone], {index, Length[history]}]]];
+prereleaseReplayCounted[history_] := Module[{units = {}},
+  Do[Which[event[[1]] === prereleaseUnit, AppendTo[units, {event[[2]], prereleaseUnit}],
+      event[[1]] === prereleaseTag,
+      units = Table[If[unit[[2]] === prereleaseUnit, {unit[[1]], prereleaseTag}, unit], {unit, units}],
+      True, units = Table[If[unit[[2]] === prereleaseUnit, {unit[[1]], prereleaseCancel}, unit], {unit, units}]],
+    {event, history}];
+  Max[Join[{prereleaseNone}, First /@ Select[units, #[[2]] =!= prereleaseCancel &]]]];
 prereleaseHistoryNext[stable_, history_, rule_] := Module[{baseline = {stable, prereleaseStable, 0}},
   Do[If[history[[index, 1]] === prereleaseTag,
       baseline = prereleaseNext[stable, baseline, prereleaseRc, prereleaseCounted[Take[history, index], rule],
         prereleaseSpec]],
     {index, Length[history]}];
   prereleaseNext[stable, baseline, prereleaseRc, prereleaseCounted[history, rule], prereleaseSpec]];
-prereleaseHistories = Flatten[Table[Tuples[{{prereleaseUnit, prereleasePatch}, {prereleaseUnit, prereleaseMinor},
-    {prereleaseUnit, prereleaseMajor}, {prereleaseCancel}, {prereleaseTag}}, length], {length, 0, 4}], 1];
+prereleaseHistoriesUpTo[length_] := Flatten[Table[Tuples[{{prereleaseUnit, prereleasePatch},
+    {prereleaseUnit, prereleaseMinor}, {prereleaseUnit, prereleaseMajor}, {prereleaseCancel}, {prereleaseTag}}, n],
+  {n, 0, length}], 1];
+prereleaseHistories = prereleaseHistoriesUpTo[4];
 prereleaseCancelHolds[rule_] := Module[{s = {1, 2, 3}},
-  AllTrue[prereleaseHistories,
+  AllTrue[prereleaseHistoriesUpTo[5], prereleaseCounted[#, rule] === prereleaseReplayCounted[#] &] &&
+    AllTrue[prereleaseHistories,
       prereleaseCounted[Append[#, {prereleaseTag}], rule] === prereleaseCounted[#, rule] &] &&
     prereleaseHistoryNext[s, {{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
       {prereleaseUnit, prereleaseMinor}, {prereleaseTag}, {prereleaseUnit, prereleasePatch}}, rule] ===
@@ -1630,10 +1677,29 @@ prereleaseCancelHolds[rule_] := Module[{s = {1, 2, 3}},
     prereleaseHistoryNext[s, {{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
       {prereleaseUnit, prereleaseMinor}, {prereleaseTag}, {prereleaseUnit, prereleaseMajor}}, rule] ===
       {{2, 0, 0}, prereleaseRc, 0}];
-requireTrue["prerelease trains and cancel: cutting a prerelease never revives a cancelled unit, a unit a prerelease published survives a later cancel, and a breaking unit after the tag still moves the train",
+requireTrue["prerelease trains and cancel: the rule equals a replay of releases and cancels, cutting a prerelease never revives a cancelled unit, a unit a prerelease published survives a later cancel, and a breaking unit after the tag still moves the train",
   prereleaseCancelHolds[prereleaseSpec]];
 requireTrue["prerelease trains and cancel: a cancel that lapses once a later tag contains its unit breaks the check",
   !prereleaseCancelHolds[prereleaseCancelLapses]];
+prereleaseIsContribution[history_, index_, rule_] := Module[
+  {cancels = Select[Range[index + 1, Length[history]], history[[#, 1]] === prereleaseCancel &],
+    releases = Select[Range[index + 1, Length[history]],
+      MemberQ[{prereleaseTag, prereleaseStableRelease}, history[[#, 1]]] &]},
+  Which[cancels === {}, True,
+    rule === prereleaseStableRevives && AnyTrue[releases, history[[#, 1]] === prereleaseStableRelease &], True,
+    True, AnyTrue[releases, # < Min[cancels] &]]];
+prereleaseContributions[history_, rule_] := Table[If[history[[index, 1]] === prereleaseUnit,
+  prereleaseIsContribution[history, index, rule], prereleaseNone], {index, Length[history]}];
+prereleaseSourceHolds[rule_] := AllTrue[Flatten[Table[Tuples[{{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
+    {prereleaseTag}, {prereleaseStableRelease}}, n], {n, 0, 4}], 1],
+  Function[history, AllTrue[{prereleaseTag, prereleaseStableRelease}, Function[release,
+    Take[prereleaseContributions[Append[history, {release}], rule], Length[history]] ===
+      prereleaseContributions[history, rule]]]]];
+requireTrue["cancel and sources: a release, stable or prerelease, cut after a cancel never makes the cancelled unit the package's contribution again, while one cut before the cancel keeps it",
+  prereleaseSourceHolds[prereleaseSpec] &&
+    prereleaseContributions[{{prereleaseUnit, prereleaseMajor}, {prereleaseStableRelease}, {prereleaseCancel}},
+      prereleaseSpec] === {True, prereleaseNone, prereleaseNone} &&
+    !prereleaseSourceHolds[prereleaseStableRevives]];
 (* SPEC.md sections 11.4, 12.5, 12.6 and 13.9a at major zero, where the
    owner's rule that a breaking change arriving mid prerelease train moves
    the whole train needs its own text. A package never released stable: a
