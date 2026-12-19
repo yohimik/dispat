@@ -309,9 +309,42 @@ contract BondedTest {
         vote(id, 0, votes(5, 5, TRUE_DIGEST, TRUE_DIGEST));
         closeAndResolve(id);
         require(escrow.credits(FIRST) == 3.575 ether, "the confirmed miner gets its rank share");
+        require(escrow.credits(TREASURY) == 1.925 ether, "commission only on the paid share: 35% of 5.5 S");
         escrow.refund(id);
-        require(escrow.credits(address(this)) == 2.925 ether, "the unfilled share returns to the sponsor");
+        require(escrow.credits(address(this)) == 4.5 ether, "the unfilled share and its commission return");
         require(stake.free(SECOND) == 100 ether - 9 * 2.925 ether, "the contradicted miner is slashed");
+        assertConserved();
+    }
+
+    /// Griefing trace: one of two committed miners never discloses. It loses one juror fee (burned); the job ends
+    /// at expiry with the sponsors refunded in full and the disclosing miner unlocked and uncharged.
+    function testASilentCommitterPaysOneFeeAndTheJobEndsCleanly() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        address[2] memory miners = [FIRST, SECOND];
+        for (uint256 i; i < 2; ++i) {
+            vm.prank(miners[i]);
+            market.claim(id);
+            market.confirm(id, miners[i]);
+            bytes32 commitment = market.computeCommitment(id, miners[i], TRUE_DIGEST, SALT);
+            vm.prank(miners[i]);
+            market.commitResult(id, commitment);
+        }
+        vm.prank(FIRST);
+        market.reveal(id, TRUE_DIGEST, SALT);
+        uint256 fee = market.jurorFee(id);
+        vm.warp(block.timestamp + market.DISCLOSURE_SECONDS());
+        vm.prank(OUTSIDER);
+        market.timeoutAssignment(id, SECOND);
+        require(stake.free(SECOND) == 100 ether - fee && stake.locked(SECOND) == 0, "the silent miner pays one fee");
+        require(stake.totalBurned() == fee, "burned, nobody gains");
+        vm.expectRevert(Market.NotReady.selector);
+        market.escalate(id);
+        vm.warp(spec.expiresAt);
+        vm.prank(OUTSIDER);
+        market.expire(id);
+        escrow.refund(id);
+        require(escrow.credits(address(this)) == REWARD, "sponsors refunded in full");
+        require(stake.free(FIRST) == 100 ether && stake.locked(FIRST) == 0, "the discloser is unlocked, not charged");
         assertConserved();
     }
 

@@ -140,18 +140,26 @@ contract DispatEscrow {
         settleShares(jobId, ranked, ranked.length);
     }
 
-    /// @notice Pays `ranked` the first rank shares of a `slots`-way split; the unfilled shares return to the
-    /// sponsors pro rata. The commission is charged on the whole pool, as for a complete settlement.
+    /// @notice Pays `ranked` the first rank shares of a `slots`-way split. Unfilled shares, and the commission they
+    /// would have carried, return to the sponsors pro rata: sponsors pay commission only on work that was paid.
     function settleShares(bytes32 jobId, address[] calldata ranked, uint256 slots) public onlyMarketplace {
         validateRanking(ranked);
         if (!isFunded(jobId) || slots < ranked.length || slots > TRIO_COUNT) revert InvalidJob();
         Pool storage pool = pools[jobId];
         uint256 amount = pool.balance;
-        uint256 commission = chargeCommission(pool.group, amount);
-        uint256 unfilled = award(jobId, ranked, amount - commission, slots);
-        pool.balance = unfilled;
-        pool.state = unfilled == 0 ? State.Settled : State.Cancelled;
-        totalEscrowed -= amount - unfilled;
+        (uint256 commission, uint256 remainder) = commissionFor(pool.group, amount);
+        uint256 net = amount - commission;
+        uint256 unfilled = award(jobId, ranked, net, slots);
+        if (unfilled == 0) {
+            commissionRemainder[pool.group] = remainder;
+        } else {
+            commission = commission * (net - unfilled) / net;
+        }
+        credit(treasury, commission);
+        uint256 refunded = amount - commission - (net - unfilled);
+        pool.balance = refunded;
+        pool.state = refunded == 0 ? State.Settled : State.Cancelled;
+        totalEscrowed -= amount - refunded;
         emit Settled(jobId, amount, commission);
     }
 
@@ -166,11 +174,10 @@ contract DispatEscrow {
     }
 
     /// @dev Carry sub-wei fractions across settled shards only. Splitting a task never reduces its total fee.
-    function chargeCommission(bytes32 group, uint256 amount) private returns (uint256 commission) {
+    function commissionFor(bytes32 group, uint256 amount) private view returns (uint256 commission, uint256 remainder) {
         uint256 fraction = (amount % FULL_SHARE_BPS) * COMMISSION_BPS + commissionRemainder[group];
         commission = (amount / FULL_SHARE_BPS) * COMMISSION_BPS + fraction / FULL_SHARE_BPS;
-        commissionRemainder[group] = fraction % FULL_SHARE_BPS;
-        credit(treasury, commission);
+        remainder = fraction % FULL_SHARE_BPS;
     }
 
     function award(bytes32 jobId, address[] calldata ranked, uint256 net, uint256 slots)

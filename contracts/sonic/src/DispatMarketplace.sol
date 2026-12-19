@@ -189,6 +189,18 @@ contract DispatMarketplace is DispatVerification {
         locks[jobId][miner] = amount;
     }
 
+    /// @dev A bonded committer that never discloses denies the whole job; it loses one juror fee, burned so that
+    /// nobody gains from it. Only a job's open phase times out, so the pot holds nothing else at this point.
+    function chargeSilence(bytes32 jobId, address miner) private {
+        uint256 amount = locks[jobId][miner];
+        if (amount == 0) return;
+        uint256 charge = jurorFee(jobId);
+        if (charge > amount) charge = amount;
+        locks[jobId][miner] = amount - charge;
+        stake.slash(miner, charge, jobId);
+        stake.burnPot(jobId);
+    }
+
     function releaseLock(bytes32 jobId, address miner) private {
         uint256 amount = locks[jobId][miner];
         if (amount == 0) return;
@@ -608,6 +620,7 @@ contract DispatMarketplace is DispatVerification {
         address miner = round.active[index];
         Assignment storage assignment = round.assignments[miner];
         if (block.timestamp < timeoutAt(job, round, assignment)) revert NotReady();
+        if (assignment.phase == Phase.Committed) chargeSilence(jobId, miner);
         assignment.phase = Phase.TimedOut;
         removeActive(round, index);
         releaseLock(jobId, miner);
