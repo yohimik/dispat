@@ -516,7 +516,7 @@ func TestClaimDependencyDecisionTable(t *testing.T) {
 			verdict := g.judgeClaimBindingLocked("a", claimBindingPeerA, bound)
 			require.Equal(t, row.changed, verdict.Changed)
 			require.Equal(t, row.changed == "", g.isReplayedClaimBindingValidLocked(
-				ChoreographyClaimProposal{Task: "a", Node: claimBindingPeerA, ExpectedLedgerOID: bound}, "other"))
+				ChoreographyClaimProposal{Task: "a", Node: claimBindingPeerA, ExpectedLedgerOID: bound}, ChoreographyEvent{}, "other"))
 			require.Equal(t, row.changed != "", g.IsClaimProposalFenced("a", claimBindingPeerA, 1))
 		})
 	}

@@ -297,6 +297,11 @@ type ChoreographyEvent struct {
 	ResultReceiptOID string `json:"resultReceiptOid,omitempty"`
 	Succeeded        bool   `json:"succeeded,omitempty"`
 	Aborted          bool   `json:"aborted,omitempty"`
+	// SettlementLedgerOID names, on a continuation claim, the ledger commit
+	// of its settlement transaction's first event (§28.4). Readers exempt
+	// from the claim's stale rule exactly the events of that transaction,
+	// and only through this reference.
+	SettlementLedgerOID string `json:"settlementLedgerOid,omitempty"`
 }
 
 // ChoreographyEventCursor is the exact ledger commit and sequence a peer has
@@ -343,6 +348,9 @@ type choreographyLedgerMutation struct {
 	Node         string
 	Delta        int
 	Event        ChoreographyEvent
+	// IsContinuation marks the claim that ends a settlement transaction; its
+	// event names the transaction's first commit.
+	IsContinuation bool
 }
 
 // StopClaims durably ends admission before the first node begins cancelling

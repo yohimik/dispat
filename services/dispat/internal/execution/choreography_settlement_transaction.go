@@ -19,6 +19,7 @@ const (
 	choreographySettlementFallbackMessage             = "settlement transaction refused; settlement written alone"
 	choreographySettlementNativeWriteMessage          = "settlement transaction carries no preparation while a native input write runs"
 	choreographySettlementTransactionEventCountLogKey = "preparations"
+	choreographyContinuationRefusedMessage            = "continuation claim refused"
 )
 
 // ChoreographySettlementTransaction is a task's package settlement together
@@ -27,26 +28,32 @@ const (
 type ChoreographySettlementTransaction struct {
 	Settlement   ChoreographyTaskPackageSettlement
 	Preparations []ChoreographyFrameReadyRequest
+	// Continuation is the claim a Result submission carried, already
+	// admitted by the broker at the transaction's tip; nil for none.
+	Continuation *ChoreographyClaimProposal
 }
 
-// PersistTaskPackageSettlementTransaction writes the settlement and the
-// preparations in one push. A refused transaction falls back to the
-// settlement alone, and the preparer then prepares those tasks as it would
-// have without the transaction. An unresolved one stays pending: a retry
-// pushes the same events again.
+// PersistTaskPackageSettlementTransaction writes the settlement, the
+// preparations and the continuation claim, if any, in one push. A refused
+// transaction falls back to the settlement alone, and the preparer then
+// prepares those tasks as it would have without the transaction; the
+// continuation is then refused. An unresolved transaction stays pending: a
+// retry pushes the same events again. The receipt answers the continuation:
+// accepted once its claim is durable, refused otherwise, and empty without
+// one.
 func (g *GitChoreographyPersist) PersistTaskPackageSettlementTransaction(ctx context.Context,
-	transaction ChoreographySettlementTransaction) error {
+	transaction ChoreographySettlementTransaction) (ChoreographyReceipt, error) {
 	if err := g.opts.VerifyFirst(ctx); err != nil {
-		return err
+		return ChoreographyReceipt{}, err
 	}
 	settlement := transaction.Settlement
 	pending, isPending := g.pendingTransactionMutations(formatTaskPackageSettlementIdentity(settlement))
 	if isPending && len(pending) > choreographyLedgerSingleEventCount {
-		return g.persistChain(ctx, pending)
+		return g.persistPendingSettlementTransaction(ctx, pending, transaction.Continuation)
 	}
 	mutation, isSettled, err := g.prepareTaskPackageSettlementMutation(ctx, settlement)
 	if err != nil || isSettled {
-		return err
+		return refuseChoreographyContinuation(transaction.Continuation, ChoreographyRefusalNotReady), err
 	}
 	mutations := []choreographyLedgerMutation{mutation}
 	for _, request := range transaction.Preparations {
@@ -61,16 +68,126 @@ func (g *GitChoreographyPersist) PersistTaskPackageSettlementTransaction(ctx con
 		}
 		mutations = append(mutations, prepared)
 	}
-	if len(mutations) == choreographyLedgerSingleEventCount {
-		return g.persistSingleTaskPackageSettlement(ctx, settlement, mutation)
+	continuation, receipt, isContinued := g.prepareContinuationMutation(ctx, choreographyContinuationCheck{
+		Proposal: transaction.Continuation, Transaction: mutations, IsPending: isPending})
+	if isContinued {
+		err = g.persistChain(ctx, append(slices.Clone(mutations), continuation))
+		if err == nil {
+			receipt.Cursor = g.acceptedCursor(receipt.ProposalDigest)
+			return receipt, nil
+		}
+		if !errors.Is(err, errChoreographyClaimBindingMoved) {
+			return g.fallBackFromSettlementTransaction(ctx, settlement, mutation, transaction.Continuation, err)
+		}
+		receipt = refuseChoreographyContinuation(transaction.Continuation, ChoreographyRefusalStale)
 	}
-	err = g.persistChain(ctx, mutations)
-	if err == nil || !errors.Is(err, errChoreographyAtomicRefused) {
-		return err
+	if len(mutations) == choreographyLedgerSingleEventCount {
+		return receipt, g.persistSingleTaskPackageSettlement(ctx, settlement, mutation)
+	}
+	if err := g.persistChain(ctx, mutations); err != nil {
+		return g.fallBackFromSettlementTransaction(ctx, settlement, mutation, transaction.Continuation, err)
+	}
+	return receipt, nil
+}
+
+// choreographyContinuationCheck is a continuation and the events of the
+// transaction it would end.
+type choreographyContinuationCheck struct {
+	Proposal    *ChoreographyClaimProposal
+	Transaction []choreographyLedgerMutation
+	IsPending   bool
+}
+
+// prepareContinuationMutation answers the claim that ends the transaction,
+// or the refusal of a continuation that cannot be written: one outside a
+// run whose claims are judged by their dependencies (§28.3), or of a task
+// whose preparation is neither in the transaction nor earlier, or that binds
+// a prepared input other than that preparation's.
+func (g *GitChoreographyPersist) prepareContinuationMutation(ctx context.Context,
+	check choreographyContinuationCheck) (choreographyLedgerMutation, ChoreographyReceipt, bool) {
+	proposal := check.Proposal
+	if proposal == nil {
+		return choreographyLedgerMutation{}, ChoreographyReceipt{}, false
+	}
+	if check.IsPending || !IsDependencyScopedClaimProtocol(g.opts.BootstrapProtocol) ||
+		!g.isContinuationPrepared(*proposal, check.Transaction) {
+		return choreographyLedgerMutation{}, refuseChoreographyContinuation(proposal, ChoreographyRefusalNotReady), false
+	}
+	mutation, receipt, err := g.prepareClaimMutation(ctx, *proposal)
+	if err != nil {
+		g.opts.Mailbox.log.Debug().Err(err).Str(ChoreographyRunLogField, g.opts.Binding.Run).
+			Str(ChoreographyTaskLogField, proposal.Task).Msg(choreographyContinuationRefusedMessage)
+		return choreographyLedgerMutation{}, refuseChoreographyContinuation(proposal, ChoreographyRefusalNotReady), false
+	}
+	mutation.IsContinuation = true
+	return mutation, receipt, true
+}
+
+// isContinuationPrepared answers whether the claimed task's preparation for
+// the claim's attempt is in the transaction or on the ledger, and binds the
+// prepared input the claim binds.
+func (g *GitChoreographyPersist) isContinuationPrepared(proposal ChoreographyClaimProposal,
+	transaction []choreographyLedgerMutation) bool {
+	if !g.tasks[proposal.Task].NeedsPreparedInput {
+		return true
+	}
+	preparedInputOID, found := g.FindFrameReady(proposal.Task, proposal.Attempt, proposal.ExpectedOID)
+	for _, mutation := range transaction {
+		event := mutation.Event
+		if event.Kind == ChoreographyFrameReady && event.Task == proposal.Task &&
+			event.Attempt == proposal.Attempt && event.TaskOID == proposal.ExpectedOID {
+			preparedInputOID, found = event.PreparedInputOID, true
+		}
+	}
+	return found && preparedInputOID == proposal.Bindings.PreparedInputOID
+}
+
+// persistPendingSettlementTransaction pushes an unresolved transaction again,
+// exactly as it was first pushed.
+func (g *GitChoreographyPersist) persistPendingSettlementTransaction(ctx context.Context,
+	pending []choreographyLedgerMutation, proposal *ChoreographyClaimProposal) (ChoreographyReceipt, error) {
+	last := pending[len(pending)-choreographyLedgerSingleEventCount]
+	if !last.IsContinuation || proposal == nil {
+		return refuseChoreographyContinuation(proposal, ChoreographyRefusalNotReady), g.persistChain(ctx, pending)
+	}
+	_, receipt, err := g.prepareClaimMutation(ctx, *proposal)
+	if err != nil {
+		return ChoreographyReceipt{}, err
+	}
+	if err := g.persistChain(ctx, pending); err != nil {
+		return ChoreographyReceipt{}, err
+	}
+	receipt.Cursor = g.acceptedCursor(receipt.ProposalDigest)
+	return receipt, nil
+}
+
+// fallBackFromSettlementTransaction writes the settlement alone after a
+// refused transaction; the continuation is refused, never admitted outside
+// its transaction. Any other failure leaves the transaction pending.
+func (g *GitChoreographyPersist) fallBackFromSettlementTransaction(ctx context.Context,
+	settlement ChoreographyTaskPackageSettlement, mutation choreographyLedgerMutation,
+	proposal *ChoreographyClaimProposal, err error) (ChoreographyReceipt, error) {
+	if !errors.Is(err, errChoreographyAtomicRefused) {
+		return ChoreographyReceipt{}, err
 	}
 	g.opts.Mailbox.log.Debug().Err(err).Str(ChoreographyRunLogField, g.opts.Binding.Run).
 		Str(ChoreographyTaskLogField, settlement.TaskID).Msg(choreographySettlementFallbackMessage)
-	return g.persistSingleTaskPackageSettlement(ctx, settlement, mutation)
+	return refuseChoreographyContinuation(proposal, ChoreographyRefusalNotReady),
+		g.persistSingleTaskPackageSettlement(ctx, settlement, mutation)
+}
+
+// refuseChoreographyContinuation is the ordinary, unfenced refusal of a
+// continuation: the first node never admits it later, so the node proposes
+// again as it would after any refusal.
+func refuseChoreographyContinuation(proposal *ChoreographyClaimProposal, reason string) ChoreographyReceipt {
+	if proposal == nil {
+		return ChoreographyReceipt{}
+	}
+	digest, _ := ChoreographyProposalDigest(*proposal)
+	return ChoreographyReceipt{ChoreographyRunBinding: proposal.ChoreographyRunBinding,
+		Kind: choreographyClaimKind, Task: proposal.Task, Attempt: proposal.Attempt,
+		Node: proposal.Node, Branch: proposal.Branch, ProposalID: proposal.ProposalID,
+		ProposalDigest: digest, GraphRootOID: proposal.GraphRootOID, RefusalReason: reason}
 }
 
 // pendingTransactionMutations answers the unresolved transaction whose first

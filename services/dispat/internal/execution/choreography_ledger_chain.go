@@ -16,6 +16,7 @@ import (
 )
 
 const choreographyLedgerTransactionEmptyError = "execution: ledger transaction names no event"
+const choreographyContinuationOutsideSettlementError = "execution: continuation claim does not end a settlement transaction"
 const choreographyLedgerTransactionRefGapErrorFormat = "execution: ledger transaction moves %s from %s although its earlier event left it at %s"
 const choreographyLedgerTransactionBranchSeparator = ","
 const choreographyLedgerTransactionWrittenMessage = "ledger transaction written"
@@ -359,6 +360,12 @@ func (g *GitChoreographyPersist) prepareLedgerTransactionLocked(ctx context.Cont
 		}
 		if err := g.checkTransactionTaskTipLocked(state, *mutation); err != nil {
 			return nil, err
+		}
+		if mutation.IsContinuation {
+			if !isChoreographySettlementTransactionPrefix(mutations[:i]) {
+				return nil, fmt.Errorf(choreographyContinuationOutsideSettlementError)
+			}
+			mutation.Event.SettlementLedgerOID = pending.newLedgers[choreographyLedgerFirstItemIndex]
 		}
 		mutation.Event.Sequence = g.sequence + choreographyLedgerFirstSequence + uint64(i)
 		newLedger, err := g.commitLedgerEvent(ctx, *mutation, previous)

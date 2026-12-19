@@ -148,10 +148,11 @@ func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement Chor
 func (b *FirstNodeBroker) persistTaskPackageSettlement(ctx context.Context,
 	settlement ChoreographyTaskPackageSettlement, preparations []ChoreographyFrameReadyRequest) error {
 	if transactional, ok := b.persist.(interface {
-		PersistTaskPackageSettlementTransaction(context.Context, ChoreographySettlementTransaction) error
+		PersistTaskPackageSettlementTransaction(context.Context, ChoreographySettlementTransaction) (ChoreographyReceipt, error)
 	}); ok && len(preparations) != choreographyBrokerNoQueueEntries {
-		return transactional.PersistTaskPackageSettlementTransaction(ctx, ChoreographySettlementTransaction{
+		_, err := transactional.PersistTaskPackageSettlementTransaction(ctx, ChoreographySettlementTransaction{
 			Settlement: settlement, Preparations: preparations})
+		return err
 	}
 	persist, ok := b.persist.(interface {
 		PersistTaskPackageSettlement(context.Context, ChoreographyTaskPackageSettlement) error

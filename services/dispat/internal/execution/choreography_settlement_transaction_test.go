@@ -30,10 +30,12 @@ type settlementTransactionFixture struct {
 
 func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture {
 	t.Helper()
-	fixture, persist, binding, build := newChoreographyLedgerFixture(t,
-		ChoreographyTaskSpec{Task: "core:build", Package: "core"},
-		ChoreographyTaskSpec{Task: "consumer:build", Package: "consumer",
-			Predecessors: []string{"core:build"}, NeedsPreparedInput: true})
+	fixture, persist, binding, build := newChoreographyLedgerFixtureWithSettings(t, choreographyLedgerFixtureSettings{
+		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds,
+		Protocol: ChoreographyDependencyScopedProtocolVersion,
+		Tasks: []ChoreographyTaskSpec{{Task: "core:build", Package: "core"},
+			{Task: "consumer:build", Package: "consumer",
+				Predecessors: []string{"core:build"}, NeedsPreparedInput: true}}})
 	consumer := persist.opts.Tasks[1]
 	carrierOID, err := fixture.mailbox.PrepareChoreographyPreparedCarrier(t.Context(),
 		ChoreographyPreparedCarrier{ChoreographyRunBinding: binding, GraphRootOID: persist.opts.GraphRootOID,
@@ -230,4 +232,125 @@ func TestSettlementTransactionWithALostReplyStaysPending(t *testing.T) {
 	require.True(t, f.broker.tasks[f.consumer.Task].frameReady)
 	require.False(t, f.broker.tasks[f.build.Task].pendingPackageSettlement)
 	f.broker.mu.Unlock()
+}
+
+// continuationProposal is node-a's claim of the consumer, bound to the ledger
+// head before the settlement transaction, with the prepared input bound.
+func (f settlementTransactionFixture) continuationProposal(t *testing.T) ChoreographyClaimProposal {
+	t.Helper()
+	proposal := ChoreographyClaimProposal{ChoreographyRunBinding: f.binding, Task: f.consumer.Task,
+		Attempt: 1, Node: "node-a", Branch: f.consumer.Branch, ExpectedOID: f.consumer.ReservationOID,
+		PickupID: NewChoreographyPickupID(), ProposalID: "continuation"}
+	completeChoreographyFixtureClaim(t, f.persist, &proposal)
+	f.broker.mu.Lock()
+	buildTip := f.broker.tasks[f.build.Task].tip
+	f.broker.mu.Unlock()
+	var err error
+	proposal.InputsDigest, err = ChoreographyReadyInputsDigest(f.binding, f.consumer.Task,
+		[]ChoreographyInputFinality{{Task: f.build.Task, OID: buildTip, Succeeded: true}})
+	require.NoError(t, err)
+	proposal.Bindings = ChoreographyTaskBindings{PreparedInputOID: f.carrierOID}
+	proposal.BindingsDigest, err = DigestChoreographyTaskBindings(proposal.Bindings)
+	require.NoError(t, err)
+	proposal.resolvedBindings = &proposal.Bindings
+	return proposal
+}
+
+// TestSettlementTransactionEndsWithAContinuationThatNamesIt: a continuation
+// claim rides as the last event of its settlement transaction, in the same
+// push, and names the transaction's first event. A cold reader accepts it
+// although the transaction's own preparation of the claimed task follows the
+// claim's bound position.
+func TestSettlementTransactionEndsWithAContinuationThatNamesIt(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	proposal := f.continuationProposal(t)
+	f.broker.mu.Lock()
+	terminal := f.broker.tasks[f.build.Task].tip
+	inputs, err := f.broker.readyInputsDigest(f.broker.tasks[f.consumer.Task])
+	f.broker.mu.Unlock()
+	require.NoError(t, err)
+	counter := &ledgerChainCountingTransport{transportx: f.fixture.mailbox.remote}
+	f.fixture.mailbox.remote = counter
+	receipt, err := f.persist.PersistTaskPackageSettlementTransaction(t.Context(), ChoreographySettlementTransaction{
+		Settlement: ChoreographyTaskPackageSettlement{TaskID: f.build.Task, TerminalOID: terminal,
+			PackageOutcome: resultSettlementBuiltOutcome},
+		Preparations: []ChoreographyFrameReadyRequest{{TaskID: f.consumer.Task, Attempt: 1,
+			TaskOID: f.consumer.ReservationOID, PreparedInputOID: f.carrierOID, InputsDigest: inputs}},
+		Continuation: &proposal})
+	require.NoError(t, err)
+	require.True(t, receipt.Accepted, "%+v", receipt)
+	require.Len(t, counter.pushes, 1)
+	events := f.lastEvents(3)
+	require.Equal(t, ChoreographyTaskPackageSettled, events[0].Kind)
+	require.Equal(t, ChoreographyFrameReady, events[1].Kind)
+	require.Equal(t, ChoreographyClaimAccepted, events[2].Kind)
+	require.Equal(t, events[0].LedgerOID, events[2].SettlementLedgerOID)
+	require.Equal(t, receipt.Cursor.Sequence, events[2].Sequence)
+
+	chain := ledgerChainFixture{fixture: f.fixture}
+	cold := chain.coldEvents(t, f.persist.opts)
+	require.Equal(t, ChoreographyClaimAccepted, cold[len(cold)-1].Kind)
+	restarted, err := NewGitChoreographyPersist(f.persist.opts)
+	require.NoError(t, err)
+	f.opts.Persist = restarted
+	broker, err := RecoverFirstNodeBroker(t.Context(), f.opts)
+	require.NoError(t, err)
+	require.NotEmpty(t, broker.tasks[f.consumer.Task].claim)
+}
+
+// TestSettlementTransactionRefusesAContinuationItCannotWrite: a continuation
+// of a task the transaction does not prepare and that was not prepared
+// earlier, one that binds another prepared input, and one whose transaction
+// the remote refuses are all refused; the settlement is written without it.
+func TestSettlementTransactionRefusesAContinuationItCannotWrite(t *testing.T) {
+	for _, row := range []struct {
+		name        string
+		isPrepared  bool
+		isTampered  bool
+		isRefused   bool
+		eventsAfter []ChoreographyEventKind
+	}{
+		{name: "not prepared", eventsAfter: []ChoreographyEventKind{ChoreographyTaskPackageSettled}},
+		{name: "another prepared input", isPrepared: true, isTampered: true,
+			eventsAfter: []ChoreographyEventKind{ChoreographyTaskPackageSettled, ChoreographyFrameReady}},
+		{name: "transaction refused", isPrepared: true, isRefused: true,
+			eventsAfter: []ChoreographyEventKind{ChoreographyTaskPackageSettled}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newSettlementTransactionFixture(t)
+			proposal := f.continuationProposal(t)
+			if row.isTampered {
+				proposal.Bindings.PreparedInputOID = f.persist.opts.BootstrapOID
+			}
+			if row.isRefused {
+				hook := "#!/bin/sh\nwhile read old new ref; do\n  case \"$ref\" in refs/heads/dispat-ledger-*)\n" +
+					"    if [ \"$(git rev-list --count --first-parent \"$old..$new\")\" -gt 1 ]; then exit 1; fi;;\n" +
+					"  esac\ndone\n"
+				require.NoError(t, os.WriteFile(filepath.Join(f.fixture.endpoint, "hooks", "pre-receive"),
+					[]byte(hook), choreographyRefusalHookFileMode))
+			}
+			f.broker.mu.Lock()
+			terminal := f.broker.tasks[f.build.Task].tip
+			inputs, err := f.broker.readyInputsDigest(f.broker.tasks[f.consumer.Task])
+			f.broker.mu.Unlock()
+			require.NoError(t, err)
+			transaction := ChoreographySettlementTransaction{Continuation: &proposal,
+				Settlement: ChoreographyTaskPackageSettlement{TaskID: f.build.Task, TerminalOID: terminal,
+					PackageOutcome: resultSettlementBuiltOutcome}}
+			if row.isPrepared {
+				transaction.Preparations = []ChoreographyFrameReadyRequest{{TaskID: f.consumer.Task, Attempt: 1,
+					TaskOID: f.consumer.ReservationOID, PreparedInputOID: f.carrierOID, InputsDigest: inputs}}
+			}
+			before := len(f.persist.events)
+			receipt, err := f.persist.PersistTaskPackageSettlementTransaction(t.Context(), transaction)
+			require.NoError(t, err)
+			require.False(t, receipt.Accepted)
+			require.Equal(t, ChoreographyRefusalNotReady, receipt.RefusalReason)
+			var kinds []ChoreographyEventKind
+			for _, event := range f.persist.events[before:] {
+				kinds = append(kinds, event.Kind)
+			}
+			require.Equal(t, row.eventsAfter, kinds)
+		})
+	}
 }

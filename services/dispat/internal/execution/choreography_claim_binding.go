@@ -79,13 +79,17 @@ func (v choreographyClaimVerdict) IsAtHead() bool {
 type choreographyClaimDependencies struct {
 	scoped bool
 	tasks  map[string]uint64
-	nodes  map[string]uint64
-	run    uint64
+	// earlierTasks keeps each task's mark before its last one: a
+	// continuation claim is judged before its settlement transaction, which
+	// can hold the task's last event.
+	earlierTasks map[string]uint64
+	nodes        map[string]uint64
+	run          uint64
 }
 
 func newChoreographyClaimDependencies(protocol int) *choreographyClaimDependencies {
 	return &choreographyClaimDependencies{scoped: IsDependencyScopedClaimProtocol(protocol),
-		tasks: make(map[string]uint64), nodes: make(map[string]uint64)}
+		tasks: make(map[string]uint64), earlierTasks: make(map[string]uint64), nodes: make(map[string]uint64)}
 }
 
 // record moves the mark of whatever a durable signed event names. Every
@@ -102,6 +106,10 @@ func (d *choreographyClaimDependencies) record(event ChoreographyEvent) {
 	case choreographyMembershipTaskID:
 		d.nodes[event.Node] = event.Sequence
 	default:
+		if d.tasks[event.Task] == event.Sequence {
+			return
+		}
+		d.earlierTasks[event.Task] = d.tasks[event.Task]
 		d.tasks[event.Task] = event.Sequence
 	}
 }
@@ -155,7 +163,10 @@ func (g *GitChoreographyPersist) JudgeClaimBinding(ctx context.Context,
 // parent, or, under protocol 5, to an earlier position of the same ledger
 // with no dependency event in between.
 func (g *GitChoreographyPersist) isReplayedClaimBindingValidLocked(claim ChoreographyClaimProposal,
-	priorLedgerOID string) bool {
+	event ChoreographyEvent, priorLedgerOID string) bool {
+	if event.SettlementLedgerOID != choreographyLedgerMissingIdentity {
+		return g.isContinuationBindingValidLocked(claim, event.SettlementLedgerOID)
+	}
 	if claim.ExpectedLedgerOID == priorLedgerOID {
 		return true
 	}
@@ -286,4 +297,64 @@ func (b *FirstNodeBroker) logLaterHeadAdmission(p ChoreographyClaimProposal, ver
 		Str(ChoreographyWorkerLogField, p.Node).Str(choreographyDependenciesLogField, choreographyCheckedDependencies).
 		Uint64(choreographyBoundSequenceLogField, verdict.Binding.Sequence).
 		Uint64(choreographyHeadSequenceLogField, verdict.Head.Sequence).Msg(choreographyClaimLaterHeadMessage)
+}
+
+// changedBefore is changedSince for the events before start alone. Only a
+// task's last two marks are kept, which covers a settlement transaction: it
+// holds at most one event of any task a continuation can claim.
+func (d *choreographyClaimDependencies) changedBefore(task, node string, bound, start uint64) string {
+	mark := d.tasks[task]
+	if mark >= start {
+		mark = d.earlierTasks[task]
+	}
+	if mark >= start || mark > bound {
+		return ChoreographyDependencyTask
+	}
+	if d.nodes[node] > bound {
+		return ChoreographyDependencyMembership
+	}
+	if d.run > bound {
+		return ChoreographyDependencyRun
+	}
+	return choreographyDependencyUnchanged
+}
+
+// isContinuationBindingValidLocked is the replay rule for a continuation
+// claim, which is the next event to index: the commit it names is the first
+// event of the transaction the claim ends, a package settlement followed only
+// by preparations up to the claim, and no event the claim depends on lies
+// between its bound position and that commit. A claim that names anything
+// else is invalid for every reader.
+func (g *GitChoreographyPersist) isContinuationBindingValidLocked(claim ChoreographyClaimProposal,
+	settlementLedgerOID string) bool {
+	d := g.claimDependencies()
+	start, isStartKnown := g.eventIndex[settlementLedgerOID]
+	bound, isBoundKnown := g.eventIndex[claim.ExpectedLedgerOID]
+	if !d.scoped || !isStartKnown || !isBoundKnown || bound >= start || start > g.sequence {
+		return false
+	}
+	transaction := make([]choreographyLedgerMutation, choreographyLedgerNoItems, g.sequence-start+choreographyLedgerFirstSequence)
+	for _, event := range g.events {
+		if event.Sequence >= start {
+			transaction = append(transaction, choreographyLedgerMutation{Event: event})
+		}
+	}
+	return isChoreographySettlementTransactionPrefix(transaction) &&
+		d.changedBefore(claim.Task, claim.Node, bound, start) == choreographyDependencyUnchanged
+}
+
+// isChoreographySettlementTransactionPrefix answers whether events are what a
+// settlement transaction holds before its continuation claim: the package
+// settlement, then preparations only.
+func isChoreographySettlementTransactionPrefix(mutations []choreographyLedgerMutation) bool {
+	if len(mutations) == choreographyLedgerNoItems ||
+		mutations[choreographyLedgerFirstItemIndex].Event.Kind != ChoreographyTaskPackageSettled {
+		return false
+	}
+	for _, mutation := range mutations[choreographyLedgerFirstItemIndex+choreographyLedgerSingleEventCount:] {
+		if mutation.Event.Kind != ChoreographyFrameReady {
+			return false
+		}
+	}
+	return true
 }
