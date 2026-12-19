@@ -214,9 +214,9 @@ jobs:
   mode-experiments:
     name: Candidate mode experiments
     runs-on: ubuntu-latest
-    # The campaign takes about 7 minutes with its image builds, the bound the
+    # The campaign takes about 20 minutes with its image builds, the bound the
     # release workflow's modes lane states too.
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0

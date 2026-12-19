@@ -207,13 +207,13 @@ jobs:
         lane: [unit, integration, race, checks, experiments, modes]
         # The two lanes that measure the checkout candidate in Docker rather
         # than run a test sweep: they skip the link bracket and the fragments.
-        # The mode campaign takes about 7 minutes with its image builds.
+        # The mode campaign takes about 20 minutes with its image builds.
         include:
           - lane: experiments
             candidate: true
           - lane: modes
             candidate: true
-            timeout: 30
+            timeout: 45
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
