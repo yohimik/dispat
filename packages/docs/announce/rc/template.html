@@ -218,14 +218,14 @@
     <div class="prompt">$ dispat release</div>
     <div class="badge">v{{ .new_version }}</div>
 
-    <div class="lede">Nothing repeated, nothing stranded.</div>
+    <div class="lede">Faster releases, measured against Nx, Lerna and Changesets.</div>
 
     <div class="install">
       <h2>LINKS</h2>
       <div class="cmd link"><span>This release candidate</span> https://github.com/yohimik/dispat/releases/tag/services/dispat/v{{ .new_version }}</div>
-      <div class="cmd link"><span>Catch-up experiment</span> https://dispat.dev/next/internals/experiments/</div>
-      <div class="cmd link"><span>Sign stage</span> https://dispat.dev/next/configuration/autosign/</div>
+      <div class="cmd link"><span>Speed, cell by cell</span> https://dispat.dev/next/comparison/</div>
       <div class="cmd link"><span>Worker nodes guide</span> https://dispat.dev/next/distributed-execution/</div>
+      <div class="cmd link"><span>Miners and Sonic</span> https://dispat.dev/next/configuration/mining/</div>
       <div class="cmd link"><span>Report a problem</span> https://github.com/yohimik/dispat/issues</div>
       <h2>INSTALL</h2>
       <div class="cmd"><span>$</span> curl -fsSL https://raw.githubusercontent.com/yohimik/dispat/v{{ .new_version }}/install.sh | DISPAT_VERSION={{ .new_version }} sh</div>
@@ -235,13 +235,10 @@
 
   <div class="notes">
     <h2>NOTES</h2>
-    <p>If a library ships and an app using it fails, the next run finishes what is left, with one command and no manual step. An app with changes of its own ships anyway and picks the library up later, also when it sat out the run where the library shipped, and also when it went ahead on a prerelease.</p>
-    <p>Shipping the library alone on the very commit the app was last released at is refused, because two tags on one commit cannot say which came first. Commit first, or ship both together.</p>
-    <p>New and optional: a sign stage writes each package's own version before anything else runs, and the version stage can be written as propagate, with autoPropagate beside autoVersion. Existing configurations run exactly as before.</p>
-    <p>Harder to break: an interrupt while the release commit and tags are written still records what published, and a skipped package leaves no edits and no lockfile entries behind.</p>
-    <p>Faster on long histories: planning a 50,000-commit benchmark takes 0.4 seconds instead of 2.9.</p>
-    <p>Measured, not claimed. A new release experiment breaks the app's publish after the library shipped and counts what dispat, lerna, nx and changesets each need to catch up. The table is on the site.</p>
-    <p>Worker nodes use the project's own repository as their mailbox, find it from their own checkout, and tell a refused push from a lost one. Publishing and credentials stay on one machine.</p>
+    <p>The same 41 packages, built and published to the same local registry: dispat 5.2 seconds, Changesets 9.4 (38 packages), Nx 20.3, Lerna 28.5. One run each, on a candidate of this release.</p>
+    <p>Distribution is not faster on short tasks. A fixed hand split of the same held tasks over the same two machines finishes about 2 seconds sooner, and every cell now also runs on one machine, so the figures show where a pool pays off.</p>
+    <p>Pick the distribution mode by what it adds: compilation and hybrid run equally fast, hybrid keeps publish commands off build machines, and interpretation checks the plan on every node for 0.1 to 0.4 seconds more.</p>
+    <p>New and optional: scripts and Buildx tasks run in pinned Docker runtimes, and eligible package tasks can go to miners settled through Sonic smart contracts. Publishing and credentials stay on one machine.</p>
     <p>Next generation CI/CD framework. Mathematical planning. Saga recovery.</p>
     <p>Preview with `dispat status`; it publishes nothing.</p>
   </div>
