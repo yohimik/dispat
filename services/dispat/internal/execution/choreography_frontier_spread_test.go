@@ -11,15 +11,20 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newSpreadFrontier(t testing.TB, node string, count int) *ChoreographyFrontier {
+// newSpreadFrontier is count independent ready builds, each eligible on
+// executors, or on node alone when none are named.
+func newSpreadFrontier(t testing.TB, node string, count int, executors ...string) *ChoreographyFrontier {
 	t.Helper()
+	if len(executors) == 0 {
+		executors = []string{node}
+	}
 	binding := testReturnBinding()
 	tasks := make([]ChoreographyTaskSpec, 0, count)
 	for index := range count {
 		task := fmt.Sprintf("p%02d:build", index)
 		tasks = append(tasks, ChoreographyTaskSpec{Task: task, Kind: KindBuild,
 			Branch: FormatChoreographyTaskBranch(binding.Run, task), ReservationOID: strings.Repeat("a", 40),
-			Weight: 1, TemplateDigest: strings.Repeat("b", 64), EligibleNodes: []string{node},
+			Weight: 1, TemplateDigest: strings.Repeat("b", 64), EligibleNodes: executors,
 			Placement: PlacementWorker, Budget: ChoreographyBudgetBuild})
 	}
 	frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: binding, Node: node, Tasks: tasks})
@@ -35,14 +40,15 @@ func selectSpread(t *testing.T, frontier *ChoreographyFrontier) string {
 	return ready.Spec.Task
 }
 
-// Two nodes of one membership that select from the same ready queue start at
+// Two executors of one task that select from the same ready queue start at
 // different places in it, so their first proposals are different tasks.
 func TestFrontierSpreadGivesEachMemberItsOwnFirstTask(t *testing.T) {
 	const taskCount, members = 16, 3
+	executors := []string{"node-0", "node-1", "node-2"}
 	seen := map[string]string{}
 	for rank := range members {
 		node := fmt.Sprintf("node-%d", rank)
-		frontier := newSpreadFrontier(t, node, taskCount)
+		frontier := newSpreadFrontier(t, node, taskCount, executors...)
 		frontier.SpreadSelection(NewFrontierSelectionSpread(rank, members))
 		first := selectSpread(t, frontier)
 		require.NotContains(t, seen, first, "%s and %s start on the same task", node, seen[first])
@@ -61,7 +67,7 @@ func TestFrontierSpreadGivesEachMemberItsOwnFirstTask(t *testing.T) {
 // Spreading reorders, it never drops or repeats: every ready task is selected
 // exactly once.
 func TestFrontierSpreadSelectsEveryReadyTaskOnce(t *testing.T) {
-	frontier := newSpreadFrontier(t, "node-1", 10)
+	frontier := newSpreadFrontier(t, "node-1", 10, "node-0", "node-1")
 	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 	selected := map[string]bool{}
 	for range 10 {
@@ -77,7 +83,7 @@ func TestFrontierSpreadSelectsEveryReadyTaskOnce(t *testing.T) {
 // A task the node was told to propose again next (a stale or not-ready
 // refusal) keeps the head: spreading never walks the node to another task.
 func TestFrontierSpreadKeepsATaskRequeuedNext(t *testing.T) {
-	frontier := newSpreadFrontier(t, "node-1", 8)
+	frontier := newSpreadFrontier(t, "node-1", 8, "node-0", "node-1")
 	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 	first := selectSpread(t, frontier)
 	require.NoError(t, frontier.RequeueStaleNext(first))
@@ -88,7 +94,7 @@ func TestFrontierSpreadKeepsATaskRequeuedNext(t *testing.T) {
 
 // A share is taken among the tasks that are still ready.
 func TestFrontierSpreadSkipsTasksThatAreNoLongerReady(t *testing.T) {
-	frontier := newSpreadFrontier(t, "node-1", 8)
+	frontier := newSpreadFrontier(t, "node-1", 8, "node-0", "node-1")
 	frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 	for _, task := range []string{"p00:build", "p01:build", "p02:build", "p03:build"} {
 		frontier.tasks[task].state = frontierPending
@@ -97,17 +103,17 @@ func TestFrontierSpreadSkipsTasksThatAreNoLongerReady(t *testing.T) {
 }
 
 // A task the first node has already prepared is proposed before one it has
-// not, at this node's share among the prepared ones; a single node prefers
+// not, at this node's share among the prepared ones; a sole executor prefers
 // it too.
 func TestFrontierSpreadPrefersPreparedTasks(t *testing.T) {
-	for _, spread := range []FrontierSelectionSpread{{}, NewFrontierSelectionSpread(1, 2)} {
-		frontier := newSpreadFrontier(t, "node-1", 8)
-		frontier.SpreadSelection(spread)
+	for _, executors := range [][]string{{"node-1"}, {"node-0", "node-1"}} {
+		frontier := newSpreadFrontier(t, "node-1", 8, executors...)
+		frontier.SpreadSelection(NewFrontierSelectionSpread(1, 2))
 		for _, task := range []string{"p02:build", "p05:build"} {
 			frontier.tasks[task].preparedInputOID = strings.Repeat("c", 40)
 		}
 		want := "p02:build"
-		if spread.Count > 0 {
+		if len(executors) > 1 {
 			want = "p05:build"
 		}
 		require.Equal(t, want, selectSpread(t, frontier))
@@ -135,11 +141,18 @@ func BenchmarkFrontierSpreadCollisions(b *testing.B) {
 				var collisions, rounds int
 				for range b.N {
 					frontiers := make([]*ChoreographyFrontier, members)
+					executors := make([]string, members)
 					for rank := range members {
-						frontiers[rank] = newSpreadFrontier(b, fmt.Sprintf("node-%d", rank), taskCount)
-						if isSpread {
-							frontiers[rank].SpreadSelection(NewFrontierSelectionSpread(rank, members))
+						executors[rank] = fmt.Sprintf("node-%d", rank)
+					}
+					for rank, node := range executors {
+						// Without spreading every node is the only executor it
+						// knows of and takes the head.
+						if !isSpread {
+							frontiers[rank] = newSpreadFrontier(b, node, taskCount)
+							continue
 						}
+						frontiers[rank] = newSpreadFrontier(b, node, taskCount, executors...)
 					}
 					for {
 						chosen := map[string]bool{}

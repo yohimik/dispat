@@ -70,6 +70,10 @@ type choreographyFrontierTask struct {
 	// pathLength is how many tasks the longest path from this task to the
 	// graph's end holds, the task included: the work that waits behind it.
 	pathLength int
+	// putBackCount is how often this node put the task back at the tail of
+	// its queue, unproposed or after a fenced refusal: such a task waits
+	// behind the equally long ones it had not tried yet.
+	putBackCount int
 }
 
 // A pickup remains indexed after contact loss or logical completion so a
@@ -126,8 +130,9 @@ type ChoreographyFrontier struct {
 	// terminal, not the executor's own, and eligible under the current node
 	// policy. It decides how often the node looks for new events.
 	openEligible int
-	// spread is this node's share of the ready queue; isHeadPinned keeps a
-	// task put back to be proposed next at the head for one selection.
+	// spread is this node's place in the signed membership, which the pick
+	// no longer reads; isHeadPinned keeps a task put back to be proposed next
+	// at the head for one selection.
 	spread       FrontierSelectionSpread
 	isHeadPinned bool
 }
@@ -484,6 +489,7 @@ func (f *ChoreographyFrontier) ReturnUnproposed(taskID string) error {
 		return fmt.Errorf(frontierUnproposedStateError)
 	}
 	task.state = frontierReady
+	task.putBackCount++
 	f.ready = append(f.ready, taskID)
 	return nil
 }
@@ -496,6 +502,7 @@ func (f *ChoreographyFrontier) RequeueFenced(taskID string) error {
 		return fmt.Errorf(frontierRefusedRequeueError)
 	}
 	task.state = frontierReady
+	task.putBackCount++
 	f.ready = append(f.ready, taskID)
 	return nil
 }

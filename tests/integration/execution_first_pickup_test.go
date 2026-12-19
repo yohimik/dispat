@@ -49,11 +49,25 @@ const (
 	// TestExecutionNodeProposesTheTaskWithTheMostWorkBehindItFirst; its name
 	// sorts after the two tasks nothing waits for.
 	executionLongestPathChainHead = "z0"
+	// executionChainsFirstNode sorts before both workers, so in the signed
+	// membership the first node, which runs no task here, is rank 0.
+	executionChainsFirstNode = "a-first"
+	// executionChainsHead heads the chain of four in
+	// TestExecutionExecutorsStartTheLongestChainFirst; its name sorts last.
+	executionChainsHead = "z0"
+	// executionChainsHoldScript holds every task long enough that both
+	// workers make their first proposal while all five chain heads and free
+	// tasks are still ready.
+	executionChainsHoldScript = "sleep 1"
 )
 
 // executionLongestPathPackages are the sweep's packages: two that nothing
 // waits for, then a chain z0 <- z1 <- z2.
 var executionLongestPathPackages = []string{"a0", "a1", executionLongestPathChainHead, "z1", "z2"}
+
+// executionChainsPackages are three tasks nothing waits for, a chain
+// m0 <- m1 and a chain z0 <- z1 <- z2 <- z3.
+var executionChainsPackages = []string{"a0", "a1", "a2", "m0", "m1", executionChainsHead, "z1", "z2", "z3"}
 
 // TestExecutionFirstPickupDoesNotWalkTheFrontier: with sixteen zero-length
 // tasks on two one-slot workers, the first task command starts within
@@ -192,4 +206,59 @@ func TestExecutionNodeProposesTheTaskWithTheMostWorkBehindItFirst(t *testing.T) 
 	assert.Equal(t, executionLongestPathChainHead+":run", order[0], "the chain's head is claimed first: %v", order)
 	assert.Equal(t, len(executionLongestPathPackages),
 		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage), "each task is proposed once")
+}
+
+// TestExecutionExecutorsStartTheLongestChainFirst: in an interpretation sweep
+// (no preparation events, so every ready task is a candidate) on two
+// one-slot workers, the first node is the first name of the signed membership
+// but runs no task. The share is taken among a task's eligible executors, so
+// the first worker proposes the head of the four-task chain at once: it is
+// one of the first two claims. A share taken among the whole membership put
+// both workers past the head, and the chain started after the free tasks.
+func TestExecutionExecutorsStartTheLongestChainFirst(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	cfg := libsConfig(echoBuild, len(executionChainsPackages))
+	cfg.Scripts["tests"] = models.Script{executionRecordingScript, executionChainsHoldScript}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "m1", Provider: "m0"},
+		{Consumer: "z1", Provider: executionChainsHead}, {Consumer: "z2", Provider: "z1"},
+		{Consumer: "z3", Provider: "z2"}}
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv, Name: executionChainsFirstNode,
+		Workers: []models.ExecutionWorkerConfig{
+			{Name: executionNode, Endpoint: "file://" + mailbox},
+			{Name: executionSecondNode, Endpoint: "file://" + mailbox},
+		},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	executionSweepPinnedToWorkers(&cfg)
+	for _, name := range executionChainsPackages {
+		repo.SeedPackage("packages", name)
+	}
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("feat(a0,a1,a2,m0,m1,z0,z1,z2,z3): bootstrap free tasks and two chains")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := make([]*executionWorker, 0, 2)
+	for _, name := range []string{executionNode, executionSecondNode} {
+		workers = append(workers, rig.startWorker(executionWorkerConfig(rig.mailbox,
+			func(settings *models.ExecutionConfig) {
+				settings.Name = name
+				settings.Concurrency = models.Int(1)
+			}), 0))
+	}
+
+	res := rig.sweep(nil, "--distribution-mode", "interpretation")
+
+	replies := stopAll(t, workers)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnodes:\n%s\n%s", res.Stdout, res.Stderr,
+		replies[0].Stdout, replies[1].Stdout)
+	order := []string{}
+	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
+		if event.Kind == pickupFailoverClaimKind {
+			order = append(order, event.Task)
+		}
+	}
+	t.Logf("claim order: %v", order)
+	require.Len(t, order, len(executionChainsPackages), "every task is claimed once")
+	assert.Contains(t, order[:2], executionChainsHead+":run", "the longest chain starts first: %v", order)
 }
