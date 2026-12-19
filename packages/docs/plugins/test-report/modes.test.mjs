@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import test from 'node:test';
-import {firstStartsText, modeRows, spreadOf, spreadSecondsText} from './modes.ts';
+import {firstStartsText, modeLabel, modeRows, spreadOf, spreadSecondsText} from './modes.ts';
 import {buildSummaryRows, buildExecutorsReady, buildFirstTaskStart, buildModeLabel} from './build.ts';
 import {llvmRows} from './llvm.ts';
 import {validateReport} from './validate.ts';
@@ -134,4 +134,16 @@ test('a build startup outside its window or unexplained is refused', () => {
     assert.throws(() => validateReport(report([cell({...llvm, startup})])), /startup/);
   }
   assert.throws(() => validateReport(report([cell({...llvm, repetition: 0})])), /repetition/);
+});
+
+test('the static splits of the new cells validate for Nx and are labelled as the harness\'s plans', () => {
+  for (const [mode, pattern] of [['round-robin', /deals packages to the executors in turn/], ['best-split', /best static split/], ['waves', /one level at a time/]]) {
+    const cells = recordedCells();
+    const nx = cells.find((cell) => cell.tool === 'nx');
+    nx.modes.modes[0].mode = mode;
+    nx.modes.cell.name = mode === 'waves' ? 'ladder' : 'skew';
+    const rows = modeRows({cells: validateReport(report(cells)).experiments.cells});
+    assert.match(rows.find((row) => row.tool === 'nx').mode, pattern);
+    assert.match(modeLabel({mode}), pattern);
+  }
 });

@@ -402,22 +402,38 @@ func findTask(tasks []modeTask, kind, name string) (modeTask, bool) {
 // what its build waits for to the start of its build: the provider's build in
 // a sweep, the provider's publication in a publish-gated release.
 func hopLatencies(cell modesCell, tasks []modeTask) []float64 {
-	if cell.Shape != chainShape {
+	if !isDependentShape(cell) {
 		return nil
 	}
-	gate := holdBuildKind
-	if cell.IsPublishGated {
-		gate = holdPublishKind
-	}
+	gate := gateKindOf(cell)
 	hops := []float64{}
-	for index := 1; index < cell.TaskCount; index++ {
-		provider, isProviderPresent := findTask(tasks, gate, modesPackageName(index-1))
+	for index := range cell.TaskCount {
+		providers := providersOf(cell, index)
 		consumer, isConsumerPresent := findTask(tasks, holdBuildKind, modesPackageName(index))
-		if isProviderPresent && isConsumerPresent {
-			hops = append(hops, consumer.StartSeconds-provider.EndSeconds)
+		if len(providers) == 0 || !isConsumerPresent {
+			continue
+		}
+		latest, isEveryProviderPresent := 0.0, true
+		for _, provider := range providers {
+			gateTask, isPresent := findTask(tasks, gate, provider)
+			isEveryProviderPresent = isEveryProviderPresent && isPresent
+			latest = math.Max(latest, gateTask.EndSeconds)
+		}
+		if isEveryProviderPresent {
+			hops = append(hops, consumer.StartSeconds-latest)
 		}
 	}
 	return hops
+}
+
+// gateKindOf is the task a consumer's build waits for: its provider's
+// publication where the cell gates builds on publications, its build
+// otherwise.
+func gateKindOf(cell modesCell) string {
+	if cell.IsPublishGated {
+		return holdPublishKind
+	}
+	return holdBuildKind
 }
 
 // orderViolations names every edge the records contradict: in a release, a
@@ -427,13 +443,10 @@ func hopLatencies(cell modesCell, tasks []modeTask) []float64 {
 // here rather than as a fast run.
 func orderViolations(cell modesCell, tasks []modeTask) []string {
 	violations := []string{}
-	if cell.Shape != chainShape {
+	if !isDependentShape(cell) {
 		return violations
 	}
-	gate := holdBuildKind
-	if cell.IsPublishGated {
-		gate = holdPublishKind
-	}
+	gate := gateKindOf(cell)
 	for index := range cell.TaskCount {
 		name := modesPackageName(index)
 		build, isBuilt := findTask(tasks, holdBuildKind, name)
@@ -441,13 +454,14 @@ func orderViolations(cell modesCell, tasks []modeTask) []string {
 		if isBuilt && isPublished && publish.StartSeconds < build.EndSeconds {
 			violations = append(violations, name+" "+holdPublishKind+" before "+name+" "+holdBuildKind)
 		}
-		if index == 0 || !isBuilt {
+		if !isBuilt {
 			continue
 		}
-		provider := modesPackageName(index - 1)
-		gateTask, isGated := findTask(tasks, gate, provider)
-		if isGated && build.StartSeconds < gateTask.EndSeconds {
-			violations = append(violations, name+" "+holdBuildKind+" before "+provider+" "+gate)
+		for _, provider := range providersOf(cell, index) {
+			gateTask, isGated := findTask(tasks, gate, provider)
+			if isGated && build.StartSeconds < gateTask.EndSeconds {
+				violations = append(violations, name+" "+holdBuildKind+" before "+provider+" "+gate)
+			}
 		}
 	}
 	return violations
@@ -798,7 +812,7 @@ func modesChecks(cell modesCell, tool string, result modesResult) []check {
 		checks = append(checks, check{Name: fmt.Sprintf(checkCompletedFormat, mode.Mode, result.RepetitionsPlanned),
 			OK: len(mode.Runs) == result.RepetitionsPlanned && areRunsComplete(mode.Runs, nodes)})
 	}
-	if cell.Shape == chainShape && !cell.IsRelease {
+	if isDependentShape(cell) && !cell.IsRelease {
 		checks = append(checks, check{Name: checkChainOrderText, OK: isOrderHonoured(result.Modes)})
 	}
 	if tool != dispatTool {

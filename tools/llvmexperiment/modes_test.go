@@ -291,7 +291,7 @@ func TestLocalModeIsTheSameFixtureOnOneMachine(t *testing.T) {
 				t.Errorf("%s: package %s keeps a placement locally", name, packageName)
 			}
 		}
-		assignments := comparisonAssignments(fixture, cell, localMode)
+		assignments := comparisonWaves(fixture, cell, localMode)[0]
 		if len(assignments) != 1 || len(assignments[0].Packages) != cell.TaskCount || assignments[0].Slots != executorCount*slotsPerExecutorCount {
 			t.Errorf("%s: the comparison tools' local run is %+v", name, assignments)
 		}
@@ -459,5 +459,103 @@ func TestClaimProposalsCountEveryDecidedProposalOnce(t *testing.T) {
 	}, refusedFirst)
 	if *refusedFirst.ClaimProposals != 3 || *refusedFirst.ProposalsPerClaim != 1.5 {
 		t.Fatalf("got %d proposals, %v per claim; want 3 and 1.5", *refusedFirst.ClaimProposals, *refusedFirst.ProposalsPerClaim)
+	}
+}
+
+// TestNewCellsGiveEachToolItsStaticSplits: the skew cell sets dispat's
+// dynamic claiming beside the three splits a user writes without a
+// coordinator, and the ladder beside level-by-level waves and one executor,
+// so a cell dispat wins is never won against a split nobody would write.
+func TestNewCellsGiveEachToolItsStaticSplits(t *testing.T) {
+	skew, _ := describeModesCell(skewCellName)
+	ladder, _ := describeModesCell(ladderCellName)
+	long, _ := describeModesCell(longCellName)
+	for _, expected := range []struct {
+		cell  modesCell
+		tool  string
+		modes []string
+	}{
+		{skew, dispatTool, []string{compilationMode, interpretationMode, hybridMode, localMode}},
+		{skew, nxTool, []string{manualSplitMode, roundRobinMode, bestSplitMode, localMode}},
+		{long, lernaTool, []string{manualSplitMode, localMode}},
+		{ladder, nxTool, []string{wavesMode, serialMode, localMode}},
+	} {
+		modes, reason := modesFor(expected.cell, expected.tool, "")
+		if !slices.Equal(modes, expected.modes) || reason != "" {
+			t.Errorf("%s %s: modes %v (%q), want %v", expected.cell.Name, expected.tool, modes, reason, expected.modes)
+		}
+	}
+	fixture := newModesFixture(t.TempDir(), skew)
+	loads := func(mode string) []int {
+		totals := []int{}
+		for _, assignment := range comparisonWaves(fixture, skew, mode)[0] {
+			total := 0
+			for _, name := range assignment.Packages {
+				index := slices.Index(fixture.Packages, name)
+				total += buildHoldOf(skew, index)
+			}
+			totals = append(totals, total)
+		}
+		return totals
+	}
+	if got := loads(manualSplitMode); !slices.Equal(got, []int{8600, 800}) {
+		t.Errorf("the split by package order holds %v ms per executor", got)
+	}
+	if got := loads(roundRobinMode); !slices.Equal(got, []int{4700, 4700}) {
+		t.Errorf("the split by turns holds %v ms per executor", got)
+	}
+	if got := loads(bestSplitMode); !slices.Equal(got, []int{4700, 4700}) {
+		t.Errorf("the split by known durations holds %v ms per executor", got)
+	}
+	ladderFixture := newModesFixture(t.TempDir(), ladder)
+	waves := comparisonWaves(ladderFixture, ladder, wavesMode)
+	if len(waves) != ladderLevelCount {
+		t.Fatalf("the ladder ran in %d waves, want one per level", len(waves))
+	}
+	for level, wave := range waves {
+		if len(wave) != ladderWidthCount || len(wave[0].Packages) != 1 || wave[0].Node.Name == wave[1].Node.Name {
+			t.Errorf("wave %d does not give one package to each executor: %+v", level, wave)
+		}
+	}
+	if providers := providersOf(ladder, 2); !slices.Equal(providers, []string{"p01", "p02"}) {
+		t.Errorf("a ladder package waits for %v, want the whole level before it", providers)
+	}
+	if modesTarget(ladder, wavesMode).DependsOn != nil || modesTarget(ladder, serialMode).DependsOn == nil {
+		t.Error("only waves may leave the order to the harness")
+	}
+	early := []modeTask{{Package: "p02", Kind: holdBuildKind, StartSeconds: 0, EndSeconds: 1},
+		{Package: "p03", Kind: holdBuildKind, StartSeconds: 0.5, EndSeconds: 1.5}}
+	if violations := orderViolations(ladder, early); !slices.Contains(violations, "p03 build before p02 build") {
+		t.Errorf("a ladder build before one of its providers ended passed: %v", violations)
+	}
+}
+
+// TestHoldReadsAPackagesOwnDuration: a package that states its own build
+// duration holds for it, whatever the cell's single duration says.
+func TestHoldReadsAPackagesOwnDuration(t *testing.T) {
+	root := t.TempDir()
+	directory := filepath.Join(root, "repo", modesSpacePath, "p01")
+	if err := os.MkdirAll(directory, directoryMode); err != nil {
+		t.Fatal(err)
+	}
+	own := 60
+	if err := writeJSON(filepath.Join(directory, holdManifestFileName), heldManifest{Name: "p01", Version: "1.0.0", BuildHoldMilliseconds: &own}); err != nil {
+		t.Fatal(err)
+	}
+	records := filepath.Join(root, modesRecordsFileName)
+	t.Setenv(holdRecordsEnvironment, records)
+	t.Setenv("EXPERIMENT_MODES_BUILD_HOLD_MS", "0")
+	t.Setenv(holdPackageEnvironment, "")
+	t.Chdir(directory)
+	if err := holdTask(context.Background(), []string{holdBuildKind}); err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(records)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := decodeHoldRecords(content)
+	if err != nil || len(decoded) != 1 || decoded[0].End-decoded[0].Start < 0.06 {
+		t.Fatalf("the build did not hold for its own 60 ms: %+v %v", decoded, err)
 	}
 }

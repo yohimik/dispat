@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -319,19 +320,32 @@ func traceEnvironment(fixture modesFixture, role string) string {
 }
 
 // executeComparisonRepetition runs Nx or Lerna on the executors the harness
-// assigned: half of the independent tasks each, or the whole chain on the
-// first executor in dependency order.
+// assigned, wave after wave: one wave for a split of independent tasks or a
+// chain on one executor, one wave per level in waves, each starting only
+// once every executor of the one before it has exited.
 func executeComparisonRepetition(ctx context.Context, execution modesExecution, logs *stampedLogs) error {
-	assignments := comparisonAssignments(execution.Fixture, execution.Request.Settings.Cell, execution.Request.Mode)
-	errorsByNode := make([]error, len(assignments))
-	var group sync.WaitGroup
-	for index, assignment := range assignments {
-		output, err := logs.open(filepath.Join(execution.Evidence, fmt.Sprintf(nodeLogFileFormat, assignment.Node.Name)))
+	outputs := map[string]*stampedLog{}
+	for _, node := range execution.Fixture.Nodes {
+		output, err := logs.open(filepath.Join(execution.Evidence, fmt.Sprintf(nodeLogFileFormat, node.Name)))
 		if err != nil {
 			return err
 		}
+		outputs[node.Name] = output
+	}
+	for _, assignments := range comparisonWaves(execution.Fixture, execution.Request.Settings.Cell, execution.Request.Mode) {
+		if err := runComparisonWave(ctx, execution, assignments, outputs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func runComparisonWave(ctx context.Context, execution modesExecution, assignments []comparisonAssignment, outputs map[string]*stampedLog) error {
+	errorsByNode := make([]error, len(assignments))
+	var group sync.WaitGroup
+	for index, assignment := range assignments {
 		request := comparisonCommand(execution.Request.Settings.Tool, assignment)
-		request.Output, request.Env = output, append(append([]string{}, execution.Environment...), "NX_AGENT_NAME="+assignment.Node.Name)
+		request.Output, request.Env = outputs[assignment.Node.Name], append(append([]string{}, execution.Environment...), "NX_AGENT_NAME="+assignment.Node.Name)
 		group.Go(func() { errorsByNode[index] = runCommand(ctx, request) })
 	}
 	group.Wait()
@@ -347,24 +361,82 @@ type comparisonAssignment struct {
 	Slots    int
 }
 
-// comparisonAssignments is the harness's split for manual-split and serial,
-// one slot per executor. A local run hands every package to one checkout and
-// lets the tool's own scheduler use the executors' slots together.
-func comparisonAssignments(fixture modesFixture, cell modesCell, mode string) []comparisonAssignment {
-	if mode == localMode {
-		return []comparisonAssignment{{Node: fixture.Nodes[0], Packages: fixture.Packages, Slots: countLocalSlots(cell)}}
+// comparisonWaves is the harness's static plan for Nx and Lerna, one slot per
+// executor unless local. A local run hands every package to one checkout and
+// lets the tool's own scheduler use the executors' slots together; serial runs
+// them all on one executor in dependency order; waves runs a ladder level by
+// level, one package of the level per executor. The splits of independent
+// packages are the ones a user writes without a coordinator: manual-split by
+// package order in halves, round-robin by turns, and best-split by the
+// durations the harness knows, longest first onto the less loaded executor.
+func comparisonWaves(fixture modesFixture, cell modesCell, mode string) [][]comparisonAssignment {
+	switch mode {
+	case localMode:
+		return [][]comparisonAssignment{{{Node: fixture.Nodes[0], Packages: fixture.Packages, Slots: countLocalSlots(cell)}}}
+	case serialMode:
+		return [][]comparisonAssignment{{{Node: fixture.Nodes[0], Packages: fixture.Packages, Slots: slotsPerExecutorCount}}}
+	case wavesMode:
+		return levelWaves(fixture, cell)
+	case roundRobinMode:
+		return [][]comparisonAssignment{splitByIndex(fixture, func(index int) int { return index % len(fixture.Nodes) })}
+	case bestSplitMode:
+		return [][]comparisonAssignment{splitByDuration(fixture, cell)}
 	}
-	if mode == serialMode {
-		return []comparisonAssignment{{Node: fixture.Nodes[0], Packages: fixture.Packages, Slots: slotsPerExecutorCount}}
-	}
-	assignments := make([]comparisonAssignment, len(fixture.Nodes))
 	share := (len(fixture.Packages) + len(fixture.Nodes) - 1) / len(fixture.Nodes)
-	for index, node := range fixture.Nodes {
-		first := min(index*share, len(fixture.Packages))
-		last := min(first+share, len(fixture.Packages))
-		assignments[index] = comparisonAssignment{Node: node, Packages: fixture.Packages[first:last], Slots: slotsPerExecutorCount}
+	return [][]comparisonAssignment{splitByIndex(fixture, func(index int) int { return index / share })}
+}
+
+// splitByIndex gives package index to the executor node(index) names.
+func splitByIndex(fixture modesFixture, node func(int) int) []comparisonAssignment {
+	assignments := make([]comparisonAssignment, len(fixture.Nodes))
+	for index := range fixture.Nodes {
+		assignments[index] = comparisonAssignment{Node: fixture.Nodes[index], Packages: []string{}, Slots: slotsPerExecutorCount}
+	}
+	for index, name := range fixture.Packages {
+		assignments[node(index)].Packages = append(assignments[node(index)].Packages, name)
 	}
 	return assignments
+}
+
+// splitByDuration is the longest-processing-time split: packages longest
+// first, each onto the executor with the least work so far, ties to the
+// first. It is the best a static split can do knowing every duration.
+func splitByDuration(fixture modesFixture, cell modesCell) []comparisonAssignment {
+	order := make([]int, len(fixture.Packages))
+	for index := range order {
+		order[index] = index
+	}
+	sort.SliceStable(order, func(left, right int) bool { return buildHoldOf(cell, order[left]) > buildHoldOf(cell, order[right]) })
+	loads := make([]int, len(fixture.Nodes))
+	owners := make([]int, len(fixture.Packages))
+	for _, index := range order {
+		least := 0
+		for node := range loads {
+			if loads[node] < loads[least] {
+				least = node
+			}
+		}
+		owners[index] = least
+		loads[least] += buildHoldOf(cell, index)
+	}
+	return splitByIndex(fixture, func(index int) int { return owners[index] })
+}
+
+// levelWaves is one wave per ladder level, its packages dealt to the
+// executors in turn.
+func levelWaves(fixture modesFixture, cell modesCell) [][]comparisonAssignment {
+	waves := [][]comparisonAssignment{}
+	for first := 0; first < cell.TaskCount; first += ladderWidthCount {
+		level := modesFixture{Nodes: fixture.Nodes, Packages: fixture.Packages[first:min(first+ladderWidthCount, cell.TaskCount)]}
+		wave := []comparisonAssignment{}
+		for _, assignment := range splitByIndex(level, func(index int) int { return index % len(fixture.Nodes) }) {
+			if len(assignment.Packages) > 0 {
+				wave = append(wave, assignment)
+			}
+		}
+		waves = append(waves, wave)
+	}
+	return waves
 }
 
 func comparisonCommand(tool string, assignment comparisonAssignment) command {

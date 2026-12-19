@@ -68,6 +68,12 @@ func holdTask(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if kind == holdBuildKind && manifest.BuildHoldMilliseconds != nil {
+		if *manifest.BuildHoldMilliseconds < 0 {
+			return fmt.Errorf(holdDurationErrorFormat, strconv.Itoa(*manifest.BuildHoldMilliseconds))
+		}
+		hold = time.Duration(*manifest.BuildHoldMilliseconds) * time.Millisecond
+	}
 	started := time.Now()
 	timer := time.NewTimer(hold)
 	defer timer.Stop()
@@ -97,8 +103,9 @@ func holdDuration(kind string) (time.Duration, error) {
 }
 
 type heldManifest struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
+	Name                  string `json:"name"`
+	Version               string `json:"version"`
+	BuildHoldMilliseconds *int   `json:"experimentBuildHoldMilliseconds,omitempty"`
 }
 
 func readHeldManifest() (heldManifest, error) {

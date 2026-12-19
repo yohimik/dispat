@@ -59,12 +59,21 @@ func modesPackageName(index int) string {
 	return fmt.Sprintf("%s%0*d", modesPackagePrefix, modesPackageNameWidth, index+1)
 }
 
-// providersOf is the one provider a chain package depends on, or none.
+// providersOf is what a package depends on: the package before it in a
+// chain, every package of the level before it in a ladder, or nothing.
 func providersOf(cell modesCell, index int) []string {
-	if cell.Shape != chainShape || index == 0 {
-		return nil
+	switch {
+	case cell.Shape == chainShape && index > 0:
+		return []string{modesPackageName(index - 1)}
+	case cell.Shape == ladderShape && index >= ladderWidthCount:
+		first := (index/ladderWidthCount - 1) * ladderWidthCount
+		providers := []string{}
+		for offset := range ladderWidthCount {
+			providers = append(providers, modesPackageName(first+offset))
+		}
+		return providers
 	}
-	return []string{modesPackageName(index - 1)}
+	return nil
 }
 
 func newModesFixture(root string, cell modesCell) modesFixture {
@@ -104,7 +113,7 @@ func prepareModesFixture(ctx context.Context, request modesFixtureRequest) (mode
 	if err := os.MkdirAll(fixture.Coordinator, directoryMode); err != nil {
 		return fixture, err
 	}
-	if err := writeModesPackages(fixture, cell, tool); err != nil {
+	if err := writeModesPackages(fixture, request); err != nil {
 		return fixture, err
 	}
 	if err := writeModesConfiguration(fixture, request); err != nil {
@@ -135,6 +144,9 @@ type modesPackageManifest struct {
 	Scripts      map[string]string     `json:"scripts,omitempty"`
 	Dependencies map[string]string     `json:"dependencies,omitempty"`
 	NX           *modesProjectSettings `json:"nx,omitempty"`
+	// BuildHoldMilliseconds is this package's own build duration, read by
+	// the held task, where the cell gives packages different durations.
+	BuildHoldMilliseconds *int `json:"experimentBuildHoldMilliseconds,omitempty"`
 }
 
 type modesProjectSettings struct {
@@ -147,27 +159,38 @@ type modesTargetSettings struct {
 	Outputs   []string `json:"outputs,omitempty"`
 }
 
-func modesTarget(cell modesCell) modesTargetSettings {
+// modesTarget is the build target Nx and Lerna read. In waves the harness
+// orders the levels itself, so the target names no dependency the tool would
+// otherwise build again on the executor that runs the consumer.
+func modesTarget(cell modesCell, mode string) modesTargetSettings {
 	target := modesTargetSettings{Outputs: []string{"{workspaceRoot}/" + artifactsDirectory + "/{projectName}"}}
-	if cell.Shape == chainShape {
+	if isDependentShape(cell) && mode != wavesMode {
 		target.DependsOn = []string{"^" + buildScriptName}
 	}
 	return target
 }
 
-func writeModesPackages(fixture modesFixture, cell modesCell, tool string) error {
+func writeModesPackages(fixture modesFixture, request modesFixtureRequest) error {
+	cell, tool := request.Cell, request.Tool
 	for index, name := range fixture.Packages {
 		directory := filepath.Join(fixture.Coordinator, modesSpacePath, name)
 		if err := os.MkdirAll(directory, directoryMode); err != nil {
 			return err
 		}
 		manifest := modesPackageManifest{Name: name, Version: modesPackageVersion, Private: true}
-		if providers := providersOf(cell, index); len(providers) > 0 {
-			manifest.Dependencies = map[string]string{providers[0]: modesProviderRange}
+		for _, provider := range providersOf(cell, index) {
+			if manifest.Dependencies == nil {
+				manifest.Dependencies = map[string]string{}
+			}
+			manifest.Dependencies[provider] = modesProviderRange
+		}
+		if len(cell.BuildHoldsMilliseconds) > 0 {
+			hold := buildHoldOf(cell, index)
+			manifest.BuildHoldMilliseconds = &hold
 		}
 		if tool != dispatTool {
 			manifest.Scripts = map[string]string{buildScriptName: fmt.Sprintf(modesHoldCommandFormat, holdBuildKind)}
-			manifest.NX = &modesProjectSettings{Targets: map[string]modesTargetSettings{buildScriptName: modesTarget(cell)}}
+			manifest.NX = &modesProjectSettings{Targets: map[string]modesTargetSettings{buildScriptName: modesTarget(cell, request.Mode)}}
 		}
 		if err := writeJSON(filepath.Join(directory, holdManifestFileName), manifest); err != nil {
 			return err
@@ -185,7 +208,7 @@ func writeModesConfiguration(fixture modesFixture, request modesFixtureRequest) 
 		return err
 	}
 	if request.Tool != dispatTool {
-		return writeComparisonConfiguration(fixture, cell)
+		return writeComparisonConfiguration(fixture, cell, request.Mode)
 	}
 	configuration := modesSweepConfiguration(fixture, cell)
 	if cell.IsRelease {
@@ -268,14 +291,14 @@ func modesReleaseConfiguration(fixture modesFixture, cell modesCell) map[string]
 		"packages": packages, "execution": modesExecutionSettings(fixture)}
 }
 
-func writeComparisonConfiguration(fixture modesFixture, cell modesCell) error {
+func writeComparisonConfiguration(fixture modesFixture, cell modesCell, mode string) error {
 	if err := writeJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), modesPackageManifest{
 		Name: modesFixtureName, Version: modesPackageVersion, Private: true, Workspaces: []string{modesSpacePath + "/*"},
 	}); err != nil {
 		return err
 	}
 	if err := writeJSON(filepath.Join(fixture.Coordinator, "nx.json"), map[string]any{"parallel": 1,
-		"targetDefaults": map[string]modesTargetSettings{buildScriptName: modesTarget(cell)}}); err != nil {
+		"targetDefaults": map[string]modesTargetSettings{buildScriptName: modesTarget(cell, mode)}}); err != nil {
 		return err
 	}
 	return writeJSON(filepath.Join(fixture.Coordinator, "lerna.json"), map[string]any{"version": "independent", "useNx": true})

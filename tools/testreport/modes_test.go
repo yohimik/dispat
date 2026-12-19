@@ -151,6 +151,36 @@ func TestALocalRunIsReadAndLabelledAsNoDistribution(t *testing.T) {
 	}
 }
 
+// The static splits the new cells set beside dispat read as the harness's
+// own plans, never as a scheduler competing with dispat's.
+func TestStaticSplitsAreReadAndLabelledAsTheHarnesss(t *testing.T) {
+	for mode, label := range map[string]string{
+		"round-robin": "round-robin (the harness deals packages to the executors in turn",
+		"best-split":  "best-split (the harness splits by the known durations, longest first",
+		"waves":       "waves (the harness runs one level at a time",
+	} {
+		verdict := readModeVerdict(t, modeReleaseCell)
+		verdict["tool"] = "nx"
+		verdict["modes"].(map[string]any)["cell"].(map[string]any)["name"] = "skew"
+		modes := verdict["modes"].(map[string]any)["modes"].([]any)
+		verdict["modes"].(map[string]any)["modes"] = []any{modes[0]}
+		modes[0].(map[string]any)["mode"] = mode
+		dir := t.TempDir()
+		writeModeCell(t, dir, modeReleaseCell, verdict)
+		campaign, err := readExperiments(dir)
+		if err != nil {
+			t.Fatalf("%s: %v", mode, err)
+		}
+		var markdown strings.Builder
+		if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(markdown.String(), "| skew | nx | "+label) {
+			t.Errorf("the mode table does not label %s as the harness's: %s", mode, markdown.String())
+		}
+	}
+}
+
 func writeModeCell(t *testing.T, dir, cell string, verdict map[string]any) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, cell), 0o755); err != nil {

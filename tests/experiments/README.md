@@ -329,10 +329,19 @@ llvmexperiment modes --cell <wide|chain|release|narrow> --tool <dispat|nx|lerna|
 | `chain`   | 12 packages in a chain, builds held 100 ms, root budget 12                                           | all three modes, `local`  | `serial`, the chain on one executor; `local` | `unsupported` |
 | `release` | a 6-package chain release, consumer builds wait for the provider's publication, a first-only sign step per package, builds and publications held 100 ms | all three modes, `local` | `unsupported`: no distributed release executor that gates builds on publications | `unsupported` |
 | `narrow`  | `wide` with a root budget of 3                                                                       | all three modes, `local`  | as `wide`                                   | `unsupported` |
+| `skew`    | 16 independent packages, the first 2 builds held 4 s and the other 14 held 100 ms, root budget 16    | all three modes, `local`  | `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest first onto the less loaded executor), `local` | `unsupported` |
+| `long`    | 8 independent packages, builds held 2 s, root budget 8                                               | all three modes, `local`  | `manual-split`, four packages per executor; `local` | `unsupported` |
+| `ladder`  | 5 levels of 2 packages, each depending on both packages of the level before, builds held 1 s       | all three modes, `local`  | `waves` (a level at a time, one package per executor, a stop after each level), `serial`, `local` | `unsupported` |
 
 Every cell has two executors with one slot each and an orchestrator that runs no build. A dispat cell runs all three
 modes and `local` in one container, `--repetitions` rounds of them, each round in rotated order so no mode always runs
 first.
+
+`skew`, `long` and `ladder` are the shapes in which a coordinator can pay for itself, set beside the static splits
+a user writes without one. A package that holds for its own time states it in its manifest as
+`experimentBuildHoldMilliseconds`, which the held task reads before the cell's single duration. `waves` gives the
+target no dependency, because the harness orders the levels and a tool told of the dependency would build the
+provider again on the executor that runs the consumer.
 
 `local` is the same fixture on one machine with each tool's own scheduler and the two executors' slots together:
 `dispat run build` or `dispat release` with no `execution` object, no `runOnly` placement and a root budget of 2

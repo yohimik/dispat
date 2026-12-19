@@ -119,10 +119,10 @@ const MODE_STATUSES = ['completed', 'failed', 'unsupported'];
 const RUN_STATUSES = ['completed', 'failed', 'timeout'];
 const MODES_BY_TOOL: Record<string, string[]> = {
   dispat: ['compilation', 'interpretation', 'hybrid', 'local'],
-  nx: ['manual-split', 'serial', 'local'],
-  lerna: ['manual-split', 'serial', 'local'],
+  nx: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
+  lerna: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
 };
-const MODE_CELLS = ['wide', 'chain', 'release', 'narrow'];
+const MODE_CELLS = ['wide', 'chain', 'release', 'narrow', 'skew', 'long', 'ladder'];
 const MODE_EXECUTOR_COUNT = 2;
 const FIRST_REPETITION = 1;
 const SPREAD_TOLERANCE = 1e-6;
@@ -135,12 +135,15 @@ const PROPOSAL_DECIMAL_PLACES = 2;
 const NOT_MEASURED_TEXT = 'not measured';
 const NOT_APPLICABLE_TEXT = 'n/a';
 const NO_MODE_TEXT = 'none';
-const CHAIN_SHAPE = 'chain';
+const DEPENDENT_SHAPES = ['chain', 'ladder'];
 const SWEEP_KINDS_COUNT = 1;
 const RELEASE_KINDS_COUNT = 2;
 const FIRST_ONLY_RELEASE_KINDS_COUNT = 3;
 const MANUAL_SPLIT_LABEL = "manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph)";
 const SERIAL_LABEL = 'serial (one executor in dependency order: no scheduling, transport or verification)';
+const ROUND_ROBIN_LABEL = 'round-robin (the harness deals packages to the executors in turn: no scheduling, transport or verification)';
+const BEST_SPLIT_LABEL = 'best-split (the harness splits by the known durations, longest first: the best static split, no scheduling, transport or verification)';
+const WAVES_LABEL = 'waves (the harness runs one level at a time, one package per executor, and waits for every executor between levels)';
 const LOCAL_LABEL = "local (one machine, the tool's own scheduler, the executors' two slots together: no distribution)";
 
 class ModesError extends Error {
@@ -286,6 +289,15 @@ export function modeLabel(options: ModeLabelOptions): string {
   if (mode === 'local') {
     return LOCAL_LABEL;
   }
+  if (mode === 'round-robin') {
+    return ROUND_ROBIN_LABEL;
+  }
+  if (mode === 'best-split') {
+    return BEST_SPLIT_LABEL;
+  }
+  if (mode === 'waves') {
+    return WAVES_LABEL;
+  }
   return mode;
 }
 
@@ -336,7 +348,7 @@ export function modeRows(options: ModeCellsOptions): ModeRow[] {
         window: spreadSecondsText({spread: summary.wallSeconds}),
         firstBuild: firstStartsText({record}),
         executorsReady: spreadSecondsText({spread: summary.executorsReadySeconds}),
-        hop: result.cell.shape === CHAIN_SHAPE ? spreadSecondsText({spread: summary.hopSeconds}) : NOT_APPLICABLE_TEXT,
+        hop: DEPENDENT_SHAPES.includes(result.cell.shape) ? spreadSecondsText({spread: summary.hopSeconds}) : NOT_APPLICABLE_TEXT,
         gitPerTask: `${spreadCountText({spread: summary.coordinatorGitPerTask, places: RATIO_DECIMAL_PLACES})} / ${spreadCountText({spread: summary.executorGitPerTask, places: RATIO_DECIMAL_PLACES})}`,
         refs: spreadCountText({spread: summary.refsCreated, places: COUNT_DECIMAL_PLACES}),
         plans: `${spreadCountText({spread: summary.coordinatorPlans, places: COUNT_DECIMAL_PLACES})} / ${spreadCountText({spread: summary.executorPlans, places: COUNT_DECIMAL_PLACES})}`,

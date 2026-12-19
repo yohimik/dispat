@@ -288,13 +288,18 @@ scripts:
   # are enumerated. Changesets has no build executor and records unsupported;
   # Nx and Lerna record unsupported for the release cell.
   #
+  # skew, long and ladder are the shapes in which a coordinator can pay for
+  # itself: uneven durations a static split cannot balance, long tasks that
+  # dwarf the hand-off, and levels a static split can only run as waves. Nx
+  # and Lerna run the static splits a user would write for each.
+  #
   # The narrow cell is the wide fixture with a root budget of three below its
   # sixteen tasks: the shape in which a distributed `dispat run` used to
   # stall. It is listed for dispat alone, because it asks a question of
   # dispat's scheduler that Nx's and Lerna's fixed split never meets, and a
   # stall shows as a timed-out trial that fails the campaign.
   mode-cells: |
-    for cell in wide chain release; do
+    for cell in wide chain release skew long ladder; do
       for tool in changesets nx lerna dispat; do
         echo "$cell $tool"
       done
