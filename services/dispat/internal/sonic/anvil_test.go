@@ -153,6 +153,7 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 	require.Zero(t, account.CreditWei.Sign())
 	require.Equal(t, uint8(1), account.MinerScore)
 	require.Equal(t, uint64(1), account.CompletedTasks)
+	t.Run("ExcusedFailureAndSponsorExit", func(t *testing.T) { excusedFailureAndSponsorExit(t, ctx, first, miners[0], wallets[1].Hex()) })
 	if os.Getenv("DISPAT_TEST_MINER_DOCKER") == "1" {
 		t.Run("GitDockerQuorum", func(t *testing.T) { paidGitQuorum(t, conf, clients, treasury) })
 	}
@@ -231,4 +232,43 @@ func paidGitQuorum(t *testing.T, conf sonic.Config, clients []*sonic.Client, tre
 		require.NoError(t, err)
 		require.Equal(t, uint64(2), account.CompletedTasks)
 	}
+}
+
+// The client excuses a reported failure it verified, takes its deposit back
+// while no miner holds a slot, and the escrow reports the deployed fee.
+func excusedFailureAndSponsorExit(t *testing.T, ctx context.Context, client, miner *sonic.Client, wallet string) {
+	fee, err := client.CommissionBasisPoints(ctx)
+	require.NoError(t, err)
+	require.Equal(t, int64(3500), fee.Int64())
+	spec := sonic.JobSpec{Run: [32]byte{5}, Task: [32]byte{6}, Recipe: [32]byte{7}, Policy: [32]byte{8}, Attempt: 1, Timeout: 300, ExpiresAt: uint64(time.Now().Unix()) + 3600, Matches: 1, MaximumMiners: 1, Reward: big.NewInt(1000)}
+	raw, _, err := client.OpenJob(ctx, spec)
+	require.NoError(t, err)
+	id := common.HexToHash(raw)
+	_, err = miner.Claim(ctx, id)
+	require.NoError(t, err)
+	_, err = client.Confirm(ctx, id, wallet)
+	require.NoError(t, err)
+	active, err := client.ActiveMiners(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, []string{common.HexToAddress(wallet).Hex()}, active)
+	disclosable, err := miner.IsDisclosable(ctx, id)
+	require.NoError(t, err)
+	require.False(t, disclosable)
+	_, err = miner.ReportFailure(ctx, id, [32]byte{9})
+	require.NoError(t, err)
+	_, err = client.WithdrawFunding(ctx, id)
+	require.Error(t, err, "a failed miner holds its slot until excused")
+	_, err = client.ExcuseFailure(ctx, id, wallet)
+	require.NoError(t, err)
+	deposit, err := client.Contribution(ctx, id)
+	require.NoError(t, err)
+	require.Equal(t, int64(1000), deposit.Int64())
+	_, err = client.WithdrawFunding(ctx, id)
+	require.NoError(t, err)
+	deposit, err = client.Contribution(ctx, id)
+	require.NoError(t, err)
+	require.Zero(t, deposit.Sign())
+	history, err := miner.Account(ctx, "")
+	require.NoError(t, err)
+	require.Equal(t, uint8(1), history.MinerScore, "an excused failure costs no points")
 }
