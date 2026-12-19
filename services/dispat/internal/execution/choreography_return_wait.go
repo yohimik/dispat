@@ -25,7 +25,16 @@ const (
 	// trip, before it treats the request as lost.
 	returnEventWaitAnswerMargin         = 2 * time.Second
 	returnEventWaitNoMilliseconds int64 = 0
+	// returnEventWaitPreparationHold bounds how long a feed read waits for
+	// the preparation of a task that an event after its cursor made ready.
+	returnEventWaitPreparationHold = 150 * time.Millisecond
 )
+
+// choreographyPreparationDuex is a broker that prepares ready tasks ahead
+// and can tell whether it is about to sign a preparation.
+type choreographyPreparationDuex interface {
+	IsPreparationDueAfter(ctx context.Context, sequence uint64) bool
+}
 
 // ErrChoreographyEventWaitUnsupported is a first node that does not serve
 // held event requests; the node polls the feed instead.
@@ -51,6 +60,9 @@ func (h *choreographyReturnHandler) eventsWait(w http.ResponseWriter, r *http.Re
 		return
 	}
 	err := h.awaitFeedPast(r.Context(), request.Cursor, wait)
+	if err == nil {
+		h.awaitPreparation(r.Context(), request.Cursor)
+	}
 	h.held.release(request.Node)
 	if err != nil {
 		http.Error(w, returnEventFeedUnavailableMessage, http.StatusServiceUnavailable)
@@ -94,6 +106,37 @@ func (h *choreographyReturnHandler) awaitFeedPast(ctx context.Context, cursor Ch
 			return nil
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+	}
+}
+
+// awaitPreparation holds a feed read, for at most
+// returnEventWaitPreparationHold, while the first node prepares a task that
+// an event after the read's cursor made ready. The node would otherwise
+// propose that task before its preparation event and be refused as stale
+// (§28.3); answered with the preparation, its first proposal can be
+// accepted. A broker that prepares nothing ahead is answered at once.
+func (h *choreographyReturnHandler) awaitPreparation(ctx context.Context, cursor ChoreographyEventCursor) {
+	preparer, isPreparer := h.opts.Broker.(choreographyPreparationDuex)
+	notifier, isNotifier := h.opts.Broker.(choreographyEventNotifierx)
+	if !isPreparer || !isNotifier {
+		return
+	}
+	hold := time.NewTimer(returnEventWaitPreparationHold)
+	defer hold.Stop()
+	for {
+		appended := notifier.EventAppended()
+		if appended == nil || !preparer.IsPreparationDueAfter(ctx, cursor.Sequence) {
+			return
+		}
+		select {
+		case <-appended:
+		case <-hold.C:
+			return
+		case <-h.opts.Stopping:
+			return
+		case <-ctx.Done():
+			return
 		}
 	}
 }

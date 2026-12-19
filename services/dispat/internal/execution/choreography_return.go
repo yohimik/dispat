@@ -228,6 +228,7 @@ func (h *choreographyReturnHandler) events(w http.ResponseWriter, r *http.Reques
 		http.Error(w, returnEventCursorInvalidMessage, http.StatusBadRequest)
 		return
 	}
+	h.awaitPreparation(r.Context(), request.Cursor)
 	h.writeEventPage(w, r, request)
 }
 

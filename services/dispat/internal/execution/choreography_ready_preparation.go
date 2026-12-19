@@ -44,14 +44,17 @@ const (
 	choreographyPreparationNoBlockers     = 0
 	choreographyPreparationNoEntries      = 0
 	choreographyPreparationFirstCandidate = 0
-	choreographyPreparationLogTaskField   = "task"
-	choreographyPreparationLogTasksField  = "tasks"
-	choreographyPreparationLogHeldField   = "heldByWriters"
-	choreographyPreparationLogWriterField = "writers"
-	choreographyPreparedAheadMessage      = "a ready task's inputs were prepared before its first proposal"
-	choreographyPreparationFailedMessage  = "a ready task's inputs could not be prepared ahead; its first proposal prepares them"
-	choreographyPreparationStartedMessage = "the first node prepares ready tasks ahead once no native writer can still write what they read"
-	choreographyPreparationFeedMessage    = "the ledger feed could not be read; every task's preparation state is evaluated again"
+	// choreographyPreparationBeforeEvents is the sequence a candidate found
+	// outside the application of one event is recorded at.
+	choreographyPreparationBeforeEvents   uint64 = 0
+	choreographyPreparationLogTaskField          = "task"
+	choreographyPreparationLogTasksField         = "tasks"
+	choreographyPreparationLogHeldField          = "heldByWriters"
+	choreographyPreparationLogWriterField        = "writers"
+	choreographyPreparedAheadMessage             = "a ready task's inputs were prepared before its first proposal"
+	choreographyPreparationFailedMessage         = "a ready task's inputs could not be prepared ahead; its first proposal prepares them"
+	choreographyPreparationStartedMessage        = "the first node prepares ready tasks ahead once no native writer can still write what they read"
+	choreographyPreparationFeedMessage           = "the ledger feed could not be read; every task's preparation state is evaluated again"
 )
 
 // choreographyReadyPreparation is the preparer's own state. The broker mutex
@@ -85,6 +88,12 @@ type choreographyReadyPreparation struct {
 	// cannot be read it evaluates every task again and starts over.
 	cursor        ChoreographyEventCursor
 	isCursorKnown bool
+	// applyingSequence is the sequence of the event being applied, and
+	// candidateSince, by position, the sequence of the event that made each
+	// candidate one; a candidate found by a full evaluation counts as one
+	// since before every event.
+	applyingSequence uint64
+	candidateSince   map[int]uint64
 	// evaluations counts how often a task's preparation state was evaluated
 	// and writerChecks how often a writer's end was applied to a task it held
 	// back: the work the passes do (BenchmarkReadyPreparationPasses).
@@ -123,7 +132,8 @@ func newChoreographyReadyPreparation(tasks map[string]*indexedChoreographyTask,
 	preparation := &choreographyReadyPreparation{position: make(map[string]int),
 		packageTasks: make(map[string][]string), prepared: make(map[string]bool),
 		blockers: make(map[string]int), blocks: make(map[string][]string),
-		isWriterEnded: make(map[string]bool), writers: make(map[string]bool), isDeclined: make(map[string]int)}
+		isWriterEnded: make(map[string]bool), writers: make(map[string]bool), isDeclined: make(map[string]int),
+		candidateSince: make(map[int]uint64)}
 	for name, task := range tasks {
 		if task.spec.Virtual {
 			continue
@@ -294,8 +304,10 @@ func (b *FirstNodeBroker) applyPreparationEventsLocked(ctx context.Context) {
 			return
 		}
 		for _, event := range page.Events {
+			preparation.applyingSequence = event.Sequence
 			b.touchPreparationEventLocked(event)
 		}
+		preparation.applyingSequence = choreographyPreparationBeforeEvents
 		preparation.cursor = page.Cursor
 		if !page.More {
 			return
@@ -390,10 +402,12 @@ func (p *choreographyReadyPreparation) setCandidate(position int, isCandidate bo
 	index, found := slices.BinarySearch(p.candidates, position)
 	if isCandidate && !found {
 		p.candidates = slices.Insert(p.candidates, index, position)
+		p.candidateSince[position] = p.applyingSequence
 		return
 	}
 	if !isCandidate && found {
 		p.candidates = slices.Delete(p.candidates, index, index+1)
+		delete(p.candidateSince, position)
 	}
 }
 
@@ -430,6 +444,27 @@ func (b *FirstNodeBroker) nextPreparationCandidateLocked(ctx context.Context) (s
 		return name, len(preparation.prepared) < b.preparationLimitLocked(task.spec.Budget)
 	}
 	return choreographyBrokerAbsentState, false
+}
+
+// IsPreparationDueAfter reports whether the preparer is about to sign, or is
+// signing, the preparation of a task that an event after the sequence made
+// ready. A node that reads the feed in between proposes that task before its
+// preparation and is refused as stale (§28.3), so a held event request waits
+// for the preparation (see awaitFeedPast).
+func (b *FirstNodeBroker) IsPreparationDueAfter(ctx context.Context, sequence uint64) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.preparation == nil {
+		return false
+	}
+	name, ok := b.nextPreparationAfterEventsLocked(ctx)
+	if !ok {
+		return false
+	}
+	return b.preparation.candidateSince[b.preparation.position[name]] > sequence
 }
 
 // preparationLimitLocked is how many ready tasks may be prepared and

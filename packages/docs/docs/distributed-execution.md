@@ -485,7 +485,9 @@ write as a changed input and withholds the package with `E227`. Keep these comma
 A node proposes prepared tasks first and, among equally ready tasks, the one with the most tasks waiting behind it
 in the graph, such as the build of the package whose publication a repository records first. A task proposed before
 it is prepared, or while such a step can still change what it reads, is prepared when first proposed: the
-orchestrator refuses that first proposal, and the node proposes again.
+orchestrator refuses that first proposal, and the node proposes again. When an event makes a task ready that the
+orchestrator is about to prepare, it holds a node's feed read for up to 150 milliseconds until the preparation event
+is signed, so the node reads both together and its first proposal of that task is accepted.
 
 ### Input identity in interpretation
 
