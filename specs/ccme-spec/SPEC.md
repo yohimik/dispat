@@ -1905,6 +1905,38 @@ Because `target` is recomputed from the stable baseline on every run, a breaking
 moves the whole train, and the counter resets rather than continuing under a version that no longer describes the
 content.
 
+**A train with no stable baseline.** Where `P` has never been released stable, `S` is the virtual `0.0.0`, and §12.5
+makes `applyBump(S, E)` return `initialVersion` whatever `E` is, so the train's first prerelease takes `initialVersion`
+even for a breaking unit in its window. A breaking unit that arrives **after** that first prerelease, a unit of `W(P)`
+outside the reach of the train's earliest prerelease tag, still moves the whole train:
+
+```
+if S is virtual:
+    target = initialVersion                                    # §12.5, first cut included
+    if some breaking unit of W(P) is outside reach(first prerelease tag of P's train):
+        target = applyBump(initialVersion, major)              # remapped by §12.6: with preserveMajorZero the
+                                                               # next minor (0.1.0 -> 0.2.0), without it 1.0.0
+```
+
+The counter then resets, as for any target that moves. A further breaking unit leaves the moved target where it is
+and the counter continues, exactly as on a train already heading to the next major of a stable baseline. The target
+is a function of the window and the tags, so it converges: once a prerelease at the moved target is cut, the next run
+continues it.
+
+**The rule, stated exactly.** A breaking unit that arrives on a prerelease train moves the train's target with its
+counter reset: to the next major of the stable baseline, to the next minor at major zero under `preserveMajorZero`
+(§12.6), or, with no stable baseline, as above; and every member of a group engaged with it moves too (§13.9a,
+#155). It moves nothing only where:
+
+1. the train already stands at the target the unit implies, a train heading to the next major or already moved once,
+   and its counter continues;
+2. a `cancel` discarded the unit before any prerelease carried it (§10.3, #52a);
+3. the package is not one the unit reaches: another package on the same channel moves only by its own units and the
+   propagation of §9 (Appendix D.4);
+4. the package does not take the version: a held member (§13.6a), a sparse-mode member without a cause of its own
+   (§13.9a), or a package whose next version an exact `Release-As` fixes, which publishes that version or, where it is
+   not above the baseline, fails with `E195` (§11.5).
+
 For a member of a shared-version group, `target` is additionally raised to the core of the group's line where it falls
 below it, because the member's own window need not carry the work that put the group there (§13.9a).
 
@@ -2087,6 +2119,10 @@ A package with no reachable tag has no baseline. Its first computed version is `
 **regardless of the pending bump**: a breaking change in a never-published package does not produce `1.0.0`.
 
 To publish `1.0.0`, use `Release-As: 1.0.0` or set `initialVersion: 1.0.0`.
+
+This governs the first computed version, the first prerelease of a train included. A breaking unit that arrives on a
+train after its first prerelease moves that train (§11.4): the rule that a never-published package does not reach
+`1.0.0` by accumulation does not keep a train in place against new breaking work.
 
 ### 12.6 Major zero
 
@@ -2829,12 +2865,15 @@ For each `P` with `effective(P) != none`, or with `channel(P)` differing from it
 if exact Release-As present:              next = that version           # must exceed baseline
 else if channel(P) == 'stable':
         if channelOf(baseline(P)) != 'stable':                          # graduation, §11.5:
-                next = applyBump(S, E)                                  #   E over the train window W(P)
+                next = applyBump(S, E)                                  #   E over the train window W(P);
+                                                                        #   with S virtual, §11.4's target
         else:   next = applyBump(stableBaseline(P), effective(P))       # §12.5, §12.6
 else:   next = prerelease per §11.4                                     # incl. channel-entry patch
 ```
 
-`applyBump` on a virtual `0.0.0` baseline (no stable tag ever) returns `initialVersion`.
+`applyBump` on a virtual `0.0.0` baseline (no stable tag ever) returns `initialVersion`, except on a train whose
+target a breaking unit arriving after its first prerelease has moved (§11.4); the graduation of such a train publishes
+that target.
 
 A package whose only reason for release is `channel(P) != channelOf(baseline(P))` is a **channel-only release**. It is a
 release like any other (versioned, tagged, manifest written, artefact published) and it MUST be reported as `W202`,
@@ -2885,6 +2924,12 @@ which is the only reason a train belongs to a group rather than to the member th
 **Engagement.** A group **engages** when a part of the version it shares moves, and when it does it versions its
 members as one: the whole group goes through §13.9 as a single virtual package whose baselines, bumps, new work and
 channel proposals are those of its members. When it does not engage, every member is versioned by §13.9 on its own.
+
+A breaking unit of a member that arrives while the group's members are on a prerelease train engages the group as a
+move of its shared prefix does, also where §12.6 remaps it below that prefix (a depth-1 group at major zero under
+`preserveMajorZero`, whose `major` becomes `minor`): the group is versioned as one, and every member takes the
+breaking member's moved target with its counter reset, under every combination of the axes (#155). Without this a
+member would leave the train alone while the others stayed on it, which is not the train moving.
 
 | Event                                                       | `counter` fixed, `channels` fixed | `counter` independent, `channels` fixed | both independent      |
 |--------------------------------------------------------------|-------------------------------------|-------------------------------------------|-------------------------|
@@ -6772,7 +6817,7 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 60w | Graduating a consumer whose provider stays on `beta`                   | Permitted and reported: the stable consumer's range admits a prerelease, `W203` (§9.4). Graduate the provider too.                                        |
 | 61  | Graduation with no pending bumps                                       | Publishes the accumulated `target`. A `target` equal to the baseline's core is the ordinary case; one lower than it is `E185`, after the channel-entry patch where the window carries no bump at all (§11.5). |
 | 62  | Graduating a package already stable                                    | `W185` no-op, or an ordinary release if bumps are pending.                                                                                                |
-| 63  | Prerelease with no stable baseline ever                                | Virtual stable baseline `0.0.0` → `target` is `initialVersion`; e.g. `0.1.0-beta.0`.                                                                      |
+| 63  | Prerelease with no stable baseline ever                                | Virtual stable baseline `0.0.0` → `target` is `initialVersion`; e.g. `0.1.0-beta.0`. A breaking unit after the first prerelease moves it (#156).                                                                     |
 | 63a | Channel-only entry from a clean stable baseline `1.2.0`                | `1.2.1-beta.0`; the channel-entry patch, `W204` (§11.4). Without it the computed `1.2.0-beta.0` would rank **below** the baseline.                       |
 | 63b | Channel-only entry where the window already carries a bump             | Ordinary §11.4; no channel-entry patch and no `W204`, because the computed version already exceeds the baseline.                                          |
 | 63c | Channel-only entry that is still not greater after the patch           | `E195`. The patch is one step and never loops, so a hand-edited baseline ahead of the stable line still fails loudly (vectors 46–47).                     |
@@ -6904,6 +6949,8 @@ Every row assumes an engine that offers groups (§13.9a). `d` is the group's sha
 | 152 | A sharing axis declared for packages that share no version prefix          | A configuration error: there is nothing for the axis to be an axis of.                                                                                                       |
 | 153 | A quiet group whose members all hold the shared prefix                     | Nothing releases where every member is aligned. Under `counter: independent` a member behind the group's counter is aligned and is not caught up; under `counter: fixed` it is a laggard and rides to the line (vector 153). |
 | 154 | A member on `stable` releases work of its own while the line is a prerelease | It joins the shared prefix on the line's channel at its own counter. The floor is withheld from it (it must not publish that core as `stable`) and staying below the prefix is excused by no axis (§13.9a). |
+| 155 | A depth-1 group at major zero under `preserveMajorZero`, all members on `0.3.1-rc.2` from a stable `0.3.0`; a breaking unit of one member | The group engages (§13.9a): every member goes to `0.4.0-rc.0`, under every combination of the axes. Without `preserveMajorZero` every member goes to `1.0.0-rc.0`. |
+| 156 | A package never released stable on `0.1.0-rc.2`; a breaking unit arrives after `rc.0` was cut | The train moves (§11.4): `0.2.0-rc.0` under `preserveMajorZero`, `1.0.0-rc.0` without it. A second breaking unit then continues it (`0.2.0-rc.1`). A breaking unit already in the window of the first cut moves nothing (#63, #75). |
 
 ---
 

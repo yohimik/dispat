@@ -1815,3 +1815,28 @@ specification, because that mechanism is still changing. The planning envelope o
 every command-bearing part of a frame, a host or an image by digest, a mutable tag resolved once by the orchestrator,
 and makes it part of the frame's identity, as the assignment frame already carries it. Vectors 57 and 58 cover the
 refusals.
+
+## 2026-12-19: A breaking change moves every prerelease train, also at major zero and with no stable release
+
+The owner's rule is that a breaking change arriving mid prerelease train moves the whole train. Checkers A and C found
+two places where the text did not. A package never released stable has the virtual baseline `0.0.0`, and sections
+12.5 and 13.9 gave it the target `initialVersion` whatever its bump, so `0.1.0-rc.2` plus a breaking unit gave
+`0.1.0-rc.3`. And a depth-1 version group at major zero under `preserveMajorZero` remaps `major` to `minor`, which moves
+no part of its shared prefix, so the group did not engage: the breaking member went to `0.4.0-rc.0` alone. Section 11.4
+now keeps `initialVersion` for the first prerelease, a breaking unit in the first window included (#63, #75), and moves
+the train once a breaking unit arrives after that first prerelease: to `applyBump(initialVersion, major)` under section
+12.6, the next minor with `preserveMajorZero` and `1.0.0` without it, counter reset; a further breaking unit continues
+that train. Section 13.9a engages a group whose members are on a prerelease train when a member's breaking unit
+arrives, also where section 12.6 remaps it below the shared prefix, so every member moves (#155, #156). Section 11.4
+now also lists exactly where a breaking unit moves nothing: a train already at the target it implies, a unit a cancel
+discarded before any prerelease carried it, a package the unit does not reach, and a package that does not take the
+version (a held or sparse member, an exact `Release-As`).
+
+The engine applies neither `initialVersion` nor `preserveMajorZero`, a listed deviation: its first version comes from
+`0.0.0` by ordinary bumps. For a breaking unit arriving mid-train it moves a never-released package to `1.0.0` and a
+depth-1 group at major zero with every member to `1.0.0`, which is what the text now says for an implementation
+without `preserveMajorZero`; tests pin both. On the repository's `rc` branch `contracts/sonic` carries a genuine
+breaking unit after `0.1.0-rc.0` and plans `1.0.0-rc.0`; with `preserveMajorZero` the text would give `0.2.0-rc.0`.
+The WolframScript block gained the case of a package never released stable, over every train of up to four events,
+both ways, against the earlier text, a first cut that moves and a target moved by every breaking unit, and the depth-1
+group, against members versioned alone. The constant conjunct of the earlier major-zero check is gone.

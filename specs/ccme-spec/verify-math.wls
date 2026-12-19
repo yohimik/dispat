@@ -1597,12 +1597,7 @@ requireTrue["prerelease trains: a target taken from the baseline, a counter carr
    over every history of up to four events (so a tag never revives a
    cancelled unit); a unit cancelled before rc.0 was cut leaves the next run
    at rc.1 (#52a); a unit cut into rc.0 before a cancel still counts (#52);
-   and a breaking unit after the tag moves the train. Then the reading of
-   sections 12.5 and 12.6 for major zero, which the engine does not follow
-   (a listed deviation): with preserveMajorZero a breaking change mid-train
-   on 0.3.1-rc.2 from a stable 0.3.0 moves the train to 0.4.0-rc.0, and a
-   package with no stable release has target initialVersion 0.1.0 whatever
-   its bump, so its train does not move. *)
+   and a breaking unit after the tag moves the train. *)
 prereleaseUnit = "unit";
 prereleaseCancel = "cancel";
 prereleaseTag = "tag";
@@ -1639,16 +1634,80 @@ requireTrue["prerelease trains and cancel: cutting a prerelease never revives a 
   prereleaseCancelHolds[prereleaseSpec]];
 requireTrue["prerelease trains and cancel: a cancel that lapses once a later tag contains its unit breaks the check",
   !prereleaseCancelHolds[prereleaseCancelLapses]];
+(* SPEC.md sections 11.4, 12.5, 12.6 and 13.9a at major zero, where the
+   owner's rule that a breaking change arriving mid prerelease train moves
+   the whole train needs its own text. A package never released stable: a
+   history of {prereleaseUnit, bump} and {prereleaseTag} from no tag at
+   all; the target is initialVersion 0.1.0 until a breaking unit arrives
+   after the first tag, and then applyBump(0.1.0, major) remapped by
+   section 12.6: 0.2.0 under preserveMajorZero, 1.0.0 without it (the
+   engine's case). The checks, both ways: a breaking unit in the first
+   cut's window leaves 0.1.0 (#63, #75); one arriving after any train of
+   up to four events without one moves the next version to the moved
+   target at counter 0, above the baseline; a further breaking unit then
+   continues that train (#156). Falsifications: prereleaseInitialAlways,
+   the earlier text (target initialVersion whatever arrives);
+   prereleaseFirstCutMoves, a breaking unit in the first window moving it;
+   prereleaseMoveEachBreak, every breaking unit since the last tag moving
+   the target again. Then a depth-1 group at major zero under
+   preserveMajorZero, every member on 0.3.1-rc.2 from a stable 0.3.0: a
+   breaking unit of any member engages the group and moves every member to
+   0.4.0-rc.0 (#155); prereleaseZeroGroupAlone, the earlier reading where
+   only the breaking member moves, breaks it. *)
+prereleaseInitial = {0, 1, 0};
+prereleaseInitialAlways = "initialAlways";
+prereleaseFirstCutMoves = "firstCutMoves";
+prereleaseMoveEachBreak = "moveEachBreak";
+prereleaseZeroGroupAlone = "zeroGroupAlone";
 prereleaseZeroBump[core_, bump_] := prereleaseApplyBump[core,
   If[core[[1]] == 0, Which[bump === prereleaseMajor, prereleaseMinor, bump === prereleaseMinor, prereleasePatch,
     True, bump], bump]];
-requireTrue["prerelease trains at major zero, as sections 12.5 and 12.6 read: a breaking change moves a 0.y train from a stable baseline, and a package never released stable stays at initialVersion",
-  Module[{s = {0, 3, 0}, baseline = {{0, 3, 1}, prereleaseRc, 2}, initial = {0, 1, 0}},
-    prereleaseZeroBump[s, prereleaseMinor] === baseline[[1]] &&
-      If[prereleaseZeroBump[s, prereleaseMajor] === baseline[[1]], {baseline[[1]], prereleaseRc, baseline[[3]] + 1},
-        {prereleaseZeroBump[s, prereleaseMajor], prereleaseRc, 0}] === {{0, 4, 0}, prereleaseRc, 0} &&
-      Module[{target = initial, train = {initial, prereleaseRc, 0}},
-        {target, prereleaseRc, If[train[[1]] === target, train[[3]] + 1, 0]} === {{0, 1, 0}, prereleaseRc, 1}]]];
+prereleaseMovedInitial[preserve_] := If[preserve, prereleaseZeroBump[prereleaseInitial, prereleaseMajor],
+  prereleaseApplyBump[prereleaseInitial, prereleaseMajor]];
+prereleaseUnstableTarget[history_, preserve_, rule_] := Module[
+  {tags = Select[Range[Length[history]], history[[#, 1]] === prereleaseTag &],
+    breaks = Select[Range[Length[history]], history[[#]] === {prereleaseUnit, prereleaseMajor} &]},
+  Which[rule === prereleaseInitialAlways, prereleaseInitial,
+    rule === prereleaseFirstCutMoves, If[breaks === {}, prereleaseInitial, prereleaseMovedInitial[preserve]],
+    tags === {} || !AnyTrue[breaks, # > Min[tags] &], prereleaseInitial,
+    rule === prereleaseMoveEachBreak, prereleaseApplyBump[prereleaseInitial,
+      If[preserve, prereleaseMinor, prereleaseMajor]] + {0, Count[breaks, b_ /; b > Min[tags]] - 1, 0},
+    True, prereleaseMovedInitial[preserve]]];
+prereleaseUnstableNext[history_, preserve_, rule_] := Module[{baseline = {{0, 0, 0}, prereleaseStable, 0}, next},
+  next[prefix_] := Module[{target = prereleaseUnstableTarget[prefix, preserve, rule]},
+    If[baseline[[2]] === prereleaseRc && baseline[[1]] === target, {target, prereleaseRc, baseline[[3]] + 1},
+      {target, prereleaseRc, 0}]];
+  Do[If[history[[index, 1]] === prereleaseTag, baseline = next[Take[history, index]]], {index, Length[history]}];
+  {next[history], baseline}];
+prereleaseUnstableHolds[rule_] := AllTrue[{True, False}, Function[preserve,
+  Module[{moved = {prereleaseMovedInitial[preserve], prereleaseRc, 0}},
+    prereleaseUnstableNext[{{prereleaseUnit, prereleaseMajor}}, preserve, rule][[1]] ===
+        {prereleaseInitial, prereleaseRc, 0} &&
+      AllTrue[Select[Flatten[Table[Tuples[{{prereleaseUnit, prereleasePatch}, {prereleaseUnit, prereleaseMinor},
+          {prereleaseTag}}, n], {n, 1, 4}], 1], MemberQ[#, {prereleaseTag}] &],
+        Function[history, Module[{result = prereleaseUnstableNext[Append[history, {prereleaseUnit, prereleaseMajor}],
+            preserve, rule]},
+          result[[1]] === moved && prereleaseRank[result[[1]]] > prereleaseRank[result[[2]]]]]] &&
+      prereleaseUnstableNext[{{prereleaseUnit, prereleaseMinor}, {prereleaseTag}, {prereleaseUnit, prereleaseMajor},
+          {prereleaseTag}, {prereleaseUnit, prereleaseMajor}}, preserve, rule][[1]] ===
+        {moved[[1]], prereleaseRc, 1}]]];
+requireTrue["prerelease trains never released stable: a breaking unit after the first prerelease moves the train once, to 0.2.0 under preserveMajorZero and to 1.0.0 without it, and one in the first cut does not",
+  prereleaseUnstableHolds[prereleaseSpec]];
+requireTrue["prerelease trains never released stable: the earlier initialVersion-only text, a first cut that moves and a target moved by every breaking unit each break the check",
+  !prereleaseUnstableHolds[prereleaseInitialAlways] && !prereleaseUnstableHolds[prereleaseFirstCutMoves] &&
+    !prereleaseUnstableHolds[prereleaseMoveEachBreak]];
+prereleaseZeroNext[stable_, baseline_, bump_] := Module[{target = prereleaseZeroBump[stable, bump]},
+  If[baseline[[1]] === target, {target, prereleaseRc, baseline[[3]] + 1}, {target, prereleaseRc, 0}]];
+prereleaseZeroGroupHolds[rule_] := Module[{s = {0, 3, 0}, baseline = {{0, 3, 1}, prereleaseRc, 2}},
+  AllTrue[{{prereleaseMajor, prereleaseNone}, {prereleaseNone, prereleaseMajor},
+      {prereleasePatch, prereleaseMajor, prereleaseNone}},
+    Function[bumps, AllTrue[If[rule === prereleaseZeroGroupAlone,
+        Table[prereleaseZeroNext[s, baseline, bump], {bump, bumps}],
+        Table[prereleaseZeroNext[s, baseline, Max[bumps]], {bump, bumps}]],
+      # === {{0, 4, 0}, prereleaseRc, 0} &]]] &&
+    prereleaseZeroNext[s, baseline, prereleasePatch] === {{0, 3, 1}, prereleaseRc, 3}];
+requireTrue["prerelease trains at major zero: a breaking unit of one member of a depth-1 group under preserveMajorZero moves every member to 0.4.0-rc.0, and versioning the members alone breaks the check",
+  prereleaseZeroGroupHolds[prereleaseSpec] && !prereleaseZeroGroupHolds[prereleaseZeroGroupAlone]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)
