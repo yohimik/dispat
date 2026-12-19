@@ -61,6 +61,24 @@ client's own environment, so dispat refuses such a value for a variable the clie
 an entry longer than 128 KiB, and dispat names the variable when it refuses one. An ordinary local
 Docker job can read and write the mounted checkout. Run only trusted scripts against that checkout.
 
+## Limits on a miner's result
+
+A command that a [miner](./mining.md) runs returns its console output and its declared outputs as signed
+result evidence. The first node downloads and decrypts the evidence of every miner that took the task, so
+a result has fixed ceilings. The miner and the first node apply the same values, and no setting changes
+them.
+
+| Limit | Value | When a task exceeds it |
+| --- | --- | --- |
+| Console output, standard output and error together | 128 KiB | The miner stops the container and reports a command failure. |
+| Files under the declared outputs | 1024 | The miner refuses the result as unsafe output. |
+| Bytes under the declared outputs | 8 MiB | The miner refuses the result as unsafe output. |
+
+Keep a miner's console output short, for example with a quiet test reporter, and write detailed logs to a
+file that is not a declared output. Build a large artifact, such as a release binary, in a stage on the
+first node. These ceilings belong to mining. An ordinary Docker command streams its console output and
+keeps its files in the mounted checkout.
+
 ## Selecting the host
 
 Choose the host when a command needs tooling or credentials available only there.
