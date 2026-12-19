@@ -846,3 +846,37 @@ func remoteChoreographyOID(t *testing.T, fixture *mailboxFixture, branch string)
 	require.NoError(t, err)
 	return oid
 }
+
+// TestChoreographyBlockedConsumerCarriesItsProvidersRecordBlockedOutcome: a
+// consumer skipped because its provider published with its required
+// records incomplete is dead with that provider's record-blocked outcome,
+// which the release executor carries over; its blocked terminal is
+// persisted with it, while a package cannot be record-blocked by itself
+// through a blocked terminal.
+func TestChoreographyBlockedConsumerCarriesItsProvidersRecordBlockedOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		blockedBy string
+		isRefused bool
+	}{
+		{name: "blocked by its provider", blockedBy: "provider"},
+		{name: "blocked by itself", blockedBy: "app", isRefused: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, persist, binding, spec := newChoreographyLedgerFixture(t)
+			spec.Package = "app"
+			persist.tasks[spec.Task] = spec
+			persist.opts.Tasks = []ChoreographyTaskSpec{spec}
+
+			_, err := persist.PersistBlocked(t.Context(), ChoreographyBlockedOutcome{ChoreographyRunBinding: binding,
+				Task: spec.Task, Attempt: 1, ExpectedOID: spec.ReservationOID, Package: spec.Package,
+				BlockedBy: tc.blockedBy, PackageOutcome: choreographyGitOutcomeRecordBlocked})
+
+			if tc.isRefused {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}

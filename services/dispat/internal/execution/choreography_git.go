@@ -1294,7 +1294,11 @@ func (g *GitChoreographyPersist) PersistBlocked(ctx context.Context,
 	if !found {
 		spec, found = g.localTasks[outcome.Task]
 	}
-	providerFailure := outcome.PackageOutcome == choreographyGitOutcomeFailed && outcome.BlockedBy != outcome.Package
+	// A consumer blocked by a provider is dead with that provider's outcome
+	// where the provider published but its required records failed: the
+	// release executor carries record-blocked over to the consumer it skips.
+	providerFailure := (outcome.PackageOutcome == choreographyGitOutcomeFailed ||
+		outcome.PackageOutcome == choreographyGitOutcomeRecordBlocked) && outcome.BlockedBy != outcome.Package
 	localFailure := (outcome.PackageOutcome == choreographyGitOutcomeFailed || outcome.PackageOutcome == choreographyGitAbsentState) &&
 		outcome.BlockedBy == outcome.Package &&
 		!spec.LocalAuthority && outcome.ExpectedOID == spec.ReservationOID &&
