@@ -82,6 +82,18 @@ type outcome struct {
 	Digest [32]byte `json:",omitempty"`
 }
 
+// failureEvidence binds a failure report to the run that produced it: the
+// signed offer and the console log the miner sealed for the client. The
+// success digest of a failure, with no artifacts, is the same for every run.
+func (o outcome) failureEvidence(work Work) ([32]byte, error) {
+	value, err := json.Marshal(struct {
+		Work    Work
+		Success bool
+		Log     string
+	}{work, false, o.Log})
+	return sha256.Sum256(value), err
+}
+
 // claim strips the artifacts from a Sonic result and states its digest instead.
 func (o outcome) claim(digest [32]byte) outcome {
 	return outcome{Offer: o.Offer, Approval: o.Approval, Success: o.Success, Log: o.Log, Digest: digest}

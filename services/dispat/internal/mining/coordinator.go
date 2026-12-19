@@ -27,8 +27,9 @@ var (
 
 const (
 	// A miner publishes its outcome right after the commit transaction; allow for Git propagation.
-	outcomeGrace   = 2 * time.Minute
-	verifiedSuffix = "/verified"
+	outcomeGrace           = 2 * time.Minute
+	verifiedSuffix         = "/verified"
+	unverifiedFailureError = "miner failure claim does not carry the evidence of the run it sealed"
 	// Paid miners release their artifacts after settlement; wait this long for the first good delivery.
 	deliveryTimeout        = 10 * time.Minute
 	undeliveredResultError = "no paid miner delivered artifacts that match the accepted digest"
@@ -389,9 +390,14 @@ func (r *round) excuse(ctx context.Context, a assignment, result outcome) error 
 	if r.chain == nil {
 		return errSettledFailure
 	}
-	evidence, err := result.digest(r.job)
+	// Excuse only evidence this node has verified: the claim's evidence is the hash of the run it sealed,
+	// and ExcuseFailure checks that the same hash is the one reported on chain.
+	evidence, err := result.failureEvidence(r.job)
 	if err != nil {
 		return err
+	}
+	if result.Digest != evidence {
+		return errors.Join(errSettledFailure, errors.New(unverifiedFailureError))
 	}
 	if err := r.chain.ExcuseFailure(ctx, r.job.JobID, a.wallet, evidence); err != nil {
 		return errors.Join(errSettledFailure, err)

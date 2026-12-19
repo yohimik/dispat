@@ -102,9 +102,24 @@ func TestReportedFailureIsExcusedWithItsSignedEvidence(t *testing.T) {
 	ctx := t.Context()
 	a := assignment{key: peer.identity(), oid: nonce(), wallet: "0xfailed", deadline: time.Now().Add(time.Minute)}
 	failed := outcome{Offer: r.advert, Approval: a.oid, Success: false, Log: "exit 1"}
-	evidence, err := failed.digest(r.job)
+	evidence, err := failed.failureEvidence(r.job)
 	require.NoError(t, err)
-	cipher, err := failed.claim(evidence).seal(r.job.Recipient)
+	constant, err := failed.digest(r.job)
+	require.NoError(t, err)
+	other, err := outcome{Log: "another run"}.failureEvidence(r.job)
+	require.NoError(t, err)
+	require.NotEqual(t, constant, evidence, "failure evidence depends on the run, not only on the offer")
+	require.NotEqual(t, other, evidence)
+	// A claim whose evidence is not the hash of the run it sealed is never excused.
+	forged := a
+	forged.oid, forged.wallet = nonce(), "0xforged"
+	cipher, err := outcome{Offer: r.advert, Approval: forged.oid, Log: "exit 1"}.claim(constant).seal(r.job.Recipient)
+	require.NoError(t, err)
+	_, err = peer.publish(ctx, peer.result, r.job.ID+claimInfix+forged.oid, cipher)
+	require.NoError(t, err)
+	require.ErrorContains(t, r.receive(ctx, &forged), unverifiedFailureError)
+	require.Empty(t, chain.excused)
+	cipher, err = failed.claim(evidence).seal(r.job.Recipient)
 	require.NoError(t, err)
 	_, err = peer.publish(ctx, peer.result, r.job.ID+claimInfix+a.oid, cipher)
 	require.NoError(t, err)

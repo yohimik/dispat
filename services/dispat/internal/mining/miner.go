@@ -408,6 +408,9 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		return err
 	}
 	hash, err := result.digest(job)
+	if !result.Success {
+		hash, err = result.failureEvidence(job)
+	}
 	if err != nil {
 		return err
 	}
