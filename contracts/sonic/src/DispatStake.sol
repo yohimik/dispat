@@ -10,6 +10,13 @@ contract DispatStake {
     /// @dev Longer than the longest bonded path: 7 d lifetime + 3 d challenge window + two jury rounds of at most
     /// 3 seedings x (1 h claims + 1 d commit + 1 h reveal) + the appeal window.
     uint64 public constant UNBONDING_SECONDS = 21 days;
+    /// @dev The longest bonded job, from creation to resolution: 7 d lifetime + 3 d challenge window + two jury rounds
+    /// of (1 h claims + 25 h commit + 1 h reveal), with an hour for seeding each + 1 d appeal window.
+    uint64 private constant LONGEST_BONDED_SECONDS =
+        7 days + 3 days + 2 * (1 hours + 25 hours + 1 hours + 1 hours) + 1 days;
+    /// @dev Fails to compile unless stake leaving the juror pool stays in the vault until every job it could judge
+    /// has ended: a bond counted at a job's creation is slashable until that job resolves.
+    uint64 private constant UNBONDING_MARGIN = UNBONDING_SECONDS - LONGEST_BONDED_SECONDS;
     /// @dev The smallest seat lock: 11 juror fees of the 0.1 S fee floor.
     uint256 public constant MINIMUM_JUROR_BOND = 1.1 ether;
     address private constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;

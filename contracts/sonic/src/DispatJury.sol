@@ -8,13 +8,13 @@ interface JobPartiesx {
 }
 
 /// @notice Juries for the bonded open market, seated by stake tickets. A juror's bond as it stood before the block
-/// a round opened in buys one ticket per seat lock; ticket i's key is keccak(seed, job, round, juror, i), where the
-/// seed is the hash of a block mined after the round opened. Keys under a threshold win, and the jury is the
-/// lowest winning keys its owners claim; a winning ticket left unclaimed is an absence anyone can report. So once
-/// the seed exists no action changes the jury except a juror withholding its own seat, which costs an absence fee
-/// and never seats anyone else's chosen juror. A wallet may hold several seats, each with its own lock, so seats
-/// follow stake however it is split. A round rules for a digest only with a strict majority of seats; otherwise
-/// it is neutral. One appeal to a larger jury is open to anyone who bonds it; the appeal verdict is final.
+/// the job was created buys one ticket per seat lock; ticket i's key is keccak(seed, job, round, juror, i), where
+/// the seed is the hash of a block mined after the round opened. Jurors claim tickets during a claim window and the
+/// lowest claimed keys sit, so once the seed exists nothing but jurors showing up changes the jury, and a cartel
+/// that stays away only gives its seats to the next claimed keys. A wallet may hold several seats, each with its own
+/// lock, so seats follow stake however it is split. A challenge convicts only on a strict majority of seats for one
+/// digest other than the paid one; every other outcome upholds the paid digest. An escalation rules for a digest on a
+/// strict majority and is otherwise neutral. One appeal to a larger jury is open to anyone who bonds it.
 contract DispatJury {
     uint8 public constant JURY_SIZE = 5;
     uint8 public constant APPEAL_SIZE = 2 * JURY_SIZE + 1;
@@ -24,14 +24,12 @@ contract DispatJury {
     uint64 public constant REVEAL_SECONDS = 1 hours;
     uint64 public constant APPEAL_SECONDS = 1 days;
     uint64 public constant MAXIMUM_VOTING_SECONDS = 1 days + 1 hours;
-    /// @dev A seat locks 11 fees: all of it is lost for upholding a paid digest the final verdict rejects, 3 fees
-    /// for absence or any other vote against the final verdict.
+    /// @dev A seat locks 11 fees: all of it is lost for voting a paid digest the jury convicts, 3 fees for absence or
+    /// any other vote against the final verdict.
     uint256 public constant JUROR_LOCK_MULTIPLE = 11;
     uint256 public constant ABSENCE_MULTIPLE = 3;
-    /// @dev The threshold expects this many winning tickets per seat among the bond outside the job's parties.
-    uint256 public constant TICKETS_PER_SEAT = 4;
     /// @notice The vote of a juror that could fetch no offer hashing to the recipe: it upholds a challenged paid
-    /// digest, since the challenger carries the burden of showing the inputs, and is neutral in an escalation.
+    /// digest, since a challenge convicts only on a majority for another digest, and is neutral in an escalation.
     bytes32 public constant NO_INPUTS = keccak256("dispat.jury.no-inputs");
     uint256 private constant BLOCKHASH_HORIZON = 256;
 
@@ -51,9 +49,6 @@ contract DispatJury {
 
     struct Round {
         bytes32 seed;
-        uint256 threshold;
-        uint256 tickets;
-        uint64 openBlock;
         uint64 drawBlock;
         uint64 claimEnd;
         uint64 commitEnd;
@@ -66,12 +61,14 @@ contract DispatJury {
         Phase phase;
         uint8 round;
         bool hasMajority;
+        bool isUpheld;
         bool isSettled;
         bool firstHasMajority;
+        bool firstIsUpheld;
+        uint64 createdBlock;
         uint64 appealEnd;
         uint64 votingSeconds;
         uint256 fee;
-        uint256 partyBond;
         bytes32 paid;
         bytes32 verdict;
         bytes32 firstVerdict;
@@ -89,8 +86,8 @@ contract DispatJury {
     mapping(bytes32 => Round[2]) private rounds;
     mapping(bytes32 => mapping(uint8 => Seat[])) private seats;
     mapping(bytes32 => mapping(uint8 => mapping(address => Vote))) private votes;
-    /// @dev Tickets claimed or reported, by keccak(job, round, juror, ticket).
-    mapping(bytes32 => bool) private settledTickets;
+    /// @dev Tickets claimed, by keccak(job, round, juror, ticket).
+    mapping(bytes32 => bool) private claimed;
 
     error Unauthorized();
     error NotReady();
@@ -98,11 +95,10 @@ contract DispatJury {
     error InvalidTicket();
 
     event CaseOpened(bytes32 indexed jobId, uint8 round, uint64 drawBlock);
-    event SeedDrawn(bytes32 indexed jobId, uint8 indexed round, bytes32 seed, uint256 threshold, uint64 claimEnd);
+    event SeedDrawn(bytes32 indexed jobId, uint8 indexed round, bytes32 seed, uint64 claimEnd);
     event DrawFailed(bytes32 indexed jobId, uint8 round, uint8 drawsLeft);
     event SeatClaimed(bytes32 indexed jobId, uint8 indexed round, address indexed juror, uint256 ticket);
     event JurorDrawn(bytes32 indexed jobId, uint8 indexed round, address indexed juror);
-    event AbsenceReported(bytes32 indexed jobId, uint8 indexed round, address indexed juror, uint256 ticket);
     event JuryUnseated(bytes32 indexed jobId, uint8 round);
     event VoteCommitted(bytes32 indexed jobId, uint8 indexed round, address indexed juror);
     event VoteRevealed(bytes32 indexed jobId, uint8 indexed round, address indexed juror, bytes32 digest);
@@ -116,24 +112,22 @@ contract DispatJury {
         stake = stakeContract;
     }
 
-    /// @notice Opens a case on a challenged paid digest, or on disagreeing reveals when `paid` is zero. `partyBond`
-    /// is the juror bond of the job's parties, who never sit; it is left out of the ticket count.
-    function open(bytes32 jobId, uint256 fee, uint64 votingSeconds, bytes32 paid, uint256 partyBond) external {
+    /// @notice Opens a case on a challenged paid digest, or on disagreeing reveals when `paid` is zero. Every round
+    /// counts bonds as they stood before `createdBlock`, the block the job was created in, so nobody can bond in
+    /// reaction to a job, a challenge or a ruling.
+    function open(bytes32 jobId, uint256 fee, uint64 votingSeconds, bytes32 paid, uint64 createdBlock) external {
         if (msg.sender != marketplace) revert Unauthorized();
         Case storage c = cases[jobId];
         if (c.phase != Phase.None) revert NotReady();
         c.fee = fee;
         c.paid = paid;
-        c.partyBond = partyBond;
+        c.createdBlock = createdBlock;
         c.votingSeconds = votingSeconds < MAXIMUM_VOTING_SECONDS ? votingSeconds : MAXIMUM_VOTING_SECONDS;
-        startRound(jobId, c, partyBond);
+        startRound(jobId, c);
     }
 
-    function startRound(bytes32 jobId, Case storage c, uint256 excluded) private {
+    function startRound(bytes32 jobId, Case storage c) private {
         Round storage r = rounds[jobId][c.round];
-        uint256 total = stake.totalBonded();
-        r.tickets = total > excluded ? (total - excluded) / seatLock(c) : 0;
-        r.openBlock = uint64(block.number);
         r.drawsLeft = MAXIMUM_DRAWS;
         r.drawBlock = uint64(block.number) + DRAW_DELAY_BLOCKS;
         c.phase = Phase.Seeding;
@@ -141,18 +135,16 @@ contract DispatJury {
     }
 
     /// @notice Anyone records the seed once its block exists and opens the claims. A missed blockhash horizon
-    /// schedules another seed block, at most three per round; the jury stays fixed by the pre-open bonds.
+    /// schedules another seed block, at most three per round.
     function draw(bytes32 jobId) external {
         Case storage c = cases[jobId];
         Round storage r = rounds[jobId][c.round];
         if (c.phase != Phase.Seeding || block.number <= r.drawBlock) revert NotReady();
-        if (block.number - r.drawBlock <= BLOCKHASH_HORIZON && r.tickets != 0) {
+        if (block.number - r.drawBlock <= BLOCKHASH_HORIZON) {
             r.seed = blockhash(r.drawBlock);
-            uint256 wanted = TICKETS_PER_SEAT * size(c);
-            r.threshold = r.tickets <= wanted ? type(uint256).max : type(uint256).max / r.tickets * wanted;
             r.claimEnd = uint64(block.timestamp) + CLAIM_SECONDS;
             c.phase = Phase.Claiming;
-            emit SeedDrawn(jobId, c.round, r.seed, r.threshold, r.claimEnd);
+            emit SeedDrawn(jobId, c.round, r.seed, r.claimEnd);
             return;
         }
         emit DrawFailed(jobId, c.round, r.drawsLeft - 1);
@@ -167,15 +159,24 @@ contract DispatJury {
         return keccak256(abi.encode(rounds[jobId][round].seed, jobId, round, juror, ticket));
     }
 
-    /// @notice A juror claims a winning ticket during the claim window and locks one seat for it. The lowest keys
-    /// sit; a lower claim unseats the highest one and releases its lock.
+    /// @notice A juror claims one of its tickets during the claim window and locks one seat for it. The lowest claimed
+    /// keys sit; a lower claim unseats the highest one and releases its lock.
     function claimSeat(bytes32 jobId, uint256 ticket) external {
         Case storage c = cases[jobId];
         Round storage r = rounds[jobId][c.round];
         if (c.phase != Phase.Claiming || block.timestamp >= r.claimEnd) revert NotReady();
-        bytes32 key = takeTicket(jobId, c, c.round, msg.sender, ticket);
-        Seat[] storage seated = seats[jobId][c.round];
+        if (msg.sender == c.appellant && c.round == 1 || JobPartiesx(marketplace).isParty(jobId, msg.sender)) {
+            revert Unauthorized();
+        }
         uint256 lock = seatLock(c);
+        bytes32 id = keccak256(abi.encode(jobId, c.round, msg.sender, ticket));
+        // Tickets come from the bond before the job existed, and never from more than the juror still bonds.
+        uint256 bond = stake.bondBefore(msg.sender, c.createdBlock);
+        uint256 current = stake.jurorBond(msg.sender);
+        if (ticket >= (current < bond ? current : bond) / lock || claimed[id]) revert InvalidTicket();
+        claimed[id] = true;
+        bytes32 key = ticketKey(jobId, c.round, msg.sender, ticket);
+        Seat[] storage seated = seats[jobId][c.round];
         uint256 count = seated.length;
         if (count == size(c)) {
             Seat memory last = seated[count - 1];
@@ -193,22 +194,6 @@ contract DispatJury {
         emit SeatClaimed(jobId, c.round, msg.sender, ticket);
     }
 
-    /// @dev A ticket wins when its owner may sit, held it before the round opened and its key is under the threshold.
-    function takeTicket(bytes32 jobId, Case storage c, uint8 round, address juror, uint256 ticket)
-        private
-        returns (bytes32 key)
-    {
-        Round storage r = rounds[jobId][round];
-        if (juror == c.appellant && round == 1 || JobPartiesx(marketplace).isParty(jobId, juror)) {
-            revert Unauthorized();
-        }
-        if (ticket >= stake.bondBefore(juror, r.openBlock) / seatLock(c)) revert InvalidTicket();
-        key = ticketKey(jobId, round, juror, ticket);
-        bytes32 id = keccak256(abi.encode(jobId, round, juror, ticket));
-        if (uint256(key) >= r.threshold || settledTickets[id]) revert InvalidTicket();
-        settledTickets[id] = true;
-    }
-
     /// @notice Anyone seats the claimed jury after the claim window. Fewer claims than seats leave the round unseated.
     function seatJury(bytes32 jobId) external {
         Case storage c = cases[jobId];
@@ -222,24 +207,6 @@ contract DispatJury {
         c.phase = Phase.Voting;
         r.commitEnd = r.claimEnd + c.votingSeconds;
         r.revealEnd = r.commitEnd + REVEAL_SECONDS;
-    }
-
-    /// @notice Anyone reports a winning ticket its owner left unclaimed although it would have sat: a key under the
-    /// highest seated key, or under the threshold when the round stayed unseated. The owner pays the absence fee.
-    function reportAbsence(bytes32 jobId, uint8 round, address juror, uint256 ticket) external {
-        Case storage c = cases[jobId];
-        Round storage r = rounds[jobId][round];
-        if (
-            round > c.round || c.isSettled || r.claimEnd == 0 || block.timestamp < r.claimEnd
-                || c.phase == Phase.Claiming && round == c.round
-        ) {
-            revert NotReady();
-        }
-        bytes32 key = takeTicket(jobId, c, round, juror, ticket);
-        Seat[] storage seated = seats[jobId][round];
-        if (!r.isUnseated && seated.length != 0 && key >= seated[seated.length - 1].key) revert InvalidTicket();
-        stake.slashAbsent(juror, ABSENCE_MULTIPLE * c.fee, jobId);
-        emit AbsenceReported(jobId, round, juror, ticket);
     }
 
     function isSeated(bytes32 jobId, uint8 round, address juror) public view returns (bool) {
@@ -284,40 +251,54 @@ contract DispatJury {
         emit VoteRevealed(jobId, c.round, msg.sender, digest);
     }
 
-    /// @notice Anyone rules a round after its reveal window: a strict majority of seats on one digest, otherwise
-    /// neutral. A majority that could fetch no inputs upholds a challenged paid digest and is neutral otherwise.
+    /// @notice Anyone rules a round after its reveal window. A challenge convicts only on a strict majority of seats
+    /// for one digest other than the paid one and NO_INPUTS; otherwise the paid digest is upheld. An escalation rules
+    /// for a digest with a strict majority (NO_INPUTS rules for nothing) and is otherwise neutral.
     function rule(bytes32 jobId) external {
         Case storage c = cases[jobId];
         if (c.phase != Phase.Voting || block.timestamp < rounds[jobId][c.round].revealEnd) revert NotReady();
-        (bool hasMajority, bytes32 digest) = majority(jobId, c.round);
-        if (digest == NO_INPUTS) (hasMajority, digest) = (c.paid != bytes32(0), c.paid);
+        (bool hasMajority, bytes32 digest, bool isUpheld) = tally(jobId, c, c.round);
         emit RoundRuled(jobId, c.round, hasMajority, digest);
+        c.isUpheld = isUpheld;
         if (c.round == 1) return finish(c, hasMajority, digest);
         c.phase = Phase.Ruled;
         c.firstHasMajority = hasMajority;
         c.firstVerdict = digest;
+        c.firstIsUpheld = isUpheld;
         c.hasMajority = hasMajority;
         c.verdict = digest;
         c.appealEnd = uint64(block.timestamp) + APPEAL_SECONDS;
     }
 
-    function majority(bytes32 jobId, uint8 round) private view returns (bool, bytes32) {
+    /// @dev Returns the round's ruling and, for a challenge, whether a strict majority of seats voted to uphold
+    /// (the paid digest or NO_INPUTS).
+    function tally(bytes32 jobId, Case storage c, uint8 round)
+        private
+        view
+        returns (bool hasMajority, bytes32 digest, bool isUpheld)
+    {
         Seat[] storage seated = seats[jobId][round];
+        uint256 upholding;
         for (uint256 i; i < seated.length; ++i) {
-            bytes32 digest = votes[jobId][round][seated[i].juror].digest;
-            if (digest == bytes32(0)) continue;
+            bytes32 vote = votes[jobId][round][seated[i].juror].digest;
+            if (c.paid != bytes32(0) && (vote == c.paid || vote == NO_INPUTS)) ++upholding;
+            if (vote == bytes32(0) || hasMajority) continue;
             uint256 count;
             for (uint256 j; j < seated.length; ++j) {
-                if (votes[jobId][round][seated[j].juror].digest == digest) ++count;
+                if (votes[jobId][round][seated[j].juror].digest == vote) ++count;
             }
-            if (2 * count > seated.length) return (true, digest);
+            if (2 * count > seated.length && vote != NO_INPUTS && vote != c.paid) (hasMajority, digest) = (true, vote);
+            if (2 * count > seated.length && vote == c.paid) (hasMajority, digest) = (true, vote);
         }
-        return (false, bytes32(0));
+        if (c.paid == bytes32(0)) return (hasMajority, digest, false);
+        if (hasMajority && digest != c.paid) return (true, digest, false);
+        return (true, c.paid, 2 * upholding > seated.length);
     }
 
-    /// @notice Anyone except a first-round juror may appeal a first-round ruling, bonding the appeal jury's fees.
-    /// The bond comes back only when the appeal jury rules for a digest the first round did not, or cannot be
-    /// seated; an appeal that ends neutral pays its jurors from the bond.
+    /// @notice Anyone except a first-round juror may appeal a first-round ruling, bonding the appeal jury's fees: the
+    /// challenger an upheld digest, the miners a conviction, anyone a neutral escalation. The bond is repaid first
+    /// from the pot whenever the appeal changes the verdict or cannot be seated; an appeal that changes nothing
+    /// pays its jurors.
     function appeal(bytes32 jobId) external payable {
         Case storage c = cases[jobId];
         if (c.phase != Phase.Ruled || block.timestamp >= c.appealEnd) revert NotReady();
@@ -327,7 +308,7 @@ contract DispatJury {
         c.appealEnd = uint64(block.timestamp);
         stake.fundPot{value: msg.value}(jobId);
         emit Appealed(jobId, msg.sender);
-        startRound(jobId, c, c.partyBond + stake.jurorBond(msg.sender));
+        startRound(jobId, c);
     }
 
     /// @notice Anyone closes a first-round ruling nobody appealed.
@@ -337,8 +318,8 @@ contract DispatJury {
         finish(c, c.firstHasMajority, c.firstVerdict);
     }
 
-    /// @dev An unseated first round leaves a challenged paid digest in force (the bond goes back) and makes an
-    /// escalation neutral; an unseated appeal leaves the first ruling in force and returns the appeal bond.
+    /// @dev An unseated first round upholds a challenged paid digest (the bond goes back) and makes an escalation
+    /// neutral; an unseated appeal leaves the first ruling in force and returns the appeal bond.
     function unseat(bytes32 jobId, Case storage c, Round storage r) private {
         r.isUnseated = true;
         Seat[] storage seated = seats[jobId][c.round];
@@ -347,10 +328,11 @@ contract DispatJury {
             stake.unlockSeat(seated[i].juror, lock);
         }
         delete seats[jobId][c.round];
-        // Winning tickets left unclaimed stay reportable for one more hour before the verdict is final.
-        c.appealEnd = uint64(block.timestamp) + REVEAL_SECONDS;
         emit JuryUnseated(jobId, c.round);
-        if (c.round == 1) return finish(c, c.firstHasMajority, c.firstVerdict);
+        if (c.round == 1) {
+            c.isUpheld = c.firstIsUpheld;
+            return finish(c, c.firstHasMajority, c.firstVerdict);
+        }
         finish(c, c.paid != bytes32(0), c.paid);
     }
 
@@ -360,21 +342,15 @@ contract DispatJury {
         c.verdict = digest;
     }
 
-    /// @notice The final verdict, and whether the first round was never seated (then nobody was judged).
-    /// @notice The final verdict once absences can no longer be reported, and whether the first round was never
-    /// seated (then nobody was judged).
+    /// @notice The final verdict; whether the first round was never seated (then nobody was judged); and, for a
+    /// challenge, whether a strict majority of the deciding round voted to uphold the paid digest.
     function verdict(bytes32 jobId)
         external
         view
-        returns (bool isFinal, bool hasMajority, bytes32 digest, bool isUnseated)
+        returns (bool isFinal, bool hasMajority, bytes32 digest, bool isUnseated, bool isUpheld)
     {
         Case storage c = cases[jobId];
-        return (
-            c.phase == Phase.Final && block.timestamp >= c.appealEnd,
-            c.hasMajority,
-            c.verdict,
-            rounds[jobId][0].isUnseated
-        );
+        return (c.phase == Phase.Final, c.hasMajority, c.verdict, rounds[jobId][0].isUnseated, c.isUpheld);
     }
 
     /// @notice How many seats of a round revealed a vote.
@@ -397,39 +373,43 @@ contract DispatJury {
         return seats[jobId][round];
     }
 
-    /// @notice Pays each seat that revealed the final verdict its fee and settles every other seat's lock: all of
-    /// it for upholding a paid digest the final verdict rejects (by voting it or NO_INPUTS), three fees for absence
-    /// or another vote. Under a neutral final verdict every seat that revealed is paid. Returns whether the
-    /// appellant's bond is owed back and the fees paid.
-    function settleJurors(bytes32 jobId) external returns (bool isAppellantRight, uint256 feesPaid) {
+    /// @notice Repays a right appellant first, then pays each seat coherent with the final verdict its fee and
+    /// charges every other seat: all of its lock for voting a paid digest the jury convicted, three fees for
+    /// absence or any other vote against the verdict. Under a challenge an upheld digest makes the paid digest and
+    /// NO_INPUTS coherent; under a neutral escalation every seat that revealed is. Returns the fees paid.
+    function settleJurors(bytes32 jobId) external returns (uint256 feesPaid) {
         if (msg.sender != marketplace) revert Unauthorized();
         Case storage c = cases[jobId];
         if (c.phase != Phase.Final || c.isSettled) revert NotReady();
         c.isSettled = true;
+        // An appeal ending neutral changed nothing a payout depends on in the appellant's favour: its bond pays jurors.
+        bool isChanged =
+            rounds[jobId][1].isUnseated || c.hasMajority && (!c.firstHasMajority || c.verdict != c.firstVerdict);
+        if (c.appellant != address(0) && isChanged) stake.payPot(jobId, c.appellant, APPEAL_SIZE * c.fee);
         uint256 lock = seatLock(c);
-        bool isPaidRejected = c.hasMajority && c.paid != bytes32(0) && c.verdict != c.paid;
+        bool isConviction = c.paid != bytes32(0) && c.verdict != c.paid;
         for (uint8 round; round <= c.round; ++round) {
             Seat[] storage seated = seats[jobId][round];
             for (uint256 i; i < seated.length; ++i) {
                 address juror = seated[i].juror;
                 bytes32 digest = votes[jobId][round][juror].digest;
-                bool isUpheld = digest == c.paid || digest == NO_INPUTS;
                 bool isCoherent = digest != bytes32(0)
-                    && (!c.hasMajority || digest == c.verdict || digest == NO_INPUTS && c.verdict == c.paid);
+                    && (c.paid == bytes32(0)
+                        && !c.hasMajority
+                        || digest == c.verdict
+                        || digest == NO_INPUTS
+                        && c.paid != bytes32(0)
+                        && !isConviction);
                 if (isCoherent) {
                     stake.unlockSeat(juror, lock);
                     feesPaid += stake.payPot(jobId, juror, c.fee);
                 } else {
-                    stake.slashSeat(juror, lock, isPaidRejected && isUpheld ? lock : ABSENCE_MULTIPLE * c.fee, jobId);
+                    stake.slashSeat(
+                        juror, lock, isConviction && digest == c.paid ? lock : ABSENCE_MULTIPLE * c.fee, jobId
+                    );
                 }
             }
         }
-        isAppellantRight = c.appellant != address(0)
-            && (rounds[jobId][1].isUnseated || c.hasMajority && (!c.firstHasMajority || c.verdict != c.firstVerdict));
-    }
-
-    function appellant(bytes32 jobId) external view returns (address) {
-        return cases[jobId].appellant;
     }
 
     function seatLock(Case storage c) private view returns (uint256) {

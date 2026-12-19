@@ -35,9 +35,9 @@ contract DispatMarketplace is DispatVerification {
     uint256 private constant NET_BPS = 6500;
     uint256 private constant FULL_BPS = 10000;
     uint64 private constant JURY_MARGIN_SECONDS = 1 hours;
-    /// @dev DispatJury.JURY_SIZE and APPEAL_SIZE.
+    /// @dev DispatJury.JURY_SIZE.
     uint256 private constant JURY_SIZE = 5;
-    uint256 private constant APPEAL_SIZE = 11;
+
     /// @dev Below 2 S the fee floor exceeds 5 % of the reward and the losers' stake does not fund the jury.
     uint256 private constant MINIMUM_BONDED_REWARD = 2 ether;
     uint64 private constant MINIMUM_BONDED_DISCLOSURE_SECONDS = 10 minutes;
@@ -69,6 +69,8 @@ contract DispatMarketplace is DispatVerification {
     mapping(bytes32 => mapping(address => uint256)) public locks;
     mapping(bytes32 => uint64) public disclosedAt;
     mapping(bytes32 => address) public challengers;
+    /// @notice The block a job was created in: its juries count juror bonds as they stood before it.
+    mapping(bytes32 => uint64) public createdBlock;
     mapping(bytes32 => Job) private jobs;
     mapping(bytes32 => bytes32) private lastAttempt;
     mapping(bytes32 => bool) private fundingRecorded;
@@ -145,6 +147,7 @@ contract DispatMarketplace is DispatVerification {
         }
         jobId = keccak256(abi.encode(block.chainid, address(this), msg.sender, spec));
         lastAttempt[partition] = jobId;
+        createdBlock[jobId] = uint64(block.number);
         jobs[jobId] = Job(spec, msg.sender, groupId, Status.Open, EMPTY_HASH);
         escrow.open{value: deposit}(jobId, groupId, spec.reward, msg.sender);
         if (deposit == spec.reward) recordFunding(jobId);
@@ -450,13 +453,8 @@ contract DispatMarketplace is DispatVerification {
     function openCase(bytes32 jobId, Job storage job) private {
         job.status = Status.Disputed;
         address challenger = challengers[jobId];
-        uint256 partyBond = stake.jurorBond(job.client) + (challenger != address(0) ? stake.jurorBond(challenger) : 0);
-        address[] storage order = rounds[jobId].commitmentOrder;
-        for (uint256 i; i < order.length; ++i) {
-            partyBond += stake.jurorBond(order[i]);
-        }
         bytes32 paid = challenger != address(0) ? job.result : EMPTY_HASH;
-        jury.open(jobId, jurorFee(jobId), job.spec.timeout + JURY_MARGIN_SECONDS, paid, partyBond);
+        jury.open(jobId, jurorFee(jobId), job.spec.timeout + JURY_MARGIN_SECONDS, paid, createdBlock[jobId]);
         emit JobDisputed(jobId, challenger);
     }
 
@@ -480,7 +478,7 @@ contract DispatMarketplace is DispatVerification {
     function resolve(bytes32 jobId) external {
         Job storage job = jobs[jobId];
         if (job.status != Status.Disputed) revert NotReady();
-        (bool isFinal, bool hasMajority, bytes32 verdict, bool isUnseated) = jury.verdict(jobId);
+        (bool isFinal, bool hasMajority, bytes32 verdict, bool isUnseated, bool isUpheld) = jury.verdict(jobId);
         if (!isFinal) revert NotReady();
         uint256 fee = jurorFee(jobId);
         Settlement.chargeMiners(
@@ -494,17 +492,16 @@ contract DispatMarketplace is DispatVerification {
             fee * jury.revealedSeats(jobId, 0),
             settlement()
         );
-        (bool isAppellantRight, uint256 feesPaid) = jury.settleJurors(jobId);
-        if (isAppellantRight) stake.payPot(jobId, jury.appellant(jobId), APPEAL_SIZE * fee);
+        uint256 feesPaid = jury.settleJurors(jobId);
         address challenger = challengers[jobId];
         uint256 bond = JURY_SIZE * fee;
         if (challenger != address(0)) {
             // Convicted: the bond back, with a bounty of at most the bond unless the challenger funded the job.
-            // Unseated: the whole bond back. Neutral: what the jury's fees left of it.
+            // Unseated: the whole bond back. Upheld by a majority: nothing. Upheld without one: what the fees left.
             bool isSponsor = challenger == job.client || escrow.contributions(jobId, challenger) != 0;
-            if (hasMajority && verdict != job.result) stake.payPot(jobId, challenger, isSponsor ? bond : 2 * bond);
+            if (verdict != job.result) stake.payPot(jobId, challenger, isSponsor ? bond : 2 * bond);
             else if (isUnseated) stake.payPot(jobId, challenger, bond);
-            else if (!hasMajority && bond > feesPaid) stake.payPot(jobId, challenger, bond - feesPaid);
+            else if (!isUpheld && bond > feesPaid) stake.payPot(jobId, challenger, bond - feesPaid);
         }
         address[] memory winners = hasMajority ? matching(rounds[jobId], verdict) : new address[](0);
         if (winners.length != 0) {
