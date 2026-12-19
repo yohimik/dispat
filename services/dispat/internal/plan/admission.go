@@ -62,7 +62,7 @@ type bumpAdmission struct {
 // target's own release is published and beyond any cancel (§10.3).
 func (cp *computation) admitBump(target, commitKey string, sources []string) (bumpAdmission, bool) {
 	isPending := cp.inWindow(target, commitKey)
-	isCarried := isPending && cp.containedInBaseline(target, commitKey)
+	isCarried := isPending && cp.isShippedInBaseline(target, commitKey)
 	if isPending && !isCarried {
 		if cp.cancelledFor(commitKey, target) {
 			return bumpAdmission{}, false

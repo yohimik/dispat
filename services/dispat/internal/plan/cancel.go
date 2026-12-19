@@ -103,10 +103,18 @@ func transposeSets(sets []*commitSet, n int) []uint64 {
 // firstCancel is the first cancel, in cp.cancels order, whose scope holds
 // pkg and whose barrier the commit is an ancestor-or-self of, or nil.
 func (cp *computation) firstCancel(commitKey, pkg string) *cancelRec {
+	return cp.firstCancelWhere(commitKey, pkg, isAnyCancel)
+}
+
+// isAnyCancel accepts every cancel: firstCancel's filter.
+func isAnyCancel(*cancelRec) bool { return true }
+
+// firstCancelWhere is firstCancel restricted to the cancels accept admits.
+func (cp *computation) firstCancelWhere(commitKey, pkg string, accept func(*cancelRec) bool) *cancelRec {
 	index := cp.cancelIndex
 	if index == nil {
 		for _, c := range cp.cancels {
-			if c.scope[pkg] && c.closure(commitKey) {
+			if c.scope[pkg] && c.closure(commitKey) && accept(c) {
 				return c
 			}
 		}
@@ -117,11 +125,66 @@ func (cp *computation) firstCancel(commitKey, pkg string) *cancelRec {
 		return nil
 	}
 	for w, reached := range index.reached[rec.rank*index.words : (rec.rank+1)*index.words] {
-		if hit := reached & naming[w]; hit != 0 {
-			return cp.cancels[w<<6+bits.TrailingZeros64(hit)]
+		for hit := reached & naming[w]; hit != 0; hit &= hit - 1 {
+			if c := cp.cancels[w<<6+bits.TrailingZeros64(hit)]; accept(c) {
+				return c
+			}
 		}
 	}
 	return nil
+}
+
+// isShippedInBaseline reports whether a prerelease of the package's train
+// published the commit's work: the commit is contained in the baseline tag,
+// and some tag of the train contains it without containing a cancel that
+// discards it for the package (§13.4a). A prerelease cut with the unit
+// already cancelled did not ship it, so the cancel keeps its effect for as
+// long as the unit stays in the package's window; one cut before the cancel
+// did, and the cancel cannot retract it (§10.5).
+func (cp *computation) isShippedInBaseline(pkg, commitKey string) bool {
+	if !cp.containedInBaseline(pkg, commitKey) {
+		return false
+	}
+	if len(cp.cancels) == 0 || cp.firstCancel(commitKey, pkg) == nil {
+		return true
+	}
+	for _, tagCommit := range cp.trainTagCommits(pkg) {
+		if !cp.ancestorOrSelf(commitKey, tagCommit) {
+			continue
+		}
+		isInside := func(c *cancelRec) bool { return cp.ancestorOrSelf(c.key, tagCommit) }
+		if cp.firstCancelWhere(commitKey, pkg, isInside) == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// trainTagCommits lists the commits of the package's prerelease tags since
+// its stable baseline, the baseline tag included. Across several histories
+// it is the published boundary alone, the one tag the plan keeps there.
+func (cp *computation) trainTagCommits(pkg string) []string {
+	rel := cp.rel[pkg]
+	if len(cp.histories) > 0 {
+		var out []string
+		for _, boundary := range cp.publishedBoundaries[pkg] {
+			out = append(out, boundary)
+		}
+		return out
+	}
+	if rel == nil || rel.BaselineCommit == "" {
+		return nil
+	}
+	var out []string
+	for _, tag := range cp.tags[pkg] {
+		if tag.Commit == "" || tag.Commit == rel.StableCommit || cp.ancestorOrSelf(tag.Commit, rel.StableCommit) {
+			continue
+		}
+		if cp.ancestorOrSelf(tag.Commit, rel.BaselineCommit) {
+			out = append(out, tag.Commit)
+		}
+	}
+	return out
 }
 
 // ancestorClosure is the set of examined commits that are ancestors-or-self of
@@ -177,12 +240,13 @@ func (cp *computation) barrierAncestors(key string) *commitSet {
 // cancelledFor is cancelledFor(C, X) from §13.4a: C is an ancestor-or-self of
 // some `cancel` commit whose resolved scope contains X.
 //
-// Work the package's baseline tag already contains is beyond cancellation's
+// Work the package's baseline tag already published is beyond cancellation's
 // reach: §10.3 says cancellation never retracts a published tag, and a
 // prerelease tag is a published tag. Without the guard, a cancel landing after
 // beta.0 would discard the train's published units, shrink the effective bump
 // below the baseline's core, and abort the run with E195 — for work that is
-// already public and cannot be unshipped.
+// already public and cannot be unshipped. A unit a cancel inside the tag had
+// already discarded was not published by it, so that cancel still applies.
 func (cp *computation) cancelledFor(commitKey, pkg string) bool {
 	if len(cp.cancels) == 0 {
 		// The common case, asked once per incidence and once per propagation
@@ -190,7 +254,10 @@ func (cp *computation) cancelledFor(commitKey, pkg string) bool {
 		return false
 	}
 	c := cp.firstCancel(commitKey, pkg)
-	if c == nil || cp.containedInBaseline(pkg, commitKey) {
+	if c == nil {
+		return false
+	}
+	if cp.isShippedInBaseline(pkg, commitKey) {
 		return false
 	}
 	c.discarded = true

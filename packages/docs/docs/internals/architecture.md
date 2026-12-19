@@ -216,7 +216,8 @@ recompute the train's target and a graduation's version over the whole train. Bu
 commit contained in the *baseline* tag (the highest version by SemVer precedence, including prereleases) still counts toward the bump and is discharged for
 every question asking "is this still pending?". It cannot re-release the train, which prevents every run from emitting
 `beta.1`, `beta.2` from the same content. A `Release-As` it carries is consumed, and a `cancel` cannot discard it
-because a prerelease tag is a published tag. This discharge extends to diagnostics. dispat does not re-warn a contained
+because a prerelease tag is a published tag. A commit a cancel inside that tag had discarded is the exception: the
+prerelease was computed without it, so it is not discharged and the cancel keeps discarding it. This discharge extends to diagnostics. dispat does not re-warn a contained
 channel directive as `W199` because the tag records that it worked. It does not re-judge contained propagated proposals
 (`W200`/`W208`). A cancel discharged for every package it names is spent rather than misaimed, so `W170` stays for live
 cancels only.

@@ -2503,3 +2503,92 @@ func TestPlanReadsPastAMovingAlias(t *testing.T) {
 	assertVersion(t, v(0, 1, 0), rel.Current)
 	assertVersion(t, v(0, 2, 0), rel.Next, "and the window is the one commit since it")
 }
+
+func TestCancelBeforeAPrereleaseOutlivesItsTag(t *testing.T) {
+	// §10.3, §13.4a: a prerelease cut with a unit already cancelled did not
+	// release it. Once that prerelease's tag exists the cancel still discards
+	// the unit, so the next run continues the train instead of reviving the
+	// breaking change the prerelease was computed without.
+	for _, tc := range []struct {
+		name, stable, train string
+		want                ccme.Version
+	}{
+		{"never stable", "", "0.1.0-rc.0", pre(0, 1, 0, "rc", "1")},
+		{"stable baseline", "1.2.0", "1.3.0-rc.0", pre(1, 3, 0, "rc", "1")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			git := newFakeGit(
+				commit{sha: "c1", message: "feat(app)%rc!: restore the old api"},
+				commit{sha: "c2", message: "cancel(app): not this train"},
+				commit{sha: "c3", message: "feat(app)%rc: small"},
+				commit{sha: "c4", message: "fix(app): more"},
+			)
+			if tc.stable != "" {
+				git = git.tag("app", tc.stable, "")
+			}
+			git = git.tag("app", tc.train, "c3")
+
+			p := compute(t, git, nil)
+
+			app := p.Releases["app"]
+			assert.Equal(t, ccme.BumpMinor, app.Bump, "the cancelled breaking change stays cancelled")
+			assertVersion(t, tc.want, app.Next)
+			assert.False(t, hasCode(p, CodeVersionNotGreater), "no E195, got %v", codes(p))
+		})
+	}
+}
+
+func TestBreakingChangeMidTrainMovesAZeroTrain(t *testing.T) {
+	// §11.4: a breaking change arriving mid-train moves the whole train, the
+	// counter reset, also on a 0.x train. The engine does not remap major
+	// zero (a listed deviation), so the target is the next major.
+	git := newFakeGit(
+		commit{sha: "c1", message: "feat(app)%rc: first"},
+		commit{sha: "c2", message: "feat(app)!: breaking"},
+	).tag("app", "0.3.0", "").tag("app", "0.4.0-rc.2", "c1")
+
+	p := compute(t, git, nil)
+
+	app := p.Releases["app"]
+	assert.Equal(t, ccme.BumpMajor, app.Bump)
+	assertVersion(t, pre(1, 0, 0, "rc", "0"), app.Next)
+}
+
+func TestCancelBeforeAPrereleaseKeepsAPropagatedBumpOut(t *testing.T) {
+	// The same rule on the propagation axis: app's prerelease was cut with
+	// core's propagated major already cancelled for app, so the tag does not
+	// carry it and the next run of app's train does not count it.
+	git := newFakeGit(
+		commit{sha: "c1", message: "feat(core)^major: breaking"},
+		commit{sha: "c2", message: "cancel(app): not for app"},
+		commit{sha: "c3", message: "feat(app)%rc: small"},
+		commit{sha: "c4", message: "fix(app): more"},
+	).tag("core", "1.0.0", "").tag("core", "2.0.0", "c1").
+		tag("app", "1.2.3", "").tag("app", "1.3.0-rc.0", "c3")
+
+	p := compute(t, git, nil)
+
+	app := p.Releases["app"]
+	assert.Equal(t, ccme.BumpMinor, app.Bump, "the cancelled propagated major stays out of app's train")
+	assertVersion(t, pre(1, 3, 0, "rc", "1"), app.Next)
+}
+
+func TestCancelBetweenTwoPrereleasesLeavesTheFirstOnesWork(t *testing.T) {
+	// rc.0 published the breaking change before the cancel, so the cancel
+	// cannot retract it, and rc.1, whose tag contains the cancel too, does
+	// not make it retractable: some prerelease of the train shipped the unit
+	// without a cancel in its history (§10.5, §13.4a).
+	git := newFakeGit(
+		commit{sha: "c1", message: "feat(app)%rc!: breaking"},
+		commit{sha: "c2", message: "cancel(app): too late"},
+		commit{sha: "c3", message: "fix(app): one"},
+		commit{sha: "c4", message: "fix(app): two"},
+	).tag("app", "1.2.0", "").tag("app", "2.0.0-rc.0", "c1").tag("app", "2.0.0-rc.1", "c3")
+
+	p := compute(t, git, nil)
+
+	app := p.Releases["app"]
+	assert.Equal(t, ccme.BumpMajor, app.Bump, "the published breaking change survives the cancel")
+	assertVersion(t, pre(2, 0, 0, "rc", "2"), app.Next)
+	assert.False(t, hasCode(p, CodeVersionNotGreater), "no E195, got %v", codes(p))
+}

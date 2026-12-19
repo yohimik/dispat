@@ -117,7 +117,8 @@ A train converges exactly like stable releases do, meaning work a prerelease has
 again, and a re-run with no new commits finds nothing to do. dispat computes the version of the *next* prerelease and
 the graduation over the whole train, so a breaking change shipped in `beta.0` keeps the target at the next major. A
 `Release-As` consumed by a prerelease loses force, and a `cancel` cannot retract train-published work (a *live* cancel
-aimed at published work warns `W170`).
+aimed at published work warns `W170`). The other way round holds too: a unit cancelled before a prerelease was cut was
+not published by it, so it stays cancelled on every later run of the train and at graduation.
 
 Convergence happens quietly. The tag contains the directive that started the train, so dispat does not re-report it as
 "already on beta" (`W199`) on later runs. That warning is reserved for a *fresh* directive pointing where the package

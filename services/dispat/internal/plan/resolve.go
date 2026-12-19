@@ -161,8 +161,9 @@ func (cp *computation) sourcePackages(rec *commitRec, i int) map[string]bool {
 		// Discharged means published: the commit left the package's window
 		// (stable release), or a prerelease of its train shipped it — the
 		// window still contains it then, because the window is measured from
-		// the stable tag, but the artefact is just as public.
-		discharged := !cp.inWindow(name, rec.key) || cp.containedInBaseline(name, rec.key)
+		// the stable tag, but the artefact is just as public. A prerelease cut
+		// while a cancel it contains discarded the unit shipped nothing of it.
+		discharged := !cp.inWindow(name, rec.key) || cp.isShippedInBaseline(name, rec.key)
 		if discharged || !(cp.cancelledFor(rec.key, name) || cp.held[name]) {
 			out[name] = true
 		}

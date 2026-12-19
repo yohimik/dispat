@@ -1017,3 +1017,31 @@ func fanOutRepo(t *testing.T) *harness.Repo {
 	}
 	return r
 }
+
+// TestPlanCancelOutlivesAPrereleaseTag: a unit cancelled before a prerelease
+// was cut stays cancelled once that prerelease's tag exists (§10.3, §13.4a).
+// The next run continues the train from the prerelease instead of reviving
+// the cancelled breaking change, and a breaking change that does arrive
+// mid-train still moves the whole train with its counter reset (§11.4).
+func TestPlanCancelOutlivesAPrereleaseTag(t *testing.T) {
+	r := singlePackageRepo(t, markerBuild)
+	r.WriteFile("packages/core/old.txt", "x")
+	r.Commit("feat(core)%rc!: restore the old api")
+	r.CommitEmpty("cancel(core): not this train")
+	r.WriteFile("packages/core/small.txt", "x")
+	r.Commit("feat(core)%rc: small")
+	r.ReleaseOK()
+	require.True(t, r.IsTagged("core@0.1.0-rc.0"), "tags: %v", r.TagList())
+
+	r.WriteFile("packages/core/more.txt", "x")
+	r.Commit("fix(core): more")
+	line := harness.GraphLine(r.StatusOK().Events, "core")
+	assert.Equal(t, "0.1.0-rc.0 -> 0.1.0-rc.1", line.Str("version"), "the cancelled breaking change stays cancelled")
+	r.ReleaseOK()
+	assert.True(t, r.IsTagged("core@0.1.0-rc.1"), "tags: %v", r.TagList())
+
+	r.WriteFile("packages/core/new.txt", "x")
+	r.Commit("feat(core)!: a breaking change mid-train")
+	line = harness.GraphLine(r.StatusOK().Events, "core")
+	assert.Equal(t, "0.1.0-rc.1 -> 1.0.0-rc.0", line.Str("version"), "a genuine breaking change moves the train")
+}

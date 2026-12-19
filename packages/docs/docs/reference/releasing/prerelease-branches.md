@@ -92,7 +92,8 @@ the branch remain the exact same units they always were.
 
 **Already-released prerelease work is discharged, not repeated.** A commit inside an existing prerelease tag still
 counts toward the next version's bump, but it does not re-release the train. Nothing is published twice, a `Release-As`
-is no longer in force, and a `cancel` can no longer discard it.
+is no longer in force, and a `cancel` can no longer discard it. A unit that a `cancel` had already discarded when the
+prerelease was cut is not part of it, and stays discarded.
 
 **The merge commit's own message is parsed too.** dispat has no special case for merge commits, so the parser ignores a
 default `Merge branch 'beta'` subject for planning but honors a merge commit that carries scopes or directives. Write
