@@ -1,0 +1,188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma solidity 0.8.28;
+
+/// @notice Holds native S for the marketplace. No transfer occurs during acceptance or cancellation.
+contract DispatEscrow {
+    enum State {
+        Missing,
+        Open,
+        Settled,
+        Cancelled
+    }
+
+    struct Pool {
+        bytes32 group;
+        uint256 target;
+        uint256 balance;
+        State state;
+    }
+
+    uint256 public constant COMMISSION_BPS = 3500;
+    uint256 private constant FULL_SHARE_BPS = 10000;
+    uint256 private constant PAIR_SECOND_BPS = 4500;
+    uint256 private constant TRIO_SECOND_BPS = 3500;
+    uint256 private constant TRIO_THIRD_BPS = 2500;
+    uint256 private constant PAIR_COUNT = 2;
+    uint256 private constant TRIO_COUNT = 3;
+
+    address public immutable marketplace;
+    address public immutable treasury;
+    mapping(bytes32 => Pool) public pools;
+    mapping(bytes32 => mapping(address => uint256)) public contributions;
+    mapping(bytes32 => uint256) public commissionRemainder;
+    mapping(address => uint256) public credits;
+    uint256 public totalEscrowed;
+    uint256 public totalCredits;
+    bool private withdrawing;
+
+    error Unauthorized();
+    error InvalidJob();
+    error InvalidFunding();
+    error InvalidRanking();
+    error InvalidRecipient();
+    error NoCredit();
+    error TransferFailed();
+    error ReentrantWithdrawal();
+
+    event Opened(bytes32 indexed jobId, bytes32 indexed groupId, uint256 target);
+    event Funded(bytes32 indexed jobId, address indexed sponsor, uint256 amount);
+    event Cancelled(bytes32 indexed jobId);
+    event Refunded(bytes32 indexed jobId, address indexed sponsor, uint256 amount);
+    event Awarded(bytes32 indexed jobId, address indexed miner, uint256 rank, uint256 amount);
+    event Settled(bytes32 indexed jobId, uint256 gross, uint256 commission);
+    event Withdrawn(address indexed account, address indexed recipient, uint256 amount);
+
+    constructor(address recipient) {
+        if (recipient == address(0) || recipient == address(this)) revert InvalidRecipient();
+        marketplace = msg.sender;
+        treasury = recipient;
+    }
+
+    modifier onlyMarketplace() {
+        if (msg.sender != marketplace) revert Unauthorized();
+        _;
+    }
+
+    function open(bytes32 jobId, bytes32 groupId, uint256 amount) external payable {
+        open(jobId, groupId, amount, msg.sender);
+    }
+
+    /// @dev The marketplace passes the original sponsor so that a cancellation never refunds the router.
+    function open(bytes32 jobId, bytes32 groupId, uint256 amount, address sponsor) public payable onlyMarketplace {
+        if (jobId == bytes32(0) || groupId == bytes32(0) || pools[jobId].state != State.Missing) revert InvalidJob();
+        if (msg.value > amount) revert InvalidFunding();
+        if (sponsor == address(0) || sponsor == address(this)) revert InvalidRecipient();
+        pools[jobId] = Pool(groupId, amount, 0, State.Open);
+        emit Opened(jobId, groupId, amount);
+        if (msg.value != 0) deposit(jobId, sponsor, msg.value);
+    }
+
+    function fund(bytes32 jobId) external payable {
+        Pool storage pool = pools[jobId];
+        if (pool.state != State.Open) revert InvalidJob();
+        if (msg.value == 0 || msg.value > pool.target - pool.balance) revert InvalidFunding();
+        deposit(jobId, msg.sender, msg.value);
+    }
+
+    function deposit(bytes32 jobId, address sponsor, uint256 amount) private {
+        pools[jobId].balance += amount;
+        contributions[jobId][sponsor] += amount;
+        totalEscrowed += amount;
+        emit Funded(jobId, sponsor, amount);
+    }
+
+    function isFunded(bytes32 jobId) public view returns (bool) {
+        Pool storage pool = pools[jobId];
+        return pool.state == State.Open && pool.balance == pool.target;
+    }
+
+    function cancel(bytes32 jobId) external onlyMarketplace {
+        Pool storage pool = pools[jobId];
+        if (pool.state != State.Open) revert InvalidJob();
+        pool.state = State.Cancelled;
+        emit Cancelled(jobId);
+    }
+
+    function refund(bytes32 jobId) external {
+        Pool storage pool = pools[jobId];
+        if (pool.state != State.Cancelled) revert InvalidJob();
+        uint256 amount = contributions[jobId][msg.sender];
+        if (amount == 0) revert NoCredit();
+        delete contributions[jobId][msg.sender];
+        pool.balance -= amount;
+        totalEscrowed -= amount;
+        credit(msg.sender, amount);
+        emit Refunded(jobId, msg.sender, amount);
+    }
+
+    /// @notice Accepts one to three distinct matching miners in commitment order.
+    function settle(bytes32 jobId, address[] calldata ranked) external onlyMarketplace {
+        if (!isFunded(jobId)) revert InvalidJob();
+        validateRanking(ranked);
+        Pool storage pool = pools[jobId];
+        uint256 amount = pool.balance;
+        pool.state = State.Settled;
+        pool.balance = 0;
+        totalEscrowed -= amount;
+        uint256 commission = chargeCommission(pool.group, amount);
+        award(jobId, ranked, amount - commission);
+        emit Settled(jobId, amount, commission);
+    }
+
+    function validateRanking(address[] calldata ranked) private view {
+        if (ranked.length == 0 || ranked.length > TRIO_COUNT) revert InvalidRanking();
+        for (uint256 i; i < ranked.length; ++i) {
+            if (ranked[i] == address(0) || ranked[i] == address(this)) revert InvalidRanking();
+            for (uint256 j; j < i; ++j) {
+                if (ranked[i] == ranked[j]) revert InvalidRanking();
+            }
+        }
+    }
+
+    /// @dev Carry sub-wei fractions across settled shards only. Splitting a task never reduces its total fee.
+    function chargeCommission(bytes32 group, uint256 amount) private returns (uint256 commission) {
+        uint256 fraction = (amount % FULL_SHARE_BPS) * COMMISSION_BPS + commissionRemainder[group];
+        commission = (amount / FULL_SHARE_BPS) * COMMISSION_BPS + fraction / FULL_SHARE_BPS;
+        commissionRemainder[group] = fraction % FULL_SHARE_BPS;
+        credit(treasury, commission);
+    }
+
+    function award(bytes32 jobId, address[] calldata ranked, uint256 net) private {
+        uint256 second;
+        uint256 third;
+        if (ranked.length == PAIR_COUNT) {
+            second = share(net, PAIR_SECOND_BPS);
+        } else if (ranked.length == TRIO_COUNT) {
+            second = share(net, TRIO_SECOND_BPS);
+            third = share(net, TRIO_THIRD_BPS);
+        }
+        uint256[3] memory amounts = [net - second - third, second, third];
+        for (uint256 i; i < ranked.length; ++i) {
+            credit(ranked[i], amounts[i]);
+            emit Awarded(jobId, ranked[i], i + 1, amounts[i]);
+        }
+    }
+
+    function share(uint256 amount, uint256 bps) private pure returns (uint256) {
+        return (amount / FULL_SHARE_BPS) * bps + (amount % FULL_SHARE_BPS) * bps / FULL_SHARE_BPS;
+    }
+
+    function credit(address account, uint256 amount) private {
+        credits[account] += amount;
+        totalCredits += amount;
+    }
+
+    function withdraw(address payable recipient) external {
+        if (withdrawing) revert ReentrantWithdrawal();
+        if (recipient == address(0) || recipient == address(this)) revert InvalidRecipient();
+        uint256 amount = credits[msg.sender];
+        if (amount == 0) revert NoCredit();
+        withdrawing = true;
+        delete credits[msg.sender];
+        totalCredits -= amount;
+        (bool success,) = recipient.call{value: amount}("");
+        if (!success) revert TransferFailed();
+        withdrawing = false;
+        emit Withdrawn(msg.sender, recipient, amount);
+    }
+}
