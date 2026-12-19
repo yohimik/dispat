@@ -72,6 +72,7 @@ miner:
   resources:
     cpu: 400%
     memory: 8GiB
+    storage: 16GiB
   isolation:
     runtime: docker
     network: disabled
@@ -93,6 +94,15 @@ encrypted outcomes and reveal acknowledgements. Verify the actual repository vis
 `resultVisibility`. It is an operator declaration.
 
 One logical CPU is `100%`. Aggregate CPU and memory determine how many concurrent slots fit on the miner.
+The miner reserves space for Git metadata and divides the remaining storage budget equally between
+slots. The default total is `8GiB`. The miner checks before admission, during work and after each command.
+A fast writer can exceed the limit between checks. Use filesystem quotas for a hard limit and separately
+bound Docker’s image store. Checkouts must contain only regular files and directories.
+
+Both nodes verify the Linux image manifest for the target architecture. The project signs the index,
+platform and selected digest. A miner checks the manifest independently before claiming a task and
+reuses that verification for the same immutable reference.
+
 A shorter repository-specific `maxTryDuration` further limits admission. A skipped offer carries no
 penalty. The deadline binds after confirmation. The example admits a new operator with a score of
 zero. Git-only work records signed project-local history under `dispat-mining/history/`. One operator can
@@ -104,6 +114,13 @@ Set `mining` on a package or use `mining.scripts` for named run scripts and `min
 release commands. Enable `execution.decentralized.releases` for release work. Use `runOnly: orchestrator`
 for signing or any task requiring trusted credentials. Set `participate: false` under `decentralized` to
 send eligible work to miners by default. Existing distribution modes are separate from placement.
+Keep `execution.choreographers` and active decentralized placement in separate configurations. Both
+protocols currently claim from the task inventory, so combining them fails validation.
+
+Use `runOutputs` for repository-relative folders produced by a named run script. Use `buildOutputs` for
+package-relative build artifacts and custom release stages that produce outputs. A verified result must
+contain a file under each declared root. Without declared outputs, matching successes only establish
+agreement on command status. Console logs do not participate in the hash.
 
 For a script which already knows how to partition its inputs, set `shards: {count: 4}` on the script's
 mining rule. Each partition receives a zero-based `DISPAT_SHARD_INDEX`, `DISPAT_SHARD_COUNT`,
@@ -176,7 +193,9 @@ command reported on time does not earn reputation or count as a missed deadline.
 Miner and client scores on Sonic start at zero. The default minimum miner score is one. A project can
 admit newcomers through a pool with `minReputation: 0` for zero-budget work. One accepted logical task
 can earn one point, with at most five points a day from the same counterparty. Confirmed missed deadlines
-cost two points. Higher scores require distinct counterparties. Reputation does not establish that a task
+cost two points. A miner’s explicit `economics.minimumProjectReputation` applies even to unpaid
+Sonic work. Git-only projects have no public score. Use a separate miner configuration with an explicit
+repository and no positive client floor to accept that work. Higher scores require distinct counterparties. Reputation does not establish that a task
 is safe. Keep the isolation controls in place for every price tier.
 
 ## Inspect failures
