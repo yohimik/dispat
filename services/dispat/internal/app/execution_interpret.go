@@ -252,7 +252,7 @@ func (a *App) openInterpretedFrames(ctx context.Context, options interpretedFram
 			trace.Finish(execution.ReadyFrameStepBindings, started)
 			started = time.Now()
 			assignment, err := execution.BindChoreographyCompiledTemplate(execution.ChoreographyTemplateBindingOptions{
-				Template: template, Bindings: bindings, BootstrapOID: run.BootstrapOID, GraphDigest: binding.GraphDigest,
+				BootstrapProtocol: bootstrap.Protocol, Template: template, Bindings: bindings, BootstrapOID: run.BootstrapOID, GraphDigest: binding.GraphDigest,
 				Header: execution.Header{Protocol: execution.ChoreographyProtocolVersion,
 					Run: binding.Run, Generation: binding.Generation, PlanDigest: binding.PlanDigest,
 					Task: selected.Spec.Task, Kind: selected.Spec.Kind, Node: options.Node, Attempt: selected.Attempt,

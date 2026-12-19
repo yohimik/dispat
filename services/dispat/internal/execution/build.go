@@ -566,6 +566,10 @@ type taskOffer struct {
 // signed attempt can be settled.
 func (c *Coordinator) offerAssignment(ctx context.Context, lease *Lease, task string,
 	assignment *Assignment) (taskOffer, error) {
+	if err := assignment.Frame.checkRuntimeProtocol(task, assignment.Protocol); err != nil {
+		lease.Release()
+		return taskOffer{}, err
+	}
 	// No new effect after lock loss (§28.6). An assignment is the first thing
 	// of an attempt that exists anywhere but in this process, so this is the
 	// moment the question has to be asked again.

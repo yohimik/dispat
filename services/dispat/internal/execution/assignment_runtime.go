@@ -5,6 +5,7 @@ package execution
 
 import (
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 
@@ -17,6 +18,9 @@ import (
 const (
 	assignmentRuntimeError = "execution: assignment requires OS or an immutable Docker image"
 	assignmentBuildError   = "execution: dispat:build requires a Docker build definition and no other command"
+	// A node of an earlier protocol would ignore the runtime and run the
+	// frame on its host.
+	assignmentRuntimeProtocolErrorFormat = "execution: task %s names a script runtime, which protocol %d predates; only a run signed with protocol %d or later can place it on another node"
 )
 
 // RuntimeForPart selects the script policy for a sweep and a separate stage
@@ -72,6 +76,26 @@ func assignmentFrame(request release.StageRequest, name string) *AssignmentFrame
 		frame.AfterRuntime = cloneRuntime(RuntimeForPart(space, "post"+formatStageTitle(stage), ""))
 	}
 	return frame
+}
+
+// IsRuntimeBearing answers whether any part of the frame names a runtime
+// other than the host, which only a reader of ChoreographyRuntimeProtocolVersion
+// or later honours. An explicit OS runtime means what an earlier reader does.
+func (f *AssignmentFrame) IsRuntimeBearing() bool {
+	return f != nil && (isOffHostRuntime(f.BeforeRuntime) || isOffHostRuntime(f.Runtime) || isOffHostRuntime(f.AfterRuntime))
+}
+
+func isOffHostRuntime(r *public.Runtime) bool {
+	return r != nil && (r.Type != public.RuntimeOS || r.Image != "" || r.Build != nil)
+}
+
+// checkRuntimeProtocol refuses a runtime-bearing frame in a message whose
+// protocol predates runtimes, before the frame reaches any node.
+func (f *AssignmentFrame) checkRuntimeProtocol(task string, protocol int) error {
+	if !f.IsRuntimeBearing() || IsRuntimeFrameProtocol(protocol) {
+		return nil
+	}
+	return fmt.Errorf(assignmentRuntimeProtocolErrorFormat, task, protocol, ChoreographyRuntimeProtocolVersion)
 }
 
 func (f *AssignmentFrame) checkRuntimes() error {

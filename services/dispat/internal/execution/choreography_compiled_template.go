@@ -116,11 +116,15 @@ func DigestChoreographyTaskBindings(bindings ChoreographyTaskBindings) (string, 
 }
 
 type ChoreographyTemplateBindingOptions struct {
-	Template     ChoreographyCompiledTemplate
-	Bindings     ChoreographyTaskBindings
-	Header       Header
-	BootstrapOID string
-	GraphDigest  string
+	// BootstrapProtocol is the protocol the run's signed bootstrap names. A
+	// template whose frame names a runtime binds only under a protocol whose
+	// readers execute runtimes.
+	BootstrapProtocol int
+	Template          ChoreographyCompiledTemplate
+	Bindings          ChoreographyTaskBindings
+	Header            Header
+	BootstrapOID      string
+	GraphDigest       string
 }
 
 // BindChoreographyCompiledTemplate fills only the template's declared input
@@ -129,6 +133,9 @@ type ChoreographyTemplateBindingOptions struct {
 func BindChoreographyCompiledTemplate(options ChoreographyTemplateBindingOptions) (Assignment, error) {
 	template, bindings, header, bootstrapOID, graphDigest := options.Template, options.Bindings, options.Header, options.BootstrapOID, options.GraphDigest
 
+	if err := template.Frame.checkRuntimeProtocol(template.Task, options.BootstrapProtocol); err != nil {
+		return Assignment{}, err
+	}
 	templateDigest, err := DigestChoreographyCompiledTemplate(template)
 	if err != nil {
 		return Assignment{}, err

@@ -4,6 +4,7 @@
 package execution
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,10 +35,17 @@ func TestSignedFrameRuntimeIncludesHooksAndImmutableBuildDefinition(t *testing.T
 	require.Equal(t, public.RuntimeOS, template.Frame.AfterRuntime.Type)
 	build.Args["version"] = "wrong"
 	require.Equal(t, "rc", template.Frame.Runtime.Build.Args["version"])
-	assignment, err := BindChoreographyCompiledTemplate(ChoreographyTemplateBindingOptions{
-		Template: template, Bindings: ChoreographyTaskBindings{Repositories: []AssignmentRepository{{Name: "source"}}},
-		Header:       Header{Kind: KindBuild, Task: template.Task, Attempt: 1, Node: "worker", Branch: compiledTemplateTestBranch},
-		BootstrapOID: "bootstrap", GraphDigest: "graph"})
+	bind := func(protocol int) (Assignment, error) {
+		return BindChoreographyCompiledTemplate(ChoreographyTemplateBindingOptions{
+			BootstrapProtocol: protocol, Template: template, Bindings: ChoreographyTaskBindings{Repositories: []AssignmentRepository{{Name: "source"}}},
+			Header:       Header{Kind: KindBuild, Task: template.Task, Attempt: 1, Node: "worker", Branch: compiledTemplateTestBranch},
+			BootstrapOID: "bootstrap", GraphDigest: "graph"})
+	}
+	for _, earlier := range []int{0, ChoreographyProtocolVersion, ChoreographyInterpretationProtocolVersion} {
+		_, err := bind(earlier)
+		require.ErrorContains(t, err, fmt.Sprintf("names a script runtime, which protocol %d predates", earlier))
+	}
+	assignment, err := bind(ChoreographyRuntimeProtocolVersion)
 	require.NoError(t, err)
 	require.NoError(t, VerifyChoreographyAssignmentTemplate(template, assignment))
 	assignment.Frame.Runtime.Build.Args["version"] = "tampered"
@@ -87,4 +95,33 @@ func TestSignedSweepRunsInsideDockerCheckout(t *testing.T) {
 	require.Contains(t, string(calls), "--workdir "+root)
 	require.Contains(t, string(calls), strings.Replace(assignmentTestImage, ":rc@", "@", 1))
 	require.NotContains(t, string(calls), "imagetools")
+}
+
+func TestRuntimeFramesNeedTheRuntimeProtocol(t *testing.T) {
+	image := &public.Runtime{Type: public.RuntimeDocker, Image: assignmentTestImage}
+	host := &public.Runtime{Type: public.RuntimeOS}
+	for _, frame := range []*AssignmentFrame{nil, {Commands: []string{"true"}}, {Commands: []string{"true"}, Runtime: host, BeforeRuntime: host}} {
+		require.False(t, frame.IsRuntimeBearing())
+		require.NoError(t, frame.checkRuntimeProtocol("task", ProtocolVersion))
+	}
+	for _, frame := range []*AssignmentFrame{{Runtime: image}, {BeforeRuntime: image}, {AfterRuntime: image}, {Runtime: &public.Runtime{Type: public.RuntimeDocker, Build: &public.RuntimeBuild{Image: assignmentTestImage}}}} {
+		require.True(t, frame.IsRuntimeBearing())
+		require.ErrorContains(t, frame.checkRuntimeProtocol("task", ProtocolVersion), "task task names a script runtime, which protocol 2 predates; only a run signed with protocol 5 or later")
+		require.NoError(t, frame.checkRuntimeProtocol("task", ChoreographyDependencyScopedProtocolVersion))
+	}
+	require.False(t, IsRuntimeFrameProtocol(ChoreographyInterpretationProtocolVersion))
+	require.True(t, IsRuntimeFrameProtocol(ChoreographyBootstrapProtocol(DistributionCompilation)))
+}
+
+func TestAnAssignmentOfferRefusesARuntimeFrameUnderAnEarlierProtocol(t *testing.T) {
+	pool := newTestPool(linuxNode(1))
+	lease, err := pool.AcquireNear(t.Context(), nil, PlacementWorker, "")
+	require.NoError(t, err)
+	assignment := &Assignment{Header: Header{Protocol: ProtocolVersion, Kind: KindBuild, Task: "api:build", Attempt: 1},
+		Frame: &AssignmentFrame{Commands: []string{"true"}, Runtime: &public.Runtime{Type: public.RuntimeDocker, Image: assignmentTestImage}}}
+	_, err = (&Coordinator{}).offerAssignment(t.Context(), lease, "api:build", assignment)
+	require.ErrorContains(t, err, "task api:build names a script runtime, which protocol 2 predates")
+	again, err := pool.AcquireNear(t.Context(), nil, PlacementWorker, "")
+	require.NoError(t, err, "the refused offer returned its slot")
+	again.Release()
 }

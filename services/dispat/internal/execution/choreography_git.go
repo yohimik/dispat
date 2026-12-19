@@ -535,11 +535,12 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 				Attempt: p.Attempt, Generation: p.Generation, Node: p.Node,
 				Branch: p.Branch, IssuedAt: time.Now().UTC().Format(time.RFC3339)}
 			assignment, bindErr := BindChoreographyCompiledTemplate(ChoreographyTemplateBindingOptions{
-				Template:     template,
-				Bindings:     *p.resolvedBindings,
-				Header:       header,
-				BootstrapOID: g.opts.BootstrapOID,
-				GraphDigest:  p.GraphDigest,
+				BootstrapProtocol: g.opts.BootstrapProtocol,
+				Template:          template,
+				Bindings:          *p.resolvedBindings,
+				Header:            header,
+				BootstrapOID:      g.opts.BootstrapOID,
+				GraphDigest:       p.GraphDigest,
 			})
 			if bindErr != nil {
 				return ChoreographyReceipt{}, bindErr

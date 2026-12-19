@@ -20,6 +20,13 @@ const (
 	// no reader that requires a claim's bound position to be its event's
 	// parent ever replays such a ledger.
 	ChoreographyDependencyScopedProtocolVersion = 5
+	// ChoreographyRuntimeProtocolVersion is the first bootstrap protocol whose
+	// readers execute a frame's runtime (§28.3). Runtimes ship in the release
+	// that introduced protocol 5, and every earlier reader refuses a protocol 5
+	// run before effects. An earlier reader decodes frames without rejecting
+	// unknown fields, so it would run a runtime-bearing frame on its host:
+	// such a frame is bound only under this protocol or a later one.
+	ChoreographyRuntimeProtocolVersion = ChoreographyDependencyScopedProtocolVersion
 	// ChoreographyInputIdentityPinned marks a task whose prepared input
 	// identity is the pinned source snapshot set of its input closure.
 	ChoreographyInputIdentityPinned = "pinned"
@@ -95,6 +102,12 @@ func (p DistributionPolicy) IsClaimAdmissionDependencyScoped() bool {
 // carries dependency-scoped claim admission.
 func IsDependencyScopedClaimProtocol(protocol int) bool {
 	return protocol == ChoreographyDependencyScopedProtocolVersion
+}
+
+// IsRuntimeFrameProtocol answers whether readers of a run signed with the
+// protocol execute the runtimes a frame names instead of ignoring them.
+func IsRuntimeFrameProtocol(protocol int) bool {
+	return protocol >= ChoreographyRuntimeProtocolVersion
 }
 
 // IsInputIdentityPinned answers whether a graph's tasks take their input
