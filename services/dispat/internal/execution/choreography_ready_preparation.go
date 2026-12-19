@@ -176,7 +176,7 @@ func (p *choreographyReadyPreparation) collectBlockers(tasks map[string]*indexed
 		}
 		meeting := make(map[string]bool)
 		for _, folder := range resolveChoreographyReadFolders(scopes, task.spec) {
-			writerFolders.collectMeeting(folder, meeting)
+			writerFolders.collectMeeting(folder.sortExcept(), meeting)
 		}
 		descendants.mark(name)
 		for writer := range meeting {

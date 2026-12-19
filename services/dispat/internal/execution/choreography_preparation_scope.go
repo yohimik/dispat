@@ -4,6 +4,7 @@
 package execution
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -15,6 +16,8 @@ const (
 	// choreographyFolderFirstIndex is the lowest index strings.LastIndex
 	// answers for a separator it found.
 	choreographyFolderFirstIndex = 0
+	// choreographyNoExcept is the length of a read that leaves nothing out.
+	choreographyNoExcept = 0
 )
 
 // ChoreographyFolder is one folder of one repository, as a slash path from
@@ -29,14 +32,31 @@ type ChoreographyFolder struct {
 }
 
 // isExcepted reports whether a written path lies in a folder the read leaves
-// out.
+// out: whether the path or a folder holding it is among Except, which
+// sortExcept has sorted, so each is one binary search.
 func (f ChoreographyFolder) isExcepted(path string) bool {
-	for _, except := range f.Except {
-		if path == except || strings.HasPrefix(path, except+choreographyFolderSeparator) {
+	if len(f.Except) == choreographyNoExcept {
+		return false
+	}
+	for holder := path; ; {
+		if _, isFound := slices.BinarySearch(f.Except, holder); isFound {
 			return true
 		}
+		cut := strings.LastIndex(holder, choreographyFolderSeparator)
+		if cut < choreographyFolderFirstIndex {
+			return false
+		}
+		holder = holder[:cut]
 	}
-	return false
+}
+
+// sortExcept is the folder with Except sorted, which isExcepted searches.
+// A list already sorted, as a scope builds it, is kept as it is.
+func (f ChoreographyFolder) sortExcept() ChoreographyFolder {
+	if !slices.IsSorted(f.Except) {
+		f.Except = slices.Sorted(slices.Values(f.Except))
+	}
+	return f
 }
 
 // choreographyEverywhere is the scope of a task or writer nobody could
