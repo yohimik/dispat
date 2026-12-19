@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -374,8 +375,13 @@ func (m miner) pick(ctx context.Context, p pickup) error {
 }
 
 func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body any) (string, error) {
+	patterns := []string{ref}
+	id, _, waitingForApproval := strings.Cut(ref, "/assigned/")
+	if waitingForApproval {
+		patterns = append(patterns, id+taskSuffix)
+	}
 	for {
-		refs, err := m.list(ctx, remote, ref)
+		refs, err := m.list(ctx, remote, patterns...)
 		if err != nil {
 			return "", err
 		}
@@ -388,6 +394,9 @@ func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body an
 				return "", errors.New(badSignature)
 			}
 			return id, nil
+		}
+		if waitingForApproval && refs[id+taskSuffix] == "" {
+			return "", errors.New("offer retired before admission")
 		}
 		select {
 		case <-ctx.Done():

@@ -237,3 +237,13 @@ func TestFleetMiningRequiresPinnedSourceAndCommittedPublicCommands(t *testing.T)
 	require.NoError(t, err)
 	require.True(t, job.Terms.IsPrivate)
 }
+
+func TestRetiredOfferDoesNotHoldMinerSlot(t *testing.T) {
+	b, _ := localMailbox(t)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	var reply approval
+	_, err := b.await(ctx, b.source, nonce()+"/assigned/"+nonce(), b.identity(), &reply)
+	require.ErrorContains(t, err, "offer retired")
+	require.NoError(t, ctx.Err())
+}

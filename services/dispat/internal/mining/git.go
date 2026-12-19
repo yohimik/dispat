@@ -157,8 +157,12 @@ func (m *mailbox) git(ctx context.Context, input []byte, args ...string) (string
 	return strings.TrimSpace(out.String()), nil
 }
 
-func (m *mailbox) list(ctx context.Context, remote, pattern string) (map[string]string, error) {
-	raw, err := m.git(ctx, nil, "ls-remote", "--heads", remote, branchRoot+pattern)
+func (m *mailbox) list(ctx context.Context, remote string, patterns ...string) (map[string]string, error) {
+	args := []string{"ls-remote", "--heads", remote}
+	for _, pattern := range patterns {
+		args = append(args, branchRoot+pattern)
+	}
+	raw, err := m.git(ctx, nil, args...)
 	if err != nil {
 		return nil, err
 	}
