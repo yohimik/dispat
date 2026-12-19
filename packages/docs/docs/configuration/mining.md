@@ -93,7 +93,9 @@ Reserve `refs/heads/dispat-mining/` for the protocol. Limit miner writes to prob
 encrypted outcomes and reveal acknowledgements. Verify the actual repository visibility before choosing
 `resultVisibility`. It is an operator declaration.
 
-One logical CPU is `100%`. Aggregate CPU and memory determine how many concurrent slots fit on the miner.
+One logical CPU is `100%`. Write CPU and memory as positive whole numbers with their unit, such as `200%` and
+`4GiB`, without a sign. Dispat sets no CPU ceiling: Docker refuses a task that asks for more CPUs than the
+machine has. Aggregate CPU and memory determine how many concurrent slots fit on the miner.
 The miner reserves space for Git metadata and divides the remaining storage budget equally between
 slots. The default total is `8GiB`. The miner checks before admission, during work and after each command.
 A fast writer can exceed the limit between checks. Use filesystem quotas for a hard limit and separately

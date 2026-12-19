@@ -288,8 +288,9 @@ part of the plan digest, and `dispat status --choreographer` prints that digest,
 
 ### `timeouts`
 
-Write each value as a whole number of seconds with a unit, such as `60s`, `10m` or `2h`. A plain number is still
-read as seconds, but it is deprecated and the run warns `Unitless execution limits are deprecated`. `0` or an absent
+Write each value with a unit, such as `60s`, `10m` or `1h30m`: whole numbers of hours, minutes and seconds without a
+sign, a fraction or a smaller unit, so `0.5m`, `+10m` and `2000ms` are refused. A plain number is still read as
+seconds, but it is deprecated and the run warns `Unitless execution limits are deprecated`. `0s`, `0` or an absent
 key keeps the default. A value above 31536000 seconds (one year) is
 refused when the configuration loads, for example `execution.timeouts.task must be <= 31536000 seconds, got
 40000000`; `admission` has the shorter limit below. Earlier releases accepted larger values, so a configuration
@@ -309,9 +310,9 @@ takes to exist and answer.
 
 These settings limit the size of one task's build outputs and the time allowed to transfer them. dispat checks the
 limits both when capturing outputs and when installing them on another node. Write the byte limits with a unit, such as
-`8MiB` or `2GiB` (`B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`), and `timeout` as a duration such as
-`30m`; a plain number is read as bytes or seconds, is deprecated and warns. `maxFiles` is a count without a unit.
-The value `0` or an absent key keeps the default.
+`8MiB` or `2GiB` (`B`, `KB`, `MB`, `GB`, `TB`, `KiB`, `MiB`, `GiB` or `TiB`), as a positive whole number without a
+sign, and `timeout` as a duration such as `30m`; a plain number is read as bytes or seconds, is deprecated and warns.
+`maxFiles` is a count without a unit. The value `0` or an absent key keeps the default.
 
 | Key                | Default      | Bounds                                                                                     |
 |--------------------|--------------|---------------------------------------------------------------------------------------------|

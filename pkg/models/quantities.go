@@ -10,16 +10,26 @@ import (
 const (
 	percentUnit          = "%"
 	invalidPhysicalLimit = "invalid quantity %q, expected a positive whole number and an explicit unit"
+	decimalDigits        = "0123456789"
 )
 
+// isUnsignedDecimal guards strconv, which would also take a leading sign.
+func isUnsignedDecimal(value string) bool {
+	return value != "" && strings.Trim(value, decimalDigits) == ""
+}
+
+// ParseCPUPercent reads a CPU limit where 100% is one logical CPU. It sets no
+// ceiling: Docker refuses more CPUs than the machine has when a task starts.
 func ParseCPUPercent(value string) (int, error) {
-	n, err := strconv.Atoi(strings.TrimSuffix(value, percentUnit))
-	if err != nil || n <= 0 || !strings.HasSuffix(value, percentUnit) {
+	number, found := strings.CutSuffix(value, percentUnit)
+	n, err := strconv.Atoi(number)
+	if err != nil || n <= 0 || !found || !isUnsignedDecimal(number) {
 		return 0, fmt.Errorf(invalidPhysicalLimit, value)
 	}
 	return n, nil
 }
 
+// ParseBytes reads a size with a decimal (KB) or binary (KiB) unit.
 func ParseBytes(value string) (int64, error) {
 	for _, unit := range []struct {
 		name  string
@@ -31,8 +41,9 @@ func ParseBytes(value string) (int64, error) {
 		if !strings.HasSuffix(value, unit.name) {
 			continue
 		}
-		n, err := strconv.ParseInt(strings.TrimSuffix(value, unit.name), 10, 64)
-		if err == nil && n > 0 && n <= math.MaxInt64/unit.scale {
+		number := strings.TrimSuffix(value, unit.name)
+		n, err := strconv.ParseInt(number, 10, 64)
+		if err == nil && n > 0 && n <= math.MaxInt64/unit.scale && isUnsignedDecimal(number) {
 			return n * unit.scale, nil
 		}
 		break

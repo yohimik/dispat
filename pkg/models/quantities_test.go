@@ -16,7 +16,7 @@ func TestExplicitPhysicalQuantities(t *testing.T) {
 			t.Errorf("%q: got %d, %v", in, got, err)
 		}
 	}
-	for _, in := range []string{"", "0MB", "-10GB", "3.5GB", "4096", "100Kb", "9223372036854775807TB", "9GB/s"} {
+	for _, in := range []string{"", "0MB", "-10GB", "3.5GB", "4096", "100Kb", "9223372036854775807TB", "9GB/s", "+4GiB", " 4GiB"} {
 		if _, err := ParseBytes(in); err == nil {
 			t.Errorf("accepted %q", in)
 		}
@@ -24,7 +24,7 @@ func TestExplicitPhysicalQuantities(t *testing.T) {
 	if n, err := ParseCPUPercent("400%"); err != nil || n != 400 {
 		t.Fatalf("four cores: %d %v", n, err)
 	}
-	for _, in := range []string{"0%", "100", "-50%", "9.4%", strings.Repeat("9", 40) + "%"} {
+	for _, in := range []string{"0%", "100", "-50%", "9.4%", strings.Repeat("9", 40) + "%", "+200%", " 200%"} {
 		if _, err := ParseCPUPercent(in); err == nil {
 			t.Errorf("accepted %q", in)
 		}
@@ -32,9 +32,14 @@ func TestExplicitPhysicalQuantities(t *testing.T) {
 	if d, err := ParseTaskDuration("2h1m1s"); err != nil || d != 2*time.Hour+time.Minute+time.Second {
 		t.Fatal(d, err)
 	}
-	for _, in := range []string{"0s", "60", "-1h", "1.5s", "999999999999h"} {
+	for _, in := range []string{"0s", "60", "-1h", "1.5s", "999999999999h", "0.5m", "+10m", "2000ms", "1h0.5m", "1d", ""} {
 		if _, err := ParseTaskDuration(in); err == nil {
 			t.Errorf("accepted %q", in)
+		}
+	}
+	for in, want := range map[string]bool{"0s": true, "0m0s": true, "00h": true, "1s": false, "0": false, "0.0s": false, "": false} {
+		if IsZeroDuration(in) != want {
+			t.Errorf("IsZeroDuration(%q) = %v", in, !want)
 		}
 	}
 }

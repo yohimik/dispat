@@ -523,3 +523,31 @@ func TestExecutionInAnImportedConfigIsValidatedNotConsulted(t *testing.T) {
 			"no %s diagnostic\nstdout:\n%s\nstderr:\n%s", executionRefusalCode, res.Stdout, res.Stderr)
 	})
 }
+
+func TestExecutionLimitsReadUnitStringsStrictly(t *testing.T) {
+	r := harness.New(t)
+	r.SeedPackage("packages", "core")
+	r.WriteConfig(`{"spaces":{"libs":{"path":"packages"}}}`)
+	r.Commit("feat(core): bootstrap")
+	for setting, accepted := range map[string]bool{
+		`"timeouts":{"task":"1h30m"}`:         true,
+		`"timeouts":{"task":"0s"}`:            true,
+		`"timeouts":{"task":"600"}`:           true,
+		`"transfer":{"maxBytes":"4GiB"}`:      true,
+		`"timeouts":{"task":"0.5m"}`:          false,
+		`"timeouts":{"task":"+10m"}`:          false,
+		`"timeouts":{"task":"2000ms"}`:        false,
+		`"timeouts":{"preflight":"-1m"}`:      false,
+		`"transfer":{"maxBytes":"+4GiB"}`:     false,
+		`"transfer":{"maxPackBytes":"4.5GB"}`: false,
+	} {
+		r.WriteConfig(`{"spaces":{"libs":{"path":"packages"}},"execution":{` + setting + `}}`)
+		result := r.Command("status")
+		if accepted {
+			require.Equal(t, 0, result.Code, "%s\n%s", setting, result.Stdout+result.Stderr)
+			continue
+		}
+		require.Equal(t, 1, result.Code, setting)
+		require.Contains(t, result.Stdout+result.Stderr, "execution.", setting)
+	}
+}

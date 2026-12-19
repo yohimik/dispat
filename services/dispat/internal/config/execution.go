@@ -531,9 +531,13 @@ func executionDuration(dst *int) setter {
 		if !ok || isLegacyQuantity(raw) {
 			return num(dst)(value, at)
 		}
+		if public.IsZeroDuration(raw) {
+			*dst = 0
+			return nil
+		}
 		duration, err := public.ParseTaskDuration(raw)
 		if err != nil || duration/time.Second > math.MaxInt {
-			return fmt.Errorf("%s must be a whole number of seconds with a unit such as 60s or 5m", at)
+			return fmt.Errorf("%s must be whole hours, minutes and seconds such as 60s, 5m or 1h30m", at)
 		}
 		*dst = int(duration / time.Second)
 		return nil

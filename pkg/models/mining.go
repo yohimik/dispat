@@ -11,10 +11,15 @@ import (
 const (
 	sonicDecimals      = 18
 	invalidSonicAmount = "expected a nonnegative amount in S with at most 18 fractional digits"
-	invalidDuration    = "expected a positive whole number of seconds with a duration unit, got %q"
+	invalidDuration    = "expected a positive duration of whole hours, minutes and seconds such as 90s, 5m or 1h30m, got %q"
 )
 
 var sonicAmountPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,18})? S$`)
+
+// durationPattern admits only the units the configuration documents, each
+// with a whole unsigned number: Go's own grammar also takes signs,
+// fractions and sub-second units, which a stated timeout never needs.
+var durationPattern = regexp.MustCompile(`^(?:[0-9]+[hms])+$`)
 
 func ParseSonicAmount(amount string) (*big.Int, error) {
 	if len(amount) > 82 || !sonicAmountPattern.MatchString(amount) {
@@ -28,7 +33,18 @@ func ParseSonicAmount(amount string) (*big.Int, error) {
 	return value, nil
 }
 
+// IsZeroDuration reports a duration written in the documented grammar whose
+// every component is zero, such as 0s, which a setting treats like a number 0.
+func IsZeroDuration(value string) bool {
+	return durationPattern.MatchString(value) && strings.Trim(value, "0hms") == ""
+}
+
+// ParseTaskDuration reads a positive duration such as 90s, 5m or 1h30m. It
+// sets no ceiling of its own: each setting bounds its value where it is read.
 func ParseTaskDuration(value string) (time.Duration, error) {
+	if !durationPattern.MatchString(value) {
+		return 0, fmt.Errorf(invalidDuration, value)
+	}
 	duration, err := time.ParseDuration(value)
 	if err != nil || duration <= 0 || duration%time.Second != 0 {
 		return 0, fmt.Errorf(invalidDuration, value)
