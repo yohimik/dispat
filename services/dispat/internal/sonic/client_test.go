@@ -30,10 +30,12 @@ var (
 )
 
 type sonicNode struct {
-	t                  *testing.T
-	submissions, pages atomic.Int32
-	ambiguous, failed  atomic.Bool
-	reject             atomic.Value
+	t                                                 *testing.T
+	submissions, pages                                atomic.Int32
+	ambiguous, failed                                 atomic.Bool
+	reject                                            atomic.Value
+	lastTx                                            atomic.Pointer[types.Transaction]
+	missingReceipt, dropped, removedEvent, unknownJob atomic.Bool
 }
 
 func (n *sonicNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -74,7 +76,7 @@ func (n *sonicNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			topic := abi.Events[bindings.MarketplaceJobOpenedEventName].ID
-			events = append(events, types.Log{Address: marketAddress, Topics: []common.Hash{topic, jobHash, {}, {}}, BlockNumber: 1, Data: []byte{}})
+			events = append(events, types.Log{Address: marketAddress, Topics: []common.Hash{topic, jobHash, {}, {}}, BlockNumber: 1, Data: []byte{}, Removed: n.removedEvent.Load()})
 		}
 		result = events
 	case "eth_gasPrice":
@@ -96,13 +98,21 @@ func (n *sonicNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			n.t.Error(err)
 			return
 		}
+		n.lastTx.Store(&tx)
 		n.submissions.Add(1)
 		if n.ambiguous.Swap(false) {
 			http.Error(w, "private credential in RPC response", http.StatusBadGateway)
 			return
 		}
 		result = tx.Hash()
+	case "eth_getTransactionByHash":
+		if !n.dropped.Load() {
+			result = n.lastTx.Load()
+		}
 	case "eth_getTransactionReceipt":
+		if n.missingReceipt.Swap(false) {
+			break
+		}
 		var hash common.Hash
 		if err := json.Unmarshal(request.Params[0], &hash); err != nil {
 			n.t.Error(err)
@@ -157,7 +167,11 @@ func (n *sonicNode) call(input string) string {
 	case "isFunded":
 		value = true
 	case "getJob":
-		value = bindings.DispatMarketplaceJob{Spec: JobSpec{Matches: 2, Reward: big.NewInt(21)}, Status: 1}
+		status := uint8(1)
+		if n.unknownJob.Load() {
+			status = 0
+		}
+		value = bindings.DispatMarketplaceJob{Spec: JobSpec{Matches: 2, Reward: big.NewInt(21)}, Status: status}
 	case "getAssignment":
 		value = Assignment{Phase: 2, Deadline: 500}
 	default:

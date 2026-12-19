@@ -19,7 +19,7 @@ import (
 
 const testMailboxURL = "https://example.invalid/project.git"
 
-func localMailbox(t *testing.T) (*mailbox, string) {
+func localMailbox(t testing.TB) (*mailbox, string) {
 	t.Helper()
 	root := t.TempDir()
 	remote := filepath.Join(root, "bare")
