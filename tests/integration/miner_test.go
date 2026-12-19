@@ -96,3 +96,22 @@ func TestMarketplaceEstimateUsesGrossBudget(t *testing.T) {
 	require.NotZero(t, withdraw.Code)
 	require.Contains(t, withdraw.Stdout+withdraw.Stderr, "configure the Sonic marketplace", "project-only withdrawal is a command")
 }
+
+func TestMarketplaceEstimateRunsOutsideAProjectWithOfferDefaults(t *testing.T) {
+	outside := harness.New(t)
+	offline := outside.Command("marketplace", "estimate", "100 S")
+	require.Equal(t, 0, offline.Code, offline.Stdout+offline.Stderr)
+	require.Contains(t, offline.Stdout+offline.Stderr, "65 S")
+	require.NotContains(t, offline.Stdout+offline.Stderr, "29.25 S")
+	pair := outside.Command("marketplace", "estimate", "100 S", "2")
+	require.Equal(t, 0, pair.Code, pair.Stdout+pair.Stderr)
+	require.Contains(t, pair.Stdout+pair.Stderr, "29.25 S")
+	jobs := outside.Command("marketplace", "jobs")
+	require.Equal(t, 1, jobs.Code)
+	require.Contains(t, jobs.Stdout+jobs.Stderr, "config file not found")
+	project := harness.New(t)
+	project.WriteConfig("{}")
+	defaults := project.Command("marketplace", "estimate", "100 S")
+	require.Equal(t, 0, defaults.Code, defaults.Stdout+defaults.Stderr)
+	require.NotContains(t, defaults.Stdout+defaults.Stderr, "29.25 S")
+}

@@ -22,7 +22,6 @@ const (
 	missingSonicBudget      = "marketplace fund requires a positive amount within the configured maximumPerRun budget"
 	sonicMinerCommand       = "miner"
 	sonicMarketplaceCommand = "marketplace"
-	sonicEstimateCommand    = "estimate"
 	sonicFundCommand        = "fund"
 	sonicRefundCommand      = "refund"
 	sonicJobsCommand        = "jobs"
@@ -31,6 +30,7 @@ const (
 	sonicEarningsCommand    = "earnings"
 	sonicReputationCommand  = "reputation"
 	sonicWithdrawCommand    = "withdraw"
+	sonicDefaultMatchCount  = 1
 )
 
 func validSonicAction(command, action string, count int) bool {
@@ -55,20 +55,24 @@ func validSonicAction(command, action string, count int) bool {
 	return false
 }
 
+// runSonic takes a nil cfg only for an estimate run outside any project.
 func runSonic(ctx context.Context, args []string, cfg *config.File, log zerolog.Logger) error {
-	if len(args) < 2 || cfg == nil {
+	if len(args) <= sonicActionIndex {
 		return errors.New(invalidSonicArguments)
 	}
-	command, action, params := args[0], args[1], args[2:]
+	command, action, params := args[0], args[sonicActionIndex], args[sonicActionIndex+1:]
 	if !validSonicAction(command, action, len(params)) {
 		return errors.New(invalidSonicArguments)
 	}
 	var project *public.MarketplaceConfig
-	if cfg.Execution != nil {
+	if cfg != nil && cfg.Execution != nil {
 		project = cfg.Execution.Decentralized
 	}
 	if command == sonicMarketplaceCommand && action == sonicEstimateCommand {
 		return estimateSonic(project, params, log)
+	}
+	if cfg == nil {
+		return errors.New(invalidSonicArguments)
 	}
 	options, err := sonicOptions(cfg, project, command)
 	if err != nil {
@@ -215,10 +219,9 @@ func logSonicJob(log zerolog.Logger, job sonic.Job) {
 }
 
 func estimateSonic(project *public.MarketplaceConfig, args []string, log zerolog.Logger) error {
-
 	var amount string
 	// A project without a verification block runs one of one.
-	matches := 1
+	matches := sonicDefaultMatchCount
 	if project != nil {
 		if project.Rewards != nil {
 			amount = project.Rewards.PerTask

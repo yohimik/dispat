@@ -33,6 +33,20 @@ func TestSonicEstimateOffline(t *testing.T) {
 	}
 }
 
+func TestSonicEstimateUsesTheOfferDefaultWithoutAProject(t *testing.T) {
+	var output bytes.Buffer
+	log := zerolog.New(&output)
+	require.NoError(t, runSonic(t.Context(), []string{"marketplace", "estimate", "100 S"}, nil, log))
+	require.Contains(t, output.String(), `"rankedPayments":["65 S"]`)
+	output.Reset()
+	project := &public.MarketplaceConfig{Rewards: &public.RewardConfig{PerTask: "10 S"}}
+	cfg := &config.File{Execution: &public.ExecutionConfig{Decentralized: project}}
+	require.NoError(t, runSonic(t.Context(), []string{"marketplace", "estimate"}, cfg, log))
+	require.Contains(t, output.String(), `"rankedPayments":["6.5 S"]`)
+	require.EqualError(t, runSonic(t.Context(), []string{"marketplace", "jobs"}, nil, log), invalidSonicArguments)
+	require.EqualError(t, runSonic(t.Context(), []string{"marketplace"}, nil, log), invalidSonicArguments)
+}
+
 func TestSonicCommandRequiresLocalAuthority(t *testing.T) {
 	cfg := &config.File{}
 	for _, args := range [][]string{nil, {"miner", "withdraw"}, {"marketplace", "fund"}, {"unknown", "jobs"}} {

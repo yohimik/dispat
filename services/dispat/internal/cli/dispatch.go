@@ -1017,6 +1017,9 @@ func (r *runner) runConfigured() int {
 		if r.gitAuthoring && !r.fs.Changed("config") && errors.Is(err, configlib.ErrNoConfig) {
 			return r.authorCommitWithoutConfig()
 		}
+		if r.isOfflineEstimate() && !r.fs.Changed("config") && errors.Is(err, configlib.ErrNoConfig) {
+			return r.estimateWithoutConfig()
+		}
 		r.boot.Error().Err(err).Msg("config file not found")
 		return 1
 	}
@@ -1141,6 +1144,21 @@ func (r *runner) runConfigured() int {
 // authorCommitWithoutConfig is `dispat commit` standing in for `git commit`
 // in a repository with no dispat configuration: the commit is authored under
 // the default log settings and whatever --log-level and --log-format say.
+// isOfflineEstimate reports a `dispat marketplace estimate`, which quotes a
+// reward split from its arguments alone and so needs no project.
+func (r *runner) isOfflineEstimate() bool {
+	return r.inv.cmd == cmdMarketplace && len(r.inv.args) > sonicActionIndex && r.inv.args[sonicActionIndex] == sonicEstimateCommand
+}
+
+func (r *runner) estimateWithoutConfig() int {
+	log := newLogger(orDefault(*r.o.logLevel, "info"), orDefault(*r.o.logFormat, "pretty"), r.stdout)
+	if err := runSonic(context.Background(), r.inv.args, nil, log); err != nil {
+		log.Error().Err(err).Msg("marketplace command failed")
+		return 1
+	}
+	return 0
+}
+
 func (r *runner) authorCommitWithoutConfig() int {
 	root, rootErr := filepath.Abs(*r.o.root)
 	if rootErr != nil {

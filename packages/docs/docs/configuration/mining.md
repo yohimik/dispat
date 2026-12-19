@@ -184,6 +184,9 @@ Estimates exclude gas and assume a matching result. The contract carries sub-wei
 between partitions of one task, so a partition can pay its miners 1 wei less than the estimate. A rejected result earns nothing. The miner checks
 its lowest possible matching payout against its limits after allowing for gas.
 
+The estimate needs no project, so it also runs outside a repository. Inside one, the amount defaults to
+`rewards.perTask`.
+
 Configure the root project's `execution.decentralized.sonic` and the miner's `miner.sonic` with the same
 `chainId`, `marketplace` contract address and `rpcEnv` variable name. Use separate local `signerEnv`
 keys. For paid jobs specify `rewards.perTask`, `maximumPerRun`, `maximumGasPerRun` and
