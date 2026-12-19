@@ -332,6 +332,7 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	channel.bootstrapOID, channel.bootstrap = notice.BootstrapOID, &bootstrap
 	w.rememberReturnChannel(channel)
 	w.compiledRuns[notice.Run] = run
+	delete(w.probedRuns, notice.Run)
 	isInstalled = true
 	if !run.joining {
 		w.logRunJoined(run, compiledJoinSettled)

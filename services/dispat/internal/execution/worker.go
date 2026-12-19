@@ -203,6 +203,10 @@ type Worker struct {
 	// signed wake can make that unchanged slot visible again.
 	slotForTask  map[string]string
 	compiledRuns map[string]*workerCompiledRun
+	// probedRuns are the runs whose probe this node answered and whose notice
+	// it has not read yet, by run, with the time of the answer. Only the poll
+	// goroutine reads or changes the map.
+	probedRuns map[string]time.Time
 	// heldCapacityWarnings rate-limits the held node capacity warning, per
 	// held lease; a lease no longer held is forgotten on the next pass that
 	// looks, so the entries never outnumber the leases held at once.
@@ -381,8 +385,10 @@ func (w *Worker) poll(ctx context.Context) string {
 		w.isListingDue.Store(false)
 		isProgress := w.tick(ctx)
 		w.reconcileFeedWaits(ctx)
-		interval = rhythm.resolveInterval(workerPollObservation{now: time.Now(), current: interval,
-			isProgress: isProgress, isAwaitingWork: w.isAwaitingWork() && !w.isFeedWaitAnswering()})
+		now := time.Now()
+		interval = rhythm.resolveInterval(workerPollObservation{now: now, current: interval,
+			isProgress: isProgress, isAwaitingWork: w.isAwaitingWork() && !w.isFeedWaitAnswering(),
+			hasRuns: len(w.compiledRuns) != workerRuntimeNoActiveWork, probedAt: w.resolveProbedAt(now)})
 		if w.refusal != nil {
 			return StopDisowned
 		}
@@ -1368,7 +1374,9 @@ func (w *Worker) answerProbeByReturn(ctx context.Context, tip ChainTip, assignme
 	// its authenticated channel so a repaired record can resume this run;
 	// the claim gate still requires persistence before any new work.
 	w.rememberReturnChannel(channel)
-	if err := w.Seen.Record(assignment.Run, assignment.Task, assignment.Attempt, time.Now()); err != nil {
+	answeredAt := time.Now()
+	w.rememberProbedRun(assignment.Run, answeredAt)
+	if err := w.Seen.Record(assignment.Run, assignment.Task, assignment.Attempt, answeredAt); err != nil {
 		return err
 	}
 	w.Log.Info().Str(workerRuntimeBranchLogField, tip.Branch).Str(workerRuntimeCommitLogField, receipt.OID).

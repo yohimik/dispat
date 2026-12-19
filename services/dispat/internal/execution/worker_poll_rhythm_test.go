@@ -32,7 +32,7 @@ func TestWorkerPollRhythmHoldsTheShortestPollWhileWorkCanArrive(t *testing.T) {
 
 	t.Run("inside the startup window an idle node does not back off", func(t *testing.T) {
 		for _, interval := range walk(started, false, int(workerStartupPollWindow/minimumPollInterval)) {
-			assert.Equal(t, minimumPollInterval, interval)
+			assert.LessOrEqual(t, interval, minimumPollInterval)
 		}
 	})
 	t.Run("after the window an idle node backs off to the idle rhythm", func(t *testing.T) {
@@ -82,4 +82,41 @@ func TestFrontierAwaitsWorkUntilItsEligibleTasksFinish(t *testing.T) {
 
 	assert.False(t, frontier.IsAwaitingWork(), "only another node's task and the local publish remain")
 	assert.False(t, (*ChoreographyFrontier)(nil).IsAwaitingWork())
+}
+
+// TestWorkerPollRhythmPollsEagerlyWhileARunIsAboutToArrive: a node that holds
+// no run yet just after it started, and a node that answered a run's probe
+// and has not read the run's notice, poll at the eager interval for a bounded
+// window, because what the run waits for next is that node noticing what the
+// first node just wrote. A node that holds a run keeps the ordinary rhythm.
+func TestWorkerPollRhythmPollsEagerlyWhileARunIsAboutToArrive(t *testing.T) {
+	started := time.Unix(1_700_000_000, 0)
+	rhythm := newWorkerPollRhythm(started)
+	resolve := func(observation workerPollObservation) time.Duration {
+		observation.current = minimumPollInterval
+		return rhythm.resolveInterval(observation)
+	}
+
+	assert.Equal(t, workerEagerPollInterval, resolve(workerPollObservation{now: started}),
+		"a node with no run polls eagerly just after it started")
+	assert.Equal(t, minimumPollInterval, resolve(workerPollObservation{now: started, hasRuns: true}),
+		"a node that already holds a run keeps the startup rhythm")
+	assert.Equal(t, minimumPollInterval, resolve(workerPollObservation{now: started.Add(workerEagerPollWindow)}),
+		"the eager start is bounded")
+
+	probed := started.Add(time.Hour)
+	assert.Equal(t, workerEagerPollInterval, resolve(workerPollObservation{now: probed.Add(time.Second),
+		hasRuns: true, probedAt: probed}), "a node that answered a probe polls eagerly for the run's notice")
+	assert.Equal(t, 2*minimumPollInterval, resolve(workerPollObservation{now: probed.Add(workerEagerPollWindow),
+		hasRuns: true, probedAt: probed}), "the eager wait for a notice is bounded")
+
+	worker := &Worker{}
+	worker.rememberProbedRun("old", probed)
+	worker.rememberProbedRun("new", probed.Add(time.Second))
+	assert.Equal(t, probed.Add(time.Second), worker.resolveProbedAt(probed.Add(time.Second)))
+	assert.Equal(t, probed.Add(time.Second), worker.resolveProbedAt(probed.Add(workerEagerPollWindow)),
+		"a probe older than the window is forgotten")
+	assert.Equal(t, map[string]time.Time{"new": probed.Add(time.Second)}, worker.probedRuns)
+	assert.True(t, worker.resolveProbedAt(probed.Add(time.Second+workerEagerPollWindow)).IsZero())
+	assert.Empty(t, worker.probedRuns)
 }
