@@ -225,7 +225,10 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 			return w.settleCompiledUnavailableDrain(ctx, unavailable)
 		}
 	}
-	carrier, rootOID, err := mailbox.ReadChoreographyGraphCarrier(ctx, binding,
+	// The join's reads of the graph and ledger branches are listed and
+	// fetched once (joinReadStep); nothing under this step writes.
+	joinCtx := withJoinReadStep(ctx)
+	carrier, rootOID, err := mailbox.ReadChoreographyGraphCarrier(joinCtx, binding,
 		notice.BootstrapOID, w.Report.Limits.MaxManifestBytes)
 	if err != nil {
 		return w.recordCompiledGraphReadFailure(ctx, compiledGraphReadFailure{
@@ -250,7 +253,7 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	if err := validateChoreographyRetryPolicy(bootstrap.JoinPolicy, carrier.Tasks); err != nil {
 		return compiledNoSelectionProgress, err
 	}
-	_, roster, err := ReadChoreographyLedgerRoot(ctx, mailbox, binding, notice.BootstrapOID)
+	_, roster, err := ReadChoreographyLedgerRoot(joinCtx, mailbox, binding, notice.BootstrapOID)
 	if err != nil {
 		return compiledNoSelectionProgress, err
 	}

@@ -36,6 +36,12 @@ func (c *joinRoundTripCounter) ListRemoteHeads(ctx context.Context, remote, patt
 	return c.transportx.ListRemoteHeads(ctx, remote, pattern)
 }
 
+func (c *joinRoundTripCounter) ListRemoteHeadsExact(ctx context.Context, remote string,
+	branches []string) ([]gitx.RemoteHead, error) {
+	c.listings.Add(1)
+	return c.transportx.ListRemoteHeadsExact(ctx, remote, branches)
+}
+
 func (c *joinRoundTripCounter) FetchRefs(ctx context.Context, remote string, branches []string) error {
 	c.fetches.Add(1)
 	if slices.ContainsFunc(branches, func(branch string) bool { return strings.HasPrefix(branch, reservationBranchPrefix) }) {
@@ -124,7 +130,8 @@ func joinGraph(t testing.TB, f graphCarrierFixture) (*joinRoundTripCounter, erro
 	peer := f.endpoint.second(t)
 	counter := &joinRoundTripCounter{transportx: peer.mailbox.remote}
 	peer.mailbox.remote = counter
-	carrier, root, err := peer.mailbox.ReadChoreographyGraphCarrier(t.Context(), f.binding, f.bootstrap, joinTestCarrierBytes)
+	// A node joins under one join read step, as handleCompiledNotice does.
+	carrier, root, err := peer.mailbox.ReadChoreographyGraphCarrier(withJoinReadStep(t.Context()), f.binding, f.bootstrap, joinTestCarrierBytes)
 	if err == nil {
 		require.Equal(t, f.root, root)
 		require.Len(t, carrier.Tasks, len(f.carrier.Tasks))
@@ -177,4 +184,15 @@ func BenchmarkJoinVerification(b *testing.B) {
 			b.ReportMetric(float64(fetches)/float64(b.N), "fetches/join")
 		})
 	}
+}
+
+// TestGraphCarrierJoinReadsGraphAndLedgerOnce: within a join's read step the
+// graph and ledger branches are listed together and fetched together once,
+// however many checks of the join read them, so a join costs two listings
+// (those branches and the task refs) and two fetches.
+func TestGraphCarrierJoinReadsGraphAndLedgerOnce(t *testing.T) {
+	counter, err := joinGraph(t, newJoinGraphFixture(t, 16))
+	require.NoError(t, err)
+	require.Equal(t, int64(2), counter.listings.Load(), "one listing of graph and ledger, one of the task refs")
+	require.Equal(t, int64(2), counter.fetches.Load(), "one fetch of graph and ledger, one of the task refs")
 }

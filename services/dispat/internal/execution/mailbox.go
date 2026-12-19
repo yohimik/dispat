@@ -698,6 +698,19 @@ func (m *GitMailbox) readOwnPush(ctx context.Context, branch, oid string) (bool,
 // readRemoteTip is where one branch sits on the remote, and the empty string
 // for a branch the remote does not advertise.
 func (m *GitMailbox) readRemoteTip(ctx context.Context, branch string) (string, error) {
+	step := findJoinReadStep(ctx)
+	if tip, found := step.tip(branch); found {
+		return tip, nil
+	}
+	tip, err := m.listRemoteTip(ctx, branch)
+	if err == nil {
+		step.rememberTip(branch, tip)
+	}
+	return tip, err
+}
+
+// listRemoteTip is readRemoteTip's listing.
+func (m *GitMailbox) listRemoteTip(ctx context.Context, branch string) (string, error) {
 	heads, err := m.remote.ListRemoteHeads(ctx, m.endpoint, "refs/heads/"+branch)
 	if err != nil {
 		return "", fmt.Errorf("execution: reading %s: %w", branch, err)
@@ -1029,6 +1042,19 @@ func (m *GitMailbox) Fetch(ctx context.Context, branches []string) error {
 // a time, and remembers them as this process's to remove. A fetch that failed
 // may still have written some of them, so they are remembered either way.
 func (m *GitMailbox) fetchRefs(ctx context.Context, branches []string) error {
+	step := findJoinReadStep(ctx)
+	if step.isFetched(branches) {
+		return nil
+	}
+	if err := m.fetchRefsFromRemote(ctx, branches); err != nil {
+		return err
+	}
+	step.rememberFetched(branches)
+	return nil
+}
+
+// fetchRefsFromRemote is fetchRefs' fetch.
+func (m *GitMailbox) fetchRefsFromRemote(ctx context.Context, branches []string) error {
 	if err := m.holdRefs(ctx); err != nil {
 		return err
 	}
