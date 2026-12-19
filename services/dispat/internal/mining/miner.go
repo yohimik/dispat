@@ -1,0 +1,398 @@
+package mining
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/script"
+)
+
+const (
+	pollInterval       = 2 * time.Second
+	defaultCPU         = 100
+	defaultMemoryBytes = 1 << 30
+	defaultProcesses   = 128
+	maximumSlots       = 64
+	taskSuffix         = "/offer"
+	invalidSourceError = "miner requires an explicit Git project URL and a pinned Docker workload"
+	deadlineBuffer     = 2 * time.Minute
+)
+
+var taskRef = regexp.MustCompile(`^[a-f0-9]{32}/offer$`)
+
+type assignmentVerifierx interface {
+	signProposal(proposal, string) (string, error)
+	verifyAssignment(context.Context, string, string) (int64, error)
+	reportFailure(context.Context, string, [32]byte) error
+}
+
+type proposal struct{ Offer, Name, Wallet, WalletSignature string }
+type approval struct {
+	Pending  string
+	Deadline int64
+}
+type pickup struct {
+	repo    models.MinerRepository
+	id, ref string
+}
+type miner struct {
+	cfg    *models.MinerConfig
+	log    zerolog.Logger
+	limits script.MinerLimits
+}
+
+func capacity(cfg *models.MinerConfig) (script.MinerLimits, int, error) {
+	limits := script.MinerLimits{CPUPercent: defaultCPU, MemoryBytes: defaultMemoryBytes, PIDs: defaultProcesses}
+	count := cfg.Concurrency
+	if count == 0 {
+		count = 1
+	}
+	var err error
+	if task := cfg.Isolation; task != nil {
+		if task.Network != "" && task.Network != "disabled" || task.Runtime != "" && task.Runtime != models.RuntimeDocker {
+			return limits, 0, errors.New("miners require isolated Docker execution with network disabled")
+		}
+		if task.CPU != "" {
+			limits.CPUPercent, err = models.ParseCPUPercent(task.CPU)
+			if err != nil {
+				return limits, 0, err
+			}
+		}
+		if task.Memory != "" {
+			limits.MemoryBytes, err = models.ParseBytes(task.Memory)
+			if err != nil {
+				return limits, 0, err
+			}
+		}
+	}
+	if aggregate := cfg.Resources; aggregate != nil {
+		if aggregate.CPU != "" {
+			cpu, err := models.ParseCPUPercent(aggregate.CPU)
+			if err != nil {
+				return limits, 0, err
+			}
+			count = min(count, cpu/limits.CPUPercent)
+		}
+		if aggregate.Memory != "" {
+			memory, err := models.ParseBytes(aggregate.Memory)
+			if err != nil {
+				return limits, 0, err
+			}
+			count = min(count, int(memory/limits.MemoryBytes))
+		}
+		if aggregate.Storage != "" {
+			if _, err := models.ParseBytes(aggregate.Storage); err != nil {
+				return limits, 0, err
+			}
+		}
+	}
+	if count < 1 || count > maximumSlots {
+		return limits, 0, errors.New("miner capacity cannot accommodate the configured resource limits")
+	}
+	return limits, count, nil
+}
+
+func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) error {
+	if cfg == nil || cfg.Repositories == nil || len(cfg.Repositories.Include) == 0 || cfg.Name == "" {
+		return errors.New(invalidSourceError)
+	}
+	limits, count, err := capacity(cfg)
+	if err != nil {
+		return err
+	}
+	key, err := signingKey(cfg.IdentityKeyEnv)
+	if err != nil {
+		return err
+	}
+	root, err := os.MkdirTemp("", "dispat-miner-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(root)
+	ctx, cancel := context.WithCancel(ctx)
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	defer cancel()
+	active := make(chan struct{}, count)
+	stop := make(chan error, count)
+	seen := map[string]bool{}
+	m := miner{cfg, log, limits}
+	log.Info().Int("slots", count).Msg("miner started")
+	for {
+		current := map[string]bool{}
+		for _, repo := range cfg.Repositories.Include {
+			box, err := newMailbox(ctx, root, repo, key)
+			if err != nil {
+				return err
+			}
+			offers, err := box.list(ctx, box.source, "*"+taskSuffix)
+			if err != nil {
+				return err
+			}
+			for ref, id := range offers {
+				if !taskRef.MatchString(ref) {
+					continue
+				}
+				current[id] = true
+				if seen[id] {
+					continue
+				}
+				select {
+				case active <- struct{}{}:
+				default:
+					continue
+				}
+				seen[id] = true
+				work := pickup{repo, id, ref}
+				workers.Go(func() {
+					defer func() { <-active }()
+					if err := m.pick(ctx, work); err != nil {
+						if errors.Is(err, script.ErrProcessGroupUnsettled) || errors.Is(err, errWriteDenied) {
+							select {
+							case stop <- err:
+							default:
+							}
+							cancel()
+							return
+						}
+						log.Warn().Err(err).Str("offer", work.id).Msg("miner assignment skipped or interrupted")
+					}
+				})
+			}
+		}
+		for id := range seen {
+			if !current[id] {
+				delete(seen, id)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			select {
+			case err := <-stop:
+				return err
+			default:
+				return ctx.Err()
+			}
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+var errWriteDenied = errors.New(resultAccessError)
+
+func (m miner) pick(ctx context.Context, p pickup) error {
+	key, err := signingKey(m.cfg.IdentityKeyEnv)
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "dispat-pickup-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	box, err := newMailbox(ctx, dir, p.repo, key)
+	if err != nil {
+		return err
+	}
+	var job Work
+	projectKey, err := box.read(ctx, box.source, p.ref, p.id, &job)
+	if err != nil {
+		return err
+	}
+	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ResultRepository != box.result || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) || job.Platform != runtime.GOOS+"/"+runtime.GOARCH {
+		return errors.New(invalidSourceError)
+	}
+	if m.limits.CPUPercent < job.MinimumCPU || m.limits.MemoryBytes < job.MinimumMemory {
+		return errors.New("task requires more CPU or memory than this miner permits")
+	}
+	if len(job.Miners) > 0 && !slices.Contains(job.Miners, m.cfg.Name) {
+		return errors.New("miner is outside this task pool")
+	}
+	if !job.Terms.IsPrivate && !m.cfg.Repositories.AllowPublic {
+		return errors.New("public mining is disabled")
+	}
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(job.ExpiresAt, 0))
+	defer cancel()
+	var chain Chainx
+	var wallet string
+	terms := job.Terms
+	if job.JobID != "" {
+		chain, err = MinerChain(ctx, m.cfg, m.log)
+		if err != nil {
+			return err
+		}
+		defer chain.Close()
+		terms, wallet, err = chain.Inspect(ctx, job)
+		if err != nil {
+			return err
+		}
+	} else if !terms.IsPrivate || terms.Reward != zeroReward || terms.MaximumMiners != 1 {
+		return errors.New("paid or public job requires Sonic")
+	}
+	if err := Eligible(m.cfg, p.repo, terms); err != nil {
+		return err
+	}
+	root, err := box.materialize(ctx, job.Source)
+	if err != nil {
+		return err
+	}
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Image}, nil, m.log, m.limits)
+	if err := runner.Validate(ctx); err != nil {
+		return err
+	}
+	if err := box.probe(ctx); err != nil {
+		return errors.Join(errWriteDenied, err)
+	}
+	request := proposal{Offer: p.id, Name: m.cfg.Name, Wallet: wallet}
+	var verifier assignmentVerifierx
+	if chain != nil {
+		var ok bool
+		verifier, ok = chain.(assignmentVerifierx)
+		if !ok {
+			return errors.New("Sonic assignment proof unavailable")
+		}
+		key := base64.RawURLEncoding.EncodeToString(box.private.Public().(ed25519.PublicKey))
+		request.WalletSignature, err = verifier.signProposal(request, key)
+		if err != nil {
+			return err
+		}
+		if err := chain.Claim(ctx, job.JobID); err != nil {
+			return err
+		}
+	}
+	name := job.ID + "/pending/" + nonce()
+	pending, err := box.publish(ctx, box.result, name, request)
+	if err != nil {
+		return err
+	}
+	var accepted approval
+	oid, err := box.await(ctx, box.source, job.ID+"/assigned/"+pending, projectKey, &accepted)
+	if err != nil {
+		return err
+	}
+	if accepted.Pending != pending || accepted.Deadline > job.ExpiresAt {
+		return errors.New("assignment does not bind the pending request or deadline")
+	}
+	deadline := min(accepted.Deadline, time.Now().Unix()+int64(terms.TimeoutSeconds))
+	if chain != nil {
+		confirmed, err := verifier.verifyAssignment(ctx, job.JobID, wallet)
+		if err != nil {
+			return err
+		}
+		deadline = min(deadline, confirmed)
+	}
+	if deadline <= time.Now().Unix() {
+		return errors.New("miner assignment expired before execution")
+	}
+	attempt, stop := context.WithDeadline(ctx, time.Unix(deadline, 0))
+	defer stop()
+	workdir := filepath.Join(root, job.Directory)
+	if resolved, err := filepath.EvalSymlinks(workdir); err != nil || resolved != workdir {
+		return errors.New("invalid miner working directory")
+	}
+	logs := &boundedBuffer{limit: maxLogBytes}
+	env := []string{"DISPAT_SHARD_INDEX=" + strconv.Itoa(job.Index), "DISPAT_SHARD_COUNT=" + strconv.Itoa(job.Count), "DISPAT_TASK_ID=" + job.Task, "DISPAT_ASSIGNMENT_ID=" + pending}
+	m.log.Info().Str("assignment", pending).Int("partition", job.Index).Msg("miner started task")
+	commands := job.Commands
+	if len(commands) == 0 {
+		commands = []string{job.Command}
+	}
+	for _, command := range commands {
+		if err = runner.Run(attempt, workdir, command, env, logs, logs); err != nil {
+			break
+		}
+	}
+	if errors.Is(err, script.ErrProcessGroupUnsettled) {
+		return err
+	}
+	result := outcome{Offer: p.id, Approval: oid, Success: err == nil, Log: logs.String()}
+	if result.Success {
+		result.Artifacts, err = collect(workdir, job.Outputs)
+		if err != nil {
+			return err
+		}
+	}
+	ciphertext, err := result.seal(job.Recipient)
+	if err != nil {
+		return err
+	}
+	hash, err := result.digest(job)
+	if err != nil {
+		return err
+	}
+	var salt [32]byte
+	rand.Read(salt[:])
+	if chain != nil && !result.Success && attempt.Err() == nil {
+		if err := verifier.reportFailure(ctx, job.JobID, hash); err != nil {
+			return err
+		}
+	}
+	if chain != nil && result.Success {
+		if err := chain.Commit(ctx, job.JobID, hash, salt); err != nil {
+			return err
+		}
+	}
+	_, err = box.publish(ctx, box.result, job.ID+"/outcome/"+oid, ciphertext)
+	if err != nil {
+		return err
+	}
+	if !result.Success {
+		return fmt.Errorf("miner command failed for %s", pending)
+	}
+	if chain != nil {
+		var seal string
+		if _, err = box.await(ctx, box.source, job.ID+"/sealed", projectKey, &seal); err != nil {
+			return err
+		}
+		if seal != p.id {
+			return errors.New(badSignature)
+		}
+		if err = chain.Reveal(ctx, job.JobID, hash, salt); err != nil {
+			return err
+		}
+		_, err = box.publish(ctx, box.result, job.ID+"/revealed/"+oid, p.id)
+	}
+	return err
+}
+
+func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body any) (string, error) {
+	for {
+		refs, err := m.list(ctx, remote, ref)
+		if err != nil {
+			return "", err
+		}
+		if id, ok := refs[ref]; ok {
+			key, err := m.read(ctx, remote, ref, id, body)
+			if err != nil {
+				return "", err
+			}
+			if key != signer {
+				return "", errors.New(badSignature)
+			}
+			return id, nil
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
+}

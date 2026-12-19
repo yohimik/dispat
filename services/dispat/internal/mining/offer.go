@@ -1,0 +1,40 @@
+// Package mining exchanges signed task offers with independently configured Git miners.
+package mining
+
+import "context"
+
+type Offer struct {
+	Reward, GroupReward                                                string
+	TimeoutSeconds                                                     int
+	Matches, MaximumMiners, MinimumReputation, MinerScore, ClientScore int
+	EstimatedGas                                                       string
+	IsPrivate                                                          bool
+}
+
+// Work describes a single repeat-safe partition. Never put host credentials here.
+type Work struct {
+	MinimumCompletedJobs, MinimumCPU                                 int
+	MinimumMemory                                                    int64
+	Commands                                                         []string
+	ResultRepository                                                 string
+	ID, Run, Task, Source, Image, Command, Directory, Project, JobID string
+	Index, Count, Attempt                                            int
+	Recipient                                                        [32]byte
+	ExpiresAt                                                        int64
+	Terms                                                            Offer
+	Platform                                                         string
+	Miners                                                           []string
+	Outputs                                                          []string
+}
+
+type Chainx interface {
+	Close()
+	Open(context.Context, Work) (string, error)
+	Inspect(context.Context, Work) (Offer, string, error)
+	Claim(context.Context, string) error
+	Confirm(context.Context, string, string) error
+	Commit(context.Context, string, [32]byte, [32]byte) error
+	Reveal(context.Context, string, [32]byte, [32]byte) error
+	Seal(context.Context, string) error
+	Accept(context.Context, string, [32]byte) error
+}

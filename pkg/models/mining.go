@@ -50,22 +50,31 @@ type RewardConfig struct {
 	MaximumCommission string `json:"maximumCommission,omitempty"`
 }
 
+// MiningSource pins the repository authorized by the first node, including
+// the result destination. Linked packages cannot override this mapping.
+type MiningSource struct {
+	URL              string `json:"url"`
+	Visibility       string `json:"visibility,omitempty"`
+	ResultRepository string `json:"resultRepository,omitempty"`
+	ResultVisibility string `json:"resultVisibility,omitempty"`
+}
 type MarketplaceConfig struct {
-	IdentityKeyEnv   string               `json:"identityKeyEnv,omitempty"`
-	ResultVisibility string               `json:"resultVisibility,omitempty"`
-	MinerKeys        map[string]string    `json:"minerKeys,omitempty"`
-	ResultRepository string               `json:"resultRepository,omitempty"`
-	Enabled          bool                 `json:"enabled,omitempty"`
-	Visibility       string               `json:"visibility,omitempty"`
-	Releases         bool                 `json:"releases,omitempty"`
-	Tasks            bool                 `json:"tasks,omitempty"`
-	Participate      *bool                `json:"participate,omitempty"`
-	MinReputation    *int                 `json:"minReputation,omitempty"`
-	Scheduling       *Scheduling          `json:"scheduling,omitempty"`
-	Verification     *Verification        `json:"verification,omitempty"`
-	Rewards          *RewardConfig        `json:"rewards,omitempty"`
-	Sonic            *SonicConfig         `json:"sonic,omitempty"`
-	Pools            map[string]MinerPool `json:"pools,omitempty"`
+	Repositories     map[string]MiningSource `json:"repositories,omitempty"`
+	IdentityKeyEnv   string                  `json:"identityKeyEnv,omitempty"`
+	ResultVisibility string                  `json:"resultVisibility,omitempty"`
+	MinerKeys        map[string]string       `json:"minerKeys,omitempty"`
+	ResultRepository string                  `json:"resultRepository,omitempty"`
+	Enabled          bool                    `json:"enabled,omitempty"`
+	Visibility       string                  `json:"visibility,omitempty"`
+	Releases         bool                    `json:"releases,omitempty"`
+	Tasks            bool                    `json:"tasks,omitempty"`
+	Participate      *bool                   `json:"participate,omitempty"`
+	MinReputation    *int                    `json:"minReputation,omitempty"`
+	Scheduling       *Scheduling             `json:"scheduling,omitempty"`
+	Verification     *Verification           `json:"verification,omitempty"`
+	Rewards          *RewardConfig           `json:"rewards,omitempty"`
+	Sonic            *SonicConfig            `json:"sonic,omitempty"`
+	Pools            map[string]MinerPool    `json:"pools,omitempty"`
 }
 
 type MinerPool struct {

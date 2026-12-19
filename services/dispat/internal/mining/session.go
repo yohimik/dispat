@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package mining
+
+import (
+	"context"
+	"crypto/ed25519"
+	"errors"
+	"math/big"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/semaphore"
+)
+
+const (
+	maxShards          = 1024
+	defaultAssignments = 16
+	privateVisibility  = "private"
+	publicVisibility   = "public"
+)
+
+type Session struct {
+	root, run                string
+	log                      zerolog.Logger
+	cfg                      *models.MarketplaceConfig
+	admission                time.Duration
+	timeout, limit, attempts int
+	slots                    *semaphore.Weighted
+	once                     sync.Once
+	key                      ed25519.PrivateKey
+	chain                    Chainx
+	initErr                  error
+}
+
+func NewSession(root string, x *models.ExecutionConfig, log zerolog.Logger, release bool) *Session {
+	if x == nil || x.Decentralized == nil {
+		return nil
+	}
+	cfg := x.Decentralized
+	if !cfg.Enabled || release && !cfg.Releases || !release && !cfg.Tasks {
+		return nil
+	}
+	limit := defaultAssignments
+	if policy := cfg.Scheduling; policy != nil {
+		if policy.MaxConcurrentAssignments > 0 {
+			limit = policy.MaxConcurrentAssignments
+		}
+		if policy.MaxConcurrentMiners > 0 {
+			limit = min(limit, policy.MaxConcurrentMiners)
+		}
+	}
+	times := x.ResolveTimeouts()
+	return &Session{root: root, attempts: x.ResolveMaxAttempts(), run: nonce(), log: log, cfg: cfg, admission: time.Duration(times.Admission) * time.Second, timeout: times.Task, limit: limit, slots: semaphore.NewWeighted(int64(limit))}
+}
+
+func (s *Session) Close() {
+	if s != nil && s.chain != nil {
+		s.chain.Close()
+	}
+}
+
+func (s *Session) IsRequired(rule *models.Mining) bool {
+	if s == nil {
+		return false
+	}
+	if rule != nil && (rule.Placement == "local" || rule.Enabled != nil && !*rule.Enabled) {
+		return false
+	}
+	return s.cfg.Participate != nil && !*s.cfg.Participate || rule != nil && (rule.Placement != "" || rule.Pool != "" || rule.Reward != "" || rule.Shards != nil || rule.Miners != nil || rule.Enabled != nil)
+}
+
+type Task struct {
+	Repository, RepoRoot string
+	Name, Dir            string
+	Commands, Outputs    []string
+	Runtime              *models.Runtime
+	Rule                 models.Mining
+}
+
+func (s *Session) Execute(ctx context.Context, t Task) error {
+	if t.Runtime == nil || t.Runtime.Type != models.RuntimeDocker || t.Runtime.Build != nil || len(t.Commands) == 0 {
+		return errors.New(invalidSourceError)
+	}
+	job, err := s.prepare(ctx, t)
+	if err != nil {
+		return err
+	}
+	s.once.Do(func() {
+		s.key, s.initErr = signingKey(s.cfg.IdentityKeyEnv)
+		if s.initErr == nil && s.cfg.Sonic != nil {
+			s.chain, s.initErr = OpenChain(ctx, s.cfg, s.log)
+		}
+	})
+	if s.initErr != nil {
+		return s.initErr
+	}
+	parent := ctx
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(s.limit)
+	for i := range job.Count {
+		if ctx.Err() != nil {
+			break
+		}
+		part := job
+		part.ID, part.Index = nonce(), i
+		group.Go(func() error {
+			weight := int64(part.Terms.MaximumMiners)
+			if err := s.slots.Acquire(ctx, weight); err != nil {
+				return err
+			}
+			defer s.slots.Release(weight)
+			winner, err := s.attempt(ctx, part)
+			if err != nil {
+				return err
+			}
+			return winner.install(t.Dir)
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return err
+	}
+	return parent.Err()
+}
+
+// IsLocalFallback permits only an unclaimed, single, unpaid assignment.
+// Never repeat confirmed work, or an offer whose approval may have succeeded.
+func (s *Session) IsLocalFallback(rule models.Mining, err error) bool {
+	cfg := s.cfg
+	return errors.Is(err, errUnclaimed) && rule.Placement == "preferMiner" && rule.Shards == nil && cfg.Sonic == nil && cfg.Scheduling != nil && cfg.Scheduling.Fallback == "local" && (cfg.Participate == nil || *cfg.Participate)
+}
+
+func (s *Session) attempt(ctx context.Context, job Work) (outcome, error) {
+	for {
+		result, err := s.partition(ctx, job)
+		if !errors.Is(err, errSettledFailure) || s.chain != nil || job.Attempt >= s.attempts || ctx.Err() != nil {
+			return result, err
+		}
+		job.ID = nonce()
+		job.Attempt++
+		s.log.Debug().Str("task", job.Task).Int("partition", job.Index).Int("attempt", job.Attempt).Msg("retrying confirmed failed partition")
+	}
+}
+
+func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
+	job := Work{Run: s.run, Task: t.Name, Commands: t.Commands, Outputs: t.Outputs, Attempt: 1, Count: 1, Platform: runtime.GOOS + "/" + runtime.GOARCH}
+	if t.Rule.Shards != nil {
+		job.Count = t.Rule.Shards.Count
+	}
+	if job.Count < 1 || job.Count > maxShards || job.Count > 1 && len(t.Outputs) > 0 {
+		return job, errors.New("shards require a bounded count and independent output paths")
+	}
+	pool, ok := s.cfg.Pools[t.Rule.Pool]
+	if t.Rule.Pool != "" && !ok {
+		return job, errors.New("unknown miner pool")
+	}
+	if len(pool.Platforms) > 0 && !slices.Contains(pool.Platforms, job.Platform) {
+		return job, errors.New("miner pool excludes target platform")
+	}
+	job.MinimumCompletedJobs = pool.MinimumCompletedJobs
+	if pool.MinimumCPU != "" {
+		cpu, err := models.ParseCPUPercent(pool.MinimumCPU)
+		if err != nil {
+			return job, err
+		}
+		job.MinimumCPU = cpu
+	}
+	if pool.MinimumMemory != "" {
+		memory, err := models.ParseBytes(pool.MinimumMemory)
+		if err != nil {
+			return job, err
+		}
+		job.MinimumMemory = memory
+	}
+	job.Miners = pool.AllowedMiners
+	if len(t.Rule.Miners) > 0 {
+		for _, miner := range t.Rule.Miners {
+			if len(job.Miners) > 0 && !slices.Contains(job.Miners, miner) {
+				return job, errors.New("miner outside project pool")
+			}
+		}
+		job.Miners = t.Rule.Miners
+	}
+	root := s.root
+	cfg := s.cfg
+	var requiredURL string
+	if t.Repository != "" {
+		_, approved, ok := models.FoldLookup(cfg.Repositories, t.Repository)
+		if !ok || t.RepoRoot == "" || approved.URL == "" {
+			return job, errors.New("linked mining requires an approved repository URL")
+		}
+		root, requiredURL = t.RepoRoot, approved.URL
+		overlay := *cfg
+		overlay.Visibility, overlay.ResultVisibility, overlay.ResultRepository = approved.Visibility, approved.ResultVisibility, approved.ResultRepository
+		cfg = &overlay
+	}
+	if cfg.Visibility == publicVisibility && pool.Visibility == privateVisibility {
+		return job, errors.New("a public source cannot carry a private offer")
+	}
+	terms, err := s.termsFor(cfg, t.Rule, pool, job.Count)
+	if err != nil {
+		return job, err
+	}
+	job.Terms = terms
+	if terms.IsPrivate && len(s.cfg.MinerKeys) == 0 {
+		return job, errors.New("private execution requires pinned minerKeys")
+	}
+	source := mailbox{dir: root}
+	job.Project, err = source.git(ctx, nil, "config", "--get", "remote.origin.url")
+	if err != nil || ValidateURL(job.Project) != nil || requiredURL != "" && job.Project != requiredURL {
+		return job, errors.New(badRemote)
+	}
+	job.ResultRepository = cfg.ResultRepository
+	if job.ResultRepository == "" {
+		job.ResultRepository = job.Project
+	}
+	if err = ValidateURL(job.ResultRepository); err != nil {
+		return job, err
+	}
+	if terms.IsPrivate && job.Project != job.ResultRepository && cfg.ResultVisibility != privateVisibility {
+		return job, errors.New("private inputs require a private result repository")
+	}
+	job.Source, err = source.git(ctx, nil, "rev-parse", "--verify", "HEAD^{commit}")
+	if err != nil {
+		return job, err
+	}
+	if !terms.IsPrivate {
+		if err := source.checkPublished(ctx, job.Source, append(slices.Clone(t.Commands), t.Runtime.Image)); err != nil {
+			return job, err
+		}
+	}
+	job.Directory, err = filepath.Rel(root, t.Dir)
+	if err != nil || !filepath.IsLocal(job.Directory) {
+		return job, errors.New("task requires inputs outside the authorized repository")
+	}
+	dirty, err := source.git(ctx, nil, "status", "--porcelain", "--untracked-files=no")
+	if err != nil || dirty != "" {
+		return job, errors.New("miner inputs must match committed project sources")
+	}
+	job.Image, err = script.ResolveDockerImage(ctx, t.Runtime.Image)
+	return job, err
+}
+
+func (s *Session) terms(rule models.Mining, pool models.MinerPool, count int) (Offer, error) {
+	return s.termsFor(s.cfg, rule, pool, count)
+}
+
+func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, pool models.MinerPool, count int) (Offer, error) {
+	t := Offer{IsPrivate: cfg.Visibility != publicVisibility || pool.Visibility == privateVisibility, Matches: 1, MaximumMiners: 1, MinimumReputation: 1, TimeoutSeconds: s.timeout, Reward: zeroReward}
+	if v := s.cfg.Verification; v != nil {
+		t.Matches, t.MaximumMiners = v.RequiredMatches, v.MaximumMiners
+	}
+	if t.Matches < 1 || t.MaximumMiners < t.Matches || t.MaximumMiners > 3 || t.MaximumMiners > s.limit || t.Matches == 1 && t.MaximumMiners != 1 || rule.Verification == "quorum" && t.Matches == 1 {
+		return t, errors.New(invalidPolicyError)
+	}
+	if s.cfg.MinReputation != nil {
+		t.MinimumReputation = *s.cfg.MinReputation
+	}
+	if pool.MinReputation != nil {
+		t.MinimumReputation = *pool.MinReputation
+	}
+	if rule.MinReputation != nil {
+		t.MinimumReputation = max(*rule.MinReputation, t.MinimumReputation)
+	}
+	if rule.Timeout != "" {
+		duration, err := models.ParseTaskDuration(rule.Timeout)
+		if err != nil {
+			return t, err
+		}
+		t.TimeoutSeconds = int(duration / time.Second)
+	}
+	if s.cfg.Rewards != nil && s.cfg.Rewards.PerTask != "" {
+		t.Reward = s.cfg.Rewards.PerTask
+	}
+	if rule.Reward != "" {
+		t.Reward = rule.Reward
+	}
+	gross, err := models.ParseSonicAmount(t.Reward)
+	if err != nil {
+		return t, err
+	}
+	if gross.Sign() > 0 {
+		if s.cfg.Rewards == nil {
+			return t, errors.New("paid assignments require a project budget")
+		}
+		ceiling, err := models.ParseSonicAmount(s.cfg.Rewards.MaximumPerRun)
+		if err != nil || gross.Cmp(ceiling) > 0 {
+			return t, errors.New("reward exceeds project run budget")
+		}
+	}
+	t.GroupReward = t.Reward
+	share, rem := new(big.Int).QuoRem(gross, big.NewInt(int64(count)), new(big.Int))
+	if rem.Sign() != 0 {
+		return t, errors.New("task budget must divide exactly into shard rewards")
+	}
+	if _, err := sonic.Estimate(share, t.MaximumMiners); err != nil {
+		return t, err
+	}
+	t.Reward = sonic.FormatAmount(share)
+	if s.cfg.Sonic == nil && (!t.IsPrivate || t.Reward != zeroReward || t.MaximumMiners != 1) {
+		return t, errors.New("paid, public or replicated tasks require Sonic")
+	}
+	return t, nil
+}
