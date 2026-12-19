@@ -710,6 +710,29 @@ func (m *GitMailbox) readRemoteTip(ctx context.Context, branch string) (string, 
 	return "", nil
 }
 
+// readRemoteTips is where each of a few branches sits on the remote, read
+// in one listing, with the empty string for a branch the remote does not
+// advertise. One branch is read as readRemoteTip reads it.
+func (m *GitMailbox) readRemoteTips(ctx context.Context, branches []string) (map[string]string, error) {
+	tips := make(map[string]string, len(branches))
+	if len(branches) == mailboxSingleBranchCount {
+		tip, err := m.readRemoteTip(ctx, branches[0])
+		tips[branches[0]] = tip
+		return tips, err
+	}
+	heads, err := m.remote.ListRemoteHeadsExact(ctx, m.endpoint, branches)
+	if err != nil {
+		return nil, fmt.Errorf("execution: reading %d branches: %w", len(branches), err)
+	}
+	for _, branch := range branches {
+		tips[branch] = ""
+	}
+	for _, head := range heads {
+		tips[head.Name] = head.OID
+	}
+	return tips, nil
+}
+
 // pauseContext waits for one pause and reports whether the context let it
 // finish.
 func pauseContext(ctx context.Context, pause time.Duration) bool {
@@ -1338,6 +1361,7 @@ const maxSignatureBytes = 128
 const mailboxReadMessageErrorFormat = "execution: reading the %s of %s: %w"
 const mailboxParentReadErrorFormat = "execution: reading parents of transport commit %s: %w"
 const mailboxRootParentCount = 0
+const mailboxSingleBranchCount = 1
 const mailboxFirstParentIndex = 0
 
 // Close removes the coordination branches this party owns, in one push per

@@ -496,21 +496,25 @@ func (g *GitChoreographyPersist) persistAtomic(ctx context.Context, mutation cho
 		ExpectedOld: pending.oldLedger, OID: pending.newLedger})
 	for refusal := choreographyLedgerRefusalStartAttempt; ; refusal++ {
 		pushErr := mailbox.remote.PushAtomicAdvances(ctx, mailbox.endpoint, refs)
-		taskTip, taskReadErr := pending.mutation.NewTaskOID, error(nil)
+		// One listing reads every ref of the transaction back: the push
+		// moved them together, and a lost reply is settled by all of them.
+		readBranches := make([]string, choreographyLedgerNoItems, len(refs))
+		for _, ref := range refs {
+			readBranches = append(readBranches, ref.Branch)
+		}
+		tips, readErr := mailbox.readRemoteTips(ctx, readBranches)
+		taskTip, slotTip, ledgerTip := pending.mutation.NewTaskOID, pending.mutation.NewSlotOID, tips[g.opts.Ledger.Branch]
 		if pending.mutation.TaskBranch != choreographyLedgerMissingIdentity {
-			taskTip, taskReadErr = mailbox.readRemoteTip(ctx, pending.mutation.TaskBranch)
+			taskTip = tips[pending.mutation.TaskBranch]
 		}
-		slotTip, slotReadErr := pending.mutation.NewSlotOID, error(nil)
 		if pending.mutation.SlotBranch != choreographyLedgerMissingIdentity {
-			slotTip, slotReadErr = mailbox.readRemoteTip(ctx, pending.mutation.SlotBranch)
+			slotTip = tips[pending.mutation.SlotBranch]
 		}
-		ledgerTip, ledgerReadErr := mailbox.readRemoteTip(ctx, g.opts.Ledger.Branch)
-		if taskReadErr == nil && slotReadErr == nil && ledgerReadErr == nil &&
-			taskTip == pending.mutation.NewTaskOID && slotTip == pending.mutation.NewSlotOID &&
+		if readErr == nil && taskTip == pending.mutation.NewTaskOID && slotTip == pending.mutation.NewSlotOID &&
 			ledgerTip == pending.newLedger {
 			break
 		}
-		unchanged := taskReadErr == nil && slotReadErr == nil && ledgerReadErr == nil &&
+		unchanged := readErr == nil &&
 			(pending.mutation.TaskBranch == choreographyLedgerMissingIdentity || taskTip == pending.mutation.OldTaskOID) &&
 			(pending.mutation.SlotBranch == choreographyLedgerMissingIdentity || slotTip == pending.mutation.OldSlotOID) &&
 			ledgerTip == pending.oldLedger
@@ -526,7 +530,7 @@ func (g *GitChoreographyPersist) persistAtomic(ctx context.Context, mutation cho
 		return fmt.Errorf(choreographyLedgerCASUnresolvedFormat,
 			pending.mutation.TaskBranch, g.opts.Ledger.Branch,
 			errors.Join(errChoreographyAtomicUnresolved,
-				joinAtomicPushErrors(pushErr, taskReadErr, slotReadErr, ledgerReadErr)))
+				joinAtomicPushErrors(pushErr, readErr)))
 	}
 	indexed, indexErr := g.isPendingIndexedLocked(pending)
 	if indexErr != nil {

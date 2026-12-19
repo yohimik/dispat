@@ -107,6 +107,11 @@ func (t *frameReadyReadbackTransport) ListRemoteHeads(ctx context.Context,
 	return t.transportx.ListRemoteHeads(ctx, endpoint, pattern)
 }
 
+func (t *frameReadyReadbackTransport) ListRemoteHeadsExact(ctx context.Context, endpoint string,
+	branches []string) ([]gitx.RemoteHead, error) {
+	return listExactThroughPatterns(ctx, t, endpoint, branches)
+}
+
 type frameReadyRefusedTransport struct{ transportx }
 
 func (*frameReadyRefusedTransport) PushAtomicAdvances(context.Context, string,
@@ -131,6 +136,11 @@ func (t *frameReadyTransientHeadTransport) ListRemoteHeads(ctx context.Context,
 		}
 	}
 	return t.transportx.ListRemoteHeads(ctx, endpoint, pattern)
+}
+
+func (t *frameReadyTransientHeadTransport) ListRemoteHeadsExact(ctx context.Context, endpoint string,
+	branches []string) ([]gitx.RemoteHead, error) {
+	return listExactThroughPatterns(ctx, t, endpoint, branches)
 }
 
 func requireFrameReadyFailureWakesObserver(t *testing.T, fixture frameReadyCASTestFixture,

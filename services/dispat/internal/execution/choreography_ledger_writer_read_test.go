@@ -84,6 +84,11 @@ func (t *choreographyUnreadPushTransport) ListRemoteHeads(ctx context.Context, r
 	return t.transportx.ListRemoteHeads(ctx, remote, pattern)
 }
 
+func (t *choreographyUnreadPushTransport) ListRemoteHeadsExact(ctx context.Context, endpoint string,
+	branches []string) ([]gitx.RemoteHead, error) {
+	return listExactThroughPatterns(ctx, t, endpoint, branches)
+}
+
 const choreographyUnreadPushFailedListings = 3
 
 var errChoreographyUnreadPushListing = errors.New("listing unavailable")

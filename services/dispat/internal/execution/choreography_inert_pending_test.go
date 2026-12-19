@@ -189,6 +189,11 @@ func (t *inertPendingAdvanceTransport) ListRemoteHeads(ctx context.Context,
 	return t.transportx.ListRemoteHeads(ctx, endpoint, pattern)
 }
 
+func (t *inertPendingAdvanceTransport) ListRemoteHeadsExact(ctx context.Context, endpoint string,
+	branches []string) ([]gitx.RemoteHead, error) {
+	return listExactThroughPatterns(ctx, t, endpoint, branches)
+}
+
 func TestChoreographyInertCancellationRefusesLedgerAdvanceAfterPrefixProof(t *testing.T) {
 	fixture, persist, _, first := newChoreographyLedgerFixture(t,
 		ChoreographyTaskSpec{Task: inertPendingFirstTaskName},
