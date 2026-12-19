@@ -1,7 +1,13 @@
 // Package mining exchanges signed task offers with independently configured Git miners.
 package mining
 
-import "context"
+import (
+	"context"
+	"time"
+)
+
+// acceptanceWindow is DispatMarketplace.ACCEPTANCE_SECONDS: after the disclosure window, the time left to pay.
+const acceptanceWindow = time.Minute
 
 type Offer struct {
 	Reward, GroupReward                                                string
@@ -16,6 +22,18 @@ type Offer struct {
 	StakeMultiple           int  `json:",omitempty"`
 	ChallengeWindowSeconds  int  `json:",omitempty"`
 	DisclosureWindowSeconds int  `json:",omitempty"`
+}
+
+// lifetime is how long a job with these terms stays open: every round's admission and execution and a buffer. A
+// bonded job also keeps its disclosure and acceptance windows after the last execution, which the marketplace
+// refuses to cut short, so its lifetime covers them.
+func (t Offer) lifetime(admission time.Duration) time.Duration {
+	rounds := time.Duration(1 + t.MaximumMiners - t.Matches)
+	lifetime := rounds*(time.Duration(t.TimeoutSeconds)*time.Second+admission) + deadlineBuffer
+	if t.IsBonded {
+		lifetime += time.Duration(t.DisclosureWindowSeconds)*time.Second + acceptanceWindow
+	}
+	return lifetime
 }
 
 // Work describes a single repeat-safe partition. Never put host credentials here.

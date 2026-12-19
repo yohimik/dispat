@@ -27,3 +27,15 @@ func TestBondedDefaultsAndBounds(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, Bonded{StakeMultiple: 19, ChallengeWindow: 72 * time.Hour, ChallengeProbability: 0.061}, b, "above 1.2/(1+k)")
 }
+
+// DispatMarketplace opens a bonded job only when now + timeout + disclosureWindow + ACCEPTANCE_SECONDS < expiresAt,
+// and admits a miner only while that still holds: the lifetime must leave the whole disclosure window after the
+// admission, however short the admission is.
+func TestBondedJobLifetimeLeavesTheDisclosureAndAcceptanceWindows(t *testing.T) {
+	admission := 25 * time.Second
+	pinned := Offer{TimeoutSeconds: 120, Matches: 2, MaximumMiners: 3}
+	require.Equal(t, 2*(120*time.Second+admission)+deadlineBuffer, pinned.lifetime(admission))
+	bonded := Offer{TimeoutSeconds: 120, Matches: 2, MaximumMiners: 2, IsBonded: true, DisclosureWindowSeconds: int(bondedDisclosureWindow / time.Second)}
+	contractFloor := time.Duration(bonded.TimeoutSeconds)*time.Second + bondedDisclosureWindow + acceptanceWindow
+	require.Greater(t, bonded.lifetime(admission)-admission, contractFloor, "a miner admitted at the end of the admission can still commit")
+}

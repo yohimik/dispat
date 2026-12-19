@@ -80,8 +80,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 	r.secret = secret
 	r.job.Recipient = *public
 	t := r.job.Terms
-	rounds := 1 + t.MaximumMiners - t.Matches
-	r.job.ExpiresAt = time.Now().Add(time.Duration(rounds)*(time.Duration(t.TimeoutSeconds)*time.Second+admission) + deadlineBuffer).Unix()
+	r.job.ExpiresAt = time.Now().Add(t.lifetime(admission)).Unix()
 	r.delivery = ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(r.job.ExpiresAt, 0))
 	defer cancel()

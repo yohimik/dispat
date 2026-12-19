@@ -394,8 +394,7 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	if s.isRelease && !t.IsPrivate && t.Matches < minimumReleaseMatches {
 		return t, errors.New(unverifiedReleaseError)
 	}
-	rounds := time.Duration(1 + t.MaximumMiners - t.Matches)
-	lifetime := rounds*(time.Duration(t.TimeoutSeconds)*time.Second+s.admission) + deadlineBuffer
+	lifetime := t.lifetime(s.admission)
 	if s.cfg.Sonic != nil && (time.Duration(t.TimeoutSeconds)*time.Second > maximumJobTimeout || lifetime > maximumJobLifetime) {
 		return t, errors.New(jobBoundsError)
 	}
