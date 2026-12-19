@@ -254,12 +254,13 @@ func (g *GitChoreographyPersist) inertCancellationPrefix(ctx context.Context,
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.pending != nil {
-		if g.pending.mutation.Identity != identity || g.pending.mutation.Event.Kind != ChoreographyInertCancelled {
+		pending, isSingle := g.pending.singleMutation()
+		if !isSingle || pending.Identity != identity || pending.Event.Kind != ChoreographyInertCancelled {
 			return choreographyInertCancelEmptyIdentity, fmt.Errorf(choreographyLedgerPendingCASErr)
 		}
 		head := g.pending.oldLedger
 		sequence, found := g.eventIndex[head]
-		if !found || g.pending.mutation.ExpectedLedgerOID != head {
+		if !found || pending.ExpectedLedgerOID != head {
 			return choreographyInertCancelEmptyIdentity, fmt.Errorf(choreographyInertCancelStateError)
 		}
 		if err := g.verifyInertPrefixLocked(outcome, sequence); err != nil {

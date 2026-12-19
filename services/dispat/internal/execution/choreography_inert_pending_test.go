@@ -59,11 +59,11 @@ func TestChoreographyInertPendingAppliedCASReconcilesAfterAuthenticatedRead(t *t
 			require.NotNil(t, persist.pending)
 			pending := *persist.pending
 			require.Equal(t, before.OID, pending.oldLedger)
-			require.Equal(t, before.OID, pending.mutation.ExpectedLedgerOID)
+			require.Equal(t, before.OID, pending.mutations[0].ExpectedLedgerOID)
 			fixture.mailbox.remote = transport.transportx
-			require.Equal(t, pending.newLedger, remoteChoreographyOID(t, fixture, persist.opts.Ledger.Branch),
+			require.Equal(t, pending.newLedger(), remoteChoreographyOID(t, fixture, persist.opts.Ledger.Branch),
 				"the real remote accepted the signed ledger before its readback failed")
-			require.Equal(t, pending.mutation.NewTaskOID, remoteChoreographyOID(t, fixture, spec.Branch),
+			require.Equal(t, pending.mutations[0].NewTaskOID, remoteChoreographyOID(t, fixture, spec.Branch),
 				"the same atomic push accepted the exact signed task terminal")
 			if read == inertPendingHeadReadName {
 				_, err = persist.LedgerHead(t.Context())
@@ -86,19 +86,19 @@ func TestChoreographyInertPendingAppliedCASReconcilesAfterAuthenticatedRead(t *t
 			require.Empty(t, advances)
 			oid, err := persist.PersistInertCancellation(t.Context(), outcome)
 			require.NoError(t, err)
-			require.Equal(t, pending.mutation.NewTaskOID, oid)
+			require.Equal(t, pending.mutations[0].NewTaskOID, oid)
 			require.Nil(t, persist.pending)
 			require.Equal(t, []ChoreographyRefAdvance{{Branch: spec.Branch,
 				OldOID: spec.ReservationOID, NewOID: oid}}, advances[spec.Branch])
 			require.Equal(t, []ChoreographyRefAdvance{{Branch: persist.opts.Ledger.Branch,
-				OldOID: before.OID, NewOID: pending.newLedger}}, advances[persist.opts.Ledger.Branch],
+				OldOID: before.OID, NewOID: pending.newLedger()}}, advances[persist.opts.Ledger.Branch],
 				"first exact confirmation notifies cleanup tracking once even after prior indexing")
 			require.Equal(t, beforeEvents+inertPendingExpectedEventCount, len(persist.events),
 				"reconciling an already-indexed signed mutation must not append it twice")
 			head, err := persist.LedgerHead(t.Context())
 			require.NoError(t, err)
-			require.Equal(t, pending.newLedger, head.OID)
-			require.Equal(t, pending.mutation.Event.Sequence, head.Sequence)
+			require.Equal(t, pending.newLedger(), head.OID)
+			require.Equal(t, pending.mutations[0].Event.Sequence, head.Sequence)
 			page, err := persist.ReadEvents(t.Context(), before, inertPendingEventPageLimit)
 			require.NoError(t, err)
 			require.Len(t, page.Events, inertPendingExpectedEventCount)

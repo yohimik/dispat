@@ -350,8 +350,8 @@ func (g *GitChoreographyPersist) PersistAssignment(ctx context.Context,
 func (g *GitChoreographyPersist) pendingOfferOIDs(identity string) (task, slot string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.pending != nil && g.pending.mutation.Identity == identity {
-		return g.pending.mutation.NewTaskOID, g.pending.mutation.NewSlotOID
+	if mutation, found := g.pending.findMutation(identity); found {
+		return mutation.NewTaskOID, mutation.NewSlotOID
 	}
 	return choreographyGitAbsentState, choreographyGitAbsentState
 }
@@ -477,41 +477,57 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 	if err := g.opts.VerifyFirst(ctx); err != nil {
 		return ChoreographyReceipt{}, err
 	}
-	if err := p.validate(); err != nil {
+	mutation, receipt, err := g.prepareClaimMutation(ctx, p)
+	if err != nil {
 		return ChoreographyReceipt{}, err
+	}
+	if err := g.persistAtomic(ctx, mutation); err != nil {
+		return ChoreographyReceipt{}, err
+	}
+	receipt.Cursor = g.acceptedCursor(receipt.ProposalDigest)
+	return receipt, nil
+}
+
+// prepareClaimMutation writes the claim's task commit and its assignment and
+// answers the ledger event that accepts it, without writing the event. The
+// receipt it answers has no cursor until the event is durable.
+func (g *GitChoreographyPersist) prepareClaimMutation(ctx context.Context,
+	p ChoreographyClaimProposal) (choreographyLedgerMutation, ChoreographyReceipt, error) {
+	if err := p.validate(); err != nil {
+		return choreographyLedgerMutation{}, ChoreographyReceipt{}, err
 	}
 	digest, err := ChoreographyProposalDigest(p)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return choreographyLedgerMutation{}, ChoreographyReceipt{}, err
 	}
 	m := g.opts.Mailbox
 	spec := g.tasks[p.Task]
 	if spec.Task == choreographyGitAbsentState || spec.Branch != p.Branch || p.GraphRootOID != g.opts.GraphRootOID {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyGitClaimNamesNoTaskInTheCompleteSignedGraphRootError)
+		return choreographyLedgerMutation{}, ChoreographyReceipt{}, fmt.Errorf(choreographyGitClaimNamesNoTaskInTheCompleteSignedGraphRootError)
 	}
 	if err := validateChoreographySignedPickupID(g.opts.JoinPolicy, spec, p.PickupID); err != nil {
-		return ChoreographyReceipt{}, err
+		return choreographyLedgerMutation{}, ChoreographyReceipt{}, err
 	}
 	assignmentOID := choreographyGitAbsentState
 	if spec.TemplateDigest != choreographyGitAbsentState {
 		if p.resolvedBindings == nil {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitCompiledClaimHasNoFirstNodeResolvedEffectiveBindingsError)
+			return choreographyLedgerMutation{}, ChoreographyReceipt{}, fmt.Errorf(choreographyGitCompiledClaimHasNoFirstNodeResolvedEffectiveBindingsError)
 		}
 		template := g.templates[p.Task]
 		templateDigest, templateErr := DigestChoreographyCompiledTemplate(template)
 		bindingsDigest, bindingsErr := DigestChoreographyTaskBindings(*p.resolvedBindings)
 		if templateErr != nil || bindingsErr != nil {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitClaimTemplateOrBindingsCannotBeDigestedCauseErrorFormat, errors.Join(templateErr, bindingsErr))
+			return choreographyLedgerMutation{}, ChoreographyReceipt{}, fmt.Errorf(choreographyGitClaimTemplateOrBindingsCannotBeDigestedCauseErrorFormat, errors.Join(templateErr, bindingsErr))
 		}
 		if templateDigest != spec.TemplateDigest ||
 			p.TemplateDigest != templateDigest {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitClaimTemplateDiffersFromSignedGraphError)
+			return choreographyLedgerMutation{}, ChoreographyReceipt{}, fmt.Errorf(choreographyGitClaimTemplateDiffersFromSignedGraphError)
 		}
 		assignmentOID = g.pendingClaimAssignmentOID(digest)
 		if assignmentOID != choreographyGitAbsentState {
 			view, readErr := m.OpenCarriedAssignment(ctx, assignmentOID, g.taskDocumentLimit(p.Task))
 			if readErr != nil {
-				return ChoreographyReceipt{}, readErr
+				return choreographyLedgerMutation{}, ChoreographyReceipt{}, readErr
 			}
 			if view == nil || view.Assignment.Protocol != ChoreographyProtocolVersion ||
 				view.Assignment.Kind != spec.Kind || view.Assignment.Run != p.Run ||
@@ -527,7 +543,7 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 				view.Assignment.BindingsDigest != bindingsDigest ||
 				view.Assignment.GraphRootOID != g.opts.GraphRootOID ||
 				view.Assignment.InputsDigest != p.InputsDigest {
-				return ChoreographyReceipt{}, fmt.Errorf(choreographyGitUnresolvedExactClaimHasDifferentPreparedAssignmentInputsError)
+				return choreographyLedgerMutation{}, ChoreographyReceipt{}, fmt.Errorf(choreographyGitUnresolvedExactClaimHasDifferentPreparedAssignmentInputsError)
 			}
 		} else {
 			header := Header{Protocol: ChoreographyProtocolVersion, Kind: spec.Kind,
@@ -543,7 +559,7 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 				GraphDigest:       p.GraphDigest,
 			})
 			if bindErr != nil {
-				return ChoreographyReceipt{}, bindErr
+				return choreographyLedgerMutation{}, ChoreographyReceipt{}, bindErr
 			}
 			assignment.ReturnEndpoint = g.opts.ReturnEndpoint
 			assignment.ReturnCertSHA256 = g.opts.ReturnCertSHA256
@@ -552,28 +568,28 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 			assignment.TemplateDigest, assignment.BindingsDigest = templateDigest, bindingsDigest
 			assignmentOID, err = m.PrepareAssignmentOnReservation(ctx, &assignment, p.ExpectedOID)
 			if err != nil {
-				return ChoreographyReceipt{}, err
+				return choreographyLedgerMutation{}, ChoreographyReceipt{}, err
 			}
 		}
 	}
 	pickupDeadlineUTC := choreographyGitAbsentState
 	if p.PickupID != choreographyGitAbsentState {
 		if assignmentOID == choreographyGitAbsentState {
-			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitCompiledClaimHasNoFirstNodeResolvedEffectiveBindingsError)
+			return choreographyLedgerMutation{}, ChoreographyReceipt{}, fmt.Errorf(choreographyGitCompiledClaimHasNoFirstNodeResolvedEffectiveBindingsError)
 		}
 		view, readErr := m.OpenCarriedAssignment(ctx, assignmentOID, g.taskDocumentLimit(p.Task))
 		if readErr != nil {
-			return ChoreographyReceipt{}, readErr
+			return choreographyLedgerMutation{}, ChoreographyReceipt{}, readErr
 		}
 		pickupDeadlineUTC, err = choreographyPickupDeadline(view.Assignment.IssuedAt,
 			view.Assignment.DeadlineSeconds)
 		if err != nil {
-			return ChoreographyReceipt{}, err
+			return choreographyLedgerMutation{}, ChoreographyReceipt{}, err
 		}
 	}
 	document, err := json.Marshal(p)
 	if err != nil {
-		return ChoreographyReceipt{}, err
+		return choreographyLedgerMutation{}, ChoreographyReceipt{}, err
 	}
 	newOID := g.pendingTaskOID(digest)
 	if newOID == choreographyGitAbsentState {
@@ -583,11 +599,11 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 		}
 		newOID, err = m.commitMessage(ctx, choreographyClaimKind, document, []string{parent}, nil)
 		if err != nil {
-			return ChoreographyReceipt{}, err
+			return choreographyLedgerMutation{}, ChoreographyReceipt{}, err
 		}
 	}
 	expectedLedgerOID, claimBinding := g.claimLedgerCAS(p)
-	if err := g.persistAtomic(ctx, choreographyLedgerMutation{
+	mutation := choreographyLedgerMutation{
 		Identity: digest, ExpectedLedgerOID: expectedLedgerOID, ClaimBinding: claimBinding,
 		TaskBranch: p.Branch, OldTaskOID: p.ExpectedOID, NewTaskOID: newOID,
 		Budget: spec.Budget, Node: p.Node, Delta: spec.Weight,
@@ -602,17 +618,15 @@ func (g *GitChoreographyPersist) PersistClaim(ctx context.Context, p Choreograph
 			PriorTaskOID:      p.ExpectedOID,
 			ProposalDigest:    digest, ProposalID: p.ProposalID,
 			InputsDigest: p.InputsDigest},
-	}); err != nil {
-		return ChoreographyReceipt{}, err
 	}
-	return ChoreographyReceipt{ChoreographyRunBinding: p.ChoreographyRunBinding,
+	return mutation, ChoreographyReceipt{ChoreographyRunBinding: p.ChoreographyRunBinding,
 		Kind: choreographyClaimKind,
 		Task: p.Task, Attempt: p.Attempt, Node: p.Node, Branch: p.Branch,
 		ProposalID: p.ProposalID, ProposalDigest: digest, OID: newOID,
 		GraphRootOID: p.GraphRootOID, AssignmentOID: assignmentOID,
 		PickupID:          p.PickupID,
 		PickupDeadlineUTC: pickupDeadlineUTC,
-		Accepted:          choreographyGitReceiptAccepted, Cursor: g.acceptedCursor(digest)}, nil
+		Accepted:          choreographyGitReceiptAccepted}, nil
 }
 
 // PersistRefusal durably fences a well-formed but currently unclaimable
@@ -864,16 +878,16 @@ func (g *GitChoreographyPersist) PersistCancel(ctx context.Context,
 	}
 	pendingIdentity, pendingOID := choreographyGitAbsentState, choreographyGitAbsentState
 	g.mu.Lock()
-	if pending := g.pending; pending != nil &&
-		pending.mutation.Event.Kind == ChoreographyCancelIssued &&
-		pending.mutation.Event.Task == c.Task &&
-		pending.mutation.Event.Attempt == c.Attempt &&
-		pending.mutation.Event.Node == c.Node &&
-		pending.mutation.Event.ClaimOID == c.ClaimOID &&
-		pending.mutation.TaskBranch == c.Branch &&
-		pending.mutation.OldTaskOID == c.ClaimOID {
-		c.CancelReplyDeadlineUTC = pending.mutation.Event.CancelReplyDeadlineUTC
-		pendingIdentity, pendingOID = pending.mutation.Identity, pending.mutation.NewTaskOID
+	if pending, isSingle := g.pending.singleMutation(); isSingle &&
+		pending.Event.Kind == ChoreographyCancelIssued &&
+		pending.Event.Task == c.Task &&
+		pending.Event.Attempt == c.Attempt &&
+		pending.Event.Node == c.Node &&
+		pending.Event.ClaimOID == c.ClaimOID &&
+		pending.TaskBranch == c.Branch &&
+		pending.OldTaskOID == c.ClaimOID {
+		c.CancelReplyDeadlineUTC = pending.Event.CancelReplyDeadlineUTC
+		pendingIdentity, pendingOID = pending.Identity, pending.NewTaskOID
 	}
 	g.mu.Unlock()
 	if c.ChoreographyRunBinding != g.opts.Binding || c.Task == choreographyGitAbsentState || c.Attempt < choreographyGitFirstAttempt ||

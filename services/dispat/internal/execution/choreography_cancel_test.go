@@ -46,7 +46,7 @@ func TestChoreographyUnknownCancelRetryKeepsFirstSignedReplyDeadline(t *testing.
 	_, err = broker.CancelClaim(t.Context(), cancel)
 	require.ErrorIs(t, err, gitx.ErrPushUnknown)
 	require.NotNil(t, persist.pending)
-	firstDeadline := persist.pending.mutation.Event.CancelReplyDeadlineUTC
+	firstDeadline := persist.pending.mutations[0].Event.CancelReplyDeadlineUTC
 	require.NotEmpty(t, firstDeadline)
 	require.Equal(t, accepted.OID, remoteChoreographyOID(t, fixture, spec.Branch))
 	// A retry's newly proposed local policy value cannot replace the exact
