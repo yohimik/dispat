@@ -224,3 +224,15 @@ func TestArtifactCeilingsNameTheLimit(t *testing.T) {
 	_, err = collect(dir, []string{"many"})
 	require.ErrorContains(t, err, fmt.Sprintf("more than %d files", maxArtifactFiles))
 }
+
+func TestResultDigestBindsTheAttemptItWasProducedFor(t *testing.T) {
+	result := outcome{Success: true, Artifacts: artifactList{{Path: "out", Data: []byte("same bytes")}}}
+	first, err := result.digest(Work{ID: "partition-nonce", Attempt: 1})
+	require.NoError(t, err)
+	retry, err := result.digest(Work{ID: "partition-nonce", Attempt: 2})
+	require.NoError(t, err)
+	reissued, err := result.digest(Work{ID: "next-nonce", Attempt: 1})
+	require.NoError(t, err)
+	require.NotEqual(t, first, retry, "a digest disclosed in an expired attempt cannot be replayed in the next one")
+	require.NotEqual(t, first, reissued)
+}
