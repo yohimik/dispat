@@ -102,6 +102,10 @@ const (
 	// CodeEmptyCancel marks a `cancel` that discarded nothing — usually the
 	// sign that it named the provider when it meant the consumer (§13.7d).
 	CodeEmptyCancel = "W170"
+	// CodeCancelKeptPublished: a cancel's barrier covers units a published
+	// prerelease of the train already carries; they are kept and still count
+	// (§10.5).
+	CodeCancelKeptPublished = "W171"
 
 	// --- corrections (§7.4, §13.4b) and reverted changelogs (§7.3) ---
 	//
@@ -1192,6 +1196,7 @@ type cancelRec struct {
 	scope     map[string]bool
 	closure   func(commitKey string) bool // is it an ancestor-or-self of key
 	discarded bool                        // whether it actually discarded anything
+	kept      bool                        // whether it covers a unit a prerelease already shipped
 	pkgLabel  string
 }
 

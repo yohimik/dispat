@@ -134,21 +134,42 @@ func (cp *computation) firstCancelWhere(commitKey, pkg string, accept func(*canc
 	return nil
 }
 
-// isShippedInBaseline reports whether a prerelease of the package's train
-// published the commit's work: the commit is contained in the baseline tag,
-// and some tag of the train contains it without containing a cancel that
-// discards it for the package (§13.4a). A prerelease cut with the unit
-// already cancelled did not ship it, so the cancel keeps its effect for as
-// long as the unit stays in the package's window; one cut before the cancel
-// did, and the cancel cannot retract it (§10.5).
+// isShippedInBaseline reports whether a release of the package's train
+// published the commit's work: without a cancel that is whether the baseline
+// tag contains it; under one, whether some release tag of the package
+// contains it without containing a cancel that discards it for the package
+// (§13.4a shippedBy). Tags are read by ancestry, so a prerelease cut on
+// another branch that holds the commit shipped it too. A prerelease cut with
+// the unit already cancelled did not ship it, so the cancel keeps its effect
+// for as long as the unit stays in the package's window; one cut before the
+// cancel did, and the cancel cannot retract it (§10.5).
 func (cp *computation) isShippedInBaseline(pkg, commitKey string) bool {
-	if !cp.containedInBaseline(pkg, commitKey) {
-		return false
+	if len(cp.cancels) == 0 || cp.firstCancel(commitKey, pkg) == nil {
+		return cp.containedInBaseline(pkg, commitKey)
+	}
+	return cp.isShippedByATag(pkg, commitKey, cp.releaseTagCommits(pkg))
+}
+
+// isDischarged is discharged(P, C) of §13.4a: the package released the
+// commit's work, on its stable line or in a prerelease of its train. A
+// release cut with the commit already cancelled for the package released
+// none of it, on the stable line as on a train, so a cancelled unit never
+// becomes the package's contribution again by a later release.
+func (cp *computation) isDischarged(pkg, commitKey string) bool {
+	if cp.inWindow(pkg, commitKey) {
+		return cp.isShippedInBaseline(pkg, commitKey)
 	}
 	if len(cp.cancels) == 0 || cp.firstCancel(commitKey, pkg) == nil {
 		return true
 	}
-	for _, tagCommit := range cp.trainTagCommits(pkg) {
+	return cp.isShippedByATag(pkg, commitKey, cp.releaseTagCommits(pkg))
+}
+
+// isShippedByATag reports whether one of the tag commits contains the commit
+// without containing a cancel that discards it for the package: the release
+// that tag records was computed with the unit counted.
+func (cp *computation) isShippedByATag(pkg, commitKey string, tagCommits []string) bool {
+	for _, tagCommit := range tagCommits {
 		if !cp.ancestorOrSelf(commitKey, tagCommit) {
 			continue
 		}
@@ -160,27 +181,20 @@ func (cp *computation) isShippedInBaseline(pkg, commitKey string) bool {
 	return false
 }
 
-// trainTagCommits lists the commits of the package's prerelease tags since
-// its stable baseline, the baseline tag included. Across several histories
-// it is the published boundary alone, the one tag the plan keeps there.
-func (cp *computation) trainTagCommits(pkg string) []string {
-	rel := cp.rel[pkg]
+// releaseTagCommits lists the commits of every release tag of the package.
+// Across several histories they are its stable and published boundaries.
+func (cp *computation) releaseTagCommits(pkg string) []string {
+	var out []string
 	if len(cp.histories) > 0 {
-		var out []string
-		for _, boundary := range cp.publishedBoundaries[pkg] {
-			out = append(out, boundary)
+		for _, boundaries := range []map[string]map[string]string{cp.stableBoundaries, cp.publishedBoundaries} {
+			for _, boundary := range boundaries[pkg] {
+				out = append(out, boundary)
+			}
 		}
 		return out
 	}
-	if rel == nil || rel.BaselineCommit == "" {
-		return nil
-	}
-	var out []string
 	for _, tag := range cp.tags[pkg] {
-		if tag.Commit == "" || tag.Commit == rel.StableCommit || cp.ancestorOrSelf(tag.Commit, rel.StableCommit) {
-			continue
-		}
-		if cp.ancestorOrSelf(tag.Commit, rel.BaselineCommit) {
+		if tag.Commit != "" {
 			out = append(out, tag.Commit)
 		}
 	}
@@ -258,6 +272,7 @@ func (cp *computation) cancelledFor(commitKey, pkg string) bool {
 		return false
 	}
 	if cp.isShippedInBaseline(pkg, commitKey) {
+		c.kept = true
 		return false
 	}
 	c.discarded = true
@@ -293,7 +308,14 @@ func (cp *computation) cancelledForOwed(commitKey, pkg string) bool {
 // misreport a spent directive as a misaimed one.
 func (cp *computation) reportCancels() {
 	for _, c := range cp.cancels {
-		if c.discarded || cp.cancelSpent(c) {
+		if cp.cancelSpent(c) {
+			continue
+		}
+		if c.kept {
+			cp.warn(CodeCancelKeptPublished, c.pkgLabel, c.key,
+				"cancel kept units a published prerelease already carries; they still count toward the train and its graduation (§10.5)")
+		}
+		if c.discarded || c.kept {
 			continue
 		}
 		cp.warn(CodeEmptyCancel, c.pkgLabel, c.key,

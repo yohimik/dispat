@@ -1902,8 +1902,9 @@ func TestCancelCannotRetractPublishedPrerelease(t *testing.T) {
 	assert.Equal(t, ccme.BumpMajor, app.Bump, "the published breaking change survives the cancel")
 	assertVersion(t, pre(1, 0, 0, "beta", "1"), app.Next)
 	assert.False(t, hasCode(p, CodeVersionNotGreater), "no E195, got %v", codes(p))
-	assert.True(t, hasCode(p, CodeEmptyCancel),
-		"W170: the cancel discarded nothing, and says so")
+	assert.True(t, hasCode(p, CodeCancelKeptPublished),
+		"W171: the cancel kept what beta.0 published, and says so")
+	assert.False(t, hasCode(p, CodeEmptyCancel), "W171 says why, not W170")
 }
 
 func TestPropagatedTrainWorkConverges(t *testing.T) {
@@ -2591,4 +2592,58 @@ func TestCancelBetweenTwoPrereleasesLeavesTheFirstOnesWork(t *testing.T) {
 	assert.Equal(t, ccme.BumpMajor, app.Bump, "the published breaking change survives the cancel")
 	assertVersion(t, pre(2, 0, 0, "rc", "2"), app.Next)
 	assert.False(t, hasCode(p, CodeVersionNotGreater), "no E195, got %v", codes(p))
+}
+
+func TestCancelledSourceStaysGoneAfterAStableRelease(t *testing.T) {
+	// §13.4a, §13.5a, vector 44b: core released 1.4.3 with its feat already
+	// cancelled, so the release shipped none of it. The next plan at the same
+	// HEAD must not make the cancelled feat core's contribution to app.
+	git := newFakeGit(
+		commit{sha: "c0", message: "feat(core)^major: abandoned"},
+		commit{sha: "c1", message: "cancel(core): drop it"},
+		commit{sha: "c2", message: "fix(core): keep this"},
+	).tag("core", "1.4.2", "").tag("app", "2.0.0", "").tag("core", "1.4.3", "c2")
+
+	p := compute(t, git, nil)
+
+	assert.False(t, p.Releases["core"].IsChanged())
+	app := p.Releases["app"]
+	assert.False(t, app.IsChanged(), "a cancelled unit is no contribution, got %v due to %v", app.Next, app.DueTo)
+}
+
+func TestBreakingChangeMovesANeverStableTrainOnce(t *testing.T) {
+	// §11.4, §12.5: on a train of a package never released stable, a
+	// breaking unit arriving after the first prerelease moves the target; the
+	// engine applies no preserveMajorZero, so it moves to 1.0.0, counter
+	// reset, and a second breaking unit continues that train.
+	git := newFakeGit(
+		commit{sha: "c1", message: "feat(core)%rc: a"},
+		commit{sha: "c2", message: "feat(core)!: b"},
+	).tag("core", "0.1.0-rc.0", "c1")
+	assertVersion(t, pre(1, 0, 0, "rc", "0"), compute(t, git, nil).Releases["core"].Next)
+
+	again := newFakeGit(
+		commit{sha: "c1", message: "feat(core)%rc: a"},
+		commit{sha: "c2", message: "feat(core)!: b"},
+		commit{sha: "c3", message: "feat(core)!: c"},
+	).tag("core", "0.1.0-rc.0", "c1").tag("core", "1.0.0-rc.0", "c2")
+	assertVersion(t, pre(1, 0, 0, "rc", "1"), compute(t, again, nil).Releases["core"].Next)
+}
+
+func TestPartialCancelOnATrainSaysWhatItKept(t *testing.T) {
+	// A cancel whose barrier covers a unit rc.0 published and a pending one
+	// discards the pending one and keeps the other; W171 says what it kept,
+	// so the partial cancel is not silent.
+	git := newFakeGit(
+		commit{sha: "c1", message: "fix(app)%rc: shipped"},
+		commit{sha: "c2", message: "feat(app): pending"},
+		commit{sha: "c3", message: "cancel(app): drop what is pending"},
+		commit{sha: "c4", message: "fix(app): after"},
+	).tag("app", "1.2.0", "").tag("app", "1.2.1-rc.0", "c1")
+
+	p := compute(t, git, nil)
+
+	assertVersion(t, pre(1, 2, 1, "rc", "1"), p.Releases["app"].Next)
+	assert.True(t, hasCode(p, CodeCancelKeptPublished), "got %v", codes(p))
+	assert.False(t, hasCode(p, CodeEmptyCancel))
 }

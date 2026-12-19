@@ -158,12 +158,11 @@ func (cp *computation) liftDiagnostics(res *ccme.Result, commit string) {
 func (cp *computation) sourcePackages(rec *commitRec, i int) map[string]bool {
 	out := make(map[string]bool)
 	for name := range rec.scope[i] {
-		// Discharged means published: the commit left the package's window
-		// (stable release), or a prerelease of its train shipped it — the
-		// window still contains it then, because the window is measured from
-		// the stable tag, but the artefact is just as public. A prerelease cut
-		// while a cancel it contains discarded the unit shipped nothing of it.
-		discharged := !cp.inWindow(name, rec.key) || cp.isShippedInBaseline(name, rec.key)
+		// Discharged means published: a stable release or a prerelease of the
+		// train shipped the commit's work. A release, stable or not, cut while
+		// a cancel it contains discarded the unit shipped nothing of it, so
+		// the cancel keeps the package out as a source after that release too.
+		discharged := cp.isDischarged(name, rec.key)
 		if discharged || !(cp.cancelledFor(rec.key, name) || cp.held[name]) {
 			out[name] = true
 		}

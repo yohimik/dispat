@@ -667,3 +667,25 @@ func TestAnIndependentCounterConvergesAcrossRuns(t *testing.T) {
 	third := rule.compute(t, onTheTrain().tag("b", "1.11.0-rc.1", "c2").tag("d", "1.11.0-rc.1", "c2"), nil)
 	assertQuiet(t, third)
 }
+
+func TestBreakingMemberMovesItsZeroGroupOffItsTrain(t *testing.T) {
+	// §11.4, §13.9a: a breaking unit arriving mid-train moves the whole
+	// train, every member of the group with it, also on a depth-1 group at
+	// major zero. The engine applies no preserveMajorZero, so the target is
+	// 1.0.0 for every member, under every sharing rule.
+	for _, g := range sharingRules(model.VersioningFixedMajor) {
+		t.Run(g.String(), func(t *testing.T) {
+			git := newFakeGit(
+				commit{sha: "c1", message: "fix(a,b,d)%rc: start"},
+				commit{sha: "c2", message: "feat(a)!: breaking"},
+			).tag("a", "0.3.0", "").tag("b", "0.3.0", "").tag("d", "0.3.0", "").
+				tag("a", "0.3.1-rc.2", "c1").tag("b", "0.3.1-rc.2", "c1").tag("d", "0.3.1-rc.2", "c1")
+
+			p := g.compute(t, git, nil)
+
+			for _, name := range []string{"a", "b", "d"} {
+				assertNext(t, p, name, "1.0.0-rc.0", true)
+			}
+		})
+	}
+}

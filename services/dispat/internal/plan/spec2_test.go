@@ -19,7 +19,7 @@ func TestSpec2SuppressionLapseCanExposeCatchUp(t *testing.T) {
 	history := []commit{
 		{sha: "c0", message: "chore: setup"},
 		{sha: "c1", message: "feat(core)^: streaming"},
-		{sha: "c2", message: "cancel(core): suppress the pending source"},
+		{sha: "c2", message: "release(core): hold the pending source\n\nRelease-As: none"},
 	}
 	before := newFakeGit(history...).tag("core", "1.0.0", "c0").tag("app", "1.0.0", "c0")
 	assert.False(t, compute(t, before, nil).Releases["app"].IsChanged(),
@@ -31,6 +31,15 @@ func TestSpec2SuppressionLapseCanExposeCatchUp(t *testing.T) {
 	assert.True(t, app.IsChanged(), "publishing core discharges its suppression and exposes app's debt")
 	assert.True(t, app.CatchUp)
 	assert.Equal(t, []string{"core"}, app.DueTo)
+
+	// A cancel is not a suppression that lapses: a release cut with the
+	// cancel in its history shipped none of the cancelled unit (§13.4a,
+	// vector 44b), so app is owed nothing.
+	history[2] = commit{sha: "c2", message: "cancel(core): suppress the pending source"}
+	cancelled := newFakeGit(history...).tag("core", "1.0.0", "c0").tag("core", "1.1.0", "c2").
+		tag("app", "1.0.0", "c0")
+	assert.False(t, compute(t, cancelled, nil).Releases["app"].IsChanged(),
+		"a release cut after the cancel does not revive the cancelled unit as a contribution")
 }
 
 // Vector 135: upward stale-source reporting uses the same channel
