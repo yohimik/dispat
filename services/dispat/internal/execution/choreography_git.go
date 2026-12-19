@@ -553,7 +553,7 @@ func (g *GitChoreographyPersist) prepareClaimMutation(ctx context.Context,
 				view.Assignment.TemplateDigest != templateDigest ||
 				view.Assignment.BindingsDigest != bindingsDigest ||
 				view.Assignment.GraphRootOID != g.opts.GraphRootOID ||
-				view.Assignment.InputsDigest != p.InputsDigest {
+				view.Assignment.InputsDigest != p.claimInputsDigest() {
 				return choreographyLedgerMutation{}, ChoreographyReceipt{}, fmt.Errorf(choreographyGitUnresolvedExactClaimHasDifferentPreparedAssignmentInputsError)
 			}
 		} else {
@@ -575,7 +575,7 @@ func (g *GitChoreographyPersist) prepareClaimMutation(ctx context.Context,
 			assignment.ReturnEndpoint = g.opts.ReturnEndpoint
 			assignment.ReturnCertSHA256 = g.opts.ReturnCertSHA256
 			assignment.GraphRootOID = g.opts.GraphRootOID
-			assignment.InputsDigest = p.InputsDigest
+			assignment.InputsDigest = p.claimInputsDigest()
 			assignment.TemplateDigest, assignment.BindingsDigest = templateDigest, bindingsDigest
 			assignmentOID, err = m.PrepareAssignmentOnReservation(ctx, &assignment, p.ExpectedOID)
 			if err != nil {
@@ -628,7 +628,7 @@ func (g *GitChoreographyPersist) prepareClaimMutation(ctx context.Context,
 			PickupDeadlineUTC: pickupDeadlineUTC,
 			PriorTaskOID:      p.ExpectedOID,
 			ProposalDigest:    digest, ProposalID: p.ProposalID,
-			InputsDigest: p.InputsDigest},
+			InputsDigest: p.claimInputsDigest()},
 	}
 	return mutation, ChoreographyReceipt{ChoreographyRunBinding: p.ChoreographyRunBinding,
 		Kind: choreographyClaimKind,

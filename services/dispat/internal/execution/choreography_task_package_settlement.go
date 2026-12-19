@@ -116,6 +116,7 @@ func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement Chor
 			settled.OutputAdmissionRejected != settlement.OutputAdmissionRejected {
 			return fmt.Errorf(choreographyTaskPackageSettlementOutcomeMismatch)
 		}
+		b.answerFoundContinuationLocked(ctx, b.captureContinuationLocked(taskID))
 		if task.pendingPackageSettlement {
 			return b.completeTaskPackageSettlement(task, settlement)
 		}
@@ -136,31 +137,47 @@ func (b *FirstNodeBroker) SettleTaskPackage(ctx context.Context, settlement Chor
 		return err
 	}
 	settlement.TerminalOID = task.tip
-	if err := b.persistTaskPackageSettlement(ctx, settlement,
-		b.filterSettlementPreparationsLocked(preparations.requests)); err != nil {
+	requests := b.filterSettlementPreparationsLocked(preparations.requests)
+	entry := b.captureContinuationLocked(taskID)
+	var admitted *ChoreographyClaimProposal
+	reason := ChoreographyRefusalNotReady
+	if entry != nil && entry.admitted != nil {
+		admitted = entry.admitted
+	} else if capture := preparations.continuation; entry != nil && capture != nil && capture.entry == entry {
+		admitted, reason = b.admitContinuationLocked(ctx, task, capture, requests)
+		entry.admitted = admitted
+	}
+	receipt, err := b.persistTaskPackageSettlement(ctx, settlement, requests, admitted)
+	if err != nil {
+		// An unresolved transaction may still land with the claim: the
+		// continuation stays undecided, and its hold answers it unsettled.
 		return err
 	}
-	return b.completeTaskPackageSettlement(task, settlement)
+	if err := b.completeTaskPackageSettlement(task, settlement); err != nil {
+		return err
+	}
+	b.settleContinuationLocked(ctx, entry, admitted, receipt, reason)
+	return nil
 }
 
 // persistTaskPackageSettlement writes the settlement, in one transaction with
 // the preparations when there are any.
 func (b *FirstNodeBroker) persistTaskPackageSettlement(ctx context.Context,
-	settlement ChoreographyTaskPackageSettlement, preparations []ChoreographyFrameReadyRequest) error {
+	settlement ChoreographyTaskPackageSettlement, preparations []ChoreographyFrameReadyRequest,
+	continuation *ChoreographyClaimProposal) (ChoreographyReceipt, error) {
 	if transactional, ok := b.persist.(interface {
 		PersistTaskPackageSettlementTransaction(context.Context, ChoreographySettlementTransaction) (ChoreographyReceipt, error)
-	}); ok && len(preparations) != choreographyBrokerNoQueueEntries {
-		_, err := transactional.PersistTaskPackageSettlementTransaction(ctx, ChoreographySettlementTransaction{
-			Settlement: settlement, Preparations: preparations})
-		return err
+	}); ok && (len(preparations) != choreographyBrokerNoQueueEntries || continuation != nil) {
+		return transactional.PersistTaskPackageSettlementTransaction(ctx, ChoreographySettlementTransaction{
+			Settlement: settlement, Preparations: preparations, Continuation: continuation})
 	}
 	persist, ok := b.persist.(interface {
 		PersistTaskPackageSettlement(context.Context, ChoreographyTaskPackageSettlement) error
 	})
 	if !ok {
-		return fmt.Errorf(choreographyTaskPackageSettlementPersistError)
+		return ChoreographyReceipt{}, fmt.Errorf(choreographyTaskPackageSettlementPersistError)
 	}
-	return persist.PersistTaskPackageSettlement(ctx, settlement)
+	return ChoreographyReceipt{}, persist.PersistTaskPackageSettlement(ctx, settlement)
 }
 
 func (b *FirstNodeBroker) completeTaskPackageSettlement(task *indexedChoreographyTask,

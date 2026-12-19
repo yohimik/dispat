@@ -653,6 +653,14 @@ type FirstNodeBroker struct {
 	// waits for; a Result a task's check passes is decided with its
 	// acceptance (see choreography_result_settlement_broker.go).
 	resultValidators map[string]func(Result) error
+	// continuations are the continuation proposals that accompany Result
+	// submissions, by the finished task, until they are answered; claim
+	// arrivals are the ordinary proposals being decided, by task and in the
+	// order they took the broker mutex (choreography_continuation_broker.go).
+	continuations  map[string]*choreographyPendingContinuation
+	claimArrivals  map[string]map[uint64]bool
+	arrivalCounter uint64
+	pathLengths    map[string]int
 }
 
 func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
@@ -850,6 +858,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	if err := p.validate(); err != nil {
 		return ChoreographyReceipt{}, err
 	}
+	if p.Continuation {
+		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerContinuationOutsideItsResultError)
+	}
 	if err := validateChoreographySignedPickupID(b.joinPolicy, b.taskSpec(p.Task), p.PickupID); err != nil {
 		return ChoreographyReceipt{}, err
 	}
@@ -909,6 +920,8 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	// Resolve them outside the broker mutex, then recheck the exact task and
 	// ledger epoch under that mutex before the remote CAS.
 	b.mu.Lock()
+	arrival := b.noteClaimArrivalLocked(p.Task)
+	defer b.forgetClaimArrival(p.Task, arrival)
 	precheckTask := b.tasks[p.Task]
 	if p.ChoreographyRunBinding != b.binding || p.GraphRootOID != b.graphRootOID ||
 		precheckTask == nil || !b.nodeEligible(precheckTask.spec, p.Node) {

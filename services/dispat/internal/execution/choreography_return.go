@@ -335,7 +335,7 @@ func (h *choreographyReturnHandler) result(w http.ResponseWriter, r *http.Reques
 		http.Error(w, returnResultStagingUnavailableMessage, http.StatusServiceUnavailable)
 		return
 	}
-	receipt, err := h.opts.Broker.AcceptResult(ctx, proposal, tmp)
+	receipt, err := h.acceptResult(ctx, w, r, proposal, tmp)
 	h.writeReceipt(w, receipt, err)
 }
 
@@ -443,6 +443,14 @@ type returnRequest struct {
 	document      []byte
 	body          io.Reader
 	contentLength *int64
+	extra         returnExtraHeaders
+}
+
+// returnExtraHeaders are headers a request carries beside its document, and
+// where the response's headers are kept for the caller.
+type returnExtraHeaders struct {
+	set      map[string]string
+	received *http.Header
 }
 
 // NewChoreographyReturnClient refuses plaintext and any server certificate
@@ -588,6 +596,11 @@ func PrepareChoreographyResult(ctx context.Context, proposal ChoreographyResultP
 // it in process memory. The caller retains it until a receipt settles.
 func (c *ChoreographyReturnClient) SubmitResult(ctx context.Context, proposal ChoreographyResultProposal,
 	payload io.ReadSeeker) (ChoreographyReceipt, error) {
+	return c.submitResult(ctx, proposal, payload, returnExtraHeaders{})
+}
+
+func (c *ChoreographyReturnClient) submitResult(ctx context.Context, proposal ChoreographyResultProposal,
+	payload io.ReadSeeker, extra returnExtraHeaders) (ChoreographyReceipt, error) {
 	if payload == nil || proposal.ChoreographyRunBinding != c.binding ||
 		proposal.validate(c.maxResultBytes) != nil {
 		return ChoreographyReceipt{}, fmt.Errorf(returnResultRunMismatchError)
@@ -608,7 +621,7 @@ func (c *ChoreographyReturnClient) SubmitResult(ctx context.Context, proposal Ch
 		return ChoreographyReceipt{}, err
 	}
 	receipt, err := c.send(ctx, returnRequest{path: returnResultPath, kind: returnResultKind,
-		document: document, body: payload, contentLength: &n})
+		document: document, body: payload, contentLength: &n, extra: extra})
 	if err == nil && (receipt.Kind != choreographyResultKind || receipt.Task != proposal.Task || receipt.Attempt != proposal.Attempt ||
 		receipt.Node != proposal.Node || receipt.Branch != proposal.Branch || receipt.ProposalID != proposal.ProposalID ||
 		receipt.ProposalDigest != query.ProposalDigest) {
@@ -734,11 +747,17 @@ func (c *ChoreographyReturnClient) send(ctx context.Context, input returnRequest
 		req.Header.Set(returnSignatureHeader, c.signer.Sign(input.kind, input.document))
 		req.ContentLength = *input.contentLength
 	}
+	for name, value := range input.extra.set {
+		req.Header.Set(name, value)
+	}
 	res, err := c.do(req, input.kind)
 	if err != nil {
 		return ChoreographyReceipt{}, fmt.Errorf(returnResponseUnknownFormat, err)
 	}
 	defer res.Body.Close()
+	if input.extra.received != nil {
+		*input.extra.received = res.Header
+	}
 	if res.StatusCode == http.StatusNotFound && input.kind == returnQueryKind {
 		return ChoreographyReceipt{}, errReceiptNotFound
 	}

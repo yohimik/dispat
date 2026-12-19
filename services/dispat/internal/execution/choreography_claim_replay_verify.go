@@ -58,7 +58,7 @@ func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
 		claim.Branch != g.tasks[event.Task].Branch || claim.ExpectedOID != event.PriorTaskOID ||
 		claim.TemplateDigest != g.tasks[event.Task].TemplateDigest ||
 		claim.ProposalID != event.ProposalID || digest != event.ProposalDigest ||
-		claim.InputsDigest != event.InputsDigest ||
+		!g.isReplayedClaimInputIdentityValidLocked(claim, event) ||
 		claim.MembershipEpochOID != event.MembershipEpochOID ||
 		claim.CapacityAuthorityID != event.CapacityAuthorityID ||
 		claim.LeaseIntentID != event.LeaseIntentID || claim.LeaseWeight != event.LeaseWeight ||
@@ -74,4 +74,47 @@ func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
 		return err
 	}
 	return nil
+}
+
+// isReplayedClaimInputIdentityValidLocked: an ordinary claim binds the inputs
+// digest its signed proposal names. A continuation claim, and only a claim
+// that names its settlement transaction, binds the digest the reader derives
+// itself from the terminals of the task's predecessors on the ledger before
+// the claim (§28.3); its proposal leaves the digest unbound.
+func (g *GitChoreographyPersist) isReplayedClaimInputIdentityValidLocked(claim ChoreographyClaimProposal,
+	event ChoreographyEvent) bool {
+	isNamed := event.SettlementLedgerOID != choreographyLedgerMissingIdentity
+	if claim.Continuation != isNamed {
+		return false
+	}
+	if !isNamed {
+		return claim.InputsDigest == event.InputsDigest
+	}
+	derived, ok := g.deriveReadyInputsDigestLocked(event.Task, event.Sequence)
+	return ok && derived == event.InputsDigest
+}
+
+// deriveReadyInputsDigestLocked is the ready inputs digest of a task from
+// the last terminal of each predecessor before the ledger sequence.
+func (g *GitChoreographyPersist) deriveReadyInputsDigestLocked(taskID string, before uint64) (string, bool) {
+	spec := g.tasks[taskID]
+	finality := make([]ChoreographyInputFinality, choreographyLedgerNoItems, len(spec.Predecessors))
+	for _, name := range spec.Predecessors {
+		if g.tasks[name].Virtual {
+			return choreographyLedgerMissingIdentity, false
+		}
+		var terminal ChoreographyEvent
+		for _, index := range g.taskEventPositionsLocked(name) {
+			if event := g.events[index]; event.Kind == ChoreographyTerminal && event.Sequence < before {
+				terminal = event
+			}
+		}
+		if terminal.TaskOID == choreographyLedgerMissingIdentity {
+			return choreographyLedgerMissingIdentity, false
+		}
+		finality = append(finality, ChoreographyInputFinality{Task: name, OID: terminal.TaskOID,
+			Succeeded: terminal.Succeeded})
+	}
+	digest, err := ChoreographyReadyInputsDigest(g.opts.Binding, taskID, finality)
+	return digest, err == nil
 }

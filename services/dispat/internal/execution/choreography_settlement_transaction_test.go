@@ -45,6 +45,10 @@ func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture 
 		choreographyFixtureDefaultPackBytes)
 	require.NoError(t, err)
 	captures, pendingCaptures := &atomic.Int32{}, &atomic.Int32{}
+	// predecessors is the build's signed Result identity once its terminal
+	// is written, as the first node's binding resolution names it.
+	predecessors := &atomic.Value{}
+	predecessors.Store([]string(nil))
 	opts := choreographyFixtureBrokerOptions(persist)
 	opts.OutcomePolicy = preparedBrokerPolicy{}
 	opts.ResolveBindings = func(ctx context.Context, task, _ string) (ChoreographyTaskBindings, error) {
@@ -55,7 +59,8 @@ func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture 
 		if _, found := findChoreographyPendingSettlement(ctx); found {
 			pendingCaptures.Add(1)
 		}
-		return ChoreographyTaskBindings{PreparedInputOID: carrierOID}, nil
+		return ChoreographyTaskBindings{PreparedInputOID: carrierOID,
+			PredecessorResultOIDs: predecessors.Load().([]string)}, nil
 	}
 	broker, err := RecoverFirstNodeBroker(t.Context(), opts)
 	require.NoError(t, err)
@@ -75,6 +80,10 @@ func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture 
 	acceptPackageFixtureResult(t, fixture, broker, binding, build, claim, proposal,
 		"settlement-transaction-result", StatusSucceeded)
 	require.True(t, broker.tasks[build.Task].pendingPackageSettlement)
+	broker.mu.Lock()
+	parent := broker.tasks[build.Task]
+	predecessors.Store([]string{choreographyPredecessorIdentity(parent.resultOutputOID, parent.tip)})
+	broker.mu.Unlock()
 	startReadyPreparation(t, broker)
 	require.Eventually(t, func() bool {
 		broker.mu.Lock()
@@ -240,19 +249,18 @@ func (f settlementTransactionFixture) continuationProposal(t *testing.T) Choreog
 	t.Helper()
 	proposal := ChoreographyClaimProposal{ChoreographyRunBinding: f.binding, Task: f.consumer.Task,
 		Attempt: 1, Node: "node-a", Branch: f.consumer.Branch, ExpectedOID: f.consumer.ReservationOID,
-		PickupID: NewChoreographyPickupID(), ProposalID: "continuation"}
+		PickupID: NewChoreographyPickupID(), ProposalID: "continuation", Continuation: true}
 	completeChoreographyFixtureClaim(t, f.persist, &proposal)
+	proposal.Bindings, proposal.BindingsDigest = ChoreographyTaskBindings{}, ""
 	f.broker.mu.Lock()
 	buildTip := f.broker.tasks[f.build.Task].tip
 	f.broker.mu.Unlock()
 	var err error
-	proposal.InputsDigest, err = ChoreographyReadyInputsDigest(f.binding, f.consumer.Task,
+	proposal.boundInputsDigest, err = ChoreographyReadyInputsDigest(f.binding, f.consumer.Task,
 		[]ChoreographyInputFinality{{Task: f.build.Task, OID: buildTip, Succeeded: true}})
 	require.NoError(t, err)
-	proposal.Bindings = ChoreographyTaskBindings{PreparedInputOID: f.carrierOID}
-	proposal.BindingsDigest, err = DigestChoreographyTaskBindings(proposal.Bindings)
-	require.NoError(t, err)
-	proposal.resolvedBindings = &proposal.Bindings
+	proposal.resolvedBindings = &ChoreographyTaskBindings{PreparedInputOID: f.carrierOID}
+	require.NoError(t, proposal.validate())
 	return proposal
 }
 
@@ -320,7 +328,7 @@ func TestSettlementTransactionRefusesAContinuationItCannotWrite(t *testing.T) {
 			f := newSettlementTransactionFixture(t)
 			proposal := f.continuationProposal(t)
 			if row.isTampered {
-				proposal.Bindings.PreparedInputOID = f.persist.opts.BootstrapOID
+				proposal.resolvedBindings = &ChoreographyTaskBindings{PreparedInputOID: f.persist.opts.BootstrapOID}
 			}
 			if row.isRefused {
 				hook := "#!/bin/sh\nwhile read old new ref; do\n  case \"$ref\" in refs/heads/dispat-ledger-*)\n" +

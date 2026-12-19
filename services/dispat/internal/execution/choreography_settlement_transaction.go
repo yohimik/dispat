@@ -109,8 +109,9 @@ func (g *GitChoreographyPersist) prepareContinuationMutation(ctx context.Context
 	if proposal == nil {
 		return choreographyLedgerMutation{}, ChoreographyReceipt{}, false
 	}
-	if check.IsPending || !IsDependencyScopedClaimProtocol(g.opts.BootstrapProtocol) ||
-		!g.isContinuationPrepared(*proposal, check.Transaction) {
+	if check.IsPending || !IsDependencyScopedClaimProtocol(g.opts.BootstrapProtocol) || !proposal.Continuation ||
+		proposal.boundInputsDigest == choreographyLedgerMissingIdentity ||
+		!g.isContinuationPrepared(*proposal, check.Transaction) || g.isProposalRefused(*proposal) {
 		return choreographyLedgerMutation{}, refuseChoreographyContinuation(proposal, ChoreographyRefusalNotReady), false
 	}
 	mutation, receipt, err := g.prepareClaimMutation(ctx, *proposal)
@@ -121,6 +122,20 @@ func (g *GitChoreographyPersist) prepareContinuationMutation(ctx context.Context
 	}
 	mutation.IsContinuation = true
 	return mutation, receipt, true
+}
+
+// isProposalRefused answers whether a ledger refusal event already binds the
+// proposal: a continuation refused when its hold ended is never carried by a
+// later transaction.
+func (g *GitChoreographyPersist) isProposalRefused(proposal ChoreographyClaimProposal) bool {
+	digest, err := ChoreographyProposalDigest(proposal)
+	if err != nil {
+		return true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	_, refused := g.refused[digest]
+	return refused
 }
 
 // isContinuationPrepared answers whether the claimed task's preparation for
@@ -139,7 +154,8 @@ func (g *GitChoreographyPersist) isContinuationPrepared(proposal ChoreographyCla
 			preparedInputOID, found = event.PreparedInputOID, true
 		}
 	}
-	return found && preparedInputOID == proposal.Bindings.PreparedInputOID
+	return found && proposal.resolvedBindings != nil &&
+		preparedInputOID == proposal.resolvedBindings.PreparedInputOID
 }
 
 // persistPendingSettlementTransaction pushes an unresolved transaction again,
@@ -224,6 +240,9 @@ func (g *GitChoreographyPersist) FindFrameReady(taskID string, attempt int, task
 type choreographySettlementPreparations struct {
 	requests []ChoreographyFrameReadyRequest
 	release  func()
+	// continuation is the continuation waiting for this settlement, with
+	// its bindings resolved as the preparations' are; nil for none.
+	continuation *choreographyContinuationCapture
 }
 
 // prepareSettlementPreparations captures, as a ready-task preparation does,
@@ -239,8 +258,13 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 	}
 	b.mu.Lock()
 	requests, pending := b.collectSettlementReadiesLocked(ctx, settlement)
+	entry := b.captureContinuationLocked(settlement.TaskID)
 	b.mu.Unlock()
-	if len(requests) == choreographyLedgerNoItems {
+	if pending.Kind == choreographyLedgerMissingIdentity {
+		// The settlement carries no preparation, so no continuation either.
+		return none
+	}
+	if len(requests) == choreographyLedgerNoItems && entry == nil {
 		return none
 	}
 	if !b.nativeInputLane.TryRLock() {
@@ -262,7 +286,12 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 		b.log.Debug().Str(choreographyPreparationLogTaskField, request.TaskID).
 			Msg(choreographySettlementPreparedMessage)
 	}
-	return choreographySettlementPreparations{requests: prepared, release: b.nativeInputLane.RUnlock}
+	result := choreographySettlementPreparations{requests: prepared, release: b.nativeInputLane.RUnlock}
+	if entry != nil {
+		resolved, err := b.resolveBindings(captureCtx, entry.proposal.Task, entry.proposal.Node)
+		result.continuation = &choreographyContinuationCapture{entry: entry, resolved: resolved, err: err}
+	}
+	return result
 }
 
 // collectSettlementReadiesLocked names, in the fixed task order, the tasks

@@ -17,34 +17,35 @@ import (
 )
 
 const (
-	returnClaimPath                                          = "/dispat/choreography/v1/claim"
-	returnResultPath                                         = "/dispat/choreography/v1/result"
-	returnReceiptPath                                        = "/dispat/choreography/v1/receipt"
-	returnProbePath                                          = "/dispat/choreography/v1/probe"
-	returnAckPath                                            = "/dispat/choreography/v1/ack"
-	returnEventsPath                                         = "/dispat/choreography/v1/events"
-	returnEventsWaitPath                                     = "/dispat/choreography/v1/events/wait"
-	returnProbeKind                              MessageKind = "choreography-probe-reply"
-	returnAckKind                                MessageKind = "choreography-ack-proposal"
-	returnClaimKind                              MessageKind = "choreography-claim-proposal"
-	returnResultKind                             MessageKind = "choreography-result-proposal"
-	returnQueryKind                              MessageKind = "choreography-receipt-query"
-	returnReplyKind                              MessageKind = "choreography-receipt"
-	returnEventsKind                             MessageKind = "choreography-event-query"
-	returnPageKind                               MessageKind = "choreography-event-page"
-	returnEventsWaitKind                         MessageKind = "choreography-event-wait"
-	choreographyProtocolMissingField                         = ""
-	choreographyProtocolFirstAttempt                         = 1
-	choreographyProtocolMinimumLeaseWeight                   = 1
-	choreographyProtocolNoPayloadBytes           int64       = 0
-	choreographyProtocolPayloadDigestHexChars                = sha256.Size * 2
-	choreographyProtocolClaimKeySizeError                    = "execution: claim identity private key has invalid size"
-	choreographyProtocolClaimKeyEncodingError                = "execution: late member claim lacks valid node identity encoding"
-	choreographyProtocolClaimSignatureError                  = "execution: late member claim signature differs from pinned node identity"
-	choreographyProtocolClaimIncompleteError                 = "execution: incomplete choreography claim proposal"
-	choreographyProtocolResultIncompleteError                = "execution: incomplete or oversized choreography result proposal"
-	choreographyProtocolPayloadDigestError                   = "execution: invalid choreography payload digest"
-	choreographyProtocolUnsupportedProposalError             = "execution: unsupported choreography proposal"
+	returnClaimPath                                              = "/dispat/choreography/v1/claim"
+	returnResultPath                                             = "/dispat/choreography/v1/result"
+	returnReceiptPath                                            = "/dispat/choreography/v1/receipt"
+	returnProbePath                                              = "/dispat/choreography/v1/probe"
+	returnAckPath                                                = "/dispat/choreography/v1/ack"
+	returnEventsPath                                             = "/dispat/choreography/v1/events"
+	returnEventsWaitPath                                         = "/dispat/choreography/v1/events/wait"
+	returnProbeKind                                  MessageKind = "choreography-probe-reply"
+	returnAckKind                                    MessageKind = "choreography-ack-proposal"
+	returnClaimKind                                  MessageKind = "choreography-claim-proposal"
+	returnResultKind                                 MessageKind = "choreography-result-proposal"
+	returnQueryKind                                  MessageKind = "choreography-receipt-query"
+	returnReplyKind                                  MessageKind = "choreography-receipt"
+	returnEventsKind                                 MessageKind = "choreography-event-query"
+	returnPageKind                                   MessageKind = "choreography-event-page"
+	returnEventsWaitKind                             MessageKind = "choreography-event-wait"
+	choreographyProtocolMissingField                             = ""
+	choreographyProtocolFirstAttempt                             = 1
+	choreographyProtocolMinimumLeaseWeight                       = 1
+	choreographyProtocolNoPayloadBytes               int64       = 0
+	choreographyProtocolPayloadDigestHexChars                    = sha256.Size * 2
+	choreographyProtocolClaimKeySizeError                        = "execution: claim identity private key has invalid size"
+	choreographyProtocolClaimKeyEncodingError                    = "execution: late member claim lacks valid node identity encoding"
+	choreographyProtocolClaimSignatureError                      = "execution: late member claim signature differs from pinned node identity"
+	choreographyProtocolClaimIncompleteError                     = "execution: incomplete choreography claim proposal"
+	choreographyProtocolContinuationBindsInputsError             = "execution: a continuation proposal binds an input identity only its claim may bind"
+	choreographyProtocolResultIncompleteError                    = "execution: incomplete or oversized choreography result proposal"
+	choreographyProtocolPayloadDigestError                       = "execution: invalid choreography payload digest"
+	choreographyProtocolUnsupportedProposalError                 = "execution: unsupported choreography proposal"
 )
 
 const (
@@ -112,7 +113,17 @@ type ChoreographyClaimProposal struct {
 	// task, so earlier protocols never carry it.
 	FrameBindingsDigest string `json:"frameBindingsDigest,omitempty"`
 	ProposalID          string `json:"proposalId"`
-	resolvedBindings    *ChoreographyTaskBindings
+	// Continuation marks a proposal that accompanies its node's Result
+	// submission (§28.3). Its input identity (inputsDigest, bindingsDigest,
+	// bindings) is left unbound, because the predecessor's terminal and the
+	// preparation it derives from are written after the node sent it; the
+	// first node binds that identity in the claim from signed state, and
+	// such a document is never admitted as an ordinary proposal.
+	Continuation     bool `json:"continuation,omitempty"`
+	resolvedBindings *ChoreographyTaskBindings
+	// boundInputsDigest is the inputs digest the first node binds in a
+	// continuation's claim; it is never part of the signed document.
+	boundInputsDigest string
 }
 
 // ChoreographyClaimSignableBytes binds the node key to the entire immutable
@@ -159,16 +170,45 @@ func VerifyChoreographyClaimIdentity(policy ChoreographyJoinPolicy, p Choreograp
 func (p ChoreographyClaimProposal) validate() error {
 	if !p.ChoreographyRunBinding.valid() || p.Task == choreographyProtocolMissingField || p.Attempt < choreographyProtocolFirstAttempt ||
 		p.Node == choreographyProtocolMissingField || p.Branch == choreographyProtocolMissingField || p.ExpectedOID == choreographyProtocolMissingField || p.ExpectedLedgerOID == choreographyProtocolMissingField ||
-		p.InputsDigest == choreographyProtocolMissingField || p.GraphRootOID == choreographyProtocolMissingField || p.ProposalID == choreographyProtocolMissingField ||
+		p.GraphRootOID == choreographyProtocolMissingField || p.ProposalID == choreographyProtocolMissingField ||
 		p.MembershipEpochOID == choreographyProtocolMissingField || p.CapacityAuthorityID == choreographyProtocolMissingField ||
 		p.LeaseIntentID == choreographyProtocolMissingField || p.LeaseWeight < choreographyProtocolMinimumLeaseWeight {
 		return fmt.Errorf(choreographyProtocolClaimIncompleteError)
+	}
+	if err := p.validateInputIdentity(); err != nil {
+		return err
 	}
 	if p.PickupID != choreographyProtocolMissingField {
 		if err := (ChoreographyPickupIdentity{Run: p.Run, Task: p.Task,
 			Node: p.Node, PickupID: p.PickupID}).validate(); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// claimInputsDigest is the inputs digest the claim binds: the proposal's own,
+// or for a continuation the one the first node bound from signed state.
+func (p ChoreographyClaimProposal) claimInputsDigest() string {
+	if p.Continuation {
+		return p.boundInputsDigest
+	}
+	return p.InputsDigest
+}
+
+// validateInputIdentity requires an ordinary proposal to bind its input
+// identity and a continuation to leave it to the claim, so neither form can
+// pass for the other.
+func (p ChoreographyClaimProposal) validateInputIdentity() error {
+	if !p.Continuation {
+		if p.InputsDigest == choreographyProtocolMissingField {
+			return fmt.Errorf(choreographyProtocolClaimIncompleteError)
+		}
+		return nil
+	}
+	if p.InputsDigest != choreographyProtocolMissingField || p.BindingsDigest != choreographyProtocolMissingField ||
+		p.FrameBindingsDigest != choreographyProtocolMissingField || !p.Bindings.isUnbound() {
+		return fmt.Errorf(choreographyProtocolContinuationBindsInputsError)
 	}
 	return nil
 }

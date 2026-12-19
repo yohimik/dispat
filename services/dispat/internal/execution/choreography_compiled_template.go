@@ -21,6 +21,7 @@ const (
 	invalidCompiledTemplateContentReason  = "accepted assignment changed immutable executable content"
 	invalidCompiledTemplateDigestReason   = "accepted assignment names another signed template digest"
 	compiledTemplateMissingIdentity       = ""
+	compiledTemplateNoBindings            = 0
 	compiledTemplateNoDigest              = ""
 	compiledTemplateNonpositiveWeight     = 0
 	compiledTemplateNoSourceRepositories  = 0
@@ -88,6 +89,14 @@ type ChoreographyTaskBindings struct {
 	Env                   []string               `json:"env,omitempty"`
 	PredecessorResultOIDs []string               `json:"predecessorResultOids,omitempty"`
 	PreparedInputOID      string                 `json:"preparedInputOid,omitempty"`
+}
+
+// isUnbound answers whether no binding is set, the form a continuation
+// proposal carries before the first node binds its claim.
+func (b ChoreographyTaskBindings) isUnbound() bool {
+	return len(b.Repositories) == compiledTemplateNoBindings && len(b.Inputs) == compiledTemplateNoBindings &&
+		len(b.Exports) == compiledTemplateNoBindings && len(b.Env) == compiledTemplateNoBindings &&
+		len(b.PredecessorResultOIDs) == compiledTemplateNoBindings && b.PreparedInputOID == compiledTemplateMissingIdentity
 }
 
 func DigestChoreographyCompiledTemplate(template ChoreographyCompiledTemplate) (string, error) {
