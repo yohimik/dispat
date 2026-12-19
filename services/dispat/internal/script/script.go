@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/dispat/pkg/models"
 )
 
 // Runnerx executes a shell command inside a package folder. env entries
@@ -41,6 +43,9 @@ func SetProcessGroupForce(cmd *exec.Cmd) { setSysProcAttrForce(cmd) }
 
 // ShellRunner runs commands through a shell, like npm scripts do.
 type ShellRunner struct {
+	// CheckoutRoot is set by the coordinator when this shell belongs to an
+	// isolated checkout. A Docker override must use the same materialization.
+	CheckoutRoot string
 	// Shell is the command prefix the script is appended to, e.g.
 	// ["bash", "-c"] or ["cmd", "/C"]. Defaults to ["/bin/sh", "-c"].
 	Shell []string
@@ -58,6 +63,7 @@ type ShellRunner struct {
 }
 
 const (
+	hostBuildCommandError            = "dispat:build requires a Docker build definition"
 	strictProcessGroupUnsettledError = "script process group remains unsettled"
 	strictProcessGroupStoppedError   = "script left a background process that was stopped"
 	strictScriptWaitDelay            = 150 * time.Millisecond
@@ -72,9 +78,19 @@ var (
 	ErrProcessGroupStopped = errors.New(strictProcessGroupStoppedError)
 )
 
+// IsBuildCommand guards the reserved Buildx marker, including arguments a
+// run or exec invocation appended to the last command.
+func IsBuildCommand(command string) bool {
+	rest, found := strings.CutPrefix(strings.TrimSpace(command), models.BuildCommand)
+	return found && (rest == "" || strings.ContainsAny(rest[:1], " \t\n\r"))
+}
+
 var _ Runnerx = (*ShellRunner)(nil)
 
 func (r *ShellRunner) Run(ctx context.Context, dir, command string, env []string, stdout, stderr io.Writer) error {
+	if IsBuildCommand(command) {
+		return errors.New(hostBuildCommandError)
+	}
 	shell := r.Shell
 	if len(shell) == 0 {
 		shell = DefaultShell()
@@ -112,7 +128,7 @@ func (r *ShellRunner) Run(ctx context.Context, dir, command string, env []string
 		err = nil
 	}
 	if ev := r.Log.Trace(); ev.Enabled() {
-		ev.Strs("shell", shell).
+		ev.Str("shell", shell[0]).
 			Str("dir", dir).
 			Int("commandBytes", len(command)).
 			Int("env", len(env)).

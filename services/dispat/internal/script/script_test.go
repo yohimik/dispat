@@ -41,6 +41,15 @@ func TestShellTraceOmitsLiteralCommandCredentials(t *testing.T) {
 	assert.NotContains(t, logs.String(), "private-token")
 }
 
+func TestShellTraceOmitsInterpreterArguments(t *testing.T) {
+	requireShell(t, "/bin/sh")
+	var log bytes.Buffer
+	r := &ShellRunner{Shell: []string{"/bin/sh", "-c", "true", "private-shell-value"}, Log: zerolog.New(&log)}
+	require.NoError(t, r.Run(t.Context(), t.TempDir(), "true", nil, nil, nil))
+	require.Contains(t, log.String(), "/bin/sh")
+	require.NotContains(t, log.String(), "private-shell-value")
+}
+
 func TestShellRunnerCustomShell(t *testing.T) {
 	requireShell(t, "sh")
 	var out, errb bytes.Buffer

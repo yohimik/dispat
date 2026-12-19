@@ -92,9 +92,9 @@ func (c shellCall) exec(ctx context.Context, command string) (int, error) {
 		// Terminated by a signal, which ExitCode reports as -1: there is no
 		// code of the script's own to propagate, and -1 is not a status a
 		// process can exit with. A Ctrl-C reaching the whole group lands here.
-		c.Log.Debug().Str("script", command).Msg("script was terminated by a signal")
+		c.Log.Debug().Int("commandBytes", len(command)).Msg("script was terminated by a signal")
 		return 1, nil
 	}
-	c.Log.Error().Err(err).Str("script", command).Msg("could not run the script")
+	c.Log.Error().Err(err).Int("commandBytes", len(command)).Msg("could not run the script")
 	return 0, err
 }

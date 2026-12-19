@@ -1089,25 +1089,28 @@ func TestRunSeparatesAScriptItCannotRunFromOneThatFailed(t *testing.T) {
 		r := harness.New(t)
 		cfg := libsConfig(echoBuild, 1)
 		cfg.Shell = []string{"/nonexistent/interpreter", "-c"}
+		cfg.Scripts["build"] = models.Script{"TOKEN=private-command-value true"}
 		r.WriteConfigModel(cfg)
 		r.SeedPackage("packages", "core")
 		r.Commit("feat(core): bootstrap")
 
 		res := r.Command("exec", "build", "--log-format", "json")
 		assert.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+		assert.NotContains(t, diagnosticText(res), "private-command-value")
 		assert.Contains(t, diagnosticText(res), "could not run the script")
 	})
 
 	t.Run("a script killed by a signal", func(t *testing.T) {
 		r := harness.New(t)
 		cfg := libsConfig(echoBuild, 1)
-		cfg.Scripts["suicide"] = models.Script{"kill -TERM $$"}
+		cfg.Scripts["suicide"] = models.Script{"TOKEN=private-command-value kill -TERM $$"}
 		r.WriteConfigModel(cfg)
 		r.SeedPackage("packages", "core")
 		r.Commit("feat(core): bootstrap")
 
 		res := r.Command("exec", "suicide", "--log-format", "json", "--log-level", "debug")
 		assert.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+		assert.NotContains(t, diagnosticText(res), "private-command-value")
 		assert.Contains(t, diagnosticText(res), "terminated by a signal")
 	})
 }
