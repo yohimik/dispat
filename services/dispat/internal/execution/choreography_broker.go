@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -604,8 +605,12 @@ func (b *FirstNodeBroker) DecideUnclaimedOffer(ctx context.Context,
 // then asks its Git backend to persist before issuing a receipt. Its mutex
 // serializes competing claims and decisions, not script execution.
 type FirstNodeBroker struct {
-	log                zerolog.Logger
-	mu                 sync.Mutex
+	log zerolog.Logger
+	mu  sync.Mutex
+	// readiesPreparation names, once the preparer has started, the tasks
+	// whose end can make a task ready that the preparer prepares ahead. It
+	// is fixed by the graph and read without the broker mutex.
+	readiesPreparation atomic.Pointer[map[string]bool]
 	nativeInputLane    sync.RWMutex
 	binding            ChoreographyRunBinding
 	graphRootOID       string

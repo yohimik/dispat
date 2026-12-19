@@ -111,6 +111,8 @@ func (b *FirstNodeBroker) RunReadyPreparation(ctx context.Context, scopes Choreo
 	}
 	b.mu.Lock()
 	b.preparation = newChoreographyReadyPreparation(b.tasks, scopes)
+	readies := collectChoreographyPreparationReadiers(b.tasks)
+	b.readiesPreparation.Store(&readies)
 	b.refreshPreparationLocked(ctx)
 	b.logPreparationStartLocked()
 	b.mu.Unlock()
@@ -447,16 +449,35 @@ func (b *FirstNodeBroker) nextPreparationCandidateLocked(ctx context.Context) (s
 }
 
 // IsPreparationDueAfter reports whether the preparer is about to sign, or is
-// signing, the preparation of a task that an event after the sequence made
+// signing, the preparation of a task that an event after the cursor made
 // ready. A node that reads the feed in between proposes that task before its
-// preparation and is refused as stale (§28.3), so a held event request waits
-// for the preparation (see awaitFeedPast).
-func (b *FirstNodeBroker) IsPreparationDueAfter(ctx context.Context, sequence uint64) bool {
+// preparation and is refused as stale (§28.3), so a feed read waits for the
+// preparation (see awaitPreparation).
+//
+// The answer is cheap where nothing can be due: no event after the cursor
+// names a task whose end can ready a task prepared ahead, which the graph
+// decides, and then no lock is taken. Otherwise it needs the broker mutex,
+// which a claim decision holds for a whole ledger write; a busy mutex answers
+// true, and the reader asks again shortly, within its bounded hold.
+func (b *FirstNodeBroker) IsPreparationDueAfter(ctx context.Context, cursor ChoreographyEventCursor) bool {
 	if b == nil {
 		return false
 	}
-	b.mu.Lock()
+	readies := b.readiesPreparation.Load()
+	if readies == nil || !b.isReadyingEventAfter(ctx, *readies, cursor) {
+		return false
+	}
+	if !b.mu.TryLock() {
+		return true
+	}
 	defer b.mu.Unlock()
+	return b.isPreparationDueAfterLocked(ctx, cursor.Sequence)
+}
+
+// isPreparationDueAfterLocked is the decision of IsPreparationDueAfter: the
+// next task the preparer would prepare now became a candidate by an event
+// after the sequence.
+func (b *FirstNodeBroker) isPreparationDueAfterLocked(ctx context.Context, sequence uint64) bool {
 	if b.preparation == nil {
 		return false
 	}
@@ -465,6 +486,55 @@ func (b *FirstNodeBroker) IsPreparationDueAfter(ctx context.Context, sequence ui
 		return false
 	}
 	return b.preparation.candidateSince[b.preparation.position[name]] > sequence
+}
+
+// isReadyingEventAfter reports whether an event after the cursor names a
+// task whose end can ready a task the preparer prepares ahead.
+func (b *FirstNodeBroker) isReadyingEventAfter(ctx context.Context, readies map[string]bool,
+	cursor ChoreographyEventCursor) bool {
+	page, err := b.persist.ReadEvents(ctx, cursor, choreographyLedgerPageMaxEvents)
+	if err != nil {
+		return false
+	}
+	for _, event := range page.Events {
+		if readies[event.Task] {
+			return true
+		}
+		for _, name := range event.AffectedTasks {
+			if readies[name] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// collectChoreographyPreparationReadiers names the tasks with a child,
+// directly or through virtual tasks, that the preparer prepares ahead.
+func collectChoreographyPreparationReadiers(tasks map[string]*indexedChoreographyTask) map[string]bool {
+	readies := make(map[string]bool)
+	for name, task := range tasks {
+		queue := slices.Clone(task.children)
+		seen := make(map[string]bool)
+		for len(queue) > choreographyPreparationNoEntries {
+			next := queue[len(queue)-1]
+			queue = queue[:len(queue)-1]
+			child := tasks[next]
+			if child == nil || seen[next] {
+				continue
+			}
+			seen[next] = true
+			if child.spec.Virtual {
+				queue = append(queue, child.children...)
+				continue
+			}
+			if isChoreographyAheadPreparable(child.spec) {
+				readies[name] = true
+				break
+			}
+		}
+	}
+	return readies
 }
 
 // preparationLimitLocked is how many ready tasks may be prepared and

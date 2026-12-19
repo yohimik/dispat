@@ -28,12 +28,15 @@ const (
 	// returnEventWaitPreparationHold bounds how long a feed read waits for
 	// the preparation of a task that an event after its cursor made ready.
 	returnEventWaitPreparationHold = 150 * time.Millisecond
+	// returnEventWaitPreparationRecheck is how often a held read asks again
+	// while the broker is too busy to answer whether a preparation is due.
+	returnEventWaitPreparationRecheck = 5 * time.Millisecond
 )
 
 // choreographyPreparationDuex is a broker that prepares ready tasks ahead
 // and can tell whether it is about to sign a preparation.
 type choreographyPreparationDuex interface {
-	IsPreparationDueAfter(ctx context.Context, sequence uint64) bool
+	IsPreparationDueAfter(ctx context.Context, cursor ChoreographyEventCursor) bool
 }
 
 // ErrChoreographyEventWaitUnsupported is a first node that does not serve
@@ -124,13 +127,16 @@ func (h *choreographyReturnHandler) awaitPreparation(ctx context.Context, cursor
 	}
 	hold := time.NewTimer(returnEventWaitPreparationHold)
 	defer hold.Stop()
+	recheck := time.NewTicker(returnEventWaitPreparationRecheck)
+	defer recheck.Stop()
 	for {
 		appended := notifier.EventAppended()
-		if appended == nil || !preparer.IsPreparationDueAfter(ctx, cursor.Sequence) {
+		if appended == nil || !preparer.IsPreparationDueAfter(ctx, cursor) {
 			return
 		}
 		select {
 		case <-appended:
+		case <-recheck.C:
 		case <-hold.C:
 			return
 		case <-h.opts.Stopping:

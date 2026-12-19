@@ -23,10 +23,10 @@ type preparationHoldBroker struct {
 	asked    []uint64
 }
 
-func (b *preparationHoldBroker) IsPreparationDueAfter(_ context.Context, sequence uint64) bool {
+func (b *preparationHoldBroker) IsPreparationDueAfter(_ context.Context, cursor ChoreographyEventCursor) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.asked = append(b.asked, sequence)
+	b.asked = append(b.asked, cursor.Sequence)
 	return b.due
 }
 
@@ -90,6 +90,7 @@ func TestReadyPreparationIsDueOnlyAfterTheEventThatReadiedTheTask(t *testing.T) 
 	fixture := newFrameReadyCASTestFixture(t)
 	broker, task := fixture.broker, fixture.graph.spec.Task
 	broker.mu.Lock()
+	defer broker.mu.Unlock()
 	broker.tasks[task].remaining = 1
 	broker.preparation = newChoreographyReadyPreparation(broker.tasks, nil)
 	broker.refreshPreparationLocked(t.Context())
@@ -97,15 +98,29 @@ func TestReadyPreparationIsDueOnlyAfterTheEventThatReadiedTheTask(t *testing.T) 
 	broker.preparation.applyingSequence = readiedAt
 	broker.touchPreparationEventLocked(ChoreographyEvent{Kind: ChoreographyTerminal, Task: task, Sequence: readiedAt})
 	broker.preparation.applyingSequence = choreographyPreparationBeforeEvents
-	broker.mu.Unlock()
 
-	assert.True(t, broker.IsPreparationDueAfter(t.Context(), readiedAt-1), "a reader before the event")
-	assert.False(t, broker.IsPreparationDueAfter(t.Context(), readiedAt), "a reader that read the event")
+	assert.True(t, broker.isPreparationDueAfterLocked(t.Context(), readiedAt-1), "a reader before the event")
+	assert.False(t, broker.isPreparationDueAfterLocked(t.Context(), readiedAt), "a reader that read the event")
 
-	broker.mu.Lock()
 	broker.tasks[task].frameReady = true
 	broker.touchPreparationEventLocked(ChoreographyEvent{Kind: ChoreographyFrameReady, Task: task})
-	broker.mu.Unlock()
-	assert.False(t, broker.IsPreparationDueAfter(t.Context(), readiedAt-1), "a prepared task is not due")
-	assert.False(t, (*FirstNodeBroker)(nil).IsPreparationDueAfter(t.Context(), 0))
+	assert.False(t, broker.isPreparationDueAfterLocked(t.Context(), readiedAt-1), "a prepared task is not due")
+}
+
+// TestPreparationReadiersAreTheTasksThatCanReadyAPreparedTask: only the end
+// of a task with a child the preparer prepares ahead, directly or through a
+// virtual gate, can make a preparation due, so a feed read after any other
+// event takes no lock; a broker whose preparer has not started has none.
+func TestPreparationReadiersAreTheTasksThatCanReadyAPreparedTask(t *testing.T) {
+	prepared := ChoreographyTaskSpec{Task: "consumer", NeedsPreparedInput: true, TemplateDigest: "template"}
+	tasks := map[string]*indexedChoreographyTask{
+		"provider":  {spec: ChoreographyTaskSpec{Task: "provider"}, children: []string{"gate"}},
+		"gate":      {spec: ChoreographyTaskSpec{Task: "gate", Virtual: true}, children: []string{"consumer"}},
+		"consumer":  {spec: prepared, children: []string{"publish"}},
+		"publish":   {spec: ChoreographyTaskSpec{Task: "publish", LocalAuthority: true}},
+		"unrelated": {spec: ChoreographyTaskSpec{Task: "unrelated"}},
+	}
+	assert.Equal(t, map[string]bool{"provider": true, "gate": true}, collectChoreographyPreparationReadiers(tasks))
+	assert.False(t, (&FirstNodeBroker{}).IsPreparationDueAfter(t.Context(), ChoreographyEventCursor{}))
+	assert.False(t, (*FirstNodeBroker)(nil).IsPreparationDueAfter(t.Context(), ChoreographyEventCursor{}))
 }
