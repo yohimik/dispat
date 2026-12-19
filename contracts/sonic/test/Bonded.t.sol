@@ -203,6 +203,22 @@ contract BondedTest {
         assertConserved();
     }
 
+    function testInputsCanBeAnnouncedOnlyForBondedJobs() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        vm.prank(OUTSIDER);
+        market.announceInputs(id, "https://example.org/project.git");
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.announceInputs(id, "");
+        MarketTypes.JobSpec memory pinned = spec;
+        pinned.bonded = false;
+        pinned.stakeMultiple = 0;
+        pinned.challengeWindow = 0;
+        pinned.run = keccak256("pinned");
+        bytes32 other = market.openJob{value: REWARD}(pinned);
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.announceInputs(other, "https://example.org/project.git");
+    }
+
     function testCommitWithoutFreeStakeIsRefused() public {
         bytes32 id = market.openJob{value: REWARD}(spec);
         address poor = address(0x9999);

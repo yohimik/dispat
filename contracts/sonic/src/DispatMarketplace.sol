@@ -89,6 +89,7 @@ contract DispatMarketplace is DispatVerification {
     event JobChallengeable(bytes32 indexed jobId, bytes32 indexed digest, uint64 finalizableAt);
     event JobDisputed(bytes32 indexed jobId, address indexed challenger);
     event JobResolved(bytes32 indexed jobId, bool hasMajority, bytes32 verdict);
+    event InputsAnnounced(bytes32 indexed jobId, address indexed announcer, string location);
 
     constructor(address treasury) {
         escrow = new DispatEscrow(treasury);
@@ -206,6 +207,13 @@ contract DispatMarketplace is DispatVerification {
         if (amount == 0) return;
         delete locks[jobId][miner];
         stake.unlock(miner, amount);
+    }
+
+    /// @notice Anyone points jurors to where a bonded job's signed offer and inputs can be fetched. The location is
+    /// untrusted: a juror accepts only an offer whose hash is the job's recipe.
+    function announceInputs(bytes32 jobId, string calldata location) external {
+        if (!jobs[jobId].spec.bonded || bytes(location).length == 0) revert InvalidJob();
+        emit InputsAnnounced(jobId, msg.sender, location);
     }
 
     /// @notice The job's client, its challenger, a sponsor or any miner that took part: never a juror for it.
