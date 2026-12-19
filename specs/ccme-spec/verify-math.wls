@@ -712,7 +712,13 @@ requireTrue["greedy under budgets: 4 waiting, 5 speculative in package order, an
    number order, the publication order, so the picked-up version is read
    only from providers numbered below the package. A backward dev edge that
    closes no cycle is outside the model: its provider would have to be
-   decided first. *)
+   decided first. So is a pair of packages that dev-depend on each other,
+   unless the one of them with a cause of its own is numbered first: the
+   model then gives up the version that one would take, as section 19.3
+   gives up first the versions of dependents with a cause of their own.
+   Checker C's case below is numbered that way (core 1, fixtures 2, app
+   3); numbered in section 19.2's name order, core, app, fixtures, the
+   model would block app, where the text publishes it. *)
 releaseBlockingKind = "blocking";
 releaseOptionalKind = "optional";
 releaseDevKind = "dev";
@@ -854,7 +860,16 @@ requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shap
    case: app 3 depends on core 1, and app and fixtures 2 dev-depend on each
    other; core's change is owed to app, fixtures has its own, core fails:
    fixtures waits for nothing, so app keeps fixtures's version and
-   publishes. *)
+   publishes. Five more pin what a dev edge does: a contribution's path
+   does not pass one (4 is owed 1's change through 2, also reaches 1 over 3
+   and a dev edge, and 2 fails: 4 is blocked); a failed provider over a dev
+   edge supplies no version (3 consumes 1 and dev-depends on 2, both change
+   and fail: 3 is blocked); a dev provider outside the plan supplies none
+   (only 1 changes and fails: 3 is blocked); and a version picked up over
+   a dev edge is a cause whatever brought the provider into the plan, also
+   where the dependent has no live source and the provider no cause of its
+   own (2, brought in by 1, dev-provides for 4, which consumes 3; 1 and 3
+   change and 3 fails: 4 publishes on 2's version). *)
 requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 and rows 91, 99d and 100 of section 15, with devDependencies edges",
   Module[{fixture = Function[docsKind, {{1, 2, releaseBlockingKind}, {1, 3, releaseBlockingKind},
       {1, 4, releaseBlockingKind}, {3, 5, docsKind}, {3, 6, releaseBlockingKind}}]},
@@ -895,7 +910,15 @@ requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 
       releaseKindSettle[4, {{1, 2, releaseOptionalKind}, {2, 3, releaseOptionalKind}, {3, 4, releaseOptionalKind},
         {2, 4, releaseDevKind}}, {1}, {2, 3}, releaseKindsReading] === {} &&
       releaseKindSettleOwed[3, {{1, 3, releaseBlockingKind}, {2, 3, releaseDevKind}, {3, 2, releaseDevKind}}, {1, 2},
-        {{1, 3}}, {1}, releaseKindsReading] === {}]];
+        {{1, 3}}, {1}, releaseKindsReading] === {} &&
+      releaseKindSettleOwed[4, {{1, 2, releaseBlockingKind}, {2, 4, releaseBlockingKind}, {1, 3, releaseOptionalKind},
+        {3, 4, releaseDevKind}}, {1}, {{1, 2}, {1, 4}}, {2}, releaseKindsReading] === {4} &&
+      releaseKindSettle[3, {{1, 3, releaseBlockingKind}, {2, 3, releaseDevKind}}, {1, 2}, {1, 2},
+        releaseKindsReading] === {3} &&
+      releaseKindSettle[3, {{1, 3, releaseBlockingKind}, {2, 3, releaseDevKind}}, {1}, {1},
+        releaseKindsReading] === {3} &&
+      releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {3, 4, releaseBlockingKind}, {2, 4, releaseDevKind}}, {1, 3},
+        {3}, releaseKindsReading] === {}]];
 (* Where the two release models overlap, every edge blocking and every
    package releasing (the sources are the packages with a cause of their
    own and the packages with no provider), releaseSettle and
@@ -1687,10 +1710,26 @@ prereleaseIsContribution[history_, index_, rule_] := Module[
       MemberQ[{prereleaseTag, prereleaseStableRelease}, history[[#, 1]]] &]},
   Which[cancels === {}, True,
     rule === prereleaseStableRevives && AnyTrue[releases, history[[#, 1]] === prereleaseStableRelease &], True,
+    rule === prereleaseOnlyStableKeeps,
+    AnyTrue[releases, # < Min[cancels] && history[[#, 1]] === prereleaseStableRelease &],
+    rule === prereleaseSecondCancelRevives, AnyTrue[releases, # < Max[cancels] &],
     True, AnyTrue[releases, # < Min[cancels] &]]];
 prereleaseContributions[history_, rule_] := Table[If[history[[index, 1]] === prereleaseUnit,
   prereleaseIsContribution[history, index, rule], prereleaseNone], {index, Length[history]}];
-prereleaseSourceHolds[rule_] := AllTrue[Flatten[Table[Tuples[{{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
+prereleaseOnlyStableKeeps = "onlyStableKeeps";
+prereleaseSecondCancelRevives = "secondCancelRevives";
+prereleaseReplayContributions[history_] := Module[{units = {}},
+  Do[Which[event[[1]] === prereleaseUnit, AppendTo[units, prereleaseUnit],
+      MemberQ[{prereleaseTag, prereleaseStableRelease}, event[[1]]],
+      units = Table[If[unit === prereleaseUnit, prereleaseTag, unit], {unit, units}],
+      True, units = Table[If[unit === prereleaseUnit, prereleaseCancel, unit], {unit, units}]],
+    {event, history}];
+  (# =!= prereleaseCancel) & /@ units];
+prereleaseSourceHistories = Flatten[Table[Tuples[{{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
+    {prereleaseTag}, {prereleaseStableRelease}}, n], {n, 0, 4}], 1];
+prereleaseSourceHolds[rule_] := AllTrue[prereleaseSourceHistories, Function[history,
+    Select[prereleaseContributions[history, rule], # =!= prereleaseNone &] ===
+      prereleaseReplayContributions[history]]] && AllTrue[Flatten[Table[Tuples[{{prereleaseUnit, prereleaseMajor}, {prereleaseCancel},
     {prereleaseTag}, {prereleaseStableRelease}}, n], {n, 0, 4}], 1],
   Function[history, AllTrue[{prereleaseTag, prereleaseStableRelease}, Function[release,
     Take[prereleaseContributions[Append[history, {release}], rule], Length[history]] ===
@@ -1699,7 +1738,10 @@ requireTrue["cancel and sources: a release, stable or prerelease, cut after a ca
   prereleaseSourceHolds[prereleaseSpec] &&
     prereleaseContributions[{{prereleaseUnit, prereleaseMajor}, {prereleaseStableRelease}, {prereleaseCancel}},
       prereleaseSpec] === {True, prereleaseNone, prereleaseNone} &&
-    !prereleaseSourceHolds[prereleaseStableRevives]];
+    prereleaseContributions[{{prereleaseUnit, prereleaseMajor}, {prereleaseCancel}, {prereleaseStableRelease}},
+      prereleaseSpec] === {False, prereleaseNone, prereleaseNone} &&
+    !prereleaseSourceHolds[prereleaseStableRevives] && !prereleaseSourceHolds[prereleaseOnlyStableKeeps] &&
+    !prereleaseSourceHolds[prereleaseSecondCancelRevives]];
 (* SPEC.md sections 11.4, 12.5, 12.6 and 13.9a at major zero, where the
    owner's rule that a breaking change arriving mid prerelease train moves
    the whole train needs its own text. A package never released stable: a
@@ -1718,12 +1760,26 @@ requireTrue["cancel and sources: a release, stable or prerelease, cut after a ca
    the target again. Then a depth-1 group at major zero under
    preserveMajorZero, every member on 0.3.1-rc.2 from a stable 0.3.0: a
    breaking unit of any member engages the group and moves every member to
-   0.4.0-rc.0 (#155); prereleaseZeroGroupAlone, the earlier reading where
-   only the breaking member moves, breaks it. *)
+   0.4.0-rc.0 (#155), and 1.0.0-rc.0 without preserveMajorZero, the move
+   computed from the highest stable baseline of the members (0.6.0 from
+   0.3.0 and 0.5.0); in a second step a member that only rode releases a
+   fix of its own and stays on the moved train at rc.1, and the graduation
+   publishes the moved core (#155a). Falsifications: prereleaseZeroGroupAlone,
+   the earlier reading where only the breaking member moves;
+   prereleaseZeroRiderFalls, a rider computing its next version from its own
+   window again (E195 in the text); prereleaseZeroFromBreaker, the move taken
+   from the breaking member's own baseline. Major zero's remapping of minor
+   to patch is pinned too. The source check compares the rule with a replay
+   of releases and cancels over every history of up to four events, which
+   asserts the cancelled units' False as well, against a cancel kept only
+   by a stable release and a second cancel reviving a unit; and the
+   never-stable check adds #156's last case, a breaking unit in the first
+   window that a later tag must not turn into a move. *)
 prereleaseInitial = {0, 1, 0};
 prereleaseInitialAlways = "initialAlways";
 prereleaseFirstCutMoves = "firstCutMoves";
 prereleaseMoveEachBreak = "moveEachBreak";
+prereleaseFirstWindowMovesLater = "firstWindowMovesLater";
 prereleaseZeroGroupAlone = "zeroGroupAlone";
 prereleaseZeroBump[core_, bump_] := prereleaseApplyBump[core,
   If[core[[1]] == 0, Which[bump === prereleaseMajor, prereleaseMinor, bump === prereleaseMinor, prereleasePatch,
@@ -1735,6 +1791,7 @@ prereleaseUnstableTarget[history_, preserve_, rule_] := Module[
     breaks = Select[Range[Length[history]], history[[#]] === {prereleaseUnit, prereleaseMajor} &]},
   Which[rule === prereleaseInitialAlways, prereleaseInitial,
     rule === prereleaseFirstCutMoves, If[breaks === {}, prereleaseInitial, prereleaseMovedInitial[preserve]],
+    rule === prereleaseFirstWindowMovesLater && tags =!= {} && breaks =!= {}, prereleaseMovedInitial[preserve],
     tags === {} || !AnyTrue[breaks, # > Min[tags] &], prereleaseInitial,
     rule === prereleaseMoveEachBreak, prereleaseApplyBump[prereleaseInitial,
       If[preserve, prereleaseMinor, prereleaseMajor]] + {0, Count[breaks, b_ /; b > Min[tags]] - 1, 0},
@@ -1756,24 +1813,57 @@ prereleaseUnstableHolds[rule_] := AllTrue[{True, False}, Function[preserve,
           result[[1]] === moved && prereleaseRank[result[[1]]] > prereleaseRank[result[[2]]]]]] &&
       prereleaseUnstableNext[{{prereleaseUnit, prereleaseMinor}, {prereleaseTag}, {prereleaseUnit, prereleaseMajor},
           {prereleaseTag}, {prereleaseUnit, prereleaseMajor}}, preserve, rule][[1]] ===
-        {moved[[1]], prereleaseRc, 1}]]];
+        {moved[[1]], prereleaseRc, 1} &&
+      prereleaseUnstableNext[{{prereleaseUnit, prereleaseMajor}, {prereleaseTag}, {prereleaseUnit, prereleaseMinor}},
+          preserve, rule][[1]] === {prereleaseInitial, prereleaseRc, 1}]]];
 requireTrue["prerelease trains never released stable: a breaking unit after the first prerelease moves the train once, to 0.2.0 under preserveMajorZero and to 1.0.0 without it, and one in the first cut does not",
   prereleaseUnstableHolds[prereleaseSpec]];
 requireTrue["prerelease trains never released stable: the earlier initialVersion-only text, a first cut that moves and a target moved by every breaking unit each break the check",
   !prereleaseUnstableHolds[prereleaseInitialAlways] && !prereleaseUnstableHolds[prereleaseFirstCutMoves] &&
-    !prereleaseUnstableHolds[prereleaseMoveEachBreak]];
+    !prereleaseUnstableHolds[prereleaseMoveEachBreak] && !prereleaseUnstableHolds[prereleaseFirstWindowMovesLater]];
 prereleaseZeroNext[stable_, baseline_, bump_] := Module[{target = prereleaseZeroBump[stable, bump]},
   If[baseline[[1]] === target, {target, prereleaseRc, baseline[[3]] + 1}, {target, prereleaseRc, 0}]];
-prereleaseZeroGroupHolds[rule_] := Module[{s = {0, 3, 0}, baseline = {{0, 3, 1}, prereleaseRc, 2}},
-  AllTrue[{{prereleaseMajor, prereleaseNone}, {prereleaseNone, prereleaseMajor},
-      {prereleasePatch, prereleaseMajor, prereleaseNone}},
-    Function[bumps, AllTrue[If[rule === prereleaseZeroGroupAlone,
-        Table[prereleaseZeroNext[s, baseline, bump], {bump, bumps}],
-        Table[prereleaseZeroNext[s, baseline, Max[bumps]], {bump, bumps}]],
-      # === {{0, 4, 0}, prereleaseRc, 0} &]]] &&
-    prereleaseZeroNext[s, baseline, prereleasePatch] === {{0, 3, 1}, prereleaseRc, 3}];
-requireTrue["prerelease trains at major zero: a breaking unit of one member of a depth-1 group under preserveMajorZero moves every member to 0.4.0-rc.0, and versioning the members alone breaks the check",
-  prereleaseZeroGroupHolds[prereleaseSpec] && !prereleaseZeroGroupHolds[prereleaseZeroGroupAlone]];
+prereleaseZeroRiderFalls = "zeroRiderFalls";
+prereleaseZeroFromBreaker = "zeroFromBreaker";
+prereleaseBreakBump[core_, preserve_] := If[preserve, prereleaseZeroBump[core, prereleaseMajor],
+  prereleaseApplyBump[core, prereleaseMajor]];
+(* The move of a depth-1 group: the members' stable baselines, their
+   bumps, preserveMajorZero; every member's next version. *)
+prereleaseZeroGroupMove[stables_, bumps_, preserve_, rule_] := Module[
+  {breaker = First[Flatten[Position[bumps, prereleaseMajor]]], from},
+  from = If[rule === prereleaseZeroFromBreaker, stables[[breaker]],
+    First[Select[stables, prereleaseRank[{#, prereleaseStable, 0}] ===
+      Max[prereleaseRank[{#, prereleaseStable, 0}] & /@ stables] &]]];
+  If[rule === prereleaseZeroGroupAlone,
+    Table[If[bumps[[member]] === prereleaseMajor, {prereleaseBreakBump[stables[[member]], preserve], prereleaseRc, 0},
+      {stables[[member]], prereleaseStable, 0}], {member, Length[bumps]}],
+    Table[{prereleaseBreakBump[from, preserve], prereleaseRc, 0}, {member, Length[bumps]}]]];
+(* The second step: a member that only rode the move to moved, from its own
+   stable baseline, releases a fix of its own; the line keeps it on the
+   moved train. counterShared: under a fixed counter every member rides
+   that release. Then the graduation. *)
+prereleaseZeroRiderNext[stable_, moved_, preserve_, rule_] := Module[
+  {own = If[preserve, prereleaseZeroBump[stable, prereleasePatch], prereleaseApplyBump[stable, prereleasePatch]]},
+  If[rule === prereleaseZeroRiderFalls || prereleaseRank[{own, prereleaseRc, 0}] > prereleaseRank[moved],
+    {own, prereleaseRc, 0}, {moved[[1]], prereleaseRc, moved[[3]] + 1}]];
+prereleaseZeroGraduation[stable_, moved_, rule_] := If[rule === prereleaseZeroRiderFalls,
+  {prereleaseZeroBump[stable, prereleasePatch], prereleaseStable, 0}, {moved[[1]], prereleaseStable, 0}];
+prereleaseZeroGroupHolds[rule_] := Module[{s = {0, 3, 0}},
+  prereleaseZeroBump[s, prereleaseMinor] === {0, 3, 1} && prereleaseZeroBump[s, prereleaseMajor] === {0, 4, 0} &&
+    AllTrue[{True, False}, Function[preserve, Module[{moved = {prereleaseBreakBump[s, preserve], prereleaseRc, 0}},
+      AllTrue[{{prereleaseMajor, prereleaseNone}, {prereleaseNone, prereleaseMajor},
+          {prereleasePatch, prereleaseMajor, prereleaseNone}},
+        Function[bumps, AllTrue[prereleaseZeroGroupMove[Table[s, {Length[bumps]}], bumps, preserve, rule],
+          # === moved &]]] &&
+        prereleaseZeroRiderNext[s, moved, preserve, rule] === {moved[[1]], prereleaseRc, 1} &&
+        prereleaseZeroGraduation[s, moved, rule] === {moved[[1]], prereleaseStable, 0}]]] &&
+    prereleaseZeroGroupMove[{{0, 3, 0}, {0, 5, 0}}, {prereleaseMajor, prereleaseNone}, True, rule] ===
+      {{{0, 6, 0}, prereleaseRc, 0}, {{0, 6, 0}, prereleaseRc, 0}}];
+requireTrue["prerelease trains at major zero: a breaking unit of one member of a depth-1 group moves every member, from the highest stable baseline, to the next minor under preserveMajorZero and to 1.0.0 without it, and a rider's next fix and the graduation stay on the moved train",
+  prereleaseZeroGroupHolds[prereleaseSpec]];
+requireTrue["prerelease trains at major zero: members versioned alone, a rider falling back to its own window and a move computed from the breaking member's baseline each break the check",
+  !prereleaseZeroGroupHolds[prereleaseZeroGroupAlone] && !prereleaseZeroGroupHolds[prereleaseZeroRiderFalls] &&
+    !prereleaseZeroGroupHolds[prereleaseZeroFromBreaker]];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)

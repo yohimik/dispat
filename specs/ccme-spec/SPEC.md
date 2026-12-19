@@ -1915,15 +1915,19 @@ outside the reach of the train's earliest prerelease tag, still moves the whole 
 ```
 if S is virtual:
     target = initialVersion                                    # §12.5, first cut included
-    if some breaking unit of W(P) is outside reach(first prerelease tag of P's train):
+    # a breaking unit: a surviving major of W(P), direct or propagated, after cancels and corrections
+    # first prerelease tags: P's prerelease tags with no other prerelease tag of P in their history
+    if some breaking unit of W(P) is outside the reach of every first prerelease tag of P:
         target = applyBump(initialVersion, major)              # remapped by §12.6: with preserveMajorZero the
                                                                # next minor (0.1.0 -> 0.2.0), without it 1.0.0
 ```
 
-The counter then resets, as for any target that moves. A further breaking unit leaves the moved target where it is
-and the counter continues, exactly as on a train already heading to the next major of a stable baseline. The target
-is a function of the window and the tags, so it converges: once a prerelease at the moved target is cut, the next run
-continues it.
+Where two first cuts were made on parallel branches, possibly on different channels, a unit inside either one's window
+was in a first cut and moves nothing. For a group versioned as one (§13.9a) the first prerelease tags are those of all
+its members. The counter then resets, as for any target that moves. A further breaking unit leaves the moved target
+where it is and the counter continues, exactly as on a train already heading to the next major of a stable baseline. The
+target is a function of the window and the tags, so it converges: once a prerelease at the moved target is cut, the next
+run continues it.
 
 **The rule, stated exactly.** A breaking unit that arrives on a prerelease train moves the train's target with its
 counter reset: to the next major of the stable baseline, to the next minor at major zero under `preserveMajorZero`
@@ -1932,7 +1936,8 @@ counter reset: to the next major of the stable baseline, to the next minor at ma
 
 1. the train already stands at the target the unit implies, a train heading to the next major or already moved once,
    and its counter continues;
-2. a `cancel` discarded the unit before any prerelease carried it (§10.3, #52a);
+2. a `cancel` discarded the unit before any prerelease carried it (§10.3, #52a), or a correction (`Edits`, `Deletes`)
+   removed it (§7.4), so that it does not survive into the window;
 3. the package is not one the unit reaches: another package on the same channel moves only by its own units and the
    propagation of §9 (Appendix D.4);
 4. the package does not take the version: a held member (§13.6a), a sparse-mode member without a cause of its own
@@ -2305,13 +2310,19 @@ sourcePackages(u) =
 
 `cancelledFor(C, X)` is true when `C` is an ancestor-or-self of some `cancel` commit whose resolved scope contains `X`
 (§10.3). `shippedBy` reads the tags by ancestry, not by version: a prerelease cut on another branch whose commit
-holds `C` shipped it, even after a stable release on a different branch has become the baseline. Without a cancel
+holds `C` shipped it, even after a stable release on a different branch has become the baseline. That answers the
+source side. On the package's own side such a history cannot continue: where a side-branch prerelease that shipped `C`
+is merged after the main line released stable with `C` cancelled, `C` is outside `W(P)` while the prerelease, now
+`baseline(P)`, carries it, so the next prerelease is `E195` and a graduation `E185`, as for any baseline the window
+does not explain (#46, #47): the run is refused, not published below that prerelease. An exact `Release-As` above
+it, or a stable release from the side branch, resolves it. Without a cancel
 `discharged` is `C not in Wfresh(P)`: every commit a release tag of `P` contains, a
 prerelease tag included, counts as released. A release whose own commit already holds a cancel that discarded `C`
 for `P` was computed without `C`, on the stable line as on a train, and every later release contains that cancel as
 well: such a `C` is released only where an earlier release, cut before the cancel, shipped it. Otherwise it is never
 discharged, so the cancel goes on discarding it, on the bump axis while `C` stays in `W(P)` (§10.3, §10.5) and as a
-source for good: a cancelled unit never becomes `P`'s contribution again by a later release of `P` (#44b, #134).
+source for good: a cancelled unit never becomes `P`'s contribution again by a later release of `P` (Appendix B
+vector 44b, #134).
 `held(P)` is true when `P`'s effective `Release-As` directive is `none` (§13.6a).
 
 **Delivery.** On the bump axis a source's contribution is admitted for a target until the source has **delivered** it:
@@ -2348,8 +2359,10 @@ window over that repository.
 **Suppression applies only to undischarged work, and this is normative.** Once `P` has published the version that
 carries `u`, the artefact its consumers are owed is public. Nothing landing afterwards can retract that obligation:
 
-* A `cancel(P)` after `P` released the unit is a no-op for `P` (`W170`, §15.4 #47), since there is nothing pending left to
-  discard, so it MUST NOT retroactively strand `P`'s consumers.
+* A `cancel(P)` after `P` released the unit is a no-op for `P`, since there is nothing pending left to discard, so it
+  MUST NOT retroactively strand `P`'s consumers. It reports `W171` for the released units its barrier covers where
+  `P`'s window still holds them, a prerelease's or a merged branch's release having shipped them (§10.5), and `W170`
+  where it covers nothing pending and nothing so kept (§15.4 #47).
 * A `Release-As: none` on `P` after `P` released the unit stops `P`'s *future* releases. It MUST NOT strand `P`'s
   consumers either. The rationale given in §8.6.1 for excluding a held package as a propagation source is that
   publishing a dependent against an *unpublished* dependency version would produce a broken artefact, and that
@@ -2475,7 +2488,7 @@ principle as §13.4a seen from the other end, and together they give a complete 
 | Directive                                  | Effect on the origin `P`                               | Effect on a stale consumer `D`            |
 |--------------------------------------------|--------------------------------------------------------|-------------------------------------------|
 | `cancel(P)` while `P` still has it pending | Discards `P`'s direct bump and removes `P` as a source | Never bumped; the source is gone          |
-| `cancel(P)` after `P` released it          | No-op, `W170`                                          | Unaffected; still catches up (§13.7a)     |
+| `cancel(P)` after `P` released it          | No-op: `W171` where a release it covers shipped the work, `W170` where nothing is left at all | Unaffected; still catches up (§13.7a)     |
 | `Release-As: none` on `P`, work pending    | `P` held; removed as a source for that work            | Not bumped until the hold lifts           |
 | `Release-As: none` on `P`, work released   | `P` held for future work only                          | Unaffected; still catches up (§13.4a)     |
 | `cancel(D)`                                | None                                                   | Pending propagated contribution discarded |
@@ -2925,11 +2938,16 @@ what makes a group stated as a depth alone behave exactly as it did before the a
 An axis MUST NOT be stated for a set of packages that shares no version prefix; there is nothing for it to be an axis
 of.
 
-**The group baseline and the line.** `groupBaseline(G)` is the highest-precedence `baseline(P)` over every member `P`
-of `G`, held members included: no shared version may fall below a position a member has already published.
-`groupStable(G)` is the highest `stableBaseline(P)` over the same set. The group's **line** is `groupBaseline(G)` with
-every core component below `d` set to zero, except that a `groupBaseline(G)` ranking below that prefix is itself the
-line: a group mid-train is on the train, not past it.
+**The group baseline and the line.** `groupBaseline(G)` is the highest-precedence `baseline(P)` over every member `P` of
+`G`, held members included: no shared version may fall below a position a member has already published. `groupStable(G)`
+is the highest `stableBaseline(P)` over the same set. The group's **line** is `groupBaseline(G)` with every core
+component below `d` set to zero, except that a `groupBaseline(G)` ranking below that prefix is itself the line: a group
+mid-train is on the train, not past it. Under `preserveMajorZero` the minor carries at major `0` what the major carries
+above it (§12.6). So while `groupBaseline(G)` is a prerelease with major `0` and a minor above that of `groupStable(G)`
+(the virtual `0.0.0` where no member was released stable), the train has moved the minor the way a breaking unit moves
+it, and for its members on that train a group of depth 1 counts one component further, for the line and for the shared
+train below: on `0.4.0-rc.0` from a stable `0.3.0` its line is `0.4.0-rc.0`, not `0.0.0`. On a stable line, and on a
+train whose minor has not moved, members of a depth-1 group keep their own minors.
 
 A group **sits on a shared train** when `groupBaseline(G)` is a prerelease whose first `d` core components differ from
 those of `groupStable(G)`. Its later prereleases and its graduation then move a part of the version the group shares,
@@ -2939,11 +2957,23 @@ which is the only reason a train belongs to a group rather than to the member th
 members as one: the whole group goes through §13.9 as a single virtual package whose baselines, bumps, new work and
 channel proposals are those of its members. When it does not engage, every member is versioned by §13.9 on its own.
 
-A breaking unit of a member that arrives while the group's members are on a prerelease train engages the group as a
-move of its shared prefix does, also where §12.6 remaps it below that prefix (a depth-1 group at major zero under
-`preserveMajorZero`, whose `major` becomes `minor`): the group is versioned as one, and every member takes the
-breaking member's moved target with its counter reset, under every combination of the axes (#155). Without this a
-member would leave the train alone while the others stayed on it, which is not the train moving.
+A breaking unit of a member that arrives while the group's train runs engages the members on that train, those whose
+baselines are prereleases of it; a member resting on a stable version is not pulled onto the train by it and keeps its
+own line, the extra component of major zero below included. The unit engages them as a move of its shared prefix does,
+also where §12.6 remaps it below that prefix (a depth-1 group at major zero under `preserveMajorZero`, whose `major`
+becomes `minor`). The group is then versioned as one, those engaged members forming the virtual package of the
+engagement rule: its moved target is computed from `groupStable(G)`, the highest stable baseline of the members, so no
+member falls below its own baseline, and every engaged member takes that target with its counter reset, under every
+combination of the axes (#155). A breaking unit is a surviving `major` in the members' windows, direct or propagated:
+one a `cancel` or a correction removed moves nothing. A member that joins the group while its train runs is versioned
+with the group; its own window's breaking units count as any member's.
+
+The move persists. Once members have published prereleases at the moved target, `groupBaseline(G)` carries the moved
+core, and the line (with major zero's extra component under `preserveMajorZero`) keeps every member at it: a member
+that only rode the move and then releases work of its own continues the moved train's counter, and the group
+graduates at the moved core (#155a). Without the line a rider's next fix would compute its target from its own window
+again, below the prerelease it already published (`E195`), and the graduation would fall below it (`E185`). Without
+this rule a member would leave the train alone while the others stayed on it, which is not the train moving.
 
 | Event                                                       | `counter` fixed, `channels` fixed | `counter` independent, `channels` fixed | both independent      |
 |--------------------------------------------------------------|-------------------------------------|-------------------------------------------|-------------------------|
@@ -6605,6 +6635,7 @@ Defaults are chosen so that an unconfigured repository behaves conservatively an
 | `tagFormat`                 | `"{name}@{version}"`                                         | Only `{name}@{version}` is normative; other formats are implementation-defined.           |
 | `initialVersion`            | `"0.1.0"`                                                    | First version for an untagged package.                                                    |
 | `preserveMajorZero`         | `true`                                                       | Remap bumps while `0.y.z` (§12.6).                                                        |
+| `commit.include`            | `[]`                                                         | Paths beyond the package folders that the release commit stages; every package's shared inputs (§28.6). |
 | `types`                     | table in §7.1                                                | Type → bump mapping.                                                                      |
 | `strictTypes`               | `false`                                                      | Unknown types error instead of warn.                                                      |
 | `lenient`                   | `false`                                                      | Downgrade selected errors to warnings (§16).                                              |
@@ -6968,6 +6999,7 @@ Every row assumes an engine that offers groups (§13.9a). `d` is the group's sha
 | 153 | A quiet group whose members all hold the shared prefix                     | Nothing releases where every member is aligned. Under `counter: independent` a member behind the group's counter is aligned and is not caught up; under `counter: fixed` it is a laggard and rides to the line (vector 153). |
 | 154 | A member on `stable` releases work of its own while the line is a prerelease | It joins the shared prefix on the line's channel at its own counter. The floor is withheld from it (it must not publish that core as `stable`) and staying below the prefix is excused by no axis (§13.9a). |
 | 155 | A depth-1 group at major zero under `preserveMajorZero`, all members on `0.3.1-rc.2` from a stable `0.3.0`; a breaking unit of one member | The group engages (§13.9a): every member goes to `0.4.0-rc.0`, under every combination of the axes. Without `preserveMajorZero` every member goes to `1.0.0-rc.0`. |
+| 155a | #155, then `0.4.0-rc.0` is published for every member; a member that only rode releases `fix(B)`; then `release(*)%rc>stable` | `fix(B)` continues the moved train, `0.4.0-rc.1` (under a fixed counter every member rides it), not `0.3.1-rc.0` (`E195`); the graduation publishes `0.4.0` for every member. With mixed stable baselines, `A` at `0.3.0` and `B` at `0.5.0`, the move goes to `0.6.0-rc.0`, from `groupStable(G)`. Without `preserveMajorZero` the same steps give `1.0.0-rc.0`, `1.0.0-rc.1` and `1.0.0`. |
 | 156 | A package never released stable on `0.1.0-rc.2`; a breaking unit arrives after `rc.0` was cut | The train moves (§11.4): `0.2.0-rc.0` under `preserveMajorZero`, `1.0.0-rc.0` without it. A second breaking unit then continues it (`0.2.0-rc.1`). A breaking unit already in the window of the first cut moves nothing (#63, #75). |
 
 ---
@@ -7126,8 +7158,8 @@ non-suppressible set is therefore `W155`, `W156`, `W172`, `W193`, `W194`, `W202`
 | `W158` | `Release-As: auto` with no active hold.                                                                                                                                                                                                                                                                   |
 | `W159` | Exact `Release-As` lower than the computed version, accepted under lenient mode (§8.6, `E156`).                                                                                                                                                                                                           |
 | `W160` | Conflicting propagated channels; newest won.                                                                                                                                                                                                                                                              |
-| `W170` | `cancel` had nothing to discard.                                                                                                                                                                                                                                                                          |
-| `W171` | A `cancel`'s barrier covers units a published prerelease already carries; they are kept and still count (§10.5), whatever else the cancel discards.                                                                                                                                                                                                                                     |
+| `W170` | `cancel` had nothing to discard and kept nothing a published prerelease carries; a cancel that kept such units reports `W171` instead. |
+| `W171` | A `cancel`'s barrier covers units of the package's window that a published release already shipped: a prerelease of its train, or a release on a branch merged since, read by ancestry (§13.4a). They are kept and still count (§10.5), whatever else the cancel discards. |
 | `W172` | A commit contains a `cancel` unit alongside a bump-producing unit with an overlapping scope; the latter is discarded by the ancestor-or-self rule (§10.3).                                                                                                                                                |
 | `W185` | Graduating a package already stable.                                                                                                                                                                                                                                                                      |
 | `W186` | Conflicting channels; newest won.                                                                                                                                                                                                                                                                         |
@@ -7624,7 +7656,10 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
   waits then close no cycle with the versions kept, so that no version is given up only for a cycle through another
   version given up later (#99f). In deciding what to give up, an implementation MAY count a version stage's wait
   although that frame would speculate; this over-approximation gives up versions that speculation would have kept,
-  never closes a cycle, and MUST be applied the same way on every node. A dependent that gives a version up neither
+  never closes a cycle, and MUST be applied the same way on every node. Two implementations that differ in it may
+  publish different ranges for the same plan; both conform. The versions given up are irreducible, none can be taken
+  back alone, but not always the fewest possible: the rule fixes which ones, not that their number is minimal. A
+  dependent that gives a version up neither
   waits for its provider nor counts that version: its manifests keep the version that provider published before the
   run, whenever the provider publishes in it (§9.4, §19.5), and its next release takes up the new one (#99d). The waits
   that remain close no cycle that the fixed edges do not close by themselves (§13.11). A
@@ -10828,30 +10863,30 @@ discovery and authoritative release records under those locks before planning. A
 requires releasing partial locks and acquiring the complete set again. Read-only planning takes no release
 lock and dispatches no effect. An unsafe lock bypass MUST refuse distributed release execution.
 
-The run fixes one planning envelope: repository identities and relative checkout layout, exact planned HEADs,
-source and configuration snapshot commits, the complete relevant commit-history and unit object closure,
-authoritative release records, withdrawal and publication receipts, and applicable §27 fleet links and
-checkpoint evidence. It also fixes the complete authoritative release-tag inventory for every configured
-package namespace and alias ref, each ref's direct object ID and peeled target, explicit selection,
-semantic planner options, algorithm and protocol versions, run ID and ownership generation. It also fixes the
-execution runtime of every command-bearing part of a frame, the commands and, separately, their before and after hooks:
-the node's host, a container image named by digest, or a build definition whose builder image is named by digest. A
-mutable image tag is resolved to a digest once, by the orchestrator, before the envelope is fixed, and every node uses
-that digest. A node MUST refuse a frame whose runtime is not one of the three forms, a container image or a builder
-image named by a mutable tag alone among them, and one that combines a build definition with any other command. A build
-definition fixes only its builder image: images it pulls itself are the definition's business, outside the frame's
-identity, like any other input a trusted command fetches. The runtime is part of a frame's identity: two frames with
-equal commands and different runtimes are different frames. A frame that names no runtime keeps the earlier form and
-runs on the host; it is the same frame as one that names the host, so naming the host changes no identity. A node that
-does not implement runtimes MUST refuse a frame that names one other than the host, before running anything, rather
-than run its commands on the host. Annotated tag
-objects travel by exact OID, not by reconstructing them from peeled commits. No resolved secret belongs in the
-envelope. The planner MUST read an immutable materialization of those source/config bytes and exact ref map.
-A before/after sample of mutable live files alone does not prove that one coherent state was read: an input can
-change and revert between samples, or one pass can observe a mixed intermediate state. An alternative
-stable-read protocol needs an explicit exclusion or fence that detects every relevant concurrent mutation.
-If the actual planning input cannot be established, preflight refuses or replans from a new immutable capture.
-A late snapshot MUST NOT be asserted to be the state the planner used.
+The run fixes one planning envelope: repository identities and relative checkout layout, exact planned HEADs, source and
+configuration snapshot commits, the complete relevant commit-history and unit object closure, authoritative release
+records, withdrawal and publication receipts, and applicable §27 fleet links and checkpoint evidence. It also fixes the
+complete authoritative release-tag inventory for every configured package namespace and alias ref, each ref's direct
+object ID and peeled target, explicit selection, semantic planner options, algorithm and protocol versions, run ID and
+ownership generation. It also fixes the execution runtime of every command-bearing part of a frame, the commands and,
+separately, their before and after hooks: the node's host, a container image named by digest, or a build definition
+whose builder image is named by digest. A mutable image tag is resolved to a digest once, by the orchestrator, before
+the envelope is fixed, and every node uses that digest. A node MUST refuse a frame whose runtime is not one of the three
+forms, a container image or a builder image named by a mutable tag alone among them, and one that combines a build
+definition with any other command. A build definition fixes only its builder image: images it pulls itself are the
+definition's business, outside the frame's identity, like any other input a trusted command fetches. The runtime is part
+of a frame's identity: two frames with equal commands and different runtimes are different frames. A frame that names no
+runtime keeps the earlier form and runs on the host; it is the same frame as one that names the host, so naming the host
+changes no identity. A node that does not implement runtimes MUST refuse a frame that names one other than the host,
+before running anything, rather than run its commands on the host. [PROTOCOL NUMBER PENDING: the choreography protocol
+version from which a frame's runtime is bound, so that an older node refuses it by version, is to be stated here once
+the engine gate lands.] Annotated tag objects travel by exact OID, not by reconstructing them from peeled commits. No
+resolved secret belongs in the envelope. The planner MUST read an immutable materialization of those source/config bytes
+and exact ref map. A before/after sample of mutable live files alone does not prove that one coherent state was read: an
+input can change and revert between samples, or one pass can observe a mixed intermediate state. An alternative
+stable-read protocol needs an explicit exclusion or fence that detects every relevant concurrent mutation. If the actual
+planning input cannot be established, preflight refuses or replans from a new immutable capture. A late snapshot MUST
+NOT be asserted to be the state the planner used.
 
 The envelope and graph identity are signed. Source snapshots and the exact history/record closure are carried
 by authenticated object IDs reachable to every interpreting node; a history-free source tree alone is
@@ -11924,9 +11959,9 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     a missing declared root is refused the same way and nothing of it is installed. A configuration naming
     choreographers and external executors together is refused before the run.
 59. `commit.include` names `packages` and `package-lock.json`; the root package `.` and `packages/a`, `packages/b`
-    are packages, and `b`'s `relevantPackages` set holds `b` alone. A record of `a` writes `packages/a/CHANGELOG.md`
-    and a foreign write changes `package-lock.json`, both after `b`'s build: `b`'s revalidation reports the lock file,
-    which its include names more precisely than the root's folder, and not `a`'s changelog, which `a` holds. A task of
+    are packages, and `b`'s `relevantPackages` set holds `b` alone. After `b`'s build, foreign writes change
+    `packages/a/src/index.js` and `package-lock.json`: `b`'s revalidation reports the lock file, which its include names
+    more precisely than the root's folder, and not `a`'s source file, which `a` holds and `b` does not read. A task of
     `b` prepared ahead waits for no step confined to `packages/a`.
 
 ### 28.9 Operational diagnostics
@@ -12002,7 +12037,8 @@ This profile is **OPTIONAL**. An external executor runs one command task of a re
 committed revision and returns its declared outputs. It is operated independently of the run and is outside the signed
 ledger, claim and membership rules of §28.3 and §28.4: those rules do not apply to it, it is not counted as a
 choreographer, and a run that uses one has no choreographers (§28.1). A configuration that names both is refused as a
-configuration error before the run starts, so no choreographer can join such a run later. What follows is what an
+configuration error before the run starts, under `execution-configuration` (§28.9), so no choreographer can join such
+a run later. What follows is what an
 implementation that offers the profile MUST hold; how an executor is chosen among several, paid, rated or disputed is
 outside this specification.
 
@@ -12029,9 +12065,11 @@ outside this specification.
    results are compared over the status and the declared outputs only; console output takes no part.
 6. **Outcome and fallback.** A task whose result is refused, late or never arrives, or that no executor took before
    the offer's expiry, has failed, with the consequences §19.3 gives its dependents, unless the orchestrator offers it
-   again within the attempts its configuration allows or runs it itself. It MAY do so only where no executor was approved, the configuration asks for that fallback, and the offer
-   was a single one, not one of several partitions of the task; a task with an approved executor, or whose approval
-   is uncertain, MUST NOT be run again locally.
+   again within the attempts its configuration allows or runs it itself. A new offer is always allowed within those
+   attempts. Running it itself is allowed only where no executor was approved, the configuration asks for that
+   fallback, and the task was offered whole, not split into shards each offered on its own; a task with an approved
+   executor, or whose approval is uncertain, MUST NOT be run again locally. A task that cannot be offered (item 2) is
+   not eligible for an executor in the sense of §28.1; the configuration that asked for one makes it fail.
 7. **Out of scope.** Settlement on an external ledger, rewards, quorums for payment, reputation and disputes are outside
    this specification. Nothing of them changes a plan, a release record or the authority of item 1. In particular this
    profile does not make an output from an executor whose identity the project has not pinned trustworthy: what a

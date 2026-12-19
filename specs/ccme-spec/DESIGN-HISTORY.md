@@ -1751,14 +1751,15 @@ earlier text wherever that text formed no cycle. Of the 43,760 picked-up version
 structural rule gave up 12,892, 12,388 of them where the earlier text's record waits closed no cycle. The new rule's
 count depends on the waits it is given (corrected after checker C's round 11, Z1): with record waits alone, as the
 WolframScript reading models it, it gives up 312, none where the earlier text had no cycle; with the version-stage
-wait as well, every dependent having a version stage that reads versions, it gives up 11,154, none where the earlier
-text with those waits had no cycle but 10,658 where its record waits alone closed none, since two packages that
-dev-depend on each other and both change already close one (checker A's case). Keyed by provider instead of by
-dependent it would give up 11,426; the dependents' order is the one stated (#99e). The engine counts a version-stage
+wait as well, every dependent having a version stage that reads versions, it gives up 11,014 with the take-back pass
+of the entry after next (11,154 without it), none where the earlier text with those waits had no cycle but 10,518
+(10,658) where its record waits alone closed none, since two packages that dev-depend on each other and both change
+already close one (checker A's case). Keyed by provider instead of by dependent it would also give up 11,014 (11,426
+without the pass), a different set in 968 plans (1,240); the dependents' order is the one stated (#99e). The engine counts a version-stage
 wait even where a speculative version frame (section 19.2a) would read the version without waiting, an
 over-approximation section 19.3 now allows explicitly; such a version may be given up although speculation would
-have kept it: where every frame would speculate, that costs the 10,842 of the 43,760 versions that the 11,154 give
-up beyond the 312. The WolframScript reading of section 19.3 gained four conjuncts with `devDependencies` edges, checker C's
+have kept it: where every frame would speculate, that costs the 10,702 of the 43,760 versions that the 11,014 give
+up beyond the 312 (10,842 without the take-back pass; corrected after checker C's round 12, N1). The WolframScript reading of section 19.3 gained four conjuncts with `devDependencies` edges, checker C's
 case among them, with forward `devDependencies` edges and one that closes no cycle, which the reading's domain had left
 out: they kill three mutants that passed every release check before (no pickup over a `devDependencies` edge,
 contributions carried over one, and a failed provider over one blocking). Section 15's #99a and vector 100a now say that the cycle is no `E200`
@@ -1862,7 +1863,8 @@ so. Section 13.5a states that a propagated contribution a prerelease carried is 
 counted toward the train.
 
 Section 19.3 now says exactly how picked-up versions are given up: by dependent in section 19.2's order and, for one
-dependent, by provider in that order (#99e; 1,240 of 19,278 plans at three packages differ by key), while the run's
+dependent, by provider in that order (#99e; 968 of 19,278 plans at three packages differ by key with the take-back
+pass below, 1,240 without it), while the run's
 fixed edges, publication, propagation, blocking and build waits, do not already lead from the provider's record to the
 waiting step, which settles the three readings of "that order" and section 13.11's sentence for a blocking kind
 outside the publication order. Versions given up are taken back at the end wherever their waits then close no cycle,
@@ -1874,3 +1876,26 @@ preparation's exception for the lock file the same way as the comparison (vector
 definition among the refused forms correctly, makes an explicit host the same frame as no runtime, and makes a node
 without runtimes refuse one; section 28.11 states the outcome of a task an executor never answers, the repository the
 executor writes and why an executor's outputs carry no trust the project has not given. `E233` has a row in section 16.
+
+## 2026-12-19: A moved train stays moved, and the engaged members of a group
+
+Checkers C and A found that the rule of the entry before last let a depth-1 group at major zero under
+`preserveMajorZero` fall back: after the move to `0.4.0-rc.0`, a member that had only ridden computed its next fix from
+its own window, `0.3.1-rc.0`, below the prerelease it had published (`E195`), and the graduation fell below it too
+(`E185`), because a depth-1 group's line at major zero is `0.0.0` and nothing engaged the group again. Section 13.9a now
+counts one component further for a depth-1 group whose train has moved the minor at major zero: while the highest
+member baseline is a prerelease with major `0` and a minor above the highest stable member baseline, the line keeps
+that minor, so every member that took the move stays on it and the group graduates at the moved core (#155a). Depth 2
+and 3 and groups without `preserveMajorZero`, the engine's side, were never affected; the engine keeps the whole group
+on `1.0.0-rc.N` and graduates it at `1.0.0`, and at `2.0.0` from a `1.3.x` train, which an integration test now runs
+through the rider's fix and the graduation. The group's moved target is computed from the highest stable baseline of
+the engaged members, the members whose baselines are prereleases of the train; a member resting on a stable version is
+not pulled onto it. A breaking unit is a surviving `major`, direct or propagated; the first prerelease tags of a
+package that cut two first prereleases on parallel branches are both first. `W171` names what a cancel keeps of the
+window that a release shipped, a merged branch's stable one included; `W170` remains for a cancel with nothing left at
+all, in section 13.4a and 13.5a's table as in section 10.5. Section 19.3 says that the versions given up are
+irreducible but not always the fewest, and that two implementations that differ in counting a speculative frame's wait
+may publish different ranges. The four dev-edge conjuncts reported in round 12 were lost: the edit was never
+applied, and the check that passed ran on the unchanged block; they are added now. The WolframScript zero-group check
+runs the second step, both ways of `preserveMajorZero` and mixed baselines; the source check compares with a replay,
+negative cases included; the never-stable check adds the first-window case of #156.
