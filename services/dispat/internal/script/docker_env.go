@@ -39,24 +39,42 @@ const (
 	dockerEnvTotalErrorFormat  = "the Docker command needs %d bytes of arguments and environment, more than the %d bytes macOS accepts for one process; the largest task variable is %s with %d bytes"
 	dockerEnvClientErrorFormat = "Docker task variable %s holds a line break or more than %d bytes, which only the Docker client's own environment can carry, and the Docker client reads %s itself: use a single shorter value"
 	dockerEnvMinerSecretFormat = "miner Docker execution does not pass the credential-like variable %s"
-	dockerEnvDockerPrefix      = "DOCKER_"
-	dockerEnvGoRuntimePrefix   = "GO"
-	dockerEnvWordSeparator     = "_"
 	// Plugin hooks run CLI plugins after a command. They only run on a
 	// terminal, which a task never is; turning them off keeps it that way.
 	dockerHooksSetting = "DOCKER_CLI_HOOKS=false"
 )
 
-// dockerClientHostNames are the host variables a Docker client that carries
-// task values is given, besides every DOCKER_* variable: what it needs to find
-// its configuration, reach its daemon (also over ssh) and trust its TLS peers.
-// The client sees nothing else from the host, so these names, DOCKER_* and the
-// Go runtime's own settings are all a task value could collide with there.
-var dockerClientHostNames = map[string]bool{
-	"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "LANG": true, "LC_ALL": true, "TMPDIR": true,
-	"SSH_AUTH_SOCK": true, "XDG_RUNTIME_DIR": true, "XDG_CONFIG_HOME": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
-	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "ALL_PROXY": true,
-}
+// dockerClientHostNames and dockerClientHostPrefixes are the host
+// variables a Docker client that carries task values is given: what it, or a
+// docker-compatible client such as podman's, needs to find its configuration,
+// select and reach its engine (also over ssh) and trust its TLS peers.
+var (
+	dockerClientHostNames = map[string]bool{
+		"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "LANG": true, "LC_ALL": true, "TMPDIR": true,
+		"SSH_AUTH_SOCK": true, "XDG_RUNTIME_DIR": true, "XDG_CONFIG_HOME": true, "SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
+		"NIX_SSL_CERT_FILE": true, "KRB5CCNAME": true, "KRB5_CONFIG": true,
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "ALL_PROXY": true,
+	}
+	dockerClientHostPrefixes = []string{"DOCKER_", "CONTAINER_", "CONTAINERS_"}
+)
+
+// dockerClientDeniedNames and dockerClientDeniedPrefixes are the names a task
+// value may not take into the client's environment. Task values keep their
+// own names there, because the configured shell is the only program every
+// image has and a shell-agnostic way to rename a value inside the container
+// does not exist. So this is a deny-list, and its reach is what interprets an
+// environment in or under the client: the dynamic loader (LD_*, DYLD_*), the
+// Go runtime and its TLS and proxy settings (GO*, SSL*, *_PROXY), OpenTelemetry
+// exporters (OTEL_*), CGI detection (REQUEST_METHOD), engine, registry and
+// cloud credential lookups (DOCKER_*, CONTAINER*_, BUILDKIT_*, KUBECONFIG,
+// AWS_*, GOOGLE_*, AZURE_*, GIT_*, SSH_*, KRB5*, NIX_*), user and locale
+// settings (HOME, PATH, TMPDIR, USER, LOGNAME, LANG, LC_*, XDG_*), and every
+// variable dispat passes from the host.
+var (
+	dockerClientDeniedNames    = map[string]bool{"HOME": true, "PATH": true, "TMPDIR": true, "USER": true, "LOGNAME": true, "LANG": true, "KUBECONFIG": true, "REQUEST_METHOD": true, "NO_PROXY": true}
+	dockerClientDeniedPrefixes = []string{"LD_", "DYLD_", "GO", "SSL", "OTEL_", "DOCKER_", "CONTAINER", "BUILDKIT_", "AWS_", "GOOGLE_", "AZURE_", "GIT_", "SSH_", "KRB5", "NIX_", "LC_", "XDG_"}
+	dockerClientDeniedSuffixes = []string{"_PROXY"}
+)
 
 // dockerEnvironment is a task's variables split over the two channels the
 // Docker client offers. The env-file keeps values out of the client's
@@ -147,15 +165,36 @@ func isDockerEnvFileValue(value string) bool {
 	return len(value) <= dockerEnvFileValueBytes && !strings.ContainsAny(value, dockerEnvLineBreaks)
 }
 
-// isDockerClientVariable reports a name the Docker client process itself
-// reads: one dispat hands it from the host, or a Go runtime setting such as
-// GODEBUG, which never holds an underscore.
+// isDockerClientVariable reports a name that a task value may not take into
+// the Docker client's environment; see dockerClientDeniedPrefixes.
 func isDockerClientVariable(name string) bool {
 	upper := strings.ToUpper(name)
-	if dockerClientHostNames[upper] || strings.HasPrefix(upper, dockerEnvDockerPrefix) {
+	if dockerClientDeniedNames[upper] || dockerClientHostNames[upper] {
 		return true
 	}
-	return strings.HasPrefix(upper, dockerEnvGoRuntimePrefix) && !strings.Contains(upper, dockerEnvWordSeparator)
+	for _, prefix := range dockerClientDeniedPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	for _, suffix := range dockerClientDeniedSuffixes {
+		if strings.HasSuffix(upper, suffix) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDockerClientHostVariable(name string) bool {
+	if dockerClientHostNames[strings.ToUpper(name)] {
+		return true
+	}
+	for _, prefix := range dockerClientHostPrefixes {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // dockerClientEnvironment is the whole environment of a Docker client that
@@ -165,7 +204,7 @@ func dockerClientEnvironment(host, task []string) []string {
 	env := make([]string, 0, len(task)+len(dockerClientHostNames)+1)
 	for _, pair := range host {
 		name, _, _ := strings.Cut(pair, dockerEnvSeparator)
-		if dockerClientHostNames[strings.ToUpper(name)] || strings.HasPrefix(name, dockerEnvDockerPrefix) {
+		if isDockerClientHostVariable(name) {
 			env = append(env, pair)
 		}
 	}

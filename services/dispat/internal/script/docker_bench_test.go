@@ -19,8 +19,8 @@ import (
 const benchmarkFakeDocker = `#!/bin/sh
 echo "$*" >>"$DOCKER_LOG"
 case "$1 $2" in
- "buildx inspect") test -e "$DOCKER_LOG.builder" && { test "$3" = --bootstrap || cat "$DOCKER_LOG.builder"; };;
- "buildx create") printf 'Driver: docker-container\nDriver Options: %s\n' "$6" >"$DOCKER_LOG.builder";;
+ "buildx inspect") if test "$3" = --bootstrap; then test -e "$DOCKER_LOG.builder.$4"; else test -e "$DOCKER_LOG.builder.$3" && cat "$DOCKER_LOG.builder.$3"; fi;;
+ "buildx create") printf 'Driver: docker-container\nDriver Options: %s\n' "$6" >"$DOCKER_LOG.builder.$8";;
  "context show") echo default;;
 esac
 `

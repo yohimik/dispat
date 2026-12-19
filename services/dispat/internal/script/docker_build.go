@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -38,29 +39,34 @@ const (
 	dockerBuilderErrorFormat = "cannot create the shared Buildx builder %s: %v"
 	// One BuildKit image digest gives one builder name: 12 hexadecimal
 	// characters keep names short and distinct for any realistic set of pins.
-	dockerSharedBuilderPrefix       = "dispat-buildkit-"
-	dockerSharedBuilderDigestChars  = 12
-	dockerDigestAlgorithmPrefix     = "sha256:"
-	dockerBuilderNameSeparator      = "-"
-	dockerBuilderEndpointChars      = 8
-	dockerContainerDriver           = "docker-container"
-	dockerHostEnv                   = "DOCKER_HOST"
-	dockerDefaultContext            = "default"
-	dockerBuilderReplaceErrorFormat = "cannot replace the Buildx builder %s, which is not the pinned BuildKit builder or does not start: %v"
+	dockerSharedBuilderPrefix        = "dispat-buildkit-"
+	dockerSharedBuilderDigestChars   = 12
+	dockerDigestAlgorithmPrefix      = "sha256:"
+	dockerBuilderNameSeparator       = "-"
+	dockerBuilderEndpointChars       = 8
+	dockerContainerDriver            = "docker-container"
+	dockerHostEnv                    = "DOCKER_HOST"
+	dockerDefaultContext             = "default"
+	dockerBuilderUnusableErrorFormat = "no usable Buildx builder among %s and its %d numbered alternatives: each is not the pinned BuildKit builder or does not start; remove stale ones with docker buildx rm"
+	dockerBuilderCandidateCount      = 4
+	dockerBuilderArgumentIndex       = 3
+	dockerDriverOptionsLabel         = "Driver Options:"
 )
 
 func (r *DockerRuntime) build(ctx context.Context, task dockerTask) error {
 	if r.isolatedBuilder {
 		return r.buildIsolated(ctx, task)
 	}
-	builder := dockerBuilderName(r.image, dockerEndpoint(ctx, task.process.dir))
-	args, err := r.buildArgs(ctx, task, builder)
+	base := dockerBuilderName(r.image, dockerEndpoint(ctx, task.process.dir))
+	args, err := r.buildArgs(ctx, task, base)
 	if err != nil {
 		return err
 	}
-	if err := ensureDockerBuilder(ctx, builder, r.image, task.process); err != nil {
+	builder, err := ensureDockerBuilder(ctx, base, r.image, task.process)
+	if err != nil {
 		return err
 	}
+	args[dockerBuilderArgumentIndex] = builder
 	return dockerRun(ctx, args, task.process)
 }
 
@@ -118,39 +124,48 @@ func dockerBuilderCreateArgs(name, image string) []string {
 // by inspecting again.
 var dockerBuilderMutex sync.Mutex
 
-// ensureDockerBuilder trusts an existing builder only when it is a
-// docker-container builder of the pinned image that can start; anything else
-// under the name is removed and created again.
-func ensureDockerBuilder(ctx context.Context, name, image string, process dockerProcess) error {
+// ensureDockerBuilder returns the first builder of the name and its numbered
+// alternatives that is a docker-container builder of the pinned image and
+// starts, creating the first name that does not exist. It never removes a
+// builder: one that fails verification may be in use by another task or
+// process, so it is left for an explicit `docker buildx rm`.
+func ensureDockerBuilder(ctx context.Context, base, image string, process dockerProcess) (string, error) {
 	dockerBuilderMutex.Lock()
 	defer dockerBuilderMutex.Unlock()
 	quiet := dockerProcess{dir: process.dir}
-	var description bytes.Buffer
-	exists := dockerRun(ctx, []string{"buildx", "inspect", name}, dockerProcess{dir: process.dir, stdout: &description}) == nil
-	if exists && isPinnedBuilder(description.String(), image) && dockerRun(ctx, []string{"buildx", "inspect", "--bootstrap", name}, quiet) == nil {
-		return nil
-	}
-	if exists {
-		if err := dockerRun(ctx, []string{"buildx", "rm", "--force", name}, quiet); err != nil {
-			return fmt.Errorf(dockerBuilderReplaceErrorFormat, name, err)
+	for candidate := range dockerBuilderCandidateCount {
+		name := base
+		if candidate > 0 {
+			name = base + dockerBuilderNameSeparator + strconv.Itoa(candidate+1)
+		}
+		var description bytes.Buffer
+		if dockerRun(ctx, []string{"buildx", "inspect", name}, dockerProcess{dir: process.dir, stdout: &description}) != nil {
+			createErr := dockerRun(ctx, dockerBuilderCreateArgs(name, image), dockerProcess{dir: process.dir, stderr: process.stderr})
+			if createErr == nil {
+				return name, nil
+			}
+			description.Reset()
+			if dockerRun(ctx, []string{"buildx", "inspect", name}, dockerProcess{dir: process.dir, stdout: &description}) != nil {
+				return "", fmt.Errorf(dockerBuilderErrorFormat, name, createErr)
+			}
+		}
+		if isPinnedBuilder(description.String(), image) && dockerRun(ctx, []string{"buildx", "inspect", "--bootstrap", name}, quiet) == nil {
+			return name, nil
 		}
 	}
-	createErr := dockerRun(ctx, dockerBuilderCreateArgs(name, image), dockerProcess{dir: process.dir, stderr: process.stderr})
-	if createErr == nil {
-		return nil
-	}
-	description.Reset()
-	if dockerRun(ctx, []string{"buildx", "inspect", name}, dockerProcess{dir: process.dir, stdout: &description}) == nil && isPinnedBuilder(description.String(), image) {
-		return nil
-	}
-	return fmt.Errorf(dockerBuilderErrorFormat, name, createErr)
+	return "", fmt.Errorf(dockerBuilderUnusableErrorFormat, base, dockerBuilderCandidateCount)
 }
 
 // isPinnedBuilder reads `docker buildx inspect`: the driver line and the
 // driver option that names the BuildKit image by its digest.
 func isPinnedBuilder(description, image string) bool {
 	_, digest, _ := strings.Cut(image, dockerDigestDelimiter)
-	return digest != "" && strings.Contains(description, dockerContainerDriver) && strings.Contains(description, dockerDigestDelimiter+digest)
+	if digest == "" || !strings.Contains(description, dockerContainerDriver) {
+		return false
+	}
+	// A Buildx that prints no driver options cannot show the image; the
+	// name already carries its digest.
+	return !strings.Contains(description, dockerDriverOptionsLabel) || strings.Contains(description, dockerDigestDelimiter+digest)
 }
 
 func (r *DockerRuntime) buildArgs(ctx context.Context, task dockerTask, builder string) ([]string, error) {

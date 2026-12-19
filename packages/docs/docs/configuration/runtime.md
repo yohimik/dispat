@@ -66,13 +66,22 @@ with a line break or more than 32 KiB cannot travel in that file, so the `docker
 its own environment. That client then gets a minimal environment instead of the host's:
 
 - `PATH`, `HOME`, `USER`, `LOGNAME`, `LANG`, `LC_ALL`, `TMPDIR`, `SSH_AUTH_SOCK`, `XDG_RUNTIME_DIR`,
-  `XDG_CONFIG_HOME`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, the proxy variables and every `DOCKER_*` variable,
-  each only when the host sets it;
+  `XDG_CONFIG_HOME`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `NIX_SSL_CERT_FILE`, `KRB5CCNAME`, `KRB5_CONFIG`,
+  the proxy variables, and every `DOCKER_*`, `CONTAINER_*` and `CONTAINERS_*` variable, which also
+  select the engine of a docker-compatible client such as podman's, each only when the host sets it;
 - `DOCKER_CLI_HOOKS=false`, so no CLI plugin runs after the command;
-- the multi-line and long task values.
+- the multi-line and long task values, under their own names.
 
-Dispat refuses a multi-line or long value for any name in that list, for a `DOCKER_*` name and for a Go
-runtime setting such as `GODEBUG`, and names the variable. Before such a run dispat checks for the image
+The task values keep their own names because the configured shell is the only program every image has,
+and no shell-independent way exists to rename a value inside the container. Dispat therefore refuses a
+multi-line or long value whose name something in or under the client could interpret, and names the
+variable. This is a deny-list of names and prefixes, compared without case: `HOME`, `PATH`, `TMPDIR`,
+`USER`, `LOGNAME`, `LANG`, `KUBECONFIG`, `REQUEST_METHOD`, `NO_PROXY`, any name ending in `_PROXY`, and
+any name starting with `LD_`, `DYLD_`, `GO`, `SSL`, `OTEL_`, `DOCKER_`, `CONTAINER`, `BUILDKIT_`, `AWS_`,
+`GOOGLE_`, `AZURE_`, `GIT_`, `SSH_`, `KRB5`, `NIX_`, `LC_` or `XDG_`. It covers the dynamic loader, the
+Go runtime with its TLS and proxy settings, telemetry exporters, engine, registry and cloud credential
+lookups, and user and locale settings. A single-line value under any of these names still reaches the
+container through the environment file. Before such a run dispat checks for the image
 and pulls it if it is missing, with the host's own environment and no task value. The run itself then
 uses `--pull never`, so the client never needs a credential helper. The `docker` process and, with an
 `ssh://` `DOCKER_HOST`, the `ssh` connection it starts can see those values, as can other processes of
@@ -187,8 +196,10 @@ builder. Its name is `dispat-buildkit-`, the first 12 hexadecimal characters of 
 and 8 characters that identify the daemon: `DOCKER_HOST` when it is set, otherwise the current Docker
 context. Dispat creates the builder on first use and keeps it, so a later build reuses its layer cache.
 Before each build dispat checks that the builder uses the `docker-container` driver with the pinned
-image and that it starts; otherwise it removes the builder and creates it again. A new pin or another
-daemon gets a new builder. Remove an unused builder with `docker buildx rm <name>`. A choreographer
+image and that it starts. Dispat never removes a shared builder, because another task or process may be
+using it. When the check fails, dispat uses the same name followed by `-2`, `-3` or `-4`, creating the
+first one that does not exist, and stops with an error when none of the four passes. A new pin or another
+daemon gets a new builder. Remove an unused or stale builder with `docker buildx rm <name>`. A choreographer
 instead creates a builder for each task and removes it afterwards, so removing it proves that a
 cancelled build stopped.
 

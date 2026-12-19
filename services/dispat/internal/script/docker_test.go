@@ -44,10 +44,11 @@ func recordDocker(t *testing.T) (string, func() string) {
 	t.Setenv("DOCKER_TEST_DUMP_NAME", "")
 	t.Setenv("CREATE_RACE", "")
 	t.Setenv("CREATE_DELAY", "0")
-	t.Setenv("BOOT_CODE", "0")
+	t.Setenv("BROKEN_BUILDER", "")
 	t.Setenv("MISSING_IMAGE", "")
 	t.Setenv("PULL_FAILS", "")
 	t.Setenv("DOCKER_TEST_DUMP_ENV", "")
+	t.Setenv("DOCKER_TEST_REQUIRE_CONTAINER_HOST", "")
 	t.Setenv("DOCKER_HOST", "")
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(`#!/bin/sh
 echo "$*" >>"$DOCKER_LOG"
@@ -57,20 +58,22 @@ case "$1 $2" in
  "buildx imagetools") echo "$DIGEST";;
  "version --format") exit 0;;
  "buildx inspect")
-  test -e "$DOCKER_LOG.builder" || exit 1
-  if test "$3" = --bootstrap; then exit "${BOOT_CODE:-0}"; fi
-  cat "$DOCKER_LOG.builder";;
+  if test "$3" = --bootstrap; then name=$4; else name=$3; fi
+  test -e "$DOCKER_LOG.builder.$name" || exit 1
+  if test "$3" = --bootstrap; then test "$name" != "${BROKEN_BUILDER:-}"; exit; fi
+  cat "$DOCKER_LOG.builder.$name";;
  "buildx create")
   sleep "${CREATE_DELAY:-0}"
-  describe() { printf 'Driver: docker-container\nDriver Options: %s\n' "$6" >"$DOCKER_LOG.builder"; }
+  describe() { printf 'Driver: docker-container\nDriver Options: %s\n' "$6" >"$DOCKER_LOG.builder.$8"; }
   if test -n "${CREATE_RACE:-}"; then describe "$@"; exit 5; fi
   test "${CREATE_CODE:-0}" = 0 && describe "$@"; exit "${CREATE_CODE:-0}";;
- "buildx rm") rm -f "$DOCKER_LOG.builder"; test -z "$FAIL_CLEANUP";;
+ "buildx rm") rm -f "$DOCKER_LOG.builder.$4"; test -z "$FAIL_CLEANUP";;
  "rm --force") test -z "$FAIL_CLEANUP";;
  "context show") echo default;;
  "image inspect") test -z "${MISSING_IMAGE:-}";;
  "pull --quiet") test -z "${PULL_FAILS:-}";;
  "run --rm") if test -n "${DOCKER_TEST_DUMP_ENV:-}"; then env >"$DOCKER_LOG.env"; fi
+  if test -n "${DOCKER_TEST_REQUIRE_CONTAINER_HOST:-}" && test -z "${CONTAINER_HOST:-}"; then echo "no engine" >&2; exit 125; fi
   printf 'stdout'
   printf 'stderr' >&2
   if test -n "${BLOCK_TASK:-}"; then sleep 30; fi
@@ -287,7 +290,7 @@ func TestBuildxInvalidPathsAndOutputContracts(t *testing.T) {
 	t.Setenv("DISPAT_TEST_LANE", "integration")
 	b.Target = "$DISPAT_TEST_LANE"
 	t.Setenv("CREATE_CODE", "5")
-	require.NoFileExists(t, os.Getenv("DOCKER_LOG")+".builder")
+	require.NoFileExists(t, os.Getenv("DOCKER_LOG")+".builder."+sharedBuilder)
 	require.ErrorContains(t, run(), "cannot create the shared Buildx builder "+sharedBuilder)
 	t.Setenv("CREATE_CODE", "0")
 	t.Setenv("GITHUB_SHA", "")
@@ -498,29 +501,39 @@ func TestDockerEnvironmentChannels(t *testing.T) {
 	require.Equal(t, "PLAIN= lead 'quote' \"double\" $HOME #hash = tail  \nEMPTY=\n", file.String())
 
 	for pair, message := range map[string]string{
-		"NO_SEPARATOR":                  "NO_SEPARATOR",
-		"BAD NAME=x":                    `"BAD NAME" cannot reach a container`,
-		"#NAME=x":                       `"#NAME" cannot reach a container`,
-		"TAB\tNAME=x":                   "cannot reach a container",
-		"NUL=a\x00b":                    "NUL contains a NUL",
-		"LATIN=caf\xe9":                 "LATIN is not valid UTF-8",
-		"LARGEST=" + largestValue + "y": "LARGEST needs 131073 bytes",
-		"DOCKER_CONFIG=a\nb":            "reads DOCKER_CONFIG",
-		"https_proxy=a\nb":              "reads https_proxy",
-		"PATH=" + longValue + "z":       "reads PATH",
-		"GODEBUG=a\rb":                  "reads GODEBUG",
-		"SSH_AUTH_SOCK=a\nb":            "reads SSH_AUTH_SOCK",
-		"SSL_CERT_FILE=a\nb":            "reads SSL_CERT_FILE",
-		"GOMAXPROCS=" + longValue + "z": "reads GOMAXPROCS",
-		"DOCKER_CLI_HOOKS=a\nb":         "reads DOCKER_CLI_HOOKS",
-		"XDG_CONFIG_HOME=a\nb":          "reads XDG_CONFIG_HOME",
+		"NO_SEPARATOR":                    "NO_SEPARATOR",
+		"BAD NAME=x":                      `"BAD NAME" cannot reach a container`,
+		"#NAME=x":                         `"#NAME" cannot reach a container`,
+		"TAB\tNAME=x":                     "cannot reach a container",
+		"NUL=a\x00b":                      "NUL contains a NUL",
+		"LATIN=caf\xe9":                   "LATIN is not valid UTF-8",
+		"LARGEST=" + largestValue + "y":   "LARGEST needs 131073 bytes",
+		"DOCKER_CONFIG=a\nb":              "reads DOCKER_CONFIG",
+		"https_proxy=a\nb":                "reads https_proxy",
+		"PATH=" + longValue + "z":         "reads PATH",
+		"GODEBUG=a\rb":                    "reads GODEBUG",
+		"SSH_AUTH_SOCK=a\nb":              "reads SSH_AUTH_SOCK",
+		"SSL_CERT_FILE=a\nb":              "reads SSL_CERT_FILE",
+		"GOMAXPROCS=" + longValue + "z":   "reads GOMAXPROCS",
+		"DOCKER_CLI_HOOKS=a\nb":           "reads DOCKER_CLI_HOOKS",
+		"LD_PRELOAD=a\nb":                 "reads LD_PRELOAD",
+		"ld_library_path=a\nb":            "reads ld_library_path",
+		"DYLD_INSERT_LIBRARIES=a\nb":      "reads DYLD_INSERT_LIBRARIES",
+		"REQUEST_METHOD=a\nb":             "reads REQUEST_METHOD",
+		"KUBECONFIG=a\nb":                 "reads KUBECONFIG",
+		"OTEL_EXPORTER_OTLP_HEADERS=a\nb": "reads OTEL_EXPORTER_OTLP_HEADERS",
+		"CONTAINER_HOST=a\nb":             "reads CONTAINER_HOST",
+		"AWS_PROFILE=a\nb":                "reads AWS_PROFILE",
+		"GIT_SSH_COMMAND=a\nb":            "reads GIT_SSH_COMMAND",
+		"LC_MESSAGES=a\nb":                "reads LC_MESSAGES",
+		"XDG_CONFIG_HOME=a\nb":            "reads XDG_CONFIG_HOME",
 	} {
 		_, err := runtime.environment([]string{pair})
 		require.ErrorContains(t, err, message)
 	}
-	require.False(t, isDockerClientVariable("GOOGLE_PROJECT"))
-	require.False(t, isDockerClientVariable("AWS_PROFILE"))
-	require.False(t, isDockerClientVariable("GIT_SSH_COMMAND"))
+	require.True(t, isDockerClientVariable("GOOGLE_PROJECT"))
+	require.False(t, isDockerClientVariable("CERT_CHAIN"))
+	require.False(t, isDockerClientVariable("RELEASE_NOTES"))
 	carried, err := runtime.environment([]string{"my-var=a\nb", "1NAME=x", "naïve=y"})
 	require.NoError(t, err)
 	require.Equal(t, []string{"my-var"}, carried.names)
@@ -545,7 +558,7 @@ func TestSharedBuilderIsCreatedOnceAndToleratesAnotherCreator(t *testing.T) {
 	require.NoError(t, <-results)
 	require.Equal(t, 1, strings.Count(calls(), "buildx create"))
 	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder "+sharedBuilder))
-	require.NoError(t, os.Remove(os.Getenv("DOCKER_LOG")+".builder"))
+	require.NoError(t, os.Remove(os.Getenv("DOCKER_LOG")+".builder."+sharedBuilder))
 	t.Setenv("CREATE_RACE", "1")
 	require.NoError(t, runtime.Run(t.Context(), root, models.BuildCommand, nil, io.Discard, io.Discard))
 	require.Equal(t, 2, strings.Count(calls(), "buildx create"))
@@ -570,14 +583,19 @@ func TestDockerClientCarryingTaskValuesGetsOnlyItsOwnEnvironment(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://proxy.example:3128")
 	t.Setenv("DOCKER_CONFIG", "/home/user/.docker")
 	t.Setenv("DOCKER_TEST_DUMP_ENV", "1")
+	t.Setenv("DOCKER_TEST_REQUIRE_CONTAINER_HOST", "1")
+	t.Setenv("CONTAINER_HOST", "ssh://podman.example")
+	t.Setenv("CONTAINERS_CONF", "/etc/containers.conf")
+	t.Setenv("KRB5CCNAME", "FILE:/tmp/krb5cc")
+	t.Setenv("NIX_SSL_CERT_FILE", "/nix/certs.pem")
 	t.Setenv("MISSING_IMAGE", "1")
 	runner := NewDockerRuntime(root, models.Runtime{Image: imagePin}, nil, zerolog.Nop())
 	pem := "-----BEGIN KEY-----\nsecret\n-----END KEY-----"
-	require.NoError(t, runner.Run(t.Context(), root, "true", []string{"VALUE=" + pem, "AWS_PROFILE=first\nsecond", "PLAIN=single"}, nil, nil))
+	require.NoError(t, runner.Run(t.Context(), root, "true", []string{"VALUE=" + pem, "CERT_CHAIN=first\nsecond", "PLAIN=single"}, nil, nil))
 	dumped, err := os.ReadFile(os.Getenv("DOCKER_LOG") + ".env")
 	require.NoError(t, err)
 	client := string(dumped)
-	for _, present := range []string{"VALUE=" + pem, "AWS_PROFILE=first\nsecond", "SSL_CERT_FILE=/etc/certs/bundle.pem", "HTTPS_PROXY=http://proxy.example:3128", "DOCKER_CONFIG=/home/user/.docker", "DOCKER_CLI_HOOKS=false", "PATH="} {
+	for _, present := range []string{"VALUE=" + pem, "CERT_CHAIN=first\nsecond", "CONTAINER_HOST=ssh://podman.example", "CONTAINERS_CONF=/etc/containers.conf", "KRB5CCNAME=FILE:/tmp/krb5cc", "NIX_SSL_CERT_FILE=/nix/certs.pem", "SSL_CERT_FILE=/etc/certs/bundle.pem", "HTTPS_PROXY=http://proxy.example:3128", "DOCKER_CONFIG=/home/user/.docker", "DOCKER_CLI_HOOKS=false", "PATH="} {
 		require.Contains(t, client, present)
 	}
 	for _, absent := range []string{"host-secret", "AWS_SECRET_ACCESS_KEY", "PLAIN=", "MISSING_IMAGE"} {
@@ -616,29 +634,37 @@ func TestDockerNamesTheMacOSArgumentLimit(t *testing.T) {
 	require.NoError(t, runner.Run(t.Context(), root, "true", values, nil, nil))
 }
 
-func TestSharedBuilderIsVerifiedAndReplacedWhenItIsNotThePinnedOne(t *testing.T) {
+func TestSharedBuilderIsVerifiedAndNeverRemoved(t *testing.T) {
 	root, calls := recordDocker(t)
 	build := models.RuntimeBuild{Image: imagePin}
 	runtime := NewDockerRuntime(root, models.Runtime{Build: &build}, nil, zerolog.Nop())
 	run := func() error { return runtime.Run(t.Context(), root, models.BuildCommand, nil, io.Discard, io.Discard) }
-	marker := os.Getenv("DOCKER_LOG") + ".builder"
-	require.NoError(t, os.WriteFile(marker, []byte("Driver: docker-container\nDriver Options: image=\"moby/buildkit@sha256:"+strings.Repeat("f", 64)+"\"\n"), 0o600))
+	marker := func(name string) string { return os.Getenv("DOCKER_LOG") + ".builder." + name }
+	foreign := "Driver: docker-container\nDriver Options: image=\"moby/buildkit@sha256:" + strings.Repeat("f", 64) + "\"\n"
+	require.NoError(t, os.WriteFile(marker(sharedBuilder), []byte(foreign), 0o600))
 	require.NoError(t, run())
-	require.Equal(t, 1, strings.Count(calls(), "buildx rm --force "+sharedBuilder))
-	require.Equal(t, 1, strings.Count(calls(), "buildx create"))
+	second := sharedBuilder + "-2"
+	require.Contains(t, calls(), "buildx build --builder "+second+" ")
+	require.FileExists(t, marker(sharedBuilder), "a builder that is not the pinned one is left in place")
 	require.NoError(t, run())
 	require.Equal(t, 1, strings.Count(calls(), "buildx create"), "a verified builder is reused")
-	require.Contains(t, calls(), "buildx inspect --bootstrap "+sharedBuilder)
-	t.Setenv("BOOT_CODE", "1")
+	require.Contains(t, calls(), "buildx inspect --bootstrap "+second)
+	t.Setenv("BROKEN_BUILDER", second)
 	require.NoError(t, run())
-	require.Equal(t, 2, strings.Count(calls(), "buildx rm --force "+sharedBuilder), "a builder that does not start is replaced")
-	t.Setenv("FAIL_CLEANUP", "1")
-	require.ErrorContains(t, run(), "cannot replace the Buildx builder "+sharedBuilder)
-	t.Setenv("FAIL_CLEANUP", "")
-	t.Setenv("BOOT_CODE", "0")
+	require.Contains(t, calls(), "buildx build --builder "+sharedBuilder+"-3 ")
+	require.NotContains(t, calls(), "buildx rm", "a builder that does not start may be in use and is never removed")
+	t.Setenv("CREATE_CODE", "5")
+	require.NoError(t, os.WriteFile(marker(sharedBuilder+"-4"), []byte(foreign), 0o600))
+	require.NoError(t, os.Remove(marker(sharedBuilder+"-3")))
+	require.ErrorContains(t, run(), "cannot create the shared Buildx builder "+sharedBuilder+"-3")
+	require.NoError(t, os.WriteFile(marker(sharedBuilder+"-3"), []byte(foreign), 0o600))
+	require.ErrorContains(t, run(), "no usable Buildx builder among "+sharedBuilder+" and its 4 numbered alternatives")
+	t.Setenv("CREATE_CODE", "0")
 	t.Setenv("DOCKER_HOST", "ssh://other-daemon")
 	require.NoError(t, run())
 	require.Contains(t, calls(), "buildx build --builder "+dockerBuilderName(imagePin, "ssh://other-daemon"))
 	require.False(t, isPinnedBuilder("Driver: docker\nDriver Options: image=\"x@"+manifestDigest+"\"", imagePin))
 	require.False(t, isPinnedBuilder("Driver: docker-container", "moby/buildkit:tag"))
+	require.True(t, isPinnedBuilder("Name: b\nDriver: docker-container\n", imagePin), "a Buildx that prints no driver options is trusted by name")
+	require.False(t, isPinnedBuilder(foreign, imagePin))
 }
