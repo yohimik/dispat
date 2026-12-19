@@ -2981,16 +2981,7 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 				return executorLaneWaitFailure, err
 			}
 		}
-		handled := false
-		var commandErr error
-		tc.notePublicationCommandStarted(label)
-		if tc.MineStage != nil && label.Placement == PlacementByBuild && !label.IsAuthorized && (kind == taskBuild || kind == taskTest || kind == taskUser) {
-			handled, commandErr = tc.MineStage(ctx, tc.rel, label, s.commands)
-		}
-		if !handled {
-			commandErr = tc.sequence(ctx, label.Name, s.commands, true).RunMergingOutputs(ctx, tc.rel)
-		}
-		tc.notePublicationCommandEnded(ctx, label)
+		commandErr := tc.runStageCommands(ctx, label, kind, s.commands)
 		if label.IsAuthorized {
 			tc.retakeLaneAfterCommand(ctx, commandErr == nil)
 		}
@@ -3002,6 +2993,22 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		return "post" + label.Title + " hook failed", err
 	}
 	return "", nil
+}
+
+// runStageCommands runs a stage's commands: on a choreographer where the
+// stage is placed by the build, and otherwise here. A publication command's
+// end is told however the commands end, a panic included, so its window
+// never stays open over a command that no longer runs.
+func (tc *taskCtx) runStageCommands(ctx context.Context, label Stage, kind taskKind, commands []string) error {
+	tc.notePublicationCommandStarted(label)
+	defer tc.notePublicationCommandEnded(ctx, label)
+	if tc.MineStage != nil && label.Placement == PlacementByBuild && !label.IsAuthorized &&
+		(kind == taskBuild || kind == taskTest || kind == taskUser) {
+		if handled, err := tc.MineStage(ctx, tc.rel, label, commands); handled {
+			return err
+		}
+	}
+	return tc.sequence(ctx, label.Name, commands, true).RunMergingOutputs(ctx, tc.rel)
 }
 
 // formatNativeFailure names a failed native step the way the log reports it:
