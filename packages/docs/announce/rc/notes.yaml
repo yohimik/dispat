@@ -28,6 +28,8 @@
 
   New and optional: scripts and Buildx tasks run in pinned Docker runtimes, and eligible package tasks can go to miners settled through Sonic smart contracts. Publishing and credentials stay on one machine.
 
+  Paid miners stay pinned by default. Experimental: a bonded open market, where unknown miners lock stake, any payout can be challenged and a staked jury decides; it is only as safe as its juror pool is large and honest. Breaking for the Sonic contracts: DispatRewards sponsors can reclaim an unresolved pool 30 days after its first funding, and getReward().amount now reports what remains.
+
   Next generation CI/CD framework. Mathematical planning. Saga recovery.
 
   Preview with `dispat status`; it publishes nothing.{{ if ne .Platform "discord" }}
