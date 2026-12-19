@@ -31,11 +31,13 @@ type PreparationFrameObserverx interface {
 
 // NativeWriteRegistrarx registers what one native step writes (CCME §28.3):
 // RegisterNativeWrite each file with the bytes and mode it will hold, before
-// it is written, and EndNativeStep once the step has ended, whatever it ended
-// with. Both report their own failures: a write that could not be registered
-// is still made, and the checks read it as anybody else's.
+// it is written, NativeWriteDone once it has been written, and EndNativeStep
+// once the step has ended, whatever it ended with. All report their own
+// failures: a write that could not be registered is still made, and the
+// checks read it as anybody else's.
 type NativeWriteRegistrarx interface {
 	RegisterNativeWrite(ctx context.Context, path string, data []byte, mode os.FileMode)
+	NativeWriteDone(ctx context.Context, path string)
 	EndNativeStep(ctx context.Context)
 }
 

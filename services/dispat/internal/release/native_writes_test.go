@@ -21,12 +21,18 @@ import (
 type recordingRegistrar struct {
 	registered []string
 	heldThen   []string
+	done       []string
 }
 
 func (r *recordingRegistrar) RegisterNativeWrite(_ context.Context, path string, data []byte, _ os.FileMode) {
 	held, _ := os.ReadFile(path)
 	r.registered = append(r.registered, filepath.Base(path)+"="+string(data))
 	r.heldThen = append(r.heldThen, string(held))
+}
+
+func (r *recordingRegistrar) NativeWriteDone(_ context.Context, path string) {
+	held, _ := os.ReadFile(path)
+	r.done = append(r.done, filepath.Base(path)+"="+string(held))
 }
 
 func (r *recordingRegistrar) EndNativeStep(context.Context) {}
@@ -70,6 +76,7 @@ func TestNativeWriteRegistersItsBytesBeforeWritingThem(t *testing.T) {
 	assert.Equal(t, path+": refused", err.Error(), "the error names the file, not its copy")
 	assert.Equal(t, []string{"package.json=new"}, registrar.registered, "an unchanged file registers nothing")
 	assert.Equal(t, []string{"old"}, registrar.heldThen, "registered before the file was written")
+	assert.Equal(t, []string{"package.json=new"}, registrar.done, "told done once the file holds the bytes")
 	held, err := os.ReadFile(path)
 	require.NoError(t, err)
 	assert.Equal(t, "new", string(held))

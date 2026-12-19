@@ -83,15 +83,17 @@ type FolderContent struct {
 func (c FolderContent) IsAbsent() bool { return c.Object == "" }
 
 // FolderRegistration is one registered writer of a package's own folder:
-// the paths it writes, each with the content it leaves there, and the clock
-// readings of its registration and of its end, after its last write. Closed
-// is zero while it has not ended.
+// the paths it writes, each with the content it leaves there and the clock
+// reading taken once the writer wrote it (Written; a path not marked so is
+// written by the end), and the clock readings of its registration and of its
+// end, after its last write. Closed is zero while it has not ended.
 type FolderRegistration struct {
 	Package    string
 	Repository string
 	Folder     string
 	Writer     FolderWriter
 	Contents   map[string]FolderContent
+	Written    map[string]uint64
 	Opened     uint64
 	Closed     uint64
 }
@@ -170,7 +172,7 @@ func (f *folderWrites) open(request FolderRegistrationRequest, at uint64) Folder
 	defer f.mu.Unlock()
 	f.registrations = append(f.registrations, FolderRegistration{Package: request.Package,
 		Repository: request.Repository, Folder: request.Folder, Writer: request.Writer,
-		Contents: make(map[string]FolderContent), Opened: at})
+		Contents: make(map[string]FolderContent), Written: make(map[string]uint64), Opened: at})
 	return FolderRegistrationID(len(f.registrations))
 }
 
@@ -183,16 +185,37 @@ func (f *folderWrites) register(id FolderRegistrationID, contents map[string]Fol
 		return false
 	}
 	maps.Copy(registration.Contents, contents)
+	for path := range contents {
+		// Registered again, so written again: the earlier mark is gone.
+		delete(registration.Written, path)
+	}
 	return true
 }
 
-// close ends a registration, its writes done.
+// markWritten records that a registration's writer has written path.
+func (f *folderWrites) markWritten(id FolderRegistrationID, path string, at uint64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if registration := f.find(id); registration != nil && registration.Closed == folderWriteNoSequence {
+		if _, isRegistered := registration.Contents[path]; isRegistered {
+			registration.Written[path] = at
+		}
+	}
+}
+
+// close ends a registration, every path no write was marked for written by
+// its end.
 func (f *folderWrites) close(id FolderRegistrationID, at uint64) (FolderRegistration, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	registration := f.find(id)
 	if registration == nil || registration.Closed != folderWriteNoSequence {
 		return FolderRegistration{}, false
+	}
+	for path := range registration.Contents {
+		if _, isMarked := registration.Written[path]; !isMarked {
+			registration.Written[path] = at
+		}
 	}
 	registration.Closed = at
 	return *registration, true
@@ -280,6 +303,7 @@ func (f *folderWrites) history(repository string) FolderWriteHistory {
 	for _, registration := range f.registrations {
 		if registration.Repository == repository {
 			registration.Contents = maps.Clone(registration.Contents)
+			registration.Written = maps.Clone(registration.Written)
 			history.Registrations = append(history.Registrations, registration)
 		}
 	}
@@ -316,6 +340,17 @@ func (c *Coordinator) RegisterFolderContents(id FolderRegistrationID, contents m
 		return ErrFolderRegistrationClosed
 	}
 	return nil
+}
+
+// MarkFolderContentWritten records that a registered writer has written
+// path, which is the moment a check takes for the write: a capture taken
+// between its registration and the write still read what the path held
+// before. A path never marked is taken as written at the writer's end.
+func (c *Coordinator) MarkFolderContentWritten(id FolderRegistrationID, path string) {
+	if c == nil {
+		return
+	}
+	c.folderWrites.markWritten(id, path, c.nextFolderWriteSequence())
 }
 
 // CloseFolderRegistration ends a registered writer. Until then a check

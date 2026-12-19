@@ -152,6 +152,8 @@ func (r journalingRegistrar) RegisterNativeWrite(_ context.Context, path string,
 	r.observer.note(event, r.stage)
 }
 
+func (r journalingRegistrar) NativeWriteDone(context.Context, string) {}
+
 func (r journalingRegistrar) EndNativeStep(context.Context) { r.observer.note("ended", r.stage) }
 
 // TestNativeStepsRegisterTheirWritesInsideTheirGuard: the native step of the

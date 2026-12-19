@@ -30,7 +30,8 @@ var (
 // registrationOf is one registered writer of folderWriteTestPath.
 func registrationOf(content execution.FolderContent, opened, closed uint64) execution.FolderRegistration {
 	return execution.FolderRegistration{Folder: folderWriteTestFolder, Writer: execution.FolderWriterRestoration,
-		Contents: map[string]execution.FolderContent{folderWriteTestPath: content}, Opened: opened, Closed: closed}
+		Contents: map[string]execution.FolderContent{folderWriteTestPath: content},
+		Written:  map[string]uint64{folderWriteTestPath: opened}, Opened: opened, Closed: closed}
 }
 
 // windowOf is one publication command of folderWriteTestFolder, what it
@@ -52,9 +53,17 @@ func windowOf(checkedAt, ended uint64) execution.PublicationWindow {
 // While the registration is open, a check takes either the content expected
 // before it or the registered one; a mode registered is compared too.
 func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
+	// Both open when the reader read: one wrote the path before the read
+	// (the frame's write, then a foreign one the build read, checker C's
+	// case), one after it.
+	writtenBeforeTheRead := registrationOf(registeredContent, 8, 13)
+	writtenBeforeTheRead.Written[folderWriteTestPath] = 9
+	writtenAfterTheRead := registrationOf(registeredContent, 8, 13)
+	writtenAfterTheRead.Written[folderWriteTestPath] = 12
 	for _, tc := range []struct {
 		name          string
 		registrations []execution.FolderRegistration
+		read          execution.FolderContent
 		current       execution.FolderContent
 		isForeign     bool
 	}{
@@ -76,12 +85,10 @@ func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
 		{name: "a check while it is open takes no other content",
 			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 0)},
 			current:       foreignContent, isForeign: true},
-		{name: "open when the reader read, ended after it, as registered",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 13)},
-			current:       registeredContent},
-		{name: "open when the reader read, ended after it, put back",
-			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 8, 13)},
-			current:       readContent, isForeign: true},
+		{name: "open when the reader read, written after it, as registered",
+			registrations: []execution.FolderRegistration{writtenAfterTheRead}, current: registeredContent},
+		{name: "open when the reader read, written after it, put back",
+			registrations: []execution.FolderRegistration{writtenAfterTheRead}, current: readContent, isForeign: true},
 		{name: "a frame's step, then the restoration that took it back",
 			registrations: []execution.FolderRegistration{registrationOf(registeredContent, 11, 13),
 				registrationOf(readContent, 14, 16)},
@@ -97,9 +104,22 @@ func TestRegisteredWritesAreTheWritersOwnAndNothingElse(t *testing.T) {
 			registrations: []execution.FolderRegistration{registrationOf(
 				execution.FolderContent{Object: "registered"}, 11, 13)},
 			current: execution.FolderContent{Mode: "100755", Object: "registered"}},
+		{name: "written before the read, read as something else, put back after the end by something else",
+			registrations: []execution.FolderRegistration{writtenBeforeTheRead}, read: foreignContent,
+			current: registeredContent, isForeign: true},
+		{name: "written before the read, read as written, unchanged after the end",
+			registrations: []execution.FolderRegistration{writtenBeforeTheRead}, read: registeredContent,
+			current: registeredContent},
+		{name: "written before the read, read as something else, unchanged after the end",
+			registrations: []execution.FolderRegistration{writtenBeforeTheRead}, read: foreignContent,
+			current: foreignContent},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			facts := folderPathFacts{read: readContent, current: tc.current}
+			read := readContent
+			if tc.read != (execution.FolderContent{}) {
+				read = tc.read
+			}
+			facts := folderPathFacts{read: read, current: tc.current}
 
 			isForeign := isForeignFolderChange(folderWriteTestPath, folderWriteTestReadAt, facts,
 				folderWriters{registrations: tc.registrations}, unreadLive(t))

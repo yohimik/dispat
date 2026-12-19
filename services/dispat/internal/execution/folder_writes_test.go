@@ -173,8 +173,9 @@ func TestPublicationWithoutACheckedCaptureMarksNothing(t *testing.T) {
 }
 
 // TestFolderRegistrationsKeepTheirOrderAndContents: a registration takes
-// paths while it is open and none once it has ended; its opening and its end
-// are ordered on the run's clock with the captures taken meanwhile.
+// paths while it is open and none once it has ended; its opening, the marked
+// write of a path and its end are ordered on the run's clock with the
+// captures taken meanwhile, and a path never marked is written by its end.
 func TestFolderRegistrationsKeepTheirOrderAndContents(t *testing.T) {
 	coordinator, _ := newPublicationCommandCoordinator(t)
 	request := FolderRegistrationRequest{Package: "pkg", Folder: publicationCommandTestFolder,
@@ -183,6 +184,8 @@ func TestFolderRegistrationsKeepTheirOrderAndContents(t *testing.T) {
 
 	first := coordinator.OpenFolderRegistration(request)
 	require.NoError(t, coordinator.RegisterFolderContents(first, restored))
+	coordinator.MarkFolderContentWritten(first, "pkg/main.txt")
+	coordinator.MarkFolderContentWritten(first, "pkg/unregistered.txt")
 	captured, err := coordinator.CaptureCurrentPreparedSnapshot(t.Context(), "pkg", "")
 	require.NoError(t, err)
 	coordinator.CloseFolderRegistration(first)
@@ -198,6 +201,11 @@ func TestFolderRegistrationsKeepTheirOrderAndContents(t *testing.T) {
 	assert.True(t, registrations[0].Contents["pkg/stray.txt"].IsAbsent(), "a removed file is registered as absent")
 	at := coordinator.CaptureSequence(captured)
 	assert.Less(t, registrations[0].Opened, at)
+	assert.Less(t, registrations[0].Opened, registrations[0].Written["pkg/main.txt"])
+	assert.Less(t, registrations[0].Written["pkg/main.txt"], at, "a write is marked when it is done")
+	assert.Equal(t, registrations[0].Closed, registrations[0].Written["pkg/stray.txt"],
+		"a path never marked is written by the end")
+	assert.NotContains(t, registrations[0].Written, "pkg/unregistered.txt", "only a registered path is marked")
 	assert.Less(t, at, registrations[0].Closed)
 	assert.Less(t, registrations[0].Closed, registrations[1].Opened)
 	assert.Less(t, registrations[1].Opened, registrations[1].Closed)

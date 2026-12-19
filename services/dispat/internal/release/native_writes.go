@@ -89,7 +89,11 @@ func writeNative[R any](writes *nativeWrites, path string, apply func(string) (R
 		return result, nil
 	}
 	writes.registrar.RegisterNativeWrite(writes.ctx, path, written, info.Mode())
-	return result, fsx.WriteFileAtomic(path, written, info.Mode().Perm())
+	if err := fsx.WriteFileAtomic(path, written, info.Mode().Perm()); err != nil {
+		return result, err
+	}
+	writes.registrar.NativeWriteDone(writes.ctx, path)
+	return result, nil
 }
 
 // stagedWriteError is a writer's error about the private copy, told about

@@ -12,9 +12,10 @@ package app
 // For a path the check's reader read, the content expected starts as what
 // the reader read. A registration that was open when the reader read, or
 // opened afterwards, adds the content it registered while it is open; once it
-// has ended, where it wrote after the read, the registered content is the
-// only one expected. A publication command is a script and registers
-// nothing: while it runs, a path of its folder that differs from what its
+// has ended, where it wrote the path after the read, the registered content
+// is the only one expected, and where it wrote it before the read, the
+// registered content is expected no more unless it is what was read. A
+// publication command is a script and registers nothing: while it runs, a path of its folder that differs from what its
 // revalidation read is taken for the command's, and every path of it is where
 // the reader read the folder after that revalidation; once it has ended, the
 // paths it so took are expected to hold what it left. Any other content is a
@@ -153,6 +154,15 @@ func (n *nativeStepRegistration) RegisterNativeWrite(ctx context.Context, path s
 		relative: {Object: object}}); err != nil {
 		n.inputs.app.log.Warn().Err(err).Str("package", n.rel.Pkg.Name).Str("path", relative).
 			Msg(nativeWriteUnregisteredLogText)
+	}
+}
+
+// NativeWriteDone marks one registered file of the step's own folder
+// written.
+func (n *nativeStepRegistration) NativeWriteDone(_ context.Context, path string) {
+	relative := relativeRepositoryPath(n.root, path)
+	if isUnderAnyFolder(relative, []string{n.folder}) {
+		n.inputs.coordinator.MarkFolderContentWritten(n.id, relative)
 	}
 }
 
@@ -457,10 +467,18 @@ func isForeignFolderChange(path string, readAt uint64, facts folderPathFacts, wr
 		case opened:
 			expected = append(expected, writers.registrations[e.index].Contents[path])
 		case closed:
-			// Its writes are done by its end, so an end after the read
-			// stands for a write after it.
-			if registration := writers.registrations[e.index]; registration.Closed > readAt {
-				expected = []execution.FolderContent{registration.Contents[path]}
+			// A path the writer wrote after the read holds what it wrote. A
+			// path it wrote before the read was read as it then was, so the
+			// written content is no longer taken, unless that is what was
+			// read: putting it back after the end is somebody else's write.
+			registration := writers.registrations[e.index]
+			registered := registration.Contents[path]
+			if registration.Written[path] > readAt {
+				expected = []execution.FolderContent{registered}
+			} else if !isSameFolderContent(registered, facts.read) {
+				expected = slices.DeleteFunc(expected, func(content execution.FolderContent) bool {
+					return content == registered
+				})
 			}
 		case ended:
 			window := writers.windows[e.index]
