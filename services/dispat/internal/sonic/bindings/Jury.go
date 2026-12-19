@@ -30,25 +30,42 @@ var (
 type DispatJuryCase struct {
 	Phase            uint8
 	Round            uint8
-	DrawsLeft        uint8
 	HasMajority      bool
 	IsSettled        bool
-	DrawBlock        uint64
-	CommitEnd        uint64
-	RevealEnd        uint64
+	FirstHasMajority bool
 	AppealEnd        uint64
 	VotingSeconds    uint64
 	Fee              *big.Int
+	PartyBond        *big.Int
+	Paid             [32]byte
 	Verdict          [32]byte
 	FirstVerdict     [32]byte
-	FirstHasMajority bool
 	Appellant        common.Address
-	IsAppealUnseated bool
+}
+
+// DispatJuryRound is an auto generated low-level Go binding around an user-defined struct.
+type DispatJuryRound struct {
+	Seed       [32]byte
+	Threshold  *big.Int
+	Tickets    *big.Int
+	OpenBlock  uint64
+	DrawBlock  uint64
+	ClaimEnd   uint64
+	CommitEnd  uint64
+	RevealEnd  uint64
+	DrawsLeft  uint8
+	IsUnseated bool
+}
+
+// DispatJurySeat is an auto generated low-level Go binding around an user-defined struct.
+type DispatJurySeat struct {
+	Juror common.Address
+	Key   [32]byte
 }
 
 // JuryMetaData contains all meta data concerning the Jury contract.
 var JuryMetaData = bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"APPEAL_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JURY_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"appeal\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"close\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"commitVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"commitment\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"draw\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"getCase\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatJury.Case\",\"components\":[{\"name\":\"phase\",\"type\":\"uint8\",\"internalType\":\"enumDispatJury.Phase\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"drawsLeft\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isSettled\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"drawBlock\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"commitEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"revealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"appealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"votingSeconds\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"fee\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"verdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"firstVerdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"firstHasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"appellant\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"isAppealUnseated\",\"type\":\"bool\",\"internalType\":\"bool\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getJurors\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[{\"name\":\"\",\"type\":\"address[]\",\"internalType\":\"address[]\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"revealVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"rule\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"verdict\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"isFinal\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"voteCommitment\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"event\",\"name\":\"JurorDrawn\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"indexed\":true,\"internalType\":\"address\"}],\"anonymous\":false}]",
+	ABI: "[{\"type\":\"function\",\"name\":\"APPEAL_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JUROR_LOCK_MULTIPLE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"JURY_SIZE\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"NO_INPUTS\",\"inputs\":[],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"appeal\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"payable\"},{\"type\":\"function\",\"name\":\"claimSeat\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"ticket\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"close\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"commitVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"commitment\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"draw\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"getCase\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatJury.Case\",\"components\":[{\"name\":\"phase\",\"type\":\"uint8\",\"internalType\":\"enumDispatJury.Phase\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"isSettled\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"firstHasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"appealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"votingSeconds\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"fee\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"partyBond\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"paid\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"verdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"firstVerdict\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"appellant\",\"type\":\"address\",\"internalType\":\"address\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getRound\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structDispatJury.Round\",\"components\":[{\"name\":\"seed\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"threshold\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"tickets\",\"type\":\"uint256\",\"internalType\":\"uint256\"},{\"name\":\"openBlock\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"drawBlock\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"claimEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"commitEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"revealEnd\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"drawsLeft\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"isUnseated\",\"type\":\"bool\",\"internalType\":\"bool\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"getSeats\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple[]\",\"internalType\":\"structDispatJury.Seat[]\",\"components\":[{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"key\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"reportAbsence\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"ticket\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"revealVote\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"rule\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"seatJury\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[],\"stateMutability\":\"nonpayable\"},{\"type\":\"function\",\"name\":\"ticketKey\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"ticket\",\"type\":\"uint256\",\"internalType\":\"uint256\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"verdict\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"isFinal\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"hasMajority\",\"type\":\"bool\",\"internalType\":\"bool\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"isUnseated\",\"type\":\"bool\",\"internalType\":\"bool\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"voteCommitment\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"internalType\":\"uint8\"},{\"name\":\"juror\",\"type\":\"address\",\"internalType\":\"address\"},{\"name\":\"digest\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"},{\"name\":\"salt\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"outputs\":[{\"name\":\"\",\"type\":\"bytes32\",\"internalType\":\"bytes32\"}],\"stateMutability\":\"view\"},{\"type\":\"event\",\"name\":\"SeedDrawn\",\"inputs\":[{\"name\":\"jobId\",\"type\":\"bytes32\",\"indexed\":true,\"internalType\":\"bytes32\"},{\"name\":\"round\",\"type\":\"uint8\",\"indexed\":true,\"internalType\":\"uint8\"},{\"name\":\"seed\",\"type\":\"bytes32\",\"indexed\":false,\"internalType\":\"bytes32\"},{\"name\":\"threshold\",\"type\":\"uint256\",\"indexed\":false,\"internalType\":\"uint256\"},{\"name\":\"claimEnd\",\"type\":\"uint64\",\"indexed\":false,\"internalType\":\"uint64\"}],\"anonymous\":false}]",
 	ID:  "Jury",
 }
 
@@ -107,6 +124,41 @@ func (jury *Jury) UnpackAPPEALSIZE(data []byte) (uint8, error) {
 	return out0, nil
 }
 
+// PackJURORLOCKMULTIPLE is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xa212ce6e.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function JUROR_LOCK_MULTIPLE() view returns(uint256)
+func (jury *Jury) PackJURORLOCKMULTIPLE() []byte {
+	enc, err := jury.abi.Pack("JUROR_LOCK_MULTIPLE")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackJURORLOCKMULTIPLE is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xa212ce6e.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function JUROR_LOCK_MULTIPLE() view returns(uint256)
+func (jury *Jury) TryPackJURORLOCKMULTIPLE() ([]byte, error) {
+	return jury.abi.Pack("JUROR_LOCK_MULTIPLE")
+}
+
+// UnpackJURORLOCKMULTIPLE is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xa212ce6e.
+//
+// Solidity: function JUROR_LOCK_MULTIPLE() view returns(uint256)
+func (jury *Jury) UnpackJURORLOCKMULTIPLE(data []byte) (*big.Int, error) {
+	out, err := jury.abi.Unpack("JUROR_LOCK_MULTIPLE", data)
+	if err != nil {
+		return new(big.Int), err
+	}
+	out0 := abi.ConvertType(out[0], new(big.Int)).(*big.Int)
+	return out0, nil
+}
+
 // PackJURYSIZE is the Go binding used to pack the parameters required for calling
 // the contract method with ID 0xafaec527.  This method will panic if any
 // invalid/nil inputs are passed.
@@ -142,6 +194,41 @@ func (jury *Jury) UnpackJURYSIZE(data []byte) (uint8, error) {
 	return out0, nil
 }
 
+// PackNOINPUTS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x08838c93.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function NO_INPUTS() view returns(bytes32)
+func (jury *Jury) PackNOINPUTS() []byte {
+	enc, err := jury.abi.Pack("NO_INPUTS")
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackNOINPUTS is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x08838c93.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function NO_INPUTS() view returns(bytes32)
+func (jury *Jury) TryPackNOINPUTS() ([]byte, error) {
+	return jury.abi.Pack("NO_INPUTS")
+}
+
+// UnpackNOINPUTS is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x08838c93.
+//
+// Solidity: function NO_INPUTS() view returns(bytes32)
+func (jury *Jury) UnpackNOINPUTS(data []byte) ([32]byte, error) {
+	out, err := jury.abi.Unpack("NO_INPUTS", data)
+	if err != nil {
+		return *new([32]byte), err
+	}
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+	return out0, nil
+}
+
 // PackAppeal is the Go binding used to pack the parameters required for calling
 // the contract method with ID 0xece1de44.  This method will panic if any
 // invalid/nil inputs are passed.
@@ -162,6 +249,28 @@ func (jury *Jury) PackAppeal(jobId [32]byte) []byte {
 // Solidity: function appeal(bytes32 jobId) payable returns()
 func (jury *Jury) TryPackAppeal(jobId [32]byte) ([]byte, error) {
 	return jury.abi.Pack("appeal", jobId)
+}
+
+// PackClaimSeat is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x4163d438.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function claimSeat(bytes32 jobId, uint256 ticket) returns()
+func (jury *Jury) PackClaimSeat(jobId [32]byte, ticket *big.Int) []byte {
+	enc, err := jury.abi.Pack("claimSeat", jobId, ticket)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackClaimSeat is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x4163d438.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function claimSeat(bytes32 jobId, uint256 ticket) returns()
+func (jury *Jury) TryPackClaimSeat(jobId [32]byte, ticket *big.Int) ([]byte, error) {
+	return jury.abi.Pack("claimSeat", jobId, ticket)
 }
 
 // PackClose is the Go binding used to pack the parameters required for calling
@@ -234,7 +343,7 @@ func (jury *Jury) TryPackDraw(jobId [32]byte) ([]byte, error) {
 // the contract method with ID 0x487e19d5.  This method will panic if any
 // invalid/nil inputs are passed.
 //
-// Solidity: function getCase(bytes32 jobId) view returns((uint8,uint8,uint8,bool,bool,uint64,uint64,uint64,uint64,uint64,uint256,bytes32,bytes32,bool,address,bool))
+// Solidity: function getCase(bytes32 jobId) view returns((uint8,uint8,bool,bool,bool,uint64,uint64,uint256,uint256,bytes32,bytes32,bytes32,address))
 func (jury *Jury) PackGetCase(jobId [32]byte) []byte {
 	enc, err := jury.abi.Pack("getCase", jobId)
 	if err != nil {
@@ -247,7 +356,7 @@ func (jury *Jury) PackGetCase(jobId [32]byte) []byte {
 // the contract method with ID 0x487e19d5.  This method will return an error
 // if any inputs are invalid/nil.
 //
-// Solidity: function getCase(bytes32 jobId) view returns((uint8,uint8,uint8,bool,bool,uint64,uint64,uint64,uint64,uint64,uint256,bytes32,bytes32,bool,address,bool))
+// Solidity: function getCase(bytes32 jobId) view returns((uint8,uint8,bool,bool,bool,uint64,uint64,uint256,uint256,bytes32,bytes32,bytes32,address))
 func (jury *Jury) TryPackGetCase(jobId [32]byte) ([]byte, error) {
 	return jury.abi.Pack("getCase", jobId)
 }
@@ -255,7 +364,7 @@ func (jury *Jury) TryPackGetCase(jobId [32]byte) ([]byte, error) {
 // UnpackGetCase is the Go binding that unpacks the parameters returned
 // from invoking the contract method with ID 0x487e19d5.
 //
-// Solidity: function getCase(bytes32 jobId) view returns((uint8,uint8,uint8,bool,bool,uint64,uint64,uint64,uint64,uint64,uint256,bytes32,bytes32,bool,address,bool))
+// Solidity: function getCase(bytes32 jobId) view returns((uint8,uint8,bool,bool,bool,uint64,uint64,uint256,uint256,bytes32,bytes32,bytes32,address))
 func (jury *Jury) UnpackGetCase(data []byte) (DispatJuryCase, error) {
 	out, err := jury.abi.Unpack("getCase", data)
 	if err != nil {
@@ -265,39 +374,96 @@ func (jury *Jury) UnpackGetCase(data []byte) (DispatJuryCase, error) {
 	return out0, nil
 }
 
-// PackGetJurors is the Go binding used to pack the parameters required for calling
-// the contract method with ID 0x3cef424f.  This method will panic if any
+// PackGetRound is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x03f2202f.  This method will panic if any
 // invalid/nil inputs are passed.
 //
-// Solidity: function getJurors(bytes32 jobId, uint8 round) view returns(address[])
-func (jury *Jury) PackGetJurors(jobId [32]byte, round uint8) []byte {
-	enc, err := jury.abi.Pack("getJurors", jobId, round)
+// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint256,uint256,uint64,uint64,uint64,uint64,uint64,uint8,bool))
+func (jury *Jury) PackGetRound(jobId [32]byte, round uint8) []byte {
+	enc, err := jury.abi.Pack("getRound", jobId, round)
 	if err != nil {
 		panic(err)
 	}
 	return enc
 }
 
-// TryPackGetJurors is the Go binding used to pack the parameters required for calling
-// the contract method with ID 0x3cef424f.  This method will return an error
+// TryPackGetRound is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x03f2202f.  This method will return an error
 // if any inputs are invalid/nil.
 //
-// Solidity: function getJurors(bytes32 jobId, uint8 round) view returns(address[])
-func (jury *Jury) TryPackGetJurors(jobId [32]byte, round uint8) ([]byte, error) {
-	return jury.abi.Pack("getJurors", jobId, round)
+// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint256,uint256,uint64,uint64,uint64,uint64,uint64,uint8,bool))
+func (jury *Jury) TryPackGetRound(jobId [32]byte, round uint8) ([]byte, error) {
+	return jury.abi.Pack("getRound", jobId, round)
 }
 
-// UnpackGetJurors is the Go binding that unpacks the parameters returned
-// from invoking the contract method with ID 0x3cef424f.
+// UnpackGetRound is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x03f2202f.
 //
-// Solidity: function getJurors(bytes32 jobId, uint8 round) view returns(address[])
-func (jury *Jury) UnpackGetJurors(data []byte) ([]common.Address, error) {
-	out, err := jury.abi.Unpack("getJurors", data)
+// Solidity: function getRound(bytes32 jobId, uint8 round) view returns((bytes32,uint256,uint256,uint64,uint64,uint64,uint64,uint64,uint8,bool))
+func (jury *Jury) UnpackGetRound(data []byte) (DispatJuryRound, error) {
+	out, err := jury.abi.Unpack("getRound", data)
 	if err != nil {
-		return *new([]common.Address), err
+		return *new(DispatJuryRound), err
 	}
-	out0 := *abi.ConvertType(out[0], new([]common.Address)).(*[]common.Address)
+	out0 := *abi.ConvertType(out[0], new(DispatJuryRound)).(*DispatJuryRound)
 	return out0, nil
+}
+
+// PackGetSeats is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2d3e2099.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function getSeats(bytes32 jobId, uint8 round) view returns((address,bytes32)[])
+func (jury *Jury) PackGetSeats(jobId [32]byte, round uint8) []byte {
+	enc, err := jury.abi.Pack("getSeats", jobId, round)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackGetSeats is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2d3e2099.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function getSeats(bytes32 jobId, uint8 round) view returns((address,bytes32)[])
+func (jury *Jury) TryPackGetSeats(jobId [32]byte, round uint8) ([]byte, error) {
+	return jury.abi.Pack("getSeats", jobId, round)
+}
+
+// UnpackGetSeats is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x2d3e2099.
+//
+// Solidity: function getSeats(bytes32 jobId, uint8 round) view returns((address,bytes32)[])
+func (jury *Jury) UnpackGetSeats(data []byte) ([]DispatJurySeat, error) {
+	out, err := jury.abi.Unpack("getSeats", data)
+	if err != nil {
+		return *new([]DispatJurySeat), err
+	}
+	out0 := *abi.ConvertType(out[0], new([]DispatJurySeat)).(*[]DispatJurySeat)
+	return out0, nil
+}
+
+// PackReportAbsence is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2ba16586.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function reportAbsence(bytes32 jobId, uint8 round, address juror, uint256 ticket) returns()
+func (jury *Jury) PackReportAbsence(jobId [32]byte, round uint8, juror common.Address, ticket *big.Int) []byte {
+	enc, err := jury.abi.Pack("reportAbsence", jobId, round, juror, ticket)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackReportAbsence is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x2ba16586.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function reportAbsence(bytes32 jobId, uint8 round, address juror, uint256 ticket) returns()
+func (jury *Jury) TryPackReportAbsence(jobId [32]byte, round uint8, juror common.Address, ticket *big.Int) ([]byte, error) {
+	return jury.abi.Pack("reportAbsence", jobId, round, juror, ticket)
 }
 
 // PackRevealVote is the Go binding used to pack the parameters required for calling
@@ -344,11 +510,68 @@ func (jury *Jury) TryPackRule(jobId [32]byte) ([]byte, error) {
 	return jury.abi.Pack("rule", jobId)
 }
 
+// PackSeatJury is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x70b7e99b.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function seatJury(bytes32 jobId) returns()
+func (jury *Jury) PackSeatJury(jobId [32]byte) []byte {
+	enc, err := jury.abi.Pack("seatJury", jobId)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackSeatJury is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x70b7e99b.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function seatJury(bytes32 jobId) returns()
+func (jury *Jury) TryPackSeatJury(jobId [32]byte) ([]byte, error) {
+	return jury.abi.Pack("seatJury", jobId)
+}
+
+// PackTicketKey is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xf26eaeef.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function ticketKey(bytes32 jobId, uint8 round, address juror, uint256 ticket) view returns(bytes32)
+func (jury *Jury) PackTicketKey(jobId [32]byte, round uint8, juror common.Address, ticket *big.Int) []byte {
+	enc, err := jury.abi.Pack("ticketKey", jobId, round, juror, ticket)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackTicketKey is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xf26eaeef.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function ticketKey(bytes32 jobId, uint8 round, address juror, uint256 ticket) view returns(bytes32)
+func (jury *Jury) TryPackTicketKey(jobId [32]byte, round uint8, juror common.Address, ticket *big.Int) ([]byte, error) {
+	return jury.abi.Pack("ticketKey", jobId, round, juror, ticket)
+}
+
+// UnpackTicketKey is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xf26eaeef.
+//
+// Solidity: function ticketKey(bytes32 jobId, uint8 round, address juror, uint256 ticket) view returns(bytes32)
+func (jury *Jury) UnpackTicketKey(data []byte) ([32]byte, error) {
+	out, err := jury.abi.Unpack("ticketKey", data)
+	if err != nil {
+		return *new([32]byte), err
+	}
+	out0 := *abi.ConvertType(out[0], new([32]byte)).(*[32]byte)
+	return out0, nil
+}
+
 // PackVerdict is the Go binding used to pack the parameters required for calling
 // the contract method with ID 0x79cc6bca.  This method will panic if any
 // invalid/nil inputs are passed.
 //
-// Solidity: function verdict(bytes32 jobId) view returns(bool isFinal, bool hasMajority, bytes32 digest)
+// Solidity: function verdict(bytes32 jobId) view returns(bool isFinal, bool hasMajority, bytes32 digest, bool isUnseated)
 func (jury *Jury) PackVerdict(jobId [32]byte) []byte {
 	enc, err := jury.abi.Pack("verdict", jobId)
 	if err != nil {
@@ -361,7 +584,7 @@ func (jury *Jury) PackVerdict(jobId [32]byte) []byte {
 // the contract method with ID 0x79cc6bca.  This method will return an error
 // if any inputs are invalid/nil.
 //
-// Solidity: function verdict(bytes32 jobId) view returns(bool isFinal, bool hasMajority, bytes32 digest)
+// Solidity: function verdict(bytes32 jobId) view returns(bool isFinal, bool hasMajority, bytes32 digest, bool isUnseated)
 func (jury *Jury) TryPackVerdict(jobId [32]byte) ([]byte, error) {
 	return jury.abi.Pack("verdict", jobId)
 }
@@ -372,12 +595,13 @@ type VerdictOutput struct {
 	IsFinal     bool
 	HasMajority bool
 	Digest      [32]byte
+	IsUnseated  bool
 }
 
 // UnpackVerdict is the Go binding that unpacks the parameters returned
 // from invoking the contract method with ID 0x79cc6bca.
 //
-// Solidity: function verdict(bytes32 jobId) view returns(bool isFinal, bool hasMajority, bytes32 digest)
+// Solidity: function verdict(bytes32 jobId) view returns(bool isFinal, bool hasMajority, bytes32 digest, bool isUnseated)
 func (jury *Jury) UnpackVerdict(data []byte) (VerdictOutput, error) {
 	out, err := jury.abi.Unpack("verdict", data)
 	outstruct := new(VerdictOutput)
@@ -387,6 +611,7 @@ func (jury *Jury) UnpackVerdict(data []byte) (VerdictOutput, error) {
 	outstruct.IsFinal = *abi.ConvertType(out[0], new(bool)).(*bool)
 	outstruct.HasMajority = *abi.ConvertType(out[1], new(bool)).(*bool)
 	outstruct.Digest = *abi.ConvertType(out[2], new([32]byte)).(*[32]byte)
+	outstruct.IsUnseated = *abi.ConvertType(out[3], new(bool)).(*bool)
 	return *outstruct, nil
 }
 
@@ -425,31 +650,33 @@ func (jury *Jury) UnpackVoteCommitment(data []byte) ([32]byte, error) {
 	return out0, nil
 }
 
-// JuryJurorDrawn represents a JurorDrawn event raised by the Jury contract.
-type JuryJurorDrawn struct {
-	JobId [32]byte
-	Round uint8
-	Juror common.Address
-	Raw   *types.Log // Blockchain specific contextual infos
+// JurySeedDrawn represents a SeedDrawn event raised by the Jury contract.
+type JurySeedDrawn struct {
+	JobId     [32]byte
+	Round     uint8
+	Seed      [32]byte
+	Threshold *big.Int
+	ClaimEnd  uint64
+	Raw       *types.Log // Blockchain specific contextual infos
 }
 
-const JuryJurorDrawnEventName = "JurorDrawn"
+const JurySeedDrawnEventName = "SeedDrawn"
 
 // ContractEventName returns the user-defined event name.
-func (JuryJurorDrawn) ContractEventName() string {
-	return JuryJurorDrawnEventName
+func (JurySeedDrawn) ContractEventName() string {
+	return JurySeedDrawnEventName
 }
 
-// UnpackJurorDrawnEvent is the Go binding that unpacks the event data emitted
+// UnpackSeedDrawnEvent is the Go binding that unpacks the event data emitted
 // by contract.
 //
-// Solidity: event JurorDrawn(bytes32 indexed jobId, uint8 indexed round, address indexed juror)
-func (jury *Jury) UnpackJurorDrawnEvent(log *types.Log) (*JuryJurorDrawn, error) {
-	event := "JurorDrawn"
+// Solidity: event SeedDrawn(bytes32 indexed jobId, uint8 indexed round, bytes32 seed, uint256 threshold, uint64 claimEnd)
+func (jury *Jury) UnpackSeedDrawnEvent(log *types.Log) (*JurySeedDrawn, error) {
+	event := "SeedDrawn"
 	if len(log.Topics) == 0 || log.Topics[0] != jury.abi.Events[event].ID {
 		return nil, errors.New("event signature mismatch")
 	}
-	out := new(JuryJurorDrawn)
+	out := new(JurySeedDrawn)
 	if len(log.Data) > 0 {
 		if err := jury.abi.UnpackIntoInterface(out, event, log.Data); err != nil {
 			return nil, err

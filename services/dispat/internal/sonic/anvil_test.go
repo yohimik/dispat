@@ -14,12 +14,14 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"math/big"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -68,13 +70,6 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	rpc := localChain(t, ctx)
-	artifact, err := os.ReadFile("../../../../contracts/sonic/out/DispatMarketplace.sol/DispatMarketplace.json")
-	require.NoError(t, err)
-	var build struct {
-		Bytecode struct{ Object hexutil.Bytes }
-	}
-	require.NoError(t, json.Unmarshal(artifact, &build))
-	require.NotEmpty(t, build.Bytecode.Object)
 	const chainID = 31337
 	one := big.NewInt(1_000_000_000_000_000_000)
 	conf := sonic.Config{ChainID: chainID, RPCEnv: "SONIC_LOCAL_RPC", MaximumGasWei: one, JournalDir: t.TempDir()}
@@ -94,12 +89,7 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 		if index == 0 {
 			opts := bind.NewKeyedTransactor(key, big.NewInt(chainID))
 			opts.Context = ctx
-			address, tx, err := bind.DeployContract(opts, build.Bytecode.Object, rpc, common.LeftPadBytes(treasury.Bytes(), 32))
-			require.NoError(t, err)
-			receipt, err := bind.WaitMined(ctx, rpc, tx.Hash())
-			require.NoError(t, err)
-			require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
-			conf.Marketplace = address.Hex()
+			conf.Marketplace = deployMarketplace(t, ctx, opts, rpc, treasury).Hex()
 		}
 		c, err := sonic.NewClient(ctx, conf)
 		require.NoError(t, err)
@@ -271,4 +261,35 @@ func excusedFailureAndSponsorExit(t *testing.T, ctx context.Context, client, min
 	history, err := miner.Account(ctx, "")
 	require.NoError(t, err)
 	require.Equal(t, uint8(1), history.MinerScore, "an excused failure costs no points")
+}
+
+var libraryPlaceholder = regexp.MustCompile(`__\$[0-9a-f]{34}\$__`)
+
+// deployArtifact deploys a Forge artifact, linking its one library placeholder to `library` when it has one.
+func deployArtifact(t *testing.T, ctx context.Context, opts *bind.TransactOpts, rpc *ethclient.Client, name string, library common.Address, arguments ...[]byte) common.Address {
+	t.Helper()
+	artifact, err := os.ReadFile("../../../../contracts/sonic/out/" + name + ".sol/" + name + ".json")
+	require.NoError(t, err)
+	var build struct {
+		Bytecode struct{ Object string }
+	}
+	require.NoError(t, json.Unmarshal(artifact, &build))
+	linked := libraryPlaceholder.ReplaceAllString(build.Bytecode.Object, strings.TrimPrefix(strings.ToLower(library.Hex()), "0x"))
+	code, err := hexutil.Decode(linked)
+	require.NoError(t, err)
+	require.NotEmpty(t, code)
+	address, tx, err := bind.DeployContract(opts, code, rpc, bytes.Join(arguments, nil))
+	require.NoError(t, err)
+	receipt, err := bind.WaitMined(ctx, rpc, tx.Hash())
+	require.NoError(t, err)
+	require.Equal(t, types.ReceiptStatusSuccessful, receipt.Status)
+	return address
+}
+
+// deployMarketplace deploys the jury and the settlement library first, then the marketplace that binds them.
+func deployMarketplace(t *testing.T, ctx context.Context, opts *bind.TransactOpts, rpc *ethclient.Client, treasury common.Address) common.Address {
+	t.Helper()
+	jury := deployArtifact(t, ctx, opts, rpc, "DispatJury", common.Address{})
+	settlement := deployArtifact(t, ctx, opts, rpc, "DispatBondedSettlement", common.Address{})
+	return deployArtifact(t, ctx, opts, rpc, "DispatMarketplace", settlement, common.LeftPadBytes(treasury.Bytes(), 32), common.LeftPadBytes(jury.Bytes(), 32))
 }

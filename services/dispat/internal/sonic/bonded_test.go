@@ -7,7 +7,9 @@ import (
 	"os"
 	"testing"
 
+	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -21,7 +23,8 @@ func TestStakeStatusAndBondedCallsSignTheRightContracts(t *testing.T) {
 	require.Equal(t, big.NewInt(9), status.UnbondingWei)
 	require.Equal(t, big.NewInt(19), status.CreditWei)
 	require.Equal(t, uint64(11), status.UnbondingAt)
-	require.True(t, status.IsJuror)
+	require.Equal(t, big.NewInt(9), status.JurorBondWei)
+	require.Equal(t, big.NewInt(10), status.SeatLockedWei)
 	_, err = c.DepositStake(ctx, big.NewInt(0))
 	require.ErrorContains(t, err, "positive")
 	for _, call := range []struct {
@@ -32,8 +35,11 @@ func TestStakeStatusAndBondedCallsSignTheRightContracts(t *testing.T) {
 		{func() (string, error) { return c.DepositStake(ctx, big.NewInt(3)) }, stakeAddress, 3},
 		{func() (string, error) { return c.RequestStakeWithdrawal(ctx, big.NewInt(2)) }, stakeAddress, 0},
 		{func() (string, error) { return c.WithdrawStake(ctx, "") }, stakeAddress, 0},
-		{func() (string, error) { return c.OptInJuror(ctx) }, stakeAddress, 0},
-		{func() (string, error) { return c.OptOutJuror(ctx) }, stakeAddress, 0},
+		{func() (string, error) { return c.SetJurorBond(ctx, big.NewInt(5)) }, stakeAddress, 0},
+		{func() (string, error) { return c.SetJurorBond(ctx, big.NewInt(0)) }, stakeAddress, 0},
+		{func() (string, error) { return c.ClaimSeat(ctx, jobHash, 3) }, juryAddress, 0},
+		{func() (string, error) { return c.SeatJury(ctx, jobHash) }, juryAddress, 0},
+		{func() (string, error) { return c.ReportAbsence(ctx, jobHash, 0, marketAddress.Hex(), 1) }, juryAddress, 0},
 		{func() (string, error) { return c.Challenge(ctx, jobHash) }, marketAddress, 500},
 		{func() (string, error) { return c.Appeal(ctx, jobHash) }, juryAddress, 1100},
 		{func() (string, error) { return c.Escalate(ctx, jobHash) }, marketAddress, 0},
@@ -53,9 +59,17 @@ func TestStakeStatusAndBondedCallsSignTheRightContracts(t *testing.T) {
 	end, err := c.ChallengeEnd(ctx, jobHash)
 	require.NoError(t, err)
 	require.Equal(t, uint64(len("disclosedAt")), end)
-	seated, err := c.Jurors(ctx, jobHash, 0)
+	seated, err := c.Seats(ctx, jobHash, 0)
 	require.NoError(t, err)
-	require.Equal(t, []string{marketAddress.Hex()}, seated)
+	require.Equal(t, []string{marketAddress.Hex(), marketAddress.Hex()}, seated, "a wallet may hold several seats")
+	bond, err := c.BondBefore(ctx, "", 9)
+	require.NoError(t, err)
+	require.Equal(t, big.NewInt(3000), bond)
+	winning, err := c.WinningTickets(ctx, jobHash, 0, big.NewInt(1000))
+	require.NoError(t, err)
+	require.LessOrEqual(t, len(winning), 3, "one ticket per seat lock of the bond before the round opened")
+	_, err = c.ReportAbsence(ctx, jobHash, 0, "not an address", 1)
+	require.Error(t, err)
 	current, err := c.Case(ctx, jobHash)
 	require.NoError(t, err)
 	require.Equal(t, uint8(CaseVoting), current.Phase)
@@ -110,7 +124,19 @@ func TestBondedEventsSkipOtherEvents(t *testing.T) {
 	locations, err := c.Announcements(ctx, jobHash, 1, head)
 	require.NoError(t, err)
 	require.Empty(t, locations, "a JobOpened log is not an announcement")
-	cases, err := c.DrawnCases(ctx, 1, head)
+	cases, err := c.SeededCases(ctx, 1, head)
 	require.NoError(t, err)
 	require.Empty(t, cases)
+}
+
+func TestTicketKeysMatchTheJurysEncoding(t *testing.T) {
+	bytes32, _ := abi.NewType("bytes32", "", nil)
+	uint8Type, _ := abi.NewType("uint8", "", nil)
+	address, _ := abi.NewType("address", "", nil)
+	uint256, _ := abi.NewType("uint256", "", nil)
+	arguments := abi.Arguments{{Type: bytes32}, {Type: bytes32}, {Type: uint8Type}, {Type: address}, {Type: uint256}}
+	seed, juror := [32]byte{9, 8, 7}, common.HexToAddress("0x1234")
+	encoded, err := arguments.Pack(seed, [32]byte(jobHash), uint8(1), juror, big.NewInt(300))
+	require.NoError(t, err)
+	require.Equal(t, crypto.Keccak256Hash(encoded), TicketKey(seed, jobHash, 1, juror, 300))
 }

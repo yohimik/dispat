@@ -10,8 +10,8 @@ for name in Marketplace Escrow Reputation Stake Jury; do
         Marketplace) methods='escrow reputation getJob getAssignment claim releaseClaim confirm openJob commitResult reportFailure excuseFailure withdrawFunding dispute recordDisagreement getRound computeCommitment seal reveal isDisclosable accept isAcceptable expire cancel timeoutAssignment JobOpened stake jury jurorFee stakeFor locks disclosedAt challengers challenge escalate finalize resolve announceInputs InputsAnnounced' ;;
         Escrow) methods='COMMISSION_BPS fund contributions credits withdraw refund isFunded' ;;
         Reputation) methods='minerHistory clientScore clientHistory clientActivity' ;;
-        Stake) methods='UNBONDING_SECONDS MINIMUM_JUROR_STAKE deposit requestWithdraw withdraw optInJuror optOutJuror free locked unbonding unbondingAt credits leafOf' ;;
-        Jury) methods='JURY_SIZE APPEAL_SIZE draw commitVote voteCommitment revealVote rule appeal close verdict getCase getJurors JurorDrawn' ;;
+        Stake) methods='UNBONDING_SECONDS MINIMUM_JUROR_BOND deposit requestWithdraw withdraw setJurorBond free locked unbonding unbondingAt credits jurorBond seatLocked bondBefore totalBonded' ;;
+        Jury) methods='JURY_SIZE APPEAL_SIZE JUROR_LOCK_MULTIPLE NO_INPUTS draw ticketKey claimSeat seatJury reportAbsence commitVote voteCommitment revealVote rule appeal close verdict getCase getRound getSeats SeedDrawn' ;;
     esac
     path="$artifacts/Dispat$name.sol/Dispat$name.json"
     node -e '

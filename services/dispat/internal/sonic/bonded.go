@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
 
@@ -23,6 +24,8 @@ const (
 	bondedContractsError  = "Sonic marketplace did not return valid stake and jury addresses"
 	changedVoteError      = "Sonic juror vote for this round was already journaled with another digest"
 	announcementPageError = "Sonic input announcements unavailable for blocks %d..%d"
+	// A juror reads at most this many of its tickets per round; more bond than that buys no more seats.
+	maximumTicketScan = 4096
 )
 
 type ethereumLog = types.Log
@@ -32,7 +35,8 @@ type CasePhase uint8
 
 const (
 	CaseNone CasePhase = iota
-	CaseDrawing
+	CaseSeeding
+	CaseClaiming
 	CaseVoting
 	CaseRuled
 	CaseFinal
@@ -40,13 +44,21 @@ const (
 
 type Case = bindings.DispatJuryCase
 
+// JuryRound is one round of a case: its seed, ticket threshold and windows.
+type JuryRound = bindings.DispatJuryRound
+
+// Seeded is a jury round whose seed was recorded, so its tickets can be claimed.
+type Seeded struct {
+	JobID [32]byte
+	Round uint8
+}
+
 // StakeStatus is an account's position in the stake vault.
 type StakeStatus struct {
-	Address                          string
-	FreeWei, LockedWei, UnbondingWei *big.Int
-	CreditWei, MinimumJurorWei       *big.Int
-	UnbondingAt, UnbondingSeconds    uint64
-	IsJuror                          bool
+	Address                                      string
+	FreeWei, LockedWei, UnbondingWei, CreditWei  *big.Int
+	JurorBondWei, SeatLockedWei, MinimumJurorWei *big.Int
+	UnbondingAt, UnbondingSeconds                uint64
 }
 
 // voteRecord reaches the disk before the commitment is signed, so a restart reveals the same vote and never
@@ -99,7 +111,9 @@ func (c *Client) StakeStatus(ctx context.Context, wallet string) (StakeStatus, e
 		{&status.LockedWei, c.vault.PackLocked(address), c.vault.UnpackLocked},
 		{&status.UnbondingWei, c.vault.PackUnbonding(address), c.vault.UnpackUnbonding},
 		{&status.CreditWei, c.vault.PackCredits(address), c.vault.UnpackCredits},
-		{&status.MinimumJurorWei, c.vault.PackMINIMUMJURORSTAKE(), c.vault.UnpackMINIMUMJURORSTAKE},
+		{&status.JurorBondWei, c.vault.PackJurorBond(address), c.vault.UnpackJurorBond},
+		{&status.SeatLockedWei, c.vault.PackSeatLocked(address), c.vault.UnpackSeatLocked},
+		{&status.MinimumJurorWei, c.vault.PackMINIMUMJURORBOND(), c.vault.UnpackMINIMUMJURORBOND},
 	}
 	for _, read := range reads {
 		if *read.into, err = readContract(ctx, c, c.stake, read.input, read.decode); err != nil {
@@ -109,13 +123,7 @@ func (c *Client) StakeStatus(ctx context.Context, wallet string) (StakeStatus, e
 	if status.UnbondingAt, err = readContract(ctx, c, c.stake, c.vault.PackUnbondingAt(address), c.vault.UnpackUnbondingAt); err != nil {
 		return StakeStatus{}, err
 	}
-	seconds, err := readContract(ctx, c, c.stake, c.vault.PackUNBONDINGSECONDS(), c.vault.UnpackUNBONDINGSECONDS)
-	if err != nil {
-		return StakeStatus{}, err
-	}
-	status.UnbondingSeconds = seconds
-	leaf, err := readContract(ctx, c, c.stake, c.vault.PackLeafOf(address), c.vault.UnpackLeafOf)
-	status.IsJuror = err == nil && leaf.Sign() > 0
+	status.UnbondingSeconds, err = readContract(ctx, c, c.stake, c.vault.PackUNBONDINGSECONDS(), c.vault.UnpackUNBONDINGSECONDS)
 	return status, err
 }
 
@@ -152,18 +160,28 @@ func (c *Client) WithdrawStake(ctx context.Context, recipient string) (string, e
 	return c.send(ctx, payment{c.stake, c.vault.PackWithdraw(address), new(big.Int)})
 }
 
-func (c *Client) OptInJuror(ctx context.Context) (string, error) {
+// SetJurorBond moves stake between the signer's free stake and its juror bond; zero leaves the pool. A case
+// counts only the bond that stood before it opened.
+func (c *Client) SetJurorBond(ctx context.Context, bondWei *big.Int) (string, error) {
+	if bondWei == nil || bondWei.Sign() < 0 || bondWei.BitLen() > 192 {
+		return "", errors.New(invalidAmountError)
+	}
 	if err := c.bonded(ctx); err != nil {
 		return "", err
 	}
-	return c.send(ctx, payment{c.stake, c.vault.PackOptInJuror(), new(big.Int)})
+	return c.send(ctx, payment{c.stake, c.vault.PackSetJurorBond(bondWei), new(big.Int)})
 }
 
-func (c *Client) OptOutJuror(ctx context.Context) (string, error) {
-	if err := c.bonded(ctx); err != nil {
-		return "", err
+// BondBefore is the wallet's juror bond as it stood before the block.
+func (c *Client) BondBefore(ctx context.Context, wallet string, block uint64) (*big.Int, error) {
+	address, err := c.wallet(wallet)
+	if err != nil {
+		return nil, err
 	}
-	return c.send(ctx, payment{c.stake, c.vault.PackOptOutJuror(), new(big.Int)})
+	if err = c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	return readContract(ctx, c, c.stake, c.vault.PackBondBefore(address, new(big.Int).SetUint64(block)), c.vault.UnpackBondBefore)
 }
 
 func (c *Client) JurorFee(ctx context.Context, id [32]byte) (*big.Int, error) {
@@ -274,16 +292,83 @@ func (c *Client) Case(ctx context.Context, id [32]byte) (Case, error) {
 	return readContract(ctx, c, c.jury, c.court.PackGetCase(id), c.court.UnpackGetCase)
 }
 
-func (c *Client) Jurors(ctx context.Context, id [32]byte, round uint8) ([]string, error) {
+// JuryRound reads one round of a case.
+func (c *Client) JuryRound(ctx context.Context, id [32]byte, round uint8) (JuryRound, error) {
+	if err := c.bonded(ctx); err != nil {
+		return JuryRound{}, err
+	}
+	return readContract(ctx, c, c.jury, c.court.PackGetRound(id, round), c.court.UnpackGetRound)
+}
+
+// Seats lists the wallet of every seat of a round, lowest key first; a wallet may appear more than once.
+func (c *Client) Seats(ctx context.Context, id [32]byte, round uint8) ([]string, error) {
 	if err := c.bonded(ctx); err != nil {
 		return nil, err
 	}
-	seated, err := readContract(ctx, c, c.jury, c.court.PackGetJurors(id, round), c.court.UnpackGetJurors)
-	jurors := make([]string, len(seated))
-	for i, juror := range seated {
-		jurors[i] = juror.Hex()
+	seats, err := readContract(ctx, c, c.jury, c.court.PackGetSeats(id, round), c.court.UnpackGetSeats)
+	jurors := make([]string, len(seats))
+	for i, seat := range seats {
+		jurors[i] = seat.Juror.Hex()
 	}
 	return jurors, err
+}
+
+// TicketKey is DispatJury.ticketKey, computed locally: keccak(abi.encode(seed, job, round, juror, ticket)).
+func TicketKey(seed, id [32]byte, round uint8, juror common.Address, ticket uint64) common.Hash {
+	var word [32]byte
+	word[31] = round
+	return crypto.Keccak256Hash(seed[:], id[:], word[:], common.LeftPadBytes(juror.Bytes(), 32), common.LeftPadBytes(new(big.Int).SetUint64(ticket).Bytes(), 32))
+}
+
+// WinningTickets lists the signer's tickets of a seeded round whose keys are under its threshold.
+func (c *Client) WinningTickets(ctx context.Context, id [32]byte, round uint8, seatLockWei *big.Int) ([]uint64, error) {
+	r, err := c.JuryRound(ctx, id, round)
+	if err != nil {
+		return nil, err
+	}
+	sender, err := c.wallet("")
+	if err != nil {
+		return nil, err
+	}
+	bond, err := c.BondBefore(ctx, "", r.OpenBlock)
+	if err != nil || seatLockWei == nil || seatLockWei.Sign() <= 0 {
+		return nil, err
+	}
+	count := new(big.Int).Div(bond, seatLockWei)
+	var winning []uint64
+	for ticket := uint64(0); count.IsUint64() && ticket < count.Uint64() && ticket < maximumTicketScan; ticket++ {
+		if TicketKey(r.Seed, id, round, sender, ticket).Big().Cmp(r.Threshold) < 0 {
+			winning = append(winning, ticket)
+		}
+	}
+	return winning, nil
+}
+
+func (c *Client) ClaimSeat(ctx context.Context, id [32]byte, ticket uint64) (string, error) {
+	if err := c.bonded(ctx); err != nil {
+		return "", err
+	}
+	return c.juryCall(ctx, c.court.PackClaimSeat(id, new(big.Int).SetUint64(ticket)))
+}
+
+// SeatJury seats a round's claimed jury after its claim window, or leaves it unseated.
+func (c *Client) SeatJury(ctx context.Context, id [32]byte) (string, error) {
+	if err := c.bonded(ctx); err != nil {
+		return "", err
+	}
+	return c.juryCall(ctx, c.court.PackSeatJury(id))
+}
+
+// ReportAbsence charges a juror that left a winning ticket unclaimed.
+func (c *Client) ReportAbsence(ctx context.Context, id [32]byte, round uint8, juror string, ticket uint64) (string, error) {
+	address, err := parseAddress(juror)
+	if err != nil {
+		return "", err
+	}
+	if err = c.bonded(ctx); err != nil {
+		return "", err
+	}
+	return c.juryCall(ctx, c.court.PackReportAbsence(id, round, address, new(big.Int).SetUint64(ticket)))
 }
 
 // CommitVote journals a fresh salt for the round, or reuses the journaled one, before signing the commitment.
@@ -384,32 +469,26 @@ func (c *Client) Head(ctx context.Context) (uint64, error) {
 	return head.Number.Uint64(), nil
 }
 
-// DrawnCases lists the jobs whose juries seated the signer in blocks from..to.
-func (c *Client) DrawnCases(ctx context.Context, from, to uint64) ([][32]byte, error) {
+// SeededCases lists the jury rounds whose seeds were recorded in blocks from..to.
+func (c *Client) SeededCases(ctx context.Context, from, to uint64) ([]Seeded, error) {
 	if err := c.bonded(ctx); err != nil {
-		return nil, err
-	}
-	sender, err := c.wallet("")
-	if err != nil {
 		return nil, err
 	}
 	metadata, err := bindings.JuryMetaData.ParseABI()
 	if err != nil {
 		return nil, err
 	}
-	topics := [][]common.Hash{{metadata.Events[bindings.JuryJurorDrawnEventName].ID}, nil, nil, {common.BytesToHash(sender.Bytes())}}
-	var ids [][32]byte
+	topics := [][]common.Hash{{metadata.Events[bindings.JurySeedDrawnEventName].ID}}
+	var seeded []Seeded
 	err = c.pages(ctx, c.jury, topics, from, to, func(log *ethereumLog) error {
-		event, err := c.court.UnpackJurorDrawnEvent(log)
+		event, err := c.court.UnpackSeedDrawnEvent(log)
 		if err != nil {
 			return err
 		}
-		if len(ids) == 0 || ids[len(ids)-1] != event.JobId {
-			ids = append(ids, event.JobId)
-		}
+		seeded = append(seeded, Seeded{event.JobId, event.Round})
 		return nil
 	})
-	return ids, err
+	return seeded, err
 }
 
 // Announcements lists the input locations announced for a job in blocks from..to, oldest first.
