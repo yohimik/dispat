@@ -204,4 +204,4 @@ Inside **Disputed**, each round of the jury moves through these phases:
 | Unbonding | A withdrawal request | 21 days | The owner withdraws | |
 
 Every exit is open to anyone. The first node, each miner's duty loop and each juror's duty loop try the next step every
-30 seconds for the jobs they hold stake in.
+30 seconds for the jobs and cases they take part in.
