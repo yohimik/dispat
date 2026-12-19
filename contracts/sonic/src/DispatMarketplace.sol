@@ -53,6 +53,7 @@ contract DispatMarketplace is DispatVerification {
     event ClaimReleased(bytes32 indexed jobId, address indexed miner);
     event Assigned(bytes32 indexed jobId, address indexed miner, uint64 deadline);
     event AssignmentTimedOut(bytes32 indexed jobId, address indexed miner);
+    event CommandFailed(bytes32 indexed jobId, address indexed miner, bytes32 evidenceHash);
     event JobAccepted(bytes32 indexed jobId, bytes32 indexed digest);
     event JobCancelled(bytes32 indexed jobId);
     event JobExpired(bytes32 indexed jobId);
@@ -236,6 +237,25 @@ contract DispatMarketplace is DispatVerification {
         escrow.cancel(jobId);
         if (hasQuorum(rounds[jobId], job.spec.matches)) reputation.clientTimeout(jobId, job.client);
         emit JobExpired(jobId);
+    }
+
+    /// @notice A signed command failure is neutral. It earns no payment or positive reputation.
+    function reportFailure(bytes32 jobId, bytes32 evidenceHash) external {
+        requireOpen(jobId);
+        Round storage round = rounds[jobId];
+        Assignment storage assignment = round.assignments[msg.sender];
+        if (assignment.phase != Phase.Executing || block.timestamp >= assignment.deadline) revert InvalidAssignment();
+        if (evidenceHash == EMPTY_HASH) revert InvalidResult();
+        assignment.phase = Phase.Failed;
+        assignment.commitment = evidenceHash;
+        for (uint256 i; i < round.active.length; ++i) {
+            if (round.active[i] == msg.sender) {
+                round.active[i] = round.active[round.active.length - 1];
+                round.active.pop();
+                break;
+            }
+        }
+        emit CommandFailed(jobId, msg.sender, evidenceHash);
     }
 
     /// @dev Financial expiry is independent from the off-chain process and its physical capacity lease.

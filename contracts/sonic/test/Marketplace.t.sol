@@ -331,4 +331,46 @@ contract MarketplaceTest {
         reveal(job, FIRST, DIGEST);
         market.accept(job, DIGEST);
     }
+
+    function testRejectedThirdClaimCannotAlterSealedDispute() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        require(market.getJob(id).client == address(this));
+        assign(id, FIRST);
+        assign(id, SECOND);
+        commit(id, FIRST, DIGEST);
+        commit(id, SECOND, OTHER);
+        market.seal(id);
+        (address[] memory active, address[] memory order, bool closed) = market.getRound(id);
+        require(active.length == 2 && order[0] == FIRST && closed);
+        vm.expectRevert(Market.NotReady.selector);
+        vm.prank(THIRD);
+        market.claim(id);
+        reveal(id, FIRST, DIGEST);
+        vm.expectRevert(Verification.InvalidAssignment.selector);
+        market.timeoutAssignment(id, FIRST);
+        reveal(id, SECOND, OTHER);
+        vm.warp(spec.expiresAt);
+        market.expire(id);
+        require(market.getJob(id).status == Market.Status.Expired);
+    }
+
+    function testTimelyFailedCommandCannotBePenalizedAsMissing() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        assign(id, FIRST);
+        vm.expectRevert(Verification.InvalidResult.selector);
+        vm.prank(FIRST);
+        market.reportFailure(id, bytes32(0));
+        vm.prank(FIRST);
+        market.reportFailure(id, OTHER);
+        vm.expectRevert(Verification.InvalidAssignment.selector);
+        vm.prank(FIRST);
+        market.reportFailure(id, OTHER);
+        vm.expectRevert(Verification.InvalidAssignment.selector);
+        vm.prank(FIRST);
+        market.claim(id);
+        vm.warp(spec.expiresAt);
+        market.expire(id);
+        require(market.reputation().minerHistory(FIRST).timedOutAssignments == 0);
+        require(escrow.credits(FIRST) == 0);
+    }
 }

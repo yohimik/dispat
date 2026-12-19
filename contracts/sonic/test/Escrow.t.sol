@@ -220,3 +220,75 @@ contract EscrowTest {
         if (count == 3) ranked[2] = THIRD;
     }
 }
+
+/// @dev Exercise interleaved partitions, refunds and withdrawals with a shared commission remainder.
+contract EscrowActions {
+    bytes32 private constant GROUP = "run/task";
+    address private constant TREASURY = address(0xFEE);
+    Escrow private immutable escrow = new Escrow(TREASURY);
+    bytes32[] private pending;
+    uint256 private accepted;
+    uint256 private opened;
+    uint256 private deposited;
+    uint256 private withdrawn;
+
+    function fund(uint64 amount) external {
+        bytes32 job = bytes32(++opened);
+        pending.push(job);
+        deposited += amount;
+        escrow.open{value: amount}(job, GROUP, amount);
+    }
+
+    function finalize(uint256 seed, bool cancel) external {
+        if (pending.length == 0) return;
+        uint256 index = seed % pending.length;
+        bytes32 job = pending[index];
+        pending[index] = pending[pending.length - 1];
+        pending.pop();
+        (,, uint256 balance,) = escrow.pools(job);
+        if (cancel) {
+            escrow.cancel(job);
+            if (balance != 0) escrow.refund(job);
+        } else {
+            accepted += balance;
+            address[] memory ranked = new address[](1);
+            ranked[0] = address(this);
+            escrow.settle(job, ranked);
+        }
+    }
+
+    function withdraw() external {
+        uint256 amount = escrow.credits(address(this));
+        if (amount == 0) return;
+        withdrawn += amount;
+        escrow.withdraw(payable(address(this)));
+    }
+
+    receive() external payable {}
+
+    function checkAccounting() external view {
+        require(escrow.credits(TREASURY) == accepted * 35 / 100, "cumulative commission mismatch");
+        require(address(escrow).balance + withdrawn == deposited, "lost deposit");
+        require(address(escrow).balance == escrow.totalEscrowed() + escrow.totalCredits(), "unbalanced escrow");
+        require(escrow.credits(TREASURY) + escrow.credits(address(this)) == escrow.totalCredits(), "lost credits");
+    }
+}
+
+contract EscrowInvariantTest {
+    EscrowVm private constant vm = EscrowVm(address(uint160(uint256(keccak256("hevm cheat code")))));
+    EscrowActions private actions;
+
+    function setUp() public {
+        actions = new EscrowActions();
+        vm.deal(address(actions), type(uint128).max);
+    }
+
+    function targetContracts() external view returns (address[] memory targets) {
+        targets = new address[](1);
+        targets[0] = address(actions);
+    }
+
+    function invariantEscrowAlwaysCoversAllCreditsAndRefunds() public view {
+        actions.checkAccounting();
+    }
+}

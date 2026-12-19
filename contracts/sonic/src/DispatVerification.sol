@@ -12,7 +12,8 @@ abstract contract DispatVerification {
         Executing,
         Committed,
         Revealed,
-        TimedOut
+        TimedOut,
+        Failed
     }
 
     struct Assignment {
