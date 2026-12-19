@@ -26,14 +26,14 @@ The first node offers a paid task as a bonded job when the project sets `openMar
 - what `rewards.maximumPerRun` has left for the run, and the signer's wallet, cover the reward and sixteen juror fees
   per job: a challenge bond and an appeal bond.
 
+Jurors fetch that commit from the project's repository URL and pull that image, so both must be readable by anyone
+who may sit on the jury. The offer also fixes `SOURCE_DATE_EPOCH` to the source commit's time, a 15-minute disclosure window, the stake multiple
+and the challenge window. Reputation does not gate a bonded job: its minimum miner score is zero.
+
 The contract itself refuses a bonded job with `ShallowPool` unless the juror bond that stood before the job's creation
 block, outside the client's own, covers 16 seat locks: the five seats of the first round and the eleven of an appeal.
 It counts bond, not wallets, so a single wallet holding all of it passes this gate even though it could not seat an
 appeal.
-
-Jurors fetch that commit from the project's repository URL and pull that image, so both must be readable by anyone
-who may sit on the jury. The offer also fixes `SOURCE_DATE_EPOCH` to the source commit's time, a 15-minute disclosure window, the stake multiple
-and the challenge window. Reputation does not gate a bonded job: its minimum miner score is zero.
 
 ## Commit, lock and reveal
 
@@ -248,7 +248,7 @@ after the round's day lapses the round.
 
 A bonded job can open or continue a case for at most 15 days and 6 hours after it is created: 7 days of lifetime, a
 3-day challenge window, two rounds of at most 1 day for the seed, 1 hour of claims, 25 hours of commits and 1 hour of
-reveals, and the appeal day. Stake unbonds for 21 days and a released juror bond stays lockable for those 15 days and
+reveals, and the appeal day. Stake unbonds for 21 days and a cut juror bond stays lockable for those 15 days and
 6 hours, so no stake a job can still charge leaves the vault first.
 
 Every exit is open to anyone. The first node, `dispat marketplace duty`, each miner's duty loop and each juror's duty
