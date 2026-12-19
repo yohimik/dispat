@@ -1899,3 +1899,11 @@ may publish different ranges. The four dev-edge conjuncts reported in round 12 w
 applied, and the check that passed ran on the unchanged block; they are added now. The WolframScript zero-group check
 runs the second step, both ways of `preserveMajorZero` and mixed baselines; the source check compares with a replay,
 negative cases included; the never-stable check adds the first-window case of #156.
+
+## 2026-12-19: Runtimes bound by protocol version
+
+Section 28.3's requirement that a node without runtimes refuse a frame naming one bound no earlier binary, which
+decodes such a frame and runs it on its host. The engine now ties runtimes to coordination protocol 5, the first whose
+readers run them and which every earlier reader refuses before any effect: a frame that names an image or a build
+definition is bound only under a bootstrap of protocol 5 or later, and an assignment offered under an earlier protocol
+refuses it and releases its slot. Section 28.3 and vector 57 state that rule.

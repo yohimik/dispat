@@ -10878,11 +10878,15 @@ definition's business, outside the frame's identity, like any other input a trus
 of a frame's identity: two frames with equal commands and different runtimes are different frames. A frame that names no
 runtime keeps the earlier form and runs on the host; it is the same frame as one that names the host, so naming the host
 changes no identity. A node that does not implement runtimes MUST refuse a frame that names one other than the host,
-before running anything, rather than run its commands on the host. [PROTOCOL NUMBER PENDING: the choreography protocol
-version from which a frame's runtime is bound, so that an older node refuses it by version, is to be stated here once
-the engine gate lands.] Annotated tag objects travel by exact OID, not by reconstructing them from peeled commits. No
-resolved secret belongs in the envelope. The planner MUST read an immutable materialization of those source/config bytes
-and exact ref map. A before/after sample of mutable live files alone does not prove that one coherent state was read: an
+before running anything, rather than run its commands on the host. Runtimes are bound by protocol version: coordination
+protocol 5 is the first whose readers run a frame's runtime, and a reader of an earlier version, which would run the
+frame on its host, refuses a protocol 5 bootstrap before any effect. A frame that names a container image or a build
+definition is bound into a run, on the first node and on an interpreting node alike, only where the run's signed
+bootstrap names protocol 5 or later; an assignment offered under an earlier assignment protocol refuses such a frame
+before any effect and releases the slot it held. A frame whose runtimes are all the host, named or not, is bound under
+any protocol. Annotated tag objects travel by exact OID, not by reconstructing them from peeled commits. No resolved
+secret belongs in the envelope. The planner MUST read an immutable materialization of those source/config bytes and
+exact ref map. A before/after sample of mutable live files alone does not prove that one coherent state was read: an
 input can change and revert between samples, or one pass can observe a mixed intermediate state. An alternative
 stable-read protocol needs an explicit exclusion or fence that detects every relevant concurrent mutation. If the actual
 planning input cannot be established, preflight refuses or replans from a new immutable capture. A late snapshot MUST
@@ -11949,8 +11953,10 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     implement the rule refuses such a run before any effect, under `execution-configuration`.
 57. A frame whose runtime names a container image by a mutable tag alone, or that combines a build definition with
     another command: the node refuses it before running anything, under `execution-configuration`. A node that does not
-    implement runtimes refuses a frame that names one the same way. The orchestrator resolves a configured tag to a
-    digest once, and every node of the run runs that digest.
+    implement runtimes refuses a frame that names one the same way: a run whose frames name an image or a build
+    definition is bound only under bootstrap protocol 5 or later, which an earlier reader refuses before any effect, and
+    an assignment offered under an earlier protocol refuses the frame and releases its slot. The orchestrator resolves a
+    configured tag to a digest once, and every node of the run runs that digest.
 58. Where the implementation offers external executors (§28.11): a task whose inputs are not all in the one committed
     tree it would be offered, a dirty tree, configured environment, inherited outputs, forwarded arguments or another
     repository among them, or whose runtime is the host or a build definition, fails before any offer. A result
