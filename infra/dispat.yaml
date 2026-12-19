@@ -22,9 +22,7 @@ scripts:
   # Swept by `dispat run vet` like every module: format and validity as a
   # build of the Dockerfile beside this file, credential-free by
   # construction, so the sweep needs Docker and nothing else.
-  vet: >-
-    docker buildx build --file Dockerfile --target validate
-    $(sh ../scripts/buildx-cache.sh infra-validate) --output type=cacheonly .
+  vet: dispat:build
   # Rebuild the state from the cloud, then save the exact plan the publish
   # stage will apply. Read-only toward the infrastructure, so it runs both
   # as the release's build stage and locally for inspection.
@@ -69,3 +67,15 @@ scripts:
 flow:
   build: tf-plan
   publish: tf-apply
+runtimes:
+  scripts:
+    vet:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: .
+        dockerfile: Dockerfile
+        target: validate
+        args:
+          TEST_COMMIT: $TEST_COMMIT
+        cacheFrom: ["type=gha,scope=infra-validate"]
+        cacheTo: ["type=gha,scope=infra-validate,mode=max"]

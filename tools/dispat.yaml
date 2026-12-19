@@ -1,30 +1,66 @@
 # Repository tooling is tested and vetted but is never released.
 versioning: none
 scripts:
-  vet: >-
-    docker buildx build --file ../Dockerfile.gotest --target vet-tools
-    $(sh ../scripts/buildx-cache.sh vet-tools) --output type=cacheonly ..
-  build: >-
-    docker buildx build --file ../Dockerfile.gotest --target vet-tools
-    $(sh ../scripts/buildx-cache.sh vet-tools) --output type=cacheonly ..
-  test:unit: >-
-    docker buildx build --file ../Dockerfile.gotest --target export-tools
-    $(sh ../scripts/buildx-cache.sh gotest-tools)
-    --output type=local,dest=../coverage ..
-  test:race: >-
-    docker buildx build --file ../Dockerfile.gotest --target export-tools-race
-    $(sh ../scripts/buildx-cache.sh gotest-tools-race)
-    --output type=local,dest=../coverage ..
+  vet: dispat:build
+  build: dispat:build
+  test:unit: dispat:build
+  test:race: dispat:build
   tests:
     - dispat exec test:unit --for pkg:tools
     - dispat exec test:race --for pkg:tools
-
   # The two document gates the lint job runs, as a build like every other gate.
   # They live here because the programs behind them are this package's:
   # `testreport testplan` checks the integration test plan and the
   # release-candidate requirement matrix against the tree and enforces the RC
   # thresholds, and `namingcheck` checks exported declarations against the
   # naming rules in CONTRIBUTING.md.
-  repo-checks: >-
-    docker buildx build --file ../Dockerfile.gotest --target repo-checks
-    $(sh ../scripts/buildx-cache.sh repo-checks) --output type=cacheonly ..
+  repo-checks: dispat:build
+runtimes:
+  scripts:
+    vet:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ..
+        dockerfile: ../Dockerfile.gotest
+        target: vet-tools
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=vet-tools"]
+        cacheTo: ["type=gha,scope=vet-tools,mode=max"]
+    build:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ..
+        dockerfile: ../Dockerfile.gotest
+        target: vet-tools
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=vet-tools"]
+        cacheTo: ["type=gha,scope=vet-tools,mode=max"]
+    test:unit:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ..
+        dockerfile: ../Dockerfile.gotest
+        target: export-tools
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gotest-tools"]
+        cacheTo: ["type=gha,scope=gotest-tools,mode=max"]
+        output: {type: local, destination: ../coverage}
+    test:race:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ..
+        dockerfile: ../Dockerfile.gotest
+        target: export-tools-race
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gotest-tools-race"]
+        cacheTo: ["type=gha,scope=gotest-tools-race,mode=max"]
+        output: {type: local, destination: ../coverage}
+    repo-checks:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ..
+        dockerfile: ../Dockerfile.gotest
+        target: repo-checks
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=repo-checks"]
+        cacheTo: ["type=gha,scope=repo-checks,mode=max"]

@@ -8,12 +8,21 @@ scripts:
   # private members contribute importer records. The lockfile stage starts
   # before a frozen dependency install so an auto-versioned manifest can be
   # reconciled during release.
-  pnpm-install: |
-    set -eu
-    ROOT=$(git rev-parse --show-toplevel)
-    docker buildx build --file "$ROOT/packages/Dockerfile" --target lockfile-export \
-      $(sh "$ROOT/scripts/buildx-cache.sh" packages-lockfile) \
-      --output "type=local,dest=$ROOT" "$ROOT"
+  pnpm-install: dispat exec lockfile-export --for cwd --fallback
+  lockfile-export: dispat:build
 # Every package of this space is gated from its own Dockerfile, and each names
 # its own buildx cache, so the gate is the package's rather than the space's:
 # both members declare a `tests` of their own and neither inherits one here.
+runtimes:
+  scripts:
+    lockfile-export:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../Dockerfile
+        target: lockfile-export
+        args:
+          TEST_COMMIT: $TEST_COMMIT
+        cacheFrom: ["type=gha,scope=packages-lockfile"]
+        cacheTo: ["type=gha,scope=packages-lockfile,mode=max"]
+        output: {type: local, destination: ../..}

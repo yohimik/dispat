@@ -1,11 +1,20 @@
 versioning: independent
 tagFormat: contracts/sonic/v{version}
-
+# Keep record-writing commands on the host. Compiler and test commands use
+# the same Linux Node toolchain locally and in CI.
+runtime:
+  type: docker
+  image: node:24-bookworm@sha256:4263982f73a031278ff65ad6b3ddcc9d1c636d841d09cc827b291030995dec3b
+runtimes:
+  stages:
+    publish: {type: os}
+  scripts:
+    changelog: {type: os}
+    commit: {type: os}
 autoVersion:
   enabled: true
   manifests: root
   syncLock: [npm-lock]
-
 scripts:
   npm-lock: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
   build:
@@ -25,7 +34,6 @@ scripts:
   format:
     - npm ci --ignore-scripts --no-audit --no-fund
     - npm run format
-
 # This package releases source records; deployment belongs to its caller.
 flow:
   build: build

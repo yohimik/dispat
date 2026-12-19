@@ -5,16 +5,12 @@ dependencies:
   - provider: dispat
     keep: true
 scripts:
-  tests: >-
-    docker buildx build --file Dockerfile --target typecheck
-    $(sh ../../scripts/buildx-cache.sh cli-npm) --output type=cacheonly ../..
+  tests: dispat:build
   test:checks: dispat exec tests --for pkg:cli
   release-metadata: node build/scripts/package-release.js
   # Ordinary CI compiles and exercises fixture packaging inside Docker. It
   # must not require host Node tools or an unpublished provider release.
-  build: >-
-    docker buildx build --file Dockerfile --target typecheck
-    $(sh ../../scripts/buildx-cache.sh cli-npm) --output type=cacheonly ../..
+  build: dispat:build
   # The release build packs the tarball and exports its path as TARBALL
   # (with INTEGRITY, PACKED_NAME and PACKED_VERSION); the test stage
   # smoke-installs exactly that tarball, and publish uploads it.
@@ -55,3 +51,23 @@ github:
     - line: ["---", ""]
     - line:
         - "[npm package](https://www.npmjs.com/package/@dispat/bin/v/${DISPAT_NEW_VERSION})"
+runtimes:
+  scripts:
+    tests:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: Dockerfile
+        target: typecheck
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=cli-npm"]
+        cacheTo: ["type=gha,scope=cli-npm,mode=max"]
+    build:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: Dockerfile
+        target: typecheck
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=cli-npm"]
+        cacheTo: ["type=gha,scope=cli-npm,mode=max"]

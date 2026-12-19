@@ -16,15 +16,15 @@ execution:
     - name: build-b
     - name: build-arm
   timeouts:
-    preflight: 60
-    task: 3600
-    cancel: 60
+    preflight: 60s
+    task: 1h
+    cancel: 60s
   transfer:
     maxFiles: 20000
-    maxBytes: 2147483648
-    maxManifestBytes: 8388608
-    maxPackBytes: 4294967296
-    timeout: 1800
+    maxBytes: 2GiB
+    maxManifestBytes: 8MiB
+    maxPackBytes: 4GiB
+    timeout: 30m
 
 scripts:
   install: "npm ci"

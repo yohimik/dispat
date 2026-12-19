@@ -52,6 +52,8 @@ scripts:
     sh ../../scripts/verify-go-sums.sh go.mod go.sum "$phase"
   # The release build: the binaries, exported into dist/. DIST_DIR is
   # exported for the test stage, which checks exactly this folder.
+  export-binaries: dispat:build
+  test-binaries: dispat:build
   release-build:
     - dispat exec link --for pkg:dispat
     # DISPAT_EXPORT_BASE is where the export is about to land, which is
@@ -62,15 +64,9 @@ scripts:
     # The token rides in as a build secret, and only when there is one:
     # the tiny-toolchain stage installs the TinyGo fork through Aqua,
     # bootstrapped by dispat; its API requests meet the
-    # unauthenticated rate limit on a runner sharing its IP. The
-    # ${VAR:+...} form passes no flag at all outside CI, where an empty
-    # env=GITHUB_TOKEN would fail the build for want of a variable.
-    - >-
-      docker buildx build --file Dockerfile --target export
-      --build-arg DISPAT_VERSION="$DISPAT_NEW_VERSION"
-      --build-arg DISPAT_EXPORT_BASE="$PWD/dist"
-      ${GITHUB_TOKEN:+--secret id=GITHUB_TOKEN,env=GITHUB_TOKEN}
-      --output "type=local,dest=$PWD/dist" ../..
+    # unauthenticated rate limit on a runner sharing its IP.
+    # An empty token is omitted from the builder's secret list.
+    - DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_EXPORT_BASE="$PWD/dist" dispat exec export-binaries --for pkg:dispat
     # Already this stage's outputs, in $DISPAT_OUTPUT's own format. A
     # nested `dispat exec`, which is how the CI build gate below runs this
     # script, has no output file, and /dev/null takes the lines nobody reads.
@@ -91,12 +87,7 @@ scripts:
   # the CI build gate below, checks dist/ in this folder.
   smoke:
     - dispat exec link --for pkg:dispat
-    - >-
-      docker buildx build --file Dockerfile --target test
-      --build-arg DISPAT_VERSION="$DISPAT_NEW_VERSION"
-      --build-context dist="${DISPAT_OUTPUT_DIST_DIR:-$PWD/dist}"
-      ${GITHUB_TOKEN:+--secret id=GITHUB_TOKEN,env=GITHUB_TOKEN}
-      --output type=cacheonly ../..
+    - DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_OUTPUT_DIST_DIR="${DISPAT_OUTPUT_DIST_DIR:-$PWD/dist}" dispat exec test-binaries --for pkg:dispat
     - dispat exec unlink --for pkg:dispat
     - dispat exec verify-unlinked --for pkg:dispat
   # The CI build gate `dispat run build` executes: the release build and
@@ -110,15 +101,9 @@ scripts:
   # each run leaves its machine-readable log beside its profile and the job
   # needs Docker and nothing else. The exports land the profiles and logs in
   # coverage/, exactly where the host runs always put them.
-  test:unit: >-
-    docker buildx build --file ../../Dockerfile.gotest --target export-dispat
-    $(sh ../../scripts/buildx-cache.sh gotest-dispat)
-    --output type=local,dest=../../coverage ../..
+  test:unit: dispat:build
   tests:unit: dispat exec test:unit --for pkg:dispat
-  test:race: >-
-    docker buildx build --file ../../Dockerfile.gotest --target export-dispat-race
-    $(sh ../../scripts/buildx-cache.sh gotest-dispat-race)
-    --output type=local,dest=../../coverage ../..
+  test:race: dispat:build
   # The black-box suite of exactly this checkout's dispat, so it belongs to
   # this package rather than to a space of its own. Inside the target,
   # DISPAT_COVERDIR makes the harness build dispat with -cover and point
@@ -126,10 +111,7 @@ scripts:
   # much of the app and cli packages get; the covdata is condensed to
   # integration.out before export. The legacy combined export runs both
   # normal and race passes, with separate logs for the report.
-  tests:integration: >-
-    docker buildx build --file ../../Dockerfile.gotest --target export-integration
-    $(sh ../../scripts/buildx-cache.sh gotest-integration)
-    --output type=local,dest=../../coverage ../..
+  tests:integration: dispat:build
   tests:
     - dispat exec test:unit --for pkg:dispat
     - dispat exec test:race --for pkg:dispat
@@ -138,11 +120,7 @@ scripts:
   # it, resolving the pkg/* tags the earlier legs of this run pushed, with no
   # workspace and no link bracket. The bracketed binary build proves the
   # checkout; this proves the published module a `go install` consumer gets.
-  tests:release: >-
-    docker buildx build --file ../../Dockerfile.gotest --target release-test
-    --build-arg MODULE=services/dispat
-    $(sh ../../scripts/buildx-cache.sh release-dispat)
-    --output type=cacheonly ../..
+  tests:release: MODULE=services/dispat dispat exec release-test --for cwd --fallback
   # What the release did, as step outputs for the job that verifies the
   # composite action afterwards. It is the postPublish hook, which runs only
   # after this package's own publish succeeded, so the hook firing is the whole
@@ -167,7 +145,6 @@ flow:
   test: smoke
   postPublish: released
   onFail: unlink
-
 # Package-specific release footer. A nearer footer replaces the shared list,
 # so repeat the common separator before the CLI installation instructions.
 github:
@@ -192,3 +169,56 @@ github:
         - "```"
         - ""
         - "[Documentation](https://dispat.dev/) · [dispat in CI](https://dispat.dev/reference/ci/) · [Container images](https://hub.docker.com/u/yohimik)"
+runtimes:
+  scripts:
+    export-binaries:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: Dockerfile
+        target: export
+        args:
+          DISPAT_VERSION: $DISPAT_VERSION
+          DISPAT_EXPORT_BASE: $DISPAT_EXPORT_BASE
+        output: {type: local, destination: dist}
+        secrets: {GITHUB_TOKEN: GITHUB_TOKEN}
+    test-binaries:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: Dockerfile
+        target: test
+        args:
+          DISPAT_VERSION: $DISPAT_VERSION
+        secrets: {GITHUB_TOKEN: GITHUB_TOKEN}
+        contexts: {dist: $DISPAT_OUTPUT_DIST_DIR}
+    test:unit:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: export-dispat
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gotest-dispat"]
+        cacheTo: ["type=gha,scope=gotest-dispat,mode=max"]
+        output: {type: local, destination: ../../coverage}
+    test:race:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: export-dispat-race
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gotest-dispat-race"]
+        cacheTo: ["type=gha,scope=gotest-dispat-race,mode=max"]
+        output: {type: local, destination: ../../coverage}
+    tests:integration:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: export-integration
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gotest-integration"]
+        cacheTo: ["type=gha,scope=gotest-integration,mode=max"]
+        output: {type: local, destination: ../../coverage}

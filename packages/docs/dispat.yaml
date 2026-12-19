@@ -46,9 +46,7 @@ scripts:
   # The CI gate: the site's own Dockerfile, type-checked and no further, under
   # a buildx cache key of its own. The cli package runs the same shape from
   # its own Dockerfile under its own key, which is why neither is the space's.
-  tests: >-
-    docker buildx build --file Dockerfile --target typecheck
-    $(sh ../../scripts/buildx-cache.sh docs) --output type=cacheonly ../..
+  tests: dispat:build
   test:checks: dispat exec tests --for pkg:docs
   # Read binary sizes from GitHub metadata for the exact CLI release.
   # The site plugin validates its schema and complete asset set, then archives
@@ -155,7 +153,6 @@ scripts:
     echo "REPORT_BENCHMARKS=$(tr '\n' ' ' < data/benchmarked.txt)" >> "$DISPAT_OUTPUT"
     echo "REPORT_COMMIT=$commit" >> "$DISPAT_OUTPUT"
     echo "measured $(wc -l < data/benchmarked.txt) modules into data/report.json"
-
   # The release experiments, against the image this run has just published.
   #
   # A stage rather than a workflow job, for the same reason the report is one:
@@ -186,7 +183,6 @@ scripts:
     } >> "$DISPAT_OUTPUT"
     echo "recorded $cells cells against yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
     exit "$rc"
-
   # The build experiments: the workload in env above, built by every tool and
   # mode on this runner, against the same published image as the release
   # experiments. The cells land beside the release experiments' records,
@@ -208,7 +204,6 @@ scripts:
     echo "REPORT_BUILD_EXPERIMENTS=$cells" >> "$DISPAT_OUTPUT"
     echo "recorded $(printf '%s' "$cells" | wc -w | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD build cells"
     exit "$rc"
-
   # The release announcement, posted by this package because every link in it
   # leads into the site: the announce stage runs after deploy-docs, so the
   # pages a post points at are live before anybody reads the post, and a site
@@ -280,7 +275,6 @@ scripts:
       echo "announce: the card did not render, so Instagram gets nothing" >&2; failed=1
     fi
     exit "$failed"
-
   # The site, and the version snapshot that goes in it, from one build.
   #
   # `docs` and `dispat` share the major and minor of the `cli` version
@@ -336,17 +330,12 @@ scripts:
     fi
     set -- ${DISPAT_OUTPUT_REPORT_EXPERIMENTS:-} ${DISPAT_OUTPUT_REPORT_BUILD_EXPERIMENTS:-}
     DOCS_EXPERIMENTS="$*"
-    docker buildx build --file Dockerfile --target export \
-      --build-arg DOCS_VERSION="$DOCS_VERSION" \
-      --build-arg DOCS_REQUIRE_REPORT="$DOCS_REQUIRE_REPORT" \
-      --build-arg DOCS_REPORT_COMMIT="${GITHUB_SHA:-$(git rev-parse HEAD)}" \
-      --build-arg DOCS_MODULE_VERSIONS="$DOCS_MODULE_VERSIONS" \
-      --build-arg DOCS_BENCH_PACKAGES="${DISPAT_OUTPUT_REPORT_BENCHMARKS:-}" \
-      --build-arg DOCS_EXPERIMENTS="$DOCS_EXPERIMENTS" \
-      --build-arg DOCS_BINARY_SIZES_VERSION="$DOCS_BINARY_SIZES_VERSION" \
-      --build-arg DOCS_BINARY_SIZES_ARCHIVE="$DOCS_BINARY_SIZES_ARCHIVE" \
-      $(sh ../../scripts/buildx-cache.sh docs) \
-      --output "type=local,dest=$PWD" ../..
+    DOCS_REPORT_COMMIT=${GITHUB_SHA:-$(git rev-parse HEAD)}
+    DOCS_BENCH_PACKAGES=${DISPAT_OUTPUT_REPORT_BENCHMARKS:-}
+    export DOCS_VERSION DOCS_REQUIRE_REPORT DOCS_REPORT_COMMIT DOCS_MODULE_VERSIONS
+    export DOCS_BENCH_PACKAGES DOCS_EXPERIMENTS DOCS_BINARY_SIZES_VERSION DOCS_BINARY_SIZES_ARCHIVE
+    dispat exec docs-export --for pkg:docs
+  docs-export: dispat:build
 # No record steps: the docs package's changelog, tag and GitHub release are
 # the finalize phase's. The site deploy is the publish; the records follow at
 # the end of the run.
@@ -361,17 +350,48 @@ scripts:
 # first because they fail faster and a failed one ends the docs leg before an
 # hour of builds.
 flow:
-  download: { script: binary-sizes, before: build, parallel: [experiment, measure, report], label: "Binary sizes" }
-  experiment: { script: experiments, before: measure, label: "Release experiments" }
-  measure: { script: build-experiments, before: report, label: "Build experiments" }
-  report: { script: test-report, before: build, label: "Test report" }
+  download: {script: binary-sizes, before: build, parallel: [experiment, measure, report], label: "Binary sizes"}
+  experiment: {script: experiments, before: measure, label: "Release experiments"}
+  measure: {script: build-experiments, before: report, label: "Build experiments"}
+  report: {script: test-report, before: build, label: "Test report"}
   build: build
   publish: deploy-docs
   announce: announce
-
 # The docs release points at the site deployed by this package.
 github:
   footer:
     - line: ["---", ""]
     - line:
         - "[The documentation site](https://dispat.dev/) this release deploys."
+runtimes:
+  scripts:
+    # The report step selects a CI builder and writes two host outputs.
+    test-report: {type: os}
+    docs-export:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: Dockerfile
+        target: export
+        args:
+          DOCS_VERSION: $DOCS_VERSION
+          DOCS_REQUIRE_REPORT: $DOCS_REQUIRE_REPORT
+          DOCS_REPORT_COMMIT: $DOCS_REPORT_COMMIT
+          DOCS_MODULE_VERSIONS: $DOCS_MODULE_VERSIONS
+          DOCS_BENCH_PACKAGES: $DOCS_BENCH_PACKAGES
+          DOCS_EXPERIMENTS: $DOCS_EXPERIMENTS
+          DOCS_BINARY_SIZES_VERSION: $DOCS_BINARY_SIZES_VERSION
+          DOCS_BINARY_SIZES_ARCHIVE: $DOCS_BINARY_SIZES_ARCHIVE
+          TEST_COMMIT: $TEST_COMMIT
+        cacheFrom: ["type=gha,scope=docs"]
+        cacheTo: ["type=gha,scope=docs,mode=max"]
+        output: {type: local, destination: .}
+    tests:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: Dockerfile
+        target: typecheck
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=docs"]
+        cacheTo: ["type=gha,scope=docs,mode=max"]

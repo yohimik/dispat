@@ -15,27 +15,15 @@ scripts:
   # The lint gate sweeps one name across the monorepo (`dispat run vet --since
   # all`), so each Go space defines what vetting means for its modules and the
   # workflow never has to enumerate them.
-  vet: >-
-    docker buildx build --file ../../Dockerfile.gotest --target vet-$DISPAT_PACKAGE
-    $(sh ../../scripts/buildx-cache.sh vet-$DISPAT_PACKAGE)
-    --output type=cacheonly ../..
-  build: >-
-    docker buildx build --file ../../Dockerfile.gotest --target vet-$DISPAT_PACKAGE
-    $(sh ../../scripts/buildx-cache.sh vet-$DISPAT_PACKAGE)
-    --output type=cacheonly ../..
+  vet: dispat:build
+  build: dispat:build
   # Through `testreport test` (inside the target) so the run leaves a
   # machine-readable log beside its coverage profile: the documentation site's
   # coverage and test-results pages are built from the pair, rather than from
   # numbers typed by hand. The export lands the profile and the log in
   # coverage/, exactly where the host run always put them.
-  test:unit: >-
-    docker buildx build --file ../../Dockerfile.gotest --target export-$DISPAT_PACKAGE
-    $(sh ../../scripts/buildx-cache.sh gotest-$DISPAT_PACKAGE)
-    --output type=local,dest=../../coverage ../..
-  test:race: >-
-    docker buildx build --file ../../Dockerfile.gotest --target export-$DISPAT_PACKAGE-race
-    $(sh ../../scripts/buildx-cache.sh gotest-$DISPAT_PACKAGE-race)
-    --output type=local,dest=../../coverage ../..
+  test:unit: dispat:build
+  test:race: dispat:build
   tests:
     - dispat exec test:unit --for cwd --fallback
     - dispat exec test:race --for cwd --fallback
@@ -43,11 +31,7 @@ scripts:
   # tidied it, resolving its providers from the tags this run just pushed,
   # with no workspace — exactly what `go get` will serve to a consumer. The
   # working-tree suite cannot prove that; this is the one gate that can.
-  tests:release: >-
-    docker buildx build --file ../../Dockerfile.gotest --target release-test
-    --build-arg MODULE=pkg/$DISPAT_PACKAGE
-    $(sh ../../scripts/buildx-cache.sh release-$DISPAT_PACKAGE)
-    --output type=cacheonly ../..
+  tests:release: MODULE=pkg/$DISPAT_PACKAGE dispat exec release-test --for cwd --fallback
 # Publishing a Go library IS the record: the changelog written, the folder
 # committed (its go.mod already rewritten to the released providers by
 # autoVersion), the tag created at that commit and pushed — which is what the
@@ -63,11 +47,50 @@ scripts:
 # the earliest moment the rewritten pins are real tags.
 flow:
   publish: [changelog, commit]
-  beforeBuild: [tests:release]
-
+  beforeBuild: ['tests:release']
 # All Go-library release pages end with the package's API documentation.
 github:
   footer:
     - line: ["---", ""]
     - line:
         - "[pkg.go.dev](https://pkg.go.dev/github.com/yohimik/dispat/pkg/${DISPAT_PACKAGE}@v${DISPAT_NEW_VERSION}) · [Documentation](https://dispat.dev/)"
+runtimes:
+  scripts:
+    vet:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: vet-$DISPAT_PACKAGE
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=vet-$DISPAT_PACKAGE"]
+        cacheTo: ["type=gha,scope=vet-$DISPAT_PACKAGE,mode=max"]
+    build:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: vet-$DISPAT_PACKAGE
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=vet-$DISPAT_PACKAGE"]
+        cacheTo: ["type=gha,scope=vet-$DISPAT_PACKAGE,mode=max"]
+    test:unit:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: export-$DISPAT_PACKAGE
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gotest-$DISPAT_PACKAGE"]
+        cacheTo: ["type=gha,scope=gotest-$DISPAT_PACKAGE,mode=max"]
+        output: {type: local, destination: ../../coverage}
+    test:race:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: export-$DISPAT_PACKAGE-race
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gotest-$DISPAT_PACKAGE-race"]
+        cacheTo: ["type=gha,scope=gotest-$DISPAT_PACKAGE-race,mode=max"]
+        output: {type: local, destination: ../../coverage}

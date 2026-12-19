@@ -2,17 +2,104 @@
 # let dispat discover each space and standalone package. Spaces and packages
 # carry their behavior in their own dispat.yaml files — see
 # https://dispat.dev/examples/layout/.
+# The host orchestrates Git and publication. Buildx tasks run through their
+# own pinned builder without exposing the Docker socket to their scripts.
+runtime: {type: os}
+runtimes:
+  scripts:
+    tidy-export:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: tidy-export
+        args:
+          MODULE: $MODULE
+          TEST_COMMIT: $TEST_COMMIT
+        cacheFrom: ["type=gha,scope=tidy-$DISPAT_PACKAGE"]
+        cacheTo: ["type=gha,scope=tidy-$DISPAT_PACKAGE,mode=max"]
+        output: {type: local, destination: .}
+    release-test:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: release-test
+        args:
+          MODULE: $MODULE
+          TEST_COMMIT: $TEST_COMMIT
+        cacheFrom: ["type=gha,scope=release-$DISPAT_PACKAGE"]
+        cacheTo: ["type=gha,scope=release-$DISPAT_PACKAGE,mode=max"]
+    gofmt-check:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.gotest
+        target: gofmt
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=gofmt"]
+        cacheTo: ["type=gha,scope=gofmt,mode=max"]
+    shellcheck:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.gotest
+        target: shellcheck
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=shellcheck"]
+        cacheTo: ["type=gha,scope=shellcheck,mode=max"]
+    tinygo-spike:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.tinygo
+        target: tinygo-spike-export
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=tinygo-spike"]
+        cacheTo: ["type=gha,scope=tinygo-spike,mode=max"]
+        output: {type: local, destination: coverage/tinygo-spike}
+    test-report:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.gotest
+        target: report-export
+        args: {TEST_COMMIT: $TEST_COMMIT, COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=report"]
+        cacheTo: ["type=gha,scope=report,mode=max"]
+        output: {type: local, destination: packages/docs/data}
+    export-badge:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.gotest
+        target: badge-export
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=badge"]
+        cacheTo: ["type=gha,scope=badge,mode=max"]
+        output: {type: local, destination: coverage}
+    collect-fragment:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.gotest
+        target: test-fragment-export
+        args: {TEST_COMMIT: $TEST_COMMIT, TEST_LANE: $DISPAT_TEST_LANE, TEST_REQUIRE_ALL: $DISPAT_TEST_REQUIRE_ALL}
+        cacheFrom: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE"]
+        cacheTo: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE,mode=max"]
+        output: {type: local, destination: coverage-fragment}
+    test-fragment-merge:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.gotest
+        target: test-fragments-export
+        args: {TEST_COMMIT: $TEST_COMMIT, TEST_REQUIRE_ALL: $DISPAT_TEST_REQUIRE_ALL}
+        cacheFrom: ["type=gha,scope=test-fragments"]
+        cacheTo: ["type=gha,scope=test-fragments,mode=max"]
+        output: {type: local, destination: coverage}
 scripts:
   # Go lock sync is shared by both Go spaces. It runs as a build of the shared
   # Dockerfile and exports the regenerated files over the working tree.
   go-mod-tidy: |
     set -eu
-    ROOT=$(git rev-parse --show-toplevel)
-    MODULE=$(git rev-parse --show-prefix); MODULE=${MODULE%/}
-    docker buildx build --file "$ROOT/Dockerfile.gotest" --target tidy-export \
-      --build-arg MODULE="$MODULE" \
-      $(sh "$ROOT/scripts/buildx-cache.sh" "tidy-$DISPAT_PACKAGE") \
-      --output type=local,dest=. "$ROOT"
+    MODULE=$(git rev-parse --show-prefix)
+    MODULE=${MODULE%/} dispat exec tidy-export --for cwd --fallback
+  tidy-export: dispat:build
+  release-test: dispat:build
   # The two record steps more than one space writes mid-run: the pkg and
   # services spaces and both specification packages name them in flow.publish.
   # The third, `dispat github`, has one caller and lives with it, in
@@ -21,42 +108,46 @@ scripts:
   # stop the publication; github runs after the tag and keeps the default.
   changelog: dispat changelog --ignore-errors=false
   commit: dispat commit --tag --push
-
   # The format sweep the lint job runs, as a build like every other gate.
-  gofmt-check: >-
-    docker buildx build --file Dockerfile.gotest --target gofmt
-    $(sh scripts/buildx-cache.sh gofmt) --output type=cacheonly .
-
+  gofmt-check: dispat:build
   # The shell sweep beside it: every script this repository runs outside a Go
   # program, checked by shellcheck in a stage of its own. The stage is
   # self-contained (alpine, shellcheck, python3) rather than a layer on the Go
   # image, because nothing it checks needs a toolchain and a lint gate should
   # not wait on one.
-  shellcheck: >-
-    docker buildx build --file Dockerfile.gotest --target shellcheck
-    $(sh scripts/buildx-cache.sh shellcheck) --output type=cacheonly .
-
+  shellcheck: dispat:build
   # What the override ladder actually resolves to, asserted rather than
   # assumed. A script named by a release stage is looked up from one package,
   # so a name that moved a level would surface at release time rather than
   # here, and a package that stopped overriding an inherited gate would run
   # the wrong one quietly.
   #
-  # The assertions read this configuration through dispat itself: a copy of
-  # this file with `shell` replaced by /bin/echo, so every `dispat exec` below
-  # prints the command it resolved instead of running it. `shell` is
-  # repository-wide, which is why the override is a whole file rather than a
-  # flag. The copy lives at the repository root because --config is resolved
-  # against --root, and it is removed however the check ends.
+  # Replace the shell and the Docker client with recorders. This checks
+  # inherited script bodies and effective Buildx targets without running a
+  # build, contacting the registry or requiring a Docker daemon.
   config-check: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
     check=dispat.resolution-check-$$.yaml
-    trap 'rm -f "$ROOT/$check"' EXIT INT TERM
+    recorder=$(mktemp -d)
+    trap 'rm -f "$ROOT/$check" "$recorder/docker"; rmdir "$recorder"' EXIT INT TERM
     { cat "$ROOT/dispat.yaml"; echo; echo 'shell: ["/bin/echo"]'; } > "$ROOT/$check"
-    resolve() { dispat --root "$ROOT" --config "$check" exec "$1" --for "pkg:$2" --fallback; }
+    cat > "$recorder/docker" <<'DOCKER'
+    #!/bin/sh
+    case "$1 $2" in
+      "version --format"|"buildx create"|"buildx rm") exit 0 ;;
+      "buildx build") printf '%s\n' "$*" ;;
+      *) exit 1 ;;
+    esac
+    DOCKER
+    chmod 700 "$recorder/docker"
+    resolve() {
+      PATH="$recorder:$PATH" GITHUB_ACTIONS=true DISPAT_PACKAGE="$2" \
+        dispat --root "$ROOT" --config "$check" exec "$1" --for "pkg:$2" --in "pkg:$2" --fallback
+    }
     holds() { # holds <script> <package> <expected text>
-      case "$(resolve "$1" "$2")" in
+      command=$(resolve "$1" "$2") || exit 1
+      case "$command" in
         *"$3"*) echo "ok: $2 resolves $1 to the command holding \"$3\"" ;;
         *) echo "$2 resolves $1 to something else than \"$3\"" >&2; exit 1 ;;
       esac
@@ -81,17 +172,18 @@ scripts:
       esac
     }
     # A package gate that overrides its space's, and the space gate beside it.
-    holds tests cli cli-npm
-    holds tests docs 'buildx-cache.sh docs'
-    holds test:unit ccme 'export-$DISPAT_PACKAGE'
-    holds test:race ccme 'export-$DISPAT_PACKAGE-race'
-    holds test:unit dispat export-dispat
-    holds test:race dispat export-dispat-race
-    holds test:unit tools export-tools
-    holds test:race tools export-tools-race
-    holds test:integration integration export-integration-normal
-    holds test:race integration export-integration-race
+    holds tests cli 'scope=cli-npm'
+    holds tests docs 'scope=docs'
+    holds test:unit ccme 'target export-ccme '
+    holds test:race ccme 'target export-ccme-race '
+    holds test:unit dispat 'target export-dispat '
+    holds test:race dispat 'target export-dispat-race '
+    holds test:unit tools 'target export-tools '
+    holds test:race tools 'target export-tools-race '
+    holds test:integration integration 'target export-integration-normal '
+    holds test:race integration 'target export-integration-race '
     holds test:checks docs '--for pkg:docs'
+    holds test-report docs measured-export
     holds test:checks cli '--for pkg:cli'
     holds test:checks dispat-alpine '--for cwd --fallback'
     absent test:integration ccme
@@ -108,7 +200,6 @@ scripts:
     group dispat-debian cli
     group dispat-alpine cli
     group dispat-dind cli
-
   # The TinyGo spike, as a build like every other gate. Its targets never
   # abort: the logs are what it produces, so the export lands them in
   # coverage/tinygo-spike/ whatever they say, and the verdict is read from the
@@ -123,17 +214,13 @@ scripts:
   # TLS.
   # See the header of Dockerfile.tinygo for what the spike found and what the
   # fork changes; the answer is still read from the logs.
-  tinygo-spike: >-
-    docker buildx build --file Dockerfile.tinygo --target tinygo-spike-export
-    $(sh scripts/buildx-cache.sh tinygo-spike)
-    --output type=local,dest=coverage/tinygo-spike .
-
+  tinygo-spike: dispat:build
   # The gcloud+terraform image the deployment stages `docker run`: the one
   # image a release materialises (see infra/tools.Dockerfile for why those
   # stages cannot be build targets). Layer-cached, so the second caller in a
   # run pays nothing. The callers are package scripts, so `dispat exec` runs
   # this in their folders; the repository root is read from git rather than
-  # assumed, exactly as go-mod-tidy does.
+  # assumed.
   tools-image: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
@@ -141,7 +228,6 @@ scripts:
       --file "$ROOT/infra/tools.Dockerfile" \
       $(sh "$ROOT/scripts/buildx-cache.sh" release-tools) \
       "$ROOT/infra"
-
   # The release workflow's own stages, as dispat scripts rather than workflow
   # bash, so the release logic lives here and the workflow stays plumbing.
   # Only a `--since all` suite run leaves the complete profile set the badge
@@ -149,35 +235,23 @@ scripts:
   # Both are builds of Dockerfile.gotest over the profiles in coverage/; the
   # badge target writes its summary table to coverage/summary.md because a
   # build cannot reach $GITHUB_STEP_SUMMARY, so the append happens here.
+  export-badge: dispat:build
   coverage-badge:
-    - >-
-      docker buildx build --file Dockerfile.gotest --target badge-export
-      $(sh scripts/buildx-cache.sh badge) --output type=local,dest=coverage .
+    - dispat exec export-badge
     - cat coverage/summary.md >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   # The host-side report, from the profiles and logs in coverage/: what a
   # `dispat run tests --since all` on this machine leaves behind, rendered as
   # the site reads it. The release builds its own from the stages themselves
   # (see the docs package's test-report hook), because a release job has no
   # coverage/ folder to point at.
-  test-report: >-
-    docker buildx build --file Dockerfile.gotest --target report-export
-    --build-arg COMMIT="${GITHUB_SHA:-$(git rev-parse HEAD)}"
-    $(sh scripts/buildx-cache.sh report) --output type=local,dest=packages/docs/data .
-
+  test-report: dispat:build
+  collect-fragment: dispat:build
   test-fragment-collect: |
     set -eu
+    : "${DISPAT_TEST_LANE:?Missing test lane}"
     mkdir -p coverage
-    docker buildx build --file Dockerfile.gotest --target test-fragment-export \
-      --build-arg TEST_LANE="${DISPAT_TEST_LANE:?Missing test lane}" \
-      --build-arg TEST_REQUIRE_ALL="${DISPAT_TEST_REQUIRE_ALL:-false}" \
-      $(sh scripts/buildx-cache.sh "test-fragment-$DISPAT_TEST_LANE") \
-      --output type=local,dest=coverage-fragment .
-  test-fragment-merge: >-
-    docker buildx build --file Dockerfile.gotest --target test-fragments-export
-    --build-arg TEST_REQUIRE_ALL="${DISPAT_TEST_REQUIRE_ALL:-false}"
-    $(sh scripts/buildx-cache.sh test-fragments)
-    --output type=local,dest=coverage .
-
+    dispat exec collect-fragment
+  test-fragment-merge: dispat:build
   # Publish the coverage badge: force-push coverage/coverage.json to an orphan
   # badges branch, a single commit with no history, the same mechanism
   # deploy-docs uses for the site. README reads the file through the shields.io
@@ -197,7 +271,6 @@ scripts:
     git commit -qm "chore: update coverage badge"
     git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
     echo "pushed the coverage badge to the badges branch"
-
 versionGroups:
   ccme:
     versioning: fixedMajorMinor
@@ -215,7 +288,6 @@ versionGroups:
       semver: fixedMajorMinor
       counter: independent
       channels: independent
-
 # A space's existence and its path live here; everything else it says about
 # itself lives in <space>/dispat.yaml.
 spaces:
@@ -227,14 +299,12 @@ spaces:
     path: services
   docker:
     path: docker
-
 # These baselines apply until each package has its first tag. The npm CLI
 # has no published baseline; its first release explicitly selects 1.10.0.
 initials:
   ccme-spec: 1.0.0
   agent-guide: 0.0.0
   cli: 0.0.0
-
 # Standalone paths are registered here; their behavior lives in each folder's
 # dispat.yaml.
 packages:
@@ -252,7 +322,6 @@ packages:
     path: tests/experiments
   infra:
     path: infra
-
 concurrency: [0, 1]
 # No worker link is written here, so every run, the release's test lanes
 # included, executes on the machine it was started on. What is written here is
@@ -265,16 +334,15 @@ execution:
   secretEnv: DISPAT_EXECUTION_SECRET
   concurrency: 1
   timeouts:
-    preflight: 600
-    task: 7200
-    cancel: 120
+    preflight: 10m
+    task: 2h
+    cancel: 2m
 runOutputs:
   tests: [coverage]
   test:unit: [coverage]
   test:integration: [coverage]
   test:race: [coverage]
   test:checks: [coverage]
-
 # What every record says beside the notes themselves, stated once for each
 # destination because the two are separate policies rather than one with two
 # outputs. The changelog file borrows this block's github coordinates for its
@@ -299,13 +367,11 @@ changelog:
   commitRefs:
     placement: suffix
     link: auto
-
 commit:
   enabled: true
   push: true
   name: github-actions[bot]
   email: github-actions[bot]@users.noreply.github.com
-
 github:
   enabled: true
   allPackages: true

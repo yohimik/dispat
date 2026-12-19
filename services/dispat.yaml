@@ -9,10 +9,7 @@ autoVersion:
 # build of the shared Dockerfile.gotest so the job needs Docker and nothing
 # else.
 scripts:
-  vet: >-
-    docker buildx build --file ../../Dockerfile.gotest --target vet-$DISPAT_PACKAGE
-    $(sh ../../scripts/buildx-cache.sh vet-$DISPAT_PACKAGE)
-    --output type=cacheonly ../..
+  vet: dispat:build
   # The record step this space alone writes mid-run. The changelog entry and
   # the commit are named by four publishes across the repository and stay at
   # the top level; the release page mid-run is this space's own, so it is
@@ -31,4 +28,15 @@ scripts:
 # does not take. The script lives in services/dispat/dispat.yaml.
 flow:
   publish: [changelog, commit, github]
-  beforeBuild: [tests:release]
+  beforeBuild: ['tests:release']
+runtimes:
+  scripts:
+    vet:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        context: ../..
+        dockerfile: ../../Dockerfile.gotest
+        target: vet-$DISPAT_PACKAGE
+        args: {TEST_COMMIT: $TEST_COMMIT}
+        cacheFrom: ["type=gha,scope=vet-$DISPAT_PACKAGE"]
+        cacheTo: ["type=gha,scope=vet-$DISPAT_PACKAGE,mode=max"]

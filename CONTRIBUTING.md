@@ -163,6 +163,11 @@ Follow the local shell and documentation conventions. Keep shell to a minimum. P
 
 ## Configuration is an API
 
+Configuration values representing physical quantities must include explicit measurement units.
+Parse them into typed internal values at the configuration boundary. Keep counts and dimensionless settings numeric.
+Write durations as `60s` or `5m`, memory and storage as `4GB` or `4GiB`, and CPU limits as percentages.
+`100%` represents one logical CPU. Preserve the documented units of legacy numeric fields during migration.
+
 Every setting must follow the existing root, space, package, and folder configuration ladder. Omitted values inherit. Explicit `false`, zero, or an empty value retain the meaning defined by the setting; do not accidentally turn omission into an override. Preserve each field's established map and list merge rules.
 
 ### The ladder

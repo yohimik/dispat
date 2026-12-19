@@ -23,10 +23,10 @@ execution:
   concurrency: 2
   transfer:
     maxFiles: 20000
-    maxBytes: 2147483648
-    maxManifestBytes: 8388608
-    maxPackBytes: 4294967296
-    timeout: 1800
+    maxBytes: 2GiB
+    maxManifestBytes: 8MiB
+    maxPackBytes: 4GiB
+    timeout: 30m
 
 logLevel: info
 logFormat: json
