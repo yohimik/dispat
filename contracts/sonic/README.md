@@ -253,9 +253,10 @@ GitHub workflow wiring and remote worker transport are separate integrations.
 
 ## Sonic marketplace
 
-Deploy a `DispatJury` first, then `DispatMarketplace(treasury, jury)`: the marketplace creates its own escrow,
-reputation and stake contracts, and the jury attaches to it once. Its client is the wallet opening
-the job. The existing `DispatExecution` and `DispatRewards` APIs keep their separate sponsored-build policy.
+Deploy a `DispatJury` first, then `DispatMarketplace(treasury, jury)` linked to the `DispatBondedSettlement`
+library: the marketplace creates its own escrow, reputation and stake contracts, and the jury attaches to it
+once. Deployment and verification are described in [Deploy and verify the bonded market](#deploy-and-verify-the-bonded-market).
+Its client is the wallet opening the job. The existing `DispatExecution` and `DispatRewards` APIs keep their separate sponsored-build policy.
 The Go first node retains Git and release authority. It checks the signed evidence before accepting a result.
 Contracts store commitments and wallet addresses. Keep repository URLs, scripts, logs, artifacts and secrets
 off-chain. Treat the public commitments, amounts and timing as observable.
@@ -336,6 +337,47 @@ and can leave only while no miner holds a slot. The marketplace has no pause, up
 and treasury are immutable, so a fix means a new deployment with a fresh reputation history. Check the
 treasury address before funding: an address that cannot call `escrow.withdraw` keeps its commission credit for
 ever. For `DispatRewards`, check `rewards.execution()` and its `orchestrator()` before funding.
+
+### Deploy and verify the bonded market
+
+The bonded market is the `DispatBondedSettlement` library, linked into the marketplace, and five contracts:
+`DispatJury`, `DispatMarketplace`, and the `DispatStake`, `DispatEscrow` and `DispatReputation` contracts the
+marketplace creates in its constructor. Deploy them with the script, from one account:
+
+```sh
+DISPAT_TREASURY=0x... node scripts/forge.mjs script script/DeployBondedMarket.s.sol:DeployBondedMarket \
+  --rpc-url <url> --broadcast
+```
+
+Forge deploys the library first, then the script deploys the jury and the marketplace. The jury accepts only a
+marketplace deployed in a transaction of its own deployer, so nobody can attach it between the two
+transactions. The stake vault accepts only a jury whose runtime code hash equals `JURY_CODE_HASH`, the hash of
+this package's `DispatJury` (a test keeps the two equal), so a marketplace deployed with any other jury
+contract fails to deploy. The script then checks the wiring and emits `BondedMarketDeployed` with every address
+and runtime code hash; it reverts with `WiringMismatch` when anything differs.
+
+Before staking or bonding, check a deployment yourself:
+
+1. Build this package at the release you trust and compare the marketplace's runtime code with the build,
+   with the library address substituted for its link placeholder.
+2. Compare the library's runtime code with the build. A deployed library carries its own address in its first
+   bytes, so compare it with that address substituted.
+3. Read `marketplace.stake()`, `marketplace.jury()` and `marketplace.escrow()`. Check that
+   `stake.marketplace()` and `jury.marketplace()` name the marketplace, `stake.jury()` names the jury,
+   `jury.stake()` names the vault, and `escrow.treasury()` is the treasury you expect.
+4. Check that the jury's code hash equals `stake.JURY_CODE_HASH()`. The vault already refused any other jury,
+   but the check needs no trust in the vault's code.
+
+Recording a case's seed with `draw` is the duty of every juror holding tickets for the job and of every party.
+A seed block that lapses, or whose hash reads as zero, only schedules another (`SeedRescheduled` counts them);
+a round with no recorded seed a day after it opened lapses: a challenge leaves the paid digest in force and
+loses its bond, an escalation ends neutral, an appeal leaves the first ruling and loses its bond. A party that
+alone watches can let seed blocks lapse until one suits it; that helps only when no honest ticket holder is
+watching, in which case no honest ticket is claimed either. Block history beyond 256 blocks (EIP-2935) would
+remove this and is not used.
+
+The vault obeys only its creating marketplace and that jury; neither has an owner, a pause or an upgrade. A
+contract whose code does not match the build is not this market, whatever it calls itself.
 
 ### Go client and local verification
 
