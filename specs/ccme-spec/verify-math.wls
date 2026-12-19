@@ -3,7 +3,14 @@
 
 (* Optional exact checks for the ideal task-time claims in SPEC.md section 13.11.
    Run from any directory: wolframscript -file specs/ccme-spec/verify-math.wls
-   Finite enumeration below is evidence for small cases, not a proof for all DAGs. *)
+   Finite enumeration below is evidence for small cases, not a proof for all DAGs.
+   Mathics 9.0.0 runs the file but cannot decide its symbolic checks: the 1st
+   to 5th, 13th, 15th to 18th, 28th and 29th requireTrue use FullSimplify or
+   Reduce (Mathics has no Reduce and leaves an Implies inert), so they report
+   FAIL there and need Wolfram proper; each is also checked by a finite grid
+   or an algebra system outside this file. Every other check is decided by
+   enumeration with constructs both interpreters have, the poset width of the
+   12th included. *)
 
 Print["Wolfram Language: ", $Version];
 
@@ -163,13 +170,22 @@ horizontalWidthReportPrefix = "Horizontal width checks: ";
 horizontalWidthReportSeparator = " DAGs, ";
 horizontalWidthReportSuffix = " schedules.";
 
+(* The reachability closure is computed here rather than with the graph
+   builtins TransitiveClosureGraph and EdgeQ, which Mathics does not have:
+   with them this width was 1 for every graph there, so the check after it
+   passed vacuously and the span check failed. *)
+posetReaches[edges_, vertexCount_] := Module[{reach = edges, next},
+  next = Union[reach, Flatten[Table[If[first[[2]] === second[[1]], {{first[[1]], second[[2]]}}, {}],
+    {first, reach}, {second, reach}], 2]];
+  While[next =!= reach, reach = next;
+    next = Union[reach, Flatten[Table[If[first[[2]] === second[[1]], {{first[[1]], second[[2]]}}, {}],
+      {first, reach}, {second, reach}], 2]]];
+  reach];
 posetWidth[edges_, vertexCount_] := Module[{closure, antichains},
-  closure = TransitiveClosureGraph[
-    Graph[Range[vertexCount], DirectedEdge @@@ edges]];
+  closure = posetReaches[edges, vertexCount];
   antichains = Select[Subsets[Range[vertexCount]],
     Function[vertices, AllTrue[Subsets[vertices, {horizontalPairSize}],
-      Function[pair, !EdgeQ[closure, DirectedEdge @@ pair] &&
-        !EdgeQ[closure, DirectedEdge @@ Reverse[pair]]]]]];
+      Function[pair, !MemberQ[closure, pair] && !MemberQ[closure, Reverse[pair]]]]]];
   Max[Length /@ antichains]
 ];
 requireTrue[horizontalReverseWidthLabel,
