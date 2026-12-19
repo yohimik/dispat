@@ -1919,6 +1919,26 @@ runs both orders, overlap on and off, a root host and three levels. The WolframS
 modelled no nesting; a check of a host and a nested package now enumerates the nested package's frame and build and a
 foreign write around the host's command, with the whole folder kept and taken as its negative control.
 
+## 2026-12-19: Where a polyrepo tag is read for a cancel, and the dev-cycle checks
+
+Section 13.4a's `shippedBy` read every release tag of a package by ancestry but did not say in which history. The
+engine first read a polyrepo package's tags only at its stable and published boundaries, then only in the
+repositories its windows cover; both refused a train with `E195` when a unit that `beta.0` shipped was cancelled
+afterwards, in the package's source or in the control repository. The section now says that a tag is read in the
+history of the unit's repository: at its own commit where that repository owns the package, otherwise at the revision
+of that repository the release incorporated, as section 27.6 proves a consumer's boundary, and not at all where
+nothing proves one. A member of a version group reads its own tags alone, wherever its siblings live; the polyrepo
+fixture has a single package, so no test runs that case. Vector 29 of section 27.10 states the control-repository
+case. The WolframScript section 19.3 checks had no version stage and no build wait, so the give-up order of #99e and
+the take-back pass of #99f were pinned only by engine unit tests; a check now plans them, the first pass for
+dependents with a cause of their own and the manifest-order case, and two checks run every case of two packages and
+the three-package cases with every dev pickup and build or none relations for the two properties section 19.3
+states: the waits kept close no cycle of their own and no version given up can be taken back alone. Ordering by
+provider, one pass for every dependent and no take-back pass each misplan a vector, and the last fails both
+properties. Checker B could break no conjunct of the normative-reading check alone with the line on a provider
+depended on only over a dev edge; it is the only line that fails where dev edges count as blocking in the bad set,
+which the comment now says.
+
 ## 2026-12-19: Runtimes bound by protocol version
 
 Section 28.3's requirement that a node without runtimes refuse a frame naming one bound no earlier binary, which

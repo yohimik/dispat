@@ -2310,8 +2310,12 @@ sourcePackages(u) =
 
 `cancelledFor(C, X)` is true when `C` is an ancestor-or-self of some `cancel` commit whose resolved scope contains `X`
 (§10.3). `shippedBy` reads the tags by ancestry, not by version: a prerelease cut on another branch whose commit
-holds `C` shipped it, even after a stable release on a different branch has become the baseline. That answers the
-source side. On the package's own side such a history cannot continue: where a side-branch prerelease that shipped `C`
+holds `C` shipped it, even after a stable release on a different branch has become the baseline. Under the
+polyrepository profile (§27) that ancestry is the history of `C`'s repository, the control repository's included:
+each release tag of `P` is read there at its own commit where that repository owns `P`, and otherwise at the revision
+of that repository the release incorporated, as §27.6 proves a consumer's boundary; a tag for which §27.6 proves no
+such revision is not read for `C`. A member of a version group reads its own tags alone, wherever its siblings'
+repositories lie. That answers the source side. On the package's own side such a history cannot continue: where a side-branch prerelease that shipped `C`
 is merged after the main line released stable with `C` cancelled, `C` is outside `W(P)` while the prerelease, now
 `baseline(P)`, carries it, so the next prerelease is `E195` and a graduation `E185`, as for any baseline the window
 does not explain (#46, #47): the run is refused, not published below that prerelease. An exact `Release-As` above
@@ -10362,6 +10366,14 @@ in the one-time history-walk bound above.
     moved to that release. **Accept the source tag as `core`'s baseline; no fleet run has to have produced it.**
     Refusing or discounting the tag because the control repository did not start the release is non-conforming. A
     cross-repository boundary across such a tag has no checkpoint and takes an explicit tuple, as in vector 14.
+29. Package `core` lives in `core-source`. The control repository holds `feat(core)%beta!: x`; `core` publishes
+    `1.0.0-beta.0` with a checkpoint pinning that control revision; a later control commit `cancel(core)` covers the
+    unit; `core` then publishes `1.0.0-beta.1` for a fix and has another fix. **`shippedBy` reads each tag in the
+    control history at the revision its checkpoint proves: `beta.0`'s holds the unit and not the cancel, so the unit
+    stays shipped and the next version is `1.0.0-beta.2`, as when unit and cancel lie in `core-source` and the tags are
+    read at their own commits.** Reading the tags only in `core-source`, or only the stable and published boundaries,
+    takes the unit for never shipped, lets the cancel retract published work and refuses the plan with `E195`
+    (§13.4a).
 
 ### 27.11 Linked peer topology
 

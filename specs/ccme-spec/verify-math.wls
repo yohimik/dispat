@@ -872,8 +872,11 @@ requireTrue["what each reading of section 19.3 gives on vectors 70 and 79's shap
    no contribution, so 1's change does not bring 2 into the plan over it;
    and a failed package a dependent depends on only over a dev edge cuts no
    contribution, so 4, owed 1's change through 2 and 3 and dev-depending on
-   2, publishes with 2 and 3 failed, as past an optional one. Checker C's
-   case: app 3 depends on core 1, and app and fixtures 2 dev-depend on each
+   2, publishes with 2 and 3 failed, as past an optional one; that line
+   alone fails where dev edges count as blocking in the bad set, so it
+   pins that a provider reached only over a dev edge is no bad provider
+   (the dev edit to releaseKindReaches does not reach the bad set, which
+   reads blocking edges alone). Checker C's case: app 3 depends on core 1, and app and fixtures 2 dev-depend on each
    other; core's change is owed to app, fixtures has its own, core fails:
    fixtures waits for nothing, so app keeps fixtures's version and
    publishes. Five more pin what a dev edge does: a contribution's path
@@ -935,6 +938,125 @@ requireTrue["the normative reading of section 19.3 reproduces vectors 70 and 79 
         releaseKindsReading] === {3} &&
       releaseKindSettle[4, {{1, 2, releaseBlockingKind}, {3, 4, releaseBlockingKind}, {2, 4, releaseDevKind}}, {1, 3},
         {3}, releaseKindsReading] === {}]];
+(* Section 19.3's picked-up versions given up along a cycle through
+   devDependencies edges (#99e, #99f). Packages 1..n in section 19.2's
+   order; a package i has a version stage 3i-2, a build 3i-1 and a record
+   3i, in that order. A pickup {d, p} is d taking up p's new version over a
+   dev edge, which no publication or propagation order and no blocking kind
+   reads. Its waits: d's version stage waits for p's record where d's stage
+   reads versions (stages), and d's record waits for p's where d has no
+   cause of its own that survives every failure (own). The fixed edges are
+   each package's stages and the build waits of p's space relation over
+   the edge: build, p's build before d's; publish, p's record before d's
+   build; none, nothing. devPickupsGivenUp gives up, pickup by pickup, one
+   whose wait is not implied by the fixed edges and lies on a cycle of the
+   fixed edges and the waits still kept: first the pickups of dependents
+   with a cause of their own, then the others, each pass by dependent and,
+   for one dependent, by provider; then it takes back, in the same order,
+   every pickup given up whose waits close no cycle with those kept. Kept
+   as falsifications: devByProvider orders the pickups by provider first,
+   devOnePass has no separate pass for the dependents with a cause of their
+   own, devNoTakeBack has no take-back pass. *)
+devSpec = "spec";
+devByProvider = "byProvider";
+devOnePass = "onePass";
+devNoTakeBack = "noTakeBack";
+devBuildRelation = "build";
+devPublishRelation = "publish";
+devNoneRelation = "none";
+devReaches[edges_, from_, to_] := Module[{seen = {from}, frontier = {from}},
+  While[frontier =!= {},
+    frontier = Complement[Union[Last /@ Select[edges, MemberQ[frontier, First[#]] &]], seen];
+    seen = Union[seen, frontier]];
+  MemberQ[seen, to]];
+devFixedEdges[packageCount_, pickups_, relations_] := Join[
+  Flatten[Table[{{3 i - 2, 3 i - 1}, {3 i - 1, 3 i}}, {i, packageCount}], 1],
+  Flatten[Map[Function[pickup, Which[
+    relations[[pickup[[2]]]] === devBuildRelation, {{3 pickup[[2]] - 1, 3 pickup[[1]] - 1}},
+    relations[[pickup[[2]]]] === devPublishRelation, {{3 pickup[[2]], 3 pickup[[1]] - 1}},
+    True, {}]], pickups], 1]];
+devWaitEdges[pickup_, stages_, own_] := Join[
+  If[stages[[pickup[[1]]]], {{3 pickup[[2]], 3 pickup[[1]] - 2}}, {}],
+  If[own[[pickup[[1]]]], {}, {{3 pickup[[2]], 3 pickup[[1]]}}]];
+devGraph[fixed_, pickups_, givenUp_, stages_, own_] :=
+  Join[fixed, Flatten[Map[devWaitEdges[#, stages, own] &, Complement[pickups, givenUp]], 1]];
+devClosesCycle[pickup_, graph_, fixed_, stages_, own_, isFixedExempt_] := AnyTrue[devWaitEdges[pickup, stages, own],
+  Function[edge, !(isFixedExempt && devReaches[fixed, edge[[1]], edge[[2]]]) &&
+    devReaches[graph, edge[[2]], edge[[1]]]]];
+devPickupsGivenUp[packageCount_, pickups_, relations_, stages_, own_, rule_] := Module[
+  {fixed = devFixedEdges[packageCount, pickups, relations], ordered, passes, givenUp = {}},
+  ordered = If[rule === devByProvider, SortBy[pickups, {#[[2]], #[[1]]} &], SortBy[pickups, {#[[1]], #[[2]]} &]];
+  passes = If[rule === devOnePass, {ordered},
+    {Select[ordered, own[[#[[1]]]] &], Select[ordered, !own[[#[[1]]]] &]}];
+  Do[
+    Do[
+      If[devClosesCycle[pickup, devGraph[fixed, pickups, givenUp, stages, own], fixed, stages, own, True],
+        givenUp = Append[givenUp, pickup]],
+      {pickup, pass}],
+    {pass, passes}];
+  If[rule =!= devNoTakeBack,
+    Do[
+      If[MemberQ[givenUp, pickup] && !devClosesCycle[pickup,
+          devGraph[fixed, pickups, DeleteCases[givenUp, pickup], stages, own], fixed, stages, own, False],
+        givenUp = DeleteCases[givenUp, pickup]],
+      {pickup, ordered}]];
+  Sort[givenUp]];
+(* What every outcome must satisfy: the waits kept close no cycle that the
+   fixed edges do not close by themselves, and no pickup given up can be
+   taken back alone. *)
+devIsSound[packageCount_, pickups_, relations_, stages_, own_, givenUp_] := Module[
+  {fixed = devFixedEdges[packageCount, pickups, relations]},
+  !AnyTrue[Complement[pickups, givenUp], devClosesCycle[#, devGraph[fixed, pickups, givenUp, stages, own], fixed,
+      stages, own, True] &] &&
+    AllTrue[givenUp, devClosesCycle[#, devGraph[fixed, pickups, DeleteCases[givenUp, #], stages, own], fixed,
+      stages, own, False] &]];
+(* Every case of two packages: pickups over dev edges either way, each
+   package's space relation, whether its version stage reads versions and
+   whether it has a cause of its own (576 cases); and three packages whose
+   version stages read versions, each with a cause of its own, under every
+   set of pickups, each space building its consumers under build or none
+   (512 cases). *)
+devCases = Join[
+  Flatten[Table[{2, pickups, relations, stages, own},
+    {pickups, Subsets[{{1, 2}, {2, 1}}]},
+    {relations, Tuples[{devBuildRelation, devPublishRelation, devNoneRelation}, 2]},
+    {stages, Tuples[{True, False}, 2]}, {own, Tuples[{True, False}, 2]}], 3],
+  Flatten[Table[{3, pickups, relations, {True, True, True}, {True, True, True}},
+    {pickups, Subsets[{{1, 2}, {1, 3}, {2, 1}, {2, 3}, {3, 1}, {3, 2}}]},
+    {relations, Tuples[{devBuildRelation, devNoneRelation}, 3]}], 1]];
+devHolds[case_, rule_] := devIsSound[case[[1]], case[[2]], case[[3]], case[[4]], case[[5]],
+  devPickupsGivenUp[case[[1]], case[[2]], case[[3]], case[[4]], case[[5]], rule]];
+devTwoCases = Take[devCases, 576];
+devThreeCases = Drop[devCases, 576];
+(* #99e: alpha 1 and beta 2 dev-depend on each other, both changed, both
+   stages read versions, relation none: alpha gives up beta's version. #99f:
+   a 1 under none, b 2 under build, each with a fix: b's version of a stays
+   given up, a's is taken back. With 1 lacking a cause of its own, its
+   record waits too, and the first pass gives up 2's version of 1. The
+   unit test with x 1 dev-depending on y 2 and z 3, both dev-depending on
+   x: x gives up both. *)
+devPair = {{1, 2}, {2, 1}};
+requireTrue["devDependencies cycles: #99e gives up the first dependent's version, #99f takes one back, the dependents with a cause of their own go first, and one dependent's providers in order",
+  devPickupsGivenUp[2, devPair, {devNoneRelation, devNoneRelation}, {True, True}, {True, True}, devSpec] ===
+      {{1, 2}} &&
+    devPickupsGivenUp[2, devPair, {devNoneRelation, devBuildRelation}, {True, True}, {True, True}, devSpec] ===
+      {{2, 1}} &&
+    devPickupsGivenUp[2, devPair, {devNoneRelation, devNoneRelation}, {True, True}, {False, True}, devSpec] ===
+      {{2, 1}} &&
+    devPickupsGivenUp[3, {{1, 2}, {1, 3}, {2, 1}, {3, 1}}, {devNoneRelation, devNoneRelation, devNoneRelation},
+      {True, True, True}, {True, True, True}, devSpec] === {{1, 2}, {1, 3}}];
+requireTrue["devDependencies cycles, two packages: the waits kept close no cycle of their own and no version given up can be taken back alone",
+  Length[devTwoCases] == 576 && AllTrue[devTwoCases, devHolds[#, devSpec] &]];
+requireTrue["devDependencies cycles, three packages: the waits kept close no cycle of their own and no version given up can be taken back alone",
+  Length[devThreeCases] == 512 && AllTrue[devThreeCases, devHolds[#, devSpec] &]];
+requireTrue["devDependencies cycles: ordering by provider, one pass for every dependent or no take-back pass misplans",
+  devPickupsGivenUp[2, devPair, {devNoneRelation, devNoneRelation}, {True, True}, {True, True}, devByProvider] =!=
+      {{1, 2}} &&
+    devPickupsGivenUp[2, devPair, {devNoneRelation, devNoneRelation}, {True, True}, {False, True}, devOnePass] =!=
+      {{2, 1}} &&
+    devPickupsGivenUp[2, devPair, {devNoneRelation, devBuildRelation}, {True, True}, {True, True}, devNoTakeBack] =!=
+      {{2, 1}} &&
+    !devHolds[{2, devPair, {devNoneRelation, devBuildRelation}, {True, True}, {True, True}}, devNoTakeBack]];
 (* Where the two release models overlap, every edge blocking and every
    package releasing (the sources are the packages with a cause of their
    own and the packages with no provider), releaseSettle and
