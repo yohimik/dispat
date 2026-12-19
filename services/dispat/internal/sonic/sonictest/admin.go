@@ -4,9 +4,11 @@ package sonictest
 
 import (
 	"math/big"
+	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
 
@@ -31,7 +33,7 @@ type JobOptions struct {
 	StakeMultiple uint8
 }
 
-// AddJob places a bonded job created in a new block and locks each miner's stake for it.
+// AddJob places a bonded job created in a new block and locks each miner's stake for it from its free stake.
 func (n *Node) AddJob(options JobOptions) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
@@ -48,6 +50,8 @@ func (n *Node) AddJob(options JobOptions) {
 		lock := stakeFor(job, int64(rank))
 		job.Locks[miner] = lock
 		amount(n.vault.locked, miner).Add(amount(n.vault.locked, miner), lock)
+		free := amount(n.vault.free, miner)
+		free.Sub(free, minimum(free, lock))
 	}
 	n.jobs[options.ID] = job
 }
@@ -181,6 +185,17 @@ func (s *adminService) Deposit(account common.Address, wei *hexutil.Big) {
 
 func (s *adminService) Methods() []string { return s.n.Methods() }
 
+// Wallet funds the wallet of a hex private key and returns its address, for a test that has no secp256k1.
+func (s *adminService) Wallet(key string, wei *hexutil.Big) (common.Address, error) {
+	private, err := crypto.HexToECDSA(strings.TrimPrefix(key, "0x"))
+	if err != nil {
+		return common.Address{}, err
+	}
+	address := crypto.PubkeyToAddress(private.PublicKey)
+	s.n.Fund(address, (*big.Int)(wei))
+	return address, nil
+}
+
 func (s *adminService) Fail(method string) { s.n.Fail(method) }
 
 func (s *adminService) Stake(account common.Address) StakeOf { return s.n.Stake(account) }
@@ -198,4 +213,11 @@ func (s *adminService) Seat(id common.Hash, juror common.Address, key common.Has
 
 func (s *adminService) Vote(id common.Hash, juror common.Address, digest common.Hash) {
 	s.n.Vote(id, juror, digest)
+}
+
+func minimum(a, b *big.Int) *big.Int {
+	if a.Cmp(b) < 0 {
+		return a
+	}
+	return b
 }
