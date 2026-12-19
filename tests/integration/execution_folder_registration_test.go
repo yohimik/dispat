@@ -519,3 +519,62 @@ func TestExecutionPublicationCommandChurnFailsNoCapture(t *testing.T) {
 		})
 	}
 }
+
+// TestExecutionRunningCommandFolderIsReadLiveForAnEarlierBuild: `y`'s build
+// is dispatched with `x`'s folder, then something else writes a file there,
+// and only then is `x` built and revalidated, so `x`'s check read the file
+// and `y`'s build did not. `y`'s build ends once `x`'s command has started,
+// so `y` is checked while that command runs, and its capture
+// keeps `x`'s folder as `x`'s check read it, file included, so the check
+// reads the file in the working tree: where `x`'s command has not changed
+// it, the write was somebody else's, before the command, and `y` is withheld
+// with E227 naming it; where the command has rewritten it, it is the
+// command's, and both are published.
+func TestExecutionRunningCommandFolderIsReadLiveForAnEarlierBuild(t *testing.T) {
+	// x's command ends once y's has started, or, where y is withheld, a few
+	// seconds after y's check could have run.
+	waitForY := `i=0; until [ -f {y.publishing} ] || [ $i -ge 80 ]; do sleep 0.05; i=$((i+1)); done`
+	for _, scenario := range []struct {
+		name       string
+		rewrite    string
+		isReported bool
+	}{
+		{name: "the command left the file alone", rewrite: "true", isReported: true},
+		{name: "the command rewrote the file", rewrite: `printf 'command\n' > foreign.txt`},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			repo := harness.New(t)
+			mailbox := executionMailbox(t)
+			gate := t.TempDir()
+			cfg := commandWindowConfig(gate, mailbox, map[string]commandWindowScripts{
+				"x": {all: lockLossWait("[ -f {foreign.done} ]"),
+					publish: "touch {x.publishing} && " + scenario.rewrite + " && " + waitForY},
+				"y": {build: "touch {y.building} && " + lockLossWait("[ -f {x.publishing} ]"),
+					publish: "touch {y.publishing}"},
+			}, nil, true)
+			writeCommandWindowWorkspace(repo, cfg, []string{"x", "y"})
+			foreign := startForeignWriter(filepath.Join(gate, "y.building"),
+				repo.Path("packages", "apps", "x", "foreign.txt"), filepath.Join(gate, "foreign.done"))
+			rig := newExecutionRigOver(t, repo, mailbox)
+			workers := rig.startWorkers([]string{executionNode}, 2)
+
+			res := rig.release()
+
+			stopAll(t, workers)
+			require.NoError(t, <-foreign)
+			assert.True(t, repo.IsTagged("x@1.0.1"), "tags: %v", repo.TagList())
+			if !scenario.isReported {
+				require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+				assert.False(t, harness.IsCodePresent(executionEvents(res), executionIntegrityCode),
+					"the command's own rewrite is taken for it\nstdout:\n%s", res.Stdout)
+				assert.True(t, repo.IsTagged("y@1.0.1"), "tags: %v", repo.TagList())
+				return
+			}
+			require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+			assert.True(t, harness.IsCodePresentForPackage(executionEvents(res), executionIntegrityCode, "y"),
+				"a write before the command is reported\nstdout:\n%s", res.Stdout)
+			assert.Contains(t, res.Stdout, "changed after it was built (packages/apps/x/foreign.txt)")
+			assert.False(t, repo.IsTagged("y@1.0.1"), "tags: %v", repo.TagList())
+		})
+	}
+}
