@@ -812,3 +812,9 @@ compiled binary, real git over a process boundary, exit codes, scheduling under 
 The suite builds the real binary and asserts on git state, JSON log events, and nanosecond execution timelines. The
 `services/dispat` module itself hosts no end-to-end tests. Add tests that need the real binary, Git process, scheduler,
 or signals to the integration suite.
+
+The Sonic client's local-chain tests need an EVM. They skip unless `DISPAT_TEST_ANVIL` names an Anvil executable,
+and start a disposable loopback chain of their own when it does. CI runs them with `dispat exec chain-tests`, in a
+job of the tests workflow and a lane of the release, together with the contracts' Foundry suite and a check that the
+committed Go bindings match the contracts. Any `services/dispat` package that reads `DISPAT_TEST_ANVIL` joins that
+run.

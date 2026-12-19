@@ -354,7 +354,11 @@ CI runs `dispat run test:unit`, `dispat run test:integration`, `dispat run test:
 in separate jobs. Each command uses the package's declared script and dispat's dependency scheduling. The release
 runs every job with `--since all` and combines their source-bound results only after all four succeed. Beside them, the
 release runs the candidate release experiments and the candidate mode experiments in lanes of their own, and the tests
-workflow runs the mode experiments in a job of its own that its aggregate `Tests` job requires. Keep test
+workflow runs the mode experiments in a job of its own that its aggregate `Tests` job requires. The local-chain
+tests run the same way: a `chain` lane in the release and a `chain-tests` job in the tests workflow, both running
+`dispat exec chain-tests`. That build of `Dockerfile.gotest` checks the Solidity package's formatting, its deployable
+contract sizes and its Foundry suite, regenerates the Go bindings and fails when they differ from the committed ones,
+and runs every `services/dispat` package that reads `DISPAT_TEST_ANVIL` against a disposable Anvil. Keep test
 outputs disjoint and retain the complete coverage and race inventories when changing these jobs.
 
 ### npm distribution

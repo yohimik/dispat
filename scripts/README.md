@@ -64,8 +64,8 @@ generates a complete profile set across all packages.
 
 The release workflow has no manual inputs and has four stages. The plan only runs `dispat status --require-release`
 to decide whether anything needs releasing. Two job definitions then run in parallel: a test matrix containing
-unit, integration, race, checks and two candidate lanes, the release experiments and the mode experiments, and the
-announcement credential check. `Run dispat`
+unit, integration, race and checks, two candidate lanes (the release experiments and the mode experiments) and the
+local-chain lane, and the announcement credential check. `Run dispat`
 requires both to succeed before publication, followed by post-release installation checks. Every job runs on a
 GitHub-hosted runner. The LLVM build experiments run inside `Run dispat`, as a stage of the docs package.
 
@@ -96,7 +96,15 @@ runner of its own, and keeps its records, identity, cell list and image descript
 `candidate-mode-experiments-<run>-<attempt>` artifact. A failed dispat mode cell fails that lane and so blocks
 publication, as a failed release experiment does. The tests workflow runs the same script in the `mode-experiments`
 job beside its test lanes, when the CI window reaches dispat, tools or the experiments package, and its aggregate
-`Tests` job requires that job to succeed. `Run dispat` classifies
+`Tests` job requires that job to succeed. The `chain` lane runs `dispat exec chain-tests`, the `chain` target of
+`Dockerfile.gotest`. It runs the Solidity package's `format:check`, a size build that fails when a deployable contract
+exceeds the EIP-170 runtime or EIP-3860 initcode limit and prints the spare bytes, and `npm test`, the full Foundry
+suite with its invariants. It then regenerates the Go bindings with `abigen` at the go-ethereum version
+`services/dispat` requires and fails on any difference, and runs every `services/dispat` package that reads
+`DISPAT_TEST_ANVIL` against Anvil at the version the package lockfile pins Forge to. The tests workflow runs the same
+script in the `chain-tests` job when the CI window reaches the `sol` or `dispat` package, and its aggregate `Tests`
+job requires it. A red local-chain lane blocks every publication of the release run, the contracts and the CLI
+included. `Run dispat` classifies
 the release's coverage requirements and selects exact full LLVM and kernel artifacts before publication. The docs
 hook separately measures the published image for the site.
 

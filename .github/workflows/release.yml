@@ -25,6 +25,9 @@ name: Release
 # the release experiments, and the mode campaign that records how dispat's
 # three distribution modes coordinate the same work. Each times its own runs
 # on a runner of its own, and either failing blocks publication.
+# A local-chain lane beside them holds the Solidity package and the dispat
+# client to each other against a disposable EVM, and blocks publication the
+# same way.
 # The published-image experiments and the LLVM build experiments run inside
 # the production release, as stages of the docs package, against the image
 # the same run just published, so the figures the site ships are that run's
@@ -204,16 +207,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [unit, integration, race, checks, experiments, modes]
+        lane: [unit, integration, race, checks, experiments, modes, chain]
         # The two lanes that measure the checkout candidate in Docker rather
         # than run a test sweep: they skip the link bracket and the fragments.
         # The mode campaign takes about 20 minutes with its image builds.
+        # The local-chain gate is one build rather than a sweep and skips them
+        # too; its bound is an estimate until a run has measured it.
         include:
           - lane: experiments
             candidate: true
           - lane: modes
             candidate: true
             timeout: 45
+          - lane: chain
+            candidate: true
+            timeout: 30
     steps:
       - name: Checkout code
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -340,6 +348,13 @@ jobs:
           include-hidden-files: true
           retention-days: 30
           if-no-files-found: error
+
+      # The Solidity package and the Go client held to each other against a
+      # disposable EVM: format, size limits, the Foundry suite, the committed
+      # bindings and the local-chain Go tests, as in the tests workflow's job.
+      - name: Run the local-chain tests
+        if: matrix.lane == 'chain'
+        run: dispat exec chain-tests
 
   release:
     if: needs.plan.outputs.releasing == 'true'

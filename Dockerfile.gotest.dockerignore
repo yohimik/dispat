@@ -98,3 +98,13 @@ packages/docs/announce
 !infra
 infra/*
 !infra/dispat.yaml
+
+# The local-chain gate's inputs: the Solidity package, without what a local
+# install or build leaves in it. Its dispat.yaml arrives with the folder, so
+# the configuration sweep reads it too.
+!contracts
+contracts/*
+!contracts/sonic
+contracts/sonic/node_modules
+contracts/sonic/out
+contracts/sonic/cache

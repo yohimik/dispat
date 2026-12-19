@@ -28,6 +28,12 @@ const (
 	testsWorkflowCandidateIdentity  = "EXPERIMENTS_DISPAT_ID"
 	testsWorkflowModesEvidenceName  = "EXPERIMENTS_EVIDENCE"
 	isTestsWorkflowRequirementFound = true
+	testsWorkflowChainJob           = "chain-tests"
+	testsWorkflowChainCommand       = "dispat exec chain-tests"
+	testsWorkflowChainResult        = "${{ needs['chain-tests'].result }}"
+	testsWorkflowChainParallelError = "the local-chain tests must be a job of their own beside the test lanes, not a lane or a step of one"
+	testsWorkflowChainSelectError   = "the local-chain tests must run under the lanes' CI window"
+	testsWorkflowChainRequiredError = "the aggregate Tests job must require the local-chain tests as it requires the lanes"
 )
 
 // TestTestsWorkflowRunsTheModeCampaignBesideTheLanes pins the owner's layout
@@ -78,5 +84,51 @@ func TestTestsWorkflowRunsTheModeCampaignBesideTheLanes(t *testing.T) {
 	}
 	if !slices.Contains(dependencies, testsWorkflowModesJob) || !slices.Contains(dependencies, testsWorkflowLaneJob) || !isRequired {
 		t.Fatal(testsWorkflowAggregateError)
+	}
+}
+
+// TestTestsWorkflowRunsTheLocalChainTestsBesideTheLanes pins the local-chain
+// gate the same way: a parallel job selected by the lanes' CI window, whose
+// failure fails the aggregate job.
+func TestTestsWorkflowRunsTheLocalChainTestsBesideTheLanes(t *testing.T) {
+	content, err := os.ReadFile(testsWorkflowPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workflow releaseWorkflowDefinition
+	if err := yaml.Unmarshal(content, &workflow); err != nil {
+		t.Fatal(err)
+	}
+	chain, isPresent := workflow.Jobs[testsWorkflowChainJob]
+	if !isPresent || len(releaseWorkflowDependencies(t, chain)) != releaseWorkflowNoDependencyCount {
+		t.Fatal(testsWorkflowChainParallelError)
+	}
+	for _, step := range workflow.Jobs[testsWorkflowLaneJob].Steps {
+		if strings.Contains(step.Run, testsWorkflowChainCommand) {
+			t.Fatal(testsWorkflowChainParallelError)
+		}
+	}
+	isSelected := false
+	for _, step := range chain.Steps {
+		if !strings.Contains(step.Run, testsWorkflowChainCommand) {
+			continue
+		}
+		if !strings.Contains(step.Run, testsWorkflowSelection) || step.ContinueOnError {
+			t.Fatal(testsWorkflowChainSelectError)
+		}
+		isSelected = isTestsWorkflowRequirementFound
+	}
+	if !isSelected {
+		t.Fatal(testsWorkflowChainSelectError)
+	}
+	aggregate := workflow.Jobs[testsWorkflowAggregateJob]
+	isRequired := false
+	for _, step := range aggregate.Steps {
+		for _, value := range step.Env {
+			isRequired = isRequired || value == testsWorkflowChainResult
+		}
+	}
+	if !slices.Contains(releaseWorkflowDependencies(t, aggregate), testsWorkflowChainJob) || !isRequired {
+		t.Fatal(testsWorkflowChainRequiredError)
 	}
 }

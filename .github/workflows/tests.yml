@@ -266,16 +266,59 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
+  # The local-chain gate beside the test lanes: the Solidity package's format,
+  # size limits and Foundry suite, the committed Go bindings against a
+  # regeneration, and the Go tests that start an Anvil of their own. It runs
+  # when the CI window reaches the contracts or the dispat client, on the same
+  # base the lanes select from, and the aggregate Tests job requires it as it
+  # requires the lanes. The bound is an estimate until a run has measured it.
+  chain-tests:
+    name: Local-chain tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0      # full history: dispat reads tags and commit ranges
+
+      # See the lint job: the builder the gate's buildx build runs on, and
+      # the cache credentials for it.
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+      - uses: crazy-max/ghaction-github-runtime@3cb05d89e1f492524af3d41a1c98c83bc3025124 # v3.1.0
+
+      - name: Set up dispat
+        uses: ./
+
+      # The bootstrap-then-fresh pair (see the workflow's env comment).
+      - name: Build dispat from the checkout
+        run: |
+          # buildx-cache emits separate CLI arguments by design.
+          # shellcheck disable=SC2046
+          docker buildx build --file services/dispat/Dockerfile --target bootstrap-export \
+            $(sh scripts/buildx-cache.sh bootstrap) \
+            --output "type=local,dest=$RUNNER_TEMP/dispat-fresh" .
+          echo "$RUNNER_TEMP/dispat-fresh" >> "$GITHUB_PATH"
+
+      - name: Run the local-chain tests when affected
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
+        run: |
+          dispat if --changed --since "$(sh scripts/ci-base.sh)" --consumers -p sol,dispat \
+            --then 'dispat exec chain-tests' \
+            --else 'echo "nothing the local-chain tests cover changed"'
+
   test:
     name: Tests
-    needs: [test-lane, mode-experiments]
+    needs: [test-lane, mode-experiments, chain-tests]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require the test lanes and the mode experiments to succeed
+      - name: Require the test lanes, the mode experiments and the local-chain tests to succeed
         env:
           TEST_LANE_RESULT: ${{ needs['test-lane'].result }}
           MODE_EXPERIMENTS_RESULT: ${{ needs['mode-experiments'].result }}
+          CHAIN_TESTS_RESULT: ${{ needs['chain-tests'].result }}
         run: |
           if [ "$TEST_LANE_RESULT" != success ]; then
             printf 'Test lanes ended %s; aggregate Tests requires success.\n' "$TEST_LANE_RESULT" >&2
@@ -283,6 +326,10 @@ jobs:
           fi
           if [ "$MODE_EXPERIMENTS_RESULT" != success ]; then
             printf 'Candidate mode experiments ended %s; aggregate Tests requires success.\n' "$MODE_EXPERIMENTS_RESULT" >&2
+            exit 1
+          fi
+          if [ "$CHAIN_TESTS_RESULT" != success ]; then
+            printf 'Local-chain tests ended %s; aggregate Tests requires success.\n' "$CHAIN_TESTS_RESULT" >&2
             exit 1
           fi
 

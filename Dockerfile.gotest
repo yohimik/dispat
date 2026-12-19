@@ -524,6 +524,76 @@ go run github.com/yohimik/dispat/tools/testreport testplan \
 go run github.com/yohimik/dispat/tools/namingcheck .
 EOF
 
+# The local-chain gate: the Solidity package and the Go client that talks to
+# it, against a disposable EVM. Two stages, so a commit that changes only Go
+# replays the contract half from the cache and the reverse.
+#
+# chain-toolchain is the package's own toolchain: the node image its
+# dispat.yaml runtime names (the same digest), Forge from its lockfile, and
+# Anvil at the version that lockfile pins Forge to, so Foundry has one pin.
+# Anvil goes into a folder of its own rather than into the package, so the
+# lockfile install stays exactly what the lockfile says.
+FROM node:24-bookworm@sha256:4263982f73a031278ff65ad6b3ddcc9d1c636d841d09cc827b291030995dec3b AS chain-toolchain
+WORKDIR /src/contracts/sonic
+COPY contracts/sonic/package.json contracts/sonic/package-lock.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+RUN <<'EOF'
+set -eu
+version=$(node -p "require('./package-lock.json').packages['node_modules/@foundry-rs/forge'].version")
+mkdir -p /opt/anvil && cd /opt/anvil
+npm install --ignore-scripts --no-audit --no-fund --no-package-lock "@foundry-rs/anvil@$version"
+binary=$(find node_modules/@foundry-rs -path '*/anvil-linux-*/bin/anvil' -type f)
+ln -s "/opt/anvil/$binary" /opt/anvil/anvil
+/opt/anvil/anvil --version
+EOF
+
+# The contract half: formatting, the deployable size limits and the whole
+# Foundry suite, invariants included. Forge fails the size build when a
+# deployable contract exceeds EIP-170's 24,576 runtime bytes or EIP-3860's
+# 49,152 initcode bytes, and its table's margin columns are the spare bytes.
+# Tests and scripts are left out of that build because they are never
+# deployed; the local demo script alone is over the limit.
+FROM chain-toolchain AS chain-contracts
+COPY contracts/sonic/foundry.toml ./
+COPY contracts/sonic/scripts ./scripts
+COPY contracts/sonic/src ./src
+COPY contracts/sonic/test ./test
+COPY contracts/sonic/script ./script
+RUN <<'EOF'
+set -eu
+npm run format:check
+node scripts/forge.mjs build --sizes --skip test --skip script
+npm test
+EOF
+
+# The Go half, on the dispat source stage with the artifacts the suite above
+# built. The committed bindings are held to a regeneration by the generator
+# generate.sh names: abigen at the go-ethereum version services/dispat
+# requires. The tests are every services/dispat package that reads
+# DISPAT_TEST_ANVIL, so a package that gains a local-chain test joins without
+# an edit here; finding none fails, because a gate that runs nothing passes
+# whatever happened to the tests. The Docker-worker subtests stay skipped:
+# this stage has no Docker engine.
+FROM src-dispat AS chain
+COPY --from=chain-toolchain /usr/local/bin/node /usr/local/bin/node
+COPY --from=chain-toolchain /opt/anvil /opt/anvil
+COPY --from=chain-contracts --chown=gopher:gopher /src/contracts/sonic/out ./contracts/sonic/out
+RUN --mount=type=cache,target=/home/gopher/.cache/go-build,uid=1001,gid=1001 <<'EOF'
+set -eu
+cd services/dispat
+version=$(go list -m -f '{{.Version}}' github.com/ethereum/go-ethereum)
+(cd /tmp && GOBIN=/tmp/chain-bin GOWORK=off go install "github.com/ethereum/go-ethereum/cmd/abigen@$version")
+committed=$(mktemp -d)
+cp internal/sonic/bindings/*.go "$committed"/
+PATH=/tmp/chain-bin:$PATH sh internal/sonic/bindings/generate.sh
+diff -ru -x generate.sh "$committed" internal/sonic/bindings
+packages=$(grep -rl --include='*.go' DISPAT_TEST_ANVIL . | sed 's|/[^/]*$||' | sort -u)
+[ -n "$packages" ] || { echo "no services/dispat package reads DISPAT_TEST_ANVIL" >&2; exit 1; }
+echo "local-chain packages:" $packages
+# One word per package path, which every Go package path here is.
+DISPAT_TEST_ANVIL=/opt/anvil/anvil go test -count=1 -timeout 20m $packages
+EOF
+
 # go.mod tidying as a build: the syncLock step regenerates a releasing
 # module's go.mod and go.sum in here and exports the pair back over the
 # working tree's. GOWORK off for the same reason as release-test — during a

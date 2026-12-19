@@ -82,6 +82,13 @@ runtimes:
         cacheFrom: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE"]
         cacheTo: ["type=gha,scope=test-fragment-$DISPAT_TEST_LANE,mode=max"]
         output: {type: local, destination: coverage-fragment}
+    chain-tests:
+      build:
+        image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+        dockerfile: Dockerfile.gotest
+        target: chain
+        cacheFrom: ["type=gha,scope=chain"]
+        cacheTo: ["type=gha,scope=chain,mode=max"]
     test-fragment-merge:
       build:
         image: moby/buildkit:buildx-stable-1@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -201,6 +208,9 @@ scripts:
     absent github docs
     # A root script reaching a package that declares none of its own.
     holds go-mod-tidy config tidy-export
+    # The local-chain gate reaches both packages it holds to each other.
+    holds chain-tests sol 'target chain '
+    holds chain-tests dispat 'target chain '
     # The four images state no group of their own: they take the docker
     # space's, through the same ladder the gates above resolve a script with,
     # and each of them carries an override layer while doing it.
@@ -208,6 +218,12 @@ scripts:
     group dispat-debian cli
     group dispat-alpine cli
     group dispat-dind cli
+
+  # The local-chain gate: the Solidity package's format, size limits and
+  # Foundry suite, the committed Go bindings against a regeneration, and the
+  # Go tests that start an Anvil, as one build of Dockerfile.gotest. It is a
+  # root script because it holds two packages, sol and dispat, to each other.
+  chain-tests: dispat:build
 
   # The TinyGo spike, as a build like every other gate. Its targets never
   # abort: the logs are what it produces, so the export lands them in
