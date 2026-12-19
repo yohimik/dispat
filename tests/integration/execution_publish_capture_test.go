@@ -68,10 +68,13 @@ if [ "$DISPAT_PACKAGE" = app ]; then touch ` + harness.ShQuote(gate) + `/app.bui
 			}, func(cfg *models.File) {
 				cfg.RunOnly = placedOn(models.RunOnlyWorker, models.RunOnlyOrchestrator)
 				cfg.Scripts["publish"] = models.Script{publicationCaptureScript(gate, scenario.isRemoved)}
-				if scenario.isOverlap {
-					cfg.Execution.Concurrency = models.Int(publishOverlapCapacity)
-					cfg.Execution.OverlapPublications = true
-				}
+				// assets' command holds a first-node slot until app is
+				// building, and app's build follows ui's and docs' version
+				// frames, which need a slot of their own: with one slot a
+				// command that starts before them waits for a build that
+				// waits for it.
+				cfg.Execution.Concurrency = models.Int(publishOverlapCapacity)
+				cfg.Execution.OverlapPublications = scenario.isOverlap
 			})
 			workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
 
