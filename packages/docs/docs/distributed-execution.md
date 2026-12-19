@@ -98,6 +98,34 @@ slots; read it beside the distributed rows of the revision you run. Distribution
 executors add capacity the first machine lacks, or a platform it cannot build for, and each task is long enough to
 cover its hand-off. No cell yet measures executors on separate machines.
 
+### When to distribute, and which mode
+
+A distributed run pays a fixed start, about the time to the first build above, and a hand-off for every task: the
+first node admits each result and each claim one at a time, so when several executors finish together, each waits for
+the others' admissions. A static split by Nx or Lerna pays its tool's start and a smaller cost per task, and nothing
+else. Three consequences follow, and the mode cells measure each:
+
+- **Even durations, independent tasks.** Split evenly by hand, the static split finishes first. dispat's extra cost
+  is a fixed amount per task on each executor, whatever the task's duration, so it never catches up in seconds; it
+  only becomes a smaller share of a longer run. The `long` cell (8 builds of 2 seconds) shows how small.
+- **Uneven durations.** A split by package order can put the long tasks on one executor while the other idles.
+  dispat's executors claim tasks as they free up, so the long tasks spread out, but dispat does not know task
+  durations: where the long tasks fall in its claim order decides how evenly they spread. The `skew` cell (2 builds of
+  4 seconds among 14 of 100 ms) sets dispat beside the split by package order, the split by turns, and the best split
+  a user who knows every duration could write.
+- **Dependent levels.** Without a coordinator, a graph whose packages each wait for a whole level before them runs
+  either on one executor or level by level, with a stop after each level. dispat starts each consumer as soon as its
+  providers end. The `ladder` cell (5 levels of 2 builds of 1 second) sets dispat beside both.
+
+In every cell the `local` row runs the same fixture on one machine with the executors' slots together. All the cells
+run on one host, so the executors add no capacity and `local` is the fastest row. Distribute when the executors add
+capacity or platforms the first machine lacks, and the graph is uneven or levelled rather than evenly split.
+
+Choose the mode for what it adds, not for speed: compilation is the default, hybrid runs as
+compilation does and keeps first-only, publish and record commands off the executors, and interpretation makes every
+node plan again, which costs time in every cell. No cell finds hybrid or interpretation faster than compilation
+beyond the run-to-run spread: every mode runs the same work on the first node, so neither can save time there.
+
 The [experiments page](./internals/experiments.mdx#distribution-modes) has the full figures for each cell and
 revision.
 

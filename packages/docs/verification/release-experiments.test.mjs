@@ -18,7 +18,8 @@ function extractScript(options) {
 }
 
 const script = extractScript({name: 'experiments', following: '\n\n  # The build experiments:'});
-const buildScript = extractScript({name: 'build-experiments', following: '\n\n  # The release announcement'});
+const buildScript = extractScript({name: 'build-experiments', following: '\n\n  # The mode experiments:'});
+const modeScript = extractScript({name: 'mode-experiments', following: '\n\n  # The release announcement'});
 
 const git = `#!/bin/sh
 set -eu
@@ -31,6 +32,7 @@ set -eu
 printf '%s %s\\n' "$2" "$EXPERIMENTS_DISPAT_VERSION" >> "$MOCK_ROOT/delegated-commands"
 case "$2" in
   experiments) exit "\${MOCK_STANDARD_EXIT:-0}" ;;
+  mode-experiments) exit "\${MOCK_MODES_EXIT:-0}" ;;
   build-experiments)
     printf '%s %s %s\\n' "$EXPERIMENTS_BUILD_WORKLOAD" "$EXPERIMENTS_BUILD_PROFILE" "$EXPERIMENTS_BUILD_TIMEOUT" >> "$MOCK_ROOT/build-settings"
     exit "\${MOCK_BUILD_EXIT:-0}" ;;
@@ -151,4 +153,21 @@ test('build experiments refuse to start without their settings or the published 
       await assert.rejects(fs.access(path.join(dir, 'delegated-commands')));
     });
   }
+});
+
+// The mode campaign runs every cell the experiments package lists, the new
+// shapes included, against the image this release published, and exports
+// exactly the mode cells it recorded, so the site's table names no cell a
+// run left out.
+test('mode experiments run the published image and export every recorded mode cell', async (t) => {
+  const {dir, output, env} = await prepareFixture(t);
+  for (const cell of ['modes-skew-dispat-a', 'modes-ladder-nx-b', 'modes-long-lerna-c']) {
+    await fs.mkdir(path.join(dir, 'coverage/experiments', cell), {recursive: true});
+    await fs.writeFile(path.join(dir, 'coverage/experiments', cell, 'verdict.json'), '{}\n');
+  }
+  const result = spawnSync('sh', ['-c', modeScript], {cwd: dir, env: {...env, MOCK_MODES_EXIT: '5'}, encoding: 'utf8', timeout: 5000});
+  assert.ifError(result.error);
+  assert.equal(result.status, 5, 'a failed dispat mode cell fails the stage');
+  assert.equal(await fs.readFile(path.join(dir, 'delegated-commands'), 'utf8'), 'mode-experiments 1.11.0-rc.7\n');
+  assert.match(await fs.readFile(output, 'utf8'), /^REPORT_MODE_EXPERIMENTS=modes-ladder-nx-b modes-long-lerna-c modes-skew-dispat-a $/m);
 });
