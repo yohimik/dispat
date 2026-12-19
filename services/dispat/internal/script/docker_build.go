@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 const (
@@ -29,14 +30,37 @@ const (
 	dockerBuildMissingEnvError = "Docker build refers to unavailable variable %q"
 	dockerCommitError          = "cannot resolve the commit for the Docker build: %w"
 	dockerBuildArgError        = "Docker build argument or context name is invalid"
+	dockerBuilderErrorFormat   = "cannot create the shared Buildx builder %s: %w"
+	// One BuildKit image digest gives one builder name: 12 hexadecimal
+	// characters keep names short and distinct for any realistic set of pins.
+	dockerSharedBuilderPrefix      = "dispat-buildkit-"
+	dockerSharedBuilderDigestChars = 12
+	dockerDigestAlgorithmPrefix    = "sha256:"
 )
 
 func (r *DockerRuntime) build(ctx context.Context, task dockerTask) error {
-	args, err := r.buildArgs(ctx, task)
+	if r.isolatedBuilder {
+		return r.buildIsolated(ctx, task)
+	}
+	builder := dockerBuilderName(r.image)
+	args, err := r.buildArgs(ctx, task, builder)
 	if err != nil {
 		return err
 	}
-	create := []string{"buildx", "create", "--driver", "docker-container", "--driver-opt", "image=" + dockerPullReference(r.image), "--name", task.name}
+	if err := ensureDockerBuilder(ctx, builder, r.image, task.process); err != nil {
+		return err
+	}
+	return dockerRun(ctx, args, task.process)
+}
+
+// buildIsolated gives the task a builder of its own and removes it, which is
+// how a choreographer proves that a cancelled build stopped.
+func (r *DockerRuntime) buildIsolated(ctx context.Context, task dockerTask) error {
+	args, err := r.buildArgs(ctx, task, task.name)
+	if err != nil {
+		return err
+	}
+	create := dockerBuilderCreateArgs(task.name, r.image)
 	if err = dockerRun(ctx, create, dockerProcess{dir: task.process.dir, stderr: task.process.stderr}); err != nil {
 		if ctx.Err() != nil {
 			return errors.Join(ctx.Err(), removeDockerResource(ctx, []string{"buildx", "rm", "--force", task.name}))
@@ -48,7 +72,40 @@ func (r *DockerRuntime) build(ctx context.Context, task dockerTask) error {
 	return errors.Join(err, ctx.Err(), cleanupErr)
 }
 
-func (r *DockerRuntime) buildArgs(ctx context.Context, task dockerTask) ([]string, error) {
+// dockerBuilderName names the builder after its pinned BuildKit image, so
+// every build with that image on one Docker host shares the builder and its
+// layer cache, and a different pin never reuses another version's state.
+func dockerBuilderName(image string) string {
+	_, digest, _ := strings.Cut(image, dockerDigestDelimiter)
+	digest = strings.TrimPrefix(digest, dockerDigestAlgorithmPrefix)
+	return dockerSharedBuilderPrefix + digest[:min(len(digest), dockerSharedBuilderDigestChars)]
+}
+
+func dockerBuilderCreateArgs(name, image string) []string {
+	return []string{"buildx", "create", "--driver", "docker-container", "--driver-opt", "image=" + dockerPullReference(image), "--name", name}
+}
+
+// dockerBuilderMutex keeps this process's parallel tasks from racing to
+// create the same builder; another process that wins the race is detected
+// by inspecting again.
+var dockerBuilderMutex sync.Mutex
+
+func ensureDockerBuilder(ctx context.Context, name, image string, process dockerProcess) error {
+	dockerBuilderMutex.Lock()
+	defer dockerBuilderMutex.Unlock()
+	inspect := []string{"buildx", "inspect", name}
+	quiet := dockerProcess{dir: process.dir}
+	if dockerRun(ctx, inspect, quiet) == nil {
+		return nil
+	}
+	createErr := dockerRun(ctx, dockerBuilderCreateArgs(name, image), dockerProcess{dir: process.dir, stderr: process.stderr})
+	if createErr == nil || dockerRun(ctx, inspect, quiet) == nil {
+		return nil
+	}
+	return fmt.Errorf(dockerBuilderErrorFormat, name, createErr)
+}
+
+func (r *DockerRuntime) buildArgs(ctx context.Context, task dockerTask, builder string) ([]string, error) {
 	b := r.runtime.Build
 	env := make(map[string]string, len(task.env))
 	for _, pair := range task.env {
@@ -104,7 +161,7 @@ func (r *DockerRuntime) buildArgs(ctx context.Context, task dockerTask) ([]strin
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"buildx", "build", "--builder", task.name}
+	args := []string{"buildx", "build", "--builder", builder}
 	if b.Dockerfile != "" {
 		file, err := path(b.Dockerfile)
 		if err != nil {

@@ -39,13 +39,19 @@ func recordDocker(t *testing.T) (string, func() string) {
 	t.Setenv("FAIL_CLEANUP", "")
 	t.Setenv("BLOCK_TASK", "")
 	t.Setenv("DUMP_NAME", "")
+	t.Setenv("CREATE_RACE", "")
+	t.Setenv("CREATE_DELAY", "0")
 	require.NoError(t, os.WriteFile(filepath.Join(bin, "docker"), []byte(`#!/bin/sh
 echo "$*" >>"$DOCKER_LOG"
 if test -n "${DUMP_NAME:-}"; then eval "printf '%s' \"\${$DUMP_NAME}\"" >"$DOCKER_LOG.value"; fi
 case "$1 $2" in
  "buildx imagetools") echo "$DIGEST";;
  "version --format") exit 0;;
- "buildx create") exit "${CREATE_CODE:-0}";;
+ "buildx inspect") test -e "$DOCKER_LOG.builder";;
+ "buildx create")
+  sleep "${CREATE_DELAY:-0}"
+  if test -n "${CREATE_RACE:-}"; then touch "$DOCKER_LOG.builder"; exit 5; fi
+  test "${CREATE_CODE:-0}" = 0 && touch "$DOCKER_LOG.builder"; exit "${CREATE_CODE:-0}";;
  "buildx rm"|"rm --force") test -z "$FAIL_CLEANUP";;
  *)
   printf 'stdout'
@@ -130,18 +136,27 @@ func TestBuildxRunner(t *testing.T) {
 	require.ErrorContains(t, r.Run(t.Context(), root, "other", nil, nil, nil), "dispat:build")
 	require.NoError(t, run())
 	log := calls()
-	for _, s := range []string{"--driver-opt image=registry.example:5000/org/image@" + manifestDigest, "--target export-test", "--build-arg TEST_COMMIT=revision", "--build-context dist=" + root + "/dist", "--secret id=TOKEN,env=TEST_TOKEN", "--platform linux/amd64,linux/arm64", "--output type=local,dest=" + root + "/coverage/out", "buildx rm --force"} {
+	for _, s := range []string{"buildx create --driver docker-container --driver-opt image=registry.example:5000/org/image@" + manifestDigest + " --name dispat-buildkit-0123456789ab", "buildx build --builder dispat-buildkit-0123456789ab", "--target export-test", "--build-arg TEST_COMMIT=revision", "--build-context dist=" + root + "/dist", "--secret id=TOKEN,env=TEST_TOKEN", "--platform linux/amd64,linux/arm64", "--output type=local,dest=" + root + "/coverage/out"} {
 		require.Contains(t, log, s)
 	}
 	require.NotContains(t, log, "secret_value")
 	require.NotContains(t, log, "type=gha")
+	require.NotContains(t, log, "buildx rm")
 	t.Setenv("GITHUB_ACTIONS", "true")
 	t.Setenv("ERROR_CODE", "9")
 	require.Error(t, run())
 	require.Contains(t, calls(), "--cache-to type=gha,scope=tests,mode=max")
-	require.Equal(t, 2, strings.Count(calls(), "buildx rm --force"))
+	require.Equal(t, 1, strings.Count(calls(), "buildx create"))
+	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder dispat-buildkit-0123456789ab"))
+	require.NotContains(t, calls(), "buildx rm")
+	isolated := NewDockerRuntime(root, models.Runtime{Build: &b}, nil, zerolog.Nop())
+	isolated.IsolateBuilder()
+	require.Error(t, isolated.Run(t.Context(), root, models.BuildCommand, []string{"DISPAT_PACKAGE=test"}, io.Discard, io.Discard))
+	require.Equal(t, 1, strings.Count(calls(), "buildx rm --force dispat-"))
+	require.Equal(t, 3, strings.Count(calls(), "buildx build --builder dispat-"))
+	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder dispat-buildkit-"))
 	t.Setenv("FAIL_CLEANUP", "1")
-	require.ErrorIs(t, run(), ErrProcessGroupUnsettled)
+	require.ErrorIs(t, isolated.Run(t.Context(), root, models.BuildCommand, []string{"DISPAT_PACKAGE=test"}, io.Discard, io.Discard), ErrProcessGroupUnsettled)
 	b.Output.Destination = "../outside"
 	require.ErrorContains(t, run(), "repository root")
 	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(root, "outside")))
@@ -242,7 +257,8 @@ func TestBuildxInvalidPathsAndOutputContracts(t *testing.T) {
 	t.Setenv("DISPAT_TEST_LANE", "integration")
 	b.Target = "$DISPAT_TEST_LANE"
 	t.Setenv("CREATE_CODE", "5")
-	require.Error(t, run())
+	require.NoFileExists(t, os.Getenv("DOCKER_LOG")+".builder")
+	require.ErrorContains(t, run(), "cannot create the shared Buildx builder dispat-buildkit-0123456789ab")
 	t.Setenv("CREATE_CODE", "0")
 	t.Setenv("GITHUB_SHA", "")
 	b.Args = map[string]string{"TEST_COMMIT": "$TEST_COMMIT"}
@@ -474,4 +490,25 @@ func TestDockerEnvironmentChannels(t *testing.T) {
 	miner := NewMinerDockerRuntime(t.TempDir(), models.Runtime{Image: imagePin}, nil, zerolog.Nop(), MinerLimits{CPUPercent: 100, MemoryBytes: 1, PIDs: 1})
 	_, err = miner.environment([]string{"CLOUD_PRIVATE_KEY=a"})
 	require.ErrorContains(t, err, "credential-like variable CLOUD_PRIVATE_KEY")
+}
+
+func TestSharedBuilderIsCreatedOnceAndToleratesAnotherCreator(t *testing.T) {
+	root, calls := recordDocker(t)
+	build := models.RuntimeBuild{Image: imagePin}
+	runtime := NewDockerRuntime(root, models.Runtime{Build: &build}, nil, zerolog.Nop())
+	require.NoError(t, runtime.Validate(t.Context()))
+	t.Setenv("CREATE_DELAY", "0.3")
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- runtime.Run(t.Context(), root, models.BuildCommand, nil, io.Discard, io.Discard) }()
+	}
+	require.NoError(t, <-results)
+	require.NoError(t, <-results)
+	require.Equal(t, 1, strings.Count(calls(), "buildx create"))
+	require.Equal(t, 2, strings.Count(calls(), "buildx build --builder dispat-buildkit-0123456789ab"))
+	require.NoError(t, os.Remove(os.Getenv("DOCKER_LOG")+".builder"))
+	t.Setenv("CREATE_RACE", "1")
+	require.NoError(t, runtime.Run(t.Context(), root, models.BuildCommand, nil, io.Discard, io.Discard))
+	require.Equal(t, 2, strings.Count(calls(), "buildx create"))
+	require.Equal(t, "dispat-buildkit-", dockerBuilderName("image:tag"))
 }

@@ -365,7 +365,9 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 		}
 		var runner script.Runnerx = &script.ShellRunner{Shell: assignment.Shell, Log: log, RequireStoppedGroup: taskRequiresStoppedProcessGroup}
 		if runtime != nil && runtime.Type == public.RuntimeDocker {
-			runner = script.NewDockerRuntime(opts.CheckoutRoot, *runtime, assignment.Shell, log)
+			docker := script.NewDockerRuntime(opts.CheckoutRoot, *runtime, assignment.Shell, log)
+			docker.IsolateBuilder()
+			runner = docker
 		}
 		sequence := release.Sequence{
 			Runner:   runner,

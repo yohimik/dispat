@@ -158,8 +158,14 @@ dispat exec bundle --in root
 ```
 
 Here `build.image` selects the BuildKit builder. The Dockerfile provides the images that run the build
-steps. Pin those base images separately. Dispat creates a named Docker container builder and removes it
-after the target finishes. Docker and the Buildx plugin must be available to the host running the task.
+steps. Pin those base images separately. Docker and the Buildx plugin must be available to the host
+running the task.
+
+Builds that use the same pinned `build.image` share one Docker container builder named
+`dispat-buildkit-` followed by the first 12 hexadecimal characters of the image digest. Dispat creates it
+on first use and keeps it, so a later build on the same Docker host reuses its layer cache. A new pin gets
+a new builder. Remove an unused builder with `docker buildx rm <name>`. A choreographer instead creates a
+builder for each task and removes it afterwards, so removing it proves that a cancelled build stopped.
 
 | Setting | Meaning |
 | --- | --- |

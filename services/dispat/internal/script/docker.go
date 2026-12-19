@@ -112,6 +112,9 @@ type DockerRuntime struct {
 	image         string
 	nested        bool
 	limits        *MinerLimits
+	// isolatedBuilder gives every Buildx task a builder of its own that is
+	// removed afterwards, trading the shared layer cache for proof of stop.
+	isolatedBuilder bool
 }
 
 var _ Runnerx = (*DockerRuntime)(nil)
@@ -121,6 +124,13 @@ func NewDockerRuntime(root string, runtime models.Runtime, shell []string, log z
 		shell = DefaultShell()
 	}
 	return &DockerRuntime{root: root, runtime: runtime, shell: shell, log: log}
+}
+
+// IsolateBuilder makes every dispat:build task create and remove its own
+// Buildx builder. A choreographer needs that: removing the builder is what
+// proves a cancelled build stopped before it settles the task.
+func (r *DockerRuntime) IsolateBuilder() {
+	r.isolatedBuilder = true
 }
 
 func (r *DockerRuntime) Validate(ctx context.Context) error {

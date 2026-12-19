@@ -52,7 +52,9 @@ case "$1" in
     imagetools)
       if [ "$4" = --raw ]; then echo "$MANIFEST_INDEX"; else echo "$DIGEST"; fi
       ;;
-    create|build|rm) exit 0 ;;
+    inspect) test -e "$CALLS.builder" ;;
+    create) touch "$CALLS.builder" ;;
+    build|rm) exit 0 ;;
     *) exit 83 ;;
    esac
    ;;
@@ -205,13 +207,16 @@ func TestExecDockerNestedRuntimeAndBuildx(t *testing.T) {
 	require.NotZero(t, r.CommandEnv(env, "exec", "compile", "--runtime", "os", "--", "--target").Code)
 	require.NoFileExists(t, r.Path("unexpected-host-build"))
 	require.Contains(t, hostBuild.Stderr+hostBuild.Stdout, "dispat:build")
-	compile := r.CommandEnv(env, "exec", "compile")
-	require.Equal(t, 0, compile.Code, compile.Stderr)
+	for range 2 {
+		compile := r.CommandEnv(env, "exec", "compile")
+		require.Equal(t, 0, compile.Code, compile.Stderr)
+	}
 	calls := readDockerCalls(t, r)
-	require.Contains(t, calls, "buildx create --driver docker-container --driver-opt image=moby/buildkit@sha256:")
-	require.Contains(t, calls, "buildx build --builder dispat-")
+	builder := "dispat-buildkit-" + strings.Repeat("a", 12)
+	require.Equal(t, 1, strings.Count(calls, "buildx create --driver docker-container --driver-opt image=moby/buildkit@sha256:"+strings.Repeat("a", 64)+" --name "+builder))
+	require.Equal(t, 2, strings.Count(calls, "buildx build --builder "+builder))
 	require.Contains(t, calls, "--target output --output type=local,dest="+r.Path("artifacts"))
-	require.Contains(t, calls, "buildx rm --force dispat-")
+	require.NotContains(t, calls, "buildx rm")
 	require.NotContains(t, calls, "docker.sock")
 }
 
@@ -279,6 +284,8 @@ func TestRunDockerSignedReleaseKeepsHooksAndBuildxDistinct(t *testing.T) {
 	require.Equal(t, 2, strings.Count(string(data), "node@sha256:"+strings.Repeat("a", 64)))
 	require.Contains(t, string(data), "image=moby/buildkit@sha256:"+strings.Repeat("a", 64))
 	require.Contains(t, string(data), "--target check --build-arg SCOPE=core")
+	require.Contains(t, string(data), "buildx rm --force dispat-")
+	require.NotContains(t, string(data), "dispat-buildkit-")
 }
 
 func TestStatusRuntimePreviewIsReadOnly(t *testing.T) {
