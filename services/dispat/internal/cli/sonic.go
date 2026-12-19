@@ -141,7 +141,7 @@ func runSonicCommand(ctx context.Context, inv sonicInvocation, cfg *config.File,
 				return err
 			}
 			log.Info().Str("transaction", hash).Str("job", job.ID).Msg("Sonic financial deadline reconciled")
-		case "cancelled", "expired":
+		case "cancelled", "expired", "silenced":
 		default:
 			return errors.New("Sonic settlement already accepted")
 		}

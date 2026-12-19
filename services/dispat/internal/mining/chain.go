@@ -416,6 +416,13 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 		return false, err
 	}
 	ctx = sonic.WithBudget(ctx, job.Run, market.rewardBudget)
+	if job.Status == jobStatusSilenced {
+		// The silence rule cancels the escrow at once: the sponsors take their deposit back while the
+		// disclosers' compensation waits for the window.
+		if err := market.refundDeposit(ctx, hash, id); err != nil {
+			return false, err
+		}
+	}
 	if job.Status == jobStatusChallengeable || job.Status == jobStatusDisputed || job.Status == jobStatusSilenced {
 		// Anyone may move a bonded job on; the escrow is final only once it leaves these states.
 		_, err := market.Advance(ctx, id)
@@ -429,17 +436,21 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 		job.Status = jobStatusCancelled
 	}
 	if job.Status != jobStatusAccepted {
-		deposit, err := market.client.Contribution(ctx, hash)
-		if err != nil {
+		if err := market.refundDeposit(ctx, hash, id); err != nil {
 			return false, err
-		}
-		if deposit.Sign() > 0 {
-			if _, err := market.client.Refund(ctx, id); err != nil {
-				return false, err
-			}
 		}
 	}
 	return true, market.client.ForgetOpened(hash)
+}
+
+// refundDeposit takes the signer's contribution back from a cancelled escrow, once.
+func (market *marketplace) refundDeposit(ctx context.Context, hash common.Hash, id string) error {
+	deposit, err := market.client.Contribution(ctx, hash)
+	if err != nil || deposit.Sign() == 0 {
+		return err
+	}
+	_, err = market.client.Refund(ctx, id)
+	return err
 }
 
 func (market *marketplace) close(ctx context.Context, job sonic.Job, isCancellable bool) (bool, error) {

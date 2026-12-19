@@ -29,10 +29,11 @@ const (
 	bondedPhaseClaiming       = 2
 	bondedPhaseFinal          = 5
 	bondedClaimSeconds        = 3601
-	bondedCommitSeconds       = 86460 + 1
-	bondedRevealSeconds       = 3601
-	bondedAppealSeconds       = 86401
-	bondedRefusedText         = "openMarket is not enabled in this release"
+	// A 60 s job's commit window: its timeout and DispatMarketplace's one-hour jury margin.
+	bondedCommitSeconds = 3660 + 1
+	bondedRevealSeconds = 3601
+	bondedAppealSeconds = 86401
+	bondedRefusedText   = "openMarket is not enabled in this release"
 )
 
 // bondedRig is a project and miner configuration signing against one fake Sonic node.
@@ -218,7 +219,7 @@ func TestBondedEscalationAndUnseatedRoundsEndWithoutAJury(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
 	escalated := "0x" + strings.Repeat("0e", 32)
 	rig.chain.Call(nil, "fake_addJob", map[string]any{"ID": escalated, "Client": rig.project, "Miners": []string{"0x0000000000000000000000000000000000000101", "0x0000000000000000000000000000000000000102"},
-		"Reward": sonicWei(2), "Status": 1, "Disagrees": true})
+		"Reward": sonicWei(2), "Status": 1, "Disagrees": true, "Result": "0x" + strings.Repeat("aa", 32)})
 	rig.ok("miner", "case", "escalate", escalated)
 	require.Equal(t, bondedStatusDisputed, rig.jobStatus(escalated))
 	rig.chain.Call(nil, "fake_mine", 6)
@@ -275,7 +276,7 @@ func TestBondedPoolCheckPrintsItsPreconditions(t *testing.T) {
 	output = rig.ok("marketplace", "pool", "--reward", "2 S")
 	require.Contains(t, output, `"verdict":"deep"`)
 	require.Contains(t, output, "no jury has sat yet")
-	rig.refused("holds 0 dependable", "marketplace", "pool", "--reward", "300 S")
+	rig.refused("the chain refuses this bonded job (ShallowPool)", "marketplace", "pool", "--reward", "300 S")
 	rig.chain.Call(nil, "fake_bond", "0x0000000000000000000000000000000000009999", sonicWei(200))
 	rig.refused("the largest wallet 181", "miner", "pool", "--reward", "2 S")
 	rig.writeConfig("50 S", true)

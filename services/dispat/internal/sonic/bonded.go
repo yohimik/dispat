@@ -384,8 +384,10 @@ func (c *Client) BestTickets(ctx context.Context, id [32]byte, round uint8, seat
 	if err != nil || seatLockWei == nil || seatLockWei.Sign() <= 0 {
 		return nil, err
 	}
-	if status.JurorBondWei.Cmp(bond) < 0 {
-		bond = status.JurorBondWei
+	// DispatJury.claimSeat: tickets = min(bond before the job, lockable bond); a cut after the job's creation is
+	// still lockable while it releases.
+	if lockable := new(big.Int).Add(status.JurorBondWei, status.ReleasingWei); lockable.Cmp(bond) < 0 {
+		bond = lockable
 	}
 	count := new(big.Int).Div(bond, seatLockWei)
 	sender, err := c.wallet("")
@@ -629,6 +631,31 @@ func (c *Client) Announcements(ctx context.Context, id [32]byte, from, to uint64
 		return nil
 	})
 	return locations, err
+}
+
+// RevealedVotes reads the votes revealed in a job's case in blocks from..to, by round and juror address.
+func (c *Client) RevealedVotes(ctx context.Context, id [32]byte, from, to uint64) (map[uint8]map[string][32]byte, error) {
+	if err := c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	metadata, err := bindings.JuryMetaData.ParseABI()
+	if err != nil {
+		return nil, err
+	}
+	topics := [][]common.Hash{{metadata.Events[bindings.JuryVoteRevealedEventName].ID}, {id}}
+	votes := map[uint8]map[string][32]byte{}
+	err = c.pages(ctx, c.jury, topics, from, to, func(log *ethereumLog) error {
+		event, err := c.court.UnpackVoteRevealedEvent(log)
+		if err != nil {
+			return err
+		}
+		if votes[event.Round] == nil {
+			votes[event.Round] = map[string][32]byte{}
+		}
+		votes[event.Round][event.Juror.Hex()] = event.Digest
+		return nil
+	})
+	return votes, err
 }
 
 // pagesAny visits logs whose first topic is any of topics[0].

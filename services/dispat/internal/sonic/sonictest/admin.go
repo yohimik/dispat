@@ -222,3 +222,57 @@ func (n *Node) Disclose(id common.Hash, result common.Hash, miners []common.Addr
 		job.assignment(miner).Phase, job.assignment(miner).Commitment, job.assignment(miner).Digest = AssignmentRevealed, result, result
 	}
 }
+
+// OpenJob places a funded open bonded job of the given client and reward with no miner yet: a ten-minute
+// disclosure window, a stake multiple of at least 3 and a one-hour challenge window unless set.
+func (n *Node) OpenJob(options JobOptions) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	now := n.now()
+	n.advance()
+	reward := (*big.Int)(options.Reward)
+	job := &Job{Client: options.Client, Status: StatusOpen, CreatedBlock: n.head, Locks: map[common.Address]*big.Int{}, Assignments: map[common.Address]*Assignment{},
+		Balance: new(big.Int).Set(reward), Contributed: new(big.Int).Set(reward), PoolState: poolOpen,
+		Contributions: map[common.Address]*big.Int{options.Client: new(big.Int).Set(reward)}}
+	job.Spec = bindings.MarketTypesJobSpec{Reward: reward, Matches: 2, MaximumMiners: 2, Bonded: true, StakeMultiple: max(options.StakeMultiple, minimumStakeMultiple),
+		ChallengeWindow: max(options.ChallengeSeconds, minimumChallengeSeconds), DisclosureWindow: minimumBondedDisclosure, Timeout: max(options.TimeoutSecond, 60),
+		ExpiresAt: uint64(int64(now) + max(options.ExpiresIn, 3600))}
+	n.jobs[options.ID] = job
+	n.emit(MarketAddress, "JobOpened", [32]byte(options.ID), options.Client, [32]byte{})
+}
+
+// act sends a contract call as the account without a signature, as the contract would apply it.
+func (n *Node) act(from, to common.Address, name string, args ...any) error {
+	return n.apply(call{from: from, to: to, value: new(big.Int), name: name, args: args}, true)
+}
+
+// Join has a miner claim the job, the client confirm it and the miner commit to the digest (salted with itself).
+func (n *Node) Join(id common.Hash, miner common.Address, digest common.Hash) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	job := n.job(id)
+	if err := n.act(miner, MarketAddress, "claim", [32]byte(id)); err != nil {
+		return err
+	}
+	if err := n.act(job.Client, MarketAddress, "confirm", [32]byte(id), miner); err != nil {
+		return err
+	}
+	return n.act(miner, MarketAddress, "commitResult", [32]byte(id), [32]byte(computeCommitment(id, miner, digest, digest)))
+}
+
+// Reveal has a miner disclose the digest it committed with Join.
+func (n *Node) Reveal(id common.Hash, miner common.Address, digest common.Hash) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.act(miner, MarketAddress, "reveal", [32]byte(id), [32]byte(digest), [32]byte(digest))
+}
+
+func (s *adminService) OpenJob(options JobOptions) { s.n.OpenJob(options) }
+
+func (s *adminService) Join(id common.Hash, miner common.Address, digest common.Hash) error {
+	return s.n.Join(id, miner, digest)
+}
+
+func (s *adminService) Reveal(id common.Hash, miner common.Address, digest common.Hash) error {
+	return s.n.Reveal(id, miner, digest)
+}

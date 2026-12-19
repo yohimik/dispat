@@ -446,5 +446,13 @@ func logCase(ctx context.Context, desk *mining.Desk, id string, log zerolog.Logg
 		}
 	}
 	event.Msg("bonded job")
+	seats, err := desk.SeatOutcomes(ctx, report)
+	if err != nil {
+		return err
+	}
+	for _, seat := range seats {
+		log.Info().Uint8("round", seat.Round).Str("juror", seat.Juror).Str("vote", seat.Vote).Str("outcome", seat.Outcome).
+			Bool("decidingRound", seat.IsDecidingSeat).Msg("jury seat")
+	}
 	return nil
 }
