@@ -653,6 +653,13 @@ func (s *snapshots) resolveIndexPath(ctx context.Context, git *gitx.LocalGitx) (
 // older than its index, so a file rewritten with the same size in the same
 // timestamp as the index was written, such as a version edit from 1.0.0 to
 // 1.0.1 right after the index was, would be captured with its old blob.
+//
+// The time is the one the copied bytes were written at: it is read from the
+// open index before its bytes are, and read again after them. Git replaces
+// its index by renaming a new file over it, which leaves an open one as it
+// was, so the pair is the old index's whole; a writer that rewrites the file
+// in place between the two readings changes its time, and the copy is taken
+// again.
 func copyRepositoryIndex(git *gitx.LocalGitx, real string) (string, func(), error) {
 	folder, err := os.MkdirTemp("", "dispat-snapshot-index-")
 	if err != nil {
@@ -667,41 +674,69 @@ func copyRepositoryIndex(git *gitx.LocalGitx, real string) (string, func(), erro
 				Str("category", CategoryTransportCleanup).Msg("a temporary index was not removed")
 		}
 	}
-	copied, err := os.Create(path)
-	if err != nil {
-		done()
-		return "", nil, fmt.Errorf("execution: preparing a temporary index: %w", err)
+	for attempt := 1; ; attempt++ {
+		isChanged, err := copyIndexOnce(real, path, nil)
+		if err != nil {
+			done()
+			return "", nil, err
+		}
+		if !isChanged {
+			return path, done, nil
+		}
+		if attempt == indexCopyAttempts {
+			done()
+			return "", nil, fmt.Errorf("execution: the index %s changed while it was copied, %d times", real,
+				indexCopyAttempts)
+		}
 	}
-	if err := writeIndexCopy(real, copied); err != nil {
-		done()
-		return "", nil, err
-	}
-	info, err := os.Stat(real)
-	if err == nil {
-		err = os.Chtimes(path, info.ModTime(), info.ModTime())
-	}
-	if err != nil {
-		done()
-		return "", nil, fmt.Errorf("execution: keeping the time of the index %s on its copy: %w", real, err)
-	}
-	return path, done, nil
 }
 
-// writeIndexCopy streams the repository's index into the copy and closes it.
-// The index of a large repository is megabytes of packed entries, so it is
-// copied rather than read into memory.
-func writeIndexCopy(real string, copied *os.File) error {
-	defer func() { _ = copied.Close() }()
+// indexCopyAttempts is how many times an index rewritten in place while it
+// is copied is copied before the capture fails.
+const indexCopyAttempts = 3
+
+// copyIndexOnce streams the repository's index into the copy at path and
+// gives the copy the index's time, read before the bytes, and reports the
+// index changed where the time or size read after the bytes differs; the
+// copy then holds no index's whole. between runs between the first reading
+// and the bytes; it is nil but in tests. The index of a large repository is
+// megabytes of packed entries, so it is copied rather than read into memory.
+func copyIndexOnce(real, path string, between func()) (bool, error) {
 	source, err := os.Open(real)
 	if os.IsNotExist(err) {
-		return fmt.Errorf("execution: the repository has a missing index %s: %w", real, os.ErrNotExist)
+		return false, fmt.Errorf("execution: the repository has a missing index %s: %w", real, os.ErrNotExist)
 	}
 	if err != nil {
-		return fmt.Errorf("execution: reading the index %s: %w", real, err)
+		return false, fmt.Errorf("execution: reading the index %s: %w", real, err)
 	}
 	defer func() { _ = source.Close() }()
-	if _, err := io.Copy(copied, source); err != nil {
-		return fmt.Errorf("execution: copying the index %s: %w", real, err)
+	before, err := source.Stat()
+	if err != nil {
+		return false, fmt.Errorf("execution: reading the index %s: %w", real, err)
 	}
-	return nil
+	if between != nil {
+		between()
+	}
+	copied, err := os.Create(path)
+	if err != nil {
+		return false, fmt.Errorf("execution: preparing a temporary index: %w", err)
+	}
+	_, err = io.Copy(copied, source)
+	if closeErr := copied.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return false, fmt.Errorf("execution: copying the index %s: %w", real, err)
+	}
+	after, err := source.Stat()
+	if err != nil {
+		return false, fmt.Errorf("execution: reading the index %s: %w", real, err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+		return true, nil
+	}
+	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+		return false, fmt.Errorf("execution: keeping the time of the index %s on its copy: %w", real, err)
+	}
+	return false, nil
 }
