@@ -360,3 +360,46 @@ func TestVersionGroupGraduationRetryFinishesTheTrain(t *testing.T) {
 	assert.False(t, strings.Contains(res.Stdout, "E185"),
 		"nothing goes backwards: %s", res.Stdout)
 }
+
+// TestVersionGroupBreakingChangeMovesTheTrainForGood: a breaking change of
+// one member moves the whole depth-1 group's train (§11.4, §13.9a, #155), and
+// the move persists: a member that only rode it releases its next fix on the
+// moved train, not below it, and the group graduates at the moved core. At
+// major zero too, where the engine, without preserveMajorZero, moves to
+// 1.0.0.
+func TestVersionGroupBreakingChangeMovesTheTrainForGood(t *testing.T) {
+	for _, c := range []struct{ initial, train, moved string }{
+		{"0.3.0", "0.3.1", "1.0.0"},
+		{"1.3.0", "1.3.1", "2.0.0"},
+	} {
+		t.Run(c.initial, func(t *testing.T) {
+			cfg := axesConfig(models.VersionGroupConfig{Versioning: models.VersioningFixedMajor})
+			cfg.Initials = map[string]string{"lib1": c.initial, "app1": c.initial, "docs1": c.initial}
+			r := harness.New(t)
+			r.WriteConfigModel(cfg)
+			r.SeedPackage("packages", "lib1")
+			r.SeedPackage("services", "app1")
+			r.SeedPackage("documentation", "docs1")
+
+			r.CommitEmpty("fix(lib1, app1, docs1)%rc: board the train")
+			r.ReleaseOK()
+			require.True(t, r.IsTagged("docs1@"+c.train+"-rc.0"), "tags: %v", r.TagList())
+
+			r.CommitEmpty("feat(app1)!: break the api")
+			r.ReleaseOK()
+			for _, name := range []string{"lib1", "app1", "docs1"} {
+				assert.True(t, r.IsTagged(name+"@"+c.moved+"-rc.0"), "the whole train moves; tags: %v", r.TagList())
+			}
+
+			r.CommitEmpty("fix(docs1): a rider's own fix")
+			r.ReleaseOK()
+			assert.True(t, r.IsTagged("docs1@"+c.moved+"-rc.1"), "the rider stays on the moved train; tags: %v", r.TagList())
+
+			r.CommitEmpty("release(lib1, app1, docs1)%rc>stable: graduate")
+			r.ReleaseOK()
+			for _, name := range []string{"lib1", "app1", "docs1"} {
+				assert.True(t, r.IsTagged(name+"@"+c.moved), "graduates at the moved core; tags: %v", r.TagList())
+			}
+		})
+	}
+}
