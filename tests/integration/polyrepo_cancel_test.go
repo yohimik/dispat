@@ -78,3 +78,38 @@ func TestPolyrepoCancelReadsEveryReleaseTag(t *testing.T) {
 		})
 	}
 }
+
+// TestPolyrepoCancelReadsReleaseTagsInTheControlRepository: the breaking unit
+// beta.0 shipped, and the cancel after it, are commits of the control
+// repository, a second repository the package's windows cover beside its
+// source. beta.0's and beta.1's tags are read there at the control revision
+// each release carried, so beta.0 shipped the unit without the cancel and
+// the train continues after beta.1, as in one repository.
+func TestPolyrepoCancelReadsReleaseTagsInTheControlRepository(t *testing.T) {
+	f := finalPolyrepo(t)
+	// A release's checkpoint in the control repository names its tag and moves
+	// the source's gitlink to the tagged commit, which is how the control
+	// revision the release carried is proved.
+	sourceStep := func(message, tag string) {
+		f.control.WriteFile("sources/lib/packages/core/step.txt", message+"\n")
+		commitPolyrepoSource(t, f.control, "sources/lib", message)
+		if tag == "" {
+			checkpointPolyrepoSource(t, f.control, "sources/lib")
+			return
+		}
+		f.control.Git("-C", "sources/lib", "tag", "-a", "core@"+tag, "-m", "release record")
+		f.control.Git("add", "sources/lib")
+		f.control.Git("commit", "-q", "-m", "chore(release): core@"+tag)
+	}
+	sourceStep("chore(core): cut the stable release", "0.1.0")
+	f.control.CommitEmpty("feat(core)%beta!: breaking, written in the control repository")
+	sourceStep("chore(core): cut beta.0", "1.0.0-beta.0")
+	f.control.CommitEmpty("cancel(core): too late, in the control repository")
+	sourceStep("fix(core)%beta: two", "1.0.0-beta.1")
+	sourceStep("fix(core)%beta: three", "")
+
+	res := f.control.Status()
+	require.Zero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.Equal(t, "1.0.0-beta.1 -> 1.0.0-beta.2", harness.GraphLine(res.Events, "core").Str("version"))
+	assert.False(t, harness.IsCodePresent(res.Events, "E195"))
+}

@@ -1402,7 +1402,7 @@ type computation struct {
 	controlSnapshots    map[string]controlSnapshot
 	// releaseTagBoundaries caches, per package, the revisions its release
 	// tags carried in each repository its windows cover (releaseTagCommits).
-	releaseTagBoundaries map[string][]string
+	releaseTagBoundaries map[releaseTagCacheKey][]string
 	controlAmbiguous     map[string]bool
 	commits              []*commitRec // newest first, deduplicated
 	byKey                map[string]*commitRec

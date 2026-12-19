@@ -3,7 +3,11 @@
 
 package plan
 
-import "math/bits"
+import (
+	"math/bits"
+
+	"github.com/yohimik/dispat/services/dispat/internal/globx"
+)
 
 // ---------------------------------------------------------------------------
 // §13.5 cancellation
@@ -147,7 +151,7 @@ func (cp *computation) isShippedInBaseline(pkg, commitKey string) bool {
 	if len(cp.cancels) == 0 || cp.firstCancel(commitKey, pkg) == nil {
 		return cp.containedInBaseline(pkg, commitKey)
 	}
-	return cp.isShippedByATag(pkg, commitKey, cp.releaseTagCommits(pkg))
+	return cp.isShippedByATag(pkg, commitKey, cp.releaseTagCommits(pkg, commitKey))
 }
 
 // isDischarged is discharged(P, C) of §13.4a: the package released the
@@ -162,7 +166,7 @@ func (cp *computation) isDischarged(pkg, commitKey string) bool {
 	if len(cp.cancels) == 0 || cp.firstCancel(commitKey, pkg) == nil {
 		return true
 	}
-	return cp.isShippedByATag(pkg, commitKey, cp.releaseTagCommits(pkg))
+	return cp.isShippedByATag(pkg, commitKey, cp.releaseTagCommits(pkg, commitKey))
 }
 
 // isShippedByATag reports whether one of the tag commits contains the commit
@@ -182,13 +186,16 @@ func (cp *computation) isShippedByATag(pkg, commitKey string, tagCommits []strin
 }
 
 // releaseTagCommits lists the commits of every release tag of the package,
-// the set of releases that can have shipped a unit (§13.4a shippedBy). One
-// history reads them as they are. Across several, each tag is read in every
-// repository the package's windows cover, at the revision of that repository
-// the release carried, exactly as the stable and published boundaries are; a
-// tag whose revision nothing proves there shipped nothing of that repository
-// that the plan can see, and is left out of it.
-func (cp *computation) releaseTagCommits(pkg string) []string {
+// the set of releases that can have shipped a unit (§13.4a shippedBy), in the
+// history the commit asked about belongs to. One history reads them as they
+// are. Across several, each tag is read in the commit's repository at the
+// revision of that repository the release carried, resolved exactly as the
+// stable and published boundaries are, whichever repository it is: a unit
+// the control repository's history carries for the package is asked about
+// at the control revisions of its releases. A tag whose revision nothing
+// proves there shipped nothing of that repository the plan can see, and is
+// left out.
+func (cp *computation) releaseTagCommits(pkg, commitKey string) []string {
 	if len(cp.histories) == 0 {
 		var out []string
 		for _, tag := range cp.tags[pkg] {
@@ -198,7 +205,9 @@ func (cp *computation) releaseTagCommits(pkg string) []string {
 		}
 		return out
 	}
-	if cached, ok := cp.releaseTagBoundaries[pkg]; ok {
+	repository, _ := splitHistoryKey(commitKey)
+	cacheKey := releaseTagCacheKey{pkg: pkg, repository: globx.Fold(repository)}
+	if cached, ok := cp.releaseTagBoundaries[cacheKey]; ok {
 		return cached
 	}
 	p := cp.byName[pkg]
@@ -208,20 +217,22 @@ func (cp *computation) releaseTagCommits(pkg string) []string {
 			if tag.Name == "" || tag.Commit == "" {
 				continue
 			}
-			for _, repository := range cp.relevantRepositories(pkg) {
-				revision, _ := cp.resolveTagBoundary(p, tag, repository, cp.controlSnapshots, cp.controlAmbiguous)
-				if revision != "" {
-					out = append(out, revision)
-				}
+			revision, _ := cp.resolveTagBoundary(p, tag, repository, cp.controlSnapshots, cp.controlAmbiguous)
+			if revision != "" {
+				out = append(out, revision)
 			}
 		}
 	}
 	if cp.releaseTagBoundaries == nil {
-		cp.releaseTagBoundaries = make(map[string][]string)
+		cp.releaseTagBoundaries = make(map[releaseTagCacheKey][]string)
 	}
-	cp.releaseTagBoundaries[pkg] = out
+	cp.releaseTagBoundaries[cacheKey] = out
 	return out
 }
+
+// releaseTagCacheKey names the release tags of one package read in one
+// repository.
+type releaseTagCacheKey struct{ pkg, repository string }
 
 // ancestorClosure is the set of examined commits that are ancestors-or-self of
 // key. Commits outside every pending window are irrelevant by construction:
