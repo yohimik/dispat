@@ -286,10 +286,11 @@ func deployArtifact(t *testing.T, ctx context.Context, opts *bind.TransactOpts, 
 	return address
 }
 
-// deployMarketplace deploys the jury and the settlement library first, then the marketplace that binds them.
+// deployMarketplace deploys in script/DeployBondedMarket.s.sol's order, all from one account: the settlement
+// library, the jury (whose runtime code the vault pins), then the marketplace, which attaches the jury.
 func deployMarketplace(t *testing.T, ctx context.Context, opts *bind.TransactOpts, rpc *ethclient.Client, treasury common.Address) common.Address {
 	t.Helper()
-	jury := deployArtifact(t, ctx, opts, rpc, "DispatJury", common.Address{})
 	settlement := deployArtifact(t, ctx, opts, rpc, "DispatBondedSettlement", common.Address{})
+	jury := deployArtifact(t, ctx, opts, rpc, "DispatJury", common.Address{})
 	return deployArtifact(t, ctx, opts, rpc, "DispatMarketplace", settlement, common.LeftPadBytes(treasury.Bytes(), 32), common.LeftPadBytes(jury.Bytes(), 32))
 }

@@ -19,6 +19,7 @@ const (
 	codeReadError = "Sonic contract code unavailable at %s"
 	// A library's runtime code holds its own address in the last bytes of a word.
 	addressWordBytes = 32
+	unreadableFound  = "no answer"
 )
 
 // DeploymentCheck is one property of the bonded market's deployment: what this build expects and what the chain
@@ -67,7 +68,9 @@ func (c *Client) VerifyDeployment(ctx context.Context) ([]DeploymentCheck, error
 	for _, read := range reads {
 		found, err := readContract(ctx, c, read.contract, read.input, read.decode)
 		if err != nil {
-			return nil, err
+			// A contract that is not the one this build expects may not answer at all: that is a failed check.
+			checks = append(checks, DeploymentCheck{Name: read.name, Expected: read.expected.Hex(), Found: unreadableFound})
+			continue
 		}
 		checks = append(checks, addressCheck(read.name, read.expected, found))
 	}
