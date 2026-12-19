@@ -2134,6 +2134,682 @@ requireTrue["prerelease trains at major zero: a breaking unit of one member of a
 requireTrue["prerelease trains at major zero: members versioned alone, a rider falling back to its own window and a move computed from the breaking member's baseline each break the check",
   !prereleaseZeroGroupHolds[prereleaseZeroGroupAlone] && !prereleaseZeroGroupHolds[prereleaseZeroRiderFalls] &&
     !prereleaseZeroGroupHolds[prereleaseZeroFromBreaker]];
+(* SPEC.md sections 28.3 and 28.4: the two settlement transactions of a
+   final Result and the continuation claim of coordination protocol 5. A
+   successful, final Result is settled in two atomic transactions: T1, its
+   acceptance and its terminal, then, once its outputs are installed and
+   admitted, T2, its package settlement, the preparation of every task that
+   settlement makes ready, in task order, and at most one continuation
+   claim, which names T2's first event. Nodes of 1 slot propose free tasks
+   bound to the ledger they read; a node holding a task sends its final
+   Result, its output durable first, with a continuation for an unclaimed
+   task or without one; the first node decides requests in arrival order,
+   and builds a T2 for any Result between its transactions at any later
+   moment, so proposals that arrived after the Result may be decided in
+   between. Each transaction may land, be refused (T1's events written
+   singly; T2's settlement alone; the continuation refused by an event),
+   have an unknown outcome and have landed, lose its reply with every ref at
+   its prior object (pending: nothing else is decided until the same commits
+   land), or end mixed (fault latched). A continuation whose answer the
+   first node holds may be refused before T2 when the hold expires: the
+   refusal is a ledger event, durable before the answer, and a later T2
+   carries no claim for it. Tasks whose preparation a refused T2 left out
+   are prepared by single writes. Every task is its own package, so every
+   terminal settles its package alone; the case without a T2 is not
+   modelled. The checks, by the letters of the design review: a, each
+   transaction written at once equals its events applied one by one; b,
+   every ledger an observer sees with transactions is one it sees with
+   single writes, and no terminal is visible before its acceptance or before
+   its output is durable; c and f, at every replay prefix of every
+   observable ledger one acceptance, one settlement and one claim per task
+   and at most a node's slots, also between T1, whose terminal releases the
+   slot, and T2, whose claim charges it; d, the continuation's stale test
+   with T2 exempt equals the ordinary test on the ledger before T2, and a
+   replaying reader accepts every claim, a continuation through the
+   settlement it names; e, no continuation beats another node's earlier
+   proposal or takes an idle node's share; g, a Result submitted again after
+   a crash before T1, between T1 and T2 or after T2 gives the same ledger
+   and the same answer; and for the input identity: i, a reader that derives
+   a continuation claim's identity from the ledger accepts every claim the
+   first node writes and refuses one whose identity differs; ii, an ordinary
+   proposal without its identity is never admitted; iii, a continuation
+   document is never admitted by the ordinary path; iv, a claim that names
+   its transaction carries a continuation document and one that names none
+   does not. Negative controls: a terminal before its acceptance, a terminal
+   before the output is durable, task tips advanced to their first event, a
+   Result decided again without its index, a chain rebuilt after a lost
+   reply while the first push may still land, a reader without the
+   exemption, every later event exempt, Results decided before earlier
+   proposals, a continuation naming any ready task and a continuation
+   admitted at T2 without its capacity test; for the input identity, a
+   reader that takes a continuation claim's identity as written, a first
+   node that admits an ordinary proposal without its identity, one that
+   admits a continuation document by the ordinary path, a continuation built
+   as an ordinary proposal (the identity its node read before the terminal
+   existed) and a reader that ignores which document a claim carries. The
+   arrival order of a continuation against an earlier ordinary proposal for
+   its task, the node's slots or the run budget is checked by an enumeration
+   of its own (below), with four negative controls. Two rules of §28.3 are
+   not modelled, because the model has no such tasks: every task here has
+   its predecessors' terminals in the ledger and a prepared input, so a
+   continuation naming a task with a virtual predecessor, or one whose input
+   identity is the pinned snapshot set, is left to the engine's tests. The
+   join model is checked in five parts of one exploration (below). This
+   model was re-derived for two transactions from the one-transaction model
+   of the first version of this block, which ported a Python model; a Python
+   port of this one, without the input identity, gives the same state counts
+   for the pair, chain and join models. The input identity was added to it
+   in a later revision: a claim's identity, the derived identity, the
+   proposal forms and the reader's test of them; the earlier counts are
+   unchanged. *)
+settleTasks = {1, 2, 3};
+settlePreds = {{}, {1}, {2}};
+settleNodes = {"a", "b"};
+settleSlots = {1, 1};
+settleSpec = "spec";
+settleTermFirst = "termFirst";
+settleNoCapacity = "noCapacity";
+settleAnyName = "anyName";
+settleResultFirst = "resultFirst";
+settleExemptAll = "exemptAll";
+settleFirstTip = "firstTip";
+settleNoIdempotence = "noIdempotence";
+settleNoDurability = "noDurability";
+settleOk = "ok";
+settleRefused = "refused";
+settleUnknownLanded = "unknownLanded";
+settleLostPending = "lostPending";
+settleRebuildAfterLost = "rebuildAfterLost";
+settleUnknownMixed = "unknownMixed";
+settleInit = {{"prep", 1}};
+settleWaitingProposes = False;
+settleContinuationRequired = False;
+(* The input identity: a claim's sixth element is the identity it binds,
+   here the ledger position of each predecessor's last terminal before it,
+   standing for the inputs digest derived from the predecessors' terminals.
+   An ordinary proposal {"p", bound, node, task, identity} binds the
+   identity the node derives at its bound position; a continuation
+   {"c", bound, node, task} leaves it unbound, its head the signed marker.
+   With settleForms the nodes also send the forms the rules refuse: an
+   ordinary proposal without its identity and a continuation document to
+   the ordinary path, and a continuation built as an ordinary proposal. *)
+settleForms = False;
+settleNoBindRequired = "noBindRequired";
+settleContinuationAsOrdinary = "continuationAsOrdinary";
+settleOrdinaryAsContinuation = "ordinaryAsContinuation";
+settleIdentityBlind = "identityBlind";
+settleFormBlind = "formBlind";
+settleDerive[task_, ledger_] := Table[{p, Module[{at = Flatten[Position[ledger, {"term", p, _}, {1}]]},
+    If[at === {}, 0, Last[at]]]}, {p, settlePreds[[task]]}];
+settleDocIdentity[doc_] := If[doc[[1]] === "p" && Length[doc] == 5, doc[[5]], None];
+settleDocs[node_, task_, ledger_] := Join[{{"p", Length[ledger], node, task, settleDerive[task, ledger]}},
+  If[settleForms, {{"p", Length[ledger], node, task}, {"c", Length[ledger], node, task}}, {}]];
+settleConts[node_, task_, ledger_] := Join[If[settleContinuationRequired, {}, {None}],
+  Flatten[Table[Join[{{c, Length[ledger], {"c", Length[ledger], node, c}}},
+      If[settleForms, {{c, Length[ledger], {"p", Length[ledger], node, c, settleDerive[c, ledger]}}}, {}]],
+    {c, Select[settleTasks, # =!= task && !MemberQ[settleClaimed[ledger], #] &]}], 1]];
+(* The ordinary path admits only a proposal that binds its identity
+   (settleNoBindRequired: one without it too; settleContinuationAsOrdinary:
+   a continuation document too); a package settlement transaction carries
+   only a continuation document (settleOrdinaryAsContinuation: an ordinary
+   proposal too, its claim binding the proposal's identity). *)
+settleOrdinaryForm[doc_, rule_] := doc[[1]] === "p" && Length[doc] == 5 ||
+  rule === settleNoBindRequired && doc[[1]] === "p" || rule === settleContinuationAsOrdinary && doc[[1]] === "c";
+settleContinuationForm[doc_, rule_] := doc[[1]] === "c" && Length[doc] == 4 ||
+  rule === settleOrdinaryAsContinuation && doc[[1]] === "p";
+settleClaims[ledger_] := Select[ledger, #[[1]] === "claim" &];
+settleOf[kind_, ledger_] := #[[2]] & /@ Select[ledger, #[[1]] === kind &];
+settleClaimed[ledger_] := #[[2]] & /@ settleClaims[ledger];
+settleReady[task_, settled_] := Complement[settlePreds[[task]], settled] === {};
+settleSubset[big_, small_] := Complement[small, big] === {};
+settleReplace[list_, index_, value_] := Table[If[j == index, value, list[[j]]], {j, Length[list]}];
+settleDistinct[list_] := Length[DeleteDuplicates[list]] == Length[list];
+settleNodeIndex[node_] := Position[settleNodes, node][[1, 1]];
+settleLoad[node_, ledger_] := Module[{terms = settleOf["term", ledger]},
+  Length[Select[settleClaims[ledger], #[[3]] === node && !MemberQ[terms, #[[2]]] &]]];
+settleFree[ledger_] := Module[{settled = settleOf["settle", ledger], prepared = settleOf["prep", ledger],
+    claimed = settleClaimed[ledger]},
+  Select[settleTasks, settleReady[#, settled] && MemberQ[prepared, #] && !MemberQ[claimed, #] &]];
+settleShare[node_, ledger_] := Module[{free = settleFree[ledger], index = settleNodeIndex[node]},
+  If[free === {}, None, If[index <= Length[free], free[[index]], First[free]]]];
+(* a dependency event for the task after the bound position and before the
+   last exempt events *)
+settleStale[task_, bound_, ledger_, exempt_] := bound + 1 <= Length[ledger] - exempt &&
+  AnyTrue[Take[ledger, {bound + 1, Length[ledger] - exempt}], #[[2]] === task &];
+settleAdmit[node_, task_, bound_, ledger_, rule_, exempt_] :=
+  MemberQ[settleFree[ledger], task] && (rule === settleNoCapacity && exempt > 0 ||
+    settleLoad[node, ledger] < settleSlots[[settleNodeIndex[node]]]) &&
+    !settleStale[task, bound, ledger, If[rule === settleExemptAll, Length[ledger] - bound, exempt]];
+(* T1, the Result's acceptance and terminal. *)
+settleFirst[node_, task_, rule_] := If[rule === settleTermFirst, {{"term", task, node}, {"res", task, node}},
+  {{"res", task, node}, {"term", task, node}}];
+(* T2 at a ledger holding T1: the package settlement, the preparation of
+   every task it makes ready, and the continuation where the claim rule
+   admits it at the chain's tip with the chain's events exempt and the
+   naming rule allows it: the one task this settlement makes ready, or the
+   node's share. The claim names the chain's first event by its position. *)
+settleSecond[node_, task_, cont_, ledger_, rule_] := Module[
+  {settled = settleOf["settle", ledger], newly, events, tip, admitted = False},
+  newly = Select[settleTasks, !settleReady[#, settled] && settleReady[#, Append[settled, task]] &];
+  events = Join[{{"settle", task, node}}, {"prep", #} & /@ newly];
+  If[cont =!= None,
+    tip = Join[ledger, events];
+    If[(rule === settleAnyName || newly === {cont[[1]]} || cont[[1]] === settleShare[node, tip]) &&
+        settleAdmit[node, cont[[1]], cont[[2]], tip, rule, Length[events]] && settleContinuationForm[cont[[3]], rule],
+      admitted = True;
+      events = Append[events, {"claim", cont[[1]], node, cont[[3]], Length[ledger] + 1,
+        If[cont[[3, 1]] === "c", settleDerive[cont[[1]], tip], settleDocIdentity[cont[[3]]]]}]]];
+  {events, admitted}];
+(* One step from a state {ledger, queue, holding, waiting, latched, durable,
+   inflight, settling}; returns the successors, the ledgers an observer can
+   see on the way and the violations of fairness, share and durability. *)
+settleStep[state_, rule_, mode_, outcomes_] := Module[
+  {ledger = state[[1]], queue = state[[2]], holding = state[[3]], waiting = state[[4]], latched = state[[5]],
+    durable = state[[6]], inflight = state[[7]], settling = state[[8]], succ = {}, seen = {}, bad = {}, free,
+    queued, order, k, req, rest, node, i, events, admitted, cont, task, item, newly, okState, second, singly,
+    landed},
+  If[AnyTrue[ledger, #[[1]] === "term" && !MemberQ[durable, #[[2]]] &], AppendTo[bad, "durability"]];
+  If[!settleDistinct[settleOf["res", ledger]] || !settleDistinct[settleOf["settle", ledger]],
+    latched = True; inflight = {}];
+  If[ListQ[latched], AppendTo[succ, ReplacePart[latched[[3]], 1 -> Join[ledger, latched[[2]]]]]];
+  Do[AppendTo[succ, {Join[ledger, inflight[[j]]], queue, holding, waiting, latched, durable, Drop[inflight, {j}],
+      settling}], {j, Length[inflight]}];
+  If[latched === False,
+    free = settleFree[ledger];
+    queued = #[[2]] & /@ queue;
+    Do[node = settleNodes[[i]];
+      If[!MemberQ[queued, node] && (settleWaitingProposes || !waiting[[i]]),
+        If[holding[[i]] === None,
+          Do[If[MemberQ[free, task],
+              Do[AppendTo[succ, {ledger, Append[queue, {"prop", node, task, Length[ledger], doc}], holding, waiting,
+                  False, durable, inflight, settling}], {doc, settleDocs[node, task, ledger]}]],
+            {task, settleTasks}],
+          If[!waiting[[i]],
+            task = holding[[i]];
+            Do[AppendTo[succ, {ledger, Append[queue, {"result", node, task, cont}], settleReplace[holding, i, None],
+                settleReplace[waiting, i, True], False,
+                If[rule === settleNoDurability, durable, Union[durable, {task}]], inflight, settling}],
+              {cont, settleConts[node, task, ledger]}],
+            If[rule === settleNoDurability && !MemberQ[durable, holding[[i]]],
+              AppendTo[succ, {ledger, queue, holding, waiting, False, Union[durable, {holding[[i]]}], inflight,
+                settling}]]]]],
+      {i, Length[settleNodes]}];
+    Do[If[settleReady[task, settleOf["settle", ledger]] && !MemberQ[settleOf["prep", ledger], task],
+        AppendTo[succ, {Append[ledger, {"prep", task}], queue, holding, waiting, False, durable, inflight,
+          settling}]],
+      {task, settleTasks}];
+    If[queue =!= {},
+      order = Range[Length[queue]];
+      If[rule === settleResultFirst,
+        order = Join[Select[order, queue[[#, 1]] === "result" &], Select[order, queue[[#, 1]] === "prop" &]]];
+      k = First[order]; req = queue[[k]]; rest = Drop[queue, {k}];
+      node = req[[2]]; i = settleNodeIndex[node];
+      If[req[[1]] === "prop",
+        If[settleAdmit[node, req[[3]], req[[4]], ledger, rule, 0] && settleOrdinaryForm[req[[5]], rule],
+          AppendTo[succ, {Append[ledger, {"claim", req[[3]], node, req[[5]], 0, settleDocIdentity[req[[5]]]}], rest,
+            settleReplace[holding, i, req[[3]]], waiting, False, durable, inflight, settling}],
+          AppendTo[succ, {ledger, rest, holding, waiting, False, durable, inflight, settling}]],
+        task = req[[3]]; cont = req[[4]];
+        events = settleFirst[node, task, rule];
+        item = {node, task, cont, Select[Take[queue, k - 1], #[[1]] === "prop" &]};
+        okState = {Join[ledger, events], rest, holding,
+          If[cont === None, settleReplace[waiting, i, False], waiting], False, durable, inflight,
+          Append[settling, item]};
+        Do[Which[
+            outcome === settleOk || outcome === settleUnknownLanded,
+            If[mode === "single", AppendTo[seen, Join[ledger, Take[events, 1]]]];
+            AppendTo[succ, okState],
+            outcome === settleRefused,
+            singly = Join[ledger, events];
+            AppendTo[seen, Join[ledger, Take[events, 1]]];
+            AppendTo[succ, {If[cont === None, singly, Append[singly, {"refuse", 0, node, cont[[3]]}]], rest, holding,
+              settleReplace[waiting, i, False], False, durable, inflight,
+              Append[settling, ReplacePart[item, 3 -> None]]}],
+            outcome === settleLostPending,
+            Which[rule =!= settleRebuildAfterLost,
+              AppendTo[succ, {ledger, queue, holding, waiting, {"pending", events, okState}, durable, inflight,
+                settling}],
+              inflight === {}, AppendTo[succ, {ledger, queue, holding, waiting, False, durable, {events}, settling}]],
+            True, AppendTo[succ, {ledger, rest, holding, waiting, True, durable, inflight, settling}]],
+          {outcome, outcomes}]]];
+    Do[item = settling[[j]]; node = item[[1]]; i = settleNodeIndex[node]; cont = item[[3]];
+      second = settleSecond[node, item[[2]], cont, ledger, rule]; events = second[[1]]; admitted = second[[2]];
+      If[admitted && AnyTrue[item[[4]], MemberQ[queue, #] && #[[3]] === cont[[1]] && #[[2]] =!= node &],
+        AppendTo[bad, "fairness"]];
+      If[admitted,
+        newly = #[[2]] & /@ Select[events, #[[1]] === "prep" &];
+        If[!(newly === {cont[[1]]}) &&
+            cont[[1]] =!= settleShare[node, Join[ledger, Select[events, #[[1]] =!= "claim" &]]],
+          AppendTo[bad, "share"]]];
+      okState = {Join[ledger, events], queue, If[admitted, settleReplace[holding, i, cont[[1]]], holding],
+        settleReplace[waiting, i, False], False, durable, inflight, Drop[settling, {j}]};
+      Do[Which[
+          outcome === settleOk || outcome === settleUnknownLanded,
+          If[mode === "single", Do[AppendTo[seen, Join[ledger, Take[events, m]]], {m, Length[events] - 1}]];
+          AppendTo[succ, okState],
+          outcome === settleRefused,
+          singly = Append[ledger, First[events]];
+          AppendTo[succ, {If[cont === None, singly, Append[singly, {"refuse", 0, node, cont[[3]]}]], queue, holding,
+            settleReplace[waiting, i, False], False, durable, inflight, Drop[settling, {j}]}],
+          outcome === settleLostPending,
+          Which[rule =!= settleRebuildAfterLost,
+            AppendTo[succ, {ledger, queue, holding, waiting, {"pending", events, okState}, durable, inflight,
+              settling}],
+            inflight === {}, AppendTo[succ, {ledger, queue, holding, waiting, False, durable, {events}, settling}]],
+          True, AppendTo[succ, {ledger, queue, holding, waiting, True, durable, inflight, settling}]],
+        {outcome, outcomes}];
+      If[cont =!= None,
+        AppendTo[succ, {Append[ledger, {"refuse", 0, node, cont[[3]]}], queue, holding,
+          settleReplace[waiting, i, False], False, durable, inflight, ReplacePart[settling, {j, 3} -> None]}]],
+      {j, Length[settling]}]];
+  {succ, Join[seen, #[[1]] & /@ succ], bad}];
+settleHeld = {};
+settleQueue = {};
+(* The exploration from the model's start state, breadth first: a carry
+   {states, frontier, observed ledgers, violations} advanced by at most a
+   number of levels, so that a large model can be checked in parts, each
+   part the states and ledgers first reached at its levels. *)
+settleExploreBegin[] := Module[
+  {start = {Join[settleInit, Table[{"claim", settleHeld[[k, 1]], settleHeld[[k, 2]],
+        {"p", Length[settleInit] + k - 1, settleHeld[[k, 2]], settleHeld[[k, 1]], settleDerive[settleHeld[[k, 1]],
+          settleInit]}, 0, settleDerive[settleHeld[[k, 1]], settleInit]}, {k, Length[settleHeld]}]], {},
+      Table[If[MemberQ[settleHeld[[All, 2]], node], First[Select[settleHeld, #[[2]] === node &]][[1]], None],
+        {node, settleNodes}], False & /@ settleNodes, False, {}, {}, {}}},
+  If[settleQueue =!= {},
+    start = {start[[1]], settleQueue, start[[3]], MemberQ[settleQueue[[All, 2]], #] & /@ settleNodes, False,
+      settleQueue[[All, 3]], {}, {}}];
+  {{start}, {start}, {start[[1]]}, {}}];
+settleExploreLevels[carry_, rule_, mode_, outcomes_, levels_] := Module[
+  {all = carry[[1]], frontier = carry[[2]], observed = carry[[3]], bad = carry[[4]], level = 0, steps, next},
+  While[frontier =!= {} && level < levels,
+    steps = settleStep[#, rule, mode, outcomes] & /@ frontier;
+    observed = Union[observed, Flatten[#[[2]] & /@ steps, 1]];
+    bad = Union[bad, Flatten[#[[3]] & /@ steps]];
+    next = Complement[Union[Flatten[#[[1]] & /@ steps, 1]], all];
+    all = Union[all, next]; frontier = next; level++];
+  {all, frontier, observed, bad}];
+settleExplore[rule_, mode_, outcomes_] := Module[
+  {carry = settleExploreLevels[settleExploreBegin[], rule, mode, outcomes, Infinity]},
+  {carry[[1]], carry[[3]], carry[[4]]}];
+(* c, f and b at every replay prefix: one accepted Result, one package
+   settlement and one claim per task, at most a node's slots, no terminal
+   before its acceptance and no settlement before its terminal. *)
+settleSound[ledger_] := settleDistinct[settleOf["res", ledger]] && settleDistinct[settleOf["settle", ledger]] &&
+  settleDistinct[settleClaimed[ledger]] &&
+  AllTrue[Range[Length[ledger]], Function[m, Module[{prefix = Take[ledger, m]},
+    AllTrue[Range[Length[settleNodes]], settleLoad[settleNodes[[#]], prefix] <= settleSlots[[#]] &] &&
+      settleSubset[settleOf["res", prefix], settleOf["term", prefix]] &&
+      settleSubset[settleOf["term", prefix], settleOf["settle", prefix]]]]];
+(* A reader's test of every claim: no dependency event between its bound
+   position and the claim; for a continuation, which names the first event
+   of its package settlement transaction, none between its bound position
+   and that event, which must be a settlement followed only by
+   preparations up to the claim (settleReaderBlind: no such exemption). *)
+settleReaderAccepts[ledger_, rule_] := AllTrue[Flatten[Position[ledger, {"claim", __}]], Function[at,
+  Module[{claim = ledger[[at]], bound, named},
+    bound = claim[[4, 2]]; named = claim[[5]];
+    If[named == 0 || rule === settleReaderBlind,
+      !settleStale[claim[[2]], bound, Take[ledger, at - 1], 0],
+      ledger[[named, 1]] === "settle" && AllTrue[Take[ledger, {named + 1, at - 1}], #[[1]] === "prep" &] &&
+        !settleStale[claim[[2]], bound, Take[ledger, named - 1], 0]]]]];
+settleReaderBlind = "readerBlind";
+(* A reader's test of every claim's input identity: a claim that names no
+   transaction carries an ordinary proposal that binds its identity, and
+   binds that identity; a claim that names its package settlement
+   transaction carries a continuation document, and binds the identity the
+   reader derives itself from the ledger before the claim
+   (settleIdentityBlind: takes the claim's identity as written;
+   settleFormBlind: ignores which document a claim carries). Every claim
+   binds the identity of its predecessors' terminals: settleIdentitySound. *)
+settleClaimPositions[ledger_] := Flatten[Position[ledger, {"claim", __}, {1}]];
+settleIdentityAccepts[ledger_, rule_] := AllTrue[settleClaimPositions[ledger], Function[at,
+  Module[{claim = ledger[[at]], doc},
+    doc = claim[[4]];
+    If[claim[[5]] == 0,
+      (rule === settleFormBlind || doc[[1]] === "p" && Length[doc] == 5) && claim[[6]] === settleDocIdentity[doc],
+      (rule === settleFormBlind || doc[[1]] === "c" && Length[doc] == 4) &&
+        (rule === settleIdentityBlind || claim[[6]] === settleDerive[claim[[2]], Take[ledger, at - 1]])]]]];
+settleIdentitySound[ledger_] := AllTrue[settleClaimPositions[ledger],
+  ledger[[#, 6]] === settleDerive[ledger[[#, 2]], Take[ledger, # - 1]] &];
+(* Each claim of a ledger altered: its identity changed, or its document
+   swapped for the other form (an ordinary proposal that binds the claim's
+   identity under a named claim, a continuation under an unnamed one). *)
+settleIdentityTampered[ledger_] := Table[ReplacePart[ledger, {at, 6} -> Append[ledger[[at, 6]], {0, 0}]],
+  {at, settleClaimPositions[ledger]}];
+settleFormTampered[ledger_] := Table[Module[{doc = ledger[[at, 4]]},
+    ReplacePart[ledger, {at, 4} -> If[ledger[[at, 5]] == 0, {"c", doc[[2]], doc[[3]], doc[[4]]},
+      {"p", doc[[2]], doc[[3]], doc[[4]], ledger[[at, 6]]}]]], {at, settleClaimPositions[ledger]}];
+(* a: what a transaction writes at once, every task's tip advanced to its
+   last event in the chain (settleFirstTip: its first), equals its events
+   applied one by one. *)
+settleView[ledger_] := {Union[settleClaims[ledger]], Union[settleOf["term", ledger]], Union[settleOf["res", ledger]],
+  Union[settleOf["settle", ledger]], Union[settleOf["prep", ledger]]};
+settleBatch[ledger_, chain_, rule_] := Module[{tasks = DeleteDuplicates[#[[2]] & /@ chain], kept},
+  kept = Flatten[Table[If[rule === settleFirstTip, {First[Select[chain, #[[2]] === task &]]},
+      Select[chain, #[[2]] === task &]], {task, tasks}], 1];
+  settleView[Join[ledger, Union[kept]]]];
+(* Every transaction the run builds: {ledger, chain, request or item,
+   admitted}, T1 for the Result at the head of the queue and T2 for every
+   Result between its transactions. *)
+settleTransactionsOf[states_] := Flatten[Table[Join[
+    If[state[[2]] =!= {} && state[[2, 1, 1]] === "result",
+      {{state[[1]], settleFirst[state[[2, 1, 2]], state[[2, 1, 3]], settleSpec], state[[2, 1]], False}}, {}],
+    Table[Module[{second = settleSecond[item[[1]], item[[2]], item[[3]], state[[1]], settleSpec]},
+      {state[[1]], second[[1]], item, second[[2]]}], {item, state[[8]]}]], {state, states}], 1];
+(* d: the continuation's stale test with its own T2 exempt equals the
+   ordinary test on the ledger before T2 (settleExemptAll: every event
+   after the bound position exempt). *)
+settleExemptionHolds[tx_, rule_] := Module[{cont = tx[[3, 3]], events, tip},
+  If[tx[[3, 1]] === "result" || cont === None, True,
+    events = Select[tx[[2]], #[[1]] =!= "claim" &]; tip = Join[tx[[1]], events];
+    settleStale[cont[[1]], cont[[2]], tip, If[rule === settleExemptAll, Length[tip] - cont[[2]], Length[events]]] ===
+      settleStale[cont[[1]], cont[[2]], tx[[1]], 0]]];
+(* g: a Result submitted again after a crash before T1, between T1 and T2
+   or after T2 gives the same ledger and the same answer: an accepted
+   Result is not accepted again, a settled package is not settled again,
+   and a continuation is answered from the claim that names T2
+   (settleNoIdempotence: decided afresh). *)
+settleRecovers[ledger_, req_, rule_] := Module[{node = req[[2]], task = req[[3]], cont = req[[4]], after1, second,
+    clean},
+  after1 = Join[ledger, settleFirst[node, task, settleSpec]];
+  second = settleSecond[node, task, cont, after1, settleSpec];
+  clean = Join[after1, second[[1]]];
+  AllTrue[{ledger, after1, clean}, Function[current, Module[{mid, again},
+    mid = If[rule =!= settleNoIdempotence && MemberQ[settleOf["res", current], task], current,
+      Join[current, settleFirst[node, task, settleSpec]]];
+    If[rule =!= settleNoIdempotence && MemberQ[settleOf["settle", mid], task],
+      mid === clean && (cont === None || MemberQ[mid, {"claim", __, cont[[3]], _, _}] === second[[2]]),
+      again = settleSecond[node, task, cont, mid, settleSpec];
+      Join[mid, again[[1]]] === clean && again[[2]] === second[[2]]]]]]];
+settleAllOutcomes = {settleOk, settleRefused, settleUnknownLanded, settleLostPending, settleUnknownMixed};
+settleModel[tasks_, preds_, init_, held_, nodes_, continuationRequired_, waitingProposes_] := (
+  settleQueue = {}; settleTasks = tasks; settlePreds = preds; settleInit = init; settleHeld = held; settleNodes = nodes;
+  settleSlots = 1 & /@ nodes; settleContinuationRequired = continuationRequired;
+  settleWaitingProposes = waitingProposes; settleForms = False);
+settlePairModel[] := settleModel[{1, 2}, {{}, {1}}, {{"prep", 1}}, {}, {"a", "b"}, False, False];
+settleChainModel[] := settleModel[{1, 2, 3}, {{}, {1}, {2}}, {{"prep", 1}}, {{1, "a"}}, {"a", "b"}, True, False];
+settleForkModel[] := settleModel[{1, 2, 3}, {{}, {1}, {1}}, {{"prep", 1}}, {{1, "a"}}, {"a", "b"}, True, False];
+settleLoneForkModel[] := settleModel[{1, 2, 3}, {{}, {1}, {1}}, {{"prep", 1}}, {{1, "a"}}, {"a"}, True, False];
+settleJoinModel[] := settleModel[{1, 2, 3}, {{}, {}, {1, 2}}, {{"prep", 1}, {"prep", 2}}, {{1, "a"}, {2, "b"}},
+  {"a", "b"}, True, False];
+settleCapacityModel[] := (settleModel[{1, 2, 3}, {{}, {1}, {}}, {{"prep", 1}, {"prep", 3}, {"claim", 1, "a",
+    {"p", 2, "a", 1, {}}, 0, {}}}, {}, {"a"}, True, True];
+  settleQueue = {{"result", "a", 1, {2, 3, {"c", 3, "a", 2}}}});
+settleResultsOf[states_] := Flatten[Table[{state[[1]], #} & /@ Select[state[[2]], #[[1]] === "result" &],
+  {state, states}], 1];
+settleFreePairModel[] := settleModel[{1, 2}, {{}, {}}, {{"prep", 1}, {"prep", 2}}, {{1, "a"}}, {"a", "b"}, True,
+  False];
+requireTrue["settlement transactions, pair model (task 2 after task 1, 2 nodes of 1 slot): every interleaving and every outcome of both transactions, 213 states and 77 observable ledgers, all sound, every claim accepted by a replaying reader, no terminal visible before its output is durable",
+  Module[{all},
+    settlePairModel[];
+    all = settleExplore[settleSpec, "tx", settleAllOutcomes];
+    Length[all[[1]]] == 213 && Length[all[[2]]] == 77 && all[[3]] === {} && AllTrue[all[[2]], settleSound] &&
+      AllTrue[all[[2]], settleReaderAccepts[#, settleSpec] &]]];
+requireTrue["settlement transactions, pair model: with every transaction landing, the 41 observable ledgers are among the 57 of single writes, the 30 transactions replay as their events written one by one, and the 26 Results recover from a crash before T1, between T1 and T2 and after T2",
+  Module[{ok, single, transactions, results},
+    settlePairModel[];
+    ok = settleExplore[settleSpec, "tx", {settleOk}];
+    single = settleExplore[settleSpec, "single", {settleOk}];
+    transactions = settleTransactionsOf[ok[[1]]];
+    results = settleResultsOf[ok[[1]]];
+    Length[ok[[2]]] == 41 && Length[single[[2]]] == 57 && settleSubset[single[[2]], ok[[2]]] &&
+      Length[transactions] == 30 &&
+      AllTrue[transactions, settleBatch[#[[1]], #[[2]], settleSpec] === settleView[Join[#[[1]], #[[2]]]] &] &&
+      Length[results] == 26 && AllTrue[results, settleRecovers[#[[1]], #[[2]], settleSpec] &]]];
+requireTrue["settlement transactions, pair model: a terminal before its acceptance, a terminal before the output is durable, task tips advanced to their first event, a Result decided again without its index and a chain rebuilt after a lost reply while the first push may still land each break the check",
+  Module[{ok},
+    settlePairModel[];
+    ok = settleExplore[settleSpec, "tx", {settleOk}];
+    !AllTrue[settleExplore[settleTermFirst, "tx", {settleOk}][[2]], settleSound] &&
+      MemberQ[settleExplore[settleNoDurability, "tx", {settleOk}][[3]], "durability"] &&
+      !AllTrue[settleTransactionsOf[ok[[1]]],
+        settleBatch[#[[1]], #[[2]], settleFirstTip] === settleView[Join[#[[1]], #[[2]]]] &] &&
+      !AllTrue[settleResultsOf[ok[[1]]], settleRecovers[#[[1]], #[[2]], settleNoIdempotence] &] &&
+      !AllTrue[settleExplore[settleRebuildAfterLost, "tx", {settleOk, settleLostPending}][[2]], settleSound]]];
+settleFormsHold[ledgers_] := AllTrue[ledgers, settleIdentityAccepts[#, settleSpec] && settleIdentitySound[#] &];
+settleHasClaim[ledgers_, test_] := AnyTrue[ledgers, Function[ledger,
+  AnyTrue[settleClaimPositions[ledger], test[ledger[[#]]] &]]];
+requireTrue["input identity, pair model with every form a node may send (an ordinary proposal with and without its identity, a continuation document to either path, a continuation built as an ordinary proposal): every outcome of both transactions, 651 states and 119 observable ledgers, all sound, every claim binding the identity of its predecessors' terminals and accepted by a reader that derives it; each of the 206 claims with its identity changed is refused by that reader, and a reader that takes a continuation claim's identity as written accepts one",
+  Module[{all, tampered},
+    settlePairModel[]; settleForms = True;
+    all = settleExplore[settleSpec, "tx", settleAllOutcomes];
+    tampered = Flatten[settleIdentityTampered /@ all[[2]], 1];
+    Length[all[[1]]] == 651 && Length[all[[2]]] == 119 && all[[3]] === {} && AllTrue[all[[2]], settleSound] &&
+      AllTrue[all[[2]], settleReaderAccepts[#, settleSpec] &] && settleFormsHold[all[[2]]] &&
+      Length[tampered] == 206 && !AnyTrue[tampered, settleIdentityAccepts[#, settleSpec] &] &&
+      AnyTrue[tampered, settleIdentityAccepts[#, settleIdentityBlind] &]]];
+requireTrue["input identity, pair model with every form and every transaction landing: no ordinary proposal without its identity is admitted, which a first node that admits one breaks with a claim that binds no identity",
+  Module[{spec, loose},
+    settlePairModel[]; settleForms = True;
+    spec = settleExplore[settleSpec, "tx", {settleOk}];
+    loose = settleExplore[settleNoBindRequired, "tx", {settleOk}];
+    Length[spec[[1]]] == 345 && settleFormsHold[spec[[2]]] &&
+      !settleHasClaim[spec[[2]], #[[4, 1]] === "p" && Length[#[[4]]] == 4 &] && !settleFormsHold[loose[[2]]] &&
+      settleHasClaim[loose[[2]], #[[4, 1]] === "p" && Length[#[[4]]] == 4 && #[[6]] === None &]]];
+requireTrue["input identity, pair model with every form and every transaction landing: no continuation document is admitted by the ordinary path, which a first node that admits one there breaks with an unnamed claim of a continuation",
+  Module[{spec, loose},
+    settlePairModel[]; settleForms = True;
+    spec = settleExplore[settleSpec, "tx", {settleOk}];
+    loose = settleExplore[settleContinuationAsOrdinary, "tx", {settleOk}];
+    !settleHasClaim[spec[[2]], #[[4, 1]] === "c" && #[[5]] == 0 &] && !settleFormsHold[loose[[2]]] &&
+      settleHasClaim[loose[[2]], #[[4, 1]] === "c" && #[[5]] == 0 &]]];
+requireTrue["input identity, pair model with every form and every transaction landing: each of the 98 claims with its document swapped for the other form (an ordinary proposal under a claim that names its transaction, a continuation under one that names none) is refused by a reader, which a reader that ignores the form breaks; a continuation built as an ordinary proposal binds the identity its node read before the terminal existed, and a reader refuses its claim",
+  Module[{spec, swapped, held},
+    settlePairModel[]; settleForms = True;
+    spec = settleExplore[settleSpec, "tx", {settleOk}];
+    swapped = Flatten[settleFormTampered /@ spec[[2]], 1];
+    held = settleExplore[settleOrdinaryAsContinuation, "tx", {settleOk}];
+    Length[swapped] == 98 && !AnyTrue[swapped, settleIdentityAccepts[#, settleSpec] &] &&
+      AnyTrue[swapped, settleIdentityAccepts[#, settleFormBlind] &] &&
+      settleHasClaim[held[[2]], #[[4, 1]] === "p" && #[[5]] > 0 &] && !settleFormsHold[held[[2]]]]];
+requireTrue["continuation claim, chain model (3 tasks in a chain, task 1 held, every Result with a continuation): every outcome of both transactions, 408 states and 157 observable ledgers, all sound, every claim binding the identity of its predecessors' terminals and accepted by a reader through the settlement it names and refused by a reader without that exemption, and over 104 transactions the stale exemption of T2 equals the ordinary test on the ledger before T2",
+  Module[{all, transactions},
+    settleChainModel[];
+    all = settleExplore[settleSpec, "tx", settleAllOutcomes];
+    transactions = settleTransactionsOf[all[[1]]];
+    Length[all[[1]]] == 408 && Length[all[[2]]] == 157 && all[[3]] === {} && AllTrue[all[[2]], settleSound] &&
+      AllTrue[all[[2]], settleReaderAccepts[#, settleSpec] &] && settleFormsHold[all[[2]]] &&
+      !AllTrue[all[[2]], settleReaderAccepts[#, settleReaderBlind] &] &&
+      Length[transactions] == 104 && AllTrue[transactions, settleExemptionHolds[#, settleSpec] &]]];
+requireTrue["continuation claim: exempting every event after the bound position admits a continuation that a preparation outside its T2 made stale",
+  Module[{ledger},
+    settleModel[{1, 2, 3}, {{}, {}, {}}, {}, {}, {"a", "b"}, True, False];
+    ledger = {{"prep", 1}, {"prep", 2}, {"claim", 1, "a", {"p", 2, "a", 1, {}}, 0, {}},
+      {"claim", 2, "b", {"p", 3, "b", 2, {}}, 0, {}},
+      {"prep", 3}, {"res", 2, "b"}, {"term", 2, "b"}};
+    !settleSecond["b", 2, {3, 4, {"c", 4, "b", 3}}, ledger, settleSpec][[2]] &&
+      settleSecond["b", 2, {3, 4, {"c", 4, "b", 3}}, ledger, settleExemptAll][[2]]]];
+requireTrue["continuation claim, fairness and share: with task 2 free and task 1 held, 83 states with no earlier proposal of another node beaten, which deciding Results before earlier proposals breaks; one node over a fork takes only its share, which a continuation naming any ready task breaks",
+  Module[{spec},
+    settleFreePairModel[];
+    spec = settleExplore[settleSpec, "tx", {settleOk}];
+    Length[spec[[1]]] == 83 && spec[[3]] === {} && AllTrue[spec[[2]], settleSound] &&
+      MemberQ[settleExplore[settleResultFirst, "tx", {settleOk}][[3]], "fairness"] &&
+      (settleLoneForkModel[]; settleExplore[settleSpec, "tx", {settleOk}][[3]] === {} &&
+        MemberQ[settleExplore[settleAnyName, "tx", {settleOk}][[3]], "share"])]];
+requireTrue["continuation claim, capacity between the transactions: one node of 1 slot whose Result for task 1 carries a continuation for task 2 may claim the free task 3 after T1 released its slot and before T2; 442 states, the slot never exceeded",
+  Module[{spec},
+    settleCapacityModel[];
+    spec = settleExplore[settleSpec, "tx", {settleOk}];
+    Length[spec[[1]]] == 442 && spec[[3]] === {} && AllTrue[spec[[2]], settleSound]]];
+requireTrue["continuation claim, capacity between the transactions: a continuation admitted at T2 without its capacity test exceeds the slot",
+  (settleCapacityModel[]; !AllTrue[settleExplore[settleNoCapacity, "tx", {settleOk}][[2]], settleSound])];
+(* The arrival order of a continuation (§28.3): the first node decides a
+   continuation only after every proposal that reached it before the
+   Result, and where such a proposal is still undecided at the package
+   settlement transaction's tip and is for the continuation's own task, or
+   needs node capacity or run budget that admitting the continuation would
+   leave short, the continuation is refused as busy. One ordinary proposal P
+   and one Result carrying a continuation C arrive in either order and are
+   decided in any order after their arrivals, the continuation at T2 (the
+   6 schedules). Configurations: C's node of 1 or 2 slots with 0 up to all
+   in use, a run budget of 1 or 2 with 0 up to all spent, weights 1 or 2,
+   P of the same task or another, of C's node or another node of 1 slot, of
+   C's budget or another budget of 1, each with 0 or 1 in use. Checks: a P
+   that arrived first gets in every schedule what it gets when decided
+   before C, and every count stays within its capacity; where both fit
+   together, both are admitted in every schedule. Negative controls: the
+   busy rule for the same task only, without its node half, without its
+   budget half, and refusing a continuation for any earlier undecided
+   proposal. *)
+settleArrivalSameTaskOnly = "arrivalSameTaskOnly";
+settleArrivalNodeOnly = "arrivalNodeOnly";
+settleArrivalBudgetOnly = "arrivalBudgetOnly";
+settleArrivalAnyEarlier = "arrivalAnyEarlier";
+settleArrivalSchedules = Select[Permutations[{"aP", "aR", "dP", "dC"}],
+  Position[#, "dP"][[1, 1]] > Position[#, "aP"][[1, 1]] && Position[#, "dC"][[1, 1]] > Position[#, "aR"][[1, 1]] &];
+settleArrivalConfigs = Flatten[Table[{cap, used, budget, spent, wc, wp, sameNode, sameBudget, sameTask, otherUsed,
+     otherSpent},
+    {cap, 1, 2}, {used, 0, cap}, {budget, 1, 2}, {spent, 0, budget}, {wc, 1, 2}, {wp, 1, 2},
+    {sameNode, {True, False}}, {sameBudget, {True, False}}, {sameTask, {True, False}},
+    {otherUsed, 0, If[sameNode, 0, 1]}, {otherSpent, 0, If[sameBudget, 0, 1]}], 10];
+settleArrivalRun[cfg_, schedule_, rule_] := Module[
+  {cap = cfg[[1]], budget = cfg[[3]], wc = cfg[[5]], wp = cfg[[6]], sameNode = cfg[[7]], sameBudget = cfg[[8]],
+    sameTask = cfg[[9]], used = cfg[[2]], spent = cfg[[4]], otherUsed = cfg[[10]], otherSpent = cfg[[11]],
+    claimed = {}, arrivedR = False, earlier = False, decidedP = False, outP = None, outC = None, pUsed, pSpent,
+    pTask, busy},
+  pTask = If[sameTask, "c", "p"];
+  Do[Which[
+      event === "aP", earlier = !arrivedR,
+      event === "aR", arrivedR = True,
+      event === "dP", decidedP = True;
+      pUsed = If[sameNode, used, otherUsed]; pSpent = If[sameBudget, spent, otherSpent];
+      If[!MemberQ[claimed, pTask] && pUsed + wp <= If[sameNode, cap, 1] &&
+          pSpent + wp <= If[sameBudget, budget, 1],
+        outP = "claimed"; AppendTo[claimed, pTask];
+        If[sameNode, used += wp, otherUsed += wp]; If[sameBudget, spent += wp, otherSpent += wp],
+        outP = "refused"],
+      event === "dC",
+      busy = earlier && !decidedP && (rule === settleArrivalAnyEarlier || sameTask ||
+          rule =!= settleArrivalSameTaskOnly && rule =!= settleArrivalBudgetOnly && sameNode &&
+            used + wc + wp > cap ||
+          rule =!= settleArrivalSameTaskOnly && rule =!= settleArrivalNodeOnly && sameBudget &&
+            spent + wc + wp > budget);
+      outC = Which[MemberQ[claimed, "c"] || used + wc > cap || spent + wc > budget, "refused", busy, "busy",
+        True, AppendTo[claimed, "c"]; used += wc; spent += wc; "claimed"]],
+    {event, schedule}];
+  {outP, outC, used <= cap && spent <= budget && otherUsed <= 1 && otherSpent <= 1, earlier}];
+(* What the earlier proposal gets when it is decided first, and whether both
+   fit together at the start. *)
+settleArrivalAlone[cfg_] := settleArrivalRun[cfg, {"aP", "dP", "aR", "dC"}, settleSpec][[1]];
+settleArrivalRoom[cfg_] := !cfg[[9]] &&
+  If[cfg[[7]], cfg[[2]] + cfg[[5]] + cfg[[6]] <= cfg[[1]],
+    cfg[[2]] + cfg[[5]] <= cfg[[1]] && cfg[[10]] + cfg[[6]] <= 1] &&
+  If[cfg[[8]], cfg[[4]] + cfg[[5]] + cfg[[6]] <= cfg[[3]],
+    cfg[[4]] + cfg[[5]] <= cfg[[3]] && cfg[[11]] + cfg[[6]] <= 1];
+settleArrivalFirst[cfgs_, rule_] := AllTrue[cfgs, Function[cfg, Module[{alone = settleArrivalAlone[cfg]},
+    AllTrue[settleArrivalSchedules, Function[schedule, Module[{run = settleArrivalRun[cfg, schedule, rule]},
+        run[[3]] && (!run[[4]] || run[[1]] === alone)]]]]]];
+settleArrivalBoth[cfgs_, rule_] := AllTrue[Select[cfgs, settleArrivalRoom],
+  Function[cfg, AllTrue[settleArrivalSchedules,
+    settleArrivalRun[cfg, #, rule][[;; 2]] === {"claimed", "claimed"} &]]];
+requireTrue["continuation claim, arrival order: over 1800 configurations and 6 schedules each, an ordinary proposal that reached the first node before the Result gets what it gets when decided before the continuation, whether it competes for the same task, the node's slots or the run budget, and with room for both, in 17 configurations, both are admitted in every schedule",
+  Length[settleArrivalConfigs] == 1800 && Length[settleArrivalSchedules] == 6 &&
+    Length[Select[settleArrivalConfigs, settleArrivalRoom]] == 17 &&
+    settleArrivalFirst[settleArrivalConfigs, settleSpec] && settleArrivalBoth[settleArrivalConfigs, settleSpec]];
+requireTrue["continuation claim, arrival order: a busy rule for the same task only, or without its node half or its budget half, lets a continuation take capacity that an earlier proposal reached first, and refusing a continuation for every earlier undecided proposal refuses one with room for both",
+  !settleArrivalFirst[settleArrivalConfigs, settleArrivalSameTaskOnly] &&
+    !settleArrivalFirst[settleArrivalConfigs, settleArrivalNodeOnly] &&
+    !settleArrivalFirst[settleArrivalConfigs, settleArrivalBudgetOnly] &&
+    !settleArrivalBoth[settleArrivalConfigs, settleArrivalAnyEarlier]];
+(* The node's physical slots across a hand-over (§28.4): a continuation's
+   lease intent may take over the weight of the finishing task's lease
+   while that lease is held by the node, its command has ended and its
+   Result is prepared; the shared weight is counted once, and releasing
+   either lease frees only the weight the other does not hold. A state is
+   {finishing lease, continuation intent or lease, shared weight, an
+   ordinary lease of another task, the node's used capacity, Result sent};
+   the finishing lease is released at finality, which comes after T1 and
+   before or after the continuation's answer, which comes after T2; the
+   answer grants, refuses or never comes, and a granted claim may fail the
+   node's verification. At every state the node may crash and reopen its
+   slot ledger, which recounts its used capacity. Configurations: slots
+   1 or 2, finishing weight up to the slots, continuation weight 1 or 2,
+   the other task of weight 1. Negative controls: shared weight counted
+   twice (settleLeaseTwice), freed with a refused continuation
+   (settleLeaseFreeShared), and no hand-over (settleLeaseNoHandOver). *)
+settleLeaseTwice = "leaseTwice";
+settleLeaseFreeShared = "leaseFreeShared";
+settleLeaseNoHandOver = "leaseNoHandOver";
+settleLeaseHeld[x_] := MemberQ[{"intent", "sent", "granted", "confirmed", "running", "held"}, x];
+settleLeaseShared[st_] := If[st[[1]] =!= "released" && settleLeaseHeld[st[[2]]], st[[3]], 0];
+settleLeaseTruth[st_, cfg_] := If[st[[1]] =!= "released", cfg[[2]], 0] + If[settleLeaseHeld[st[[2]]], cfg[[3]], 0] +
+  If[settleLeaseHeld[st[[4]]], cfg[[4]], 0] - settleLeaseShared[st];
+settleLeaseCount[st_, cfg_, rule_] := settleLeaseTruth[st, cfg] + If[rule === settleLeaseTwice, settleLeaseShared[st], 0];
+settleLeaseRunning[st_, cfg_] := If[st[[1]] === "running", cfg[[2]], 0] + If[st[[2]] === "running", cfg[[3]], 0] +
+  If[st[[4]] === "running", cfg[[4]], 0];
+settleLeaseReleaseNext[st_, cfg_, rule_] := {st[[1]], "released", 0, st[[4]],
+  st[[5]] - cfg[[3]] + If[rule === settleLeaseFreeShared, 0, settleLeaseShared[st]], st[[6]]};
+settleLeaseStep[st_, cfg_, rule_] := Module[{fin = st[[1]], next = st[[2]], shared = st[[3]], other = st[[4]],
+    used = st[[5]], sent = st[[6]], succ = {}, s},
+  If[fin === "running", AppendTo[succ, {"ended", next, shared, other, used, sent}]];
+  If[fin === "ended" && next === None && !sent,
+    s = Min[cfg[[2]], cfg[[3]]];
+    If[rule =!= settleLeaseNoHandOver && used + cfg[[3]] - s <= cfg[[1]],
+      AppendTo[succ, {fin, "intent", s, other, used + cfg[[3]] - s, sent}]];
+    If[used + cfg[[3]] <= cfg[[1]], AppendTo[succ, {fin, "intent", 0, other, used + cfg[[3]], sent}]]];
+  If[fin === "ended" && !sent, AppendTo[succ, {fin, If[next === "intent", "sent", next], shared, other, used, True}]];
+  If[sent && fin === "ended",
+    AppendTo[succ, {"released", next, 0, other, used - cfg[[2]] + settleLeaseShared[st], sent}]];
+  If[next === "sent" || next === "granted",
+    AppendTo[succ, {fin, If[next === "sent", "granted", "confirmed"], shared, other, used, sent}];
+    AppendTo[succ, settleLeaseReleaseNext[st, cfg, rule]]];
+  If[next === "confirmed", AppendTo[succ, {fin, "running", shared, other, used, sent}]];
+  If[next === "running", AppendTo[succ, settleLeaseReleaseNext[st, cfg, rule]]];
+  If[other === None && used + cfg[[4]] <= cfg[[1]], AppendTo[succ, {fin, next, shared, "held", used + cfg[[4]], sent}]];
+  If[other === "held", AppendTo[succ, {fin, next, shared, "running", used, sent}]];
+  If[other === "held" || other === "running", AppendTo[succ, {fin, next, shared, "released", used - cfg[[4]], sent}]];
+  AppendTo[succ, ReplacePart[st, 5 -> settleLeaseCount[st, cfg, rule]]];
+  succ];
+settleLeaseExplore[cfg_, rule_] := Module[{all = {{"running", None, 0, None, cfg[[2]], False}}, frontier, next},
+  frontier = all;
+  While[frontier =!= {},
+    next = Complement[Union[Flatten[settleLeaseStep[#, cfg, rule] & /@ frontier, 1]], all];
+    all = Union[all, next]; frontier = next];
+  all];
+settleLeaseHolds[states_, cfg_, rule_] := AllTrue[states, #[[5]] == settleLeaseTruth[#, cfg] &&
+    settleLeaseCount[#, cfg, rule] <= cfg[[1]] && settleLeaseRunning[#, cfg] <= cfg[[1]] &&
+    !(#[[1]] === "running" && #[[2]] === "running") &];
+settleLeaseConfigs = Flatten[Table[{slots, finishing, successor, 1}, {slots, 1, 2}, {finishing, 1, slots},
+  {successor, 1, 2}], 2];
+requireTrue["lease hand-over, node slots: in all 6 configurations (21, 7, 70, 42, 33 and 21 states) every state of the node, every crash and reopen included, keeps its used capacity equal to the weight its leases hold with shared weight counted once and within its slots, and never runs two commands on shared weight; a one-slot node hands its slot over, runs its continuation and holds 1 throughout, and without the hand-over it never sends one",
+  Module[{counts},
+    counts = Table[Module[{states = settleLeaseExplore[cfg, settleSpec]},
+        If[settleLeaseHolds[states, cfg, settleSpec], Length[states], 0]], {cfg, settleLeaseConfigs}];
+    counts === {21, 7, 70, 42, 33, 21} &&
+      MemberQ[settleLeaseExplore[{1, 1, 1, 1}, settleSpec], {_, "running", _, _, 1, _}] &&
+      AllTrue[settleLeaseExplore[{1, 1, 1, 1}, settleSpec], #[[5]] <= 1 &] &&
+      !MemberQ[settleLeaseExplore[{1, 1, 1, 1}, settleLeaseNoHandOver], {_, "sent", __}]]];
+requireTrue["lease hand-over, node slots: shared weight counted twice makes a one-slot node's reopened slot ledger refuse its legal hand-over, and shared weight freed with a refused continuation lets a second lease exceed the slot",
+  !settleLeaseHolds[settleLeaseExplore[{1, 1, 1, 1}, settleSpec], {1, 1, 1, 1}, settleLeaseTwice] &&
+    AnyTrue[settleLeaseExplore[{1, 1, 1, 1}, settleLeaseFreeShared], settleLeaseTruth[#, {1, 1, 1, 1}] > 1 &]];
+(* The join model in five parts, one breadth-first exploration continued
+   from part to part (settleJoinCarry), each part checking the states and
+   observable ledgers first reached at its levels: 227 and 173 at levels 0
+   to 7, then 90 and 50 at level 8, 180 and 40 at level 9, 240 and 100 at
+   level 10, and 100 and none after, so the parts hold the 837 states and
+   363 ledgers of the whole model, each once, and check each as the whole
+   model's single check did. *)
+settleJoinCarry = {};
+settleJoinChecked = {};
+settleJoinPart[levels_] := Module[{fresh},
+  settleJoinCarry = settleExploreLevels[settleJoinCarry, settleSpec, "tx", {settleOk}, levels];
+  fresh = Complement[settleJoinCarry[[3]], settleJoinChecked];
+  settleJoinChecked = settleJoinCarry[[3]];
+  {Length[settleJoinCarry[[1]]], Length[fresh], settleJoinCarry[[4]] === {} && AllTrue[fresh, settleSound] &&
+    AllTrue[fresh, settleReaderAccepts[#, settleSpec] &] && settleFormsHold[fresh]}];
+requireTrue["settlement transactions, join model (tasks 1 and 2 held by the two nodes, task 3 after both, every Result with a continuation), part 1 of 5, levels 0 to 7: 227 states and 173 observable ledgers, all sound, every claim binding the identity of both predecessors' terminals and accepted by a reader",
+  (settleJoinModel[]; settleJoinCarry = settleExploreBegin[]; settleJoinChecked = {};
+    settleJoinPart[7] === {227, 173, True})];
+requireTrue["settlement transactions, join model, part 2 of 5, level 8: 90 more states (317) and 50 more observable ledgers (223), all sound, every claim binding the identity of both predecessors' terminals and accepted by a reader",
+  settleJoinPart[1] === {317, 50, True}];
+requireTrue["settlement transactions, join model, part 3 of 5, level 9: 180 more states (497) and 40 more observable ledgers (263), all sound, every claim binding the identity of both predecessors' terminals and accepted by a reader",
+  settleJoinPart[1] === {497, 40, True}];
+requireTrue["settlement transactions, join model, part 4 of 5, level 10: 240 more states (737) and 100 more observable ledgers (363), all sound, every claim binding the identity of both predecessors' terminals and accepted by a reader",
+  settleJoinPart[1] === {737, 100, True}];
+requireTrue["settlement transactions, join model, part 5 of 5, the levels after 10: 100 more states and no further ledger, the exploration exhausted at the whole model's 837 states and 363 observable ledgers",
+  settleJoinPart[Infinity] === {837, 0, True} && settleJoinCarry[[2]] === {} &&
+    Length[settleJoinCarry[[3]]] == 363 && Length[settleJoinChecked] == 363];
 (* Model of the design's prediction, not a measurement: publication 0.21 s
    measured (above), record 2/25 s assumed by the design (DESIGN-HISTORY.md,
    2026-12-16, overlapping publication commands), no preparing write. *)

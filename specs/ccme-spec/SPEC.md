@@ -11014,13 +11014,20 @@ bound to a position of the run's ledger that a dependency event follows gets its
 alone determines, whether or not it was decided before; any other proposal, including one bound to a position that
 is not of the ledger, gets no signed answer.
 It advances the task ref and the ledger by compare-and-swap on the current head, never on the bound position, so the
-claim event's parent is the head it was admitted at. Every refusal that is not stale, of a proposal bound to the
+claim event's parent is the head it was admitted at. For a continuation claim written inside a package settlement
+transaction (§28.4), the head it was admitted at is the previous record of that transaction's chain.
+Every refusal that is not stale, of a proposal bound to the
 current head or to an earlier position, is written as a ledger refusal event that binds the proposal's identity, and
 the orchestrator answers it only once that event is durable, as it answers a claim only once the claim is (below);
 no later ledger movement makes such a proposal admissible. A stale refusal needs no event, because its dependency
 event already follows the bound position and stays there. Where the orchestrator signs a task's preparation at its
 decision on a proposal of that task, it writes that event before it answers, and that event is the dependency that
-makes the proposal stale. A position that is not one of the run's ledger never becomes one: a position is the object
+makes the proposal stale. A first node MAY hold a node's read of the feed, for a bounded time the implementation
+documents, while the preparation of a task that the events it returns make ready is not yet written, so that the node
+does not propose the task before its preparation and see the proposal refused as stale; the execution start makes
+every task without predecessors ready, so a read that returns it is held for their preparations as for any other, and
+a read from a position after the execution start is not held for them.
+A position that is not one of the run's ledger never becomes one: a position is the object
 identifier of a signed ledger record, a digest over the record's document, its signature and its parent, which no
 proposer can compute before the orchestrator signs the record. A stale claim is refused with an exact signed reason
 and fence, and a proposal refused once is never admitted later; a node does not recover by proposing the same
@@ -11031,13 +11038,83 @@ position at which each dependency changed; it does not scan the ledger or the gr
 that index are a function of the signed ledger: an orchestrator that restarts MUST rebuild both from the feed it
 replays (§28.4) before it decides a proposal, and then decides as before.
 
+**Continuation claim.** A node's submission of a successful and final Result MAY be accompanied by one claim proposal
+of the same node for another task of the run, its continuation, bound to the node's feed position before it sent the
+Result; the node holds the lease intent for it locally, as for any proposal, and that intent MAY take over the weight
+of the finishing task's lease (below). A continuation is built as an ordinary proposal except for its input identity.
+The ready inputs digest and, for a compiled task, the bindings to the predecessors' results and to the prepared input
+derive from the predecessors' terminals and from the task's preparation, which the first node writes only after the
+node sent the continuation, and the proposal is signed, so the first node cannot fill them in. A continuation
+therefore leaves its input identity unbound, every value derived from a predecessor's terminal or from the
+preparation included, and carries a signed marker that it is a continuation. The two forms never pass for each other:
+an ordinary proposal MUST bind its input identity and is refused without it, and the first node MUST NOT admit a
+continuation document by the ordinary claim path. How the proposal and its answer accompany the submission and the
+Result's answer is the implementation's, provided that a first node that does not decide continuations still reads
+the Result. The first node decides proposals and Result submissions in the order it receives them, so a continuation
+is decided only after every proposal that reached it before the Result, except that where a proposal that reached it
+earlier is still undecided at the tip below and is for the continuation's own task, or needs node capacity or run
+budget that admitting the continuation would leave short, the continuation is refused as busy; a proposal that
+reaches it later MAY be decided before the continuation. It decides the continuation at the tip of the Result's
+package settlement transaction (§28.4) by the ordinary claim rule: the task is ready, by that settlement or before;
+its preparation is in the transaction or earlier; it is unclaimed, not offered to another node, and eligible for the
+node; and the node's capacity and the run budget admit it at that tip. The Result's terminal released its slot in the
+earlier transaction; a claim decided between the two transactions may take that slot, and the continuation is then
+refused as over capacity. Its stale test exempts exactly the events of its package settlement transaction, which the
+decision that admits it creates and its proposer could not have read. The Result's acceptance and terminal name the
+finished task and are no dependency of the continuation; any dependency event of its own between its bound position
+and the package settlement transaction makes it stale, as for any proposal. A continuation MAY name only a task that
+its package settlement transaction makes ready where that transaction makes exactly one task ready, or otherwise the
+task that the first node's deterministic share of the ready tasks among the nodes assigns to that node, a function of
+signed state that the implementation documents, so that it never takes an idle node's share. An admitted continuation
+is the last event of the package settlement transaction, a claim that names that transaction's first event, the
+package settlement. The first node binds the continuation's input identity in that claim from signed state at the
+transaction's tip, as it derives it for its own preparation: the inputs digest from the last terminal of each of the
+task's predecessors and, in the assignment the claim binds, the identities of the predecessors' results and the
+prepared input of the preparation in the transaction or earlier. A continuation MUST NOT name a task that has a
+virtual predecessor, whose inputs digest no reader derives from the ledger; the first node refuses such a
+continuation and writes no claim for it. A continuation MUST NOT name a task whose input identity is the pinned
+source snapshot set, whose proposal binds the node's own derivation of the task's bindings, which a continuation
+leaves unbound; the first node refuses it. A claim that names a settlement transaction MUST carry a continuation
+document, and a claim that names none MUST NOT; a reader of the claim's document refuses either otherwise, and a node
+settles its continuation only by a claim that names a package settlement transaction it has read. For a claim that
+names its settlement transaction, and only for such a claim, a reader checks that the claim binds the inputs digest
+that the reader derives itself from the ledger, from the last terminal of each predecessor before the claim; every
+other claim binds the values of its signed proposal, as before. Before it confirms its pending ref, the node MUST
+verify that the claim's inputs digest and the assignment's predecessor result identities and prepared input are those
+it derives from its feed and the objects it fetches, its Result's terminal in the first transaction and the
+preparation in the second or earlier; on a mismatch it does not run the task, reports the mismatch and proposes as
+usual. Where the Result's terminal does not decide its package outcome alone, there is no package settlement
+transaction and the continuation is refused. The first node answers the Result once its acceptance is durable; where
+it may still admit the continuation it MAY hold that answer until the package settlement transaction is durable, for
+a bounded time the implementation documents, and then returns the claim receipt with the Result's receipt. Where the
+hold ends first, or the package settlement transaction is refused or written singly, the first node answers with the
+Result's receipt and a refusal of the continuation. Every refusal of a continuation is decided as the refusal of any
+proposal, at the head it is written at: a ledger refusal event that binds the proposal, durable before the answer, so
+that no later package settlement transaction carries the claim, or a stale refusal where a dependency event of its
+own already follows its bound position. The reason that the refusal of a continuation signs is informative only: a
+continuation refused at the package settlement transaction's tip, as over capacity for instance, is written after
+that transaction, whose preparation of its task follows its bound position, and MAY then be signed as stale. Where
+the outcome of the continuation is not yet known, as while the outcome of the package settlement transaction's push
+is unknown, the first node MAY answer it as unsettled with the Result's receipt; the node then submits its Result and
+continuation again with the same identities, as after a lost answer. A node whose answer was lost submits its Result
+and continuation again with the same identities, and settles the continuation by the claim that names the package
+settlement transaction of its Result or by its refusal, never by that transaction's other events. A continuation that
+is not admitted is never retried by the first node; the node then proposes as usual. A first node that does not
+decide continuations answers the Result alone, and the node treats its continuation as not sent and releases its
+intent; a node that sends none sees nothing new. The continuation and the settlement transactions are rules of
+coordination protocol 5, which every earlier reader refuses before any effect. Ledger and feed readers decode
+records, events and pages strictly and refuse a field they do not know, so any later addition to an event, a record
+or a page needs a new coordination protocol version, which every earlier reader refuses before any effect.
+
 An implementation that may admit a claim bound to an earlier position MUST sign that in the run's bootstrap, so that
 a node or late joiner that does not implement this rule refuses the run before any effect, under
 `execution-configuration`, and a later process that does not implement it refuses to read or reconcile the run. An
 implementation that never admits a claim bound to an earlier position does not sign it, and its stale refusals need
 no event. In a run whose bootstrap signs it, a ledger reader accepts a claim bound to an earlier position exactly
-when that position is one of the same ledger before the claim, no dependency event lies between them, no earlier
-refusal event binds the claim's proposal, no earlier claim or refusal event of its task binds its proposal ID with
+when that position is one of the same ledger before the claim, no dependency event lies between them (for a
+continuation claim, none between that position and the package settlement it names, which its transaction's later
+events up to the claim, all preparations, follow), no earlier refusal event binds the claim's proposal, no earlier
+claim or refusal event of its task binds its proposal ID with
 another digest, and the claim passes the validation that a claim bound to the head gets on replay. A node settles
 its proposal by its exact receipt, which admits it; by its signed refusal reply or a refusal event that binds it,
 which refuse it; or by the first dependency event after its bound position (in a run whose bootstrap does not sign
@@ -11248,6 +11325,17 @@ run whose bootstrap signs it, another node's join is no dependency of a proposal
 such a proposal writes the refusal.
 Accepted claims are not invalidated or displaced by a later join. The node's persistent physical slots count
 all active leases across runs, so registering the same logical node twice cannot multiply usable capacity.
+A continuation's lease intent (above) MAY take over the weight of the lease of the task whose Result it accompanies,
+only while that lease is still held by the same node, that task's command has ended with no process of it left
+running and its Result is prepared. The node's used capacity then grows only by the amount by which the continuation
+task's weight exceeds the finishing lease's, and the reservation is refused where that does not fit. Weight that the
+two leases share is counted once in every count of the node's physical slots, the count made when its durable slot
+ledger is reopened and the recovery after a crash included. Releasing either lease frees only the weight the other
+does not hold: the finishing lease's release at finality leaves the shared weight with a held continuation intent or
+lease, and a continuation that is refused, left unanswered or fails the node's verification releases its own intent
+and frees nothing the finishing lease still holds. No two commands ever run on shared weight: the continuation's
+command starts only after its claim is granted and its pending ref confirmed, and the finishing command had ended
+before the hand-over.
 A capacity increase counts only after a signed admission and local authority confirmation. A decrease or
 drain cannot fall below occupied weight or release a running lease. On first-node restart, the signed
 membership ledger and task refs reconstruct eligibility before any new claim, and local durable leases remain
@@ -11373,12 +11461,43 @@ new claim or capacity release; ambiguity remains charged and stops admission. A 
 permitted only when it changes no task tip or capacity, and it binds the exact proposal and fence.
 Run-stopping, join and drain events atomically advance their signed admission state and event index on the
 same ledger CAS, even though they do not advance a task tip.
+Several consecutive transitions MAY share one such transaction, a **settlement transaction**; each remains its own
+signed event, a complete signed ledger record whose parent is the previous record of the chain (the first's: the
+ledger head the transaction was decided at) and whose sequence is the previous one plus one. When the first node
+admits a Result that is successful and final for its attempt, it MAY settle it in two settlement transactions, each in
+this fixed order. The first holds the Result's acceptance and the task's terminal. The first node then installs and
+admits the Result's outputs and settles the package outcome as for single writes: that outcome is known only once the
+outputs are installed, and they are installed only once the acceptance is durable. Where the terminal alone decides
+its package outcome, the second, the **package settlement transaction**, holds the settlement of that outcome; where
+the task succeeded, its outputs were admitted and the outcome fails or blocks no package, the preparation of every
+task that settlement makes ready and that the first node prepares ahead, in the fixed task order; and at most one
+continuation claim (§28.3). Each transaction is one atomic push, each ref it moves leased on its exact prior object,
+except that a ref already at the transaction's new object is up to date and is not lease-checked, so a retry of a
+pending transaction can complete it: the ledger from its prior head to the chain's last record, each task ref an event
+advances to its final tip in the chain, and the capacity and slot refs the events change. The terminal's release lands
+with the first transaction and a continuation's charge with the second; between them the slot is free. The visibility
+of each is all or nothing: an observer sees every ref at its prior object or every ref at its new one, so it sees the
+chain's events only together. A reader that replays the ledger reads the same events, applies them in the same order
+and reaches the same state as from the same events written one by one; it tells them apart only by the continuation
+claim that names its transaction's first event. The Result's output is durable and verified before the first
+transaction is built. Where a push's outcome is unknown, one exact listing of all the transaction's refs decides it:
+all at their new objects, it landed and the whole chain is indexed; anything partly moved is unresolved and latches
+the fault an unresolved single write latches, stopping admission until replay settles it. Every ref at its prior
+object means that the transaction did not land only after a definitive refusal of the push. After a lost reply it does
+not: the receiving side may still complete the push after the first node gave up, so the transaction stays pending
+exactly as an unresolved single write does, the fault latched, no other transaction starting, and a retry pushes the
+same commits again, never a chain rebuilt from the current state, which could be answered before the first push landed
+and leave two chains for one Result. A refused lease advances nothing; the first node then decides again, and it MAY
+write the events singly instead: the first transaction's events, or of the second the settlement alone, its
+preparations then written as any other, and the continuation refused. A record inside a chain is indexed only together
+with the chain's last record.
 A task-outcome event MUST NOT name an outcome whose task CAS did not land. Its sequence lives in signed durable state,
 not only process memory.
 Peers fetch from their last verified sequence, reject gaps/reordering, and replay from the signed root after
-restart. Cleanup cannot remove an unread required event. A terminal event becomes visible only after attempt
-retry/finality and result durability settle; a raw failed attempt cannot release a successor. Each node
-applies each event once. Only logical terminal or blocked finality discharges plain precedence edges; a
+restart. Cleanup cannot remove an unread required event. A terminal event becomes visible only once attempt
+retry/finality is decided and the Result's output is durable and verified; it MAY become visible in the same atomic
+ledger transaction as the Result's acceptance, never before it. A raw failed attempt cannot release a successor. Each
+node applies each event once. Only logical terminal or blocked finality discharges plain precedence edges; a
 signed package settlement discharges its outcome-gated edges under §19.3.
 The feed is coordination state, not a plan file or peer
 push authority. The first node can reconstruct broker task, budget and receipt state from exact signed refs
@@ -11957,7 +12076,11 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     Another node's claim of the same task, a membership event of the proposing node (a drain included), a run-level
     event or a preparation event of the same task in between: the proposal is refused as stale, and the node
     proposes again after it reads the newer events. A preparation the orchestrator signs at its decision on the
-    proposal is such an event: the proposal is refused as stale. Another node's written refusal of the same task, or
+    proposal is such an event: the proposal is refused as stale. Where the first node holds feed reads for
+    preparations, a node whose read returns the execution start before the preparations of the tasks without
+    predecessors are written is held until they are, within the bound, and its first proposal for such a task is
+    judged on the current state, not refused as stale.
+    Another node's written refusal of the same task, or
     a join refusal naming the proposing node, in between is no dependency: the proposal is judged on the current
     state. A proposal bound to the current head and refused for capacity, budget, readiness or stopping is refused
     with a written refusal, answered once the refusal event is durable; the identical proposal delivered again after
@@ -11998,6 +12121,60 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     `packages/a/src/index.js` and `package-lock.json`: `b`'s revalidation reports the lock file, which its include names
     more precisely than the root's folder, and not `a`'s source file, which `a` holds and `b` does not read. A task of
     `b` prepared ahead waits for no step confined to `packages/a`.
+60. Where the first node uses settlement transactions (§28.4): a successful, final Result of a chain's first task is
+    settled in two pushes, its acceptance and terminal, then, once its outputs are installed and admitted, its
+    package settlement and the successor's preparation. A node reading the feed sees each pair whole or not at all,
+    and between them sees the terminal without the successor ready. A refused lease leaves every ref where it was and
+    the first node decides again or writes the events singly, of the second only the settlement, the preparation
+    following as any other; a reply lost after a push is decided by one listing of every ref: all moved, it landed;
+    partly moved, the fault latches and admission stops; none moved, the transaction stays pending with the fault
+    latched, and only the same commits may land, by a retry of the same push or by the first push completing late,
+    never a chain rebuilt meanwhile. Replaying the ledger yields the state the same events written one by one yield,
+    and the terminal is never visible before the Result's acceptance or before its output is durable and verified.
+61. A continuation claim (§28.3): node A's final Result for task 1 is accompanied by a proposal for task 2, the one
+    task the package settlement makes ready. A's continuation leaves its input identity unbound and is marked a
+    continuation, because task 1's terminal and task 2's preparation do not exist when A sends it. Node B's proposal
+    for task 2 decided before the package settlement transaction finds it not ready; one bound before it and decided
+    after it is stale, its dependency being the preparation. A's continuation is admitted as that transaction's last
+    event, naming the package settlement; the Result's acceptance and terminal between its bound position and that
+    transaction are no dependency of it. The claim binds the inputs digest the first node derives from task 1's
+    terminal, and its assignment the prepared input of task 2's preparation; A verifies both against its feed before
+    it confirms its pending ref. A's slot, released by the terminal in the first transaction, is charged by the claim
+    in the second; where a proposal of A for a free task 3 is decided between them, it takes the slot and the
+    continuation is refused as over capacity, a refusal written after the transaction that MAY be signed as stale,
+    since the preparation of task 2 follows A's bound position. Had B's valid proposal for a task already free
+    arrived before the Result, B would hold it and A's continuation for it would be refused, as busy where B's
+    proposal is still undecided at the package settlement transaction's tip. Where A's own proposal for another free
+    task 3, of task 2's weight, reached the first node before the Result and is still undecided at that tip, and A's
+    admitted capacity holds task 2 or task 3 but not both, the continuation is refused as busy and the proposal for
+    task 3 is decided on the capacity it reached first; so is the continuation where B's earlier proposal for task 3
+    is undecided and the run budget holds one of the two tasks but not both. With room for both in A's capacity and
+    in the run budget, the continuation is admitted. Where the settlement makes two tasks ready, A's continuation is
+    admitted only for the task the first node's share assigns to A. A replaying reader accepts A's claim although the
+    preparation lies between its bound position and the claim, because the claim names the package settlement; a
+    reader that ignores that reference refuses it. A reader refuses the claim where its inputs digest differs from
+    the one the reader derives from task 1's terminal, where it names the package settlement and carries an ordinary
+    proposal, or where it names none and carries a continuation document. The first node refuses an ordinary proposal
+    without an input identity and does not admit A's continuation document by the ordinary claim path. Where task 2
+    also waits on a virtual task, so that no reader derives its inputs digest from the ledger, where task 2's input
+    identity is the pinned source snapshot set, or where task 2 is offered to another node, the first node refuses
+    A's continuation and writes no claim of task 2. A settles its continuation only by a claim of task 2 that names
+    the package settlement transaction of its Result, read from its feed, or by its refusal; a claim of task 2 that
+    names no package settlement transaction does not settle it.
+62. A crash of the first node before the first transaction's push, between the two transactions, after the second or
+    after indexing it: the node submits its Result and continuation again with the same identities, and gets exactly
+    one Result receipt and, where the continuation was admitted, the same claim receipt; the ledger holds one
+    acceptance, one terminal, one package settlement and at most one claim. Where the outcome of the package
+    settlement transaction's push is unknown, the continuation is answered as unsettled and the node submits both
+    again. Where the first node's hold of the answer ends before the package settlement transaction, it writes a
+    refusal event that binds the continuation and answers only once that event is durable; the package settlement
+    transaction that follows carries no claim. A node of one slot whose command for task 1 has ended and whose Result
+    is prepared takes over task 1's lease for its continuation's intent for task 2 of weight 1: its claim is granted,
+    task 2's command starts once its pending ref is confirmed, task 1's lease is released at finality, and the node's
+    used capacity is 1 throughout, a reopening of its slot ledger after a crash at any of these points counting the
+    shared weight once. Where the continuation is refused, the node releases the intent for task 2 and still holds
+    task 1's lease, its used capacity 1, until finality, and can reserve no other lease meanwhile. (Engine pending: the
+    lease hand-over.)
 
 ### 28.9 Operational diagnostics
 

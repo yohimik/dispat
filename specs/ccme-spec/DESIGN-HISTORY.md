@@ -1946,3 +1946,154 @@ decodes such a frame and runs it on its host. The engine now ties runtimes to co
 readers run them and which every earlier reader refuses before any effect: a frame that names an image or a build
 definition is bound only under a bootstrap of protocol 5 or later, and an assignment offered under an earlier protocol
 refuses it and releases its slot. Section 28.3 and vector 57 state that rule.
+
+## 2026-12-19: Settlement transactions and a continuation claim for the distributed hand-off
+
+A chain hop of a distributed run cost about 185 ms on the measurement VM, and seven durable writes lay on it in
+sequence: the node's output ref, the Result's acceptance, the terminal, the package settlement, the successor's
+preparation, the claim, and the node's pending ref. Each write of the first node cost 12 to 17 ms. Two rules of
+coordination protocol 5, still unreleased, shorten it; an earlier reader refuses a protocol 5 run before any effect,
+so no new protocol number is needed.
+
+Section 28.4 now lets several consecutive transitions share one same-repository transaction, each remaining its own
+signed event whose parent is the previous record of the chain, pushed atomically with a lease on every ref, visible
+all or nothing, decided by one listing where the push's outcome is unknown (refs partly moved latch the fault) and
+advancing nothing where a lease is refused. Every ref at its prior object settles that a transaction did not land
+only after a definitive refusal: after a lost reply the receiving side may still complete the push, so the
+transaction stays pending, the fault latched, and only the same commits may land; a ref already at the transaction's
+new object is not lease-checked, so a retry of the same push completes it.
+
+A final Result is settled in two such transactions. The first design put the acceptance, the terminal, the package
+settlement, the preparations it makes ready and the continuation into one, and was rejected when the engine was
+built: the package settlement carries the outcome of output admission and the release executor's status for the
+package, both known only once the Result's outputs are installed in the first node's checkout, and the outputs may be
+installed only once the acceptance is durable, so no chain could hold both the acceptance and the settlement. The
+first transaction is the acceptance and the terminal; then the outputs are installed and admitted and the outcome
+settled exactly as with single writes; the second, the package settlement transaction, is the settlement, the
+preparations of the tasks it makes ready, only where the task succeeded with admitted outputs and no package fails
+or is blocked, and at most one continuation claim. A refused second transaction writes the settlement alone. One
+sentence changed: "A terminal event becomes visible only after attempt retry/finality and result durability settle;
+a raw failed attempt cannot release a successor." now reads "A terminal event becomes visible only once attempt
+retry/finality is decided and the Result's output is durable and verified; it MAY become visible in the same atomic
+ledger transaction as the Result's acceptance, never before it. A raw failed attempt cannot release a successor."
+The output's durability is verified before the first transaction is built and the terminal is visible no earlier
+than the acceptance, so nothing a reader relied on moves.
+
+Section 28.3 gains the continuation claim. A proposal of the same node accompanies the Result's submission, in a
+form the implementation chooses so that a first node that does not decide continuations still reads the Result (the
+engine sends it beside the Result document, which is decoded strictly). It is decided after every proposal that
+reached the first node before the Result, at the tip of the package settlement transaction, by the ordinary claim
+rule with only that transaction's events exempt from the stale test, naming only the one task the transaction makes
+ready or the node's deterministic share, with an input identity that the first node binds in the claim (below). Four
+consequences of the split are stated: the acceptance and terminal name the finished task and are no dependency of
+the continuation; its capacity is read at the second transaction, since the terminal released the slot in the first
+and a proposal decided in between may take it, which then refuses the continuation as over capacity; a continuation
+refused when the first node's bounded hold of the answer ends is refused by a ledger event made durable before the
+answer, so no later package settlement transaction can carry it; and where the terminal does not decide its package
+alone there is no second transaction and the continuation is refused. Two sentences changed: "so the claim event's
+parent is the head it was admitted at" is followed by "For a continuation claim written inside a package settlement
+transaction (§28.4), the head it was admitted at is the previous record of that transaction's chain."; and the
+reader rule "no dependency event lies between them" adds "(for a continuation claim, none between that position and
+the package settlement it names, which its transaction's later events up to the claim, all preparations, follow)". A
+continuation's own preparation lies between its bound position and its claim, so a reader that could not identify
+the transaction would refuse a claim the first node admitted, and a node that lost its answer would read that
+preparation as overtaking its proposal; the claim names the package settlement, the first event of its transaction,
+and that is the only thing that distinguishes a transaction on replay.
+
+A continuation cannot be built exactly as an ordinary proposal, as the first version of this entry said. An ordinary
+signed proposal binds its input identity: the ready inputs digest, computed from the predecessors' terminal commits,
+and for a compiled task the bindings to the predecessors' results and to the prepared input. The node sends its
+continuation with its Result, before the first transaction writes the finished task's terminal and before the second
+writes the successor's preparation: the terminal does not exist yet, and the proposal is signed, so the first node
+cannot fill the values in either. Only a task already ready and prepared before the Result could be proposed in
+full, exactly the case with no gain on a chain. A continuation therefore leaves its input identity unbound under a
+signed continuation marker; the first node binds the identity in the claim from signed state at the second
+transaction's tip; a reader derives the inputs digest itself from the predecessors' terminals for a claim that names
+its settlement transaction, and only for such a claim; the prepared input is bound in the assignment, and the node
+verifies both before it confirms its pending ref. The two forms are kept apart in both directions: an ordinary
+proposal without its identity is refused, a continuation document is never admitted by the ordinary claim path, a
+claim that names a settlement transaction carries a continuation document and one that names none does not. The
+sentence "built exactly as an ordinary proposal and bound to the node's feed position before it sent the Result" now
+reads "bound to the node's feed position before it sent the Result", followed by the rule above. The reason a
+refused continuation signs is informative: one refused at the second transaction's tip is written after that
+transaction, whose preparation follows its bound position, so it may be signed as stale; a continuation whose
+outcome is not yet known, as while the second push's outcome is unknown, may be answered as unsettled, and the node
+submits again; an undecided proposal for the same task that reached the first node earlier makes the continuation
+refused as busy.
+
+A node whose slots are all in use could never send a continuation: the finishing task's lease is released only at
+finality, after the Result's answer, so a one-slot node never has room for the intent the continuation binds.
+Section 28.3 now lets that intent take over the weight of the finishing lease while the same node still holds it,
+the finishing command has ended with no process left and the Result is prepared; the node's used capacity grows only
+by the excess of the successor's weight, the shared weight is counted once in every count of the slots, the
+reopening of the slot ledger after a crash included, releasing either lease frees only what the other does not hold,
+and no two commands run on shared weight. Rejected: releasing the finishing lease when the Result is sent, which
+would free the slot while the Result's outcome and its retries are still undecided, and counting the shared weight
+twice, which refuses the hand-over on every node without a spare slot. The engine side of the hand-over was not yet
+built when the rule was written.
+
+Continuations and the claim's reference to its settlement transaction ship inside coordination protocol 5, never
+released: an earlier release refuses a protocol 5 bootstrap, and intermediate development builds are no supported
+pairing. Ledger and feed readers decode records, events and pages strictly, so section 28.3 now says that any later
+addition to an event needs a new protocol version.
+
+Rejected: one transaction for the whole hand-off (above); a continuation for any ready task, which lets a busy node
+take an idle node's share of a fork; deciding Results ahead of proposals that arrived earlier, which lets a
+continuation beat another node's earlier proposal; exempting every event after the continuation's bound position
+from its stale test, which admits proposals the ordinary rule refuses; and a speculative start of the successor
+before its claim (the design note's B3), which was not approved and is not stated. The WolframScript block was
+re-derived for two transactions: nodes of one slot under every interleaving, with every outcome of both pushes in a
+pair and a chain (213 and 408 states, 77 and 157 observable ledgers), a join (837 states), a fork for one node, a
+free task beside a held one for fairness, and one node that claims a free task between its two transactions for
+capacity (442 states). Every invariant holds, at every replay prefix and between the two transactions, every Result
+recovers from a crash before, between and after them, and each of ten broken rules is rejected. A Python port gives
+the same state counts for the pair, chain and join models; it was written from the WolframScript, so it is not
+independent. The input identity was then added to the model: every claim binds the identity of its predecessors'
+terminals, which a reader derives for a claim that names its transaction; with every form a node may send, an
+ordinary proposal without its identity, a continuation document sent to the ordinary path and a continuation built
+as an ordinary proposal, the pair model has 651 states and 119 observable ledgers, a reader refuses each of 206
+claims whose identity was changed and each of 98 whose document was swapped for the other form, and the chain and
+join models bind the derived identity in every claim. A node-side model of the lease hand-over covers six
+configurations of slots and weights, a crash and reopening at every state, finality before and after the
+continuation's answer, and every answer; the used capacity always equals the weight held, shared weight counted
+once, within the slots. Each of five broken identity rules and two broken lease rules is rejected.
+
+The engine was then built and tested against this text, and where it found the text short, section 28.3 changed. "A
+claim that names a settlement transaction MUST carry a continuation document, and a claim that names none MUST NOT; a
+reader refuses either otherwise." now says "a reader of the claim's document refuses either otherwise, and a node
+settles its continuation only by a claim that names a package settlement transaction it has read": a node's feed
+reader never reads other nodes' claim documents, so the document test cannot be what a node relies on, and the node's
+own rule is what keeps a claim of its task that names no package settlement, an ordinary claim among them, from
+settling its continuation. The busy rule named only an undecided earlier proposal for the continuation's own task.
+The engine found that an earlier proposal of another task, still undecided while the package settlement transaction
+was built, could lose the node's capacity or the run budget to a continuation that reached the first node after it,
+against the arrival order the paragraph states; the continuation is now refused as busy also where such a proposal
+needs node capacity or run budget that admitting the continuation would leave short, and with room for both it is
+admitted.
+
+Two refusals were added. A continuation MUST NOT name a task with a virtual predecessor: a virtual task has no
+terminal in the ledger, so no reader derives the inputs digest the first node would bind, and every reader would
+refuse a claim the first node wrote. Nor a task whose input identity is the pinned source snapshot set: its proposal
+binds the node's own derivation of the task's bindings, which a continuation leaves unbound, so the first node could
+bind nothing the node had derived. The first node refuses both and writes no claim. The ordinary claim rule's "it is
+unclaimed and eligible for the node" now reads "it is unclaimed, not offered to another node, and eligible for the
+node", which the engine already enforced for every proposal. A consequence the engine work reported and the text
+leaves as it is: in interpretation without a native-writer task every task's input identity is pinned, so no
+continuation is admitted there.
+
+Section 28.3 also states the hold of a node's feed read for preparations, which the text did not mention. The first
+node signed the execution start before it started preparing the tasks without predecessors, and only a task's end
+counted as an event that makes a preparation due, so a node whose held read returned the start proposed such a task
+before its preparation and was refused as stale, a second round trip for its first task. The execution start now
+makes those tasks ready for the hold, within the same bound, and a read from a position after the start is not held
+for them (vector 56).
+
+The model gains the arrival order of a continuation against an earlier ordinary proposal, by an enumeration of its
+own: 1800 configurations of slots, budget, weights and of the proposal's task, node and budget, in each of the six
+orders of the two arrivals and two decisions. A proposal that arrived first gets what it gets when decided before the
+continuation, and with room for both, in 17 configurations, both are admitted; the busy rule for the same task alone,
+without its node half, without its budget half, and a rule that refuses a continuation for any earlier undecided
+proposal are each rejected. Virtual predecessors and pinned input identities are not in the model, whose tasks all
+have terminals and prepared inputs; the engine's tests pin those refusals. The join model's single check took 151 s
+of the 180 s each check may take under Mathics; it is now five checks over one breadth-first exploration, by level,
+which together hold its 837 states and 363 observable ledgers once each and test each as before.
