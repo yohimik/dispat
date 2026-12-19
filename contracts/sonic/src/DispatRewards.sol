@@ -27,8 +27,12 @@ contract DispatRewards {
     error TransferFailed();
     error ReentrantWithdrawal();
 
+    /// @notice After this delay from the first funding, sponsors can leave work the orchestrator never resolved.
+    uint64 public constant REFUND_DELAY_SECONDS = 30 days;
+
     Execution public immutable execution;
     mapping(uint256 => mapping(uint16 => Reward)) private rewards;
+    mapping(uint256 => mapping(uint16 => uint64)) public refundableAfter;
     mapping(uint256 => mapping(uint16 => mapping(address => uint256))) public contributions;
     mapping(address => uint256) public credits;
     uint256 public totalEscrowed;
@@ -57,6 +61,9 @@ contract DispatRewards {
                 || task.status != Execution.Status.Pending || task.attempt != 0
                 || execution.getRunPolicy(runId).openSourceMetadataHash == bytes32(0)
         ) revert NotReady();
+        if (reward.state == State.None) {
+            refundableAfter[runId][taskIndex] = uint64(block.timestamp) + REFUND_DELAY_SECONDS;
+        }
         reward.amount += msg.value;
         reward.state = State.Funded;
         contributions[runId][taskIndex][msg.sender] += msg.value;
@@ -80,7 +87,8 @@ contract DispatRewards {
         }
     }
 
-    /// @notice Credits the caller's contribution after GitHub success or a finished unsuccessful run.
+    /// @notice Credits the caller's contribution after GitHub success, a finished unsuccessful run, or the refund
+    /// delay. An accepted external success stays payable to its executor: anyone can settle it.
     /// @dev Refunds are individual claims, so neither funding nor refunds require looping over contributors.
     function refund(uint256 runId, uint16 taskIndex) external {
         Reward storage reward = rewards[runId][taskIndex];
@@ -90,7 +98,7 @@ contract DispatRewards {
         Execution.Task memory task = execution.getTask(runId, taskIndex);
         if (task.status == Execution.Status.Succeeded) {
             if (task.executor != execution.getRunPolicy(runId).githubNode) revert NotReady();
-        } else if (!execution.getRun(runId).isFinished) {
+        } else if (!execution.getRun(runId).isFinished && block.timestamp < refundableAfter[runId][taskIndex]) {
             revert NotReady();
         }
         reward.state = State.Refundable;

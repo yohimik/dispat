@@ -229,7 +229,11 @@ successful external retry pays the external worker. Publication and record tasks
 
 Sponsors call `refund(runId, taskIndex)` to reclaim their own contributions after a successful GitHub build, or
 after the run finishes with the command unsuccessful or unclaimed. A successful external builder's reward remains
-payable even when its run is cancelled or finished. Claimed, proposed, or unknown commands cannot be refunded.
+payable even when its run is cancelled or finished. Claimed, proposed, or unknown commands cannot be refunded
+until `refundableAfter(runId, taskIndex)`: 30 days (`REFUND_DELAY_SECONDS`) after the first funding, sponsors can
+reclaim any pool the orchestrator has not resolved, so a lost orchestrator key does not lock it. An accepted
+external success stays payable to its executor after that time; a result the orchestrator accepts after a sponsor
+has refunded is no longer payable. Workers should finish paid work well before the delay ends.
 Builders and sponsors withdraw their credited balance with `withdraw(payable(recipient))`. Settlement and refunds
 are recorded before native-token transfers; a failed withdrawal preserves the credit. There is no administrator
 withdrawal of escrowed funds.

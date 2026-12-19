@@ -10,6 +10,7 @@ import {DispatRewards as Rewards} from "../src/DispatRewards.sol";
 interface RewardsVm {
     function deal(address account, uint256 balance) external;
     function prank(address caller) external;
+    function warp(uint256 time) external;
 }
 
 contract RewardRejector {
@@ -170,6 +171,35 @@ contract RewardsTest {
         require(rewards.credits(address(this)) == 1 ether, "sponsor credit missing");
         _reject(abi.encodeCall(rewards.refund, (runId, uint16(0))), Rewards.Unauthorized.selector);
         _rejectValue(abi.encodeCall(rewards.fund, (runId, uint16(0))), 1 ether, Rewards.InvalidReward.selector);
+        _assertSolvent();
+    }
+
+    function testSponsorsLeaveAfterTheRefundDelayWithoutTheOrchestrator() public {
+        rewards.fund{value: 1 ether}(runId, 0);
+        uint64 deadline = rewards.refundableAfter(runId, 0);
+        require(deadline == block.timestamp + rewards.REFUND_DELAY_SECONDS(), "delay starts at the first funding");
+        vm.prank(WORKER);
+        uint8 attempt = execution.claimCompiled(runId, 0);
+        vm.prank(WORKER);
+        execution.proposeResult(runId, 0, attempt, Execution.Outcome.Success, "build-result");
+        vm.warp(deadline - 1);
+        _reject(abi.encodeCall(rewards.refund, (runId, uint16(0))), Rewards.NotReady.selector);
+        vm.warp(deadline);
+        rewards.refund(runId, 0);
+        require(rewards.credits(address(this)) == 1 ether, "sponsor recovered an unresolved pool");
+        execution.acceptResult(runId, 0, attempt, "build-result");
+        _reject(abi.encodeCall(rewards.settle, (runId, uint16(0))), Rewards.InvalidReward.selector);
+        _assertSolvent();
+    }
+
+    function testAcceptedExternalSuccessStaysPayableAfterTheRefundDelay() public {
+        rewards.fund{value: 1 ether}(runId, 0);
+        _completeCommand(WORKER, Execution.Outcome.Success);
+        vm.warp(rewards.refundableAfter(runId, 0));
+        _reject(abi.encodeCall(rewards.refund, (runId, uint16(0))), Rewards.NotReady.selector);
+        vm.prank(OUTSIDER);
+        rewards.settle(runId, 0);
+        require(rewards.credits(WORKER) == 1 ether, "executor paid without the orchestrator");
         _assertSolvent();
     }
 
