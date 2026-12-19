@@ -168,6 +168,12 @@ func (c *Client) ActiveMiners(ctx context.Context, id [32]byte) ([]string, error
 	return miners, nil
 }
 
+// Commitments counts the results committed to the job so far.
+func (c *Client) Commitments(ctx context.Context, id [32]byte) (int, error) {
+	round, err := readContract(ctx, c, c.market, c.jobs.PackGetRound(id), c.jobs.UnpackGetRound)
+	return len(round.Arg1), err
+}
+
 // Contribution returns the signer's deposit in a job's escrow.
 func (c *Client) Contribution(ctx context.Context, id [32]byte) (*big.Int, error) {
 	sender, err := c.wallet("")
@@ -188,6 +194,15 @@ func (c *Client) ExcuseFailure(ctx context.Context, id [32]byte, miner string) (
 		return "", err
 	}
 	return c.submit(ctx, c.jobs.PackExcuseFailure(id, address))
+}
+
+// Dispute records that a paid miner's delivered result does not match the accepted digest.
+func (c *Client) Dispute(ctx context.Context, id [32]byte, miner string, evidence [32]byte) (string, error) {
+	address, err := parseAddress(miner)
+	if err != nil {
+		return "", err
+	}
+	return c.submit(ctx, c.jobs.PackDispute(id, address, evidence))
 }
 
 func (c *Client) WithdrawFunding(ctx context.Context, id [32]byte) (string, error) {

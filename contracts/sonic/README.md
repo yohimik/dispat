@@ -281,8 +281,8 @@ off-chain. Treat the public commitments, amounts and timing as observable.
    or two minutes before expiry. The first disclosure closes admission. `isDisclosable(jobId)` tells a miner
    that it can reveal; it does not need to wait for the client.
 4. Miners `reveal` before the final minute. Once admission has closed, each committed miner has one minute
-   (`DISCLOSURE_SECONDS`) to disclose; after that it can be timed out. The client calls `accept` with the
-   matching digest when `isAcceptable(jobId, digest)` is true: a quorum has disclosed it and every other
+   (`DISCLOSURE_SECONDS`) to disclose; after that it can be timed out. Anyone, a paid miner included, calls
+   `accept` with the matching digest when `isAcceptable(jobId, digest)` is true: a quorum has disclosed it and every other
    active miner has disclosed or reached its deadline. A silent miner therefore delays a matching quorum by
    at most that minute, and only the silent miner is penalized. A disclosed result that the quorum outvotes
    costs its miner two points. The escrow credits 35% of the gross reward to the immutable treasury
@@ -290,22 +290,28 @@ off-chain. Treat the public commitments, amounts and timing as observable.
    and three receive 40%, 35% and 25%. The first match receives integer rounding residue. Commission fractions
    carry across partitions of the same client, run and task. Ranking uses transaction inclusion order for valid
    commitments. Network latency can affect it.
-5. The client can `cancel` before active work. Anyone can call `expire` after the absolute deadline. Each sponsor
-   then calls `escrow.refund(jobId)` for their own credit. Use `escrow.withdraw(recipient)` to transfer credits.
+5. The client can `cancel` before active work. Anyone can call `expire` after the absolute deadline: it pays a
+   disclosed quorum exactly as `accept` would and otherwise cancels the job, after which each sponsor calls
+   `escrow.refund(jobId)` for their own credit. Within seven days of settlement (`DISPUTE_SECONDS`) the client
+   can `dispute(jobId, miner, evidenceHash)` a paid miner whose delivered artifacts do not match the paid
+   digest: the dispute moves no money, costs that miner two points and is counted in
+   `reputation.clientActivity(client).disputes`, so miners can refuse clients that dispute often. Use `escrow.withdraw(recipient)` to transfer credits.
    The optional `DispatTreasury` wrapper supports two-step changes of its owner. Only the configured treasury
    receives this marketplace's commission. An independent deployment can name a different treasury.
 
 Both reputation scores start at zero. Accepted paid or unpaid work earns one point per logical task, limited
 to five points per counterparty per UTC day. One peer caps the score at 20, two to four at 50 and five or more
 at 100. A missed confirmed deadline, an unexcused failure report, a commitment not disclosed in its window, and
-an outvoted disclosure each cost two points, floored at zero. Expiry with a revealed quorum penalizes
-the client for withholding acceptance. Expiry alone cannot prove a process has stopped. Reconcile physical
+an outvoted disclosure each cost two points, floored at zero, and so does a client's dispute. Expiry alone cannot prove a process has stopped. Reconcile physical
 execution separately before reusing its capacity. Different wallets do not prove independent ownership, and
 a matching quorum does not prove that the underlying command was safe.
 
-Trust model. The client alone confirms miners and accepts results, and it can read each miner's encrypted
-result before it pays: payment of a disclosed quorum is still its decision, and expiry refunds the pool in full
-with no commission. A sponsor of someone else's job trusts that client completely: the client may confirm its
+Trust model. The client alone confirms miners, but payment of a disclosed quorum does not depend on it: anyone
+settles it, and expiry pays it too, commission included. The Go miner sends the client only its digest before
+settlement and releases the artifacts after the contract has paid that digest; the contract cannot see
+artifacts, so a quorum that agrees on a wrong result is paid, and the client's only remedy is a dispute that
+costs the miners points. Parties that trust each other can still agree off-chain and cancel: the contract
+charges commission only on work it settles. A sponsor of someone else's job trusts that client completely: the client may confirm its
 own second wallet and accept its result. Sponsors can leave only while no miner holds a confirmed slot. The
 reputation score records history, not stake: zero-reward jobs score, so a score costs gas, not value. The
 marketplace has no pause, upgrade or owner; commission and treasury are immutable, so a fix means a new

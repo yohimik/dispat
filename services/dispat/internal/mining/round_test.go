@@ -207,7 +207,9 @@ type roundChain struct {
 	Chainx
 	sealErr, acceptErr, acceptableErr error
 	isAcceptable                      bool
+	status                            string
 	accepted                          [32]byte
+	disputed                          []string
 	sealed                            bool
 }
 
@@ -221,48 +223,82 @@ func (c *roundChain) IsAcceptable(context.Context, string, [32]byte) (bool, erro
 }
 
 func (c *roundChain) Accept(_ context.Context, _ string, hash [32]byte) error {
-	c.accepted = hash
-	return c.acceptErr
+	if c.acceptErr != nil {
+		return c.acceptErr
+	}
+	c.status, c.accepted = jobStatusAccepted, hash
+	return nil
+}
+
+func (c *roundChain) Settlement(context.Context, string) (string, [32]byte, error) {
+	if c.status == "" {
+		return jobStatusOpen, [32]byte{}, nil
+	}
+	return c.status, c.accepted, nil
+}
+
+func (c *roundChain) Dispute(_ context.Context, _, wallet string, _ [32]byte) error {
+	c.disputed = append(c.disputed, wallet)
+	return nil
 }
 
 func TestRoundFinancialSettlement(t *testing.T) {
 	project, _ := localMailbox(t)
 	peer := roundPeer(t)
-	hash := [32]byte{1}
+	public, secret, err := box.GenerateKey(rand.Reader)
+	require.NoError(t, err)
 	unavailable := errors.New("offline")
 	for _, tc := range []struct {
 		name                              string
 		isAcceptable                      bool
 		sealErr, acceptErr, acceptableErr error
+		paidByMiner, wrongDelivery        bool
 		want                              string
 	}{
-		{"seal", true, unavailable, nil, nil, "offline"},
-		{"quorum not yet acceptable", false, nil, nil, nil, "deadline exceeded"},
-		{"unreadable", true, nil, nil, unavailable, "offline"},
-		{"ambiguous", true, nil, unavailable, nil, "unresolved financial settlement"},
-		{"accepted", true, nil, nil, nil, ""},
+		{name: "seal", isAcceptable: true, sealErr: unavailable, want: "offline"},
+		{name: "quorum not yet acceptable", want: "deadline exceeded"},
+		{name: "unreadable", isAcceptable: true, acceptableErr: unavailable, want: "offline"},
+		{name: "ambiguous", isAcceptable: true, acceptErr: unavailable, want: "unresolved financial settlement"},
+		{name: "accepted", isAcceptable: true},
+		{name: "paid by a miner", paidByMiner: true},
+		{name: "delivery differs from the paid digest", isAcceptable: true, wrongDelivery: true, want: undeliveredResultError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
 			chain := &roundChain{sealErr: tc.sealErr, acceptErr: tc.acceptErr, acceptableErr: tc.acceptableErr, isAcceptable: tc.isAcceptable}
-			job := Work{ID: nonce(), JobID: "paid", Terms: Offer{MaximumMiners: 2}}
-			r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: "offer", job: job, admitted: []assignment{{oid: "id", key: peer.identity()}}}
-			err := r.settle(ctx, hash)
+			job := Work{ID: nonce(), JobID: "paid", Recipient: *public, Outputs: []string{"out"}, Terms: Offer{MaximumMiners: 2}}
+			winner := assignment{oid: "id", key: peer.identity(), wallet: "0xpaid"}
+			delivered := outcome{Offer: "offer", Approval: winner.oid, Success: true, Artifacts: artifactList{{Path: "out", Data: []byte("artifact")}}}
+			winner.hash, err = delivered.digest(job)
+			require.NoError(t, err)
+			if tc.paidByMiner {
+				chain.status, chain.accepted = jobStatusAccepted, winner.hash
+			}
+			if tc.wrongDelivery {
+				delivered.Artifacts[0].Data = []byte("different")
+			}
+			cipher, err := delivered.seal(*public)
+			require.NoError(t, err)
+			_, err = peer.publish(ctx, peer.result, job.ID+"/outcome/"+winner.oid, cipher)
+			require.NoError(t, err)
+			r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: "offer", job: job, secret: secret, admitted: []assignment{winner}}
+			result, err := r.settle(ctx, winner)
+			refs, listErr := project.list(t.Context(), project.source, job.ID+verifiedSuffix)
+			require.NoError(t, listErr)
 			if tc.want != "" {
 				require.ErrorContains(t, err, tc.want)
-			} else {
-				require.NoError(t, err)
-			}
-			require.True(t, chain.sealed)
-			refs, err := project.list(t.Context(), project.source, job.ID+"/*")
-			require.NoError(t, err)
-			if tc.acceptErr == nil && tc.want != "" {
+				if tc.wrongDelivery {
+					require.Equal(t, []string{"0xpaid"}, chain.disputed, "a wrong delivery is disputed")
+					return
+				}
 				require.Empty(t, chain.accepted)
-				require.Empty(t, refs)
+				require.Empty(t, refs, "no verified decision before payment")
 				return
 			}
-			require.Equal(t, hash, chain.accepted)
+			require.NoError(t, err)
+			require.Equal(t, winner.hash, chain.accepted)
+			require.Equal(t, []byte("artifact"), result.Artifacts[0].Data, "artifacts arrive after payment")
 			require.Len(t, refs, 1)
 		})
 	}
@@ -305,14 +341,20 @@ func TestRoundCannotOverwriteDecisionOrPayWithoutEvidence(t *testing.T) {
 	project, _ := localMailbox(t)
 	ctx := t.Context()
 	peer := roundPeer(t)
-	chain := &roundChain{isAcceptable: true}
+	chain := &roundChain{isAcceptable: true, status: jobStatusAccepted, accepted: [32]byte{2}}
 	r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: nonce(),
 		job:      Work{ID: nonce(), JobID: "paid", Terms: Offer{MaximumMiners: 1}},
 		admitted: []assignment{{oid: nonce(), key: peer.identity()}}}
 	_, err := project.publish(ctx, project.source, r.job.ID+"/verified", "different decision")
 	require.NoError(t, err)
-	require.Error(t, r.settle(ctx, [32]byte{2}))
-	require.Empty(t, chain.accepted)
+	_, err = r.settle(ctx, assignment{hash: [32]byte{2}})
+	require.Error(t, err, "a signed decision is never overwritten")
+	var decision string
+	refs, err := project.list(ctx, project.source, r.job.ID+verifiedSuffix)
+	require.NoError(t, err)
+	_, err = project.read(ctx, project.source, r.job.ID+verifiedSuffix, refs[r.job.ID+verifiedSuffix], &decision)
+	require.NoError(t, err)
+	require.Equal(t, "different decision", decision)
 
 	r.job.ID = nonce()
 	r.result = "https://example.invalid/unavailable.git"

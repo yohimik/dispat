@@ -32,6 +32,7 @@ var ErrUnknownJob = errors.New(invalidJobError)
 
 type Job struct {
 	ID, Client, Recipe, Policy, Run, Task, Status      string
+	Result                                             [32]byte
 	RewardWei                                          *big.Int
 	TimeoutSeconds, ExpiresAt                          uint64
 	Partition                                          uint32
@@ -53,7 +54,7 @@ func (c *Client) Job(ctx context.Context, id string) (Job, error) {
 	}
 	spec := entry.Spec
 	return Job{ID: hash.Hex(), Client: entry.Client.Hex(), Recipe: common.Hash(spec.Recipe).Hex(), Policy: common.Hash(spec.Policy).Hex(),
-		Run: common.Hash(spec.Run).Hex(), Task: common.Hash(spec.Task).Hex(), Status: states[entry.Status],
+		Run: common.Hash(spec.Run).Hex(), Task: common.Hash(spec.Task).Hex(), Status: states[entry.Status], Result: entry.Result,
 		RewardWei: spec.Reward, TimeoutSeconds: spec.Timeout, ExpiresAt: spec.ExpiresAt, Partition: spec.Partition,
 		MinimumReputation: spec.MinimumReputation, Matches: spec.Matches, MaximumMiners: spec.MaximumMiners, Attempt: spec.Attempt}, nil
 }

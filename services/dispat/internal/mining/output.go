@@ -72,6 +72,14 @@ type outcome struct {
 	Success         bool
 	Log             string
 	Artifacts       artifactList
+	// Digest is set only in a Sonic claim, which carries no artifacts: the client learns which results agree
+	// before it pays, and receives the artifacts only after the contract has paid this digest.
+	Digest [32]byte `json:",omitempty"`
+}
+
+// claim strips the artifacts from a Sonic result and states its digest instead.
+func (o outcome) claim(digest [32]byte) outcome {
+	return outcome{Offer: o.Offer, Approval: o.Approval, Success: o.Success, Log: o.Log, Digest: digest}
 }
 
 func (o outcome) digest(work Work) ([32]byte, error) {

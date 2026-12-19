@@ -35,6 +35,11 @@ const (
 	deadlineBuffer = 5 * time.Minute
 	// A miner stops its command early enough to send the commit transaction before the on-chain deadline.
 	commitMargin = 30 * time.Second
+	// A paid miner keeps settling and delivering for this long after the job's expiry.
+	deliveryGrace           = 10 * time.Minute
+	claimInfix              = "/claim/"
+	minerFailureErrorFormat = "miner command failed for %s"
+	unpaidResultError       = "Sonic job ended without paying this miner's result"
 )
 
 var taskRef = regexp.MustCompile(`^[a-f0-9]{32}/offer$`)
@@ -264,6 +269,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if !job.Terms.IsPrivate && !m.cfg.Repositories.AllowPublic {
 		return errors.New("public mining is disabled")
 	}
+	settlement := ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(job.ExpiresAt, 0))
 	defer cancel()
 	var chain Chainx
@@ -408,32 +414,110 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if _, err := rand.Read(salt[:]); err != nil {
 		return err
 	}
-	if chain != nil && !result.Success && attempt.Err() == nil {
+	if chain == nil {
+		if _, err = box.publish(ctx, box.result, job.ID+"/outcome/"+oid, ciphertext); err != nil {
+			return err
+		}
+		if !result.Success {
+			return fmt.Errorf(minerFailureErrorFormat, pending)
+		}
+		return nil
+	}
+	if !result.Success && attempt.Err() == nil {
 		if err := verifier.reportFailure(ctx, job.JobID, hash); err != nil {
 			return err
 		}
 	}
-	if chain != nil && result.Success {
+	if result.Success {
 		if err := chain.Commit(ctx, job.JobID, hash, salt); err != nil {
 			return err
 		}
 	}
-	_, err = box.publish(ctx, box.result, job.ID+"/outcome/"+oid, ciphertext)
+	claim, err := result.claim(hash).seal(job.Recipient)
 	if err != nil {
 		return err
 	}
-	if !result.Success {
-		return fmt.Errorf("miner command failed for %s", pending)
-	}
-	if chain != nil {
-		// Disclose as soon as the contract allows; waiting for the client's seal ref would let a silent
-		// client cost this miner its points.
-		if err = awaitDisclosure(ctx, chain, job.JobID); err != nil {
+	// Tell the client the digest only once enough results are committed: a wallet of the client's own
+	// can then no longer commit a copy of it.
+	if result.Success {
+		if err = awaitCommitments(ctx, chain, job); err != nil {
 			return err
 		}
-		return chain.Reveal(ctx, job.JobID, hash, salt)
 	}
-	return nil
+	if _, err = box.publish(ctx, box.result, job.ID+claimInfix+oid, claim); err != nil {
+		return err
+	}
+	if !result.Success {
+		return fmt.Errorf(minerFailureErrorFormat, pending)
+	}
+	// Disclose as soon as the contract allows; waiting for the client's seal ref would let a silent
+	// client cost this miner its points.
+	if err = awaitDisclosure(ctx, chain, job.JobID); err != nil {
+		return err
+	}
+	if err = chain.Reveal(ctx, job.JobID, hash, salt); err != nil {
+		return err
+	}
+	return deliver(settlement, chain, box, job, job.ID+"/outcome/"+oid, hash, ciphertext, m.log)
+}
+
+// deliver settles the job when nobody else does, and releases the artifacts to
+// the client only after the contract has paid this digest.
+func deliver(ctx context.Context, chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte, log zerolog.Logger) error {
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(job.ExpiresAt, 0).Add(deliveryGrace))
+	defer cancel()
+	for {
+		status, paid, err := chain.Settlement(ctx, job.JobID)
+		if err != nil {
+			return err
+		}
+		if status == jobStatusAccepted && paid == hash {
+			_, err = box.publish(ctx, box.result, ref, ciphertext)
+			return err
+		}
+		if status != jobStatusOpen {
+			return errors.New(unpaidResultError)
+		}
+		if err := settle(ctx, chain, job, hash); err != nil {
+			log.Debug().Err(err).Str("job", job.JobID).Msg("Sonic settlement not yet possible")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
+}
+
+// settle asks the contract to pay a disclosed quorum. A failure only means that
+// someone else was first or the quorum is not ready; the next poll reads again.
+func settle(ctx context.Context, chain Chainx, job Work, hash [32]byte) error {
+	if !time.Now().Before(time.Unix(job.ExpiresAt, 0)) {
+		return chain.Expire(ctx, job.JobID)
+	}
+	ready, err := chain.IsAcceptable(ctx, job.JobID, hash)
+	if err != nil || !ready {
+		return err
+	}
+	return chain.Accept(ctx, job.JobID, hash)
+}
+
+func awaitCommitments(ctx context.Context, chain Chainx, job Work) error {
+	for {
+		committed, err := chain.Commitments(ctx, job.JobID)
+		if err != nil || committed >= job.Terms.Matches {
+			return err
+		}
+		disclosable, err := chain.IsDisclosable(ctx, job.JobID)
+		if err != nil || disclosable {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(pollInterval):
+		}
+	}
 }
 
 func awaitDisclosure(ctx context.Context, chain Chainx, id string) error {

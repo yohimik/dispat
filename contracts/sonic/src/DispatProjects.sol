@@ -11,6 +11,7 @@ abstract contract DispatProjects {
     struct Activity {
         uint64 fundedJobs;
         uint64 cancelledJobs;
+        uint64 disputes;
     }
 
     struct Job {
@@ -25,6 +26,7 @@ abstract contract DispatProjects {
     event ClientCancelled(bytes32 indexed jobId, address indexed client);
     event ClientCompleted(bytes32 indexed groupId, address indexed client, address indexed miner, uint8 score);
     event ClientTimedOut(bytes32 indexed jobId, address indexed client, uint8 score);
+    event ClientDisputed(bytes32 indexed jobId, address indexed client);
 
     function clientScore(address client) external view returns (uint8) {
         return clients[client].stats.score;
@@ -54,6 +56,11 @@ abstract contract DispatProjects {
         if (clients[client].recordCompletion(groupId, miner)) {
             emit ClientCompleted(groupId, client, miner, clients[client].stats.score);
         }
+    }
+
+    function recordDispute(bytes32 jobId, address client) internal {
+        ++clientActivity[client].disputes;
+        emit ClientDisputed(jobId, client);
     }
 
     function recordClientTimeout(bytes32 jobId, address client) internal {

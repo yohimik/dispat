@@ -15,6 +15,7 @@ contract DispatMarketplace is DispatVerification {
     // Bound how long a silent committed miner can hold escrow, and refuse durations given in milliseconds.
     uint64 public constant MAXIMUM_TIMEOUT_SECONDS = 1 days;
     uint64 public constant MAXIMUM_LIFETIME_SECONDS = 7 days;
+    uint64 public constant DISPUTE_SECONDS = 7 days;
     uint8 private constant MAXIMUM_REPUTATION_POINTS = 100;
     uint8 private constant FIRST_ATTEMPT = 1;
     uint8 private constant MAXIMUM_ATTEMPTS = 64;
@@ -44,6 +45,8 @@ contract DispatMarketplace is DispatVerification {
     mapping(bytes32 => Job) private jobs;
     mapping(bytes32 => bytes32) private lastAttempt;
     mapping(bytes32 => bool) private fundingRecorded;
+    mapping(bytes32 => uint64) public settledAt;
+    mapping(bytes32 => mapping(address => bool)) private disputed;
 
     error InvalidJob();
     error Unauthorized();
@@ -59,6 +62,7 @@ contract DispatMarketplace is DispatVerification {
     event CommandFailed(bytes32 indexed jobId, address indexed miner, bytes32 evidenceHash);
     event FailureExcused(bytes32 indexed jobId, address indexed miner);
     event ResultOutvoted(bytes32 indexed jobId, address indexed miner);
+    event ResultDisputed(bytes32 indexed jobId, address indexed miner, bytes32 evidenceHash);
     event JobAccepted(bytes32 indexed jobId, bytes32 indexed digest);
     event JobCancelled(bytes32 indexed jobId);
     event JobExpired(bytes32 indexed jobId);
@@ -222,14 +226,19 @@ contract DispatMarketplace is DispatVerification {
         return true;
     }
 
+    /// @notice Anyone settles a disclosed quorum: once it is revealed, payment no longer depends on the client.
     function accept(bytes32 jobId, bytes32 digest) public {
         Job storage job = requireOpen(jobId);
-        if (job.client != msg.sender) revert Unauthorized();
-        Round storage round = rounds[jobId];
-        address[] memory ranked = matching(round, digest);
+        address[] memory ranked = matching(rounds[jobId], digest);
         if (ranked.length < job.spec.matches) revert NotReady();
         // A committed miner keeps its rank only by disclosing inside its window; after it, it is timed out.
         settleTimeouts(jobId, job);
+        pay(jobId, job, digest, ranked);
+    }
+
+    function pay(bytes32 jobId, Job storage job, bytes32 digest, address[] memory ranked) private {
+        Round storage round = rounds[jobId];
+        settledAt[jobId] = uint64(block.timestamp);
         job.status = Status.Accepted;
         job.result = digest;
         escrow.settle(jobId, ranked);
@@ -263,14 +272,32 @@ contract DispatMarketplace is DispatVerification {
         emit JobCancelled(jobId);
     }
 
+    /// @notice Anyone ends an elapsed job. A disclosed quorum is paid; otherwise the sponsors are refunded.
     function expire(bytes32 jobId) external {
         Job storage job = jobs[jobId];
         if (job.status != Status.Open || block.timestamp < job.spec.expiresAt) revert NotReady();
         settleTimeouts(jobId, job);
+        Round storage round = rounds[jobId];
+        bytes32 digest = quorumDigest(round, job.spec.matches);
+        if (digest != EMPTY_HASH) return pay(jobId, job, digest, matching(round, digest));
         job.status = Status.Expired;
         escrow.cancel(jobId);
-        if (hasQuorum(rounds[jobId], job.spec.matches)) reputation.clientTimeout(jobId, job.client);
         emit JobExpired(jobId);
+    }
+
+    /// @notice The client disputes a paid miner whose delivered result does not match the accepted digest. A dispute
+    /// moves no money: it costs the miner two points and is counted publicly against the client.
+    function dispute(bytes32 jobId, address miner, bytes32 evidenceHash) external {
+        Job storage job = jobs[jobId];
+        if (job.client != msg.sender) revert Unauthorized();
+        if (job.status != Status.Accepted || block.timestamp >= settledAt[jobId] + DISPUTE_SECONDS) revert NotReady();
+        if (evidenceHash == EMPTY_HASH || rounds[jobId].assignments[miner].digest != job.result) {
+            revert InvalidResult();
+        }
+        if (disputed[jobId][miner]) revert InvalidAssignment();
+        disputed[jobId][miner] = true;
+        reputation.disputed(jobId, job.client, miner);
+        emit ResultDisputed(jobId, miner, evidenceHash);
     }
 
     /// @notice Reports a failed command with the hash of its signed evidence. The slot stays held: the evidence is

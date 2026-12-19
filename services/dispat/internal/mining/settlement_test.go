@@ -79,9 +79,9 @@ func TestSilentMinerIsTimedOutAndReplacedWithinTheJob(t *testing.T) {
 		oid, err := replacement.await(ctx, replacement.source, r.job.ID+"/assigned/"+pending, r.identity(), &a)
 		if err == nil {
 			var cipher []byte
-			cipher, err = outcome{Offer: r.advert, Approval: oid, Success: true}.seal(r.job.Recipient)
+			cipher, err = outcome{Offer: r.advert, Approval: oid, Success: true}.claim([32]byte{7}).seal(r.job.Recipient)
 			if err == nil {
-				_, err = replacement.publish(ctx, replacement.result, r.job.ID+"/outcome/"+oid, cipher)
+				_, err = replacement.publish(ctx, replacement.result, r.job.ID+claimInfix+oid, cipher)
 			}
 		}
 		worker <- err
@@ -102,13 +102,13 @@ func TestReportedFailureIsExcusedWithItsSignedEvidence(t *testing.T) {
 	ctx := t.Context()
 	a := assignment{key: peer.identity(), oid: nonce(), wallet: "0xfailed", deadline: time.Now().Add(time.Minute)}
 	failed := outcome{Offer: r.advert, Approval: a.oid, Success: false, Log: "exit 1"}
-	cipher, err := failed.seal(r.job.Recipient)
-	require.NoError(t, err)
-	_, err = peer.publish(ctx, peer.result, r.job.ID+"/outcome/"+a.oid, cipher)
-	require.NoError(t, err)
-	require.ErrorIs(t, r.receive(ctx, &a), errSettledFailure)
 	evidence, err := failed.digest(r.job)
 	require.NoError(t, err)
+	cipher, err := failed.claim(evidence).seal(r.job.Recipient)
+	require.NoError(t, err)
+	_, err = peer.publish(ctx, peer.result, r.job.ID+claimInfix+a.oid, cipher)
+	require.NoError(t, err)
+	require.ErrorIs(t, r.receive(ctx, &a), errSettledFailure)
 	require.Equal(t, []string{"0xfailed"}, chain.excused)
 	require.Equal(t, evidence, chain.evidence)
 }
@@ -128,4 +128,86 @@ func TestMinerDisclosesWithoutWaitingForTheClient(t *testing.T) {
 	require.ErrorIs(t, awaitDisclosure(ctx, chain, "paid"), context.DeadlineExceeded)
 	chain.disclosable = true
 	require.NoError(t, awaitDisclosure(t.Context(), chain, "paid"))
+}
+
+type deliveryChain struct {
+	settlementChain
+	status           string
+	paid             [32]byte
+	acceptCalls      int
+	expireCalls      int
+	isAcceptableHere bool
+}
+
+func (c *deliveryChain) Settlement(context.Context, string) (string, [32]byte, error) {
+	return c.status, c.paid, nil
+}
+
+func (c *deliveryChain) IsAcceptable(context.Context, string, [32]byte) (bool, error) {
+	return c.isAcceptableHere, nil
+}
+
+func (c *deliveryChain) Accept(_ context.Context, _ string, hash [32]byte) error {
+	c.acceptCalls++
+	c.status, c.paid = jobStatusAccepted, hash
+	return nil
+}
+
+func (c *deliveryChain) Expire(context.Context, string) error {
+	c.expireCalls++
+	c.status = "expired"
+	return nil
+}
+
+func TestPaidMinerSettlesAndReleasesArtifactsOnlyAfterPayment(t *testing.T) {
+	box, _ := localMailbox(t)
+	hash := [32]byte{5}
+	for _, tc := range []struct {
+		name                      string
+		chain                     *deliveryChain
+		expiresAt                 time.Time
+		wantDelivered             bool
+		wantAccepts, wantExpiries int
+		want                      string
+	}{
+		{name: "the miner settles a quorum the client left", chain: &deliveryChain{status: jobStatusOpen, isAcceptableHere: true}, expiresAt: time.Now().Add(time.Hour), wantDelivered: true, wantAccepts: 1},
+		{name: "already paid by the client", chain: &deliveryChain{status: jobStatusAccepted, paid: hash}, expiresAt: time.Now().Add(time.Hour), wantDelivered: true},
+		{name: "another digest was paid", chain: &deliveryChain{status: jobStatusAccepted, paid: [32]byte{6}}, expiresAt: time.Now().Add(time.Hour), want: unpaidResultError},
+		{name: "an elapsed job is expired by the miner", chain: &deliveryChain{status: jobStatusOpen}, expiresAt: time.Now().Add(-time.Second), wantExpiries: 1, want: unpaidResultError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			job := Work{ID: nonce(), JobID: "paid", ExpiresAt: tc.expiresAt.Unix()}
+			ref := job.ID + "/outcome/assignment"
+			err := deliver(t.Context(), tc.chain, box, job, ref, hash, []byte("sealed artifacts"), zerolog.Nop())
+			if tc.want != "" {
+				require.ErrorContains(t, err, tc.want)
+			} else {
+				require.NoError(t, err)
+			}
+			refs, err := box.list(t.Context(), box.result, ref)
+			require.NoError(t, err)
+			require.Equal(t, tc.wantDelivered, len(refs) == 1, "artifacts are released only for a paid digest")
+			require.Equal(t, tc.wantAccepts, tc.chain.acceptCalls)
+			require.Equal(t, tc.wantExpiries, tc.chain.expireCalls)
+		})
+	}
+}
+
+type commitmentChain struct {
+	settlementChain
+	committed int
+}
+
+func (c *commitmentChain) Commitments(context.Context, string) (int, error) { return c.committed, nil }
+
+func TestMinerStatesItsDigestOnlyOnceAQuorumHasCommitted(t *testing.T) {
+	chain := &commitmentChain{committed: 1}
+	job := Work{JobID: "paid", Terms: Offer{Matches: 2}}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	require.ErrorIs(t, awaitCommitments(ctx, chain, job), context.DeadlineExceeded, "a lone commitment could be copied")
+	chain.committed = 2
+	require.NoError(t, awaitCommitments(t.Context(), chain, job))
+	chain.committed, chain.disclosable = 0, true
+	require.NoError(t, awaitCommitments(t.Context(), chain, job), "the forced disclosure window releases it")
 }

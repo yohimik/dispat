@@ -96,7 +96,7 @@ contract ReputationTest {
         reputation.cancelled(JOB, CLIENT);
         reputation.cancelled(TASK, CLIENT);
         reputation.funded(TASK, CLIENT);
-        (uint64 funded, uint64 cancelled) = reputation.clientActivity(CLIENT);
+        (uint64 funded, uint64 cancelled,) = reputation.clientActivity(CLIENT);
         require(funded == 1 && cancelled == 2);
         require(reputation.clientScore(CLIENT) == 0);
     }

@@ -78,9 +78,8 @@ contract MarketplaceTest {
         reveal(id, first, OTHER);
         reveal(id, second, DIGEST);
         reveal(id, first, DIGEST);
-        vm.expectRevert(Market.Unauthorized.selector);
+        // A disclosed quorum is settled by anyone, a paid miner included.
         vm.prank(FIRST);
-        market.accept(id, DIGEST);
         market.accept(id, DIGEST);
         require(
             escrow.credits(first) == 35.75 ether && escrow.credits(second) == 29.25 ether
@@ -210,7 +209,7 @@ contract MarketplaceTest {
         require(retry != id);
     }
 
-    function testAutomaticDisclosureAndClientWithholding() public {
+    function testExpiryPaysADisclosedQuorumTheClientWithheld() public {
         bytes32 id = market.openJob{value: REWARD}(spec);
         assign(id, FIRST);
         assign(id, SECOND);
@@ -224,9 +223,44 @@ contract MarketplaceTest {
         vm.warp(spec.expiresAt);
         vm.prank(THIRD);
         market.expire(id);
-        require(market.reputation().clientHistory(address(this)).timedOutAssignments == 1);
+        require(market.getJob(id).status == Market.Status.Accepted, "expiry settles the quorum");
+        require(escrow.credits(FIRST) == 35.75 ether && escrow.credits(SECOND) == 29.25 ether);
+        require(escrow.credits(TREASURY) == 35 ether, "the commission is not voluntary");
+        require(market.reputation().clientHistory(address(this)).timedOutAssignments == 0);
+        vm.expectRevert(DispatEscrow.InvalidJob.selector);
         escrow.refund(id);
-        require(escrow.credits(address(this)) == REWARD);
+    }
+
+    function testClientDisputesAPaidMinerOnceWithinTheWindow() public {
+        spec.maximumMiners = 2;
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        assign(id, FIRST);
+        assign(id, SECOND);
+        commit(id, FIRST, DIGEST);
+        commit(id, SECOND, DIGEST);
+        reveal(id, FIRST, DIGEST);
+        reveal(id, SECOND, DIGEST);
+        vm.expectRevert(Market.NotReady.selector);
+        market.dispute(id, FIRST, OTHER);
+        vm.prank(THIRD);
+        market.accept(id, DIGEST);
+        vm.expectRevert(Market.Unauthorized.selector);
+        vm.prank(SECOND);
+        market.dispute(id, FIRST, OTHER);
+        vm.expectRevert(Verification.InvalidResult.selector);
+        market.dispute(id, FIRST, bytes32(0));
+        vm.expectRevert(Verification.InvalidResult.selector);
+        market.dispute(id, THIRD, OTHER);
+        market.dispute(id, FIRST, OTHER);
+        vm.expectRevert(Verification.InvalidAssignment.selector);
+        market.dispute(id, FIRST, OTHER);
+        require(market.reputation().minerHistory(FIRST).timedOutAssignments == 1, "a disputed miner loses points");
+        (,, uint64 disputes) = market.reputation().clientActivity(address(this));
+        require(disputes == 1, "disputes are counted against the client");
+        require(escrow.credits(FIRST) == 35.75 ether, "a dispute moves no money");
+        vm.warp(market.settledAt(id) + market.DISPUTE_SECONDS());
+        vm.expectRevert(Market.NotReady.selector);
+        market.dispute(id, SECOND, OTHER);
     }
 
     function testNoRevealPenalizesLateMinerOnly() public {
@@ -459,9 +493,9 @@ contract MarketplaceTest {
         require(!market.isDisclosable(id), "the final minute belongs to acceptance");
         vm.warp(spec.expiresAt);
         market.expire(id);
+        require(market.getJob(id).status == Market.Status.Accepted, "a silent client cannot keep the result unpaid");
         require(market.reputation().minerHistory(FIRST).timedOutAssignments == 0);
         require(market.reputation().minerHistory(SECOND).timedOutAssignments == 0);
-        require(market.reputation().clientHistory(address(this)).timedOutAssignments == 1, "the client stalled");
     }
 
     function testTimeoutAndLifetimeAreBounded() public {

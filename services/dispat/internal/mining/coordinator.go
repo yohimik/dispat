@@ -6,6 +6,7 @@ package mining
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +28,9 @@ const (
 	// A miner publishes its outcome right after the commit transaction; allow for Git propagation.
 	outcomeGrace   = 2 * time.Minute
 	verifiedSuffix = "/verified"
+	// Paid miners release their artifacts after settlement; wait this long for the first good delivery.
+	deliveryTimeout        = 10 * time.Minute
+	undeliveredResultError = "no paid miner delivered artifacts that match the accepted digest"
 	// Escrow recovery after a failed job is finalization: it must outlive the run's cancellation.
 	releaseTimeout = 3 * time.Minute
 )
@@ -42,6 +46,8 @@ type round struct {
 	keys     map[string]string
 	admitted []assignment
 	seen     map[string]bool
+	// delivery outlives the job deadline: a quorum paid at expiry still delivers its artifacts.
+	delivery context.Context
 }
 
 type assignment struct {
@@ -66,6 +72,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 	t := r.job.Terms
 	rounds := 1 + t.MaximumMiners - t.Matches
 	r.job.ExpiresAt = time.Now().Add(time.Duration(rounds)*(time.Duration(t.TimeoutSeconds)*time.Second+admission) + deadlineBuffer).Unix()
+	r.delivery = ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(r.job.ExpiresAt, 0))
 	defer cancel()
 	if r.chain != nil {
@@ -109,10 +116,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 				}
 			}
 			if matches >= t.Matches {
-				if err := r.settle(ctx, candidate.hash); err != nil {
-					return empty, err
-				}
-				return candidate.result, nil
+				return r.settle(ctx, candidate)
 			}
 		}
 		r.log.Warn().Int("miners", needed).Msg("independent miner results disagree")
@@ -299,7 +303,11 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 		ctx = wait
 	}
 	var ciphertext []byte
-	if _, err := r.await(ctx, r.result, r.job.ID+"/outcome/"+a.oid, a.key, &ciphertext); err != nil {
+	ref := r.job.ID + "/outcome/" + a.oid
+	if r.chain != nil {
+		ref = r.job.ID + claimInfix + a.oid
+	}
+	if _, err := r.await(ctx, r.result, ref, a.key, &ciphertext); err != nil {
 		if r.chain != nil && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return errSilentMiner
 		}
@@ -317,6 +325,14 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 	}
 	if !result.Success {
 		return r.excuse(parent, *a, result)
+	}
+	if r.chain != nil {
+		// A Sonic claim states the digest; the artifacts arrive only after the contract paid it.
+		if result.Digest == ([32]byte{}) || len(result.Artifacts) > 0 {
+			return errors.New(badSignature)
+		}
+		a.result, a.hash = result, result.Digest
+		return nil
 	}
 	if err = result.validate(r.job.Outputs); err != nil {
 		return err
@@ -342,42 +358,56 @@ func (r *round) excuse(ctx context.Context, a assignment, result outcome) error 
 	return errSettledFailure
 }
 
-func (r *round) settle(ctx context.Context, hash [32]byte) error {
+func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) {
+	var empty outcome
+	hash := winner.hash
 	if r.chain != nil {
 		if len(r.admitted) < r.job.Terms.MaximumMiners {
 			if err := r.chain.Seal(ctx, r.job.JobID); err != nil {
-				return err
+				return empty, err
 			}
 		}
-		if err := r.awaitAcceptable(ctx, hash); err != nil {
-			return err
+		if err := r.awaitPayment(ctx, hash); err != nil {
+			return empty, fmt.Errorf("unresolved financial settlement for %s: %w", r.job.JobID, err)
 		}
 	}
 	proof, err := r.publish(ctx, r.source, r.job.ID+verifiedSuffix, hash)
 	if err != nil {
-		return err
-	}
-	if r.chain != nil {
-		if err := r.chain.Accept(ctx, r.job.JobID, hash); err != nil {
-			return fmt.Errorf("unresolved financial settlement for %s: %w", r.job.JobID, err)
-		}
+		return empty, err
 	}
 	if r.chain == nil {
 		if err := r.credit(ctx, r.admitted[0].key, proof); err != nil {
-			return err
+			return empty, err
 		}
+		r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner result")
+		return winner.result, nil
 	}
 	r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner result")
-	return nil
+	return r.collectPaid(ctx, hash)
 }
 
-// awaitAcceptable waits until the quorum has disclosed and every other miner
-// has disclosed or passed its window; a silent miner delays it by one window.
-func (r *round) awaitAcceptable(ctx context.Context, hash [32]byte) error {
+// awaitPayment settles the quorum as soon as the contract allows. A miner may
+// settle it first: anyone can, so an accepted job with this digest is success.
+func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
 	for {
-		ready, err := r.chain.IsAcceptable(ctx, r.job.JobID, hash)
-		if err != nil || ready {
+		status, paid, err := r.chain.Settlement(ctx, r.job.JobID)
+		if err != nil {
 			return err
+		}
+		if status == jobStatusAccepted && paid == hash {
+			return nil
+		}
+		if status != jobStatusOpen {
+			return errors.New(unpaidResultError)
+		}
+		ready, err := r.chain.IsAcceptable(ctx, r.job.JobID, hash)
+		if err != nil {
+			return err
+		}
+		if ready {
+			if err := r.chain.Accept(ctx, r.job.JobID, hash); err != nil {
+				r.log.Debug().Err(err).Msg("Sonic acceptance not confirmed, reading the job again")
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -385,6 +415,55 @@ func (r *round) awaitAcceptable(ctx context.Context, hash [32]byte) error {
 		case <-time.After(pollInterval):
 		}
 	}
+}
+
+// collectPaid reads the artifacts a paid miner releases after settlement and
+// checks them against the paid digest. A miner that delivers nothing or a
+// different result is disputed on chain and the next paid miner is read.
+func (r *round) collectPaid(ctx context.Context, hash [32]byte) (outcome, error) {
+	if r.delivery != nil {
+		ctx = r.delivery
+	}
+	ctx, cancel := context.WithTimeout(ctx, deliveryTimeout)
+	defer cancel()
+	for _, a := range r.admitted {
+		if a.hash != hash {
+			continue
+		}
+		result, evidence, err := r.delivered(ctx, a, hash)
+		if err == nil {
+			return result, nil
+		}
+		r.log.Warn().Err(err).Str("assignment", a.oid).Msg("paid miner did not deliver the accepted result")
+		if err := r.chain.Dispute(ctx, r.job.JobID, a.wallet, evidence); err != nil {
+			r.log.Error().Err(err).Str("assignment", a.oid).Msg("Sonic dispute not recorded")
+		}
+	}
+	return outcome{}, errors.New(undeliveredResultError)
+}
+
+func (r *round) delivered(ctx context.Context, a assignment, hash [32]byte) (outcome, [32]byte, error) {
+	missing := sha256.Sum256([]byte(undeliveredResultError))
+	var ciphertext []byte
+	if _, err := r.await(ctx, r.result, r.job.ID+"/outcome/"+a.oid, a.key, &ciphertext); err != nil {
+		return outcome{}, missing, err
+	}
+	evidence := sha256.Sum256(ciphertext)
+	result, err := openResult(ciphertext, &r.job.Recipient, r.secret)
+	if err != nil {
+		return outcome{}, evidence, err
+	}
+	if err := result.validate(r.job.Outputs); err != nil {
+		return outcome{}, evidence, err
+	}
+	digest, err := result.digest(r.job)
+	if err != nil {
+		return outcome{}, evidence, err
+	}
+	if result.Offer != r.advert || result.Approval != a.oid || !result.Success || digest != hash {
+		return outcome{}, evidence, errors.New(badSignature)
+	}
+	return result, evidence, nil
 }
 
 func (s *Session) partition(ctx context.Context, job Work) (outcome, error) {

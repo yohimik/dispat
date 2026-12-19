@@ -17,6 +17,13 @@ const (
 	jobBoundsError     = "Sonic job timeout must be at most one day and its expiry at most seven days ahead"
 )
 
+// Job states as the Sonic marketplace reports them.
+const (
+	jobStatusOpen      = "open"
+	jobStatusAccepted  = "accepted"
+	jobStatusCancelled = "cancelled"
+)
+
 // MaxShards is the execution bound applied when reading the policy.
 const MaxShards = maxShards
 

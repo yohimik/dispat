@@ -33,6 +33,9 @@ func TestOfferFiltering(t *testing.T) {
 	repo := models.MinerRepository{URL: "git@example.org:project/source.git", MaxTryDuration: "45m"}
 	offer := Offer{Reward: "10 S", EstimatedGas: "0.5 S", TimeoutSeconds: 1800, Matches: 2, MaximumMiners: 2, MinerScore: 1, MinimumReputation: 1, ClientScore: 10}
 	require.NoError(t, Eligible(config, repo, offer))
+	disputing := offer
+	disputing.ClientCompletedTasks, disputing.ClientDisputes = 10, 1
+	require.NoError(t, Eligible(config, repo, disputing), "one dispute in ten paid tasks is within the limit")
 	for _, tc := range []struct {
 		reason string
 		change func(*Offer)
@@ -50,6 +53,7 @@ func TestOfferFiltering(t *testing.T) {
 		{"minimum reward", func(job *Offer) { job.MaximumMiners = 3 }},
 		{"gas", func(job *Offer) { job.Reward = "0.1 S" }},
 		{"32 wei", func(job *Offer) { job.Reward = "0.000000000000000001 S" }},
+		{"disputes", func(job *Offer) { job.ClientCompletedTasks, job.ClientDisputes = 9, 1 }},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			job := offer

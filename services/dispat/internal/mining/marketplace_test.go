@@ -34,11 +34,12 @@ type marketCall struct {
 }
 
 type marketView struct {
-	job        bindings.DispatMarketplaceJob
-	assignment bindings.DispatVerificationAssignment
-	funded     bool
-	completed  uint64
-	reject     string
+	job            bindings.DispatMarketplaceJob
+	assignment     bindings.DispatVerificationAssignment
+	funded         bool
+	completed      uint64
+	reject         string
+	clientDisputes uint64
 	// Zero means the deployed 35%.
 	commissionBasisPoints int64
 }
@@ -94,8 +95,10 @@ func (s *marketRPC) Call(call marketCall, _ string) (hexutil.Bytes, error) {
 			return nil, errors.New("miner unavailable")
 		}
 		result = bindings.ReputationHistoryStats{CompletedTasks: state.completed, Score: 42}
-	case "clientScore":
-		result = uint8(12)
+	case "clientHistory":
+		result = bindings.ReputationHistoryStats{CompletedTasks: 40, Score: 12}
+	case "clientActivity":
+		return method.Outputs.Pack(uint64(0), uint64(0), state.clientDisputes)
 	case "credits", "contributions":
 		result = big.NewInt(0)
 	case "isDisclosable":
@@ -197,7 +200,7 @@ func TestInspectReconcilesSonicTermsAndRejectsUnsafeAssignments(t *testing.T) {
 			require.Zero(t, offer)
 		})
 	}
-	for _, method := range []string{"getJob", "isFunded", "clientScore", "miner"} {
+	for _, method := range []string{"getJob", "isFunded", "clientHistory", "clientActivity", "miner"} {
 		state := f.view
 		state.reject = method
 		f.node.view.Store(state)

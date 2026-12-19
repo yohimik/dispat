@@ -200,8 +200,14 @@ enabling the marketplace. The standard Go build includes the Sonic client.
 
 Set `verification: {mode: quorum, requiredMatches: 2, maximumMiners: 3}` in the root decentralized
 policy to ask for a third result on disagreement. Signed results stay encrypted while miners commit.
-The first node verifies the artifacts and accepts as soon as the contract allows: a matching quorum has
-revealed and every other confirmed miner has revealed or let its one-minute disclosure window pass. A
+Before payment a miner sends the first node only the digest of its result; the first node compares digests
+and settles as soon as the contract allows: a matching quorum has revealed and every other confirmed miner
+has revealed or let its one-minute disclosure window pass. Payment does not wait for the first node: a paid
+miner settles a disclosed quorum itself, and expiry pays it too. Each paid miner then releases its encrypted
+artifacts, and the first node installs the first delivery whose artifacts hash to the paid digest. A paid
+miner that delivers nothing or a different result within ten minutes is disputed on chain: it loses two
+points, and the client's dispute count rises. A miner refuses a client whose disputes exceed 10% of its paid
+tasks. A
 silent miner delays payment by at most that minute and alone loses points. A miner reveals as soon as
 the contract allows it, without waiting for the first node, and journals its salt before committing, so
 a restarted miner still reveals. A confirmed miner that publishes no outcome before its deadline is timed

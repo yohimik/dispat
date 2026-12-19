@@ -36,7 +36,7 @@ type ReputationHistoryStats struct {
 
 // ReputationMetaData contains all meta data concerning the Reputation contract.
 var ReputationMetaData = bind.MetaData{
-	ABI: "[{\"type\":\"function\",\"name\":\"clientScore\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"minerHistory\",\"inputs\":[{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structReputationHistory.Stats\",\"components\":[{\"name\":\"completedTasks\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"timedOutAssignments\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"distinctPeers\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"score\",\"type\":\"uint8\",\"internalType\":\"uint8\"}]}],\"stateMutability\":\"view\"}]",
+	ABI: "[{\"type\":\"function\",\"name\":\"clientActivity\",\"inputs\":[{\"name\":\"\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"fundedJobs\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"cancelledJobs\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"disputes\",\"type\":\"uint64\",\"internalType\":\"uint64\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"clientHistory\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structReputationHistory.Stats\",\"components\":[{\"name\":\"completedTasks\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"timedOutAssignments\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"distinctPeers\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"score\",\"type\":\"uint8\",\"internalType\":\"uint8\"}]}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"clientScore\",\"inputs\":[{\"name\":\"client\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"uint8\",\"internalType\":\"uint8\"}],\"stateMutability\":\"view\"},{\"type\":\"function\",\"name\":\"minerHistory\",\"inputs\":[{\"name\":\"miner\",\"type\":\"address\",\"internalType\":\"address\"}],\"outputs\":[{\"name\":\"\",\"type\":\"tuple\",\"internalType\":\"structReputationHistory.Stats\",\"components\":[{\"name\":\"completedTasks\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"timedOutAssignments\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"distinctPeers\",\"type\":\"uint64\",\"internalType\":\"uint64\"},{\"name\":\"score\",\"type\":\"uint8\",\"internalType\":\"uint8\"}]}],\"stateMutability\":\"view\"}]",
 	ID:  "Reputation",
 }
 
@@ -58,6 +58,87 @@ func NewReputation() *Reputation {
 // Use this to create the instance object passed to abigen v2 library functions Call, Transact, etc.
 func (c *Reputation) Instance(backend bind.ContractBackend, addr common.Address) *bind.BoundContract {
 	return bind.NewBoundContract(addr, c.abi, backend, backend, backend)
+}
+
+// PackClientActivity is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x7846eacc.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function clientActivity(address ) view returns(uint64 fundedJobs, uint64 cancelledJobs, uint64 disputes)
+func (reputation *Reputation) PackClientActivity(arg0 common.Address) []byte {
+	enc, err := reputation.abi.Pack("clientActivity", arg0)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackClientActivity is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0x7846eacc.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function clientActivity(address ) view returns(uint64 fundedJobs, uint64 cancelledJobs, uint64 disputes)
+func (reputation *Reputation) TryPackClientActivity(arg0 common.Address) ([]byte, error) {
+	return reputation.abi.Pack("clientActivity", arg0)
+}
+
+// ClientActivityOutput serves as a container for the return parameters of contract
+// method ClientActivity.
+type ClientActivityOutput struct {
+	FundedJobs    uint64
+	CancelledJobs uint64
+	Disputes      uint64
+}
+
+// UnpackClientActivity is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0x7846eacc.
+//
+// Solidity: function clientActivity(address ) view returns(uint64 fundedJobs, uint64 cancelledJobs, uint64 disputes)
+func (reputation *Reputation) UnpackClientActivity(data []byte) (ClientActivityOutput, error) {
+	out, err := reputation.abi.Unpack("clientActivity", data)
+	outstruct := new(ClientActivityOutput)
+	if err != nil {
+		return *outstruct, err
+	}
+	outstruct.FundedJobs = *abi.ConvertType(out[0], new(uint64)).(*uint64)
+	outstruct.CancelledJobs = *abi.ConvertType(out[1], new(uint64)).(*uint64)
+	outstruct.Disputes = *abi.ConvertType(out[2], new(uint64)).(*uint64)
+	return *outstruct, nil
+}
+
+// PackClientHistory is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc97dfb9f.  This method will panic if any
+// invalid/nil inputs are passed.
+//
+// Solidity: function clientHistory(address client) view returns((uint64,uint64,uint64,uint8))
+func (reputation *Reputation) PackClientHistory(client common.Address) []byte {
+	enc, err := reputation.abi.Pack("clientHistory", client)
+	if err != nil {
+		panic(err)
+	}
+	return enc
+}
+
+// TryPackClientHistory is the Go binding used to pack the parameters required for calling
+// the contract method with ID 0xc97dfb9f.  This method will return an error
+// if any inputs are invalid/nil.
+//
+// Solidity: function clientHistory(address client) view returns((uint64,uint64,uint64,uint8))
+func (reputation *Reputation) TryPackClientHistory(client common.Address) ([]byte, error) {
+	return reputation.abi.Pack("clientHistory", client)
+}
+
+// UnpackClientHistory is the Go binding that unpacks the parameters returned
+// from invoking the contract method with ID 0xc97dfb9f.
+//
+// Solidity: function clientHistory(address client) view returns((uint64,uint64,uint64,uint8))
+func (reputation *Reputation) UnpackClientHistory(data []byte) (ReputationHistoryStats, error) {
+	out, err := reputation.abi.Unpack("clientHistory", data)
+	if err != nil {
+		return *new(ReputationHistoryStats), err
+	}
+	out0 := *abi.ConvertType(out[0], new(ReputationHistoryStats)).(*ReputationHistoryStats)
+	return out0, nil
 }
 
 // PackClientScore is the Go binding used to pack the parameters required for calling

@@ -48,7 +48,9 @@ type Account struct {
 	Address                 string
 	MinerScore, ClientScore uint8
 	CompletedTasks          uint64
-	CreditWei               *big.Int
+	// The account's record as a client: tasks it paid and disputes it filed.
+	ClientCompletedTasks, ClientDisputes uint64
+	CreditWei                            *big.Int
 }
 
 type Client struct {
@@ -162,10 +164,16 @@ func (c *Client) Account(ctx context.Context, wallet string) (Account, error) {
 		return Account{}, err
 	}
 	result.MinerScore, result.CompletedTasks = history.Score, history.CompletedTasks
-	result.ClientScore, err = readContract(ctx, c, c.reputation, c.history.PackClientScore(address), c.history.UnpackClientScore)
+	client, err := readContract(ctx, c, c.reputation, c.history.PackClientHistory(address), c.history.UnpackClientHistory)
 	if err != nil {
 		return Account{}, err
 	}
+	result.ClientScore, result.ClientCompletedTasks = client.Score, client.CompletedTasks
+	activity, err := readContract(ctx, c, c.reputation, c.history.PackClientActivity(address), c.history.UnpackClientActivity)
+	if err != nil {
+		return Account{}, err
+	}
+	result.ClientDisputes = activity.Disputes
 	result.CreditWei, err = readContract(ctx, c, c.escrow, c.rewards.PackCredits(address), c.rewards.UnpackCredits)
 	return result, err
 }

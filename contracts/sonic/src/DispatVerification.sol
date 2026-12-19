@@ -106,11 +106,12 @@ abstract contract DispatVerification {
         return ranked;
     }
 
-    function hasQuorum(Round storage round, uint8 requiredMatches) internal view returns (bool) {
+    /// @dev A supported policy admits at most one digest with a quorum, because twice the matches exceeds the slots.
+    function quorumDigest(Round storage round, uint8 requiredMatches) internal view returns (bytes32) {
         for (uint256 i; i < round.commitmentOrder.length; ++i) {
             bytes32 digest = round.assignments[round.commitmentOrder[i]].digest;
-            if (digest != EMPTY_HASH && matching(round, digest).length >= requiredMatches) return true;
+            if (digest != EMPTY_HASH && matching(round, digest).length >= requiredMatches) return digest;
         }
-        return false;
+        return EMPTY_HASH;
     }
 }

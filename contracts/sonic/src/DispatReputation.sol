@@ -37,6 +37,13 @@ contract DispatReputation is DispatMiners, DispatProjects {
         recordMinerTimeout(jobId, client, miner);
     }
 
+    /// @notice A dispute costs the paid miner what a timeout costs and is counted publicly against the client.
+    function disputed(bytes32 jobId, address client, address miner) external onlyMarketplace(jobId, client) {
+        if (miner == EMPTY_ADDRESS || miner == client) revert InvalidOutcome();
+        recordMinerTimeout(jobId, client, miner);
+        recordDispute(jobId, client);
+    }
+
     function clientTimeout(bytes32 jobId, address client) external onlyMarketplace(jobId, client) {
         recordClientTimeout(jobId, client);
     }

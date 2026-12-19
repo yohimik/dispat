@@ -7,6 +7,7 @@ type Offer struct {
 	Reward, GroupReward                                                string
 	TimeoutSeconds                                                     int
 	Matches, MaximumMiners, MinimumReputation, MinerScore, ClientScore int
+	ClientCompletedTasks, ClientDisputes                               uint64
 	EstimatedGas                                                       string
 	IsPrivate                                                          bool
 }
@@ -42,4 +43,8 @@ type Chainx interface {
 	ExcuseFailure(context.Context, string, string, [32]byte) error
 	TimeoutAssignment(context.Context, string, string) error
 	Release(context.Context, string, bool) (bool, error)
+	Settlement(context.Context, string) (string, [32]byte, error)
+	Expire(context.Context, string) error
+	Dispute(context.Context, string, string, [32]byte) error
+	Commitments(context.Context, string) (int, error)
 }

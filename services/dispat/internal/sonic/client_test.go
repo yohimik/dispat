@@ -160,8 +160,12 @@ func (n *sonicNode) call(input string) string {
 		value = reputationAddress
 	case "minerHistory":
 		value = bindings.ReputationHistoryStats{CompletedTasks: 95, Score: 12}
-	case "clientScore":
-		value = uint8(34)
+	case "clientHistory":
+		value = bindings.ReputationHistoryStats{CompletedTasks: 40, Score: 34}
+	case "clientActivity":
+		output, err := method.Outputs.Pack(uint64(3), uint64(1), uint64(2))
+		require.NoError(n.t, err)
+		return hexutil.Encode(output)
 	case "credits":
 		value = big.NewInt(19)
 	case "isFunded":
@@ -487,7 +491,7 @@ func TestRPCFailuresLeaveAuthorizationAndCursorIntact(t *testing.T) {
 		_, err := NewClient(ctx, c.cfg)
 		require.ErrorContains(t, err, "escrow and reputation")
 	}
-	for _, method := range []string{"minerHistory", "clientScore", "credits"} {
+	for _, method := range []string{"minerHistory", "clientHistory", "clientActivity", "credits"} {
 		node.reject.Store(method)
 		_, err := c.Account(ctx, "")
 		require.ErrorContains(t, err, "contract read failed")

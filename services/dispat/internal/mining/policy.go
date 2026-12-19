@@ -26,7 +26,11 @@ const (
 	invalidPolicyError      = "miner policy has invalid task duration, verification or reputation requirements"
 	insufficientClientScore = "client reputation %d is below the required %d"
 	insufficientMinerScore  = "miner reputation %d is below the required %d"
-	invalidThresholdsError  = "miner reward thresholds must be strictly increasing positive S amounts"
+	disputingClientError    = "client filed %d disputes over %d paid tasks, above the %d%% a miner accepts"
+	// A dispute moves no money but costs the miner points, so serve only clients that rarely file one.
+	maximumClientDisputePercent = 10
+	percentScale                = 100
+	invalidThresholdsError      = "miner reward thresholds must be strictly increasing positive S amounts"
 )
 
 func SplitReward(gross *big.Int, winners int) (fee *big.Int, shares []*big.Int, err error) {
@@ -136,6 +140,9 @@ func checkScores(policy models.MinerEconomics, repo models.MinerRepository, job 
 	}
 	if job.ClientScore < required {
 		return fmt.Errorf(insufficientClientScore, job.ClientScore, required)
+	}
+	if job.ClientDisputes*percentScale > job.ClientCompletedTasks*maximumClientDisputePercent {
+		return fmt.Errorf(disputingClientError, job.ClientDisputes, job.ClientCompletedTasks, maximumClientDisputePercent)
 	}
 	return nil
 }

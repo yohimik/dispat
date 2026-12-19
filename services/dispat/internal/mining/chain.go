@@ -20,12 +20,6 @@ import (
 )
 
 const (
-	jobStatusOpen      = "open"
-	jobStatusAccepted  = "accepted"
-	jobStatusCancelled = "cancelled"
-)
-
-const (
 	chainPolicyError      = "Sonic participation requires local chain, signer and positive gas limit settings"
 	jobCommitmentError    = "Sonic offer differs from the signed Git task or is no longer funded and open"
 	invalidWorkError      = "Sonic job has invalid partition, attempt, duration, reputation or quorum"
@@ -184,6 +178,7 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 	}
 	terms := work.Terms
 	terms.ClientScore = int(client.ClientScore)
+	terms.ClientCompletedTasks, terms.ClientDisputes = client.ClientCompletedTasks, client.ClientDisputes
 	terms.MinerScore = int(miner.MinerScore)
 	// Calculate eligibility against a local worst case. The client cannot advertise discounted gas.
 	terms.EstimatedGas = market.gasBudget
@@ -228,11 +223,19 @@ func (market *marketplace) Accept(ctx context.Context, id string, digest [32]byt
 	if err != nil {
 		return err
 	}
-	_, err = market.client.Accept(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(id), digest)
+	_, err = market.client.Accept(market.budget(ctx, job), common.HexToHash(id), digest)
 	if err != nil {
 		return err
 	}
 	return market.client.ForgetOpened(common.HexToHash(id))
+}
+
+// budget charges a client's transaction to its run budget and a miner's to its per-job gas budget.
+func (market *marketplace) budget(ctx context.Context, job sonic.Job) context.Context {
+	if market.rewardBudget == nil {
+		return sonic.WithBudget(ctx, job.ID, nil)
+	}
+	return sonic.WithBudget(ctx, job.Run, market.rewardBudget)
 }
 
 // RecoverOpened refunds the jobs an earlier first node opened and left funded. A job still running is left alone:
@@ -280,6 +283,35 @@ func (market *marketplace) ExcuseFailure(ctx context.Context, id, wallet string,
 		return err
 	}
 	_, err = market.client.ExcuseFailure(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(id), wallet)
+	return err
+}
+
+func (market *marketplace) Commitments(ctx context.Context, id string) (int, error) {
+	return market.client.Commitments(ctx, common.HexToHash(id))
+}
+
+// Settlement reports whether the job is still open, and the digest it paid once accepted.
+func (market *marketplace) Settlement(ctx context.Context, id string) (string, [32]byte, error) {
+	job, err := market.client.Job(ctx, id)
+	return job.Status, job.Result, err
+}
+
+// Expire ends an elapsed job: the contract pays a disclosed quorum or refunds the sponsors.
+func (market *marketplace) Expire(ctx context.Context, id string) error {
+	job, err := market.client.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = market.client.Expire(market.budget(ctx, job), common.HexToHash(id))
+	return err
+}
+
+func (market *marketplace) Dispute(ctx context.Context, id, wallet string, evidence [32]byte) error {
+	job, err := market.client.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	_, err = market.client.Dispute(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(id), wallet, evidence)
 	return err
 }
 
