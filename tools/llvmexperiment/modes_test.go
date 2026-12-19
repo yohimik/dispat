@@ -559,3 +559,50 @@ func TestHoldReadsAPackagesOwnDuration(t *testing.T) {
 		t.Fatalf("the build did not hold for its own 60 ms: %+v %v", decoded, err)
 	}
 }
+
+// TestChainsCellKeepsEveryChainOnOneExecutor: a static split of the chains
+// cell that cut a chain would make Nx build the provider again on the
+// consumer's executor; the splits deal whole chains, and waves run one depth
+// at a time.
+func TestChainsCellKeepsEveryChainOnOneExecutor(t *testing.T) {
+	chains, err := describeModesCell(chainsCellName)
+	if err != nil || chains.TaskCount != 19 || !isDependentShape(chains) {
+		t.Fatalf("chains cell %+v, %v", chains, err)
+	}
+	if providers := providersOf(chains, 7); providers != nil {
+		t.Errorf("the head of the 8-build chain depends on %v", providers)
+	}
+	if providers := providersOf(chains, 14); !slices.Equal(providers, []string{"p14"}) {
+		t.Errorf("the tail of the 8-build chain depends on %v", providers)
+	}
+	modes, _ := modesFor(chains, nxTool, "")
+	if !slices.Equal(modes, []string{manualSplitMode, roundRobinMode, bestSplitMode, wavesMode, localMode}) {
+		t.Errorf("chains modes %v", modes)
+	}
+	fixture := newModesFixture(t.TempDir(), chains)
+	for mode, want := range map[string][]int{manualSplitMode: {11250, 1000}, roundRobinMode: {4250, 8000}, bestSplitMode: {6250, 6000}} {
+		owner := map[string]int{}
+		totals := []int{}
+		for node, assignment := range comparisonWaves(fixture, chains, mode)[0] {
+			total := 0
+			for _, name := range assignment.Packages {
+				owner[name] = node
+				total += buildHoldOf(chains, slices.Index(fixture.Packages, name))
+			}
+			totals = append(totals, total)
+		}
+		if !slices.Equal(totals, want) {
+			t.Errorf("%s holds %v ms per executor, want %v", mode, totals, want)
+		}
+		for index, name := range fixture.Packages {
+			for _, provider := range providersOf(chains, index) {
+				if owner[provider] != owner[name] {
+					t.Errorf("%s splits %s from its provider %s", mode, name, provider)
+				}
+			}
+		}
+	}
+	if waves := comparisonWaves(fixture, chains, wavesMode); len(waves) != 8 || len(waves[0]) != 2 {
+		t.Errorf("chains ran in %d waves, want one per depth of the 8-build chain", len(waves))
+	}
+}

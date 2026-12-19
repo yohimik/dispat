@@ -161,7 +161,7 @@ test('build experiments refuse to start without their settings or the published 
 // run left out.
 test('mode experiments run the published image and export every recorded mode cell', async (t) => {
   const {dir, output, env} = await prepareFixture(t);
-  for (const cell of ['modes-skew-dispat-a', 'modes-ladder-nx-b', 'modes-long-lerna-c']) {
+  for (const cell of ['modes-skew-dispat-a', 'modes-ladder-nx-b', 'modes-long-lerna-c', 'modes-chains-dispat-d']) {
     await fs.mkdir(path.join(dir, 'coverage/experiments', cell), {recursive: true});
     await fs.writeFile(path.join(dir, 'coverage/experiments', cell, 'verdict.json'), '{}\n');
   }
@@ -169,5 +169,5 @@ test('mode experiments run the published image and export every recorded mode ce
   assert.ifError(result.error);
   assert.equal(result.status, 5, 'a failed dispat mode cell fails the stage');
   assert.equal(await fs.readFile(path.join(dir, 'delegated-commands'), 'utf8'), 'mode-experiments 1.11.0-rc.7\n');
-  assert.match(await fs.readFile(output, 'utf8'), /^REPORT_MODE_EXPERIMENTS=modes-ladder-nx-b modes-long-lerna-c modes-skew-dispat-a $/m);
+  assert.match(await fs.readFile(output, 'utf8'), /^REPORT_MODE_EXPERIMENTS=modes-chains-dispat-d modes-ladder-nx-b modes-long-lerna-c modes-skew-dispat-a $/m);
 });

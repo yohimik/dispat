@@ -353,9 +353,11 @@ in compilation against 3.31–3.42 s for Nx and 3.40–3.44 s for Lerna, and the
 3 seconds (6.35 s against 3.35 s in the wide cell). The split does no scheduling, transport or verification, so the gap
 is what dispat's coordination costs on tasks this short. Read the gap of the revision you run from the table below.
 
-The `skew`, `long` and `ladder` cells ask where a coordinator can pay for itself. `skew` has durations a split by
+The `skew`, `long`, `ladder` and `chains` cells ask where a coordinator can pay for itself. `skew` has durations a split by
 package order cannot balance, beside the splits by turns and by known durations that can. `long` has tasks long
-enough that the hand-off is a small share of each. `ladder` has levels a static split can only run one at a time. A
+enough that the hand-off is a small share of each. `ladder` has levels a static split can only run one at a time.
+`chains` has chains of different lengths ready at once: the run lasts at least as long as its longest chain, so it
+asks whether the executors start that chain first. A static split keeps each chain on one executor. A
 cell that dispat loses to one of the static splits is recorded as lost. dispat does not know task durations, so in
 `skew` where the long tasks fall in its claim order decides how evenly they spread, and its repetitions vary more
 than in the other cells.
@@ -377,6 +379,7 @@ release have no local row.
 | `skew` | 16 independent packages: the first 2 builds held 4 s, the other 14 held 100 ms; root budget 16 | dispat in all three modes and `local`; Nx and Lerna `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest first onto the less loaded executor, knowing every duration) and `local`; Changesets `unsupported` |
 | `long` | 8 independent packages, each build held 2 s; root budget 8 | dispat in all three modes and `local`; Nx and Lerna `manual-split`, four packages per executor, and `local`; Changesets `unsupported` |
 | `ladder` | 5 levels of 2 packages, each package depending on both packages of the level before it, builds held 1 s; root budget 10 | dispat in all three modes and `local`; Nx and Lerna `waves` (one level at a time, one package per executor, a stop after each level), `serial` and `local`; Changesets `unsupported` |
+| `chains` | chains of 1, 2, 4 and 8 packages, each build held 750 ms, then 4 independent packages held 250 ms: 19 packages; root budget 19 | dispat in all three modes and `local`; Nx and Lerna `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest total first, knowing every duration), each keeping a chain on one executor, `waves` (one depth at a time) and `local`; Changesets `unsupported` |
 
 A dispat cell runs its three modes and `local` in one container, three repetitions each, interleaved and in rotated order. Every
 repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its

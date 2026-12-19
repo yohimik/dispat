@@ -39,7 +39,7 @@ const (
 	modesRepetitionFailed  = "r%d %s"
 )
 
-var modesCells = map[string]bool{"wide": true, "chain": true, "release": true, "narrow": true, "skew": true, "long": true, "ladder": true}
+var modesCells = map[string]bool{"wide": true, "chain": true, "release": true, "narrow": true, "skew": true, "long": true, "ladder": true, "chains": true}
 
 var modesByTool = map[string][]string{
 	"dispat": {"compilation", "interpretation", "hybrid", "local"},
@@ -358,7 +358,7 @@ func interpretedOf(result *ModesResult, summary ModeSummary) string {
 }
 
 func hopsOf(result *ModesResult, summary ModeSummary) string {
-	if result.Cell.Shape != "chain" && result.Cell.Shape != "ladder" {
+	if result.Cell.Shape != "chain" && result.Cell.Shape != "ladder" && result.Cell.Shape != "chains" {
 		return modesNotApplicableText
 	}
 	return spreadSeconds(summary.HopSeconds)

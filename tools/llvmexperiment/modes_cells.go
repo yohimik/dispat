@@ -22,9 +22,11 @@ const (
 	skewCellName                   = "skew"
 	longCellName                   = "long"
 	ladderCellName                 = "ladder"
+	chainsCellName                 = "chains"
 	independentShape               = "independent"
 	chainShape                     = "chain"
 	ladderShape                    = "ladder"
+	chainsShape                    = "chains"
 	serialMode                     = "serial"
 	localMode                      = "local"
 	roundRobinMode                 = "round-robin"
@@ -39,6 +41,8 @@ const (
 	ladderLevelCount               = 5
 	ladderWidthCount               = 2
 	ladderBuildHoldMilliseconds    = 1000
+	chainsBuildHoldMilliseconds    = 750
+	chainsShortHoldMilliseconds    = 250
 	wideTaskCount                  = 16
 	wideBuildHoldMilliseconds      = 250
 	chainTaskCount                 = 12
@@ -55,7 +59,7 @@ const (
 	defaultModesCellTimeout        = 30 * time.Minute
 	defaultModesReturnEndpoint     = "https://127.0.0.1:18443"
 	modesTrialIdentityPattern      = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
-	unknownModesCellErrorFormat    = "mode cell %q is unknown; expected wide, chain, release, narrow, skew, long or ladder"
+	unknownModesCellErrorFormat    = "mode cell %q is unknown; expected wide, chain, release, narrow, skew, long, ladder or chains"
 	unknownModesToolErrorFormat    = "mode cell tool %q is unknown; expected dispat, nx, lerna or changesets"
 	invalidModesModeErrorFormat    = "dispat distribution mode %q is invalid for a mode cell"
 	invalidModesSettingsErrorText  = "mode cell arguments require no positional values, 1..20 repetitions, positive timeouts and a safe trial identity"
@@ -71,6 +75,7 @@ type modesCell struct {
 	TaskCount               int    `json:"tasks"`
 	BuildHoldMilliseconds   int    `json:"buildHoldMilliseconds"`
 	BuildHoldsMilliseconds  []int  `json:"buildHoldsMilliseconds,omitempty"`
+	ChainLengths            []int  `json:"chainLengths,omitempty"`
 	PublishHoldMilliseconds int    `json:"publishHoldMilliseconds"`
 	SignHoldMilliseconds    int    `json:"signHoldMilliseconds"`
 	IsRelease               bool   `json:"release"`
@@ -101,6 +106,11 @@ func describeModesCell(name string) (modesCell, error) {
 	case ladderCellName:
 		base.Shape, base.TaskCount, base.BuildHoldMilliseconds = ladderShape, ladderLevelCount*ladderWidthCount, ladderBuildHoldMilliseconds
 		base.Budget = base.TaskCount
+	case chainsCellName:
+		base.Shape, base.BuildHoldMilliseconds = chainsShape, chainsBuildHoldMilliseconds
+		base.ChainLengths, base.BuildHoldsMilliseconds = chainsLayout()
+		base.TaskCount = len(base.BuildHoldsMilliseconds)
+		base.Budget = base.TaskCount
 	case releaseCellName:
 		base.Shape, base.TaskCount, base.BuildHoldMilliseconds, base.Budget = chainShape, releaseTaskCount, releaseBuildHoldMilliseconds, releaseTaskCount
 		base.PublishHoldMilliseconds, base.SignHoldMilliseconds = releasePublishHoldMilliseconds, releaseSignHoldMilliseconds
@@ -125,6 +135,49 @@ func skewHolds() []int {
 	return holds
 }
 
+// chainsLayout is the chains cell: dependency chains of 1, 2, 4 and 8 builds
+// of 750 ms beside 4 independent builds of 250 ms, in that package order.
+// Every chain head is ready at once, so the order in which executors take
+// them decides the run: the 8-build chain started late costs its whole length
+// after everything else has finished.
+func chainsLayout() ([]int, []int) {
+	lengths := []int{1, 2, 4, 8, 1, 1, 1, 1}
+	holds := []int{}
+	for unit, length := range lengths {
+		hold := chainsBuildHoldMilliseconds
+		if unit >= 4 {
+			hold = chainsShortHoldMilliseconds
+		}
+		for range length {
+			holds = append(holds, hold)
+		}
+	}
+	return lengths, holds
+}
+
+// chainUnitsOf is the cell's packages grouped into what a static split must
+// keep on one executor: a whole chain of the chains cell, one package in
+// every other independent cell.
+func chainUnitsOf(cell modesCell) [][]int {
+	units := [][]int{}
+	if cell.Shape != chainsShape {
+		for index := range cell.TaskCount {
+			units = append(units, []int{index})
+		}
+		return units
+	}
+	next := 0
+	for _, length := range cell.ChainLengths {
+		unit := []int{}
+		for range length {
+			unit = append(unit, next)
+			next++
+		}
+		units = append(units, unit)
+	}
+	return units
+}
+
 // buildHoldOf is how long one package's build holds: the cell's per-package
 // duration where it has them, its single duration otherwise.
 func buildHoldOf(cell modesCell, index int) int {
@@ -136,7 +189,7 @@ func buildHoldOf(cell modesCell, index int) int {
 
 // isDependentShape reports whether a cell's packages depend on one another.
 func isDependentShape(cell modesCell) bool {
-	return cell.Shape == chainShape || cell.Shape == ladderShape
+	return cell.Shape == chainShape || cell.Shape == ladderShape || cell.Shape == chainsShape
 }
 
 // modesFor is the modes one tool runs in a cell, or the reason it runs none.
@@ -160,6 +213,8 @@ func modesFor(cell modesCell, tool, requested string) ([]string, string) {
 		return nil, tool + " " + releaseComparisonModesReason
 	}
 	switch {
+	case cell.Shape == chainsShape:
+		return []string{manualSplitMode, roundRobinMode, bestSplitMode, wavesMode, localMode}, ""
 	case cell.Shape == ladderShape:
 		return []string{wavesMode, serialMode, localMode}, ""
 	case cell.Shape == chainShape:
@@ -195,7 +250,7 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	var settings modesOptions
 	var cellName string
 	flags := flag.NewFlagSet("llvmexperiment modes", flag.ContinueOnError)
-	flags.StringVar(&cellName, "cell", wideCellName, "wide, chain, release, narrow, skew, long or ladder")
+	flags.StringVar(&cellName, "cell", wideCellName, "wide, chain, release, narrow, skew, long, ladder or chains")
 	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna or changesets")
 	flags.StringVar(&settings.Mode, "mode", "", "one dispat distribution mode, or local; all four when omitted")
 	flags.IntVar(&settings.Repetitions, "repetitions", defaultModesRepetitionsCount, "timed repetitions of every mode")

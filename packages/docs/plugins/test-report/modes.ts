@@ -122,7 +122,7 @@ const MODES_BY_TOOL: Record<string, string[]> = {
   nx: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
   lerna: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
 };
-const MODE_CELLS = ['wide', 'chain', 'release', 'narrow', 'skew', 'long', 'ladder'];
+const MODE_CELLS = ['wide', 'chain', 'release', 'narrow', 'skew', 'long', 'ladder', 'chains'];
 const MODE_EXECUTOR_COUNT = 2;
 const FIRST_REPETITION = 1;
 const SPREAD_TOLERANCE = 1e-6;
@@ -135,7 +135,7 @@ const PROPOSAL_DECIMAL_PLACES = 2;
 const NOT_MEASURED_TEXT = 'not measured';
 const NOT_APPLICABLE_TEXT = 'n/a';
 const NO_MODE_TEXT = 'none';
-const DEPENDENT_SHAPES = ['chain', 'ladder'];
+const DEPENDENT_SHAPES = ['chain', 'ladder', 'chains'];
 const SWEEP_KINDS_COUNT = 1;
 const RELEASE_KINDS_COUNT = 2;
 const FIRST_ONLY_RELEASE_KINDS_COUNT = 3;

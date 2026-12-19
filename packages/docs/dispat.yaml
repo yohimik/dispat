@@ -45,7 +45,8 @@ dependencies:
 # The mode cells hold every task for a fixed time instead of compiling, so
 # each of their runs takes seconds: three repetitions of each mode, about
 # twenty minutes for the whole mode campaign on four vCPUs, most of it the
-# skew, long and ladder cells, whose tasks hold for seconds.
+# skew, long and ladder cells, whose tasks hold for seconds. The chains cell
+# adds about ten minutes more, estimated from its runs on one machine.
 env:
   EXPERIMENTS_BUILD_WORKLOAD: llvm
   EXPERIMENTS_BUILD_PROFILE: smoke

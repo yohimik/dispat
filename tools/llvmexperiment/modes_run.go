@@ -378,12 +378,25 @@ func comparisonWaves(fixture modesFixture, cell modesCell, mode string) [][]comp
 	case wavesMode:
 		return levelWaves(fixture, cell)
 	case roundRobinMode:
-		return [][]comparisonAssignment{splitByIndex(fixture, func(index int) int { return index % len(fixture.Nodes) })}
+		return [][]comparisonAssignment{splitByUnit(fixture, cell, func(unit, _ int) int { return unit % len(fixture.Nodes) })}
 	case bestSplitMode:
 		return [][]comparisonAssignment{splitByDuration(fixture, cell)}
 	}
 	share := (len(fixture.Packages) + len(fixture.Nodes) - 1) / len(fixture.Nodes)
-	return [][]comparisonAssignment{splitByIndex(fixture, func(index int) int { return index / share })}
+	return [][]comparisonAssignment{splitByUnit(fixture, cell, func(_, first int) int { return first / share })}
+}
+
+// splitByUnit gives every unit a split keeps together (a chain of the chains
+// cell, one package otherwise) to the executor node(unit, first package)
+// names, so no executor builds a provider another executor also builds.
+func splitByUnit(fixture modesFixture, cell modesCell, node func(int, int) int) []comparisonAssignment {
+	owners := make([]int, len(fixture.Packages))
+	for unit, members := range chainUnitsOf(cell) {
+		for _, index := range members {
+			owners[index] = node(unit, members[0])
+		}
+	}
+	return splitByIndex(fixture, func(index int) int { return owners[index] })
 }
 
 // splitByIndex gives package index to the executor node(index) names.
@@ -402,32 +415,37 @@ func splitByIndex(fixture modesFixture, node func(int) int) []comparisonAssignme
 // first, each onto the executor with the least work so far, ties to the
 // first. It is the best a static split can do knowing every duration.
 func splitByDuration(fixture modesFixture, cell modesCell) []comparisonAssignment {
-	order := make([]int, len(fixture.Packages))
-	for index := range order {
-		order[index] = index
+	units := chainUnitsOf(cell)
+	totals := make([]int, len(units))
+	order := make([]int, len(units))
+	for unit, members := range units {
+		order[unit] = unit
+		for _, index := range members {
+			totals[unit] += buildHoldOf(cell, index)
+		}
 	}
-	sort.SliceStable(order, func(left, right int) bool { return buildHoldOf(cell, order[left]) > buildHoldOf(cell, order[right]) })
+	sort.SliceStable(order, func(left, right int) bool { return totals[order[left]] > totals[order[right]] })
 	loads := make([]int, len(fixture.Nodes))
-	owners := make([]int, len(fixture.Packages))
-	for _, index := range order {
+	owners := make([]int, len(units))
+	for _, unit := range order {
 		least := 0
 		for node := range loads {
 			if loads[node] < loads[least] {
 				least = node
 			}
 		}
-		owners[index] = least
-		loads[least] += buildHoldOf(cell, index)
+		owners[unit] = least
+		loads[least] += totals[unit]
 	}
-	return splitByIndex(fixture, func(index int) int { return owners[index] })
+	return splitByUnit(fixture, cell, func(unit, _ int) int { return owners[unit] })
 }
 
 // levelWaves is one wave per ladder level, its packages dealt to the
 // executors in turn.
 func levelWaves(fixture modesFixture, cell modesCell) [][]comparisonAssignment {
 	waves := [][]comparisonAssignment{}
-	for first := 0; first < cell.TaskCount; first += ladderWidthCount {
-		level := modesFixture{Nodes: fixture.Nodes, Packages: fixture.Packages[first:min(first+ladderWidthCount, cell.TaskCount)]}
+	for _, packages := range dependencyLevels(fixture, cell) {
+		level := modesFixture{Nodes: fixture.Nodes, Packages: packages}
 		wave := []comparisonAssignment{}
 		for _, assignment := range splitByIndex(level, func(index int) int { return index % len(fixture.Nodes) }) {
 			if len(assignment.Packages) > 0 {
@@ -437,6 +455,25 @@ func levelWaves(fixture modesFixture, cell modesCell) [][]comparisonAssignment {
 		waves = append(waves, wave)
 	}
 	return waves
+}
+
+// dependencyLevels is the packages by depth, in package order: a package
+// stands one level after the deepest of its providers.
+func dependencyLevels(fixture modesFixture, cell modesCell) [][]string {
+	depth := map[string]int{}
+	levels := [][]string{}
+	for index, name := range fixture.Packages {
+		level := 0
+		for _, provider := range providersOf(cell, index) {
+			level = max(level, depth[provider]+1)
+		}
+		depth[name] = level
+		for len(levels) <= level {
+			levels = append(levels, []string{})
+		}
+		levels[level] = append(levels[level], name)
+	}
+	return levels
 }
 
 func comparisonCommand(tool string, assignment comparisonAssignment) command {

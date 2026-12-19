@@ -147,3 +147,15 @@ test('the static splits of the new cells validate for Nx and are labelled as the
     assert.match(modeLabel({mode}), pattern);
   }
 });
+
+test('the chains cell validates as a dependent shape and an unknown cell is refused', () => {
+  const cells = recordedCells();
+  const release = cells.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');
+  release.modes.cell.name = 'chains';
+  release.modes.cell.shape = 'chains';
+  const rows = modeRows({cells: validateReport(report(cells)).experiments.cells});
+  const chains = rows.find((row) => row.cell === 'chains' && row.mode === 'compilation');
+  assert.notEqual(chains.hop, 'n/a', 'a chain of the cell has hand-offs to measure');
+  release.modes.cell.name = 'chainz';
+  assert.throws(() => validateReport(report(cells)), /fixture, status or repetitions are invalid/);
+});

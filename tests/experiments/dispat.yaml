@@ -290,8 +290,10 @@ scripts:
   #
   # skew, long and ladder are the shapes in which a coordinator can pay for
   # itself: uneven durations a static split cannot balance, long tasks that
-  # dwarf the hand-off, and levels a static split can only run as waves. Nx
-  # and Lerna run the static splits a user would write for each.
+  # dwarf the hand-off, and levels a static split can only run as waves.
+  # chains has chains of 1, 2, 4 and 8 builds ready at once beside short
+  # builds: the run waits for the longest chain unless an executor starts it
+  # first. Nx and Lerna run the static splits a user would write for each.
   #
   # The narrow cell is the wide fixture with a root budget of three below its
   # sixteen tasks: the shape in which a distributed `dispat run` used to
@@ -299,7 +301,7 @@ scripts:
   # dispat's scheduler that Nx's and Lerna's fixed split never meets, and a
   # stall shows as a timed-out trial that fails the campaign.
   mode-cells: |
-    for cell in wide chain release skew long ladder; do
+    for cell in wide chain release skew long ladder chains; do
       for tool in changesets nx lerna dispat; do
         echo "$cell $tool"
       done

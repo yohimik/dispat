@@ -60,11 +60,21 @@ func modesPackageName(index int) string {
 }
 
 // providersOf is what a package depends on: the package before it in a
-// chain, every package of the level before it in a ladder, or nothing.
+// chain or in its chain of the chains cell, every package of the level before
+// it in a ladder, or nothing.
 func providersOf(cell modesCell, index int) []string {
 	switch {
 	case cell.Shape == chainShape && index > 0:
 		return []string{modesPackageName(index - 1)}
+	case cell.Shape == chainsShape:
+		for _, unit := range chainUnitsOf(cell) {
+			for position, member := range unit {
+				if member == index && position > 0 {
+					return []string{modesPackageName(unit[position-1])}
+				}
+			}
+		}
+		return nil
 	case cell.Shape == ladderShape && index >= ladderWidthCount:
 		first := (index/ladderWidthCount - 1) * ladderWidthCount
 		providers := []string{}
