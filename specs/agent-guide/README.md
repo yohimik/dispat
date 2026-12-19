@@ -326,7 +326,11 @@ Treat starting `dispat miner` as authorization to process matching offers and wr
 Check the full input closure, repository visibility, public keys, result write permissions and Docker
 isolation. Keep release credentials on the first node. Release mining runs only on miners pinned in `minerKeys`
 or under a quorum of at least two matching results; never publish one unpinned miner's outputs.
-Paid work runs only on pinned miners; `openMarket` stays refused until the bonded marketplace mode exists.
+Paid work runs on miners pinned in `minerKeys` by default. `openMarket: true` also pays miners the project has not
+pinned, as bonded jobs: miners lock stake, a challenge window follows each payout and a staked jury rules on disputes.
+It needs public visibility and `verification.requiredMatches` of 2 or 3 with `maximumMiners` equal to it. Review the
+`bonded` settings and `rewards.maximumPerRun`, which must cover the rewards and a challenge and an appeal bond per
+job, before enabling it.
 Inspect project and miner spending limits before authorizing a Sonic signer. Use `dispat marketplace estimate "100 S" 2` for an offline estimate.
 Verify the signed Linux manifest as well as the image index. Keep `execution.choreographers` separate
 from active task and release mining. Declare every artifact that must participate in verification.
