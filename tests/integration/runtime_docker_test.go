@@ -158,6 +158,8 @@ func TestExecDockerRuntimeRejectsInvalidConfiguration(t *testing.T) {
 		`{"type":"unknown"}`,
 		`{"type":"docker","image":"node","sha":"bad"}`,
 		`{"type":"docker","build":{"image":"buildkit","output":{"type":"local"}}}`,
+		`{"type":"docker","image":"-registry:5000/node:24"}`,
+		`{"type":"docker","build":{"image":"-registry:5000/moby/buildkit"}}`,
 	} {
 		r.WriteConfig(`{"runtime":` + setting + `,"scripts":{"verify":"touch forbidden"}}`)
 		result := r.CommandEnv(env, "exec", "verify")

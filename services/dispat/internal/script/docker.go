@@ -54,7 +54,7 @@ const (
 
 var dockerDigestPattern = regexp.MustCompile("^sha256:[0-9a-f]{64}$")
 var dockerEnvPattern = regexp.MustCompile("^[A-Za-z_][A-Za-z_0-9]*$")
-var dockerTagPattern = regexp.MustCompile(`^(?:[a-zA-Z0-9.-]+:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?$`)
+var dockerTagPattern = regexp.MustCompile(`^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?$`)
 
 // ValidateDockerPin checks the signed reference without contacting a registry.
 func ValidateDockerPin(image string) error {

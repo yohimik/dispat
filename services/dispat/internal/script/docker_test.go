@@ -79,7 +79,7 @@ func TestResolveDockerImage(t *testing.T) {
 	require.Equal(t, 1, strings.Count(calls(), "imagetools"))
 	require.Equal(t, "registry.example:5000/org/image@"+manifestDigest, dockerPullReference(pinned))
 	require.Equal(t, "host:443/node@"+manifestDigest, dockerPullReference("host:443/node@"+manifestDigest))
-	for _, input := range []string{"", "--bad", "https://invalid", "name@bad"} {
+	for _, input := range []string{"", "--bad", "https://invalid", "name@bad", "-registry:5000/org/image:test", "-registry:5000/org/image@" + manifestDigest} {
 		_, err = ResolveDockerImage(t.Context(), input)
 		require.ErrorContains(t, err, "invalid Docker")
 	}
@@ -112,6 +112,14 @@ func TestDockerRunnerPreservesOutputAndExitStatus(t *testing.T) {
 	require.Contains(t, log, "--mount type=bind,src="+output.Name())
 	require.NotContains(t, log, "host-secret")
 	require.ErrorContains(t, runner.Run(t.Context(), root, "", []string{"DISPAT_OUTPUT=/etc/passwd"}, nil, nil), "DISPAT_OUTPUT")
+	foreign, err := os.CreateTemp("", "other-output-")
+	require.NoError(t, err)
+	require.NoError(t, foreign.Close())
+	t.Cleanup(func() { require.NoError(t, os.Remove(foreign.Name())) })
+	require.ErrorContains(t, runner.Run(t.Context(), root, "", []string{"DISPAT_OUTPUT=" + foreign.Name()}, nil, nil), "DISPAT_OUTPUT")
+	nested := filepath.Join(t.TempDir(), "dispat-output-nested")
+	require.NoError(t, os.WriteFile(nested, nil, 0o600))
+	require.ErrorContains(t, runner.Run(t.Context(), root, "", []string{"DISPAT_OUTPUT=" + nested}, nil, nil), "DISPAT_OUTPUT")
 	require.ErrorContains(t, runner.Run(t.Context(), root, "", []string{"BAD NAME=a"}, nil, nil), "environment")
 	require.ErrorContains(t, runner.Run(t.Context(), filepath.Dir(root), "", nil, nil, nil), "repository root")
 }

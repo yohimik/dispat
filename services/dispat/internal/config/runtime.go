@@ -24,7 +24,7 @@ const (
 	localOutput               = "local"
 )
 
-var dockerReference = regexp.MustCompile(`^(?:[a-zA-Z0-9.-]+:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$`)
+var dockerReference = regexp.MustCompile(`^(?:[a-zA-Z0-9][a-zA-Z0-9.-]*:[0-9]+/)?[a-z0-9]+(?:[._/-]+[a-z0-9]+)*(?::[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127})?(?:@sha256:[0-9a-f]{64})?$`)
 
 func runtimeFields(dst *public.Runtime) fields {
 	return fields{runtimeTypeKey: str(&dst.Type), runtimeImageKey: str(&dst.Image), runtimeBuildKey: obj(&dst.Build, buildFields)}
