@@ -14,6 +14,9 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
+// invalidSpendingJournal refuses a budget journal that cannot be read back.
+const invalidSpendingJournal = "Sonic spending journal is invalid"
+
 type spendingKey struct{}
 type spendingLimit struct {
 	scope     string
@@ -47,7 +50,7 @@ func (c *Client) reserve(ctx context.Context, path string, charge expenditure) e
 	if err == nil {
 		var total expenditure
 		if json.Unmarshal(data, &total) != nil || total.Gas == nil || total.Reward == nil || total.Gas.Sign() < 0 || total.Reward.Sign() < 0 {
-			return errors.New("Sonic spending journal is invalid")
+			return errors.New(invalidSpendingJournal)
 		}
 		if total.LastTransaction == charge.LastTransaction {
 			return nil
@@ -68,4 +71,29 @@ func (c *Client) reserve(ctx context.Context, path string, charge expenditure) e
 		return err
 	}
 	return fsx.WriteFileAtomic(filename, encoded, 0600)
+}
+
+// RewardSpent is what the signer has paid in rewards and bonds under a budget scope, as the spending journal
+// counts it against the scope's limit.
+func (c *Client) RewardSpent(scope string) (*big.Int, error) {
+	sender, err := c.wallet("")
+	if err != nil {
+		return nil, err
+	}
+	path, err := c.journalPath(sender.Hex() + ".pending")
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path + "." + crypto.Keccak256Hash([]byte(scope)).Hex() + ".budget")
+	if errors.Is(err, os.ErrNotExist) {
+		return new(big.Int), nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var total expenditure
+	if json.Unmarshal(data, &total) != nil || total.Reward == nil || total.Reward.Sign() < 0 {
+		return nil, errors.New(invalidSpendingJournal)
+	}
+	return total.Reward, nil
 }

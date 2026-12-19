@@ -27,7 +27,7 @@ const (
 	commissionLimitError  = "Sonic marketplace commission must fit the configured maximumCommission"
 	evidenceMismatchError = "Sonic failure evidence differs from the miner's signed outcome"
 	// Values are formatted Sonic amounts.
-	insufficientStakeFormat = "bonded job locks %s of stake and this miner has %s free: deposit with dispat sonic stake deposit"
+	insufficientStakeFormat = "bonded job locks %s of stake and this miner has %s free: deposit with dispat miner stake deposit"
 	maxCommissionPercent    = 100
 	basisPointsPerPercent   = 100
 	maxJobAttempts          = 64
@@ -268,10 +268,16 @@ func (market *marketplace) Accept(ctx context.Context, id string, digest [32]byt
 	return market.client.ForgetOpened(common.HexToHash(id))
 }
 
-// budget charges a client's transaction to its run budget and a miner's to its per-job gas budget.
+// budget charges a client's transaction to its run budget, and a miner's to its per-job gas budget and bonds.
 func (market *marketplace) budget(ctx context.Context, job sonic.Job) context.Context {
 	if market.rewardBudget == nil {
-		return sonic.WithBudget(ctx, job.ID, nil)
+		// A miner pays no reward. In a bonded job it may bond one challenge of a wrong discloser and one appeal of
+		// a false conviction, and nothing more.
+		var bonds *big.Int
+		if job.Bonded && job.RewardWei != nil {
+			bonds = new(big.Int).Add(challengeBond(job.RewardWei), appealBond(job.RewardWei))
+		}
+		return sonic.WithBudget(ctx, job.ID, bonds)
 	}
 	return sonic.WithBudget(ctx, job.Run, market.rewardBudget)
 }

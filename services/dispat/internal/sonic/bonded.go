@@ -472,29 +472,42 @@ func (c *Client) PendingVotes() ([]PendingVote, error) {
 
 func (c *Client) ForgetVote(id [32]byte) error { return c.forgetRecord(id, voteRecordSuffix) }
 
-// DutyCursor is the next block a juror reads JurorDrawn events from; zero before the first scan.
-func (c *Client) DutyCursor() (uint64, error) {
+// DutyState is what a juror's duty loop keeps across restarts: the next block it reads seeds from and the cases
+// it found and has not finished. A case found before a restart is served after it, even with no vote journaled.
+type DutyState struct {
+	Next  uint64
+	Cases [][32]byte
+}
+
+// DutyState reads the juror's duty state; an earlier build kept the block alone.
+func (c *Client) DutyState() (DutyState, error) {
 	path, err := c.dutyPath()
 	if err != nil {
-		return 0, err
+		return DutyState{}, err
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return 0, nil
+		return DutyState{}, nil
 	}
-	var next uint64
-	if err != nil || json.Unmarshal(data, &next) != nil {
-		return 0, errors.New(cursorUnavailableError)
+	if err != nil {
+		return DutyState{}, errors.New(cursorUnavailableError)
 	}
-	return next, nil
+	var state DutyState
+	if json.Unmarshal(data, &state.Next) == nil {
+		return state, nil
+	}
+	if json.Unmarshal(data, &state) != nil {
+		return DutyState{}, errors.New(cursorUnavailableError)
+	}
+	return state, nil
 }
 
-func (c *Client) SaveDutyCursor(next uint64) error {
+func (c *Client) SaveDutyState(state DutyState) error {
 	path, err := c.dutyPath()
 	if err != nil {
 		return err
 	}
-	return writeRecord(path, next)
+	return writeRecord(path, state)
 }
 
 func (c *Client) dutyPath() (string, error) {

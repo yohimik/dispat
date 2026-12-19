@@ -59,16 +59,24 @@ func validSonicAction(command, action string, count int) bool {
 
 // runSonic takes a nil cfg only for an estimate run outside any project.
 func runSonic(ctx context.Context, args []string, cfg *config.File, log zerolog.Logger) error {
+	return runSonicCommand(ctx, sonicInvocation{args: args}, cfg, log)
+}
+
+func runSonicCommand(ctx context.Context, inv sonicInvocation, cfg *config.File, log zerolog.Logger) error {
+	args := inv.args
 	if len(args) <= sonicActionIndex {
 		return errors.New(invalidSonicArguments)
 	}
 	command, action, params := args[0], args[sonicActionIndex], args[sonicActionIndex+1:]
-	if !validSonicAction(command, action, len(params)) {
-		return errors.New(invalidSonicArguments)
-	}
 	var project *public.MarketplaceConfig
 	if cfg != nil && cfg.Execution != nil {
 		project = cfg.Execution.Decentralized
+	}
+	if isBondedGroup(command, action) {
+		return runBonded(ctx, inv, cfg, project, log)
+	}
+	if inv.reward != "" || !validSonicAction(command, action, len(params)) {
+		return errors.New(invalidSonicArguments)
 	}
 	if command == sonicMarketplaceCommand && action == sonicEstimateCommand {
 		return estimateSonic(project, params, log)

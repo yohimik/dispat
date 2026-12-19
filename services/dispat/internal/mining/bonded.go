@@ -52,6 +52,13 @@ const (
 	bondedModeRefusedError = "openMarket is not enabled in this release: pin paid miners in minerKeys with private visibility"
 )
 
+// bondedModeOverride refuses bonded mode in a build whose linker sets it to bondedModeRefused
+// (-X github.com/yohimik/dispat/services/dispat/internal/mining.bondedModeOverride=refused), so the refusal of a
+// shipped-refused build can be tested without editing isBondedModeReleased. It can only refuse, never enable.
+var bondedModeOverride string
+
+const bondedModeRefused = "refused"
+
 // minimumBondedReward is DispatMarketplace's 2 S floor for bonded jobs, where 5 % of the reward reaches the fee floor.
 var minimumBondedReward = new(big.Int).Mul(big.NewInt(2), big.NewInt(1e18))
 
@@ -64,7 +71,7 @@ type Bonded struct {
 
 // CheckBondedMode refuses the open market when this build ships bonded mode refused.
 func CheckBondedMode() error {
-	if !isBondedModeReleased {
+	if !isBondedModeReleased || bondedModeOverride == bondedModeRefused {
 		return errors.New(bondedModeRefusedError)
 	}
 	return nil
@@ -138,11 +145,14 @@ func challengeBond(gross *big.Int) *big.Int {
 	return fee.Mul(fee, big.NewInt(jurySize))
 }
 
-// bondedRecord is what a miner keeps of a bonded job it committed to: where the jury fetches its offer, and once
-// the job is challengeable the sealed outcome it delivers only after its digest is paid.
+// bondedRecord is what a node keeps of a bonded job it holds money in. A miner keeps where the jury fetches its
+// offer and, once the job is challengeable, the sealed outcome it delivers only after its digest is paid. A client
+// that challenged keeps the digest its own re-execution produced, so its duty appeals a ruling that upholds the
+// paid digest against it, also after a restart.
 type bondedRecord struct {
-	Location string
-	Delivery *bondedDelivery `json:",omitempty"`
+	Location   string
+	Delivery   *bondedDelivery `json:",omitempty"`
+	Challenged *[32]byte       `json:",omitempty"`
 }
 
 type bondedDelivery struct {

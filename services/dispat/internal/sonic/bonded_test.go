@@ -154,16 +154,19 @@ func TestTicketKeysMatchTheJurysEncoding(t *testing.T) {
 
 func TestBondedJobsAndTheDutyCursorSurviveARestart(t *testing.T) {
 	c, _ := setupClient(t)
-	next, err := c.DutyCursor()
+	state, err := c.DutyState()
+	next := state.Next
 	require.NoError(t, err)
 	require.Zero(t, next)
-	require.NoError(t, c.SaveDutyCursor(77))
+	require.NoError(t, c.SaveDutyState(DutyState{Next: 77, Cases: [][32]byte{{9}}}))
 	require.Error(t, c.RememberBonded(jobHash, json.RawMessage("{")))
 	require.NoError(t, c.RememberBonded(jobHash, json.RawMessage(`"dispat-offer:e30"`)))
 	restarted, err := NewClient(t.Context(), c.cfg)
 	require.NoError(t, err)
 	t.Cleanup(restarted.Close)
-	next, err = restarted.DutyCursor()
+	state, err = restarted.DutyState()
+	next = state.Next
+	require.Equal(t, [][32]byte{{9}}, state.Cases)
 	require.NoError(t, err)
 	require.Equal(t, uint64(77), next)
 	jobs, err := restarted.BondedJobs()
@@ -181,6 +184,6 @@ func TestBondedJobsAndTheDutyCursorSurviveARestart(t *testing.T) {
 	duty, err := c.dutyPath()
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(duty, []byte("x"), 0600))
-	_, err = c.DutyCursor()
+	_, err = c.DutyState()
 	require.Error(t, err)
 }

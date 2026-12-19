@@ -36,6 +36,9 @@ type options struct {
 	// init
 	initFormat *string
 
+	// miner and marketplace: the reward a juror pool or a juror position is measured for
+	sonicReward *string
+
 	// preview
 	pvChangelog, pvGithub *bool
 
@@ -147,9 +150,14 @@ func declareFlags(fs *pflag.FlagSet) *options {
 	o.declareHelperFlags(fs)
 	o.declareManifestFlags(fs)
 	o.declareSemverFlags(fs)
+	o.declareSonicFlags(fs)
 	o.declareReleaseFlags(fs)
 	o.declareHelpFlags(fs)
 	return o
+}
+
+func (o *options) declareSonicFlags(fs *pflag.FlagSet) {
+	o.sonicReward = fs.String("reward", "", "miner and marketplace pool, miner juror status: the gross reward the juror pool or the tickets are measured for, for example '10 S'")
 }
 
 func (o *options) declareSemverFlags(fs *pflag.FlagSet) {

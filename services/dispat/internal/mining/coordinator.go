@@ -529,6 +529,16 @@ func (r *round) check(ctx context.Context, hash [32]byte) error {
 		r.log.Error().Err(err).Msg("bonded offer not announced, payout left unchallenged")
 		return errors.Join(errors.New(challengedResultError), err)
 	}
+	// The digest is journaled first, so this node's client duty appeals a ruling that upholds the paid digest
+	// against it, also after a restart.
+	location, err := offerLocation(r.job)
+	if err == nil {
+		err = r.chain.(bondedChainx).RememberBonded(r.job.JobID, bondedRecord{Location: location, Challenged: &digest})
+	}
+	if err != nil {
+		r.log.Error().Err(err).Msg("bonded challenge not journaled, payout left unchallenged")
+		return errors.Join(errors.New(challengedResultError), err)
+	}
 	if err := r.chain.(bondedChainx).Challenge(finalization, r.job.JobID); err != nil {
 		r.log.Error().Err(err).Msg("Sonic challenge not recorded")
 		return errors.Join(errors.New(challengedResultError), err)

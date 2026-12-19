@@ -409,11 +409,22 @@ Links are proposed without changes unless --write or --interactive is used.`,
 		flags: append([]string{"write", "interactive", "check", "topology"}, selectionFlags...),
 	},
 	{
-		name: cmdMiner, args: "[jobs | status | reputation | earnings | withdraw]",
+		name: cmdMiner, args: "[jobs | status | reputation | earnings | withdraw | stake | juror | pool | case]",
 		short: "serve configured Git repositories or inspect Sonic assignments",
-		long:  "Use a local miner configuration. With no action, poll configured Git repositories. Use jobs or status [jobId], reputation or earnings [wallet], or withdraw [recipient].",
+		long: "Use a local miner configuration. With no action, poll configured Git repositories. Use jobs or status [jobId], reputation or earnings [wallet], or withdraw [recipient].\n\n" +
+			"Bonded open market: stake deposit <amount>, stake request-withdraw <amount>, stake withdraw [recipient] and stake status [wallet] manage the stake vault; " +
+			"juror bond <amount>, juror unbond and juror status [--reward <amount>] manage the juror bond and show tickets, open cases, seats and turnout; " +
+			"pool [--reward <amount>] measures the juror pool; case <action> <jobId> runs one step of a bonded job or its case: status, challenge, escalate, finalize, expire, draw, " +
+			"claim-seat, seat, vote [digest|no-inputs], rule, appeal, close, resolve, or next for whichever permissionless step is due. " +
+			"vote commits a digest while commits are open and reveals the journaled vote after. Every step is refused with its reason before anything is signed.",
+		flags: []string{"reward"},
 	},
-	{name: cmdMarketplace, args: "jobs | estimate | balance | fund | refund | withdraw", short: "inspect Sonic jobs, quote rewards or manage escrow", long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount>, refund <jobId> or withdraw [recipient]. Refund credits the original sponsor after cancellation or expiry; withdraw transfers the project signer's credit. The estimate defaults to the configured required matches, or one. Quote amounts with their unit, for example '10 S'."},
+	{name: cmdMarketplace, args: "jobs | estimate | balance | fund | refund | withdraw | pool | case | duty", short: "inspect Sonic jobs, quote rewards or manage escrow",
+		long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount>, refund <jobId> or withdraw [recipient]. Refund credits the original sponsor after cancellation or expiry; withdraw transfers the project signer's credit. The estimate defaults to the configured required matches, or one. Quote amounts with their unit, for example '10 S'.\n\n" +
+			"Bonded open market: pool [--reward <amount>] measures the juror pool for the configured or given reward and exits 1 when it refuses it; " +
+			"case <action> <jobId> runs one step of a bonded job or its case with the project signer: status, challenge, escalate, finalize, expire, draw, seat, rule, appeal, close, resolve or next; " +
+			"duty keeps every job this signer opened moving until it is final (draws, rules, resolves, finalizes, refunds, and appeals a ruling against its own re-execution) and runs until stopped.",
+		flags: []string{"reward"}},
 	{
 		name:  cmdChoreographer,
 		short: "serve the tasks an orchestrator addressed to this node",

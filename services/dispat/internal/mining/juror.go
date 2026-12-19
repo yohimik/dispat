@@ -3,6 +3,7 @@
 package mining
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -144,6 +145,11 @@ type duty struct {
 	appealed          map[[32]byte]bool
 }
 
+func newDuty(market *marketplace, limits minerCapacity, cfg *models.MinerConfig, log zerolog.Logger) *duty {
+	return &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{}, announced: map[[32]byte]bool{},
+		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}}
+}
+
 func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, log zerolog.Logger) error {
 	if cfg.Sonic == nil || cfg.Economics == nil {
 		return nil
@@ -153,7 +159,7 @@ func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacit
 		return err
 	}
 	defer chain.Close()
-	d := duty{market: chain.(*marketplace), limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{}, announced: map[[32]byte]bool{}, revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}}
+	d := newDuty(chain.(*marketplace), limits, cfg, log)
 	if d.isJuror {
 		log.Info().Msg("serving jury duty for bonded jobs")
 	}
@@ -313,10 +319,14 @@ func (d *duty) serveJury(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	from, err := client.DutyCursor()
+	state, err := client.DutyState()
 	if err != nil {
 		return err
 	}
+	for _, id := range state.Cases {
+		d.cases[id] = true
+	}
+	from := state.Next
 	if from == 0 || from > head+1 {
 		from = max(head, dutyLookbackBlocks) - dutyLookbackBlocks
 	}
@@ -328,9 +338,12 @@ func (d *duty) serveJury(ctx context.Context) error {
 		for _, round := range seeded {
 			d.cases[round.JobID] = true
 		}
-		if err := client.SaveDutyCursor(head + 1); err != nil {
-			return err
-		}
+		state.Next = head + 1
+	}
+	// The cases are journaled before they are served, so a restart between finding a case and claiming or
+	// voting in it still serves it.
+	if err := d.saveDuty(client, state.Next); err != nil {
+		return err
 	}
 	votes, err := client.PendingVotes()
 	if err != nil {
@@ -356,7 +369,16 @@ func (d *duty) serveJury(ctx context.Context) error {
 			}
 		}
 	}
-	return nil
+	return d.saveDuty(client, state.Next)
+}
+
+func (d *duty) saveDuty(client *sonic.Client, next uint64) error {
+	state := sonic.DutyState{Next: next}
+	for id := range d.cases {
+		state.Cases = append(state.Cases, id)
+	}
+	slices.SortFunc(state.Cases, func(a, b [32]byte) int { return bytes.Compare(a[:], b[:]) })
+	return client.SaveDutyState(state)
 }
 
 // judge serves one case: it claims the signer's winning tickets while claims are open, re-executes and commits

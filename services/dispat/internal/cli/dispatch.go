@@ -1038,7 +1038,7 @@ func (r *runner) runConfigured() int {
 		if r.inv.cmd == cmdMiner && len(r.inv.args) == 1 {
 			err = mining.Serve(ctx, cfg.Miner, log)
 		} else {
-			err = runSonic(ctx, r.inv.args, cfg, log)
+			err = runSonicCommand(ctx, sonicInvocation{args: r.inv.args, reward: *r.o.sonicReward}, cfg, log)
 		}
 		if err != nil {
 			log.Error().Err(err).Msg("marketplace command failed")
