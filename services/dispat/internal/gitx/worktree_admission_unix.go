@@ -56,4 +56,4 @@ func lockWorktreeAdmissionFile(ctx context.Context, path string, isExclusive boo
 
 // unlockWorktreeAdmissionFile gives the lock file back. Closing it is what
 // drops the lock.
-func unlockWorktreeAdmissionFile(file *os.File) { _ = file.Close() }
+func unlockWorktreeAdmissionFile(file *os.File) error { return file.Close() }

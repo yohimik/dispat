@@ -30,6 +30,8 @@ const (
 		"process only: its admission lock file could not be locked"
 	worktreeAdmissionWaitedText = "the git invocation waited for its turn in the repository: a worktree add " +
 		"waits for the fetches into it, and a fetch for a worktree add"
+	worktreeAdmissionUnlockFailedText = "the lock file of the repository's worktree order could not be given " +
+		"back cleanly"
 	worktreeAdmissionStoppedText = "the git invocation stopped waiting for its turn in the repository"
 	worktreeAdmissionTurnLogKey  = "turn"
 	worktreeAdmissionWaitLogKey  = "waited"
@@ -76,7 +78,11 @@ const (
 // Across processes an advisory lock on a file in that common folder does the
 // same, shared by a fetch and exclusive for a worktree add, and taken only
 // after the in-process turn, so a process never holds the file lock
-// exclusively while one of its own fetches waits for it. The kernel drops an
+// exclusively while one of its own fetches waits for it. The file lock
+// gives no preference to a waiting worktree add, as the in-process turn
+// does: it is asked for every few milliseconds, so a worktree add in one
+// process waits for as long as fetches in others keep a shared lock on the
+// file without a moment's break. The kernel drops an
 // advisory lock with the process that held it, so a process that died
 // holding one leaves no stale lock, only the empty file. A folder whose
 // filesystem gives no advisory lock, or a repository whose common folder
@@ -135,7 +141,11 @@ func (a *worktreeAdmission) enter(ctx context.Context, dir string, args []string
 			Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionWaitedText)
 	}
 	return func() {
-		unlockWorktreeAdmissionFile(file)
+		if err := unlockWorktreeAdmissionFile(file); err != nil {
+			// The lock is dropped with the handle, or with the process at the
+			// latest, so a failed unlock costs another process a wait at most.
+			log.Debug().Err(err).Str(worktreeAdmissionRepoLogKey, common).Msg(worktreeAdmissionUnlockFailedText)
+		}
 		leaveTurn()
 	}
 }

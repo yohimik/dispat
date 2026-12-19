@@ -151,7 +151,7 @@ func TestWorktreeAdmissionOrdersOtherProcesses(t *testing.T) {
 		require.NoError(t, err)
 		fetched := enterInBackground(admission, dir, admissionFetch)
 		assertStillWaiting(t, fetched, "a fetch waits for another process's worktree add")
-		unlockWorktreeAdmissionFile(other)
+		require.NoError(t, unlockWorktreeAdmissionFile(other))
 		requireEntered(t, fetched, "the fetch starts once the other process's add ended")()
 
 		other, _, err = lockWorktreeAdmissionFile(t.Context(), lockFile, false)
@@ -160,7 +160,7 @@ func TestWorktreeAdmissionOrdersOtherProcesses(t *testing.T) {
 			"a fetch runs beside another process's fetch")()
 		added := enterInBackground(admission, dir, admissionAdd)
 		assertStillWaiting(t, added, "a worktree add waits for another process's fetch")
-		unlockWorktreeAdmissionFile(other)
+		require.NoError(t, unlockWorktreeAdmissionFile(other))
 		requireEntered(t, added, "the worktree add starts once the other process's fetch ended")()
 	}
 }
@@ -171,7 +171,7 @@ func TestWorktreeAdmissionLeavesAStoppedWaiter(t *testing.T) {
 	root := initRepoDir(t)
 	other, _, err := lockWorktreeAdmissionFile(t.Context(), filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
 	require.NoError(t, err)
-	defer unlockWorktreeAdmissionFile(other)
+	defer func() { assert.NoError(t, unlockWorktreeAdmissionFile(other)) }()
 	ctx, cancel := context.WithCancel(t.Context())
 	fetched := make(chan func(), 1)
 	go func() { fetched <- newTestWorktreeAdmission().enter(ctx, root, admissionFetch, zerolog.Nop()) }()
@@ -352,4 +352,15 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return string(b.data)
+}
+
+// TestWorktreeAdmissionUnlockAnswersItsFailure: giving the lock file back
+// answers a failure rather than dropping it, so the caller can say so.
+func TestWorktreeAdmissionUnlockAnswersItsFailure(t *testing.T) {
+	root := initRepoDir(t)
+	file, _, err := lockWorktreeAdmissionFile(t.Context(), filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
+	require.NoError(t, err)
+	require.NoError(t, unlockWorktreeAdmissionFile(file))
+
+	assert.Error(t, unlockWorktreeAdmissionFile(file), "a handle already given back")
 }
