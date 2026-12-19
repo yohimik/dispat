@@ -56,8 +56,8 @@ func runWorkerForeignWithdrawalAfterResultLeaseLoss(t *testing.T, scenario forei
 	})
 	pushReject, resultGate := harness.NewGitFaultChain(t,
 		harness.GitFault{Pattern: "*push*refs/heads/dispat-task-*", Code: 128},
-		harness.GitFault{Pattern: "*commit-tree*dispat transport result*", Nth: 1,
-			ArmAfter: "*commit-tree*dispat transport pending*", Hold: true})
+		harness.GitFault{Pattern: "*dispat transport result unpack-objects*", Nth: 1,
+			ArmAfter: "*dispat transport pending unpack-objects*", Hold: true})
 	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60, pushReject.Env()...)
 	defer resultGate.Resume()
 	release := rig.repo.StartReleaseEnv(rig.env(), "release", "--return-endpoint", rig.returnURL)

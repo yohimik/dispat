@@ -167,7 +167,7 @@ func TestExecutionOrchestratorGitFaults(t *testing.T) {
 		"the assignment cannot be described": {
 			// The probe of preflight wrote the first one, so the second is the
 			// first assignment this run dispatches work with.
-			pattern: "*commit-tree*dispat transport assignment*", nth: 2, isOnward: true,
+			pattern: "*dispat transport assignment unpack-objects*", nth: 2, isOnward: true,
 			code: 1, diagnostic: executionIntegrityCode,
 		},
 		"the assignment cannot be offered": {
@@ -176,7 +176,7 @@ func TestExecutionOrchestratorGitFaults(t *testing.T) {
 			code: 1, unknownOutcome: true,
 		},
 		"the accepted claim cannot be committed": {
-			pattern: "*commit-tree*dispat transport choreography-claim*",
+			pattern: "*dispat transport choreography-claim unpack-objects*",
 			nth:     1, isOnward: true,
 			code: 1, errorText: "has no durable receipt after persistence error",
 		},
@@ -187,14 +187,14 @@ func TestExecutionOrchestratorGitFaults(t *testing.T) {
 		},
 		"a transport reader after Result creation exits unsuccessfully once": {
 			pattern: "*cat-file --batch", nth: 1, isAfter: true,
-			armAfter: "*commit-tree*dispat transport choreography-result*",
+			armAfter: "*dispat transport choreography-result unpack-objects*",
 			newRig:   newExecutionFaultSinglePackage,
 		},
 		"a transport read after Result creation fails once": {
 			// Other transport objects can be read concurrently with the Result.
 			// Arming here proves a post-creation retry, not a specific blob read.
 			pattern: "*cat-file --batch", nth: 1,
-			armAfter: "*commit-tree*dispat transport choreography-result*",
+			armAfter: "*dispat transport choreography-result unpack-objects*",
 			newRig:   newExecutionFaultSinglePackage,
 		},
 	} {

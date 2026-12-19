@@ -40,7 +40,7 @@ func executionWithdrawalBeatsResult(t *testing.T, mode string) {
 	})
 	canonicalPushReject, resultGate := harness.NewGitFaultChain(t,
 		harness.GitFault{Pattern: "*push*refs/heads/dispat-task-*", Code: 128},
-		harness.GitFault{Pattern: "*commit-tree*dispat transport result*", Nth: 1, Hold: true})
+		harness.GitFault{Pattern: "*dispat transport result unpack-objects*", Nth: 1, Hold: true})
 	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60, canonicalPushReject.Env()...)
 	defer func() {
 		resultGate.Resume()

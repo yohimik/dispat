@@ -1572,9 +1572,9 @@ func (m *GitMailbox) Withdraw(ctx context.Context, branch, expectedOld string) (
 
 // commitMessage writes one message as a transport commit: the document, its
 // signature, the `dispat` folder holding both, whatever else the message
-// carries beside them, and the commit over all of it. The tree is built
-// innermost first because git's mktree writes one level, which is also what
-// keeps a path separator out of every entry name.
+// carries beside them, and the commit over all of it, written with one git
+// process (gitx.WriteTransportMessage). An entry name never holds a path
+// separator, so a carried entry cannot reach into the message's own folder.
 //
 // What a message carries beside itself is build output, and it travels in the
 // same commit rather than in one of its own for one reason: a push sends the
@@ -1598,26 +1598,9 @@ func (m *GitMailbox) commitMessage(ctx context.Context, kind MessageKind, docume
 // which is the point of it being one function.
 func formatMessageCommit(ctx context.Context, git *gitx.LocalGitx, signer *Signer,
 	kind MessageKind, document []byte, parents []string, carried []gitx.TreeEntry) (string, error) {
-	plumbing := gitx.NewPlumbing(git)
-	documentOID := plumbing.HashObject(ctx, bytes.NewReader(document))
-	signatureOID := plumbing.HashObject(ctx, strings.NewReader(signer.Sign(kind, document)))
-	inner := plumbing.MakeTree(ctx, []gitx.TreeEntry{
-		{Mode: gitx.TreeModeFile, Type: "blob", OID: documentOID, Name: string(kind) + ".json"},
-		{Mode: gitx.TreeModeFile, Type: "blob", OID: signatureOID, Name: string(kind) + ".sig"},
-	})
-	tree := plumbing.MakeTree(ctx, append([]gitx.TreeEntry{
-		{Mode: gitx.TreeModeDir, Type: "tree", OID: inner, Name: messageDir},
-	}, carried...))
-	var oid string
-	if len(parents) > gitx.MaxTransportBatch {
-		// A high-fan-in assignment carries each exact input as a direct parent.
-		// Keep those OIDs off argv; the transport writer validates them through
-		// one streamed batch and hashes the commit from stdin.
-		oid = plumbing.CommitTreeCarried(ctx, tree, parents, string(kind))
-	} else {
-		oid = plumbing.CommitTree(ctx, tree, parents, string(kind))
-	}
-	if err := plumbing.Err(); err != nil {
+	oid, err := git.WriteTransportMessage(ctx, gitx.TransportMessage{Kind: string(kind), Folder: messageDir,
+		Document: document, Signature: signer.Sign(kind, document), Parents: parents, Carried: carried})
+	if err != nil {
 		return "", fmt.Errorf("execution: writing the %s message: %w", kind, err)
 	}
 	return oid, nil

@@ -50,7 +50,7 @@ func TestChoreographyCompiledSweepRecoversAcceptedResultBeforeDecision(t *testin
 	// ResultAccepted; the next is its terminal Decision. Earlier ledger
 	// traffic varies as the graph and pickup protocol evolve.
 	decisionGate := harness.NewGitFault(t, harness.GitFault{
-		ArmAfter: "*commit-tree*dispat transport choreography-result*",
+		ArmAfter: "*dispat transport choreography-result unpack-objects*",
 		Pattern:  "*push*refs/heads/dispat-task-*", Nth: 2, Hold: true,
 	})
 	env := append(rig.env("HOME="+firstHome,

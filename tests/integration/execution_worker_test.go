@@ -741,9 +741,8 @@ func TestExecutionWorkerGitFaults(t *testing.T) {
 	}{
 		{"poll fails once", "*ls-remote*", 1, false},
 		{"fetch fails once", "*-C * fetch *", 1, false},
-		{"blob write fails once", "*hash-object*", 1, true},
-		{"tree write fails once", "*mktree*", 1, true},
-		{"commit write fails once", "*commit-tree*", 1, true},
+		// A signed message's blobs, trees and commit are one unpack-objects.
+		{"message write fails once", "*unpack-objects*", 1, true},
 		{"canonical task mutation forbidden", "*push*refs/heads/dispat-task-*", 0, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -29,7 +29,7 @@ const (
 	// claimRaceDecisionPattern selects the first node's first write of an
 	// accepted claim, which it makes inside its claim decision, before the
 	// claim is visible to any node.
-	claimRaceDecisionPattern = "*commit-tree*dispat transport choreography-claim*"
+	claimRaceDecisionPattern = "*dispat transport choreography-claim unpack-objects*"
 	// claimRaceProposalWait bounds the wait for both peers' proposals while
 	// the first decision is held. A peer polls with a back-off of at most a
 	// few seconds, and nothing it reads says the task is taken.
