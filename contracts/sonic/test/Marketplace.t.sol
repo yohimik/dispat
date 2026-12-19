@@ -9,6 +9,7 @@ import {DispatEscrow} from "../src/DispatEscrow.sol";
 interface MarketplaceVm {
     function prank(address sender) external;
     function warp(uint256 time) external;
+    function deal(address account, uint256 balance) external;
     function expectRevert(bytes4 selector) external;
 }
 
@@ -354,9 +355,10 @@ contract MarketplaceTest {
         require(market.getJob(id).status == Market.Status.Expired);
     }
 
-    function testTimelyFailedCommandCannotBePenalizedAsMissing() public {
+    function testExcusedFailureIsNeutralAndUnexcusedFailureTimesOut() public {
         bytes32 id = market.openJob{value: REWARD}(spec);
         assign(id, FIRST);
+        assign(id, SECOND);
         vm.expectRevert(Verification.InvalidResult.selector);
         vm.prank(FIRST);
         market.reportFailure(id, bytes32(0));
@@ -368,9 +370,140 @@ contract MarketplaceTest {
         vm.expectRevert(Verification.InvalidAssignment.selector);
         vm.prank(FIRST);
         market.claim(id);
+        require(market.getAssignment(id, FIRST).commitment == OTHER, "evidence recorded");
+        vm.prank(SECOND);
+        market.reportFailure(id, OTHER);
+        vm.expectRevert(Market.Unauthorized.selector);
+        vm.prank(SECOND);
+        market.excuseFailure(id, FIRST);
+        // A reported failure keeps its slot until the client verifies the evidence.
+        vm.expectRevert(Market.NotReady.selector);
+        market.cancel(id);
+        market.excuseFailure(id, FIRST);
+        vm.expectRevert(Verification.InvalidAssignment.selector);
+        market.excuseFailure(id, FIRST);
+        vm.expectRevert(Verification.InvalidAssignment.selector);
+        market.timeoutAssignment(id, FIRST);
+        uint64 deadline = market.getAssignment(id, SECOND).deadline;
+        vm.warp(deadline - 1);
+        vm.expectRevert(Market.NotReady.selector);
+        market.timeoutAssignment(id, SECOND);
+        vm.warp(deadline);
+        vm.prank(THIRD);
+        market.timeoutAssignment(id, SECOND);
+        require(market.reputation().minerHistory(FIRST).timedOutAssignments == 0, "excused failure is neutral");
+        require(market.reputation().minerHistory(SECOND).timedOutAssignments == 1, "unexcused failure costs points");
+        market.cancel(id);
+        escrow.refund(id);
+        require(escrow.credits(address(this)) == REWARD && escrow.credits(FIRST) == 0);
+    }
+
+    function testSilentCommitterDelaysAQuorumByOneDisclosureWindowOnly() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        assign(id, FIRST);
+        assign(id, SECOND);
+        assign(id, THIRD);
+        commit(id, THIRD, DIGEST);
+        commit(id, FIRST, DIGEST);
+        commit(id, SECOND, DIGEST);
+        require(market.isDisclosable(id), "every slot committed");
+        reveal(id, FIRST, DIGEST);
+        reveal(id, SECOND, DIGEST);
+        uint256 closedAt = block.timestamp;
+        require(!market.isAcceptable(id, DIGEST), "the earlier committer keeps one window to disclose");
+        vm.expectRevert(Market.NotReady.selector);
+        market.accept(id, DIGEST);
+        vm.warp(closedAt + market.DISCLOSURE_SECONDS() - 1);
+        vm.expectRevert(Market.NotReady.selector);
+        market.timeoutAssignment(id, THIRD);
+        vm.warp(closedAt + market.DISCLOSURE_SECONDS());
+        require(market.isAcceptable(id, DIGEST) && !market.isAcceptable(id, OTHER));
+        market.accept(id, DIGEST);
+        require(escrow.credits(FIRST) == 35.75 ether && escrow.credits(SECOND) == 29.25 ether, "quorum paid");
+        require(escrow.credits(THIRD) == 0 && escrow.credits(TREASURY) == 35 ether);
+        require(market.reputation().minerHistory(THIRD).timedOutAssignments == 1, "only the silent miner pays");
+        require(market.reputation().clientHistory(address(this)).timedOutAssignments == 0);
+    }
+
+    function testOutvotedRevealDoesNotDelayAQuorumAndCostsItsMiner() public {
+        bytes32 id = market.openJob{value: REWARD}(spec);
+        assign(id, FIRST);
+        assign(id, SECOND);
+        assign(id, THIRD);
+        commit(id, THIRD, OTHER);
+        commit(id, FIRST, DIGEST);
+        commit(id, SECOND, DIGEST);
+        reveal(id, THIRD, OTHER);
+        reveal(id, FIRST, DIGEST);
+        reveal(id, SECOND, DIGEST);
+        require(market.isAcceptable(id, DIGEST) && !market.isAcceptable(id, OTHER));
+        market.accept(id, DIGEST);
+        require(escrow.credits(FIRST) == 35.75 ether && escrow.credits(SECOND) == 29.25 ether);
+        require(market.reputation().minerHistory(THIRD).timedOutAssignments == 1, "an outvoted result costs points");
+        require(market.reputation().minerHistory(FIRST).timedOutAssignments == 0);
+    }
+
+    function testMinersThatDiscloseInTheForcedWindowAreNotPenalisedForASilentClient() public {
+        spec.reward = 0;
+        bytes32 id = market.openJob(spec);
+        assign(id, FIRST);
+        assign(id, SECOND);
+        commit(id, FIRST, DIGEST);
+        commit(id, SECOND, DIGEST);
+        require(!market.isDisclosable(id), "two of three slots committed and no seal");
+        vm.warp(spec.expiresAt - 120);
+        require(market.isDisclosable(id));
+        reveal(id, FIRST, DIGEST);
+        reveal(id, SECOND, DIGEST);
+        vm.warp(spec.expiresAt - 60);
+        require(!market.isDisclosable(id), "the final minute belongs to acceptance");
         vm.warp(spec.expiresAt);
         market.expire(id);
         require(market.reputation().minerHistory(FIRST).timedOutAssignments == 0);
-        require(escrow.credits(FIRST) == 0);
+        require(market.reputation().minerHistory(SECOND).timedOutAssignments == 0);
+        require(market.reputation().clientHistory(address(this)).timedOutAssignments == 1, "the client stalled");
+    }
+
+    function testTimeoutAndLifetimeAreBounded() public {
+        spec.timeout = market.MAXIMUM_TIMEOUT_SECONDS() + 1;
+        spec.expiresAt = uint64(block.timestamp + 3 days);
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.openJob(spec);
+        spec.timeout = market.MAXIMUM_TIMEOUT_SECONDS();
+        market.openJob(spec);
+        spec.attempt = 2;
+        spec.timeout = 60;
+        spec.expiresAt = uint64(block.timestamp + market.MAXIMUM_LIFETIME_SECONDS() + 1);
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.openJob(spec);
+        spec.expiresAt = uint64(block.timestamp + 1 hours) * 1000;
+        vm.expectRevert(Market.InvalidJob.selector);
+        market.openJob(spec);
+        spec.partition = 1;
+        spec.attempt = 1;
+        spec.expiresAt = uint64(block.timestamp + market.MAXIMUM_LIFETIME_SECONDS());
+        market.openJob(spec);
+    }
+
+    function testSponsorsWithdrawWhileNoMinerHoldsASlot() public {
+        address sponsor = address(0x501);
+        bytes32 id = market.openJob{value: REWARD - 1 ether}(spec);
+        vm.deal(sponsor, 1 ether);
+        vm.prank(sponsor);
+        escrow.fund{value: 1 ether}(id);
+        vm.prank(FIRST);
+        market.claim(id);
+        vm.prank(sponsor);
+        market.withdrawFunding(id);
+        require(escrow.credits(sponsor) == 1 ether && !escrow.isFunded(id), "sponsor left an unstarted offer");
+        vm.expectRevert(Market.Unfunded.selector);
+        market.confirm(id, FIRST);
+        vm.expectRevert(DispatEscrow.NoCredit.selector);
+        vm.prank(sponsor);
+        market.withdrawFunding(id);
+        escrow.fund{value: 1 ether}(id);
+        market.confirm(id, FIRST);
+        vm.expectRevert(Market.NotReady.selector);
+        market.withdrawFunding(id);
     }
 }

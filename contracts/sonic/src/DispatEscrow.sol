@@ -77,11 +77,15 @@ contract DispatEscrow {
         if (msg.value != 0) deposit(jobId, sponsor, msg.value);
     }
 
+    /// @notice Deposits up to the missing amount and credits any excess, so a racing top-up cannot revert.
     function fund(bytes32 jobId) external payable {
         Pool storage pool = pools[jobId];
         if (pool.state != State.Open) revert InvalidJob();
-        if (msg.value == 0 || msg.value > pool.target - pool.balance) revert InvalidFunding();
-        deposit(jobId, msg.sender, msg.value);
+        uint256 missing = pool.target - pool.balance;
+        if (msg.value == 0 || missing == 0) revert InvalidFunding();
+        uint256 accepted = msg.value < missing ? msg.value : missing;
+        deposit(jobId, msg.sender, accepted);
+        if (accepted != msg.value) credit(msg.sender, msg.value - accepted);
     }
 
     function deposit(bytes32 jobId, address sponsor, uint256 amount) private {
@@ -104,15 +108,24 @@ contract DispatEscrow {
     }
 
     function refund(bytes32 jobId) external {
-        Pool storage pool = pools[jobId];
-        if (pool.state != State.Cancelled) revert InvalidJob();
-        uint256 amount = contributions[jobId][msg.sender];
+        if (pools[jobId].state != State.Cancelled) revert InvalidJob();
+        returnContribution(jobId, msg.sender);
+    }
+
+    /// @notice Returns a sponsor's deposit while the marketplace reports that no miner holds a confirmed slot.
+    function release(bytes32 jobId, address sponsor) external onlyMarketplace {
+        if (pools[jobId].state != State.Open) revert InvalidJob();
+        returnContribution(jobId, sponsor);
+    }
+
+    function returnContribution(bytes32 jobId, address sponsor) private {
+        uint256 amount = contributions[jobId][sponsor];
         if (amount == 0) revert NoCredit();
-        delete contributions[jobId][msg.sender];
-        pool.balance -= amount;
+        delete contributions[jobId][sponsor];
+        pools[jobId].balance -= amount;
         totalEscrowed -= amount;
-        credit(msg.sender, amount);
-        emit Refunded(jobId, msg.sender, amount);
+        credit(sponsor, amount);
+        emit Refunded(jobId, sponsor, amount);
     }
 
     /// @notice Accepts one to three distinct matching miners in commitment order.

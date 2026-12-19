@@ -12,6 +12,9 @@ contract DispatMarketplace is DispatVerification {
     uint64 public constant DISCLOSURE_SECONDS = 1 minutes;
     uint64 public constant ACCEPTANCE_SECONDS = 1 minutes;
     uint64 private constant FINALIZATION_SECONDS = DISCLOSURE_SECONDS + ACCEPTANCE_SECONDS;
+    // Bound how long a silent committed miner can hold escrow, and refuse durations given in milliseconds.
+    uint64 public constant MAXIMUM_TIMEOUT_SECONDS = 1 days;
+    uint64 public constant MAXIMUM_LIFETIME_SECONDS = 7 days;
     uint8 private constant MAXIMUM_REPUTATION_POINTS = 100;
     uint8 private constant FIRST_ATTEMPT = 1;
     uint8 private constant MAXIMUM_ATTEMPTS = 64;
@@ -54,6 +57,8 @@ contract DispatMarketplace is DispatVerification {
     event Assigned(bytes32 indexed jobId, address indexed miner, uint64 deadline);
     event AssignmentTimedOut(bytes32 indexed jobId, address indexed miner);
     event CommandFailed(bytes32 indexed jobId, address indexed miner, bytes32 evidenceHash);
+    event FailureExcused(bytes32 indexed jobId, address indexed miner);
+    event ResultOutvoted(bytes32 indexed jobId, address indexed miner);
     event JobAccepted(bytes32 indexed jobId, bytes32 indexed digest);
     event JobCancelled(bytes32 indexed jobId);
     event JobExpired(bytes32 indexed jobId);
@@ -108,9 +113,11 @@ contract DispatMarketplace is DispatVerification {
         {
             revert InvalidJob();
         }
-        if (spec.timeout == 0 || block.timestamp + spec.timeout + FINALIZATION_SECONDS >= spec.expiresAt) {
-            revert InvalidJob();
-        }
+        if (
+            spec.timeout == 0 || spec.timeout > MAXIMUM_TIMEOUT_SECONDS
+                || block.timestamp + spec.timeout + FINALIZATION_SECONDS >= spec.expiresAt
+                || spec.expiresAt > block.timestamp + MAXIMUM_LIFETIME_SECONDS
+        ) revert InvalidJob();
         if (spec.minimumReputation > MAXIMUM_REPUTATION_POINTS || spec.attempt > MAXIMUM_ATTEMPTS) revert InvalidJob();
         if (spec.reward != 0 && spec.reward < MINIMUM_REWARD_WEI) revert InvalidJob();
         if (spec.matches == 0 || spec.matches > spec.maximumMiners || spec.maximumMiners > MAXIMUM_ASSIGNMENTS) {
@@ -155,6 +162,7 @@ contract DispatMarketplace is DispatVerification {
     function confirm(bytes32 jobId, address miner) external {
         Job storage job = requireAdmission(jobId, miner);
         if (job.client != msg.sender) revert Unauthorized();
+        if (!escrow.isFunded(jobId)) revert Unfunded();
         Round storage round = rounds[jobId];
         Assignment storage assignment = round.assignments[miner];
         if (assignment.phase != Phase.Reserved || block.timestamp >= assignment.deadline) revert InvalidAssignment();
@@ -184,15 +192,34 @@ contract DispatMarketplace is DispatVerification {
     }
 
     function reveal(bytes32 jobId, bytes32 digest, bytes32 salt) external {
-        Job storage job = requireOpen(jobId);
-        Round storage round = rounds[jobId];
-        if (block.timestamp >= job.spec.expiresAt - ACCEPTANCE_SECONDS) revert NotReady();
-        if (
-            !round.closed && round.commitmentOrder.length != job.spec.maximumMiners
-                && block.timestamp < job.spec.expiresAt - FINALIZATION_SECONDS
-        ) revert NotReady();
+        requireOpen(jobId);
+        if (!isDisclosable(jobId)) revert NotReady();
         closeAdmission(jobId);
         disclose(jobId, digest, salt);
+    }
+
+    /// @notice A miner reveals once admission closed, every slot committed, or the forced window opened.
+    function isDisclosable(bytes32 jobId) public view returns (bool) {
+        Job storage job = jobs[jobId];
+        if (job.status != Status.Open || block.timestamp >= job.spec.expiresAt - ACCEPTANCE_SECONDS) return false;
+        Round storage round = rounds[jobId];
+        return round.closed || round.commitmentOrder.length == job.spec.maximumMiners
+            || block.timestamp >= job.spec.expiresAt - FINALIZATION_SECONDS;
+    }
+
+    /// @notice True when accept would settle now: a revealed quorum and no other miner still inside its window.
+    function isAcceptable(bytes32 jobId, bytes32 digest) external view returns (bool) {
+        Job storage job = jobs[jobId];
+        if (job.status != Status.Open || block.timestamp >= job.spec.expiresAt) return false;
+        Round storage round = rounds[jobId];
+        if (matching(round, digest).length < job.spec.matches) return false;
+        for (uint256 i; i < round.active.length; ++i) {
+            Assignment storage assignment = round.assignments[round.active[i]];
+            if (assignment.phase != Phase.Revealed && block.timestamp < timeoutAt(job, round, assignment)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     function accept(bytes32 jobId, bytes32 digest) public {
@@ -201,13 +228,20 @@ contract DispatMarketplace is DispatVerification {
         Round storage round = rounds[jobId];
         address[] memory ranked = matching(round, digest);
         if (ranked.length < job.spec.matches) revert NotReady();
-        // Wait for all admitted miners to disclose before choosing the earliest matching commitment.
+        // A committed miner keeps its rank only by disclosing inside its window; after it, it is timed out.
         settleTimeouts(jobId, job);
         job.status = Status.Accepted;
         job.result = digest;
         escrow.settle(jobId, ranked);
         for (uint256 i; i < ranked.length; ++i) {
             reputation.success(job.groupId, job.client, ranked[i]);
+        }
+        // A disclosed result outvoted by the quorum costs what a missed deadline costs.
+        for (uint256 i; i < round.active.length; ++i) {
+            address miner = round.active[i];
+            if (round.assignments[miner].digest == digest) continue;
+            reputation.timeout(jobId, job.client, miner);
+            emit ResultOutvoted(jobId, miner);
         }
         emit JobAccepted(jobId, digest);
     }
@@ -239,23 +273,38 @@ contract DispatMarketplace is DispatVerification {
         emit JobExpired(jobId);
     }
 
-    /// @notice A signed command failure is neutral. It earns no payment or positive reputation.
+    /// @notice Reports a failed command with the hash of its signed evidence. The slot stays held: the evidence is
+    /// verifiable only off-chain, so a failure the client does not excuse times out like a missed deadline.
     function reportFailure(bytes32 jobId, bytes32 evidenceHash) external {
         requireOpen(jobId);
-        Round storage round = rounds[jobId];
-        Assignment storage assignment = round.assignments[msg.sender];
+        Assignment storage assignment = rounds[jobId].assignments[msg.sender];
         if (assignment.phase != Phase.Executing || block.timestamp >= assignment.deadline) revert InvalidAssignment();
         if (evidenceHash == EMPTY_HASH) revert InvalidResult();
         assignment.phase = Phase.Failed;
         assignment.commitment = evidenceHash;
-        for (uint256 i; i < round.active.length; ++i) {
-            if (round.active[i] == msg.sender) {
-                round.active[i] = round.active[round.active.length - 1];
-                round.active.pop();
-                break;
-            }
-        }
         emit CommandFailed(jobId, msg.sender, evidenceHash);
+    }
+
+    /// @notice The client verified the reported failure: the miner leaves without payment or penalty.
+    function excuseFailure(bytes32 jobId, address miner) external {
+        Job storage job = requireOpen(jobId);
+        if (job.client != msg.sender) revert Unauthorized();
+        Round storage round = rounds[jobId];
+        if (round.assignments[miner].phase != Phase.Failed) revert InvalidAssignment();
+        for (uint256 i; i < round.active.length; ++i) {
+            if (round.active[i] != miner) continue;
+            removeActive(round, i);
+            emit FailureExcused(jobId, miner);
+            return;
+        }
+        revert InvalidAssignment();
+    }
+
+    /// @notice A sponsor, the client included, takes its deposit back while no miner holds a confirmed slot.
+    function withdrawFunding(bytes32 jobId) external {
+        requireOpen(jobId);
+        if (rounds[jobId].active.length != 0) revert NotReady();
+        escrow.release(jobId, msg.sender);
     }
 
     /// @dev Financial expiry is independent from the off-chain process and its physical capacity lease.
@@ -282,18 +331,30 @@ contract DispatMarketplace is DispatVerification {
         Round storage round = rounds[jobId];
         address miner = round.active[index];
         Assignment storage assignment = round.assignments[miner];
-        if (assignment.phase == Phase.Executing) {
-            if (block.timestamp < assignment.deadline) revert NotReady();
-        } else if (assignment.phase == Phase.Committed) {
-            if (block.timestamp < job.spec.expiresAt - ACCEPTANCE_SECONDS) revert NotReady();
-        } else {
-            revert InvalidAssignment();
-        }
+        if (block.timestamp < timeoutAt(job, round, assignment)) revert NotReady();
         assignment.phase = Phase.TimedOut;
-        round.active[index] = round.active[round.active.length - 1];
-        round.active.pop();
+        removeActive(round, index);
         reputation.timeout(jobId, job.client, miner);
         emit AssignmentTimedOut(jobId, miner);
+    }
+
+    /// @dev Once admission closes, a committed miner has one disclosure window instead of waiting for the forced one.
+    function timeoutAt(Job storage job, Round storage round, Assignment storage assignment)
+        private
+        view
+        returns (uint64)
+    {
+        if (assignment.phase == Phase.Executing || assignment.phase == Phase.Failed) return assignment.deadline;
+        if (assignment.phase != Phase.Committed) revert InvalidAssignment();
+        uint64 forced = job.spec.expiresAt - ACCEPTANCE_SECONDS;
+        if (!round.closed) return forced;
+        uint64 window = round.closedAt + DISCLOSURE_SECONDS;
+        return window < forced ? window : forced;
+    }
+
+    function removeActive(Round storage round, uint256 index) private {
+        round.active[index] = round.active[round.active.length - 1];
+        round.active.pop();
     }
 
     function requireOpen(bytes32 jobId) private view returns (Job storage job) {

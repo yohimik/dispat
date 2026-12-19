@@ -27,6 +27,7 @@ abstract contract DispatVerification {
         address[] active;
         address[] commitmentOrder;
         bool closed;
+        uint64 closedAt;
         mapping(address => Assignment) assignments;
     }
 
@@ -72,6 +73,7 @@ abstract contract DispatVerification {
         Round storage round = rounds[jobId];
         if (round.closed) return;
         round.closed = true;
+        round.closedAt = uint64(block.timestamp);
         emit AdmissionClosed(jobId);
     }
 

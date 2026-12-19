@@ -75,8 +75,6 @@ contract EscrowTest {
         escrow.open{value: 3 ether}(JOB, GROUP, 100 ether);
         vm.expectRevert(Escrow.InvalidFunding.selector);
         escrow.fund(JOB);
-        vm.expectRevert(Escrow.InvalidFunding.selector);
-        escrow.fund{value: 98 ether}(JOB);
         vm.expectRevert(Escrow.InvalidJob.selector);
         escrow.settle(JOB, winners(1));
         vm.expectRevert(Escrow.InvalidJob.selector);
@@ -91,6 +89,22 @@ contract EscrowTest {
         escrow.refund(JOB);
         vm.expectRevert(Escrow.InvalidJob.selector);
         escrow.settle(JOB, winners(1));
+        assertSolvent();
+    }
+
+    function testTopUpRaceDepositsTheRemainderAndCreditsTheExcess() public {
+        escrow.open(JOB, GROUP, 100 ether);
+        vm.deal(THIRD, 1);
+        vm.prank(THIRD);
+        escrow.fund{value: 1}(JOB);
+        vm.prank(SPONSOR);
+        escrow.fund{value: 10 ether}(JOB);
+        escrow.fund{value: 100 ether}(JOB);
+        require(escrow.isFunded(JOB), "remainder deposited");
+        require(escrow.contributions(JOB, address(this)) == 90 ether - 1, "only the missing amount escrowed");
+        require(escrow.credits(address(this)) == 10 ether + 1, "excess credited to the sender");
+        vm.expectRevert(Escrow.InvalidFunding.selector);
+        escrow.fund{value: 1}(JOB);
         assertSolvent();
     }
 

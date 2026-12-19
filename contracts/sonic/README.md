@@ -266,14 +266,26 @@ off-chain. Treat the public commitments, amounts and timing as observable.
 2. Set the gross reward to zero or at least 32 wei. Sponsors can complete a partial deposit through
    `escrow.fund(jobId)`. Claims require full funding. A reservation lasts at most five minutes and occupies no
    execution slot. The client checks the Git identity and wallet proof before `confirm(jobId, miner)`. This
-   starts the binding deadline. A timely `reportFailure` records a failed command without payment or penalty.
+   starts the binding deadline, at most one day (`MAXIMUM_TIMEOUT_SECONDS`). The absolute expiry is at most seven
+   days ahead (`MAXIMUM_LIFETIME_SECONDS`), so a value in milliseconds is refused. A timely `reportFailure`
+   records the hash of the miner's signed failure evidence and keeps its slot. The client verifies the evidence
+   off-chain and calls `excuseFailure(jobId, miner)`: the miner leaves without payment or penalty. A failure
+   the client does not excuse times out at the assignment deadline and costs the same two points as a missed
+   deadline. While no miner holds a confirmed slot, any sponsor, the client included, can take its deposit
+   back with `withdrawFunding(jobId)`; confirmation requires the pool to be fully funded again. A contribution
+   larger than the missing amount deposits the remainder and credits the excess to the sender.
 3. Each miner sends `commitResult` with the value returned by `computeCommitment(jobId, miner, digest, salt)`.
    Use a fresh private salt. Supported policies require one of one, two of two, two of three or three of three
    matches. A third miner can resolve a disagreement before disclosure. The client can `seal` once all active
    miners have committed and the minimum count is met. Disclosure also opens at the maximum commitment count
-   or two minutes before expiry. The first disclosure closes admission.
-4. Miners `reveal` before the final minute. The client calls `accept` with the matching digest after all
-   disclosures or the disclosure deadline. The escrow credits 35% of the gross reward to the immutable treasury
+   or two minutes before expiry. The first disclosure closes admission. `isDisclosable(jobId)` tells a miner
+   that it can reveal; it does not need to wait for the client.
+4. Miners `reveal` before the final minute. Once admission has closed, each committed miner has one minute
+   (`DISCLOSURE_SECONDS`) to disclose; after that it can be timed out. The client calls `accept` with the
+   matching digest when `isAcceptable(jobId, digest)` is true: a quorum has disclosed it and every other
+   active miner has disclosed or reached its deadline. A silent miner therefore delays a matching quorum by
+   at most that minute, and only the silent miner is penalized. A disclosed result that the quorum outvotes
+   costs its miner two points. The escrow credits 35% of the gross reward to the immutable treasury
    and splits the remaining 65% among matches. One miner receives the entire pool, two receive 55% and 45%,
    and three receive 40%, 35% and 25%. The first match receives integer rounding residue. Commission fractions
    carry across partitions of the same client, run and task. Ranking uses transaction inclusion order for valid
@@ -285,10 +297,21 @@ off-chain. Treat the public commitments, amounts and timing as observable.
 
 Both reputation scores start at zero. Accepted paid or unpaid work earns one point per logical task, limited
 to five points per counterparty per UTC day. One peer caps the score at 20, two to four at 50 and five or more
-at 100. A missed confirmed deadline costs two points, floored at zero. Expiry with a revealed quorum penalizes
+at 100. A missed confirmed deadline, an unexcused failure report, a commitment not disclosed in its window, and
+an outvoted disclosure each cost two points, floored at zero. Expiry with a revealed quorum penalizes
 the client for withholding acceptance. Expiry alone cannot prove a process has stopped. Reconcile physical
 execution separately before reusing its capacity. Different wallets do not prove independent ownership, and
 a matching quorum does not prove that the underlying command was safe.
+
+Trust model. The client alone confirms miners and accepts results, and it can read each miner's encrypted
+result before it pays: payment of a disclosed quorum is still its decision, and expiry refunds the pool in full
+with no commission. A sponsor of someone else's job trusts that client completely: the client may confirm its
+own second wallet and accept its result. Sponsors can leave only while no miner holds a confirmed slot. The
+reputation score records history, not stake: zero-reward jobs score, so a score costs gas, not value. The
+marketplace has no pause, upgrade or owner; commission and treasury are immutable, so a fix means a new
+deployment with a fresh reputation history. Check the treasury address before funding: an address that cannot
+call `escrow.withdraw` keeps its commission credit for ever. For `DispatRewards`, check `rewards.execution()`
+and its `orchestrator()` before funding.
 
 ### Go client and local verification
 
