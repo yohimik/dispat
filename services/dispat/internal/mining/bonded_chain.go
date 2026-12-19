@@ -22,18 +22,25 @@ const (
 	// Values: the challenge bond, the appeal bond, what the run budget has left, the wallet balance.
 	challengeReserveFormat = "a challenge bonds %s and keeps %s for an appeal of a ruling that upholds the paid digest: rewards.maximumPerRun has %s left for this run and the wallet holds %s"
 	invalidOfferError      = "announced bonded offer does not hash to the job's recipe"
-	// A pool check asks for this many seat-equivalents outside the parties, none above a tenth of them.
+	// A pool check asks for this many dependable seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
 	// Values: the reserve, the bonded jobs it covers, the wallet balance.
 	appealReserveFormat = "a bonded miner keeps an appeal bond per open bonded job in its wallet, %s for %d jobs with this one; it holds %s"
 	// Below this many tickets no override offers or accepts a bonded job.
-	hardPoolTickets = 32
-	// At least 4/5 of the bond outside the parties must be usable as tickets.
-	usableShareNumerator   = 4
-	usableShareDenominator = 5
-	maximumWalletShare     = 10
-	// Values: seat-equivalents, the largest wallet's, the seat lock, voted and seated seats of past juries.
-	shallowPoolFormat = "the juror pool holds %d seat-equivalents outside the job's parties, the largest wallet %d, at a %s seat lock, and past juries voted %d of %d seats: a bonded job needs 64 holding 4/5 of the bond, none above a tenth and 9/10 of seats voting (allowShallowPool takes the risk down to 32)"
+	hardPoolTickets    = 32
+	maximumWalletShare = 10
+	// Bond that is not dependable (it arrived shortly before the job or left since, and may return only to claim
+	// a seat) may be at most a quarter of the dependable tickets: a hostile share of the seated pool then stays
+	// at or below 1/5, under the 0.34 break-even of a false challenge at 70 % honest turnout.
+	positionedShareDenominator = 4
+	// dependableBondAge is how old bond must be at a job's creation to count as dependable. Three days exceed the
+	// longest challenge window (72 h), so no bond placed after a job was disclosed is dependable for a job created
+	// within its window; with the 21-day unbonding, bond positioned for one job is held at least 24 days. Longer
+	// ages slow new jurors; three days keep a new juror dependable well inside one unbonding period.
+	dependableBondAge = 72 * time.Hour
+	// Values: dependable tickets, the aged block, the other tickets, the largest wallet, the seat lock, voted and
+	// seated seats of past juries.
+	shallowPoolFormat = "the juror pool for this job holds %d dependable seat-equivalents outside its parties (bonded since block %d, at its creation and now) and %d more that are not, the largest wallet %d, at a %s seat lock; past juries had %d of %d seated seats reveal a vote (seats, not tickets claimed): a bonded job needs 64 dependable, the rest at most a quarter of them, no wallet above a tenth and 9/10 of seats voting (allowShallowPool lowers only the 64, to 32)"
 	// Past juries must have voted at least this share of their seats.
 	turnoutNumerator   = 9
 	turnoutDenominator = 10
@@ -215,23 +222,33 @@ func (market *marketplace) ForgetBonded(id string) error {
 	return market.client.ForgetBonded(common.HexToHash(id))
 }
 
-// PoolReport is the juror pool measured for one reward, in tickets (bond / seat lock per wallet, the unit seats
-// follow) outside the job's parties.
+// PoolReport is the juror pool that would judge a job, measured for one reward in tickets (bond / seat lock per
+// wallet, the unit seats follow) outside the job's parties, at the job's creation block: every round of its case
+// seats from bond as it stood before that block.
 type PoolReport struct {
 	SeatLockWei *big.Int
-	// Tickets counts every wallet's whole seat locks; Reachable is the bond outside the parties over one seat lock.
-	Tickets, Reachable, Largest uint64
-	Wallets                     int
-	// Seats and Voted sum the latest seated jury rounds.
+	// FrozenBlock is the job's creation block, or the next block for a job not yet created; AgedBlock is the last
+	// block at least dependableBondAge older.
+	FrozenBlock, AgedBlock uint64
+	// Tickets counts dependable bond only: bonded at AgedBlock and at FrozenBlock and still bonded now. Other counts
+	// the rest of the frozen snapshot: bond that arrived shortly before the job or has left since, and may return
+	// to claim. Largest is the largest wallet's snapshot.
+	Tickets, Other, Largest uint64
+	Wallets                 int
+	// Seats and Voted sum the latest seated jury rounds: seats that revealed a vote among seats seated. Tickets that
+	// won and were never claimed are not recorded on chain.
 	Seats, Voted int
 }
 
-// IsDeep reports a pool that can seat a fair jury: at least minimumPoolTickets, at least 80 % of the bond outside
-// the parties usable as tickets (bond below a seat lock cannot sit), no wallet above a tenth, and 9/10 of past
-// seats voting.
+// IsDeep reports a pool that can seat a fair jury: at least minimumPoolTickets dependable tickets, the rest of
+// the snapshot no more than a quarter of them, no wallet above a tenth of them, and 9/10 of past seats voting.
 func (p PoolReport) IsDeep() bool {
-	isUsable := p.Tickets*usableShareDenominator >= p.Reachable*usableShareNumerator
-	return p.Tickets >= minimumPoolTickets && isUsable && p.Largest*maximumWalletShare <= p.Tickets && p.IsTurnedOut()
+	return p.Tickets >= minimumPoolTickets && p.isFair()
+}
+
+// isFair holds the conditions no override relaxes: concentration, positioned bond and turnout.
+func (p PoolReport) isFair() bool {
+	return p.Largest*maximumWalletShare <= p.Tickets && p.Other*positionedShareDenominator <= p.Tickets && p.IsTurnedOut()
 }
 
 // IsTurnedOut reports past juries voting 9/10 of their seats, or no jury having sat yet.
@@ -239,47 +256,62 @@ func (p PoolReport) IsTurnedOut() bool {
 	return p.Seats == 0 || p.Voted*turnoutDenominator >= p.Seats*turnoutNumerator
 }
 
-// Check refuses a pool that is not deep; allowShallow takes the risk down to hardPoolTickets.
+// Check refuses a pool that is not deep; allowShallow lowers only the ticket count, to hardPoolTickets.
 func (p PoolReport) Check(allowShallow bool) error {
-	if p.IsDeep() {
+	if p.IsDeep() || allowShallow && p.Tickets >= hardPoolTickets && p.isFair() {
 		return nil
 	}
-	err := fmt.Errorf(shallowPoolFormat, p.Tickets, p.Largest, sonic.FormatAmount(p.SeatLockWei), p.Voted, p.Seats)
-	if !allowShallow || p.Tickets < hardPoolTickets {
-		return err
-	}
-	return nil
+	return fmt.Errorf(shallowPoolFormat, p.Tickets, p.AgedBlock, p.Other, p.Largest, sonic.FormatAmount(p.SeatLockWei), p.Voted, p.Seats)
 }
 
 func seatLock(gross *big.Int) *big.Int {
 	return new(big.Int).Mul(new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize)), big.NewInt(jurorLockMultiple))
 }
 
-// pool measures the juror pool for a reward outside the parties.
-func (market *marketplace) pool(ctx context.Context, gross *big.Int, parties ...string) (PoolReport, error) {
-	bonds, err := market.client.JurorPool(ctx)
+// pool measures the juror pool that judges a job created at the given block; zero means a job not yet created.
+func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uint64, parties ...string) (PoolReport, error) {
+	client := market.client
+	bonds, err := client.JurorPool(ctx)
 	if err != nil {
 		return PoolReport{}, err
 	}
-	report := PoolReport{SeatLockWei: seatLock(gross)}
-	bonded := new(big.Int)
-	for wallet, bond := range bonds {
+	head, err := client.Head(ctx)
+	if err != nil {
+		return PoolReport{}, err
+	}
+	report := PoolReport{SeatLockWei: seatLock(gross), FrozenBlock: created}
+	frozenTime := unixNow()
+	if created == 0 || created > head {
+		report.FrozenBlock = head + 1
+	} else if frozenTime, err = client.BlockTime(ctx, created); err != nil {
+		return PoolReport{}, err
+	}
+	if report.AgedBlock, err = client.BlockAt(ctx, frozenTime-min(frozenTime, uint64(dependableBondAge/time.Second)), report.FrozenBlock-1); err != nil {
+		return PoolReport{}, err
+	}
+	for wallet, live := range bonds {
 		if slices.ContainsFunc(parties, func(party string) bool { return strings.EqualFold(party, wallet) }) {
 			continue
 		}
-		bonded.Add(bonded, bond)
-		tickets := new(big.Int).Div(bond, report.SeatLockWei)
-		if !tickets.IsUint64() {
+		snapshot, err := client.BondBefore(ctx, wallet, report.FrozenBlock)
+		if err != nil {
+			return PoolReport{}, err
+		}
+		aged, err := client.BondBefore(ctx, wallet, report.AgedBlock+1)
+		if err != nil {
+			return PoolReport{}, err
+		}
+		dependable := minimum(snapshot, aged, live)
+		all, held := new(big.Int).Div(snapshot, report.SeatLockWei), new(big.Int).Div(dependable, report.SeatLockWei)
+		if !all.IsUint64() || all.Sign() == 0 {
 			continue
 		}
 		report.Wallets++
-		report.Tickets += tickets.Uint64()
-		report.Largest = max(report.Largest, tickets.Uint64())
+		report.Tickets += held.Uint64()
+		report.Other += all.Uint64() - held.Uint64()
+		report.Largest = max(report.Largest, all.Uint64())
 	}
-	if reachable := new(big.Int).Div(bonded, report.SeatLockWei); reachable.IsUint64() {
-		report.Reachable = reachable.Uint64()
-	}
-	turnout, err := market.client.Turnout(ctx)
+	turnout, err := client.Turnout(ctx)
 	if err != nil {
 		return PoolReport{}, err
 	}
@@ -289,10 +321,20 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, parties ...
 	return report, nil
 }
 
+func minimum(values ...*big.Int) *big.Int {
+	least := values[0]
+	for _, value := range values[1:] {
+		if value.Cmp(least) < 0 {
+			least = value
+		}
+	}
+	return least
+}
+
 // checkPool refuses a bonded job whose juror pool cannot seat a fair jury for this reward (PoolReport.IsDeep).
 // allowShallow takes the risk down to hardPoolTickets and says so; below that nothing is offered.
-func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, allowShallow bool, log zerolog.Logger, parties ...string) error {
-	report, err := market.pool(ctx, gross, parties...)
+func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, created uint64, allowShallow bool, log zerolog.Logger, parties ...string) error {
+	report, err := market.pool(ctx, gross, created, parties...)
 	if err != nil {
 		return err
 	}

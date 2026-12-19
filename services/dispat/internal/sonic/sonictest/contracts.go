@@ -242,6 +242,8 @@ func (n *Node) read(c call) ([]any, error) {
 			return []any{jurorFee(n.job(id()))}, nil
 		case "stakeFor":
 			return []any{stakeFor(n.job(id()), c.args[1].(*big.Int).Int64())}, nil
+		case "createdBlock":
+			return []any{n.job(id()).CreatedBlock}, nil
 		case "isParty":
 			return []any{n.isParty(n.job(id()), account(1))}, nil
 		}

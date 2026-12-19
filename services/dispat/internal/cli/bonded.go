@@ -46,7 +46,7 @@ const (
 	caseNext          = "next"
 	minerStakeUsage   = "usage: dispat miner stake deposit <amount> | request-withdraw <amount> | withdraw [recipient] | status [wallet]"
 	minerJurorUsage   = "usage: dispat miner juror bond <amount> | unbond | status [--reward <amount>]"
-	poolUsage         = "usage: dispat %s pool [--reward <amount>]"
+	poolUsage         = "usage: dispat %s pool [jobId] [--reward <amount>]"
 	minerCaseUsage    = "usage: dispat miner case status|challenge|escalate|finalize|expire|draw|claim-seat|seat|rule|appeal|close|resolve|next <jobId>, or vote <jobId> [digest|no-inputs]"
 	projectCaseUsage  = "usage: dispat marketplace case status|challenge|escalate|finalize|expire|draw|seat|rule|appeal|close|resolve|next <jobId>"
 	projectDutyUsage  = "usage: dispat marketplace duty"
@@ -84,7 +84,7 @@ func bondedUsage(command, group string, words []string) (string, bool) {
 		ok := action == jurorBond && rest == 1 || (action == jurorUnbond || action == bondedStatus) && rest == 0
 		return minerJurorUsage, ok
 	case bondedPoolGroup:
-		return fmt.Sprintf(poolUsage, command), len(words) == 0
+		return fmt.Sprintf(poolUsage, command), len(words) <= 1
 	case bondedDutyGroup:
 		return projectDutyUsage, len(words) == 0
 	}
@@ -134,7 +134,7 @@ func runBonded(ctx context.Context, inv sonicInvocation, cfg *config.File, proje
 	case bondedJurorGroup:
 		return runJuror(ctx, desk, words, inv.reward, log)
 	case bondedPoolGroup:
-		return runPool(ctx, desk, command, cfg, project, inv.reward, log)
+		return runPool(ctx, desk, poolRequest{command: command, words: words, reward: inv.reward}, cfg, project, log)
 	}
 	return runCase(ctx, desk, words, log)
 }
@@ -248,20 +248,29 @@ func runJuror(ctx context.Context, desk *mining.Desk, words []string, reward str
 	return nil
 }
 
-func runPool(ctx context.Context, desk *mining.Desk, command string, cfg *config.File, project *public.MarketplaceConfig, reward string, log zerolog.Logger) error {
-	var fallback string
+// poolRequest is a pool command line: for a job created now at a reward, or for a given job.
+type poolRequest struct {
+	command, reward string
+	words           []string
+}
+
+func runPool(ctx context.Context, desk *mining.Desk, request poolRequest, cfg *config.File, project *public.MarketplaceConfig, log zerolog.Logger) error {
+	var fallback, job string
 	allowShallow := false
-	if command == sonicMarketplaceCommand {
+	if request.command == sonicMarketplaceCommand {
 		fallback = project.Rewards.PerTask
 		allowShallow = project.Bonded != nil && project.Bonded.AllowShallowPool
 	} else if cfg.Miner.Economics != nil {
 		allowShallow = cfg.Miner.Economics.AllowShallowJuryPool
 	}
-	gross, err := bondedReward(reward, fallback)
+	if len(request.words) == 1 {
+		job = request.words[0]
+	}
+	gross, err := bondedReward(request.reward, fallback)
 	if err != nil {
 		return err
 	}
-	report, err := desk.Pool(ctx, gross)
+	report, err := desk.Pool(ctx, gross, job)
 	if err != nil {
 		return err
 	}
@@ -273,8 +282,9 @@ func runPool(ctx context.Context, desk *mining.Desk, command string, cfg *config
 	case !report.IsDeep():
 		verdict = "shallow, accepted by allowShallowPool"
 	}
-	log.Info().Str("reward", sonic.FormatAmount(gross)).Str("seatLock", sonic.FormatAmount(report.SeatLockWei)).Uint64("tickets", report.Tickets).
-		Uint64("largestWallet", report.Largest).Int("wallets", report.Wallets).Uint64("reachableTickets", report.Reachable).Int("seatsVoted", report.Voted).
+	log.Info().Str("seatLock", sonic.FormatAmount(report.SeatLockWei)).Uint64("tickets", report.Tickets).Uint64("otherTickets", report.Other).
+		Uint64("frozenBlock", report.FrozenBlock).Uint64("agedBlock", report.AgedBlock).
+		Uint64("largestWallet", report.Largest).Int("wallets", report.Wallets).Int("seatsVoted", report.Voted).
 		Int("seatsSeated", report.Seats).Str("turnout", turnoutMeaning).Str("verdict", verdict).Msg("juror pool")
 	if check == nil && report.Seats == 0 {
 		log.Warn().Msg("no jury has sat yet: the pool's online share is assumed, not measured")

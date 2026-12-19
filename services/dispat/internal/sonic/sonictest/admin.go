@@ -36,7 +36,7 @@ func (n *Node) AddJob(options JobOptions) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.now()
-	n.head++
+	n.advance()
 	job := &Job{Client: options.Client, Status: options.Status, Result: options.Result, Miners: options.Miners, CreatedBlock: n.head, Disagrees: options.Disagrees, Locks: map[common.Address]*big.Int{}}
 	job.Spec = bindings.MarketTypesJobSpec{Reward: (*big.Int)(options.Reward), Matches: uint8(max(2, len(options.Miners))), Bonded: true, StakeMultiple: max(options.StakeMultiple, 9),
 		ChallengeWindow: max(options.ChallengeSeconds, 3600), Timeout: max(options.TimeoutSecond, 60), ExpiresAt: uint64(int64(now) + max(options.ExpiresIn, 3600))}
@@ -82,7 +82,7 @@ func (n *Node) Disclose(id common.Hash, result common.Hash, miners []common.Addr
 func (n *Node) Bond(account common.Address, wei *big.Int) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.head++
+	n.advance()
 	amount(n.vault.bond, account).Add(amount(n.vault.bond, account), wei)
 	bond := new(big.Int).Set(amount(n.vault.bond, account))
 	n.vault.history[account] = append(n.vault.history[account], checkpoint{since: n.head, bond: bond})

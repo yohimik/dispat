@@ -137,6 +137,10 @@ func TestPoolCommandPrintsThePreconditionsAndTheVerdict(t *testing.T) {
 		c.node.Bond(common.BigToAddress(big.NewInt(int64(1000+i))), sonictest.Wei(11))
 	}
 	log, err = c.run("marketplace", "pool", "--reward=10 S")
+	require.ErrorContains(t, err, "holds 0 dependable seat-equivalents")
+	require.Contains(t, log, `"otherTickets":80`, "bond younger than three days is not dependable")
+	c.node.Rewind(4 * 86400)
+	log, err = c.run("marketplace", "pool", "--reward=10 S")
 	require.NoError(t, err)
 	require.Contains(t, log, `"tickets":80`)
 	require.Contains(t, log, `"largestWallet":2`)
@@ -144,18 +148,18 @@ func TestPoolCommandPrintsThePreconditionsAndTheVerdict(t *testing.T) {
 	require.Contains(t, log, `"verdict":"deep"`, "80 tickets, none above a tenth")
 	require.Contains(t, log, "no jury has sat yet")
 	log, err = c.run("marketplace", "pool", "--reward=20 S")
-	require.ErrorContains(t, err, "the juror pool holds 40 seat-equivalents outside the job's parties, the largest wallet 1, at a 11 S seat lock")
+	require.ErrorContains(t, err, "the juror pool for this job holds 40 dependable seat-equivalents")
 	require.Contains(t, log, `"verdict":"refused"`)
 	c.cfg.Execution.Decentralized.Bonded = &public.BondedConfig{AllowShallowPool: true}
 	log, err = c.run("marketplace", "pool", "--reward=20 S")
 	require.NoError(t, err)
 	require.Contains(t, log, `"verdict":"shallow, accepted by allowShallowPool"`)
 	_, err = c.run("marketplace", "pool", "--reward=30 S")
-	require.ErrorContains(t, err, "holds 0 seat-equivalents", "below 32 no override accepts")
+	require.ErrorContains(t, err, "holds 0 dependable seat-equivalents", "below 32 no override accepts")
 	c.node.Bond(common.BigToAddress(big.NewInt(999)), sonictest.Wei(110))
 	log, err = c.run("miner", "pool", "--reward=10 S")
-	require.ErrorContains(t, err, "the largest wallet 20")
-	require.Contains(t, log, `"tickets":100`)
+	require.ErrorContains(t, err, "and 20 more that are not, the largest wallet 20")
+	require.Contains(t, log, `"tickets":80`)
 	require.Empty(t, c.node.Methods(), "the pool check reads only")
 }
 

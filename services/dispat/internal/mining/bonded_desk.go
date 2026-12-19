@@ -177,9 +177,21 @@ func (d *Desk) Unbond(ctx context.Context) (string, error) {
 	return d.SetJurorBond(ctx, new(big.Int))
 }
 
-// Pool measures the juror pool for a reward, outside the parties named.
-func (d *Desk) Pool(ctx context.Context, gross *big.Int, parties ...string) (PoolReport, error) {
-	return d.market.pool(ctx, gross, parties...)
+// Pool measures the juror pool for a reward: for a job created now, or with a job ID for that job, outside its
+// client and miners.
+func (d *Desk) Pool(ctx context.Context, gross *big.Int, id string) (PoolReport, error) {
+	if id == "" {
+		return d.market.pool(ctx, gross, 0)
+	}
+	r, err := d.Case(ctx, id)
+	if err != nil {
+		return PoolReport{}, err
+	}
+	created, err := d.market.client.CreatedBlock(ctx, r.hash())
+	if err != nil {
+		return PoolReport{}, err
+	}
+	return d.market.pool(ctx, r.Job.RewardWei, created, r.Job.Client)
 }
 
 // JurorCase is one open case and the seats this wallet holds in its current round.

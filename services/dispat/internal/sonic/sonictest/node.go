@@ -52,6 +52,8 @@ type Node struct {
 	mu       sync.Mutex
 	contract map[common.Address]*abi.ABI
 	head     uint64
+	// times holds every block's timestamp.
+	times    map[uint64]uint64
 	balances map[common.Address]*big.Int
 	nonces   map[common.Address]uint64
 	logs     []types.Log
@@ -76,7 +78,11 @@ type Sent struct {
 // New starts an empty chain at block 100.
 func New() *Node {
 	n := &Node{contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
-		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, cases: map[common.Hash]*juryCase{}, vault: newVault()}
+		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, cases: map[common.Hash]*juryCase{}, vault: newVault(),
+		times: map[uint64]uint64{}}
+	for block := range n.head + 1 {
+		n.times[block] = n.now() - (n.head - block)
+	}
 	for address, metadata := range map[common.Address]*struct{ ABI string }{
 		MarketAddress: {bindings.MarketplaceMetaData.ABI}, StakeAddress: {bindings.StakeMetaData.ABI}, JuryAddress: {bindings.JuryMetaData.ABI},
 		EscrowAddress: {bindings.EscrowMetaData.ABI}, ReputationAddress: {bindings.ReputationMetaData.ABI},
@@ -124,7 +130,15 @@ func (n *Node) Head() uint64 {
 func (n *Node) Mine(blocks uint64) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.head += blocks
+	for range blocks {
+		n.advance()
+	}
+}
+
+// advance mines one block at the current time.
+func (n *Node) advance() {
+	n.head++
+	n.times[n.head] = n.now()
 }
 
 // Fund credits a wallet's balance.
@@ -181,6 +195,9 @@ func (n *Node) Rewind(seconds uint64) {
 		if *at > seconds {
 			*at -= seconds
 		}
+	}
+	for block, at := range n.times {
+		n.times[block] = at - min(at, seconds)
 	}
 	for _, job := range n.jobs {
 		back(&job.DisclosedAt)
@@ -294,7 +311,7 @@ func (n *Node) apply(c call, isCommitted bool) error {
 		return errors.New("insufficient funds for transfer")
 	}
 	n.balance(c.from).Sub(n.balance(c.from), c.value)
-	n.head++
+	n.advance()
 	commit()
 	n.sent = append(n.sent, Sent{Method: name, From: c.from, Value: c.value})
 	return nil
@@ -357,7 +374,7 @@ func (s *ethService) GetBlockByNumber(tag string, _ bool) (*types.Header, error)
 	if err != nil || number > s.n.head {
 		return nil, err
 	}
-	return &types.Header{Number: new(big.Int).SetUint64(number), Difficulty: big.NewInt(1), Time: s.n.now(), GasLimit: 30000000}, nil
+	return &types.Header{Number: new(big.Int).SetUint64(number), Difficulty: big.NewInt(1), Time: s.n.times[number], GasLimit: 30000000}, nil
 }
 
 func (s *ethService) Call(args callArgs, _ any) (hexutil.Bytes, error) {

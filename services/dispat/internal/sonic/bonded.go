@@ -607,7 +607,7 @@ type jurorPool struct {
 	Bonds map[string]*big.Int
 }
 
-// JurorPool returns every wallet's current juror bond, reading only the JurorBonded events since its last scan.
+// JurorPool returns the current juror bond of every wallet that ever bonded, zero for one that left, reading only the JurorBonded events since its last scan.
 func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 	if err := c.bonded(ctx); err != nil {
 		return nil, err
@@ -639,11 +639,8 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 			if err != nil {
 				return err
 			}
-			if event.Bond.Sign() == 0 {
-				delete(pool.Bonds, event.Account.Hex())
-			} else {
-				pool.Bonds[event.Account.Hex()] = event.Bond
-			}
+			// A wallet that left stays listed with no bond: a job created while it still bonded seats from that bond.
+			pool.Bonds[event.Account.Hex()] = event.Bond
 			return nil
 		})
 		if err != nil {
@@ -655,6 +652,39 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 		}
 	}
 	return pool.Bonds, nil
+}
+
+// CreatedBlock is the block a job was created in: every round of its case counts bonds as they stood before it.
+func (c *Client) CreatedBlock(ctx context.Context, id [32]byte) (uint64, error) {
+	return readContract(ctx, c, c.market, c.jobs.PackCreatedBlock(id), c.jobs.UnpackCreatedBlock)
+}
+
+// BlockTime is a block's timestamp.
+func (c *Client) BlockTime(ctx context.Context, number uint64) (uint64, error) {
+	header, err := c.rpc.HeaderByNumber(ctx, new(big.Int).SetUint64(number))
+	if err != nil {
+		return 0, errors.New(cursorUnavailableError)
+	}
+	return header.Time, nil
+}
+
+// BlockAt is the latest block up to `below` whose timestamp is at most unix, found by bisection; zero when even
+// block zero is later.
+func (c *Client) BlockAt(ctx context.Context, unix, below uint64) (uint64, error) {
+	low, high := uint64(0), below
+	for low < high {
+		middle := low + (high-low+1)/2
+		at, err := c.BlockTime(ctx, middle)
+		if err != nil {
+			return 0, err
+		}
+		if at <= unix {
+			low = middle
+		} else {
+			high = middle - 1
+		}
+	}
+	return low, nil
 }
 
 // Balance is the signer's wallet balance, outside the stake vault.

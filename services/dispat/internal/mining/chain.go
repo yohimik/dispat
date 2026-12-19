@@ -151,7 +151,7 @@ func (market *marketplace) Open(ctx context.Context, work Work) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		if err := market.checkPool(ctx, spec.Reward, market.allowShallowPool, market.log, client); err != nil {
+		if err := market.checkPool(ctx, spec.Reward, 0, market.allowShallowPool, market.log, client); err != nil {
 			return "", err
 		}
 	}
@@ -206,7 +206,11 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 		if err := market.checkStake(ctx, work.JobID); err != nil {
 			return Offer{}, "", err
 		}
-		if err := market.checkPool(ctx, spec.Reward, market.allowShallowPool, market.log, job.Client, miner.Address); err != nil {
+		created, err := market.client.CreatedBlock(ctx, common.HexToHash(work.JobID))
+		if err != nil {
+			return Offer{}, "", err
+		}
+		if err := market.checkPool(ctx, spec.Reward, created, market.allowShallowPool, market.log, job.Client, miner.Address); err != nil {
 			return Offer{}, "", err
 		}
 		if err := market.checkAppealReserve(ctx, spec.Reward); err != nil {
