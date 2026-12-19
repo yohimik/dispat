@@ -305,3 +305,5 @@ If several peers declare the same name and the entry does not, a singular space
 location is ambiguous and the command stops before running a script. Use a package
 subject, or enter the intended space folder and use `--for cwd --in cwd`. A current
 folder always resolves its own space owner, even when the entry has an equal name.
+
+Runtime and unit migration warnings go to standard error so command substitutions can read the script output.

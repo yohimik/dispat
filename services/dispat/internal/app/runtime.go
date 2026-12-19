@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"github.com/rs/zerolog"
 	"io"
 	"os"
 	"strings"
@@ -20,6 +21,7 @@ const (
 )
 
 type runtimeSelection struct {
+	log                     *zerolog.Logger
 	runtime                 *public.Runtime
 	overrides               *public.Runtimes
 	script, stage, override string
@@ -44,6 +46,10 @@ func (r runtimeError) Run(context.Context, string, string, []string, io.Writer, 
 }
 
 func (a *App) selectRunner(s runtimeSelection, host script.Runnerx) script.Runnerx {
+	log := a.log
+	if s.log != nil {
+		log = *s.log
+	}
 	chosen := s.resolve()
 	if s.override != "" && s.override != public.RuntimeOS && s.override != public.RuntimeDocker {
 		return runtimeError{errors.New(runtimeOverrideError)}
@@ -52,26 +58,26 @@ func (a *App) selectRunner(s runtimeSelection, host script.Runnerx) script.Runne
 		chosen = &public.Runtime{Type: public.RuntimeDocker}
 	}
 	if s.override != public.RuntimeOS && chosen != nil && chosen.Type == public.RuntimeDocker {
-		a.log.Debug().Str("script", s.script).Str("stage", s.stage).Msg("selected Docker runtime")
+		log.Debug().Str("script", s.script).Str("stage", s.stage).Msg("selected Docker runtime")
 		root, shell := a.root, a.cfg.Shell
 		if isolated, ok := host.(*script.ShellRunner); ok && isolated.CheckoutRoot != "" {
 			root, shell = isolated.CheckoutRoot, isolated.Shell
 		}
-		return script.NewDockerRuntime(root, *chosen, shell, a.log)
+		return script.NewDockerRuntime(root, *chosen, shell, log)
 	}
 	if os.Getenv(script.DockerImageEnv) != "" {
 		return runtimeError{errors.New(nestedOSRuntimeError)}
 	}
 	if chosen == nil && s.override == "" {
-		a.legacyRuntimeWarning.Do(func() { a.log.Warn().Msg(legacyRuntimeWarning) })
+		a.legacyRuntimeWarning.Do(func() { log.Warn().Msg(legacyRuntimeWarning) })
 	} else {
-		a.osRuntimeWarning.Do(func() { a.log.Warn().Msg(osRuntimeWarning) })
+		a.osRuntimeWarning.Do(func() { log.Warn().Msg(osRuntimeWarning) })
 	}
 	return host
 }
 
-func (a *App) execRunner(subject Location, name, override string) (script.Runnerx, error) {
-	selection := runtimeSelection{runtime: a.cfg.Runtime, overrides: a.cfg.Runtimes, script: name, override: override}
+func (a *App) execRunner(subject Location, name, override string, log *zerolog.Logger) (script.Runnerx, error) {
+	selection := runtimeSelection{log: log, runtime: a.cfg.Runtime, overrides: a.cfg.Runtimes, script: name, override: override}
 	switch subject.kind {
 	case kindPackage:
 		pkg, err := a.discoverPackage(subject.name)

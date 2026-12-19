@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"github.com/rs/zerolog"
 	"io"
 	"os"
 	"path/filepath"
@@ -109,7 +110,9 @@ func (l Location) label() string {
 
 // ExecOptions is one `dispat exec` invocation.
 type ExecOptions struct {
-	Runtime string
+	// RuntimeLog keeps migration warnings out of captured script output.
+	RuntimeLog *zerolog.Logger
+	Runtime    string
 	// Script is the name to look up, not the shell text.
 	Script string
 	// Subject is what the invocation is about: the script's level and the
@@ -252,7 +255,7 @@ func (a *App) Exec(ctx context.Context, opts ExecOptions) (int, error) {
 	}
 	runner := opts.Runner
 	if runner == nil {
-		runner, err = a.execRunner(subject, opts.Script, opts.Runtime)
+		runner, err = a.execRunner(subject, opts.Script, opts.Runtime, opts.RuntimeLog)
 		if err != nil {
 			return 1, err
 		}

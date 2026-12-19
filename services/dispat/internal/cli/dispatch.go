@@ -1105,8 +1105,13 @@ func (r *runner) runConfigured() int {
 	log := sender.Attach(newLogger(cfg.LogLevel, cfg.LogFormat, r.stdout))
 	command := configuredCommand{config: cfg, root: resolvedRoot, path: cfgPath, log: log}
 	r.logConfiguration(command)
+	migrationLog := log
+	if r.inv.cmd == cmdExec {
+		migrationLog = sender.Attach(newLogger(cfg.LogLevel, cfg.LogFormat, r.stderr))
+		r.execOpts.RuntimeLog = &migrationLog
+	}
 	if cfg.HasLegacyLimits {
-		log.Warn().Msg("Unitless execution limits are deprecated. Add time or byte units such as 60s and 4GB.")
+		migrationLog.Warn().Msg("Unitless execution limits are deprecated. Add time or byte units such as 60s and 4GB.")
 	}
 	if standalone {
 		// The escape hatch, said out loud: the fleet this repository belongs to
