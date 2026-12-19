@@ -33,7 +33,8 @@ const (
 	gasPriceWei      = 10
 	latestBlockTag   = "latest"
 	pendingBlockTag  = "pending"
-	revertedFormat   = "execution reverted: %s"
+	revertedFormat   = revertedPrefix + ": %s"
+	revertedPrefix   = "execution reverted"
 	unknownCallError = "fake Sonic node: unexpected contract call"
 )
 
@@ -441,14 +442,21 @@ func (s *ethService) SendRawTransaction(raw hexutil.Bytes) (common.Hash, error) 
 	if err != nil {
 		return common.Hash{}, err
 	}
+	status := types.ReceiptStatusSuccessful
 	if err := s.n.apply(c, true); err != nil {
-		return common.Hash{}, err
+		// A chain mines a transaction whose execution reverts, as one another sender's transaction overtook since
+		// its estimate: its nonce is used and its receipt failed.
+		if !strings.HasPrefix(err.Error(), revertedPrefix) {
+			return common.Hash{}, err
+		}
+		status = types.ReceiptStatusFailed
+		s.n.advance()
 	}
 	s.n.nonces[from]++
 	hash := tx.Hash()
 	s.n.txs[hash] = tx
 	block := new(big.Int).SetUint64(s.n.head)
-	s.n.receipts[hash] = &types.Receipt{TxHash: hash, Status: types.ReceiptStatusSuccessful, BlockNumber: block, BlockHash: crypto.Keccak256Hash(block.Bytes()), Logs: []*types.Log{}, Type: tx.Type()}
+	s.n.receipts[hash] = &types.Receipt{TxHash: hash, Status: status, BlockNumber: block, BlockHash: crypto.Keccak256Hash(block.Bytes()), Logs: []*types.Log{}, Type: tx.Type()}
 	return hash, nil
 }
 

@@ -25,6 +25,8 @@ const (
 	fakeSonicPackage = "services/dispat/internal/sonic/sonictest/fakesonic"
 	// BondedRefusedLDFlag builds dispat as a release that ships bonded mode refused.
 	BondedRefusedLDFlag = "-X github.com/yohimik/dispat/services/dispat/internal/mining.bondedModeOverride=refused"
+	// BondedPacedLDFlag builds dispat whose bonded duty loops pause 200 ms, not 30 s, between passes.
+	BondedPacedLDFlag   = "-X github.com/yohimik/dispat/services/dispat/internal/mining.dutyPaceOverride=200ms"
 	fakeSonicStartLimit = 30 * time.Second
 	fakeSonicCallLimit  = 10 * time.Second
 )

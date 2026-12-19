@@ -1,0 +1,420 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package integration
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
+)
+
+const (
+	bondedE2ESourceURL = "git@project.invalid:team/source.git"
+	bondedE2EResultURL = "git@project.invalid:team/results.git"
+	bondedE2EReport    = "from a bonded miner"
+	// Twelve passive juror wallets of seven 1.1 S seat locks each make a deep pool for a 2 S job.
+	bondedE2EPoolWallets = 12
+	bondedE2EPoolBond    = 77
+	bondedE2EJurorBond   = "7.7 S"
+	// Bond counts as dependable once it is 72 hours old when a job is created.
+	bondedE2EBondAgeSeconds = 73 * 3600
+	bondedE2EWait           = 60 * time.Second
+	bondedE2EPoll           = 100 * time.Millisecond
+	bondedE2EStopLimit      = 10 * time.Second
+	// A failure prints the last lines of each node's log.
+	bondedE2ELogLines = 12
+)
+
+// bondedNode is one dispat process of the bonded network: a miner, a juror or the project.
+type bondedNode struct {
+	repo   *harness.Repo
+	env    []string
+	wallet string
+	proc   *harness.Proc
+	// output is what the node's last background process printed once it ended.
+	output string
+}
+
+// bondedNetwork is a project that runs bonded jobs against one fake chain, with miner and juror daemons of the
+// real binary built with short duty pauses. Every step under test goes through dispat's own commands and loops.
+type bondedNetwork struct {
+	t       *testing.T
+	chain   *harness.FakeSonic
+	bin     string
+	project *bondedNode
+	// dockerEnv routes Git to the bare remotes and puts the fake docker on PATH.
+	dockerEnv          []string
+	source, results    string
+	projectIdentityKey string
+}
+
+type bondedNetworkOptions struct {
+	budget, reward    string
+	matches           int
+	allowShallowPool  bool
+	stakeMultiple     int
+	visibility, image string
+}
+
+func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork {
+	t.Helper()
+	if os.Getuid() <= 0 {
+		t.Skip("requires non-root POSIX Docker client")
+	}
+	repo, env := runtimeDockerFixture(t)
+	script, err := os.ReadFile(repo.Path("bin/docker"))
+	require.NoError(t, err)
+	reported := strings.Replace(string(script), `printf 'from verified miner'`, `printf '%s' "${REPORT_TEXT:-`+bondedE2EReport+`}"`, 1)
+	require.NoError(t, os.WriteFile(repo.Path("bin/docker"), []byte(reported), 0o755))
+	n := &bondedNetwork{t: t, chain: harness.StartFakeSonic(t), bin: harness.BuildVariant(t, harness.BondedPacedLDFlag)}
+	n.source, n.results = repo.AddBareRemote(), t.TempDir()
+	repo.Git("init", "-q", "--bare", n.results)
+	n.dockerEnv = append(env, "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=2",
+		"GIT_CONFIG_KEY_0=url.file://"+n.source+".insteadOf", "GIT_CONFIG_VALUE_0="+bondedE2ESourceURL,
+		"GIT_CONFIG_KEY_1=url.file://"+n.results+".insteadOf", "GIT_CONFIG_VALUE_1="+bondedE2EResultURL)
+	public, seed := minerIdentity(t)
+	n.projectIdentityKey = public
+	n.project = n.node(repo, "PROJECT_SIGNER", "PROJECT_SEED="+seed)
+	n.writeProject(options)
+	repo.Commit("feat(api,app): introduce packages")
+	repo.Git("push", "origin", "HEAD:refs/heads/main")
+	repo.Git("remote", "set-url", "origin", bondedE2ESourceURL)
+	n.deepPool()
+	return n
+}
+
+// node funds a new wallet on the chain and gives the repository the environment that signs with it.
+func (n *bondedNetwork) node(repo *harness.Repo, signerEnv string, extra ...string) *bondedNode {
+	key := bondedKey(n.t)
+	node := &bondedNode{repo: repo}
+	n.chain.Call(&node.wallet, "fake_wallet", key, sonicWei(1000))
+	home := n.t.TempDir()
+	require.NoError(n.t, os.Chmod(home, 0o700))
+	node.env = append(append(append([]string{}, n.dockerEnv...), extra...), "SONIC_RPC="+n.chain.URL, signerEnv+"="+key, "HOME="+home, "XDG_CONFIG_HOME="+home)
+	return node
+}
+
+func (n *bondedNetwork) writeProject(options bondedNetworkOptions) {
+	defaults := bondedNetworkOptions{budget: "20 S", reward: "2 S", matches: 2, stakeMultiple: 9, visibility: "public", image: "alpine@sha256:" + strings.Repeat("a", 64)}
+	if options.budget == "" {
+		options.budget = defaults.budget
+	}
+	if options.reward == "" {
+		options.reward = defaults.reward
+	}
+	if options.matches == 0 {
+		options.matches = defaults.matches
+	}
+	if options.stakeMultiple == 0 {
+		options.stakeMultiple = defaults.stakeMultiple
+	}
+	if options.visibility == "" {
+		options.visibility = defaults.visibility
+	}
+	if options.image == "" {
+		options.image = defaults.image
+	}
+	n.project.repo.WriteConfig(fmt.Sprintf(`{"logFormat":"json",
+ "execution":{"timeouts":{"admission":"25s","task":"2m"},"decentralized":{
+ "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"%s","openMarket":true,
+ "bonded":{"challengeProbability":"1","stakeMultiple":%d,"allowShallowPool":%t},
+ "verification":{"requiredMatches":%d,"maximumMiners":%d},
+ "resultRepository":"%s","resultVisibility":"public",
+ "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"PROJECT_SIGNER","marketplace":"%s"},
+ "rewards":{"perTask":"%s","maximumPerRun":"%s","maximumGasPerRun":"1 S"}}},
+ "runtime":{"type":"docker","image":"%s"},
+ "scripts":{"report":"write-report"},
+ "runOutputs":{"Report":["coverage"]},
+ "mining":{"scripts":{"report":{"placement":"miner"}}},
+ "spaces":{"libs":{"path":"packages"}}}`, options.visibility, options.stakeMultiple, options.allowShallowPool, options.matches, options.matches,
+		bondedE2EResultURL, bondedChainID, bondedMarketAddress, options.reward, options.budget, options.image))
+}
+
+// deepPool bonds the passive juror wallets and ages every bond past the dependable age.
+func (n *bondedNetwork) deepPool() {
+	for i := range bondedE2EPoolWallets {
+		n.chain.Call(nil, "fake_bond", fmt.Sprintf("0x%040x", 0xb100+i), sonicTenths(bondedE2EPoolBond))
+	}
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+}
+
+// minerConfig is a miner of the project's public jobs; a juror lists its own empty repository so it never mines.
+func (n *bondedNetwork) minerConfig(name, url string, isJuror bool) string {
+	return fmt.Sprintf(`{"logFormat":"json","miner":{"name":"%s","identityKeyEnv":"MINER_SEED","payoutWallet":"0x2222222222222222222222222222222222222222",
+ "concurrency":1,"maxTryDuration":"5m","juror":%t,
+ "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"MINER_SIGNER","marketplace":"%s"},
+ "economics":{"maximumGasPerAttempt":"0.05 S"},
+ "repositories":{"allowPublic":true,"include":[{"url":"%s","resultRepository":"%s","projectKey":"%s"}]}}}`,
+		name, isJuror, bondedChainID, bondedMarketAddress, url, bondedE2EResultURL, n.projectIdentityKey)
+}
+
+// addMiner stakes a new miner wallet through dispat miner stake deposit; start serves it.
+func (n *bondedNetwork) addMiner(name string, extra ...string) *bondedNode {
+	repo := harness.New(n.t)
+	repo.WorkFrom()
+	_, seed := minerIdentity(n.t)
+	node := n.node(repo, "MINER_SIGNER", append([]string{"MINER_SEED=" + seed}, extra...)...)
+	repo.WriteConfig(n.minerConfig(name, bondedE2ESourceURL, false))
+	n.ok(node, "miner", "stake", "deposit", "60 S")
+	return node
+}
+
+// addJuror bonds a juror wallet through dispat miner stake deposit and juror bond, before the bonds are aged.
+func (n *bondedNetwork) addJuror(name string, extra ...string) *bondedNode {
+	repo := harness.New(n.t)
+	repo.WorkFrom()
+	own := n.t.TempDir()
+	repo.Git("init", "-q", "--bare", own)
+	_, seed := minerIdentity(n.t)
+	url := "git@juror.invalid:" + name + "/idle.git"
+	node := n.node(repo, "MINER_SIGNER", append([]string{"MINER_SEED=" + seed, "GIT_CONFIG_COUNT=3",
+		"GIT_CONFIG_KEY_2=url.file://" + own + ".insteadOf", "GIT_CONFIG_VALUE_2=" + url}, extra...)...)
+	repo.WriteConfig(n.minerConfig(name, url, true))
+	n.ok(node, "miner", "stake", "deposit", "20 S")
+	n.ok(node, "miner", "juror", "bond", bondedE2EJurorBond)
+	return node
+}
+
+func (n *bondedNetwork) run(node *bondedNode, args ...string) (int, string) {
+	result := node.repo.CommandBinEnv(n.bin, node.env, args...)
+	return result.Code, result.Stdout + result.Stderr
+}
+
+func (n *bondedNetwork) ok(node *bondedNode, args ...string) string {
+	n.t.Helper()
+	code, output := n.run(node, args...)
+	require.Equal(n.t, 0, code, "%v: %s", args, output)
+	return output
+}
+
+// start runs a dispat daemon or a long command of the node in the background; the test's end interrupts it.
+func (n *bondedNetwork) start(node *bondedNode, args ...string) {
+	node.proc, node.output = node.repo.StartCommandBinEnv(n.bin, node.env, args...), ""
+	n.t.Cleanup(func() {
+		if node.proc != nil {
+			n.stop(node)
+		}
+	})
+}
+
+// stop interrupts the node's background process and returns its result.
+func (n *bondedNetwork) stop(node *bondedNode) harness.RunResult {
+	node.proc.Signal(os.Interrupt)
+	return n.wait(node)
+}
+
+// wait lets the node's background process end by itself and returns its result.
+func (n *bondedNetwork) wait(node *bondedNode) harness.RunResult {
+	result := node.proc.WaitFor(bondedE2EWait)
+	node.proc, node.output = nil, result.Stdout+result.Stderr
+	return result
+}
+
+func (n *bondedNetwork) logs(nodes ...*bondedNode) string {
+	var all strings.Builder
+	for _, node := range nodes {
+		output := node.output
+		if node.proc != nil {
+			stdout, stderr := node.proc.CapturedOutput()
+			output = stdout + stderr
+		}
+		lines := strings.Split(strings.TrimSpace(output), "\n")
+		lines = lines[max(0, len(lines)-bondedE2ELogLines):]
+		fmt.Fprintf(&all, "--- %s\n%s\n", node.wallet, strings.Join(lines, "\n"))
+	}
+	return all.String()
+}
+
+// eventually waits for the chain to reach a state, printing the nodes' logs when it does not.
+func (n *bondedNetwork) eventually(what string, condition func() bool, nodes ...*bondedNode) {
+	n.t.Helper()
+	started := time.Now()
+	defer func() { n.t.Logf("%s after %s", what, time.Since(started).Round(time.Millisecond)) }()
+	deadline := time.Now().Add(bondedE2EWait)
+	for !condition() {
+		if time.Now().After(deadline) {
+			n.t.Fatalf("%s did not happen:\n%s", what, n.logs(append(nodes, n.project)...))
+		}
+		time.Sleep(bondedE2EPoll)
+	}
+}
+
+// job is the only job on the chain, once a client opened one.
+func (n *bondedNetwork) job() string {
+	var ids []string
+	n.chain.Call(&ids, "fake_jobs")
+	if len(ids) != 1 {
+		return ""
+	}
+	return ids[0]
+}
+
+func (n *bondedNetwork) status(job string) int {
+	var state struct{ Status int }
+	n.chain.Call(&state, "fake_job", job)
+	return state.Status
+}
+
+func (n *bondedNetwork) hasStatus(status int) func() bool {
+	return func() bool {
+		job := n.job()
+		return job != "" && n.status(job) == status
+	}
+}
+
+func (n *bondedNetwork) funds(wallet string) bondedFunds {
+	var funds bondedFunds
+	n.chain.Call(&funds, "fake_stake", wallet)
+	return funds
+}
+
+// deliveries are the miners' outcome refs in the result repository: the client can read nothing else.
+func (n *bondedNetwork) deliveries() int {
+	return strings.Count(n.project.repo.Git("ls-remote", n.results), "/outcome/")
+}
+
+func (n *bondedNetwork) count(method string) int {
+	count := 0
+	for _, applied := range n.chain.Methods() {
+		if applied == method {
+			count++
+		}
+	}
+	return count
+}
+
+func TestBondedRunDeliversOnlyAfterTheChallengeWindowIsFinalized(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	n.start(first, "miner")
+	n.start(second, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("both miners disclose", n.hasStatus(bondedStatusChallengeable), first, second)
+	job := n.job()
+	time.Sleep(time.Second)
+	require.Zero(t, n.deliveries(), "no miner delivers before the payout is final")
+	require.NoFileExists(t, n.project.repo.Path("coverage/api.out"))
+	require.Zero(t, n.count("market.finalize"))
+	n.chain.Call(nil, "fake_rewind", bondedClaimSeconds)
+	result := n.wait(n.project)
+	require.Equal(t, 0, result.Code, "%s%s\n%s", result.Stdout, result.Stderr, n.logs(first, second))
+	require.Equal(t, bondedStatusAccepted, n.status(job))
+	require.Equal(t, 1, n.count("market.finalize"))
+	data, err := os.ReadFile(n.project.repo.Path("coverage/api.out"))
+	require.NoError(t, err)
+	require.Equal(t, bondedE2EReport, string(data))
+	for _, miner := range []*bondedNode{first, second} {
+		require.NotEqual(t, "0x0", n.funds(miner.wallet).EscrowCredits, "each miner is paid its share")
+		require.Equal(t, "0x0", n.funds(miner.wallet).Locked, "and its stake is unlocked")
+	}
+}
+
+const (
+	bondedE2EBadReport = "REPORT_TEXT=not what the task writes"
+	bondedPhaseSeeding = 1
+	bondedPhaseVoting  = 3
+	bondedPhaseRuled   = 4
+	bondedAppealSeats  = 11
+	bondedFirstSeats   = 5
+	bondedE2EMinePause = 300 * time.Millisecond
+)
+
+type bondedCase struct {
+	Phase, Round                     int
+	VotingSeconds                    int64
+	IsUpheld, IsSettled, HasMajority bool
+}
+
+func (n *bondedNetwork) caseOf(job string) bondedCase {
+	var current bondedCase
+	n.chain.Call(&current, "fake_case", job)
+	return current
+}
+
+func (n *bondedNetwork) inPhase(job string, round, phase int) func() bool {
+	return func() bool {
+		current := n.caseOf(job)
+		return current.Round == round && current.Phase == phase
+	}
+}
+
+// mining keeps blocks coming while a duty loop waits for a seed block, as a live chain does.
+func (n *bondedNetwork) mining(condition func() bool) func() bool {
+	last := time.Now()
+	return func() bool {
+		if time.Since(last) > bondedE2EMinePause {
+			n.chain.Call(nil, "fake_mine", 1)
+			last = time.Now()
+		}
+		return condition()
+	}
+}
+
+func (n *bondedNetwork) methodCount(method string, count int) func() bool {
+	return func() bool { return n.count(method) >= count }
+}
+
+// juryRound waits for the daemons to seed the round and claim its seats, then has them vote through the
+// commit and reveal windows until the round is ruled or ends; seats is how many seats the daemons fill and voters
+// how many juror wallets hold them, each voting once.
+func (n *bondedNetwork) juryRound(job string, round, seats, voters int, nodes ...*bondedNode) {
+	n.t.Helper()
+	claimed := n.count("jury.claimSeat")
+	n.eventually(fmt.Sprintf("round %d seeds", round), n.mining(func() bool { return n.caseOf(job).Phase > bondedPhaseSeeding }), nodes...)
+	if seats > 0 {
+		n.eventually(fmt.Sprintf("round %d seats claimed", round), n.methodCount("jury.claimSeat", claimed+seats), nodes...)
+	}
+	committed := n.count("jury.commitVote")
+	n.chain.Call(nil, "fake_rewind", bondedClaimSeconds)
+	if seats == 0 {
+		n.eventually(fmt.Sprintf("round %d ends unseated", round), func() bool { return n.caseOf(job).Phase != bondedPhaseClaiming }, nodes...)
+		return
+	}
+	n.eventually(fmt.Sprintf("round %d votes committed", round), n.methodCount("jury.commitVote", committed+voters), nodes...)
+	revealed := n.count("jury.revealVote")
+	n.chain.Call(nil, "fake_rewind", n.caseOf(job).VotingSeconds+1)
+	n.eventually(fmt.Sprintf("round %d votes revealed", round), n.methodCount("jury.revealVote", revealed+voters), nodes...)
+	n.chain.Call(nil, "fake_rewind", bondedRevealSeconds)
+	n.eventually(fmt.Sprintf("round %d ruled", round), func() bool {
+		current := n.caseOf(job)
+		return current.Round > round || current.Phase >= bondedPhaseRuled
+	}, nodes...)
+}
+
+func TestBondedRunChallengeConvictsWrongMinersThroughTheDaemons(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha", bondedE2EBadReport), n.addMiner("beta", bondedE2EBadReport)
+	juror := n.addJuror("juror-a")
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	for _, node := range []*bondedNode{first, second, juror} {
+		n.start(node, "miner")
+	}
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	daemons := []*bondedNode{first, second, juror}
+	n.eventually("the client's sample challenges the paid digest", n.hasStatus(bondedStatusDisputed), daemons...)
+	job := n.job()
+	result := n.wait(n.project)
+	require.Equal(t, 1, result.Code, "a challenged payout fails the task: %s", n.logs(daemons...))
+	n.start(n.project, "marketplace", "duty")
+	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
+	require.False(t, n.caseOf(job).IsUpheld, "the juror's re-execution convicts the paid digest")
+	n.eventually("the convicted miners appeal from their reserve", func() bool { return n.caseOf(job).Round == 1 }, daemons...)
+	n.juryRound(job, 1, 0, 0, daemons...)
+	n.chain.Call(nil, "fake_rewind", bondedAppealSeconds)
+	n.eventually("the case resolves", func() bool { return n.status(job) == bondedStatusCancelled }, daemons...)
+	require.Zero(t, n.deliveries(), "a convicted digest is never delivered")
+	require.NoFileExists(t, n.project.repo.Path("coverage/api.out"))
+	for _, miner := range []*bondedNode{first, second} {
+		funds := n.funds(miner.wallet)
+		require.Equal(t, "0x0", funds.Locked, "the convicted lock is slashed, not held")
+		require.Equal(t, "0x0", funds.EscrowCredits, "and no share is paid")
+	}
+	n.eventually("the client's duty refunds the escrow", func() bool { return n.funds(n.project.wallet).EscrowCredits == sonicWei(2) }, daemons...)
+	require.Equal(t, sonicTenths(5), n.funds(n.project.wallet).Credits, "and the jury repays the challenge bond")
+}

@@ -457,7 +457,7 @@ func (r *round) finalPoll() time.Duration {
 	if r.finalPollInterval != 0 {
 		return r.finalPollInterval
 	}
-	return bondedPollInterval
+	return paced(bondedPollInterval)
 }
 
 // awaitFinal finalizes an unchallenged bonded payout once its window has passed; anyone may, so a miner can be

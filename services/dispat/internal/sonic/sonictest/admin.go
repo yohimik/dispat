@@ -198,6 +198,19 @@ func (s *adminService) Stake(account common.Address) StakeOf { return s.n.Stake(
 
 func (s *adminService) Job(id common.Hash) Job { return s.n.Job(id) }
 
+// Jobs lists the IDs of the jobs on the chain, so a test can follow a job a real client opened.
+func (n *Node) Jobs() []common.Hash {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	ids := make([]common.Hash, 0, len(n.jobs))
+	for id := range n.jobs {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func (s *adminService) Jobs() []common.Hash { return s.n.Jobs() }
+
 func (s *adminService) Case(id common.Hash) bindings.DispatJuryCase {
 	current, _ := s.n.Case(id)
 	return current
