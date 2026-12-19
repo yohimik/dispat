@@ -1,0 +1,290 @@
+package integration
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
+)
+
+func runtimeDockerFixture(t *testing.T) (*harness.Repo, []string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("uses a POSIX Docker fixture")
+	}
+	r := harness.New(t)
+	r.WorkFrom()
+	r.SeedPackage("packages", "api")
+	r.SeedPackage("packages", "app")
+	r.WriteFile("bin/docker", `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$CALLS"
+case "$1" in
+ version) exit "${DAEMON_EXIT:-0}" ;;
+ run) echo "container ran"; exit "${TASK_EXIT:-0}" ;;
+ buildx)
+   case "$2" in
+    imagetools) echo "$DIGEST" ;;
+    create|build|rm) exit 0 ;;
+    *) exit 83 ;;
+   esac
+   ;;
+ *) exit 81 ;;
+esac
+`)
+	require.NoError(t, os.Chmod(r.Path("bin/docker"), 0o755))
+	return r, []string{
+		"PATH=" + r.Path("bin") + string(filepath.ListSeparator) + os.Getenv("PATH"),
+		"CALLS=" + r.Path("calls"),
+		"DIGEST=sha256:" + strings.Repeat("a", 64),
+	}
+}
+
+func readDockerCalls(t *testing.T, r *harness.Repo) string {
+	t.Helper()
+	data, err := os.ReadFile(r.Path("calls"))
+	require.NoError(t, err)
+	return string(data)
+}
+
+func TestRunDockerRuntimeOverridesAndPlacement(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	const project = `{
+  "runtime":{"type":"docker","image":"node:24"},
+  "scripts":{"verify":"echo ran-on-host > host"},
+  "spaces":{"libs":{"path":"packages"}}
+ }`
+	r.WriteConfig(project)
+	r.WriteFile("packages/app/dispat.yaml", "runtime: {type: os}\n")
+	r.Commit("feat(api,app): introduce packages")
+	result := r.CommandEnv(env, "run", "verify", "--since", "all")
+	require.Equal(t, 0, result.Code, result.Stderr)
+	calls := readDockerCalls(t, r)
+	require.Contains(t, calls, "--workdir "+r.Path("packages/api"))
+	require.Contains(t, calls, "node@sha256:"+strings.Repeat("a", 64))
+	require.NotContains(t, calls, "--workdir "+r.Path("packages/app"))
+	require.NoFileExists(t, r.Path("packages/api/host"))
+	require.FileExists(t, r.Path("packages/app/host"))
+	local := r.CommandEnv(env, "run", "verify", "--since", "all", "--runtime", "os")
+	require.Equal(t, 0, local.Code, local.Stderr)
+	require.FileExists(t, r.Path("packages/api/host"))
+	require.Equal(t, calls, readDockerCalls(t, r))
+	forced := r.CommandEnv(env, "run", "verify", "--since", "all", "--package", "api", "--runtime", "docker")
+	require.Equal(t, 0, forced.Code, forced.Stderr)
+	require.Equal(t, 2, strings.Count(readDockerCalls(t, r), "--workdir "+r.Path("packages/api")))
+	require.Equal(t, 2, r.CommandEnv(env, "run", "verify", "--runtime", "unknown").Code)
+	require.Equal(t, 2, r.CommandEnv(env, "release", "--runtime", "docker").Code)
+	original, err := os.ReadFile(r.Path("dispat.json"))
+	require.NoError(t, err)
+	require.Equal(t, project, string(original))
+}
+
+func TestExecDockerRuntimeSubjectAndOverrides(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	digest := "sha256:" + strings.Repeat("b", 64)
+	r.WriteConfig(fmt.Sprintf(`{
+  "runtime":{"type":"os"},
+  "scripts":{"verify":"echo ran-on-host"},
+  "spaces":{"libs":{"path":"packages"}},
+  "packages":{"api":{"runtime":{"image":"my-app:3@%s"}}}
+ }`, digest))
+	args := []string{"exec", "verify", "--for", "pkg:api", "--script-from", "root", "--in", "pkg:app"}
+	task := r.CommandEnv(env, args...)
+	require.Equal(t, 0, task.Code, task.Stderr)
+	require.Contains(t, task.Stdout, "container ran")
+	calls := readDockerCalls(t, r)
+	require.Contains(t, calls, "--workdir "+r.Path("packages/app"))
+	require.Contains(t, calls, "my-app@"+digest)
+	require.NotContains(t, calls, "imagetools")
+	host := r.CommandEnv(env, append(args, "--runtime", "os")...)
+	require.Equal(t, 0, host.Code, host.Stderr)
+	require.Contains(t, host.Stdout, "ran-on-host")
+	require.Equal(t, calls, readDockerCalls(t, r))
+	failed := r.CommandEnv(append(env, "TASK_EXIT=17"), append(args, "--runtime", "docker")...)
+	require.Equal(t, 17, failed.Code, failed.Stderr)
+	noDocker := r.CommandEnv(append(env, "DAEMON_EXIT=9"), args...)
+	require.Equal(t, 1, noDocker.Code)
+	require.Contains(t, noDocker.Stdout+noDocker.Stderr, "Docker is unavailable")
+}
+
+func TestExecDockerRuntimeRejectsInvalidConfiguration(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	for _, setting := range []string{
+		`{"type":"os","image":"node"}`,
+		`{"type":"os","build":{"image":"node"}}`,
+		`{"type":"docker"}`,
+		`{"type":"docker","image":"node","build":{"image":"buildkit"}}`,
+		`{"type":"docker","image":"node@sha256:bad"}`,
+		`{"type":"unknown"}`,
+		`{"type":"docker","image":"node","sha":"bad"}`,
+		`{"type":"docker","build":{"image":"buildkit","output":{"type":"local"}}}`,
+	} {
+		r.WriteConfig(`{"runtime":` + setting + `,"scripts":{"verify":"touch forbidden"}}`)
+		result := r.CommandEnv(env, "exec", "verify")
+		require.NotZero(t, result.Code, setting)
+		require.Contains(t, result.Stderr, "runtime")
+		require.NoFileExists(t, r.Path("forbidden"))
+		require.NoFileExists(t, r.Path("calls"))
+	}
+}
+
+func TestExecDockerNestedRuntimeAndBuildx(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	r.WriteConfig(`{
+  "runtime":{"image":"node:24"},
+  "spaces":{"libs":{"path":"packages"}},
+  "runtimes":{"scripts":{
+   "different":{"image":"node:25"},
+   "compile":{"build":{
+    "image":"moby/buildkit:stable",
+    "dockerfile":"Dockerfile.test",
+    "context":".",
+    "target":"output",
+    "output":{"type":"local","destination":"artifacts"}
+   }}
+  }},
+  "scripts":{
+   "same":"echo reused-runtime",
+   "different":"echo should-not-run",
+   "compile":"dispat:build"
+  }
+ }`)
+	r.WriteFile("Dockerfile.test", "FROM scratch AS output\n")
+	active := append(env, "DISPAT_INTERNAL_RUNTIME_IMAGE=node:24@sha256:"+strings.Repeat("a", 64))
+	same := r.CommandEnv(active, "exec", "same")
+	require.Equal(t, 0, same.Code, same.Stderr)
+	require.Contains(t, same.Stdout, "reused-runtime")
+	mismatch := r.CommandEnv(active, "exec", "different")
+	require.NotZero(t, mismatch.Code)
+	require.NotContains(t, mismatch.Stdout, "should-not-run")
+	blocked := r.CommandEnv(active, "exec", "same", "--runtime", "os")
+	require.NotZero(t, blocked.Code)
+	require.NoFileExists(t, r.Path("calls"))
+	r.WriteFile("bin/dispat:build", "#!/bin/sh\ntouch unexpected-host-build\n")
+	require.NoError(t, os.Chmod(r.Path("bin/dispat:build"), 0o755))
+	hostBuild := r.CommandEnv(env, "exec", "compile", "--runtime", "os")
+	require.NotZero(t, hostBuild.Code)
+	require.NotZero(t, r.CommandEnv(env, "exec", "compile", "--runtime", "os", "--", "--target").Code)
+	require.NoFileExists(t, r.Path("unexpected-host-build"))
+	require.Contains(t, hostBuild.Stderr+hostBuild.Stdout, "dispat:build")
+	compile := r.CommandEnv(env, "exec", "compile")
+	require.Equal(t, 0, compile.Code, compile.Stderr)
+	calls := readDockerCalls(t, r)
+	require.Contains(t, calls, "buildx create --driver docker-container --driver-opt image=moby/buildkit@sha256:")
+	require.Contains(t, calls, "buildx build --builder dispat-")
+	require.Contains(t, calls, "--target output --output type=local,dest="+r.Path("artifacts"))
+	require.Contains(t, calls, "buildx rm --force dispat-")
+	require.NotContains(t, calls, "docker.sock")
+}
+
+func TestRunDockerSignedSweepPinsOnceBeforeDispatch(t *testing.T) {
+	fixture, env := runtimeDockerFixture(t)
+	rig := newExecutionSweepRig(t, "exit 73", executionSweepPinnedToWorkers, func(cfg *models.File) {
+		cfg.Execution.Workers = cfg.Execution.Workers[:1]
+		cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 15, Task: 45}
+		cfg.Runtime = &models.Runtime{Type: models.RuntimeOS}
+		cfg.Runtimes = &models.Runtimes{Scripts: map[string]models.Runtime{"tests": {Type: models.RuntimeDocker, Image: "node:24"}}}
+	})
+	peerEnv := append(executionNodeHomeEnv(t, t.TempDir()), env...)
+	peerEnv = append(peerEnv, "CALLS="+fixture.Path("peer-calls"), "DIGEST=sha256:"+strings.Repeat("b", 64))
+	peer := rig.startWorker(executionWorkerConfig(rig.mailbox), 90, peerEnv...)
+	defer func() {
+		stopped := peer.stop(t)
+		if t.Failed() {
+			t.Log(stopped.Stdout, stopped.Stderr)
+		}
+	}()
+	res := rig.sweep(append(executionNodeHomeEnv(t, t.TempDir()), env...), "--runtime", "docker")
+	require.Equal(t, 0, res.Code, "%s\n%s", res.Stdout, res.Stderr)
+	first := readDockerCalls(t, fixture)
+	require.Equal(t, 1, strings.Count(first, "imagetools inspect"))
+	require.NotContains(t, first, "--workdir")
+	data, err := os.ReadFile(fixture.Path("peer-calls"))
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "imagetools")
+	require.Equal(t, len(executionSweepPackages), strings.Count(string(data), "node@sha256:"+strings.Repeat("a", 64)))
+}
+
+func TestRunDockerSignedReleaseKeepsHooksAndBuildxDistinct(t *testing.T) {
+	fixture, env := runtimeDockerFixture(t)
+	rig := newExecutionRig(t, executionSweepPinnedToWorkers, func(cfg *models.File) {
+		cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 30, Task: 45}
+		cfg.Runtime = &models.Runtime{Type: models.RuntimeOS}
+		cfg.Runtimes = &models.Runtimes{Stages: map[string]models.Runtime{
+			"beforeBuild": {Type: models.RuntimeDocker, Image: "node:24"},
+			"build":       {Type: models.RuntimeDocker, Build: &models.RuntimeBuild{Image: "moby/buildkit:stable", Target: "check", Context: ".", Args: map[string]string{"SCOPE": "core"}}},
+			"postBuild":   {Type: models.RuntimeDocker, Image: "node:24"},
+		}}
+		cfg.Scripts["setup"] = models.Script{"exit 71"}
+		cfg.Scripts["build"] = models.Script{models.BuildCommand}
+		cfg.Scripts["finish"] = models.Script{"exit 72"}
+		cfg.Spaces["libs"].Flow.BeforeBuild = []string{"setup"}
+		cfg.Spaces["libs"].Flow.PostBuild = []string{"finish"}
+	})
+	peerEnv := append(executionNodeHomeEnv(t, t.TempDir()), env...)
+	peerEnv = append(peerEnv, "CALLS="+fixture.Path("peer-calls"), "DIGEST=sha256:"+strings.Repeat("b", 64))
+	peer := rig.startWorker(executionWorkerConfig(rig.mailbox), 90, peerEnv...)
+	defer func() {
+		stopped := peer.stop(t)
+		if t.Failed() {
+			t.Log(stopped.Stdout, stopped.Stderr)
+		}
+	}()
+	res := rig.release(env...)
+	require.Equal(t, 0, res.Code, "%s\n%s", res.Stdout, res.Stderr)
+	first := readDockerCalls(t, fixture)
+	require.Equal(t, 2, strings.Count(first, "imagetools inspect"))
+	require.NotContains(t, first, "--workdir")
+	data, err := os.ReadFile(fixture.Path("peer-calls"))
+	require.NoError(t, err)
+	require.NotContains(t, string(data), "imagetools")
+	require.Equal(t, 2, strings.Count(string(data), "node@sha256:"+strings.Repeat("a", 64)))
+	require.Contains(t, string(data), "image=moby/buildkit@sha256:"+strings.Repeat("a", 64))
+	require.Contains(t, string(data), "--target check --build-arg SCOPE=core")
+}
+
+func TestStatusRuntimePreviewIsReadOnly(t *testing.T) {
+	r, env := runtimeDockerFixture(t)
+	const project = `{
+  "runtime":{"image":"node:24"},
+  "runtimes":{"scripts":{"lint":{"type":"os"},"verify":{"type":"os"}},"stages":{"build":{"build":{
+    "image":"moby/buildkit:stable@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "args":{"SECRET":"private-value"},"secrets":{"id":"WALLET_ENV"}
+  }}}},
+  "spaces":{"libs":{"path":"packages"}},
+  "scripts":{"verify":"touch forbidden"}
+ }`
+	r.WriteConfig(project)
+	r.Commit("feat(api,app): introduce packages")
+	result := r.CommandEnv(env, "status", "--package", "api", "--log-format", "json")
+	require.Equal(t, 0, result.Code, result.Stderr)
+	output := result.Stdout + result.Stderr
+	var previews []string
+	for _, line := range strings.Split(output, "\n") {
+		if strings.Contains(line, "configured runtime") {
+			previews = append(previews, line)
+		}
+	}
+	require.Len(t, previews, 3, output)
+	for _, line := range previews {
+		require.Contains(t, line, `"package":"api"`)
+	}
+	require.Contains(t, previews[0], `"image":"node:24"`)
+	require.Contains(t, previews[0], `"pinned":false`)
+	require.Contains(t, previews[1], `"stage":"build"`)
+	require.Contains(t, previews[1], `"buildx":true`)
+	require.Contains(t, previews[1], `"pinned":true`)
+	require.Contains(t, previews[2], `"scripts":["lint","verify"]`)
+	require.Contains(t, previews[2], `"runtime":"os"`)
+	require.NotContains(t, output, "private-value")
+	require.NotContains(t, output, "WALLET_ENV")
+	require.NoFileExists(t, r.Path("calls"))
+	require.NoFileExists(t, r.Path("forbidden"))
+	require.Empty(t, r.Git("status", "--porcelain"))
+}
