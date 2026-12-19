@@ -15,6 +15,7 @@ autoVersion:
   enabled: true
   manifests: root
   syncLock: [npm-lock]
+
 scripts:
   npm-lock: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
   build:
@@ -34,6 +35,7 @@ scripts:
   format:
     - npm ci --ignore-scripts --no-audit --no-fund
     - npm run format
+
 # This package releases source records; deployment belongs to its caller.
 flow:
   build: build

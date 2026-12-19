@@ -108,14 +108,17 @@ scripts:
   # stop the publication; github runs after the tag and keeps the default.
   changelog: dispat changelog --ignore-errors=false
   commit: dispat commit --tag --push
+
   # The format sweep the lint job runs, as a build like every other gate.
   gofmt-check: dispat:build
+
   # The shell sweep beside it: every script this repository runs outside a Go
   # program, checked by shellcheck in a stage of its own. The stage is
   # self-contained (alpine, shellcheck, python3) rather than a layer on the Go
   # image, because nothing it checks needs a toolchain and a lint gate should
   # not wait on one.
   shellcheck: dispat:build
+
   # What the override ladder actually resolves to, asserted rather than
   # assumed. A script named by a release stage is looked up from one package,
   # so a name that moved a level would surface at release time rather than
@@ -200,6 +203,7 @@ scripts:
     group dispat-debian cli
     group dispat-alpine cli
     group dispat-dind cli
+
   # The TinyGo spike, as a build like every other gate. Its targets never
   # abort: the logs are what it produces, so the export lands them in
   # coverage/tinygo-spike/ whatever they say, and the verdict is read from the
@@ -215,6 +219,7 @@ scripts:
   # See the header of Dockerfile.tinygo for what the spike found and what the
   # fork changes; the answer is still read from the logs.
   tinygo-spike: dispat:build
+
   # The gcloud+terraform image the deployment stages `docker run`: the one
   # image a release materialises (see infra/tools.Dockerfile for why those
   # stages cannot be build targets). Layer-cached, so the second caller in a
@@ -228,6 +233,7 @@ scripts:
       --file "$ROOT/infra/tools.Dockerfile" \
       $(sh "$ROOT/scripts/buildx-cache.sh" release-tools) \
       "$ROOT/infra"
+
   # The release workflow's own stages, as dispat scripts rather than workflow
   # bash, so the release logic lives here and the workflow stays plumbing.
   # Only a `--since all` suite run leaves the complete profile set the badge
@@ -252,6 +258,7 @@ scripts:
     mkdir -p coverage
     dispat exec collect-fragment
   test-fragment-merge: dispat:build
+
   # Publish the coverage badge: force-push coverage/coverage.json to an orphan
   # badges branch, a single commit with no history, the same mechanism
   # deploy-docs uses for the site. README reads the file through the shields.io
@@ -271,6 +278,7 @@ scripts:
     git commit -qm "chore: update coverage badge"
     git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" badges
     echo "pushed the coverage badge to the badges branch"
+
 versionGroups:
   ccme:
     versioning: fixedMajorMinor
@@ -288,6 +296,7 @@ versionGroups:
       semver: fixedMajorMinor
       counter: independent
       channels: independent
+
 # A space's existence and its path live here; everything else it says about
 # itself lives in <space>/dispat.yaml.
 spaces:
@@ -299,12 +308,14 @@ spaces:
     path: services
   docker:
     path: docker
+
 # These baselines apply until each package has its first tag. The npm CLI
 # has no published baseline; its first release explicitly selects 1.10.0.
 initials:
   ccme-spec: 1.0.0
   agent-guide: 0.0.0
   cli: 0.0.0
+
 # Standalone paths are registered here; their behavior lives in each folder's
 # dispat.yaml.
 packages:
@@ -322,6 +333,7 @@ packages:
     path: tests/experiments
   infra:
     path: infra
+
 concurrency: [0, 1]
 # No worker link is written here, so every run, the release's test lanes
 # included, executes on the machine it was started on. What is written here is
@@ -343,6 +355,7 @@ runOutputs:
   test:integration: [coverage]
   test:race: [coverage]
   test:checks: [coverage]
+
 # What every record says beside the notes themselves, stated once for each
 # destination because the two are separate policies rather than one with two
 # outputs. The changelog file borrows this block's github coordinates for its
@@ -367,11 +380,13 @@ changelog:
   commitRefs:
     placement: suffix
     link: auto
+
 commit:
   enabled: true
   push: true
   name: github-actions[bot]
   email: github-actions[bot]@users.noreply.github.com
+
 github:
   enabled: true
   allPackages: true

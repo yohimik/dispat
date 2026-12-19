@@ -153,6 +153,7 @@ scripts:
     echo "REPORT_BENCHMARKS=$(tr '\n' ' ' < data/benchmarked.txt)" >> "$DISPAT_OUTPUT"
     echo "REPORT_COMMIT=$commit" >> "$DISPAT_OUTPUT"
     echo "measured $(wc -l < data/benchmarked.txt) modules into data/report.json"
+
   # The release experiments, against the image this run has just published.
   #
   # A stage rather than a workflow job, for the same reason the report is one:
@@ -183,6 +184,7 @@ scripts:
     } >> "$DISPAT_OUTPUT"
     echo "recorded $cells cells against yohimik/dispat-alpine:$EXPERIMENTS_DISPAT_VERSION"
     exit "$rc"
+
   # The build experiments: the workload in env above, built by every tool and
   # mode on this runner, against the same published image as the release
   # experiments. The cells land beside the release experiments' records,
@@ -204,6 +206,7 @@ scripts:
     echo "REPORT_BUILD_EXPERIMENTS=$cells" >> "$DISPAT_OUTPUT"
     echo "recorded $(printf '%s' "$cells" | wc -w | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD build cells"
     exit "$rc"
+
   # The release announcement, posted by this package because every link in it
   # leads into the site: the announce stage runs after deploy-docs, so the
   # pages a post points at are live before anybody reads the post, and a site
@@ -275,6 +278,7 @@ scripts:
       echo "announce: the card did not render, so Instagram gets nothing" >&2; failed=1
     fi
     exit "$failed"
+
   # The site, and the version snapshot that goes in it, from one build.
   #
   # `docs` and `dispat` share the major and minor of the `cli` version
@@ -357,6 +361,7 @@ flow:
   build: build
   publish: deploy-docs
   announce: announce
+
 # The docs release points at the site deployed by this package.
 github:
   footer:
