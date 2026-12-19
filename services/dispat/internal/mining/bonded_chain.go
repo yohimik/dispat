@@ -22,9 +22,16 @@ const (
 	invalidOfferError = "announced bonded offer does not hash to the job's recipe"
 	// A pool check asks for this many seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
-	maximumWalletShare = 10
+	// Values: the appeal bond, the wallet balance.
+	appealReserveFormat = "a bonded miner keeps the appeal bond of %s in its wallet to answer a false conviction; it holds %s"
+	// Below this many tickets no override offers or accepts a bonded job.
+	hardPoolTickets = 32
+	// At least 4/5 of the bond outside the parties must be usable as tickets.
+	usableShareNumerator   = 4
+	usableShareDenominator = 5
+	maximumWalletShare     = 10
 	// Values: seat-equivalents, the largest wallet's, the seat lock.
-	shallowPoolFormat = "the juror pool holds %d seat-equivalents outside the job's parties, the largest wallet %d, at a %s seat lock: a bonded job needs 64 and none above a tenth (allowShallowPool takes the risk)"
+	shallowPoolFormat = "the juror pool holds %d seat-equivalents outside the job's parties, the largest wallet %d, at a %s seat lock: a bonded job needs 64 holding 4/5 of the bond and none above a tenth (allowShallowPool takes the risk down to 32)"
 )
 
 // announcedOffer decodes an announced offer and accepts it only when it hashes to the job's recipe.
@@ -173,10 +180,11 @@ func (market *marketplace) ForgetBonded(id string) error {
 	return market.client.ForgetBonded(common.HexToHash(id))
 }
 
-// checkPool refuses a bonded job whose juror pool cannot seat a fair jury for this reward: at least
-// minimumPoolTickets seat-equivalents (bond / seat lock, the measure tickets follow) outside the job's parties and
-// no wallet above a tenth of them. Below that an unseated jury leaves the paid digest in force and a small cartel
-// holds a large share of seats. allowShallow takes the risk and says so.
+// checkPool refuses a bonded job whose juror pool cannot seat a fair jury for this reward, measured in tickets
+// (bond / seat lock per wallet, the unit seats follow) outside the job's parties: at least minimumPoolTickets, at
+// least 80 % of all bond outside the parties usable as tickets (bond below a seat lock cannot sit), and no wallet
+// above a tenth. allowShallow takes the risk down to hardPoolTickets and says so; below that nothing is offered.
+// Participation in past cases is not measured yet: the check warns that it assumes it.
 func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, allowShallow bool, log zerolog.Logger, parties ...string) error {
 	bonds, err := market.client.JurorPool(ctx)
 	if err != nil {
@@ -184,10 +192,12 @@ func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, allowS
 	}
 	lock := new(big.Int).Mul(new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize)), big.NewInt(jurorLockMultiple))
 	var total, largest uint64
+	bonded := new(big.Int)
 	for wallet, bond := range bonds {
 		if slices.ContainsFunc(parties, func(party string) bool { return strings.EqualFold(party, wallet) }) {
 			continue
 		}
+		bonded.Add(bonded, bond)
 		tickets := new(big.Int).Div(bond, lock)
 		if !tickets.IsUint64() {
 			continue
@@ -195,13 +205,30 @@ func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, allowS
 		total += tickets.Uint64()
 		largest = max(largest, tickets.Uint64())
 	}
-	if total >= minimumPoolTickets && largest*maximumWalletShare <= total {
+	reachable := new(big.Int).Div(bonded, lock)
+	isUsable := new(big.Int).Mul(new(big.Int).SetUint64(total), big.NewInt(usableShareDenominator)).Cmp(new(big.Int).Mul(reachable, big.NewInt(usableShareNumerator))) >= 0
+	if total >= minimumPoolTickets && isUsable && largest*maximumWalletShare <= total {
+		log.Debug().Uint64("tickets", total).Msg("juror pool deep enough; its online share in past cases is assumed, not measured")
 		return nil
 	}
 	err = fmt.Errorf(shallowPoolFormat, total, largest, sonic.FormatAmount(lock))
-	if !allowShallow {
+	if !allowShallow || total < hardPoolTickets {
 		return err
 	}
-	log.Warn().Err(err).Msg("offering a bonded job to a shallow juror pool: an unseated jury leaves the paid digest in force")
+	log.Warn().Err(err).Msg("bonded job on a shallow juror pool: an unseated jury upholds the paid digest and a small cartel holds many seats")
+	return nil
+}
+
+// checkAppealReserve refuses a bonded job unless the miner's wallet holds the appeal bond (11 juror fees), so it can
+// appeal a false conviction within the day the appeal window lasts.
+func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.Int) error {
+	balance, err := market.client.Balance(ctx)
+	if err != nil {
+		return err
+	}
+	reserve := new(big.Int).Mul(new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize)), big.NewInt(appealSize))
+	if balance.Cmp(reserve) < 0 {
+		return fmt.Errorf(appealReserveFormat, sonic.FormatAmount(reserve), sonic.FormatAmount(balance))
+	}
 	return nil
 }

@@ -209,6 +209,9 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 		if err := market.checkPool(ctx, spec.Reward, market.allowShallowPool, market.log, job.Client, miner.Address); err != nil {
 			return Offer{}, "", err
 		}
+		if err := market.checkAppealReserve(ctx, spec.Reward); err != nil {
+			return Offer{}, "", err
+		}
 	}
 	terms := work.Terms
 	terms.ClientScore = int(client.ClientScore)

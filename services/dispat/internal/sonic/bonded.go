@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"slices"
 
 	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
@@ -323,28 +324,47 @@ func TicketKey(seed, id [32]byte, round uint8, juror common.Address, ticket uint
 	return crypto.Keccak256Hash(seed[:], id[:], word[:], common.LeftPadBytes(juror.Bytes(), 32), common.LeftPadBytes(new(big.Int).SetUint64(ticket).Bytes(), 32))
 }
 
-// WinningTickets lists the signer's tickets of a seeded round whose keys are under its threshold.
-func (c *Client) WinningTickets(ctx context.Context, id [32]byte, round uint8, seatLockWei *big.Int) ([]uint64, error) {
+// BestTickets lists the signer's tickets of a seeded round with the lowest keys, at most `seats` of them: only those
+// can sit. Tickets come from the bond before the job was created, never more than the signer still bonds.
+func (c *Client) BestTickets(ctx context.Context, id [32]byte, round uint8, seatLockWei *big.Int, seats int) ([]uint64, error) {
+	current, err := c.Case(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	r, err := c.JuryRound(ctx, id, round)
 	if err != nil {
 		return nil, err
 	}
+	status, err := c.StakeStatus(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	bond, err := c.BondBefore(ctx, "", current.CreatedBlock)
+	if err != nil || seatLockWei == nil || seatLockWei.Sign() <= 0 {
+		return nil, err
+	}
+	if status.JurorBondWei.Cmp(bond) < 0 {
+		bond = status.JurorBondWei
+	}
+	count := new(big.Int).Div(bond, seatLockWei)
 	sender, err := c.wallet("")
 	if err != nil {
 		return nil, err
 	}
-	bond, err := c.BondBefore(ctx, "", r.OpenBlock)
-	if err != nil || seatLockWei == nil || seatLockWei.Sign() <= 0 {
-		return nil, err
+	type keyed struct {
+		ticket uint64
+		key    *big.Int
 	}
-	count := new(big.Int).Div(bond, seatLockWei)
-	var winning []uint64
+	var best []keyed
 	for ticket := uint64(0); count.IsUint64() && ticket < count.Uint64() && ticket < maximumTicketScan; ticket++ {
-		if TicketKey(r.Seed, id, round, sender, ticket).Big().Cmp(r.Threshold) < 0 {
-			winning = append(winning, ticket)
-		}
+		best = append(best, keyed{ticket, TicketKey(r.Seed, id, round, sender, ticket).Big()})
 	}
-	return winning, nil
+	slices.SortFunc(best, func(a, b keyed) int { return a.key.Cmp(b.key) })
+	tickets := make([]uint64, 0, min(seats, len(best)))
+	for _, entry := range best[:min(seats, len(best))] {
+		tickets = append(tickets, entry.ticket)
+	}
+	return tickets, nil
 }
 
 func (c *Client) ClaimSeat(ctx context.Context, id [32]byte, ticket uint64) (string, error) {
@@ -360,18 +380,6 @@ func (c *Client) SeatJury(ctx context.Context, id [32]byte) (string, error) {
 		return "", err
 	}
 	return c.juryCall(ctx, c.court.PackSeatJury(id))
-}
-
-// ReportAbsence charges a juror that left a winning ticket unclaimed.
-func (c *Client) ReportAbsence(ctx context.Context, id [32]byte, round uint8, juror string, ticket uint64) (string, error) {
-	address, err := parseAddress(juror)
-	if err != nil {
-		return "", err
-	}
-	if err = c.bonded(ctx); err != nil {
-		return "", err
-	}
-	return c.juryCall(ctx, c.court.PackReportAbsence(id, round, address, new(big.Int).SetUint64(ticket)))
 }
 
 // CommitVote journals a fresh salt for the round, or reuses the journaled one, before signing the commitment.
@@ -624,4 +632,13 @@ func (c *Client) JurorPool(ctx context.Context) (map[string]*big.Int, error) {
 		}
 	}
 	return pool.Bonds, nil
+}
+
+// Balance is the signer's wallet balance, outside the stake vault.
+func (c *Client) Balance(ctx context.Context) (*big.Int, error) {
+	sender, err := c.wallet("")
+	if err != nil {
+		return nil, err
+	}
+	return c.rpc.BalanceAt(ctx, sender, nil)
 }

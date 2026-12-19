@@ -40,7 +40,6 @@ func TestStakeStatusAndBondedCallsSignTheRightContracts(t *testing.T) {
 		{func() (string, error) { return c.SetJurorBond(ctx, big.NewInt(0)) }, stakeAddress, 0},
 		{func() (string, error) { return c.ClaimSeat(ctx, jobHash, 3) }, juryAddress, 0},
 		{func() (string, error) { return c.SeatJury(ctx, jobHash) }, juryAddress, 0},
-		{func() (string, error) { return c.ReportAbsence(ctx, jobHash, 0, marketAddress.Hex(), 1) }, juryAddress, 0},
 		{func() (string, error) { return c.Challenge(ctx, jobHash) }, marketAddress, 500},
 		{func() (string, error) { return c.Appeal(ctx, jobHash) }, juryAddress, 1100},
 		{func() (string, error) { return c.Escalate(ctx, jobHash) }, marketAddress, 0},
@@ -66,11 +65,13 @@ func TestStakeStatusAndBondedCallsSignTheRightContracts(t *testing.T) {
 	bond, err := c.BondBefore(ctx, "", 9)
 	require.NoError(t, err)
 	require.Equal(t, big.NewInt(3000), bond)
-	winning, err := c.WinningTickets(ctx, jobHash, 0, big.NewInt(1000))
+	best, err := c.BestTickets(ctx, jobHash, 0, big.NewInt(3), 2)
 	require.NoError(t, err)
-	require.LessOrEqual(t, len(winning), 3, "one ticket per seat lock of the bond before the round opened")
-	_, err = c.ReportAbsence(ctx, jobHash, 0, "not an address", 1)
-	require.Error(t, err)
+	require.Len(t, best, 2, "the lowest keys, at most one per seat")
+	all, err := c.BestTickets(ctx, jobHash, 0, big.NewInt(3), 5)
+	require.NoError(t, err)
+	require.Len(t, all, 3, "one ticket per seat lock of the smaller of the frozen and the current bond (9 / 3)")
+	require.Equal(t, best, all[:2])
 	current, err := c.Case(ctx, jobHash)
 	require.NoError(t, err)
 	require.Equal(t, uint8(CaseVoting), current.Phase)

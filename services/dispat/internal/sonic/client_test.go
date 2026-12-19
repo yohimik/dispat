@@ -192,7 +192,7 @@ func (n *sonicNode) call(input string) string {
 		value = true
 	case "getRound":
 		if len(method.Inputs) == 2 {
-			value = JuryRound{Seed: [32]byte{7}, Threshold: new(big.Int).Lsh(big.NewInt(1), 255), Tickets: big.NewInt(8), OpenBlock: 9}
+			value = JuryRound{Seed: [32]byte{7}}
 			break
 		}
 		output, err := method.Outputs.Pack([]common.Address{marketAddress}, []common.Address{}, true)
@@ -219,7 +219,7 @@ func (n *sonicNode) call(input string) string {
 	case "voteCommitment":
 		value = common.HexToHash("0xc0")
 	case "getCase":
-		value = Case{Phase: uint8(CaseVoting), Fee: big.NewInt(100), PartyBond: big.NewInt(0)}
+		value = Case{Phase: uint8(CaseVoting), Fee: big.NewInt(100), CreatedBlock: 9}
 	case "bondBefore":
 		value = big.NewInt(3000)
 	case "getSeats":

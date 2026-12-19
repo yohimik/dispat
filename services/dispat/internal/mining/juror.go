@@ -28,7 +28,9 @@ const (
 	// A juror whose re-execution keeps failing votes NO_INPUTS this long before its commit window closes.
 	jurorCommitMargin = 10 * time.Minute
 	// DispatJury.JUROR_LOCK_MULTIPLE: a seat locks this many fees.
-	jurorLockMultiple      = 11
+	jurorLockMultiple = 11
+	// DispatJury.APPEAL_SIZE: the first round has jurySize seats.
+	appealSize             = 11
 	missingInputsError     = "no announced offer for this bonded job hashes to its recipe"
 	invalidReexecutionWork = "bonded offer has no valid project, source, directory or platform"
 )
@@ -139,6 +141,7 @@ type duty struct {
 	cases, announced map[[32]byte]bool
 	// revealed and claimed hold round + 1 once that round's vote was revealed or its tickets claimed.
 	revealed, claimed map[[32]byte]uint8
+	appealed          map[[32]byte]bool
 }
 
 func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, log zerolog.Logger) error {
@@ -150,7 +153,7 @@ func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacit
 		return err
 	}
 	defer chain.Close()
-	d := duty{market: chain.(*marketplace), limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{}, announced: map[[32]byte]bool{}, revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}}
+	d := duty{market: chain.(*marketplace), limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{}, announced: map[[32]byte]bool{}, revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}}
 	if d.isJuror {
 		log.Info().Msg("serving jury duty for bonded jobs")
 	}
@@ -201,6 +204,9 @@ func (d *duty) sweep(ctx context.Context) {
 			continue
 		}
 		hash := common.HexToHash(id)
+		if job.Status == jobStatusDisputed && record.Delivery != nil {
+			d.appealConviction(ctx, hash, job, record.Delivery.Hash, log)
+		}
 		if job.Status == jobStatusDisputed && !d.announced[hash] {
 			if err := d.market.AnnounceInputs(ctx, id, record.Location); err != nil {
 				log.Warn().Err(err).Msg("bonded job inputs not announced to its jury")
@@ -211,6 +217,25 @@ func (d *duty) sweep(ctx context.Context) {
 		}
 		d.advance(ctx, id, log)
 	}
+}
+
+// appealConviction appeals a first-round conviction of the digest this miner committed after its own double run
+// agreed: without the honest side's appeal a third of the jury's tickets would make a false challenge pay.
+func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job, committed [32]byte, log zerolog.Logger) {
+	current, err := d.market.client.Case(ctx, id)
+	if err != nil || d.appealed[id] {
+		return
+	}
+	isConviction := current.Paid == committed && current.FirstVerdict != committed
+	if sonic.CasePhase(current.Phase) != sonic.CaseRuled || !isConviction || uint64(time.Now().Unix()) >= current.AppealEnd {
+		return
+	}
+	if _, err := d.market.client.Appeal(d.market.budget(ctx, job), id); err != nil {
+		log.Error().Err(err).Msg("conviction of this miner's reproduced result not appealed")
+		return
+	}
+	d.appealed[id] = true
+	log.Warn().Msg("appealed a conviction of this miner's reproduced result")
 }
 
 // deliver publishes a held bonded outcome to the client's result repository, signed by the miner's identity.
@@ -333,7 +358,11 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	phase := sonic.CasePhase(current.Phase)
 	if phase == sonic.CaseClaiming && now < r.ClaimEnd && d.claimed[id] != current.Round+1 {
 		lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
-		tickets, err := client.WinningTickets(ctx, id, current.Round, lock)
+		seats := jurySize
+		if current.Round == 1 {
+			seats = appealSize
+		}
+		tickets, err := client.BestTickets(ctx, id, current.Round, lock, seats)
 		if err != nil {
 			return false, err
 		}
@@ -354,7 +383,11 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	if phase == sonic.CaseVoting && isSeated {
 		switch {
 		case now < r.CommitEnd && (!hasVote || vote.Round != current.Round):
-			digest, err := d.verdict(ctx, job, r, head, now+uint64(jurorCommitMargin/time.Second) > r.CommitEnd, log)
+			first, err := client.JuryRound(ctx, id, 0)
+			if err != nil {
+				return false, err
+			}
+			digest, err := d.verdict(ctx, job, first, head, now+uint64(jurorCommitMargin/time.Second) > r.CommitEnd, log)
 			if err != nil {
 				return false, err
 			}
@@ -379,7 +412,8 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 // until the commit window is about to close, the juror votes NO_INPUTS: it upholds a challenged digest and is
 // neutral in an escalation, so missing inputs cost the juror nothing.
 func (d *duty) verdict(ctx context.Context, job sonic.Job, r sonic.JuryRound, head uint64, isLate bool, log zerolog.Logger) ([32]byte, error) {
-	from := max(r.OpenBlock, dutyLookbackBlocks) - dutyLookbackBlocks
+	// Announcements come with the challenge or the escalation, a few blocks before the first seed block, or later.
+	from := max(r.DrawBlock, dutyLookbackBlocks) - dutyLookbackBlocks
 	locations, err := d.market.client.Announcements(ctx, common.HexToHash(job.ID), from, head)
 	if err != nil {
 		return [32]byte{}, err
