@@ -34,6 +34,30 @@ services/*
 services/dispat/*
 !services/dispat/README.md
 
+# verification/bonded-market.test.mjs checks the bonded marketplace pages
+# against the Go and Solidity sources that define the numbers they state.
+!services/dispat/internal
+services/dispat/internal/*
+!services/dispat/internal/mining
+services/dispat/internal/mining/*
+!services/dispat/internal/mining/bonded.go
+!services/dispat/internal/mining/bonded_chain.go
+!pkg
+pkg/*
+!pkg/models
+pkg/models/*
+!pkg/models/mining.go
+!contracts
+contracts/*
+!contracts/sonic
+contracts/sonic/*
+!contracts/sonic/src
+contracts/sonic/src/*
+!contracts/sonic/src/DispatMarketplace.sol
+!contracts/sonic/src/DispatJury.sol
+!contracts/sonic/src/DispatStake.sol
+!contracts/sonic/src/DispatEscrow.sol
+
 # .git is here on purpose: showLastUpdateTime reads the history of every page.
 !.git
 

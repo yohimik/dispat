@@ -75,6 +75,12 @@ COPY packages/docs ./packages/docs
 # One gate that is not the build, so it can be asked for on its own.
 FROM source AS typecheck
 COPY --from=counter-test /counter-test-ok /counter-test-ok
+# The bonded marketplace pages state numbers defined in these sources, and
+# verification/bonded-market.test.mjs reads them. Copied here rather than into
+# the source stage, so a code change does not invalidate the site build.
+COPY pkg/models/mining.go ./pkg/models/mining.go
+COPY services/dispat/internal/mining/bonded.go services/dispat/internal/mining/bonded_chain.go ./services/dispat/internal/mining/
+COPY contracts/sonic/src/DispatMarketplace.sol contracts/sonic/src/DispatJury.sol contracts/sonic/src/DispatStake.sol contracts/sonic/src/DispatEscrow.sol ./contracts/sonic/src/
 RUN pnpm --filter dispat-docs typecheck \
  && pnpm --filter dispat-docs test
 

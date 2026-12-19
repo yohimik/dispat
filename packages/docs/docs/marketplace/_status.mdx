@@ -1,0 +1,22 @@
+{/*
+  The bonded open market's status in this build, shown on every page of this section. It must agree with
+  isBondedModeReleased in services/dispat/internal/mining/bonded.go; verification/bonded-market.test.mjs checks
+  that it does. When that switch is false, replace the admonition below with this one:
+
+  :::warning Not enabled in this release candidate
+
+  This release candidate contains the bonded contracts and client code but refuses `openMarket: true` with
+  `openMarket is not enabled in this release`. The pages in this section describe bonded mode as it is built, so
+  that it can be reviewed before it is enabled. Paid work runs only on pinned miners.
+
+  :::
+*/}
+
+:::warning Experimental in this release candidate
+
+Bonded mode is enabled in this release candidate and is experimental. Its parameters can change before a stable
+release, this repository publishes no deployed marketplace address, and its safety rests on assumptions that no
+contract enforces. Read the risks and assumptions page of this section before you stake or pay. Pinned mode stays the
+default.
+
+:::

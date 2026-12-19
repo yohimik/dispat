@@ -1,0 +1,109 @@
+import BondedStatus from './_status.mdx';
+
+# Mine bonded jobs
+
+A miner on the open market can take paid work from projects that never pinned it. It pays for that access with
+stake: each result it commits locks a multiple of what it can earn, and a jury can take the lock if the result is
+wrong. Start with [Running tasks on miners](../configuration/mining.md); this page adds what bonded jobs change.
+
+<BondedStatus />
+
+## Configure the miner
+
+```yaml title="Miner dispat.yaml"
+miner:
+  name: builder
+  identityKeyEnv: MINER_SEED
+  repositories:
+    allowPublic: true
+    include:
+      - url: https://example.org/team/source.git
+        projectKey: "<project public key>"
+        resultRepository: https://example.org/team/results.git
+  concurrency: 2
+  isolation:
+    runtime: docker
+    network: disabled
+  sonic:
+    chainId: 14601 # Sonic testnet
+    rpcEnv: SONIC_RPC_URL
+    signerEnv: MINER_SONIC_KEY
+    marketplace: "<marketplace address>"
+  economics:
+    maximumGasPerAttempt: "0.5 S"
+```
+
+`repositories.allowPublic: true` lets the miner take public work, which every bonded job is. The miner still lists
+each repository it accepts. `dispat miner` serves bonded jobs only when `miner.sonic` and `miner.economics` are set:
+those two start the duty loop that moves its bonded jobs to their end.
+
+Keep `dispat miner` running while any bonded job of yours is open. A job can stay open for its lifetime of up to seven
+days plus its challenge window, and a disputed one for up to two jury rounds and an appeal day after that.
+
+## Stake before you claim
+
+Deposit native S into the marketplace's stake vault. Committing to a bonded job locks `stakeMultiple` times the share
+your commitment rank can earn. Before it claims a job, the miner checks that its free stake covers the lock of the
+first rank, the largest one, and refuses the job otherwise. The contract refuses a commitment it cannot lock.
+
+| Job | Rank shares | Locks at multiple 9 |
+| --- | --- | --- |
+| 100 S, two miners | 35.75 S, 29.25 S | 321.75 S, 263.25 S |
+| 100 S, three miners | 26 S, 22.75 S, 16.25 S | 234 S, 204.75 S, 146.25 S |
+| 10 S, two miners | 3.575 S, 2.925 S | 32.175 S, 26.325 S |
+
+A lock returns to your free stake when the job is paid, expires without a result, or a verdict clears you. Stake you
+want to take out goes through unbonding: a withdrawal request moves free stake into unbonding for 21 days, and a later
+request restarts the delay for the whole amount being unbonded. Locked stake cannot be requested until its job ends.
+
+## Keep an appeal bond in the wallet
+
+An appeal costs eleven juror fees, sent from the wallet rather than taken from stake. Before claiming, the miner
+checks that its wallet holds one appeal bond for this job and for every bonded job it still holds stake in, and
+refuses the job otherwise. At 100 S an appeal bond is 55 S; at 10 S it is 5.5 S.
+
+The miner also runs the [pool check](./clients.md#the-pool-check) a client runs, with the client and itself as
+parties. `economics.allowShallowJuryPool: true` accepts jobs on a pool that fails it, down to 32 tickets.
+
+## The double run
+
+A juror runs your task later and on another machine. Before it commits, the dispat miner runs a bonded task a second
+time: from a fresh checkout under another path, with `TZ=Pacific/Kiritimati`, `LANG` and `LC_ALL` set to
+`tr_TR.UTF-8`, and half the CPU share when the task may use at least `200%`. If the digests differ it reports a failure
+instead of committing. Every run of a bonded task receives `SOURCE_DATE_EPOCH` set to the source commit's time.
+
+The second run happens minutes after the first. It cannot detect a task whose output depends on the date, or one that
+changes behaviour at a later time. Such a task matches on both runs, and five jurors who run it the next day can agree
+on another digest and convict you. You carry that risk: take bonded work only from tasks you have reason to believe
+are reproducible.
+
+## Reveal, payout and delivery
+
+The miner journals its salt before committing and reveals as soon as the contract allows, after a restart too. Once
+admission closes it has the job's disclosure window, 15 minutes as dispat offers it, to reveal.
+
+After a quorum reveals, the payout waits for the challenge window. The duty loop calls `finalize` once the window has
+passed, then publishes your sealed result to the project's result repository. It never publishes before your digest is
+paid, so a client cannot keep work it then has refunded.
+
+## Challenges and appeals
+
+When a challenge opens a case, the duty loop announces the job's offer on chain so jurors can re-execute it, and moves
+the case on like anyone may. When the first round of a challenge convicts the paid digest you committed, it appeals
+within the appeal day, bonding the eleven fees from your wallet. It does not appeal the ruling of an escalation. Without an appeal by the honest side, a cartel with a third of the claimed
+tickets can make a false challenge pay; see [Risks and assumptions](./risks.md).
+
+The appeal bond comes back first from the pot when the appeal changes the verdict or cannot be seated. An appeal that
+confirms the conviction pays its jurors from the bond.
+
+## What silence costs
+
+A committed miner that does not reveal within its window triggers the silence rule. It pays one juror fee and its part
+of the shares the disclosing miners would have earned, at most its whole lock, and loses two reputation points. At 100 S
+a silent second miner pays 40.75 S, of which 35.75 S goes to the first miner if its digest stands and 5 S is burned.
+
+That is cheaper than a conviction, which takes the whole lock (263.25 S for the second rank at 100 S), but it earns
+nothing. If you stayed silent and the digest the others disclosed differs from your own run's, the duty loop
+challenges it inside the window; a conviction returns your part of the shares and leaves you only the fee.
+
+A network failure that keeps you from revealing in time costs the same as staying silent on purpose.

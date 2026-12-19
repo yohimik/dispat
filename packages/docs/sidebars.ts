@@ -129,6 +129,20 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: 'category',
+      label: "Pay miners on Sonic",
+      collapsed: true,
+      link: {type: 'doc', id: "marketplace/README"},
+      items: [
+        {type: 'doc', id: "marketplace/bonded-jobs", label: "How a bonded job runs"},
+        {type: 'doc', id: "marketplace/clients", label: "Post bonded jobs"},
+        {type: 'doc', id: "marketplace/miners", label: "Mine bonded jobs"},
+        {type: 'doc', id: "marketplace/jurors", label: "Serve on a jury"},
+        {type: 'doc', id: "marketplace/risks", label: "Risks and assumptions"},
+        {type: 'doc', id: "marketplace/parameters", label: "Bonded parameters"},
+      ],
+    },
+    {
+      type: 'category',
       label: "Troubleshoot and maintain",
       collapsed: true,
       items: [

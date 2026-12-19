@@ -1,3 +1,5 @@
+import BondedStatus from '../marketplace/_status.mdx';
+
 # Running tasks on miners
 
 A first node can ask another machine to run an independent package script against a committed Git revision.
@@ -175,15 +177,31 @@ inputs are refused. Keep tasks that require a private library or its artifacts o
 
 ## Choose who may be paid
 
-Paid work runs only on miners the project pins in `minerKeys` with `visibility: private`. Configuration
-loading refuses a public project with a positive `rewards.perTask`, and the first node refuses a paid task on
-a public pool. `dispat marketplace estimate` prints the trust mode that applies.
+Paid work runs in one of two [trust modes](../marketplace/README.md). In pinned mode, the default, only miners the
+project pins in `minerKeys` with `visibility: private` are paid. In bonded mode, `openMarket: true` with
+`visibility: public`, any miner with enough stake can be paid, after a challenge window, and a staked jury rules on
+disputes. Configuration loading refuses a public project with a positive `rewards.perTask` unless `openMarket` is set,
+and the first node refuses a paid task on a public pool outside bonded mode.
 
-The open market, paid work for miners the project has not pinned, is experimental and is not available in
-this release: `openMarket: true` is refused until the bonded marketplace mode ships. Without bonds, a matching
-quorum is paid whatever it delivered, a dispute returns no money, the honest minority and the client can lose
-points when a colluding quorum wins, and every committed miner has a 60-second window to disclose after
-admission closes.
+<BondedStatus />
+
+Pinned mode needs no stake because you trust the operators you pinned. Without bonds a matching quorum is paid
+whatever it delivered, a dispute returns no money, and every committed miner has a 60-second window to disclose after
+admission closes. Bonded mode replaces those rules for its jobs; [How a bonded job runs](../marketplace/bonded-jobs.md)
+describes them, and [Risks and assumptions](../marketplace/risks.md) states what they rely on.
+
+| Key | Default | Bounds | Meaning |
+| --- | --- | --- | --- |
+| `decentralized.openMarket` | `false` | Needs `visibility: public` and `verification.requiredMatches` of 2 or 3 equal to `maximumMiners` | Pay miners the project has not pinned, as bonded jobs. |
+| `decentralized.bonded.stakeMultiple` | `9` | 3 to 19 | How many times its share each committing miner locks. |
+| `decentralized.bonded.challengeWindow` | `1h` | `1h` to `72h` | How long each payout can be challenged; the run waits for it. |
+| `decentralized.bonded.challengeProbability` | `max(0.2, 2/(1+stakeMultiple))` | Above `1.2/(1+stakeMultiple)`, at most 1 | Share of payouts the first node re-executes and challenges on a mismatch. |
+| `decentralized.bonded.allowShallowPool` | `false` | Never below 32 tickets | Post bonded jobs on a juror pool that fails the [pool check](../marketplace/clients.md#the-pool-check). |
+| `miner.juror` | `false` | Needs `miner.sonic` and `miner.economics` | Serve on juries for bonded jobs; see [Serve on a jury](../marketplace/jurors.md). |
+| `miner.economics.allowShallowJuryPool` | `false` | Never below 32 tickets | Accept bonded jobs on a juror pool that fails the pool check. |
+
+A `bonded` block without `openMarket: true` is refused. See [Post bonded jobs](../marketplace/clients.md) and
+[Mine bonded jobs](../marketplace/miners.md).
 
 ## Estimate a Sonic job
 
@@ -220,8 +238,8 @@ one invocation; a refunded job does not return budget to that run. The miner nee
 `economics.maximumGasPerAttempt`. Review the contract address, spending limits and signer before
 enabling the marketplace. The standard Go build includes the Sonic client.
 
-Set `verification: {mode: quorum, requiredMatches: 2, maximumMiners: 3}` in the root decentralized
-policy to ask for a third result on disagreement. Signed results stay encrypted while miners commit.
+The rest of this section describes pinned jobs. Set `verification: {mode: quorum, requiredMatches: 2,
+maximumMiners: 3}` in the root decentralized policy to ask for a third result on disagreement. Signed results stay encrypted while miners commit.
 Before payment a miner sends the first node only the digest of its result; the first node compares digests
 and settles as soon as the contract allows: a matching quorum has revealed and every other confirmed miner
 has revealed or let its one-minute disclosure window pass. Payment does not wait for the first node: a paid
