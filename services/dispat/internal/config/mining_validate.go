@@ -17,6 +17,50 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/mining"
 )
 
+// Error messages of the mining and marketplace settings.
+const (
+	invalidSonicChainError                    = "Sonic requires a positive chainId and valid RPC and signer environment variable names"
+	invalidSonicGasBudgetError                = "Sonic requires a positive gas budget in S"
+	invalidReputationError                    = "reputation must be between 0 and 100"
+	invalidVisibilityError                    = "visibility must be private or public"
+	invalidMinerNamesError                    = "miner names must be distinct execution node names"
+	missingMinerKeyErrorFormat                = "miner %q requires a matching entry in execution.decentralized.minerKeys"
+	exposedPrivatePoolError                   = "private pool assignments cannot be exposed in a public Git project"
+	negativeCompletedJobsError                = "minimumCompletedJobs cannot be negative"
+	invalidMinimumCPUErrorFormat              = "minimumCPU: %w"
+	invalidMinimumMemoryErrorFormat           = "minimumMemory: %w"
+	invalidResultRepositoryErrorFormat        = "resultRepository: %w"
+	exposedResultRepositoryError              = "public assignments cannot expose a private or unverified result repository"
+	publicResultRepositoryError               = "private or unverified inputs cannot use a public result repository"
+	invalidDecentralizedRepositoryErrorFormat = "decentralized.repositories[%q]: %w"
+	invalidIdentityKeyEnvError                = "identityKeyEnv must name an environment variable"
+	invalidMinerKeysError                     = "minerKeys requires distinct identities under valid miner names"
+	invalidSchedulingStrategyError            = "scheduling.strategy must be balanced"
+	invalidSchedulingFallbackError            = "scheduling.fallback must be local or fail"
+	insufficientSchedulingCapacityError       = "scheduling capacity cannot admit the verification policy"
+	invalidPoolNameError                      = "invalid execution pool name"
+	invalidPoolErrorFormat                    = "pools[%q]: %w"
+	invalidPerTaskRewardErrorFormat           = "rewards.perTask: %w"
+	invalidMiningPlacementError               = "mining.placement must be local, miner or preferMiner"
+	undefinedMiningPoolErrorFormat            = "mining.pool %q is undefined"
+	invalidMiningTimeoutErrorFormat           = "mining.timeout: %w"
+	invalidMiningRewardErrorFormat            = "mining.reward: %w"
+	invalidShardCountError                    = "mining.shards.count exceeds the permitted range"
+	nestedMiningRuleError                     = "nested mining stages or scripts are not supported"
+	invalidNamedMiningRuleErrorFormat         = "mining[%q]: %w"
+	invalidMinerNameError                     = "miner.name must be an execution node name"
+	invalidMinerEnvironmentError              = "miner identity and signer settings must name environment variables"
+	invalidMaxTryDurationErrorFormat          = "maxTryDuration: %w"
+	invalidRewardRateError                    = "minimumRewardPerHour requires S/h units"
+	duplicateMinerRepositoryError             = "miner repository appears more than once"
+	invalidMinerRepositoryErrorFormat         = "repositories.include[%d]: %w"
+	choreographyWithMiningError               = "cannot combine execution.choreographers with active decentralized task or release mining"
+	labelledMiningErrorFormat                 = "%s: %w"
+	invalidMinerErrorFormat                   = "miner: %w"
+	invalidSpaceMiningErrorFormat             = "spaces[%q]: %w"
+	invalidPackageMiningErrorFormat           = "packages[%q]: %w"
+)
+
 const (
 	maxReputation        = 100
 	maxReplicas          = 3
@@ -71,7 +115,7 @@ func validateSonicConfig(c *public.SonicConfig, signer, gas string, active bool)
 		signer = c.SignerEnv
 	}
 	if c.ChainID == 0 || !envname.IsValid(c.RPCEnv) || (active || signer != "") && !envname.IsValid(signer) || c.SignerEnv != "" && !envname.IsValid(c.SignerEnv) {
-		return errors.New("Sonic requires a positive chainId and valid RPC and signer environment variable names")
+		return errors.New(invalidSonicChainError)
 	}
 	if err := validateMiningAddress("sonic.marketplace", c.Marketplace); err != nil {
 		return err
@@ -81,21 +125,21 @@ func validateSonicConfig(c *public.SonicConfig, signer, gas string, active bool)
 	}
 	amount, err := public.ParseSonicAmount(gas)
 	if err != nil || amount.Sign() <= 0 {
-		return errors.New("Sonic requires a positive gas budget in S")
+		return errors.New(invalidSonicGasBudgetError)
 	}
 	return nil
 }
 
 func validateReputation(value *int) error {
 	if value != nil && (*value < 0 || *value > maxReputation) {
-		return errors.New("reputation must be between 0 and 100")
+		return errors.New(invalidReputationError)
 	}
 	return nil
 }
 
 func validateVisibility(value string) error {
 	if value != "" && value != visibilityPrivate && value != visibilityPublic {
-		return errors.New("visibility must be private or public")
+		return errors.New(invalidVisibilityError)
 	}
 	return nil
 }
@@ -105,10 +149,10 @@ func validateOperatorList(market *public.MarketplaceConfig, names []string) erro
 	for _, name := range names {
 		folded := strings.ToLower(name)
 		if !isExecutionNodeName(name) || seen[folded] {
-			return errors.New("miner names must be distinct execution node names")
+			return errors.New(invalidMinerNamesError)
 		}
 		if market != nil && market.MinerKeys[name] == "" {
-			return fmt.Errorf("miner %q requires a matching entry in execution.decentralized.minerKeys", name)
+			return fmt.Errorf(missingMinerKeyErrorFormat, name)
 		}
 		seen[folded] = true
 	}
@@ -120,22 +164,22 @@ func validatePool(market *public.MarketplaceConfig, pool public.MinerPool) error
 		return err
 	}
 	if market.Visibility == visibilityPublic && pool.Visibility == visibilityPrivate {
-		return errors.New("private pool assignments cannot be exposed in a public Git project")
+		return errors.New(exposedPrivatePoolError)
 	}
 	if err := validateReputation(pool.MinReputation); err != nil {
 		return err
 	}
 	if pool.MinimumCompletedJobs < 0 {
-		return errors.New("minimumCompletedJobs cannot be negative")
+		return errors.New(negativeCompletedJobsError)
 	}
 	if pool.MinimumCPU != "" {
 		if _, err := public.ParseCPUPercent(pool.MinimumCPU); err != nil {
-			return fmt.Errorf("minimumCPU: %w", err)
+			return fmt.Errorf(invalidMinimumCPUErrorFormat, err)
 		}
 	}
 	if pool.MinimumMemory != "" {
 		if _, err := public.ParseBytes(pool.MinimumMemory); err != nil {
-			return fmt.Errorf("minimumMemory: %w", err)
+			return fmt.Errorf(invalidMinimumMemoryErrorFormat, err)
 		}
 	}
 	if err := validateBuildPlatforms("platforms", pool.Platforms); err != nil {
@@ -187,32 +231,32 @@ func validateMarket(c *public.MarketplaceConfig) error {
 	}
 	if c.ResultRepository != "" {
 		if err := mining.ValidateURL(c.ResultRepository); err != nil {
-			return fmt.Errorf("resultRepository: %w", err)
+			return fmt.Errorf(invalidResultRepositoryErrorFormat, err)
 		}
 	}
 	if c.Visibility == visibilityPublic && (c.ResultVisibility == visibilityPrivate || c.ResultRepository != "" && c.ResultVisibility != visibilityPublic) {
-		return errors.New("public assignments cannot expose a private or unverified result repository")
+		return errors.New(exposedResultRepositoryError)
 	}
 	if c.ResultVisibility == visibilityPublic && c.Visibility != visibilityPublic {
-		return errors.New("private or unverified inputs cannot use a public result repository")
+		return errors.New(publicResultRepositoryError)
 	}
 	for _, name := range sortedKeys(c.Repositories) {
 		repo := c.Repositories[name]
 		if err := mining.ValidateURL(repo.URL); err != nil {
-			return fmt.Errorf("decentralized.repositories[%q]: %w", name, err)
+			return fmt.Errorf(invalidDecentralizedRepositoryErrorFormat, name, err)
 		}
 		if err := validateMarket(&public.MarketplaceConfig{Visibility: repo.Visibility, ResultVisibility: repo.ResultVisibility, ResultRepository: repo.ResultRepository}); err != nil {
-			return fmt.Errorf("decentralized.repositories[%q]: %w", name, err)
+			return fmt.Errorf(invalidDecentralizedRepositoryErrorFormat, name, err)
 		}
 	}
 	if c.IdentityKeyEnv != "" && !envname.IsValid(c.IdentityKeyEnv) {
-		return errors.New("identityKeyEnv must name an environment variable")
+		return errors.New(invalidIdentityKeyEnvError)
 	}
 	keys := make(map[string]bool, len(c.MinerKeys))
 	for _, name := range sortedKeys(c.MinerKeys) {
 		key := c.MinerKeys[name]
 		if !isExecutionNodeName(name) || keys[key] {
-			return errors.New("minerKeys requires distinct identities under valid miner names")
+			return errors.New(invalidMinerKeysError)
 		}
 		if err := validateMinerKey("minerKeys", key); err != nil {
 			return err
@@ -224,10 +268,10 @@ func validateMarket(c *public.MarketplaceConfig) error {
 	}
 	if s := c.Scheduling; s != nil {
 		if s.Strategy != "" && s.Strategy != "balanced" {
-			return errors.New("scheduling.strategy must be balanced")
+			return errors.New(invalidSchedulingStrategyError)
 		}
 		if s.Fallback != "" && s.Fallback != "local" && s.Fallback != "fail" {
-			return errors.New("scheduling.fallback must be local or fail")
+			return errors.New(invalidSchedulingFallbackError)
 		}
 	}
 	if err := validateVerification(c.Verification); err != nil {
@@ -236,16 +280,16 @@ func validateMarket(c *public.MarketplaceConfig) error {
 	if c.Scheduling != nil && c.Verification != nil {
 		for _, limit := range []int{c.Scheduling.MaxConcurrentAssignments, c.Scheduling.MaxConcurrentMiners} {
 			if limit > 0 && limit < c.Verification.MaximumMiners {
-				return errors.New("scheduling capacity cannot admit the verification policy")
+				return errors.New(insufficientSchedulingCapacityError)
 			}
 		}
 	}
 	for _, name := range sortedKeys(c.Pools) {
 		if !isExecutionNodeName(name) {
-			return errors.New("invalid execution pool name")
+			return errors.New(invalidPoolNameError)
 		}
 		if err := validatePool(c, c.Pools[name]); err != nil {
-			return fmt.Errorf("pools[%q]: %w", name, err)
+			return fmt.Errorf(invalidPoolErrorFormat, name, err)
 		}
 	}
 	var gas string
@@ -262,7 +306,7 @@ func validateMarket(c *public.MarketplaceConfig) error {
 			return err
 		}
 		if err := validateTaskReward(c, rewards.PerTask); err != nil {
-			return fmt.Errorf("rewards.perTask: %w", err)
+			return fmt.Errorf(invalidPerTaskRewardErrorFormat, err)
 		}
 	}
 	return validateSonicConfig(c.Sonic, "", gas, c.Enabled)
@@ -313,14 +357,14 @@ func validateMiningRule(market *public.MarketplaceConfig, rule *public.Mining, t
 		return nil
 	}
 	if rule.Placement != "" && rule.Placement != "miner" && rule.Placement != "preferMiner" && rule.Placement != "local" {
-		return errors.New("mining.placement must be local, miner or preferMiner")
+		return errors.New(invalidMiningPlacementError)
 	}
 	if rule.Verification != "" && rule.Verification != verificationSingle && rule.Verification != verificationQuorum {
 		return errors.New(invalidVerification)
 	}
 	if rule.Pool != "" && market != nil {
 		if _, ok := market.Pools[rule.Pool]; !ok {
-			return fmt.Errorf("mining.pool %q is undefined", rule.Pool)
+			return fmt.Errorf(undefinedMiningPoolErrorFormat, rule.Pool)
 		}
 	}
 	if err := validateOperatorList(market, rule.Miners); err != nil {
@@ -331,23 +375,23 @@ func validateMiningRule(market *public.MarketplaceConfig, rule *public.Mining, t
 	}
 	if rule.Timeout != "" {
 		if _, err := public.ParseTaskDuration(rule.Timeout); err != nil {
-			return fmt.Errorf("mining.timeout: %w", err)
+			return fmt.Errorf(invalidMiningTimeoutErrorFormat, err)
 		}
 	}
 	if err := validateTaskReward(market, rule.Reward); err != nil {
-		return fmt.Errorf("mining.reward: %w", err)
+		return fmt.Errorf(invalidMiningRewardErrorFormat, err)
 	}
 	if rule.Shards != nil && (rule.Shards.Count <= 0 || rule.Shards.Count > mining.MaxShards) {
-		return errors.New("mining.shards.count exceeds the permitted range")
+		return errors.New(invalidShardCountError)
 	}
 	if task && (len(rule.Stages) > 0 || len(rule.Scripts) > 0) {
-		return errors.New("nested mining stages or scripts are not supported")
+		return errors.New(nestedMiningRuleError)
 	}
 	for _, rules := range []map[string]public.Mining{rule.Stages, rule.Scripts} {
 		for _, name := range sortedKeys(rules) {
 			variant := rules[name]
 			if err := validateMiningRule(market, &variant, true); err != nil {
-				return fmt.Errorf("mining[%q]: %w", name, err)
+				return fmt.Errorf(invalidNamedMiningRuleErrorFormat, name, err)
 			}
 		}
 	}
@@ -359,11 +403,11 @@ func validateMiner(c *public.MinerConfig) error {
 		return nil
 	}
 	if c.Name != "" && !isExecutionNodeName(c.Name) {
-		return errors.New("miner.name must be an execution node name")
+		return errors.New(invalidMinerNameError)
 	}
 	for _, name := range []string{c.IdentityKeyEnv, c.SignerEnv} {
 		if name != "" && !envname.IsValid(name) {
-			return errors.New("miner identity and signer settings must name environment variables")
+			return errors.New(invalidMinerEnvironmentError)
 		}
 	}
 	if c.PayoutWallet != "" {
@@ -373,7 +417,7 @@ func validateMiner(c *public.MinerConfig) error {
 	}
 	if c.MaxTryDuration != "" {
 		if _, err := public.ParseTaskDuration(c.MaxTryDuration); err != nil {
-			return fmt.Errorf("maxTryDuration: %w", err)
+			return fmt.Errorf(invalidMaxTryDurationErrorFormat, err)
 		}
 	}
 	if err := mining.ValidateLimits(c); err != nil {
@@ -391,7 +435,7 @@ func validateMiner(c *public.MinerConfig) error {
 		if e.MinimumRewardPerHour != "" {
 			hourly, ok := strings.CutSuffix(e.MinimumRewardPerHour, "/h")
 			if _, err := public.ParseSonicAmount(hourly); err != nil || !ok {
-				return errors.New("minimumRewardPerHour requires S/h units")
+				return errors.New(invalidRewardRateError)
 			}
 		}
 	}
@@ -402,11 +446,11 @@ func validateMiner(c *public.MinerConfig) error {
 		seen := make(map[string]bool, len(repos.Include))
 		for i, repo := range repos.Include {
 			if seen[repo.URL] {
-				return errors.New("miner repository appears more than once")
+				return errors.New(duplicateMinerRepositoryError)
 			}
 			seen[repo.URL] = true
 			if err := validateRepositoryRule(repo); err != nil {
-				return fmt.Errorf("repositories.include[%d]: %w", i, err)
+				return fmt.Errorf(invalidMinerRepositoryErrorFormat, i, err)
 			}
 		}
 	}
@@ -419,7 +463,7 @@ func validateRepositoryRule(repo public.MinerRepository) error {
 	}
 	if repo.ResultRepository != "" {
 		if err := mining.ValidateURL(repo.ResultRepository); err != nil {
-			return fmt.Errorf("resultRepository: %w", err)
+			return fmt.Errorf(invalidResultRepositoryErrorFormat, err)
 		}
 	}
 	if repo.ProjectKey != "" {
@@ -429,7 +473,7 @@ func validateRepositoryRule(repo public.MinerRepository) error {
 	}
 	if repo.MaxTryDuration != "" {
 		if _, err := public.ParseTaskDuration(repo.MaxTryDuration); err != nil {
-			return fmt.Errorf("maxTryDuration: %w", err)
+			return fmt.Errorf(invalidMaxTryDurationErrorFormat, err)
 		}
 	}
 	return validateAmounts(repo.MinimumReward)
@@ -440,13 +484,13 @@ func validateMining(c *File) error {
 	// Both transports currently own the full inventory. Do not let two
 	// independent admission protocols authorize the same task.
 	if c.Execution.IsDistributed() && market != nil && market.Enabled && (market.Tasks || market.Releases) {
-		return errors.New("cannot combine execution.choreographers with active decentralized task or release mining")
+		return errors.New(choreographyWithMiningError)
 	}
 	if err := validateMarket(market); err != nil {
-		return fmt.Errorf("%s: %w", marketLabel, err)
+		return fmt.Errorf(labelledMiningErrorFormat, marketLabel, err)
 	}
 	if err := validateMiner(c.Miner); err != nil {
-		return fmt.Errorf("miner: %w", err)
+		return fmt.Errorf(invalidMinerErrorFormat, err)
 	}
 	if err := validateMiningRule(market, c.Mining, false); err != nil {
 		return err
@@ -457,10 +501,10 @@ func validateMining(c *File) error {
 	for _, name := range sortedKeys(c.Spaces) {
 		space := c.Spaces[name]
 		if err := validateMiningRule(market, space.Mining, false); err != nil {
-			return fmt.Errorf("spaces[%q]: %w", name, err)
+			return fmt.Errorf(invalidSpaceMiningErrorFormat, name, err)
 		}
 		if err := validatePackageRules(market, space.Packages); err != nil {
-			return fmt.Errorf("spaces[%q]: %w", name, err)
+			return fmt.Errorf(invalidSpaceMiningErrorFormat, name, err)
 		}
 	}
 	return nil
@@ -470,7 +514,7 @@ func validatePackageRules(market *public.MarketplaceConfig, entries map[string]P
 	for _, name := range sortedKeys(entries) {
 		rule := entries[name].Mining
 		if err := validateMiningRule(market, rule, false); err != nil {
-			return fmt.Errorf("packages[%q]: %w", name, err)
+			return fmt.Errorf(invalidPackageMiningErrorFormat, name, err)
 		}
 	}
 	return nil
