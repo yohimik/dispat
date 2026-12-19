@@ -396,8 +396,8 @@ changelog file at the release tag, for example
 The header, the authors, the `### Release` details and the footer are kept. When the changelog does not record the
 release, the line links the package folder's commit history at the tag instead. On GitHub Enterprise, the line names
 the file and the tag without a link, because the API URL does not say where the web pages are. The cut is logged once
-as [`W245`](../reference/plan-errors.md#a-record-that-renders-less-than-it-was-asked-to). A body within the limit is
-sent exactly as rendered. Any other refusal from GitHub still fails the package.
+as [`W245`](../reference/plan-errors.md#a-record-that-renders-less-than-it-was-asked-to), and the release it creates
+carries every asset the package exported, as an uncut one does. A body within the limit is sent exactly as rendered. Any other refusal from GitHub still fails the package.
 
 dispat handles credentials in two steps. When `enabled` but no repository or token can be resolved at runtime, GitHub
 releases are skipped with a warning rather than failing the run. A configuration that *does* resolve is **verified
