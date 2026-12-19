@@ -21,6 +21,7 @@ type preparationHoldBroker struct {
 	due      bool
 	appended chan struct{}
 	asked    []uint64
+	signed   bool
 }
 
 func (b *preparationHoldBroker) IsPreparationDueAfter(_ context.Context, cursor ChoreographyEventCursor) bool {
@@ -36,10 +37,17 @@ func (b *preparationHoldBroker) EventAppended() <-chan struct{} {
 	return b.appended
 }
 
+func (b *preparationHoldBroker) isPreparationSigned() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.signed
+}
+
 func (b *preparationHoldBroker) signPreparation() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.due = false
+	b.signed = true
 	close(b.appended)
 	b.appended = make(chan struct{})
 }
@@ -56,11 +64,14 @@ func TestFeedReadWaitsForThePreparationAnEventMadeDue(t *testing.T) {
 	t.Run("answered once the preparation is signed", func(t *testing.T) {
 		broker := &preparationHoldBroker{due: true, appended: make(chan struct{})}
 		handler := &choreographyReturnHandler{opts: ReturnHandlerOptions{Broker: broker}}
-		time.AfterFunc(preparationDelay, broker.signPreparation)
+		// The read must not return before the preparation is signed; asserting
+		// that directly, rather than a wall-clock floor measured after the
+		// timer was armed, cannot fail on a scheduling delay.
 		started := time.Now()
+		time.AfterFunc(preparationDelay, broker.signPreparation)
 		handler.awaitPreparation(t.Context(), cursor)
 		waited := time.Since(started)
-		assert.GreaterOrEqual(t, waited, preparationDelay)
+		assert.True(t, broker.isPreparationSigned(), "answered only after the preparation was signed")
 		assert.Less(t, waited, returnEventWaitPreparationHold)
 		require.NotEmpty(t, broker.asked)
 		assert.Equal(t, cursor.Sequence, broker.asked[0], "the due check names the read's cursor")
