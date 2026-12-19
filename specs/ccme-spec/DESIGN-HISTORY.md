@@ -1803,3 +1803,15 @@ breaking change on a `0.y` train with a stable `0.y` baseline moves the train to
 was never released stable keeps the target `initialVersion` whatever its bump, so for it the train does not move; the
 engine moves it to `1.0.0`.
 
+## 2026-12-19: External executors, and the runtime of a frame
+
+Section 28.1 said there was no second worker product, while `dispat miner` runs command tasks for an orchestrator
+over Git refs outside the section 28 ledger. Section 28.1 now confines that sentence to its own nodes and admits
+external executors through another transport, never together with choreographers. Section 28.11 states the optional
+profile as far as it is settled: the orchestrator's sole authority, the signed offer and the single committed tree it
+fixes, signed evidence under a reserved ref namespace, pinned identities and the approval's deadline, the verification
+of a result and the narrow local fallback. Settlement, rewards, quorums and reputation are named as outside the
+specification, because that mechanism is still changing. The planning envelope of section 28.3 now fixes the runtime of
+every command-bearing part of a frame, a host or an image by digest, a mutable tag resolved once by the orchestrator,
+and makes it part of the frame's identity, as the assignment frame already carries it. Vectors 57 and 58 cover the
+refusals.

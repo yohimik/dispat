@@ -10665,7 +10665,10 @@ One repository may have work on several nodes, and one node may join several run
 The node where a run starts is its **orchestrator**. Every other execution node of that run is a
 **choreographer**. The orchestrator is an ordinary eligible execution node too; it may run build, test and other
 compatible tasks within its own capacity. A machine may be the orchestrator of one run and a choreographer of
-another. There is no persistent configured role or second worker product.
+another. Within this section there is no persistent configured role or second worker product: a choreographer is the
+same engine under the same configuration schema. An implementation MAY additionally place eligible command tasks on
+externally operated executors through another transport (§28.11). Such an executor is not an execution node of this
+section, holds none of a choreographer's authority, and its use MUST NOT be combined with choreographers in one run.
 
 The orchestrator alone owns release locks, release publication, native recording and every canonical task,
 ledger, membership, result-admission, retry, cancellation and cleanup Git push of the run. A choreographer
@@ -10756,7 +10759,14 @@ source and configuration snapshot commits, the complete relevant commit-history 
 authoritative release records, withdrawal and publication receipts, and applicable §27 fleet links and
 checkpoint evidence. It also fixes the complete authoritative release-tag inventory for every configured
 package namespace and alias ref, each ref's direct object ID and peeled target, explicit selection,
-semantic planner options, algorithm and protocol versions, run ID and ownership generation. Annotated tag
+semantic planner options, algorithm and protocol versions, run ID and ownership generation. It also fixes the
+execution runtime of every command-bearing part of a frame, the commands and, separately, their before and after hooks:
+the node's host, a container image named by digest, or a build definition whose builder image is named by digest. A
+mutable image tag is resolved to a digest once, by the orchestrator, before the envelope is fixed, and every node uses
+that digest. A node MUST refuse a frame whose runtime is neither the host nor an immutable image reference, and one that
+combines a build definition with any other command. The runtime is part of a frame's identity: two frames with equal
+commands and different runtimes are different frames. A frame that names no runtime keeps the earlier form and runs on
+the host. Annotated tag
 objects travel by exact OID, not by reconstructing them from peeled commits. No resolved secret belongs in the
 envelope. The planner MUST read an immutable materialization of those source/config bytes and exact ref map.
 A before/after sample of mutable live files alone does not prove that one coherent state was read: an input can
@@ -11818,6 +11828,14 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     its proposal as admitted by its own claim in the feed, and as refused by a refusal event that binds it or by the
     first dependency event after its bound position when that is not its own claim. A node or reader that does not
     implement the rule refuses such a run before any effect, under `execution-configuration`.
+57. A frame whose runtime names a container image by a mutable tag alone, or that combines a build definition with
+    another command: the node refuses it before running anything. The orchestrator resolves a configured tag to a digest
+    once, and every node of the run runs that digest.
+58. Where the implementation offers external executors (§28.11): a task whose inputs are not all in the one committed
+    tree it would be offered, a dirty tree, configured environment, inherited outputs, forwarded arguments or another
+    repository among them, is refused before any offer. A result answering another approval than the one the executor
+    was admitted under, or arriving after the approval's deadline, is refused. A result with a file outside a declared
+    output root, a link, or a missing declared root is refused and nothing of it is installed.
 
 ### 28.9 Operational diagnostics
 
@@ -11885,3 +11903,35 @@ A root the script did not write is admitted as empty, a deliberate difference fr
 fails a prerequisite (§28.5): a sweep's script may legitimately have nothing to say for a package. The roots may
 neither be nor contain a package folder and are disjoint from every build output root; an implementation states these
 as load-time rules of its schema (§28.2).
+
+### 28.11 External executors (optional profile)
+
+This profile is **OPTIONAL**. An external executor runs one command task of a package against one committed revision
+and returns its declared outputs. It is operated independently of the run and is outside the signed ledger, claim and
+membership rules of §28.3 and §28.4: those rules do not apply to it, it is not counted as a choreographer, and a run
+that uses one has no choreographers (§28.1). What follows is what an implementation that offers the profile MUST hold;
+how an executor is chosen among several, paid, rated or disputed is outside this specification.
+
+1. **Authority.** The orchestrator alone decides placement, admits an executor, verifies a result, installs outputs and
+   performs every release-lock, publication, recording and tag effect. An executor MUST NOT receive release
+   credentials and MUST NOT be given a publication, signing, record or version stage.
+2. **Offer.** The orchestrator signs an offer that fixes the repository identity, the exact source commit, the working
+   directory, the complete command list, the execution runtime as an immutable image digest for the stated platform,
+   the declared output roots, the result destination and an expiry. A task whose inputs are not all contained in that
+   one committed tree, such as a dirty tree, a configured environment, inherited outputs, forwarded arguments or another
+   repository, MUST be refused before an offer is made.
+3. **Transport.** Offers, proposals, approvals and results MAY be exchanged as signed objects under a reserved ref
+   namespace of a Git repository. Each object MUST be bound by its signature to its ref name, to the offer it answers
+   and, for a result, to the approval it was produced under; a moved or replayed object MUST be refused. These refs are
+   evidence, never canonical task, ledger, release or native refs.
+4. **Admission.** For private work the project pins each executor's identity, a public key per named executor. An
+   approval states a deadline no later than the offer's expiry, and a result arriving after it MUST be refused.
+5. **Result.** A result is the command's status and the files under the declared output roots. The orchestrator MUST
+   verify that every file is a regular file under a declared root and that every declared root is present, and MUST
+   refuse a result that would write through a link or outside the checkout. Where several executors run one offer,
+   results are compared over the status and the declared outputs only; console output takes no part.
+6. **Fallback.** The orchestrator MAY run an offered task itself only where no executor was approved before the
+   admission deadline, the task is a single unpaid task, and its configuration asks for it. A task with an approved
+   executor, or whose approval is uncertain, MUST NOT be run again locally.
+7. **Out of scope.** Settlement on an external ledger, rewards, quorums for payment, reputation and disputes are outside
+   this specification. Nothing of them changes a plan, a release record or the authority of item 1.
