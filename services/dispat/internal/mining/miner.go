@@ -22,14 +22,15 @@ import (
 )
 
 const (
-	pollInterval       = 2 * time.Second
-	defaultCPU         = 100
-	defaultMemoryBytes = 1 << 30
-	defaultProcesses   = 128
-	maximumSlots       = 64
-	taskSuffix         = "/offer"
-	invalidSourceError = "miner requires an explicit Git project URL and a pinned Docker workload"
-	deadlineBuffer     = 2 * time.Minute
+	pollInterval          = 2 * time.Second
+	defaultCPU            = 100
+	defaultMemoryBytes    = 1 << 30
+	defaultProcesses      = 128
+	maximumSlots          = 64
+	taskSuffix            = "/offer"
+	invalidMinerDirectory = "invalid miner working directory"
+	invalidSourceError    = "miner requires an explicit Git project URL and a pinned Docker workload"
+	deadlineBuffer        = 2 * time.Minute
 )
 
 var taskRef = regexp.MustCompile(`^[a-f0-9]{32}/offer$`)
@@ -294,6 +295,16 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err != nil {
 		return err
 	}
+	workdir := filepath.Join(root, job.Directory)
+	if resolved, err := filepath.EvalSymlinks(workdir); err != nil || resolved != workdir {
+		return errors.New(invalidMinerDirectory)
+	}
+	if info, err := os.Stat(workdir); err != nil || !info.IsDir() {
+		return errors.New(invalidMinerDirectory)
+	}
+	if err := validateOutputPaths(job.Outputs); err != nil {
+		return err
+	}
 	runner := script.NewMinerDockerRuntime(root, models.Runtime{Type: models.RuntimeDocker, Image: job.Manifest}, nil, m.log, m.limits.MinerLimits)
 	if err := runner.Validate(ctx); err != nil {
 		return err
@@ -347,10 +358,6 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	}
 	attempt, stop := context.WithDeadline(ctx, time.Unix(deadline, 0))
 	defer stop()
-	workdir := filepath.Join(root, job.Directory)
-	if resolved, err := filepath.EvalSymlinks(workdir); err != nil || resolved != workdir {
-		return errors.New("invalid miner working directory")
-	}
 	logs := &boundedBuffer{limit: maxLogBytes}
 	env := []string{"DISPAT_SHARD_INDEX=" + strconv.Itoa(job.Index), "DISPAT_SHARD_COUNT=" + strconv.Itoa(job.Count), "DISPAT_TASK_ID=" + job.Task, "DISPAT_ASSIGNMENT_ID=" + pending}
 	m.log.Info().Str("assignment", pending).Int("partition", job.Index).Msg("miner started task")

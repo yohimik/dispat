@@ -153,6 +153,30 @@ func safePath(name string) bool {
 	return true
 }
 
+// Every declared root needs at least one artifact. Reject impossible
+// declarations on both sides before reserving an operator or spending gas.
+func validateOutputPaths(outputs []string) error {
+	if len(outputs) > maxArtifactFiles {
+		return errors.New(unsafeOutput)
+	}
+	seen := make(map[string]bool, len(outputs))
+	for _, path := range outputs {
+		folded := strings.ToLower(path)
+		if !safePath(path) || seen[folded] {
+			return errors.New(unsafeOutput)
+		}
+		seen[folded] = true
+	}
+	for path := range seen {
+		for dir := filepath.Dir(path); dir != "."; dir = filepath.Dir(dir) {
+			if seen[dir] {
+				return errors.New(unsafeOutput)
+			}
+		}
+	}
+	return nil
+}
+
 func (o outcome) validate(outputs []string) error {
 	if len(o.Artifacts) > maxArtifactFiles || len(o.Log) > maxLogBytes {
 		return errors.New("oversized result evidence")

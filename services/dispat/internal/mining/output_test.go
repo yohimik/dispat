@@ -178,3 +178,10 @@ func TestMinerCannotOmitDeclaredArtifacts(t *testing.T) {
 	require.Error(t, (outcome{Success: true}).validate([]string{"dist"}))
 	require.NoError(t, result.validate([]string{"dist"}))
 }
+
+func TestOutputRootsMustBeDisjointBeforeAdmission(t *testing.T) {
+	for _, paths := range [][]string{{"out", "OUT"}, {"out/subdir", "Out"}, {"../outside"}, {"out", "out"}, make([]string, maxArtifactFiles+1)} {
+		require.ErrorContains(t, validateOutputPaths(paths), "artifact")
+	}
+	require.NoError(t, validateOutputPaths([]string{"api/dist", "docs/dist", "coverage"}))
+}

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"math/big"
 	"path/filepath"
-
 	"slices"
 	"sync"
 	"time"
@@ -258,10 +257,8 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		job.Outputs = append(job.Outputs, filepath.Join(job.Directory, output))
 	}
 	job.Outputs = append(job.Outputs, t.RepositoryOutputs...)
-	for _, output := range job.Outputs {
-		if !safePath(output) {
-			return job, errors.New(unsafeOutput)
-		}
+	if err := validateOutputPaths(job.Outputs); err != nil {
+		return job, err
 	}
 	dirty, err := source.git(ctx, nil, "status", "--porcelain", "--untracked-files=no")
 	if err != nil || dirty != "" {

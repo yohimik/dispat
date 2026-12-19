@@ -25,11 +25,14 @@ type history struct {
 	Completed, Score int
 	Day              string
 	Groups           []string
+	Awarded          []string
 	LastEvidence     string
 }
 
 func (h *history) credit(day, group, evidence string) bool {
-	if day < h.Day {
+	// Retain the logical tasks that earned this project's points across
+	// UTC day boundaries. Their number is bounded by the score ceiling.
+	if day < h.Day || slices.Contains(h.Awarded, group) {
 		return false
 	}
 	if day != h.Day {
@@ -40,7 +43,10 @@ func (h *history) credit(day, group, evidence string) bool {
 		return false
 	}
 	h.Groups = append(h.Groups, group)
-	h.Score = min(h.Score+1, oneProjectCeiling)
+	if h.Score < oneProjectCeiling {
+		h.Awarded = append(h.Awarded, group)
+		h.Score++
+	}
 	h.Completed++
 	h.LastEvidence = evidence
 	return true

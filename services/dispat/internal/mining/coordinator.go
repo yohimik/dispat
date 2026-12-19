@@ -37,6 +37,7 @@ type round struct {
 
 type assignment struct {
 	key, oid, wallet string
+	deadline         time.Time
 	result           outcome
 	hash             [32]byte
 }
@@ -177,7 +178,7 @@ func (r *round) admit(ctx context.Context, count int) error {
 				return err
 			}
 			r.log.Info().Str("assignment", oid).Str("miner", p.Name).Msg("assigned miner")
-			r.admitted = append(r.admitted, assignment{key: key, oid: oid, wallet: p.Wallet})
+			r.admitted = append(r.admitted, assignment{key: key, oid: oid, wallet: p.Wallet, deadline: time.Unix(deadline, 0)})
 			if len(r.admitted) == count {
 				return nil
 			}
@@ -191,8 +192,21 @@ func (r *round) admit(ctx context.Context, count int) error {
 }
 
 func (r *round) receive(ctx context.Context, a *assignment) error {
+	// A Git-only approval has no contract enforcing its cutoff. Bound the
+	// evidence read to that approval, independently of the overall offer.
+	if r.chain == nil {
+		if !time.Now().Before(a.deadline) {
+			return context.DeadlineExceeded
+		}
+		wait, cancel := context.WithDeadline(ctx, a.deadline)
+		defer cancel()
+		ctx = wait
+	}
 	var ciphertext []byte
 	if _, err := r.await(ctx, r.result, r.job.ID+"/outcome/"+a.oid, a.key, &ciphertext); err != nil {
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	result, err := openResult(ciphertext, &r.job.Recipient, r.secret)
