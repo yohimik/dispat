@@ -90,7 +90,7 @@ and creates and removes a signed probe in the result repository **before claimin
 omit `resultRepository`, the project repository must allow the probe and result writes. The first node must
 have read access to the result repository. Protect the canonical branches and tags on the Git server.
 Reserve `refs/heads/dispat-mining/` for the protocol. Limit miner writes to probes, pending proposals,
-encrypted outcomes and reveal acknowledgements. Verify the actual repository visibility before choosing
+encrypted claims and encrypted outcomes. Verify the actual repository visibility before choosing
 `resultVisibility`. It is an operator declaration.
 
 One logical CPU is `100%`. Write CPU and memory as positive whole numbers with their unit, such as `200%` and
@@ -121,8 +121,13 @@ protocols currently claim from the task inventory, so combining them fails valid
 
 Use `runOutputs` for repository-relative folders produced by a named run script. Use `buildOutputs` for
 package-relative build artifacts and custom release stages that produce outputs. A verified result must
-contain a file under each declared root. Without declared outputs, matching successes only establish
-agreement on command status. Console logs do not participate in the hash.
+contain a file under each declared root. Console logs do not participate in the hash.
+
+A task without declared outputs runs only on miners pinned in `minerKeys` with `visibility: private`, and so
+does every sharded task, because shards cannot declare outputs. Its digest is a function of the public offer
+and the command's status: a miner can commit the matching digest without running anything, and replicas agree
+on a constant. The first node refuses such a task on a public or reputation-gated pool. Declare the files a
+task produces so that its digest depends on work only a miner that ran it can know.
 
 For a script which already knows how to partition its inputs, set `shards: {count: 4}` on the script's
 mining rule. Each partition receives a zero-based `DISPAT_SHARD_INDEX`, `DISPAT_SHARD_COUNT`,

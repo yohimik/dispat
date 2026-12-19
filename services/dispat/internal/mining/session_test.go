@@ -236,6 +236,10 @@ func TestFleetMiningRequiresPinnedSourceAndCommittedPublicCommands(t *testing.T)
 	cfg := &models.MarketplaceConfig{Sonic: &models.SonicConfig{}, Repositories: map[string]models.MiningSource{"frontend": {Visibility: "public", URL: testMailboxURL}}, Pools: map[string]models.MinerPool{"ci": {MinimumCPU: "200%", MinimumMemory: "2GiB"}}}
 	s := &Session{cfg: cfg, limit: 2, root: t.TempDir()}
 	task := Task{Repository: "frontend", RepoRoot: b.dir, Dir: b.dir, Commands: []string{command}, Rule: models.Mining{Pool: "ci"}, Runtime: &models.Runtime{Type: "docker", Image: image}}
+	// A public miner could commit the digest of an output-less task without running it.
+	_, err := s.prepare(ctx, task)
+	require.ErrorContains(t, err, unverifiableTaskError)
+	task.Outputs = []string{"coverage"}
 	job, err := s.prepare(ctx, task)
 	require.NoError(t, err)
 	require.Equal(t, "linux/"+runtime.GOARCH, job.Platform)

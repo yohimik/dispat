@@ -22,10 +22,11 @@ import (
 )
 
 const (
-	maxShards          = 1024
-	defaultAssignments = 16
-	privateVisibility  = "private"
-	publicVisibility   = "public"
+	maxShards             = 1024
+	defaultAssignments    = 16
+	privateVisibility     = "private"
+	publicVisibility      = "public"
+	unverifiableTaskError = "a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys with private visibility"
 )
 
 type imagePins struct{ image, manifest string }
@@ -266,6 +267,11 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	job.Outputs = append(job.Outputs, t.RepositoryOutputs...)
 	if err := validateOutputPaths(job.Outputs); err != nil {
 		return job, err
+	}
+	// Without declared outputs the digest is a function of the public offer: a miner could commit it without
+	// running anything. Only miners pinned by key can be trusted with such a task.
+	if len(job.Outputs) == 0 && !terms.IsPrivate {
+		return job, errors.New(unverifiableTaskError)
 	}
 	dirty, err := source.git(ctx, nil, "status", "--porcelain", "--untracked-files=no")
 	if err != nil || dirty != "" {
