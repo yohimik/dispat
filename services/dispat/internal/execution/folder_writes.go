@@ -533,6 +533,17 @@ func (c *Coordinator) nextFolderWriteSequence() uint64 {
 // one made after the read. Where a writer's write was then put back to the
 // state the build read before the next capture, that can report the
 // put-back write, never miss a change.
+//
+// The rule has one known gap. A snapshot commit carries a one-second time,
+// so a repository that goes from a state to another and back within one
+// second gets the first commit back, and a build that read the state on its
+// return is given the reading of its first capture, before the change. A
+// registered writer or a command window between the two readings is then
+// taken as one the build did not read, so a foreign write that leaves
+// exactly the content that writer registered or left is taken for the
+// writer's and not reported. It needs a round trip of the tree within one
+// second and a foreign write of those very bytes; keying the reading by
+// capture rather than by commit would close it.
 func (c *Coordinator) CaptureSequence(commit string) uint64 {
 	if c == nil || c.snapshots == nil {
 		return folderWriteNoSequence
