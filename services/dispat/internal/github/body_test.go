@@ -3,10 +3,13 @@ package github
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	neturl "net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -96,6 +99,57 @@ func TestRecordCutsAnOversizedBodyAtAnEntry(t *testing.T) {
 		"the release details and the footer survive the cut")
 	assert.Equal(t, 1, strings.Count(logs.String(), plan.CodeGitHubBodyCut), "the cut is logged once: %s", logs.String())
 	assert.Contains(t, logs.String(), `"level":"warn"`)
+}
+
+// gitHubBodyLimitCharacters is the limit GitHub states for a release body. The
+// fake server refuses a longer one with the 422 GitHub answers.
+const gitHubBodyLimitCharacters = 125_000
+
+// TestRecordCutBodyStillUploadsItsAssets fences the release of a package
+// whose notes outgrew GitHub's limit: the server refuses a longer body as
+// GitHub does, so only a cut body creates the release, and the binaries the
+// installer downloads must still be attached to it.
+func TestRecordCutBodyStillUploadsItsAssets(t *testing.T) {
+	root := t.TempDir()
+	asset := filepath.Join(root, "dispat_linux_amd64.tar.gz")
+	require.NoError(t, os.WriteFile(asset, []byte("binary-bytes"), 0o644))
+	rel := longRelease(root, 80, 2_000, "the walk is cheaper now. ")
+	rel.Outputs = []plan.Output{{Name: plan.GitHubExport, Value: asset}}
+
+	var uploads []string
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if releaseProbe(w, r) {
+			return
+		}
+		if isReleaseListing(r) {
+			_, _ = w.Write([]byte("[]"))
+			return
+		}
+		if r.URL.Path == "/repos/acme/mono/releases" {
+			var request releaseRequest
+			require.NoError(t, json.NewDecoder(r.Body).Decode(&request))
+			if utf8.RuneCountInString(request.Body) > gitHubBodyLimitCharacters {
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = w.Write([]byte(`{"message":"Validation Failed","errors":[{"field":"body","code":"custom","message":"body is too long (maximum is 125000 characters)"}]}`))
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"upload_url": "` + srv.URL + `/uploads{?name,label}"}`))
+			return
+		}
+		content, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		uploads = append(uploads, r.URL.Query().Get("name")+"="+string(content))
+		w.WriteHeader(http.StatusCreated)
+	}))
+	defer srv.Close()
+
+	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Root: root, CommitSHA: "abc123", Format: longFormat(), Log: zerolog.Nop()}
+	require.NoError(t, r.Record(context.Background(), rel))
+	assert.Equal(t, []string{"dispat_linux_amd64.tar.gz=binary-bytes"}, uploads,
+		"the release created with the cut body carries its asset")
 }
 
 func TestRecordSendsABodyWithinTheLimitUnchanged(t *testing.T) {
