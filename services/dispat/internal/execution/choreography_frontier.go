@@ -125,9 +125,10 @@ type ChoreographyFrontier struct {
 	hasPackages   bool
 	outcomes      ChoreographyOutcomePolicyx
 	packageStatus map[string]string
-	// packageSettlements holds the ledger commits of the package settlements
-	// applied: a continuation's claim must name one of them (§28.3).
-	packageSettlements map[string]struct{}
+	// packageSettlements maps the ledger commit of each package settlement
+	// applied to the task it settles: a continuation's claim must name the
+	// one of the task whose Result it accompanied (§28.3).
+	packageSettlements map[string]string
 	blocked            []ChoreographyBlockedTask
 	blockedHead        int
 	// openEligible counts the tasks this node could still select: not yet
@@ -182,7 +183,7 @@ func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*Choreography
 	}
 	f := &ChoreographyFrontier{binding: binding, node: node,
 		tasks:         make(map[string]*choreographyFrontierTask, len(specs)),
-		packageStatus: make(map[string]string), packageSettlements: make(map[string]struct{})}
+		packageStatus: make(map[string]string), packageSettlements: make(map[string]string)}
 	if len(nodePolicy) > frontierSingleNodePolicy || len(nodePolicy) == frontierSingleNodePolicy &&
 		(nodePolicy[frontierFirstNodePolicyIndex].Name != node || nodePolicy[frontierFirstNodePolicyIndex].Capacity <= frontierMinimumNodeCapacity) {
 		return nil, fmt.Errorf(frontierInvalidNodePolicyError)
@@ -1041,7 +1042,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			}
 			task.packageSettled = frontierPackageSettled
 			task.outputAdmissionRejected = event.OutputAdmissionRejected
-			f.packageSettlements[event.LedgerOID] = struct{}{}
+			f.packageSettlements[event.LedgerOID] = event.Task
 			if err := f.releaseChildren(task); err != nil {
 				f.failed = frontierQuarantined
 				return err

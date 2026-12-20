@@ -354,7 +354,7 @@ func (w *Worker) settleGrantedContinuation(ctx context.Context, run *workerCompi
 	if receipt.AssignmentOID == compiledMissingIdentity || receipt.GraphRootOID != run.rootOID {
 		return compiledClaimUnsettled, fmt.Errorf(compiledNoticeIdentityError)
 	}
-	_, isApplied, deriveErr := deriveContinuationIdentity(run, proposal, receipt.OID)
+	_, isApplied, deriveErr := deriveContinuationIdentity(run, pending, receipt.OID)
 	if deriveErr == nil && !isApplied && (receipt.Cursor.Sequence == compiledRefreshNoSequence ||
 		run.frontier.Cursor().Sequence < receipt.Cursor.Sequence) {
 		return compiledClaimUnsettled, nil
@@ -363,7 +363,7 @@ func (w *Worker) settleGrantedContinuation(ctx context.Context, run *workerCompi
 	if err != nil {
 		return compiledClaimUnsettled, err
 	}
-	if err := verifyContinuationAssignment(run, proposal, receipt.OID, *assignment); err != nil {
+	if err := verifyContinuationAssignment(run, pending, receipt.OID, *assignment); err != nil {
 		w.reportUnstartedContinuation(ctx, run, pending, receipt, *assignment, err)
 		return compiledClaimSettled, nil
 	}
@@ -381,22 +381,24 @@ func (w *Worker) settleGrantedContinuation(ctx context.Context, run *workerCompi
 
 // deriveContinuationIdentity is the identity a granted continuation's claim
 // must bind, derived from the feed once it applied that claim.
-func deriveContinuationIdentity(run *workerCompiledRun, proposal ChoreographyClaimProposal,
+func deriveContinuationIdentity(run *workerCompiledRun, pending *workerCompiledClaim,
 	claimOID string) (grantedClaimIdentity, bool, error) {
-	digest, identity, isApplied, err := run.frontier.ContinuationClaimInputs(proposal.Task, proposal.PickupID, claimOID)
+	digest, identity, isApplied, err := run.frontier.ContinuationClaimInputs(ChoreographyContinuationClaim{
+		Task: pending.proposal.Task, PickupID: pending.proposal.PickupID, ClaimOID: claimOID,
+		FinishedTask: pending.continuation.finished})
 	return grantedClaimIdentity{inputsDigest: digest, identity: identity}, isApplied, err
 }
 
 // verifyContinuationAssignment checks a granted continuation's assignment
 // against the identity derived from the feed at its claim.
-func verifyContinuationAssignment(run *workerCompiledRun, proposal ChoreographyClaimProposal,
+func verifyContinuationAssignment(run *workerCompiledRun, pending *workerCompiledClaim,
 	claimOID string, assignment Assignment) error {
-	expected, isApplied, err := deriveContinuationIdentity(run, proposal, claimOID)
+	expected, isApplied, err := deriveContinuationIdentity(run, pending, claimOID)
 	if err != nil {
 		return err
 	}
 	if !isApplied {
-		return fmt.Errorf(continuationClaimWaitErrorFormat, proposal.Task)
+		return fmt.Errorf(continuationClaimWaitErrorFormat, pending.proposal.Task)
 	}
 	return checkGrantedAssignmentBindings(assignment, expected)
 }

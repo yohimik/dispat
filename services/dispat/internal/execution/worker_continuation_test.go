@@ -407,7 +407,7 @@ func (fixture *continuationFixture) grantedFeed(t *testing.T, pickupID string) {
 	app.pickups[pickupID] = &choreographyFrontierPickup{claimOID: continuationTestClaimOID, attempt: 1,
 		settlementLedgerOID: continuationTestSettleOID}
 	app.currentPickupID = pickupID
-	fixture.run.frontier.packageSettlements[continuationTestSettleOID] = struct{}{}
+	fixture.run.frontier.packageSettlements[continuationTestSettleOID] = continuationTestLibrary
 }
 
 func (fixture *continuationFixture) derivedAssignment(t *testing.T) Assignment {
@@ -430,27 +430,35 @@ func (fixture *continuationFixture) derivedAssignment(t *testing.T) Assignment {
 func TestGrantedContinuationIsVerifiedAgainstTheIdentityTheNodeDerives(t *testing.T) {
 	fixture := newContinuationFixture(t)
 	offer := fixture.offer(t, continuationTestLibrary)
-	require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, continuationTestClaimOID,
+	granted := fixture.run.pending[offer.proposal.Task]
+	require.NotNil(t, granted)
+	require.Error(t, verifyContinuationAssignment(fixture.run, granted, continuationTestClaimOID,
 		fixture.derivedAssignment(t)), "the claim is not in the applied feed yet")
 	fixture.grantedFeed(t, offer.proposal.PickupID)
 	assignment := fixture.derivedAssignment(t)
-	require.NoError(t, verifyContinuationAssignment(fixture.run, offer.proposal, continuationTestClaimOID, assignment))
+	require.NoError(t, verifyContinuationAssignment(fixture.run, granted, continuationTestClaimOID, assignment))
 
 	tampered := assignment
 	tampered.InputsDigest = strings.Repeat("7", 64)
-	require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, continuationTestClaimOID, tampered))
+	require.Error(t, verifyContinuationAssignment(fixture.run, granted, continuationTestClaimOID, tampered))
 	tampered = assignment
 	tampered.BindingsDigest = strings.Repeat("8", 64)
-	require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, continuationTestClaimOID, tampered))
-	require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, strings.Repeat("9", 40), assignment),
+	require.Error(t, verifyContinuationAssignment(fixture.run, granted, continuationTestClaimOID, tampered))
+	require.Error(t, verifyContinuationAssignment(fixture.run, granted, strings.Repeat("9", 40), assignment),
 		"a claim the feed shows for another object is not this continuation's")
 
 	pickup := fixture.run.frontier.tasks[continuationTestApp].pickups[offer.proposal.PickupID]
 	for _, named := range []string{"", continuationTestResultOID} {
 		pickup.settlementLedgerOID = named
-		require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, continuationTestClaimOID, assignment),
+		require.Error(t, verifyContinuationAssignment(fixture.run, granted, continuationTestClaimOID, assignment),
 			"a claim that names no package settlement transaction does not grant a continuation")
 	}
+	pickup.settlementLedgerOID = continuationTestSettleOID
+	fixture.run.frontier.packageSettlements[continuationTestSettleOID] = continuationTestApp
+	require.Error(t, verifyContinuationAssignment(fixture.run, granted, continuationTestClaimOID, assignment),
+		"a claim that names the package settlement of another task than the finished one does not grant it")
+	fixture.run.frontier.packageSettlements[continuationTestSettleOID] = continuationTestLibrary
+	require.NoError(t, verifyContinuationAssignment(fixture.run, granted, continuationTestClaimOID, assignment))
 }
 
 // No command starts on a continuation before its pending ref is confirmed:

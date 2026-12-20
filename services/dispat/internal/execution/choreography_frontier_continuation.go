@@ -31,7 +31,7 @@ const (
 	frontierContinuationStateError    = "execution: continuation target is not a ready task of this frontier"
 	frontierContinuationClaimError    = "execution: the signed feed claims the continuation target for another pickup"
 	frontierContinuationNotReadyError = "execution: continuation claim names a task whose predecessors are not final"
-	frontierContinuationUnnamedError  = "execution: the signed feed claims the continuation without naming a package settlement transaction"
+	frontierContinuationUnnamedError  = "execution: the signed feed claims the continuation without naming the package settlement transaction of its Result"
 )
 
 // ContinuationTarget names the task a continuation of the finished task may
@@ -192,11 +192,19 @@ func (f *ChoreographyFrontier) ContinuationTipOID(name string) string {
 	return frontierNoTaskOID
 }
 
+// ChoreographyContinuationClaim names a continuation's claim in the feed:
+// the claimed task, the pickup and claim commit, and the finished task whose
+// Result the continuation accompanied.
+type ChoreographyContinuationClaim struct {
+	Task, PickupID, ClaimOID, FinishedTask string
+}
+
 // ContinuationClaimInputs derives the input identity a granted continuation's
 // claim must bind, once the feed has applied that claim: the inputs digest
 // and predecessor identities from the predecessors' signed terminals, and the
 // signed preparation. It answers false while the feed has not reached it.
-func (f *ChoreographyFrontier) ContinuationClaimInputs(name, pickupID, claimOID string) (string, ChoreographyTaskBindings, bool, error) {
+func (f *ChoreographyFrontier) ContinuationClaimInputs(claim ChoreographyContinuationClaim) (string, ChoreographyTaskBindings, bool, error) {
+	name, pickupID, claimOID := claim.Task, claim.PickupID, claim.ClaimOID
 	task := f.tasks[name]
 	if task == nil {
 		return frontierNoInputsDigest, ChoreographyTaskBindings{}, frontierContinuationNotApplied,
@@ -209,7 +217,8 @@ func (f *ChoreographyFrontier) ContinuationClaimInputs(name, pickupID, claimOID 
 		return frontierNoInputsDigest, ChoreographyTaskBindings{}, frontierContinuationNotApplied,
 			fmt.Errorf(frontierContinuationClaimError)
 	}
-	if _, isSettlement := f.packageSettlements[task.pickups[pickupID].settlementLedgerOID]; !isSettlement {
+	if settled, isSettlement := f.packageSettlements[task.pickups[pickupID].settlementLedgerOID]; !isSettlement ||
+		settled != claim.FinishedTask {
 		return frontierNoInputsDigest, ChoreographyTaskBindings{}, frontierContinuationNotApplied,
 			fmt.Errorf(frontierContinuationUnnamedError)
 	}
