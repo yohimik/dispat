@@ -276,7 +276,7 @@ func TestBondedPoolCheckPrintsItsPreconditions(t *testing.T) {
 	output = rig.ok("marketplace", "pool", "--reward", "2 S")
 	require.Contains(t, output, `"verdict":"deep"`)
 	require.Contains(t, output, "no jury has sat yet")
-	rig.refused("the chain refuses this bonded job (ShallowPool)", "marketplace", "pool", "--reward", "300 S")
+	rig.refused("the juror pool's capacity is exhausted (ShallowPool)", "marketplace", "pool", "--reward", "300 S")
 	rig.chain.Call(nil, "fake_bond", "0x0000000000000000000000000000000000009999", sonicWei(200))
 	rig.refused("the largest wallet 181", "miner", "pool", "--reward", "2 S")
 	rig.writeConfig("50 S", true)

@@ -4,6 +4,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"os"
@@ -25,9 +26,13 @@ const (
 	bondedE2EJurorBond   = "7.7 S"
 	// Bond counts as dependable once it is 72 hours old when a job is created.
 	bondedE2EBondAgeSeconds = 73 * 3600
-	bondedE2EWait           = 60 * time.Second
-	bondedE2EPoll           = 100 * time.Millisecond
-	bondedE2EStopLimit      = 10 * time.Second
+	// Five open 2 S jobs reserve 88 S of the default 92.4 S pool: a sixth does not fit.
+	bondedE2EReservedJobs = 5
+	// A placed job expires an hour after it opens.
+	bondedE2EPlacedJobSeconds = 3601
+	bondedE2EWait             = 60 * time.Second
+	bondedE2EPoll             = 100 * time.Millisecond
+	bondedE2EStopLimit        = 10 * time.Second
 	// A failure prints the last lines of each node's log.
 	bondedE2ELogLines = 12
 )
@@ -790,7 +795,7 @@ func TestBondedRunRefusesWorkTheOpenMarketCannotCarry(t *testing.T) {
 		{"trio below stake multiple 5", bondedNetworkOptions{matches: 3, stakeMultiple: 4}, "bonded.stakeMultiple must be at least 5 for a three-miner quorum"},
 		{"budget below reward and 16 fees", bondedNetworkOptions{budget: "3.5 S"}, "a bonded run budget (rewards.maximumPerRun) must cover the rewards"},
 		{"private visibility", bondedNetworkOptions{visibility: "private"}, "openMarket runs bonded jobs that jurors must re-execute, so it needs public visibility"},
-		{"pool below the chain's gate", bondedNetworkOptions{poolWallets: 1, poolBondTenths: 77}, "the chain refuses this bonded job (ShallowPool)"},
+		{"pool below the chain's gate", bondedNetworkOptions{poolWallets: 1, poolBondTenths: 77}, "the juror pool's capacity is exhausted (ShallowPool): open bonded jobs reserve 0 S of the 7.7 S"},
 		{"pool below 64 dependable tickets", bondedNetworkOptions{poolWallets: 14, poolBondTenths: 33}, "the juror pool for this job holds 42 dependable seat-equivalents"},
 	} {
 		t.Run(refusal.name, func(t *testing.T) {
@@ -845,7 +850,9 @@ func TestBondedModeRefusedBuildRefusesTheRunTheDutyAndBondedJobs(t *testing.T) {
 	require.Zero(t, n.count("market.claim"))
 }
 
-func TestBondedFirstRoundJurorCannotClaimAnAppealSeat(t *testing.T) {
+// TestBondedFirstRoundJurorSeatsTheAppealOnlyWithItsOtherTickets: DispatJury bars from an appeal the tickets that
+// sat in the first round, not the wallet, so the first round's juror claims appeal seats with its other tickets.
+func TestBondedFirstRoundJurorSeatsTheAppealOnlyWithItsOtherTickets(t *testing.T) {
 	n := newBondedNetwork(t, bondedNetworkOptions{})
 	n.project.env = append(n.project.env, bondedE2EBadReport)
 	first, second := n.addMiner("alpha"), n.addMiner("beta")
@@ -856,14 +863,61 @@ func TestBondedFirstRoundJurorCannotClaimAnAppealSeat(t *testing.T) {
 	n.start(n.project, "marketplace", "duty")
 	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
 	n.stop(juror)
+	sat := claimedTickets(n.logs(juror), "claimed a jury seat")
+	require.NotEmpty(t, sat, "the juror sat in the first round")
 	n.eventually("the client's appeal is drawn", n.mining(n.inPhase(job, 1, bondedPhaseClaiming)), daemons...)
 	claimed := n.count("jury.claimSeat")
-	code, output := n.run(juror, "miner", "case", "claim-seat", job)
-	require.Equal(t, 1, code, output)
-	require.Contains(t, output, "a juror seated in the first round, and the appellant, cannot sit on the appeal")
-	n.start(juror, "miner")
-	time.Sleep(time.Second)
-	require.Equal(t, claimed, n.count("jury.claimSeat"), "no appeal seat for a first-round juror")
+	output := n.ok(juror, "miner", "case", "claim-seat", job)
+	appeal := claimedTickets(output, "jury seats claimed")
+	require.NotEmpty(t, appeal, output)
+	for _, ticket := range appeal {
+		require.NotContains(t, sat, ticket, "a ticket that sat in the first round stays out of the appeal")
+	}
+	require.Equal(t, claimed+len(appeal), n.count("jury.claimSeat"))
+}
+
+// claimedTickets reads the tickets of the JSON log lines with the given message: one "ticket" each, or a
+// "tickets" list.
+func claimedTickets(logs, message string) []uint64 {
+	var tickets []uint64
+	for _, line := range strings.Split(logs, "\n") {
+		var entry struct {
+			Message string   `json:"message"`
+			Ticket  *uint64  `json:"ticket"`
+			Tickets []uint64 `json:"tickets"`
+		}
+		if json.Unmarshal([]byte(line), &entry) != nil || entry.Message != message {
+			continue
+		}
+		if entry.Ticket != nil {
+			tickets = append(tickets, *entry.Ticket)
+		}
+		tickets = append(tickets, entry.Tickets...)
+	}
+	return tickets
+}
+
+// TestBondedRunWaitsForTheJurorPoolsCapacity: five open 2 S jobs of the project reserve 88 S of the 92.4 S pool
+// (DispatJury.admit at full funding), so `dispat run` refuses a sixth in words and opens nothing; once one of them
+// ends through `marketplace refund`, its reservation is released and the run opens its job.
+func TestBondedRunWaitsForTheJurorPoolsCapacity(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	var placed []string
+	for i := range bondedE2EReservedJobs {
+		id := fmt.Sprintf("0x%064x", 0x5e00+i)
+		n.chain.Call(nil, "fake_openJob", map[string]any{"ID": id, "Client": n.project.wallet, "Reward": sonicWei(2)})
+		placed = append(placed, id)
+	}
+	code, output := n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.NotEqual(t, 0, code, output)
+	require.Contains(t, output, "the juror pool's capacity is exhausted (ShallowPool): open bonded jobs reserve 88 S of the 92.4 S")
+	require.Contains(t, output, "the pool must hold 8.8 times the rewards of all open bonded jobs")
+	require.Len(t, n.jobIDs(), bondedE2EReservedJobs, "nothing is opened")
+	n.chain.Call(nil, "fake_rewind", bondedE2EPlacedJobSeconds)
+	n.ok(n.project, "marketplace", "refund", placed[0])
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the run opens its job once a reservation is released", func() bool { return len(n.jobIDs()) == bondedE2EReservedJobs+1 })
+	n.kill(n.project)
 }
 
 func TestBondedMinerRestartedWithAnOpenJobStillCountsItsAppealReserve(t *testing.T) {
