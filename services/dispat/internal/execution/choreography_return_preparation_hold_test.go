@@ -127,11 +127,44 @@ func TestPreparationReadiersAreTheTasksThatCanReadyAPreparedTask(t *testing.T) {
 	tasks := map[string]*indexedChoreographyTask{
 		"provider":  {spec: ChoreographyTaskSpec{Task: "provider"}, children: []string{"gate"}},
 		"gate":      {spec: ChoreographyTaskSpec{Task: "gate", Virtual: true}, children: []string{"consumer"}},
-		"consumer":  {spec: prepared, children: []string{"publish"}},
+		"consumer":  {spec: prepared, children: []string{"publish"}, remaining: 1},
 		"publish":   {spec: ChoreographyTaskSpec{Task: "publish", LocalAuthority: true}},
 		"unrelated": {spec: ChoreographyTaskSpec{Task: "unrelated"}},
 	}
 	assert.Equal(t, map[string]bool{"provider": true, "gate": true}, collectChoreographyPreparationReadiers(tasks))
+	assert.False(t, newChoreographyPreparationReadiers(tasks).isStart, "no prepared task is ready at the start")
+	tasks["root"] = &indexedChoreographyTask{spec: ChoreographyTaskSpec{Task: "root", NeedsPreparedInput: true,
+		TemplateDigest: "template"}}
+	assert.True(t, newChoreographyPreparationReadiers(tasks).isStart, "the start readies a prepared root")
 	assert.False(t, (&FirstNodeBroker{}).IsPreparationDueAfter(t.Context(), ChoreographyEventCursor{}))
 	assert.False(t, (*FirstNodeBroker)(nil).IsPreparationDueAfter(t.Context(), ChoreographyEventCursor{}))
+}
+
+// TestFeedReadOverTheExecutionStartWaitsForTheRootsPreparation: the start
+// makes the roots ready, and the first node starts its preparer right after
+// signing it. A node that read the feed in between proposed a root before its
+// preparation and was refused as stale, so its first proposal cost a second
+// round trip. A read over the start is now due from the start until the
+// root's preparation is signed, also before the preparer has started; a read
+// that already has the start is not held.
+func TestFeedReadOverTheExecutionStartWaitsForTheRootsPreparation(t *testing.T) {
+	fixture := newFrameReadyCASTestFixture(t)
+	broker := fixture.broker
+	head, err := fixture.persist.LedgerHead(t.Context())
+	require.NoError(t, err)
+	before := ChoreographyEventCursor{OID: fixture.graph.complete, Sequence: head.Sequence - 1}
+	assert.True(t, broker.IsPreparationDueAfter(t.Context(), before), "the preparer has not started yet")
+	assert.False(t, broker.IsPreparationDueAfter(t.Context(), head), "a reader that read the start")
+
+	broker.mu.Lock()
+	broker.startPreparationLocked(t.Context(), nil)
+	broker.mu.Unlock()
+	assert.True(t, broker.IsPreparationDueAfter(t.Context(), before), "the root is not prepared yet")
+	assert.False(t, broker.IsPreparationDueAfter(t.Context(), head), "a reader that read the start")
+
+	broker.mu.Lock()
+	broker.tasks[fixture.graph.spec.Task].frameReady = true
+	broker.touchPreparationEventLocked(ChoreographyEvent{Kind: ChoreographyFrameReady, Task: fixture.graph.spec.Task})
+	broker.mu.Unlock()
+	assert.False(t, broker.IsPreparationDueAfter(t.Context(), before), "the root is prepared")
 }

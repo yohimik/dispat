@@ -607,33 +607,37 @@ func (b *FirstNodeBroker) DecideUnclaimedOffer(ctx context.Context,
 type FirstNodeBroker struct {
 	log zerolog.Logger
 	mu  sync.Mutex
-	// readiesPreparation names, once the preparer has started, the tasks
-	// whose end can make a task ready that the preparer prepares ahead. It
-	// is fixed by the graph and read without the broker mutex.
-	readiesPreparation atomic.Pointer[map[string]bool]
-	nativeInputLane    sync.RWMutex
-	binding            ChoreographyRunBinding
-	graphRootOID       string
-	joinPolicy         ChoreographyJoinPolicy
-	templates          map[string]ChoreographyCompiledTemplate
-	members            map[string]ChoreographyRuntimeNode
-	memberEpoch        map[string]string
-	draining           map[string]bool
-	firstNode          string
-	tasks              map[string]*indexedChoreographyTask
-	nodeCaps           map[string]int
-	nodeUsed           map[string]int
-	budgets            map[string]int
-	used               map[string]int
-	budgetWake         chan struct{}
-	resolveInputs      func(context.Context, string) (string, error)
-	resolveBindings    func(context.Context, string, string) (ChoreographyTaskBindings, error)
-	onClaimAccepted    func(ChoreographyTaskSpec, ChoreographyTaskBindings)
-	onFatalBinding     func(error)
-	validateJoinReport func(*NodeReport) error
-	verifyNodeJoin     func(context.Context, ChoreographyJoinProposal) error
-	outcomePolicy      ChoreographyOutcomePolicyx
-	packageState       map[string]string
+	// readiesPreparation names, once execution starts with a preparer to
+	// come or once the preparer has started, the events that can make a
+	// task ready that the preparer prepares ahead. It is fixed by the graph
+	// and read without the broker mutex.
+	readiesPreparation atomic.Pointer[choreographyPreparationReadiers]
+	// executionStartSequence is the ledger sequence of the execution start
+	// this broker signed; zero after a restart.
+	executionStartSequence uint64
+	nativeInputLane        sync.RWMutex
+	binding                ChoreographyRunBinding
+	graphRootOID           string
+	joinPolicy             ChoreographyJoinPolicy
+	templates              map[string]ChoreographyCompiledTemplate
+	members                map[string]ChoreographyRuntimeNode
+	memberEpoch            map[string]string
+	draining               map[string]bool
+	firstNode              string
+	tasks                  map[string]*indexedChoreographyTask
+	nodeCaps               map[string]int
+	nodeUsed               map[string]int
+	budgets                map[string]int
+	used                   map[string]int
+	budgetWake             chan struct{}
+	resolveInputs          func(context.Context, string) (string, error)
+	resolveBindings        func(context.Context, string, string) (ChoreographyTaskBindings, error)
+	onClaimAccepted        func(ChoreographyTaskSpec, ChoreographyTaskBindings)
+	onFatalBinding         func(error)
+	validateJoinReport     func(*NodeReport) error
+	verifyNodeJoin         func(context.Context, ChoreographyJoinProposal) error
+	outcomePolicy          ChoreographyOutcomePolicyx
+	packageState           map[string]string
 	// finallyRefused names the nodes this run refused for good (§28.3); see
 	// choreography_no_claim_expiry.go.
 	finallyRefused         map[string]bool

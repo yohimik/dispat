@@ -110,11 +110,7 @@ func (b *FirstNodeBroker) RunReadyPreparation(ctx context.Context, scopes Choreo
 		return
 	}
 	b.mu.Lock()
-	b.preparation = newChoreographyReadyPreparation(b.tasks, scopes)
-	readies := collectChoreographyPreparationReadiers(b.tasks)
-	b.readiesPreparation.Store(&readies)
-	b.refreshPreparationLocked(ctx)
-	b.logPreparationStartLocked()
+	b.startPreparationLocked(ctx, scopes)
 	b.mu.Unlock()
 	for ctx.Err() == nil {
 		appended := b.EventAppended()
@@ -127,6 +123,23 @@ func (b *FirstNodeBroker) RunReadyPreparation(ctx context.Context, scopes Choreo
 		case <-appended:
 		}
 	}
+}
+
+// startPreparationLocked evaluates every task once and publishes what can
+// make a preparation due.
+func (b *FirstNodeBroker) startPreparationLocked(ctx context.Context, scopes ChoreographyPreparationScopex) {
+	b.preparation = newChoreographyReadyPreparation(b.tasks, scopes)
+	readies := newChoreographyPreparationReadiers(b.tasks)
+	if announced := b.readiesPreparation.Load(); announced != nil {
+		readies.isStart = announced.isStart
+	}
+	b.readiesPreparation.Store(&readies)
+	// The tasks ready now became ready at the latest with the execution
+	// start, so a node that has not read it yet waits for their preparation.
+	b.preparation.applyingSequence = b.executionStartSequence
+	b.refreshPreparationLocked(ctx)
+	b.preparation.applyingSequence = choreographyPreparationBeforeEvents
+	b.logPreparationStartLocked()
 }
 
 func newChoreographyReadyPreparation(tasks map[string]*indexedChoreographyTask,
@@ -448,6 +461,40 @@ func (b *FirstNodeBroker) nextPreparationCandidateLocked(ctx context.Context) (s
 	return choreographyBrokerAbsentState, false
 }
 
+// choreographyPreparationReadiers names the events that can make a task
+// ready that the preparer prepares ahead: the end of one of tasks, or, where
+// isStart, the execution start, which readies such a task with no unfinished
+// predecessor.
+type choreographyPreparationReadiers struct {
+	tasks   map[string]bool
+	isStart bool
+}
+
+func newChoreographyPreparationReadiers(tasks map[string]*indexedChoreographyTask) choreographyPreparationReadiers {
+	readiers := choreographyPreparationReadiers{tasks: collectChoreographyPreparationReadiers(tasks)}
+	for _, task := range tasks {
+		if task.remaining == choreographyBrokerNoClaimableEdges && !task.terminal &&
+			isChoreographyAheadPreparable(task.spec) {
+			readiers.isStart = true
+			break
+		}
+	}
+	return readiers
+}
+
+// announceReadyPreparationLocked tells feed readers, at the execution start,
+// that the preparer is about to prepare the tasks the start makes ready: the
+// first node starts it right after the start is signed, and a node reading
+// the start in between would otherwise propose those tasks before their
+// preparation and be refused as stale.
+func (b *FirstNodeBroker) announceReadyPreparationLocked() {
+	if b.resolveBindings == nil || b.readiesPreparation.Load() != nil {
+		return
+	}
+	readies := newChoreographyPreparationReadiers(b.tasks)
+	b.readiesPreparation.Store(&readies)
+}
+
 // IsPreparationDueAfter reports whether the preparer is about to sign, or is
 // signing, the preparation of a task that an event after the cursor made
 // ready. A node that reads the feed in between proposes that task before its
@@ -479,7 +526,8 @@ func (b *FirstNodeBroker) IsPreparationDueAfter(ctx context.Context, cursor Chor
 // after the sequence.
 func (b *FirstNodeBroker) isPreparationDueAfterLocked(ctx context.Context, sequence uint64) bool {
 	if b.preparation == nil {
-		return false
+		readies := b.readiesPreparation.Load()
+		return readies != nil && readies.isStart
 	}
 	name, ok := b.nextPreparationAfterEventsLocked(ctx)
 	if !ok {
@@ -489,19 +537,20 @@ func (b *FirstNodeBroker) isPreparationDueAfterLocked(ctx context.Context, seque
 }
 
 // isReadyingEventAfter reports whether an event after the cursor names a
-// task whose end can ready a task the preparer prepares ahead.
-func (b *FirstNodeBroker) isReadyingEventAfter(ctx context.Context, readies map[string]bool,
+// task whose end can ready a task the preparer prepares ahead, or is the
+// execution start that readies one.
+func (b *FirstNodeBroker) isReadyingEventAfter(ctx context.Context, readies choreographyPreparationReadiers,
 	cursor ChoreographyEventCursor) bool {
 	page, err := b.persist.ReadEvents(ctx, cursor, choreographyLedgerPageMaxEvents)
 	if err != nil {
 		return false
 	}
 	for _, event := range page.Events {
-		if readies[event.Task] {
+		if readies.tasks[event.Task] || readies.isStart && event.Kind == ChoreographyExecutionStarted {
 			return true
 		}
 		for _, name := range event.AffectedTasks {
-			if readies[name] {
+			if readies.tasks[name] {
 				return true
 			}
 		}
