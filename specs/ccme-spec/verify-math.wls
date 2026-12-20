@@ -1672,22 +1672,28 @@ requireTrue["trusted folder writers: captures around a frame, a command's folder
     folderCheckExact[{{folderRead}, {folderFrame, folderStart, 1}, {folderFrame, folderWriteStep, 1, 1, "versionEdit"},
       {folderForeign, 2, folderForeign}, {folderFrame, folderEnd, 1}}, folderSpec]];
 (* Four changes to folderCheckRun pass every check above (checker C's
-   Z14), and each is equivalent to folderSpec under the text rather than a
-   gap. A leaver's end that keeps checked: a package publishes once per
-   run, so no window of its folder opens after its publication left, and
-   readAfter is read only inside a window. A capture during a captured
-   command read live: a check during the window takes every path where the
-   reader read after the revalidation, and the window's end replaces what
-   it expected there, so the content read is never compared; what the
-   capture serves is checked below, where nestedKeepNothing fails. A close
-   that falls back to the read content alone, and a close that counts a
-   path written after the read by any registered writer: both differ from
-   folderSpec only where a writer closes while another registration of the
-   same path is open, or after another writer wrote the path since the
-   read, and the registered writers of one package's folder, its version
-   frame and the restoration after its failure, run one after the other
-   around its publication, as the families do. Two packages that share one
-   folder could register one path at once; that case is not modelled. *)
+   Z14): a leaver's end that keeps checked, a capture during a captured
+   command read live, a close that falls back to the read content alone,
+   and a close that counts a path written after the read by any registered
+   writer. Each gives folderSpec's report only for a folder held by one
+   package whose registered writers (its version frame and the restoration
+   after its failure) and command run one after another, as the families
+   here do: no window of that folder opens after its publication left
+   (section 19.3: a failed or blocked package is not attempted again), so a
+   leaver's checked is never read again; no registered write of that
+   package lands while its own command runs, so a captured command's read
+   is compared with nothing that a live read would change; and no writer
+   closes while another registration of the same path is open or after
+   another writer wrote the path since the read. That is an argument, and
+   an independent port (checker B) found no difference on every such
+   sequence it tried; it is not a proof. A folder that packages share
+   (section 28.6: they hold it together) is not modelled for any of the
+   four: there a later command or a second registration of a path can be
+   another package's, and each change then differs from folderSpec (the
+   leaver's change takes a foreign write for a later command's, the live
+   read differs where a frame write lands during a command, and the two
+   close changes differ with one registration and one command end inside
+   it), and folderSpec itself is not pinned against the text there. *)
 (* A package nested in another's folder (SPEC.md section 28.6, vector
    19h). The folder blocks above have one package folder; here host's
    folder holds path 1, its own, and the folder of inner, which holds path

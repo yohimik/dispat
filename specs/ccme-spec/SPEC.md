@@ -6934,7 +6934,7 @@ document, a bare `#n` refers to an edge case in this section; a conformance test
 | 99c | A cycle is introduced by the commit being released                       | `E200`; nothing is published. The graph is read at `HEAD` (§13.1), so the offending commit is the one that must be fixed.                                                                           |
 | 99d | Cycle through `devDependencies` in a plan: `lib` depends on `core`, `testutils` on `lib`, `lib` dev-depends on `testutils`, whose space builds its consumers under `none`; `feat(core)^^` | `lib` publishes first, neither waiting for `testutils` nor taking up its new version: its `devDependencies` keep the version published before the run, which its next release reconciles (`W197`). `testutils` publishes after it on `lib`'s new version. If `core` fails, both are blocked (`W194`). Under a relation other than `none` the two builds wait on each other and the configuration is refused (`E233`, §13.11, condition 4) (§13.1, §19.3). |
 | 99e | `alpha` and `beta` dev-depend on each other, both changed, version stages that reconcile manifests, `none` relation | Each version stage would wait for the other's record, so one version is given up: the one `alpha`, first as a dependent in §19.2's order, takes from `beta`. `alpha` publishes first with `beta`'s old range; `beta` takes `alpha`'s new version (§19.3). |
-| 99f | `a` and `b` dev-depend on each other, each with a fix; `a`'s space builds its consumers under `none`, `b`'s under `build` | `a`'s version of `b` is given up first (a cycle through `b`'s wait), then `b`'s version of `a` (a cycle with `b`'s build wait); at the end `a`'s is taken back, since with `b`'s given up it closes no cycle. One version is given up, not two (§19.3). |
+| 99f | `a` and `b` dev-depend on each other, each with a fix; `a`'s space builds its consumers under `none`, `b`'s under `build` | `a`'s version of `b` is given up first (a cycle through `b`'s wait), then `b`'s version of `a` (a cycle with `a`'s build, which waits for `b`'s under `b`'s `build` relation); at the end `a`'s is taken back, since with `b`'s given up it closes no cycle. One version is given up, not two (§19.3). |
 | 100 | Optional dependency fails to publish                                     | Dependents are **not** blocked by it: an optional dependency is installable in its absence, and a contribution that passes it still reaches them (vector 79). Ordering still respects the edge (`publish.blockingKinds`, §19.3). A dependent whose only cause was that dependency's own change has nothing left to release and is blocked (`W194`). |
 | 101 | Every package in the plan fails to publish | The run made no progress and MUST report failure rather than partial success. A later retry may succeed; G6 gives no finite bound on attempts that make no progress. |
 | 102 | Registry is idempotent and silently accepts a republish                  | Still MUST NOT be relied upon. Tags, not the registry, decide what is released (§12.4); the tag-after-publish rule (§19.1) is what prevents the loop.                                               |
@@ -7578,15 +7578,16 @@ deployment order: infrastructure before the application that runs on it, a schem
   is not published and discharges no obligation. The next run builds again or reuses it under the rules of §28.5.
   Restoring the working tree of a blocked consumer is the implementation's business, with one bound: what a
   speculative stage wrote MUST NOT reach the record or the published artefact of another package, such as a release
-  commit that records a published package's folder or a package packed from a folder that holds `C`'s, at any time,
-  including between the write and its taking back. A stage of `C` whose folder is shared with another package's,
-  holds another package's folder or lies inside one waits for `P`'s record (vector 80i). Where `C`'s folder lies
-  inside another package's, §28.6 orders neither that stage's write nor its restoration against the other package's
-  publication command, and a write that lands while that command runs is reported, if at all, only by the revalidation
-  after it, once the artefact may hold it, so nothing else would keep the write out of that package's artefact; where
-  `C`'s folder holds or shares another package's, restoring `C`'s folder after a block would reach that package's
-  files, which may already be published or recorded. An implementation that cannot otherwise keep every other
-  package's record and artefact from taking in those writes until `P`'s outcome settles keeps `C`'s stage waiting too.
+  commit that records a published package's folder or a package packed from a folder that contains `C`'s, at any
+  time, including between the write and its taking back. A stage of `C` whose folder is shared with another
+  package's, contains another package's folder or lies inside one waits for `P`'s record (vector 80i). Where `C`'s
+  folder lies inside another package's, §28.6 orders neither that stage's write nor its restoration against the other
+  package's publication command, and a write that lands while that command runs is reported, if at all, only by the
+  revalidation after it, once the artefact may hold it, so nothing else would keep the write out of that package's
+  artefact; where `C`'s folder contains or shares another package's, restoring `C`'s folder after a block would reach
+  that package's files, which may already be published or recorded. An implementation that cannot otherwise keep
+  every other package's record and artefact from taking in those writes until `P`'s outcome settles keeps `C`'s stage
+  waiting too.
 * **Under §28.** A `build` edge is the local-output dependency of §28.5 and a `publish` edge its registry-availability
   edge. A `none` edge carries no output into the consumer's build task; the requirement that task inputs include every
   build dependency is met because the declaration says there is none. `C`'s publication task runs after `P`'s
