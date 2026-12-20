@@ -27,8 +27,8 @@ type SeatOutcome struct {
 	IsDecidingSeat bool
 }
 
-// SeatOutcomes applies the seat table to a final case: the deciding round's strict majority (never NO_INPUTS)
-// pays its voters a fee; without one every digest voter is paid; NO_INPUTS gets its lock back without a fee
+// SeatOutcomes applies the seat table to a final case, round by round (roundVerdicts): a strict majority (never
+// NO_INPUTS) pays its voters a fee; without one every digest voter is paid; NO_INPUTS gets its lock back without a fee
 // unless another digest than the paid one won; the paid digest's voters lose their lock when another digest
 // won, other losing voters and absent seats three fees.
 func (d *Desk) SeatOutcomes(ctx context.Context, r CaseReport) ([]SeatOutcome, error) {
@@ -51,26 +51,31 @@ func (d *Desk) SeatOutcomes(ctx context.Context, r CaseReport) ([]SeatOutcome, e
 			return nil, err
 		}
 	}
-	deciding := uint8(0)
-	if r.Case.Round == 1 && len(rounds[1]) > 0 {
-		appeal, err := client.JuryRound(ctx, hash, 1)
-		if err != nil {
-			return nil, err
-		}
-		if !appeal.IsLapsed {
-			deciding = 1
-		}
-	}
-	strict := strictMajority(rounds[deciding], votes[deciding])
+	verdicts, deciding := roundVerdicts(rounds, votes)
 	var outcomes []SeatOutcome
 	for round, seats := range rounds {
 		for _, juror := range seats {
 			vote := votes[uint8(round)][juror]
-			outcomes = append(outcomes, SeatOutcome{Round: uint8(round), Juror: juror, Vote: voteName(vote), Outcome: seatOutcome(vote, strict, r.Case.Paid),
+			outcomes = append(outcomes, SeatOutcome{Round: uint8(round), Juror: juror, Vote: voteName(vote), Outcome: seatOutcome(vote, verdicts[round], r.Case.Paid),
 				IsDecidingSeat: uint8(round) == deciding})
 		}
 	}
 	return outcomes, nil
+}
+
+// roundVerdicts is the column DispatJury.settleJurors settles each round's seats by: an appeal's seats by the
+// appeal's strict majority, the first round's by the appeal's when it has one and else by their own. deciding is
+// the round whose majority stands: an appeal without one leaves the first ruling in force.
+func roundVerdicts(rounds [][]string, votes map[uint8]map[string][32]byte) (verdicts [][32]byte, deciding uint8) {
+	verdicts = make([][32]byte, len(rounds))
+	for round, seats := range rounds {
+		verdicts[round] = strictMajority(seats, votes[uint8(round)])
+	}
+	if len(rounds) > 1 && verdicts[1] != [32]byte{} {
+		verdicts[0] = verdicts[1]
+		return verdicts, 1
+	}
+	return verdicts, 0
 }
 
 func voteName(vote [32]byte) string {
