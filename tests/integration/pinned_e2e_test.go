@@ -5,6 +5,7 @@ package integration
 
 import (
 	"fmt"
+	"math/big"
 	"os"
 	"strings"
 	"testing"
@@ -197,4 +198,56 @@ func TestPinnedMinerRestartedBeforeItsRevealStillDeliversThePaidResult(t *testin
 	require.Equal(t, 1, n.count("market.commitResult"), "without a second commitment")
 	require.Equal(t, 1, n.count("market.reveal"))
 	require.Zero(t, n.count("market.dispute"), "and the client has nothing to dispute")
+}
+
+func TestPinnedRunPaysARankedTrioFortyThirtyFiveTwentyFive(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 3, maximum: 3, miners: []string{"alpha", "beta", "gamma"}})
+	miners := []*bondedNode{n.addPinned("alpha"), n.addPinned("beta"), n.addPinned("gamma")}
+	n.serve(miners...)
+	n.runOK(miners...)
+	var shares []string
+	for _, miner := range miners {
+		shares = append(shares, n.funds(miner.wallet).EscrowCredits)
+	}
+	// 2 S: 1.3 S net split 40/35/25 in commitment order.
+	require.ElementsMatch(t, []string{sonicMilli(520), sonicMilli(455), sonicMilli(325)}, shares)
+	require.Equal(t, sonicMilli(700), n.funds(pinnedTreasury).EscrowCredits)
+}
+
+func TestPinnedShardsOfAnOutputlessTaskCarryTheCommissionRemainder(t *testing.T) {
+	// 3 S + 3 wei over three shards: each settles 1 S + 1 wei, whose 0.35 wei of commission carries to the next.
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, reward: "3.000000000000000003 S", miners: []string{"alpha"}})
+	miner := n.addPinned("alpha")
+	n.serve(miner)
+	code, output := n.run(n.project, "run", "verify", "--since", "all", "--package", "api")
+	require.Equal(t, 0, code, "%s\n%s", output, n.logs(miner))
+	var ids []string
+	n.chain.Call(&ids, "fake_jobs")
+	require.Len(t, ids, pinnedShards)
+	for _, id := range ids {
+		require.Equal(t, bondedStatusAccepted, n.status(id))
+	}
+	commission := new(big.Int).Add(new(big.Int).Mul(big.NewInt(105), big.NewInt(1e16)), big.NewInt(1))
+	require.Equal(t, "0x"+commission.Text(16), n.funds(pinnedTreasury).EscrowCredits, "three settlements of one task pay one more wei than each alone")
+	gross := new(big.Int).Add(new(big.Int).Mul(big.NewInt(3), big.NewInt(1e18)), big.NewInt(3))
+	require.Equal(t, "0x"+gross.Sub(gross, commission).Text(16), n.funds(miner.wallet).EscrowCredits)
+	require.Equal(t, 1, n.reputation(miner.wallet).MinerScore, "the task's partitions score once")
+}
+
+func TestPinnedDisagreementAdmitsAThirdMinerAndPaysTheMatchingPair(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 2, maximum: 3, miners: []string{"alpha", "beta", "gamma"}})
+	// The project admits by score, then by name: alpha and beta first, and alpha's result differs.
+	wrong, first, third := n.addPinned("alpha", bondedE2EBadReport), n.addPinned("beta"), n.addPinned("gamma")
+	n.serve(wrong, first, third)
+	n.runOK(wrong, first, third)
+	require.Equal(t, 1, n.count("market.recordDisagreement"))
+	require.Equal(t, 3, n.count("market.confirm"), "the recorded disagreement opens the third slot")
+	require.Equal(t, sonicMilli(715), n.funds(first.wallet).EscrowCredits)
+	require.Equal(t, sonicMilli(585), n.funds(third.wallet).EscrowCredits, "the matching third miner takes the second rank")
+	require.Equal(t, "0x0", n.funds(wrong.wallet).EscrowCredits)
+	require.Equal(t, 1, n.reputation(wrong.wallet).MinerTimedOut, "an outvoted result costs what a missed deadline costs")
+	require.Equal(t, 2, n.reputation(n.project.wallet).ClientScore, "a disagreement the reveals confirm costs the project nothing")
+	data, err := os.ReadFile(n.project.repo.Path("coverage/api.out"))
+	require.NoError(t, err)
+	require.Equal(t, bondedE2EReport, string(data))
 }

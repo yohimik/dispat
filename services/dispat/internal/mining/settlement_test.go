@@ -251,5 +251,9 @@ func TestProposalsAreAdmittedByOnChainScoreNotByChance(t *testing.T) {
 	found := r.candidates(ctx, refs)
 	require.Len(t, found, 3)
 	require.Equal(t, []string{"known", "sybil1", "sybil2"}, []string{found[0].Name, found[1].Name, found[2].Name})
-	require.Empty(t, r.candidates(ctx, refs), "a proposal is read once")
+	require.Len(t, r.candidates(ctx, refs), 3, "a proposal stays a candidate until admission weighs it")
+	for _, c := range found {
+		r.seen[c.id] = true
+	}
+	require.Empty(t, r.candidates(ctx, refs), "a weighed proposal is read once")
 }

@@ -251,10 +251,10 @@ func (r *round) candidates(ctx context.Context, refs map[string]string) []candid
 		if r.seen[id] {
 			continue
 		}
-		r.seen[id] = true
 		var p proposal
 		key, err := r.read(ctx, r.result, ref, id, &p)
 		if err != nil || p.Offer != r.advert || p.Name == "" {
+			r.seen[id] = true
 			continue
 		}
 		c := candidate{proposal: p, key: key, id: id}
@@ -282,6 +282,9 @@ func (r *round) admit(ctx context.Context, count int) error {
 		}
 		for _, c := range r.candidates(ctx, refs) {
 			p, key, id := c.proposal, c.key, c.id
+			// A proposal counts as seen once weighed: one read while the quorum filled stays a candidate for the
+			// slot a recorded disagreement opens later.
+			r.seen[id] = true
 			if len(r.job.Miners) > 0 && !slices.Contains(r.job.Miners, p.Name) {
 				continue
 			}
