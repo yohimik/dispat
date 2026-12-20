@@ -6,6 +6,7 @@ package execution
 import (
 	"context"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -424,4 +425,73 @@ func TestContinuationIsAnsweredOnlyOnceItsTransactionIsDurable(t *testing.T) {
 	require.True(t, receipt.Accepted, "%+v", receipt)
 	assert.Len(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task), 1)
 	assert.Empty(t, f.eventsOf(ChoreographyClaimRefused, f.consumer.Task))
+}
+
+// continuationRuleTestEpochOID is a membership epoch other than the one the
+// first node admitted node-a under.
+const continuationRuleTestEpochOID = "0000000000000000000000000000000000000001"
+
+// TestContinuationIsRefusedByTheOrdinaryClaimRule: a continuation is admitted
+// at T2's tip only as an ordinary proposal of its node would be. Where its
+// node is no longer eligible for the task, is draining, proposes under
+// another membership epoch, where the run budget is full at the tip with no
+// competing proposal, or where the run is stopping or sealed, the first node
+// refuses it and T2 carries no claim of the task. A stopping or sealed run
+// also writes no preparation in T2, so the continuation lacks its input as
+// well: those rows hold however the first node refuses it.
+func TestContinuationIsRefusedByTheOrdinaryClaimRule(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		change func(*FirstNodeBroker, *indexedChoreographyTask)
+	}{
+		{name: "node ineligible", change: func(_ *FirstNodeBroker, target *indexedChoreographyTask) {
+			target.spec.Placement = PlacementWorker
+		}},
+		{name: "node draining", change: func(broker *FirstNodeBroker, _ *indexedChoreographyTask) {
+			broker.draining["node-a"] = true
+		}},
+		{name: "membership epoch differs", change: func(broker *FirstNodeBroker, _ *indexedChoreographyTask) {
+			broker.memberEpoch["node-a"] = continuationRuleTestEpochOID
+		}},
+		{name: "run budget full", change: func(broker *FirstNodeBroker, target *indexedChoreographyTask) {
+			broker.used[target.spec.Budget] = broker.budgets[target.spec.Budget]
+		}},
+		{name: "run stopping", change: func(broker *FirstNodeBroker, _ *indexedChoreographyTask) {
+			broker.stopping = true
+		}},
+		{name: "run sealed", change: func(broker *FirstNodeBroker, _ *indexedChoreographyTask) {
+			broker.sealed = true
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newSettlementTransactionFixture(t)
+			entry := f.continuationEntry(t)
+			f.changeWhileTheSettlementIsPrepared(func() {
+				row.change(f.broker, f.broker.tasks[f.consumer.Task])
+			})
+			require.NoError(t, f.settle(t))
+			receipt := f.answer(t, entry)
+			assert.True(t, receipt.Refused, "%+v", receipt)
+			assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+		})
+	}
+}
+
+// changeWhileTheSettlementIsPrepared applies the change once, under the
+// broker mutex, while the first node resolves the bindings of the package
+// settlement transaction it prepares: after the transaction took the
+// continuation and before T2's tip judges it. Stopping or sealing the run
+// earlier leaves the transaction without the continuation altogether.
+func (f settlementTransactionFixture) changeWhileTheSettlementIsPrepared(change func()) {
+	f.broker.mu.Lock()
+	defer f.broker.mu.Unlock()
+	resolve, once := f.broker.resolveBindings, sync.Once{}
+	f.broker.resolveBindings = func(ctx context.Context, task, node string) (ChoreographyTaskBindings, error) {
+		once.Do(func() {
+			f.broker.mu.Lock()
+			defer f.broker.mu.Unlock()
+			change()
+		})
+		return resolve(ctx, task, node)
+	}
 }

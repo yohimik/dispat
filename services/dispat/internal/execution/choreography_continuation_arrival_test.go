@@ -27,7 +27,8 @@ func newArrivalFixture(t *testing.T) settlementTransactionFixture {
 
 // holdClaimResolution holds the first node's binding resolution of an
 // ordinary proposal for one of the tasks, the step AcceptClaim takes outside
-// its mutex after it registered the proposal's arrival, until release.
+// its mutex after it registered the proposal's arrival, until release. The
+// package settlement transaction's own resolution is not held.
 func (f settlementTransactionFixture) holdClaimResolution(t *testing.T,
 	tasks []string) (<-chan string, func()) {
 	t.Helper()
@@ -35,7 +36,7 @@ func (f settlementTransactionFixture) holdClaimResolution(t *testing.T,
 	f.broker.mu.Lock()
 	resolve := f.broker.resolveBindings
 	f.broker.resolveBindings = func(ctx context.Context, task, node string) (ChoreographyTaskBindings, error) {
-		if slices.Contains(tasks, task) {
+		if _, isSettlement := findChoreographyPendingSettlement(ctx); !isSettlement && slices.Contains(tasks, task) {
 			arrived <- task
 			<-held
 		}
@@ -143,6 +144,183 @@ func TestContinuationIsDecidedAfterTheProposalsThatReachedTheFirstNodeFirst(t *t
 			// durable refusal may be signed as stale (vector 61).
 			assert.Contains(t, []string{ChoreographyRefusalBusy, ChoreographyRefusalStale}, receipt.RefusalReason)
 			assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+		})
+	}
+}
+
+// Tasks of the share fixture: the build's settlement makes the next build
+// ready, the one task it readies that a node can claim; the gate check is
+// free from the run's start and, with the consumer that waits on it, the
+// longest chain, so the first node's share assigns it to node-a.
+const (
+	shareFixtureNextTask = "next:build"
+	shareFixtureGateTask = "gate:check"
+)
+
+// newShareFixture is the settlement fixture whose consumer also waits on the
+// gate check, so the settlement prepares nothing.
+func newShareFixture(t *testing.T) settlementTransactionFixture {
+	t.Helper()
+	f := newSettlementTransactionFixtureOf(t, []ChoreographyTaskSpec{{Task: "core:build", Package: "core"},
+		{Task: "consumer:build", Package: "consumer", Predecessors: []string{"core:build", shareFixtureGateTask},
+			NeedsPreparedInput: true},
+		{Task: shareFixtureNextTask, Package: "next", Predecessors: []string{"core:build"}},
+		{Task: shareFixtureGateTask, Package: "gate"}})
+	f.broker.mu.Lock()
+	defer f.broker.mu.Unlock()
+	f.broker.nodeCaps["node-a"] = f.broker.nodeUsed["node-a"] + len(f.persist.opts.Tasks)
+	f.broker.budgets[f.consumer.Budget] = f.broker.used[f.consumer.Budget] + len(f.persist.opts.Tasks)
+	resolve := f.broker.resolveBindings
+	f.broker.resolveBindings = func(ctx context.Context, task, node string) (ChoreographyTaskBindings, error) {
+		if task == shareFixtureNextTask {
+			return ChoreographyTaskBindings{PredecessorResultOIDs: f.predecessors.Load().([]string)}, nil
+		}
+		return resolve(ctx, task, node)
+	}
+	return f
+}
+
+// continuationEntryFor is node-a's continuation for the task as it arrives
+// with the build's Result: bound before the Result's acceptance, its input
+// identity unbound.
+func (f settlementTransactionFixture) continuationEntryFor(t *testing.T, task string) *choreographyPendingContinuation {
+	t.Helper()
+	spec := f.persist.tasks[task]
+	proposal := ChoreographyClaimProposal{ChoreographyRunBinding: f.binding, Task: task, Attempt: 1,
+		Node: "node-a", Branch: spec.Branch, ExpectedOID: spec.ReservationOID,
+		PickupID: NewChoreographyPickupID(), ProposalID: "continuation-" + task, Continuation: true}
+	completeChoreographyFixtureClaim(t, f.persist, &proposal)
+	proposal.Bindings, proposal.BindingsDigest, proposal.resolvedBindings = ChoreographyTaskBindings{}, "", nil
+	proposal.ExpectedLedgerOID = f.claim.Cursor.OID
+	require.NoError(t, proposal.validate())
+	query, err := FormatClaimReceiptQuery(proposal)
+	require.NoError(t, err)
+	return f.broker.registerContinuation(t.Context(), f.build.Task, proposal, query.ProposalDigest)
+}
+
+// TestContinuationIsAdmittedForTheReadiedTaskOrTheNodesShare: through a real
+// package settlement transaction that makes one task ready a node can claim,
+// the continuation is admitted for that task although the first node's
+// share assigns node-a another, and for node-a's share, a task free before
+// the settlement; for any other task it is refused and no claim is written.
+func TestContinuationIsAdmittedForTheReadiedTaskOrTheNodesShare(t *testing.T) {
+	for _, row := range []struct {
+		task       string
+		isAdmitted bool
+	}{
+		{task: shareFixtureNextTask, isAdmitted: true},
+		{task: shareFixtureGateTask, isAdmitted: true},
+		{task: "consumer:build"},
+	} {
+		t.Run(row.task, func(t *testing.T) {
+			f := newShareFixture(t)
+			entry := f.continuationEntryFor(t, row.task)
+			require.NoError(t, f.settle(t))
+			receipt := f.answer(t, entry)
+			claims := f.eventsOf(ChoreographyClaimAccepted, row.task)
+			if !row.isAdmitted {
+				assert.True(t, receipt.Refused, "%+v", receipt)
+				assert.Empty(t, claims)
+				return
+			}
+			require.True(t, receipt.Accepted, "%+v", receipt)
+			require.Len(t, claims, 1)
+			settlements := f.eventsOf(ChoreographyTaskPackageSettled, f.build.Task)
+			require.Len(t, settlements, 1)
+			assert.Equal(t, settlements[0].LedgerOID, claims[0].SettlementLedgerOID)
+		})
+	}
+}
+
+// TestContinuationForATaskAnEarlierProposalTakesIsRefused: node-a's
+// continuation names the gate check, its share and free before the
+// settlement, but an ordinary proposal for the gate check reached the first
+// node before the Result. Decided before T2, it holds the task; still
+// undecided at T2's tip, it is decided first and is admitted. Either way the
+// continuation is refused and T2 carries no claim, so the ordinary
+// proposal's claim is the task's only one.
+func TestContinuationForATaskAnEarlierProposalTakesIsRefused(t *testing.T) {
+	for _, row := range []struct {
+		name        string
+		isUndecided bool
+	}{{name: "decided before the settlement"}, {name: "undecided at its tip", isUndecided: true}} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newShareFixture(t)
+			outcomes := make(chan arrivalClaimOutcome, 1)
+			proposal := f.ordinaryProposal(t, shareFixtureGateTask)
+			release := func() {}
+			if row.isUndecided {
+				var arrived <-chan string
+				arrived, release = f.holdClaimResolution(t, []string{shareFixtureGateTask})
+				go func() {
+					receipt, err := f.broker.AcceptClaim(context.Background(), proposal)
+					outcomes <- arrivalClaimOutcome{receipt: receipt, err: err}
+				}()
+				<-arrived
+			} else {
+				receipt, err := f.broker.AcceptClaim(t.Context(), proposal)
+				outcomes <- arrivalClaimOutcome{receipt: receipt, err: err}
+			}
+			entry := f.continuationEntryFor(t, shareFixtureGateTask)
+			require.NoError(t, f.settle(t))
+			receipt := f.answer(t, entry)
+			release()
+			outcome := <-outcomes
+			require.NoError(t, outcome.err)
+			assert.True(t, outcome.receipt.Accepted, "%+v", outcome.receipt)
+			assert.True(t, receipt.Refused, "%+v", receipt)
+			claims := f.eventsOf(ChoreographyClaimAccepted, shareFixtureGateTask)
+			require.Len(t, claims, 1)
+			assert.Equal(t, proposal.ProposalID, claims[0].ProposalID)
+			assert.Empty(t, claims[0].SettlementLedgerOID)
+		})
+	}
+}
+
+// TestOrdinaryProposalForTheContinuationsTaskAroundTheSettlement: while
+// node-a's continuation for the next build waits for its package settlement
+// transaction, an ordinary proposal for the next build decided before that
+// transaction finds it not ready; one bound before it and decided after it
+// is stale, its dependency being the settlement. Neither takes the task:
+// the continuation is admitted.
+func TestOrdinaryProposalForTheContinuationsTaskAroundTheSettlement(t *testing.T) {
+	for _, row := range []struct {
+		name          string
+		isDecidedLate bool
+		reason        string
+	}{
+		{name: "decided before", reason: ChoreographyRefusalNotReady},
+		{name: "decided after", isDecidedLate: true, reason: ChoreographyRefusalStale},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newShareFixture(t)
+			entry := f.continuationEntryFor(t, shareFixtureNextTask)
+			proposal := f.ordinaryProposal(t, shareFixtureNextTask)
+			outcomes := make(chan arrivalClaimOutcome, 1)
+			release := func() {}
+			if row.isDecidedLate {
+				var arrived <-chan string
+				arrived, release = f.holdClaimResolution(t, []string{shareFixtureNextTask})
+				go func() {
+					receipt, err := f.broker.AcceptClaim(context.Background(), proposal)
+					outcomes <- arrivalClaimOutcome{receipt: receipt, err: err}
+				}()
+				<-arrived
+			} else {
+				receipt, err := f.broker.AcceptClaim(t.Context(), proposal)
+				outcomes <- arrivalClaimOutcome{receipt: receipt, err: err}
+			}
+			require.NoError(t, f.settle(t))
+			receipt := f.answer(t, entry)
+			release()
+			outcome := <-outcomes
+			require.NoError(t, outcome.err)
+			assert.True(t, outcome.receipt.Refused, "%+v", outcome.receipt)
+			assert.Equal(t, row.reason, outcome.receipt.RefusalReason)
+			assert.True(t, receipt.Accepted, "%+v", receipt)
+			claims := f.eventsOf(ChoreographyClaimAccepted, shareFixtureNextTask)
+			require.Len(t, claims, 1)
+			assert.NotEmpty(t, claims[0].SettlementLedgerOID)
 		})
 	}
 }
