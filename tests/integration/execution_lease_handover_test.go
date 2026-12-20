@@ -32,7 +32,9 @@ import (
 )
 
 const (
-	leaseHandoverChainLength     = 5
+	leaseHandoverChainLength = 5
+	// leaseHandoverTaskSuffix makes a chain package's task of the sweep.
+	leaseHandoverTaskSuffix      = ":run"
 	leaseHandoverTaskScript      = `sleep 0.2 && printf '%s %s %s\n' ran "$DISPAT_PACKAGE" "$(pwd)" >> "$DISPAT_IT_EXECUTION_LOG"`
 	leaseHandoverSampleInterval  = 15 * time.Millisecond
 	leaseHandoverTakenMessage    = "continuation takes over the finished task's slot"
@@ -401,9 +403,11 @@ func (c *leaseHandoverCrash) restartNode(t *testing.T) *executionWorker {
 }
 
 // awaitRecovered waits until the restarted node's recovery settled the
-// finished task's lease from its signed finality: the record is gone and
-// the continuation's intent alone holds the one slot, its claim undecided
-// while the first node is held.
+// finished task's lease from its signed finality: the record is gone. The
+// killed node's request ended while the first node held its answer, so the
+// first node refused the continuation durably (SPEC vector 62), and the
+// continuation's intent is released as soon as the node reads that refusal:
+// the one slot is never counted twice, and is used once at most.
 func (c *leaseHandoverCrash) awaitRecovered(t *testing.T) leaseHandoverSample {
 	t.Helper()
 	deadline := time.After(settlementTransactionWait)
@@ -411,7 +415,7 @@ func (c *leaseHandoverCrash) awaitRecovered(t *testing.T) leaseHandoverSample {
 		sample, ok := c.journal.read(t)
 		require.True(t, ok)
 		sample.requireConsistent(t)
-		require.Equal(t, 1, sample.Used, "%+v", sample)
+		require.LessOrEqual(t, sample.Used, 1, "%+v", sample)
 		if sample.Handovers == 0 {
 			return sample
 		}
@@ -449,20 +453,35 @@ func (c *leaseHandoverCrash) finish(t *testing.T, node *executionWorker) string 
 
 // TestExecutionLeaseHandoverNodeRestartsWithAHandoverRecord: a node killed
 // after it handed its finished task's lease over to a continuation and
-// before the claim was decided restarts on a journal that holds the
+// while the first node held the answer restarts on a journal that holds the
 // hand-over: it opens it with the shared weight counted once, warns that it
 // recovers a hand-over, settles the finished task's lease from its signed
-// finality and keeps the continuation's intent, used capacity 1 at every
-// read; no command runs twice.
+// finality, used capacity 1 at most at every read. The first node refused
+// the continuation durably when the killed node's request ended, so the
+// package settlement transaction does not admit it for a node that never
+// read an answer; no command runs twice.
 func TestExecutionLeaseHandoverNodeRestartsWithAHandoverRecord(t *testing.T) {
 	crash := crashLeaseHandoverNode(t, "")
 	node := crash.restartNode(t)
 	recovered := crash.awaitRecovered(t)
-	require.Equal(t, leaseHandoverSample{Version: 1, Used: 1, Capacity: 1, Leases: 1, Weight: 1},
-		leaseHandoverSample{Version: recovered.Version, Used: recovered.Used, Capacity: recovered.Capacity,
-			Leases: recovered.Leases, Weight: recovered.Weight})
+	require.Equal(t, recovered.Used, recovered.Weight, "%+v", recovered)
 	log := crash.finish(t, node)
 	require.Contains(t, log, leaseHandoverRecoveredMessage)
+	continuation := leaseHandoverChain()[1] + leaseHandoverTaskSuffix
+	refused, named := 0, 0
+	for _, event := range executionLateJoinLedgerEvents(t, crash.rig.mailbox) {
+		if event.Task != continuation || event.Node != executionNode {
+			continue
+		}
+		if event.Kind == pinnedClaimRefusedKind {
+			refused++
+		}
+		if event.Kind == pickupFailoverClaimKind && event.SettlementLedgerOID != "" {
+			named++
+		}
+	}
+	require.Equal(t, 1, refused, "the refusal is durable although the node never read it")
+	require.Zero(t, named, "no package settlement transaction admits the continuation")
 }
 
 // leaseHandoverJournalBytes is every document of the journal folder, by

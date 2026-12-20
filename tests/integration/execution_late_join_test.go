@@ -161,6 +161,7 @@ type executionLateJoinLedgerEvent struct {
 	PriorTaskOID         string `json:"priorTaskOid"`
 	AssignmentOID        string `json:"assignmentOid"`
 	AdmissionDeadlineUTC string `json:"admissionDeadlineUtc"`
+	SettlementLedgerOID  string `json:"settlementLedgerOid"`
 }
 
 type executionAcceptedAdmissionProof struct {
