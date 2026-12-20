@@ -15,6 +15,8 @@ import (
 const (
 	firstRoundSeats  = 5
 	appealRoundSeats = 11
+	// The spec's disclosure window, and a second: a committer that has not revealed may be timed out.
+	disclosureWindowSeconds = 601
 )
 
 // TestAFundingTheJurorPoolCannotBackIsRefusedInWords: the funding that completes a bonded job reserves 176 juror
@@ -130,4 +132,67 @@ func TestANeutralEscalationChargesTheDisclosersOneFeePerSeatedSeat(t *testing.T)
 	reserved, err := m.client.Reserved(ctx)
 	require.NoError(t, err)
 	require.Zero(t, reserved.Sign(), "resolve released the reservation")
+}
+
+// TestATimedOutCommitterIsNotRefundedWhenTheSilenceIsConvicted mirrors BondedR5.t.sol's
+// testn1_TheSilentRefundGoesOnlyToTheCommitterTheSilenceCharged with its amounts: a 10 S trio at stake multiple 5;
+// C is timed out first and pays the plain 0.5 S fee, A then reveals garbage and B is timed out into the silence
+// (4.5 S: one fee and A's grossed-up share). C may not challenge; B's challenge convicts A, and B gets back all it
+// paid beyond one fee and twice its bond while C, which the silence never charged, gets nothing.
+func TestATimedOutCommitterIsNotRefundedWhenTheSilenceIsConvicted(t *testing.T) {
+	m := newBondedMarket(t)
+	ctx := t.Context()
+	third, thirdAt := fakeWallet(t, m.node, m.url, "THIRD")
+	outsider, _ := fakeWallet(t, m.node, m.url, "OUTSIDER")
+	miners := []*Client{m.first, m.other, third}
+	addresses := []common.Address{m.firstAt, m.otherAt, thirdAt}
+	for _, miner := range addresses {
+		m.node.Deposit(miner, new(big.Int).Sub(sonictest.Wei(200), m.stake(miner).Free.ToInt()))
+	}
+	require.NoError(t, m.open(m.spec(3, 5)))
+	for i, miner := range miners {
+		_, err := miner.Claim(ctx, m.id)
+		require.NoError(t, err)
+		_, err = m.client.Confirm(ctx, m.id, addresses[i].Hex())
+		require.NoError(t, err)
+	}
+	digests := []common.Hash{m.paid, m.honest, m.honest}
+	for i, miner := range miners {
+		_, err := miner.CommitResult(ctx, Result{JobID: m.id, Digest: digests[i], Salt: common.BigToHash(big.NewInt(int64(i + 1)))})
+		require.NoError(t, err)
+	}
+	_, err := m.client.Seal(ctx, m.id)
+	require.NoError(t, err)
+	m.node.Rewind(disclosureWindowSeconds)
+	_, err = outsider.TimeoutAssignment(ctx, m.id, thirdAt.Hex())
+	require.NoError(t, err)
+	require.Equal(t, milli(199500).String(), m.stake(thirdAt).Free.ToInt().String(), "C paid one fee")
+	_, err = m.first.Reveal(ctx, Result{JobID: m.id, Digest: m.paid, Salt: common.BigToHash(big.NewInt(1))})
+	require.NoError(t, err)
+	_, err = outsider.TimeoutAssignment(ctx, m.id, m.otherAt.Hex())
+	require.NoError(t, err)
+	job, err := m.client.Job(ctx, common.Hash(m.id).Hex())
+	require.NoError(t, err)
+	require.Equal(t, "silenced", job.Status, "silenced on A's late reveal")
+	require.Equal(t, milli(195500).String(), m.stake(m.otherAt).Free.ToInt().String(), "B paid one fee and A's grossed-up share")
+	_, err = third.Challenge(ctx, m.id)
+	require.Error(t, err, "C, which the silence never charged, may not challenge")
+	_, err = m.other.Challenge(ctx, m.id)
+	require.NoError(t, err)
+	m.seat(0, firstRoundSeats)
+	_, err = m.juror.CommitVote(ctx, m.id, 0, m.honest)
+	require.NoError(t, err)
+	m.node.Rewind(3661)
+	_, err = m.juror.RevealVote(ctx, m.id)
+	require.NoError(t, err)
+	m.node.Rewind(3601)
+	_, err = m.client.Rule(ctx, m.id)
+	require.NoError(t, err)
+	m.node.Rewind(86401)
+	_, err = m.client.CloseCase(ctx, m.id)
+	require.NoError(t, err)
+	_, err = m.client.Resolve(ctx, m.id)
+	require.NoError(t, err)
+	require.Zero(t, m.stake(thirdAt).Credits.ToInt().Sign(), "C gets nothing")
+	require.Equal(t, sonictest.Wei(9).String(), m.stake(m.otherAt).Credits.ToInt().String(), "B gets back 4 S and twice its 2.5 S bond")
 }

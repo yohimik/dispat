@@ -22,6 +22,7 @@ func milli(s int64) *big.Int { return new(big.Int).Mul(big.NewInt(s), big.NewInt
 type bondedMarket struct {
 	t                    *testing.T
 	node                 *sonictest.Node
+	url                  string
 	client, first, other *Client
 	juror                *Client
 	clientAt, firstAt    common.Address
@@ -33,7 +34,7 @@ type bondedMarket struct {
 func newBondedMarket(t *testing.T) *bondedMarket {
 	t.Helper()
 	node, url := fakeChain(t)
-	m := &bondedMarket{t: t, node: node, paid: common.HexToHash("0xbad"), honest: common.HexToHash("0x900d")}
+	m := &bondedMarket{t: t, node: node, url: url, paid: common.HexToHash("0xbad"), honest: common.HexToHash("0x900d")}
 	m.client, m.clientAt = fakeWallet(t, node, url, "CLIENT")
 	m.first, m.firstAt = fakeWallet(t, node, url, "FIRST")
 	m.other, m.otherAt = fakeWallet(t, node, url, "OTHER")
