@@ -36,6 +36,7 @@ const (
 
 	choreographyBrokerContinuationOutsideItsResultError = "execution: a continuation proposal is decided only with the Result it accompanies"
 	choreographyContinuationNodeDiffersError            = "execution: a continuation names another node or the finished task itself"
+	choreographyContinuationUnknownTaskErrorFormat      = "execution: a continuation names task %q, which the run does not have"
 
 	choreographyContinuationAttachedMessage  = "continuation registered with its Result"
 	choreographyContinuationAdmittedMessage  = "continuation admitted at the package settlement transaction's tip"
@@ -193,10 +194,14 @@ func (b *FirstNodeBroker) validateContinuation(p ChoreographyResultProposal, c C
 }
 
 // validateContinuationIdentity checks what a continuation binds on its own:
-// its form, its run, its signed identity and its lease.
+// its form, its run and task, its signed identity and its lease. A task the
+// run does not have has no ledger ref a refusal could bind.
 func (b *FirstNodeBroker) validateContinuationIdentity(c ChoreographyClaimProposal) error {
 	if err := c.validate(); err != nil {
 		return err
+	}
+	if b.tasks[c.Task] == nil {
+		return fmt.Errorf(choreographyContinuationUnknownTaskErrorFormat, c.Task)
 	}
 	if err := validateChoreographySignedPickupID(b.joinPolicy, b.taskSpec(c.Task), c.PickupID); err != nil {
 		return err

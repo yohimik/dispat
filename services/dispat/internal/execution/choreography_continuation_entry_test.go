@@ -14,6 +14,9 @@ import (
 // continuationEntryOtherNode is a member that did not run the build.
 const continuationEntryOtherNode = "node-b"
 
+// continuationEntryUnknownTask is a task the fixture's run does not have.
+const continuationEntryUnknownTask = "absent:build"
+
 // nodeAResultOf names node-a's first-attempt Result of the task, the Result
 // the fixtures accept, as a continuation's registration names it.
 func nodeAResultOf(task string) choreographyContinuationResult {
@@ -85,8 +88,8 @@ func requireContinuationRefused(t *testing.T, continuation ChoreographyClaimProp
 
 // TestContinuationEntryAcceptsTheResultAndDeclinesAnInvalidContinuation: a
 // continuation that is not a valid continuation of its Result (another
-// node's, one naming the finished task itself, one that binds its inputs)
-// never costs the Result: the first node accepts the Result as if no
+// node's, one naming the finished task itself, one that binds its inputs,
+// one naming a task the run does not have) never costs the Result: the first node accepts the Result as if no
 // continuation came and writes no claim. The finished task's own
 // continuation is refused durably, and a resubmission gets the same refusal
 // with nothing written again; the others bind nothing and are answered as by
@@ -107,6 +110,14 @@ func TestContinuationEntryAcceptsTheResultAndDeclinesAnInvalidContinuation(t *te
 		{name: "binds its inputs", continuation: func(f settlementTransactionFixture, t *testing.T) ChoreographyClaimProposal {
 			proposal := f.heldContinuation(t)
 			proposal.InputsDigest = continuationReaderForgedInputsDigest
+			return proposal
+		}},
+		{name: "a task the run does not have", continuation: func(f settlementTransactionFixture, t *testing.T) ChoreographyClaimProposal {
+			proposal := f.heldContinuation(t)
+			proposal.Task = continuationEntryUnknownTask
+			proposal.LeaseIntentID = nodeSlotLeaseID(NodeSlotIntent{Run: proposal.Run, Task: proposal.Task,
+				Attempt: proposal.Attempt, PickupID: proposal.PickupID})
+			require.NoError(t, proposal.validate())
 			return proposal
 		}},
 	} {
