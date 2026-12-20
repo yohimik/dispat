@@ -102,3 +102,88 @@ func TestTheBondedEstimateQuotesTheGrossedUpSilentCharge(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "8 S", sonic.FormatAmount(trio.SilentChargeWei[2]), "a fee and 4.875 S grossed up to 7.5 S, under the 8.125 S lock")
 }
+
+// TestEveryLoopDrawsAgainAfterADrawThatLandedPastTheHorizon pins the repeat-draw rule: a draw sent while the seed
+// block was drawable but mined past the hash horizon only schedules a new seed block, and the next pass of each
+// loop, and the next `case next`, draws again until the seed is recorded.
+func TestEveryLoopDrawsAgainAfterADrawThatLandedPastTheHorizon(t *testing.T) {
+	type loop struct {
+		name  string
+		start func(f *bondedFake) (common.Hash, common.Address, func())
+	}
+	for _, l := range []loop{
+		{"miner duty", func(f *bondedFake) (common.Hash, common.Address, func()) {
+			id := common.HexToHash("0x13")
+			market, miner := f.minerMarket("MINER", false)
+			disputedJob(t, f, id, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
+			require.NoError(t, market.RememberBonded(id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+			return id, miner, func() { newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.Nop()).sweep(t.Context()) }
+		}},
+		{"juror duty", func(f *bondedFake) (common.Hash, common.Address, func()) {
+			id := common.HexToHash("0x13")
+			market, juror := f.minerMarket("JUROR", true)
+			f.node.Bond(juror, sonictest.Wei(6))
+			disputedJob(t, f, id, common.HexToAddress("0xc1"), common.HexToAddress("0x01"), common.HexToAddress("0x02"))
+			duty := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop())
+			return id, juror, func() { require.NoError(t, duty.serveJury(t.Context())) }
+		}},
+		{"client duty", func(f *bondedFake) (common.Hash, common.Address, func()) {
+			client, clientAddress := f.projectDesk("CLIENT", "50 S")
+			_, pool := f.minerDesk("POOL")
+			f.node.Bond(pool, sonictest.Wei(27))
+			opened := openBondedJob(t, client.market, 2)
+			f.node.Disclose(opened, common.HexToHash("0xbad"), []common.Address{common.HexToAddress("0x01"), common.HexToAddress("0x02")}, 60)
+			watcher, _ := f.projectDesk("WATCHER", "50 S")
+			_, err := watcher.Challenge(t.Context(), opened.Hex(), "")
+			require.NoError(t, err)
+			return opened, clientAddress, func() { client.market.sweepClient(t.Context(), zerolog.Nop()) }
+		}},
+		{"case next", func(f *bondedFake) (common.Hash, common.Address, func()) {
+			id := common.HexToHash("0x13")
+			desk, address := f.minerDesk("STEPPER")
+			disputedJob(t, f, id, common.HexToAddress("0xc1"), common.HexToAddress("0x01"), common.HexToAddress("0x02"))
+			return id, address, func() {
+				_, err := desk.Next(t.Context(), id.Hex())
+				require.NoError(t, err)
+			}
+		}},
+	} {
+		t.Run(l.name, func(t *testing.T) {
+			f := newBondedFake(t)
+			id, sender, pass := l.start(f)
+			reader, _ := f.minerMarket("READER", false)
+			f.node.Mine(6)
+			f.node.Delay("jury.draw", 300)
+			pass()
+			r, err := reader.client.JuryRound(t.Context(), id, 0)
+			require.NoError(t, err)
+			require.Equal(t, uint16(1), r.Reschedules, "the late draw only rescheduled the seed")
+			current, _ := f.node.Case(id)
+			require.Equal(t, sonictest.PhaseSeeding, current.Phase)
+			pass()
+			require.Equal(t, 1, countSent(f.node, "jury.draw", sender), "nothing to draw before the new seed block")
+			f.node.Mine(6)
+			pass()
+			require.Equal(t, 2, countSent(f.node, "jury.draw", sender), "the loop draws again")
+			current, _ = f.node.Case(id)
+			require.Equal(t, sonictest.PhaseClaiming, current.Phase, "and the seed is recorded")
+		})
+	}
+}
+
+// A loop logs what its step did: a draw that landed past the horizon is reported as the reschedule it was.
+func TestALateDrawIsReportedAsTheRescheduleItWas(t *testing.T) {
+	f := newBondedFake(t)
+	desk, _ := f.minerDesk("STEPPER")
+	id := common.HexToHash("0x14")
+	disputedJob(t, f, id, common.HexToAddress("0xc1"), common.HexToAddress("0x01"), common.HexToAddress("0x02"))
+	f.node.Mine(6)
+	f.node.Delay("jury.draw", 300)
+	step, err := desk.Next(t.Context(), id.Hex())
+	require.NoError(t, err)
+	require.Equal(t, seedRescheduleStep, step)
+	f.node.Mine(6)
+	step, err = desk.Next(t.Context(), id.Hex())
+	require.NoError(t, err)
+	require.Equal(t, seedDrawStep, step)
+}

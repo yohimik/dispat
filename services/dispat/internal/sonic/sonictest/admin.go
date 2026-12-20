@@ -195,6 +195,8 @@ func (s *adminService) SetBalance(account common.Address, wei *hexutil.Big) {
 	s.n.balance(account).Set((*big.Int)(wei))
 }
 
+func (s *adminService) Delay(method string, blocks uint64) { s.n.Delay(method, blocks) }
+
 func (s *adminService) FailFrom(method string, from common.Address) { s.n.FailFrom(method, from) }
 
 func (s *adminService) Rewire(link string, address common.Address) { s.n.Rewire(link, address) }

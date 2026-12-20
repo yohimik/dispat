@@ -218,7 +218,14 @@ func (market *marketplace) advanceCase(ctx context.Context, hash common.Hash, no
 		if step == nothingDueStep {
 			return step, nil
 		}
-		_, err = market.client.Draw(ctx, hash)
+		if _, err = market.client.Draw(ctx, hash); err != nil || step != seedDrawStep {
+			return step, err
+		}
+		// A draw mined past the hash horizon only schedules a new seed block; the next pass draws again.
+		after, err := market.client.JuryRound(ctx, hash, current.Round)
+		if err == nil && after.Reschedules > r.Reschedules {
+			return seedRescheduleStep, nil
+		}
 		return step, err
 	case sonic.CaseClaiming:
 		if now < r.ClaimEnd {

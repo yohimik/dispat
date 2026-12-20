@@ -86,6 +86,9 @@ type Node struct {
 	failing string
 	// failingFrom, when set, limits failing to transactions from this sender.
 	failingFrom common.Address
+	// lateBlocks mines that many blocks before the next transaction of a "contract.method" lands, after its
+	// estimate passed: a transaction that waited in the mempool.
+	lateBlocks map[string]uint64
 }
 
 // Sent is one applied transaction.
@@ -213,6 +216,16 @@ func (n *Node) FailFrom(method string, from common.Address) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.failing, n.failingFrom = method, from
+}
+
+// Delay mines blocks before the next transaction of the "contract.method" lands, after its estimate passed.
+func (n *Node) Delay(method string, blocks uint64) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.lateBlocks == nil {
+		n.lateBlocks = map[string]uint64{}
+	}
+	n.lateBlocks[method] = blocks
 }
 
 // Rewind moves every recorded time of the chain the given seconds into the past.
@@ -345,6 +358,12 @@ func (n *Node) apply(c call, isCommitted bool) error {
 	name := n.contractName(c.to) + "." + c.name
 	if name == n.failing && (n.failingFrom == common.Address{} || n.failingFrom == c.from) {
 		return reverted("NotReady()")
+	}
+	if blocks := n.lateBlocks[name]; isCommitted && blocks > 0 {
+		delete(n.lateBlocks, name)
+		for range blocks {
+			n.advance()
+		}
 	}
 	commit, err := n.prepare(c)
 	if err != nil || !isCommitted {
