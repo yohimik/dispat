@@ -247,6 +247,9 @@ func runJuror(ctx context.Context, desk *mining.Desk, words []string, reward str
 		if err != nil {
 			return err
 		}
+		if _, err := bondedReward(reward, ""); err != nil {
+			return err
+		}
 		hash, err := desk.SetJurorBond(ctx, amount)
 		if err := logSent(log.With().Str("bond", sonic.FormatAmount(amount)).Logger(), hash, err, "juror bond set: cases of jobs created from the next block count it"); err != nil {
 			return err
