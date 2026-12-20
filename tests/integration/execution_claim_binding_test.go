@@ -31,7 +31,11 @@ const (
 	// preparation refuses one.
 	executionClaimBindingExtraProposals = 4
 	executionClaimBindingLaterHead      = "claim admitted at a later ledger head"
-	executionClaimBindingPreviousEnv    = "DISPAT_IT_PREVIOUS_BINARY"
+	// executionClaimBindingContinuationAdmitted is the first node's line for
+	// a continuation, which is always admitted at its package settlement
+	// transaction's tip, a later head than the one its node read.
+	executionClaimBindingContinuationAdmitted = "continuation admitted at the package settlement transaction's tip"
+	executionClaimBindingPreviousEnv          = "DISPAT_IT_PREVIOUS_BINARY"
 	// executionClaimBindingPreviousSkip is why a mixed-version scenario
 	// skips: it is run by hand, and CI names no earlier binary by design.
 	executionClaimBindingPreviousSkip = "run by hand: set " + executionClaimBindingPreviousEnv +
@@ -113,7 +117,8 @@ func executionLoggedClaimProposals(replies []harness.RunResult) int {
 // one-slot nodes a twelve-task compilation sweep needs at most four refused
 // proposals in all, counted from the nodes' own proposal logs against the
 // signed ledger's claims, and the first node admits at least one claim at a
-// later ledger head than the one its node read.
+// later ledger head than the one its node read: an ordinary proposal, or a
+// continuation, which is admitted at its settlement transaction's tip.
 func TestExecutionClaimBindingAdmitsTwoNodesFromOneFeedPosition(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip(executionClaimBindingWindowsSkip)
@@ -124,11 +129,14 @@ func TestExecutionClaimBindingAdmitsTwoNodesFromOneFeedPosition(t *testing.T) {
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	counts, _ := pinnedLedgerCounts(t, run.rig.mailbox)
 	proposals := executionLoggedClaimProposals(replies)
-	t.Logf("%d proposals for %d claims; %d admitted at a later head", proposals, counts[pickupFailoverClaimKind],
-		strings.Count(res.Stdout+res.Stderr, executionClaimBindingLaterHead))
+	log := res.Stdout + res.Stderr
+	laterHead := strings.Count(log, executionClaimBindingLaterHead)
+	continuations := strings.Count(log, executionClaimBindingContinuationAdmitted)
+	t.Logf("%d proposals for %d claims; %d admitted at a later head, %d continuations", proposals,
+		counts[pickupFailoverClaimKind], laterHead, continuations)
 	require.Equal(t, executionClaimBindingTaskCount, counts[pickupFailoverClaimKind])
 	require.LessOrEqual(t, proposals, counts[pickupFailoverClaimKind]+executionClaimBindingExtraProposals)
-	require.Positive(t, strings.Count(res.Stdout+res.Stderr, executionClaimBindingLaterHead))
+	require.Positive(t, laterHead+continuations)
 }
 
 // TestExecutionClaimBindingReconcilesALedgerWithLaterHeadClaims: a sealed
