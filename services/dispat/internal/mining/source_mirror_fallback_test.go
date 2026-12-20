@@ -16,7 +16,9 @@ import (
 )
 
 const (
+	goneMirrorURL      = "https://gone.invalid/source.git"
 	stallingMirrorURL  = "https://stall.invalid/source.git"
+	plainMirrorURL     = "http://mirror.invalid/alpha.git"
 	stallBudget        = 2 * time.Second
 	stallSlackDuration = 10 * time.Second
 	stallCapDuration   = 30 * time.Second
@@ -30,6 +32,27 @@ func mapMirror(t *testing.T, url, target string) {
 	defer config.Close()
 	_, err = fmt.Fprintf(config, "[url %q]\n insteadOf = %s\n", target, url)
 	require.NoError(t, err)
+}
+
+// TestAJurorSkipsAMirrorThatIsGoneAndNamesEveryFailure is the source-mirror fallback when the project is gone: a
+// mirror that cannot be read is passed over for the next one, and when none serves the commit every attempt is
+// named in the error.
+func TestAJurorSkipsAMirrorThatIsGoneAndNamesEveryFailure(t *testing.T) {
+	_, second, project := mirrorRemotes(t)
+	miner := mirrorMailbox(t)
+	_, err := miner.materialize(t.Context(), second)
+	require.NoError(t, err)
+	require.NoError(t, miner.mirrorSource(t.Context(), mirrorURL, second, mirroredJobID))
+	require.NoError(t, os.RemoveAll(project))
+	mapMirror(t, goneMirrorURL, "file://"+t.TempDir()+"/missing.git")
+	root, err := mirrorMailbox(t).materializeFrom(t.Context(), second, mirroredJobID, []string{goneMirrorURL, mirrorURL})
+	require.NoError(t, err)
+	require.FileExists(t, root+"/task.txt")
+	_, err = mirrorMailbox(t).materializeFrom(t.Context(), second, mirroredJobID, []string{goneMirrorURL})
+	require.ErrorContains(t, err, "Git fetch failed for mining evidence")
+	_, err = mirrorMailbox(t).materializeFrom(t.Context(), "not-a-commit", mirroredJobID, []string{mirrorURL})
+	require.EqualError(t, err, "invalid source object id")
+	require.Error(t, mirrorMailbox(t).mirrorSource(t.Context(), mirrorURL, second, mirroredJobID), "a miner whose project is gone has nothing to mirror")
 }
 
 // TestAStallingMirrorEndsAtTheCallersDeadlineAndLeavesNoHelper: a mirror that accepts the connection and never
@@ -60,4 +83,9 @@ func TestAStallingMirrorEndsAtTheCallersDeadlineAndLeavesNoHelper(t *testing.T) 
 	case <-time.After(stallSlackDuration):
 		t.Fatal("a Git remote helper still holds the stalled mirror's connection")
 	}
+}
+
+func TestAPlainHTTPMirrorIsNeverAnnouncedNorTried(t *testing.T) {
+	require.EqualError(t, ValidateSourceMirror(plainMirrorURL), sourceMirrorError)
+	require.Empty(t, sourceMirrors([]string{sourceLocation(plainMirrorURL)}))
 }
