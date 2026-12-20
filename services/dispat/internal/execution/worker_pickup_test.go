@@ -35,7 +35,13 @@ func (fixture workerPickupFixture) restartedWorker() *Worker {
 
 func newWorkerPickupFixture(t *testing.T) workerPickupFixture {
 	t.Helper()
-	remote, persist, binding, spec := newChoreographyLedgerFixture(t)
+	return newWorkerPickupFixtureOf(t, choreographyLedgerFixtureSettings{
+		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds})
+}
+
+func newWorkerPickupFixtureOf(t *testing.T, settings choreographyLedgerFixtureSettings) workerPickupFixture {
+	t.Helper()
+	remote, persist, binding, spec := newChoreographyLedgerFixtureWithSettings(t, settings)
 	broker, err := RecoverFirstNodeBroker(t.Context(), choreographyFixtureBrokerOptions(persist))
 	require.NoError(t, err)
 	claim := ChoreographyClaimProposal{ChoreographyRunBinding: binding,

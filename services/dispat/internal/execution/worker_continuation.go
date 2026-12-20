@@ -363,13 +363,22 @@ func (w *Worker) settleGrantedContinuation(ctx context.Context, run *workerCompi
 	if err != nil {
 		return compiledClaimUnsettled, err
 	}
-	if err := verifyContinuationAssignment(run, pending, receipt.OID, *assignment); err != nil {
-		w.reportUnstartedContinuation(ctx, run, pending, receipt, *assignment, err)
+	return w.startGrantedAssignment(ctx, run, pending, receipt, *assignment)
+}
+
+// startGrantedAssignment starts a granted continuation's fetched assignment
+// once it binds the identity this node derives, and reports it unstarted
+// otherwise.
+func (w *Worker) startGrantedAssignment(ctx context.Context, run *workerCompiledRun,
+	pending *workerCompiledClaim, receipt ChoreographyReceipt, assignment Assignment) (compiledClaimSettlement, error) {
+	proposal := pending.proposal
+	if err := verifyContinuationAssignment(run, pending, receipt.OID, assignment); err != nil {
+		w.reportUnstartedContinuation(ctx, run, pending, receipt, assignment, err)
 		return compiledClaimSettled, nil
 	}
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
 		Msg(continuationVerifiedMessage)
-	started, done, err := w.startContinuation(ctx, pending.lease, receipt, *assignment)
+	started, done, err := w.startContinuation(ctx, pending.lease, receipt, assignment)
 	if done {
 		delete(run.pending, proposal.Task)
 	}
@@ -417,8 +426,11 @@ func (w *Worker) startContinuation(ctx context.Context, lease NodeSlotLease, rec
 // reportUnstartedContinuation answers a granted continuation whose claim binds
 // another input identity than the one this node derives: nothing of it runs,
 // and the attempt is reported failed before its inputs, as a task whose
-// command never started is. Its lease is released at that Result's finality,
-// and the task is then proposed as usual by the retry rule.
+// command never started is. Its pickup's pending ref is confirmed only now,
+// after the verification failed, because an attempt's outcome is reported
+// only on a confirmed pickup, as for a cancelled one. Its lease is released
+// at that Result's finality, and the task is then proposed as usual by the
+// retry rule.
 func (w *Worker) reportUnstartedContinuation(ctx context.Context, run *workerCompiledRun,
 	pending *workerCompiledClaim, receipt ChoreographyReceipt, assignment Assignment, cause error) {
 	delete(run.pending, pending.proposal.Task)
@@ -435,11 +447,14 @@ func (w *Worker) reportUnstartedContinuation(ctx context.Context, run *workerCom
 		defer func() { <-w.slots }()
 		reportCtx, done := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		defer done()
-		_, err := w.returnTaskResult(reportCtx, task, Result{
-			Header: w.formatReplyHeader(assignment.Header), Assignment: receipt.OID,
-			Status: StatusFailed, FailedPart: release.PartInputs,
-			Platform: Platform{OS: w.Report.OS, Arch: w.Report.Arch, Dispat: w.Report.Dispat},
-		}, nil)
+		_, err := w.ensurePickupPending(reportCtx, task)
+		if err == nil {
+			_, err = w.returnTaskResult(reportCtx, task, Result{
+				Header: w.formatReplyHeader(assignment.Header), Assignment: receipt.OID,
+				Status: StatusFailed, FailedPart: release.PartInputs,
+				Platform: Platform{OS: w.Report.OS, Arch: w.Report.Arch, Dispat: w.Report.Dispat},
+			}, nil)
+		}
 		if err != nil && !errors.Is(err, errResultWithdrawn) {
 			w.rememberTaskReturnFailure(err)
 			log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
