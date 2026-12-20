@@ -11091,12 +11091,18 @@ proposal. A continuation MAY name only a task that a node can claim and that its
 ready, where that transaction makes exactly one such task ready, or, whether or not it does, the task that the first
 node's deterministic share of the ready tasks among the nodes assigns to that node, a function of signed state that
 the implementation documents; a first-only task and a virtual task are not counted as made ready. The share is taken
-among the nodes that may run the tasks less every node held up at that tip: a draining node, and a node whose admitted
-claims not yet final leave less of its admitted capacity than the first task in the share's order needs and to which
-no claim was admitted after the claim that the continuation's node held before the finished task's. The continuation's
-node always counts. A task is so never kept for a node that runs a task begun before the continuation's node began the
-last two tasks it ran, and two nodes that finish tasks of one length in turn are not both sent to one task by a feed
-that lags one claim behind. The share alternative never takes a task that the share assigns to another node and not to
+over the unclaimed ready tasks the node may run, only those already prepared, in that transaction or earlier, where
+there are any, in the share's order: the task that starts the longest chain of tasks first, then by name. It is taken
+among the signed executors of the first task in that order, admitted or not, so that a listed executor that never
+joined counts, and the continuation's node, less every node held up at that tip: a draining node, and a node whose
+admitted claims whose charge on its capacity is not released (§28.4) leave less of its admitted capacity than the
+first task's weight and to which no claim was admitted after the latest claim admitted to the continuation's node
+before the finished task's claim, an earlier attempt of the same task included; where there is no such claim, a node
+to which any claim was admitted is not held up. The continuation's node always counts. As a consequence, among
+one-slot nodes a task is never kept for a node whose running task was claimed before that claim of the continuation's
+node, and two one-slot nodes that alone finish tasks of one length in turn are not both sent to one task by a feed
+that lags one claim behind. With a third node, or with a node of several slots, two nodes can be sent to one task;
+that costs one refusal and never a second claim. The share alternative never takes a task that the share assigns to another node and not to
 that node; the one task made ready can be another node's share at that tip, and is admitted because no node could
 propose it before the transaction that settles the continuation's own Result. A node can therefore name the one such
 task where its feed shows it and it may run it, and otherwise its share, so that a feed that lags behind the first
@@ -12254,8 +12260,12 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     share. Where B, of one slot and eligible for the same tasks, holds a task whose claim precedes A's claim before
     task 1's, tasks 3 and 4 are ready, and task 1's settlement makes no task ready that a node can claim, B is held
     up, A's share is taken among A alone, and A's continuation is admitted for the first of tasks 3 and 4 in the
-    share's order and refused for the other; where B's claim follows that claim of A, or B has a slot left, B counts,
-    and A's continuation is admitted for A's place among A and B. A draining B never counts.
+    share's order and refused for the other. Where B's claim follows that claim of A, B counts, and A's continuation
+    is admitted for A's place among A and B. Where B has two slots and holds only that task, B has a slot left and
+    counts alike. Where A was admitted no claim before task 1's, B counts, as every node that was admitted a claim
+    does. Where B sorts before A, A's place among A and B is the second of tasks 3 and 4, so these cases tell the rule
+    from one that never leaves B out; where A sorts first, A's place is the first task either way. A draining B never
+    counts.
 62. A crash of the first node before the first transaction's push, between the two transactions, after the second or
     after indexing it: where a recovered first node, its state rebuilt from the ledger (§28.4), serves the run again,
     the node submits its Result and continuation again with the same identities and gets exactly one Result receipt

@@ -2298,3 +2298,33 @@ the claim up at a ledger head, and a transaction is one push, so no head ends in
 rule to such a read, as it already restricted the release. In the pair model the rule, read at heads, refuses no
 continuation in the 12 states where the first node may still admit one, and read from the 8 prefixes that end just
 before a continuation's claim it refuses all 8.
+
+## 2026-12-21: What the share's guarantee covers
+
+Section 28.3 ended the share rule with "a task is so never kept for a node that runs a task begun before the
+continuation's node began the last two tasks it ran, and two nodes that finish tasks of one length in turn are not
+both sent to one task by a feed that lags one claim behind". A review against dispat's frontier found both halves
+false beyond two one-slot nodes. With three one-slot nodes, two of them finishing in turn see a third, busy with a
+long task, differently: one counts it, the other, one claim behind, leaves it out, and both name one task. With a
+node of two slots the node finishing its second task counts from its own claim one step earlier and leaves out a
+one-slot node the other counts. A node of two slots finishing an older task counts from the claim before that task,
+not before its latest one, so it can keep the head for a node that runs a task older than its last two. On a node's
+first finished task there is no earlier claim, and every node that was admitted a claim counts.
+
+The text now states the sentence as a consequence for one-slot nodes only, with its limit: with a third node or a
+node of several slots two nodes can be sent to one task, which costs one refusal and never a second claim, since the
+first node admits one claim of a task. It defines what was left to reading: the claim counted from is the latest
+claim admitted to the continuation's node before the finished task's claim, an earlier attempt of the same task
+included, and where there is none a node to which any claim was admitted is not held up; a claim holds a node's
+capacity while its charge is not released, which a contact loss does not do (the frontier released it there until
+this round, and now charges each pickup as the first node does); the nodes counted are the signed executors of the
+first task in the share's order, a listed executor that never joined included, and the continuation's node; and the
+share's order puts prepared tasks alone where there are any, the longest chain of tasks first, then the name.
+
+The model's share block models one node's choice: a static check over three nodes and a simulation of two one-slot
+nodes. It does not model the first node, so not the agreement of the two shares at the tip; a unit test of dispat
+feeds one event list to a node's frontier and to the first node's replay and compares what each node is charged and
+whether it counts, through a contact loss, an older pickup's terminal, a pickup settlement and a retry. Nor does it
+model a third node or a node of several slots, the cases above; the block's label now says that it checks one node's
+choice. The skew integration test now also bounds the refused continuations at seven: the rule refuses one to five,
+and leaving out every node without room refused nine to thirteen.

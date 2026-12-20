@@ -3867,13 +3867,13 @@ Do[
         "; the search rejects it in ", search[[1]], ": ", InputForm[search[[2]]]]]],
   {variant, claimVariantResults}];
 
-(* The share among the nodes not held up (§28.3). The share of a node's
-   continuation is taken among the nodes that may run the tasks, less a
-   draining node and a node held up: one whose admitted claims not yet
-   final leave less of its capacity than the head of the share's order
-   needs and that was admitted no claim after the claim the choosing node
-   held before the one whose slot it fills; the choosing node always
-   counts. The models above have no node held up (every other node there
+(* The share among the nodes not held up (§28.3), as one node chooses it.
+   The share of a node's continuation is taken among the executors of the
+   head of the share's order and the node itself, less a draining node and
+   a node held up: one whose claims still charged on its capacity leave
+   less of it than the head's weight and that was admitted no claim after
+   the claim the choosing node held before the one whose slot it fills; the
+   choosing node always counts. The models above have no node held up (every other node there
    has room or a claim that recent), so their share is taken among every
    node. Checked here: the entry is defined in every static configuration
    and is the head where no other node counts; in a simulation of two
@@ -3885,7 +3885,11 @@ Do[
    the head for a busy node (the second long task waits for the first to
    end); leaving out every node without room, or counting from the
    choosing node's last claim instead of the one before it, makes the two
-   nodes in turn name one task. *)
+   nodes in turn name one task. Not modelled: the first node, so whether
+   its share at the tip agrees with the node's (the Go tests feed one event
+   list to both); a third node that two choosers see differently, and a
+   node of several slots, where two nodes can meet on one task at the cost
+   of one refusal (§28.3). The simulation has two one-slot nodes only. *)
 shareHeldRule = "held"; shareRoomRule = "room"; shareOwnSinceRule = "ownSince"; shareAllRule = "all";
 shareNoSelfRule = "noSelf";
 (* other = {name, capacity, used weight, number of its latest claim,
@@ -3951,7 +3955,7 @@ shareSimulate[rule_, durations_] := Module[{pool = First /@ durations, names = {
 shareLockstep = Table[{"a" <> ToString[k], 1}, {k, 8}];
 shareSkew = Join[{{"L1", 6}, {"L2", 6}}, Table[{"s" <> ToString[k], 1}, {k, 8}]];
 shareSkewStart[rule_] := First[Cases[shareSimulate[rule, shareSkew][[2]], {"L2", start_} :> start]];
-requireTrue["share among the nodes not held up: in 2,400 configurations of a node choosing among three the entry is defined, and in the 1,020 where neither other node counts the node takes the head; in two one-slot nodes' simulation, finishing in turn they never name one task, and the second long task starts at step 2 while the first runs to step 6, every task once, done at step 10",
+requireTrue["share among the nodes not held up, as one node chooses it: in 2,400 configurations of a node choosing among three the entry is defined, and in the 1,020 where neither other node counts the node takes the head; in two one-slot nodes' simulation, finishing in turn they never name one task, and the second long task starts at step 2 while the first runs to step 6, every task once, done at step 10",
   Length[shareStaticConfigs] == 2400 && shareDefined[shareHeldRule] &&
     Length[Select[shareStaticConfigs, !shareCounts[shareHeldRule, #[[2]], #[[4]], 1, 1] &&
       !shareCounts[shareHeldRule, #[[3]], #[[4]], 1, 1] &]] == 1020 && shareAloneTakesHead[shareHeldRule] &&
