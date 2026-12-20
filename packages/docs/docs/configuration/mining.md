@@ -107,6 +107,12 @@ Both nodes verify the Linux image manifest for the target architecture. The proj
 platform and selected digest. A miner checks the manifest independently before claiming a task and
 reuses that verification for the same immutable reference.
 
+A miner serves only offers for its own platform: Linux on the architecture of its dispat binary. An offer carries
+the platform of the first node that posted it, so an arm64 first node's tasks go only to arm64 miners. The miner
+skips any other offer and logs `miner assignment skipped or interrupted` with the reason `offer is for <p> and this
+miner executes only <q>: an offer carries its first node's platform`. To serve both architectures, run a miner on
+each.
+
 A shorter repository-specific `maxTryDuration` further limits admission. A skipped offer carries no
 penalty. The deadline binds after confirmation. The example admits a new operator with a score of
 zero. Git-only work records signed project-local history under `dispat-mining/history/`. One operator can

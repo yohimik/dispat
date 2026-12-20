@@ -203,7 +203,10 @@ what the table takes, and never loses more than its claim locked:
 
 An escalation has no paid digest: a majority pays its voters and takes 3 fees from every other seat, and without one
 every seat that revealed a digest other than `NO_INPUTS` is paid. A wallet with several seats is settled once per seat.
-`dispat marketplace case status <jobId>` prints each seat's outcome once the case is final.
+`dispat marketplace case status <jobId>` prints each seat's outcome once the case is final, as a `jury seat` line
+with its round, vote and outcome. `decidingRound` is true on the seats of the round whose majority stands: after an
+appeal without a strict majority that is the first round, whose seats are settled by the first ruling, while the
+appeal's seats are settled in the "No majority" column.
 
 Slashed stake, fees and bonds go into the job's pot in the stake vault. The pot pays, in this order, the held shares
 of a silenced job and the commission on them, one fee per paid seat, the appeal's seats first, the appellant's bond
