@@ -585,38 +585,13 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 	task.markResultPrepared()
 	offer := w.requestContinuation(ctx, task, report.Status, channel)
 	var receipt ChoreographyReceipt
-	for offer == nil {
-		receipt, err = channel.client.SubmitResult(ctx, prepared, payload)
-		if err == nil {
-			break
-		}
-		settled, found, lookupErr := channel.client.LookupReceipt(ctx, query)
-		if lookupErr == nil && found {
-			receipt = settled
-			break
-		}
-		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
-			Msg(workerReturnResultResubmitMessage)
-		// A rejected Result may have lost the exact task-ref race to Cancel.
-		// The command has already stopped, so acknowledge that signed Cancel
-		// while this report budget is still live. A bare HTTP error or 404 is
-		// never itself a cancellation or a reason to release the slot.
-		if ctx.Err() == nil && w.acknowledgeResultWithdrawal(ctx, task, task.claimed, w.Log) {
-			return workerReturnNoIdentity, errResultWithdrawn
-		}
-		// Retain the same prepared proposal and pack. Replaying that exact
-		// body is idempotent at the first node; changing it after one 404 is not.
-		select {
-		case <-ctx.Done():
-			return workerReturnNoIdentity, fmt.Errorf(workerReturnResultUnsettledErrorFormat, ctx.Err())
-		case <-time.After(minimumPollInterval):
-		}
-	}
-	if offer != nil {
+	if offer == nil {
+		receipt, err = w.submitResult(ctx, task, channel, prepared, payload)
+	} else {
 		receipt, err = w.submitResultWithContinuation(ctx, task, channel, prepared, payload, offer)
-		if err != nil {
-			return workerReturnNoIdentity, err
-		}
+	}
+	if err != nil {
+		return workerReturnNoIdentity, err
 	}
 	if !receipt.Accepted || receipt.Terminal || receipt.OID == workerReturnNoIdentity ||
 		receipt.ChoreographyRunBinding != prepared.ChoreographyRunBinding ||
@@ -630,6 +605,47 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 		return workerReturnNoIdentity, err
 	}
 	return receipt.OID, nil
+}
+
+// submitResult submits a Result with no continuation until it is answered:
+// by the first node, by its receipt lookup, or by the signed ledger once the
+// transaction that accepts and decides it is there.
+func (w *Worker) submitResult(ctx context.Context, task *claimedTask, channel *workerReturnChannel,
+	prepared ChoreographyResultProposal, payload io.ReadSeeker) (ChoreographyReceipt, error) {
+	query, err := FormatResultReceiptQuery(prepared)
+	if err != nil {
+		return ChoreographyReceipt{}, err
+	}
+	ledger := w.newResultLedger(task, channel)
+	for {
+		receipt, err := channel.client.SubmitResult(ctx, prepared, payload)
+		if err == nil {
+			return receipt, nil
+		}
+		settled, found, lookupErr := channel.client.LookupReceipt(ctx, query)
+		if lookupErr == nil && found {
+			return settled, nil
+		}
+		if settled, isSettled := ledger.settleResult(ctx, prepared); isSettled {
+			return settled, nil
+		}
+		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
+			Msg(workerReturnResultResubmitMessage)
+		// A rejected Result may have lost the exact task-ref race to Cancel.
+		// The command has already stopped, so acknowledge that signed Cancel
+		// while this report budget is still live. A bare HTTP error or 404 is
+		// never itself a cancellation or a reason to release the slot.
+		if ctx.Err() == nil && w.acknowledgeResultWithdrawal(ctx, task, task.claimed, w.Log) {
+			return ChoreographyReceipt{}, errResultWithdrawn
+		}
+		// Retain the same prepared proposal and pack. Replaying that exact
+		// body is idempotent at the first node; changing it after one 404 is not.
+		select {
+		case <-ctx.Done():
+			return ChoreographyReceipt{}, fmt.Errorf(workerReturnResultUnsettledErrorFormat, ctx.Err())
+		case <-time.After(minimumPollInterval):
+		}
+	}
 }
 
 func (w *Worker) prepareTaskResultCommit(ctx context.Context,

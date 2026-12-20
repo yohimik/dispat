@@ -56,6 +56,9 @@ func (w *Worker) retireSealedCompiledRun(ctx context.Context, run *workerCompile
 			}
 		}
 	}
+	if err := w.settleContinuationsWithoutFirstNode(ctx, run); err != nil {
+		return compiledNoSelectionProgress, err
+	}
 	if !run.frontier.sealed || len(run.pending) != compiledRetirementNoPendingClaims {
 		return compiledNoSelectionProgress, nil
 	}
@@ -130,4 +133,20 @@ func (w *Worker) refreshSealedCompiledRuns(ctx context.Context) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// settleContinuationsWithoutFirstNode settles this node's continuations from
+// the signed feed while the first node does not answer: a continuation's
+// lease intent is otherwise held until the run ends, and its pending
+// proposal keeps the run from retiring.
+func (w *Worker) settleContinuationsWithoutFirstNode(ctx context.Context, run *workerCompiledRun) error {
+	for _, pending := range run.pending {
+		if pending.continuation == nil {
+			continue
+		}
+		if _, err := w.settleContinuationClaim(ctx, run, pending); err != nil {
+			return err
+		}
+	}
+	return nil
 }

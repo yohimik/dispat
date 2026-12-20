@@ -150,6 +150,18 @@ func choreographyContactAcceptPickupResult(t *testing.T, fixture *mailboxFixture
 	broker *FirstNodeBroker, binding ChoreographyRunBinding, spec ChoreographyTaskSpec,
 	claim ChoreographyClaimProposal, accepted ChoreographyReceipt) ChoreographyReceipt {
 	t.Helper()
+	proposal, pack := choreographyContactPickupResultProposal(t, fixture, binding, spec, claim, accepted)
+	receipt, err := broker.AcceptResult(t.Context(), proposal, pack)
+	require.NoError(t, err)
+	return receipt
+}
+
+// choreographyContactPickupResultProposal publishes a successful pickup
+// outcome and prepares its Result proposal and pack, not yet submitted.
+func choreographyContactPickupResultProposal(t *testing.T, fixture *mailboxFixture,
+	binding ChoreographyRunBinding, spec ChoreographyTaskSpec,
+	claim ChoreographyClaimProposal, accepted ChoreographyReceipt) (ChoreographyResultProposal, *os.File) {
+	t.Helper()
 	identity := ChoreographyPickupIdentity{Run: binding.Run, Task: spec.Task,
 		Node: claim.Node, PickupID: claim.PickupID}
 	pendingBranch, err := FormatChoreographyPendingBranch(identity)
@@ -199,7 +211,5 @@ func choreographyContactAcceptPickupResult(t *testing.T, fixture *mailboxFixture
 	proposal, err = PrepareChoreographyResult(t.Context(), proposal, pack,
 		choreographyPickupProofDocumentLimit)
 	require.NoError(t, err)
-	receipt, err := broker.AcceptResult(t.Context(), proposal, pack)
-	require.NoError(t, err)
-	return receipt
+	return proposal, pack
 }

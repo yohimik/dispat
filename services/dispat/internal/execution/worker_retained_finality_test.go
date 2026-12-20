@@ -33,6 +33,8 @@ type workerRetainedFinalityFixture struct {
 	task    *claimedTask
 	channel *workerReturnChannel
 	receipt ChoreographyReceipt
+	// result is the Result proposal the receipt answers.
+	result  ChoreographyResultProposal
 	mailbox *GitMailbox
 	polls   int
 }
@@ -91,7 +93,10 @@ func newWorkerRetainedFinalityFixture(t *testing.T, settled bool) *workerRetaine
 	fixture.task = &claimedTask{assignment: view.Assignment,
 		tip:     ChainTip{Branch: spec.Branch, OID: accepted.AssignmentOID},
 		claimed: accepted.OID, slotLease: lease}
-	fixture.receipt = choreographyContactAcceptPickupResult(t, canonical, broker, binding, spec, claim, accepted)
+	result, pack := choreographyContactPickupResultProposal(t, canonical, binding, spec, claim, accepted)
+	fixture.result = result
+	fixture.receipt, err = broker.AcceptResult(t.Context(), result, pack)
+	require.NoError(t, err)
 	if settled {
 		require.NoError(t, broker.DecideAttempt(t.Context(), ChoreographyDecision{
 			ChoreographyRunBinding: binding, Task: spec.Task, Branch: spec.Branch,

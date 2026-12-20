@@ -160,6 +160,17 @@ func (f *RetainedChoreographyFeed) Head(ctx context.Context) (ChoreographyEventC
 	return f.reader.LedgerHead(ctx)
 }
 
+// LookupReceipt derives a proposal's receipt from the signed ledger exactly
+// as the first node answers its receipt query, so a node can settle what it
+// submitted after the first node stopped answering.
+func (f *RetainedChoreographyFeed) LookupReceipt(ctx context.Context,
+	query ChoreographyReceiptQuery) (ChoreographyReceipt, bool, error) {
+	if f == nil || f.reader == nil {
+		return ChoreographyReceipt{}, retainedFeedEpochNotFound, fmt.Errorf(retainedFeedUnavailableErrorMessage)
+	}
+	return f.reader.LookupReceipt(ctx, query)
+}
+
 // SequenceForOID answers whether an epoch is in this run's authenticated
 // first-parent ledger. The initial opener has already replayed that history;
 // later calls extend the same index once and never rescan it per held lease.

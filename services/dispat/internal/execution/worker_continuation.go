@@ -88,6 +88,8 @@ type workerContinuationOutcome struct {
 type workerContinuationState struct {
 	outcome  chan workerContinuationOutcome
 	answered *workerContinuationOutcome
+	// finished is the task whose Result the continuation accompanies.
+	finished string
 }
 
 // requestContinuation asks the poll goroutine for a continuation of a task
@@ -162,7 +164,7 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 		return nil, err
 	}
 	outcome := make(chan workerContinuationOutcome, 1)
-	claim.continuation = &workerContinuationState{outcome: outcome}
+	claim.continuation = &workerContinuationState{outcome: outcome, finished: finished.assignment.Task}
 	run.pending[target] = claim
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, finished.assignment.Task).
 		Str(continuationTargetLogField, target).Str(continuationWhyLogField, why).
@@ -218,6 +220,7 @@ func (w *Worker) submitResultWithContinuation(ctx context.Context, task *claimed
 	channel *workerReturnChannel, prepared ChoreographyResultProposal, payload io.ReadSeeker,
 	offer *workerContinuationOffer) (ChoreographyReceipt, error) {
 	client := channel.client.(workerContinuationReturnx)
+	ledger := w.newResultLedger(task, channel)
 	outcome := workerContinuationOutcome{isUnknown: true}
 	defer func() {
 		offer.outcome <- outcome
@@ -240,6 +243,11 @@ func (w *Worker) submitResultWithContinuation(ctx context.Context, task *claimed
 			}
 			outcome = workerContinuationOutcome{evidenceOID: withdrawn}
 			return ChoreographyReceipt{}, errResultWithdrawn
+		}
+		// The Result settled in the ledger is answered; its continuation's
+		// outcome stays unknown and is settled by its own receipt.
+		if settled, isSettled := ledger.settleResult(ctx, prepared); isSettled {
+			return settled, nil
 		}
 		select {
 		case <-ctx.Done():
@@ -268,14 +276,11 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 		if err != nil {
 			return compiledClaimUnsettled, err
 		}
-		receipt, found, err := run.channel.client.LookupReceipt(ctx, query)
-		if err != nil || !found {
+		resolved, isResolved, err := w.resolveUnknownContinuation(ctx, run, pending, query)
+		if !isResolved {
 			return compiledClaimUnsettled, err
 		}
-		if !isContinuationReceiptOf(receipt, pending.proposal, query) {
-			return compiledClaimUnsettled, fmt.Errorf(returnContinuationReceiptInvalidError)
-		}
-		outcome = workerContinuationOutcome{reply: ChoreographyContinuationReply{Receipt: receipt, IsAnswered: true}}
+		outcome = resolved
 		state.answered = &outcome
 	}
 	receipt := outcome.reply.Receipt
@@ -294,6 +299,30 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 	}
 	log.Str(continuationOutcomeLogField, continuationGrantedOutcome).Msg(continuationAnsweredMessage)
 	return w.settleGrantedContinuation(ctx, run, pending, receipt)
+}
+
+// resolveUnknownContinuation asks the first node for the receipt of a
+// continuation whose submission ended without an answer, and reads the
+// signed ledger when the first node cannot answer.
+func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerCompiledRun,
+	pending *workerCompiledClaim, query ChoreographyReceiptQuery) (workerContinuationOutcome, bool, error) {
+	receipt, found, err := run.channel.client.LookupReceipt(ctx, query)
+	if err == nil {
+		if !found {
+			return workerContinuationOutcome{}, workerReturnReceiptUnverified, nil
+		}
+		if !isContinuationReceiptOf(receipt, pending.proposal, query) {
+			return workerContinuationOutcome{}, workerReturnReceiptUnverified,
+				fmt.Errorf(returnContinuationReceiptInvalidError)
+		}
+		return workerContinuationOutcome{reply: ChoreographyContinuationReply{Receipt: receipt, IsAnswered: true}},
+			workerReturnReceiptVerified, nil
+	}
+	outcome, isResolved, ledgerErr := w.settleContinuationByLedger(ctx, run, pending, query)
+	if isResolved {
+		return outcome, isResolved, nil
+	}
+	return workerContinuationOutcome{}, workerReturnReceiptUnverified, errors.Join(err, ledgerErr)
 }
 
 // releaseContinuation gives back a continuation that was not admitted: its
