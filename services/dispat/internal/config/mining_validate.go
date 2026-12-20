@@ -430,6 +430,11 @@ func validateMiner(c *public.MinerConfig) error {
 	if err := mining.ValidateLimits(c); err != nil {
 		return err
 	}
+	if c.SourceMirror != "" {
+		if err := mining.ValidateSourceMirror(c.SourceMirror); err != nil {
+			return err
+		}
+	}
 	var gas string
 	if e := c.Economics; e != nil {
 		gas = e.MaximumGasPerAttempt

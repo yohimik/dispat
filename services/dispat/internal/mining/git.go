@@ -277,6 +277,11 @@ func (m *mailbox) materialize(ctx context.Context, source string) (string, error
 	if _, err := m.git(ctx, nil, "fetch", "--no-tags", "--depth=1", m.source, source); err != nil {
 		return "", err
 	}
+	return m.checkout(ctx, source)
+}
+
+// checkout writes a fetched commit's tree to the mailbox's source folder.
+func (m *mailbox) checkout(ctx context.Context, source string) (string, error) {
 	if _, err := m.git(ctx, nil, "read-tree", source); err != nil {
 		return "", err
 	}

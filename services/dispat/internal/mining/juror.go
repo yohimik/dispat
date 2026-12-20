@@ -60,8 +60,30 @@ func rememberDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32
 	if err != nil {
 		return err
 	}
-	delivery := &bondedDelivery{Project: box.source, Result: box.result, Ref: ref, Hash: hash, Ciphertext: ciphertext}
-	return bonded.RememberBonded(job.JobID, bondedRecord{Location: location, Delivery: delivery})
+	return updateBonded(bonded, job.JobID, func(record *bondedRecord) {
+		record.Location = location
+		record.Delivery = &bondedDelivery{Project: box.source, Result: box.result, Ref: ref, Hash: hash, Ciphertext: ciphertext}
+	})
+}
+
+// rememberMirror journals the source mirror that holds a bonded job's source commit, for the duty to announce.
+func rememberMirror(chain Chainx, job Work, mirror string) error {
+	bonded, ok := chain.(bondedChainx)
+	if !ok {
+		return errors.New(unbondedChainError)
+	}
+	return updateBonded(bonded, job.JobID, func(record *bondedRecord) { record.Mirror = mirror })
+}
+
+// updateBonded changes one field of a journaled bonded record and keeps the others.
+func updateBonded(bonded bondedChainx, id string, update func(*bondedRecord)) error {
+	records, err := bonded.BondedRecords()
+	if err != nil {
+		return err
+	}
+	record := records[id]
+	update(&record)
+	return bonded.RememberBonded(id, record)
 }
 
 // rememberPinnedDelivery journals a pinned outcome before its commitment: a miner restarted before the payout
@@ -90,13 +112,13 @@ func sampleReexecution(ctx context.Context, work Work) ([32]byte, error) {
 	if err != nil {
 		return [32]byte{}, err
 	}
-	return reexecute(ctx, work, limits, zerolog.Nop())
+	return reexecute(ctx, work, nil, limits, zerolog.Nop())
 }
 
 // reexecute runs a bonded job's offer in the pinned Docker runtime, from the project's public sources, and
 // returns the digest an honest miner commits. A failing run yields the digest of a failure, which differs
 // from any success.
-func reexecute(ctx context.Context, work Work, limits minerCapacity, log zerolog.Logger) (_ [32]byte, failure error) {
+func reexecute(ctx context.Context, work Work, mirrors []string, limits minerCapacity, log zerolog.Logger) (_ [32]byte, failure error) {
 	if ValidateURL(work.Project) != nil || !filepath.IsLocal(work.Directory) || work.Platform != script.MinerPlatform || work.Terms.TimeoutSeconds <= 0 {
 		return [32]byte{}, errors.New(invalidReexecutionWork)
 	}
@@ -131,7 +153,7 @@ func reexecute(ctx context.Context, work Work, limits minerCapacity, log zerolog
 	if err := manifests.verify(ctx, work); err != nil {
 		return [32]byte{}, err
 	}
-	root, err := box.materialize(ctx, work.Source)
+	root, err := box.materializeFrom(ctx, work.Source, work.JobID, mirrors)
 	if err != nil {
 		return [32]byte{}, err
 	}
@@ -239,8 +261,11 @@ func (d *duty) sweep(ctx context.Context) {
 			continue
 		}
 		hash := common.HexToHash(id)
-		if job.Status == jobStatusDisputed && record.Delivery != nil {
-			d.appealConviction(ctx, hash, job, record.Delivery.Hash, log)
+		if job.Status == jobStatusDisputed && record.Delivery != nil && d.appealConviction(ctx, hash, job, record.Delivery.Hash, log) {
+			// The appeal jury fetches the inputs again: announce them for it too.
+			if err := d.announceInputs(ctx, id, record); err != nil {
+				log.Warn().Err(err).Msg("bonded job inputs not announced to its appeal jury")
+			}
 		}
 		if job.Status == jobStatusDisputed && !record.Announced {
 			d.announce(ctx, id, record, log)
@@ -251,15 +276,27 @@ func (d *duty) sweep(ctx context.Context) {
 
 // announce publishes a disputed job's inputs to its jury once and journals that it did.
 func (d *duty) announce(ctx context.Context, id string, record bondedRecord, log zerolog.Logger) {
-	if err := d.market.AnnounceInputs(ctx, id, record.Location); err != nil {
+	if err := d.announceInputs(ctx, id, record); err != nil {
 		log.Warn().Err(err).Msg("bonded job inputs not announced to its jury")
 		return
 	}
-	log.Info().Msg("announced a disputed bonded job's inputs to its jury")
+	log.Info().Bool("sourceMirror", record.Mirror != "").Msg("announced a disputed bonded job's inputs to its jury")
 	record.Announced = true
 	if err := d.market.RememberBonded(id, record); err != nil {
 		log.Warn().Err(err).Msg("announcement of a bonded job's inputs not journaled")
 	}
+}
+
+// announceInputs announces the job's offer and, when this miner mirrored its source, the mirror: a client that
+// withholds its repository cannot leave the jury without inputs.
+func (d *duty) announceInputs(ctx context.Context, id string, record bondedRecord) error {
+	if err := d.market.AnnounceInputs(ctx, id, record.Location); err != nil {
+		return err
+	}
+	if record.Mirror == "" {
+		return nil
+	}
+	return d.market.AnnounceInputs(ctx, id, sourceLocation(record.Mirror))
 }
 
 // challengeSilenced looks at the jobs this miner committed to and never disclosed. When such a job was ended by the
@@ -298,21 +335,22 @@ func (d *duty) challengeSilenced(ctx context.Context) {
 
 // appealConviction appeals a first-round conviction of the digest this miner committed after its own double run
 // agreed: without the honest side's appeal a third of the jury's tickets would make a false challenge pay.
-func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job, committed [32]byte, log zerolog.Logger) {
+func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job, committed [32]byte, log zerolog.Logger) (isAppealed bool) {
 	current, err := d.market.client.Case(ctx, id)
 	if err != nil || d.appealed[id] {
-		return
+		return false
 	}
 	isConviction := current.Paid == committed && current.FirstVerdict != committed
 	if sonic.CasePhase(current.Phase) != sonic.CaseRuled || !isConviction || uint64(time.Now().Unix()) >= current.AppealEnd {
-		return
+		return false
 	}
 	if _, err := d.market.client.Appeal(d.market.budget(ctx, job), id); err != nil {
 		log.Error().Err(err).Msg("conviction of this miner's reproduced result not appealed")
-		return
+		return false
 	}
 	d.appealed[id] = true
 	log.Warn().Msg("appealed a conviction of this miner's reproduced result")
+	return true
 }
 
 // deliver publishes a held bonded outcome to the client's result repository, signed by the miner's identity.
@@ -605,14 +643,18 @@ func (d *duty) verdict(ctx context.Context, job sonic.Job, r sonic.JuryRound, he
 	if err != nil {
 		return [32]byte{}, err
 	}
+	mirrors := sourceMirrors(locations)
 	for i := len(locations) - 1; i >= 0; i-- {
+		if strings.HasPrefix(locations[i], sourceLocationPrefix) {
+			continue
+		}
 		work, err := announcedOffer(locations[i], job)
 		if err != nil {
 			log.Debug().Err(err).Msg("ignored an announced offer")
 			continue
 		}
-		log.Info().Msg("re-executing a disputed bonded job")
-		return reexecute(ctx, work, d.limits, log)
+		log.Info().Int("sourceMirrors", len(mirrors)).Msg("re-executing a disputed bonded job")
+		return reexecute(ctx, work, mirrors, d.limits, log)
 	}
 	return [32]byte{}, errMissingInputs
 }

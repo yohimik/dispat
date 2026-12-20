@@ -168,6 +168,9 @@ type MinerConfig struct {
 	Juror bool `json:"juror,omitempty"`
 	// JuryReexecutions is how many juror re-executions run at once beside the duty loop; 1 by default.
 	JuryReexecutions int `json:"juryReexecutions,omitempty"`
+	// SourceMirror is an HTTPS Git repository the miner pushes each bonded job's source commit to, and announces to
+	// the job's jury when it is disputed, so a client that withholds its repository cannot keep the jury from it.
+	SourceMirror string `json:"sourceMirror,omitempty"`
 }
 
 type MinerRepositories struct {

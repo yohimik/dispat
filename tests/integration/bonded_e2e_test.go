@@ -9,6 +9,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +21,11 @@ import (
 const (
 	bondedE2ESourceURL = "git@project.invalid:team/source.git"
 	bondedE2EResultURL = "git@project.invalid:team/results.git"
-	bondedE2EReport    = "from a bonded miner"
+	// The miners every test adds, and the Git URL rewrites the network sets before a juror adds its own.
+	bondedE2EFirstMiner     = "alpha"
+	bondedE2ESecondMiner    = "beta"
+	bondedE2EGitConfigCount = 4
+	bondedE2EReport         = "from a bonded miner"
 	// Twelve passive juror wallets of seven 1.1 S seat locks each make a deep pool for a 2 S job.
 	bondedE2EPoolWallets = 12
 	bondedE2EPoolBond    = 77
@@ -44,6 +49,11 @@ const (
 	bondedE2ELogLines = 12
 )
 
+// bondedE2EMirrorURL is the HTTPS URL of a miner's source mirror.
+func bondedE2EMirrorURL(miner string) string {
+	return "https://mirror.invalid/" + miner + "/sources.git"
+}
+
 // bondedNode is one dispat process of the bonded network: a miner, a juror or the project.
 type bondedNode struct {
 	repo   *harness.Repo
@@ -65,6 +75,9 @@ type bondedNetwork struct {
 	dockerEnv          []string
 	source, results    string
 	projectIdentityKey string
+	// mirrors are the miners' source mirrors by miner name; sourceMirrors configures the miners to push to them.
+	mirrors       map[string]string
+	sourceMirrors bool
 }
 
 type bondedNetworkOptions struct {
@@ -75,6 +88,8 @@ type bondedNetworkOptions struct {
 	visibility, image string
 	// poolWallets passive juror wallets bond poolBondTenths tenths of S each; zero means the deep default.
 	poolWallets, poolBondTenths int
+	// sourceMirrors has the miners alpha and beta push every bonded job's source to their own mirror.
+	sourceMirrors bool
 }
 
 func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork {
@@ -93,9 +108,18 @@ func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork
 	n := &bondedNetwork{t: t, chain: harness.StartFakeSonic(t), bin: harness.BuildVariant(t, harness.BondedPacedLDFlag)}
 	n.source, n.results = repo.AddBareRemote(), t.TempDir()
 	repo.Git("init", "-q", "--bare", n.results)
-	n.dockerEnv = append(env, "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=2",
+	// Each miner's source mirror is an HTTPS URL served from a bare repository.
+	n.mirrors = map[string]string{}
+	for _, name := range []string{bondedE2EFirstMiner, bondedE2ESecondMiner} {
+		n.mirrors[name] = t.TempDir()
+		repo.Git("init", "-q", "--bare", n.mirrors[name])
+	}
+	n.dockerEnv = append(env, "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT="+strconv.Itoa(bondedE2EGitConfigCount),
 		"GIT_CONFIG_KEY_0=url.file://"+n.source+".insteadOf", "GIT_CONFIG_VALUE_0="+bondedE2ESourceURL,
-		"GIT_CONFIG_KEY_1=url.file://"+n.results+".insteadOf", "GIT_CONFIG_VALUE_1="+bondedE2EResultURL)
+		"GIT_CONFIG_KEY_1=url.file://"+n.results+".insteadOf", "GIT_CONFIG_VALUE_1="+bondedE2EResultURL,
+		"GIT_CONFIG_KEY_2=url.file://"+n.mirrors[bondedE2EFirstMiner]+".insteadOf", "GIT_CONFIG_VALUE_2="+bondedE2EMirrorURL(bondedE2EFirstMiner),
+		"GIT_CONFIG_KEY_3=url.file://"+n.mirrors[bondedE2ESecondMiner]+".insteadOf", "GIT_CONFIG_VALUE_3="+bondedE2EMirrorURL(bondedE2ESecondMiner))
+	n.sourceMirrors = options.sourceMirrors
 	public, seed := minerIdentity(t)
 	n.projectIdentityKey = public
 	n.project = n.node(repo, "PROJECT_SIGNER", "PROJECT_SEED="+seed)
@@ -168,8 +192,12 @@ func (n *bondedNetwork) pool(options bondedNetworkOptions) {
 
 // minerConfig is a miner of the project's public jobs; a juror lists its own empty repository so it never mines.
 func (n *bondedNetwork) minerConfig(name, url string, isJuror bool) string {
+	mirror := ""
+	if _, ok := n.mirrors[name]; ok && n.sourceMirrors {
+		mirror = fmt.Sprintf(`"sourceMirror":%q,`, bondedE2EMirrorURL(name))
+	}
 	return fmt.Sprintf(`{"logFormat":"json","miner":{"name":"%s","identityKeyEnv":"MINER_SEED","payoutWallet":"0x2222222222222222222222222222222222222222",
- "concurrency":1,"maxTryDuration":"5m","juror":%t,
+ "concurrency":1,"maxTryDuration":"5m","juror":%t,`+mirror+`
  "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"MINER_SIGNER","marketplace":"%s"},
  "economics":{"maximumGasPerAttempt":"0.05 S"},
  "repositories":{"allowPublic":true,"include":[{"url":"%s","resultRepository":"%s","projectKey":"%s"}]}}}`,
@@ -195,8 +223,8 @@ func (n *bondedNetwork) addJuror(name string, extra ...string) *bondedNode {
 	repo.Git("init", "-q", "--bare", own)
 	_, seed := minerIdentity(n.t)
 	url := "git@juror.invalid:" + name + "/idle.git"
-	node := n.node(repo, "MINER_SIGNER", append([]string{"MINER_SEED=" + seed, "GIT_CONFIG_COUNT=3",
-		"GIT_CONFIG_KEY_2=url.file://" + own + ".insteadOf", "GIT_CONFIG_VALUE_2=" + url}, extra...)...)
+	node := n.node(repo, "MINER_SIGNER", append([]string{"MINER_SEED=" + seed, "GIT_CONFIG_COUNT=" + strconv.Itoa(bondedE2EGitConfigCount+1),
+		"GIT_CONFIG_KEY_" + strconv.Itoa(bondedE2EGitConfigCount) + "=url.file://" + own + ".insteadOf", "GIT_CONFIG_VALUE_" + strconv.Itoa(bondedE2EGitConfigCount) + "=" + url}, extra...)...)
 	repo.WriteConfig(n.minerConfig(name, url, true))
 	n.ok(node, "miner", "stake", "deposit", "20 S")
 	n.ok(node, "miner", "juror", "bond", bondedE2EJurorBond)
@@ -598,6 +626,39 @@ func TestBondedRunConvictedHonestMinersAppealFromTheirReserveAndWin(t *testing.T
 		require.NotEqual(t, "0x0", n.funds(miner.wallet).EscrowCredits, "each miner is paid its share")
 	}
 	require.Equal(t, 1, n.count("jury.appeal"), "the second miner's duty finds the appeal made")
+}
+
+// TestBondedMinersMirrorTheSourceSoAWithholdingClientCannotHangTheAppeal is C3 of the R5 economics review (its
+// N4): a client challenges the honest result and then withholds its repository. The miners pushed the source they
+// ran to their own mirrors and announce them with the offer; the jurors fetch the commit the offer names from
+// there, the first round's juror convicts as the client wants, and the appeal jurors re-execute and overturn it
+// instead of voting NO_INPUTS and leaving the conviction in force.
+func TestBondedMinersMirrorTheSourceSoAWithholdingClientCannotHangTheAppeal(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{sourceMirrors: true})
+	n.project.env = append(n.project.env, bondedE2EBadReport)
+	first, second := n.addMiner(bondedE2EFirstMiner), n.addMiner(bondedE2ESecondMiner)
+	juror := n.addJuror("juror-a", bondedE2EBadReport)
+	appeal := n.appealJurors()
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	daemons := []*bondedNode{first, second, juror}
+	job := n.disputedRun(daemons...)
+	for name, mirror := range n.mirrors {
+		require.Contains(t, n.project.repo.Git("--git-dir="+mirror, "for-each-ref"), "refs/dispat/sources/"+job, "miner %s mirrored the source", name)
+	}
+	require.NoError(t, os.RemoveAll(n.source), "the client withholds its repository")
+	n.start(n.project, "marketplace", "duty")
+	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
+	require.False(t, n.caseOf(job).IsUpheld, "the client's juror convicts")
+	n.eventually("the miners appeal", func() bool { return n.caseOf(job).Round == 1 }, daemons...)
+	for _, node := range appeal {
+		n.start(node, "miner")
+	}
+	daemons = append(daemons, appeal...)
+	n.juryRound(job, 1, bondedAppealSeats, len(appeal), daemons...)
+	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury re-executes from the mirrors and overturns the conviction")
+	require.Contains(t, n.output(appeal[0]), `"sourceMirrors":2`)
+	require.NotContains(t, n.output(appeal[0]), "voting NO_INPUTS")
+	n.eventually("the miners' duty delivers the paid result", func() bool { return n.deliveries() > 0 }, daemons...)
 }
 
 func TestBondedRunDisagreeingMinersEscalateToTheJury(t *testing.T) {

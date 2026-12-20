@@ -99,4 +99,17 @@ func TestMinerBondedCapsLoadAndInvalidOnesAreRefused(t *testing.T) {
 		_, err := Load(filepath.Join(root, "dispat.json"), nil)
 		require.ErrorContains(t, err, message)
 	}
+	for mirror, message := range map[string]string{
+		"git@mirror.example:me/sources.git":  "miner.sourceMirror must be an HTTPS Git URL without embedded credentials",
+		"https://mirror.example/sources.git": "",
+	} {
+		root := writeRawFile(t, `{"spaces":{"libs":{"path":"packages"}},"miner":{"sourceMirror":"`+mirror+`"}}`, "packages")
+		cfg, err := Load(filepath.Join(root, "dispat.json"), nil)
+		if message == "" {
+			require.NoError(t, err)
+			require.Equal(t, mirror, cfg.Miner.SourceMirror)
+			continue
+		}
+		require.ErrorContains(t, err, message)
+	}
 }

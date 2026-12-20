@@ -455,6 +455,9 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		if err := chain.Commit(ctx, job.JobID, hash, salt); err != nil {
 			return err
 		}
+		if job.Terms.IsBonded && m.cfg.SourceMirror != "" {
+			m.mirrorSource(ctx, chain, box, job)
+		}
 	}
 	claim, err := result.claim(hash).seal(job.Recipient)
 	if err != nil {
@@ -485,6 +488,21 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		return err
 	}
 	return forgetPinnedDelivery(chain, job)
+}
+
+// mirrorSource pushes a committed bonded job's source to the miner's mirror and journals it for the duty to
+// announce if the job is disputed. A miner that cannot mirror still serves the job: only its defence against a
+// client that withholds its repository is gone, and it says so.
+func (m *miner) mirrorSource(ctx context.Context, chain Chainx, box *mailbox, job Work) {
+	if err := box.mirrorSource(ctx, m.cfg.SourceMirror, job.Source, job.JobID); err != nil {
+		m.log.Warn().Err(err).Str("job", job.JobID).Msg("bonded job's source not mirrored: if its client withholds its repository, the jury has no inputs to clear this miner's result")
+		return
+	}
+	if err := rememberMirror(chain, job, m.cfg.SourceMirror); err != nil {
+		m.log.Warn().Err(err).Str("job", job.JobID).Msg("bonded job's source mirror not journaled: a dispute will not announce it")
+		return
+	}
+	m.log.Debug().Str("job", job.JobID).Msg("mirrored a bonded job's source")
 }
 
 // deliver settles the job when nobody else does, and releases the artifacts to

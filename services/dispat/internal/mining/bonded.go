@@ -185,6 +185,8 @@ type bondedRecord struct {
 	// Announced marks a disputed job whose inputs this node announced to its jury, so a restart does not pay for
 	// the announcement again.
 	Announced bool `json:",omitempty"`
+	// Mirror is the miner's source mirror that holds the job's source commit, announced with the offer.
+	Mirror string `json:",omitempty"`
 }
 
 type bondedDelivery struct {

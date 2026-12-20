@@ -109,6 +109,7 @@ func minerConfigFields(dst *public.MinerConfig) fields {
 		"economics":        obj(&dst.Economics, minerEconomicsFields),
 		"juror":            flag(&dst.Juror),
 		"juryreexecutions": positiveMiningCount(&dst.JuryReexecutions),
+		"sourcemirror":     str(&dst.SourceMirror),
 	}
 }
 func bondedConfigFields(dst *public.BondedConfig) fields {

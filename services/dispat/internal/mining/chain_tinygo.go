@@ -29,6 +29,8 @@ func resumeReveals(context.Context, *models.MinerConfig, zerolog.Logger) error {
 
 func rememberBonded(Chainx, Work) error { return errors.New(unsupportedSonicError) }
 
+func rememberMirror(Chainx, Work, string) error { return errors.New(unsupportedSonicError) }
+
 func rememberDelivery(Chainx, *mailbox, Work, string, [32]byte, []byte) error {
 	return errors.New(unsupportedSonicError)
 }
