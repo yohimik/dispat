@@ -629,7 +629,13 @@ holds a lease hand-over left by an earlier process; its shared weight is counted
 whose result is not answered, because the orchestrator stopped, settles it from the signed ledger once the acceptance
 and the decision of its attempt that names it are there, and logs `result settled by its signed acceptance in the
 ledger; the first node did not answer` and, for its continuation, `continuation settled from the signed ledger; the
-first node did not answer`. Until then it submits the result again for as long as it reports it. Without an event
+first node did not answer`. Until then it submits the result again for as long as it reports it. When the ledger
+holds no acceptance of the result because the orchestrator decided the attempt by another of the node's receipts, the
+node stops, releases the task's slot and warns `the signed ledger decided this task's attempt without this node's
+result, so the node stopped submitting it and released the task's slot; the result's outputs are not used`; a node
+that restarts releases that slot the same way. If the ledger accepted one receipt of the attempt and decided it by
+another, the node keeps the slot and its error says how to free it, as for
+[a node that keeps capacity after a killed run](#a-node-keeps-capacity-after-a-killed-run). Without an event
 that refuses its continuation, it settles the continuation as refused only where a ledger head shows that the claim
 can no longer be admitted. A node of an earlier dispat,
 the previous release candidate included, does not implement coordination protocol 5, so the run is refused with
