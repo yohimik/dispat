@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
 // continuationEntryOtherNode is a member that did not run the build.
@@ -342,4 +344,34 @@ func TestContinuationEntryJudgesOnlyTheContinuationOfTheAcceptedResult(t *testin
 	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
 	assert.Empty(t, f.eventsOf(ChoreographyClaimRefused, f.consumer.Task))
 	assert.Len(t, f.eventsOf(ChoreographyTaskPackageSettled, f.build.Task), 1)
+}
+
+// TestFailedResultOfAGrantedContinuationIsAccepted: a node that finds the
+// granted continuation's identity wrong runs nothing and reports the
+// attempt as failed before its inputs, with the inputs digest of the
+// assignment the claim wrote. The real first node accepts that Result as
+// the answer to the continuation's claim, so the task's retry rule decides
+// the attempt; it is not refused for its inputs digest, which would leave
+// the node submitting until its report budget ends with the lease held.
+func TestFailedResultOfAGrantedContinuationIsAccepted(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	entry := f.continuationEntry(t)
+	require.NoError(t, f.settle(t))
+	granted := f.answer(t, entry)
+	require.True(t, granted.Accepted, "%+v", granted)
+	claims := f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task)
+	require.Len(t, claims, 1)
+	claim := entry.proposal
+	claim.InputsDigest = claims[0].InputsDigest
+	result, pack := prepareChoreographyFixturePickupResult(t, f.fixture, choreographyFixturePickupResult{
+		Claim: claim, Accepted: granted,
+		Result: Result{Header: Header{Protocol: ChoreographyProtocolVersion, Kind: f.consumer.Kind,
+			Run: f.binding.Run, Generation: f.binding.Generation, PlanDigest: f.binding.PlanDigest,
+			Task: f.consumer.Task, Attempt: claim.Attempt, Node: claim.Node, Branch: f.consumer.Branch},
+			Assignment: granted.OID, Status: StatusFailed, FailedPart: release.PartInputs},
+		ProposalID: "unstarted-continuation-result"})
+	receipt, err := f.broker.AcceptResult(t.Context(), result, pack)
+	require.NoError(t, err, "the failed Result answers the continuation's claim")
+	require.True(t, receipt.Accepted, "%+v", receipt)
+	assert.Len(t, f.eventsOf(ChoreographyResultAccepted, f.consumer.Task), 1)
 }
