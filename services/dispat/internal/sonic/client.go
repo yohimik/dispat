@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -73,6 +74,9 @@ type Client struct {
 	stake, jury common.Address
 	vault       *bindings.Stake
 	court       *bindings.Jury
+	// binding ties the signer's journal to this marketplace once, on the journal's first use.
+	binding    sync.Once
+	bindingErr error
 }
 
 func parseAddress(raw string) (common.Address, error) {

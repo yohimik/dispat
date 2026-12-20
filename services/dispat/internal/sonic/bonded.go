@@ -642,7 +642,7 @@ func (c *Client) SaveExposureLedger(record json.RawMessage) error {
 }
 
 func (c *Client) signerJournalPath(suffix string) (string, error) {
-	sender, err := c.wallet("")
+	sender, err := c.journalSigner()
 	if err != nil {
 		return "", err
 	}

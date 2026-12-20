@@ -53,7 +53,7 @@ func (c *Client) Address() (string, error) {
 }
 
 func (c *Client) recordPath(id [32]byte, suffix string) (string, error) {
-	sender, err := c.wallet("")
+	sender, err := c.journalSigner()
 	if err != nil {
 		return "", err
 	}
@@ -85,7 +85,7 @@ func (c *Client) forgetRecord(id [32]byte, suffix string) error {
 
 // records lists the job IDs this signer journaled with the given suffix.
 func (c *Client) records(suffix string) ([][32]byte, error) {
-	sender, err := c.wallet("")
+	sender, err := c.journalSigner()
 	if err != nil {
 		return nil, err
 	}
