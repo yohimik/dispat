@@ -22,13 +22,21 @@ const (
 	continuationMismatchSettlementOID = "8888888888888888888888888888888888888888"
 )
 
-// TestGrantedContinuationWithAnotherIdentityIsReportedUnstarted: a granted
-// continuation whose assignment binds another inputs digest than the one the
-// node derives from the signed feed is never run. The node confirms the
-// pickup only after the verification failed, reports the attempt failed
-// before its inputs exactly once, gives its in-process slot back and keeps
-// the lease for that Result's finality.
-func TestGrantedContinuationWithAnotherIdentityIsReportedUnstarted(t *testing.T) {
+// continuationMismatch is a granted continuation of the pickup fixture's
+// task whose assignment binds another inputs digest than the one the node
+// derives from its feed, with the Results the node reports for it.
+type continuationMismatch struct {
+	fixture  workerPickupFixture
+	worker   *Worker
+	seen     *SeenSet
+	run      *workerCompiledRun
+	pending  *workerCompiledClaim
+	mu       *sync.Mutex
+	reported *[]ChoreographyResultProposal
+}
+
+func newContinuationMismatch(t *testing.T) continuationMismatch {
+	t.Helper()
 	fixture := newWorkerPickupFixtureOf(t, choreographyLedgerFixtureSettings{
 		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds,
 		Limits: TransferLimits{MaxPackBytes: continuationMismatchPackBytes,
@@ -89,10 +97,32 @@ func TestGrantedContinuationWithAnotherIdentityIsReportedUnstarted(t *testing.T)
 	require.True(t, isApplied)
 	require.NotEqual(t, assignment.InputsDigest, expected.inputsDigest)
 
-	settled, err := worker.startGrantedAssignment(t.Context(), run, pending,
-		ChoreographyReceipt{OID: fixture.task.claimed, AssignmentOID: fixture.task.tip.OID}, assignment)
+	return continuationMismatch{fixture: fixture, worker: worker, seen: seen, run: run, pending: pending,
+		mu: &mu, reported: &reported}
+}
+
+// start lets the node verify the granted continuation and waits for what it
+// started to end.
+func (m continuationMismatch) start(t *testing.T) compiledClaimSettlement {
+	t.Helper()
+	settled, err := m.worker.startGrantedAssignment(t.Context(), m.run, m.pending,
+		ChoreographyReceipt{OID: m.fixture.task.claimed, AssignmentOID: m.fixture.task.tip.OID}, m.fixture.assignment)
 	require.NoError(t, err)
-	worker.running.Wait()
+	m.worker.running.Wait()
+	return settled
+}
+
+// TestGrantedContinuationWithAnotherIdentityIsReportedUnstarted: a granted
+// continuation whose assignment binds another inputs digest than the one the
+// node derives from the signed feed is never run. The node confirms the
+// pickup only after the verification failed, reports the attempt failed
+// before its inputs exactly once, gives its in-process slot back and keeps
+// the lease for that Result's finality.
+func TestGrantedContinuationWithAnotherIdentityIsReportedUnstarted(t *testing.T) {
+	m := newContinuationMismatch(t)
+	fixture, worker, seen, run, pending, assignment := m.fixture, m.worker, m.seen, m.run, m.pending, m.fixture.assignment
+	settled := m.start(t)
+	mu, reported := m.mu, *m.reported
 	assert.Equal(t, compiledClaimSettled, settled)
 	assert.NotContains(t, run.pending, assignment.Task)
 	assert.False(t, seen.IsSeen(assignment.Run, assignment.Task, assignment.Attempt), "nothing of the task began")
