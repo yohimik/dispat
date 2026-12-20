@@ -19,6 +19,17 @@ import (
 
 const reexecutionWait = 5 * time.Second
 
+const (
+	// A slow case's run outlasts every window of a fast case's round; the fast one's commit window ends an hour
+	// and a minute after its claims.
+	slowRunSeconds          = 7200
+	fastRunSeconds          = 60
+	claimWindowSeconds      = 3601
+	fastCommitWindowSeconds = 3661
+	revealWindowSeconds     = 3601
+	appealWindowSeconds     = 86401
+)
+
 func TestReexecutionsRunBesideTheCallerBoundedAndStopWithoutLeaks(t *testing.T) {
 	before := runtime.NumGoroutine()
 	w := newReexecutions(1)
@@ -179,4 +190,71 @@ func TestAJurorRunsAFailedReexecutionAgainAndVotesNoInputsAtTheCommitMargin(t *t
 	f.node.Rewind(3061)
 	require.NoError(t, d.serveJury(t.Context()))
 	require.Equal(t, 1, countSent(f.node, "jury.commitVote", juror), "at the commit margin the juror votes NO_INPUTS")
+}
+
+// TestAJurorAloneSeatsVotesRulesAndClosesACaseWhileAnotherCasesRunIsSlow is C1 and C4 of the R5 economics review:
+// with nobody else acting, a juror whose re-execution of one case is still running seats the jury of another case
+// at the end of its claims, commits, reveals, rules, closes and resolves it, each on the pass after it is due.
+func TestAJurorAloneSeatsVotesRulesAndClosesACaseWhileAnotherCasesRunIsSlow(t *testing.T) {
+	f := newBondedFake(t)
+	market, juror := f.minerMarket("JUROR", true)
+	f.node.Bond(juror, sonictest.Wei(12))
+	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true, JuryReexecutions: 2}, zerolog.Nop())
+	defer d.work.stop()
+	slow, fast := common.HexToHash("0x51"), common.HexToHash("0x52")
+	started := make(chan struct{}, 1)
+	d.decide = func(ctx context.Context, job sonic.Job, _ sonic.JuryRound, _ uint64, _ zerolog.Logger) ([32]byte, error) {
+		if job.ID != slow.Hex() {
+			return [32]byte(common.HexToHash("0xbad")), nil
+		}
+		started <- struct{}{}
+		<-ctx.Done()
+		return [32]byte{}, ctx.Err()
+	}
+	seatedCase(t, f, d, slow, slowRunSeconds)
+	seatedCase(t, f, d, fast, fastRunSeconds)
+	f.node.Rewind(claimWindowSeconds)
+	serve := func() {
+		t.Helper()
+		require.NoError(t, d.serveJury(t.Context()))
+	}
+	serve()
+	require.Equal(t, 2, countSent(f.node, "jury.seatJury", juror), "the juror seats both juries itself")
+	serve()
+	select {
+	case <-started:
+	case <-time.After(reexecutionWait):
+		t.Fatal("the slow case's run did not start")
+	}
+	require.Eventually(t, func() bool { serve(); return countSent(f.node, "jury.commitVote", juror) == 1 }, reexecutionWait, 20*time.Millisecond)
+	f.node.Rewind(fastCommitWindowSeconds)
+	serve()
+	require.Equal(t, 1, countSent(f.node, "jury.revealVote", juror))
+	f.node.Rewind(revealWindowSeconds)
+	serve()
+	require.Equal(t, 1, countSent(f.node, "jury.rule", juror))
+	exists, done, _, _ := d.work.result(reexecutionKey{job: slow})
+	require.True(t, exists && !done, "the slow case's run is still going")
+	f.node.Rewind(appealWindowSeconds)
+	serve()
+	serve()
+	require.Equal(t, 1, countSent(f.node, "jury.close", juror))
+	require.Equal(t, 1, countSent(f.node, "market.resolve", juror))
+}
+
+// TestAJurorCountsTheRunsOfSeatsItClaimedButHasNotStarted pins a bug: the claim's fit check counted only runs
+// already queued, and runs start once a jury is seated, so a juror with one slot claimed two cases of one claim
+// window whose runs could not both finish, and the second voted NO_INPUTS at its commit margin.
+func TestAJurorCountsTheRunsOfSeatsItClaimedButHasNotStarted(t *testing.T) {
+	f := newBondedFake(t)
+	market, juror := f.minerMarket("JUROR", true)
+	f.node.Bond(juror, sonictest.Wei(12))
+	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.Nop())
+	defer d.work.stop()
+	seatedCase(t, f, d, common.HexToHash("0x61"), slowRunSeconds)
+	claims := countSent(f.node, "jury.claimSeat", juror)
+	require.Positive(t, claims)
+	require.Equal(t, slowRunSeconds*time.Second, d.work.backlog(), "the claimed seat's run is owed before it starts")
+	seatedCase(t, f, d, common.HexToHash("0x62"), fastRunSeconds)
+	require.Equal(t, claims, countSent(f.node, "jury.claimSeat", juror), "a 60 s run after the 7200 s one owed would end past its commit deadline")
 }

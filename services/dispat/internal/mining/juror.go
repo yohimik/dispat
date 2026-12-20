@@ -492,6 +492,7 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 				continue
 			}
 			log.Info().Uint8("round", current.Round).Uint64("ticket", ticket).Msg("claimed a jury seat")
+			d.work.reserve(reexecutionKey{job: id, round: current.Round}, time.Duration(job.TimeoutSeconds)*time.Second)
 		}
 		d.claimed[id] = current.Round + 1
 	}

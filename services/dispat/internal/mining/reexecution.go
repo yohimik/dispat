@@ -3,7 +3,9 @@
 package mining
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -17,13 +19,15 @@ type reexecutionKey struct {
 	round uint8
 }
 
-// reexecution is one juror re-execution: running until done, then its digest or its error.
+// reexecution is one juror re-execution: reserved by a claimed seat, running until done, then its digest or its
+// error.
 type reexecution struct {
-	timeout time.Duration
-	done    bool
-	digest  [32]byte
-	err     error
-	cancel  context.CancelFunc
+	timeout   time.Duration
+	isStarted bool
+	done      bool
+	digest    [32]byte
+	err       error
+	cancel    context.CancelFunc
 }
 
 // reexecutions runs a juror's re-executions beside its duty loop, at most a fixed number at a time, so seeds,
@@ -47,11 +51,11 @@ func newReexecutions(capacity int) *reexecutions {
 func (w *reexecutions) start(ctx context.Context, key reexecutionKey, deadline time.Time, timeout time.Duration, compute func(context.Context) ([32]byte, error)) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.runs[key] != nil {
+	if run := w.runs[key]; run != nil && run.isStarted {
 		return
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
-	run := &reexecution{timeout: timeout, cancel: cancel}
+	run := &reexecution{timeout: timeout, isStarted: true, cancel: cancel}
 	w.runs[key] = run
 	w.group.Go(func() {
 		defer cancel()
@@ -72,12 +76,23 @@ func (w *reexecutions) compute(ctx context.Context, compute func(context.Context
 	return compute(ctx)
 }
 
+// reserve counts a claimed seat's run in the backlog before it can start, so the next claim's fit check sees
+// every run this juror owes, not only those already queued.
+func (w *reexecutions) reserve(key reexecutionKey, timeout time.Duration) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.runs[key] != nil {
+		return
+	}
+	w.runs[key] = &reexecution{timeout: timeout, cancel: func() {}}
+}
+
 // result reports a re-execution's outcome: whether one exists, whether it is done, and its digest or error.
 func (w *reexecutions) result(key reexecutionKey) (exists, done bool, digest [32]byte, err error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	run := w.runs[key]
-	if run == nil {
+	if run == nil || !run.isStarted {
 		return false, false, [32]byte{}, nil
 	}
 	return true, run.done, run.digest, run.err
@@ -96,18 +111,23 @@ func (w *reexecutions) forget(job [32]byte) {
 	}
 }
 
-// backlog is the work queued or running, measured by the timeouts of the runs not done, spread over the slots:
-// how long a new re-execution may wait for a slot at worst.
+// backlog is how long a new re-execution may wait for a slot at worst: the runs owed, by their timeouts, laid on
+// the slots longest first, each on the slot that frees first; the new run takes the slot that frees first then.
 func (w *reexecutions) backlog() time.Duration {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	var total time.Duration
+	var owed []time.Duration
 	for _, run := range w.runs {
 		if !run.done {
-			total += run.timeout
+			owed = append(owed, run.timeout)
 		}
 	}
-	return total / time.Duration(cap(w.slots))
+	slices.SortFunc(owed, func(a, b time.Duration) int { return cmp.Compare(b, a) })
+	slots := make([]time.Duration, cap(w.slots))
+	for _, timeout := range owed {
+		slots[slices.Index(slots, slices.Min(slots))] += timeout
+	}
+	return slices.Min(slots)
 }
 
 // stop cancels every re-execution and waits for them: the duty's cases are journaled, so a restart runs again
