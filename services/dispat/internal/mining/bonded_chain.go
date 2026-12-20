@@ -28,7 +28,6 @@ const (
 	invalidExposureLedgerFormat = "the miner's journal of bonded jobs per client is invalid: %w"
 	// A pool check asks for this many dependable seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
-	appealPoolWarning  = "one wallet holds so much of the juror pool that an appeal jury of 11 could not be seated from the others: an appeal would end unseated"
 	// blockhashHorizonBlocks is how far back the EVM serves a block hash: a later draw reschedules the seed.
 	blockhashHorizonBlocks = 256
 	seedDrawStep           = "draw"
@@ -337,7 +336,9 @@ func (p PoolReport) IsDeep() bool {
 	return p.Tickets >= minimumPoolTickets && p.isFair()
 }
 
-// isFair holds the conditions no override relaxes: concentration, positioned bond and turnout.
+// isFair holds the conditions no override relaxes: concentration, positioned bond and turnout. The tenth per wallet
+// also seats every appeal: an appeal bars only the appellant and the tickets that sat in the first round
+// (DispatJury.claimSeat), so at least 32 - 3 - 5 = 24 fresh dependable tickets remain for its 11 seats.
 func (p PoolReport) isFair() bool {
 	return p.Largest*maximumWalletShare <= p.Tickets && p.Other*positionedShareDenominator <= p.Tickets && p.IsTurnedOut()
 }
@@ -345,12 +346,6 @@ func (p PoolReport) isFair() bool {
 // IsTurnedOut reports past juries voting 9/10 of their seats, or no jury having sat yet.
 func (p PoolReport) IsTurnedOut() bool {
 	return p.Seats == 0 || p.Voted*turnoutDenominator >= p.Seats*turnoutNumerator
-}
-
-// IsAppealSeatable reports whether the bond outside the largest wallet seats an appeal jury: first-round jurors
-// cannot sit on the appeal, so a wallet holding the rest of the pool could keep it unseated.
-func (p PoolReport) IsAppealSeatable() bool {
-	return p.Tickets+p.Other-p.Largest >= appealSize
 }
 
 // Check refuses a new job the chain's pool gate would refuse, then a pool that is not deep; allowShallow lowers
@@ -481,9 +476,6 @@ func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, create
 	}
 	if err := report.Check(allowShallow); err != nil {
 		return PoolReport{}, err
-	}
-	if !report.IsAppealSeatable() {
-		log.Warn().Uint64("largestWallet", report.Largest).Uint64("tickets", report.Tickets+report.Other).Msg(appealPoolWarning)
 	}
 	if !report.IsDeep() {
 		log.Warn().Err(report.Check(false)).Msg("bonded job on a shallow juror pool: an unseated jury upholds the paid digest and a small cartel holds many seats")

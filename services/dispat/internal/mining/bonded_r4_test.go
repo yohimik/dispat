@@ -46,9 +46,26 @@ func TestAPoolWhoseCapacityIsReservedIsRefusedInWords(t *testing.T) {
 	require.ErrorContains(t, report.Check(false), "of the 175 S of juror bond", "bond being released backs no new job")
 	report.IsNew = false
 	require.NoError(t, report.Check(false), "a created job was reserved when it was funded")
-	require.True(t, report.IsAppealSeatable())
-	report.Largest, report.Tickets = 90, 100
-	require.False(t, report.IsAppealSeatable(), "ten tickets outside the largest wallet cannot seat an appeal of 11")
+}
+
+// TestEveryPoolTheCheckAdmitsSeatsAnAppealFromFreshTickets pins why the pool check needs no appeal warning: an appeal
+// bars the appellant's wallet and the first round's five tickets (DispatJury.claimSeat), and a pool the check admits,
+// even shallow, keeps at least 11 fresh dependable tickets outside both, whichever wallet appeals.
+func TestEveryPoolTheCheckAdmitsSeatsAnAppealFromFreshTickets(t *testing.T) {
+	admitted := 0
+	for tickets := uint64(0); tickets <= 2*minimumPoolTickets; tickets++ {
+		for largest := uint64(0); largest <= tickets; largest++ {
+			report := PoolReport{SeatLockWei: sonictest.Wei(1), Tickets: tickets, Largest: largest}
+			if report.Check(true) != nil {
+				continue
+			}
+			admitted++
+			require.GreaterOrEqual(t, tickets-largest-jurySize, uint64(appealSize), "%d tickets, largest wallet %d", tickets, largest)
+		}
+	}
+	require.NotZero(t, admitted)
+	require.Error(t, PoolReport{SeatLockWei: sonictest.Wei(1), Tickets: hardPoolTickets, Largest: hardPoolTickets/maximumWalletShare + 1}.Check(true),
+		"a wallet above a tenth is refused before it could keep an appeal short of fresh tickets")
 }
 
 func TestAJobPostedOnAShallowPoolIsRefusedBeforeTheChainWouldRevert(t *testing.T) {
