@@ -98,6 +98,29 @@ slots; read it beside the distributed rows of the revision you run. Distribution
 executors add capacity the first machine lacks, or a platform it cannot build for, and each task is long enough to
 cover its hand-off. No cell yet measures executors on separate machines.
 
+Measured again after [the hand-off of a finished task](#a-finished-task-hands-its-slot-to-the-next-one) was built (rc
+0b393c12), in a 4-vCPU arm64 Linux VM rather than on the Mac, with two one-slot executors, each mode of a cell ran once
+per round, in the same order unless the row says the order alternated. The columns give the median difference from
+compilation in the same round; two rows are cells made for this comparison by changing how long each build holds:
+
+| Workload | hybrid minus compilation | interpretation minus compilation | Choose |
+|---|---|---|---|
+| `wide` | +0.06 s (5 rounds) | +0.21 s, slower in 5 of 5 | compilation or hybrid |
+| `wide` with builds of 0 ms, made for this comparison | -0.02 s (7 rounds) | +0.23 s, slower in 7 of 7 | compilation or hybrid |
+| `chain` | +0.01 s (7 rounds) | +0.42 s, slower in 7 of 7 | compilation or hybrid |
+| `release` | -0.02 s (7 rounds, order alternated) | +0.47 s, slower in 7 of 7 | hybrid, which also keeps publish commands off the executors |
+| `narrow` | -0.08 s (5 rounds) | +0.16 s, slower in 5 of 5 | compilation or hybrid |
+| `skew` | +0.01 s (6 rounds) | +0.58 s, slower in 6 of 6 | compilation or hybrid |
+| `long` | +0.05 s (4 rounds) | +0.11 s, slower in 3 of 4 | compilation or hybrid |
+| `long` with builds of 4 s, made for this comparison | +0.01 s (4 rounds) | +0.09 s, slower in 4 of 4 | compilation or hybrid |
+| `ladder` | +0.08 s (5 rounds) | +0.29 s, slower in 5 of 5 | compilation or hybrid |
+| `chains` | +0.04 s (4 rounds) | +0.70 s, slower in 3 of 4 | compilation or hybrid |
+
+Hybrid stayed within 0.1 s of compilation in every cell, in both directions. Interpretation was slower in every cell:
+it sends no continuation, and every node plans again. With tasks of 0 ms, where the first node's work is all there is,
+it was slower by about the same amount as with tasks of 250 ms; with tasks of 4 s its extra time was under 1 % of the
+run. No measured cell made hybrid or interpretation faster than compilation.
+
 ### When to distribute, and which mode
 
 A distributed run pays a fixed start, about the time to the first build above, and a hand-off for every task: the
@@ -555,6 +578,41 @@ on 3 executors with 2 slots each, 40 % slower, where the one 6.4-second task had
 and 4 tasks of 2 seconds among 28 of 200 ms on 8 executors with 2 slots, 17 % slower. In compilation and hybrid a
 node also chooses only among the tasks the orchestrator has prepared, and the orchestrator prepares ready tasks in
 task-name order, so a long chain whose head sorts late can wait until it is prepared.
+
+### A finished task hands its slot to the next one
+
+A node that finishes a task in `compilation` or `hybrid` can start its next task without another proposal. The
+orchestrator settles a finished task's result in two ledger transactions: the first accepts the result and decides the
+task, the second settles the package and signs the preparation of the tasks that settlement makes ready. The node sends
+the claim of its next task, a continuation, in the headers of the request that carries its result, and the orchestrator
+decides it at the second transaction's tip, after any earlier proposal that competes for the same capacity, with the
+checks of an ordinary proposal. The continuation names the one task the settlement makes ready that a node may claim;
+otherwise it names the node's share of the ready tasks, which the orchestrator computes from signed state as in
+[which ready task a node proposes](#which-ready-task-a-node-proposes): prepared tasks first, then the longest chain
+counted in tasks, then the task put back fewer times (the orchestrator counts no put-backs), then the task name. A node
+with a free slot reserves it for the continuation. A node whose slots are all taken, a one-slot node included, hands
+the finished task's slot to the continuation in its slot journal. A build of independent packages in a release carries
+the next ready build the same way; a build that waits for its provider's publication is made ready by that publication
+on the orchestrator and is proposed as usual. The orchestrator holds the answer to a result that carries a continuation
+for up to 150 milliseconds, until the second transaction is written. When the hold expires, or the task is not the
+node's to take, it refuses the continuation with `not-ready`, and the node proposes as usual. Interpretation sends no
+continuation: every task's inputs are pinned to an identity the node derives before it proposes.
+
+At debug level the node logs `continuation attached to the result`, `continuation takes over the finished task's slot`
+when it hands the slot over, `continuation answered` with its `outcome` (`granted`, `refused` or `not decided`), then
+`continuation claim verified against the signed feed` before it runs the task, or `continuation released; the node
+proposes as usual`. The orchestrator logs `result accepted and decided in one transaction`, `continuation registered
+with its Result`, and `continuation admitted at the package settlement transaction's tip` or `continuation refused`
+with its `reason`. A refused hand-over is a warning: `handed-over continuation was not admitted; the finished task keeps
+its slot until its finality`. A node that restarts with a hand-over in its slot journal warns `the node slot journal
+holds a lease hand-over left by an earlier process; its shared weight is counted once until both leases settle`. A node
+whose result is not answered, because the orchestrator stopped, settles it from the signed ledger once the acceptance is
+there, and logs `result settled by its signed acceptance in the ledger; the first node did not answer` and, for its
+continuation, `continuation settled from the signed ledger; the first node did not answer`. A node of an earlier dispat,
+the previous release candidate included, does not implement coordination protocol 5, so the run is refused with
+`E225` as described in [input identity in interpretation](#input-identity-in-interpretation). An earlier dispat started
+on a slot journal that holds a hand-over refuses it with `invalid node slot summary` and leaves the journal unchanged;
+it serves again once both tasks are settled.
 
 ### Input identity in interpretation
 
