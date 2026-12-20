@@ -136,3 +136,16 @@ func TestBondedJobOfANewProjectNeedsOnlyTheMinersOwnReputationFloor(t *testing.T
 	config.Economics = &models.MinerEconomics{MinimumProjectReputation: &floor}
 	require.ErrorContains(t, Eligible(config, repo, bonded), "client reputation 0 is below the required 3")
 }
+
+func TestAMinerOfARefusedBuildTakesNoBondedJob(t *testing.T) {
+	previous := bondedModeOverride
+	bondedModeOverride = bondedModeRefused
+	t.Cleanup(func() { bondedModeOverride = previous })
+	repo := models.MinerRepository{URL: "git@example.org:project/source.git"}
+	bonded := Offer{Reward: "2 S", TimeoutSeconds: 60, Matches: 2, MaximumMiners: 2, IsBonded: true}
+	require.EqualError(t, Eligible(&models.MinerConfig{}, repo, bonded), bondedModeRefusedError)
+	pinned := Offer{Reward: "0 S", TimeoutSeconds: 60, Matches: 1, MaximumMiners: 1, IsPrivate: true}
+	approve := true
+	repo.AllowUnpaid = &approve
+	require.NoError(t, Eligible(&models.MinerConfig{}, repo, pinned), "pinned work goes on")
+}

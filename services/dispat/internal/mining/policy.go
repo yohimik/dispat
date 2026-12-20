@@ -42,6 +42,12 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 	if config == nil || job.TimeoutSeconds <= 0 || job.Matches < 1 || job.MaximumMiners < job.Matches || job.MaximumMiners > 3 || job.Matches == 1 && job.MaximumMiners != 1 {
 		return errors.New(invalidPolicyError)
 	}
+	// A build that ships the open market refused takes no new bonded job, as it opens none.
+	if job.IsBonded {
+		if err := CheckBondedMode(); err != nil {
+			return err
+		}
+	}
 	if job.IsPrivate && repo.URL == "" {
 		return errors.New("private task requires an explicitly configured repository")
 	}
