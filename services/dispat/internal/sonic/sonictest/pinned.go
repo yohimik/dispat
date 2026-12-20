@@ -83,7 +83,7 @@ func (n *Node) preparePinned(c call, id common.Hash, job *Job, now uint64) (func
 	case "excuseFailure":
 		return n.prepareExcuse(c, id, job, now)
 	}
-	return n.prepareWithdrawFunding(c, job, now)
+	return n.prepareWithdrawFunding(c, id, job, now)
 }
 
 // prepareDisagreement is DispatMarketplace.recordDisagreement (lines 349-359): with a full quorum committed and
@@ -154,8 +154,8 @@ func (n *Node) prepareExcuse(c call, id common.Hash, job *Job, now uint64) (func
 }
 
 // prepareWithdrawFunding is DispatMarketplace.withdrawFunding (lines 644-648) with DispatEscrow.release: a sponsor
-// takes its deposit back while no miner holds a confirmed slot.
-func (n *Node) prepareWithdrawFunding(c call, job *Job, now uint64) (func(), error) {
+// takes its deposit back while no miner holds a confirmed slot; a bonded job left unfunded releases its reservation.
+func (n *Node) prepareWithdrawFunding(c call, id common.Hash, job *Job, now uint64) (func(), error) {
 	if err := job.requireOpen(now); err != nil {
 		return nil, err
 	}
@@ -165,7 +165,16 @@ func (n *Node) prepareWithdrawFunding(c call, job *Job, now uint64) (func(), err
 	if job.PoolState != poolOpen {
 		return nil, reverted(invalidJob)
 	}
-	return n.prepareReturn(job, c.from)
+	withdraw, err := n.prepareReturn(job, c.from)
+	if err != nil {
+		return nil, err
+	}
+	return func() {
+		withdraw()
+		if job.Spec.Bonded && !job.isFunded() {
+			n.release(id)
+		}
+	}, nil
 }
 
 // prepareReturn is DispatEscrow.returnContribution (lines 117-130): a sponsor's share of what the pool still

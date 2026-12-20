@@ -39,6 +39,7 @@ const (
 	blockhashHorizon         = 256
 	seedSeconds              = 86400
 	poolSeats                = 16
+	seatFloorDivisor         = 8
 	claimSeconds             = 3600
 	revealSeconds            = 3600
 	appealSeconds            = 86400
@@ -229,12 +230,15 @@ func (n *Node) readJury(c call) ([]any, error) {
 		return []any{n.wiring[wiringJuryStake]}, nil
 	case "marketplace":
 		return []any{n.wiring[wiringJuryMarket]}, nil
+	case "SEAT_FLOOR_DIVISOR":
+		return []any{big.NewInt(seatFloorDivisor)}, nil
 	case "admit":
-		fee := c.args[1].(*big.Int)
-		if err := n.admit(c.args[0].(common.Address), fee, n.head+1); err != nil {
-			return nil, err
-		}
-		return []any{}, nil
+		// DispatJury.admit is the marketplace's alone.
+		return nil, reverted(unauthorized)
+	case "reserved":
+		return []any{new(big.Int).Set(n.reservations.total)}, nil
+	case "reservations":
+		return []any{n.reservations.of(id())}, nil
 	case "getCase":
 		if current := n.cases[id()]; current != nil {
 			return []any{current.DispatJuryCase}, nil

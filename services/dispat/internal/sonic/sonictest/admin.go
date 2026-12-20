@@ -33,6 +33,8 @@ type JobOptions struct {
 	// Disagrees has the second miner disclose another digest, so an escalation can open a case.
 	Disagrees     bool
 	StakeMultiple uint8
+	// Deposited, when set below the reward, leaves an opened job partly funded: it reserves no juror bond.
+	Deposited *hexutil.Big
 }
 
 // AddJob places a funded bonded job created in a new block, its miners committed and disclosed, and locks each
@@ -70,6 +72,18 @@ func (n *Node) AddJob(options JobOptions) {
 		free.Sub(free, minimum(new(big.Int).Set(free), lock))
 	}
 	n.jobs[options.ID] = job
+	n.placeReservation(options.ID, job)
+}
+
+// placeReservation gives a placed funded job the reservation an open job would hold, without the pool check, so
+// that its ending releases what the contract would release.
+func (n *Node) placeReservation(id common.Hash, job *Job) {
+	if !job.isFunded() {
+		return
+	}
+	if job.Status == StatusOpen || job.Status == StatusChallengeable || job.Status == StatusDisputed || job.Status == StatusSilenced {
+		n.reserve(id, new(big.Int).Mul(jurorFee(job), big.NewInt(poolSeats*jurorLockMultiple)))
+	}
 }
 
 // Job returns a copy of a job.
@@ -247,21 +261,26 @@ func (n *Node) Disclose(id common.Hash, result common.Hash, miners []common.Addr
 	}
 }
 
-// OpenJob places a funded open bonded job of the given client and reward with no miner yet: a ten-minute
-// disclosure window, a stake multiple of at least 3 and a one-hour challenge window unless set.
+// OpenJob places an open bonded job of the given client and reward with no miner yet, funded unless Deposited says
+// otherwise: a ten-minute disclosure window, a stake multiple of at least 3 and a one-hour challenge window unless set.
 func (n *Node) OpenJob(options JobOptions) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	now := n.now()
 	n.advance()
 	reward := (*big.Int)(options.Reward)
+	deposited := reward
+	if options.Deposited != nil {
+		deposited = (*big.Int)(options.Deposited)
+	}
 	job := &Job{Client: options.Client, Status: StatusOpen, CreatedBlock: n.head, Locks: map[common.Address]*big.Int{}, Assignments: map[common.Address]*Assignment{},
-		Balance: new(big.Int).Set(reward), Contributed: new(big.Int).Set(reward), PoolState: poolOpen,
-		Contributions: map[common.Address]*big.Int{options.Client: new(big.Int).Set(reward)}}
+		Balance: new(big.Int).Set(deposited), Contributed: new(big.Int).Set(deposited), PoolState: poolOpen,
+		Contributions: map[common.Address]*big.Int{options.Client: new(big.Int).Set(deposited)}}
 	job.Spec = bindings.MarketTypesJobSpec{Reward: reward, Matches: 2, MaximumMiners: 2, Bonded: true, StakeMultiple: max(options.StakeMultiple, minimumStakeMultiple),
 		ChallengeWindow: max(options.ChallengeSeconds, minimumChallengeSeconds), DisclosureWindow: minimumBondedDisclosure, Timeout: max(options.TimeoutSecond, 60),
 		ExpiresAt: uint64(int64(now) + max(options.ExpiresIn, 3600))}
 	n.jobs[options.ID] = job
+	n.placeReservation(options.ID, job)
 	n.emit(MarketAddress, "JobOpened", [32]byte(options.ID), options.Client, [32]byte{})
 }
 

@@ -114,6 +114,26 @@ func (n *Node) slashStake(account common.Address, wei *big.Int, id common.Hash) 
 	n.vault.pot(id).Add(n.vault.pot(id), wei)
 }
 
+// seatLockable is DispatStake.lockSeat's check: the seat lock, or the whole free bond when less is free but at least
+// the floor (SEAT_FLOOR_DIVISOR); evicted is the account's own seat the claim unseats first.
+func (v *vault) seatLockable(account common.Address, evicted, lock *big.Int) (*big.Int, error) {
+	free := new(big.Int).Sub(v.lockableBond(account), amount(v.seatLocked, account))
+	taken := minimum(free.Add(free, evicted), new(big.Int).Set(lock))
+	floor := new(big.Int).Div(lock, big.NewInt(seatFloorDivisor))
+	if taken.Sign() <= 0 || taken.Cmp(floor) < 0 {
+		return nil, reverted(invalidAmount)
+	}
+	return taken, nil
+}
+
+func (v *vault) lockSeat(account common.Address, wei *big.Int) {
+	amount(v.seatLocked, account).Add(amount(v.seatLocked, account), wei)
+}
+
+func (v *vault) unlockSeat(account common.Address, wei *big.Int) {
+	amount(v.seatLocked, account).Sub(amount(v.seatLocked, account), wei)
+}
+
 // slashSeat is DispatStake.slashSeat: the releasing bond pays first, then the bond.
 func (n *Node) slashSeat(account common.Address, lock, wei *big.Int, id common.Hash) {
 	v := &n.vault
@@ -195,7 +215,7 @@ func (n *Node) prepareStake(c call) (func(), error) {
 			return nil, reverted(notReady)
 		}
 		unlocked := new(big.Int).Sub(v.lockableBond(c.from), amount(v.seatLocked, c.from))
-		released := minimum(new(big.Int).Set(releasing), unlocked)
+		released := minimum(minimum(new(big.Int).Set(releasing), unlocked), n.spareBond())
 		if released.Sign() <= 0 {
 			return nil, reverted(invalidAmount)
 		}
@@ -207,6 +227,16 @@ func (n *Node) prepareStake(c call) (func(), error) {
 		}, nil
 	}
 	return nil, errors.New(unexpectedMutation + " " + c.name)
+}
+
+// spareBond is what the pool's lockable bond holds above the jury's reservations: a released bond never takes it below.
+func (n *Node) spareBond() *big.Int {
+	lockable := new(big.Int).Add(n.vault.totalBonded, n.vault.totalReleasing)
+	spare := lockable.Sub(lockable, n.reservations.total)
+	if spare.Sign() < 0 {
+		return new(big.Int)
+	}
+	return spare
 }
 
 // prepareBond is DispatStake.setJurorBond: a rise takes the releasing bond back first, a cut starts a release.

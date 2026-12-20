@@ -171,7 +171,7 @@ func (n *Node) prepareOpen(c call) (func(), error) {
 	if spec.Reward == nil || c.value.Cmp(spec.Reward) > 0 {
 		return nil, reverted(unfunded)
 	}
-	open, err := n.prepareJob(c.from, spec, c.value, map[common.Hash]*Job{})
+	open, err := n.prepareJob(c.from, spec, c.value, newOpening())
 	if err != nil {
 		return nil, err
 	}
@@ -186,8 +186,7 @@ func (n *Node) prepareBatch(c call) (func(), error) {
 		return nil, reverted(invalidJob)
 	}
 	total := new(big.Int)
-	// opened carries the batch's own earlier partitions, which the contract has already written when it opens the next.
-	opened := map[common.Hash]*Job{}
+	opened := newOpening()
 	var steps []func()
 	for _, spec := range specs {
 		if spec.Reward == nil {
@@ -213,9 +212,21 @@ func (n *Node) prepareBatch(c call) (func(), error) {
 	}, nil
 }
 
+// opening is what one openJob or openJobs transaction has already written when it opens its next job: the batch's
+// own partitions and the juror bond its funded bonded jobs reserved.
+type opening struct {
+	partitions map[common.Hash]*Job
+	reserving  *big.Int
+}
+
+func newOpening() *opening {
+	return &opening{partitions: map[common.Hash]*Job{}, reserving: new(big.Int)}
+}
+
 // prepareJob is DispatMarketplace.open (lines 147-167): the job takes the ID keccak(chain, marketplace, client, spec)
-// and must be the next attempt of its partition, whose previous attempt ended without a payout.
-func (n *Node) prepareJob(client common.Address, spec bindings.MarketTypesJobSpec, deposit *big.Int, opened map[common.Hash]*Job) (func(), error) {
+// and must be the next attempt of its partition, whose previous attempt ended without a payout. A job funded in full
+// reserves its juror bond at once (DispatMarketplace.reserve).
+func (n *Node) prepareJob(client common.Address, spec bindings.MarketTypesJobSpec, deposit *big.Int, opened *opening) (func(), error) {
 	if err := validateSpec(spec, n.now()); err != nil {
 		return nil, err
 	}
@@ -226,7 +237,7 @@ func (n *Node) prepareJob(client common.Address, spec bindings.MarketTypesJobSpe
 	id := crypto.Keccak256Hash(common.BigToHash(big.NewInt(ChainID)).Bytes(), common.BytesToHash(MarketAddress.Bytes()).Bytes(), common.BytesToHash(client.Bytes()).Bytes(), encoded)
 	group := crypto.Keccak256Hash(common.LeftPadBytes(client.Bytes(), 32), spec.Run[:], spec.Task[:])
 	partition := crypto.Keccak256Hash(group[:], common.LeftPadBytes(big.NewInt(int64(spec.Partition)).Bytes(), 32))
-	prior := opened[partition]
+	prior := opened.partitions[partition]
 	if prior == nil {
 		prior = n.jobs[n.lastAttempt[partition]]
 	}
@@ -240,17 +251,23 @@ func (n *Node) prepareJob(client common.Address, spec bindings.MarketTypesJobSpe
 	job := &Job{Spec: spec, Client: client, Status: StatusOpen, CreatedBlock: n.head + 1, Locks: map[common.Address]*big.Int{},
 		GroupID: group, Assignments: map[common.Address]*Assignment{}, Disputed: map[common.Address]bool{},
 		Balance: new(big.Int).Set(deposit), Contributed: new(big.Int).Set(deposit), PoolState: poolOpen, Contributions: map[common.Address]*big.Int{client: new(big.Int).Set(deposit)}}
-	if spec.Bonded {
-		if err := n.admit(client, jurorFee(job), n.head+1); err != nil {
+	isFunded := deposit.Cmp(spec.Reward) == 0
+	var reservation *big.Int
+	if spec.Bonded && isFunded {
+		need, err := n.admit(admission{client: client, fee: jurorFee(job), createdBlock: job.CreatedBlock, pending: opened.reserving})
+		if err != nil {
 			return nil, err
 		}
+		reservation = need
+		opened.reserving.Add(opened.reserving, need)
 	}
-	opened[partition] = job
+	opened.partitions[partition] = job
 	return func() {
 		n.jobs[id] = job
 		n.lastAttempt[partition] = id
-		if deposit.Cmp(spec.Reward) == 0 {
+		if isFunded {
 			n.recordJobFunding(id, job)
+			n.reserve(id, reservation)
 		}
 		n.emit(MarketAddress, "JobOpened", [32]byte(id), client, [32]byte(job.GroupID))
 	}, nil
@@ -435,7 +452,8 @@ func silentCharge(job *Job, rank int, owed *big.Int, silent int) *big.Int {
 // silent past the disclosure deadline.
 func (job *Job) silence(now uint64) (owed *big.Int, silent int, disclosed common.Hash, isSilenced bool) {
 	owed = new(big.Int)
-	if !job.Closed {
+	// Silence denies a quorum only when every slot committed.
+	if !job.Closed || len(job.Miners) != int(job.Spec.MaximumMiners) {
 		return owed, 0, disclosed, false
 	}
 	deadline := min(job.ClosedAt+job.Spec.DisclosureWindow, job.Spec.ExpiresAt-acceptanceSeconds)
@@ -476,6 +494,7 @@ func (n *Node) endSilence(id common.Hash, job *Job, now uint64) bool {
 		n.slashStake(miner, charge, id)
 		n.unlockStake(miner, new(big.Int).Sub(lock, charge))
 		a.Phase = AssignmentTimedOut
+		a.Deadline = 0
 	}
 	job.Active = nil
 	job.Status = StatusSilenced
@@ -487,8 +506,9 @@ func (n *Node) endSilence(id common.Hash, job *Job, now uint64) bool {
 	return true
 }
 
+// isSilent is a committer the silence charged: endSilence cleared its deadline.
 func isSilent(a *Assignment) bool {
-	return a.Phase == AssignmentTimedOut && a.Commitment != (common.Hash{}) && a.Digest == (common.Hash{})
+	return a.Phase == AssignmentTimedOut && a.Deadline == 0
 }
 
 // payHeld is DispatBondedSettlement.payHeld: an upheld silenced result pays the disclosers' shares from the pot
@@ -628,7 +648,7 @@ func (n *Node) commissionFor(group common.Hash, wei *big.Int) (commission, remai
 }
 
 // chargeMiners is DispatBondedSettlement.chargeMiners: a conviction takes a losing miner's whole lock, a neutral
-// escalation splits the fees of the revealed seats among the miners who disclosed.
+// escalation splits one fee per seat of the first round among the miners who disclosed.
 func (n *Node) chargeMiners(id common.Hash, job *Job, isEscalation, hasMajority bool, verdict common.Hash, fees *big.Int) {
 	disclosed := 0
 	for _, miner := range job.Miners {
@@ -663,13 +683,8 @@ func (n *Node) chargeMiners(id common.Hash, job *Job, isEscalation, hasMajority 
 func (n *Node) resolve(id common.Hash, job *Job, current *juryCase) {
 	verdict := common.Hash(current.Verdict)
 	fee := jurorFee(job)
-	revealed := 0
-	for _, seat := range current.rounds[0].seats {
-		if digest := current.rounds[0].digest(seat.Juror); digest != (common.Hash{}) && digest != noInputs {
-			revealed++
-		}
-	}
-	n.chargeMiners(id, job, job.Challenger == (common.Address{}), current.HasMajority, verdict, new(big.Int).Mul(fee, big.NewInt(int64(revealed))))
+	seated := int64(len(current.rounds[0].seats))
+	n.chargeMiners(id, job, job.Challenger == (common.Address{}), current.HasMajority, verdict, new(big.Int).Mul(fee, big.NewInt(seated)))
 	if job.Silenced {
 		n.payHeld(id, job, verdict == common.Hash(job.Result))
 	}
@@ -783,6 +798,7 @@ func (n *Node) prepareMarket(c call) (func(), error) {
 		}
 		return func() {
 			job.Status, job.PoolState = StatusCancelled, poolCancelled
+			n.release(id)
 			n.recordCancellation(id, job.Client)
 			n.emit(MarketAddress, "JobCancelled", [32]byte(id))
 		}, nil
@@ -809,6 +825,7 @@ func (n *Node) prepareMarket(c call) (func(), error) {
 }
 
 func (n *Node) finalize(id common.Hash, job *Job) {
+	n.release(id)
 	if job.Status == StatusSilenced {
 		n.payHeld(id, job, true)
 		n.burnPot(id)
@@ -829,7 +846,7 @@ func (n *Node) prepareChallenge(c call, id common.Hash, job *Job, now uint64) (f
 		return nil, reverted(notReady)
 	}
 	a := job.assignment(c.from)
-	if a.Phase != AssignmentMissing && !(isSilenced && a.Phase == AssignmentTimedOut && a.Commitment != (common.Hash{})) {
+	if a.Phase != AssignmentMissing && !(isSilenced && isSilent(a)) {
 		return nil, reverted(unauthorized)
 	}
 	if c.value.Cmp(new(big.Int).Mul(jurorFee(job), big.NewInt(jurySize))) != 0 {
@@ -867,6 +884,7 @@ func (n *Node) prepareExpire(id common.Hash, job *Job, now uint64) (func(), erro
 			for _, miner := range job.Miners {
 				n.releaseLock(job, miner)
 			}
+			n.release(id)
 		}
 		if digest != (common.Hash{}) {
 			n.pay(id, job, digest, job.matching(digest))
@@ -1025,6 +1043,7 @@ func computeCommitment(id common.Hash, miner common.Address, digest, salt common
 func (n *Node) prepareEscrow(c call) (func(), error) {
 	switch c.name {
 	case "fund":
+		// The marketplace reserves a bonded job's juror bond when its funding completes, or refuses the funding.
 		job := n.jobs[common.Hash(c.args[0].([32]byte))]
 		if job == nil || job.PoolState != poolOpen {
 			return nil, reverted(invalidJob)
@@ -1034,6 +1053,18 @@ func (n *Node) prepareEscrow(c call) (func(), error) {
 			return nil, reverted("InvalidFunding()")
 		}
 		accepted := minimum(new(big.Int).Set(c.value), missing)
+		isCompleting := accepted.Cmp(missing) == 0
+		var reservation *big.Int
+		if isCompleting {
+			if err := job.requireOpen(n.now()); err != nil {
+				return nil, err
+			}
+			need, err := n.admitFunded(job)
+			if err != nil {
+				return nil, err
+			}
+			reservation = need
+		}
 		return func() {
 			job.Balance.Add(job.Balance, accepted)
 			job.Contributed.Add(job.Contributed, accepted)
@@ -1042,6 +1073,9 @@ func (n *Node) prepareEscrow(c call) (func(), error) {
 			}
 			job.Contributions[c.from].Add(job.Contributions[c.from], accepted)
 			amount(n.escrowCredits, c.from).Add(amount(n.escrowCredits, c.from), new(big.Int).Sub(c.value, accepted))
+			if isCompleting {
+				n.reserve(common.Hash(c.args[0].([32]byte)), reservation)
+			}
 		}, nil
 	case "refund":
 		job := n.jobs[common.Hash(c.args[0].([32]byte))]

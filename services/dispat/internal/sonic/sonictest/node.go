@@ -82,6 +82,8 @@ type Node struct {
 	wiring map[string]common.Address
 	codes  map[common.Address][]byte
 	cases  map[common.Hash]*juryCase
+	// reservations is the juror bond open bonded jobs hold.
+	reservations reservationBook
 	// failing names a "contract.method" every estimate of which reverts, to test a refused transaction.
 	failing string
 	// failingFrom, when set, limits failing to transactions from this sender.
@@ -101,7 +103,7 @@ type Sent struct {
 // New starts an empty chain at block 100.
 func New() *Node {
 	n := &Node{contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
-		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, vault: newVault(), reputation: newReputation(),
+		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, reservations: newReservationBook(), vault: newVault(), reputation: newReputation(),
 		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes()}
 	for block := range n.head + 1 {
 		n.times[block] = n.now() - (n.head - block)

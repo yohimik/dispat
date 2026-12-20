@@ -62,16 +62,6 @@ func (n *Node) round(id common.Hash, round uint8) *juryRound {
 	return current.rounds[round]
 }
 
-// admit is DispatJury.admit: 16 seat locks of bond outside the client before the creation block.
-func (n *Node) admit(client common.Address, fee *big.Int, block uint64) error {
-	outside := new(big.Int).Sub(valueBefore(n.vault.totalHistory, block), n.vault.bondBefore(client, block))
-	seats := outside.Div(outside, new(big.Int).Mul(fee, big.NewInt(jurorLockMultiple)))
-	if seats.Cmp(big.NewInt(poolSeats)) < 0 {
-		return reverted(shallowPool)
-	}
-	return nil
-}
-
 // openCase is DispatJury.open, called by the marketplace.
 func (n *Node) openCase(id common.Hash, job *Job, paid [32]byte) {
 	job.Status = StatusDisputed
@@ -202,7 +192,8 @@ func (n *Node) prepareClaimSeat(c call, id common.Hash, current *juryCase, r *ju
 	if current.Phase != PhaseClaiming || now >= r.ClaimEnd {
 		return nil, reverted(notReady)
 	}
-	isAppealBarred := current.Round == 1 && (c.from == current.Appellant || isSeated(current.rounds[0], c.from))
+	// Only a ticket that sat in the first round is barred from the appeal; the wallet's other tickets may sit.
+	isAppealBarred := current.Round == 1 && (c.from == current.Appellant || hasSat(current.rounds[0], ticketKey(current.rounds[0].Seed, id, 0, c.from, ticket)))
 	if isAppealBarred || n.isParty(n.job(id), c.from) {
 		return nil, reverted(unauthorized)
 	}
@@ -217,24 +208,23 @@ func (n *Node) prepareClaimSeat(c call, id common.Hash, current *juryCase, r *ju
 	if isFull && key.Big().Cmp(new(big.Int).SetBytes(r.seats[len(r.seats)-1].Key[:])) >= 0 {
 		return nil, reverted(invalidTicket)
 	}
-	locked := amount(n.vault.seatLocked, c.from)
 	evicted := new(big.Int)
 	if isFull && r.seats[len(r.seats)-1].Juror == c.from {
-		evicted.Set(lock)
+		evicted.Set(r.seats[len(r.seats)-1].Locked)
 	}
-	available := new(big.Int).Sub(n.vault.lockableBond(c.from), locked)
-	if available.Add(available, evicted).Cmp(lock) < 0 {
-		return nil, reverted(invalidAmount)
+	taken, err := n.vault.seatLockable(c.from, evicted, lock)
+	if err != nil {
+		return nil, err
 	}
 	return func() {
 		r.claimed[claim] = true
 		if isFull {
 			last := r.seats[len(r.seats)-1]
-			amount(n.vault.seatLocked, last.Juror).Sub(amount(n.vault.seatLocked, last.Juror), lock)
+			n.vault.unlockSeat(last.Juror, last.Locked)
 			r.seats = r.seats[:len(r.seats)-1]
 		}
-		locked.Add(locked, lock)
-		n.insertSeat(r, bindings.DispatJurySeat{Juror: c.from, Locked: new(big.Int).Set(lock), Key: key})
+		n.vault.lockSeat(c.from, taken)
+		n.insertSeat(r, bindings.DispatJurySeat{Juror: c.from, Locked: taken, Key: key})
 		n.emit(JuryAddress, "SeatClaimed", [32]byte(id), current.Round, c.from, ticket)
 	}, nil
 }
@@ -279,6 +269,20 @@ func (n *Node) seat(id common.Hash, current *juryCase, r *juryRound) {
 	r.RevealEnd = r.CommitEnd + revealSeconds
 }
 
+// hasSat is DispatJury.hasSat: whether a seat of the round holds the ticket's key; keys are unique per wallet and
+// ticket.
+func hasSat(r *juryRound, key common.Hash) bool {
+	if r == nil {
+		return false
+	}
+	for _, seat := range r.seats {
+		if seat.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
 func isSeated(r *juryRound, juror common.Address) bool {
 	if r == nil {
 		return false
@@ -294,7 +298,7 @@ func isSeated(r *juryRound, juror common.Address) bool {
 func (n *Node) unseat(id common.Hash, current *juryCase, r *juryRound) {
 	r.IsUnseated = true
 	for _, seat := range r.seats {
-		amount(n.vault.seatLocked, seat.Juror).Sub(amount(n.vault.seatLocked, seat.Juror), current.seatLock())
+		n.vault.unlockSeat(seat.Juror, seat.Locked)
 	}
 	r.seats = nil
 	n.emit(JuryAddress, "JuryUnseated", [32]byte(id), current.Round)
@@ -314,14 +318,23 @@ func (n *Node) finish(id common.Hash, current *juryCase, hasMajority bool, diges
 }
 
 // rule is DispatJury.rule; the appeal window ends a day after the first round's reveal window, whenever it is ruled.
+// An appeal changes the first ruling only by a strict majority for a digest; without one the first ruling stands.
 func (n *Node) rule(id common.Hash, current *juryCase, r *juryRound) {
 	hasMajority, digest, isUpheld := current.tally(r)
-	n.emit(JuryAddress, "RoundRuled", [32]byte(id), current.Round, hasMajority, digest)
-	current.IsUpheld = isUpheld
 	if current.Round == 1 {
+		if strict, _ := current.winner(r); strict == (common.Hash{}) {
+			n.emit(JuryAddress, "RoundRuled", [32]byte(id), current.Round, false, [32]byte{})
+			current.IsUpheld = current.FirstIsUpheld
+			n.finish(id, current, current.FirstHasMajority, current.FirstVerdict)
+			return
+		}
+		n.emit(JuryAddress, "RoundRuled", [32]byte(id), current.Round, hasMajority, digest)
+		current.IsUpheld = isUpheld
 		n.finish(id, current, hasMajority, digest)
 		return
 	}
+	n.emit(JuryAddress, "RoundRuled", [32]byte(id), current.Round, hasMajority, digest)
+	current.IsUpheld = isUpheld
 	current.Phase = PhaseRuled
 	current.FirstHasMajority, current.FirstVerdict, current.FirstIsUpheld = hasMajority, digest, isUpheld
 	current.HasMajority, current.Verdict = hasMajority, digest
@@ -362,53 +375,64 @@ func (c *juryCase) tally(r *juryRound) (bool, [32]byte, bool) {
 	return true, c.Paid, 2*upholding > len(r.seats)
 }
 
-// settleJurors is DispatJury.settleJurors: the appellant's bond back when the appeal changed the ruling, then every
-// seat of every round by the deciding round's strict winner. It returns the fees paid.
+// settleJurors is DispatJury.settleJurors: the job's reservation is released first; the appeal's seats settle by
+// its strict winner (none: the no-majority row), the first round's by the appeal's winner when it has one, else by
+// its own; then the appellant's bond comes back when the appeal changed the ruling or could not be seated. It
+// returns the fees paid to first-round seats, which the challenge bond pays.
 func (n *Node) settleJurors(id common.Hash, current *juryCase) *big.Int {
 	current.IsSettled = true
+	n.release(id)
 	appeal := current.rounds[1]
-	isAppealVoid := appeal != nil && (appeal.IsUnseated || appeal.IsLapsed)
+	var appealed common.Hash
+	if appeal != nil {
+		appealed, _ = current.winner(appeal)
+	}
+	first, _ := current.winner(current.rounds[0])
+	n.settleRound(id, current, appeal, appealed)
+	deciding := first
+	if appealed != (common.Hash{}) {
+		deciding = appealed
+	}
+	paid := n.settleRound(id, current, current.rounds[0], deciding)
 	isChanged := appeal != nil && appeal.IsUnseated || current.HasMajority && (!current.FirstHasMajority || current.Verdict != current.FirstVerdict)
 	if current.Appellant != (common.Address{}) && isChanged {
 		n.payPot(id, current.Appellant, new(big.Int).Mul(current.Fee, big.NewInt(appealSize)))
 	}
-	deciding := current.rounds[0]
-	if current.Round == 1 && !isAppealVoid {
-		deciding = appeal
-	}
-	strict, _ := current.winner(deciding)
+	return paid
+}
+
+func (n *Node) settleRound(id common.Hash, current *juryCase, r *juryRound, strict common.Hash) *big.Int {
 	paid := new(big.Int)
-	for _, r := range current.rounds[:current.Round+1] {
-		if r == nil {
-			continue
-		}
-		for _, seat := range r.seats {
-			paid.Add(paid, n.settleSeat(id, current, seat.Juror, r.digest(seat.Juror), strict))
-		}
+	if r == nil {
+		return paid
+	}
+	for _, seat := range r.seats {
+		paid.Add(paid, n.settleSeat(id, current, seat, r.digest(seat.Juror), strict))
 	}
 	return paid
 }
 
 // settleSeat is the seat table: absent seats lose three fees; NO_INPUTS gets its lock back without a fee unless
 // another digest than the paid one won; a losing digest loses three fees, or the whole lock if it was the paid one.
-func (n *Node) settleSeat(id common.Hash, current *juryCase, juror common.Address, digest, strict common.Hash) *big.Int {
-	lock := current.seatLock()
-	charge := new(big.Int).Mul(current.Fee, big.NewInt(absenceMultiple))
+// A seat loses at most what it locked.
+func (n *Node) settleSeat(id common.Hash, current *juryCase, seat bindings.DispatJurySeat, digest, strict common.Hash) *big.Int {
+	lock := seat.Locked
+	charge := minimum(new(big.Int).Mul(current.Fee, big.NewInt(absenceMultiple)), lock)
 	paid := common.Hash(current.Paid)
 	switch {
 	case digest == (common.Hash{}):
-		n.slashSeat(juror, lock, charge, id)
+		n.slashSeat(seat.Juror, lock, charge, id)
 	case digest == noInputs && strict != (common.Hash{}) && strict != paid:
-		n.slashSeat(juror, lock, charge, id)
+		n.slashSeat(seat.Juror, lock, charge, id)
 	case digest == noInputs:
-		amount(n.vault.seatLocked, juror).Sub(amount(n.vault.seatLocked, juror), lock)
+		n.vault.unlockSeat(seat.Juror, lock)
 	case strict != (common.Hash{}) && digest != strict && digest == paid:
-		n.slashSeat(juror, lock, lock, id)
+		n.slashSeat(seat.Juror, lock, lock, id)
 	case strict != (common.Hash{}) && digest != strict:
-		n.slashSeat(juror, lock, charge, id)
+		n.slashSeat(seat.Juror, lock, charge, id)
 	default:
-		amount(n.vault.seatLocked, juror).Sub(amount(n.vault.seatLocked, juror), lock)
-		return n.payPot(id, juror, current.Fee)
+		n.vault.unlockSeat(seat.Juror, lock)
+		return n.payPot(id, seat.Juror, current.Fee)
 	}
 	return new(big.Int)
 }
