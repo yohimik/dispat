@@ -11,7 +11,7 @@ interface DeployVm {
     function stopBroadcast() external;
 }
 
-/// @notice Deploys the bonded open market in the order it needs and refuses a deployment whose wiring is wrong.
+/// @notice Deploys the bonded open market in the order it needs and refuses a deployment whose wiring or code is wrong.
 /// Forge deploys the linked DispatBondedSettlement library before the first transaction of `run`; the jury
 /// follows, then the marketplace, which creates its escrow, reputation and stake vault and attaches the jury.
 /// The jury and the marketplace must come from the same account: the jury accepts only a marketplace deployed in
@@ -20,6 +20,9 @@ interface DeployVm {
 contract DeployBondedMarket {
     DeployVm private constant vm = DeployVm(address(uint160(uint256(keccak256("hevm cheat code")))));
     string private constant TREASURY_VARIABLE = "DISPAT_TREASURY";
+    /// @dev The library's place in checkCode's address lists.
+    uint256 private constant LIBRARY_INDEX = 5;
+    uint256 private constant ADDRESS_BITS = 160;
 
     error WiringMismatch(string what);
 
@@ -51,12 +54,12 @@ contract DeployBondedMarket {
         check(marketplace, treasury);
     }
 
-    /// @notice Refuses a marketplace whose jury, stake vault, escrow or library are not the ones it was built
-    /// with, and reports the code hashes to compare with a local build.
+    /// @notice Refuses a marketplace whose jury, stake vault, escrow, reputation or library are not the ones it was
+    /// built with: their wiring and their runtime code, compared byte for byte with a fresh deployment of this
+    /// build, and reports the code hashes to compare with a local build.
     function check(DispatMarketplace marketplace, address treasury) public {
         DispatJury jury = marketplace.jury();
         address stake = address(marketplace.stake());
-        address settlement = address(DispatBondedSettlement);
         if (jury.marketplace() != address(marketplace)) revert WiringMismatch("jury.marketplace");
         if (address(jury.stake()) != stake) revert WiringMismatch("jury.stake");
         if (marketplace.stake().jury() != address(jury)) revert WiringMismatch("stake.jury");
@@ -65,7 +68,7 @@ contract DeployBondedMarket {
         if (marketplace.escrow().marketplace() != address(marketplace)) revert WiringMismatch("escrow.marketplace");
         if (marketplace.escrow().treasury() != treasury) revert WiringMismatch("escrow.treasury");
         if (marketplace.reputation().marketplace() != address(marketplace)) revert WiringMismatch("reputation");
-        if (settlement.code.length == 0) revert WiringMismatch("settlement library");
+        address settlement = checkCode(marketplace, treasury);
         emit BondedMarketDeployed(
             address(marketplace),
             address(jury),
@@ -77,5 +80,84 @@ contract DeployBondedMarket {
             stake.codehash,
             settlement.codehash
         );
+    }
+
+    /// @dev The vault, the escrow and the reputation are created in the marketplace's constructor, which is not part
+    /// of any runtime code, so each contract's code is compared, not only the marketplace's. A fresh market of
+    /// this build is deployed in the simulation; in its runtime codes every word holding one of its addresses is
+    /// replaced by the address the checked market holds there, and the results must equal the checked codes byte
+    /// for byte. The library link is found where the fresh marketplace holds this script's library address.
+    function checkCode(DispatMarketplace marketplace, address treasury) private returns (address settlement) {
+        DispatMarketplace fresh = new DispatMarketplace(treasury, new DispatJury());
+        settlement = linkedLibrary(address(fresh).code, address(marketplace).code);
+        address[6] memory from = [
+            address(fresh),
+            address(fresh.stake()),
+            address(fresh.jury()),
+            address(fresh.escrow()),
+            address(fresh.reputation()),
+            address(DispatBondedSettlement)
+        ];
+        address[6] memory to = [
+            address(marketplace),
+            address(marketplace.stake()),
+            address(marketplace.jury()),
+            address(marketplace.escrow()),
+            address(marketplace.reputation()),
+            settlement
+        ];
+        string[6] memory names =
+            ["marketplace code", "stake code", "jury code", "escrow code", "reputation code", "settlement code"];
+        for (uint256 i; i < from.length; ++i) {
+            if (keccak256(substitute(from[i].code, from, to)) != to[i].codehash) revert WiringMismatch(names[i]);
+        }
+    }
+
+    /// @dev The address the checked marketplace's code holds where the fresh marketplace holds this script's
+    /// library; zero when the codes differ in length.
+    function linkedLibrary(bytes memory freshCode, bytes memory checked) private pure returns (address linked) {
+        if (freshCode.length != checked.length) return address(0);
+        bytes20 own = bytes20(address(DispatBondedSettlement));
+        for (uint256 i; i + 20 <= freshCode.length; ++i) {
+            if (bytes20(slice(freshCode, i)) != own) continue;
+            return address(bytes20(slice(checked, i)));
+        }
+    }
+
+    /// @dev Replaces every 32-byte word that holds an address of `from` (an immutable) with the matching address of
+    /// `to`, and every 20 bytes that hold the library's address (a link) with the matching address.
+    function substitute(bytes memory code, address[6] memory from, address[6] memory to)
+        private
+        pure
+        returns (bytes memory)
+    {
+        bytes20 linked = bytes20(from[LIBRARY_INDEX]);
+        bytes20 replacement = bytes20(to[LIBRARY_INDEX]);
+        for (uint256 i; i < code.length; ++i) {
+            uint256 word = uint256(slice(code, i));
+            if (i + 32 <= code.length && word >> ADDRESS_BITS == 0) {
+                for (uint256 k; k < from.length; ++k) {
+                    if (word != uint256(uint160(from[k]))) continue;
+                    store(code, i, bytes32(uint256(uint160(to[k]))));
+                }
+            }
+            if (i + 20 > code.length || bytes20(bytes32(word)) != linked) continue;
+            for (uint256 j; j < 20; ++j) {
+                code[i + j] = replacement[j];
+            }
+        }
+        return code;
+    }
+
+    function slice(bytes memory code, uint256 offset) private pure returns (bytes32 word) {
+        assembly {
+            word := mload(add(add(code, 32), offset))
+        }
+    }
+
+    function store(bytes memory code, uint256 offset, bytes32 word) private pure {
+        assembly {
+            mstore(add(add(code, 32), offset), word)
+        }
     }
 }
