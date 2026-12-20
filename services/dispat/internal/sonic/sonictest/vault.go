@@ -114,12 +114,13 @@ func (n *Node) slashStake(account common.Address, wei *big.Int, id common.Hash) 
 	n.vault.pot(id).Add(n.vault.pot(id), wei)
 }
 
-// seatLockable is DispatStake.lockSeat's check: the seat lock, or the whole free bond when less is free but at least
-// the floor (SEAT_FLOOR_DIVISOR); evicted is the account's own seat the claim unseats first.
+// seatLockable is DispatStake.lockSeat's check as DispatJury.claimSeat calls it: the seat lock, or the whole free bond
+// when less is free but at least the absence charge (ABSENCE_MULTIPLE fees); evicted is the account's own seat the
+// claim unseats first.
 func (v *vault) seatLockable(account common.Address, evicted, lock *big.Int) (*big.Int, error) {
 	free := new(big.Int).Sub(v.lockableBond(account), amount(v.seatLocked, account))
 	taken := minimum(free.Add(free, evicted), new(big.Int).Set(lock))
-	floor := new(big.Int).Div(lock, big.NewInt(seatFloorDivisor))
+	floor := new(big.Int).Mul(new(big.Int).Div(lock, big.NewInt(jurorLockMultiple)), big.NewInt(absenceMultiple))
 	if taken.Sign() <= 0 || taken.Cmp(floor) < 0 {
 		return nil, reverted(invalidAmount)
 	}

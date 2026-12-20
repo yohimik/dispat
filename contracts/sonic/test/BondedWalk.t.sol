@@ -531,7 +531,8 @@ contract BondedWalker is BondedBase {
     }
 
     /// Adds each seat's lock to its juror and returns what the case's seats lock in all, which never exceeds the
-    /// job's reservation (R5-1(a)); a seat locks at least the floor and at most the seat lock (e4 A1).
+    /// job's reservation (R5-1(a)); a seat locks at least the floor (the absence charge, three fees) and at most the
+    /// seat lock (e4 A1, K1).
     function addSeatLocks(bytes32 id, uint256[] memory expected) private view returns (uint256 total) {
         DispatJury.Case memory c = jury.getCase(id);
         if (c.phase == DispatJury.Phase.None || c.isSettled) return 0;
@@ -539,7 +540,7 @@ contract BondedWalker is BondedBase {
         for (uint8 round; round <= c.round; ++round) {
             DispatJury.Seat[] memory seated = jury.getSeats(id, round);
             for (uint256 s; s < seated.length; ++s) {
-                require(seated[s].locked <= lock && seated[s].locked >= lock / 8, "a seat locks floor to lock");
+                require(seated[s].locked <= lock && seated[s].locked >= 3 * c.fee, "a seat locks floor to lock");
                 expected[indexOf(seated[s].juror)] += seated[s].locked;
                 total += seated[s].locked;
             }

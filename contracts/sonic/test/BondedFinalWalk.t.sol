@@ -504,7 +504,7 @@ contract BondedFinalWalker is BondedFinalBase {
 
     /// The reservation invariants: each job reserves exactly while it is reserved, the reservations sum to the
     /// jury's total, the total never exceeds the lockable bond, a case's seats lock at most its job's reservation,
-    /// and every seat locks between the floor (an eighth of the seat lock) and the seat lock.
+    /// and every seat locks between the floor (the absence charge, three fees) and the seat lock.
     function checkReservations() private {
         uint256 sum;
         for (uint256 j; j < jobs.length; ++j) {
@@ -520,9 +520,7 @@ contract BondedFinalWalker is BondedFinalBase {
             for (uint8 round; round <= c.round; ++round) {
                 DispatJury.Seat[] memory seats = jury.getSeats(id, round);
                 for (uint256 s; s < seats.length; ++s) {
-                    require(
-                        seats[s].locked >= lock / 8 && seats[s].locked <= lock, "a seat lock outside floor and lock"
-                    );
+                    require(seats[s].locked >= 3 * fee && seats[s].locked <= lock, "a seat lock outside floor and lock");
                     if (seats[s].locked < lock) ++hits[PARTIAL_SEATS];
                     caseLocks += seats[s].locked;
                 }

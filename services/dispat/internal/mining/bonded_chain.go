@@ -51,9 +51,9 @@ const (
 	// Values: dependable tickets, the aged block, the other tickets, the largest wallet, the seat lock, voted and
 	// seated seats of past juries.
 	shallowPoolFormat = "the juror pool for this job holds %d dependable seat-equivalents outside its parties (bonded since block %d, at its creation and now) and %d more that are not, the largest wallet %d, at a %s seat lock; past juries had %d of %d seated seats reveal a vote (seats, not tickets claimed): a bonded job needs 64 dependable, the rest at most a quarter of them, no wallet above a tenth and 9/10 of seats voting (allowShallowPool lowers only the 64, to 32)"
-	// seatClaimFloorDivisor is DispatJury.SEAT_FLOOR_DIVISOR: a claim locks what is free down to this share of
-	// the seat lock.
-	seatClaimFloorDivisor = 8
+	// seatClaimFloorFeeCount is DispatJury.ABSENCE_MULTIPLE: a claim locks what is free down to this many juror
+	// fees, the absence charge, so every seat can pay it.
+	seatClaimFloorFeeCount = 3
 	// Past juries must have voted at least this share of their seats.
 	turnoutNumerator   = 9
 	turnoutDenominator = 10

@@ -215,8 +215,9 @@ library DispatBondedSettlement {
     /// one fee per seat the first round seated (the seats that revealed a digest are paid, the rest is burned);
     /// every other lock is released. (2) A silenced job's
     /// held compensation: to the disclosers when their digest stands, back to the silent committers beyond their
-    /// fee when it is convicted. (3) Jurors (DispatJury.settleJurors): a right appellant's bond first, then each
-    /// seat by the jury's table. (4) The challenger: convicted, the bond and a bounty of the bond (no bounty for
+    /// fee when it is convicted. (3) Jurors (DispatJury.settleJurors): each seat by the jury's table, appeal
+    /// seats first, then a right appellant's bond (every seat locked at least the absence charge, which keeps
+    /// the pot able to repay it). (4) The challenger: convicted, the bond and a bounty of the bond (no bounty for
     /// the client or a sponsor); unseated, the bond; upheld without a majority of upholding seats, what the
     /// first-round fees left of the bond; otherwise nothing. (5) A majority for a digest some miner revealed pays those miners
     /// their rank shares (unfilled shares return to the sponsors); otherwise the sponsors are refunded; a silenced

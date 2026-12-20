@@ -20,13 +20,14 @@ interface LogRecorder {
 
 /// Behaviours of R5 and its follow-up that the package suite and the walks left unexercised (partial seats on every
 /// settlement path, the claim floor, a stale job holding a release back) and the mutants of the R5 mutation pass
-/// (work/soltests) that no other test killed; plus a fuzz of the settlement order over votes, partial locks, case
-/// types and appeals.
+/// (work/soltests) that no other test killed; plus a fuzz of the settlement over votes, partial locks, case types and
+/// appeals that every named payee is paid in full (K1: a claim locks at least the absence charge).
 contract BondedR5GapsTest is BondedFinalBase {
     uint256 private constant REWARD = 10 ether;
     uint256 private constant FEE = 0.5 ether;
     uint256 private constant LOCK = 5.5 ether;
-    uint256 private constant FLOOR = LOCK / 8;
+    uint256 private constant FLOOR = 3 * FEE;
+    uint256 private constant DUST_WEI = 2;
     uint256 private constant RESERVATION = 16 * LOCK;
     bytes32 private constant SEED = keccak256("a block hash nobody chose");
     bytes32 private constant THIRD = keccak256("a third digest");
@@ -66,7 +67,8 @@ contract BondedR5GapsTest is BondedFinalBase {
         }
     }
 
-    /// The claim floor: one wei below an eighth of the seat lock free is refused, exactly the eighth is taken.
+    /// The claim floor (K1): one wei below the absence charge (three fees) free is refused, exactly three fees is
+    /// taken.
     function testPartialClaimJustBelowAndExactlyAtTheFloor() public {
         bytes32 id = shortWalletCase(FLOOR - 1);
         vm.prank(SHORT);
@@ -153,25 +155,25 @@ contract BondedR5GapsTest is BondedFinalBase {
         assertVaults();
     }
 
-    /// Absence on a partial seat below three fees: the charge is what it locked; the pot still pays every fee and the
-    /// shortfall against a full seat comes out of the burn.
-    function testAnAbsentPartialSeatLosesWhatItLockedAndTheBurnCarriesTheShortfall() public {
+    /// Absence on a seat that locked only the floor: it loses the whole absence charge, as a full seat does, and the
+    /// pot pays and burns exactly what it would with a full seat (K1; at the 1/8 floor the burn carried a shortfall).
+    function testAnAbsentSeatAtTheFloorPaysTheAbsenceChargeInFull() public {
         uint256 snapshot = vm.snapshotState();
         (uint256 burnedFull, uint256 lostFull) = settleShort(LOCK, bytes32(0), TRUE_DIGEST);
         vm.revertToStateAndDelete(snapshot);
-        (uint256 burnedPartial, uint256 lostPartial) = settleShort(FLOOR, bytes32(0), TRUE_DIGEST);
-        require(lostFull == 3 * FEE && lostPartial == FLOOR, "three fees, capped at the floor it locked");
-        require(burnedFull - burnedPartial == lostFull - lostPartial, "the shortfall reduces the burn only");
+        (uint256 burnedFloor, uint256 lostFloor) = settleShort(FLOOR, bytes32(0), TRUE_DIGEST);
+        require(lostFull == 3 * FEE && lostFloor == 3 * FEE, "three fees, all of the floor it locked");
+        require(burnedFull == burnedFloor, "the burn is a full seat's");
     }
 
-    /// A losing vote (another digest under a conviction) on a partial seat between the floor and three fees.
-    function testALosingVoteOnAPartialSeatLosesAtMostWhatItLocked() public {
+    /// A losing vote (another digest under a conviction) on a seat at the floor loses the three fees in full.
+    function testALosingVoteOnASeatAtTheFloorPaysThreeFeesInFull() public {
         uint256 snapshot = vm.snapshotState();
         (uint256 burnedFull, uint256 lostFull) = settleShort(LOCK, THIRD, TRUE_DIGEST);
         vm.revertToStateAndDelete(snapshot);
-        (uint256 burnedPartial, uint256 lostPartial) = settleShort(1 ether, THIRD, TRUE_DIGEST);
-        require(lostFull == 3 * FEE && lostPartial == 1 ether, "three fees, capped at the 1 S it locked");
-        require(burnedFull - burnedPartial == lostFull - lostPartial, "the shortfall reduces the burn only");
+        (uint256 burnedFloor, uint256 lostFloor) = settleShort(FLOOR, THIRD, TRUE_DIGEST);
+        require(lostFull == 3 * FEE && lostFloor == 3 * FEE, "three fees, all of the floor it locked");
+        require(burnedFull == burnedFloor, "the burn is a full seat's");
     }
 
     /// Voting the convicted paid digest on a partial seat loses what it locked, not the whole seat lock.
@@ -453,12 +455,12 @@ contract BondedR5GapsTest is BondedFinalBase {
     }
 
     /// e4 / design note "Who pays whom", fuzzed: votes of every kind (the paid or first digest, a second, a third,
-    /// NO_INPUTS, absent) on seats whose locks lie anywhere between the floor and the full seat lock, for a challenged,
-    /// an escalated and a silenced-then-challenged job, with no appeal or an appeal that changes, confirms, hangs or
-    /// is not seated. Conservation: what the pot held plus every slash equals every credit it paid plus the burn,
-    /// and the pot ends empty. Order (DispatBondedSettlement.resolve): the held compensation (disclosers' shares and
-    /// commission, or the silent refund), the appeal's seats, the first round's seats, the appellant, the challenger.
-    /// No payee is paid less than the rules name while a later one is paid anything, and none is paid more.
+    /// NO_INPUTS, absent) on seats whose locks lie anywhere between the floor (three fees) and the full seat lock, for
+    /// a challenged, an escalated and a silenced-then-challenged job, with no appeal or an appeal that changes,
+    /// confirms, hangs or is not seated. Conservation: what the pot held plus every slash equals every credit it paid
+    /// plus the burn, and the pot ends empty. Every named payee (the held compensation: disclosers' shares and
+    /// commission, or the silent refund; the appeal's seats; the first round's seats; the appellant; the challenger)
+    /// is paid exactly what the rules name, within DUST_WEI (K1; at the 1/8 floor the appellant could be short).
     /// forge-config: default.fuzz.runs = 1024
     function testFuzzSettlementOrderAndConservation(uint256 seed, uint8 kindSeed, uint8 appealSeed) public {
         rng = seed;
@@ -573,15 +575,14 @@ contract BondedR5GapsTest is BondedFinalBase {
             if (c.verdict != GARBAGE) payees[challengerAt].entitled = 2 * bond;
             else if (!c.isUpheld && bond > feesPaid) payees[challengerAt].entitled = bond - feesPaid;
         }
-        bool isShort;
         for (uint256 i; i < count; ++i) {
             uint256 paid = credited(payees[i]) - payees[i].before;
             require(paid <= payees[i].entitled, "a payee was paid more than the rules name");
-            require(!isShort || paid == 0, "a later payee was paid while an earlier one was short");
-            if (paid < payees[i].entitled) {
+            if (paid + DUST_WEI < payees[i].entitled) {
                 emit log_named_uint("short payee index", i);
-                isShort = true;
+                emit log_named_uint("short by (wei)", payees[i].entitled - paid);
             }
+            require(paid + DUST_WEI >= payees[i].entitled, "a named payee was paid less than the rules name");
         }
     }
 

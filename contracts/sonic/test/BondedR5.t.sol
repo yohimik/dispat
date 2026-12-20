@@ -567,8 +567,8 @@ contract BondedR5Test is BondedBase {
     }
 
     /// e4 A1 fragmentation trace: 64 honest wallets each hold exactly one 55 S seat lock of a 100 S target; 33 decoys
-    /// of 2 S each lock 1.1 S in up to 165 of them. A claim locks what is free above the floor, so every ticket can
-    /// still be claimed and the target's challenge is seated and convicts the garbage.
+    /// of 2 S each lock 1.1 S in up to 165 of them. A claim locks what is free above the floor (three fees), so every
+    /// ticket can still be claimed and the target's challenge is seated and convicts the garbage.
     function testFragmentation_SmallDecoysDoNotStarveTheTarget() public {
         dropIdleReserve();
         addHonestJurors(64, 55 ether);
@@ -600,7 +600,7 @@ contract BondedR5Test is BondedBase {
         DispatJury.Seat[] memory seats = jury.getSeats(target, 0);
         uint256 partials;
         for (uint256 i; i < seats.length; ++i) {
-            require(seats[i].locked >= 55 ether / 8, "every seat locks at least the floor");
+            require(seats[i].locked >= 15 ether, "every seat locks at least the floor, three 5 S fees");
             if (seats[i].locked < 55 ether) ++partials;
         }
         require(partials != 0, "a wallet a decoy fragmented sits with what it had free");
@@ -610,8 +610,8 @@ contract BondedR5Test is BondedBase {
         assertVaults();
     }
 
-    /// e4 A1: a claim locks what is free when that is at least the floor (1/8 of the seat lock), and a seat that
-    /// locked less than the seat lock loses at most what it locked.
+    /// e4 A1, K1: a claim locks what is free when that is at least the floor (the absence charge, three fees), and a
+    /// seat that locked less than the seat lock loses at most what it locked; at the floor that is the absence charge.
     function testAPartialSeatLosesAtMostWhatItLocked() public {
         addHonestJurors(4, LOCK);
         address short = address(0xAA17);
@@ -624,7 +624,7 @@ contract BondedR5Test is BondedBase {
         pair(id, TRUE_DIGEST, TRUE_DIGEST);
         market.accept(id, TRUE_DIGEST);
         challenge(id);
-        // A seat elsewhere takes 5 S of the wallet's 5.5 S: 0.5 S is free, below the 0.6875 S floor.
+        // A seat elsewhere takes 5 S of the wallet's 5.5 S: 0.5 S is free, below the 1.5 S floor.
         vm.prank(address(jury));
         stake.lockSeat(short, 5 ether, 0);
         drawSeed(id, SEED);
@@ -645,7 +645,7 @@ contract BondedR5Test is BondedBase {
         }
         voteAndRule(id, 0, digests);
         closeAndResolve(id);
-        require(stake.jurorBond(short) == LOCK - 1.5 ether, "absent: three fees capped at the 1.5 S it locked");
+        require(stake.jurorBond(short) == LOCK - 1.5 ether, "absent: three fees, all of the 1.5 S it locked");
     }
 
     address private constant JUNK_A = address(0x901);

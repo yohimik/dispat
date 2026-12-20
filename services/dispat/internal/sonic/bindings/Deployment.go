@@ -43,15 +43,15 @@ var (
 	StakeCode = ExpectedCode{
 		Contract:   "DispatStake",
 		Bytes:      7051,
-		MaskedHash: "0x96669767989f25733c3f1d4bc8b55c876e98ddefe19cae4c47427d3b1d1eb321",
+		MaskedHash: "0xe8ca86977beb068db9be6b109bcae2a2f4adf454369cae369790f669ea39a8c6",
 		Immutables: [][]CodeRange{{{Start: 573, Length: 32}, {Start: 727, Length: 32}, {Start: 1537, Length: 32}, {Start: 2859, Length: 32}, {Start: 3262, Length: 32}, {Start: 3399, Length: 32}, {Start: 4789, Length: 32}, {Start: 5047, Length: 32}}},
 		Links:      []LibraryLink{},
 	}
 	// JuryCode is DispatJury's runtime code.
 	JuryCode = ExpectedCode{
 		Contract:   "DispatJury",
-		Bytes:      13418,
-		MaskedHash: "0x0b8cc1304979a048646de2f34596140b532f440cc3bb10cefb269912644f8b0f",
+		Bytes:      13436,
+		MaskedHash: "0xa6f8618e00e479c758da974e39f76ca0fb9b9c37e8f4ee474e8422a900552d9f",
 		Immutables: [][]CodeRange{},
 		Links:      []LibraryLink{},
 	}
@@ -83,14 +83,14 @@ var (
 
 // ContractSources are the sources of every expected code; the expectations are stale when one of them changed.
 var ContractSources = []ContractSource{
-	{Path: "src/DispatBondedSettlement.sol", Keccak256: "0x8944575683e058681a247a5cb9883d2ed9545776539a1a79f2d12fcffd67cd6e"},
+	{Path: "src/DispatBondedSettlement.sol", Keccak256: "0xaffb0687ef7714628d3f3d4c966363fe0acf874af7f51927ed531af0fc334522"},
 	{Path: "src/DispatEscrow.sol", Keccak256: "0xb03963aca78b25e31565c64d271ef9caa4b17e72e0e98a8e16db53d6432e6214"},
-	{Path: "src/DispatJury.sol", Keccak256: "0x9dd21478ee5efb2def9fdd73e63601c03dbfe5b2b499f412e15e6691b099a64a"},
+	{Path: "src/DispatJury.sol", Keccak256: "0xf558d5a7a1edc59c3183dabaad5fd165979a568e096331164ec2c318297c5f5c"},
 	{Path: "src/DispatMarketplace.sol", Keccak256: "0xff2e5fc01335db336e27596a9cbb5fb1bf743b4f688db0627d4b44af0b93db2a"},
 	{Path: "src/DispatMiners.sol", Keccak256: "0x6a98413824395c05e7bd41ccd885a763f038f88289b1ad5e1c0cb2f991d91fbe"},
 	{Path: "src/DispatProjects.sol", Keccak256: "0x85e494386f1debdf9a33c8daf19bf6daf4fd5b2d77fae039b234125689ce00c6"},
 	{Path: "src/DispatReputation.sol", Keccak256: "0x85ccd2a3e4155803fa7b593a3fe6ff47e39b0423c3295bd8425f99ce894570c5"},
-	{Path: "src/DispatStake.sol", Keccak256: "0xe40b7176362698ede5880fd0cc4c3936c86b30e21b22a37e036e388d397b4107"},
+	{Path: "src/DispatStake.sol", Keccak256: "0x0cdcc7772233468ecb24ff01f1b67453e3a83365fa32a84433654e20854dd4e9"},
 	{Path: "src/DispatVerification.sol", Keccak256: "0x44bbdd6001dd4710a23f992d0287e325d91fff24011652c64b4149fd44a007ce"},
 	{Path: "src/MarketTypes.sol", Keccak256: "0x5e212a87cfceefc2b6fc4c529fed83d60eea91e2376ae3471ecb6b4126e8deb1"},
 }

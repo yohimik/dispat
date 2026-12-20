@@ -28,7 +28,7 @@ contract DispatStake {
     uint256 public constant MINIMUM_JUROR_BOND = 1.1 ether;
     /// @notice keccak256 of DispatJury's runtime code; a test keeps it equal to the compiled jury. setJury accepts
     /// no other contract, so a marketplace cannot hand the vault to a jury of its deployer's choosing.
-    bytes32 public constant JURY_CODE_HASH = 0x0b8cc1304979a048646de2f34596140b532f440cc3bb10cefb269912644f8b0f;
+    bytes32 public constant JURY_CODE_HASH = 0xa6f8618e00e479c758da974e39f76ca0fb9b9c37e8f4ee474e8422a900552d9f;
     address private constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
 
     struct Checkpoint {

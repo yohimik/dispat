@@ -351,7 +351,8 @@ func TestR5AHungAppealLeavesAnEscalationMajorityInForce(t *testing.T) {
 }
 
 // TestR5APartialSeatLosesAtMostWhatItLocked is testAPartialSeatLosesAtMostWhatItLocked: a claim locks what is
-// free above the floor (1/8 of 5.5 S), and an absent seat that locked 1.5 S loses 1.5 S, not three fees.
+// free above the floor (the absence charge, three 0.5 S fees), and an absent seat that locked the 1.5 S floor loses
+// all of it, the three fees.
 func TestR5APartialSeatLosesAtMostWhatItLocked(t *testing.T) {
 	h := newR5Chain(t)
 	h.jurors(1, r5Reservation)
@@ -362,9 +363,13 @@ func TestR5APartialSeatLosesAtMostWhatItLocked(t *testing.T) {
 	h.n.mu.Lock()
 	h.n.vault.lockSeat(short, Wei(5))
 	h.n.mu.Unlock()
-	require.ErrorContains(t, h.send(short, JuryAddress, new(big.Int), "claimSeat", [32]byte(id), big.NewInt(0)), invalidAmount, "0.5 S free is below the 0.6875 S floor")
+	require.ErrorContains(t, h.send(short, JuryAddress, new(big.Int), "claimSeat", [32]byte(id), big.NewInt(0)), invalidAmount, "0.5 S free is below the 1.5 S floor")
 	h.n.mu.Lock()
-	h.n.vault.unlockSeat(short, Wei(1))
+	h.n.vault.unlockSeat(short, r5Milli(900))
+	h.n.mu.Unlock()
+	require.ErrorContains(t, h.send(short, JuryAddress, new(big.Int), "claimSeat", [32]byte(id), big.NewInt(0)), invalidAmount, "1.4 S free is above an eighth of the seat lock and still below the 1.5 S floor")
+	h.n.mu.Lock()
+	h.n.vault.unlockSeat(short, r5Milli(100))
 	h.n.mu.Unlock()
 	h.do(short, JuryAddress, "claimSeat", [32]byte(id), big.NewInt(0))
 	_, seats := h.n.Case(id)
@@ -375,7 +380,7 @@ func TestR5APartialSeatLosesAtMostWhatItLocked(t *testing.T) {
 	h.closeClaims(id)
 	h.voteAndRule(id, append([]common.Address{short}, pool...), append([]common.Hash{{}}, uniform(4, r5Truth)...))
 	h.closeAndResolve(id)
-	h.requireWei(r5Milli(4000), h.n.Stake(short).Bond, "absent: three fees capped at the 1.5 S it locked")
+	h.requireWei(r5Milli(4000), h.n.Stake(short).Bond, "absent: three fees, all of the 1.5 S it locked")
 	h.requireWei(Wei(4), h.n.Stake(short).SeatLocked, "only its own lock was released")
 }
 

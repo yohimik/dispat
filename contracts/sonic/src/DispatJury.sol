@@ -35,11 +35,11 @@ contract DispatJury {
     /// @dev A seat locks 11 fees: all of it is lost for voting a paid digest the jury convicts, 3 fees for absence or
     /// any other vote against the final verdict.
     uint256 public constant JUROR_LOCK_MULTIPLE = 11;
+    /// @notice The absence charge in fees, and the least a claim locks: a claim locks the seat lock, or the wallet's
+    /// whole free bond when less is free, so locks on other jobs never take a ticket away; it is refused when less
+    /// than this many fees is free, so every seat pays the absence charge in full. Every charge against a seat is
+    /// capped at what it locked.
     uint256 public constant ABSENCE_MULTIPLE = 3;
-    /// @notice A claim locks the seat lock, or the wallet's whole free bond when less is free, so locks on other jobs
-    /// never take a ticket away; it is refused only when less than this share of the seat lock is free (1/8). Every
-    /// charge against a seat is capped at what it locked.
-    uint256 public constant SEAT_FLOOR_DIVISOR = 8;
     /// @notice The vote of a juror that could fetch no offer hashing to the recipe: it upholds a challenged paid
     /// digest, since a challenge convicts only on a majority for another digest, and is neutral in an escalation.
     bytes32 public constant NO_INPUTS = keccak256("dispat.jury.no-inputs");
@@ -56,7 +56,7 @@ contract DispatJury {
 
     struct Seat {
         address juror;
-        /// @dev What the claim locked: the seat lock, or less when the wallet had less free (SEAT_FLOOR_DIVISOR).
+        /// @dev What the claim locked: the seat lock, or less when the wallet had less free (ABSENCE_MULTIPLE).
         uint96 locked;
         bytes32 key;
     }
@@ -250,8 +250,8 @@ contract DispatJury {
     }
 
     /// @notice A juror claims one of its tickets during the claim window and locks one seat for it: the seat lock, or
-    /// all its free bond when less is free but at least the floor (SEAT_FLOOR_DIVISOR). The lowest claimed keys sit;
-    /// a lower claim unseats the highest one and releases its lock.
+    /// all its free bond when less is free but at least the absence charge (ABSENCE_MULTIPLE fees). The lowest
+    /// claimed keys sit; a lower claim unseats the highest one and releases its lock.
     function claimSeat(bytes32 jobId, uint256 ticket) external {
         Case storage c = cases[jobId];
         Round storage r = rounds[jobId][c.round];
@@ -278,7 +278,12 @@ contract DispatJury {
             seated.pop();
             --count;
         }
-        Seat memory claim = Seat(msg.sender, uint96(stake.lockSeat(msg.sender, lock, lock / SEAT_FLOOR_DIVISOR)), key);
+        // The floor is the absence charge, three fees: the seat lock is JUROR_LOCK_MULTIPLE fees, so the division is
+        // exact. It is computed from `lock` because `ABSENCE_MULTIPLE * c.fee` made the jury's bytecode depend on
+        // which files one compiler run holds; scripts/check-jury-pin.mjs holds the standard build to the pin.
+        Seat memory claim = Seat(
+            msg.sender, uint96(stake.lockSeat(msg.sender, lock, lock / JUROR_LOCK_MULTIPLE * ABSENCE_MULTIPLE)), key
+        );
         seated.push(claim);
         for (uint256 i = count; i > 0 && seated[i - 1].key > key; --i) {
             seated[i] = seated[i - 1];
