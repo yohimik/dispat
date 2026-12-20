@@ -22,7 +22,8 @@ The first node offers a paid task as a bonded job when the project sets `openMar
   appear in the committed configuration of that commit;
 - with three miners, `bonded.stakeMultiple` is at least 5;
 - the marketplace passes [`verify-deployment`](../cli/marketplace.md#verify-the-deployment);
-- the juror pool passes the [pool check](./clients.md#the-pool-check) for this reward;
+- the juror pool has room for the job's reservation, below, and passes the [pool check](./clients.md#the-pool-check)
+  for this reward;
 - what `rewards.maximumPerRun` has left for the run, and the signer's wallet, cover the reward and sixteen juror fees
   per job: a challenge bond and an appeal bond.
 
@@ -30,10 +31,13 @@ Jurors fetch that commit from the project's repository URL and pull that image, 
 who may sit on the jury. The offer also fixes `SOURCE_DATE_EPOCH` to the source commit's time, a 15-minute disclosure window, the stake multiple
 and the challenge window. Reputation does not gate a bonded job: its minimum miner score is zero.
 
-The contract itself refuses a bonded job with `ShallowPool` unless the juror bond that stood before the job's creation
-block, outside the client's own, covers 16 seat locks: the five seats of the first round and the eleven of an appeal.
-It counts bond, not wallets, so a single wallet holding all of it passes this gate even though it could not seat an
-appeal.
+When the job is fully funded, the contract reserves 16 seat locks of juror bond for it: the five seats of the first
+round and the eleven of an appeal, 176 juror fees or 8.8 times the reward, 880 S at 100 S. It refuses the funding with
+`ShallowPool` unless both the juror bond that stood before the job's creation block, outside the client's own, and the
+bond held now cover every open job's reservation and this one. Neither counts bond whose owner is releasing it, so bond
+being released never backs a new job. The reservation is released when the job ends or its funding is withdrawn. It
+counts bond, not wallets: a single wallet holding 16 seat locks passes it and can decide both rounds; see [Risks and
+assumptions](./risks.md#one-wallet-can-decide-both-rounds).
 
 ## Commit, lock and reveal
 
@@ -78,8 +82,9 @@ verdict pays their digest.
 
 ## A silent committer
 
-A committed miner that never reveals holds up the job. Once the disclosure window has passed, at least one miner has
-revealed, every revealed digest is the same and a committed miner stayed silent, anyone can end the job with
+A committed miner that never reveals holds up the job. Once every slot of the job has committed, the disclosure
+window has passed, at least one miner has revealed, every revealed digest is the same and a committed miner stayed
+silent, anyone can end the job with
 `timeoutAssignment`, `escalate` or `expire`:
 
 - the sponsors are refunded in full at once;
@@ -87,11 +92,12 @@ revealed, every revealed digest is the same and a committed miner stayed silent,
   earned, grossed up by the 35 % commission those shares would have carried, at most its whole lock; it gets the rest
   of its lock back and loses two reputation points;
 - the job becomes **silenced**: the disclosers stay locked and their digest can be challenged for one challenge window
-  like a paid result. Besides anyone outside the job, a silent miner that had committed may challenge it.
+  like a paid result. Besides anyone outside the job, a silent miner this rule charged may challenge it.
 
 If nobody challenges, `finalize` pays each discloser its share from the pot, credits the treasury the commission on
 those shares and burns the fees. If a jury convicts the disclosers' digest, they are slashed as convicted miners and
-each silent miner gets back what it paid beyond the fee.
+each silent miner the rule charged gets back what it paid beyond the fee. A committer timed out earlier, with the
+charge below, takes no part in either.
 
 When the first of two miners discloses and the second stays silent, the second pays 60 S at 100 S: 35.75 S held for
 the first miner, 19.25 S for the treasury and 5 S burned. At 10 S it pays 6 S: 3.575 S, 1.925 S and 0.5 S. Charging the
@@ -111,7 +117,8 @@ The job is **disputed** and a jury opens without a paid digest. A strict majorit
 - With a majority, the miners that revealed that digest are paid their rank shares, unfilled shares return to the
   sponsors, and every miner that revealed another digest loses its whole lock.
 - Without one, the verdict is neutral: the sponsors are refunded, and the miners that revealed share one fee for
-  each first-round seat that revealed a digest other than `NO_INPUTS`.
+  each seat the first round seated, whatever the seat voted. The seats that revealed a digest are paid from it and
+  the rest is burned.
 
 The dispat first node escalates itself when its miners disagree.
 
@@ -127,9 +134,10 @@ A challenge or an escalation opens a case. Seats go to stake tickets that were f
 2. **Tickets.** A juror holds one ticket per seat lock of the smaller of its bond before the job's creation block and
    what seats can lock now: its current bond and any cut of it that is still releasing. A seat lock is 11 juror fees: 55 S at 100 S. Each ticket has a key derived from the seed, the
    job, the round, the juror and the ticket number.
-3. **Claims.** For one hour after the draw, jurors claim tickets. Each claim locks one seat lock of the juror's bond.
-   The five lowest claimed keys sit; a lower claim evicts the highest seated one and releases its lock. The client,
-   the challenger and every wallet that reserved or held a slot on the job cannot claim. Other sponsors can.
+3. **Claims.** For one hour after the draw, jurors claim tickets. Each claim locks one seat lock of the juror's bond,
+   or all of its free bond when less is free; a claim is refused when less than three fees, the absence charge, is
+   free. The five lowest claimed keys sit; a lower claim evicts the highest seated one and releases its lock. The
+   client, the challenger and every wallet that reserved or held a slot on the job cannot claim. Other sponsors can.
 4. **Seating.** After the claims anyone calls `seatJury`, and a seated juror's first commit seats the jury too. With
    fewer claims than seats the round is unseated. The vote windows run from the end of the claims, so a late call
    takes no time from the jurors.
@@ -153,12 +161,16 @@ repaid. Recording the seed is the duty of every ticket holder and every party; s
 
 Until one day after the first round's reveal window closed, anyone except a first-round juror can appeal by sending
 eleven juror fees. The deadline does not move with the time the round is ruled. The appeal seats eleven jurors by the
-same procedure, with tickets counted at the same block; neither the appellant nor a first-round juror can sit. Its
-ruling is final. There is one appeal per case. If nobody appeals, anyone calls `close` after the deadline.
+same procedure, with tickets counted at the same block. The appellant cannot sit, and neither can a ticket that sat in
+the first round; a first-round juror's other tickets can. There is one appeal per case. If nobody appeals, anyone calls
+`close` after the deadline.
 
-The appellant is repaid first from the pot when the appeal changes the verdict or cannot be seated, and an unseated
-appeal leaves the first ruling in force. An appeal that changes nothing pays its jurors from the appeal bond, and
-a lapsed appeal's bond is not repaid. The dispat miner appeals a first-round conviction of a digest its own double run produced, and
+An appeal changes the first ruling only by a strict majority of its seats for one digest. Without one, the first ruling
+stays in force, whatever the case, the appeal's seats are paid from the appeal bond like a lost appeal's, and the
+miners are not charged for the appeal. The appellant is repaid in full, after the seats, when the appeal changes the
+verdict or cannot be seated, and an unseated appeal leaves the first ruling in force. An appeal that confirms the
+ruling, or ends without a majority, pays its jurors from the appeal bond, and a lapsed appeal's bond is not repaid.
+The dispat miner appeals a first-round conviction of a digest its own double run produced, and
 `dispat marketplace duty` appeals a first ruling that upholds a digest the project challenged.
 
 ## Settlement and slashing
@@ -169,16 +181,17 @@ Once the verdict is final anyone calls `resolve`.
 | --- | --- | --- |
 | Miners paid for a digest the jury convicts | Slashed; the sponsors are refunded without commission | The whole lock |
 | Miners on the losing side of an escalation with a majority | Slashed | The whole lock |
-| Miners that revealed in a neutral escalation | Charged | The fees of the first-round seats that voted, split between them |
+| Miners that revealed in a neutral escalation | Charged | One fee per seat the first round seated, split between them |
 | A silent committer | Charged at the silence rule | One fee and its part of the disclosers' shares grossed up by the commission, at most its lock |
 | A challenger whose challenge convicts | Repaid with a bounty | The bond and at most one more bond; the bond alone when the challenger is the client or a sponsor |
 | A challenger whose first round is unseated | Repaid | The whole bond |
 | A challenger upheld by a strict majority voting the paid digest or `NO_INPUTS`, or whose round lapsed | Loses the bond | The bond pays the jurors or is burned |
-| A challenger upheld without such a majority | Partly repaid | The bond less the fees paid |
+| A challenger upheld without such a majority | Partly repaid | The bond less the fees paid to first-round seats |
 
-Every jury seat, in both rounds, is settled by the deciding round: the appeal when it sat, otherwise the first round.
-A majority is a strict majority of that round's seats for one digest; `NO_INPUTS` never wins one. Each seat gets its
-lock back except what the table takes:
+Every jury seat, in both rounds, is settled by the deciding round: the appeal when it reached a strict majority,
+otherwise the first round. The seats of an appeal without one settle in the "No majority" column. A majority is a
+strict majority of that round's seats for one digest; `NO_INPUTS` never wins one. Each seat gets its lock back except
+what the table takes, and never loses more than its claim locked:
 
 | The seat's vote | Majority for the paid digest | Majority for another digest | No majority |
 | --- | --- | --- | --- |
@@ -193,8 +206,9 @@ every seat that revealed a digest other than `NO_INPUTS` is paid. A wallet with 
 `dispat marketplace case status <jobId>` prints each seat's outcome once the case is final.
 
 Slashed stake, fees and bonds go into the job's pot in the stake vault. The pot pays, in this order, the held shares
-of a silenced job and the commission on them, the appellant's bond when it is due, one fee per paid seat, and the
-challenger's bond and bounty. A payment never exceeds what the pot holds. The rest is burned: sent to
+of a silenced job and the commission on them, one fee per paid seat, the appeal's seats first, the appellant's bond
+in full when it is due, and the challenger's bond and bounty. A payment never exceeds what the pot holds; every seat
+locks at least three fees, which keeps the pot able to repay a right appellant. The rest is burned: sent to
 `0x000000000000000000000000000000000000dEaD`. From the pot the treasury receives only the commission on a silenced
 job's held shares; otherwise it earns the 35 % commission on a payout.
 
