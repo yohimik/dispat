@@ -11,7 +11,7 @@ import "context"
 // step used to list the ledger branch several times within milliseconds,
 // once per check it made; on a hosted remote each listing is a network round
 // trip. Within the step the tip read first, or
-// the tip this process has just pushed and read back, stands for the remote
+// the tip this process has just pushed and seen land, stands for the remote
 // tip. Nothing is kept across steps: the next step lists the ledger again.
 // The release-lock ownership check reads other refs and is not coalesced.
 type ledgerReadStep struct {

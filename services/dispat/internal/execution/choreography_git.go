@@ -1403,14 +1403,9 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitReceiptQueryHasNoCanonicalReservationError)
 	}
 	m := g.opts.Mailbox
-	oid, err := m.readRemoteTip(ctx, q.Branch)
+	oid, err := g.readReceiptBranch(ctx, q.Branch)
 	if err != nil {
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
-	}
-	if oid != choreographyGitAbsentState {
-		if err := m.fetchRefs(ctx, []string{q.Branch}); err != nil {
-			return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
-		}
 	}
 	foundRoot := choreographyGitCanonicalRootUnseen
 	candidateOID := choreographyGitAbsentState

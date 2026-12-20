@@ -32,6 +32,9 @@ type settlementTransactionFixture struct {
 	// heldResult and heldPack are the build's Result while it is held.
 	heldResult ChoreographyResultProposal
 	heldPack   *os.File
+	// reads records the reads of the branches a test watches; it wraps the
+	// remote before any goroutine of the fixture can read it.
+	reads *receiptBranchReads
 }
 
 func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture {
@@ -77,6 +80,8 @@ func newSettlementTransactionFixtureFrom(t *testing.T, settings settlementFixtur
 	fixture, persist, binding, build := newChoreographyLedgerFixtureWithSettings(t, choreographyLedgerFixtureSettings{
 		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds,
 		Protocol: ChoreographyDependencyScopedProtocolVersion, Tasks: tasks})
+	reads := &receiptBranchReads{transportx: fixture.mailbox.remote}
+	fixture.mailbox.remote = reads
 	consumer := persist.opts.Tasks[1]
 	carrierOID, err := fixture.mailbox.PrepareChoreographyPreparedCarrier(t.Context(),
 		ChoreographyPreparedCarrier{ChoreographyRunBinding: binding, GraphRootOID: persist.opts.GraphRootOID,
@@ -122,7 +127,8 @@ func newSettlementTransactionFixtureFrom(t *testing.T, settings settlementFixtur
 	f := settlementTransactionFixture{resultSettlementFixture: resultSettlementFixture{fixture: fixture,
 		persist: persist, broker: broker, opts: opts, binding: binding, build: build,
 		consumer: consumer, claim: claim, proposal: proposal},
-		carrierOID: carrierOID, captures: captures, pendingCaptures: pendingCaptures, predecessors: predecessors}
+		carrierOID: carrierOID, captures: captures, pendingCaptures: pendingCaptures, predecessors: predecessors,
+		reads: reads}
 	t.Cleanup(broker.RegisterResultValidator(build.Task, func(Result) error { return nil }))
 	if isResultHeld {
 		f.heldResult, f.heldPack = prepareChoreographyFixturePickupResult(t, fixture,

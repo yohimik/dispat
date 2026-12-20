@@ -117,6 +117,9 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 	if err != nil {
 		return ChoreographyReceipt{}, ChoreographyContinuationAnswer{}, err
 	}
+	// The continuation's claim and the Result are looked up on two task
+	// branches; one listing and one fetch read both.
+	ctx = withReceiptReadStep(ctx, query.Branch, p.Branch)
 	if old, found, err := b.persist.LookupReceipt(ctx, query); err != nil || found {
 		receipt, resultErr := b.AcceptResult(ctx, p, payload)
 		if resultErr != nil || err != nil {
