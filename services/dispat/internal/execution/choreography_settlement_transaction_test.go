@@ -58,6 +58,22 @@ const (
 func newSettlementTransactionFixtureWith(t *testing.T, tasks []ChoreographyTaskSpec,
 	isResultHeld bool) settlementTransactionFixture {
 	t.Helper()
+	return newSettlementTransactionFixtureFrom(t, settlementFixtureSettings{tasks: tasks, isResultHeld: isResultHeld})
+}
+
+// settlementFixtureSettings is the settlement fixture beyond its tasks: the
+// first node's options as a test changes them, and the claims a test has
+// admitted before the build's.
+type settlementFixtureSettings struct {
+	tasks            []ChoreographyTaskSpec
+	isResultHeld     bool
+	adjustOptions    func(*FirstNodeBrokerOptions)
+	beforeBuildClaim func(*FirstNodeBroker, *GitChoreographyPersist)
+}
+
+func newSettlementTransactionFixtureFrom(t *testing.T, settings settlementFixtureSettings) settlementTransactionFixture {
+	t.Helper()
+	tasks, isResultHeld := settings.tasks, settings.isResultHeld
 	fixture, persist, binding, build := newChoreographyLedgerFixtureWithSettings(t, choreographyLedgerFixtureSettings{
 		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds,
 		Protocol: ChoreographyDependencyScopedProtocolVersion, Tasks: tasks})
@@ -87,8 +103,14 @@ func newSettlementTransactionFixtureWith(t *testing.T, tasks []ChoreographyTaskS
 		return ChoreographyTaskBindings{PreparedInputOID: carrierOID,
 			PredecessorResultOIDs: predecessors.Load().([]string)}, nil
 	}
+	if settings.adjustOptions != nil {
+		settings.adjustOptions(&opts)
+	}
 	broker, err := RecoverFirstNodeBroker(t.Context(), opts)
 	require.NoError(t, err)
+	if settings.beforeBuildClaim != nil {
+		settings.beforeBuildClaim(broker, persist)
+	}
 	proposal := ChoreographyClaimProposal{ChoreographyRunBinding: binding,
 		Task: build.Task, Attempt: 1, Node: "node-a", Branch: build.Branch,
 		ExpectedOID: build.ReservationOID, InputsDigest: build.InputsDigest,
