@@ -11116,9 +11116,14 @@ otherwise, and a node settles its continuation only by a claim that names a pack
 read. For a claim that names its settlement transaction, and only for such a claim, a reader checks that the claim
 binds the inputs digest that the reader derives itself from the ledger, from the last terminal of each predecessor
 before the claim; every other claim binds the values of its signed proposal, as before. A reader checks that a
-continuation's claim is the last event of a package settlement transaction and names its first event; which Result
-the continuation accompanied is not in the ledger, so only the node that sent it checks that the named settlement is
-its finished task's. Before it confirms its pending ref to run the task, the node MUST verify that the claim's inputs digest and the assignment's predecessor result identities
+continuation's claim names a package settlement, that only preparations lie between that settlement and the claim,
+and that no dependency event of the claim's own lies between its bound position and that settlement. That the claim
+is the last event of its transaction and that the transaction was one push are not in the ledger, and neither is
+which Result the continuation accompanied, so no reader checks them; only the node that sent the continuation checks
+that the named settlement is its finished task's. A faulty first node could so attach a continuation to another
+Result's package settlement, or write a transaction's events singly, and readers would accept the claim; the node's
+own check then fails and it reports the attempt as failed before its inputs. That is within the trust the node
+already places in the first node, whose admission rests on its validation against the current state. Before it confirms its pending ref to run the task, the node MUST verify that the claim's inputs digest and the assignment's predecessor result identities
 and prepared input are those it derives from its feed and the objects it fetches, its Result's terminal in the first
 transaction and the preparation in the second or earlier; on a mismatch it does not run the task: it confirms the
 pending ref only to report the attempt as failed before its inputs, under `io-integrity`, so that the task's retry rule decides as for any failed
@@ -11151,14 +11156,20 @@ which is so where that terminal carries its package's outcome itself or its task
 sealed. The node reads the claim at a ledger head at least as new as the one that showed it the package settlement or
 the seal, so that a read that ends inside the package settlement transaction does not release a continuation that the
 transaction claims. The node reads the ledger after the acceptance until it finds the attempt's decision, reaches the
-ledger's head or the run's seal; any number of other events may lie between the acceptance and that decision. A continuation that is not admitted is never retried by the first node; the node then proposes as
+ledger's head or the run's seal; any number of other events may lie between the acceptance and that decision.
+Where it reaches the head first, the Result stays unsettled and the node submits it again for as long as it reports
+it. The run is sealed only once every admitted claim is decided, so where it reaches the seal first, its attempt was
+decided by an event that does not name this acceptance, and the node does not settle the Result from the ledger. A continuation that is not admitted is never retried by the first node; the node then proposes as
 usual. A first node that does not decide continuations answers the Result alone, and the node treats its continuation
 as not sent and releases its intent; a node that sends none sees nothing new. The continuation and the settlement
 transactions are rules of coordination protocol 5, which every earlier reader refuses before any effect. Ledger and
-feed readers decode records, events and pages strictly and refuse a field they do not know, so any later addition to
-an event, a record or a page needs a new coordination protocol version, which every earlier reader refuses before any
-effect. Earlier readers decode the run's other documents, its bootstrap, the assignments and the frames they carry,
-and the notices and acknowledgements the nodes exchange, without refusing a field they do not know, and ignore it: a
+feed readers decode records, events and pages strictly and refuse a field they do not know, and so do earlier readers
+of the claim, Result and acknowledgement proposals, the decisions and receipts, the join and drain requests and the
+graph and prepared carriers, so any later addition to one of them needs a new coordination protocol version, which
+every earlier reader refuses before any effect. Earlier readers decode the run's bootstrap, the assignments and the
+frames they carry, the reservations, and the notices and acknowledgements the nodes exchange, without refusing a
+field they do not know, and ignore it; a Result, acknowledgement or cancel message is decoded strictly where a ledger
+reader verifies an attempt's finality by it and without that refusal elsewhere: a
 field added to one of them that a reader must act on is therefore bound only under a coordination protocol version
 that every earlier reader refuses before any effect, as a frame's runtime is.
 
@@ -11388,7 +11399,8 @@ that does not fit. Weight that the two leases share is counted once in every cou
 count made when its durable slot ledger is reopened and the recovery after a crash included. Releasing either lease
 frees only the weight the other does not hold: the finishing lease's release at finality leaves the shared weight
 with a held continuation intent or lease, and a continuation that is refused, left unanswered or fails the node's
-verification releases its own intent and frees nothing the finishing lease still holds. No two commands ever run on
+verification releases its own intent, or, where the node reports the attempt it was granted as failed, that
+attempt's lease at the finality of that attempt, and frees nothing the finishing lease still holds. No two commands ever run on
 shared weight: the continuation's command starts only after its claim is granted and its pending ref confirmed, and
 the finishing command had ended before the hand-over.
 A capacity increase counts only after a signed admission and local authority confirmation. A decrease or
@@ -12226,8 +12238,8 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     ledger, where task 2's input identity is the pinned source snapshot set, or where task 2 is offered to another
     node, the first node refuses A's continuation and writes no claim of task 2. A settles its continuation only by
     a claim of task 2 that names the package settlement transaction of its Result, read from its feed, or by its
-    refusal; a reader checks only that the claim is that transaction's last event and names its first, and A checks
-    that the transaction settles task 1; a claim of task 2 that names no package settlement transaction does not
+    refusal; a reader checks only that the claim names the package settlement and that only preparations lie between
+    the two, and A checks that the transaction settles task 1; a claim of task 2 that names no package settlement transaction does not
     settle it. Where A's Result carries another node's proposal for task 2, one that binds task 2's input identity,
     or one for a task the run does not have, the first node accepts and decides the Result as without a
     continuation and writes no claim and nothing that binds that proposal; where it carries A's otherwise valid
