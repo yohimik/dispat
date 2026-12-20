@@ -18,12 +18,12 @@ import (
 
 // bondedFake is the stateful loopback chain with the journals of every wallet in one private folder.
 type bondedFake struct {
-	t      *testing.T
+	t      testing.TB
 	node   *sonictest.Node
 	faults *sonictest.Faults
 }
 
-func newBondedFake(t *testing.T) *bondedFake {
+func newBondedFake(t testing.TB) *bondedFake {
 	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)

@@ -396,6 +396,11 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 		if slices.ContainsFunc(parties, func(party string) bool { return strings.EqualFold(party, wallet) }) {
 			continue
 		}
+		// A new job snapshots the bond the pool just read up to the head: a wallet that left has none to read. A
+		// created job still seats a departed wallet's bond from before its creation, so it reads every wallet.
+		if report.IsNew && live.Sign() == 0 {
+			continue
+		}
 		snapshot, err := client.BondBefore(ctx, wallet, report.FrozenBlock)
 		if err != nil {
 			return PoolReport{}, err
