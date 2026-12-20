@@ -185,17 +185,25 @@ func newShareFixture(t *testing.T) settlementTransactionFixture {
 // identity unbound.
 func (f settlementTransactionFixture) continuationEntryFor(t *testing.T, task string) *choreographyPendingContinuation {
 	t.Helper()
+	return f.continuationEntryOf(t, f.build.Task, f.claim.Cursor.OID, task)
+}
+
+// continuationEntryOf is node-a's continuation for the task, sent with the
+// finished task's Result and bound to the ledger position given.
+func (f settlementTransactionFixture) continuationEntryOf(t *testing.T, finished, boundLedgerOID,
+	task string) *choreographyPendingContinuation {
+	t.Helper()
 	spec := f.persist.tasks[task]
 	proposal := ChoreographyClaimProposal{ChoreographyRunBinding: f.binding, Task: task, Attempt: 1,
 		Node: "node-a", Branch: spec.Branch, ExpectedOID: spec.ReservationOID,
 		PickupID: NewChoreographyPickupID(), ProposalID: "continuation-" + task, Continuation: true}
 	completeChoreographyFixtureClaim(t, f.persist, &proposal)
 	proposal.Bindings, proposal.BindingsDigest, proposal.resolvedBindings = ChoreographyTaskBindings{}, "", nil
-	proposal.ExpectedLedgerOID = f.claim.Cursor.OID
+	proposal.ExpectedLedgerOID = boundLedgerOID
 	require.NoError(t, proposal.validate())
 	query, err := FormatClaimReceiptQuery(proposal)
 	require.NoError(t, err)
-	return f.broker.registerContinuation(t.Context(), f.build.Task, proposal, query.ProposalDigest)
+	return f.broker.registerContinuation(t.Context(), finished, proposal, query.ProposalDigest)
 }
 
 // TestContinuationIsAdmittedForTheReadiedTaskOrTheNodesShare: through a real
@@ -321,6 +329,100 @@ func TestOrdinaryProposalForTheContinuationsTaskAroundTheSettlement(t *testing.T
 			claims := f.eventsOf(ChoreographyClaimAccepted, shareFixtureNextTask)
 			require.Len(t, claims, 1)
 			assert.NotEmpty(t, claims[0].SettlementLedgerOID)
+		})
+	}
+}
+
+// claimsNaming lists the claims, of any task, that name the settlement
+// transaction whose first event is given.
+func (f settlementTransactionFixture) claimsNaming(settlementLedgerOID string) []ChoreographyEvent {
+	f.persist.mu.Lock()
+	defer f.persist.mu.Unlock()
+	var named []ChoreographyEvent
+	for _, event := range f.persist.events {
+		if event.Kind == ChoreographyClaimAccepted && event.SettlementLedgerOID == settlementLedgerOID {
+			named = append(named, event)
+		}
+	}
+	return named
+}
+
+// Tasks of the two-Result fixture: a second build of node-a and its user.
+const (
+	twoResultsSecondBuild = "lib:build"
+	twoResultsSecondUser  = "libuser:build"
+)
+
+// TestTwoResultsInFlightEachSettleWithTheirOwnContinuation: node-a runs two
+// builds at once; each Result carries a continuation for the task its own
+// package settlement readies. Each settlement transaction carries at most
+// one claim, its own continuation's, naming that transaction's first event;
+// the node's capacity is never exceeded: with two slots both continuations
+// are admitted, with one slot only the first settled.
+func TestTwoResultsInFlightEachSettleWithTheirOwnContinuation(t *testing.T) {
+	for _, row := range []struct {
+		name     string
+		capacity int
+	}{{name: "two slots", capacity: 2}, {name: "one slot", capacity: 1}} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newSettlementTransactionFixtureOf(t, []ChoreographyTaskSpec{{Task: "core:build", Package: "core"},
+				{Task: "consumer:build", Package: "consumer", Predecessors: []string{"core:build"},
+					NeedsPreparedInput: true},
+				{Task: twoResultsSecondBuild, Package: "lib"},
+				{Task: twoResultsSecondUser, Package: "libuser", Predecessors: []string{twoResultsSecondBuild}}})
+			f.broker.mu.Lock()
+			f.broker.nodeCaps["node-a"] = row.capacity
+			f.broker.budgets[f.consumer.Budget] = len(f.persist.opts.Tasks)
+			resolve := f.broker.resolveBindings
+			f.broker.resolveBindings = func(ctx context.Context, task, node string) (ChoreographyTaskBindings, error) {
+				if task != twoResultsSecondUser {
+					return resolve(ctx, task, node)
+				}
+				f.broker.mu.Lock()
+				defer f.broker.mu.Unlock()
+				parent := f.broker.tasks[twoResultsSecondBuild]
+				return ChoreographyTaskBindings{PredecessorResultOIDs: []string{
+					choreographyPredecessorIdentity(parent.resultOutputOID, parent.tip)}}, nil
+			}
+			f.broker.mu.Unlock()
+			first := f.continuationEntryFor(t, f.consumer.Task)
+
+			secondClaim := f.ordinaryProposal(t, twoResultsSecondBuild)
+			claimed, err := f.broker.AcceptClaim(t.Context(), secondClaim)
+			require.NoError(t, err)
+			require.True(t, claimed.Accepted, "%+v", claimed)
+			t.Cleanup(f.broker.RegisterResultValidator(twoResultsSecondBuild, func(Result) error { return nil }))
+			acceptPackageFixtureResult(t, f.fixture, f.broker, f.binding, f.persist.tasks[twoResultsSecondBuild],
+				claimed, secondClaim, "second-result", StatusSucceeded)
+			second := f.continuationEntryOf(t, twoResultsSecondBuild, claimed.Cursor.OID, twoResultsSecondUser)
+
+			require.NoError(t, f.settle(t))
+			require.NoError(t, f.broker.SettleTaskPackage(t.Context(), ChoreographyTaskPackageSettlement{
+				TaskID: twoResultsSecondBuild, PackageOutcome: resultSettlementBuiltOutcome}))
+			firstReceipt, secondReceipt := f.answer(t, first), f.answer(t, second)
+			f.broker.mu.Lock()
+			used := f.broker.nodeUsed["node-a"]
+			f.broker.mu.Unlock()
+			assert.LessOrEqual(t, used, row.capacity)
+
+			require.True(t, firstReceipt.Accepted, "%+v", firstReceipt)
+			for _, pair := range []struct{ finished, task string }{
+				{finished: f.build.Task, task: f.consumer.Task}, {finished: twoResultsSecondBuild, task: twoResultsSecondUser}} {
+				settlements := f.eventsOf(ChoreographyTaskPackageSettled, pair.finished)
+				require.Len(t, settlements, 1)
+				named := f.claimsNaming(settlements[0].LedgerOID)
+				assert.LessOrEqual(t, len(named), 1, "one claim at most names a settlement transaction")
+				for _, claim := range named {
+					assert.Equal(t, pair.task, claim.Task, "the claim names its own Result's settlement")
+				}
+			}
+			if row.capacity == 1 {
+				assert.True(t, secondReceipt.Refused, "%+v", secondReceipt)
+				assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, twoResultsSecondUser))
+				return
+			}
+			assert.True(t, secondReceipt.Accepted, "%+v", secondReceipt)
+			assert.Len(t, f.eventsOf(ChoreographyClaimAccepted, twoResultsSecondUser), 1)
 		})
 	}
 }
