@@ -36,16 +36,23 @@ func (f settlementTransactionFixture) finishedTaskContinuation(t *testing.T) Cho
 	return proposal
 }
 
+// heldPayload opens the build's held Result payload from its start.
+func (f settlementTransactionFixture) heldPayload(t *testing.T) *os.File {
+	t.Helper()
+	payload, err := os.Open(f.heldPack.Name())
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, payload.Close()) })
+	return payload
+}
+
 // submitHeldResult submits the build's Result with a continuation through the
 // first node's entry, as its return handler does; every call reads the same
 // payload from its start, as a resubmission does.
 func (f settlementTransactionFixture) submitHeldResult(t *testing.T,
 	continuation ChoreographyClaimProposal) (ChoreographyReceipt, ChoreographyContinuationAnswer) {
 	t.Helper()
-	payload, err := os.Open(f.heldPack.Name())
-	require.NoError(t, err)
-	defer func() { require.NoError(t, payload.Close()) }()
-	receipt, answer, err := f.broker.AcceptResultWithContinuation(t.Context(), f.heldResult, payload, continuation)
+	receipt, answer, err := f.broker.AcceptResultWithContinuation(t.Context(), f.heldResult, f.heldPayload(t),
+		continuation)
 	require.NoError(t, err, "a continuation never costs its Result")
 	require.True(t, receipt.Accepted, "%+v", receipt)
 	return receipt, answer

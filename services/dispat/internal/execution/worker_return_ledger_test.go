@@ -85,6 +85,44 @@ func TestUnansweredResultIsSettledByADecisionPagesAfterItsAcceptance(t *testing.
 	require.False(t, isDecided, "the attempt's decision names another receipt")
 }
 
+// TestUnansweredResultAcceptedSinglyWaitsForTheRecoveredFirstNode: the first
+// node wrote the Result's acceptance alone and stopped before the decision.
+// The node does not settle the Result from the ledger, and its lease stays
+// held. A first node recovered from the ledger decides the attempt once; the
+// node then settles the Result with the very receipt the acceptance names.
+func TestUnansweredResultAcceptedSinglyWaitsForTheRecoveredFirstNode(t *testing.T) {
+	fixture := newWorkerRetainedFinalityFixture(t, false)
+	ledger := fixture.worker.newResultLedger(fixture.task, fixture.channel)
+	_, isSettled := ledger.settleResult(t.Context(), fixture.result)
+	require.False(t, isSettled, "an acceptance alone settles nothing")
+	held, err := fixture.worker.NodeSlots.Held(t.Context())
+	require.NoError(t, err)
+	require.Len(t, held, 1, "the lease stays held")
+
+	restarted, err := NewGitChoreographyPersist(fixture.persist.opts)
+	require.NoError(t, err)
+	options := fixture.options
+	options.Persist = restarted
+	recovered, err := RecoverFirstNodeBroker(t.Context(), options)
+	require.NoError(t, err)
+	require.NoError(t, recovered.DecideAttempt(t.Context(), ChoreographyDecision{
+		ChoreographyRunBinding: fixture.claim.ChoreographyRunBinding, Task: fixture.claim.Task,
+		Branch: fixture.claim.Branch, Attempt: fixture.claim.Attempt, Node: fixture.claim.Node,
+		ResultOID: fixture.receipt.OID, Succeeded: true}))
+	receipt, isSettled := ledger.settleResult(t.Context(), fixture.result)
+	require.True(t, isSettled)
+	require.Equal(t, fixture.receipt, receipt)
+	decisions := 0
+	restarted.mu.Lock()
+	for _, event := range restarted.events {
+		if event.Task == fixture.claim.Task && (event.Kind == ChoreographyTerminal || event.Kind == ChoreographyRetryReady) {
+			decisions++
+		}
+	}
+	restarted.mu.Unlock()
+	require.Equal(t, 1, decisions, "exactly one decision")
+}
+
 // continuationLedgerRun is a node's run of the settlement fixture whose
 // pending continuation the first node did not answer.
 func continuationLedgerRun(t *testing.T, f settlementTransactionFixture,

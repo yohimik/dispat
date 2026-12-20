@@ -37,6 +37,10 @@ type workerRetainedFinalityFixture struct {
 	result  ChoreographyResultProposal
 	mailbox *GitMailbox
 	polls   int
+	// persist, options and claim let a test restart the first node.
+	persist *GitChoreographyPersist
+	options FirstNodeBrokerOptions
+	claim   ChoreographyClaimProposal
 }
 
 func newWorkerRetainedFinalityFixture(t *testing.T, settled bool) *workerRetainedFinalityFixture {
@@ -71,7 +75,7 @@ func newWorkerRetainedFinalityFixtureOf(t *testing.T, settings workerRetainedFin
 		PickupID: NewChoreographyPickupID(), ProposalID: workerRetainedFinalityClaim}
 	completeChoreographyFixtureClaim(t, persist, &claim)
 	peer := canonical.second(t)
-	fixture := &workerRetainedFinalityFixture{mailbox: peer.mailbox}
+	fixture := &workerRetainedFinalityFixture{mailbox: peer.mailbox, persist: persist, options: options, claim: claim}
 	fixture.worker = &Worker{Node: workerRetainedFinalityNode, Endpoint: peer.endpoint,
 		Mailbox: peer.mailbox, Cache: peer.git, NodeSlots: authority, Log: zerolog.Nop(),
 		Report: NodeReport{AuthorityID: authority.AuthorityID(), Limits: TransferLimits{
