@@ -215,7 +215,12 @@ func (b *FirstNodeBroker) refuseContinuationLocked(ctx context.Context, entry *c
 	if entry.decided || entry.admitted != nil {
 		return
 	}
-	entry.receipt, entry.err = b.persist.PersistRefusal(ctx, entry.proposal, reason)
+	// The refusal is the finalization of a decision already taken: a node
+	// that disconnected during the hold must still find it durable, so that
+	// no later package settlement transaction carries the claim.
+	refusalCtx, done := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
+	defer done()
+	entry.receipt, entry.err = b.persist.PersistRefusal(refusalCtx, entry.proposal, reason)
 	if entry.err != nil {
 		// Not durable, so not answered: the continuation stays undecided
 		// and the node settles it by resubmission.

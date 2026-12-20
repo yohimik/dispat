@@ -4,6 +4,7 @@
 package execution
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -256,6 +257,26 @@ func TestContinuationHoldExpiryRefusalIsNeverGrantedLater(t *testing.T) {
 	require.NoError(t, f.settle(t))
 	f.answer(t, again)
 	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task), "no later T2 carries the claim")
+}
+
+// TestContinuationRefusalOutlivesANodeThatDisconnectedDuringTheHold: the
+// node's request ends while the first node holds its answer. The refusal
+// is still made durable, so the package settlement transaction that follows
+// does not admit a continuation whose node never got an answer.
+func TestContinuationRefusalOutlivesANodeThatDisconnectedDuringTheHold(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	entry := f.continuationEntry(t)
+	disconnected, disconnect := context.WithCancel(t.Context())
+	disconnect()
+	answer := f.broker.awaitContinuation(disconnected, f.build.Task, entry)
+	require.False(t, answer.IsUnsettled, "the refusal is durable although the request ended")
+	require.True(t, answer.Receipt.Refused, "%+v", answer.Receipt)
+	refusals := f.eventsOf(ChoreographyClaimRefused, f.consumer.Task)
+	require.Len(t, refusals, 1)
+	assert.Equal(t, entry.digest, refusals[0].ProposalDigest)
+	require.NoError(t, f.settle(t))
+	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task),
+		"the settlement does not admit the continuation of a node that got no answer")
 }
 
 // TestContinuationAndOrdinaryProposalCannotPassForEachOther: an ordinary
