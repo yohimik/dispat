@@ -155,3 +155,27 @@ func TestTheMinerDutyReportsEveryDroppedRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, pending)
 }
+
+// TestTheClientDutyReportsEveryDroppedRead drops each chain read of a client's pass over its opened and challenged
+// jobs, before and after the job expired, and requires each to be reported and the job still settled.
+func TestTheClientDutyReportsEveryDroppedRead(t *testing.T) {
+	f := newBondedFake(t)
+	var logs bytes.Buffer
+	client, _ := f.projectDesk("CLIENT", "50 S")
+	_, jurorAddress := f.minerDesk("JUROR")
+	f.node.Bond(jurorAddress, sonictest.Wei(44))
+	own := common.HexToHash("0x900d")
+	opened := openGrowthJob(t, client.market, 1)
+	require.NoError(t, client.market.RememberBonded(opened.Hex(), bondedRecord{Location: "dispat-offer:e30", Challenged: (*[32]byte)(&own)}))
+	sweep := func() error {
+		client.market.sweepClient(t.Context(), zerolog.New(&logs))
+		return nil
+	}
+	f.requireEveryDroppedReadIsReported(&logs, sweep)
+	f.node.Rewind(2 * 3600)
+	f.requireEveryDroppedReadIsReported(&logs, sweep)
+	require.NoError(t, sweep())
+	ids, err := client.market.client.OpenedJobs()
+	require.NoError(t, err)
+	require.Empty(t, ids, "the expired job is settled after every dropped read")
+}

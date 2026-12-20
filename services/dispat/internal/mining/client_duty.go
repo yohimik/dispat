@@ -78,6 +78,10 @@ func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) 
 		id := common.Hash(raw).Hex()
 		jobLog := log.With().Str("job", id).Logger()
 		job, err := market.client.Job(ctx, id)
+		if err != nil && !errors.Is(err, sonic.ErrUnknownJob) {
+			jobLog.Warn().Err(err).Msg("opened Sonic job not read")
+			continue
+		}
 		if err == nil && (job.Status == jobStatusSilenced || job.Status == jobStatusDisputed) {
 			market.refundSilenced(ctx, job, jobLog)
 		}
