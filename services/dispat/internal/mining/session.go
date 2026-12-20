@@ -133,6 +133,9 @@ func (s *Session) Execute(ctx context.Context, t Task) error {
 		if recoverer, ok := s.chain.(openedRecoverx); ok {
 			recoverer.RecoverOpened(ctx, s.log)
 		}
+		if warning, isLow := samplingWarning(s.cfg.Bonded); s.cfg.OpenMarket && isLow {
+			s.log.Warn().Msg(warning)
+		}
 	})
 	if s.initErr != nil {
 		return s.initErr

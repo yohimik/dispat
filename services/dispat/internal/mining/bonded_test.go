@@ -58,3 +58,13 @@ func TestTheBondReservesCoverEachSidesWorstCaseUnderR5(t *testing.T) {
 	smallestLock := new(big.Int).Mul(lastRankShare, big.NewInt(minimumStakeMultiple))
 	require.Negative(t, neutralShare.Cmp(smallestLock), "1.25 S of a neutral escalation fits an 8.775 S lock")
 }
+
+func TestASamplingRateBetweenTheFloorAndTheDefaultIsWarnedAbout(t *testing.T) {
+	warning, isLow := samplingWarning(&models.BondedConfig{StakeMultiple: 9, ChallengeProbability: "0.15"})
+	require.True(t, isLow)
+	require.Equal(t, "bonded.challengeProbability 0.1500 is below 2/(1+stakeMultiple) = 0.2000: it is above the refusal floor, but a garbage quorum then breaks even with about 0.38 of the jury's seats instead of 0.5", warning)
+	for _, cfg := range []*models.BondedConfig{nil, {StakeMultiple: 9, ChallengeProbability: "0.2"}, {StakeMultiple: 9, ChallengeProbability: "0.1"}} {
+		_, isLow = samplingWarning(cfg)
+		require.False(t, isLow, "the default, or a rate the configuration refuses anyway")
+	}
+}

@@ -52,6 +52,8 @@ const (
 	bondedBudgetError          = "a bonded run budget (rewards.maximumPerRun) must cover the rewards and, per job, a challenge bond and an appeal bond (16 juror fees)"
 	challengedResultError      = "the first node's re-execution differs from the paid digest: the bonded payout is challenged"
 	challengeProbabilityFormat = "bonded.challengeProbability must be above %.4f (1.2/(1+stakeMultiple)) and at most 1: below it cheating pays"
+	// Values: the configured probability, 2/(1+stakeMultiple).
+	lowSamplingWarningFormat = "bonded.challengeProbability %.4f is below 2/(1+stakeMultiple) = %.4f: it is above the refusal floor, but a garbage quorum then breaks even with about 0.38 of the jury's seats instead of 0.5"
 	// isBondedModeReleased is the one switch that refuses the open market in this build. Set it to false to ship
 	// bonded mode built but refused: CheckBondedMode is the only place that reads it.
 	isBondedModeReleased   = true
@@ -119,6 +121,18 @@ func ParseBonded(cfg *models.BondedConfig) (Bonded, error) {
 		return b, fmt.Errorf(challengeProbabilityFormat, floor)
 	}
 	return b, nil
+}
+
+// samplingWarning is the warning for a challenge probability that the configuration accepts but the economics
+// review does not call safe (e4, m7): between the refusal floor 1.2/(1+k) and the default 2/(1+k) a garbage quorum
+// breaks even with about 0.38 of the jury's seats instead of 0.5.
+func samplingWarning(cfg *models.BondedConfig) (string, bool) {
+	bonded, err := ParseBonded(cfg)
+	recommended := 2 / float64(1+bonded.StakeMultiple)
+	if err != nil || bonded.ChallengeProbability >= recommended {
+		return "", false
+	}
+	return fmt.Sprintf(lowSamplingWarningFormat, bonded.ChallengeProbability, recommended), true
 }
 
 // CheckTrioStake refuses a three-miner bonded quorum below DispatMarketplace.MINIMUM_TRIO_STAKE_MULTIPLE.
