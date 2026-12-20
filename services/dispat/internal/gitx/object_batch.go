@@ -196,6 +196,9 @@ func walkTreeEntries(reader *ObjectReader, tree, prefix string, depth int, visit
 	}
 	for _, entry := range entries {
 		entry.Name = prefix + entry.Name
+		if len(entry.Name) > TreeEntryPathMaximumBytes {
+			return fmt.Errorf(transportTreeReadEntryLimitError, tree, TreeEntryPathMaximumBytes, ErrTransportLimit)
+		}
 		if entry.Type == transportTreeObjectTypeName {
 			if err := walkTreeEntries(reader, entry.OID, entry.Name+"/", depth-1, visit); err != nil {
 				return err
