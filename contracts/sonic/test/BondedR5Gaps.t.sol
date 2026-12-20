@@ -399,7 +399,8 @@ contract BondedR5GapsTest is BondedFinalBase {
         votes = new bytes32[](11);
         bytes32 target = first == GARBAGE ? TRUE_DIGEST : GARBAGE;
         if (mode == APPEAL_CONFIRMED) target = first == bytes32(0) ? THIRD : first;
-        uint256 majority = mode == APPEAL_HUNG ? 0 : 6 + draw(6);
+        // Half the seated appeals are unanimous: a round of eleven with no losing seat adds nothing to the pot.
+        uint256 majority = mode == APPEAL_HUNG ? 0 : draw(2) == 0 ? 11 : 6 + draw(6);
         for (uint256 i; i < 11; ++i) {
             votes[i] = i < majority ? target : anyVote();
         }
@@ -476,8 +477,11 @@ contract BondedR5GapsTest is BondedFinalBase {
         bytes32 id = openCase(kind);
         seatRound(id, 0, 0, 5, SEED);
         bytes32[] memory first = new bytes32[](5);
+        // Half the first rounds convict with three seats against two for the paid digest (finding S1's corner, where
+        // the convicting seats' locks decide whether a right appellant can be repaid); the rest are any votes.
+        bool isConviction = draw(2) == 0;
         for (uint256 i; i < 5; ++i) {
-            first[i] = anyVote();
+            first[i] = isConviction ? (i < 3 ? TRUE_DIGEST : GARBAGE) : anyVote();
         }
         voteAndRule(id, 0, first);
         bytes32[] memory second = new bytes32[](11);
@@ -576,14 +580,19 @@ contract BondedR5GapsTest is BondedFinalBase {
             else if (!c.isUpheld && bond > feesPaid) payees[challengerAt].entitled = bond - feesPaid;
         }
         for (uint256 i; i < count; ++i) {
-            uint256 paid = credited(payees[i]) - payees[i].before;
-            require(paid <= payees[i].entitled, "a payee was paid more than the rules name");
-            if (paid + DUST_WEI < payees[i].entitled) {
-                emit log_named_uint("short payee index", i);
-                emit log_named_uint("short by (wei)", payees[i].entitled - paid);
-            }
-            require(paid + DUST_WEI >= payees[i].entitled, "a named payee was paid less than the rules name");
+            requirePaidInFull(payees[i], i);
         }
+    }
+
+    /// A payee is paid what the rules name, within DUST_WEI, and never more.
+    function requirePaidInFull(Payee memory payee, uint256 index) private {
+        uint256 paid = credited(payee) - payee.before;
+        require(paid <= payee.entitled, "a payee was paid more than the rules name");
+        if (paid + DUST_WEI < payee.entitled) {
+            emit log_named_uint("short payee index", index);
+            emit log_named_uint("short by (wei)", payee.entitled - paid);
+        }
+        require(paid + DUST_WEI >= payee.entitled, "a named payee was paid less than the rules name");
     }
 
     function isPaidVote(bytes32 vote, bytes32 strict) private view returns (bool) {
