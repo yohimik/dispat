@@ -2233,3 +2233,11 @@ cause of its own, every version stage reading versions, 3's space building its c
 16 such cases of 33,344 with two and three packages). The text now names the engine's order, and the model pins the
 case, with a take-back in the order of the passes as its falsification. The model's exhaustive checks hold under any
 take-back order (they test that the take-back exists, not its order); the order rests on the pinned cases.
+
+Section 28.6 defined the folder a package holds by the deepest package folder that holds a path, which ties where two
+packages have the same folder, and by the folders "lying strictly within" it, which leaves neither out. dispat has a
+rule the text lacked: packages that share one folder hold it together (`ResolveHeldFolders`). Section 28.6 now says
+so: each of them holds that folder, without the folders of the packages nested in it, and a path in it belongs to
+each, so it is compared wherever either is relevant. Vector 19h gains the case, and now says that neither package
+provides for the other, which its outcome assumes. The folder model has one package per folder and the nested block
+two; a time line with two packages of one folder is not modelled.

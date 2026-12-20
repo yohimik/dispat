@@ -11666,10 +11666,13 @@ this section speaks of a package's folder as written, kept or taken by its write
 its own folder without the folders, lying strictly within it, of the packages nested in it, which are those packages'
 own. A capture that keeps a running command's folder reads them as any other package's folder, from the working tree
 unless their own package's command runs, and no window takes a path of them for the command's; for a package at the
-repository root, they are the folders of every other package of its repository. A path
-within a shared input that no package folder holds is a shared file and is compared for every package. So is a path
-that a shared input names, by itself or by a folder of it, deeper than the folder of the package that holds it: a lock
-file named in a root package's folder stays compared where that package is not relevant. A pattern counts as naming
+repository root, they are the folders of every other package of its repository. Packages whose folders are one and
+the same folder hold it together: the folder each of them holds is that folder, without the folders of the packages
+nested in it, and a path in it belongs to each of them, so that it is compared wherever one of them is in the checked
+package's `relevantPackages` set. A path within a shared input that no package folder holds is a shared file and is
+compared for every package. So is a path that a shared input names, by itself or by a folder of it, deeper than the
+folder of the package that holds it: a lock file named in a root package's folder stays compared where that package
+is not relevant. A pattern counts as naming
 the repository root, so it names no path deeper than its holder's folder. An implementation that prepares a task ahead
 of a first-node writer reads the same paths: a shared input's read leaves out the folders, lying strictly within it,
 of packages outside the task's `relevantPackages` set; a shared input that is such a folder reads nothing; and a path a
@@ -11941,17 +11944,19 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     its writes. An implementation that withholds `b`, or fails `a`'s frame, for the native step's registered writes,
     or takes another write for the frame's, fails conformance.
 
-    **19h.** `host` and `inner` both change, and `inner`'s folder lies in `host`'s (`packages/libs/host/inner` in
-    `packages/libs/host`). `inner`'s version frame writes its manifest, and `inner` builds, while `host`'s publication
-    command runs; `inner`'s publication follows the end of that command, or, with overlapping commands, `inner`'s
-    command runs while `host`'s does; without overlapping commands `host` publishes first. `inner`'s build reads
-    `inner`'s folder from the working tree, its manifest with the version edit included, and no revalidation of either
-    package takes a path of `inner`'s folder for `host`'s command: both publish and nothing is reported. A write into
-    `inner`'s folder by anything else while `host`'s command runs is compared as in any other package's folder. The
-    same holds where `host` is the root package `.`, and three levels deep, with the command of `middle`, between
-    them, running too. An implementation whose captures keep `host`'s whole folder, so that `inner` is built from a
-    snapshot without its version edit, or that takes a path of `inner`'s folder for `host`'s command, fails
-    conformance (§28.6).
+    **19h.** `host` and `inner` both change, neither provides for the other, and `inner`'s folder lies in `host`'s
+    (`packages/libs/host/inner` in `packages/libs/host`). `inner`'s version frame writes its manifest, and `inner`
+    builds, while `host`'s publication command runs; `inner`'s publication follows the end of that command, or, with
+    overlapping commands, `inner`'s command runs while `host`'s does; without overlapping commands `host` publishes
+    first. `inner`'s build reads `inner`'s folder from the working tree, its manifest with the version edit included,
+    and no revalidation of either package takes a path of `inner`'s folder for `host`'s command: both publish and
+    nothing is reported. A write into `inner`'s folder by anything else while `host`'s command runs is compared as in
+    any other package's folder. The same holds where `host` is the root package `.`, and three levels deep, with the
+    command of `middle`, between them, running too. Where a third package `twin` has `inner`'s folder as its own,
+    `inner` and `twin` hold it together: a path in it belongs to both, and is compared wherever either is in the
+    checked package's `relevantPackages` set. An implementation whose captures keep `host`'s whole folder, so that
+    `inner` is built from a snapshot without its version edit, or that takes a path of `inner`'s folder for `host`'s
+    command, fails conformance (§28.6).
 20. Where verified outputs are reused across runs, a cached output has matching semantic inputs but belongs to
     an earlier run: verify its original provenance and issue a current admission receipt before reuse. An old
     run's receipt alone authorizes no task or effect.
