@@ -916,6 +916,10 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			if task != nil && task.claim == choreographyBrokerAbsentState && task.tip == p.ExpectedOID &&
 				task.attempt == p.Attempt && task.remaining == choreographyBrokerNoClaimableEdges && !task.terminal {
 				task.claim, task.tip, task.owner = old.OID, old.OID, p.Node
+				// Only a push of unknown outcome leaves a written claim
+				// unrecorded, and its fault stops every later admission,
+				// so this claim is still numbered after every claim before
+				// it in the ledger and before any after it.
 				b.noteShareClaimLocked(task, p.Node)
 				b.used[task.spec.Budget] += task.spec.Weight
 				b.nodeUsed[p.Node] += task.spec.Weight
