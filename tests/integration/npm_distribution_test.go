@@ -230,10 +230,14 @@ func TestNPMDistributionSeparatesCIBuildFromReleasePackaging(t *testing.T) {
 	require.NoError(t, err)
 	r.WriteFile("packages/cli/dispat.yaml", string(config))
 	r.WriteFile("scripts/buildx-cache.sh", "#!/bin/sh\nexit 0\n")
+	builders := t.TempDir()
 	for _, name := range []string{"docker", "pnpm", "node"} {
 		guard := ""
 		if name == "pnpm" {
 			guard = "test \"$pnpm_config_verify_deps_before_run\" = false || exit 42\n"
+		}
+		if name == "docker" {
+			guard = fakeBuildxBuilders(builders)
 		}
 		r.WriteFile("bin/"+name, "#!/bin/sh\n"+guard+"printf '%s %s\\n' '"+name+"' \"$*\" >> \"$PWD/../../tools.log\"\n")
 		require.NoError(t, os.Chmod(r.Path("bin", name), 0o700))
@@ -254,6 +258,32 @@ func TestNPMDistributionSeparatesCIBuildFromReleasePackaging(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "pnpm build\nnode build/scripts/pack.js\npnpm compile:test\nnode test-build/smoke-artifact.js\nnode build/scripts/publish.js\n", string(calls))
 	assert.True(t, r.IsTagged("packages/cli/v1.10.1"))
+}
+
+// fakeBuildxBuilders is the part of a fake docker client that answers the
+// engine's builder questions as a machine with no builder yet does: inspecting
+// a builder that was never created fails, creating one records it with the
+// docker-container driver, and a created builder inspects and bootstraps.
+// The engine accepts only such a builder before it runs `docker buildx build`
+// (internal/script/docker_build.go: ensureDockerBuilder). The questions are
+// answered before the call is logged, so the log keeps the build itself.
+func fakeBuildxBuilders(dir string) string {
+	return `builders='` + dir + `'
+if [ "$1 $2" = "buildx inspect" ]; then
+  name=$3
+  [ "$name" != --bootstrap ] || name=$4
+  [ -f "$builders/$name" ] || exit 1
+  [ "$3" = --bootstrap ] || cat "$builders/$name"
+  exit 0
+fi
+if [ "$1 $2" = "buildx create" ]; then
+  for argument in "$@"; do
+    [ "${previous:-}" != --name ] || printf 'Name: %s\nDriver: docker-container\n' "$argument" > "$builders/$argument"
+    previous=$argument
+  done
+  exit 0
+fi
+`
 }
 
 // The site's real dependency declarations must gate its expensive hooks and
