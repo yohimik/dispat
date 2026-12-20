@@ -106,7 +106,8 @@ func newContinuationMismatch(t *testing.T) continuationMismatch {
 func (m continuationMismatch) start(t *testing.T) compiledClaimSettlement {
 	t.Helper()
 	settled, err := m.worker.startGrantedAssignment(t.Context(), m.run, m.pending,
-		ChoreographyReceipt{OID: m.fixture.task.claimed, AssignmentOID: m.fixture.task.tip.OID}, m.fixture.assignment)
+		ChoreographyReceipt{OID: m.fixture.task.claimed, AssignmentOID: m.fixture.task.tip.OID},
+		grantedAssignment{assignment: m.fixture.assignment})
 	require.NoError(t, err)
 	m.worker.running.Wait()
 	return settled

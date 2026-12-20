@@ -132,15 +132,17 @@ func TestCompiledAcceptedClaimFetchesExactCanonicalBranchBeforeAssignmentRead(t 
 	_, err = peer.mailbox.VerifyAssignmentCarriers(t.Context(), receipt.AssignmentOID,
 		returnReplyLimit)
 	require.Error(t, err, "the HTTP receipt does not import Git objects into the peer store")
-	require.NoError(t, verifyFetchedCompiledClaim(t.Context(), peer.mailbox, proposal, receipt))
+	head, err := verifyFetchedCompiledClaim(t.Context(), peer.mailbox, proposal, receipt)
+	require.NoError(t, err)
+	require.Equal(t, receipt.OID, head.OID, "the verification answers the task ref as fetched")
 	assignment, err := peer.mailbox.VerifyAssignmentCarriers(t.Context(), receipt.AssignmentOID,
 		returnReplyLimit)
 	require.NoError(t, err)
 	require.Equal(t, receipt.GraphRootOID, assignment.GraphRootOID)
 	wrong := receipt
 	wrong.AssignmentOID = spec.ReservationOID
-	require.Error(t, verifyFetchedCompiledClaim(t.Context(), peer.mailbox, proposal, wrong),
-		"a fetched branch does not authorize a substituted assignment")
+	_, err = verifyFetchedCompiledClaim(t.Context(), peer.mailbox, proposal, wrong)
+	require.Error(t, err, "a fetched branch does not authorize a substituted assignment")
 }
 
 func TestCompiledWorkerAcceptsScopedSignedCapacityRefusal(t *testing.T) {

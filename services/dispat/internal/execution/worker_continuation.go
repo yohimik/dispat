@@ -10,6 +10,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
@@ -359,26 +360,34 @@ func (w *Worker) settleGrantedContinuation(ctx context.Context, run *workerCompi
 		run.frontier.Cursor().Sequence < receipt.Cursor.Sequence) {
 		return compiledClaimUnsettled, nil
 	}
-	assignment, err := w.fetchGrantedAssignment(ctx, run, proposal, receipt)
+	assignment, head, err := w.fetchGrantedAssignment(ctx, run, proposal, receipt)
 	if err != nil {
 		return compiledClaimUnsettled, err
 	}
-	return w.startGrantedAssignment(ctx, run, pending, receipt, *assignment)
+	return w.startGrantedAssignment(ctx, run, pending, receipt, grantedAssignment{
+		assignment: *assignment, head: head})
+}
+
+// grantedAssignment is a granted claim's verified assignment and its task
+// branch as the verification fetched it.
+type grantedAssignment struct {
+	assignment Assignment
+	head       gitx.RemoteHead
 }
 
 // startGrantedAssignment starts a granted continuation's fetched assignment
 // once it binds the identity this node derives, and reports it unstarted
 // otherwise.
 func (w *Worker) startGrantedAssignment(ctx context.Context, run *workerCompiledRun,
-	pending *workerCompiledClaim, receipt ChoreographyReceipt, assignment Assignment) (compiledClaimSettlement, error) {
-	proposal := pending.proposal
+	pending *workerCompiledClaim, receipt ChoreographyReceipt, granted grantedAssignment) (compiledClaimSettlement, error) {
+	proposal, assignment := pending.proposal, granted.assignment
 	if err := verifyContinuationAssignment(run, pending, receipt.OID, assignment); err != nil {
 		w.reportUnstartedContinuation(ctx, run, pending, receipt, assignment, err)
 		return compiledClaimSettled, nil
 	}
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
 		Msg(continuationVerifiedMessage)
-	started, done, err := w.startContinuation(ctx, pending.lease, receipt, assignment)
+	started, done, err := w.startContinuation(ctx, pending.lease, receipt, granted)
 	if done {
 		delete(run.pending, proposal.Task)
 	}
@@ -415,11 +424,13 @@ func verifyContinuationAssignment(run *workerCompiledRun, pending *workerCompile
 // startContinuation starts a verified continuation exactly as any returned
 // claim: startReturnedClaim confirms the pending ref before any command.
 func (w *Worker) startContinuation(ctx context.Context, lease NodeSlotLease, receipt ChoreographyReceipt,
-	assignment Assignment) (bool, bool, error) {
+	granted grantedAssignment) (bool, bool, error) {
+	assignment := granted.assignment
 	return w.startReturnedClaim(returnedClaimStart{
 		LookupContext: ctx, TaskContext: ctx,
 		Tip:        ChainTip{OID: receipt.AssignmentOID, Branch: assignment.Branch, Kind: MessageAssignment},
 		Assignment: assignment, ClaimOID: receipt.OID, Held: []NodeSlotLease{lease},
+		VerifiedHead: granted.head,
 	})
 }
 

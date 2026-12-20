@@ -715,6 +715,14 @@ func (c *LocalGitx) requireBareStore(ctx context.Context, operation string) erro
 // some unrelated reason, which on a shared checkout is every object of every
 // other branch. A depth below one admits nothing at all, not even the tip.
 func (c *LocalGitx) ResolveFetchedCommit(ctx context.Context, localRef, wantOID string, maxDepth int) error {
+	_, err := c.rawFetchedCommit(ctx, localRef, wantOID, maxDepth)
+	return err
+}
+
+// ResolveFetchedCommitTip is ResolveFetchedCommit that also answers the tip
+// of localRef it walked from, so a caller that has just fetched the ref
+// learns where the remote had it without asking the remote again.
+func (c *LocalGitx) ResolveFetchedCommitTip(ctx context.Context, localRef, wantOID string, maxDepth int) (string, error) {
 	return c.rawFetchedCommit(ctx, localRef, wantOID, maxDepth)
 }
 

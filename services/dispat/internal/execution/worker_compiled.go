@@ -684,7 +684,7 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 	if run.interpreted != nil && pending.frame == nil {
 		return compiledClaimUnsettled, fmt.Errorf(interpretedReadyFrameMissingError)
 	}
-	assignment, err := w.fetchGrantedAssignment(ctx, run, proposal, receipt)
+	assignment, head, err := w.fetchGrantedAssignment(ctx, run, proposal, receipt)
 	if err != nil {
 		return compiledClaimUnsettled, err
 	}
@@ -697,6 +697,7 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 	started, done, err := w.startReturnedClaim(returnedClaimStart{
 		LookupContext: ctx, TaskContext: ctx, Tip: assignmentTip,
 		Assignment: *assignment, ClaimOID: receipt.OID, Held: []NodeSlotLease{pending.lease},
+		VerifiedHead: head,
 	})
 	if done {
 		delete(run.pending, proposal.Task)
@@ -711,30 +712,31 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 // its assignment against the run and the proposal, all but its input
 // identity, which checkGrantedAssignmentBindings checks.
 func (w *Worker) fetchGrantedAssignment(ctx context.Context, run *workerCompiledRun,
-	proposal ChoreographyClaimProposal, receipt ChoreographyReceipt) (*Assignment, error) {
+	proposal ChoreographyClaimProposal, receipt ChoreographyReceipt) (*Assignment, gitx.RemoteHead, error) {
 	mailbox, ok := w.Mailbox.(*GitMailbox)
 	if !ok {
-		return nil, fmt.Errorf(compiledNoticeMailboxError)
+		return nil, gitx.RemoteHead{}, fmt.Errorf(compiledNoticeMailboxError)
 	}
-	if err := verifyFetchedCompiledClaim(ctx, mailbox, proposal, receipt); err != nil {
-		return nil, err
+	head, err := verifyFetchedCompiledClaim(ctx, mailbox, proposal, receipt)
+	if err != nil {
+		return nil, gitx.RemoteHead{}, err
 	}
 	assignment, err := mailbox.VerifyAssignmentCarriers(ctx, receipt.AssignmentOID,
 		w.Report.Limits.MaxManifestBytes)
 	if err != nil {
-		return nil, err
+		return nil, gitx.RemoteHead{}, err
 	}
 	if assignment == nil || assignment.GraphRootOID != run.rootOID ||
 		assignment.BootstrapOID != run.bootstrapOID ||
 		assignment.GraphDigest != run.binding.GraphDigest ||
 		assignment.Node != w.Node || assignment.Task != proposal.Task ||
 		assignment.Attempt != proposal.Attempt || assignment.Branch != proposal.Branch {
-		return nil, fmt.Errorf(compiledNoticeIdentityError)
+		return nil, gitx.RemoteHead{}, fmt.Errorf(compiledNoticeIdentityError)
 	}
 	if err := VerifyChoreographyAssignmentTemplate(run.templates[proposal.Task], *assignment); err != nil {
-		return nil, err
+		return nil, gitx.RemoteHead{}, err
 	}
-	return assignment, nil
+	return assignment, head, nil
 }
 
 // grantedClaimIdentity is the input identity a granted claim must bind: the
@@ -779,20 +781,35 @@ func checkGrantedAssignmentBindings(assignment Assignment, expected grantedClaim
 // verifyFetchedCompiledClaim imports only the advertised canonical task ref.
 // The accepted HTTP receipt names an object that a different Git store does
 // not yet have; its signed exact claim must also be on that ref's first-parent
-// history before the assignment can be used.
+// history before the assignment can be used. It answers the task ref as the
+// fetch found it, so the start that follows does not read it again.
 func verifyFetchedCompiledClaim(ctx context.Context, mailbox *GitMailbox,
-	proposal ChoreographyClaimProposal, receipt ChoreographyReceipt) error {
-	head, err := mailbox.Reread(ctx, proposal.Branch)
+	proposal ChoreographyClaimProposal, receipt ChoreographyReceipt) (gitx.RemoteHead, error) {
+	isPresent, err := mailbox.fetchPresentBranch(ctx, proposal.Branch)
 	if err != nil {
-		return err
+		return gitx.RemoteHead{}, err
 	}
-	if head.OID == compiledMissingIdentity {
-		return &Rejection{Reason: ReasonChain}
+	if !isPresent {
+		return gitx.RemoteHead{}, &Rejection{Reason: ReasonChain}
 	}
-	if err := mailbox.remote.ResolveFetchedCommit(ctx,
-		gitx.TransportRefPrefix+proposal.Branch, receipt.OID, mailbox.maxDepth); err != nil {
-		return &Rejection{Reason: ReasonChain}
+	tip, err := mailbox.remote.ResolveFetchedCommitTip(ctx,
+		gitx.TransportRefPrefix+proposal.Branch, receipt.OID, mailbox.maxDepth)
+	if err != nil {
+		return gitx.RemoteHead{}, &Rejection{Reason: ReasonChain}
 	}
+	// Remembered at what was just fetched, as Reread remembers its read.
+	mailbox.rememberObserved(proposal.Branch, tip)
+	head := gitx.RemoteHead{Name: proposal.Branch, OID: tip}
+	if err := verifyFetchedCompiledClaimDocument(ctx, mailbox, proposal, receipt); err != nil {
+		return gitx.RemoteHead{}, err
+	}
+	return head, nil
+}
+
+// verifyFetchedCompiledClaimDocument checks the fetched claim's parent and
+// signed document against the proposal and the receipt.
+func verifyFetchedCompiledClaimDocument(ctx context.Context, mailbox *GitMailbox,
+	proposal ChoreographyClaimProposal, receipt ChoreographyReceipt) error {
 	parents, err := mailbox.plumbing.CommitParents(ctx, receipt.OID)
 	if err != nil || len(parents) != compiledExactClaimParentCount || parents[compiledFirstParentIndex] != receipt.AssignmentOID {
 		return &Rejection{Reason: ReasonChain}

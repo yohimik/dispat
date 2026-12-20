@@ -98,6 +98,10 @@ func (m *fakeMailbox) Fetch(_ context.Context, branches []string) error {
 // Reread answers where one branch sits now, which for this fake is the tip it
 // was seeded with: the branch the worker is waiting on is the branch the
 // scenario put there, and a scenario that wants it to move replaces the tip.
+func (m *fakeMailbox) RereadTip(ctx context.Context, branch string) (gitx.RemoteHead, error) {
+	return m.Reread(ctx, branch)
+}
+
 func (m *fakeMailbox) Reread(_ context.Context, branch string) (gitx.RemoteHead, error) {
 	m.rereads = append(m.rereads, branch)
 	tip, isKnown := m.tips[branch]

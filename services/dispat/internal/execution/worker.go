@@ -61,6 +61,7 @@ type mailboxx interface {
 	Inspect(ctx context.Context, head gitx.RemoteHead) (ChainTip, error)
 	Read(ctx context.Context, tip ChainTip, maxBytes int64) ([]byte, error)
 	Reread(ctx context.Context, branch string) (gitx.RemoteHead, error)
+	RereadTip(ctx context.Context, branch string) (gitx.RemoteHead, error)
 	Fetch(ctx context.Context, branches []string) error
 	Reconsider(branch string)
 	Forget()

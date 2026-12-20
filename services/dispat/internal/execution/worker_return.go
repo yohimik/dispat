@@ -439,12 +439,20 @@ type returnedClaimStart struct {
 	Assignment    Assignment
 	ClaimOID      string
 	Held          []NodeSlotLease
+	// VerifiedHead is the task branch as the claim's verification fetched it
+	// a moment before. When set, it is the first read of the branch; the read
+	// after the pending ref is pushed is still made.
+	VerifiedHead gitx.RemoteHead
 }
 
 func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, error) {
 	ctx, taskCtx := request.LookupContext, request.TaskContext
 	tip, assignment, claim, held := request.Tip, request.Assignment, request.ClaimOID, request.Held
-	head, err := w.Mailbox.Reread(ctx, tip.Branch)
+	head := request.VerifiedHead
+	var err error
+	if head.OID == workerReturnNoIdentity {
+		head, err = w.Mailbox.Reread(ctx, tip.Branch)
+	}
 	if err != nil || head.OID == workerReturnNoIdentity {
 		return workerReturnClaimNotAnswered, workerReturnClaimStateUnknown, err
 	}
@@ -459,7 +467,12 @@ func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, err
 			}
 			// Publishing the pending ref may outlast a concurrent Cancel. Check
 			// authority again after that remote write and before starting work.
-			head, err = w.Mailbox.Reread(ctx, tip.Branch)
+			// The claim is already in the store, so the branch is fetched only
+			// when it moved past the claim.
+			head, err = w.Mailbox.RereadTip(ctx, tip.Branch)
+			if err == nil && head.OID != claim {
+				head, err = w.Mailbox.Reread(ctx, tip.Branch)
+			}
 			if err != nil || head.OID == workerReturnNoIdentity {
 				return workerReturnClaimNotAnswered, workerReturnClaimStateUnknown, err
 			}

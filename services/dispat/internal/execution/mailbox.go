@@ -60,6 +60,7 @@ type transportx interface {
 	DeleteRemoteBranchesLease(ctx context.Context, remote string, leases []gitx.BranchLease) ([]gitx.BranchOutcome, error)
 	DeleteLocalTransportRefs(ctx context.Context, branches []string) error
 	ResolveFetchedCommit(ctx context.Context, localRef, wantOID string, maxDepth int) error
+	ResolveFetchedCommitTip(ctx context.Context, localRef, wantOID string, maxDepth int) (string, error)
 	ResolveCommit(ctx context.Context, rev string) (string, error)
 }
 
@@ -1282,6 +1283,39 @@ func (m *GitMailbox) Reread(ctx context.Context, branch string) (gitx.RemoteHead
 	// A branch the remote no longer advertises: deleted under this party,
 	// which is a state the caller decides about rather than a failure here.
 	return gitx.RemoteHead{}, nil
+}
+
+// RereadTip asks the remote where one branch is and believes the answer, as
+// Reread does, but fetches nothing and remembers nothing: it is the read of a
+// caller that already holds the object it expects the branch to be at, and
+// that rereads with Reread when the branch is anywhere else.
+func (m *GitMailbox) RereadTip(ctx context.Context, branch string) (gitx.RemoteHead, error) {
+	tip, err := m.listRemoteTip(ctx, branch)
+	if err != nil || tip == "" {
+		return gitx.RemoteHead{}, err
+	}
+	return gitx.RemoteHead{Name: branch, OID: tip}, nil
+}
+
+// fetchPresentBranch brings one branch into the transport namespace with
+// one fetch, and answers false for a branch the remote does not advertise.
+// The fetch is the read: git fetches the remote's current tip, so no listing
+// precedes it. Only a failed fetch is followed by a listing, which tells a
+// branch that is gone, a state the caller decides about, from a transport
+// failure, which stays an error.
+func (m *GitMailbox) fetchPresentBranch(ctx context.Context, branch string) (bool, error) {
+	fetchErr := m.fetchRefs(ctx, []string{branch})
+	if fetchErr == nil {
+		return true, nil
+	}
+	tip, err := m.listRemoteTip(ctx, branch)
+	if err != nil {
+		return false, errors.Join(fetchErr, err)
+	}
+	if tip == "" {
+		return false, nil
+	}
+	return false, fmt.Errorf("execution: fetching %s: %w", branch, fetchErr)
 }
 
 // transportTree is what one transport commit's tree holds: which message it

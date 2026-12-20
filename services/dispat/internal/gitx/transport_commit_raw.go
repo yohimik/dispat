@@ -177,35 +177,36 @@ func (c *LocalGitx) rawFirstParentOIDs(ctx context.Context, tip, after string) (
 	}
 }
 
-func (c *LocalGitx) rawFetchedCommit(ctx context.Context, localRef, wantOID string, maxDepth int) (err error) {
+func (c *LocalGitx) rawFetchedCommit(ctx context.Context, localRef, wantOID string, maxDepth int) (tip string, err error) {
 	if !transportOID(wantOID) || maxDepth <= transportCommitNoParents {
-		return ErrCommitNotOnRef
+		return "", ErrCommitNotOnRef
 	}
 	resolved, err := c.run(ctx, transportCommitShowRefCommand, transportVerifyRevisionFlag,
 		transportCommitShowRefHashFlag, transportArgumentSeparatorText, localRef)
 	if err != nil {
-		return fmt.Errorf(transportCommitLocalRefReadError, localRef, errors.Join(ErrCommitNotOnRef, err))
+		return "", fmt.Errorf(transportCommitLocalRefReadError, localRef, errors.Join(ErrCommitNotOnRef, err))
 	}
 	oid := strings.TrimSpace(resolved)
 	if !transportOID(oid) {
-		return fmt.Errorf(transportCommitInvalidRefOIDError, localRef)
+		return "", fmt.Errorf(transportCommitInvalidRefOIDError, localRef)
 	}
+	tip = oid
 	reader := c.newCommitParentReader(ctx)
 	defer func() { err = errors.Join(err, reader.Close()) }()
 	for range maxDepth {
 		parents, err := reader.CommitParents(oid)
 		if err != nil {
-			return errors.Join(ErrCommitNotOnRef, err)
+			return "", errors.Join(ErrCommitNotOnRef, err)
 		}
 		if oid == wantOID {
-			return nil
+			return tip, nil
 		}
 		if len(parents) == transportCommitNoParents {
 			break
 		}
 		oid = parents[transportCommitFirstParent]
 	}
-	return fmt.Errorf(transportCommitAbsentRefError, wantOID, strings.TrimSpace(resolved), ErrCommitNotOnRef)
+	return "", fmt.Errorf(transportCommitAbsentRefError, wantOID, strings.TrimSpace(resolved), ErrCommitNotOnRef)
 }
 
 func (c *LocalGitx) isRawAncestor(ctx context.Context, ancestor, tip string) (isAncestor bool, err error) {
