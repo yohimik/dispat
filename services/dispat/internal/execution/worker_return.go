@@ -580,6 +580,8 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 			receipt = settled
 			break
 		}
+		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
+			Msg(workerReturnResultResubmitMessage)
 		// A rejected Result may have lost the exact task-ref race to Cancel.
 		// The command has already stopped, so acknowledge that signed Cancel
 		// while this report budget is still live. A bare HTTP error or 404 is

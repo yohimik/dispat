@@ -78,6 +78,7 @@ const (
 	returnResultHashErrorFormat                         = "execution: hashing result payload: %w"
 	returnResultPayloadOversizeError                    = "execution: result payload exceeds limit"
 	returnResultRunMismatchError                        = "execution: result does not match pinned run"
+	returnProposalUnsettledLogMessage                   = "a proposal was not settled; the node submits it again"
 	returnResultPayloadLengthChangedError               = "execution: prepared result payload length changed"
 	returnResultReceiptMismatchError                    = "execution: result receipt differs from proposal"
 	returnReceiptQueryIdentityError                     = "execution: receipt query lacks identity"
@@ -397,6 +398,7 @@ func (h *choreographyReturnHandler) writeReceipt(w http.ResponseWriter, receipt 
 		receipt.RefusalReason == ChoreographyRefusalStopping) {
 		// An unknown Git outcome is not a rejection. The client queries the
 		// proposal ID before considering any retry.
+		h.opts.Log.Warn().Err(err).Msg(returnProposalUnsettledLogMessage)
 		http.Error(w, returnProposalUnsettledMessage, http.StatusServiceUnavailable)
 		return
 	}
@@ -621,7 +623,7 @@ func (c *ChoreographyReturnClient) submitResult(ctx context.Context, proposal Ch
 		return ChoreographyReceipt{}, err
 	}
 	receipt, err := c.send(ctx, returnRequest{path: returnResultPath, kind: returnResultKind,
-		document: document, body: payload, contentLength: &n, extra: extra})
+		document: document, body: io.NopCloser(payload), contentLength: &n, extra: extra})
 	if err == nil && (receipt.Kind != choreographyResultKind || receipt.Task != proposal.Task || receipt.Attempt != proposal.Attempt ||
 		receipt.Node != proposal.Node || receipt.Branch != proposal.Branch || receipt.ProposalID != proposal.ProposalID ||
 		receipt.ProposalDigest != query.ProposalDigest) {

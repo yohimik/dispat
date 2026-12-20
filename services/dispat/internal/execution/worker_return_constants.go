@@ -4,6 +4,7 @@
 package execution
 
 const (
+	workerReturnResultResubmitMessage          = "result not answered; the same result is submitted again"
 	workerReturnNoIdentity                     = ""
 	workerReturnNoReason                       = ""
 	workerReturnNoCapacityScope                = ""
