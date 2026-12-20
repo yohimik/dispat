@@ -7,6 +7,7 @@ import (
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
@@ -86,11 +87,14 @@ var (
 	minimumJurorBond    = new(big.Int).Mul(big.NewInt(11), big.NewInt(1e17))
 	minimumBondedReward = new(big.Int).Mul(big.NewInt(2), big.NewInt(1e18))
 	noInputs            = crypto.Keccak256Hash([]byte("dispat.jury.no-inputs"))
-	// juryCode is the fake jury's runtime code; the vault pins its hash as DispatStake.JURY_CODE_HASH does.
-	juryCode = []byte("fake DispatJury runtime")
+	// juryCode is this build's DispatJury runtime code; the vault pins its hash as DispatStake.JURY_CODE_HASH does.
+	juryCode = hexutil.MustDecode(bindings.JuryRuntime)
 )
 
 func (n *Node) read(c call) ([]any, error) {
+	if values, isAnswered := n.answers[answerKey(c.to, c.name)]; isAnswered {
+		return values, nil
+	}
 	switch c.to {
 	case MarketAddress:
 		return n.readMarket(c)

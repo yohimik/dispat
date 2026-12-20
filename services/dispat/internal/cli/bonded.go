@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -50,8 +51,8 @@ const (
 	projectStakeUsage = "usage: dispat marketplace stake withdraw [recipient] | status [wallet]"
 	minerJurorUsage   = "usage: dispat miner juror bond <amount> | unbond | release | status [--reward <amount>]"
 	verifyUsage       = "usage: dispat %s verify-deployment"
-	// Values: the failed checks.
-	deploymentFailedFormat = "the bonded market's deployment fails %d check(s): do not stake into it or post bonded jobs on it"
+	// Values: the failed count, all checks, the failed checks' names.
+	deploymentFailedFormat = "the bonded market's deployment fails %d of %d checks (%s): do not stake into it or post bonded jobs on it"
 	poolUsage              = "usage: dispat %s pool [jobId] [--reward <amount>]"
 	minerCaseUsage         = "usage: dispat miner case challenge <jobId> [digest], vote <jobId> [digest|no-inputs], or status|escalate|finalize|expire|draw|claim-seat|seat|rule|appeal|close|resolve|next <jobId>"
 	projectCaseUsage       = "usage: dispat marketplace case challenge <jobId> [digest], or status|escalate|finalize|expire|draw|seat|rule|appeal|close|resolve|next <jobId>"
@@ -302,17 +303,17 @@ func runVerify(ctx context.Context, desk *mining.Desk, log zerolog.Logger) error
 	if err != nil {
 		return err
 	}
-	failed := 0
+	var failed []string
 	for _, check := range checks {
-		event := log.Info()
 		if !check.IsPassed {
-			failed++
-			event = log.Error()
+			failed = append(failed, check.Name)
+			log.Error().Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", false).Str("problem", check.Problem).Msg("deployment check")
+			continue
 		}
-		event.Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", check.IsPassed).Msg("deployment check")
+		log.Info().Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", true).Msg("deployment check")
 	}
-	if failed > 0 {
-		return fmt.Errorf(deploymentFailedFormat, failed)
+	if len(failed) > 0 {
+		return fmt.Errorf(deploymentFailedFormat, len(failed), len(checks), strings.Join(failed, ", "))
 	}
 	log.Info().Int("checks", len(checks)).Msg("the bonded market's deployment matches this build")
 	return nil

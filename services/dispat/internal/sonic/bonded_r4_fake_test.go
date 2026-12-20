@@ -281,23 +281,3 @@ func TestACutJurorBondStaysLockableUntilItsRelease(t *testing.T) {
 	_, err = m.juror.SetJurorBond(ctx, sonictest.Wei(50))
 	require.NoError(t, err, "a rise takes free stake once nothing is releasing")
 }
-
-func TestAFailedDeploymentCheckNamesTheMismatch(t *testing.T) {
-	m := newBondedMarket(t)
-	checks, err := m.client.VerifyDeployment(t.Context())
-	require.NoError(t, err)
-	for _, check := range checks {
-		require.True(t, check.IsPassed, check.Name)
-	}
-	m.node.SetCode(sonictest.JuryAddress, []byte("another jury build"))
-	m.node.Rewire("stake.jury", common.HexToAddress("0x0bad"))
-	m.node.SetCode(sonictest.SettlementAddress, []byte{1})
-	checks, err = m.client.VerifyDeployment(t.Context())
-	require.NoError(t, err)
-	failed := map[string]bool{}
-	for _, check := range checks {
-		failed[check.Name] = !check.IsPassed
-	}
-	require.Equal(t, map[string]bool{"stake.marketplace": false, "stake.jury": true, "jury.marketplace": false, "jury.stake": false, "escrow.marketplace": false,
-		"reputation.marketplace": false, "escrow.treasury": false, "jury code hash": true, "settlement library": true}, failed)
-}

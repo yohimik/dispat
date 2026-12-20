@@ -81,7 +81,9 @@ type Node struct {
 	// wiring holds the addresses each contract reports for the others; codes the runtime code of each address.
 	wiring map[string]common.Address
 	codes  map[common.Address][]byte
-	cases  map[common.Hash]*juryCase
+	// answers replaces what a read of "address.method" returns, for a contract whose constants differ.
+	answers map[string][]any
+	cases   map[common.Hash]*juryCase
 	// reservations is the juror bond open bonded jobs hold.
 	reservations reservationBook
 	// failing names a "contract.method" every estimate of which reverts, to test a refused transaction.
@@ -104,7 +106,7 @@ type Sent struct {
 func New() *Node {
 	n := &Node{contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
 		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, reservations: newReservationBook(), vault: newVault(), reputation: newReputation(),
-		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes()}
+		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}}
 	for block := range n.head + 1 {
 		n.times[block] = n.now() - (n.head - block)
 	}

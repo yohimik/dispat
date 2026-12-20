@@ -25,6 +25,9 @@ const (
 	bondedReleaseSeconds  = 15*86400 + 6*3600
 	bondedTreasury        = "0x00000000000000000000000000000000000a0007"
 	bondedDiscloser       = "0x0000000000000000000000000000000000000101"
+	// The fake chain's stake vault, and the checks verify-deployment names.
+	bondedFakeStakeAddress     = "0x00000000000000000000000000000000000a0002"
+	bondedDeploymentCheckCount = 26
 )
 
 // sonicMilli is thousandths of S in wei, as the fake chain prints amounts.
@@ -175,7 +178,7 @@ func TestBondedLapsedAppealKeepsTheFirstRulingAndLosesItsBond(t *testing.T) {
 func TestBondedDeploymentVerificationGatesStakingAndNamesEachCheck(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
 	output := rig.ok("marketplace", "verify-deployment")
-	require.Equal(t, 9, strings.Count(output, `"passed":true`), output)
+	require.Equal(t, bondedDeploymentCheckCount, strings.Count(output, `"passed":true`), output)
 	require.Contains(t, output, "matches this build")
 	rig.chain.Call(nil, "fake_rewire", "stake.jury", "0x0000000000000000000000000000000000000bad")
 	code, output := rig.run("miner", "verify-deployment")
@@ -183,6 +186,21 @@ func TestBondedDeploymentVerificationGatesStakingAndNamesEachCheck(t *testing.T)
 	require.Contains(t, output, `"check":"stake.jury"`)
 	require.Contains(t, output, `"passed":false`)
 	rig.refused("fails its deployment check (stake.jury)", "miner", "stake", "deposit", "1 S")
+	require.Empty(t, rig.chain.Methods(), "nothing is signed on a failing deployment")
+}
+
+// A vault with the build's interface but other code (the reviewer's vault with a sweep, or a proxy) passes every
+// wiring read; only the comparison of its runtime code with the build's tells it apart.
+func TestBondedDeploymentVerificationComparesEveryContractsCode(t *testing.T) {
+	rig := newBondedRig(t, "50 S")
+	rig.chain.Call(nil, "fake_setCode", bondedFakeStakeAddress, "0x6001")
+	code, output := rig.run("marketplace", "verify-deployment")
+	require.Equal(t, 1, code, output)
+	require.Contains(t, output, `"check":"stake code hash"`)
+	require.Contains(t, output, `"problem":"the stake vault's runtime code is not this build's DispatStake"`)
+	require.Contains(t, output, "fails 2 of 26 checks (stake code hash, stake.marketplace immutable)")
+	require.Equal(t, bondedDeploymentCheckCount-2, strings.Count(output, `"passed":true`), output)
+	rig.refused("fails its deployment check (stake code hash, stake.marketplace immutable)", "miner", "stake", "deposit", "1 S")
 	require.Empty(t, rig.chain.Methods(), "nothing is signed on a failing deployment")
 }
 

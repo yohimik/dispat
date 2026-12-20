@@ -415,7 +415,7 @@ Links are proposed without changes unless --write or --interactive is used.`,
 			"Bonded open market: stake deposit <amount>, stake request-withdraw <amount>, stake withdraw [recipient] and stake status [wallet] manage the stake vault; " +
 			"juror bond <amount>, juror unbond, juror release and juror status [--reward <amount>] manage the juror bond and show tickets, open cases, seats and turnout: a lower bond or unbond starts a release, " +
 			"and the cut stays lockable by seats of jobs created before it until its releaseAt, after which juror release returns it to free stake; " +
-			"verify-deployment checks the jury's code hash against the vault's pin, the vault's, jury's, escrow's and reputation's wiring, the treasury and the settlement library link, and exits 1 on a mismatch (staking is refused on such a deployment); " +
+			"verify-deployment compares the runtime code of the marketplace, stake vault, jury, escrow, reputation and settlement library with this build, their immutables and wiring with each other, the vault's jury pin and the treasury, names each check and exits 1 on a mismatch (staking is refused on such a deployment); " +
 			"pool [jobId] [--reward <amount>] measures the juror pool; case <action> <jobId> runs one step of a bonded job or its case: status, challenge [digest], escalate, finalize, expire, draw, " +
 			"claim-seat, seat, vote [digest|no-inputs], rule, appeal, close, resolve, or next for whichever permissionless step is due. " +
 			"vote commits a digest while commits are open and reveals the journaled vote after. Every step is refused with its reason before anything is signed.",
