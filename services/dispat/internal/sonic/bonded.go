@@ -28,7 +28,7 @@ const (
 	invalidVoteRecord     = "Sonic juror vote record is invalid"
 	bondedContractsError  = "Sonic marketplace did not return valid stake and jury addresses"
 	changedVoteError      = "Sonic juror vote for this round was already journaled with another digest"
-	announcementPageError = "Sonic input announcements unavailable for blocks %d..%d"
+	eventPageFormat       = "Sonic events of %s unavailable for blocks %d..%d: %w"
 	// A juror reads at most this many of its tickets per round; more bond than that buys no more seats.
 	maximumTicketScan = 4096
 )
@@ -652,7 +652,10 @@ func (c *Client) signerJournalPath(suffix string) (string, error) {
 // Head is the latest block number.
 func (c *Client) Head(ctx context.Context) (uint64, error) {
 	head, err := c.rpc.HeaderByNumber(ctx, nil)
-	if err != nil || !head.Number.IsUint64() {
+	if err != nil {
+		return 0, fmt.Errorf(causeFormat, cursorUnavailableError, endpointCause(err))
+	}
+	if !head.Number.IsUint64() {
 		return 0, errors.New(cursorUnavailableError)
 	}
 	return head.Number.Uint64(), nil
@@ -762,7 +765,7 @@ func (c *Client) scan(ctx context.Context, address common.Address, topics [][]co
 		c.cfg.Log.Trace().Uint64("from", from).Uint64("to", last).Str("contract", address.Hex()).Msg("Reading Sonic events")
 		logs, err := c.rpc.FilterLogs(ctx, ethereum.FilterQuery{FromBlock: new(big.Int).SetUint64(from), ToBlock: new(big.Int).SetUint64(last), Addresses: []common.Address{address}, Topics: topics})
 		if err != nil {
-			return fmt.Errorf(announcementPageError, from, last)
+			return fmt.Errorf(eventPageFormat, address.Hex(), from, last, endpointCause(err))
 		}
 		for i := range logs {
 			if logs[i].Address != address || logs[i].Removed || len(logs[i].Topics) == 0 || !isWanted(logs[i].Topics[0]) {
@@ -842,7 +845,7 @@ func (c *Client) CreatedBlock(ctx context.Context, id [32]byte) (uint64, error) 
 func (c *Client) BlockTime(ctx context.Context, number uint64) (uint64, error) {
 	header, err := c.rpc.HeaderByNumber(ctx, new(big.Int).SetUint64(number))
 	if err != nil {
-		return 0, errors.New(cursorUnavailableError)
+		return 0, fmt.Errorf(causeFormat, cursorUnavailableError, endpointCause(err))
 	}
 	return header.Time, nil
 }

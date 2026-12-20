@@ -20,21 +20,25 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
+	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
 
 const (
-	rpcTimeout           = 20 * time.Second
-	unknownAddressError  = "Sonic address is missing, zero or malformed"
-	invalidSignerError   = "Sonic signer must designate a local environment variable with a 32-byte hexadecimal private key"
-	invalidRPCError      = "Sonic RPC requires a configured HTTPS endpoint or loopback HTTP endpoint"
-	rpcConnectionError   = "Sonic RPC unavailable or configured chain ID differs from the network"
-	invalidContractError = "Sonic marketplace did not return valid escrow and reputation addresses"
-	rpcReadError         = "Sonic contract read failed at %s"
-	invalidJobIDError    = "Sonic job ID must be a nonzero 32-byte hexadecimal value"
-	hexadecimalPrefix    = "0x"
+	rpcTimeout              = 20 * time.Second
+	unknownAddressError     = "Sonic address is missing, zero or malformed"
+	invalidSignerError      = "Sonic signer must designate a local environment variable with a 32-byte hexadecimal private key"
+	invalidRPCError         = "Sonic RPC requires a configured HTTPS endpoint or loopback HTTP endpoint"
+	rpcConnectionError      = "Sonic RPC unavailable or configured chain ID differs from the network"
+	invalidContractError    = "Sonic marketplace did not return valid escrow and reputation addresses"
+	rpcReadFormat           = "Sonic contract read failed at %s: %w"
+	chainMismatchFormat     = "%s: the endpoint reports chain %s"
+	causeFormat             = "%s: %w"
+	unansweredEndpointError = "the endpoint gave no answer"
+	invalidJobIDError       = "Sonic job ID must be a nonzero 32-byte hexadecimal value"
+	hexadecimalPrefix       = "0x"
 )
 
 type Config struct {
@@ -101,19 +105,27 @@ func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 	defer cancel()
 	rpc, err := ethclient.DialContext(ctx, endpoint)
 	if err != nil {
-		return nil, errors.New(rpcConnectionError)
+		return nil, fmt.Errorf(causeFormat, rpcConnectionError, endpointCause(err))
 	}
 	chainID, err := rpc.ChainID(ctx)
-	if err != nil || cfg.ChainID == 0 || chainID.Cmp(new(big.Int).SetUint64(cfg.ChainID)) != 0 {
+	if err != nil {
 		rpc.Close()
-		return nil, errors.New(rpcConnectionError)
+		return nil, fmt.Errorf(causeFormat, rpcConnectionError, endpointCause(err))
+	}
+	if cfg.ChainID == 0 || chainID.Cmp(new(big.Int).SetUint64(cfg.ChainID)) != 0 {
+		rpc.Close()
+		return nil, fmt.Errorf(chainMismatchFormat, rpcConnectionError, chainID)
 	}
 	client := &Client{cfg: cfg, chainID: chainID, rpc: rpc, market: market, jobs: bindings.NewMarketplace(), rewards: bindings.NewEscrow(), history: bindings.NewReputation()}
 	client.escrow, err = readContract(ctx, client, market, client.jobs.PackEscrow(), client.jobs.UnpackEscrow)
 	if err == nil {
 		client.reputation, err = readContract(ctx, client, market, client.jobs.PackReputation(), client.jobs.UnpackReputation)
 	}
-	if err != nil || client.escrow == (common.Address{}) || client.reputation == (common.Address{}) || client.escrow == client.reputation {
+	if err != nil {
+		rpc.Close()
+		return nil, fmt.Errorf(causeFormat, invalidContractError, err)
+	}
+	if client.escrow == (common.Address{}) || client.reputation == (common.Address{}) || client.escrow == client.reputation {
 		rpc.Close()
 		return nil, errors.New(invalidContractError)
 	}
@@ -142,19 +154,30 @@ func (c *Client) wallet(raw string) (common.Address, error) {
 	return crypto.PubkeyToAddress(key.PublicKey), nil
 }
 
+// endpointCause keeps what the node answered, such as a revert reason, and drops a transport failure, whose text
+// can carry the endpoint's address and the credentials in it.
+func endpointCause(err error) error {
+	var answer rpc.Error
+	if errors.As(err, &answer) {
+		return err
+	}
+	return errors.New(unansweredEndpointError)
+}
+
 func readContract[T any](ctx context.Context, c *Client, recipient common.Address, input []byte, decode func([]byte) (T, error)) (T, error) {
 	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
 	defer cancel()
 	c.cfg.Log.Trace().Str("contract", recipient.Hex()).Hex("selector", input[:4]).Msg("Reading Sonic contract")
-	output, err := c.rpc.CallContract(ctx, ethereum.CallMsg{To: &recipient, Data: input}, nil)
-	if err == nil {
-		result, decodeErr := decode(output)
-		if decodeErr == nil {
-			return result, nil
-		}
-	}
 	var zero T
-	return zero, fmt.Errorf(rpcReadError, recipient.Hex())
+	output, err := c.rpc.CallContract(ctx, ethereum.CallMsg{To: &recipient, Data: input}, nil)
+	if err != nil {
+		return zero, fmt.Errorf(rpcReadFormat, recipient.Hex(), endpointCause(err))
+	}
+	result, err := decode(output)
+	if err != nil {
+		return zero, fmt.Errorf(rpcReadFormat, recipient.Hex(), err)
+	}
+	return result, nil
 }
 
 func (c *Client) Account(ctx context.Context, wallet string) (Account, error) {

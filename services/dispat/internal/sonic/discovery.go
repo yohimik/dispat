@@ -23,7 +23,7 @@ const (
 	maximumRecentJobs      = 128
 	discoveryTimeout       = 2 * time.Minute
 	cursorUnavailableError = "Sonic event cursor cannot be reconciled against the network"
-	logUnavailableError    = "Sonic marketplace events unavailable for blocks %d..%d"
+	logUnavailableFormat   = "Sonic marketplace events unavailable for blocks %d..%d: %w"
 	invalidJobError        = "Sonic marketplace returned an unknown job"
 )
 
@@ -79,7 +79,7 @@ func (c *Client) loadCursor(ctx context.Context, path string, head uint64) (even
 		if cursor.Height <= head {
 			header, err := c.rpc.HeaderByNumber(ctx, new(big.Int).SetUint64(cursor.Height))
 			if err != nil {
-				return eventCursor{}, 0, errors.New(cursorUnavailableError)
+				return eventCursor{}, 0, fmt.Errorf(causeFormat, cursorUnavailableError, endpointCause(err))
 			}
 			if header.Hash() == cursor.Hash {
 				return cursor, cursor.Height + 1, nil
@@ -105,7 +105,10 @@ func (c *Client) Jobs(ctx context.Context) ([]Job, error) {
 		return nil, err
 	}
 	head, err := c.rpc.HeaderByNumber(ctx, nil)
-	if err != nil || !head.Number.IsUint64() {
+	if err != nil {
+		return nil, fmt.Errorf(causeFormat, cursorUnavailableError, endpointCause(err))
+	}
+	if !head.Number.IsUint64() {
 		return nil, errors.New(cursorUnavailableError)
 	}
 	height := head.Number.Uint64()
@@ -123,7 +126,7 @@ func (c *Client) Jobs(ctx context.Context) ([]Job, error) {
 		c.cfg.Log.Trace().Uint64("from", from).Uint64("to", to).Msg("Reading Sonic marketplace events")
 		logs, err := c.rpc.FilterLogs(ctx, ethereum.FilterQuery{FromBlock: new(big.Int).SetUint64(from), ToBlock: new(big.Int).SetUint64(to), Addresses: []common.Address{c.market}, Topics: [][]common.Hash{{topic}}})
 		if err != nil {
-			return nil, fmt.Errorf(logUnavailableError, from, to)
+			return nil, fmt.Errorf(logUnavailableFormat, from, to, endpointCause(err))
 		}
 		for i := range logs {
 			event, err := c.jobs.UnpackJobOpenedEvent(&logs[i])

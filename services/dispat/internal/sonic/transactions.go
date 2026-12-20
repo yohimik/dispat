@@ -30,6 +30,7 @@ const (
 	pendingJournalError       = "Sonic journal contains an invalid signed transaction"
 	revertedTransactionError  = "Sonic transaction %s reverted"
 	gasEstimationError        = "Sonic transaction rejected during estimation. Check funding and contract state"
+	rejectedEstimateFormat    = "%w: %w"
 )
 
 type payment struct {
@@ -137,7 +138,7 @@ func (c *Client) send(ctx context.Context, p payment) (string, error) {
 	}
 	tx, err := contract.RawTransact(opts, p.input)
 	if err != nil {
-		return "", ErrRejectedEstimate
+		return "", fmt.Errorf(rejectedEstimateFormat, ErrRejectedEstimate, endpointCause(err))
 	}
 	ceiling := new(big.Int).Mul(tx.GasFeeCap(), new(big.Int).SetUint64(tx.Gas()))
 	if ceiling.Cmp(c.cfg.MaximumGasWei) > 0 {
