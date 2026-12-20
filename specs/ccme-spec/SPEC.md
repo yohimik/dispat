@@ -11022,11 +11022,13 @@ the orchestrator answers it only once that event is durable, as it answers a cla
 no later ledger movement makes such a proposal admissible. A stale refusal needs no event, because its dependency
 event already follows the bound position and stays there. Where the orchestrator signs a task's preparation at its
 decision on a proposal of that task, it writes that event before it answers, and that event is the dependency that
-makes the proposal stale. A first node MAY hold a node's read of the feed, for a bounded time the implementation
-documents, while the preparation of a task that the events it returns make ready is not yet written, so that the node
-does not propose the task before its preparation and see the proposal refused as stale; the execution start makes
-every task without predecessors ready, so a read that returns it is held for their preparations as for any other, and
-a read from a position after the execution start is not held for them.
+makes the proposal stale. A first node MAY hold a node's read of the feed while the preparation of a task that the
+events it returns make ready is not yet written, so that the node does not propose the task before its preparation
+and see the proposal refused as stale; the execution start makes every task without predecessors ready, so a read
+that returns it is held for their preparations as for any other, and a read from a position after the execution start
+is not held for them. Only a read that asks to wait for new events is held, for at most a bound the implementation
+documents, counted from the moment the feed holds an event after the read's position, and it is then answered with
+every event after that position, so that the hold delays those events and hides none.
 A position that is not one of the run's ledger never becomes one: a position is the object
 identifier of a signed ledger record, a digest over the record's document, its signature and its parent, which no
 proposer can compute before the orchestrator signs the record. A stale claim is refused with an exact signed reason
@@ -11125,7 +11127,10 @@ as not sent and releases its intent; a node that sends none sees nothing new. Th
 transactions are rules of coordination protocol 5, which every earlier reader refuses before any effect. Ledger and
 feed readers decode records, events and pages strictly and refuse a field they do not know, so any later addition to
 an event, a record or a page needs a new coordination protocol version, which every earlier reader refuses before any
-effect.
+effect. Earlier readers decode the run's other documents, its bootstrap, the assignments and the frames they carry,
+and the notices and acknowledgements the nodes exchange, without refusing a field they do not know, and ignore it: a
+field added to one of them that a reader must act on is therefore bound only under a coordination protocol version
+that every earlier reader refuses before any effect, as a frame's runtime is.
 
 An implementation that may admit a claim bound to an earlier position MUST sign that in the run's bootstrap, so that
 a node or late joiner that does not implement this rule refuses the run before any effect, under
@@ -11221,14 +11226,13 @@ node no longer counts as an eligible node for the admission deadline below, so a
 claim reaches the signed no-claim failure after the admission deadline, as a task with no eligible node does. A
 task whose claim the first node had already accepted for the refused node keeps that claim and settles as any
 claimed task does. A task with a prepared input identity binds that identity, as above, and no such digest. An
-interpretation run's signed bootstrap names a coordination protocol version that carries this pinned identity,
-whatever its graph contains; a node that does not implement that version refuses the bootstrap before any effect,
-and the preflight refuses a run that needs such a node. It MUST NOT
-silently replace the proposal with a different task or
-node of its own choice. It atomically persists accepted claim and capacity change in the one authoritative
-CAS domain, then returns an exact signed receipt. Execution also requires the worker to create and confirm
-the exact remote OID of its signed pending ref from that Claim before any command or hook starts. A disconnected
-first node stalls new claims and admission; it is a persistence dependency, not central task selection.
+interpretation run's signed bootstrap names coordination protocol 4 or a later one, each of which carries this pinned
+identity, whatever its graph contains; a node that does not implement that version refuses the bootstrap before any
+effect, and the preflight refuses a run that needs such a node. It MUST NOT silently replace the proposal with a
+different task or node of its own choice. It atomically persists accepted claim and capacity change in the one
+authoritative CAS domain, then returns an exact signed receipt. Execution also requires the worker to create and
+confirm the exact remote OID of its signed pending ref from that Claim before any command or hook starts. A
+disconnected first node stalls new claims and admission; it is a persistence dependency, not central task selection.
 The orchestrator cannot certify a peer's actual free local slots from a timestamp: the peer enforces and
 attests its own cross-run limit. A failed attempt is not a logical terminal failure until its retry/exhaustion
 decision is durable. First-node local work uses the same broker rules.
@@ -12099,8 +12103,9 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     proposes again after it reads the newer events. A preparation the orchestrator signs at its decision on the
     proposal is such an event: the proposal is refused as stale. Where the first node holds feed reads for
     preparations, a node whose read returns the execution start before the preparations of the tasks without
-    predecessors are written is held until they are, within the bound, and its first proposal for such a task is
-    judged on the current state, not refused as stale.
+    predecessors are written is held until they are written or the bound ends; where they are written within the
+    bound and no other dependency event of such a task follows them, the node's first proposal for it is judged on
+    the current state, not refused as stale.
     Another node's written refusal of the same task, or
     a join refusal naming the proposing node, in between is no dependency: the proposal is judged on the current
     state. A proposal bound to the current head and refused for capacity, budget, readiness or stopping is refused

@@ -2205,3 +2205,20 @@ is pending, or before the refusal is durable, ends in the unsettled answer, not 
 first node that restarts and answers the resubmission; the command line's recovery closes an interrupted run instead,
 and the vector now allows both: either way the ledger holds at most one acceptance, terminal and package settlement
 for the Result and at most one claim, and no command runs twice.
+
+The rule that a later field needs a new protocol version named records, events and pages, which ledger and feed
+readers decode strictly. The run's other documents, its bootstrap, assignments and the frames they carry, notices and
+acknowledgements, are decoded by earlier readers without refusing a field they do not know; such a reader ignores the
+field, which is why a frame's runtime is bound under protocol 5 rather than added to the frame. Section 28.3 now says
+both, so the reason for a new version is stated for the documents it concerns. Protocol 4, the interpretation
+protocol that carries the pinned input identity, is now named once where the text spoke of "a coordination protocol
+version that carries this pinned identity".
+
+The held feed read was bounded only by "a bounded time the implementation documents". dispat holds only a read that
+asks to wait for new events, for at most 150 ms after the feed holds an event past the read's position, and then
+answers it with every event after that position, a stop or a cancel included. The text now says that much: only such
+a read is held, the bound counts from the moment the feed has an event for it, and the answer hides none of the
+events. It does not say that a position is held at most once: dispat holds each read request on its own, and a node
+that reads the answer reads on from a later position, which is what keeps it from being held again at the same one.
+Vector 56's held read now says that its first proposal is judged on the current state only where the preparations
+are written within the bound and no other dependency event follows them.
