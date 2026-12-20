@@ -2141,8 +2141,9 @@ checks both, the ledger's bytes unchanged by the refusal.
 
 The model gains both rules. Over the pair model with every outcome of both transactions (213 states, 77 observable
 ledgers), a node settles its Result from the ledger exactly where the ledger shows its acceptance and the terminal
-that names it, never one the ledger does not accept; in every state where the first node may stop, every Result whose
-acceptance is durable can be settled, and a continuation is decided once its package settlement is in the ledger; and
+that names it, never one the ledger does not accept; in every state of that model where the first node may stop,
+every Result whose acceptance is durable can be settled, because the model writes the acceptance and the terminal in
+one transaction, and a continuation is decided once its package settlement is in the ledger; and
 in every state where the first node may still admit a continuation, the node's ledger rule still holds it. Releasing
 the continuation at the terminal breaks the last; settling on the acceptance alone breaks only the rule's own
 condition, since the decision is the conservative half. The run seal is not in the model. The share rule is checked
@@ -2181,3 +2182,26 @@ fork that the block defined and never used: within its first nine levels (375 st
 reached in every state), none of the 40 admitted continuations takes a task the share assigns to another node and not
 to its own, unless its transaction makes that task alone ready; a continuation naming any ready task breaks it. The
 one-node fork is dropped.
+
+Design history said that "in every state where the first node may stop, every Result whose acceptance is durable can
+be settled". That holds only where the acceptance and the terminal are written in one transaction, as the model writes
+them. Where the first node writes them singly, its fallback after a refused transaction, and stops between the
+acceptance and the decision of the attempt, the ledger shows the acceptance alone, and the node cannot settle its
+Result from it: it keeps the prepared Result and its lease and submits again until a recovered first node answers, or
+until recovery closes the run. That is a liveness gap of the singly written fallback, which costs waiting and never a
+wrong receipt or a second command; the sentence above now says what it covers.
+
+Four sentences of section 28.3 were sharpened against the engine. The ledger "shows that none follows its Result's
+terminal" where that terminal carries its package's outcome itself or its task has no package: the engine's frontier
+marks the package settled at such a terminal, and only there, so a node and a recovering first node judge it alike.
+The model has no such terminal (every task in it has its own package settlement) and does not check it. A node reads
+the claim at a ledger head at least as new as the one that showed it the package settlement, as the engine does by
+reading its frontier before it looks the claim up, so a page that ends inside the package settlement transaction
+never releases a continuation that the transaction claims. A node that finds a granted continuation's identity wrong
+does not run the task, and the engine reports the attempt as failed before its inputs under `io-integrity`; the text
+said only that it "reports the mismatch", and now says that the task's retry rule then decides, so that without an
+attempt left the task fails. A hold of the answer that ends while a package settlement transaction carrying the claim
+is pending, or before the refusal is durable, ends in the unsettled answer, not a refusal. Vector 62 described a
+first node that restarts and answers the resubmission; the command line's recovery closes an interrupted run instead,
+and the vector now allows both: either way the ledger holds at most one acceptance, terminal and package settlement
+for the Result and at most one claim, and no command runs twice.

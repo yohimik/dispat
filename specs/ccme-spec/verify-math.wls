@@ -2835,7 +2835,7 @@ requireTrue["lease hand-over, node slots: in all 6 configurations (21, 7, 70, 42
       MemberQ[settleLeaseExplore[{1, 1, 1, 1}, settleSpec], {_, "running", _, _, 1, _}] &&
       AllTrue[settleLeaseExplore[{1, 1, 1, 1}, settleSpec], #[[5]] <= 1 &] &&
       !MemberQ[settleLeaseExplore[{1, 1, 1, 1}, settleLeaseNoHandOver], {_, "sent", __}]]];
-requireTrue["lease hand-over, node slots: shared weight counted twice makes a one-slot node's reopened slot ledger refuse its legal hand-over, and shared weight freed with a refused continuation lets a second lease exceed the slot",
+requireTrue["lease hand-over, node slots: over the one-slot node's states, the count with shared weight counted twice exceeds the slot where the hand-over is legal, so a slot ledger counting that way would refuse it, and shared weight freed with a refused continuation lets a second lease exceed the slot",
   !settleLeaseHolds[settleLeaseExplore[{1, 1, 1, 1}, settleSpec], {1, 1, 1, 1}, settleLeaseTwice] &&
     AnyTrue[settleLeaseExplore[{1, 1, 1, 1}, settleLeaseFreeShared], settleLeaseTruth[#, {1, 1, 1, 1}] > 1 &]];
 (* A node that gets no answer for its Result settles it from the signed
@@ -2856,7 +2856,13 @@ requireTrue["lease hand-over, node slots: shared weight counted twice makes a on
    breaks only the rule's own condition (the decision is the conservative
    half: the first node answers on the acceptance), and releasing the
    continuation at the terminal (settleReleaseAtFirst). The run seal, which
-   also releases a continuation, is not modelled. *)
+   also releases a continuation, is not modelled, and neither is a terminal
+   that carries its package's outcome itself, after which no package
+   settlement follows: every task here has a package settlement of its
+   own. Settling on the acceptance alone differs from the rule by
+   definition, since the model has no retries and every acceptance is
+   followed by its terminal; that control shows only that the rule's
+   condition is not vacuous. *)
 settleAcceptanceAlone = "acceptanceAlone";
 settleReleaseAtFirst = "releaseAtFirst";
 settleNodeSettlesResult[ledger_, task_, node_, rule_] := Module[
@@ -2902,7 +2908,7 @@ requireTrue["settlement from the ledger, pair model with every outcome of both t
       Length[Select[all[[1]], settleUndecidedOf[#] =!= {} &]] == 12 &&
       settleLedgerResultExact[all[[2]], settleSpec] && settleLedgerResultAccepted[all[[2]], subs, settleSpec] &&
       settleLedgerLive[all[[1]], subs] && settleLedgerReleaseSafe[all[[1]], settleSpec]]];
-requireTrue["settlement from the ledger, pair model: settling a Result on its acceptance alone settles it in the 16 observable ledgers where its attempt is not yet decided, and releasing a continuation at its Result's terminal releases one the first node may still admit",
+requireTrue["settlement from the ledger, pair model: settling a Result on its acceptance alone, which differs from the rule by definition, settles it in the 16 observable ledgers where its attempt is not yet decided, and releasing a continuation at its Result's terminal releases one the first node may still admit",
   Module[{all},
     settlePairModel[];
     all = settleExplore[settleSpec, "tx", settleAllOutcomes];
