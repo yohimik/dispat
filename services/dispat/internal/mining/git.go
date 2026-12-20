@@ -26,6 +26,7 @@ import (
 	"unicode"
 
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
 const (
@@ -168,6 +169,9 @@ func (m *mailbox) git(ctx context.Context, input []byte, args ...string) (string
 	}
 	cmd.Stdout = out
 	cmd.WaitDelay = time.Second
+	// A remote helper (git-remote-https) outlives a killed git and holds a stalled connection open: cancelling
+	// signals the whole group.
+	script.SetProcessGroup(cmd)
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("Git %s failed for mining evidence: %w", args[0], err)
 	}
