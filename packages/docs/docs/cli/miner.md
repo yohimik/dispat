@@ -8,11 +8,21 @@ and run single steps of a bonded job. [Running tasks on miners](../configuration
 actions.
 
 ```
-dispat miner [action] [arguments] [--reward <amount>]
+dispat miner [action] [arguments] [--reward <amount>] [--network <name>]
 ```
 
 Every action reads the miner configuration from the current directory, like any other command, and signs with the
 key named by the miner's `signerEnv`. Write amounts with their unit, for example `'10 S'`.
+
+## Choose the network
+
+`--network <name>` uses that entry of `miner.sonic.networks` instead of `miner.sonic.network`, for serving and for
+every action: `dispat miner --network testnet` serves on the testnet with the testnet entry's endpoint and key. The
+command logs `Sonic network` with the name, `chainId` and `marketplace` it uses, and warns
+`--network overrides the configured sonic.network` when the flag replaced the configured one. With a flat
+`miner.sonic`, or none, the flag is refused with `--network "testnet": no named networks are configured in
+miner.sonic`; a name no entry has is refused with the configured names. See
+[Choose the Sonic network](../configuration/mining.md#choose-the-sonic-network).
 
 ## Inspect and withdraw
 
@@ -107,6 +117,6 @@ A miner signer's bonds are limited per job to one challenge and one appeal.
 ## Exit status
 
 The command exits `0` when the action succeeded, and `1` with the reason when it was refused, the arguments were
-malformed, or the configuration lacks `miner.sonic`. `verify-deployment` exits `1` when a check fails. A build in
+malformed, the configuration lacks `miner.sonic`, or `--network` names no configured network. `verify-deployment` exits `1` when a check fails. A build in
 which bonded mode is not enabled refuses `stake`, `juror`, `pool`, `case` and `verify-deployment` before reading the
 chain.

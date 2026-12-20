@@ -117,6 +117,12 @@ proposes locally ready work. The first node validates exact claims and alone adv
 release refs. Hybrid compiles nonpush commands and evaluates first-only effect policy after its exact
 prerequisites settle. Unknown modes are refused before task effects.
 
+### `--network`
+
+Opens the release's marketplace jobs on that entry of `execution.decentralized.sonic.networks` instead of its `network`,
+for example `--network testnet`. It is refused when the project's `sonic` block is flat or absent and when the name is
+not an entry. See [Choose the Sonic network](../configuration/mining.md#choose-the-sonic-network).
+
 ### `--return-endpoint`, `--return-listen`
 
 When remote workers participate, `--return-endpoint` names the orchestrator's advertised authenticated

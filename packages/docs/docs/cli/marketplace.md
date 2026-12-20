@@ -6,11 +6,21 @@ client's duty loop. [Running tasks on miners](../configuration/mining.md) config
 [Post bonded jobs](../marketplace/clients.md) explains the bonded actions.
 
 ```
-dispat marketplace <action> [arguments] [--reward <amount>]
+dispat marketplace <action> [arguments] [--reward <amount>] [--network <name>]
 ```
 
 The actions read the project's `execution.decentralized` settings and sign with its `sonic.signerEnv`. Write amounts
 with their unit, for example `'10 S'`.
+
+## Choose the network
+
+`--network <name>` uses that entry of `execution.decentralized.sonic.networks` instead of its `network`, for every
+action: `dispat marketplace balance --network testnet` reads the testnet wallet with the testnet entry's endpoint and
+key. The command logs `Sonic network` with the name, `chainId` and `marketplace` it uses, and warns
+`--network overrides the configured sonic.network` when the flag replaced the configured one. With a flat or absent
+`sonic` block the flag is refused with `--network "testnet": no named networks are configured in
+execution.decentralized.sonic`, `estimate` outside a repository included; a name no entry has is refused with the
+configured names. See [Choose the Sonic network](../configuration/mining.md#choose-the-sonic-network).
 
 ## Quote, inspect and fund
 
@@ -78,6 +88,6 @@ need the duty warns, for each job, until when.
 ## Exit status
 
 The command exits `0` when the action succeeded, and `1` with the reason when it was refused, the arguments were
-malformed, or the project has no `sonic` or `rewards` settings. `verify-deployment` exits `1` when a check fails. A
+malformed, the project has no `sonic` or `rewards` settings, or `--network` names no configured network. `verify-deployment` exits `1` when a check fails. A
 build in which bonded mode is not enabled refuses `stake`, `pool`, `case`, `duty` and `verify-deployment` before
 reading the chain.

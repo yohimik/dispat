@@ -248,6 +248,12 @@ derive and verify the pinned plan and graph before choosing ready work. Hybrid c
 reserves effect decisions for the first node after exact prerequisites settle. Unknown values are refused before task
 effects. See [Running on worker nodes](#running-on-worker-nodes).
 
+### `--network`
+
+Opens the run's marketplace jobs on that entry of `execution.decentralized.sonic.networks` instead of its `network`,
+for example `--network testnet`. It is refused when the project's `sonic` block is flat or absent and when the name is
+not an entry. See [Choose the Sonic network](../configuration/mining.md#choose-the-sonic-network).
+
 ### `--return-endpoint`, `--return-listen`
 
 When remote workers participate, `--return-endpoint` names the first node's advertised authenticated HTTPS

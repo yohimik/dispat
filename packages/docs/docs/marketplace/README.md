@@ -69,3 +69,49 @@ Read next:
 - [How a bonded job runs](./bonded-jobs.md): every step, deadline and outcome.
 - [Post bonded jobs](./clients.md), [mine bonded jobs](./miners.md) and [serve on a jury](./jurors.md).
 - [Risks and assumptions](./risks.md) and the [parameter reference](./parameters.md).
+
+## Try a job on a testnet
+
+Run one job on Sonic's testnet with the configuration you use on mainnet, and nothing on mainnet is touched.
+
+1. Name both networks in the project's `execution.decentralized.sonic` and in the miner's `miner.sonic`, keeping
+   `network: mainnet` so that every command without the flag stays on mainnet. Give the testnet its own endpoint and
+   key variables:
+
+   ```yaml
+   sonic:
+     network: mainnet
+     networks:
+       mainnet:
+         chainId: 146
+         rpcEnv: SONIC_RPC
+         signerEnv: PROJECT_SONIC_KEY
+         marketplace: "<mainnet marketplace address>"
+       testnet:
+         chainId: 14601
+         rpcEnv: SONIC_TESTNET_RPC
+         signerEnv: PROJECT_SONIC_TESTNET_KEY
+         marketplace: "<testnet marketplace address>"
+   ```
+
+   The miner writes the same entries with its own key variables, and no `miner.signerEnv`.
+2. Create a testnet wallet for the project and one for the miner, fund them with test S from Sonic's testnet faucet,
+   and export the keys and the endpoint, for example `SONIC_TESTNET_RPC=https://rpc.testnet.soniclabs.com`. Check the
+   project wallet with `dispat marketplace balance --network testnet`.
+3. On the miner, serve the testnet:
+
+   ```sh
+   dispat miner --network testnet
+   ```
+
+4. In the project, run the task on the testnet:
+
+   ```sh
+   dispat run verify --network testnet
+   ```
+
+Both commands log `Sonic network` with `"network":"testnet"` and `"chainId":14601`, and warn
+`--network overrides the configured sonic.network`. The job is opened, paid and scored on the testnet with the testnet
+keys. Mainnet's endpoint and keys are not read, and the Sonic journal keeps the testnet's records under chain 14601.
+For bonded jobs run `dispat marketplace duty --network testnet` beside the run. [Choose the Sonic
+network](../configuration/mining.md#choose-the-sonic-network) lists every rule and refusal.

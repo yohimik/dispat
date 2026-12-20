@@ -242,8 +242,8 @@ The estimate needs no project, so it also runs outside a repository. Inside one,
 three matches, each rank's stake lock and the charge that rank pays when it alone stays silent.
 
 Configure the root project's `execution.decentralized.sonic` and the miner's `miner.sonic` with the same
-`chainId`, `marketplace` contract address and `rpcEnv` variable name. Use separate local `signerEnv`
-keys. For paid jobs specify `rewards.perTask`, `maximumPerRun`, `maximumGasPerRun` and
+`chainId`, `marketplace` contract address and `rpcEnv` variable name, written flat or as
+[named networks](#choose-the-sonic-network). Use separate local `signerEnv` keys. For paid jobs specify `rewards.perTask`, `maximumPerRun`, `maximumGasPerRun` and
 `maximumCommission: "35%"` under the project's rewards. The first node reads the commission the configured
 escrow charges and refuses a marketplace above `maximumCommission`. `maximumPerRun` counts gross deposits of
 one invocation; a refunded job does not return budget to that run. The miner needs
@@ -306,6 +306,84 @@ A miner's sealed artifacts carry at most 128 KiB of console output, 8 MiB of dec
 see [Limits on a miner's sealed artifacts](./runtime.md#limits-on-a-miners-sealed-artifacts). Longer console output is cut with a
 marker, which does not change which results match. The limits are fixed: the first node must accept exactly
 what a miner sends.
+
+## Choose the Sonic network
+
+A `sonic` block, at `execution.decentralized.sonic` for the project and at `miner.sonic` for a miner, states one
+network in the flat form or several by name. The flat form is one network:
+
+```yaml
+sonic:
+  chainId: 146
+  rpcEnv: SONIC_RPC
+  signerEnv: SONIC_KEY
+  marketplace: "<marketplace address>"
+```
+
+The named form lists the networks under `networks` and names the one every command uses under `network`:
+
+```yaml
+sonic:
+  network: mainnet
+  networks:
+    mainnet:
+      chainId: 146
+      rpcEnv: SONIC_RPC
+      signerEnv: SONIC_KEY
+      marketplace: "<mainnet marketplace address>"
+    testnet:
+      chainId: 14601
+      rpcEnv: SONIC_TESTNET_RPC
+      signerEnv: SONIC_TESTNET_KEY
+      marketplace: "<testnet marketplace address>"
+```
+
+`--network <name>` on `dispat run`, `dispat release`, `dispat miner` and `dispat marketplace` uses another entry for
+that invocation. dispat has no built-in networks or chain IDs: the configuration states every value. The values above
+are examples: Sonic's mainnet has chain ID 146 and the RPC endpoint `https://rpc.soniclabs.com`, its testnet chain ID
+14601 and `https://rpc.testnet.soniclabs.com`, at the time of writing. Check them in Sonic's documentation.
+
+The selected entry alone supplies the chain ID, the marketplace, the RPC endpoint and the signer. A command on the
+testnet above reads `SONIC_TESTNET_RPC` and `SONIC_TESTNET_KEY` and nothing else, and refuses to sign anything until
+the endpoint answers for chain 14601. The names are local labels: they enter nothing that is signed, hashed or sent,
+so a named entry runs exactly as the same values written flat.
+
+Configuration loading checks every entry as it checks a flat block, and refuses:
+
+| What is written | Message |
+| --- | --- |
+| A flat key beside `networks` | `sonic: chainId, rpcEnv, signerEnv and marketplace cannot be combined with networks; state them in each networks entry` |
+| `network` without `networks` | `sonic.network "mainnet" needs sonic.networks to name it` |
+| `networks` without `network` | `sonic.networks needs sonic.network to name the entry used without --network` |
+| A name outside lowercase letters, digits and hyphens | `sonic.networks name "Main" must be lowercase letters, digits and hyphens` |
+| A `network` that names no entry | `sonic.network "testnet" is not an entry of sonic.networks (configured: mainnet)` |
+| Two entries with one `chainId` and `marketplace` | `sonic.networks "a" and "b" name the same chainId and marketplace` |
+| An invalid entry | the flat block's message after `sonic.networks["testnet"]: ` |
+| `miner.signerEnv` beside a miner's `networks` | `miner: signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry so a key signs on one network only` |
+
+`--network` applies to every named `sonic` block of the file, so a file whose project and miner blocks both name
+networks needs the entry in both. It is refused where it cannot select anything:
+
+| Invocation | Message |
+| --- | --- |
+| A name no entry has | `--network "devnet" is not an entry of miner.sonic.networks (configured: mainnet, testnet)` |
+| The command's block is flat or absent | `--network "testnet": no named networks are configured in miner.sonic` |
+| An empty name | `--network needs the name of a sonic.networks entry` |
+
+`dispat miner` reads `miner.sonic`; `dispat marketplace`, `dispat run` and `dispat release` read
+`execution.decentralized.sonic`, so a project without the marketplace refuses the flag too. Other commands refuse it
+as a flag they do not take.
+
+Each `dispat miner` and `dispat marketplace` command, and a run or release that can open marketplace jobs, logs once
+at info `Sonic network` with the block, the network's name, `chainId` and `marketplace`. When `--network` replaces the
+configured network it warns `--network overrides the configured sonic.network`. Neither the RPC endpoint nor the
+signer is logged.
+
+The Sonic journal keeps each chain's records apart by chain ID. A signer's records on one chain belong to one
+marketplace: while they describe a job, another marketplace on the same chain with the same signer is refused with
+`the Sonic journal of signer <wallet> on chain <id> holds jobs of marketplace <address>, and this command uses
+marketplace <address>: finish them with that marketplace or sign with another key`. Use a separate signer for a second
+deployment on one chain.
 
 ## Inspect failures
 
