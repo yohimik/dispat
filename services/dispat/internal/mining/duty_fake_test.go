@@ -89,6 +89,7 @@ func TestAMinerDutyDrawsACaseAThirdWalletOpenedOnItsJob(t *testing.T) {
 	restarted := newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.Nop())
 	restarted.sweep(t.Context())
 	require.Equal(t, 1, countSent(f.node, "jury.draw", miner))
+	require.Equal(t, 1, countSent(f.node, "market.announceInputs", miner), "a restarted miner does not pay for the announcement again")
 	current, _ := f.node.Case(id)
 	require.Equal(t, sonictest.PhaseClaiming, current.Phase)
 }

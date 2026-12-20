@@ -137,15 +137,15 @@ type duty struct {
 	isJuror bool
 	// identityKeyEnv names the miner's Git signing key, used to deliver held results.
 	identityKeyEnv string
-	// cases are the juries this juror sits on; announced are the disputed jobs whose inputs it announced.
-	cases, announced map[[32]byte]bool
+	// cases are the juries this juror sits on.
+	cases map[[32]byte]bool
 	// revealed and claimed hold round + 1 once that round's vote was revealed or its tickets claimed.
 	revealed, claimed map[[32]byte]uint8
 	appealed          map[[32]byte]bool
 }
 
 func newDuty(market *marketplace, limits minerCapacity, cfg *models.MinerConfig, log zerolog.Logger) *duty {
-	return &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{}, announced: map[[32]byte]bool{},
+	return &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{},
 		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}}
 }
 
@@ -203,6 +203,7 @@ func (d *duty) sweep(ctx context.Context) {
 			if err := d.market.ForgetBonded(id); err != nil {
 				log.Warn().Err(err).Msg("bonded job record not removed")
 			}
+			delete(d.appealed, common.HexToHash(id))
 			continue
 		}
 		if err != nil {
@@ -213,15 +214,23 @@ func (d *duty) sweep(ctx context.Context) {
 		if job.Status == jobStatusDisputed && record.Delivery != nil {
 			d.appealConviction(ctx, hash, job, record.Delivery.Hash, log)
 		}
-		if job.Status == jobStatusDisputed && !d.announced[hash] {
-			if err := d.market.AnnounceInputs(ctx, id, record.Location); err != nil {
-				log.Warn().Err(err).Msg("bonded job inputs not announced to its jury")
-			} else {
-				d.announced[hash] = true
-				log.Info().Msg("announced a disputed bonded job's inputs to its jury")
-			}
+		if job.Status == jobStatusDisputed && !record.Announced {
+			d.announce(ctx, id, record, log)
 		}
 		d.advance(ctx, id, log)
+	}
+}
+
+// announce publishes a disputed job's inputs to its jury once and journals that it did.
+func (d *duty) announce(ctx context.Context, id string, record bondedRecord, log zerolog.Logger) {
+	if err := d.market.AnnounceInputs(ctx, id, record.Location); err != nil {
+		log.Warn().Err(err).Msg("bonded job inputs not announced to its jury")
+		return
+	}
+	log.Info().Msg("announced a disputed bonded job's inputs to its jury")
+	record.Announced = true
+	if err := d.market.RememberBonded(id, record); err != nil {
+		log.Warn().Err(err).Msg("announcement of a bonded job's inputs not journaled")
 	}
 }
 
@@ -369,6 +378,7 @@ func (d *duty) serveJury(ctx context.Context) error {
 		if done {
 			delete(d.cases, id)
 			delete(d.revealed, id)
+			delete(d.claimed, id)
 			if err := client.ForgetVote(id); err != nil {
 				return err
 			}

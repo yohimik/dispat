@@ -178,6 +178,9 @@ type bondedRecord struct {
 	Location   string
 	Delivery   *bondedDelivery `json:",omitempty"`
 	Challenged *[32]byte       `json:",omitempty"`
+	// Announced marks a disputed job whose inputs this node announced to its jury, so a restart does not pay for
+	// the announcement again.
+	Announced bool `json:",omitempty"`
 }
 
 type bondedDelivery struct {
