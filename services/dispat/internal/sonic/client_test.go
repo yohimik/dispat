@@ -223,7 +223,7 @@ func (n *sonicNode) call(input string) string {
 	case "bondBefore":
 		value = big.NewInt(3000)
 	case "getSeats":
-		value = []bindings.DispatJurySeat{{Juror: marketAddress}, {Juror: marketAddress}}
+		value = []bindings.DispatJurySeat{{Juror: marketAddress, Locked: big.NewInt(1100)}, {Juror: marketAddress, Locked: big.NewInt(1100)}}
 	default:
 		n.t.Errorf("unexpected contract method %s", method.Name)
 		return ""

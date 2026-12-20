@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 pragma solidity 0.8.28;
 
+/// @dev The part of DispatJury the vault reads: the juror bond open bonded jobs reserved.
+interface JuryReservations {
+    function reserved() external view returns (uint256);
+}
+
 /// @notice Miners' and jurors' native-S stake for the bonded open market. Only the marketplace that created this
 /// vault and the jury it attached (pinned by code hash) lock, slash and pay; nobody else moves another account's
 /// stake. Slashed stake goes to a per-job pot that pays jurors and bounties; what the pot keeps after a verdict is
@@ -23,7 +28,7 @@ contract DispatStake {
     uint256 public constant MINIMUM_JUROR_BOND = 1.1 ether;
     /// @notice keccak256 of DispatJury's runtime code; a test keeps it equal to the compiled jury. setJury accepts
     /// no other contract, so a marketplace cannot hand the vault to a jury of its deployer's choosing.
-    bytes32 public constant JURY_CODE_HASH = 0x1399c4859e8be1f1f82adbd44732c290a550b0bfc127d0ed8324658125f0f41b;
+    bytes32 public constant JURY_CODE_HASH = 0x6f7e03dace2f95ecd6bf476f7cfb17c3317942626b57115bf61ecef829bcda7f;
     address private constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
 
     struct Checkpoint {
@@ -151,11 +156,17 @@ contract DispatStake {
         setBond(msg.sender, bond);
     }
 
-    /// @notice Frees the account's lowered bond once its release time passed, except what seats still lock.
+    /// @notice Frees the account's lowered bond once its release time passed, except what seats still lock and what
+    /// the pool needs to keep its lockable bond above the jury's reservations. A job created while this bond
+    /// counted can no longer seat it by then; a reservation still held past that is a job nobody ended, and the
+    /// permissionless call that ends it releases the reservation.
     function releaseJurorBond() external {
         if (block.timestamp < releaseAt[msg.sender]) revert NotReady();
         uint256 unlocked = jurorBond[msg.sender] + releasingBond[msg.sender] - seatLocked[msg.sender];
         uint256 amount = releasingBond[msg.sender] < unlocked ? releasingBond[msg.sender] : unlocked;
+        uint256 reserved = jury == address(0) ? 0 : JuryReservations(jury).reserved();
+        uint256 spare = totalBonded + totalReleasing > reserved ? totalBonded + totalReleasing - reserved : 0;
+        if (spare < amount) amount = spare;
         if (amount == 0) revert InvalidAmount();
         releasingBond[msg.sender] -= amount;
         totalReleasing -= amount;
@@ -205,11 +216,13 @@ contract DispatStake {
         return low == 0 ? 0 : changes[low - 1].bond;
     }
 
-    function lockSeat(address account, uint256 amount) external onlyJury {
-        if (amount == 0 || jurorBond[account] + releasingBond[account] - seatLocked[account] < amount) {
-            revert InvalidAmount();
-        }
-        seatLocked[account] += amount;
+    /// @notice Locks `amount` of the account's bond and lowered bond not yet locked by other seats, or all of it when
+    /// less is free but at least `minimum`; returns what it locked.
+    function lockSeat(address account, uint256 amount, uint256 minimum) external onlyJury returns (uint256 taken) {
+        uint256 unlocked = jurorBond[account] + releasingBond[account] - seatLocked[account];
+        taken = unlocked < amount ? unlocked : amount;
+        if (taken == 0 || taken < minimum) revert InvalidAmount();
+        seatLocked[account] += taken;
     }
 
     function unlockSeat(address account, uint256 amount) external onlyJury {

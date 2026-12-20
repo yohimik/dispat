@@ -234,7 +234,7 @@ func (n *Node) prepareClaimSeat(c call, id common.Hash, current *juryCase, r *ju
 			r.seats = r.seats[:len(r.seats)-1]
 		}
 		locked.Add(locked, lock)
-		n.insertSeat(r, bindings.DispatJurySeat{Juror: c.from, Key: key})
+		n.insertSeat(r, bindings.DispatJurySeat{Juror: c.from, Locked: new(big.Int).Set(lock), Key: key})
 		n.emit(JuryAddress, "SeatClaimed", [32]byte(id), current.Round, c.from, ticket)
 	}, nil
 }

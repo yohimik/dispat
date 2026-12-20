@@ -778,10 +778,10 @@ contract BondedTest {
         market.openJob{value: 32}(dust);
     }
 
-    /// Verifier trace e3 P4: an appellant that turned a conviction into a neutral verdict lost its bond. Under R3 a
-    /// challenge has no neutral outcome: an appeal jury without a majority for another digest upholds the paid
-    /// digest, the appellant is repaid first and the quorum is paid.
-    function testTraceP4AnAppealWithoutAMajorityUpholdsAndRepaysTheAppellant() public {
+    /// Verifier trace e3 P4, under the R5 ruling: an appeal changes a ruling only by a strict majority for a digest.
+    /// An appeal jury split 5 / 5 / 1 leaves the first-round conviction in force; the appellant's bond is not
+    /// repaid but pays the appeal's digest voters, and the convicted quorum loses its locks.
+    function testTraceP4AnAppealWithoutAMajorityLeavesTheConvictionAndPaysItsSeats() public {
         bytes32 id = market.openJob{value: REWARD}(spec);
         commitAndReveal(id, TRUE_DIGEST, TRUE_DIGEST);
         market.accept(id, TRUE_DIGEST);
@@ -796,9 +796,9 @@ contract BondedTest {
         vote(id, 1, split);
         vm.prank(OUTSIDER);
         market.resolve(id);
-        require(market.getJob(id).status == Market.Status.Accepted, "upheld: the quorum is paid");
-        require(stake.credits(FIRST) >= 11 * fee, "the appellant is repaid in full");
-        require(escrow.credits(FIRST) == 3.575 ether, "rank share paid");
+        require(market.getJob(id).status == Market.Status.Cancelled, "the first ruling stands: convicted");
+        require(stake.credits(FIRST) == 0 && escrow.credits(FIRST) == 0, "the appeal bond is lost, nothing is paid");
+        require(stake.free(FIRST) == 100 ether - 9 * 3.575 ether, "the convicted quorum loses its lock");
         assertConserved();
     }
 
@@ -1211,6 +1211,8 @@ contract BondedInvariantTest {
         require(address(stake).balance == stake.totalStaked() + stake.totalCredits() + stake.totalPots(), "stake vault");
         require(address(escrow).balance == escrow.totalEscrowed() + escrow.totalCredits(), "escrow vault");
         require(stake.totalPots() == 0, "no pot outlives its resolution");
+        // Every handler call runs its jobs to their end: no reservation outlives them (R5-1(a)).
+        require(market.jury().reserved() == 0, "no bonded job is open: nothing is reserved");
         require(
             address(stake).balance + address(escrow).balance + stake.totalBurned() + actions.ghostOut()
                 == actions.ghostIn(),

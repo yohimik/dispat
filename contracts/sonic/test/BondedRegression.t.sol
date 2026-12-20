@@ -259,9 +259,14 @@ contract BondedRegressionTest is BondedBase {
         vm.expectRevert(DispatJury.ShallowPool.selector);
         openBonded(REWARD, 2, 9);
         uint256 fee = 0.5 ether;
-        jury.admit(OUTSIDER, fee);
+        vm.expectRevert(DispatJury.Unauthorized.selector);
+        jury.admit(keccak256("probe"), OUTSIDER, fee, uint64(vm.getBlockNumber()));
+        vm.prank(address(market));
         vm.expectRevert(DispatJury.ShallowPool.selector);
-        jury.admit(OUTSIDER, fee + 1);
+        jury.admit(keccak256("probe"), OUTSIDER, fee + 1, uint64(vm.getBlockNumber()));
+        vm.prank(address(market));
+        jury.admit(keccak256("probe"), OUTSIDER, fee, uint64(vm.getBlockNumber()));
+        require(jury.reserved() == 16 * 5.5 ether, "the whole pool is reserved for the probe");
     }
 
     /// R4-2(a): a cut bond is released only after JUROR_RELEASE_SECONDS, and a rise takes it back first.
@@ -288,30 +293,34 @@ contract BondedRegressionTest is BondedBase {
         require(stake.totalReleasing() == 0 && stake.totalBonded() == IDLE_RESERVE_BOND + 23 * 10 ether + 7 ether);
     }
 
-    /// m5: on a silenced job only a committer that stayed silent may challenge; a confirmed miner that never
-    /// committed may not. m10: inputs can be announced while the job is silenced. m11: the silencing is an event.
+    /// m5, n2, e4 m4: a silence needs every slot committed, and on a silenced job only a committer the silence
+    /// charged may challenge: not a miner that reported a failure and was excused (its evidence hash sits where a
+    /// commitment would). m10: inputs can be announced while the job is silenced. m11: the silencing is an event.
     function testm5m10m11OnlyASilentCommitterChallengesASilencedJob() public {
         bytes32 id = market.openJob{value: REWARD}(bondedSpec(REWARD, 3, 9, 600, 1 days, 1 hours));
+        address failed = address(0xFA11);
+        fundStake(failed, 200 ether);
         admit(id, MINER_A);
         admit(id, MINER_B);
+        admit(id, failed);
+        vm.prank(failed);
+        market.reportFailure(id, keccak256("evidence"));
+        market.excuseFailure(id, failed);
         admit(id, MINER_C);
         commit(id, MINER_A, TRUE_DIGEST);
         commit(id, MINER_B, TRUE_DIGEST);
-        uint64 expiresAt = market.getJob(id).spec.expiresAt;
-        vm.warp(time() + 600);
-        market.timeoutAssignment(id, MINER_C);
-        vm.warp(expiresAt - 11 minutes);
+        commit(id, MINER_C, TRUE_DIGEST);
         reveal(id, MINER_A, TRUE_DIGEST);
-        vm.warp(expiresAt - 1 minutes);
+        vm.warp(time() + 10 minutes);
         vm.expectEmit();
         emit JobSilenced(id, TRUE_DIGEST, uint64(time()) + 1 hours);
         market.timeoutAssignment(id, MINER_B);
-        require(market.getJob(id).status == Market.Status.Silenced, "silenced");
+        require(market.getJob(id).status == Market.Status.Silenced, "silenced once every slot committed");
         vm.prank(MINER_A);
         market.announceInputs(id, "https://example.org/offer");
         uint256 bond = 5 * market.jurorFee(id);
-        vm.deal(MINER_C, bond);
-        vm.prank(MINER_C);
+        vm.deal(failed, bond);
+        vm.prank(failed);
         vm.expectRevert(Market.Unauthorized.selector);
         market.challenge{value: bond}(id);
         vm.deal(MINER_B, bond);

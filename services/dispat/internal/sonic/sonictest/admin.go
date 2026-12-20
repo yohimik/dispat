@@ -149,7 +149,7 @@ func (n *Node) Seat(id common.Hash, juror common.Address, key common.Hash) {
 	current := n.cases[id]
 	r := current.rounds[current.Round]
 	amount(n.vault.seatLocked, juror).Add(amount(n.vault.seatLocked, juror), current.seatLock())
-	n.insertSeat(r, bindings.DispatJurySeat{Juror: juror, Key: key})
+	n.insertSeat(r, bindings.DispatJurySeat{Juror: juror, Locked: current.seatLock(), Key: key})
 }
 
 // adminService exposes the same controls as the fake_ RPC namespace to a test in another process.

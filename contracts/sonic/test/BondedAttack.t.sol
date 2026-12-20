@@ -227,27 +227,36 @@ contract BondedAttackTest is BondedBase {
         market.openJob{value: 100 ether}(bondedSpec(100 ether, 2, 9, 600, 1 days, 1 hours));
     }
 
-    /// M1, fixed: eight jurors with one seat each no longer admit a job at all; sixteen admit it and, with a first
-    /// case seated and voting, still seat a second case.
+    /// M1, the original attack with the original pool: eight one-seat jurors admit no job; sixteen admit exactly one
+    /// (R5-1(a): it reserves all sixteen seat locks), so a second job whose garbage the first case's jurors could
+    /// not judge is refused at creation. Once the first job is resolved its reservation is free again, and the
+    /// second job is admitted, challenged, seated and convicted.
     function testM1_JurorsServingOnOneCaseLeaveEnoughForTheNext() public {
         dropIdleReserve();
-        addHonestJurors(8, 8 ether);
+        addHonestJurors(8, 5.5 ether);
         vm.expectRevert(DispatJury.ShallowPool.selector);
         openBonded(REWARD, 2, 9);
         addHonestJurors(8, 5.5 ether);
         bytes32 first = openBonded(REWARD, 2, 9);
+        require(jury.reserved() == 16 * 5.5 ether, "the first job reserves the whole pool");
+        vm.expectRevert(DispatJury.ShallowPool.selector);
+        market.openJob{value: REWARD}(bondedSpec(REWARD, 2, 9, 600, 1 days, 3 hours));
         pair(first, TRUE_DIGEST, TRUE_DIGEST);
         market.accept(first, TRUE_DIGEST);
+        challenge(first);
+        require(seat(first, 0, SEED).length == 5, "the first jury is seated and voting");
+        voteAndRule(first, 0, uniform(5, TRUE_DIGEST));
+        closeAndResolve(first);
+        require(jury.reserved() == 0, "released at resolve");
+        uint256 paid = escrow.credits(MINER_A);
         bytes32 second = market.openJob{value: REWARD}(bondedSpec(REWARD, 2, 9, 600, 1 days, 3 hours));
         pair(second, GARBAGE, GARBAGE);
         market.accept(second, GARBAGE);
-        challenge(first);
-        require(seat(first, 0, SEED).length == 5, "the first jury is seated and voting");
         uint256 bond = challenge(second);
-        require(seat(second, 0, keccak256("other")).length == 5, "the second jury is seated too");
+        require(seat(second, 0, keccak256("other")).length == 5, "the second jury is seated");
         voteAndRule(second, 0, uniform(5, TRUE_DIGEST));
         closeAndResolve(second);
-        require(stake.credits(CHALLENGER) == 2 * bond && escrow.credits(MINER_A) == 0, "the garbage is convicted");
+        require(stake.credits(CHALLENGER) == 2 * bond && escrow.credits(MINER_A) == paid, "the garbage is convicted");
     }
 
     /// M2 / R4-3, fixed. Two seats for the paid garbage, two for the true digest and one absentee still uphold the
@@ -288,16 +297,37 @@ contract BondedAttackTest is BondedBase {
         vm.prank(APPELLANT);
         jury.appeal{value: appealBond}(id);
         drawSeed(id, SEED);
-        vm.prank(first[0]);
+        DispatJury.Seat[] memory sat = jury.getSeats(id, 0);
+        (uint256 ticket,) = satTicket(id, sat[0].juror, sat);
+        vm.prank(sat[0].juror);
         vm.expectRevert(DispatJury.Unauthorized.selector);
-        jury.claimSeat(id, 0);
+        jury.claimSeat(id, ticket);
         claimAll(id, 1);
         closeClaims(id, 1);
-        address[] memory second = seatedJurors(id, 1);
-        require(second.length == 11, "the appeal is seated");
-        for (uint256 i; i < second.length; ++i) {
-            for (uint256 j; j < first.length; ++j) {
-                require(second[i] != first[j], "no first-round juror on the appeal");
+        DispatJury.Seat[] memory appeal = jury.getSeats(id, 1);
+        require(appeal.length == 11, "the appeal is seated");
+        // e4 M1: only the tickets that sat are barred, so a first-round wallet's other tickets may sit.
+        for (uint256 i; i < appeal.length; ++i) {
+            uint256 t;
+            while (jury.ticketKey(id, 1, appeal[i].juror, t) != appeal[i].key) ++t;
+            bytes32 key = jury.ticketKey(id, 0, appeal[i].juror, t);
+            for (uint256 j; j < sat.length; ++j) {
+                require(sat[j].key != key, "no first-round ticket on the appeal");
+            }
+        }
+        first;
+    }
+
+    /// The ticket of `juror` that sat in the first round.
+    function satTicket(bytes32 id, address juror, DispatJury.Seat[] memory sat)
+        private
+        view
+        returns (uint256 ticket, bool found)
+    {
+        for (; ticket < 64; ++ticket) {
+            bytes32 key = jury.ticketKey(id, 0, juror, ticket);
+            for (uint256 j; j < sat.length; ++j) {
+                if (sat[j].key == key) return (ticket, true);
             }
         }
     }

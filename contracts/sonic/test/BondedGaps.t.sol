@@ -228,18 +228,20 @@ contract BondedGapsTest is BondedBase {
         jury.claimSeat(second, 0);
     }
 
-    /// J34, J61, L13, L14: a seated escalation with no majority is neutral: the client is refunded, each disclosing
-    /// miner pays its part of one fee per seat that revealed a digest (NO_INPUTS is none), and those seats are paid.
-    function testANeutralEscalationChargesTheDisclosersTheRevealedSeatsFees() public {
+    /// J34, J61, L13, L14, R5-1(b): a seated escalation with no majority is neutral: the client is refunded, each
+    /// disclosing miner pays its part of one fee per SEATED seat, the seats that revealed a digest are paid and the
+    /// rest is burned; a NO_INPUTS seat gets its lock back and no fee.
+    function testANeutralEscalationChargesTheDisclosersEverySeatedSeatsFee() public {
         bytes32 id = openBonded(REWARD, 2, 9);
         pair(id, TRUE_DIGEST, GARBAGE);
         market.escalate(id);
         address[] memory seated = seat(id, 0, SEED);
         voteAndRule(id, 0, votes5(TRUE_DIGEST, TRUE_DIGEST, GARBAGE, GARBAGE, jury.NO_INPUTS()));
         closeAndResolve(id);
-        require(jury.revealedSeats(id, 0) == 4, "four seats revealed a digest");
-        require(stake.free(MINER_A) == 200 ether - 2 * FEE, "half of four fees");
-        require(stake.free(MINER_B) == 200 ether - 2 * FEE, "half of four fees");
+        require(jury.revealedSeats(id, 0) == 4 && jury.seatedCount(id, 0) == 5, "four of five seats revealed");
+        require(stake.free(MINER_A) == 200 ether - 5 * FEE / 2, "half of five fees");
+        require(stake.free(MINER_B) == 200 ether - 5 * FEE / 2, "half of five fees");
+        require(stake.totalBurned() == FEE, "the NO_INPUTS seat's fee is burned");
         require(stake.credits(seated[0]) == FEE && stake.credits(seated[2]) == FEE, "digest seats paid");
         require(stake.credits(seated[4]) == 0 && stake.jurorBond(seated[4]) == 10 ether, "NO_INPUTS: lock only");
         require(market.getJob(id).status == Market.Status.Cancelled && clientRefund(id) == REWARD, "neutral");
@@ -363,11 +365,12 @@ contract BondedGapsTest is BondedBase {
         require(!success && escrow.credits(TREASURY) == 0, "refused");
     }
 
-    /// Design note gap (b): the creation gate counts bond by seat lock, not by wallet. One wallet holding sixteen
-    /// seats passes it, takes every first-round seat, convicts an honest quorum, and nobody can seat the appeal:
-    /// first-round jurors may not sit on it. The first ruling stands and the appeal bond is repaid; the honest
-    /// miners lose their locks, the client is refunded, the challenger earns the bounty and the wallet five fees.
-    function testOneWalletHoldingTheWholePoolDecidesAndTheAppealCannotBeSeated() public {
+    /// Design note gap (b), L2 after R5 (e4 M1): the gate counts bond by seat lock, not by wallet. One wallet holding
+    /// sixteen seats passes it, takes every first-round seat and convicts an honest quorum. Only the tickets that sat
+    /// are barred from the appeal: the wallet's other eleven seat the appeal alone and confirm the ruling. The
+    /// appeal bond is lost; the honest miners lose their locks, the client is refunded, the challenger earns the
+    /// bounty and the wallet sixteen fees.
+    function testOneWalletHoldingTheWholePoolDecidesBothRounds() public {
         onlyBond(WHALE, 16 * LOCK);
         bytes32 id = quorum(TRUE_DIGEST);
         uint256 bond = challenge(id);
@@ -378,20 +381,25 @@ contract BondedGapsTest is BondedBase {
         }
         closeClaims(id, 0);
         voteAndRule(id, 0, uniform(5, GARBAGE));
-        uint256 appealBond = appealBy(id, MINER_A);
+        appealBy(id, MINER_A);
         drawSeed(id, keccak256("appeal seed"));
         vm.prank(WHALE);
         vm.expectRevert(DispatJury.Unauthorized.selector);
-        jury.claimSeat(id, 5);
+        jury.claimSeat(id, 0);
+        for (uint256 t = 5; t < 16; ++t) {
+            vm.prank(WHALE);
+            jury.claimSeat(id, t);
+        }
         closeClaims(id, 1);
-        require(jury.getRound(id, 1).isUnseated, "nobody else can sit on the appeal");
+        require(jury.getSeats(id, 1).length == 11, "the wallet's other tickets seat the appeal");
+        voteAndRule(id, 1, uniform(11, GARBAGE));
         market.resolve(id);
         require(market.getJob(id).status == Market.Status.Cancelled, "the honest quorum is convicted");
         require(clientRefund(id) == REWARD, "the client keeps the artifacts and its money");
         require(stake.free(MINER_A) == 200 ether - 9 * 3.575 ether, "the first miner's lock");
         require(stake.free(MINER_B) == 200 ether - 9 * 2.925 ether, "the second miner's lock");
-        require(stake.credits(MINER_A) == appealBond, "the appeal bond is repaid");
-        require(stake.credits(CHALLENGER) == 2 * bond && stake.credits(WHALE) == 5 * FEE, "bounty and fees");
+        require(stake.credits(MINER_A) == 0, "the appeal bond is lost");
+        require(stake.credits(CHALLENGER) == 2 * bond && stake.credits(WHALE) == 16 * FEE, "bounty and fees");
         assertVaults();
     }
 }

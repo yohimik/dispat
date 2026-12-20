@@ -112,8 +112,9 @@ contract DispatMarketplace is DispatVerification {
     event JobResolved(bytes32 indexed jobId, bool hasMajority, bytes32 verdict);
     event InputsAnnounced(bytes32 indexed jobId, address indexed announcer, string location);
 
-    /// @dev The jury is deployed first and attaches to the first marketplace that names it; a marketplace whose
-    /// jury is already attached fails to deploy, so a deployed pair always points at each other.
+    /// @dev The jury is deployed first; only a marketplace deployed in a transaction of the jury's own deployer can
+    /// attach it, once, and the vault accepts only a jury with the pinned code. A marketplace whose jury is already
+    /// attached fails to deploy, so a deployed pair always points at each other.
     constructor(address treasury, DispatJury juryContract) {
         escrow = new DispatEscrow(treasury);
         reputation = new DispatReputation();
@@ -159,11 +160,26 @@ contract DispatMarketplace is DispatVerification {
         lastAttempt[partition] = jobId;
         createdBlock[jobId] = uint64(block.number);
         jobs[jobId] = Job(spec, msg.sender, groupId, Status.Open, EMPTY_HASH);
-        // A bonded job needs a juror pool that can seat both of its rounds (DispatJury.admit).
-        if (spec.bonded) jury.admit(msg.sender, jurorFee(jobId));
         escrow.open{value: deposit}(jobId, groupId, spec.reward, msg.sender);
-        if (deposit == spec.reward) recordFunding(jobId);
+        if (deposit == spec.reward) {
+            recordFunding(jobId);
+            reserve(jobId);
+        }
         emit JobOpened(jobId, msg.sender, groupId);
+    }
+
+    /// @notice The escrow reports that sponsors completed a job's funding.
+    function funded(bytes32 jobId) external {
+        if (msg.sender != address(escrow)) revert Unauthorized();
+        requireOpen(jobId);
+        reserve(jobId);
+    }
+
+    /// @dev A bonded job reserves juror bond for both of its rounds from the moment it is fully funded until it ends
+    /// or its funding is withdrawn (DispatJury.admit): an unfunded job holds no reservation and admits no miner.
+    function reserve(bytes32 jobId) private {
+        Job storage job = jobs[jobId];
+        if (job.spec.bonded) jury.admit(jobId, job.client, jurorFee(jobId), createdBlock[jobId]);
     }
 
     function validateSpec(MarketTypes.JobSpec calldata spec) private view {
@@ -437,7 +453,7 @@ contract DispatMarketplace is DispatVerification {
     }
 
     /// @notice Anyone except the job's miners challenges a bonded payout inside its window, bonding the first
-    /// jury's fees; on a silenced job a committer that stayed silent may too. One challenge per job: every later
+    /// jury's fees; on a silenced job a committer the silence charged may too. One challenge per job: every later
     /// step of the case is open to anyone. The bond comes back with a bounty of the bond when the jury convicts
     /// (see DispatBondedSettlement.resolve for every other outcome).
     function challenge(bytes32 jobId) external payable {
@@ -447,11 +463,12 @@ contract DispatMarketplace is DispatVerification {
             job.status != Status.Challengeable && !isSilenced
                 || block.timestamp >= disclosedAt[jobId] + job.spec.challengeWindow
         ) revert NotReady();
-        // A committer that stayed silent may challenge the disclosers it pays; no other miner of the job may.
+        // A committer the silence charged may challenge the disclosers it pays (the silence cleared its deadline); no
+        // other miner of the job may.
         Assignment storage assignment = rounds[jobId].assignments[msg.sender];
         if (
             assignment.phase != Phase.Missing
-                && !(isSilenced && assignment.phase == Phase.TimedOut && assignment.commitment != EMPTY_HASH)
+                && !(isSilenced && assignment.phase == Phase.TimedOut && assignment.deadline == 0)
         ) revert Unauthorized();
         if (msg.value != JURY_SIZE * jurorFee(jobId)) revert Unfunded();
         challengers[jobId] = msg.sender;
@@ -504,6 +521,7 @@ contract DispatMarketplace is DispatVerification {
             job.status != Status.Challengeable && !isSilenced
                 || block.timestamp < disclosedAt[jobId] + job.spec.challengeWindow
         ) revert NotReady();
+        jury.release(jobId);
         if (isSilenced) return endHeld(jobId, job, true);
         address[] memory ranked = matching(rounds[jobId], job.result);
         for (uint256 i; i < ranked.length; ++i) {
@@ -570,6 +588,7 @@ contract DispatMarketplace is DispatVerification {
         if (job.client != msg.sender) revert Unauthorized();
         if (rounds[jobId].active.length != 0) revert NotReady();
         job.status = Status.Cancelled;
+        if (job.spec.bonded) jury.release(jobId);
         escrow.cancel(jobId);
         reputation.cancelled(jobId, job.client);
         emit JobCancelled(jobId);
@@ -589,6 +608,7 @@ contract DispatMarketplace is DispatVerification {
             for (uint256 i; i < round.commitmentOrder.length; ++i) {
                 releaseLock(jobId, round.commitmentOrder[i]);
             }
+            jury.release(jobId);
         }
         if (digest != EMPTY_HASH) return pay(jobId, job, digest, matching(round, digest));
         job.status = Status.Expired;
@@ -642,9 +662,10 @@ contract DispatMarketplace is DispatVerification {
 
     /// @notice A sponsor, the client included, takes its deposit back while no miner holds a confirmed slot.
     function withdrawFunding(bytes32 jobId) external {
-        requireOpen(jobId);
+        Job storage job = requireOpen(jobId);
         if (rounds[jobId].active.length != 0) revert NotReady();
         escrow.release(jobId, msg.sender);
+        if (job.spec.bonded && !escrow.isFunded(jobId)) jury.release(jobId);
     }
 
     /// @dev Financial expiry is independent from the off-chain process and its physical capacity lease.

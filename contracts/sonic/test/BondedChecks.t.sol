@@ -92,7 +92,7 @@ contract BondedChecksTest is BondedBase {
             // Seat functions belong to the jury alone: not even the marketplace may call them.
             vm.startPrank(callers[i]);
             vm.expectRevert(DispatStake.Unauthorized.selector);
-            stake.lockSeat(victim, 1 ether);
+            stake.lockSeat(victim, 1 ether, 0);
             vm.expectRevert(DispatStake.Unauthorized.selector);
             stake.unlockSeat(victim, 0);
             vm.expectRevert(DispatStake.Unauthorized.selector);
@@ -694,7 +694,8 @@ contract BondedChecksTest is BondedBase {
         stake.releaseJurorBond();
         require(stake.lockableBond(seated[0]) == stake.seatLocked(seated[0]), "the seat keeps its lock");
         dropIdleReserve();
-        addHonestJurors(16, 5.5 ether);
+        // The first job still reserves sixteen seat locks: the second needs sixteen more (R5-1(a)).
+        addHonestJurors(32, 5.5 ether);
         bytes32 other = openBonded(REWARD, 2, 9);
         admit(other, MINER_C);
         commit(other, MINER_C, TRUE_DIGEST);

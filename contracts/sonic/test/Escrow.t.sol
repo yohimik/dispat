@@ -24,6 +24,9 @@ contract EscrowTest {
     Escrow private escrow;
     bool private reentryBlocked;
 
+    /// The escrow's marketplace hook: a funding completed (DispatMarketplace reserves a bonded job's jurors here).
+    function funded(bytes32) external {}
+
     function setUp() public {
         treasury = new Treasury(address(this));
         escrow = new Escrow(address(treasury));

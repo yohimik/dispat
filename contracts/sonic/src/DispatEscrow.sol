@@ -3,6 +3,7 @@ pragma solidity 0.8.28;
 
 interface Stakedx {
     function stake() external view returns (address);
+    function funded(bytes32 jobId) external;
 }
 
 /// @notice Holds native S for the marketplace. No transfer occurs during acceptance or cancellation.
@@ -92,6 +93,8 @@ contract DispatEscrow {
         uint256 accepted = msg.value < missing ? msg.value : missing;
         deposit(jobId, msg.sender, accepted);
         if (accepted != msg.value) credit(msg.sender, msg.value - accepted);
+        // The marketplace reserves a bonded job's juror bond when its funding completes, or refuses the funding.
+        if (accepted == missing) Stakedx(marketplace).funded(jobId);
     }
 
     function deposit(bytes32 jobId, address sponsor, uint256 amount) private {

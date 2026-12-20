@@ -23,7 +23,7 @@ contract BondedWalker is BondedBase {
     uint256 private rng;
     uint256 private ghostIn;
     uint256 private ghostOut;
-    uint256[26] private hits;
+    uint256[28] private hits;
 
     uint256 private constant OPENED = 0;
     uint256 private constant COMMITTED = 1;
@@ -51,6 +51,8 @@ contract BondedWalker is BondedBase {
     uint256 private constant ROUNDS_LAPSED = 23;
     uint256 private constant SILENT_ENDINGS = 24;
     uint256 private constant SEATS_CLAIMED = 25;
+    uint256 private constant REFUSED_RESERVED = 26;
+    uint256 private constant PARTIAL_SEATS = 27;
 
     mapping(bytes32 => Market.Status) private endedAs;
 
@@ -79,6 +81,10 @@ contract BondedWalker is BondedBase {
                 send(actors[i], address(stake), 0, abi.encodeCall(stake.setJurorBond, (12 ether + i * 1 ether)));
             }
         }
+        // Idle bond for about fifty open 10 S jobs at once (R5-1(a) reserves 88 S each), so the reservation limit is
+        // reached only now and then; walkTight takes it out of the pool.
+        send(IDLE_RESERVE, address(stake), 4000 ether, abi.encodeCall(stake.deposit, ()));
+        send(IDLE_RESERVE, address(stake), 0, abi.encodeCall(stake.setJurorBond, (IDLE_RESERVE_BOND + 4000 ether)));
         actors.push(IDLE_RESERVE);
         nextBlock();
     }
@@ -139,12 +145,17 @@ contract BondedWalker is BondedBase {
         );
         spec.disclosureWindow = uint64(10 minutes + rand(1 hours));
         uint256 deposit = rand(4) == 0 ? reward / 2 : reward;
-        if (!send(address(this), address(market), deposit, abi.encodeCall(market.openJob, (spec)))) return;
+        bool isFull = jury.reserved() + 176 * (reward / 20) > stake.totalBondedBefore(vm.getBlockNumber());
+        if (!send(address(this), address(market), deposit, abi.encodeCall(market.openJob, (spec)))) {
+            if (isFull) ++hits[REFUSED_RESERVED];
+            return;
+        }
         bytes32 id = keccak256(abi.encode(block.chainid, address(market), address(this), spec));
         jobs.push(id);
         ++hits[OPENED];
         if (deposit != reward) {
-            send(address(0x5907), address(escrow), reward - deposit, abi.encodeCall(escrow.fund, (id)));
+            bool funded = send(address(0x5907), address(escrow), reward - deposit, abi.encodeCall(escrow.fund, (id)));
+            if (!funded && isFull) ++hits[REFUSED_RESERVED];
         }
     }
 
@@ -325,7 +336,12 @@ contract BondedWalker is BondedBase {
             uint256 current = stake.lockableBond(actors[i]);
             uint256 tickets = (current < frozen ? current : frozen) / lock;
             for (uint256 t; t < tickets && t < 6; ++t) {
-                if (send(actors[i], address(jury), 0, abi.encodeCall(jury.claimSeat, (id, t)))) ++hits[SEATS_CLAIMED];
+                uint256 before = stake.seatLocked(actors[i]);
+                if (!send(actors[i], address(jury), 0, abi.encodeCall(jury.claimSeat, (id, t)))) continue;
+                ++hits[SEATS_CLAIMED];
+                if (stake.seatLocked(actors[i]) > before && stake.seatLocked(actors[i]) - before < lock) {
+                    ++hits[PARTIAL_SEATS];
+                }
             }
         }
     }
@@ -490,22 +506,39 @@ contract BondedWalker is BondedBase {
         revert("a juror nobody knows");
     }
 
-    function addSeatLocks(bytes32 id, uint256[] memory expected) private view {
+    /// Adds each seat's lock to its juror and returns what the case's seats lock in all, which never exceeds the
+    /// job's reservation (R5-1(a)); a seat locks at least the floor and at most the seat lock (e4 A1).
+    function addSeatLocks(bytes32 id, uint256[] memory expected) private view returns (uint256 total) {
         DispatJury.Case memory c = jury.getCase(id);
-        if (c.phase == DispatJury.Phase.None || c.isSettled) return;
+        if (c.phase == DispatJury.Phase.None || c.isSettled) return 0;
         uint256 lock = 11 * c.fee;
         for (uint8 round; round <= c.round; ++round) {
             DispatJury.Seat[] memory seated = jury.getSeats(id, round);
             for (uint256 s; s < seated.length; ++s) {
-                expected[indexOf(seated[s].juror)] += lock;
+                require(seated[s].locked <= lock && seated[s].locked >= lock / 8, "a seat locks floor to lock");
+                expected[indexOf(seated[s].juror)] += seated[s].locked;
+                total += seated[s].locked;
             }
         }
+    }
+
+    /// The reservation of a job that can still open or continue a case is its sixteen seat locks once funded;
+    /// every other job holds none; the sum is the jury's total and never exceeds the lockable bond.
+    function checkReservation(bytes32 id, uint256 seatLocks) private view returns (uint256 amount) {
+        amount = jury.reservations(id);
+        Market.Status s = status(id);
+        bool isLive = s == Market.Status.Challengeable || s == Market.Status.Silenced || s == Market.Status.Disputed
+            || s == Market.Status.Open && escrow.isFunded(id);
+        if (s == Market.Status.Disputed && jury.getCase(id).isSettled) isLive = false;
+        require(amount == (isLive ? 176 * market.jurorFee(id) : 0), "a live job reserves sixteen seat locks");
+        require(seatLocks <= amount, "a case locks no more than its reservation");
     }
 
     /// Every locked wei belongs to a live miner lock, every seat lock to a seat of an unsettled case, every pot to
     /// a live case.
     function checkLocks() external view {
         uint256 pots;
+        uint256 reserved;
         uint256[] memory miners = new uint256[](actors.length);
         uint256[] memory seatLocks = new uint256[](actors.length);
         for (uint256 j; j < jobs.length; ++j) {
@@ -513,8 +546,10 @@ contract BondedWalker is BondedBase {
             for (uint256 i; i < actors.length; ++i) {
                 miners[i] += market.locks(jobs[j], actors[i]);
             }
-            addSeatLocks(jobs[j], seatLocks);
+            reserved += checkReservation(jobs[j], addSeatLocks(jobs[j], seatLocks));
         }
+        require(reserved == jury.reserved(), "the reservations sum to the jury's total");
+        require(reserved <= stake.totalBonded() + stake.totalReleasing(), "never above the lockable bond");
         require(pots == stake.totalPots(), "pots sum to the total");
         for (uint256 i; i < actors.length; ++i) {
             require(stake.locked(actors[i]) == miners[i], "a miner lock without a live job");
@@ -612,6 +647,14 @@ contract BondedWalker is BondedBase {
         this.everyoneLeaves();
     }
 
+    /// The same walk with the idle reserve out of the pool from the start: only the twenty jurors' bond backs the
+    /// reservations, so jobs are refused at the reservation limit and the admitted cases overlap up to it.
+    function walkTight(uint256 seed, uint256 steps) external {
+        dropIdleReserve();
+        this.walk(seed, steps);
+        require(hits[REFUSED_RESERVED] != 0, "the walk reached the reservation limit");
+    }
+
     function walk(uint256 seed, uint256 steps) external {
         rng = seed;
         for (uint256 i; i < steps; ++i) {
@@ -622,7 +665,7 @@ contract BondedWalker is BondedBase {
             if (i % 256 == 0) this.checkSettledOnce();
         }
         this.finish();
-        string[26] memory names = [
+        string[28] memory names = [
             "jobs opened",
             "commitments",
             "reveals",
@@ -648,7 +691,9 @@ contract BondedWalker is BondedBase {
             "rounds unseated",
             "rounds lapsed",
             "jobs silenced",
-            "seats claimed"
+            "seats claimed",
+            "jobs refused: pool reserved",
+            "seats with a partial lock"
         ];
         for (uint256 i; i < names.length; ++i) {
             emit log_named_uint(names[i], hits[i]);
@@ -704,6 +749,22 @@ contract BondedWalkTest {
 
     function testWalkSeedTwelve() public {
         new BondedWalker().walk(12, 2000);
+    }
+
+    function testWalkAtTheReservationLimitSeedOne() public {
+        new BondedWalker().walkTight(101, 2000);
+    }
+
+    function testWalkAtTheReservationLimitSeedTwo() public {
+        new BondedWalker().walkTight(102, 2000);
+    }
+
+    function testWalkAtTheReservationLimitSeedThree() public {
+        new BondedWalker().walkTight(103, 2000);
+    }
+
+    function testWalkAtTheReservationLimitSeedFour() public {
+        new BondedWalker().walkTight(104, 2000);
     }
 }
 

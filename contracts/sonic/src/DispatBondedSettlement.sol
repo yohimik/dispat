@@ -70,8 +70,8 @@ library DispatBondedSettlement {
         return charge < amount ? charge : amount;
     }
 
-    /// @notice A bonded job whose disclosure window passed with miners revealed, all on one digest, and another
-    /// committed miner silent ends at once for its sponsors, who are refunded in full. Each silent committer pays
+    /// @notice A bonded job whose every slot committed and whose disclosure window passed with miners revealed, all on
+    /// one digest, and another committed miner silent ends at once for its sponsors, who are refunded in full. Each silent committer pays
     /// into the job's pot one juror fee and its part of the rank shares the disclosers would have earned, grossed
     /// up by the commission those shares would have carried, so a client's own silent wallet cannot buy the result
     /// without commission. That compensation is held while the disclosers' digest, now the job's result, can be
@@ -85,8 +85,9 @@ library DispatBondedSettlement {
         bytes32 jobId,
         Contracts memory c
     ) external returns (uint64 disclosedAt) {
-        if (!round.closed) return 0;
         address[] storage order = round.commitmentOrder;
+        // Silence denies a quorum only when every slot committed; otherwise the silent committer had none to deny.
+        if (!round.closed || order.length != job.spec.maximumMiners) return 0;
         MarketTypesShare memory spec = MarketTypesShare(job.spec.matches, job.spec.reward);
         uint64 deadline = round.closedAt + job.spec.disclosureWindow;
         uint64 forced = job.spec.expiresAt - ACCEPTANCE_SECONDS;
@@ -114,6 +115,8 @@ library DispatBondedSettlement {
             c.stake.slash(miner, charge, jobId);
             c.stake.unlock(miner, amount - charge);
             round.assignments[miner].phase = DispatVerification.Phase.TimedOut;
+            // Marks the committers this silence charged: only they are refunded on a conviction or may challenge.
+            round.assignments[miner].deadline = 0;
             c.reputation.timeout(jobId, job.client, miner);
             emit AssignmentTimedOut(jobId, miner);
         }
@@ -166,15 +169,15 @@ library DispatBondedSettlement {
         }
     }
 
-    /// @dev A committer the silence rule timed out: it committed and never disclosed.
+    /// @dev A committer the silence charged (endSilence cleared its deadline). A committer timed out before the
+    /// silence paid at most the plain charge, which is burned, and takes no part in the held compensation.
     function isSilent(DispatVerification.Assignment storage assignment) private view returns (bool) {
-        return assignment.phase == DispatVerification.Phase.TimedOut && assignment.commitment != bytes32(0)
-            && assignment.digest == bytes32(0);
+        return assignment.phase == DispatVerification.Phase.TimedOut && assignment.deadline == 0;
     }
 
     /// @notice Charges the miners of a jury-resolved job: a majority for a digest slashes every miner that revealed
-    /// another in full; a neutral escalation charges the disclosing miners pro rata the `fees` of the first-round
-    /// seats that revealed. Every other lock is released.
+    /// another in full; a neutral escalation charges the disclosing miners pro rata `fees`, one fee for every seat
+    /// the first round seated, so a disagreement nobody can settle is never free. Every other lock is released.
     function chargeMiners(
         DispatVerification.Round storage round,
         mapping(address => uint256) storage locks,
@@ -209,12 +212,13 @@ library DispatBondedSettlement {
 
     /// @notice Applies the jury's final verdict, in this order. (1) Miners: a majority for a digest slashes the whole
     /// lock of every miner that revealed another; a neutral escalation charges the disclosing miners, pro rata,
-    /// one fee per first-round seat that revealed a digest; every other lock is released. (2) A silenced job's
+    /// one fee per seat the first round seated (the seats that revealed a digest are paid, the rest is burned);
+    /// every other lock is released. (2) A silenced job's
     /// held compensation: to the disclosers when their digest stands, back to the silent committers beyond their
     /// fee when it is convicted. (3) Jurors (DispatJury.settleJurors): a right appellant's bond first, then each
     /// seat by the jury's table. (4) The challenger: convicted, the bond and a bounty of the bond (no bounty for
-    /// the client or a sponsor); unseated, the bond; upheld without a majority of upholding seats, what the fees
-    /// left of the bond; otherwise nothing. (5) A majority for a digest some miner revealed pays those miners
+    /// the client or a sponsor); unseated, the bond; upheld without a majority of upholding seats, what the
+    /// first-round fees left of the bond; otherwise nothing. (5) A majority for a digest some miner revealed pays those miners
     /// their rank shares (unfilled shares return to the sponsors); otherwise the sponsors are refunded; a silenced
     /// job just ends. What the pot still holds is burned. Returns whether the job was paid.
     function resolve(
@@ -237,7 +241,7 @@ library DispatBondedSettlement {
             challenger == address(0),
             hasMajority,
             verdict,
-            fee * c.jury.revealedSeats(jobId, 0),
+            fee * c.jury.seatedCount(jobId, 0),
             c
         );
         // The held compensation of a silenced job goes first: to the disclosers when their digest stands, back to
@@ -271,7 +275,7 @@ library DispatBondedSettlement {
 
     /// @dev Convicted: the bond back, with a bounty of at most the bond unless the challenger funded the job.
     /// Unseated: the whole bond back. Upheld by a majority of upholding seats, or lapsed: nothing. Upheld without
-    /// one: what the jurors' fees (`feesPaid`) left of the bond.
+    /// one: what the first-round seats' fees (`feesPaid`) left of the bond; an appeal's seats are its bond's.
     function payChallenger(
         DispatMarketplace.Job storage job,
         bytes32 jobId,
