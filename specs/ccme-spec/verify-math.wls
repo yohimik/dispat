@@ -2783,6 +2783,142 @@ requireTrue["lease hand-over, node slots: in all 6 configurations (21, 7, 70, 42
 requireTrue["lease hand-over, node slots: shared weight counted twice makes a one-slot node's reopened slot ledger refuse its legal hand-over, and shared weight freed with a refused continuation lets a second lease exceed the slot",
   !settleLeaseHolds[settleLeaseExplore[{1, 1, 1, 1}, settleSpec], {1, 1, 1, 1}, settleLeaseTwice] &&
     AnyTrue[settleLeaseExplore[{1, 1, 1, 1}, settleLeaseFreeShared], settleLeaseTruth[#, {1, 1, 1, 1}] > 1 &]];
+(* A node that gets no answer for its Result settles it from the signed
+   ledger (§28.3): the Result by its acceptance and the decision of its
+   attempt that follows it and names it (here the terminal; the model has no
+   retries), its continuation by the claim that names the Result's package
+   settlement or by the refusal event that binds it, and otherwise as not
+   admitted once the ledger holds that package settlement. Checked over the
+   pair model with every outcome of both transactions, the first node
+   stopping in any state: the node settles a Result exactly where the
+   acceptance and its decision are in the ledger, never one the ledger does
+   not accept; every Result whose acceptance is durable can be settled, and
+   a continuation is decided once its package settlement is in the ledger;
+   in every state where the first node may still admit a continuation (its
+   Result queued or between its transactions, or a pending push carrying
+   its claim) the node's rule holds it, and no continuation is both claimed
+   and refused. Negative controls: settling on the acceptance alone, which
+   breaks only the rule's own condition (the decision is the conservative
+   half: the first node answers on the acceptance), and releasing the
+   continuation at the terminal (settleReleaseAtFirst). The run seal, which
+   also releases a continuation, is not modelled. *)
+settleAcceptanceAlone = "acceptanceAlone";
+settleReleaseAtFirst = "releaseAtFirst";
+settleNodeSettlesResult[ledger_, task_, node_, rule_] := Module[
+  {at = Flatten[Position[ledger, {"res", task, node}, {1}]]},
+  at =!= {} && (rule === settleAcceptanceAlone || MemberQ[Drop[ledger, First[at]], {"term", task, node}])];
+settleNodeContinuation[ledger_, finished_, node_, doc_, rule_] := Which[
+  AnyTrue[settleClaims[ledger], #[[3]] === node && #[[4]] === doc && #[[5]] > 0 &&
+      ledger[[#[[5]]]] === {"settle", finished, node} &], "granted",
+  MemberQ[ledger, {"refuse", _, node, doc}], "refused",
+  MemberQ[ledger, If[rule === settleReleaseAtFirst, {"term", finished, node}, {"settle", finished, node}]],
+  "released",
+  True, "held"];
+settleSubmissions[states_] := Union[Flatten[Table[Join[
+    {#[[3]], #[[2]], #[[4, 3]]} & /@ Select[state[[2]], #[[1]] === "result" && #[[4]] =!= None &],
+    {#[[2]], #[[1]], #[[3, 3]]} & /@ Select[state[[8]], #[[3]] =!= None &]], {state, states}], 1]];
+settleResultPairs[ledger_] := {#[[2]], #[[3]]} & /@ Select[ledger, #[[1]] === "res" &];
+settleLedgerResultExact[observed_, rule_] := AllTrue[observed, Function[ledger,
+  AllTrue[settleResultPairs[ledger],
+    settleNodeSettlesResult[ledger, #[[1]], #[[2]], rule] === MemberQ[ledger, {"term", #[[1]], #[[2]]}] &]]];
+settleLedgerResultAccepted[observed_, subs_, rule_] := AllTrue[observed, Function[ledger,
+  AllTrue[subs, !settleNodeSettlesResult[ledger, #[[1]], #[[2]], rule] ||
+    MemberQ[ledger, {"res", #[[1]], #[[2]]}] &]]];
+settleLedgerLive[states_, subs_] := AllTrue[states, Function[state, Module[{ledger = state[[1]]},
+  AllTrue[settleResultPairs[ledger], settleNodeSettlesResult[ledger, #[[1]], #[[2]], settleSpec] &] &&
+    AllTrue[subs, !MemberQ[ledger, {"settle", #[[1]], #[[2]]}] ||
+      settleNodeContinuation[ledger, #[[1]], #[[2]], #[[3]], settleSpec] =!= "held" &]]]];
+settleUndecidedOf[state_] := Join[
+  {#[[3]], #[[2]], #[[4, 3]]} & /@ Select[state[[2]], #[[1]] === "result" && #[[4]] =!= None &],
+  {#[[2]], #[[1]], #[[3, 3]]} & /@ Select[state[[8]], #[[3]] =!= None &],
+  Flatten[Table[Module[{events = chain},
+      ({events[[1, 2]], #[[3]], #[[4]]} & /@ Select[events, #[[1]] === "claim" && #[[5]] > 0 &])],
+    {chain, Join[state[[7]], If[ListQ[state[[5]]], {state[[5, 2]]}, {}]]}], 1]];
+settleLedgerReleaseSafe[states_, rule_] := AllTrue[states, Function[state,
+  AllTrue[settleUndecidedOf[state],
+    settleNodeContinuation[state[[1]], #[[1]], #[[2]], #[[3]], rule] === "held" &] &&
+  AllTrue[settleClaims[state[[1]]], !MemberQ[state[[1]], {"refuse", _, #[[3]], #[[4]]}] &]]];
+requireTrue["settlement from the ledger, pair model with every outcome of both transactions (213 states, 77 observable ledgers, 2 continuation documents): a node settles its Result exactly where the ledger shows its acceptance and the terminal that names it, and none the ledger does not accept; in every state every Result whose acceptance is durable can be settled and every continuation whose package settlement is in the ledger is decided; in the 12 states where the first node may still admit a continuation the node's rule holds it, and no continuation is both claimed and refused",
+  Module[{all, subs},
+    settlePairModel[];
+    all = settleExplore[settleSpec, "tx", settleAllOutcomes];
+    subs = settleSubmissions[all[[1]]];
+    Length[all[[1]]] == 213 && Length[all[[2]]] == 77 && Length[subs] == 2 &&
+      Length[Select[all[[1]], settleUndecidedOf[#] =!= {} &]] == 12 &&
+      settleLedgerResultExact[all[[2]], settleSpec] && settleLedgerResultAccepted[all[[2]], subs, settleSpec] &&
+      settleLedgerLive[all[[1]], subs] && settleLedgerReleaseSafe[all[[1]], settleSpec]]];
+requireTrue["settlement from the ledger, pair model: settling a Result on its acceptance alone settles it in the 16 observable ledgers where its attempt is not yet decided, and releasing a continuation at its Result's terminal releases one the first node may still admit",
+  Module[{all},
+    settlePairModel[];
+    all = settleExplore[settleSpec, "tx", settleAllOutcomes];
+    Length[Select[all[[2]], Function[ledger, AnyTrue[settleResultPairs[ledger],
+        settleNodeSettlesResult[ledger, #[[1]], #[[2]], settleAcceptanceAlone] &&
+          !settleNodeSettlesResult[ledger, #[[1]], #[[2]], settleSpec] &]]]] == 16 &&
+      !settleLedgerResultExact[all[[2]], settleAcceptanceAlone] &&
+      !settleLedgerReleaseSafe[all[[1]], settleReleaseAtFirst]]];
+(* The share rule with tasks no node claims (§28.3): the explored models
+   above hold only tasks a node can claim, so the naming decision of T2 is
+   enumerated on its own. A node of two ("n1", "n2") finishes a task whose
+   settlement makes ready none, one or two claimable tasks ("b", "d"), with
+   or without a first-only stage ("f", as a release build's publication)
+   and a virtual task ("v"); none, one or two claimable tasks ("a", "c") are
+   ready already; the node's feed may lag, so that it sees none of the
+   readied tasks ready. The share is chooseFrontierShare's: of the ready
+   claimable tasks in order, the one at rank * tasks / nodes. The first node
+   admits a claimable task that is the one claimable task made ready or the
+   node's share; the node names the one claimable task made ready where its
+   feed shows it, and otherwise its share of what its feed shows. Checks:
+   no first-only, virtual or already-ready task other than the node's share
+   is admitted; the task the node names is admitted in every configuration
+   without lag where it has one, the release-build ones (only "f" made
+   ready) included; with lag, wherever the node's share agrees with the
+   first node's. Negative controls: the earlier either-or rule counting
+   every task made ready (settleShareOld), admitting any ready task
+   (settleShareAnyReady), and the either-or rule counting only claimable
+   tasks (settleShareEither). Preparation is not in the enumeration: every
+   task here is prepared by the settlement or before. *)
+settleShareOld = "shareOld";
+settleShareAnyReady = "shareAnyReady";
+settleShareEither = "shareEither";
+settleShareConfigs = Flatten[Table[{readied, firstOnly, virtual, ready, node, lag},
+    {readied, {{}, {"b"}, {"d"}, {"b", "d"}}}, {firstOnly, {False, True}}, {virtual, {False, True}},
+    {ready, {{}, {"a"}, {"c"}, {"a", "c"}}}, {node, {"n1", "n2"}}, {lag, {False, True}}], 5];
+settleShareOf[node_, pool_] := If[pool === {}, None,
+  pool[[Floor[(Position[{"n1", "n2"}, node][[1, 1]] - 1) Length[pool] / 2] + 1]]];
+settleSharePool[cfg_] := Sort[Join[cfg[[1]], cfg[[4]]]];
+settleShareAdmits[cfg_, task_, rule_] := Module[{pool = settleSharePool[cfg], readied = cfg[[1]], all},
+  all = Sort[Join[readied, If[cfg[[2]], {"f"}, {}], If[cfg[[3]], {"v"}, {}]]];
+  MemberQ[pool, task] && Which[
+    rule === settleShareAnyReady, True,
+    rule === settleShareOld, If[Length[all] == 1, task === all[[1]], task === settleShareOf[cfg[[5]], pool]],
+    rule === settleShareEither,
+    If[Length[readied] == 1, task === readied[[1]], task === settleShareOf[cfg[[5]], pool]],
+    True, Length[readied] == 1 && task === readied[[1]] || task === settleShareOf[cfg[[5]], pool]]];
+settleShareNamed[cfg_] := If[!cfg[[6]] && Length[cfg[[1]]] == 1, cfg[[1, 1]],
+  settleShareOf[cfg[[5]], If[cfg[[6]], Sort[cfg[[4]]], settleSharePool[cfg]]]];
+settleShareFair[cfgs_, rule_] := AllTrue[cfgs, Function[cfg, AllTrue[{"a", "b", "c", "d", "f", "v"}, Function[task,
+  !settleShareAdmits[cfg, task, rule] ||
+    !MemberQ[{"f", "v"}, task] && (MemberQ[cfg[[1]], task] && Length[cfg[[1]]] == 1 ||
+      task === settleShareOf[cfg[[5]], settleSharePool[cfg]])]]]];
+settleShareCarries[cfgs_, rule_] := AllTrue[Select[cfgs, !#[[6]] && settleSharePool[#] =!= {} &],
+  settleShareAdmits[#, settleShareNamed[#], rule] &];
+settleShareLagged[cfgs_, rule_] := AllTrue[Select[cfgs, #[[6]] && Length[#[[1]]] == 1 &&
+    settleShareNamed[#] =!= None && settleShareNamed[#] === settleShareOf[#[[5]], settleSharePool[#]] &],
+  settleShareAdmits[#, settleShareNamed[#], rule] &];
+requireTrue["share rule with first-only and virtual tasks: over 256 configurations no first-only or virtual task is admitted and a task already ready only as the node's own share; the task the node names is admitted in all 120 configurations without lag where it names one, the 12 where a release build's settlement makes ready only a first-only stage included, and in the 28 lagging configurations where its share agrees with the first node's",
+  Length[settleShareConfigs] == 256 &&
+    Length[Select[settleShareConfigs, !#[[6]] && settleSharePool[#] =!= {} &]] == 120 &&
+    Length[Select[settleShareConfigs, !#[[6]] && #[[1]] === {} && #[[2]] && settleSharePool[#] =!= {} &]] == 12 &&
+    Length[Select[settleShareConfigs, #[[6]] && Length[#[[1]]] == 1 && settleShareNamed[#] =!= None &&
+      settleShareNamed[#] === settleShareOf[#[[5]], settleSharePool[#]] &]] == 28 &&
+    settleShareFair[settleShareConfigs, settleSpec] && settleShareCarries[settleShareConfigs, settleSpec] &&
+    settleShareLagged[settleShareConfigs, settleSpec]];
+requireTrue["share rule with first-only and virtual tasks: the earlier either-or rule counting every task made ready admits no task at all where a release build's settlement makes ready only its first-only stage, admitting any ready task takes another node's share, and the either-or rule counting only claimable tasks refuses a lagging node's share",
+  !AnyTrue[Select[settleShareConfigs, #[[1]] === {} && #[[2]] && !#[[3]] &], Function[cfg,
+      AnyTrue[{"a", "b", "c", "d", "f", "v"}, settleShareAdmits[cfg, #, settleShareOld] &]]] &&
+    !settleShareCarries[settleShareConfigs, settleShareOld] &&
+    !settleShareFair[settleShareConfigs, settleShareAnyReady] &&
+    !settleShareLagged[settleShareConfigs, settleShareEither]];
 (* The join model in five parts, one breadth-first exploration continued
    from part to part (settleJoinCarry), each part checking the states and
    observable ledgers first reached at its levels: 227 and 173 at levels 0

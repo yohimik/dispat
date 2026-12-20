@@ -2097,3 +2097,60 @@ proposal are each rejected. Virtual predecessors and pinned input identities are
 have terminals and prepared inputs; the engine's tests pin those refusals. The join model's single check took 151 s
 of the 180 s each check may take under Mathics; it is now five checks over one breadth-first exploration, by level,
 which together hold its 837 states and 363 observable ledgers once each and test each as before.
+
+The engine then built the lease hand-over, and what it found changed section 28.3 three more times. A node whose
+first node stopped while it held the answer could never settle its Result: in the engine test that kills the first
+node while it writes the package settlement transaction, the node, which never got the answer, ended with its Result
+unsettled although the ledger had accepted it. The first node answers a Result only once its acceptance is durable,
+and with settlement transactions the acceptance and the attempt's terminal land together, so the signed ledger
+already holds the answer. A node MAY now settle its Result from the ledger, by the acceptance and the decision of its
+attempt that follows it and names it, and its continuation by the claim or the refusal event that binds it; it treats
+the continuation as not admitted only once the ledger holds the whole package settlement transaction without a claim,
+or shows that none follows the terminal, or the run is sealed, because only that transaction can carry the claim.
+Releasing the continuation at the terminal was rejected: the claim is written after the terminal. Requiring the
+decision as well as the acceptance is stricter than the first node's own answer where the two are written singly;
+that costs waiting, never a wrong receipt.
+
+The share rule counted every task a settlement makes ready. A release build's settlement makes ready only its
+package's publication, a first-only stage the first node runs itself, so the rule required the continuation to name
+the publication, which no node can claim, and no continuation from a release build could ever be admitted. Only tasks
+a node can claim are now counted; first-only and virtual tasks are not. The first node also admits the node's share
+where exactly one claimable task is made ready. A node whose feed has not yet shown that the readied task's other
+predecessors ended does not see that task as ready and names its share, which is its own as for any ordinary pick, so
+admitting the share closes that lag without taking an idle node's share. A node names the readied task where its feed
+shows it, and sends no continuation whose task's preparation is neither in the ledger nor in the settlement, which
+the first node would refuse.
+
+A refusal that the first node decided when its hold ended was written under the request's context, which the node's
+disconnect cancelled, so the refusal was lost and a later package settlement transaction could admit a claim for a
+node that never got the answer. The text already required that refusal: where the hold ends first the continuation is
+refused, by an event durable before the answer, so that no later package settlement transaction carries the claim,
+whether or not the node still waits. Only the engine changed, writing the refusal under a bounded context of its own,
+and vector 62 now states the case of a node that restarts during the hold.
+
+As built, the hand-over keeps both leases as ordinary lease records with their real weights, and a record beside them
+names the pair; every count of the node's slots subtracts the smaller of the two weights once per record, and
+releasing either lease removes the record with it. A lease takes part in one hand-over at a time, which section 28.3
+now names among the hand-over's conditions, so a chain hands over one hop at a time and no weight is shared twice.
+The slot ledger's format is the implementation's, and the specification does not describe it. dispat's slot ledger
+carries a new summary version while it holds a hand-over record and its earlier version again once the last record is
+gone, so an earlier release, which does not know the new version, refuses such a ledger before it counts or runs
+anything, instead of counting the shared weight twice or freeing it twice, and serves on the ledger again once the
+hand-over has settled. An integration test runs the previous release candidate on a ledger with a hand-over and
+checks both, the ledger's bytes unchanged by the refusal.
+
+The model gains both rules. Over the pair model with every outcome of both transactions (213 states, 77 observable
+ledgers), a node settles its Result from the ledger exactly where the ledger shows its acceptance and the terminal
+that names it, never one the ledger does not accept; in every state where the first node may stop, every Result whose
+acceptance is durable can be settled, and a continuation is decided once its package settlement is in the ledger; and
+in every state where the first node may still admit a continuation, the node's ledger rule still holds it. Releasing
+the continuation at the terminal breaks the last; settling on the acceptance alone breaks only the rule's own
+condition, since the decision is the conservative half. The run seal is not in the model. The share rule is checked
+by an enumeration of its own, because every task of the explored models is claimable: 256 configurations of what a
+settlement makes ready (no, one or two claimable tasks, with or without a first-only and a virtual task), of the
+tasks already ready, of the finishing node and of a node feed that lags. The first node admits only a claimable task,
+a task already ready only as the node's own share, and the task the node names in every configuration without lag,
+the 12 release-build configurations included, and with lag wherever the node's share agrees with the first node's.
+The earlier either-or rule over every task made ready admits no continuation in a release-build configuration,
+admitting any ready task takes another node's share, and the either-or rule over claimable tasks refuses a lagging
+node's share.
