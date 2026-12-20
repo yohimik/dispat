@@ -563,7 +563,8 @@ EOF
 # deployable contract exceeds EIP-170's 24,576 runtime bytes or EIP-3860's
 # 49,152 initcode bytes, and its table's margin columns are the spare bytes.
 # Tests and scripts are left out of that build because they are never
-# deployed; the local demo script alone is over the limit.
+# deployed; the deploy script, which carries the bonded market's creation
+# code, is over the limit.
 FROM chain-toolchain AS chain-contracts
 COPY contracts/sonic/foundry.toml ./
 COPY contracts/sonic/scripts ./scripts
