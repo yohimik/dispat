@@ -4,6 +4,7 @@
 package mining
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"os"
@@ -132,7 +133,12 @@ func TestServeRequiresUsableRepositoryAndIdentity(t *testing.T) {
 	m.cfg.Repositories.Include[0].URL = "http://example.invalid/repo"
 	require.ErrorContains(t, serve(), badRemote)
 	m.cfg.Repositories.Include[0].URL = unlistedRepository
-	require.ErrorContains(t, serve(), "Git ls-remote")
+	var logs bytes.Buffer
+	m.log = zerolog.New(&logs)
+	require.ErrorIs(t, serve(), context.DeadlineExceeded, "a repository that cannot be listed stops neither the miner nor its duty")
+	require.Equal(t, 1, strings.Count(logs.String(), "offers of a repository not listed"), "reported once per outage")
+	require.Contains(t, logs.String(), "Git ls-remote")
+	m.log = zerolog.Nop()
 	m.cfg.Resources = &models.MinerResources{Storage: "4KiB"}
 	require.ErrorIs(t, serve(), errStorageLimit)
 	if os.PathSeparator == '/' {

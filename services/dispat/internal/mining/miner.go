@@ -176,14 +176,29 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 		}
 	})
 	log.Info().Int("slots", count).Int64("storageBytesPerSlot", limits.storage).Msg("miner started")
+	// unlisted marks the repositories whose offers could not be listed, so each outage is reported once.
+	unlisted := make([]bool, len(mailboxes))
 	for {
 		current := map[string]bool{}
 		for i, repo := range cfg.Repositories.Include {
 			box := mailboxes[i]
 			offers, err := box.list(ctx, box.source, "*"+taskSuffix)
 			if err != nil {
-				return err
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				// A project that cannot be reached, or took its repository down, stops no other work: the
+				// duty loop must still appeal, seed and deliver.
+				if !unlisted[i] {
+					log.Warn().Err(err).Str("repository", repo.URL).Msg("offers of a repository not listed; retrying while serving the others and the duty")
+				}
+				unlisted[i] = true
+				continue
 			}
+			if unlisted[i] {
+				log.Info().Str("repository", repo.URL).Msg("offers of a repository listed again")
+			}
+			unlisted[i] = false
 			for ref, id := range offers {
 				if !taskRef.MatchString(ref) {
 					continue
