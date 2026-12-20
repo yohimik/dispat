@@ -499,3 +499,101 @@ func TestBondedSilentMinerChallengesAWrongDiscloserThroughItsDutyAndWins(t *test
 	require.Equal(t, sonicWei(2), n.funds(n.project.wallet).EscrowCredits, "the sponsors were refunded once")
 	require.Zero(t, n.deliveries())
 }
+
+// disputedRun runs the job to its challenge by the client's sample with the given daemons serving, then serves
+// the client's duty in place of the ended run.
+func (n *bondedNetwork) disputedRun(daemons ...*bondedNode) string {
+	n.t.Helper()
+	for _, node := range daemons {
+		n.start(node, "miner")
+	}
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the client's sample challenges the paid digest", n.hasStatus(bondedStatusDisputed), daemons...)
+	result := n.wait(n.project)
+	require.Equal(n.t, 1, result.Code, "a challenged payout fails the task: %s", n.logs(daemons...))
+	n.start(n.project, "marketplace", "duty")
+	return n.job()
+}
+
+// appealJurors bond two more juror wallets, whose daemons start only once the first jury sits, so the appeal finds
+// fourteen tickets no first-round juror holds.
+func (n *bondedNetwork) appealJurors(extra ...string) []*bondedNode {
+	return []*bondedNode{n.addJuror("juror-b", extra...), n.addJuror("juror-c", extra...)}
+}
+
+func TestBondedRunFalseChallengeIsUpheldTwiceAfterTheClientAppealsFromItsReserve(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	n.project.env = append(n.project.env, bondedE2EBadReport)
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	juror := n.addJuror("juror-a")
+	appeal := n.appealJurors()
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	daemons := []*bondedNode{first, second, juror}
+	job := n.disputedRun(daemons...)
+	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
+	require.True(t, n.caseOf(job).IsUpheld, "the juror's re-execution matches the miners")
+	n.eventually("the client's duty appeals the upheld digest its sample disputes", func() bool { return n.caseOf(job).Round == 1 }, daemons...)
+	for _, node := range appeal {
+		n.start(node, "miner")
+	}
+	daemons = append(daemons, appeal...)
+	n.juryRound(job, 1, bondedAppealSeats, len(appeal), daemons...)
+	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury upholds the paid digest again")
+	n.eventually("the miners' duty delivers the paid result", func() bool { return n.deliveries() > 0 }, daemons...)
+	require.Equal(t, bondedStatusAccepted, n.status(job))
+	for _, miner := range []*bondedNode{first, second} {
+		require.NotEqual(t, "0x0", n.funds(miner.wallet).EscrowCredits, "each miner is paid its share")
+	}
+	require.Equal(t, "0x0", n.funds(n.project.wallet).Credits, "the client lost its challenge and appeal bonds")
+	require.Equal(t, 1, n.count("jury.appeal"), "one appeal, however many duty passes")
+}
+
+func TestBondedRunConvictedHonestMinersAppealFromTheirReserveAndWin(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	n.project.env = append(n.project.env, bondedE2EBadReport)
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	juror := n.addJuror("juror-a", bondedE2EBadReport)
+	appeal := n.appealJurors()
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	daemons := []*bondedNode{first, second, juror}
+	job := n.disputedRun(daemons...)
+	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
+	require.False(t, n.caseOf(job).IsUpheld, "a juror that runs what the client runs convicts")
+	n.eventually("the miners appeal the conviction of their reproduced result", func() bool { return n.caseOf(job).Round == 1 }, daemons...)
+	for _, node := range appeal {
+		n.start(node, "miner")
+	}
+	daemons = append(daemons, appeal...)
+	n.juryRound(job, 1, bondedAppealSeats, len(appeal), daemons...)
+	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury overturns the conviction")
+	n.eventually("the miners' duty delivers the paid result", func() bool { return n.deliveries() > 0 }, daemons...)
+	require.Equal(t, bondedStatusAccepted, n.status(job))
+	for _, miner := range []*bondedNode{first, second} {
+		require.NotEqual(t, "0x0", n.funds(miner.wallet).EscrowCredits, "each miner is paid its share")
+	}
+	require.Equal(t, 1, n.count("jury.appeal"), "the second miner's duty finds the appeal made")
+}
+
+func TestBondedRunDisagreeingMinersEscalateToTheJury(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha"), n.addMiner("beta", bondedE2EBadReport)
+	juror := n.addJuror("juror-a")
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	daemons := []*bondedNode{first, second, juror}
+	for _, node := range daemons {
+		n.start(node, "miner")
+	}
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the disagreement goes to the jury", n.hasStatus(bondedStatusDisputed), daemons...)
+	job := n.job()
+	result := n.wait(n.project)
+	require.Equal(t, 1, result.Code)
+	require.Contains(t, result.Stdout+result.Stderr, "independent miner results disagree")
+	n.start(n.project, "marketplace", "duty")
+	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
+	require.True(t, n.caseOf(job).HasMajority)
+	n.chain.Call(nil, "fake_rewind", bondedAppealSeconds)
+	n.eventually("the case resolves", func() bool { return n.caseOf(job).IsSettled }, daemons...)
+	require.Equal(t, 1, n.holdings(first.wallet).Cmp(n.holdings(second.wallet)), "the miner the jury agrees with ends richer")
+	require.Equal(t, "0x0", n.funds(second.wallet).Locked)
+}
