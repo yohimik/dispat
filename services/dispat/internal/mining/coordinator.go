@@ -20,6 +20,15 @@ import (
 	"golang.org/x/crypto/nacl/box"
 )
 
+const (
+	unreadableResultRepositoryFormat = "cannot read result repository: %w"
+	minerAdmissionFormat             = "miner admission: %w"
+	unmatchedQuorumError             = "no matching miner quorum, settlement disputed"
+	minerReplacementFormat           = "miner replacement: %w"
+	unresolvedSettlementFormat       = "unresolved financial settlement for %s: %w"
+	unresolvedBondedSettlementFormat = "unresolved bonded settlement for %s: %w"
+)
+
 var (
 	errUnclaimed      = errors.New("no miner claimed the task before the admission deadline")
 	errSettledFailure = errors.New("miner reported command failure")
@@ -71,7 +80,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 	var empty outcome
 	// Probe only this job's refs: listing every evidence ref fails once a repository holds thousands.
 	if _, err := r.list(ctx, r.result, r.job.ID+"/*"); err != nil {
-		return empty, fmt.Errorf("cannot read result repository: %w", err)
+		return empty, fmt.Errorf(unreadableResultRepositoryFormat, err)
 	}
 	public, secret, err := box.GenerateKey(rand.Reader)
 	if err != nil {
@@ -112,7 +121,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 		}
 		stop()
 		if err != nil {
-			return empty, fmt.Errorf("miner admission: %w", err)
+			return empty, fmt.Errorf(minerAdmissionFormat, err)
 		}
 		if err = r.receiveAll(ctx, first, needed, admission); err != nil {
 			return empty, err
@@ -139,7 +148,7 @@ func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome
 			}
 		}
 	}
-	return empty, errors.New("no matching miner quorum, settlement disputed")
+	return empty, errors.New(unmatchedQuorumError)
 }
 
 // Only the coordinator can remove its own exact offer. Leave all signed
@@ -181,7 +190,7 @@ func (r *round) receiveAll(ctx context.Context, first, needed int, admission tim
 		err = r.admit(wait, needed)
 		stop()
 		if err != nil {
-			return fmt.Errorf("miner replacement: %w", errors.Join(errSilentMiner, err))
+			return fmt.Errorf(minerReplacementFormat, errors.Join(errSilentMiner, err))
 		}
 	}
 	return nil
@@ -428,7 +437,7 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 			}
 		}
 		if err := r.awaitPayment(ctx, hash); err != nil {
-			return empty, fmt.Errorf("unresolved financial settlement for %s: %w", r.job.JobID, err)
+			return empty, fmt.Errorf(unresolvedSettlementFormat, r.job.JobID, err)
 		}
 		// A bonded payout is sampled, then final only after its window: miners deliver after that.
 		if r.job.Terms.IsBonded {
@@ -436,7 +445,7 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 				return empty, err
 			}
 			if err := r.awaitFinal(ctx, hash); err != nil {
-				return empty, fmt.Errorf("unresolved bonded settlement for %s: %w", r.job.JobID, err)
+				return empty, fmt.Errorf(unresolvedBondedSettlementFormat, r.job.JobID, err)
 			}
 		}
 	}

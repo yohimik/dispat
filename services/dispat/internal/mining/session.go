@@ -24,6 +24,23 @@ import (
 )
 
 const (
+	unboundedShardsError              = "shards require a bounded count and independent output paths"
+	unknownMinerPoolError             = "unknown miner pool"
+	excludedPlatformError             = "miner pool excludes target platform"
+	outsideProjectPoolError           = "miner outside project pool"
+	unapprovedLinkedRepositoryError   = "linked mining requires an approved repository URL"
+	privateOfferOnPublicSourceError   = "a public source cannot carry a private offer"
+	unpinnedMinerKeysError            = "private execution requires pinned minerKeys"
+	publicResultForPrivateInputsError = "private inputs require a private result repository"
+	unauthorizedInputsError           = "task requires inputs outside the authorized repository"
+	uncommittedInputsError            = "miner inputs must match committed project sources"
+	missingProjectBudgetError         = "paid assignments require a project budget"
+	rewardAboveRunBudgetError         = "reward exceeds project run budget"
+	indivisibleTaskBudgetError        = "task budget must divide exactly into shard rewards"
+	sonicRequiredForTaskError         = "paid, public or replicated tasks require Sonic"
+)
+
+const (
 	maxShards              = 1024
 	defaultAssignments     = 16
 	privateVisibility      = "private"
@@ -197,14 +214,14 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		job.Count = t.Rule.Shards.Count
 	}
 	if job.Count < 1 || job.Count > maxShards || job.Count > 1 && len(t.Outputs)+len(t.RepositoryOutputs) > 0 {
-		return job, errors.New("shards require a bounded count and independent output paths")
+		return job, errors.New(unboundedShardsError)
 	}
 	pool, ok := s.cfg.Pools[t.Rule.Pool]
 	if t.Rule.Pool != "" && !ok {
-		return job, errors.New("unknown miner pool")
+		return job, errors.New(unknownMinerPoolError)
 	}
 	if len(pool.Platforms) > 0 && !slices.Contains(pool.Platforms, job.Platform) {
-		return job, errors.New("miner pool excludes target platform")
+		return job, errors.New(excludedPlatformError)
 	}
 	job.MinimumCompletedJobs = pool.MinimumCompletedJobs
 	if pool.MinimumCPU != "" {
@@ -225,7 +242,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	if len(t.Rule.Miners) > 0 {
 		for _, miner := range t.Rule.Miners {
 			if len(job.Miners) > 0 && !slices.Contains(job.Miners, miner) {
-				return job, errors.New("miner outside project pool")
+				return job, errors.New(outsideProjectPoolError)
 			}
 		}
 		job.Miners = t.Rule.Miners
@@ -236,7 +253,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	if t.Repository != "" {
 		_, approved, ok := models.FoldLookup(cfg.Repositories, t.Repository)
 		if !ok || t.RepoRoot == "" || approved.URL == "" {
-			return job, errors.New("linked mining requires an approved repository URL")
+			return job, errors.New(unapprovedLinkedRepositoryError)
 		}
 		root, requiredURL = t.RepoRoot, approved.URL
 		overlay := *cfg
@@ -244,7 +261,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		cfg = &overlay
 	}
 	if cfg.Visibility == publicVisibility && pool.Visibility == privateVisibility {
-		return job, errors.New("a public source cannot carry a private offer")
+		return job, errors.New(privateOfferOnPublicSourceError)
 	}
 	terms, err := s.termsFor(cfg, t.Rule, pool, job.Count)
 	if err != nil {
@@ -252,7 +269,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	}
 	job.Terms = terms
 	if terms.IsPrivate && len(s.cfg.MinerKeys) == 0 {
-		return job, errors.New("private execution requires pinned minerKeys")
+		return job, errors.New(unpinnedMinerKeysError)
 	}
 	source := mailbox{dir: root}
 	job.Project, err = source.git(ctx, nil, "config", "--get", "remote.origin.url")
@@ -267,7 +284,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		return job, err
 	}
 	if terms.IsPrivate && job.Project != job.ResultRepository && cfg.ResultVisibility != privateVisibility {
-		return job, errors.New("private inputs require a private result repository")
+		return job, errors.New(publicResultForPrivateInputsError)
 	}
 	job.Source, err = source.git(ctx, nil, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
@@ -290,7 +307,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	}
 	job.Directory, err = filepath.Rel(root, t.Dir)
 	if err != nil || !filepath.IsLocal(job.Directory) {
-		return job, errors.New("task requires inputs outside the authorized repository")
+		return job, errors.New(unauthorizedInputsError)
 	}
 	// Frame outputs are package-relative. Sweep roots belong to the
 	// repository. Commit one normalized set before asking for replicas.
@@ -311,7 +328,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	}
 	dirty, err := source.git(ctx, nil, "status", "--porcelain", "--untracked-files=no")
 	if err != nil || dirty != "" {
-		return job, errors.New("miner inputs must match committed project sources")
+		return job, errors.New(uncommittedInputsError)
 	}
 	pins, err := s.pinImage(ctx, t.Runtime.Image)
 	job.Image, job.Manifest = pins.image, pins.manifest
@@ -381,17 +398,17 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	}
 	if gross.Sign() > 0 {
 		if s.cfg.Rewards == nil {
-			return t, errors.New("paid assignments require a project budget")
+			return t, errors.New(missingProjectBudgetError)
 		}
 		ceiling, err := models.ParseSonicAmount(s.cfg.Rewards.MaximumPerRun)
 		if err != nil || gross.Cmp(ceiling) > 0 {
-			return t, errors.New("reward exceeds project run budget")
+			return t, errors.New(rewardAboveRunBudgetError)
 		}
 	}
 	t.GroupReward = t.Reward
 	share, rem := new(big.Int).QuoRem(gross, big.NewInt(int64(count)), new(big.Int))
 	if rem.Sign() != 0 {
-		return t, errors.New("task budget must divide exactly into shard rewards")
+		return t, errors.New(indivisibleTaskBudgetError)
 	}
 	if t.IsBonded && share.Cmp(minimumBondedReward) < 0 {
 		return t, fmt.Errorf(bondedRewardErrorFormat, sonic.FormatAmount(share))
@@ -409,7 +426,7 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 		}
 	}
 	if s.cfg.Sonic == nil && (!t.IsPrivate || t.Reward != zeroReward || t.MaximumMiners != 1) {
-		return t, errors.New("paid, public or replicated tasks require Sonic")
+		return t, errors.New(sonicRequiredForTaskError)
 	}
 	// A release stage's outputs can be published: one unpinned miner must not decide them.
 	if s.isRelease && !t.IsPrivate && t.Matches < minimumReleaseMatches {

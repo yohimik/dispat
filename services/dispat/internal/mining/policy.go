@@ -12,6 +12,18 @@ import (
 )
 
 const (
+	unconfiguredPrivateRepositoryError = "private task requires an explicitly configured repository"
+	unpaidAssignmentError              = "miner does not accept unpaid assignments"
+	uncoveredPartitionError            = "group reward must cover this partition"
+	attemptGasBudgetError              = "estimated gas exceeds the miner attempt budget"
+	uncoveredGasError                  = "successful payout cannot cover estimated gas"
+	excessiveTimeoutFormat             = "task timeout %ds exceeds miner maximum %s"
+	belowMinimumRewardError            = "lowest ranked payout after gas is below minimum reward"
+	hourlyRewardUnitError              = "minimum hourly reward requires S/h units"
+	belowHourlyRateError               = "lowest ranked hourly payout after gas is below the required rate"
+)
+
+const (
 	maximumReputationPoints = 100
 	standardClientPoints    = 10
 	mediumClientPoints      = 30
@@ -49,7 +61,7 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 		}
 	}
 	if job.IsPrivate && repo.URL == "" {
-		return errors.New("private task requires an explicitly configured repository")
+		return errors.New(unconfiguredPrivateRepositoryError)
 	}
 	if err := checkDuration(config.MaxTryDuration, repo.MaxTryDuration, job.TimeoutSeconds); err != nil {
 		return err
@@ -71,11 +83,11 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 		}
 	}
 	if reward.Sign() == 0 && !policy.AllowUnpaid {
-		return errors.New("miner does not accept unpaid assignments")
+		return errors.New(unpaidAssignmentError)
 	}
 	group, err := parseOrDefault(job.GroupReward, job.Reward)
 	if err != nil || group.Cmp(reward) < 0 {
-		return errors.New("group reward must cover this partition")
+		return errors.New(uncoveredPartitionError)
 	}
 	if err = checkScores(policy, repo, job, group); err != nil {
 		return err
@@ -87,7 +99,7 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 	if gas.Sign() > 0 {
 		maximum, err := models.ParseSonicAmount(policy.MaximumGasPerAttempt)
 		if err != nil || gas.Cmp(maximum) > 0 {
-			return errors.New("estimated gas exceeds the miner attempt budget")
+			return errors.New(attemptGasBudgetError)
 		}
 	}
 	if reward.Sign() == 0 {
@@ -99,7 +111,7 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 	}
 	payout.Sub(payout, gas)
 	if payout.Sign() <= 0 {
-		return errors.New("successful payout cannot cover estimated gas")
+		return errors.New(uncoveredGasError)
 	}
 	return checkPayout(policy, repo, payout, job.TimeoutSeconds)
 }
@@ -130,7 +142,7 @@ func checkDuration(machine, repo string, seconds int) error {
 		limit = min(limit, d)
 	}
 	if int64(seconds) > int64(limit/time.Second) {
-		return fmt.Errorf("task timeout %ds exceeds miner maximum %s", seconds, limit)
+		return fmt.Errorf(excessiveTimeoutFormat, seconds, limit)
 	}
 	return nil
 }
@@ -212,7 +224,7 @@ func checkPayout(policy models.MinerEconomics, repo models.MinerRepository, payo
 			return err
 		}
 		if payout.Cmp(value) < 0 {
-			return errors.New("lowest ranked payout after gas is below minimum reward")
+			return errors.New(belowMinimumRewardError)
 		}
 	}
 	if policy.MinimumRewardPerHour == "" {
@@ -220,7 +232,7 @@ func checkPayout(policy models.MinerEconomics, repo models.MinerRepository, payo
 	}
 	hourly, ok := strings.CutSuffix(policy.MinimumRewardPerHour, perHourSuffix)
 	if !ok {
-		return errors.New("minimum hourly reward requires S/h units")
+		return errors.New(hourlyRewardUnitError)
 	}
 	value, err := models.ParseSonicAmount(hourly)
 	if err != nil {
@@ -229,7 +241,7 @@ func checkPayout(policy models.MinerEconomics, repo models.MinerRepository, payo
 	target := value.Mul(value, big.NewInt(int64(seconds)))
 	scaled := new(big.Int).Mul(payout, big.NewInt(int64(time.Hour/time.Second)))
 	if scaled.Cmp(target) < 0 {
-		return errors.New("lowest ranked hourly payout after gas is below the required rate")
+		return errors.New(belowHourlyRateError)
 	}
 	return nil
 }

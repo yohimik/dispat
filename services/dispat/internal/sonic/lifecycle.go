@@ -12,6 +12,10 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
 
+const (
+	emptyResultError = "Sonic result requires a nonzero digest and salt"
+)
+
 type JobSpec = bindings.MarketTypesJobSpec
 type Assignment = bindings.DispatVerificationAssignment
 
@@ -79,7 +83,7 @@ func (c *Client) IsFunded(ctx context.Context, id [32]byte) (bool, error) {
 // miner can still reveal; PendingReveals lists them until ForgetReveal.
 func (c *Client) CommitResult(ctx context.Context, result Result) (string, error) {
 	if result.Digest == ([32]byte{}) || result.Salt == ([32]byte{}) {
-		return "", errors.New("Sonic result requires a nonzero digest and salt")
+		return "", errors.New(emptyResultError)
 	}
 	miner, err := c.wallet("")
 	if err != nil {

@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+const (
+	concurrentReputationError = "concurrent private reputation updates require reconciliation"
+)
+
 // A Git-only score is scoped to one pinned project and operator. Never use
 // it as an on-chain score or to grant a miner access to another project.
 const (
@@ -90,5 +94,5 @@ func (r *round) credit(ctx context.Context, key, proof string) error {
 			return errors.Join(err, readErr)
 		}
 	}
-	return errors.New("concurrent private reputation updates require reconciliation")
+	return errors.New(concurrentReputationError)
 }

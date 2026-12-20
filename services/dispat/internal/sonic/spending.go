@@ -14,6 +14,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
+const (
+	unscopedSpendingError   = "Sonic spending requires a fixed run or job ID"
+	fundingAboveBudgetError = "Sonic funding exceeds the authorized run budget"
+)
+
 // invalidSpendingJournal refuses a budget journal that cannot be read back.
 const invalidSpendingJournal = "Sonic spending journal is invalid"
 
@@ -42,7 +47,7 @@ func (c *Client) reserve(ctx context.Context, path string, charge expenditure) e
 		return nil
 	}
 	if limit.scope == "" {
-		return errors.New("Sonic spending requires a fixed run or job ID")
+		return errors.New(unscopedSpendingError)
 	}
 	addsReward := charge.Reward.Sign() > 0
 	filename := path + "." + crypto.Keccak256Hash([]byte(limit.scope)).Hex() + ".budget"
@@ -64,7 +69,7 @@ func (c *Client) reserve(ctx context.Context, path string, charge expenditure) e
 		return errors.New(gasCapError)
 	}
 	if addsReward && (limit.rewardWei == nil || charge.Reward.Cmp(limit.rewardWei) > 0) {
-		return errors.New("Sonic funding exceeds the authorized run budget")
+		return errors.New(fundingAboveBudgetError)
 	}
 	encoded, err := json.Marshal(charge)
 	if err != nil {

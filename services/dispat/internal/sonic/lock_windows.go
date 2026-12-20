@@ -8,6 +8,10 @@ import (
 	"os"
 )
 
+const (
+	unsupportedSigningPlatformError = "Sonic signing requires durable directory updates on Linux or macOS"
+)
+
 func lockJournal(context.Context, *os.File) error {
-	return errors.New("Sonic signing requires durable directory updates on Linux or macOS")
+	return errors.New(unsupportedSigningPlatformError)
 }

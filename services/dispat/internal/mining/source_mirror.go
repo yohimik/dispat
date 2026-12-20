@@ -67,7 +67,7 @@ func (m *mailbox) mirrorSource(ctx context.Context, mirror, source, jobID string
 // fetched commit must be the offer's.
 func (m *mailbox) materializeFrom(ctx context.Context, source, jobID string, mirrors []string) (string, error) {
 	if !objectID.MatchString(source) {
-		return "", errors.New("invalid source object id")
+		return "", errors.New(invalidSourceObjectError)
 	}
 	_, err := m.git(ctx, nil, "fetch", "--no-tags", "--depth=1", m.source, source)
 	failures := []error{err}

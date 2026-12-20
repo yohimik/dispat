@@ -30,6 +30,16 @@ import (
 )
 
 const (
+	transferLimitError          = "execution transfer exceeds its configured limit"
+	gitEvidenceFormat           = "Git %s failed for mining evidence: %w"
+	evidenceCeilingError        = "execution evidence exceeds transfer ceiling"
+	invalidExecutionObjectError = "missing or invalid execution object"
+	invalidSourceObjectError    = "invalid source object id"
+	uncommittedDeclarationError = "public tasks require committed single-line declarations"
+	unprovenPublicSourceError   = "cannot prove public source ownership of miner command or image"
+)
+
+const (
 	branchRoot          = "refs/heads/dispat-mining/"
 	evidenceFile        = "evidence.json"
 	maxEvidenceBytes    = 24 << 20
@@ -127,7 +137,7 @@ func (b *boundedBuffer) Write(p []byte) (int, error) {
 		return b.Buffer.Write(p)
 	}
 	if !b.isTruncating {
-		return 0, errors.New("execution transfer exceeds its configured limit")
+		return 0, errors.New(transferLimitError)
 	}
 	if b.isTruncated {
 		return len(p), nil
@@ -173,7 +183,7 @@ func (m *mailbox) git(ctx context.Context, input []byte, args ...string) (string
 	// signals the whole group.
 	script.SetProcessGroup(cmd)
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("Git %s failed for mining evidence: %w", args[0], err)
+		return "", fmt.Errorf(gitEvidenceFormat, args[0], err)
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -208,7 +218,7 @@ func (m *mailbox) appendSigned(ctx context.Context, remote, name, parent string,
 	packet := envelope{Ref: name, Key: m.private.Public().(ed25519.PublicKey), Body: raw, Signature: ed25519.Sign(m.private, append([]byte(name+"\x00"), raw...))}
 	data, err := json.Marshal(packet)
 	if err != nil || len(data) > maxEvidenceBytes {
-		return "", errors.New("execution evidence exceeds transfer ceiling")
+		return "", errors.New(evidenceCeilingError)
 	}
 	blob, err := m.git(ctx, data, "hash-object", "-w", "--stdin")
 	if err != nil {
@@ -237,7 +247,7 @@ func (m *mailbox) appendSigned(ctx context.Context, remote, name, parent string,
 
 func (m *mailbox) read(ctx context.Context, remote, name, id string, into any) (string, error) {
 	if !objectID.MatchString(id) {
-		return "", errors.New("missing or invalid execution object")
+		return "", errors.New(invalidExecutionObjectError)
 	}
 	if _, err := m.git(ctx, nil, "fetch", "--no-tags", "--depth=1", remote, branchRoot+name); err != nil {
 		return "", err
@@ -276,7 +286,7 @@ func (m *mailbox) probe(ctx context.Context) error {
 
 func (m *mailbox) materialize(ctx context.Context, source string) (string, error) {
 	if !objectID.MatchString(source) {
-		return "", errors.New("invalid source object id")
+		return "", errors.New(invalidSourceObjectError)
 	}
 	if _, err := m.git(ctx, nil, "fetch", "--no-tags", "--depth=1", m.source, source); err != nil {
 		return "", err
@@ -307,10 +317,10 @@ func digest(data []byte) string {
 func (m *mailbox) checkPublished(ctx context.Context, source string, fields []string) error {
 	for _, field := range fields {
 		if field == "" || strings.ContainsAny(field, "\r\n\x00") {
-			return errors.New("public tasks require committed single-line declarations")
+			return errors.New(uncommittedDeclarationError)
 		}
 		if _, err := m.git(ctx, []byte(field+"\n"), "grep", "-q", "-F", "-f", "-", source, "--", "dispat.*", ":(glob)**/dispat.*"); err != nil {
-			return errors.New("cannot prove public source ownership of miner command or image")
+			return errors.New(unprovenPublicSourceError)
 		}
 	}
 	return nil

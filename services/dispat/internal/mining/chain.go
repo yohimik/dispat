@@ -21,6 +21,13 @@ import (
 )
 
 const (
+	ownJobClaimError           = "Sonic miner cannot claim its own job"
+	unconfirmedAssignmentError = "Sonic has no confirmed assignment for this operator"
+	insufficientHistoryError   = "Sonic miner has insufficient completed tasks for the requested pool"
+	unavailableHistoryError    = "Sonic miner history unavailable"
+)
+
+const (
 	chainPolicyError      = "Sonic participation requires local chain, signer and positive gas limit settings"
 	jobCommitmentError    = "Sonic offer differs from the signed Git task or is no longer funded and open"
 	invalidWorkError      = "Sonic job has invalid partition, attempt, duration, reputation or quorum"
@@ -203,7 +210,7 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 		return Offer{}, "", err
 	}
 	if miner.Address == client.Address {
-		return Offer{}, "", errors.New("Sonic miner cannot claim its own job")
+		return Offer{}, "", errors.New(ownJobClaimError)
 	}
 	if err := checkCompleted(miner.CompletedTasks, work.MinimumCompletedJobs); err != nil {
 		return Offer{}, "", err
@@ -536,7 +543,7 @@ func (market *marketplace) verifyAssignment(ctx context.Context, id, wallet stri
 		return 0, err
 	}
 	if sonic.AssignmentPhase(assignment.Phase) != sonic.PhaseExecuting || assignment.Deadline > math.MaxInt64 {
-		return 0, errors.New("Sonic has no confirmed assignment for this operator")
+		return 0, errors.New(unconfirmedAssignmentError)
 	}
 	return int64(assignment.Deadline), nil
 }
@@ -556,7 +563,7 @@ func verifyProposal(p proposal, key string) bool {
 
 func checkCompleted(completed uint64, minimum int) error {
 	if minimum < 0 || completed < uint64(minimum) {
-		return errors.New("Sonic miner has insufficient completed tasks for the requested pool")
+		return errors.New(insufficientHistoryError)
 	}
 	return nil
 }
@@ -567,7 +574,7 @@ func verifyMinerHistory(ctx context.Context, chain Chainx, wallet string, minimu
 	}
 	market, ok := chain.(*marketplace)
 	if !ok {
-		return errors.New("Sonic miner history unavailable")
+		return errors.New(unavailableHistoryError)
 	}
 	miner, err := market.client.Account(ctx, wallet)
 	if err != nil {

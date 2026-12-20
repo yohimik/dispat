@@ -22,6 +22,12 @@ import (
 )
 
 const (
+	oversizedEvidenceError     = "oversized result evidence"
+	omittedOutputRootError     = "miner result omitted a declared output root"
+	unauthenticatedResultError = "cannot authenticate encrypted result"
+)
+
+const (
 	maxArtifactBytes = 8 << 20
 	maxArtifactFiles = 1024
 	maxPathBytes     = 4096
@@ -213,7 +219,7 @@ func validateOutputPaths(outputs []string) error {
 
 func (o outcome) validate(outputs []string) error {
 	if len(o.Artifacts) > maxArtifactFiles || len(o.Log) > maxLogBytes {
-		return errors.New("oversized result evidence")
+		return errors.New(oversizedEvidenceError)
 	}
 	declared := make(map[string]bool, len(outputs))
 	for _, path := range outputs {
@@ -257,7 +263,7 @@ func (o outcome) validate(outputs []string) error {
 		}
 	}
 	if len(covered) != len(declared) {
-		return errors.New("miner result omitted a declared output root")
+		return errors.New(omittedOutputRootError)
 	}
 	return nil
 }
@@ -335,7 +341,7 @@ func openResult(cipher []byte, recipient, secret *[32]byte) (outcome, error) {
 	var result outcome
 	data, ok := box.OpenAnonymous(nil, cipher, recipient, secret)
 	if !ok {
-		return result, errors.New("cannot authenticate encrypted result")
+		return result, errors.New(unauthenticatedResultError)
 	}
 	err := json.Unmarshal(data, &result)
 	return result, err

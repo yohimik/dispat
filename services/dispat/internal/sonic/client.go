@@ -27,6 +27,10 @@ import (
 )
 
 const (
+	publicJournalDirectoryError = "Sonic journal requires a private owner-only directory"
+)
+
+const (
 	rpcTimeout              = 20 * time.Second
 	unknownAddressError     = "Sonic address is missing, zero or malformed"
 	invalidSignerError      = "Sonic signer must designate a local environment variable with a 32-byte hexadecimal private key"
@@ -219,7 +223,7 @@ func (c *Client) journalPath(name string) (string, error) {
 	}
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return "", errors.New("Sonic journal requires a private owner-only directory")
+		return "", errors.New(publicJournalDirectoryError)
 	}
 	return filepath.Join(dir, c.chainID.String()+"-"+name), nil
 }

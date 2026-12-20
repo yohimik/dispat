@@ -22,6 +22,19 @@ import (
 )
 
 const (
+	unisolatedExecutionError        = "miners require isolated Docker execution with network disabled"
+	insufficientCapacityError       = "miner capacity cannot accommodate the configured resource limits"
+	excessiveResourcesError         = "task requires more CPU or memory than this miner permits"
+	outsideTaskPoolError            = "miner is outside this task pool"
+	publicMiningDisabledError       = "public mining is disabled"
+	sonicRequiredError              = "paid or public job requires Sonic"
+	unavailableAssignmentProofError = "Sonic assignment proof unavailable"
+	unboundAssignmentError          = "assignment does not bind the pending request or deadline"
+	expiredAssignmentError          = "miner assignment expired before execution"
+	retiredOfferError               = "offer retired before admission"
+)
+
+const (
 	pollInterval          = 2 * time.Second
 	defaultCPU            = 100
 	defaultMemoryBytes    = 1 << 30
@@ -82,7 +95,7 @@ func capacity(cfg *models.MinerConfig) (minerCapacity, int, error) {
 	var err error
 	if task := cfg.Isolation; task != nil {
 		if task.Network != "" && task.Network != "disabled" || task.Runtime != "" && task.Runtime != models.RuntimeDocker {
-			return limits, 0, errors.New("miners require isolated Docker execution with network disabled")
+			return limits, 0, errors.New(unisolatedExecutionError)
 		}
 		if task.CPU != "" {
 			limits.CPUPercent, err = models.ParseCPUPercent(task.CPU)
@@ -119,7 +132,7 @@ func capacity(cfg *models.MinerConfig) (minerCapacity, int, error) {
 		}
 	}
 	if count < 1 || count > maximumSlots {
-		return limits, 0, errors.New("miner capacity cannot accommodate the configured resource limits")
+		return limits, 0, errors.New(insufficientCapacityError)
 	}
 	if limits.storage/int64(count) < storageBlockBytes {
 		return limits, 0, errStorageLimit
@@ -295,13 +308,13 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		return fmt.Errorf(foreignPlatformFormat, job.Platform, script.MinerPlatform)
 	}
 	if m.limits.CPUPercent < job.MinimumCPU || m.limits.MemoryBytes < job.MinimumMemory {
-		return errors.New("task requires more CPU or memory than this miner permits")
+		return errors.New(excessiveResourcesError)
 	}
 	if len(job.Miners) > 0 && !slices.Contains(job.Miners, m.cfg.Name) {
-		return errors.New("miner is outside this task pool")
+		return errors.New(outsideTaskPoolError)
 	}
 	if !job.Terms.IsPrivate && !m.cfg.Repositories.AllowPublic {
-		return errors.New("public mining is disabled")
+		return errors.New(publicMiningDisabledError)
 	}
 	settlement := ctx
 	ctx, cancel := context.WithDeadline(ctx, time.Unix(job.ExpiresAt, 0))
@@ -320,7 +333,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 			return err
 		}
 	} else if !terms.IsPrivate || terms.Reward != zeroReward || terms.MaximumMiners != 1 {
-		return errors.New("paid or public job requires Sonic")
+		return errors.New(sonicRequiredError)
 	}
 	if chain == nil {
 		// The coordinator reads the signed Git history during admission.
@@ -362,7 +375,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		var ok bool
 		verifier, ok = chain.(assignmentVerifierx)
 		if !ok {
-			return errors.New("Sonic assignment proof unavailable")
+			return errors.New(unavailableAssignmentProofError)
 		}
 		key := base64.RawURLEncoding.EncodeToString(box.private.Public().(ed25519.PublicKey))
 		request.WalletSignature, err = verifier.signProposal(request, key)
@@ -384,7 +397,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		return err
 	}
 	if accepted.Pending != pending || accepted.Deadline > job.ExpiresAt {
-		return errors.New("assignment does not bind the pending request or deadline")
+		return errors.New(unboundAssignmentError)
 	}
 	deadline := min(accepted.Deadline, time.Now().Unix()+int64(terms.TimeoutSeconds))
 	if chain != nil {
@@ -395,7 +408,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		deadline = min(deadline, confirmed) - int64(commitMargin/time.Second)
 	}
 	if deadline <= time.Now().Unix() {
-		return errors.New("miner assignment expired before execution")
+		return errors.New(expiredAssignmentError)
 	}
 	attempt, stop := context.WithDeadline(ctx, time.Unix(deadline, 0))
 	defer stop()
@@ -613,7 +626,7 @@ func (m *mailbox) await(ctx context.Context, remote, ref, signer string, body an
 			return id, nil
 		}
 		if waitingForApproval && refs[id+taskSuffix] == "" {
-			return "", errors.New("offer retired before admission")
+			return "", errors.New(retiredOfferError)
 		}
 		select {
 		case <-ctx.Done():

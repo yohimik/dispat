@@ -7,6 +7,12 @@ import (
 )
 
 const (
+	estimateMatchesError = "Sonic estimate requires one, two or three matching miners"
+	dustRewardError      = "Sonic reward must be zero or at least 32 wei"
+	bondedEstimateError  = "Sonic bonded estimate requires two or three matching miners and a positive reward"
+)
+
+const (
 	platformCommissionPercent = 35
 	totalPercent              = 100
 	pairSecondPercent         = 45
@@ -24,10 +30,10 @@ type Quote struct {
 
 func Estimate(gross *big.Int, matching int) (Quote, error) {
 	if matching < 1 || matching > 3 {
-		return Quote{}, errors.New("Sonic estimate requires one, two or three matching miners")
+		return Quote{}, errors.New(estimateMatchesError)
 	}
 	if gross == nil || gross.Sign() < 0 || gross.BitLen() > 256 || gross.Sign() > 0 && gross.Cmp(big.NewInt(minimumPaidJobWei)) < 0 {
-		return Quote{}, errors.New("Sonic reward must be zero or at least 32 wei")
+		return Quote{}, errors.New(dustRewardError)
 	}
 	commission := percent(gross, platformCommissionPercent)
 	net := new(big.Int).Sub(gross, commission)
@@ -104,7 +110,7 @@ func rankShareWei(gross *big.Int, matching, rank int) *big.Int {
 // EstimateBonded quotes the locks and the silent charges of a bonded quorum of two or three.
 func EstimateBonded(gross *big.Int, matching, stakeMultiple int) (BondedQuote, error) {
 	if matching < 2 || matching > 3 || gross == nil || gross.Sign() <= 0 {
-		return BondedQuote{}, errors.New("Sonic bonded estimate requires two or three matching miners and a positive reward")
+		return BondedQuote{}, errors.New(bondedEstimateError)
 	}
 	fee := percent(gross, jurorFeePercentNumerator)
 	if fee.Cmp(big.NewInt(minimumJurorFeeWei)) < 0 {
