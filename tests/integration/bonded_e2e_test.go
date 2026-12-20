@@ -29,6 +29,8 @@ const (
 	bondedE2EBondAgeSeconds = 73 * 3600
 	// Five open 2 S jobs reserve 88 S of the default 92.4 S pool: a sixth does not fit.
 	bondedE2EReservedJobs = 5
+	// A slow juror's re-execution takes this long.
+	bondedE2ESlowRunSeconds = 40
 	// A placed job expires an hour after it opens.
 	bondedE2EPlacedJobSeconds = 3601
 	bondedE2EWait             = 60 * time.Second
@@ -80,9 +82,9 @@ func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork
 	script, err := os.ReadFile(repo.Path("bin/docker"))
 	require.NoError(t, err)
 	reported := strings.Replace(string(script), `printf 'from verified miner'`, `printf '%s' "${REPORT_TEXT:-`+bondedE2EReport+`}"`, 1)
-	// A node whose SLOW_FLAG file exists runs each task for 40 s, as a juror re-executing a long job.
-	reported = strings.Replace(reported, `   echo "container ran"; exit`, `   if [ -n "${SLOW_FLAG:-}" ] && [ -e "$SLOW_FLAG" ]; then sleep 40; fi
-   echo "container ran"; exit`, 1)
+	// A node whose SLOW_FLAG file exists runs each task for bondedE2ESlowRunSeconds, as a juror re-executing a long job.
+	reported = strings.Replace(reported, `   echo "container ran"; exit`, fmt.Sprintf(`   if [ -n "${SLOW_FLAG:-}" ] && [ -e "$SLOW_FLAG" ]; then sleep %d; fi
+   echo "container ran"; exit`, bondedE2ESlowRunSeconds), 1)
 	require.NoError(t, os.WriteFile(repo.Path("bin/docker"), []byte(reported), 0o755))
 	n := &bondedNetwork{t: t, chain: harness.StartFakeSonic(t), bin: harness.BuildVariant(t, harness.BondedPacedLDFlag)}
 	n.source, n.results = repo.AddBareRemote(), t.TempDir()
@@ -941,6 +943,9 @@ func TestBondedMinerRestartedWithAnOpenJobStillCountsItsAppealReserve(t *testing
 	require.NotContains(t, n.logs(first), "miner started task", "the restarted miner takes no job it cannot appeal")
 }
 
+// TestBondedJurorSeedsAndClaimsASecondCaseWhileItsFirstReexecutionRuns: a juror re-executes beside its duty loop,
+// so a slow run of one case does not hold back the seed or the claims of the next. The pool holds both jobs'
+// reservations (DispatJury.admit: 17.6 S each of 100.1 S).
 func TestBondedJurorSeedsAndClaimsASecondCaseWhileItsFirstReexecutionRuns(t *testing.T) {
 	n := newBondedNetwork(t, bondedNetworkOptions{})
 	n.project.env = append(n.project.env, bondedE2EBadReport)
@@ -954,7 +959,7 @@ func TestBondedJurorSeedsAndClaimsASecondCaseWhileItsFirstReexecutionRuns(t *tes
 	n.eventually("the first round seeds", n.mining(func() bool { return n.caseOf(job).Phase > bondedPhaseSeeding }), daemons...)
 	n.eventually("the juror claims its first seats", n.methodCount("jury.claimSeat", bondedFirstSeats), daemons...)
 	n.chain.Call(nil, "fake_rewind", bondedClaimSeconds)
-	n.eventually("the jury is seated and the juror starts its 40 s re-execution", func() bool {
+	n.eventually("the jury is seated and the juror starts its slow re-execution", func() bool {
 		return n.caseOf(job).Phase == bondedPhaseVoting && strings.Contains(n.output(juror), "re-executing a disputed bonded job")
 	}, daemons...)
 	started := time.Now()
@@ -964,7 +969,7 @@ func TestBondedJurorSeedsAndClaimsASecondCaseWhileItsFirstReexecutionRuns(t *tes
 		return len(ids) == 2 && n.status(ids[0]) == bondedStatusDisputed && n.status(ids[1]) == bondedStatusDisputed
 	}, daemons...)
 	n.eventually("the busy juror seeds and claims the second case", n.mining(n.methodCount("jury.claimSeat", bondedFirstSeats+1)), daemons...)
-	require.Less(t, time.Since(started), 40*time.Second, "within the first case's re-execution")
+	require.Less(t, time.Since(started), bondedE2ESlowRunSeconds*time.Second, "within the first case's re-execution")
 	require.Zero(t, n.count("jury.commitVote"), "the first case's vote waits for its run")
 }
 
