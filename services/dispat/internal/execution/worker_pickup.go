@@ -371,18 +371,14 @@ func (w *Worker) pickupRemoteTip(ctx context.Context, branch string) (string, er
 	return heads[workerPickupFirstRemoteHeadIndex].OID, nil
 }
 
+// pushPickupRef creates a pickup ref and confirms its exact remote OID. No
+// read precedes the push: the create-only push itself answers success for a
+// branch already at this exact object, which is this node's own earlier push,
+// and refuses one that carries another object, so a read before it would
+// report nothing the push does not. A push that does not report success is
+// settled by reading the exact branch, never by assuming its outcome.
 func (w *Worker) pushPickupRef(ctx context.Context, ref workerPickupRef) error {
 	for attempt := workerPickupFirstCreateAttempt; attempt < workerPickupCreateAttempts; attempt++ {
-		remoteTip, err := w.pickupRemoteTip(ctx, ref.Branch)
-		if err != nil {
-			return err
-		}
-		if remoteTip == ref.OID {
-			return nil
-		}
-		if remoteTip != workerPickupNoIdentity {
-			return fmt.Errorf(workerPickupRemoteConflictError, ref.Branch)
-		}
 		pushErr := w.Cache.PushCreate(ctx, w.Endpoint, ref.OID, ref.Branch)
 		if pushErr == nil {
 			return nil

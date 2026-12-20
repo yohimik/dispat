@@ -80,7 +80,11 @@ func TestChoreographyPickupResultRequiresExactSignedPendingAndOutcomeRefs(t *tes
 	require.ErrorContains(t, fixture.mailbox.VerifyChoreographyPickupResult(t.Context(), proof),
 		choreographyPickupProofOutcomeRefError)
 	require.NoError(t, fixture.git.PushCreate(t.Context(), fixture.endpoint, resultOID, outcomeBranch))
+	listings := &ledgerListingCounter{transportx: fixture.mailbox.remote}
+	fixture.mailbox.remote = listings
 	require.NoError(t, fixture.mailbox.VerifyChoreographyPickupResult(t.Context(), proof))
+	require.Equal(t, int64(1), listings.remote.Load(), "both pickup refs are read with one exact listing")
+	fixture.mailbox.remote = listings.transportx
 	pack, err := os.CreateTemp(t.TempDir(), choreographyPickupProofPackPattern)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pack.Close() })

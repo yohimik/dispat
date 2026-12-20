@@ -733,6 +733,13 @@ func (m *GitMailbox) readRemoteTips(ctx context.Context, branches []string) (map
 		tips[branches[0]] = tip
 		return tips, err
 	}
+	step := findJoinReadStep(ctx)
+	if step.areTipsKnown(branches) {
+		for _, branch := range branches {
+			tips[branch], _ = step.tip(branch)
+		}
+		return tips, nil
+	}
 	heads, err := m.remote.ListRemoteHeadsExact(ctx, m.endpoint, branches)
 	if err != nil {
 		return nil, fmt.Errorf("execution: reading %d branches: %w", len(branches), err)
@@ -742,6 +749,9 @@ func (m *GitMailbox) readRemoteTips(ctx context.Context, branches []string) (map
 	}
 	for _, head := range heads {
 		tips[head.Name] = head.OID
+	}
+	for _, branch := range branches {
+		step.rememberTip(branch, tips[branch])
 	}
 	return tips, nil
 }

@@ -44,6 +44,21 @@ func (s *joinReadStep) tip(branch string) (string, bool) {
 	return tip, found
 }
 
+// areTipsKnown reports whether the step has read every branch already.
+func (s *joinReadStep) areTipsKnown(branches []string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, branch := range branches {
+		if _, found := s.tips[branch]; !found {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *joinReadStep) rememberTip(branch, tip string) {
 	if s == nil {
 		return

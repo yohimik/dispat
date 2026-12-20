@@ -44,11 +44,12 @@ func (c *readbackListingCounter) ListRemoteHeadsExact(ctx context.Context, remot
 	return c.transportx.ListRemoteHeadsExact(ctx, remote, branches)
 }
 
-// TestChoreographyLedgerCASReadsItsRefsBackWithOneListing: an accepted claim
-// moves the task ref and the ledger in one atomic push, and the first node
-// reads both back with one listing before it answers, not one per ref. On a
-// hosted remote every listing is a round trip on the claim's critical path.
-func TestChoreographyLedgerCASReadsItsRefsBackWithOneListing(t *testing.T) {
+// TestChoreographyLedgerCASLandsWithoutAListingWhenThePushReportsIt: an
+// accepted claim moves the task ref and the ledger in one atomic push, and a
+// push that reports every ref applied is not read back: git reported the
+// exact objects in place. On a hosted remote every listing is a round trip on
+// the claim's critical path.
+func TestChoreographyLedgerCASLandsWithoutAListingWhenThePushReportsIt(t *testing.T) {
 	remote, persist, binding, spec := newChoreographyLedgerFixture(t)
 	broker, err := RecoverFirstNodeBroker(t.Context(), choreographyFixtureBrokerOptions(persist))
 	require.NoError(t, err)
@@ -66,8 +67,8 @@ func TestChoreographyLedgerCASReadsItsRefsBackWithOneListing(t *testing.T) {
 	require.True(t, receipt.Accepted)
 
 	require.Equal(t, 1, counter.pushes, "the claim is one atomic push of the task ref and the ledger")
-	assert.Equal(t, []int{1}, counter.readback, "both refs are read back with one listing")
+	assert.Equal(t, []int{0}, counter.readback, "an applied push is not read back")
 	tip, err := remote.mailbox.readRemoteTip(t.Context(), spec.Branch)
 	require.NoError(t, err)
-	assert.Equal(t, receipt.OID, tip, "the read-back confirmed the claim that landed")
+	assert.Equal(t, receipt.OID, tip, "the claim landed where the push reported it")
 }

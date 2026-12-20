@@ -60,18 +60,16 @@ func (m *GitMailbox) VerifyChoreographyPickupResult(ctx context.Context,
 		result.PendingOID != p.PendingOID || result.OutcomeBranch != p.OutcomeBranch {
 		return fmt.Errorf(choreographyPickupProofResultIdentityError)
 	}
-	pendingTip, err := m.readRemoteTip(ctx, pendingBranch)
+	// Both refs are read in one exact listing: each is create-only, so one
+	// answer for the pair says what two answers would.
+	tips, err := m.readRemoteTips(ctx, []string{pendingBranch, outcomeBranch})
 	if err != nil {
 		return err
 	}
-	if pendingTip != p.PendingOID {
+	if tips[pendingBranch] != p.PendingOID {
 		return fmt.Errorf(choreographyPickupProofPendingRefError)
 	}
-	outcomeTip, err := m.readRemoteTip(ctx, outcomeBranch)
-	if err != nil {
-		return err
-	}
-	if outcomeTip != p.ResultDigest {
+	if tips[outcomeBranch] != p.ResultDigest {
 		return fmt.Errorf(choreographyPickupProofOutcomeRefError)
 	}
 	outcomeTree, err := m.readTree(ctx, p.ResultDigest)

@@ -87,7 +87,8 @@ func newFrameReadyCASTestFixture(t testing.TB) frameReadyCASTestFixture {
 
 type frameReadyReadbackTransport struct {
 	transportx
-	pushed bool
+	pushed      bool
+	failedReads int
 }
 
 func (t *frameReadyReadbackTransport) PushAtomicAdvances(ctx context.Context, endpoint string,
@@ -95,13 +96,15 @@ func (t *frameReadyReadbackTransport) PushAtomicAdvances(ctx context.Context, en
 	if err := t.transportx.PushAtomicAdvances(ctx, endpoint, refs); err != nil {
 		return err
 	}
+	// The reply is lost: only an unknown outcome is settled by a listing.
 	t.pushed = true
-	return nil
+	return gitx.ErrPushUnknown
 }
 
 func (t *frameReadyReadbackTransport) ListRemoteHeads(ctx context.Context,
 	endpoint, pattern string) ([]gitx.RemoteHead, error) {
 	if t.pushed {
+		t.failedReads++
 		return nil, errors.New(frameReadyReadbackError)
 	}
 	return t.transportx.ListRemoteHeads(ctx, endpoint, pattern)
@@ -200,7 +203,8 @@ func TestChoreographyFrameReadyUnreadableAppliedCASRetainsPending(t *testing.T) 
 	fixture.graph.endpoint.mailbox.remote = transport
 	wake := fixture.broker.EligibilityWake()
 	_, err := fixture.broker.AcceptClaim(t.Context(), fixture.proposal)
-	require.ErrorContains(t, err, frameReadyReadbackError)
+	require.ErrorIs(t, err, errChoreographyAtomicUnresolved)
+	require.Positive(t, transport.failedReads, "the unknown outcome was settled by a listing")
 	requireFrameReadyFailureWakesObserver(t, fixture, wake, err)
 	require.True(t, transport.pushed)
 	require.NotNil(t, fixture.persist.pending)

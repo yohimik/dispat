@@ -54,7 +54,7 @@ func TestChoreographyInertPendingAppliedCASReconcilesAfterAuthenticatedRead(t *t
 			fixture.mailbox.remote = transport
 			_, err = persist.PersistInertCancellation(t.Context(), outcome)
 			require.ErrorIs(t, err, errChoreographyAtomicUnresolved)
-			require.ErrorContains(t, err, frameReadyReadbackError)
+			require.Positive(t, transport.failedReads, "the unknown outcome was settled by a listing")
 			require.True(t, transport.pushed)
 			require.NotNil(t, persist.pending)
 			pending := *persist.pending

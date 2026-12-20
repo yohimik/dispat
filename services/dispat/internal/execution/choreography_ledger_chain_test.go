@@ -104,12 +104,13 @@ func (c *ledgerChainCountingTransport) ListRemoteHeadsExact(ctx context.Context,
 	return c.transportx.ListRemoteHeadsExact(ctx, endpoint, branches)
 }
 
-// TestLedgerChainLandsEveryRefWithOnePushAndOneListing: the events of one
+// TestLedgerChainLandsEveryRefWithOnePushAndNoListing: the events of one
 // transaction are consecutive signed commits, each the ledger parent of the
 // next; one leased push moves both task refs and the ledger from their exact
-// prior OIDs to the OIDs the last events leave, and one listing reads them
-// back. A cold reader indexes exactly what the writer indexed.
-func TestLedgerChainLandsEveryRefWithOnePushAndOneListing(t *testing.T) {
+// prior OIDs to the OIDs the last events leave, and a push that reports every
+// ref applied needs no listing. A cold reader indexes exactly what the writer
+// indexed.
+func TestLedgerChainLandsEveryRefWithOnePushAndNoListing(t *testing.T) {
 	f := newLedgerChainFixture(t)
 	chain := f.chain(t)
 	prior := f.tips(t)
@@ -119,7 +120,7 @@ func TestLedgerChainLandsEveryRefWithOnePushAndOneListing(t *testing.T) {
 	f.fixture.mailbox.remote = counter
 	require.NoError(t, f.persist.persistChain(t.Context(), chain))
 	require.Len(t, counter.pushes, 1)
-	require.Equal(t, 1, counter.listings)
+	require.Zero(t, counter.listings)
 	pushed := counter.pushes[0]
 	require.Len(t, pushed, 3)
 	require.Equal(t, []string{prior[0], prior[1], prior[2]},
@@ -310,11 +311,22 @@ func TestLedgerChainLostReplyIsDecidedByOneListing(t *testing.T) {
 	})
 }
 
-// ledgerChainUnreadTransport answers its first listing with an error, so
-// the push's outcome is unknown although the push landed.
+// ledgerChainUnreadTransport applies its first push but reports its outcome
+// unknown, as a lost reply does, and answers its first listing with an error,
+// so the push's outcome stays unknown although the push landed.
 type ledgerChainUnreadTransport struct {
 	transportx
+	pushes   int
 	listings int
+}
+
+func (u *ledgerChainUnreadTransport) PushAtomicAdvances(ctx context.Context, endpoint string,
+	refs []gitx.BranchAdvance) error {
+	u.pushes++
+	if err := u.transportx.PushAtomicAdvances(ctx, endpoint, refs); err != nil || u.pushes > 1 {
+		return err
+	}
+	return gitx.ErrPushUnknown
 }
 
 var errLedgerChainListingLost = errors.New("listing lost")

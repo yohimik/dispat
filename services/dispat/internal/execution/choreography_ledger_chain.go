@@ -435,10 +435,13 @@ func (g *GitChoreographyPersist) commitLedgerEvent(ctx context.Context,
 }
 
 // pushLedgerTransactionLocked pushes every ref of the transaction in one
-// leased atomic push and reads all of them back with one exact listing. Only
-// a refusal that left every ref at its prior OID proves nothing landed; a lost
-// reply keeps the transaction pending even then, because the push may still
-// land, and its retry pushes the same commits again.
+// leased atomic push. A push that reports every ref applied landed: git
+// reports a ref applied only once the remote holds this exact object there,
+// so a read after it would report the same. Any other outcome is decided by
+// one exact listing of all the refs (§28.4). Only a refusal that left every
+// ref at its prior OID proves nothing landed; a lost reply keeps the
+// transaction pending even then, because the push may still land, and its
+// retry pushes the same commits again.
 func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context,
 	pending *choreographyAtomicPush, refs []gitx.BranchAdvance) error {
 	mailbox := g.opts.Mailbox
@@ -448,6 +451,9 @@ func (g *GitChoreographyPersist) pushLedgerTransactionLocked(ctx context.Context
 	}
 	for refusal := choreographyLedgerRefusalStartAttempt; ; refusal++ {
 		pushErr := mailbox.remote.PushAtomicAdvances(ctx, mailbox.endpoint, refs)
+		if pushErr == nil {
+			return nil
+		}
 		tips, readErr := mailbox.readRemoteTips(ctx, branches)
 		outcome := classifyLedgerTransactionTips(refs, tips, readErr)
 		if outcome == choreographyLedgerTransactionLanded {
