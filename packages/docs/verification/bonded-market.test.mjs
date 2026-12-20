@@ -13,6 +13,12 @@ const goSources = {
   bonded: 'services/dispat/internal/mining/bonded.go',
   chain: 'services/dispat/internal/mining/bonded_chain.go',
   models: 'pkg/models/mining.go',
+  reservation: 'services/dispat/internal/sonic/reservation.go',
+  exposure: 'services/dispat/internal/mining/exposure.go',
+  reexecution: 'services/dispat/internal/mining/reexecution.go',
+  mirror: 'services/dispat/internal/mining/source_mirror.go',
+  desk: 'services/dispat/internal/mining/bonded_desk.go',
+  deploymentTest: 'tests/integration/bonded_rounds_test.go',
 };
 const contracts = {
   marketplace: 'contracts/sonic/src/DispatMarketplace.sol',
@@ -43,6 +49,9 @@ function solidityDuration(expression) {
   assert.match(arithmetic, /^[\d+*() ]+$/, `${expression} is a sum of durations`);
   return Function(`return ${arithmetic};`)();
 }
+
+// A page's text with its line breaks as spaces, for sentences the wrapping may split.
+const flat = (text) => text.replace(/\s+/g, ' ');
 
 // Wei as the pages write S: 35750000000000000000n is 35.75.
 function formatS(wei) {
@@ -177,7 +186,8 @@ test('the contract constants the pages cite match the Solidity sources', async (
     '| Seat lock | 11 `f` |',
     '| Seed deadline | 1 day from the round\'s opening |',
     '| Stake multiple with three miners | | At least 5 |',
-    '| Juror pool at creation | Bond before the creation block, outside the client\'s, for 16 seat locks |',
+    '| Juror bond reservation | 16 seat locks, 176 `f` or 8.8 times the reward, from full funding until the job ends |',
+    '| Claim floor | 3 `f` (the absence charge) |',
     '`DispatStake.JURY_CODE_HASH`',
     '| Slash for absence or another wrong vote | 3 `f` |',
     '| Unbonding delay | 21 days | Longer than the longest bonded job, 15 days 6 hours;',
@@ -221,7 +231,13 @@ test('the miner and marketplace reference pages list every command the CLI accep
     'a project stake action is withdraw or status');
   assert.equal(word('bondedVerifyGroup'), 'verify-deployment');
   for (const page of [minerPage, marketplacePage]) assert.ok(page.includes('## Verify the deployment'), 'verify-deployment has a section');
-  assert.match(goConstant(bonded, 'deploymentFailedFormat'), /fails %d check/);
+  // The refusal counts the failed checks among all of them; the integration test fixes how many there are.
+  assert.match(goConstant(bonded, 'deploymentFailedFormat'), /fails %d of %d checks \(%s\): do not stake into it or post bonded jobs on it/);
+  const checkCount = (await read(goSources.deploymentTest)).match(/fails \d+ of (\d+) checks/);
+  assert.ok(checkCount, 'the integration test states how many deployment checks there are');
+  for (const [name, text] of Object.entries({miner: minerPage, parameters: await docs('marketplace/parameters.md')})) {
+    assert.ok(text.includes(`of ${checkCount[1]} checks`), `${name} states the ${checkCount[1]} deployment checks`);
+  }
   for (const action of steps) assert.ok(minerPage.includes(`| \`${action}`), `miner.md lists case ${action}`);
   for (const action of steps.filter((step) => !jurorOnly.includes(step))) {
     assert.ok(marketplacePage.includes(`\`${action}\``), `marketplace.md lists case ${action}`);
@@ -288,12 +304,73 @@ test('the R4 timing, pool gate and silent charge the pages state follow the cont
   assert.match(jury, /c\.appealEnd = rounds\[jobId\]\[0\]\.revealEnd \+ APPEAL_SECONDS;/);
   assert.ok(jobs.includes("| Appeal window | End of the first round's reveals | 1 day |"));
 
-  // The pool gate: the contract's seats, the client's mirror of it and its refusal.
-  assert.equal(goConstant(chain, 'poolGateSeats'), solidityConstant(jury, 'POOL_SEATS'));
-  assert.match(goConstant(chain, 'poolGateFormat'), /ShallowPool.*needs 16/);
+  // The reservation: a funded job reserves POOL_SEATS seat locks against bond nobody is releasing, the client
+  // measures the same capacity before it posts, and the pages state its size in fees and as a multiple of the reward.
+  const [reservation, exposure, reexecution, mirror, desk] = await Promise.all([
+    read(goSources.reservation), read(goSources.exposure), read(goSources.reexecution), read(goSources.mirror), read(goSources.desk),
+  ]);
+  const seats = Number(solidityConstant(jury, 'POOL_SEATS'));
+  const lockMultiple = Number(solidityConstant(jury, 'JUROR_LOCK_MULTIPLE'));
+  const absence = Number(solidityConstant(jury, 'ABSENCE_MULTIPLE'));
+  assert.equal(Number(goConstant(reservation, 'poolReservationSeats')), seats, 'the client reserves the contract\'s seats');
+  assert.equal(Number(goConstant(reservation, 'reservationLockMultiple')), lockMultiple, 'the client\'s seat lock is the contract\'s');
+  assert.match(jury, /uint256 need = POOL_SEATS \* JUROR_LOCK_MULTIPLE \* fee;/, 'a job reserves POOL_SEATS seat locks');
+  assert.match(jury, /if \(frozen < total \|\| stake\.totalBonded\(\) < total\) revert ShallowPool\(\);/,
+    'admit counts frozen bond and bond nobody is releasing');
+  assert.match(stake, /totalBonded \+ totalReleasing - reserved/, 'a release never takes the pool below the reservations');
+  // The reservation in juror fees, and as a multiple of the reward at the 5 % fee (the 0.1 S fee floor aside).
+  const fees = seats * lockMultiple;
+  const reservedFeeBps = Number(solidityConstant(await read(contracts.marketplace), 'JUROR_FEE_BPS'));
+  const multiple = String(fees * reservedFeeBps / 10000);
+  assert.match(goConstant(reservation, 'poolCapacityFormat'), new RegExp(`ShallowPool.*${fees} juror fees.*${multiple.replace('.', '\\.')} times the rewards`));
   for (const [name, text] of Object.entries({jobs, clients, risks})) {
-    assert.ok(text.includes('`ShallowPool`') && text.includes('16 seat locks'), `${name} states the pool gate`);
+    assert.ok(flat(text).includes('`ShallowPool`') && flat(text).includes(`${seats} seat locks`), `${name} states the reservation`);
   }
+  assert.ok(flat(jobs).includes(`${fees} juror fees or ${multiple} times the reward`) && flat(risks).includes(`divided by ${multiple}`),
+    `the pages state the reservation as ${fees} fees, ${multiple} times the reward`);
+  assert.ok(parameters.includes(`| Juror bond reservation | ${seats} seat locks, ${fees} \`f\` or ${multiple} times the reward,`));
+  assert.match(goConstant(desk, 'releaseReservedFormat'), /a release never takes the pool below their reservations/);
+  assert.ok(flat(jurors).includes('a release never takes the pool below their reservations; it goes once one of them ends'));
+
+  // The claim floor is the absence charge: the contract, the client's slack warning and the pages agree.
+  assert.match(jury, /lock \/ JUROR_LOCK_MULTIPLE \* ABSENCE_MULTIPLE/, 'a claim locks at least the absence charge');
+  assert.equal(Number(goConstant(chain, 'seatClaimFloorFeeCount')), absence, 'the client\'s claim floor is the absence charge');
+  const words = {3: 'three'};
+  assert.ok(words[absence], `the pages write the claim floor ${absence} as a word`);
+  assert.ok(parameters.includes(`| Claim floor | ${absence} \`f\` (the absence charge) |`));
+  for (const [name, text] of Object.entries({jobs, jurors, risks})) {
+    assert.ok(flat(text).includes(`less than ${words[absence]} fees`) || flat(text).includes(`at least ${words[absence]} fees`),
+      `${name} states the ${absence}-fee claim floor`);
+  }
+  for (const [name, text] of Object.entries({jury, jobs, parameters, risks, jurors})) {
+    assert.doesNotMatch(text, /SEAT_FLOOR_DIVISOR|1\/8 of the seat lock|1\.375/, `${name} no longer has the 1/8 floor`);
+  }
+
+  // A neutral escalation charges one fee per seat the first round seated.
+  assert.match(settlement, /fee \* c\.jury\.seatedCount\(jobId, 0\)/);
+  assert.ok(flat(jobs).includes('each seat the first round seated') && flat(parameters).includes('`f` per seat the first round seated'));
+
+  // The miner's exposure rule, its re-executions and its source mirror, as the pages state their defaults.
+  const exposureMultiple = goConstant(exposure, 'defaultClientExposureMultiple');
+  assert.equal(goConstant(exposure, 'clientExposureWindow'), '40 * 24 * time.Hour');
+  assert.match(goConstant(exposure, 'clientExposureFormat'), /within 40 days/);
+  for (const [name, text] of Object.entries({miners, risks})) {
+    assert.ok(flat(text).includes(`\`economics.clientExposureMultiple\`, ${exposureMultiple} by default`)
+      || flat(text).includes(`\`miner.economics.clientExposureMultiple\`, ${exposureMultiple} by default`), `${name} states the exposure default`);
+    assert.ok(flat(text).includes('40 days'), `${name} states the exposure window`);
+  }
+  assert.ok(parameters.includes(`at most the dependable bond divided by ${exposureMultiple} |`));
+  assert.equal(goConstant(reexecution, 'defaultJuryReexecutions'), '1');
+  assert.ok(parameters.includes('| Juror re-executions at once | 1 |') && flat(jurors).includes('one by default'));
+  const mirrors = goConstant(mirror, 'maximumSourceMirrors');
+  assert.match(mirror, /\bsourceMirrorRefPrefix\s*=\s*"refs\/dispat\/sources\/"/);
+  assert.equal(goConstant(mirror, 'sourceLocationPrefix'), '"dispat-source:"');
+  assert.ok(flat(miners).includes('`refs/dispat/sources/<jobId>`') && flat(miners).includes('`dispat-source:<url>`'));
+  const spelled = {8: 'eight'};
+  for (const [name, text] of Object.entries({miners, jurors})) {
+    assert.ok(flat(text).includes(`at most ${spelled[mirrors]}`), `${name} states that a juror tries at most ${mirrors} mirrors`);
+  }
+  assert.ok(parameters.includes(`jurors try at most ${mirrors} announced mirrors`));
 
   // Three miners need a stake multiple of 5, in the contract and in configuration loading.
   assert.equal(goConstant(bonded, 'minimumTrioStakeMultiple'), '5');
