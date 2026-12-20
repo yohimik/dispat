@@ -419,7 +419,7 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 	if job.Status == jobStatusSilenced {
 		// The silence rule cancels the escrow at once: the sponsors take their deposit back while the
 		// disclosers' compensation waits for the window.
-		if err := market.refundDeposit(ctx, hash, id); err != nil {
+		if _, err := market.refundDeposit(ctx, hash, id); err != nil {
 			return false, err
 		}
 	}
@@ -436,21 +436,23 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 		job.Status = jobStatusCancelled
 	}
 	if job.Status != jobStatusAccepted {
-		if err := market.refundDeposit(ctx, hash, id); err != nil {
+		if _, err := market.refundDeposit(ctx, hash, id); err != nil {
 			return false, err
 		}
 	}
 	return true, market.client.ForgetOpened(hash)
 }
 
-// refundDeposit takes the signer's contribution back from a cancelled escrow, once.
-func (market *marketplace) refundDeposit(ctx context.Context, hash common.Hash, id string) error {
+// refundDeposit takes the signer's contribution back from a cancelled escrow, once: the contribution the chain
+// still holds is what makes it once, so a restart or a second loop asks again and finds nothing to take. It reports
+// whether it took a deposit back.
+func (market *marketplace) refundDeposit(ctx context.Context, hash common.Hash, id string) (bool, error) {
 	deposit, err := market.client.Contribution(ctx, hash)
 	if err != nil || deposit.Sign() == 0 {
-		return err
+		return false, err
 	}
 	_, err = market.client.Refund(ctx, id)
-	return err
+	return err == nil, err
 }
 
 func (market *marketplace) close(ctx context.Context, job sonic.Job, isCancellable bool) (bool, error) {

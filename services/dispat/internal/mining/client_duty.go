@@ -4,6 +4,7 @@ package mining
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -77,6 +78,9 @@ func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) 
 		id := common.Hash(raw).Hex()
 		jobLog := log.With().Str("job", id).Logger()
 		job, err := market.client.Job(ctx, id)
+		if err == nil && (job.Status == jobStatusSilenced || job.Status == jobStatusDisputed) {
+			market.refundSilenced(ctx, job, jobLog)
+		}
 		if err == nil && isBondedPending(job.Status) {
 			step, err := market.Advance(ctx, id)
 			if err != nil {
@@ -96,6 +100,25 @@ func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) 
 		if released {
 			jobLog.Info().Str("status", job.Status).Msg("Sonic job final, escrow settled")
 		}
+	}
+}
+
+// refundSilenced gives the sponsors of a job the silence rule ended their deposit back at once; the disclosers'
+// compensation waits for the window and the next passes finalize it. A silenced job can be disputed before the
+// next pass, by the silent miner's challenge, and its escrow stays cancelled: a disputed job is tried too, and the
+// chain's refusal to estimate the refund of an escrow that is not cancelled means there is nothing to take yet.
+func (market *marketplace) refundSilenced(ctx context.Context, job sonic.Job, log zerolog.Logger) {
+	refunded, err := market.refundDeposit(sonic.WithBudget(ctx, job.Run, market.rewardBudget), common.HexToHash(job.ID), job.ID)
+	if errors.Is(err, sonic.ErrRejectedEstimate) && job.Status == jobStatusDisputed {
+		log.Trace().Msg("disputed bonded job's escrow not cancelled, nothing to refund")
+		return
+	}
+	if err != nil {
+		log.Warn().Err(err).Msg("silenced bonded job's deposit not refunded")
+		return
+	}
+	if refunded {
+		log.Info().Msg("refunded the deposit of a silenced bonded job")
 	}
 }
 

@@ -5,6 +5,7 @@ package integration
 
 import (
 	"fmt"
+	"math/big"
 	"os"
 	"strings"
 	"testing"
@@ -417,4 +418,84 @@ func TestBondedRunChallengeConvictsWrongMinersThroughTheDaemons(t *testing.T) {
 	}
 	n.eventually("the client's duty refunds the escrow", func() bool { return n.funds(n.project.wallet).EscrowCredits == sonicWei(2) }, daemons...)
 	require.Equal(t, sonicTenths(5), n.funds(n.project.wallet).Credits, "and the jury repays the challenge bond")
+}
+
+// holdings is a wallet's free stake and credits together.
+func (n *bondedNetwork) holdings(wallet string) *big.Int {
+	funds := n.funds(wallet)
+	total := new(big.Int)
+	for _, amount := range []string{funds.Free, funds.Credits, funds.EscrowCredits} {
+		value, ok := new(big.Int).SetString(strings.TrimPrefix(amount, "0x"), 16)
+		require.True(n.t, ok, amount)
+		total.Add(total, value)
+	}
+	return total
+}
+
+// kill ends the node's background process at once, as a crash does: no deferred step runs.
+func (n *bondedNetwork) kill(node *bondedNode) {
+	result := node.proc.KillForDiagnostic(bondedE2EStopLimit)
+	node.proc, node.output = nil, result.Stdout+result.Stderr
+}
+
+// silenceSecond runs a job whose second miner commits and then cannot reveal; the client crashes after the
+// commitments, so only the daemons and the client's duty move the job on.
+func (n *bondedNetwork) silenceSecond(first, second *bondedNode, more ...*bondedNode) string {
+	n.t.Helper()
+	n.chain.Call(nil, "fake_failFrom", "market.reveal", second.wallet)
+	daemons := append([]*bondedNode{first, second}, more...)
+	for _, node := range daemons {
+		n.start(node, "miner")
+	}
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the first miner reveals", n.methodCount("market.reveal", 1), daemons...)
+	job := n.job()
+	n.kill(n.project)
+	n.start(n.project, "marketplace", "duty")
+	n.chain.Call(nil, "fake_rewind", bondedDisclosureWindowSeconds)
+	n.eventually("the silence rule ends the job", func() bool {
+		status := n.status(job)
+		return status == bondedStatusSilenced || status == bondedStatusDisputed
+	}, daemons...)
+	return job
+}
+
+const bondedDisclosureWindowSeconds = 15*60 + 1
+
+func TestBondedSilentMinerRefundsTheSponsorsAtOnceAndPaysTheDiscloserAfterTheWindow(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	job := n.silenceSecond(first, second)
+	n.eventually("the client's duty refunds the sponsors at once", func() bool { return n.funds(n.project.wallet).EscrowCredits == sonicWei(2) }, first, second)
+	require.Equal(t, 1, n.count("escrow.refund"), "exactly once, however many passes the duty makes")
+	require.Equal(t, "0x0", n.funds(first.wallet).Credits, "the discloser's compensation waits for the window")
+	time.Sleep(time.Second)
+	require.Equal(t, 1, n.count("escrow.refund"))
+	n.chain.Call(nil, "fake_rewind", bondedClaimSeconds)
+	n.eventually("the window's end pays the discloser", func() bool { return n.funds(first.wallet).Credits != "0x0" }, first, second)
+	require.Equal(t, bondedStatusExpired, n.status(job))
+	require.Zero(t, n.count("jury.open"), "an honest silence opens no case")
+	require.Zero(t, n.deliveries(), "a silenced job delivers nothing")
+}
+
+func TestBondedSilentMinerChallengesAWrongDiscloserThroughItsDutyAndWins(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha", bondedE2EBadReport), n.addMiner("beta")
+	juror := n.addJuror("juror-a")
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	job := n.silenceSecond(first, second, juror)
+	daemons := []*bondedNode{first, second, juror}
+	n.eventually("the silent miner challenges the wrong disclosure", func() bool { return n.status(job) == bondedStatusDisputed }, daemons...)
+	n.eventually("the client's duty refunds the sponsors while the case is open", func() bool { return n.funds(n.project.wallet).EscrowCredits == sonicWei(2) }, daemons...)
+	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
+	require.False(t, n.caseOf(job).IsUpheld, "the juror's re-execution convicts the discloser's digest")
+	n.eventually("the wrong discloser, whose double run agreed, appeals", func() bool { return n.caseOf(job).Round == 1 }, daemons...)
+	n.juryRound(job, 1, 0, 0, daemons...)
+	n.chain.Call(nil, "fake_rewind", bondedAppealSeconds)
+	n.eventually("the case resolves", func() bool { return n.caseOf(job).IsSettled }, daemons...)
+	require.Equal(t, "0x0", n.funds(first.wallet).Locked)
+	require.Equal(t, 1, n.holdings(second.wallet).Cmp(n.holdings(first.wallet)), "the challenger ends richer than the wrong discloser it convicted")
+	require.Equal(t, -1, n.holdings(first.wallet).Cmp(new(big.Int).Mul(big.NewInt(60), big.NewInt(1e18))), "the wrong discloser lost part of its 60 S stake")
+	require.Equal(t, sonicWei(2), n.funds(n.project.wallet).EscrowCredits, "the sponsors were refunded once")
+	require.Zero(t, n.deliveries())
 }

@@ -38,6 +38,10 @@ type payment struct {
 	value *big.Int
 }
 
+// ErrRejectedEstimate is a transaction the chain refuses to estimate: the contract state does not allow it yet, so
+// nothing was signed or sent.
+var ErrRejectedEstimate = errors.New(gasEstimationError)
+
 func (c *Client) Fund(ctx context.Context, id string, amountWei *big.Int) (string, error) {
 	hash, err := parseHash(id)
 	if err != nil {
@@ -127,7 +131,7 @@ func (c *Client) send(ctx context.Context, p payment) (string, error) {
 	}
 	tx, err := contract.RawTransact(opts, p.input)
 	if err != nil {
-		return "", errors.New(gasEstimationError)
+		return "", ErrRejectedEstimate
 	}
 	ceiling := new(big.Int).Mul(tx.GasFeeCap(), new(big.Int).SetUint64(tx.Gas()))
 	if ceiling.Cmp(c.cfg.MaximumGasWei) > 0 {

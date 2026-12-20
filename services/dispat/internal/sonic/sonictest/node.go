@@ -76,6 +76,8 @@ type Node struct {
 	cases  map[common.Hash]*juryCase
 	// failing names a "contract.method" every estimate of which reverts, to test a refused transaction.
 	failing string
+	// failingFrom, when set, limits failing to transactions from this sender.
+	failingFrom common.Address
 }
 
 // Sent is one applied transaction.
@@ -194,7 +196,15 @@ func (n *Node) Methods() []string {
 func (n *Node) Fail(method string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	n.failing = method
+	n.failing, n.failingFrom = method, common.Address{}
+}
+
+// FailFrom makes every estimate of the "contract.method" from one sender revert, as a miner that cannot reach the
+// chain at that step; an empty name clears it.
+func (n *Node) FailFrom(method string, from common.Address) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.failing, n.failingFrom = method, from
 }
 
 // Rewind moves every recorded time of the chain the given seconds into the past.
@@ -323,7 +333,7 @@ func (n *Node) view(c call) ([]byte, error) {
 // apply validates a transaction and, when isCommitted, makes its changes and records it.
 func (n *Node) apply(c call, isCommitted bool) error {
 	name := n.contractName(c.to) + "." + c.name
-	if name == n.failing {
+	if name == n.failing && (n.failingFrom == common.Address{} || n.failingFrom == c.from) {
 		return reverted("NotReady()")
 	}
 	commit, err := n.prepare(c)

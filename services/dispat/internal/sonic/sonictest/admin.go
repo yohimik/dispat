@@ -188,6 +188,8 @@ func (s *adminService) Wallet(key string, wei *hexutil.Big) (common.Address, err
 
 func (s *adminService) Fail(method string) { s.n.Fail(method) }
 
+func (s *adminService) FailFrom(method string, from common.Address) { s.n.FailFrom(method, from) }
+
 func (s *adminService) Rewire(link string, address common.Address) { s.n.Rewire(link, address) }
 
 func (s *adminService) SetCode(address common.Address, code hexutil.Bytes) {

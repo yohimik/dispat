@@ -422,7 +422,7 @@ Links are proposed without changes unless --write or --interactive is used.`,
 		flags: []string{"reward"},
 	},
 	{name: cmdMarketplace, args: "jobs | estimate | balance | fund | refund | withdraw | stake | pool | case | duty | verify-deployment", short: "inspect Sonic jobs, quote rewards or manage escrow",
-		long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount>, refund <jobId> or withdraw [recipient]. Refund credits the original sponsor after cancellation or expiry; withdraw transfers the project signer's credit. The estimate defaults to the configured required matches, or one. Quote amounts with their unit, for example '10 S'.\n\n" +
+		long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount>, refund <jobId> or withdraw [recipient]. Refund credits the original sponsor after cancellation or expiry, or at once when a bonded job was silenced; withdraw transfers the project signer's credit. The estimate defaults to the configured required matches, or one. Quote amounts with their unit, for example '10 S'.\n\n" +
 			"Bonded open market: stake withdraw [recipient] and stake status [wallet] collect the challenge bonds and bounties credited to the project signer; " +
 			"pool [jobId] [--reward <amount>] measures the juror pool for the configured or given reward, or for a job, and exits 1 when it refuses it; " +
 			"case <action> <jobId> runs one step of a bonded job or its case with the project signer: status, challenge [digest], escalate, finalize, expire, draw, seat, rule, appeal, close, resolve or next; " +
