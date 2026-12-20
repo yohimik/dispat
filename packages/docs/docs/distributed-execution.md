@@ -454,7 +454,8 @@ hook) runs on the orchestrator. A frame runs as one unit on one node, so its hoo
 adding workers does not multiply it. A task holds its stage slot while waiting for a node. `execution.concurrency`
 limits the claimed tasks one node accepts across all runs using it. The orchestrator starts its own sign and version
 stages no faster than its `execution.concurrency`, and stages that become ready together start in plan order, so the
-package that publishes first is also versioned first and its build can take the first free worker slot.
+package that publishes first is also versioned first and its build can take the first free worker slot. A
+publication on the orchestrator does not take its slot ahead of a sign or version stage that became ready before it.
 
 Ready work waits for a compatible free slot. A still-inert worker-only task with no admitted compatible worker at
 the admission deadline ends with a signed no-claim outcome. That outcome is distinct from a command result, and
