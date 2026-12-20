@@ -77,6 +77,16 @@ func (q *firstNodeTurns) frameClaimed(t task) {
 
 // awaitTurn returns once no frame that became ready before t still waits, or
 // once the run's tasks stop: a stopped task goes on to record its stop.
+//
+// The wait cannot deadlock. Every frame it waits for was pushed to the
+// drain's ready queue, and the drain starts every queued task unless the
+// run's tasks stop, which ends the wait too. A frame takes a slot of the
+// first node's build budget and a publication or record one of the publish
+// budget, so a waiting publication holds nothing a frame needs to start. A
+// frame leaves the wait when its first-only claim is written or its run
+// ends, and nothing it runs before that waits for a publication that became
+// ready after it: a frame that reads a publication's outcome is that
+// publication's successor in the graph, so it was not ready before it.
 func (q *firstNodeTurns) awaitTurn(ctx context.Context, t task) {
 	for {
 		q.mu.Lock()
