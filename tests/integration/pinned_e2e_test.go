@@ -49,6 +49,8 @@ func newPinnedNetwork(t *testing.T, options pinnedNetworkOptions) *pinnedNetwork
 	script, err := os.ReadFile(repo.Path("bin/docker"))
 	require.NoError(t, err)
 	reported := strings.Replace(string(script), `printf 'from verified miner'`, `printf '%s' "${REPORT_TEXT:-`+bondedE2EReport+`}"`, 1)
+	// A failing task's container is removed, as a real Docker daemon does.
+	reported = strings.Replace(reported, " image|pull) exit 0 ;;", " image|pull|rm) exit 0 ;;", 1)
 	require.NoError(t, os.WriteFile(repo.Path("bin/docker"), []byte(reported), 0o755))
 	if options.binary == "" {
 		options.binary = harness.BuildVariant(t, harness.BondedPacedLDFlag)
@@ -250,4 +252,71 @@ func TestPinnedDisagreementAdmitsAThirdMinerAndPaysTheMatchingPair(t *testing.T)
 	data, err := os.ReadFile(n.project.repo.Path("coverage/api.out"))
 	require.NoError(t, err)
 	require.Equal(t, bondedE2EReport, string(data))
+}
+
+const (
+	pinnedFailingTask = "TASK_EXIT=1"
+	// pinnedPastExpirySeconds is past the run's whole lifetime: admission, the task's two minutes and the windows.
+	pinnedPastExpirySeconds = 3600
+	pinnedNoAddress         = "0x0000000000000000000000000000000000000000"
+)
+
+func TestPinnedFailedMinerIsExcusedAndTheEscrowRefundedAtOnce(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	miner := n.addPinned("alpha", pinnedFailingTask)
+	n.serve(miner)
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the project excuses the reported failure", n.methodCount("market.excuseFailure", 1), miner)
+	result := n.wait(n.project)
+	require.Equal(t, 1, result.Code, "a failed task fails the run: %s", n.logs(miner))
+	require.Contains(t, result.Stdout+result.Stderr, "miner reported command failure")
+	job := n.job()
+	require.Equal(t, 1, n.count("market.reportFailure"))
+	require.Equal(t, 1, n.count("market.excuseFailure"), "the project verified the failure evidence and excused it")
+	require.Equal(t, bondedStatusCancelled, n.status(job), "with no miner left the run cancels its job")
+	require.Equal(t, sonicWei(2), n.funds(n.project.wallet).EscrowCredits, "and takes its deposit back")
+	reputation := n.reputation(miner.wallet)
+	require.Zero(t, reputation.MinerTimedOut, "an excused failure costs no points")
+}
+
+func TestPinnedFailureTheProjectCannotExcuseTimesOutAndExpiresToARefund(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	miner := n.addPinned("alpha", pinnedFailingTask)
+	n.chain.Call(nil, "fake_failFrom", "market.excuseFailure", n.project.wallet)
+	n.serve(miner)
+	code, output := n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.Equal(t, 1, code, "%s", n.logs(miner))
+	require.Contains(t, output, "Sonic escrow stays locked until the job expires", "a failed miner still holds its slot")
+	job := n.job()
+	refused, output := n.run(n.project, "marketplace", "refund", job)
+	require.Equal(t, 1, refused, output)
+	require.Contains(t, output, "Sonic job is still active")
+	n.chain.Call(nil, "fake_rewind", pinnedPastExpirySeconds)
+	n.ok(n.project, "marketplace", "refund", job)
+	require.Equal(t, bondedStatusExpired, n.status(job))
+	require.Equal(t, 1, n.reputation(miner.wallet).MinerTimedOut, "an unexcused failure times out like a missed deadline")
+	require.Equal(t, sonicWei(2), n.funds(n.project.wallet).EscrowCredits)
+	recipient := "0x3333333333333333333333333333333333333333"
+	n.ok(n.project, "marketplace", "withdraw", recipient)
+	require.Equal(t, "0x0", n.funds(n.project.wallet).EscrowCredits, "the refund left the escrow")
+	var balance string
+	n.chain.Call(&balance, "eth_getBalance", recipient, "latest")
+	require.Equal(t, sonicWei(2), balance)
+}
+
+func TestPinnedRunKilledDuringAdmissionIsRecoveredByTheNextRun(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the run opens its job", func() bool { return n.job() != "" })
+	job := n.job()
+	n.kill(n.project)
+	n.chain.Call(nil, "fake_rewind", pinnedPastExpirySeconds)
+	code, output := n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.Equal(t, 1, code, "nobody mines the second run's job either")
+	require.Contains(t, output, "recovered the escrow of an earlier Sonic job")
+	require.Equal(t, bondedStatusExpired, n.status(job), "the next run expires the job the killed run left funded")
+	var ids []string
+	n.chain.Call(&ids, "fake_jobs")
+	require.Len(t, ids, 2)
+	require.Equal(t, sonicWei(4), n.funds(n.project.wallet).EscrowCredits, "both deposits are back with the project")
 }
