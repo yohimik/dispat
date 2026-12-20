@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+import (
+	"context"
+	"fmt"
+)
+
+// A node whose slots are all busy can still send a continuation: its intent
+// takes over the weight of the finished task's lease, which stays held until
+// that task's finality (SPEC §28, lease hand-over). The finished task's
+// command has ended with no process left and its Result is prepared before
+// anything is handed over, and its in-process slot passes to the
+// continuation, so no two commands ever run on the same weight.
+const (
+	handoverTakenMessage     = "continuation takes over the finished task's slot"
+	handoverNotTakenMessage  = "the finished task's slot was not handed over"
+	handoverReleasedMessage  = "handed-over continuation was not admitted; the finished task keeps its slot until its finality"
+	handoverRecoveredMessage = "the node slot journal holds a lease hand-over left by an earlier process; its shared weight is counted once until both leases settle"
+	handoverFinishedLogField = "finished"
+	handoverCountLogField    = "handovers"
+
+	handoverLeaseMismatchErrorFormat = "execution: handed-over lease %s is not the continuation's intent %s"
+)
+
+// markProcessGroupEnded records that the task's command returned and its
+// process group is known stopped.
+func (t *claimedTask) markProcessGroupEnded() {
+	t.slotMu.Lock()
+	defer t.slotMu.Unlock()
+	t.isProcessGroupEnded = true
+}
+
+// markResultPrepared records that the task's Result is built and its
+// outputs are pushed.
+func (t *claimedTask) markResultPrepared() {
+	t.slotMu.Lock()
+	defer t.slotMu.Unlock()
+	t.isResultPrepared = true
+}
+
+// handOverSlot gives the task's lease weight and in-process slot to its
+// continuation where the task may give them: its lease is held and not
+// already given, its command has ended and its Result is prepared.
+func (t *claimedTask) handOverSlot() bool {
+	t.slotMu.Lock()
+	defer t.slotMu.Unlock()
+	if t.slotLease.ID == workerReturnNoIdentity || t.slotSettled || t.isSlotHandedOver ||
+		!t.isProcessGroupEnded || !t.isResultPrepared {
+		return false
+	}
+	t.isSlotHandedOver = true
+	return true
+}
+
+// takeBackSlot undoes handOverSlot when the journal reserved nothing.
+func (t *claimedTask) takeBackSlot() {
+	t.slotMu.Lock()
+	defer t.slotMu.Unlock()
+	t.isSlotHandedOver = false
+}
+
+// hasHandedOverSlot reports whether the continuation owns the task's
+// in-process slot.
+func (t *claimedTask) hasHandedOverSlot() bool {
+	t.slotMu.Lock()
+	defer t.slotMu.Unlock()
+	return t.isSlotHandedOver
+}
+
+// releaseTaskSlot gives back a task goroutine's in-process slot unless its
+// continuation took it over: the continuation's own release or run gives it
+// back then.
+func (w *Worker) releaseTaskSlot(task *claimedTask) {
+	if task.hasHandedOverSlot() {
+		return
+	}
+	<-w.slots
+}
+
+// reserveHandedOverProposal reserves a continuation's lease intent on the
+// finished task's lease weight. It runs on the poll goroutine while the
+// finished task's goroutine waits for the answer, so nothing else settles
+// or hands over the finished task's slot meanwhile.
+func (w *Worker) reserveHandedOverProposal(ctx context.Context, run *workerCompiledRun,
+	selected ChoreographyReadyTask, claim *workerCompiledClaim, finished *claimedTask) (compiledReservation, error) {
+	log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).
+		Str(handoverFinishedLogField, finished.assignment.Task).Str(continuationTargetLogField, selected.Spec.Task)
+	if !finished.handOverSlot() {
+		log.Msg(handoverNotTakenMessage)
+		return compiledReservationSlotsFull, nil
+	}
+	intent, err := w.formatNodeSlotIntent(compiledPlaceholderAssignment(w.Node, run, selected), run.channel, claim.proposal)
+	if err != nil {
+		finished.takeBackSlot()
+		return compiledReservationUnavailable, compiledSelectionRetry{err: err}
+	}
+	lease, available, err := w.NodeSlots.TryReserveHandover(ctx, finished.slotLease, intent)
+	if err != nil {
+		finished.takeBackSlot()
+		return compiledReservationUnavailable, compiledSelectionRetry{err: err}
+	}
+	if !available {
+		finished.takeBackSlot()
+		log.Msg(handoverNotTakenMessage)
+		return compiledReservationUnavailable, nil
+	}
+	if lease.ID != claim.proposal.LeaseIntentID {
+		// As for any reservation: the lease stays charged for recovery at the
+		// next start; no proposal was sent.
+		finished.takeBackSlot()
+		return compiledReservationUnavailable, fmt.Errorf(handoverLeaseMismatchErrorFormat, lease.ID, claim.proposal.LeaseIntentID)
+	}
+	claim.lease = lease
+	claim.isHandedOver = true
+	log.Str(ChoreographyPickupLogField, claim.proposal.PickupID).Int(compiledClaimLogHeldWeightField, lease.Intent.Weight).
+		Msg(handoverTakenMessage)
+	return compiledReservationHeld, nil
+}
+
+// warnRecoveredHandovers names a hand-over an earlier process left in the
+// journal: its leases settle by the ordinary recovery, one at a time.
+func (w *Worker) warnRecoveredHandovers(ctx context.Context) {
+	count, err := w.NodeSlots.CountHandovers(ctx)
+	if err != nil || count == workerRuntimeNoActiveWork {
+		return
+	}
+	w.Log.Warn().Int(handoverCountLogField, count).Msg(handoverRecoveredMessage)
+}

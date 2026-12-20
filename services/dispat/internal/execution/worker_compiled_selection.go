@@ -120,15 +120,8 @@ func (w *Worker) reserveCompiledProposal(ctx context.Context, run *workerCompile
 	default:
 		return compiledReservationSlotsFull, nil
 	}
-	placeholder := Assignment{Header: Header{Protocol: ChoreographyProtocolVersion,
-		Kind: selected.Spec.Kind, Run: run.binding.Run,
-		Generation: run.binding.Generation, PlanDigest: run.binding.PlanDigest,
-		Task: selected.Spec.Task, Attempt: selected.Attempt,
-		Node: w.Node, Branch: selected.Spec.Branch},
-		Weight: selected.Spec.Weight, BootstrapOID: run.bootstrapOID,
-		GraphDigest: run.binding.GraphDigest, GraphRootOID: run.rootOID,
-		TemplateDigest: selected.Spec.TemplateDigest}
-	lease, available, err := w.reserveNodeSlot(ctx, placeholder, run.channel, claim.proposal)
+	lease, available, err := w.reserveNodeSlot(ctx, compiledPlaceholderAssignment(w.Node, run, selected),
+		run.channel, claim.proposal)
 	if err != nil {
 		<-w.slots
 		return compiledReservationUnavailable, compiledSelectionRetry{err: err}
@@ -145,6 +138,19 @@ func (w *Worker) reserveCompiledProposal(ctx context.Context, run *workerCompile
 	}
 	claim.lease = lease
 	return compiledReservationHeld, nil
+}
+
+// compiledPlaceholderAssignment is the assignment a selected task's lease
+// intent is reserved for before the first node writes the real one.
+func compiledPlaceholderAssignment(node string, run *workerCompiledRun, selected ChoreographyReadyTask) Assignment {
+	return Assignment{Header: Header{Protocol: ChoreographyProtocolVersion,
+		Kind: selected.Spec.Kind, Run: run.binding.Run,
+		Generation: run.binding.Generation, PlanDigest: run.binding.PlanDigest,
+		Task: selected.Spec.Task, Attempt: selected.Attempt,
+		Node: node, Branch: selected.Spec.Branch},
+		Weight: selected.Spec.Weight, BootstrapOID: run.bootstrapOID,
+		GraphDigest: run.binding.GraphDigest, GraphRootOID: run.rootOID,
+		TemplateDigest: selected.Spec.TemplateDigest}
 }
 
 // restoreUnproposedSelection undoes a selection that produced no proposal.

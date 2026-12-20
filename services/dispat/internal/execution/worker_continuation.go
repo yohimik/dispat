@@ -131,7 +131,7 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 	run := w.compiledRuns[finished.assignment.Run]
 	if ctx.Err() != nil || run == nil || run.joining || run.frontier == nil || run.isQuarantined ||
 		run.interpreted != nil || run.claimRefresh != nil || run.membershipEpoch == compiledMissingIdentity ||
-		run.channel == nil || !w.isStateOwned() || len(w.slots) == cap(w.slots) {
+		run.channel == nil || !w.isStateOwned() {
 		return nil, nil
 	}
 	if _, ok := run.channel.client.(workerContinuationReturnx); !ok {
@@ -156,7 +156,7 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 		run.frontier.ReturnContinuation(target)
 		return nil, err
 	}
-	reservation, err := w.reserveCompiledProposal(ctx, run, selected, claim)
+	reservation, err := w.reserveContinuationLease(ctx, run, selected, claim, finished)
 	if err != nil || reservation != compiledReservationHeld {
 		run.frontier.ReturnContinuation(target)
 		return nil, err
@@ -168,6 +168,18 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 		Str(continuationTargetLogField, target).Str(continuationWhyLogField, why).
 		Str(ChoreographyPickupLogField, claim.proposal.PickupID).Msg(continuationAttachedMessage)
 	return &workerContinuationOffer{proposal: claim.proposal, outcome: outcome}, nil
+}
+
+// reserveContinuationLease reserves a continuation's lease intent on a free
+// slot as for an ordinary proposal, or else on the finished task's lease
+// weight by the lease hand-over.
+func (w *Worker) reserveContinuationLease(ctx context.Context, run *workerCompiledRun,
+	selected ChoreographyReadyTask, claim *workerCompiledClaim, finished *claimedTask) (compiledReservation, error) {
+	reservation, err := w.reserveCompiledProposal(ctx, run, selected, claim)
+	if err != nil || reservation == compiledReservationHeld {
+		return reservation, err
+	}
+	return w.reserveHandedOverProposal(ctx, run, selected, claim, finished)
 }
 
 // prepareContinuationProposal builds the signed continuation: an ordinary
@@ -294,6 +306,10 @@ func (w *Worker) releaseContinuation(ctx context.Context, run *workerCompiledRun
 	<-w.slots
 	delete(run.pending, pending.proposal.Task)
 	run.frontier.ReturnContinuation(pending.proposal.Task)
+	if pending.isHandedOver {
+		w.Log.Warn().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
+			Str(ChoreographyPickupLogField, pending.proposal.PickupID).Msg(handoverReleasedMessage)
+	}
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
 		Str(ChoreographyPickupLogField, pending.proposal.PickupID).Msg(continuationReleasedMessage)
 	return compiledClaimSettled, nil

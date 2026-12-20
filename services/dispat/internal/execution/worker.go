@@ -272,6 +272,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 	cleanTaskDirectory := w.NodeSlots == nil
 	if w.NodeSlots != nil {
 		recoverCtx, stopRecover := context.WithTimeout(ctx, w.resolvePollTimeout())
+		w.warnRecoveredHandovers(recoverCtx)
 		if err := w.RecoverHeldNodeSlots(recoverCtx); err != nil {
 			w.Log.Warn().Err(err).Msg(workerRuntimeRecoverSlotsMessage)
 		} else if held, err := w.NodeSlots.Held(recoverCtx); err != nil {
@@ -1109,7 +1110,7 @@ func (w *Worker) startClaimedTask(ctx context.Context, tip ChainTip, assignment 
 	go func() {
 		defer w.running.Done()
 		defer w.endTask()
-		defer func() { <-w.slots }()
+		defer w.releaseTaskSlot(task)
 		defer forget()
 		defer stop()
 		defer w.recoverTask(ctx, task)
@@ -1175,6 +1176,7 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 			Msg(workerRuntimeProcessGroupUnsettledMessage)
 		return
 	}
+	task.markProcessGroupEnded()
 	if cancel, _, _ := task.readProgress(); cancel != "" {
 		// The run withdrew the attempt and is waiting to hear that nothing of
 		// it is running any more. The commands are gone by now, because the

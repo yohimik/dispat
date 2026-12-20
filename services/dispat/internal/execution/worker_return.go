@@ -42,9 +42,20 @@ func (w *Worker) reserveNodeSlot(ctx context.Context, assignment Assignment,
 	if assignment.Protocol != ChoreographyProtocolVersion {
 		return NodeSlotLease{}, workerReturnLegacyNoSlot, nil
 	}
+	intent, err := w.formatNodeSlotIntent(assignment, channel, proposal)
+	if err != nil {
+		return NodeSlotLease{}, workerReturnSlotUnavailable, err
+	}
+	return w.NodeSlots.TryReserve(ctx, intent)
+}
+
+// formatNodeSlotIntent is the durable lease intent of a claim proposal,
+// with the locator its recovery reads back from the signed run.
+func (w *Worker) formatNodeSlotIntent(assignment Assignment,
+	channel *workerReturnChannel, proposal ChoreographyClaimProposal) (NodeSlotIntent, error) {
 	if w.NodeSlots == nil || w.Report.AuthorityID == workerReturnNoIdentity ||
 		w.Report.AuthorityID != w.NodeSlots.AuthorityID() || assignment.Weight < workerReturnMinimumWeight {
-		return NodeSlotLease{}, workerReturnSlotUnavailable, fmt.Errorf(workerReturnAuthorityError)
+		return NodeSlotIntent{}, fmt.Errorf(workerReturnAuthorityError)
 	}
 	if channel == nil || channel.binding != proposal.ChoreographyRunBinding ||
 		assignment.BootstrapOID == workerReturnNoIdentity || w.Endpoint == workerReturnNoIdentity ||
@@ -53,11 +64,11 @@ func (w *Worker) reserveNodeSlot(ctx context.Context, assignment Assignment,
 		proposal.Attempt != assignment.Attempt || proposal.Node != w.Node ||
 		(channel.bootstrap != nil && (channel.bootstrap.CoordinationEndpoint != w.Endpoint ||
 			channel.bootstrapOID != assignment.BootstrapOID)) {
-		return NodeSlotLease{}, workerReturnSlotUnavailable, fmt.Errorf(workerReturnRecoveryIdentityError)
+		return NodeSlotIntent{}, fmt.Errorf(workerReturnRecoveryIdentityError)
 	}
 	query, err := FormatClaimReceiptQuery(proposal)
 	if err != nil {
-		return NodeSlotLease{}, workerReturnSlotUnavailable, err
+		return NodeSlotIntent{}, err
 	}
 	locator := &NodeSlotRecoveryLocator{Binding: channel.binding,
 		CanonicalEndpoint: w.Endpoint, BootstrapOID: assignment.BootstrapOID,
@@ -71,9 +82,9 @@ func (w *Worker) reserveNodeSlot(ctx context.Context, assignment Assignment,
 		locator.GraphRootOID = proposal.GraphRootOID
 		locator.TemplateDigest = proposal.TemplateDigest
 	}
-	return w.NodeSlots.TryReserve(ctx, NodeSlotIntent{Run: assignment.Run,
+	return NodeSlotIntent{Run: assignment.Run,
 		Task: assignment.Task, Attempt: assignment.Attempt, Weight: assignment.Weight,
-		PickupID: proposal.PickupID, Recovery: locator})
+		PickupID: proposal.PickupID, Recovery: locator}, nil
 }
 
 func (w *Worker) releaseNodeSlot(ctx context.Context, lease NodeSlotLease, evidenceOID string) error {
@@ -571,6 +582,7 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 	}
 	// The continuation is asked for once the Result is prepared and its
 	// outputs pushed, so its lease intent is taken only by finished work.
+	task.markResultPrepared()
 	offer := w.requestContinuation(ctx, task, report.Status, channel)
 	var receipt ChoreographyReceipt
 	for offer == nil {

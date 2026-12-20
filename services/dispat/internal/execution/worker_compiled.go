@@ -75,6 +75,9 @@ type workerCompiledClaim struct {
 	frame    *InterpretedReadyFrame
 	// continuation is set for a proposal sent with this node's Result.
 	continuation *workerContinuationState
+	// isHandedOver marks a continuation whose lease intent took over the
+	// finished task's lease weight.
+	isHandedOver bool
 }
 
 type compiledParkedCapacity struct {

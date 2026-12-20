@@ -78,6 +78,13 @@ type claimedTask struct {
 	// arrived. It is what the acknowledgement answers and what it is leased
 	// against.
 	withdrawn string
+
+	// The lease hand-over (worker_handover.go) needs the command's process
+	// group ended and the Result prepared, and moves the in-process slot to
+	// the continuation; slotMu guards the three.
+	isProcessGroupEnded bool
+	isResultPrepared    bool
+	isSlotHandedOver    bool
 }
 
 type workerClaimIdentity struct {
