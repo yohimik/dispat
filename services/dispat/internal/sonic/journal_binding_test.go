@@ -36,9 +36,10 @@ func TestSignerJournalStaysWithTheMarketplaceThatHoldsItsJobs(t *testing.T) {
 
 	other := journalClient(t, dir, second)
 	_, err = other.BondedJobs()
-	require.ErrorContains(t, err, "holds jobs of marketplace "+first.Hex()+", and this command uses marketplace "+second.Hex())
+	require.ErrorContains(t, err, "holds 1 job records and 0 unfinished jury cases of marketplace "+first.Hex())
+	require.ErrorContains(t, err, "and this command uses marketplace "+second.Hex()+": let them finish or time out with that marketplace, or sign with another key")
 	_, err = journalClient(t, dir, second).PendingReveals()
-	require.ErrorContains(t, err, "finish them with that marketplace or sign with another key")
+	require.ErrorContains(t, err, "the Sonic journal "+dir+" holds 1 job records")
 	_, err = journalClient(t, dir, second).ExposureLedger()
 	require.Error(t, err)
 
@@ -70,4 +71,91 @@ func TestSignerJournalWrittenBeforeTheBindingIsAdopted(t *testing.T) {
 	require.Len(t, jobs, 1)
 	_, err = journalClient(t, dir, common.HexToAddress("0xbb")).BondedJobs()
 	require.Error(t, err)
+}
+
+// journalSigner sets a fresh signer key and returns its address and a private journal folder.
+func newJournalSigner(t *testing.T) (common.Address, string) {
+	t.Helper()
+	key, err := crypto.GenerateKey()
+	require.NoError(t, err)
+	t.Setenv("JOURNAL_BINDING_KEY", hexutil.Encode(crypto.FromECDSA(key)))
+	dir := t.TempDir()
+	require.NoError(t, os.Chmod(dir, 0o700))
+	return crypto.PubkeyToAddress(key.PublicKey), dir
+}
+
+// A redeployed marketplace on the same chain: the juror's block cursor and the miner's exposure ledger of the old
+// one hold nothing that can end, so they never keep the signer from the new one, which starts from its own state.
+func TestRedeployedMarketplaceStartsFromItsOwnDutyAndExposure(t *testing.T) {
+	_, dir := newJournalSigner(t)
+	first, second := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
+	old := journalClient(t, dir, first)
+	require.NoError(t, old.SaveDutyState(DutyState{Next: 500}))
+	require.NoError(t, old.SaveExposureLedger([]byte(`[{"client":"a"}]`)))
+
+	redeployed := journalClient(t, dir, second)
+	state, err := redeployed.DutyState()
+	require.NoError(t, err)
+	require.Equal(t, DutyState{}, state)
+	exposure, err := redeployed.ExposureLedger()
+	require.NoError(t, err)
+	require.Nil(t, exposure)
+}
+
+// The exposure limit is a safety rule: hopping to another marketplace and back must not forget what the miner took on.
+func TestReturningToAMarketplaceFindsItsDutyAndExposure(t *testing.T) {
+	_, dir := newJournalSigner(t)
+	first, second := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
+	require.NoError(t, journalClient(t, dir, first).SaveDutyState(DutyState{Next: 500}))
+	require.NoError(t, journalClient(t, dir, first).SaveExposureLedger([]byte(`[{"client":"a"}]`)))
+	other := journalClient(t, dir, second)
+	require.NoError(t, other.SaveDutyState(DutyState{Next: 9}))
+	require.NoError(t, other.SaveExposureLedger([]byte(`[{"client":"b"}]`)))
+
+	back := journalClient(t, dir, first)
+	state, err := back.DutyState()
+	require.NoError(t, err)
+	require.Equal(t, DutyState{Next: 500}, state)
+	exposure, err := back.ExposureLedger()
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"client":"a"}]`, string(exposure))
+}
+
+// The unnamed duty state and exposure ledger of an earlier build belong to the marketplace the journal is bound to.
+func TestLegacyDutyAndExposureAreAdoptedByTheBoundMarketplaceOnly(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	first, second := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
+	prefix := filepath.Join(dir, "146-"+sender.Hex())
+	require.NoError(t, os.WriteFile(prefix+marketplaceBindingSuffix, []byte(`"`+first.Hex()+`"`), 0o600))
+	require.NoError(t, os.WriteFile(prefix+dutyJournalSuffix, []byte(`{"Next":77}`), 0o600))
+	require.NoError(t, os.WriteFile(prefix+exposureJournalSuffix, []byte(`[{"client":"legacy"}]`), 0o600))
+
+	other := journalClient(t, dir, second)
+	state, err := other.DutyState()
+	require.NoError(t, err)
+	require.Equal(t, DutyState{}, state, "another marketplace never reads the bound one's legacy state")
+	exposure, err := other.ExposureLedger()
+	require.NoError(t, err)
+	require.Nil(t, exposure)
+
+	bound := journalClient(t, dir, first)
+	state, err = bound.DutyState()
+	require.NoError(t, err)
+	require.Equal(t, DutyState{Next: 77}, state)
+	exposure, err = bound.ExposureLedger()
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"client":"legacy"}]`, string(exposure))
+}
+
+func TestUnfinishedJuryCaseOnAMarketplaceRefusesAnother(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	first, second := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
+	require.NoError(t, journalClient(t, dir, first).SaveDutyState(DutyState{Next: 5, Cases: [][32]byte{common.HexToHash("0x99")}}))
+	_, err := journalClient(t, dir, second).DutyState()
+	require.EqualError(t, err, "the Sonic journal "+dir+" holds 0 job records and 1 unfinished jury cases of marketplace "+first.Hex()+
+		" for signer "+sender.Hex()+" on chain 146, and this command uses marketplace "+second.Hex()+
+		": let them finish or time out with that marketplace, or sign with another key")
+	require.NoError(t, journalClient(t, dir, first).SaveDutyState(DutyState{Next: 6}))
+	_, err = journalClient(t, dir, second).DutyState()
+	require.NoError(t, err, "a finished case releases the journal")
 }

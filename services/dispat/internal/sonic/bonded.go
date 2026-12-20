@@ -589,6 +589,10 @@ func (c *Client) DutyState() (DutyState, error) {
 	if err != nil {
 		return DutyState{}, err
 	}
+	return readDutyState(path)
+}
+
+func readDutyState(path string) (DutyState, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return DutyState{}, nil
@@ -641,12 +645,13 @@ func (c *Client) SaveExposureLedger(record json.RawMessage) error {
 	return writeRecord(path, record)
 }
 
+// signerJournalPath is a journal the signer keeps for this client's marketplace.
 func (c *Client) signerJournalPath(suffix string) (string, error) {
 	sender, err := c.journalSigner()
 	if err != nil {
 		return "", err
 	}
-	return c.journalPath(sender.Hex() + suffix)
+	return c.marketplaceJournalPath(sender, c.market, suffix)
 }
 
 // Head is the latest block number.

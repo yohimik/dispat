@@ -113,5 +113,8 @@ Run one job on Sonic's testnet with the configuration you use on mainnet, and no
 Both commands log `Sonic network` with `"network":"testnet"` and `"chainId":14601`, and warn
 `--network overrides the configured sonic.network`. The job is opened, paid and scored on the testnet with the testnet
 keys. Mainnet's endpoint and keys are not read, and the Sonic journal keeps the testnet's records under chain 14601.
+When you redeploy the testnet contracts, update `marketplace` in the testnet entry: the new marketplace starts with a
+fresh duty cursor and exposure ledger, and the same keys are refused there until the old marketplace's open jobs and
+jury cases have finished or timed out.
 For bonded jobs run `dispat marketplace duty --network testnet` beside the run. [Choose the Sonic
 network](../configuration/mining.md#choose-the-sonic-network) lists every rule and refusal.

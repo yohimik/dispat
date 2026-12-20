@@ -379,11 +379,16 @@ at info `Sonic network` with the block, the network's name, `chainId` and `marke
 configured network it warns `--network overrides the configured sonic.network`. Neither the RPC endpoint nor the
 signer is logged.
 
-The Sonic journal keeps each chain's records apart by chain ID. A signer's records on one chain belong to one
-marketplace: while they describe a job, another marketplace on the same chain with the same signer is refused with
-`the Sonic journal of signer <wallet> on chain <id> holds jobs of marketplace <address>, and this command uses
-marketplace <address>: finish them with that marketplace or sign with another key`. Use a separate signer for a second
-deployment on one chain.
+The Sonic journal keeps each chain's records apart by chain ID, and each marketplace's juror duty state and miner
+exposure ledger apart by its address. A signer's per-job records on one chain belong to one marketplace. While that
+marketplace still has job records or unfinished jury cases in the journal, another marketplace on the same chain with
+the same signer is refused with one line such as `the Sonic journal <folder> holds 2 job records and 0 unfinished jury
+cases of marketplace <address> for signer <wallet> on chain 14601, and this command uses marketplace <address>: let
+them finish or time out with that marketplace, or sign with another key`. When the contracts are redeployed on the
+same chain, the new marketplace starts with a fresh duty cursor and exposure ledger once the old one's open jobs and
+cases have finished or timed out; going back to the old marketplace finds its own duty state and exposure ledger as
+they were. A duty state or exposure ledger written by an earlier build belongs to the marketplace the journal was
+bound to.
 
 ## Inspect failures
 
