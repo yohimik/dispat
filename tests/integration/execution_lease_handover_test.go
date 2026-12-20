@@ -1,0 +1,533 @@
+//go:build !windows
+
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package integration
+
+// The lease hand-over (SPEC §28): a node whose one slot is busy with the
+// task it just finished sends that task's Result with a continuation whose
+// lease intent takes over the finished task's lease weight. The scenarios
+// read the node's durable slot journal under its own lock while the run
+// goes, so every step is checked where the node keeps it. The durable
+// node-slot backend and the crash points need a Unix system.
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/pkg/models"
+
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
+)
+
+const (
+	leaseHandoverChainLength     = 5
+	leaseHandoverTaskScript      = `sleep 0.2 && printf '%s %s %s\n' ran "$DISPAT_PACKAGE" "$(pwd)" >> "$DISPAT_IT_EXECUTION_LOG"`
+	leaseHandoverSampleInterval  = 15 * time.Millisecond
+	leaseHandoverTakenMessage    = "continuation takes over the finished task's slot"
+	leaseHandoverGrantedOutcome  = `"outcome":"granted"`
+	leaseHandoverAttachedText    = "continuation attached to the result"
+	leaseHandoverVersion         = 2
+	leaseHandoverOrdinaryKind    = 1
+	leaseHandoverRefusedOutcome  = `"outcome":"refused"`
+	leaseHandoverReleasedMessage = "handed-over continuation was not admitted"
+	// leaseHandoverAnswerHoldPast is longer than the first node holds a
+	// Result's answer for its T2.
+	leaseHandoverAnswerHoldPast   = time.Second
+	leaseHandoverRecoveredMessage = "the node slot journal holds a lease hand-over left by an earlier process"
+	// An earlier release refuses a journal whose summary has the hand-over
+	// version as an invalid summary.
+	leaseHandoverPreviousRefusalText = "invalid node slot summary"
+	leaseHandoverPreviousRefusalWait = 30 * time.Second
+	leaseHandoverPreviousServeWait   = 2 * time.Second
+	leaseHandoverRunWait             = 60 * time.Second
+	leaseHandoverPreviousServedText  = "worker started"
+	// The first node reads a Result's pack with index-pack and prepares the
+	// consumer it makes ready with write-tree before it builds T2.
+	leaseHandoverResultPackPattern  = "*index-pack*"
+	leaseHandoverPreparationPattern = "*write-tree*"
+)
+
+// leaseHandoverChain is a chain of leaseHandoverChainLength packages, each
+// consuming the one before it, all placed on the one worker node.
+func leaseHandoverChain() []string {
+	return packageNames(leaseHandoverChainLength, "step")
+}
+
+// newLeaseHandoverRig is a chain on one worker node of one slot.
+func newLeaseHandoverRig(t *testing.T, script string, adjust ...func(*models.File)) *executionRig {
+	t.Helper()
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	chain := leaseHandoverChain()
+	cfg := libsConfig(echoBuild, 1)
+	cfg.Scripts["tests"] = models.Script{script}
+	for index := 1; index < len(chain); index++ {
+		cfg.Dependencies = append(cfg.Dependencies, models.DependencyConfig{Consumer: chain[index], Provider: chain[index-1]})
+	}
+	cfg.LogLevel = "debug"
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+		Workers:  []models.ExecutionWorkerConfig{{Name: executionNode, Endpoint: "file://" + mailbox}},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30, Task: 10, Cancel: 3}}
+	executionSweepPinnedToWorkers(&cfg)
+	for _, change := range adjust {
+		change(&cfg)
+	}
+	for _, name := range chain {
+		repo.SeedPackage("packages", name)
+	}
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("feat(" + strings.Join(chain, ",") + "): bootstrap the hand-over chain")
+	return newExecutionRigOver(t, repo, mailbox)
+}
+
+// leaseHandoverNode is the chain's one-slot worker node.
+func leaseHandoverNodeConfig(rig *executionRig) models.File {
+	return executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.Concurrency = models.Int(1)
+	})
+}
+
+// leaseHandoverJournal is a node's durable slot journal as the test reads
+// it: the folder under the node's configuration home.
+type leaseHandoverJournal struct {
+	dir string
+}
+
+func newLeaseHandoverJournal(worker *executionWorker, node string) leaseHandoverJournal {
+	return newLeaseHandoverJournalIn(filepath.Join(worker.stateDir, "home"), node)
+}
+
+// newLeaseHandoverJournalIn is the journal of a node whose home is home.
+func newLeaseHandoverJournalIn(home, node string) leaseHandoverJournal {
+	sum := sha256.Sum256([]byte(node))
+	return leaseHandoverJournal{dir: filepath.Join(home, "config", "dispat", "node-state", hex.EncodeToString(sum[:]))}
+}
+
+// leaseHandoverSample is one consistent read of the journal.
+type leaseHandoverSample struct {
+	Version, Used, Capacity, Leases, Weight, Shared, Handovers int
+	at                                                         time.Time
+}
+
+type leaseHandoverLease struct {
+	Intent struct {
+		Weight int `json:"weight"`
+	} `json:"intent"`
+}
+
+// read takes the journal's own lock, as every process of the node does, and
+// reads the summary, the leases and the hand-over records together. A
+// journal not created yet reads as absent.
+func (j leaseHandoverJournal) read(t *testing.T) (leaseHandoverSample, bool) {
+	t.Helper()
+	lock, err := os.OpenFile(filepath.Join(j.dir, "slots.lock"), os.O_RDWR, 0)
+	if os.IsNotExist(err) {
+		return leaseHandoverSample{}, false
+	}
+	require.NoError(t, err)
+	defer lock.Close()
+	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	var summary struct {
+		Version  int `json:"version"`
+		Capacity int `json:"capacity"`
+		Used     int `json:"used"`
+	}
+	document, err := os.ReadFile(filepath.Join(j.dir, "slots.json"))
+	if os.IsNotExist(err) {
+		return leaseHandoverSample{}, false
+	}
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(document, &summary))
+	sample := leaseHandoverSample{Version: summary.Version, Used: summary.Used, Capacity: summary.Capacity}
+	for _, path := range j.documents(t, "leases") {
+		var lease leaseHandoverLease
+		document, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(document, &lease))
+		sample.Leases++
+		sample.Weight += lease.Intent.Weight
+	}
+	for _, path := range j.documents(t, "handovers") {
+		var record struct {
+			Predecessor leaseHandoverLease `json:"predecessor"`
+			Successor   leaseHandoverLease `json:"successor"`
+		}
+		document, err := os.ReadFile(path)
+		require.NoError(t, err)
+		require.NoError(t, json.Unmarshal(document, &record))
+		sample.Handovers++
+		sample.Shared += min(record.Predecessor.Intent.Weight, record.Successor.Intent.Weight)
+	}
+	return sample, true
+}
+
+func (j leaseHandoverJournal) documents(t *testing.T, folder string) []string {
+	t.Helper()
+	paths, err := filepath.Glob(filepath.Join(j.dir, folder, "*.json"))
+	require.NoError(t, err)
+	return paths
+}
+
+// requireConsistent asserts what every count of the node's slots must
+// agree on: the summary's used capacity is the leases' weight with the
+// shared weight counted once, it never exceeds the capacity, and the
+// summary carries the hand-over version exactly while a record exists.
+func (s leaseHandoverSample) requireConsistent(t *testing.T) {
+	t.Helper()
+	require.Equal(t, s.Weight-s.Shared, s.Used, "%+v", s)
+	require.LessOrEqual(t, s.Used, s.Capacity, "%+v", s)
+	require.Equal(t, s.Handovers > 0, s.Version == leaseHandoverVersion, "%+v", s)
+}
+
+// leaseHandoverSampler reads the journal over and over while a run goes.
+type leaseHandoverSampler struct {
+	journal leaseHandoverJournal
+	stop    chan struct{}
+	done    sync.WaitGroup
+	mu      sync.Mutex
+	samples []leaseHandoverSample
+}
+
+func startLeaseHandoverSampler(t *testing.T, journal leaseHandoverJournal) *leaseHandoverSampler {
+	s := &leaseHandoverSampler{journal: journal, stop: make(chan struct{})}
+	s.done.Add(1)
+	go func() {
+		defer s.done.Done()
+		for {
+			if sample, ok := journal.read(t); ok {
+				sample.at = time.Now()
+				s.mu.Lock()
+				s.samples = append(s.samples, sample)
+				s.mu.Unlock()
+			}
+			select {
+			case <-s.stop:
+				return
+			case <-time.After(leaseHandoverSampleInterval):
+			}
+		}
+	}()
+	return s
+}
+
+func (s *leaseHandoverSampler) finish() []leaseHandoverSample {
+	close(s.stop)
+	s.done.Wait()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.samples
+}
+
+// TestExecutionLeaseHandoverRunsAChainOnAOneSlotNodeThroughContinuations:
+// on a node of one slot, every task of a chain after the first is claimed
+// by the continuation its predecessor's Result carried, whose intent took
+// over the predecessor's lease: the node proposes once in the ordinary way,
+// and its journal, read under its lock all along, holds used capacity 1
+// whenever a task is leased and counts the shared weight once.
+func TestExecutionLeaseHandoverRunsAChainOnAOneSlotNodeThroughContinuations(t *testing.T) {
+	rig := newLeaseHandoverRig(t, leaseHandoverTaskScript)
+	node := rig.startWorker(leaseHandoverNodeConfig(rig), 0)
+	sampler := startLeaseHandoverSampler(t, newLeaseHandoverJournal(node, executionNode))
+	res := rig.sweep(nil, "--distribution-mode", "compilation")
+	samples := sampler.finish()
+	reply := stopAll(t, []*executionWorker{node})[0]
+	log := reply.Stdout + reply.Stderr
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnode:\n%s", res.Stdout, res.Stderr, log)
+	handovers := strings.Count(log, leaseHandoverTakenMessage)
+	granted := strings.Count(log, leaseHandoverGrantedOutcome)
+	proposals := strings.Count(log, pinnedClaimProposedMessage)
+	seenHandover := 0
+	for _, sample := range samples {
+		sample.requireConsistent(t)
+		if sample.Handovers > 0 {
+			seenHandover++
+			require.Equal(t, 1, sample.Used, "%+v", sample)
+		}
+	}
+	t.Logf("%d samples, %d with a hand-over; %d hand-overs, %d continuations granted, %d ordinary proposals; "+
+		"longest hand-over held %s", len(samples), seenHandover, handovers, granted, proposals,
+		leaseHandoverLongestHeld(samples))
+	require.Equal(t, leaseHandoverChainLength-1, handovers, "every task after the first is handed over:\n%s", log)
+	require.Equal(t, leaseHandoverChainLength-1, granted)
+	require.Equal(t, leaseHandoverOrdinaryKind, proposals, "only the first task is proposed in the ordinary way")
+	require.Positive(t, seenHandover, "the journal was read while a hand-over was held")
+	final, ok := newLeaseHandoverJournal(node, executionNode).read(t)
+	require.True(t, ok)
+	require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, final, "every lease settled")
+	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
+	require.Equal(t, leaseHandoverChainLength, counts[pickupFailoverClaimKind])
+}
+
+// leaseHandoverLongestHeld is the longest stretch of samples during which
+// a hand-over record existed: how long the finished task's lease waited for
+// its finality while its continuation already held the weight.
+func leaseHandoverLongestHeld(samples []leaseHandoverSample) time.Duration {
+	var longest time.Duration
+	var since time.Time
+	for _, sample := range samples {
+		if sample.Handovers == 0 {
+			since = time.Time{}
+			continue
+		}
+		if since.IsZero() {
+			since = sample.at
+		}
+		longest = max(longest, sample.at.Sub(since))
+	}
+	return longest
+}
+
+// TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight: the first
+// node's T2 push for the first task is held past the time it holds a
+// Result's answer, so it refuses the continuation durably before it
+// answers. The node releases the continuation's intent and nothing the
+// finished task's lease holds, keeps used capacity 1 until that lease's
+// finality, and proposes the next task in the ordinary way.
+func TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight(t *testing.T) {
+	rig := newLeaseHandoverRig(t, leaseHandoverTaskScript)
+	node := rig.startWorker(leaseHandoverNodeConfig(rig), 0)
+	journal := newLeaseHandoverJournal(node, executionNode)
+	sampler := startLeaseHandoverSampler(t, journal)
+	held := harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverResultPackPattern,
+		Pattern: leaseHandoverPreparationPattern, Nth: 1, Hold: true})
+	first := rig.repo.StartReleaseEnv(append(rig.env(), held.Env()...), "run", "tests", "--since", "all",
+		"--return-endpoint", rig.returnURL, "--distribution-mode", "compilation")
+	deadline := time.After(settlementTransactionWait)
+	for !held.IsHeld() {
+		select {
+		case <-deadline:
+			held.Resume()
+			result := first.Wait()
+			t.Fatalf("the settlement push was not held; matches=%d\n%s", held.Matches(), result.Stderr)
+		case <-time.After(settlementTransactionPoll):
+		}
+	}
+	time.Sleep(leaseHandoverAnswerHoldPast)
+	held.Resume()
+	res := first.Wait()
+	samples := sampler.finish()
+	reply := stopAll(t, []*executionWorker{node})[0]
+	log := reply.Stdout + reply.Stderr
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnode:\n%s", res.Stdout, res.Stderr, log)
+	for _, sample := range samples {
+		sample.requireConsistent(t)
+		require.LessOrEqual(t, sample.Used, 1, "%+v", sample)
+	}
+	require.Equal(t, leaseHandoverChainLength-1, strings.Count(log, leaseHandoverTakenMessage), log)
+	require.Equal(t, 1, strings.Count(log, leaseHandoverRefusedOutcome), log)
+	require.Equal(t, 1, strings.Count(log, leaseHandoverReleasedMessage), "the refusal is warned about once")
+	require.Equal(t, leaseHandoverChainLength-2, strings.Count(log, leaseHandoverGrantedOutcome))
+	require.Equal(t, leaseHandoverOrdinaryKind+1, strings.Count(log, pinnedClaimProposedMessage),
+		"the refused task is proposed in the ordinary way")
+	final, ok := journal.read(t)
+	require.True(t, ok)
+	require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, final, "every lease settled")
+	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
+	require.Equal(t, leaseHandoverChainLength, counts[pickupFailoverClaimKind])
+}
+
+// leaseHandoverCrash is a run whose node died while it held a hand-over:
+// its Result and continuation were sent, the first node held the answer
+// while its T2 preparation was held, and the node was killed.
+type leaseHandoverCrash struct {
+	rig     *executionRig
+	cfg     models.File
+	home    []string
+	journal leaseHandoverJournal
+	first   *harness.Proc
+	held    *harness.GitFault
+}
+
+// crashLeaseHandoverNode kills the node once its journal holds the
+// hand-over. Where previous names an earlier release, that release's node
+// serves first on the same home and creates the journal.
+func crashLeaseHandoverNode(t *testing.T, previous string) *leaseHandoverCrash {
+	t.Helper()
+	rig := newLeaseHandoverRig(t, leaseHandoverTaskScript)
+	cfg := leaseHandoverNodeConfig(rig)
+	state := t.TempDir()
+	crash := &leaseHandoverCrash{rig: rig, cfg: cfg, home: executionNodeHomeEnv(t, state),
+		journal: newLeaseHandoverJournalIn(filepath.Join(state, "home"), executionNode)}
+	if previous != "" {
+		crash.servePrevious(t, previous)
+		created, ok := crash.journal.read(t)
+		require.True(t, ok, "the earlier release created the journal")
+		require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, created)
+	}
+	node := rig.startWorker(cfg, 0, crash.home...)
+	crash.held = harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverResultPackPattern,
+		Pattern: leaseHandoverPreparationPattern, Nth: 1, Hold: true})
+	crash.first = rig.repo.StartReleaseEnv(append(rig.env(), crash.held.Env()...), "run", "tests", "--since", "all",
+		"--return-endpoint", rig.returnURL, "--distribution-mode", "compilation")
+	deadline := time.After(settlementTransactionWait)
+	for {
+		sample, ok := crash.journal.read(t)
+		if crash.held.IsHeld() && ok && sample.Handovers == 1 {
+			sample.requireConsistent(t)
+			require.Equal(t, 1, sample.Used)
+			break
+		}
+		select {
+		case <-deadline:
+			crash.held.Resume()
+			result := crash.first.Wait()
+			t.Fatalf("the hand-over was not held; matches=%d\n%s", crash.held.Matches(), result.Stderr)
+		case <-time.After(settlementTransactionPoll):
+		}
+	}
+	node.proc.Signal(syscall.SIGKILL)
+	node.proc.Wait()
+	return crash
+}
+
+// restartNode starts this release's node again on the same slot journal.
+func (c *leaseHandoverCrash) restartNode(t *testing.T) *executionWorker {
+	t.Helper()
+	return c.rig.startWorker(c.cfg, 0, c.home...)
+}
+
+// awaitRecovered waits until the restarted node's recovery settled the
+// finished task's lease from its signed finality: the record is gone and
+// the continuation's intent alone holds the one slot, its claim undecided
+// while the first node is held.
+func (c *leaseHandoverCrash) awaitRecovered(t *testing.T) leaseHandoverSample {
+	t.Helper()
+	deadline := time.After(settlementTransactionWait)
+	for {
+		sample, ok := c.journal.read(t)
+		require.True(t, ok)
+		sample.requireConsistent(t)
+		require.Equal(t, 1, sample.Used, "%+v", sample)
+		if sample.Handovers == 0 {
+			return sample
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("the restarted node did not settle the finished task's lease: %+v", sample)
+		case <-time.After(settlementTransactionPoll):
+		}
+	}
+}
+
+// finish lets the first node go on and waits for the run. The continuation
+// whose answer the killed node never read is decided by the first node
+// alone; an accepted claim whose node died is an unknown outcome (SPEC
+// vector 14), so the run may end at the task deadline. Whatever it decides,
+// no command runs twice and the journal counts every lease once.
+func (c *leaseHandoverCrash) finish(t *testing.T, node *executionWorker) string {
+	t.Helper()
+	c.held.Resume()
+	res := c.first.WaitFor(leaseHandoverRunWait)
+	reply := stopAll(t, []*executionWorker{node})[0]
+	log := reply.Stdout + reply.Stderr
+	t.Logf("run exit %d", res.Code)
+	sample, ok := c.journal.read(t)
+	require.True(t, ok)
+	sample.requireConsistent(t)
+	require.Zero(t, sample.Handovers)
+	content, err := os.ReadFile(c.rig.builds)
+	require.NoError(t, err)
+	for _, name := range leaseHandoverChain() {
+		require.LessOrEqual(t, strings.Count(string(content), " "+name+" "), 1, "%s ran once at most:\n%s", name, content)
+	}
+	return log
+}
+
+// TestExecutionLeaseHandoverNodeRestartsWithAHandoverRecord: a node killed
+// after it handed its finished task's lease over to a continuation and
+// before the claim was decided restarts on a journal that holds the
+// hand-over: it opens it with the shared weight counted once, warns that it
+// recovers a hand-over, settles the finished task's lease from its signed
+// finality and keeps the continuation's intent, used capacity 1 at every
+// read; no command runs twice.
+func TestExecutionLeaseHandoverNodeRestartsWithAHandoverRecord(t *testing.T) {
+	crash := crashLeaseHandoverNode(t, "")
+	node := crash.restartNode(t)
+	recovered := crash.awaitRecovered(t)
+	require.Equal(t, leaseHandoverSample{Version: 1, Used: 1, Capacity: 1, Leases: 1, Weight: 1},
+		leaseHandoverSample{Version: recovered.Version, Used: recovered.Used, Capacity: recovered.Capacity,
+			Leases: recovered.Leases, Weight: recovered.Weight})
+	log := crash.finish(t, node)
+	require.Contains(t, log, leaseHandoverRecoveredMessage)
+}
+
+// leaseHandoverJournalBytes is every document of the journal folder, by
+// path, for a check that a process changed nothing.
+func leaseHandoverJournalBytes(t *testing.T, journal leaseHandoverJournal) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	require.NoError(t, filepath.WalkDir(journal.dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		files[path] = string(content)
+		return err
+	}))
+	return files
+}
+
+// startPreviousNode starts the earlier release's node on the same slot
+// journal, with a state folder of its own.
+func (c *leaseHandoverCrash) startPreviousNode(t *testing.T, previous string) *harness.Proc {
+	t.Helper()
+	root := writeNodeConfig(t, c.cfg)
+	env := append([]string{executionSecretEnv + "=" + executionSecret}, c.home...)
+	return c.rig.repo.StartCommandBinEnv(previous, env, "choreographer", "--root", root,
+		"--state-dir", t.TempDir(), "--idle-timeout", "60")
+}
+
+// TestExecutionLeaseHandoverJournalFailsClosedForAPreviousRelease: an
+// earlier release that does not know the lease hand-over refuses to serve
+// on a slot journal that holds one, before it runs or counts anything, and
+// leaves every byte of the journal as it was; once this release's node
+// settled the hand-over, the journal is the format the earlier release
+// reads, with any lease still held counted as it is, and it serves on it.
+// The earlier release also created the journal this release then used.
+// It needs the earlier binary in DISPAT_IT_PREVIOUS_BINARY.
+func TestExecutionLeaseHandoverJournalFailsClosedForAPreviousRelease(t *testing.T) {
+	previous := executionClaimBindingPreviousBinary(t)
+	crash := crashLeaseHandoverNode(t, previous)
+	before := leaseHandoverJournalBytes(t, crash.journal)
+	refused := crash.startPreviousNode(t, previous).WaitFor(leaseHandoverPreviousRefusalWait)
+	require.NotEqual(t, 0, refused.Code, "stdout:\n%s\nstderr:\n%s", refused.Stdout, refused.Stderr)
+	require.Contains(t, refused.Stdout+refused.Stderr, leaseHandoverPreviousRefusalText)
+	require.Equal(t, before, leaseHandoverJournalBytes(t, crash.journal), "the earlier release changed nothing")
+	node := crash.restartNode(t)
+	crash.awaitRecovered(t)
+	crash.finish(t, node)
+	settled, ok := crash.journal.read(t)
+	require.True(t, ok)
+	crash.servePrevious(t, previous)
+	sample, ok := crash.journal.read(t)
+	require.True(t, ok)
+	sample.requireConsistent(t)
+	require.Equal(t, settled.Used, sample.Used, "the earlier release counts the held leases as they are")
+}
+
+// servePrevious runs the earlier release's node on the journal for a moment
+// and asserts that it served and refused nothing.
+func (c *leaseHandoverCrash) servePrevious(t *testing.T, previous string) {
+	t.Helper()
+	serving := c.startPreviousNode(t, previous)
+	time.Sleep(leaseHandoverPreviousServeWait)
+	serving.Signal(syscall.SIGINT)
+	served := serving.WaitFor(leaseHandoverPreviousRefusalWait)
+	require.NotContains(t, served.Stdout+served.Stderr, leaseHandoverPreviousRefusalText,
+		"stdout:\n%s\nstderr:\n%s", served.Stdout, served.Stderr)
+	require.Contains(t, served.Stdout+served.Stderr, leaseHandoverPreviousServedText)
+}
