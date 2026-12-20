@@ -188,6 +188,13 @@ func (s *adminService) Wallet(key string, wei *hexutil.Big) (common.Address, err
 
 func (s *adminService) Fail(method string) { s.n.Fail(method) }
 
+// SetBalance leaves an account exactly this native balance, as a wallet spent elsewhere.
+func (s *adminService) SetBalance(account common.Address, wei *hexutil.Big) {
+	s.n.mu.Lock()
+	defer s.n.mu.Unlock()
+	s.n.balance(account).Set((*big.Int)(wei))
+}
+
 func (s *adminService) FailFrom(method string, from common.Address) { s.n.FailFrom(method, from) }
 
 func (s *adminService) Rewire(link string, address common.Address) { s.n.Rewire(link, address) }

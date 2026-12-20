@@ -61,6 +61,8 @@ type bondedNetworkOptions struct {
 	allowShallowPool  bool
 	stakeMultiple     int
 	visibility, image string
+	// poolWallets passive juror wallets bond poolBondTenths tenths of S each; zero means the deep default.
+	poolWallets, poolBondTenths int
 }
 
 func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork {
@@ -86,7 +88,7 @@ func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork
 	repo.Commit("feat(api,app): introduce packages")
 	repo.Git("push", "origin", "HEAD:refs/heads/main")
 	repo.Git("remote", "set-url", "origin", bondedE2ESourceURL)
-	n.deepPool()
+	n.pool(options)
 	return n
 }
 
@@ -126,7 +128,7 @@ func (n *bondedNetwork) writeProject(options bondedNetworkOptions) {
  "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"%s","openMarket":true,
  "bonded":{"challengeProbability":"1","stakeMultiple":%d,"allowShallowPool":%t},
  "verification":{"requiredMatches":%d,"maximumMiners":%d},
- "resultRepository":"%s","resultVisibility":"public",
+ "resultRepository":"%s","resultVisibility":"%s",
  "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"PROJECT_SIGNER","marketplace":"%s"},
  "rewards":{"perTask":"%s","maximumPerRun":"%s","maximumGasPerRun":"1 S"}}},
  "runtime":{"type":"docker","image":"%s"},
@@ -134,13 +136,17 @@ func (n *bondedNetwork) writeProject(options bondedNetworkOptions) {
  "runOutputs":{"Report":["coverage"]},
  "mining":{"scripts":{"report":{"placement":"miner"}}},
  "spaces":{"libs":{"path":"packages"}}}`, options.visibility, options.stakeMultiple, options.allowShallowPool, options.matches, options.matches,
-		bondedE2EResultURL, bondedChainID, bondedMarketAddress, options.reward, options.budget, options.image))
+		bondedE2EResultURL, options.visibility, bondedChainID, bondedMarketAddress, options.reward, options.budget, options.image))
 }
 
-// deepPool bonds the passive juror wallets and ages every bond past the dependable age.
-func (n *bondedNetwork) deepPool() {
-	for i := range bondedE2EPoolWallets {
-		n.chain.Call(nil, "fake_bond", fmt.Sprintf("0x%040x", 0xb100+i), sonicTenths(bondedE2EPoolBond))
+// pool bonds the passive juror wallets and ages every bond past the dependable age.
+func (n *bondedNetwork) pool(options bondedNetworkOptions) {
+	wallets, bond := bondedE2EPoolWallets, int64(bondedE2EPoolBond)
+	if options.poolWallets != 0 {
+		wallets, bond = options.poolWallets, int64(options.poolBondTenths)
+	}
+	for i := range wallets {
+		n.chain.Call(nil, "fake_bond", fmt.Sprintf("0x%040x", 0xb100+i), sonicTenths(bond))
 	}
 	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
 }
@@ -196,7 +202,12 @@ func (n *bondedNetwork) ok(node *bondedNode, args ...string) string {
 
 // start runs a dispat daemon or a long command of the node in the background; the test's end interrupts it.
 func (n *bondedNetwork) start(node *bondedNode, args ...string) {
-	node.proc, node.output = node.repo.StartCommandBinEnv(n.bin, node.env, args...), ""
+	n.startBinary(node, n.bin, args...)
+}
+
+// startBinary is start with another build of dispat.
+func (n *bondedNetwork) startBinary(node *bondedNode, binary string, args ...string) {
+	node.proc, node.output = node.repo.StartCommandBinEnv(binary, node.env, args...), ""
 	n.t.Cleanup(func() {
 		if node.proc != nil {
 			n.stop(node)
@@ -752,4 +763,105 @@ func TestBondedClientDutyRestartedMidCaseAppealsAndChallengesOnce(t *testing.T) 
 	require.Equal(t, 1, n.count("market.challenge"), "no second challenge after restarts")
 	require.Equal(t, 1, n.count("jury.appeal"), "no second appeal after restarts")
 	require.Equal(t, 1, n.caseOf(job).Round)
+}
+
+// runRefused runs the project's task and requires it to fail naming text, with no job opened on the chain.
+func (n *bondedNetwork) runRefused(text string) {
+	n.t.Helper()
+	code, output := n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.NotEqual(n.t, 0, code, output)
+	require.Contains(n.t, output, text)
+	require.Empty(n.t, n.jobIDs(), "nothing is opened")
+}
+
+func (n *bondedNetwork) jobIDs() []string {
+	var ids []string
+	n.chain.Call(&ids, "fake_jobs")
+	return ids
+}
+
+func TestBondedRunRefusesWorkTheOpenMarketCannotCarry(t *testing.T) {
+	for _, refusal := range []struct {
+		name    string
+		options bondedNetworkOptions
+		text    string
+	}{
+		{"reward below 2 S", bondedNetworkOptions{reward: "1 S"}, "a bonded job's reward is 1 S, below the marketplace's 2 S floor"},
+		{"trio below stake multiple 5", bondedNetworkOptions{matches: 3, stakeMultiple: 4}, "bonded.stakeMultiple must be at least 5 for a three-miner quorum"},
+		{"budget below reward and 16 fees", bondedNetworkOptions{budget: "3.5 S"}, "a bonded run budget (rewards.maximumPerRun) must cover the rewards"},
+		{"private visibility", bondedNetworkOptions{visibility: "private"}, "openMarket runs bonded jobs that jurors must re-execute, so it needs public visibility"},
+		{"pool below the chain's gate", bondedNetworkOptions{poolWallets: 1, poolBondTenths: 77}, "the chain refuses this bonded job (ShallowPool)"},
+		{"pool below 64 dependable tickets", bondedNetworkOptions{poolWallets: 14, poolBondTenths: 33}, "the juror pool for this job holds 42 dependable seat-equivalents"},
+	} {
+		t.Run(refusal.name, func(t *testing.T) {
+			n := newBondedNetwork(t, refusal.options)
+			n.runRefused(refusal.text)
+		})
+	}
+}
+
+func TestBondedShallowPoolIsOfferedWithAllowShallowPoolAndRefusedByAMinerWithoutIt(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{poolWallets: 14, poolBondTenths: 33, allowShallowPool: true})
+	miner := n.addMiner("alpha")
+	n.start(miner, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	refusal := "the juror pool for this job holds 42 dependable seat-equivalents"
+	n.eventually("the miner applies its own 64-ticket rule", func() bool { return strings.Contains(n.logs(miner), refusal) }, miner)
+	require.Len(t, n.jobIDs(), 1, "allowShallowPool opens the job on 42 tickets")
+	require.Contains(t, n.logs(n.project), "bonded job on a shallow juror pool", "and says what it risks")
+	require.Zero(t, n.count("market.claim"), "a miner without allowShallowJuryPool does not claim it")
+}
+
+func TestBondedRunAndMinersRefuseAFailingDeployment(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	n.chain.Call(nil, "fake_rewire", "stake.jury", "0x0000000000000000000000000000000000000bad")
+	n.runRefused("fails its deployment check")
+}
+
+func TestBondedMinerWithoutAnAppealReserveIsRefusedAtAdmission(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	poor := n.addMiner("alpha")
+	n.chain.Call(nil, "fake_setBalance", poor.wallet, sonicTenths(10))
+	n.start(poor, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the miner refuses the job", func() bool { return strings.Contains(n.logs(poor), "keeps an appeal bond per open bonded job") }, poor)
+	require.NotEqual(t, 0, n.wait(n.project).Code)
+	require.Zero(t, n.count("market.claim"), "the miner claimed nothing")
+}
+
+func TestBondedModeRefusedBuildRefusesTheRunTheDutyAndBondedJobs(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	miner := n.addMiner("alpha")
+	refused := harness.BuildVariant(t, harness.BondedRefusedLDFlag)
+	for _, args := range [][]string{{"run", "report", "--since", "all", "--package", "api"}, {"marketplace", "duty"}} {
+		result := n.project.repo.CommandBinEnv(refused, n.project.env, args...)
+		require.NotEqual(t, 0, result.Code, args)
+		require.Contains(t, result.Stdout+result.Stderr, bondedRefusedText, args)
+	}
+	require.Empty(t, n.jobIDs())
+	n.startBinary(miner, refused, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("a miner of a refused build refuses the bonded job", func() bool { return strings.Contains(n.logs(miner), bondedRefusedText) }, miner)
+	require.Zero(t, n.count("market.claim"))
+}
+
+func TestBondedFirstRoundJurorCannotClaimAnAppealSeat(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	n.project.env = append(n.project.env, bondedE2EBadReport)
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	juror := n.addJuror("juror-a")
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	daemons := []*bondedNode{first, second, juror}
+	job := n.disputedRun(daemons...)
+	n.start(n.project, "marketplace", "duty")
+	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
+	n.stop(juror)
+	n.eventually("the client's appeal is drawn", n.mining(n.inPhase(job, 1, bondedPhaseClaiming)), daemons...)
+	claimed := n.count("jury.claimSeat")
+	code, output := n.run(juror, "miner", "case", "claim-seat", job)
+	require.Equal(t, 1, code, output)
+	require.Contains(t, output, "a juror seated in the first round, and the appellant, cannot sit on the appeal")
+	n.start(juror, "miner")
+	time.Sleep(time.Second)
+	require.Equal(t, claimed, n.count("jury.claimSeat"), "no appeal seat for a first-round juror")
 }
