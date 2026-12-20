@@ -171,7 +171,8 @@ func challengeBond(gross *big.Int) *big.Int {
 }
 
 // bondedRecord is what a node keeps of a bonded job it holds money in. A miner keeps where the jury fetches its
-// offer and, once the job is challengeable, the sealed outcome it delivers only after its digest is paid. A client
+// offer and, once the job is challengeable, the sealed outcome it delivers only after its digest is paid; of a
+// pinned job it committed to, only that outcome, until it delivered it. A client
 // that challenged keeps the digest its own re-execution produced, so its duty appeals a ruling that upholds the
 // paid digest against it, also after a restart.
 type bondedRecord struct {

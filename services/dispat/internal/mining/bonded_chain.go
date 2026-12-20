@@ -164,6 +164,9 @@ func (market *marketplace) Advance(ctx context.Context, id string) (string, erro
 			_, err = market.client.Expire(ctx, hash)
 			return "expire", err
 		}
+		if !job.Bonded {
+			return "", nil
+		}
 		// Estimation refuses an escalation that is not ready, so a failed attempt signs nothing.
 		if _, err = market.client.Escalate(ctx, hash); err == nil {
 			return "escalate", nil

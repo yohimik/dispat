@@ -62,6 +62,26 @@ func rememberDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32
 	return bonded.RememberBonded(job.JobID, bondedRecord{Location: location, Delivery: delivery})
 }
 
+// rememberPinnedDelivery journals a pinned outcome before its commitment: a miner restarted before the payout
+// reveals the journaled commitment and its duty sweep delivers this outcome once the contract paid its digest.
+func rememberPinnedDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte) error {
+	journal, ok := chain.(bondedChainx)
+	if !ok {
+		return errors.New(unbondedChainError)
+	}
+	delivery := &bondedDelivery{Project: box.source, Result: box.result, Ref: ref, Hash: hash, Ciphertext: ciphertext}
+	return journal.RememberBonded(job.JobID, bondedRecord{Delivery: delivery})
+}
+
+// forgetPinnedDelivery drops the journaled outcome of a pinned job this process delivered itself.
+func forgetPinnedDelivery(chain Chainx, job Work) error {
+	journal, ok := chain.(bondedChainx)
+	if !ok {
+		return errors.New(unbondedChainError)
+	}
+	return journal.ForgetBonded(job.JobID)
+}
+
 // sampleReexecution re-executes a bonded job for the first node with the default miner limits.
 func sampleReexecution(ctx context.Context, work Work) ([32]byte, error) {
 	limits, _, err := capacity(&models.MinerConfig{})
@@ -198,7 +218,7 @@ func (d *duty) sweep(ctx context.Context) {
 		}
 		if errors.Is(err, sonic.ErrUnknownJob) || err == nil && (job.Status == jobStatusAccepted || job.Status == jobStatusCancelled || job.Status == jobStatusExpired) {
 			if err == nil {
-				log.Info().Str("status", job.Status).Msg("bonded job final, stake released")
+				log.Info().Str("status", job.Status).Bool("bonded", job.Bonded).Msg("journaled job final, its record removed")
 			}
 			if err := d.market.ForgetBonded(id); err != nil {
 				log.Warn().Err(err).Msg("bonded job record not removed")

@@ -409,11 +409,16 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 			return err
 		}
 	}
+	ref := job.ID + "/outcome/" + oid
 	if result.Success {
+		// Journal before committing: a commitment that lands while its call fails still reveals after a restart,
+		// and the duty sweep removes the record once the job ended either way.
+		remember := func() error { return rememberPinnedDelivery(chain, box, job, ref, hash, ciphertext) }
 		if job.Terms.IsBonded {
-			if err := rememberBonded(chain, job); err != nil {
-				return err
-			}
+			remember = func() error { return rememberBonded(chain, job) }
+		}
+		if err := remember(); err != nil {
+			return err
 		}
 		if err := chain.Commit(ctx, job.JobID, hash, salt); err != nil {
 			return err
@@ -444,7 +449,10 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err = chain.Reveal(ctx, job.JobID, hash, salt); err != nil {
 		return err
 	}
-	return deliver(settlement, chain, box, job, job.ID+"/outcome/"+oid, hash, ciphertext, m.log)
+	if err := deliver(settlement, chain, box, job, ref, hash, ciphertext, m.log); err != nil || job.Terms.IsBonded {
+		return err
+	}
+	return forgetPinnedDelivery(chain, job)
 }
 
 // deliver settles the job when nobody else does, and releases the artifacts to

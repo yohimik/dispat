@@ -169,3 +169,32 @@ func TestPinnedRunPaysTheRankedPairItsShareAndInstallsTheDelivery(t *testing.T) 
 	}
 	require.Equal(t, 2, n.reputation(n.project.wallet).ClientScore)
 }
+
+// output is what the node's running process printed so far.
+func (n *pinnedNetwork) output(node *bondedNode) string {
+	stdout, stderr := node.proc.CapturedOutput()
+	return stdout + stderr
+}
+
+func TestPinnedMinerRestartedBeforeItsRevealStillDeliversThePaidResult(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	miner := n.addPinned("alpha")
+	n.chain.Call(nil, "fake_failFrom", "market.reveal", miner.wallet)
+	n.serve(miner)
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the miner commits and cannot reveal", func() bool {
+		return strings.Contains(n.output(miner), "miner assignment skipped or interrupted")
+	}, miner)
+	require.Equal(t, 1, n.count("market.commitResult"))
+	n.kill(miner)
+	n.chain.Call(nil, "fake_failFrom", "", "0x0000000000000000000000000000000000000000")
+	n.serve(miner)
+	result := n.wait(n.project)
+	require.Equal(t, 0, result.Code, "%s%s\n%s", result.Stdout, result.Stderr, n.logs(miner))
+	data, err := os.ReadFile(n.project.repo.Path("coverage/api.out"))
+	require.NoError(t, err)
+	require.Equal(t, bondedE2EReport, string(data), "the restarted miner delivers the result it committed before the restart")
+	require.Equal(t, 1, n.count("market.commitResult"), "without a second commitment")
+	require.Equal(t, 1, n.count("market.reveal"))
+	require.Zero(t, n.count("market.dispute"), "and the client has nothing to dispute")
+}

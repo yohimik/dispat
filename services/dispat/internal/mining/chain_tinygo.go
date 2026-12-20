@@ -33,6 +33,12 @@ func rememberDelivery(Chainx, *mailbox, Work, string, [32]byte, []byte) error {
 	return errors.New(unsupportedSonicError)
 }
 
+func rememberPinnedDelivery(Chainx, *mailbox, Work, string, [32]byte, []byte) error {
+	return errors.New(unsupportedSonicError)
+}
+
+func forgetPinnedDelivery(Chainx, Work) error { return errors.New(unsupportedSonicError) }
+
 func serveDuty(context.Context, *models.MinerConfig, minerCapacity, zerolog.Logger) error { return nil }
 
 func sampleReexecution(context.Context, Work) ([32]byte, error) {
