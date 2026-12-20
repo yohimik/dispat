@@ -79,8 +79,10 @@ Configuration loading refuses `openMarket: true` without `visibility: public`, w
 | `bonded.allowShallowPool` | `false` | | Lowers the pool check's 64 dependable tickets to 32; its other rules still apply. |
 
 The contract also enforces a 2 S minimum per job, a 10-minute to 1-day disclosure window (dispat offers 15 minutes),
-the stake multiple and challenge window bounds above, and the juror pool gate: it refuses a bonded job with
-`ShallowPool` unless bond from before the job's creation block, outside the client's own, covers 16 seat locks.
+the stake multiple and challenge window bounds above, and the juror pool's capacity: a fully funded bonded job reserves
+16 seat locks of juror bond until it ends, and the contract refuses the funding with `ShallowPool` unless bond from
+before the job's creation block, outside the client's own, and bond held now, neither counting bond being released,
+cover every open job's reservation and this one.
 
 ## Budget for challenges
 
@@ -114,7 +116,9 @@ project signer, or to the recipient it names.
 The floor exists because a cheating quorum loses `stakeMultiple` times its share when caught, so cheating pays while
 the chance of being caught is below about `1/(1+stakeMultiple)`. A quorum wallet that front-runs the client's
 challenge recovers one bond of its slash, which raises the floor to about `1.2/(1+stakeMultiple)`. Configuration
-loading refuses a probability at or below it.
+loading refuses a probability at or below it. A probability below `2/(1+stakeMultiple)` is accepted with a warning
+when the run starts: `it is above the refusal floor, but a garbage quorum then breaks even with about 0.38 of the
+jury's seats instead of 0.5`.
 
 | `stakeMultiple` | Refused at or below | Default |
 | ---: | ---: | ---: |
@@ -132,9 +136,12 @@ way: at the next block for a job the first node is about to post, and at the job
 inspecting a posted one. It counts tickets for the job's reward, each wallet's bond divided by the seat lock of 11
 juror fees, outside the job's parties: the client, and the miner when the miner checks.
 
-For a job not yet posted it first applies the contract's gate and names it: the bond outside the client must cover 16
-seat locks, or the chain would refuse the job with `ShallowPool`. That gate counts bond, not wallets. The stricter
-rules below follow.
+For a job not yet posted it first measures what the contract measures when the job is funded, and names it: the bond
+held before the next block outside the client, and the bond held now, neither counting bond being released, less what
+open bonded jobs already reserve, must cover the job's 16 seat locks, or the chain would refuse the funding with
+`ShallowPool`. That capacity counts bond, not wallets. Its refusal begins `the juror pool's capacity is exhausted
+(ShallowPool)`, gives the amounts and ends `Wait until open bonded jobs end, lower the reward, or post the work as
+pinned jobs`. The stricter rules below follow.
 
 A ticket is **dependable** when its bond stood three days before the creation block, at the creation block, and still
 stands now. Three days exceed the longest challenge window. The rest of the snapshot is bond that arrived shortly
@@ -143,14 +150,16 @@ before the job or has left since, and may return only to claim a seat. The check
 - the pool holds at least 64 dependable tickets;
 - the other tickets are at most a quarter of the dependable ones;
 - no wallet holds more than a tenth of the dependable tickets;
-- the juries it has seen sit had at least nine tenths of their seats reveal a vote, over the last 64 seated rounds.
-  When no jury has sat yet the check passes with a warning that the pool's online share is assumed, not measured.
+- the juries it has seen sit had at least nine tenths of their seats reveal a vote, over the last 64 seated rounds;
+  rounds whose reveals have not ended are left out. When no jury has sat yet the check passes with a warning that the
+  pool's online share is assumed, not measured.
 
-At 100 S a seat lock is 55 S, so the gate needs 880 S of juror bond and 64 dependable tickets take 3,520 S.
-`bonded.allowShallowPool: true` lowers only the first rule, to 32 dependable tickets, and logs a warning; the other
+At 100 S a seat lock is 55 S, so each open 100 S job reserves 880 S of juror bond, and 64 dependable tickets take 3,520
+S. `bonded.allowShallowPool: true` lowers only the first rule, to 32 dependable tickets, and logs a warning; the other
 rules still apply. An unseatable jury leaves whatever digest was paid in force, and a small pool lets a small cartel
-hold many seats. When one wallet holds so much of the pool that the others could not seat an appeal of eleven, the
-check passes with a warning: first-round jurors cannot sit on the appeal, so such an appeal would end unseated.
+hold many seats. When one wallet holds so much of the pool that the other wallets could not seat an appeal of eleven,
+the check passes with a warning. Such a wallet can also decide both rounds itself; see [Risks and
+assumptions](./risks.md#one-wallet-can-decide-both-rounds).
 `dispat marketplace pool` runs the check for `rewards.perTask`, and `dispat marketplace pool <jobId>` for a posted job.
 
 The check cannot see who owns a wallet: one operator with many wallets passes the tenth rule. It cannot see whether
@@ -175,14 +184,17 @@ sponsors' money is refunded by a conviction, a neutral verdict or the silence ru
 A run does not appeal. When the first round upholds a payout your project challenged, by a run or by hand with
 `dispat marketplace case challenge <jobId> [digest]`, only [`dispat marketplace duty`](../cli/marketplace.md#the-client-duty)
 appeals it, within the one-day appeal window. Run it on the project's signer while challenged or disputed jobs are
-open:
+open, and for a day after any challenge on your jobs, whoever challenged:
 
 ```sh
 dispat marketplace duty
 ```
 
 It also records, reschedules or lapses the seed of each case on your jobs, seats, rules, closes and resolves them,
-finalizes payouts and refunds the escrow of ended jobs. Recording the seed is every party's duty: a round whose seed
+finalizes payouts and refunds the escrow of ended jobs. A run that ends while its bonded jobs still need the duty
+warns for each one: keep the duty running from the project with the same signer until the time the warning names, a
+day longer once anyone challenges the job, and then until `dispat marketplace case status <jobId>` shows the job
+final. Recording the seed is every party's duty: a round whose seed
 nobody records within a day lapses, and a lapsed challenge loses its bond.
 
 The silence rule cancels a job's escrow at once, but the duty takes the deposit back only once the silenced job has
