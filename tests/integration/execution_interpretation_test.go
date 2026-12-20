@@ -32,11 +32,13 @@ const interpretationFailedExitCode = 7
 // Once the run is open a choreographer resolves a commit by its object id
 // only while it imports a consumer's verified inputs into the ready frame;
 // before that, the pinned planning sources are imported the same way. The
-// fault is armed by the first read of a signed result's outputs, which the
-// run's feed makes only after it opened. Matching these reads, rather than
-// counting ledger fetches, keeps the fault inside ready-frame preparation
-// however many reads the feed and the drain make around it.
-const interpretationReadyFrameFaultArm = "*ls-tree -z * -- outputs"
+// fault is armed by the first listing of a signed result's pickup refs,
+// which the run's feed makes only when it verifies a finished task, so only
+// after the run opened. (A result's outputs are read on the store's shared
+// object reader, which starts no process to match.) Matching this listing,
+// rather than counting ledger fetches, keeps the fault inside ready-frame
+// preparation however many reads the feed and the drain make around it.
+const interpretationReadyFrameFaultArm = "*ls-remote * refs/heads/dispat-pending-*"
 const interpretationReadyFrameFaultPattern = "*rev-parse [0-9a-f]*^{commit}"
 const interpretationReadyFrameFaultOrdinal = 1
 const interpretationSelectionRetryMessage = "a selected task could not be proposed yet"
