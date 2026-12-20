@@ -101,6 +101,19 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
 		require.NotContains(t, result.Stdout+result.Stderr, "never-display")
 	}
 
+	// Release mining publishes what miners return: pinned private miners may run it, one public miner may not.
+	pinnedRelease := strings.Replace(valid, `"enabled":true,"tasks":true`, `"enabled":true,"tasks":true,"releases":true`, 1)
+	r.WriteConfig(pinnedRelease)
+	pinned := r.Command("exec", "verify")
+	require.Equal(t, 0, pinned.Code, pinned.Stderr)
+	single := strings.NewReplacer(`"visibility":"private"`, `"visibility":"public"`, `"resultVisibility":"private"`, `"resultVisibility":"public"`,
+		`"mode":"quorum","requiredMatches":2,"maximumMiners":2`, `"mode":"single","requiredMatches":1,"maximumMiners":1`).Replace(pinnedRelease)
+	r.WriteConfig(single)
+	refused := r.Command("exec", "verify")
+	require.NotZero(t, refused.Code)
+	require.Contains(t, refused.Stdout+refused.Stderr, "release mining publishes what miners return: set visibility private with minerKeys, or verification quorum with requiredMatches of at least 2")
+	require.NotContains(t, refused.Stdout, "command-started")
+
 	// A package inherits the placement and can narrow it for a named script.
 	r.WriteConfig(strings.Replace(valid, `"placement":"local"`, `"enabled":true,"placement":"local","pool":"prod","miners":["alpha","beta"],"reward":"1 S","timeout":"30s","minReputation":1,"verification":"quorum","shards":{"count":2},"scripts":{"VERIFY":{"timeout":"2m"},"another":{"reward":"0 S"}}`, 1))
 	r.Commit("feat(api): exercise local placement")
