@@ -5,9 +5,11 @@ package execution
 
 // A node settles what it submitted from the signed ledger when the first node
 // does not answer, the way it already settles its attempt's finality: the
-// first node answers a Result only once the transaction that accepts it and
-// decides the attempt is durable (SPEC §28.3), so that transaction in the
-// ledger is the answer, whoever reads it.
+// first node answers a Result only once its acceptance and the decision of
+// its attempt are durable (SPEC §28.3), so the acceptance and the decision
+// that follows it and names it are the answer, whoever reads them. The two
+// are usually one transaction; a first node whose transaction was refused
+// writes them singly, with other events between.
 
 import (
 	"context"
@@ -19,6 +21,7 @@ const (
 	workerLedgerResultUnreadMessage  = "the signed ledger could not be read for this result's acceptance"
 	workerLedgerContinuationMessage  = "continuation settled from the signed ledger; the first node did not answer"
 	workerLedgerNoMailboxError       = "execution: the signed ledger cannot be read without the run's Git mailbox"
+	workerLedgerNoEventCount         = 0
 )
 
 // workerResultLedger finds one submitted Result's acceptance in the run's
@@ -36,9 +39,9 @@ func (w *Worker) newResultLedger(task *claimedTask, channel *workerReturnChannel
 }
 
 // settleResult answers the Result's receipt when the ledger holds its
-// acceptance and the attempt's decision naming it, the transaction the first
-// node answers after. Anything else, a read error included, leaves the
-// Result unanswered: it is submitted again.
+// acceptance and a decision of the attempt that follows it and names it.
+// Anything else, a read error included, leaves the Result unanswered: it is
+// submitted again.
 func (l *workerResultLedger) settleResult(ctx context.Context, prepared ChoreographyResultProposal) (ChoreographyReceipt, bool) {
 	log := l.worker.Log.With().Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
 		Int(ChoreographyAttemptLogField, prepared.Attempt).Logger()
@@ -82,21 +85,35 @@ func (l *workerResultLedger) findSettledResult(ctx context.Context,
 	return receipt, workerReturnReceiptVerified, nil
 }
 
-// isAttemptDecided answers whether the attempt's terminal or retry follows
-// the acceptance in the same transaction, naming that receipt.
+// isAttemptDecided answers whether the attempt's first terminal or retry
+// after the acceptance names that receipt. It reads page after page until it
+// finds that decision, the feed's end or the run's seal: a busy run writes
+// other events between an acceptance and a decision written singly.
 func (l *workerResultLedger) isAttemptDecided(ctx context.Context, receipt ChoreographyReceipt) (bool, error) {
-	page, err := l.feed.ReadEvents(ctx, receipt.Cursor, workerReturnEventPageSize)
-	if err != nil {
-		return workerReturnReceiptUnverified, err
-	}
-	for _, event := range page.Events {
-		if event.Task != receipt.Task || event.Attempt != receipt.Attempt || event.Node != receipt.Node ||
-			(event.Kind != ChoreographyTerminal && event.Kind != ChoreographyRetryReady) {
-			continue
+	cursor := receipt.Cursor
+	for {
+		if err := ctx.Err(); err != nil {
+			return workerReturnReceiptUnverified, err
 		}
-		return event.ResultReceiptOID == receipt.OID, nil
+		page, err := l.feed.ReadEvents(ctx, cursor, workerReturnEventPageSize)
+		if err != nil {
+			return workerReturnReceiptUnverified, err
+		}
+		for _, event := range page.Events {
+			if event.Kind == ChoreographyRunSealed {
+				return workerReturnReceiptUnverified, nil
+			}
+			if event.Task != receipt.Task || event.Attempt != receipt.Attempt || event.Node != receipt.Node ||
+				(event.Kind != ChoreographyTerminal && event.Kind != ChoreographyRetryReady) {
+				continue
+			}
+			return event.ResultReceiptOID == receipt.OID, nil
+		}
+		if !page.More || len(page.Events) == workerLedgerNoEventCount || page.Cursor == cursor {
+			return workerReturnReceiptUnverified, nil
+		}
+		cursor = page.Cursor
 	}
-	return workerReturnReceiptUnverified, nil
 }
 
 // openRunLedger opens the retained feed of a run this node takes part in.

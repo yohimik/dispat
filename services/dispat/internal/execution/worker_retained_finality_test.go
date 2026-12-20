@@ -41,6 +41,20 @@ type workerRetainedFinalityFixture struct {
 
 func newWorkerRetainedFinalityFixture(t *testing.T, settled bool) *workerRetainedFinalityFixture {
 	t.Helper()
+	return newWorkerRetainedFinalityFixtureOf(t, workerRetainedFinalitySettings{isSettled: settled})
+}
+
+// workerRetainedFinalitySettings shapes the fixture's ledger: whether the
+// attempt is decided, and how many other events the first node writes
+// between the Result's acceptance and that decision.
+type workerRetainedFinalitySettings struct {
+	isSettled            bool
+	eventsBeforeDecision int
+}
+
+func newWorkerRetainedFinalityFixtureOf(t *testing.T, settings workerRetainedFinalitySettings) *workerRetainedFinalityFixture {
+	t.Helper()
+	settled := settings.isSettled
 	root := t.TempDir()
 	require.NoError(t, os.Chmod(root, workerRetainedFinalityDirectoryMode))
 	authority, err := OpenNodeSlotAuthority(t.Context(), root, workerRetainedFinalityNode, workerRetainedFinalityCapacity)
@@ -97,6 +111,7 @@ func newWorkerRetainedFinalityFixture(t *testing.T, settled bool) *workerRetaine
 	fixture.result = result
 	fixture.receipt, err = broker.AcceptResult(t.Context(), result, pack)
 	require.NoError(t, err)
+	writeWorkerRetainedFinalityRefusals(t, persist, claim, settings.eventsBeforeDecision)
 	if settled {
 		require.NoError(t, broker.DecideAttempt(t.Context(), ChoreographyDecision{
 			ChoreographyRunBinding: binding, Task: spec.Task, Branch: spec.Branch,
@@ -109,6 +124,26 @@ func newWorkerRetainedFinalityFixture(t *testing.T, settled bool) *workerRetaine
 		require.NoError(t, err)
 	}
 	return fixture
+}
+
+// writeWorkerRetainedFinalityRefusals writes count refusals of later
+// attempts of the claimed task, one event each, as a busy run's other
+// proposals would.
+func writeWorkerRetainedFinalityRefusals(t *testing.T, persist *GitChoreographyPersist,
+	claim ChoreographyClaimProposal, count int) {
+	t.Helper()
+	for range count {
+		refused := claim
+		refused.Attempt = claim.Attempt + workerRetainedFinalityFirstAttempt
+		refused.PickupID, refused.ProposalID = NewChoreographyPickupID(), NewChoreographyPickupID()
+		completeChoreographyFixtureClaim(t, persist, &refused)
+		tip, err := persist.opts.Mailbox.readRemoteTip(t.Context(), refused.Branch)
+		require.NoError(t, err)
+		refused.ExpectedOID = tip
+		receipt, err := persist.PersistRefusal(t.Context(), refused, ChoreographyRefusalBusy)
+		require.NoError(t, err)
+		require.Equal(t, ChoreographyRefusalBusy, receipt.RefusalReason, "each refusal is its own event")
+	}
 }
 
 type workerRetainedFinalityReadFailure struct {

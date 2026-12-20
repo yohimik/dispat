@@ -61,6 +61,30 @@ func TestUnansweredResultIsSettledByItsSignedAcceptanceAndDecision(t *testing.T)
 	}
 }
 
+// workerLedgerEventsBeforeDecision puts the decision past the first page
+// the node reads after the acceptance.
+const workerLedgerEventsBeforeDecision = workerReturnEventPageSize + 8
+
+// TestUnansweredResultIsSettledByADecisionPagesAfterItsAcceptance: in a busy
+// run the decision of the attempt can follow the acceptance by more events
+// than one page holds; the node still finds it and settles the Result, and a
+// decision that names another receipt settles nothing.
+func TestUnansweredResultIsSettledByADecisionPagesAfterItsAcceptance(t *testing.T) {
+	fixture := newWorkerRetainedFinalityFixtureOf(t, workerRetainedFinalitySettings{isSettled: true,
+		eventsBeforeDecision: workerLedgerEventsBeforeDecision})
+	ledger := fixture.worker.newResultLedger(fixture.task, fixture.channel)
+	receipt, isSettled := ledger.settleResult(t.Context(), fixture.result)
+	require.True(t, isSettled, "the decision %d events after the acceptance settles the Result",
+		workerLedgerEventsBeforeDecision)
+	require.Equal(t, fixture.receipt, receipt)
+
+	other := receipt
+	other.OID = fixture.task.claimed
+	isDecided, err := ledger.isAttemptDecided(t.Context(), other)
+	require.NoError(t, err)
+	require.False(t, isDecided, "the attempt's decision names another receipt")
+}
+
 // continuationLedgerRun is a node's run of the settlement fixture whose
 // pending continuation the first node did not answer.
 func continuationLedgerRun(t *testing.T, f settlementTransactionFixture,
