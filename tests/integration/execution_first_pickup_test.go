@@ -13,6 +13,7 @@ package integration
 // exchange of the return channel.
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,6 +60,31 @@ const (
 	// workers make their first proposal while all five chain heads and free
 	// tasks are still ready.
 	executionChainsHoldScript = "sleep 1"
+)
+
+// The skew sweep: two long tasks whose names sort first and short tasks
+// after them, on two one-slot workers. Every task records its start and end
+// with nanoseconds, which the scenario reads back.
+const (
+	executionSkewLongCount  = 2
+	executionSkewShortCount = 14
+	executionSkewLongPrefix = "a"
+	executionSkewShortName  = "s"
+	executionSkewStartMark  = "skew-start"
+	executionSkewEndMark    = "skew-end"
+	// executionSkewTaskScript holds a long task 3 s and a short one 0.2 s.
+	executionSkewTaskScript = `printf '%s %s %s\n' ` + executionSkewStartMark +
+		` "$DISPAT_PACKAGE" "$(date +%s.%N)" >> "$DISPAT_IT_EXECUTION_LOG" && ` +
+		`case "$DISPAT_PACKAGE" in ` + executionSkewLongPrefix + `*) sleep 3 ;; *) sleep 0.2 ;; esac && ` +
+		`printf '%s %s %s\n' ` + executionSkewEndMark +
+		` "$DISPAT_PACKAGE" "$(date +%s.%N)" >> "$DISPAT_IT_EXECUTION_LOG"`
+	// executionSkewShortsEndedBound is the most short tasks that may end
+	// before the second long task starts. The second worker takes the middle
+	// of the queue twice, while the first worker's long task is no older than
+	// its own previous task, and then the head; two more for a loaded
+	// machine. A share kept for the busy first worker let nine to fourteen
+	// end first.
+	executionSkewShortsEndedBound = 4
 )
 
 // executionLongestPathPackages are the sweep's packages: two that nothing
@@ -139,6 +165,88 @@ func TestExecutionFirstPickupDoesNotWalkTheFrontier(t *testing.T) {
 	}
 	assert.Positive(t, proposals, "the nodes traced their claim exchanges")
 	assert.LessOrEqual(t, proposals, executionFirstPickupProposalsPerTask*executionFirstPickupTaskCount)
+}
+
+// TestExecutionSecondLongTaskStartsWhileTheFirstRuns: in a compilation
+// sweep on two one-slot workers, two 3-second tasks sort before fourteen
+// 0.2-second ones. The first worker runs the first long task; once the
+// second worker has finished two short tasks while that long task ran, its
+// share leaves the first worker out, and it starts the second long task
+// before the first ends. A share taken among both workers kept the head for
+// the busy one, and the second worker ran most short tasks first.
+func TestExecutionSecondLongTaskStartsWhileTheFirstRuns(t *testing.T) {
+	skipWithoutNanosecondDate(t)
+	longs := packageNames(executionSkewLongCount, executionSkewLongPrefix)
+	names := append(slices.Clone(longs), packageNames(executionSkewShortCount, executionSkewShortName)...)
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	cfg := libsConfig(echoBuild, len(names))
+	cfg.Scripts["tests"] = models.Script{executionSkewTaskScript}
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv,
+		Workers: []models.ExecutionWorkerConfig{
+			{Name: executionNode, Endpoint: "file://" + mailbox},
+			{Name: executionSecondNode, Endpoint: "file://" + mailbox},
+		},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	executionSweepPinnedToWorkers(&cfg)
+	seedIndependentPackages(repo, names)
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("chore: the skew fixture")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := make([]*executionWorker, 0, 2)
+	for _, name := range []string{executionNode, executionSecondNode} {
+		workers = append(workers, rig.startWorker(executionWorkerConfig(rig.mailbox,
+			func(settings *models.ExecutionConfig) {
+				settings.Name = name
+				settings.Concurrency = models.Int(1)
+			}), 0))
+	}
+
+	res := rig.sweep(nil, "--distribution-mode", "compilation")
+
+	replies := stopAll(t, workers)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnodes:\n%s\n%s", res.Stdout, res.Stderr,
+		replies[0].Stdout, replies[1].Stdout)
+	starts := executionSkewTimes(t, rig.runs(), executionSkewStartMark)
+	ends := executionSkewTimes(t, rig.runs(), executionSkewEndMark)
+	require.Len(t, starts, len(names), "every task ran once")
+	require.Len(t, ends, len(names), "every task ended once")
+	first, second := longs[0], longs[1]
+	if starts[second].Before(starts[first]) {
+		first, second = second, first
+	}
+	shortsEnded := 0
+	for name, end := range ends {
+		if !slices.Contains(longs, name) && end.Before(starts[second]) {
+			shortsEnded++
+		}
+	}
+	nodes := replies[0].Stdout + replies[0].Stderr + replies[1].Stdout + replies[1].Stderr
+	refused := strings.Count(nodes, leaseHandoverRefusedOutcome)
+	t.Logf("second long task started %s after the first; %d short tasks ended before it; "+
+		"%d continuations granted, %d refused", starts[second].Sub(starts[first]), shortsEnded,
+		strings.Count(nodes, leaseHandoverGrantedOutcome), refused)
+	assert.True(t, starts[second].Before(ends[first]), "the second long task starts while the first runs")
+	assert.LessOrEqual(t, shortsEnded, executionSkewShortsEndedBound)
+}
+
+// executionSkewTimes reads the time each package's command recorded with a
+// mark, by package.
+func executionSkewTimes(t *testing.T, runs []executionRun, mark string) map[string]time.Time {
+	t.Helper()
+	times := map[string]time.Time{}
+	for _, run := range runs {
+		if run.Node != mark {
+			continue
+		}
+		seconds, err := strconv.ParseFloat(run.Dir, 64)
+		require.NoError(t, err)
+		_, isRecorded := times[run.Package]
+		require.False(t, isRecorded, "%s recorded %s twice", run.Package, mark)
+		times[run.Package] = time.Unix(0, int64(seconds*float64(time.Second)))
+	}
+	return times
 }
 
 // executionClaimProposals counts one node's claim exchanges before its first
