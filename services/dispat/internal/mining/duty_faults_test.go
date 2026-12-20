@@ -121,3 +121,37 @@ func TestTheMinerDutyWarnsWhenItsJournalCannotBeWrittenOrRead(t *testing.T) {
 	require.Contains(t, logs.String(), "journaled bonded jobs not read")
 	require.Equal(t, 1, countSent(f.node, "market.announceInputs", miner), "nothing is acted on from a corrupt journal")
 }
+
+// TestTheMinerDutyReportsEveryDroppedRead drops each chain read of a miner's pass over its silenced commitments and
+// its bonded jobs, and requires each to be reported; the challenge and the announcement are still sent once.
+func TestTheMinerDutyReportsEveryDroppedRead(t *testing.T) {
+	f := newBondedFake(t)
+	market, miner := f.minerMarket("MINER", false)
+	var logs bytes.Buffer
+	d := newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.New(&logs))
+	defer d.work.stop()
+	disputed := common.HexToHash("0x7c1")
+	disputedJob(t, f, disputed, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
+	require.NoError(t, market.RememberBonded(disputed.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+	silenced := common.HexToHash("0x7c2")
+	f.node.AddJob(sonictest.JobOptions{ID: silenced, Client: common.HexToAddress("0xc1"), Miners: []common.Address{common.HexToAddress("0x02")}, Reward: (*hexutil.Big)(sonictest.Wei(2)),
+		Status: sonictest.StatusSilenced, Result: common.HexToHash("0xbad"), DisclosedAgo: 60})
+	_, err := market.client.CommitResult(t.Context(), sonic.Result{JobID: silenced, Digest: common.HexToHash("0x900d"), Salt: common.HexToHash("0x5a17")})
+	require.Error(t, err, "a silenced job takes no commitment")
+	pending, err := market.client.PendingReveals()
+	require.NoError(t, err)
+	require.Len(t, pending, 1, "the commitment was journaled before it was signed")
+	f.requireEveryDroppedReadIsReported(&logs, func() error {
+		d.challengeSilenced(t.Context())
+		return nil
+	})
+	require.Equal(t, 1, countSent(f.node, "market.challenge", miner), "the silenced job's differing digest is challenged once")
+	f.requireEveryDroppedReadIsReported(&logs, func() error {
+		d.sweep(t.Context())
+		return nil
+	})
+	require.Equal(t, 1, countSent(f.node, "market.announceInputs", miner), "announced once, after every dropped read")
+	pending, err = market.client.PendingReveals()
+	require.NoError(t, err)
+	require.Empty(t, pending)
+}

@@ -313,11 +313,16 @@ func (d *duty) challengeSilenced(ctx context.Context) {
 		id := common.Hash(result.JobID).Hex()
 		log := d.log.With().Str("job", id).Logger()
 		job, err := client.Job(ctx, id)
-		if err != nil || job.Status != jobStatusSilenced {
+		if err != nil {
+			log.Warn().Err(err).Msg("job of a journaled commitment not read")
+			continue
+		}
+		if job.Status != jobStatusSilenced {
 			continue
 		}
 		end, err := client.ChallengeEnd(ctx, result.JobID)
 		if err != nil {
+			log.Warn().Err(err).Msg("challenge window of a silenced job not read")
 			continue
 		}
 		if job.Result != result.Digest && uint64(time.Now().Unix()) < end {
