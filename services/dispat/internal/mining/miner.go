@@ -30,6 +30,8 @@ const (
 	taskSuffix            = "/offer"
 	invalidMinerDirectory = "invalid miner working directory"
 	invalidSourceError    = "miner requires an explicit Git project URL and a pinned Docker workload"
+	// An offer carries the first node's own platform, so a miner serves only first nodes of its architecture.
+	foreignPlatformFormat = "offer is for %s and this miner executes only %s: an offer carries its first node's platform"
 	// The contract needs two minutes after the last commit deadline for disclosure and acceptance; the rest is
 	// slack for the open transaction, the offer push and the last confirmation.
 	deadlineBuffer = 5 * time.Minute
@@ -286,8 +288,11 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err := checkStorage(); err != nil {
 		return err
 	}
-	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ResultRepository != box.result || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) || job.Platform != script.MinerPlatform {
+	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ResultRepository != box.result || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) {
 		return errors.New(invalidSourceError)
+	}
+	if job.Platform != script.MinerPlatform {
+		return fmt.Errorf(foreignPlatformFormat, job.Platform, script.MinerPlatform)
 	}
 	if m.limits.CPUPercent < job.MinimumCPU || m.limits.MemoryBytes < job.MinimumMemory {
 		return errors.New("task requires more CPU or memory than this miner permits")

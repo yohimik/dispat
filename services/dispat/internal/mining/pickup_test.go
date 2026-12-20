@@ -58,7 +58,7 @@ func TestPickupRejectsOutOfScopeAndUnfundedOffers(t *testing.T) {
 	}{
 		{"wrong source", invalidSourceError, func(w *Work) { w.Project = unlistedRepository }},
 		{"wrong destination", invalidSourceError, func(w *Work) { w.ResultRepository = unlistedRepository }},
-		{"wrong platform", invalidSourceError, func(w *Work) { w.Platform = "darwin/arm64" }},
+		{"wrong platform", "offer is for darwin/arm64 and this miner executes only " + script.MinerPlatform + ": an offer carries its first node's platform", func(w *Work) { w.Platform = "darwin/arm64" }},
 		{"outside project", invalidSourceError, func(w *Work) { w.Directory = "../" }},
 		{"insufficient cpu", "CPU or memory", func(w *Work) { w.MinimumCPU = defaultCPU + 1 }},
 		{"insufficient ram", "CPU or memory", func(w *Work) { w.MinimumMemory = defaultMemoryBytes + 1 }},
