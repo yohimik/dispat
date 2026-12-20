@@ -48,6 +48,7 @@ const (
 	minimumJurorFeeWei         = 1e17
 	unbondedChainError         = "Sonic chain does not support bonded jobs"
 	disagreedBondedError       = "independent miner results disagree: the bonded job goes to the jury"
+	bondedRewardErrorFormat    = "a bonded job's reward is %s, below the marketplace's 2 S floor: raise the task's reward or use fewer shards"
 	bondedBudgetError          = "a bonded run budget (rewards.maximumPerRun) must cover the rewards and, per job, a challenge bond and an appeal bond (16 juror fees)"
 	challengedResultError      = "the first node's re-execution differs from the paid digest: the bonded payout is challenged"
 	challengeProbabilityFormat = "bonded.challengeProbability must be above %.4f (1.2/(1+stakeMultiple)) and at most 1: below it cheating pays"

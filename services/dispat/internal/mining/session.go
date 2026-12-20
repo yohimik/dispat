@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"errors"
+	"fmt"
 	"math/big"
 	"path/filepath"
 	"slices"
@@ -374,6 +375,9 @@ func (s *Session) termsFor(cfg *models.MarketplaceConfig, rule models.Mining, po
 	share, rem := new(big.Int).QuoRem(gross, big.NewInt(int64(count)), new(big.Int))
 	if rem.Sign() != 0 {
 		return t, errors.New("task budget must divide exactly into shard rewards")
+	}
+	if t.IsBonded && share.Cmp(minimumBondedReward) < 0 {
+		return t, fmt.Errorf(bondedRewardErrorFormat, sonic.FormatAmount(share))
 	}
 	if _, err := sonic.Estimate(share, t.MaximumMiners); err != nil {
 		return t, err

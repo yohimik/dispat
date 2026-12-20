@@ -145,6 +145,8 @@ func TestMiningTerms(t *testing.T) {
 	terms, err := s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
 	require.NoError(t, err)
 	require.Equal(t, Offer{Reward: "5 S", GroupReward: "40 S", Matches: 2, MaximumMiners: 2, TimeoutSeconds: 60, IsBonded: true, StakeMultiple: 9, ChallengeWindowSeconds: 3600, DisclosureWindowSeconds: 900}, terms)
+	_, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 32)
+	require.ErrorContains(t, err, "a bonded job's reward is 1.25 S, below the marketplace's 2 S floor", "each shard's job must reach the floor")
 	require.NoError(t, CheckBondedMode())
 	cfg.Bonded = &models.BondedConfig{StakeMultiple: 1}
 	_, err = s.terms(models.Mining{Timeout: "60s"}, models.MinerPool{}, 8)
