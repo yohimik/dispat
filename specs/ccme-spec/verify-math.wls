@@ -2270,6 +2270,12 @@ settleLoad[node_, ledger_] := Module[{terms = settleOf["term", ledger]},
 settleFree[ledger_] := Module[{settled = settleOf["settle", ledger], prepared = settleOf["prep", ledger],
     claimed = settleClaimed[ledger]},
   Select[settleTasks, settleReady[#, settled] && MemberQ[prepared, #] && !MemberQ[claimed, #] &]];
+(* The node's share of the free tasks: the task at the node's index, the
+   first where fewer are free. For the models' one or two nodes and up to
+   three tasks it is the task settleShareOf below (chooseFrontierShare's
+   rank * tasks / nodes) gives; the "share" violation settleStep records
+   restates the naming rule, and the share is checked as a property over a
+   fork with two nodes (below). *)
 settleShare[node_, ledger_] := Module[{free = settleFree[ledger], index = settleNodeIndex[node]},
   If[free === {}, None, If[index <= Length[free], free[[index]], First[free]]]];
 (* a dependency event for the task after the bound position and before the
@@ -2529,7 +2535,6 @@ settleModel[tasks_, preds_, init_, held_, nodes_, continuationRequired_, waiting
 settlePairModel[] := settleModel[{1, 2}, {{}, {1}}, {{"prep", 1}}, {}, {"a", "b"}, False, False];
 settleChainModel[] := settleModel[{1, 2, 3}, {{}, {1}, {2}}, {{"prep", 1}}, {{1, "a"}}, {"a", "b"}, True, False];
 settleForkModel[] := settleModel[{1, 2, 3}, {{}, {1}, {1}}, {{"prep", 1}}, {{1, "a"}}, {"a", "b"}, True, False];
-settleLoneForkModel[] := settleModel[{1, 2, 3}, {{}, {1}, {1}}, {{"prep", 1}}, {{1, "a"}}, {"a"}, True, False];
 settleJoinModel[] := settleModel[{1, 2, 3}, {{}, {}, {1, 2}}, {{"prep", 1}, {"prep", 2}}, {{1, "a"}, {2, "b"}},
   {"a", "b"}, True, False];
 settleCapacityModel[] := (settleModel[{1, 2, 3}, {{}, {1}, {}}, {{"prep", 1}, {"prep", 3}, {"claim", 1, "a",
@@ -2619,14 +2624,12 @@ requireTrue["continuation claim: exempting every event after the bound position 
       {"prep", 3}, {"res", 2, "b"}, {"term", 2, "b"}};
     !settleSecond["b", 2, {3, 4, {"c", 4, "b", 3}}, ledger, settleSpec][[2]] &&
       settleSecond["b", 2, {3, 4, {"c", 4, "b", 3}}, ledger, settleExemptAll][[2]]]];
-requireTrue["continuation claim, fairness and share: with task 2 free and task 1 held, 83 states with no earlier proposal of another node beaten, which deciding Results before earlier proposals breaks; one node over a fork takes only its share, which a continuation naming any ready task breaks",
+requireTrue["continuation claim, fairness: with task 2 free and task 1 held, 83 states with no earlier proposal of another node beaten, which deciding Results before earlier proposals breaks (the share is checked over a fork with two nodes, below)",
   Module[{spec},
     settleFreePairModel[];
     spec = settleExplore[settleSpec, "tx", {settleOk}];
     Length[spec[[1]]] == 83 && spec[[3]] === {} && AllTrue[spec[[2]], settleSound] &&
-      MemberQ[settleExplore[settleResultFirst, "tx", {settleOk}][[3]], "fairness"] &&
-      (settleLoneForkModel[]; settleExplore[settleSpec, "tx", {settleOk}][[3]] === {} &&
-        MemberQ[settleExplore[settleAnyName, "tx", {settleOk}][[3]], "share"])]];
+      MemberQ[settleExplore[settleResultFirst, "tx", {settleOk}][[3]], "fairness"]]];
 requireTrue["continuation claim, capacity between the transactions: one node of 1 slot whose Result for task 1 carries a continuation for task 2 may claim the free task 3 after T1 released its slot and before T2; 442 states, the slot never exceeded",
   Module[{spec},
     settleCapacityModel[];
@@ -2971,6 +2974,48 @@ requireTrue["share rule with first-only and virtual tasks: the earlier either-or
     !settleShareCarries[settleShareConfigs, settleShareOld] &&
     !settleShareFair[settleShareConfigs, settleShareAnyReady] &&
     !settleShareLagged[settleShareConfigs, settleShareEither]];
+(* The share over a fork with two nodes (§28.3): node a holds task 1, whose
+   package settlement makes tasks 2 and 3 ready, and node b is idle; every
+   Result carries a continuation. The exploration covers its first nine
+   levels (375 states), after which every state holds task 1's package
+   settlement, so it holds every package settlement transaction of task 1,
+   the one settlement of the model that makes two tasks ready while another
+   node waits, and the 39 continuations of tasks 2 and 3 admitted by then.
+   Checked on every admitted continuation, from the ledger before
+   its transaction and the transaction's own events, not from the naming
+   rule: its task is not one that the share at the transaction's tip
+   assigns to another node and not to its own, unless it is the one task
+   the transaction makes ready, which no node could propose before it.
+   Negative control: a continuation naming any ready task takes b's share.
+   The one task made ready is admitted even where the share assigns it to
+   another node: in the share enumeration above, 40 pairs of a
+   configuration and a task. *)
+settleForkShareCarry[rule_] := (settleForkModel[];
+  settleExploreLevels[settleExploreBegin[], rule, "tx", {settleOk}, 9]);
+settleForkAdmitted[states_, rule_] := Flatten[Table[Module[
+    {second = settleSecond[item[[1]], item[[2]], item[[3]], state[[1]], rule]},
+    If[item[[3]] =!= None && second[[2]], {{state[[1]], second[[1]], item}}, {}]],
+  {state, states}, {item, state[[8]]}], 2];
+settleForkShareTaken[tx_] := Module[{ledger = tx[[1]], events = tx[[2]], node = tx[[3, 1]], task = tx[[3, 3, 1]],
+    tip, readied},
+  tip = Join[ledger, Select[events, #[[1]] =!= "claim" &]];
+  readied = #[[2]] & /@ Select[events, #[[1]] === "prep" &];
+  !(readied === {task} && !MemberQ[settleFree[ledger], task]) &&
+    AnyTrue[DeleteCases[settleNodes, node], settleShare[#, tip] === task && settleShare[node, tip] =!= task &]];
+settleShareOtherNode[node_] := If[node === "n1", "n2", "n1"];
+settleShareTakenAlone = Select[Flatten[Table[{cfg, task}, {cfg, settleShareConfigs}, {task, {"a", "b", "c", "d"}}],
+    1], Function[pair, Module[{cfg = pair[[1]], task = pair[[2]], pool = settleSharePool[pair[[1]]]},
+    settleShareAdmits[cfg, task, settleSpec] && task =!= settleShareOf[cfg[[5]], pool] &&
+      task === settleShareOf[settleShareOtherNode[cfg[[5]]], pool]]]];
+requireTrue["share over a fork with two nodes: in the first nine levels (375 states, task 1's package settlement in every state after them), no admitted continuation, of 40, takes a task that the share assigns to another node and not to its own unless its transaction makes that task alone ready, which no node could propose before; in the share enumeration the 40 pairs of a configuration and an admitted task that is the other node's share and not the node's own are all the one task made ready, not ready before",
+  Module[{carry = settleForkShareCarry[settleSpec], admitted},
+    admitted = settleForkAdmitted[carry[[1]], settleSpec];
+    Length[carry[[1]]] == 375 && AllTrue[carry[[2]], MemberQ[#[[1]], {"settle", 1, _}] &] &&
+      Length[admitted] == 40 && !AnyTrue[admitted, settleForkShareTaken] &&
+      Length[settleShareTakenAlone] == 40 &&
+      AllTrue[settleShareTakenAlone, #[[1, 1]] === {#[[2]]} && !MemberQ[#[[1, 4]], #[[2]]] &]]];
+requireTrue["share over a fork with two nodes: a continuation naming any ready task takes the idle node's share",
+  AnyTrue[settleForkAdmitted[settleForkShareCarry[settleAnyName][[1]], settleAnyName], settleForkShareTaken]];
 (* The join model in five parts, one breadth-first exploration continued
    from part to part (settleJoinCarry), each part checking the states and
    observable ledgers first reached at its levels: 227 and 173 at levels 0

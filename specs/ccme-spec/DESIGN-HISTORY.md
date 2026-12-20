@@ -2169,3 +2169,15 @@ case. The arrival order is kept for ordinary proposals only, as the engine and t
 for the same task are decided at their own package settlement transactions, so the one written first is claimed and
 the other is refused, whichever reached the first node first. That costs the later continuation a refusal and never
 a second claim, and the text now says so in one clause instead of promising an order it does not keep.
+
+The share rule said a continuation "never takes an idle node's share". That holds for the share alternative only:
+the share never gives a continuation a task that it assigns to another node and not to the continuation's node (where
+fewer tasks are ready than nodes, several nodes' shares name one task). The other alternative, the one claimable task
+the settlement makes ready, may be another node's share at the tip: in the model's share enumeration, 40 pairs of a
+configuration and an admitted task are exactly that. It is harmless, because no node could propose that task before
+the transaction that settles the continuation's own Result, and the text now claims only that. The model's share
+check restated the naming rule and could not fail under it. It is replaced by a property checked over the two-node
+fork that the block defined and never used: within its first nine levels (375 states, task 1's package settlement
+reached in every state), none of the 40 admitted continuations takes a task the share assigns to another node and not
+to its own, unless its transaction makes that task alone ready; a continuation naming any ready task breaks it. The
+one-node fork is dropped.
