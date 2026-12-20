@@ -37,12 +37,13 @@ const (
 	choreographyBrokerContinuationOutsideItsResultError = "execution: a continuation proposal is decided only with the Result it accompanies"
 	choreographyContinuationNodeDiffersError            = "execution: a continuation names another node or the finished task itself"
 
-	choreographyContinuationAttachedMessage = "continuation registered with its Result"
-	choreographyContinuationAdmittedMessage = "continuation admitted at the package settlement transaction's tip"
-	choreographyContinuationDeclinedMessage = "continuation refused"
-	choreographyContinuationHoldMessage     = "continuation hold expired before the package settlement transaction"
-	choreographyContinuationReasonLogField  = "reason"
-	choreographyContinuationTaskLogField    = "continuation"
+	choreographyContinuationAttachedMessage  = "continuation registered with its Result"
+	choreographyContinuationAdmittedMessage  = "continuation admitted at the package settlement transaction's tip"
+	choreographyContinuationDeclinedMessage  = "continuation refused"
+	choreographyContinuationUndecidedMessage = "continuation is not one of its Result's node for another task; the Result is accepted without it"
+	choreographyContinuationHoldMessage      = "continuation hold expired before the package settlement transaction"
+	choreographyContinuationReasonLogField   = "reason"
+	choreographyContinuationTaskLogField     = "continuation"
 
 	choreographyContinuationNoReason   = ""
 	choreographyContinuationOwnPath    = 1
@@ -76,9 +77,13 @@ type choreographyContinuationCapture struct {
 // ChoreographyContinuationAnswer is the answer to a continuation: its claim
 // receipt, or IsUnsettled where its outcome is not yet known and the node
 // submits the same Result and continuation again.
+// IsUndecided answers a continuation that is not a valid continuation of
+// the Result it accompanies and binds nothing the ledger could refuse: the
+// first node answers it as one that does not decide continuations does.
 type ChoreographyContinuationAnswer struct {
 	Receipt     ChoreographyReceipt
 	IsUnsettled bool
+	IsUndecided bool
 }
 
 // AcceptResultWithContinuation accepts a Result as AcceptResult does and
@@ -87,7 +92,7 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 	payload *os.File, continuation ChoreographyClaimProposal) (ChoreographyReceipt, ChoreographyContinuationAnswer, error) {
 	ctx = withLedgerReadStep(ctx)
 	if err := b.validateContinuation(p, continuation); err != nil {
-		return ChoreographyReceipt{}, ChoreographyContinuationAnswer{}, err
+		return b.acceptResultDecliningContinuation(ctx, p, payload, continuation, err)
 	}
 	query, err := FormatClaimReceiptQuery(continuation)
 	if err != nil {
@@ -117,14 +122,63 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 	return receipt, answer, nil
 }
 
+// acceptResultDecliningContinuation accepts the Result as if no continuation
+// came with it: a continuation that is not valid for its Result never costs
+// the Result, or the node would submit the same pair again and again. A
+// continuation of the node's own finished task is well formed and is refused
+// durably like any proposal; any other one binds nothing and is answered as
+// undecided.
+func (b *FirstNodeBroker) acceptResultDecliningContinuation(ctx context.Context, p ChoreographyResultProposal,
+	payload *os.File, continuation ChoreographyClaimProposal, invalid error) (ChoreographyReceipt,
+	ChoreographyContinuationAnswer, error) {
+	receipt, err := b.AcceptResult(ctx, p, payload)
+	if err != nil {
+		return receipt, ChoreographyContinuationAnswer{}, err
+	}
+	log := b.log.Debug().Err(invalid).Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
+		Str(choreographyContinuationTaskLogField, continuation.Task)
+	if !b.isFinishedTaskContinuation(p, continuation) {
+		log.Msg(choreographyContinuationUndecidedMessage)
+		return receipt, ChoreographyContinuationAnswer{IsUndecided: true}, nil
+	}
+	log.Msg(choreographyContinuationDeclinedMessage)
+	query, err := FormatClaimReceiptQuery(continuation)
+	if err != nil {
+		return receipt, ChoreographyContinuationAnswer{IsUndecided: true}, nil
+	}
+	if old, found, lookupErr := b.persist.LookupReceipt(ctx, query); lookupErr == nil && found {
+		return receipt, ChoreographyContinuationAnswer{Receipt: old}, nil
+	}
+	refusalCtx, done := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
+	defer done()
+	refusal, err := b.persist.PersistRefusal(refusalCtx, continuation, ChoreographyRefusalTerminal)
+	if err != nil {
+		return receipt, ChoreographyContinuationAnswer{IsUnsettled: true}, nil
+	}
+	return receipt, ChoreographyContinuationAnswer{Receipt: refusal}, nil
+}
+
+// isFinishedTaskContinuation answers whether a continuation that failed
+// validation is otherwise this node's valid continuation, naming the task
+// whose Result it accompanies: the one such proposal a refusal can bind.
+func (b *FirstNodeBroker) isFinishedTaskContinuation(p ChoreographyResultProposal, c ChoreographyClaimProposal) bool {
+	return c.Continuation && c.Node == p.Node && c.Task == p.Task && b.validateContinuationIdentity(c) == nil
+}
+
 // validateContinuation checks the continuation's identity as AcceptClaim
 // checks an ordinary proposal's, before the Result is accepted.
 func (b *FirstNodeBroker) validateContinuation(p ChoreographyResultProposal, c ChoreographyClaimProposal) error {
-	if err := c.validate(); err != nil {
-		return err
-	}
 	if !c.Continuation || c.Node != p.Node || c.Task == p.Task {
 		return fmt.Errorf(choreographyContinuationNodeDiffersError)
+	}
+	return b.validateContinuationIdentity(c)
+}
+
+// validateContinuationIdentity checks what a continuation binds on its own:
+// its form, its run, its signed identity and its lease.
+func (b *FirstNodeBroker) validateContinuationIdentity(c ChoreographyClaimProposal) error {
+	if err := c.validate(); err != nil {
+		return err
 	}
 	if err := validateChoreographySignedPickupID(b.joinPolicy, b.taskSpec(c.Task), c.PickupID); err != nil {
 		return err

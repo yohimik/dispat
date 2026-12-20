@@ -70,6 +70,9 @@ func (h *choreographyReturnHandler) acceptResult(ctx context.Context, w http.Res
 	if err != nil {
 		return receipt, err
 	}
+	if answer.IsUndecided {
+		return receipt, nil
+	}
 	if answer.IsUnsettled {
 		w.Header().Set(returnContinuationStatusHeader, returnContinuationUnsettledStatus)
 		return receipt, nil

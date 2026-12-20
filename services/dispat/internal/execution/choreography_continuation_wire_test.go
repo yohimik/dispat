@@ -106,3 +106,30 @@ func TestContinuationTravelsInHeadersAFirstNodeWithoutItIgnores(t *testing.T) {
 	assert.True(t, reply.Receipt.Accepted)
 	assert.Equal(t, "claim-oid", reply.Receipt.OID)
 }
+
+// decliningContinuationWireBroker accepts each Result and answers its
+// continuation as one it does not decide.
+type decliningContinuationWireBroker struct {
+	continuationWireBroker
+}
+
+func (b *decliningContinuationWireBroker) AcceptResultWithContinuation(ctx context.Context,
+	p ChoreographyResultProposal, payload *os.File,
+	_ ChoreographyClaimProposal) (ChoreographyReceipt, ChoreographyContinuationAnswer, error) {
+	receipt, err := b.AcceptResult(ctx, p, payload)
+	return receipt, ChoreographyContinuationAnswer{IsUndecided: true}, err
+}
+
+// TestContinuationAnsweredAsUndecidedReachesTheNodeAsNotDecided: a
+// continuation the first node answers as undecided reaches the node exactly
+// as from a first node that does not decide continuations, with its Result's
+// receipt, so the node releases it instead of submitting the pair again.
+func TestContinuationAnsweredAsUndecidedReachesTheNodeAsNotDecided(t *testing.T) {
+	result, payload, continuation := continuationWireProposals(t)
+	client := newContinuationWireClient(t, &decliningContinuationWireBroker{})
+	receipt, reply, err := client.SubmitResultWithContinuation(t.Context(), result, payload, continuation)
+	require.NoError(t, err)
+	assert.True(t, receipt.Accepted)
+	assert.False(t, reply.IsAnswered)
+	assert.False(t, reply.IsUnsettled)
+}

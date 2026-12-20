@@ -29,6 +29,9 @@ type settlementTransactionFixture struct {
 	// predecessors is what the first node's binding resolution names as
 	// the consumer's predecessor results.
 	predecessors *atomic.Value
+	// heldResult and heldPack are the build's Result while it is held.
+	heldResult ChoreographyResultProposal
+	heldPack   *os.File
 }
 
 func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture {
@@ -41,6 +44,19 @@ func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture 
 // newSettlementTransactionFixtureOf is the fixture over other tasks: the
 // first is the build, the second its consumer.
 func newSettlementTransactionFixtureOf(t *testing.T, tasks []ChoreographyTaskSpec) settlementTransactionFixture {
+	t.Helper()
+	return newSettlementTransactionFixtureWith(t, tasks, settlementResultAccepted)
+}
+
+// settlementResultHeld leaves the build's Result prepared but unsubmitted,
+// for the test to submit through the first node's entry.
+const (
+	settlementResultAccepted = false
+	settlementResultHeld     = true
+)
+
+func newSettlementTransactionFixtureWith(t *testing.T, tasks []ChoreographyTaskSpec,
+	isResultHeld bool) settlementTransactionFixture {
 	t.Helper()
 	fixture, persist, binding, build := newChoreographyLedgerFixtureWithSettings(t, choreographyLedgerFixtureSettings{
 		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds,
@@ -86,20 +102,42 @@ func newSettlementTransactionFixtureOf(t *testing.T, tasks []ChoreographyTaskSpe
 		consumer: consumer, claim: claim, proposal: proposal},
 		carrierOID: carrierOID, captures: captures, pendingCaptures: pendingCaptures, predecessors: predecessors}
 	t.Cleanup(broker.RegisterResultValidator(build.Task, func(Result) error { return nil }))
+	if isResultHeld {
+		f.heldResult, f.heldPack = prepareChoreographyFixturePickupResult(t, fixture,
+			choreographyFixturePickupResult{Claim: proposal, Accepted: claim,
+				Result: Result{Header: Header{Protocol: ChoreographyProtocolVersion, Kind: build.Kind,
+					Run: binding.Run, Generation: binding.Generation, PlanDigest: binding.PlanDigest,
+					Task: build.Task, Attempt: 1, Node: "node-a", Branch: build.Branch},
+					Assignment: claim.OID, Status: StatusSucceeded},
+				ProposalID: "settlement-transaction-result"})
+		startReadyPreparation(t, broker)
+		return f
+	}
 	acceptPackageFixtureResult(t, fixture, broker, binding, build, claim, proposal,
 		"settlement-transaction-result", StatusSucceeded)
 	require.True(t, broker.tasks[build.Task].pendingPackageSettlement)
-	broker.mu.Lock()
-	parent := broker.tasks[build.Task]
-	predecessors.Store([]string{choreographyPredecessorIdentity(parent.resultOutputOID, parent.tip)})
-	broker.mu.Unlock()
+	f.noteBuildTerminal()
 	startReadyPreparation(t, broker)
-	require.Eventually(t, func() bool {
-		broker.mu.Lock()
-		defer broker.mu.Unlock()
-		return broker.preparation != nil
-	}, readyPreparationTestBound, readyPreparationTestPoll)
+	f.awaitPreparation(t)
 	return f
+}
+
+// noteBuildTerminal names the build's signed Result identity, once its
+// terminal is written, as the first node's binding resolution names it.
+func (f settlementTransactionFixture) noteBuildTerminal() {
+	f.broker.mu.Lock()
+	defer f.broker.mu.Unlock()
+	parent := f.broker.tasks[f.build.Task]
+	f.predecessors.Store([]string{choreographyPredecessorIdentity(parent.resultOutputOID, parent.tip)})
+}
+
+func (f settlementTransactionFixture) awaitPreparation(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		f.broker.mu.Lock()
+		defer f.broker.mu.Unlock()
+		return f.broker.preparation != nil
+	}, readyPreparationTestBound, readyPreparationTestPoll)
 }
 
 func (f settlementTransactionFixture) settle(t *testing.T) error {
