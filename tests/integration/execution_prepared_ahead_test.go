@@ -44,19 +44,23 @@ const (
 	executionPreparedAheadIncludedFile = "packages/lib1/generated.lock"
 	// executionPreparedAheadGateCount is the tasks of the gated sweep, and
 	// executionPreparedAheadGatedTask the one behind the gate.
-	executionPreparedAheadGateCount    = 3
-	executionPreparedAheadGatedTask    = "app:run"
-	executionPreparedAheadGateWait     = 30 * time.Second
-	executionPreparedAheadGatePoll     = 50 * time.Millisecond
-	executionPreparedAheadGateFileMode = 0o600
+	executionPreparedAheadGateCount = 3
+	executionPreparedAheadGatedTask = "app:run"
+	// executionPreparedAheadOrdinaryGateCount is the gated sweep's tasks no
+	// continuation can claim: core and solo, ready at the start.
+	executionPreparedAheadOrdinaryGateCount = 2
+	executionPreparedAheadGateWait          = 30 * time.Second
+	executionPreparedAheadGatePoll          = 50 * time.Millisecond
+	executionPreparedAheadGateFileMode      = 0o600
 	// executionPreparedAheadNestedPath is a package folder inside lib0's.
 	executionPreparedAheadNestedPath = "packages/lib0/plugin"
 )
 
 // executionPreparedAheadRun runs a compilation sweep of independent tasks on
 // the named one-slot workers and returns the signed ledger counts and the
-// number of claim proposals the workers logged.
-func executionPreparedAheadRun(t *testing.T, workers []string) (map[string]int, harness.RunResult, int) {
+// claim proposals the workers logged.
+func executionPreparedAheadRun(t *testing.T, workers []string) (map[string]int, harness.RunResult,
+	executionPreparedAheadProposals) {
 	t.Helper()
 	names := packageNames(executionPreparedAheadTaskCount, "lib")
 	repo := harness.New(t)
@@ -88,17 +92,35 @@ func executionPreparedAheadRun(t *testing.T, workers []string) (map[string]int, 
 	res := rig.sweep(nil, "--distribution-mode", "compilation")
 	replies := stopAll(t, nodes)
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-	proposals := 0
+	var proposals executionPreparedAheadProposals
 	for _, reply := range replies {
-		proposals += strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage)
+		proposals.add(reply)
 	}
 	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
 	return counts, res, proposals
 }
 
+// executionPreparedAheadProposals counts how the workers claimed their
+// tasks: ordinary proposals, and continuations the first node granted with
+// the Result before them. Either is a task's one proposal.
+type executionPreparedAheadProposals struct {
+	ordinary, continuations int
+}
+
+func (p *executionPreparedAheadProposals) add(reply harness.RunResult) {
+	log := reply.Stdout + reply.Stderr
+	p.ordinary += strings.Count(log, pinnedClaimProposedMessage)
+	p.continuations += strings.Count(log, leaseHandoverGrantedOutcome)
+}
+
+func (p executionPreparedAheadProposals) total() int {
+	return p.ordinary + p.continuations
+}
+
 // TestExecutionPreparedAheadClaimsEachTaskWithOneProposal: in a compilation
-// sweep of six independent tasks, one one-slot worker proposes each task
-// once and every proposal is accepted; with two one-slot workers the
+// sweep of six independent tasks, one one-slot worker claims each task with
+// one proposal, an ordinary one or the continuation that travels with its
+// previous task's Result, and every proposal is accepted; with two one-slot workers the
 // orchestrator still prepares every task before its first proposal (a
 // proposal can then only be refused as stale, when another node's claim or
 // result moved the ledger first); every task has exactly one signed
@@ -111,14 +133,16 @@ func TestExecutionPreparedAheadClaimsEachTaskWithOneProposal(t *testing.T) {
 		counts, _, proposals := executionPreparedAheadRun(t, []string{executionNode})
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pickupFailoverClaimKind])
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pinnedFrameReadyKind])
-		require.Equal(t, counts[pickupFailoverClaimKind], proposals, "every proposal is accepted: %+v", counts)
+		require.Equal(t, counts[pickupFailoverClaimKind], proposals.total(),
+			"every task is claimed with one proposal, accepted: %+v %+v", proposals, counts)
+		require.GreaterOrEqual(t, proposals.ordinary, 1, "the first task has no Result to travel with")
 		require.Zero(t, counts[pinnedClaimRefusedKind])
 	})
 	t.Run("two nodes", func(t *testing.T) {
 		counts, res, proposals := executionPreparedAheadRun(t, []string{executionNode, executionSecondNode})
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pickupFailoverClaimKind])
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pinnedFrameReadyKind])
-		t.Logf("%d proposals for %d claims", proposals, counts[pickupFailoverClaimKind])
+		t.Logf("%+v proposals for %d claims", proposals, counts[pickupFailoverClaimKind])
 		require.Equal(t, executionPreparedAheadTaskCount,
 			strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage), "every task is prepared ahead")
 	})
@@ -252,8 +276,9 @@ func executionPreparedAheadTaskPrepared(started *harness.Proc, task string) bool
 // with no task of its own between `core` and `app`. The one one-slot worker
 // runs `core`, then `solo`, which waits until the test releases it. While
 // `solo` runs, `core`'s end makes `app` ready through the gate, and the first
-// node prepares it before the worker could propose it: the worker proposes
-// each of its three tasks once.
+// node prepares it before the worker could propose it: the worker claims
+// each of its three tasks with one proposal, `app` possibly with the
+// continuation that travels with `solo`'s Result, and none is refused.
 func TestExecutionPreparedAheadReachesAConsumerPastAPackageWithoutTheScript(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
@@ -303,8 +328,14 @@ func TestExecutionPreparedAheadReachesAConsumerPastAPackageWithoutTheScript(t *t
 	require.True(t, isPreparedWhileBusy)
 	require.Equal(t, map[string]string{"core": executionNode, "app": executionNode, "solo": executionNode},
 		rig.nodesByPackage(), "mid has nothing to run")
-	require.Equal(t, executionPreparedAheadGateCount,
-		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage), "the worker proposes each task once")
+	var proposals executionPreparedAheadProposals
+	proposals.add(reply)
+	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
+	require.Equal(t, executionPreparedAheadGateCount, proposals.total(),
+		"the worker claims each task with one proposal: %+v %+v", proposals, counts)
+	require.GreaterOrEqual(t, proposals.ordinary, executionPreparedAheadOrdinaryGateCount,
+		"core starts the run and solo is ready before core ends, so both are ordinary proposals")
+	require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
 }
 
 // TestExecutionPreparedAheadHoldsBuildsBackAcrossNestedFolders: a package's
