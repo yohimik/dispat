@@ -98,10 +98,10 @@ publication, as a failed release experiment does. The tests workflow runs the sa
 job beside its test lanes, when the CI window reaches dispat, tools or the experiments package, and its aggregate
 `Tests` job requires that job to succeed. The `chain` lane runs `dispat exec chain-tests`, the `chain` target of
 `Dockerfile.gotest`. It runs the Solidity package's `format:check`, a size build that fails when a deployable contract
-exceeds the EIP-170 runtime or EIP-3860 initcode limit and prints the spare bytes, and `npm test`, the full Foundry
+exceeds the EIP-170 runtime or EIP-3860 initcode limit and prints the spare bytes, and `pnpm test`, the full Foundry
 suite with its invariants. It then regenerates the Go bindings with `abigen` at the go-ethereum version
 `services/dispat` requires and fails on any difference, and runs every `services/dispat` package that reads
-`DISPAT_TEST_ANVIL` against Anvil at the version the package lockfile pins Forge to. The tests workflow runs the same
+`DISPAT_TEST_ANVIL` against Anvil at the version the package manifest pins Forge to. The tests workflow runs the same
 script in the `chain-tests` job when the CI window reaches the `sol` or `dispat` package, and its aggregate `Tests`
 job requires it. A red local-chain lane blocks every publication of the release run, the contracts and the CLI
 included. `Run dispat` classifies

@@ -13,24 +13,26 @@ and coordination rules, not a claim of complete CCME conformance. The boundaries
 ## Build and test
 
 The root Dispat configuration registers this directory as the independently versioned `sol` package. Its private
-npm package, `@dispat/sol`, supplies the local toolchain and is separate from the root pnpm workspace.
+npm package, `@dispat/sol`, supplies the local toolchain and is a member of the root pnpm workspace. Run
+`corepack enable` once, so `pnpm` is the version the root `package.json` pins:
 
 ```sh
 cd contracts/sonic
-npm ci
-npm run build
-npm test
-npm run test:gas
-npm run demo
+pnpm install --frozen-lockfile --filter @dispat/sol
+pnpm run build
+pnpm test
+pnpm run test:gas
+pnpm run demo
 ```
 
-The lockfile pins the [Foundry Forge](https://github.com/foundry-rs/foundry) executable to 1.7.1. No global Foundry
+The workspace lockfile, `pnpm-lock.yaml` at the repository root, pins the
+[Foundry Forge](https://github.com/foundry-rs/foundry) executable to 1.7.1. No global Foundry
 installation or `forge-std` checkout is required. The first build downloads the pinned native Solidity 0.8.28
 compiler through Foundry's compiler manager. Later builds can use the local compiler cache.
 
 Compilation enables the optimizer and IR pipeline and targets the Paris EVM. Tests execute locally in Forge and
-require no RPC endpoint, wallet, private key, faucet funds, or deployment. `npm run format:check` checks Solidity
-formatting; `npm run format` applies it. `npm run forge -- <arguments>` forwards arbitrary Forge arguments. The local
+require no RPC endpoint, wallet, private key, faucet funds, or deployment. `pnpm run format:check` checks Solidity
+formatting; `pnpm run format` applies it. `pnpm run forge <arguments>` forwards arbitrary Forge arguments. The local
 launcher executes the pinned platform binary directly so compiler and test failures return a nonzero exit status;
 Foundry 1.7.1's npm wrapper does not preserve that status.
 
@@ -49,8 +51,9 @@ dispat run test:checks --package sol --since all
 `test:checks` connects this package to the existing RC checks lane and runs formatting, the full Solidity suite, and
 the local ledger demo. Package scripts install the pinned dependencies with lifecycle scripts disabled. The local Forge launcher preserves
 the native executable's exit status, including failed tests. Package releases use `contracts/sonic/v{version}` tags,
-update the package manifest and npm lockfile, and record source through the existing Dispat release flow. They do not
-deploy contracts or publish an npm package. No root pnpm lockfile or CI workflow is required by this package.
+update the package manifest, and record source through the existing Dispat release flow. The workspace lockfile does
+not record the package's version, so a release leaves it unchanged. Releases do not deploy contracts or publish an npm
+package.
 
 ## Components
 
@@ -70,7 +73,7 @@ deploy contracts or publish an npm package. No root pnpm lockfile or CI workflow
 
 ## A local blockchain as history
 
-Deploy `DispatPlanner`, then `DispatLedger(planner, packages, edges)` on a local EVM. `npm run demo` executes this
+Deploy `DispatPlanner`, then `DispatLedger(planner, packages, edges)` on a local EVM. `pnpm run demo` executes this
 lifecycle in Forge's local simulation; it uses neither an RPC endpoint nor transaction broadcasting.
 
 The ledger's owner appends an entire commit with `appendCommit(id, parents, units)`. Commits and units receive stable
@@ -410,7 +413,7 @@ run with the same signer refunds the expired jobs an earlier run left funded. A 
 digest before `commitResult` and reveals journaled commitments after a restart. These commands spend gas. Windows supports read-only
 queries. The TinyGo build requires the standard Go binary for Sonic operations.
 
-After `npm run build` in this directory, regenerate the client ABI subset from the repository root with the
+After `pnpm run build` in this directory, regenerate the client ABI subset from the repository root with the
 matching go-ethereum v1.16.7 generator. The optional test starts a disposable loopback Anvil process with
 fresh test identities and checks settlement through the generated Go bindings.
 

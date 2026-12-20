@@ -14,27 +14,40 @@ runtimes:
 autoVersion:
   enabled: true
   manifests: root
-  syncLock: [npm-lock]
 
+# The package is a member of the root pnpm workspace, whose lockfile pins its
+# dependencies; its version is not recorded there, so a version bump leaves no
+# lockfile to sync. Each script is one command and so one container: the
+# image's corepack runs the pnpm the workspace root pins, without a prompt,
+# and the frozen install leaves lifecycle scripts disabled.
 scripts:
-  npm-lock: npm install --package-lock-only --ignore-scripts --no-audit --no-fund
-  build:
-    - npm ci --ignore-scripts --no-audit --no-fund
-    - npm run build
-  tests:
-    - npm ci --ignore-scripts --no-audit --no-fund
-    - npm test
-  test:checks:
-    - npm ci --ignore-scripts --no-audit --no-fund
-    - npm run format:check
-    - npm test
-    - npm run demo
-  vet:
-    - npm ci --ignore-scripts --no-audit --no-fund
-    - npm run format:check
-  format:
-    - npm ci --ignore-scripts --no-audit --no-fund
-    - npm run format
+  build: |
+    set -eu
+    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    corepack pnpm install --frozen-lockfile --ignore-scripts --filter @dispat/sol
+    corepack pnpm run build
+  tests: |
+    set -eu
+    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    corepack pnpm install --frozen-lockfile --ignore-scripts --filter @dispat/sol
+    corepack pnpm test
+  test:checks: |
+    set -eu
+    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    corepack pnpm install --frozen-lockfile --ignore-scripts --filter @dispat/sol
+    corepack pnpm run format:check
+    corepack pnpm test
+    corepack pnpm run demo
+  vet: |
+    set -eu
+    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    corepack pnpm install --frozen-lockfile --ignore-scripts --filter @dispat/sol
+    corepack pnpm run format:check
+  format: |
+    set -eu
+    export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+    corepack pnpm install --frozen-lockfile --ignore-scripts --filter @dispat/sol
+    corepack pnpm run format
 
 # This package releases source records; deployment belongs to its caller.
 flow:

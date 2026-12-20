@@ -529,21 +529,32 @@ EOF
 # replays the contract half from the cache and the reverse.
 #
 # chain-toolchain is the package's own toolchain: the node image its
-# dispat.yaml runtime names (the same digest), Forge from its lockfile, and
-# Anvil at the version that lockfile pins Forge to, so Foundry has one pin.
-# Anvil goes into a folder of its own rather than into the package, so the
-# lockfile install stays exactly what the lockfile says.
+# dispat.yaml runtime names (the same digest), the pnpm the workspace root
+# pins, Forge from the workspace lockfile, and Anvil at the exact version the
+# package's manifest pins Forge to, so Foundry has one pin. The package is a
+# member of the root workspace, so the root's manifest, lockfile and workspace
+# file come first, and the frozen install reaches this one member. Anvil goes
+# into a folder of its own rather than into the workspace, so the lockfile
+# install stays exactly what the lockfile says.
 FROM node:24-bookworm@sha256:4263982f73a031278ff65ad6b3ddcc9d1c636d841d09cc827b291030995dec3b AS chain-toolchain
+# The prompt would block a non-interactive build.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
 WORKDIR /src/contracts/sonic
-COPY contracts/sonic/package.json contracts/sonic/package-lock.json ./
-RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml /src/
+COPY contracts/sonic/package.json ./
+RUN pnpm install --frozen-lockfile --ignore-scripts --filter @dispat/sol
 RUN <<'EOF'
 set -eu
-version=$(node -p "require('./package-lock.json').packages['node_modules/@foundry-rs/forge'].version")
-mkdir -p /opt/anvil && cd /opt/anvil
-npm install --ignore-scripts --no-audit --no-fund --no-package-lock "@foundry-rs/anvil@$version"
-binary=$(find node_modules/@foundry-rs -path '*/anvil-linux-*/bin/anvil' -type f)
-ln -s "/opt/anvil/$binary" /opt/anvil/anvil
+version=$(node -p "require('./package.json').devDependencies['@foundry-rs/forge']")
+case $version in
+  '' | *[!0-9.]*) echo "@foundry-rs/forge is not pinned to an exact version: $version" >&2; exit 1 ;;
+esac
+mkdir -p /opt/anvil
+# Run from the package, so corepack selects the pnpm the workspace pins.
+pnpm --dir /opt/anvil add --ignore-scripts --save-exact "@foundry-rs/anvil@$version"
+binary=$(find /opt/anvil/node_modules/.pnpm -path '*/anvil-linux-*/bin/anvil' -type f)
+ln -s "$binary" /opt/anvil/anvil
 /opt/anvil/anvil --version
 EOF
 
@@ -561,9 +572,9 @@ COPY contracts/sonic/test ./test
 COPY contracts/sonic/script ./script
 RUN <<'EOF'
 set -eu
-npm run format:check
+pnpm run format:check
 node scripts/forge.mjs build --sizes --skip test --skip script
-npm test
+pnpm test
 EOF
 
 # The Go half, on the dispat source stage with the artifacts the suite above
