@@ -2328,3 +2328,16 @@ whether it counts, through a contact loss, an older pickup's terminal, a pickup 
 model a third node or a node of several slots, the cases above; the block's label now says that it checks one node's
 choice. The skew integration test now also bounds the refused continuations at seven: the rule refuses one to five,
 and leaving out every node without room refused nine to thirteen.
+
+## 2026-12-21: A Result whose attempt the ledger decided without it
+
+A node that got no answer for its Result read the ledger only after that Result's acceptance. Where the ledger held no
+acceptance, because the attempt of the node's pickup was decided by another receipt of it, such as an earlier Result
+or an acknowledgement, the node submitted the Result until its report budget ended and kept the pickup's lease until
+its next start, and a restart kept it too where the ledger held no accepted effect of the pickup. Section 28.4 already
+releases a pickup's lease by its exact signed finality; it now says that this is the terminal or retry-ready event of
+the pickup's attempt whichever receipt it names, so the node stops submitting and releases the lease by that event,
+also after a restart. A seal is still no evidence: the run is sealed only once every admitted claim is decided, so the
+pickup's own decision precedes it and is the evidence. Where the ledger accepted from the pickup an effect other than
+the one its decision names, only a faulty first node wrote both, and the node keeps the lease and says how the
+operator frees it: check that no process of the task is left, then stop the node and remove its node-state folder.

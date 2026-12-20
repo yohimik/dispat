@@ -11166,7 +11166,11 @@ transaction claims. The node reads the ledger after the acceptance until it find
 ledger's head or the run's seal; any number of other events may lie between the acceptance and that decision.
 Where it reaches the head first, the Result stays unsettled and the node submits it again for as long as it reports
 it. The run is sealed only once every admitted claim is decided, so where it reaches the seal first, its attempt was
-decided by an event that does not name this acceptance, and the node does not settle the Result from the ledger. A continuation that is not admitted is never retried by the first node; the node then proposes as
+decided by an event that does not name this acceptance, and the node does not settle the Result from the ledger.
+Where the ledger holds no acceptance of the Result and the terminal or retry-ready event of the node's own pickup has
+decided its attempt by another receipt, no submission of the Result can be accepted any more: the node stops submitting
+it, and that event releases the pickup's lease (§28.4). A seal alone decides nothing: the run is sealed only after that
+event. A continuation that is not admitted is never retried by the first node; the node then proposes as
 usual. A first node that does not decide continuations answers the Result alone, and the node treats its continuation
 as not sent and releases its intent; a node that sends none sees nothing new. The continuation and the settlement
 transactions are rules of coordination protocol 5, which every earlier reader refuses before any effect. Ledger and
@@ -11500,7 +11504,9 @@ checked. There is no deliberate duplicate fanout. A task deadline first signs an
 immutable reply deadline; an Ack settles a responsive worker. Only after that signed post-Cancel deadline
 may the first node record contact loss and open a bounded successor pickup. The old pickup's physical lease
 and run-budget charge remain retained until exact signed finality or Ack evidence settles it, so a successor must fit
-remaining capacity. Cancel fences any later success admission from that old pickup, although its immutable
+remaining capacity. A pickup's exact signed finality is the terminal or retry-ready event of its attempt that names
+that pickup, whichever receipt it names, a Result of its node or not; where the ledger accepted from that pickup an
+effect other than the receipt that event names, which only a faulty first node writes, the node keeps the lease. Cancel fences any later success admission from that old pickup, although its immutable
 worker-owned outcome branch remains evidence. A native publication or recording attempt remains exclusive
 to the first node and obeys the separate effect reconciliation rule of §19.4.
 
