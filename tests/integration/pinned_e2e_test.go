@@ -194,7 +194,7 @@ func (n *pinnedNetwork) output(node *bondedNode) string {
 	return stdout + stderr
 }
 
-func TestPinnedMinerRestartedBeforeItsRevealStillDeliversThePaidResult(t *testing.T) {
+func TestPinnedMinerRestartedBeforeItsRevealStillDeliversThePaidArtifacts(t *testing.T) {
 	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
 	miner := n.addPinned("alpha")
 	n.chain.Call(nil, "fake_failFrom", "market.reveal", miner.wallet)

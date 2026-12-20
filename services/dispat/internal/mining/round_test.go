@@ -261,7 +261,7 @@ func TestRoundFinancialSettlement(t *testing.T) {
 		{name: "ambiguous", isAcceptable: true, acceptErr: unavailable, want: "unresolved financial settlement"},
 		{name: "accepted", isAcceptable: true},
 		{name: "paid by a miner", paidByMiner: true},
-		{name: "delivery differs from the paid digest", isAcceptable: true, wrongDelivery: true, want: undeliveredResultError},
+		{name: "delivery differs from the paid digest", isAcceptable: true, wrongDelivery: true, want: undeliveredArtifactsError},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
@@ -436,7 +436,7 @@ func TestPaidMinersAreReadTogetherAndOnlyAnUndeliveredWindowIsDisputed(t *testin
 		_, err = late.publish(t.Context(), late.artifacts, job.ID+"/outcome/late", cipher)
 		require.NoError(t, err)
 		_, err = r.collectPaid(t.Context(), hash)
-		require.ErrorContains(t, err, undeliveredResultError)
+		require.ErrorContains(t, err, undeliveredArtifactsError)
 		slices.Sort(chain.disputed)
 		require.Equal(t, []string{"0xlate", "0xsilent"}, chain.disputed, "the wrong delivery and the miner silent for the whole window")
 	})

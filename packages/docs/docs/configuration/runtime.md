@@ -91,18 +91,18 @@ refuses a command whose arguments and environment together pass 1 MiB. Dispat na
 it refuses any of these. An ordinary local Docker job can read and write the mounted checkout. Run only
 trusted scripts against that checkout.
 
-## Limits on a miner's result
+## Limits on a miner's sealed artifacts
 
-A command that a [miner](./mining.md) runs returns its console output and its declared outputs as signed
-result evidence. The first node downloads and decrypts the evidence of every miner that took the task, so
-a result has fixed ceilings. The miner and the first node apply the same values, and no setting changes
+A command that a [miner](./mining.md) runs returns its console output and its declared outputs as signed,
+sealed artifacts. The first node downloads and decrypts the sealed artifacts of every miner that took the task,
+so they have fixed ceilings. The miner and the first node apply the same values, and no setting changes
 them.
 
 | Limit | Value | When a task exceeds it |
 | --- | --- | --- |
 | Console output, standard output and error together | 128 KiB | The miner keeps the first 128 KiB and replaces the rest with a marker. The command keeps running and its verdict does not change: the log is not part of the result digest. |
-| Files under the declared outputs | 1024 | The miner refuses the result with an error that names the 1024-file limit. |
-| Bytes under the declared outputs | 8 MiB | The miner refuses the result with an error that names the 8 MiB limit. |
+| Files under the declared outputs | 1024 | The miner refuses to seal the artifacts with an error that names the 1024-file limit. |
+| Bytes under the declared outputs | 8 MiB | The miner refuses to seal the artifacts with an error that names the 8 MiB limit. |
 
 Keep a miner's console output short, for example with a quiet test reporter, and write detailed logs to a
 file that is not a declared output. Build a large artifact, such as a release binary, in a stage on the

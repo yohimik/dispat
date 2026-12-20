@@ -138,7 +138,7 @@ func TestABondedSampleThatCannotRunLeavesThePayoutUnchallenged(t *testing.T) {
 	require.ErrorContains(t, err, unpaidResultError)
 }
 
-func TestABondedMinerHoldsItsResultUntilThePayoutIsFinal(t *testing.T) {
+func TestABondedMinerHoldsItsArtifactsUntilThePayoutIsFinal(t *testing.T) {
 	chain := &bondedChain{}
 	project, _ := localMailbox(t)
 	job := Work{ID: nonce(), JobID: "bonded", ExpiresAt: time.Now().Add(time.Hour).Unix(), Terms: Offer{IsBonded: true, Matches: 2, MaximumMiners: 2}}

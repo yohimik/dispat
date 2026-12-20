@@ -22,9 +22,9 @@ import (
 )
 
 const (
-	oversizedEvidenceError     = "oversized result evidence"
-	omittedOutputRootError     = "miner result omitted a declared output root"
-	unauthenticatedResultError = "cannot authenticate encrypted result"
+	oversizedEvidenceError        = "oversized artifacts evidence"
+	omittedOutputRootError        = "miner artifacts omitted a declared output root"
+	unauthenticatedArtifactsError = "cannot authenticate encrypted artifacts"
 )
 
 const (
@@ -35,8 +35,8 @@ const (
 	maxLogBytes      = 128 << 10
 	unsafeOutput     = "artifact must be a regular file under a declared output root"
 	// The limits are fixed rather than part of the offer: the first node must accept exactly what a miner sends.
-	artifactCountErrorFormat = "declared outputs hold more than %d files, the most a miner result may carry"
-	artifactSizeErrorFormat  = "declared outputs hold more than %d bytes, the most a miner result may carry"
+	artifactCountErrorFormat = "declared outputs hold more than %d files, the most a miner's sealed artifacts may carry"
+	artifactSizeErrorFormat  = "declared outputs hold more than %d bytes, the most a miner's sealed artifacts may carry"
 	truncatedLogMarkerFormat = "\n[dispat: console output truncated at %d bytes]\n"
 )
 
@@ -242,7 +242,7 @@ func (o outcome) validate(outputs []string) error {
 		}
 		files[key] = true
 	}
-	// Check the whole result before writing. A file cannot also be a directory
+	// Check all sealed artifacts before writing. A file cannot also be a directory
 	// in another entry, including on case-insensitive checkouts.
 	for _, file := range o.Artifacts {
 		allowed := declared[file.Path]
@@ -337,11 +337,11 @@ func (o outcome) seal(recipient [32]byte) ([]byte, error) {
 	return box.SealAnonymous(nil, data, &recipient, rand.Reader)
 }
 
-func openResult(cipher []byte, recipient, secret *[32]byte) (outcome, error) {
+func openSealedArtifacts(cipher []byte, recipient, secret *[32]byte) (outcome, error) {
 	var result outcome
 	data, ok := box.OpenAnonymous(nil, cipher, recipient, secret)
 	if !ok {
-		return result, errors.New(unauthenticatedResultError)
+		return result, errors.New(unauthenticatedArtifactsError)
 	}
 	err := json.Unmarshal(data, &result)
 	return result, err

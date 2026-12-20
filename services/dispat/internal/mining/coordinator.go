@@ -41,8 +41,8 @@ const (
 	verifiedSuffix         = "/verified"
 	unverifiedFailureError = "miner failure claim does not carry the evidence of the run it sealed"
 	// Paid miners release their artifacts after settlement; wait this long for the first good delivery.
-	deliveryTimeout        = 10 * time.Minute
-	undeliveredResultError = "no paid miner delivered artifacts that match the accepted digest"
+	deliveryTimeout           = 10 * time.Minute
+	undeliveredArtifactsError = "no paid miner delivered artifacts that match the accepted digest"
 	// Escrow recovery after a failed job is finalization: it must outlive the run's cancellation.
 	releaseTimeout = 3 * time.Minute
 )
@@ -380,7 +380,7 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	result, err := openResult(ciphertext, &r.job.Recipient, r.secret)
+	result, err := openSealedArtifacts(ciphertext, &r.job.Recipient, r.secret)
 	if err != nil {
 		return err
 	}
@@ -457,10 +457,10 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 		if err := r.credit(ctx, r.admitted[0].key, proof); err != nil {
 			return empty, err
 		}
-		r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner result")
+		r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner artifacts")
 		return winner.result, nil
 	}
-	r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner result")
+	r.log.Info().Str("gross", r.job.Terms.Reward).Int("miners", len(r.admitted)).Msg("accepted miner artifacts")
 	return r.collectPaid(ctx, hash)
 }
 
@@ -679,12 +679,12 @@ type disputed struct {
 // undelivered disputes every paid miner once no valid delivery arrived: those
 // that sent other artifacts and those that sent nothing during the whole window.
 func (r *round) undelivered(ctx context.Context, invalid []disputed, silent map[string]assignment) error {
-	missing := sha256.Sum256([]byte(undeliveredResultError))
+	missing := sha256.Sum256([]byte(undeliveredArtifactsError))
 	for _, a := range silent {
 		invalid = append(invalid, disputed{a, missing})
 	}
 	r.dispute(ctx, invalid)
-	return errors.New(undeliveredResultError)
+	return errors.New(undeliveredArtifactsError)
 }
 
 // dispute records each dispute with its own bounded context: the delivery
@@ -692,7 +692,7 @@ func (r *round) undelivered(ctx context.Context, invalid []disputed, silent map[
 func (r *round) dispute(ctx context.Context, miners []disputed) {
 	if r.job.Terms.IsBonded && len(miners) > 0 {
 		// A delivery is no evidence on chain for a bonded job: its stake answers for the digest, not the transfer.
-		r.log.Warn().Int("miners", len(miners)).Msg("bonded miners did not deliver the paid result")
+		r.log.Warn().Int("miners", len(miners)).Msg("bonded miners did not deliver the paid artifacts")
 		return
 	}
 	for _, m := range miners {
@@ -714,7 +714,7 @@ func (r *round) delivered(ctx context.Context, a assignment, ref, id string, has
 	if key != a.key {
 		return outcome{}, evidence, errors.New(badSignature)
 	}
-	result, err := openResult(ciphertext, &r.job.Recipient, r.secret)
+	result, err := openSealedArtifacts(ciphertext, &r.job.Recipient, r.secret)
 	if err != nil {
 		return outcome{}, evidence, err
 	}

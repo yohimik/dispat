@@ -296,8 +296,8 @@ with an explicit repository and no positive client floor to accept that work. Hi
 counterparties. Reputation does not establish that a task is safe. Keep the isolation controls in place for every
 price tier.
 
-A miner result carries at most 128 KiB of console output, 8 MiB of declared output files and 1,024 files;
-see [Limits on a miner's result](./runtime.md#limits-on-a-miners-result). Longer console output is cut with a
+A miner's sealed artifacts carry at most 128 KiB of console output, 8 MiB of declared output files and 1,024 files;
+see [Limits on a miner's sealed artifacts](./runtime.md#limits-on-a-miners-sealed-artifacts). Longer console output is cut with a
 marker, which does not change which results match. The limits are fixed: the first node must accept exactly
 what a miner sends.
 

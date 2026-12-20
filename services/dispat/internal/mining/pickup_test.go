@@ -257,7 +257,7 @@ func TestPickupVerifiesSignedApprovalBeforeExecution(t *testing.T) {
 			var encrypted []byte
 			_, err = box.read(ctx, box.artifacts, ref, results[ref], &encrypted)
 			require.NoError(t, err)
-			outcome, err := openResult(encrypted, public, secret)
+			outcome, err := openSealedArtifacts(encrypted, public, secret)
 			require.NoError(t, err)
 			require.False(t, outcome.Success)
 			require.Empty(t, outcome.Artifacts)

@@ -174,7 +174,7 @@ func TestPrivateHistoryCannotCreditAnotherShardAfterMidnight(t *testing.T) {
 	require.Equal(t, "another", h.LastEvidence)
 }
 
-func TestPrivateResultMustArriveBySignedDeadline(t *testing.T) {
+func TestPrivateArtifactsMustArriveBySignedDeadline(t *testing.T) {
 	project, _ := localMailbox(t)
 	peer := roundPeer(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

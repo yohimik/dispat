@@ -5,6 +5,8 @@ package mining
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,7 +62,7 @@ func TestArtifactFileAndDirectoryRoundTrip(t *testing.T) {
 	require.Error(t, (outcome{Artifacts: []artifact{{Path: "newdir"}}}).install(dir))
 }
 
-func TestResultTransportRequiresMatchingRecipientAndContent(t *testing.T) {
+func TestArtifactsTransportRequiresMatchingRecipientAndContent(t *testing.T) {
 	pub, sec, err := box.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	other, osk, err := box.GenerateKey(rand.Reader)
@@ -70,13 +72,13 @@ func TestResultTransportRequiresMatchingRecipientAndContent(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(data), o.Log)
 	require.NotContains(t, string(data), "private-artifact")
-	roundtrip, err := openResult(data, pub, sec)
+	roundtrip, err := openSealedArtifacts(data, pub, sec)
 	require.NoError(t, err)
 	require.Equal(t, o, roundtrip)
-	_, err = openResult(data, other, osk)
+	_, err = openSealedArtifacts(data, other, osk)
 	require.Error(t, err)
 	data[len(data)-1] ^= 1
-	_, err = openResult(data, pub, sec)
+	_, err = openSealedArtifacts(data, pub, sec)
 	require.Error(t, err)
 	first, err := o.digest(Work{Task: "build"})
 	require.NoError(t, err)
@@ -153,13 +155,13 @@ func TestArtifactNameNearFilesystemLimit(t *testing.T) {
 	require.NoError(t, o.install(dir))
 }
 
-func TestOpenResultRejectsExcessFilesBeforeMaterialization(t *testing.T) {
+func TestOpenSealedArtifactsRejectsExcessFilesBeforeMaterialization(t *testing.T) {
 	pub, sec, err := box.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	result := outcome{Artifacts: make([]artifact, maxArtifactFiles+1)}
 	encoded, err := result.seal(*pub)
 	require.NoError(t, err)
-	partial, err := openResult(encoded, pub, sec)
+	partial, err := openSealedArtifacts(encoded, pub, sec)
 	require.Error(t, err)
 	require.Empty(t, partial.Artifacts)
 }
@@ -225,7 +227,7 @@ func TestArtifactCeilingsNameTheLimit(t *testing.T) {
 	require.ErrorContains(t, err, fmt.Sprintf("more than %d files", maxArtifactFiles))
 }
 
-func TestResultDigestBindsTheAttemptItWasProducedFor(t *testing.T) {
+func TestArtifactsDigestBindsTheAttemptItWasProducedFor(t *testing.T) {
 	result := outcome{Success: true, Artifacts: artifactList{{Path: "out", Data: []byte("same bytes")}}}
 	first, err := result.digest(Work{ID: "partition-nonce", Attempt: 1})
 	require.NoError(t, err)
@@ -235,4 +237,13 @@ func TestResultDigestBindsTheAttemptItWasProducedFor(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, first, retry, "a digest disclosed in an expired attempt cannot be replayed in the next one")
 	require.NotEqual(t, first, reissued)
+}
+
+// TestUndeliveredArtifactsEvidenceStaysFixed pins the text whose SHA-256 a
+// round sends as dispute evidence against a silent miner: a juror or a client
+// of another build must derive the same evidence, so the text never changes.
+func TestUndeliveredArtifactsEvidenceStaysFixed(t *testing.T) {
+	require.Equal(t, "no paid miner delivered artifacts that match the accepted digest", undeliveredArtifactsError)
+	evidence := sha256.Sum256([]byte(undeliveredArtifactsError))
+	require.Equal(t, "47468c6ecbc7af5e61705e171da24ad4a5d533c9a830ff7a8d47b6359f86e296", hex.EncodeToString(evidence[:]))
 }

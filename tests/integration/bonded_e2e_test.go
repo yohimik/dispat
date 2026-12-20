@@ -592,7 +592,7 @@ func TestBondedRunFalseChallengeIsUpheldTwiceAfterTheClientAppealsFromItsReserve
 	daemons = append(daemons, appeal...)
 	n.juryRound(job, 1, bondedAppealSeats, len(appeal), daemons...)
 	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury upholds the paid digest again")
-	n.eventually("the miners' duty delivers the paid result", func() bool { return n.deliveries() > 0 }, daemons...)
+	n.eventually("the miners' duty delivers the paid artifacts", func() bool { return n.deliveries() > 0 }, daemons...)
 	require.Equal(t, bondedStatusAccepted, n.status(job))
 	for _, miner := range []*bondedNode{first, second} {
 		require.NotEqual(t, "0x0", n.funds(miner.wallet).EscrowCredits, "each miner is paid its share")
@@ -620,7 +620,7 @@ func TestBondedRunConvictedHonestMinersAppealFromTheirReserveAndWin(t *testing.T
 	daemons = append(daemons, appeal...)
 	n.juryRound(job, 1, bondedAppealSeats, len(appeal), daemons...)
 	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury overturns the conviction")
-	n.eventually("the miners' duty delivers the paid result", func() bool { return n.deliveries() > 0 }, daemons...)
+	n.eventually("the miners' duty delivers the paid artifacts", func() bool { return n.deliveries() > 0 }, daemons...)
 	require.Equal(t, bondedStatusAccepted, n.status(job))
 	for _, miner := range []*bondedNode{first, second} {
 		require.NotEqual(t, "0x0", n.funds(miner.wallet).EscrowCredits, "each miner is paid its share")
@@ -658,7 +658,7 @@ func TestBondedMinersMirrorTheSourceSoAWithholdingClientCannotHangTheAppeal(t *t
 	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury re-executes from the mirrors and overturns the conviction")
 	require.Contains(t, n.output(appeal[0]), `"sourceMirrors":2`)
 	require.NotContains(t, n.output(appeal[0]), "voting NO_INPUTS")
-	n.eventually("the miners' duty delivers the paid result", func() bool { return n.deliveries() > 0 }, daemons...)
+	n.eventually("the miners' duty delivers the paid artifacts", func() bool { return n.deliveries() > 0 }, daemons...)
 }
 
 func TestBondedRunDisagreeingMinersEscalateToTheJury(t *testing.T) {
@@ -781,7 +781,7 @@ func TestBondedMinerRestartedWithAnOpenJobStillDeliversWithoutASecondCommit(t *t
 	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
 	n.eventually("both miners disclose", n.hasStatus(bondedStatusChallengeable), first, second)
 	job := n.job()
-	n.eventually("the first miner holds its result", func() bool { return strings.Contains(n.logs(first), "bonded result held") })
+	n.eventually("the first miner holds its artifacts", func() bool { return strings.Contains(n.logs(first), "bonded artifacts held") })
 	n.kill(first)
 	n.stop(second)
 	n.start(first, "miner")

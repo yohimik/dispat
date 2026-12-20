@@ -101,11 +101,11 @@ func TestOnlyTheMinersPaidForTheDigestAreReadAndDisputed(t *testing.T) {
 		job.Terms.IsBonded = isBonded
 		r := round{mailbox: project, log: zerolog.New(&logs), chain: chain, advert: "offer", job: job, secret: secret, admitted: miners, deliveryWindow: 3 * pollInterval}
 		_, err = r.collectPaid(t.Context(), hash)
-		require.EqualError(t, err, undeliveredResultError)
+		require.EqualError(t, err, undeliveredArtifactsError)
 		require.NotContains(t, logs.String(), "differ from the paid digest", "the outvoted delivery is never read")
 		if isBonded {
 			require.Empty(t, chain.disputed)
-			require.Contains(t, logs.String(), `"level":"warn","miners":1,"message":"bonded miners did not deliver the paid result"`)
+			require.Contains(t, logs.String(), `"level":"warn","miners":1,"message":"bonded miners did not deliver the paid artifacts"`)
 			continue
 		}
 		require.Equal(t, []string{"0xsilent"}, chain.disputed, "the paid miner that stayed silent for its whole window alone")

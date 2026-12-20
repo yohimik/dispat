@@ -542,7 +542,7 @@ func deliver(ctx context.Context, chain Chainx, box *mailbox, job Work, ref stri
 			if err := rememberDelivery(chain, box, job, ref, hash, ciphertext); err != nil {
 				return err
 			}
-			log.Info().Str("job", job.JobID).Msg("bonded result held until its payout is final")
+			log.Info().Str("job", job.JobID).Msg("bonded artifacts held until their payout is final")
 			return nil
 		}
 		if status != jobStatusOpen {

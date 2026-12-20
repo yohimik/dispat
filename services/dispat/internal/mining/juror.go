@@ -241,10 +241,10 @@ func (d *duty) sweep(ctx context.Context) {
 		job, err := d.market.client.Job(ctx, id)
 		if err == nil && job.Status == jobStatusAccepted && record.Delivery != nil && job.Result == record.Delivery.Hash {
 			if err := d.deliver(ctx, *record.Delivery); err != nil {
-				log.Warn().Err(err).Bool("bonded", job.Bonded).Msg("paid journaled result not yet delivered")
+				log.Warn().Err(err).Bool("bonded", job.Bonded).Msg("paid journaled artifacts not yet delivered")
 				continue
 			}
-			log.Info().Bool("bonded", job.Bonded).Msg("delivered a paid journaled result")
+			log.Info().Bool("bonded", job.Bonded).Msg("delivered paid journaled artifacts")
 		}
 		if errors.Is(err, sonic.ErrUnknownJob) || err == nil && (job.Status == jobStatusAccepted || job.Status == jobStatusCancelled || job.Status == jobStatusExpired) {
 			if err == nil {
