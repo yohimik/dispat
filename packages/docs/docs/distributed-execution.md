@@ -600,7 +600,9 @@ orchestrator settles a finished task's result in two ledger transactions: the fi
 task, the second settles the package and signs the preparation of the tasks that settlement makes ready. The node sends
 the claim of its next task, a continuation, in the headers of the request that carries its result, and the orchestrator
 decides it at the second transaction's tip, after any earlier proposal that competes for the same capacity, with the
-checks of an ordinary proposal. The continuation names the one task the settlement makes ready that a node may claim;
+checks of an ordinary proposal. The continuation names the one task the settlement makes ready that a node may claim,
+which the second transaction prepares even when as many tasks as the admitted nodes have slots, plus one, are
+already prepared;
 otherwise it names the node's share of the ready tasks, which the orchestrator computes from signed state as in
 [which ready task a node proposes](#which-ready-task-a-node-proposes): prepared tasks first, then the longest chain
 counted in tasks, then the task put back fewer times (the orchestrator counts no put-backs), then the task name, taken

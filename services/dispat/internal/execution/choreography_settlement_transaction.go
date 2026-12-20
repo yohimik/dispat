@@ -301,7 +301,13 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 // Only a settlement that releases its edges unchanged carries preparations:
 // a succeeded task, an admitted output and a package outcome that kills no
 // package. Then the settlement changes nothing a candidate depends on except
-// the edge itself, so the decision taken here is the preparer's.
+// the edge itself, so the decision taken here is the preparer's, with one
+// exception: where the settlement makes exactly one claimable task ready, it
+// prepares that task even beyond the preparation limit. That is the task a
+// continuation names (§28.3), and the continuation is refused unless the
+// task's preparation is in this transaction or earlier; one more preparation
+// in a transaction that is written anyway costs far less than a refused
+// continuation and the proposal that follows it.
 func (b *FirstNodeBroker) collectSettlementReadiesLocked(ctx context.Context,
 	settlement ChoreographyTaskPackageSettlement) ([]ChoreographyFrameReadyRequest, ChoreographyEvent) {
 	task := b.tasks[settlement.TaskID]
@@ -317,14 +323,16 @@ func (b *FirstNodeBroker) collectSettlementReadiesLocked(ctx context.Context,
 		return b.preparation.position[left] - b.preparation.position[right]
 	})
 	limit := b.preparationLimitLocked(task.spec.Budget)
+	continued := b.continuationReadiedTaskLocked(task)
 	requests := make([]ChoreographyFrameReadyRequest, choreographyLedgerNoItems, len(children))
 	for _, name := range children {
 		child := b.tasks[name]
 		if child == nil || !b.isSettlementReadiedCandidateLocked(child) {
 			continue
 		}
-		if len(b.preparation.prepared)+len(requests) >= min(limit, b.preparationLimitLocked(child.spec.Budget)) {
-			break
+		if name != continued &&
+			len(b.preparation.prepared)+len(requests) >= min(limit, b.preparationLimitLocked(child.spec.Budget)) {
+			continue
 		}
 		digest, err := b.readyInputsDigest(child)
 		if err != nil {
@@ -336,6 +344,17 @@ func (b *FirstNodeBroker) collectSettlementReadiesLocked(ctx context.Context,
 	return requests, ChoreographyEvent{Kind: ChoreographyTaskPackageSettled, Task: task.spec.Task,
 		Attempt: task.attempt, TaskOID: task.tip, PriorTaskOID: task.tip, Package: task.spec.Package,
 		PackageOutcome: settlement.PackageOutcome}
+}
+
+// continuationReadiedTaskLocked names the one claimable task the finished
+// task's settlement makes ready, the task a continuation may name by that
+// alone, or nothing where it makes none or several ready.
+func (b *FirstNodeBroker) continuationReadiedTaskLocked(finished *indexedChoreographyTask) string {
+	readied := b.settlementReadiedLocked(finished)
+	if len(readied) != choreographyContinuationSingleTask {
+		return choreographyBrokerAbsentState
+	}
+	return readied[choreographyLedgerFirstItemIndex]
 }
 
 // isSettlementReadiedCandidateLocked is isPreparableLocked for a task whose
