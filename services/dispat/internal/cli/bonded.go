@@ -58,6 +58,8 @@ const (
 	projectCaseUsage       = "usage: dispat marketplace case challenge <jobId> [digest], or status|escalate|finalize|expire|draw|seat|rule|appeal|close|resolve|next <jobId>"
 	projectDutyUsage       = "usage: dispat marketplace duty"
 	missingRewardText      = "--reward needs a positive amount with its unit, for example '10 S'"
+	// Values: the bond, the reward, the slack, the claim floor.
+	jurorSlackWarningFormat = "juror bond %s holds whole seat locks of a %s job with %s to spare, below the %s a seat claims at least: once a smaller case's seat locks part of a ticket, the rest of it cannot claim; keep at least the claim floor above a multiple of the seat lock"
 	// The turnout the chain records: it says nothing of tickets that won and were never claimed.
 	turnoutMeaning = "seats that revealed a vote among seats seated in the latest juries; how many winning tickets were never claimed is not recorded and is assumed"
 )
@@ -249,6 +251,9 @@ func runJuror(ctx context.Context, desk *mining.Desk, words []string, reward str
 		if err := logSent(log.With().Str("bond", sonic.FormatAmount(amount)).Logger(), hash, err, "juror bond set: cases of jobs created from the next block count it"); err != nil {
 			return err
 		}
+		if err := warnJurorSlack(amount, reward, log); err != nil {
+			return err
+		}
 		return logRelease(ctx, desk, log)
 	case jurorUnbond:
 		hash, err := desk.Unbond(ctx)
@@ -278,9 +283,28 @@ func runJuror(ctx context.Context, desk *mining.Desk, words []string, reward str
 		log.Info().Str("releasingBond", sonic.FormatAmount(report.Stake.ReleasingWei)).Time("releaseAt", time.Unix(int64(report.Stake.ReleaseAt), 0).UTC()).
 			Msg("juror bond releasing: seats of jobs created before the cut can still lock it")
 	}
+	if err := warnJurorSlack(report.Stake.JurorBondWei, reward, log); err != nil {
+		return err
+	}
 	log.Info().Str("reward", sonic.FormatAmount(gross)).Str("jurorBond", sonic.FormatAmount(report.Stake.JurorBondWei)).Str("seatLock", sonic.FormatAmount(report.SeatLockWei)).
 		Uint64("tickets", report.Tickets).Str("seatLocked", sonic.FormatAmount(report.Stake.SeatLockedWei)).Int("openCases", len(report.Cases)).Int("seatsHeld", held).
 		Uint64("scannedBlocks", report.ScannedBlocks).Int("seatsVoted", report.Voted).Int("seatsSeated", report.Seats).Str("turnout", turnoutMeaning).Msg("juror position")
+	return nil
+}
+
+// warnJurorSlack warns a juror whose bond holds whole seat locks of the reward with less to spare than a claim
+// locks at least: a seat of a smaller case then leaves a ticket's remainder that cannot claim.
+func warnJurorSlack(bond *big.Int, reward string, log zerolog.Logger) error {
+	gross, err := bondedReward(reward, "")
+	if err != nil {
+		return err
+	}
+	slack, floor := mining.JurorBondSlack(bond, gross)
+	if bond.Cmp(slack) == 0 || slack.Cmp(floor) >= 0 {
+		return nil
+	}
+	log.Warn().Str("jurorBond", sonic.FormatAmount(bond)).Str("reward", sonic.FormatAmount(gross)).Str("slack", sonic.FormatAmount(slack)).Str("claimFloor", sonic.FormatAmount(floor)).
+		Msgf(jurorSlackWarningFormat, sonic.FormatAmount(bond), sonic.FormatAmount(gross), sonic.FormatAmount(slack), sonic.FormatAmount(floor))
 	return nil
 }
 

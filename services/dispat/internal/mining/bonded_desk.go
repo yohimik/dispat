@@ -240,6 +240,14 @@ func (d *Desk) Pool(ctx context.Context, gross *big.Int, id string) (PoolReport,
 	return d.market.pool(ctx, r.Job.RewardWei, created, r.Job.Client)
 }
 
+// JurorBondSlack is what a juror bond holds beyond whole seat locks of a reward, and the least such slack worth
+// holding: DispatJury.claimSeat locks what is free down to a floor, so after a smaller case's seat locked part of
+// a ticket, the rest claims again only when the slack covers the floor. Slack below it is worthless.
+func JurorBondSlack(bond, gross *big.Int) (slack, floor *big.Int) {
+	lock := seatLock(gross)
+	return new(big.Int).Mod(bond, lock), new(big.Int).Div(lock, big.NewInt(seatClaimFloorDivisor))
+}
+
 // JurorCase is one open case and the seats this wallet holds in its current round.
 type JurorCase struct {
 	JobID       string
