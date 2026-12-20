@@ -471,6 +471,10 @@ func (b *FirstNodeBroker) settleContinuationLocked(ctx context.Context, entry *c
 	}
 	task := b.tasks[admitted.Task]
 	task.claim, task.tip, task.owner = receipt.OID, receipt.OID, admitted.Node
+	// The claim binds the inputs digest the proposal left open, so the
+	// Result that answers it is checked against that digest, as a replay of
+	// the claim event sets it.
+	task.inputsDigest = admitted.boundInputsDigest
 	if admitted.PickupID != choreographyBrokerAbsentState {
 		if task.pickups == nil {
 			task.pickups = make(map[string]*indexedChoreographyPickup)

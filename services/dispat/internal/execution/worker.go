@@ -102,6 +102,9 @@ type Worker struct {
 	// feedWake carries the wakes of held event requests: the feed of a run
 	// moved, which the node reads without listing its mailbox.
 	feedWake chan struct{}
+	// continuationRequests carries a finished task's request for its
+	// continuation to the poll goroutine, which owns the compiled runs.
+	continuationRequests chan *workerContinuationRequest
 	// isListingDue asks the next wake for a mailbox listing: a signed event
 	// named something only the mailbox shows.
 	isListingDue atomic.Bool
@@ -412,6 +415,8 @@ func (w *Worker) poll(ctx context.Context) string {
 			case <-wake:
 				interval = minimumPollInterval
 				isWaiting = false
+			case request := <-w.continuationRequests:
+				w.serveContinuationRequest(ctx, request)
 			case <-feedWake:
 				isWaiting = w.serveFeedWake(ctx, next)
 				if w.refusal != nil {

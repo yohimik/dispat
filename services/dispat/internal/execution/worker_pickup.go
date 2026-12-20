@@ -176,7 +176,7 @@ func (w *Worker) pickupClaim(ctx context.Context, task *claimedTask) (Choreograp
 		claim.LeaseIntentID != lease.ID || claim.LeaseWeight != lease.Intent.Weight ||
 		claim.CapacityAuthorityID != w.Report.AuthorityID ||
 		claim.MembershipEpochOID == workerPickupNoIdentity ||
-		claim.InputsDigest != assignment.InputsDigest ||
+		!claim.isInputsDigestBound(assignment.InputsDigest) ||
 		lease.Intent.Run != claim.Run || lease.Intent.Task != claim.Task ||
 		lease.Intent.Attempt != claim.Attempt {
 		return ChoreographyClaimProposal{}, fmt.Errorf(workerPickupClaimError)
@@ -247,7 +247,7 @@ func (w *Worker) ensurePickupPending(ctx context.Context, task *claimedTask) (wo
 			TaskBranch: task.assignment.Branch, PickupID: claim.PickupID,
 			ClaimOID: task.claimed, AssignmentOID: task.tip.OID,
 			GraphDigest: claim.GraphDigest, GraphRootOID: claim.GraphRootOID,
-			InputsDigest: claim.InputsDigest, MembershipEpochOID: claim.MembershipEpochOID,
+			InputsDigest: task.assignment.InputsDigest, MembershipEpochOID: claim.MembershipEpochOID,
 			CapacityAuthorityID: claim.CapacityAuthorityID,
 			LeaseIntentID:       claim.LeaseIntentID, LeaseWeight: claim.LeaseWeight}
 		document, err := json.Marshal(pending)

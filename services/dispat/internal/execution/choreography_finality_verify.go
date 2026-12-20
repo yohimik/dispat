@@ -83,7 +83,7 @@ func (f *RetainedChoreographyFeed) VerifyAttemptFinality(ctx context.Context,
 	view, err := m.OpenCarriedAssignment(ctx, expectedAssignmentOID, f.maxDocumentBytes)
 	if err != nil || view == nil ||
 		view.Assignment.GraphRootOID != g.opts.GraphRootOID ||
-		view.Assignment.InputsDigest != claim.InputsDigest ||
+		!claim.isInputsDigestBound(view.Assignment.InputsDigest) ||
 		view.Assignment.TemplateDigest != claim.TemplateDigest ||
 		view.Assignment.Task != claim.Task || view.Assignment.Node != claim.Node ||
 		view.Assignment.Attempt != claim.Attempt || view.Assignment.Branch != claim.Branch {

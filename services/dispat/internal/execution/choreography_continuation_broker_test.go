@@ -63,9 +63,11 @@ func TestContinuationIsAdmittedAtThePackageSettlementTransactionsTip(t *testing.
 	f.broker.mu.Lock()
 	expected, err := f.broker.readyInputsDigest(f.broker.tasks[f.consumer.Task])
 	claimOwner, used := f.broker.tasks[f.consumer.Task].owner, f.broker.nodeUsed["node-a"]
+	answered := f.broker.tasks[f.consumer.Task].inputsDigest
 	f.broker.mu.Unlock()
 	require.NoError(t, err)
 	assert.Equal(t, expected, events[2].InputsDigest)
+	assert.Equal(t, expected, answered, "the Result that answers the claim is checked against the bound digest")
 	assert.Equal(t, "node-a", claimOwner)
 	assert.Equal(t, f.consumer.Weight, used, "the claim charges the slot the terminal released")
 

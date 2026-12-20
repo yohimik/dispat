@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"time"
+
+	"github.com/yohimik/dispat/services/dispat/internal/release"
+)
+
+// A node that finishes a task sends one claim proposal for its next task
+// with the Result, its continuation (SPEC §28.3). The compiled run, its
+// frontier and its pending proposals belong to the poll goroutine, so the
+// task goroutine that returns the Result asks that goroutine for the
+// continuation (continuationRequests) and hands the answer back through the
+// pending proposal's own outcome channel; the poll goroutine settles it as it
+// settles any pending proposal. A continuation that is refused, answered as
+// not decided or never answered is released and never sent again: the node
+// proposes as usual, so a share the first node reads differently costs one
+// refusal per finished task at most.
+const (
+	// continuationRequestWait bounds how long a finished task waits for the
+	// poll goroutine to take its continuation request before it returns the
+	// Result alone.
+	continuationRequestWait = 50 * time.Millisecond
+
+	continuationReasonReadied = "settlement makes exactly this task ready"
+	continuationReasonShare   = "this node's share of the ready tasks"
+
+	continuationAttachedMessage   = "continuation attached to the result"
+	continuationNotAttachedReason = "continuation not attached"
+	continuationAnsweredMessage   = "continuation answered"
+	continuationUnsettledMessage  = "continuation outcome unknown; resubmitting the same result and continuation"
+	continuationReleasedMessage   = "continuation released; the node proposes as usual"
+	continuationVerifiedMessage   = "continuation claim verified against the signed feed"
+	continuationMismatchMessage   = "continuation claim does not bind the input identity this node derives; the task is not run"
+	continuationReportFailedMsg   = "the continuation that was not run could not be reported"
+	continuationWhyLogField       = "why"
+	continuationOutcomeLogField   = "outcome"
+	continuationTargetLogField    = "continuation"
+	continuationGrantedOutcome    = "granted"
+	continuationRefusedOutcome    = "refused"
+	continuationNotDecidedOutcome = "not decided"
+
+	continuationClaimWaitErrorFormat = "execution: continuation claim of task %s is not in the signed feed at its receipt's position"
+)
+
+// workerContinuationReturnx is a first-node return path that carries a
+// continuation with a Result.
+type workerContinuationReturnx interface {
+	SubmitResultWithContinuation(context.Context, ChoreographyResultProposal, io.ReadSeeker,
+		ChoreographyClaimProposal) (ChoreographyReceipt, ChoreographyContinuationReply, error)
+}
+
+// workerContinuationRequest asks the poll goroutine for the continuation of
+// a finished task; reply is buffered and always answered once taken.
+type workerContinuationRequest struct {
+	task  *claimedTask
+	reply chan *workerContinuationOffer
+}
+
+// workerContinuationOffer is a continuation the poll goroutine prepared and
+// reserved; the task goroutine sends it and reports its outcome.
+type workerContinuationOffer struct {
+	proposal ChoreographyClaimProposal
+	outcome  chan<- workerContinuationOutcome
+}
+
+// workerContinuationOutcome is what became of a sent continuation.
+type workerContinuationOutcome struct {
+	reply ChoreographyContinuationReply
+	// isUnknown marks a submission that ended without any answer: the
+	// continuation may still have been admitted, so only its receipt
+	// settles it.
+	isUnknown bool
+	// evidenceOID is the signed object that shows the continuation was not
+	// admitted when the first node did not decide it: the Result receipt,
+	// or the Cancel that withdrew the Result.
+	evidenceOID string
+}
+
+// workerContinuationState is a pending proposal's continuation part.
+type workerContinuationState struct {
+	outcome  chan workerContinuationOutcome
+	answered *workerContinuationOutcome
+}
+
+// requestContinuation asks the poll goroutine for a continuation of a task
+// that finished successfully, or answers nil.
+func (w *Worker) requestContinuation(ctx context.Context, task *claimedTask, status string,
+	channel *workerReturnChannel) *workerContinuationOffer {
+	if status != StatusSucceeded || task.assignment.GraphRootOID == workerReturnNoIdentity ||
+		w.continuationRequests == nil {
+		return nil
+	}
+	if _, ok := channel.client.(workerContinuationReturnx); !ok {
+		return nil
+	}
+	request := &workerContinuationRequest{task: task, reply: make(chan *workerContinuationOffer, 1)}
+	wait := time.NewTimer(continuationRequestWait)
+	defer wait.Stop()
+	select {
+	case w.continuationRequests <- request:
+	case <-wait.C:
+		return nil
+	case <-ctx.Done():
+		return nil
+	}
+	return <-request.reply
+}
+
+// serveContinuationRequest runs on the poll goroutine.
+func (w *Worker) serveContinuationRequest(ctx context.Context, request *workerContinuationRequest) {
+	offer, err := w.offerContinuation(ctx, request.task)
+	if err != nil {
+		w.Log.Warn().Err(err).Str(ChoreographyRunLogField, request.task.assignment.Run).
+			Str(ChoreographyTaskLogField, request.task.assignment.Task).Msg(continuationNotAttachedReason)
+	}
+	request.reply <- offer
+}
+
+// offerContinuation picks the finished task's continuation target, builds
+// its proposal and reserves its lease intent exactly as an ordinary
+// proposal's, and registers it as this node's pending proposal for the task.
+func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (*workerContinuationOffer, error) {
+	run := w.compiledRuns[finished.assignment.Run]
+	if ctx.Err() != nil || run == nil || run.joining || run.frontier == nil || run.isQuarantined ||
+		run.interpreted != nil || run.claimRefresh != nil || run.membershipEpoch == compiledMissingIdentity ||
+		run.channel == nil || !w.isStateOwned() || len(w.slots) == cap(w.slots) {
+		return nil, nil
+	}
+	if _, ok := run.channel.client.(workerContinuationReturnx); !ok {
+		return nil, nil
+	}
+	target, isReadiedAlone, found := run.frontier.ContinuationTarget(finished.assignment.Task, func(name string) bool {
+		return run.pending[name] == nil && run.parked[name].scope == compiledMissingIdentity
+	})
+	if !found {
+		return nil, nil
+	}
+	why := continuationReasonShare
+	if isReadiedAlone {
+		why = continuationReasonReadied
+	}
+	selected, err := run.frontier.SelectContinuation(target)
+	if err != nil {
+		return nil, err
+	}
+	claim, err := w.prepareContinuationProposal(run, selected)
+	if err != nil {
+		run.frontier.ReturnContinuation(target)
+		return nil, err
+	}
+	reservation, err := w.reserveCompiledProposal(ctx, run, selected, claim)
+	if err != nil || reservation != compiledReservationHeld {
+		run.frontier.ReturnContinuation(target)
+		return nil, err
+	}
+	outcome := make(chan workerContinuationOutcome, 1)
+	claim.continuation = &workerContinuationState{outcome: outcome}
+	run.pending[target] = claim
+	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, finished.assignment.Task).
+		Str(continuationTargetLogField, target).Str(continuationWhyLogField, why).
+		Str(ChoreographyPickupLogField, claim.proposal.PickupID).Msg(continuationAttachedMessage)
+	return &workerContinuationOffer{proposal: claim.proposal, outcome: outcome}, nil
+}
+
+// prepareContinuationProposal builds the signed continuation: an ordinary
+// proposal whose input identity is left for the claim to bind.
+func (w *Worker) prepareContinuationProposal(run *workerCompiledRun,
+	selected ChoreographyReadyTask) (*workerCompiledClaim, error) {
+	tipOID := run.frontier.ContinuationTipOID(selected.Spec.Task)
+	intent := NodeSlotIntent{Run: run.binding.Run, Task: selected.Spec.Task,
+		Attempt: selected.Attempt, Weight: selected.Spec.Weight,
+		PickupID: newChoreographyPickupIDForMode(run.bootstrap.Mode)}
+	leaseID := nodeSlotLeaseID(intent)
+	proposal := ChoreographyClaimProposal{ChoreographyRunBinding: run.binding,
+		Task: selected.Spec.Task, Attempt: selected.Attempt, Node: w.Node,
+		PickupID: intent.PickupID, Branch: selected.Spec.Branch, ExpectedOID: tipOID,
+		ExpectedLedgerOID: run.frontier.Cursor().OID,
+		GraphRootOID:      run.rootOID, MembershipEpochOID: run.membershipEpoch,
+		CapacityAuthorityID: w.Report.AuthorityID,
+		LeaseIntentID:       leaseID, LeaseWeight: selected.Spec.Weight,
+		TemplateDigest: selected.Spec.TemplateDigest, Continuation: true,
+		ProposalID: returnProposalID(returnProposalIdentity{Kind: choreographyClaimKind,
+			Run: run.binding.Run, Task: selected.Spec.Task, Attempt: selected.Attempt,
+			OID: tipOID + run.frontier.Cursor().OID + leaseID})}
+	if len(w.JoinIdentityKey) != compiledNoJoinKeyBytes {
+		if err := SignChoreographyClaimProposal(&proposal, w.JoinIdentityKey); err != nil {
+			return nil, err
+		}
+	}
+	return &workerCompiledClaim{proposal: proposal}, nil
+}
+
+// submitResultWithContinuation submits the Result with its continuation
+// until both are answered. An unknown outcome of either resubmits the same
+// pair: the first node looks the continuation's receipt up before it judges
+// anything, so the answer is the claim or its durable refusal.
+func (w *Worker) submitResultWithContinuation(ctx context.Context, task *claimedTask,
+	channel *workerReturnChannel, prepared ChoreographyResultProposal, payload io.ReadSeeker,
+	offer *workerContinuationOffer) (ChoreographyReceipt, error) {
+	client := channel.client.(workerContinuationReturnx)
+	outcome := workerContinuationOutcome{isUnknown: true}
+	defer func() {
+		offer.outcome <- outcome
+		w.notifyFeed()
+	}()
+	for {
+		receipt, reply, err := client.SubmitResultWithContinuation(ctx, prepared, payload, offer.proposal)
+		if err == nil && !reply.IsUnsettled {
+			outcome = workerContinuationOutcome{reply: reply, evidenceOID: receipt.OID}
+			return receipt, nil
+		}
+		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
+			Str(continuationTargetLogField, offer.proposal.Task).Msg(continuationUnsettledMessage)
+		if err != nil && ctx.Err() == nil && w.acknowledgeResultWithdrawal(ctx, task, task.claimed, w.Log) {
+			// The Result lost its task ref to a Cancel, so it was never
+			// accepted and no settlement can carry the continuation.
+			withdrawn, _, _ := task.readProgress()
+			if withdrawn == workerReturnNoIdentity {
+				withdrawn = task.claimed
+			}
+			outcome = workerContinuationOutcome{evidenceOID: withdrawn}
+			return ChoreographyReceipt{}, errResultWithdrawn
+		}
+		select {
+		case <-ctx.Done():
+			return ChoreographyReceipt{}, fmt.Errorf(workerReturnResultUnsettledErrorFormat, ctx.Err())
+		case <-time.After(minimumPollInterval):
+		}
+	}
+}
+
+// settleContinuationClaim is settleCompiledClaim for a continuation: it
+// reads the outcome the task goroutine reported and acts on it.
+func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompiledRun,
+	pending *workerCompiledClaim) (compiledClaimSettlement, error) {
+	state := pending.continuation
+	if state.answered == nil {
+		select {
+		case outcome := <-state.outcome:
+			state.answered = &outcome
+		default:
+			return compiledClaimUnsettled, nil
+		}
+	}
+	outcome := *state.answered
+	if outcome.isUnknown {
+		query, err := FormatClaimReceiptQuery(pending.proposal)
+		if err != nil {
+			return compiledClaimUnsettled, err
+		}
+		receipt, found, err := run.channel.client.LookupReceipt(ctx, query)
+		if err != nil || !found {
+			return compiledClaimUnsettled, err
+		}
+		if !isContinuationReceiptOf(receipt, pending.proposal, query) {
+			return compiledClaimUnsettled, fmt.Errorf(returnContinuationReceiptInvalidError)
+		}
+		outcome = workerContinuationOutcome{reply: ChoreographyContinuationReply{Receipt: receipt, IsAnswered: true}}
+		state.answered = &outcome
+	}
+	receipt := outcome.reply.Receipt
+	log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task)
+	switch {
+	case !outcome.reply.IsAnswered:
+		log.Str(continuationOutcomeLogField, continuationNotDecidedOutcome).Msg(continuationAnsweredMessage)
+		return w.releaseContinuation(ctx, run, pending, outcome.evidenceOID)
+	case receipt.Refused:
+		log.Str(continuationOutcomeLogField, continuationRefusedOutcome).
+			Str(choreographyContinuationReasonLogField, receipt.RefusalReason).Msg(continuationAnsweredMessage)
+		if refresh, err := run.prepareClaimRefresh(pending.proposal, receipt); err == nil {
+			run.claimRefresh = refresh
+		}
+		return w.releaseContinuation(ctx, run, pending, receipt.FenceOID)
+	}
+	log.Str(continuationOutcomeLogField, continuationGrantedOutcome).Msg(continuationAnsweredMessage)
+	return w.settleGrantedContinuation(ctx, run, pending, receipt)
+}
+
+// releaseContinuation gives back a continuation that was not admitted: its
+// lease intent, its in-process slot and its local selection.
+func (w *Worker) releaseContinuation(ctx context.Context, run *workerCompiledRun,
+	pending *workerCompiledClaim, evidenceOID string) (compiledClaimSettlement, error) {
+	if err := w.releaseNodeSlot(ctx, pending.lease, evidenceOID); err != nil {
+		return compiledClaimUnsettled, err
+	}
+	<-w.slots
+	delete(run.pending, pending.proposal.Task)
+	run.frontier.ReturnContinuation(pending.proposal.Task)
+	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
+		Str(ChoreographyPickupLogField, pending.proposal.PickupID).Msg(continuationReleasedMessage)
+	return compiledClaimSettled, nil
+}
+
+// settleGrantedContinuation verifies a granted continuation against the input
+// identity this node derives from the signed feed, never against the
+// proposal's own (it binds none), and only then starts it the way every claim
+// starts: pending ref confirmed first.
+func (w *Worker) settleGrantedContinuation(ctx context.Context, run *workerCompiledRun,
+	pending *workerCompiledClaim, receipt ChoreographyReceipt) (compiledClaimSettlement, error) {
+	proposal := pending.proposal
+	if receipt.AssignmentOID == compiledMissingIdentity || receipt.GraphRootOID != run.rootOID {
+		return compiledClaimUnsettled, fmt.Errorf(compiledNoticeIdentityError)
+	}
+	_, isApplied, deriveErr := deriveContinuationIdentity(run, proposal, receipt.OID)
+	if deriveErr == nil && !isApplied && (receipt.Cursor.Sequence == compiledRefreshNoSequence ||
+		run.frontier.Cursor().Sequence < receipt.Cursor.Sequence) {
+		return compiledClaimUnsettled, nil
+	}
+	assignment, err := w.fetchGrantedAssignment(ctx, run, proposal, receipt)
+	if err != nil {
+		return compiledClaimUnsettled, err
+	}
+	if err := verifyContinuationAssignment(run, proposal, receipt.OID, *assignment); err != nil {
+		w.reportUnstartedContinuation(ctx, run, pending, receipt, *assignment, err)
+		return compiledClaimSettled, nil
+	}
+	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
+		Msg(continuationVerifiedMessage)
+	started, done, err := w.startContinuation(ctx, pending.lease, receipt, *assignment)
+	if done {
+		delete(run.pending, proposal.Task)
+	}
+	if started {
+		return compiledClaimSettled, err
+	}
+	return compiledClaimUnsettled, err
+}
+
+// deriveContinuationIdentity is the identity a granted continuation's claim
+// must bind, derived from the feed once it applied that claim.
+func deriveContinuationIdentity(run *workerCompiledRun, proposal ChoreographyClaimProposal,
+	claimOID string) (grantedClaimIdentity, bool, error) {
+	digest, identity, isApplied, err := run.frontier.ContinuationClaimInputs(proposal.Task, proposal.PickupID, claimOID)
+	return grantedClaimIdentity{inputsDigest: digest, identity: identity}, isApplied, err
+}
+
+// verifyContinuationAssignment checks a granted continuation's assignment
+// against the identity derived from the feed at its claim.
+func verifyContinuationAssignment(run *workerCompiledRun, proposal ChoreographyClaimProposal,
+	claimOID string, assignment Assignment) error {
+	expected, isApplied, err := deriveContinuationIdentity(run, proposal, claimOID)
+	if err != nil {
+		return err
+	}
+	if !isApplied {
+		return fmt.Errorf(continuationClaimWaitErrorFormat, proposal.Task)
+	}
+	return checkGrantedAssignmentBindings(assignment, expected)
+}
+
+// startContinuation starts a verified continuation exactly as any returned
+// claim: startReturnedClaim confirms the pending ref before any command.
+func (w *Worker) startContinuation(ctx context.Context, lease NodeSlotLease, receipt ChoreographyReceipt,
+	assignment Assignment) (bool, bool, error) {
+	return w.startReturnedClaim(returnedClaimStart{
+		LookupContext: ctx, TaskContext: ctx,
+		Tip:        ChainTip{OID: receipt.AssignmentOID, Branch: assignment.Branch, Kind: MessageAssignment},
+		Assignment: assignment, ClaimOID: receipt.OID, Held: []NodeSlotLease{lease},
+	})
+}
+
+// reportUnstartedContinuation answers a granted continuation whose claim binds
+// another input identity than the one this node derives: nothing of it runs,
+// and the attempt is reported failed before its inputs, as a task whose
+// command never started is. Its lease is released at that Result's finality,
+// and the task is then proposed as usual by the retry rule.
+func (w *Worker) reportUnstartedContinuation(ctx context.Context, run *workerCompiledRun,
+	pending *workerCompiledClaim, receipt ChoreographyReceipt, assignment Assignment, cause error) {
+	delete(run.pending, pending.proposal.Task)
+	log := w.Log.With().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, assignment.Task).
+		Int(ChoreographyAttemptLogField, assignment.Attempt).Logger()
+	log.Error().Err(cause).Str("code", CodeIntegrity).Str("category", CategoryIntegrity).Msg(continuationMismatchMessage)
+	task := &claimedTask{assignment: assignment, claimed: receipt.OID, slotLease: pending.lease, finalityCtx: ctx,
+		tip: ChainTip{OID: receipt.AssignmentOID, Branch: assignment.Branch, Kind: MessageAssignment}}
+	w.running.Add(1)
+	w.beginTask()
+	go func() {
+		defer w.running.Done()
+		defer w.endTask()
+		defer func() { <-w.slots }()
+		reportCtx, done := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
+		defer done()
+		_, err := w.returnTaskResult(reportCtx, task, Result{
+			Header: w.formatReplyHeader(assignment.Header), Assignment: receipt.OID,
+			Status: StatusFailed, FailedPart: release.PartInputs,
+			Platform: Platform{OS: w.Report.OS, Arch: w.Report.Arch, Dispat: w.Report.Dispat},
+		}, nil)
+		if err != nil && !errors.Is(err, errResultWithdrawn) {
+			w.rememberTaskReturnFailure(err)
+			log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
+				Msg(continuationReportFailedMsg)
+		}
+	}()
+}

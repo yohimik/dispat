@@ -792,7 +792,9 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			// whether the logical task is ready for a later capacity epoch.
 			// The pending selector remains parked until the caller observes a
 			// capacity release and explicitly requeues it.
-			if event.Node == f.node && event.RefusalReason == ChoreographyRefusalNotReady {
+			// Only a locally pending selection waits on its refusal: a
+			// continuation the node already gave back is ready again.
+			if event.Node == f.node && event.RefusalReason == ChoreographyRefusalNotReady && task.state == frontierPending {
 				if task.preparedSinceSelection && !task.spec.ExecutorOwned {
 					task.refusedNotReady = frontierNotReadyCleared
 					task.preparedSinceSelection = frontierFrameNotPrepared

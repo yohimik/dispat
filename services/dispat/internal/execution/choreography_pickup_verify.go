@@ -148,7 +148,7 @@ func (m *GitMailbox) VerifyChoreographyPickupResult(ctx context.Context,
 	if len(claimParents) == choreographyPickupProofNoParentCount ||
 		claim.PickupID != p.PickupID || claim.ChoreographyRunBinding != p.ChoreographyRunBinding ||
 		claim.Task != p.Task || claim.Attempt != p.Attempt || claim.Node != p.Node ||
-		claim.Branch != p.Branch || claim.InputsDigest != p.InputsDigest ||
+		claim.Branch != p.Branch || !claim.isInputsDigestBound(p.InputsDigest) ||
 		pending.Protocol != ChoreographyProtocolVersion || pending.Kind != result.Kind ||
 		pending.Run != p.Run || pending.Generation != p.Generation ||
 		pending.PlanDigest != p.PlanDigest || pending.Task != p.Task ||

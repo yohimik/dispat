@@ -569,8 +569,11 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 	if err != nil {
 		return workerReturnNoIdentity, err
 	}
+	// The continuation is asked for once the Result is prepared and its
+	// outputs pushed, so its lease intent is taken only by finished work.
+	offer := w.requestContinuation(ctx, task, report.Status, channel)
 	var receipt ChoreographyReceipt
-	for {
+	for offer == nil {
 		receipt, err = channel.client.SubmitResult(ctx, prepared, payload)
 		if err == nil {
 			break
@@ -595,6 +598,12 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 		case <-ctx.Done():
 			return workerReturnNoIdentity, fmt.Errorf(workerReturnResultUnsettledErrorFormat, ctx.Err())
 		case <-time.After(minimumPollInterval):
+		}
+	}
+	if offer != nil {
+		receipt, err = w.submitResultWithContinuation(ctx, task, channel, prepared, payload, offer)
+		if err != nil {
+			return workerReturnNoIdentity, err
 		}
 	}
 	if !receipt.Accepted || receipt.Terminal || receipt.OID == workerReturnNoIdentity ||

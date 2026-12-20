@@ -73,6 +73,8 @@ type workerCompiledClaim struct {
 	proposal ChoreographyClaimProposal
 	lease    NodeSlotLease
 	frame    *InterpretedReadyFrame
+	// continuation is set for a proposal sent with this node's Result.
+	continuation *workerContinuationState
 }
 
 type compiledParkedCapacity struct {
@@ -557,7 +559,11 @@ func (w *Worker) applyCompiledEventPage(run *workerCompiledRun, page Choreograph
 func (w *Worker) pickCompiledTasks(ctx context.Context, run *workerCompiledRun) (bool, error) {
 	progress := compiledNoSelectionProgress
 	for _, pending := range run.pending {
-		settled, err := w.settleCompiledClaim(ctx, run, pending)
+		settle := w.settleCompiledClaim
+		if pending.continuation != nil {
+			settle = w.settleContinuationClaim
+		}
+		settled, err := settle(ctx, run, pending)
 		if err != nil {
 			return progress, err
 		}
@@ -671,48 +677,13 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 	if run.interpreted != nil && pending.frame == nil {
 		return compiledClaimUnsettled, fmt.Errorf(interpretedReadyFrameMissingError)
 	}
-	mailbox, ok := w.Mailbox.(*GitMailbox)
-	if !ok {
-		return compiledClaimUnsettled, fmt.Errorf(compiledNoticeMailboxError)
-	}
-	if err := verifyFetchedCompiledClaim(ctx, mailbox, proposal, receipt); err != nil {
-		return compiledClaimUnsettled, err
-	}
-	assignment, err := mailbox.VerifyAssignmentCarriers(ctx, receipt.AssignmentOID,
-		w.Report.Limits.MaxManifestBytes)
+	assignment, err := w.fetchGrantedAssignment(ctx, run, proposal, receipt)
 	if err != nil {
 		return compiledClaimUnsettled, err
 	}
-	if assignment == nil || assignment.GraphRootOID != run.rootOID ||
-		assignment.InputsDigest != proposal.InputsDigest ||
-		assignment.BootstrapOID != run.bootstrapOID ||
-		assignment.GraphDigest != run.binding.GraphDigest ||
-		assignment.Node != w.Node || assignment.Task != proposal.Task ||
-		assignment.Attempt != proposal.Attempt || assignment.Branch != proposal.Branch {
-		return compiledClaimUnsettled, fmt.Errorf(compiledNoticeIdentityError)
-	}
-	if err := VerifyChoreographyAssignmentTemplate(run.templates[proposal.Task], *assignment); err != nil {
+	if err := checkGrantedAssignmentBindings(*assignment, grantedClaimIdentity{
+		inputsDigest: proposal.InputsDigest, identity: proposal.Bindings, frame: pending.frame}); err != nil {
 		return compiledClaimUnsettled, err
-	}
-	fullBindings := ChoreographyTaskBindings{Repositories: assignment.Repositories,
-		Inputs: assignment.Inputs, Exports: assignment.Exports, Env: assignment.Env,
-		PredecessorResultOIDs: proposal.Bindings.PredecessorResultOIDs,
-		PreparedInputOID:      proposal.Bindings.PreparedInputOID}
-	digest, err := DigestChoreographyTaskBindings(fullBindings)
-	if err != nil {
-		return compiledClaimUnsettled, err
-	}
-	if digest != assignment.BindingsDigest {
-		return compiledClaimUnsettled, fmt.Errorf(compiledNoticeIdentityError)
-	}
-	if pending.frame != nil {
-		interpretedDigest, digestErr := DigestChoreographyTaskBindings(pending.frame.Bindings)
-		if digestErr != nil {
-			return compiledClaimUnsettled, digestErr
-		}
-		if interpretedDigest != assignment.BindingsDigest {
-			return compiledClaimUnsettled, fmt.Errorf(interpretedReadyFrameMismatchError)
-		}
 	}
 	assignmentTip := ChainTip{OID: receipt.AssignmentOID, Branch: proposal.Branch,
 		Kind: MessageAssignment}
@@ -727,6 +698,75 @@ func (w *Worker) settleCompiledClaim(ctx context.Context, run *workerCompiledRun
 		return compiledClaimSettled, err
 	}
 	return compiledClaimUnsettled, err
+}
+
+// fetchGrantedAssignment fetches an accepted claim's task ref and verifies
+// its assignment against the run and the proposal, all but its input
+// identity, which checkGrantedAssignmentBindings checks.
+func (w *Worker) fetchGrantedAssignment(ctx context.Context, run *workerCompiledRun,
+	proposal ChoreographyClaimProposal, receipt ChoreographyReceipt) (*Assignment, error) {
+	mailbox, ok := w.Mailbox.(*GitMailbox)
+	if !ok {
+		return nil, fmt.Errorf(compiledNoticeMailboxError)
+	}
+	if err := verifyFetchedCompiledClaim(ctx, mailbox, proposal, receipt); err != nil {
+		return nil, err
+	}
+	assignment, err := mailbox.VerifyAssignmentCarriers(ctx, receipt.AssignmentOID,
+		w.Report.Limits.MaxManifestBytes)
+	if err != nil {
+		return nil, err
+	}
+	if assignment == nil || assignment.GraphRootOID != run.rootOID ||
+		assignment.BootstrapOID != run.bootstrapOID ||
+		assignment.GraphDigest != run.binding.GraphDigest ||
+		assignment.Node != w.Node || assignment.Task != proposal.Task ||
+		assignment.Attempt != proposal.Attempt || assignment.Branch != proposal.Branch {
+		return nil, fmt.Errorf(compiledNoticeIdentityError)
+	}
+	if err := VerifyChoreographyAssignmentTemplate(run.templates[proposal.Task], *assignment); err != nil {
+		return nil, err
+	}
+	return assignment, nil
+}
+
+// grantedClaimIdentity is the input identity a granted claim must bind: the
+// proposal's own for an ordinary claim, the one the node derives from the
+// signed feed for a continuation.
+type grantedClaimIdentity struct {
+	inputsDigest string
+	identity     ChoreographyTaskBindings
+	frame        *InterpretedReadyFrame
+}
+
+// checkGrantedAssignmentBindings checks the assignment's inputs digest and
+// complete bindings against the identity the node expects.
+func checkGrantedAssignmentBindings(assignment Assignment, expected grantedClaimIdentity) error {
+	if assignment.InputsDigest != expected.inputsDigest {
+		return fmt.Errorf(compiledNoticeIdentityError)
+	}
+	fullBindings := ChoreographyTaskBindings{Repositories: assignment.Repositories,
+		Inputs: assignment.Inputs, Exports: assignment.Exports, Env: assignment.Env,
+		PredecessorResultOIDs: expected.identity.PredecessorResultOIDs,
+		PreparedInputOID:      expected.identity.PreparedInputOID}
+	digest, err := DigestChoreographyTaskBindings(fullBindings)
+	if err != nil {
+		return err
+	}
+	if digest != assignment.BindingsDigest {
+		return fmt.Errorf(compiledNoticeIdentityError)
+	}
+	if expected.frame == nil {
+		return nil
+	}
+	interpretedDigest, err := DigestChoreographyTaskBindings(expected.frame.Bindings)
+	if err != nil {
+		return err
+	}
+	if interpretedDigest != assignment.BindingsDigest {
+		return fmt.Errorf(interpretedReadyFrameMismatchError)
+	}
+	return nil
 }
 
 // verifyFetchedCompiledClaim imports only the advertised canonical task ref.

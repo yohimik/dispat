@@ -109,7 +109,7 @@ func (m *GitMailbox) VerifyChoreographyResultFromClaim(ctx context.Context,
 		claim.ChoreographyRunBinding != p.ChoreographyRunBinding ||
 		claim.Task != p.Task || claim.Attempt != p.Attempt || claim.Node != p.Node ||
 		claim.Branch != p.Branch || claim.GraphRootOID == choreographyResultProofMissingIdentity ||
-		claim.InputsDigest != p.InputsDigest || claim.PickupID != p.PickupID {
+		!claim.isInputsDigestBound(p.InputsDigest) || claim.PickupID != p.PickupID {
 		return fmt.Errorf(choreographyResultProofClaimMismatchError)
 	}
 	view, err := m.OpenCarriedAssignment(ctx, parents[choreographyResultProofFirstParent], maxDocumentBytes)
@@ -123,7 +123,8 @@ func (m *GitMailbox) VerifyChoreographyResultFromClaim(ctx context.Context,
 	}
 	if len(assignmentParents) == choreographyResultProofNoParents ||
 		assignmentParents[choreographyResultProofFirstParent] != claim.ExpectedOID ||
-		a.GraphRootOID != claim.GraphRootOID || a.InputsDigest != claim.InputsDigest ||
+		a.GraphRootOID != claim.GraphRootOID || !claim.isInputsDigestBound(a.InputsDigest) ||
+		a.InputsDigest != p.InputsDigest ||
 		a.TemplateDigest != claim.TemplateDigest {
 		return fmt.Errorf(choreographyResultProofAssignmentRootError)
 	}

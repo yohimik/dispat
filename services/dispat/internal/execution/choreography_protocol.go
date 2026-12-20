@@ -196,6 +196,17 @@ func (p ChoreographyClaimProposal) claimInputsDigest() string {
 	return p.InputsDigest
 }
 
+// isInputsDigestBound answers whether a signed claim document agrees with
+// the inputs digest another signed object binds for it: an ordinary proposal
+// carries that digest itself; a continuation leaves it unbound, and its claim
+// event binds the digest every reader derives from the ledger (§28.3).
+func (p ChoreographyClaimProposal) isInputsDigestBound(digest string) bool {
+	if p.Continuation {
+		return p.InputsDigest == choreographyProtocolMissingField && digest != choreographyProtocolMissingField
+	}
+	return p.InputsDigest == digest
+}
+
 // validateInputIdentity requires an ordinary proposal to bind its input
 // identity and a continuation to leave it to the claim, so neither form can
 // pass for the other.

@@ -17,6 +17,7 @@ func (w *Worker) feedNotifications() <-chan struct{} {
 func (w *Worker) makeWakeChannels() {
 	w.pollWake = make(chan struct{}, 1)
 	w.feedWake = make(chan struct{}, 1)
+	w.continuationRequests = make(chan *workerContinuationRequest)
 }
 
 // notifyPoll wakes the poll goroutine for a full tick, mailbox listing
