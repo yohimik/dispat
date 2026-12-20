@@ -142,6 +142,12 @@ func TestContinuationEntryAcceptsTheResultAndDeclinesAnInvalidContinuation(t *te
 				return
 			}
 			requireContinuationRefused(t, continuation, answer)
+			// The Result's acceptance and terminal, written before the
+			// refusal, name the finished task after the continuation's
+			// bound position: the refusal is signed stale, derived from the
+			// ledger, and no refusal event is written.
+			assert.Equal(t, ChoreographyRefusalStale, answer.Receipt.RefusalReason)
+			assert.Empty(t, f.eventsOf(ChoreographyClaimRefused, continuation.Task), "the refusal is derived")
 			written := f.eventCount()
 			again, repeated := f.submitHeldResult(t, continuation)
 			assert.Equal(t, receipt, again, "the resubmission gets the same Result receipt")

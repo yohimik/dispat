@@ -58,22 +58,28 @@ func settleFromLedger(t *testing.T, worker *Worker, run *workerCompiledRun,
 // node's feed shows the finished task's package settled, and the ledger
 // holds the claim that names that settlement. The claim decides: granted,
 // never released. It holds as well for a node whose feed page ended inside
-// the package settlement transaction, after the settlement and before the
-// claim, because the claim is looked up at a head at least as new.
+// the package settlement transaction, after the settlement or after the
+// preparation and before the claim, because the claim is looked up at a head
+// at least as new: the preparation, a dependency that follows the bound
+// position, never settles it as refused from such a page.
 func TestUnansweredContinuationIsGrantedByItsClaimOverASettledPackage(t *testing.T) {
 	for _, row := range []struct {
-		name        string
-		isCutInside bool
-	}{{name: "whole transaction read"}, {name: "page cut inside the transaction", isCutInside: true}} {
+		name string
+		// cutAfter is the transaction's event the node's page ends with;
+		// negative reads the whole ledger.
+		cutAfter int
+	}{{name: "whole transaction read", cutAfter: -1}, {name: "page cut after the settlement"},
+		{name: "page cut after the preparation", cutAfter: 1}} {
 		t.Run(row.name, func(t *testing.T) {
 			f := newSettlementTransactionFixture(t)
 			proposal := f.continuationProposal(t)
 			f.writeNamedClaimTransaction(t, proposal)
 			events := f.lastEvents(3)
 			require.Equal(t, ChoreographyTaskPackageSettled, events[0].Kind)
+			require.Equal(t, ChoreographyFrameReady, events[1].Kind)
 			cut := uint64(0)
-			if row.isCutInside {
-				cut = events[0].Sequence
+			if row.cutAfter >= 0 {
+				cut = events[row.cutAfter].Sequence
 			}
 			worker, run, pending := ledgerFrontierRun(t, f, proposal, cut)
 			require.True(t, run.frontier.IsTaskPackageSettled(f.build.Task), "the feed shows the package settled")
@@ -81,8 +87,32 @@ func TestUnansweredContinuationIsGrantedByItsClaimOverASettledPackage(t *testing
 			require.True(t, isResolved)
 			assert.True(t, outcome.reply.IsAnswered, "granted by its claim, not released")
 			assert.True(t, outcome.reply.Receipt.Accepted)
+			assert.False(t, outcome.reply.Receipt.Refused)
 		})
 	}
+}
+
+// TestUnansweredContinuationIsRefusedWhereTheLedgerShowsItCannotBeAdmitted:
+// the package settlement transaction was written without the claim, and
+// its preparation of the continuation's task follows the continuation's
+// bound position. Read at the ledger's head, that dependency shows that the
+// claim can no longer be admitted: the node settles the continuation as
+// refused, stale, a refusal derived from the ledger with no event written.
+func TestUnansweredContinuationIsRefusedWhereTheLedgerShowsItCannotBeAdmitted(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	proposal := f.continuationProposal(t)
+	require.NoError(t, f.settle(t))
+	events := f.lastEvents(2)
+	require.Equal(t, ChoreographyTaskPackageSettled, events[0].Kind)
+	require.Equal(t, ChoreographyFrameReady, events[1].Kind)
+	worker, run, pending := ledgerFrontierRun(t, f, proposal, 0)
+	outcome, isResolved := settleFromLedger(t, worker, run, pending)
+	require.True(t, isResolved)
+	require.True(t, outcome.reply.IsAnswered, "refused, not released")
+	assert.True(t, outcome.reply.Receipt.Refused)
+	assert.Equal(t, ChoreographyRefusalStale, outcome.reply.Receipt.RefusalReason)
+	assert.Empty(t, f.eventsOf(ChoreographyClaimRefused, f.consumer.Task), "the refusal is derived")
+	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
 }
 
 // TestUnansweredContinuationIsReleasedWhereTheTerminalShowsNoSettlementFollows:
