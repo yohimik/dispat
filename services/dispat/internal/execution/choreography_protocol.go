@@ -207,6 +207,13 @@ func (p ChoreographyClaimProposal) isInputsDigestBound(digest string) bool {
 	return p.InputsDigest == digest
 }
 
+// isFormOf answers whether the document has the form its claim event
+// requires: a continuation exactly where the claim names its settlement
+// transaction (§28.3).
+func (p ChoreographyClaimProposal) isFormOf(event ChoreographyEvent) bool {
+	return p.Continuation == (event.SettlementLedgerOID != choreographyProtocolMissingField)
+}
+
 // validateInputIdentity requires an ordinary proposal to bind its input
 // identity and a continuation to leave it to the claim, so neither form can
 // pass for the other.

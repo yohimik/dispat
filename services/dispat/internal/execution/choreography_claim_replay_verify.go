@@ -83,11 +83,10 @@ func (g *GitChoreographyPersist) verifyAcceptedClaimEvent(ctx context.Context,
 // the claim (§28.3); its proposal leaves the digest unbound.
 func (g *GitChoreographyPersist) isReplayedClaimInputIdentityValidLocked(claim ChoreographyClaimProposal,
 	event ChoreographyEvent) bool {
-	isNamed := event.SettlementLedgerOID != choreographyLedgerMissingIdentity
-	if claim.Continuation != isNamed {
+	if !claim.isFormOf(event) {
 		return false
 	}
-	if !isNamed {
+	if !claim.Continuation {
 		return claim.InputsDigest == event.InputsDigest
 	}
 	derived, ok := g.deriveReadyInputsDigestLocked(event.Task, event.Sequence)

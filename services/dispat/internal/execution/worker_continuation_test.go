@@ -25,6 +25,7 @@ const (
 	continuationTestTermOID   = "3333333333333333333333333333333333333333"
 	continuationTestOutputOID = "4444444444444444444444444444444444444444"
 	continuationTestAssignOID = "5555555555555555555555555555555555555555"
+	continuationTestSettleOID = "8888888888888888888888888888888888888888"
 )
 
 // fakeContinuationReturn is a first node that decides continuations.
@@ -313,8 +314,10 @@ func (fixture *continuationFixture) grantedFeed(t *testing.T, pickupID string) {
 	app := fixture.run.frontier.tasks[continuationTestApp]
 	app.remaining, app.state = frontierNoPredecessors, frontierBusy
 	app.preparedInputOID = strings.Repeat("6", 40)
-	app.pickups[pickupID] = &choreographyFrontierPickup{claimOID: continuationTestClaimOID, attempt: 1}
+	app.pickups[pickupID] = &choreographyFrontierPickup{claimOID: continuationTestClaimOID, attempt: 1,
+		settlementLedgerOID: continuationTestSettleOID}
 	app.currentPickupID = pickupID
+	fixture.run.frontier.packageSettlements[continuationTestSettleOID] = struct{}{}
 }
 
 func (fixture *continuationFixture) derivedAssignment(t *testing.T) Assignment {
@@ -332,7 +335,8 @@ func (fixture *continuationFixture) derivedAssignment(t *testing.T) Assignment {
 
 // A granted continuation's claim is checked against the identity the node
 // derives from the predecessors' terminals and the preparation in the feed,
-// never against the proposal's own, which binds none.
+// never against the proposal's own, which binds none, and only from a claim
+// that names a package settlement transaction the feed applied.
 func TestGrantedContinuationIsVerifiedAgainstTheIdentityTheNodeDerives(t *testing.T) {
 	fixture := newContinuationFixture(t)
 	offer := fixture.offer(t, continuationTestLibrary)
@@ -350,6 +354,13 @@ func TestGrantedContinuationIsVerifiedAgainstTheIdentityTheNodeDerives(t *testin
 	require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, continuationTestClaimOID, tampered))
 	require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, strings.Repeat("9", 40), assignment),
 		"a claim the feed shows for another object is not this continuation's")
+
+	pickup := fixture.run.frontier.tasks[continuationTestApp].pickups[offer.proposal.PickupID]
+	for _, named := range []string{"", continuationTestResultOID} {
+		pickup.settlementLedgerOID = named
+		require.Error(t, verifyContinuationAssignment(fixture.run, offer.proposal, continuationTestClaimOID, assignment),
+			"a claim that names no package settlement transaction does not grant a continuation")
+	}
 }
 
 // No command starts on a continuation before its pending ref is confirmed:

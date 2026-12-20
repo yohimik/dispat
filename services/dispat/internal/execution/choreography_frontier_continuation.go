@@ -29,6 +29,7 @@ const (
 	frontierContinuationStateError    = "execution: continuation target is not a ready task of this frontier"
 	frontierContinuationClaimError    = "execution: the signed feed claims the continuation target for another pickup"
 	frontierContinuationNotReadyError = "execution: continuation claim names a task whose predecessors are not final"
+	frontierContinuationUnnamedError  = "execution: the signed feed claims the continuation without naming a package settlement transaction"
 )
 
 // ContinuationTarget names the task a continuation of the finished task may
@@ -169,6 +170,10 @@ func (f *ChoreographyFrontier) ContinuationClaimInputs(name, pickupID, claimOID 
 	if task.pickups[pickupID].claimOID != claimOID {
 		return frontierNoInputsDigest, ChoreographyTaskBindings{}, frontierContinuationNotApplied,
 			fmt.Errorf(frontierContinuationClaimError)
+	}
+	if _, isSettlement := f.packageSettlements[task.pickups[pickupID].settlementLedgerOID]; !isSettlement {
+		return frontierNoInputsDigest, ChoreographyTaskBindings{}, frontierContinuationNotApplied,
+			fmt.Errorf(frontierContinuationUnnamedError)
 	}
 	finality := make([]ChoreographyInputFinality, frontierInitialInputCount, len(task.spec.Predecessors))
 	ids := make([]string, frontierInitialInputCount, len(task.spec.Predecessors))

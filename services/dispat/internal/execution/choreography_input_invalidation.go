@@ -136,7 +136,7 @@ func (g *GitChoreographyPersist) ReadAcceptedClaimSourceSnapshot(ctx context.Con
 	if claim.ChoreographyRunBinding != g.opts.Binding || claim.GraphRootOID != g.opts.GraphRootOID ||
 		claim.Task != event.Task || claim.Attempt != event.Attempt || claim.Node != event.Node ||
 		claim.ProposalID != event.ProposalID || claim.Branch != g.tasks[event.Task].Branch ||
-		!claim.isInputsDigestBound(event.InputsDigest) {
+		!claim.isInputsDigestBound(event.InputsDigest) || !claim.isFormOf(event) {
 		return invalidInputMissingIdentity, fmt.Errorf(invalidInputLedgerError)
 	}
 	if claim.Bindings.PreparedInputOID == invalidInputMissingIdentity {

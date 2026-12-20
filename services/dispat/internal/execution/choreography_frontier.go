@@ -81,6 +81,7 @@ type choreographyFrontierTask struct {
 // canonical task attempt.
 type choreographyFrontierPickup struct {
 	claimOID, node, cancelOID, cancelReplyDeadlineUTC string
+	settlementLedgerOID                               string
 	resultReceiptOID, outputOID                       string
 	attempt                                           int
 	contactLost, settled                              bool
@@ -124,8 +125,11 @@ type ChoreographyFrontier struct {
 	hasPackages   bool
 	outcomes      ChoreographyOutcomePolicyx
 	packageStatus map[string]string
-	blocked       []ChoreographyBlockedTask
-	blockedHead   int
+	// packageSettlements holds the ledger commits of the package settlements
+	// applied: a continuation's claim must name one of them (§28.3).
+	packageSettlements map[string]struct{}
+	blocked            []ChoreographyBlockedTask
+	blockedHead        int
 	// openEligible counts the tasks this node could still select: not yet
 	// terminal, not the executor's own, and eligible under the current node
 	// policy. It decides how often the node looks for new events.
@@ -178,7 +182,7 @@ func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*Choreography
 	}
 	f := &ChoreographyFrontier{binding: binding, node: node,
 		tasks:         make(map[string]*choreographyFrontierTask, len(specs)),
-		packageStatus: make(map[string]string)}
+		packageStatus: make(map[string]string), packageSettlements: make(map[string]struct{})}
 	if len(nodePolicy) > frontierSingleNodePolicy || len(nodePolicy) == frontierSingleNodePolicy &&
 		(nodePolicy[frontierFirstNodePolicyIndex].Name != node || nodePolicy[frontierFirstNodePolicyIndex].Capacity <= frontierMinimumNodeCapacity) {
 		return nil, fmt.Errorf(frontierInvalidNodePolicyError)
@@ -828,7 +832,8 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 					return fmt.Errorf(frontierPickupIdentityError)
 				}
 				task.pickups[event.PickupID] = &choreographyFrontierPickup{
-					claimOID: event.TaskOID, node: event.Node, attempt: event.Attempt}
+					claimOID: event.TaskOID, node: event.Node, attempt: event.Attempt,
+					settlementLedgerOID: event.SettlementLedgerOID}
 				task.currentPickupID = event.PickupID
 			}
 			task.offeredOID, task.offeredNode = frontierNoOfferOID, frontierNoNode
@@ -1036,6 +1041,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			}
 			task.packageSettled = frontierPackageSettled
 			task.outputAdmissionRejected = event.OutputAdmissionRejected
+			f.packageSettlements[event.LedgerOID] = struct{}{}
 			if err := f.releaseChildren(task); err != nil {
 				f.failed = frontierQuarantined
 				return err
