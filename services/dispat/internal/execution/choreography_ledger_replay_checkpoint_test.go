@@ -32,8 +32,9 @@ type choreographyReplayCancelOnObjectRead struct {
 }
 
 func (writer *choreographyReplayCancelOnObjectRead) Write(content []byte) (int, error) {
-	if bytes.Contains(content, []byte(choreographyReplayCheckpointTreeCommand)) &&
-		bytes.Contains(content, []byte(writer.oid)) {
+	isTreeRead := bytes.Contains(content, []byte(choreographyReplayCheckpointTreeCommand)) ||
+		bytes.Contains(content, []byte(gitx.ObjectBatchTreeWalkMessage))
+	if isTreeRead && bytes.Contains(content, []byte(writer.oid)) {
 		writer.once.Do(writer.cancel)
 	}
 	return len(content), nil

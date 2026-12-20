@@ -1,0 +1,295 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package gitx
+
+// One shared batch reader per long-lived store. A coordinating process reads
+// small protocol objects (commit parents, message trees, signed documents)
+// many times per hand-off, and a reader of their own costs each read a git
+// process. A store that keeps an object memo (RememberImmutableObjects) also
+// keeps one `git cat-file --batch` running and answers those reads on it.
+//
+// The reader is started by the first read, ended after a short idle time and
+// at the first failure, and started again by the next read. A read that fails
+// on it, a missing object included, is repeated on a reader of its own, which
+// is exactly what the read would have done without the shared one: an object
+// another process wrote since the shared reader started is found by git's own
+// re-scan of the object store on a miss, and the repeat answers any doubt.
+// One read holds the reader at a time, so two goroutines never interleave on
+// its pipe.
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+)
+
+// objectBatchIdleTimeout ends a shared reader nobody used for this long, so
+// a store that goes quiet holds no process.
+const objectBatchIdleTimeout = 2 * time.Second
+
+type objectBatch struct {
+	mu          sync.Mutex
+	reader      *ObjectReader
+	idle        *time.Timer
+	idleTimeout time.Duration
+	// starts counts the readers started, for tests.
+	starts int
+}
+
+func newObjectBatch() *objectBatch {
+	return &objectBatch{idleTimeout: objectBatchIdleTimeout}
+}
+
+// IsObjectReaderShared reports whether this store answers reads on a shared
+// batch reader.
+func (c *LocalGitx) IsObjectReaderShared() bool {
+	return c.objectBatch() != nil
+}
+
+func (c *LocalGitx) objectBatch() *objectBatch {
+	c.memoMu.Lock()
+	defer c.memoMu.Unlock()
+	return c.batch
+}
+
+// UseObjectReader runs read on this store's shared batch reader, or on a
+// reader of its own when the store keeps none or the shared one failed.
+//
+// read must leave the reader at an object boundary or fail; every
+// ObjectReader method does. Its result is used only from its last run.
+func (c *LocalGitx) UseObjectReader(ctx context.Context, read func(*ObjectReader) error) error {
+	if batch := c.objectBatch(); batch != nil {
+		if err := batch.use(ctx, c, read); err == nil {
+			return nil
+		}
+	}
+	reader, err := OpenObjectReader(ctx, c)
+	if err != nil {
+		return err
+	}
+	return errors.Join(read(reader), reader.Close())
+}
+
+// use answers read on the shared reader. Any failure ends the reader; the
+// caller then repeats the read on one of its own.
+func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*ObjectReader) error) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.reader == nil {
+		// The reader outlives this caller's request by design: it is ended
+		// by the idle timer, by a failure or by CloseObjectReader, never by
+		// the context of whichever read happened to start it.
+		reader, err := OpenObjectReader(context.WithoutCancel(ctx), git)
+		if err != nil {
+			return err
+		}
+		b.reader = reader
+		b.starts++
+	}
+	if err := read(b.reader); err != nil || b.reader.isBroken {
+		// An answer about the object (absent, or not a commit) leaves the
+		// pipe at an object boundary; anything else ends the reader.
+		if b.reader.isBroken || !isObjectBatchAnswer(err) {
+			b.closeLocked()
+		}
+		return errors.Join(err, errObjectBatchBroken)
+	}
+	if b.idle == nil {
+		b.idle = time.AfterFunc(b.idleTimeout, b.closeIdle)
+	} else {
+		b.idle.Reset(b.idleTimeout)
+	}
+	return nil
+}
+
+var errObjectBatchBroken = errors.New("gitx: the shared object reader was ended")
+
+func (b *objectBatch) closeIdle() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.closeLocked()
+}
+
+func (b *objectBatch) closeLocked() {
+	if b.reader == nil {
+		return
+	}
+	// The reader's exit status is not an answer to any read: every read it
+	// served was checked object by object, and a failed one is repeated.
+	_ = b.reader.Close()
+	b.reader = nil
+}
+
+// CloseObjectReader ends the store's shared batch reader, if one runs. The
+// next read starts it again.
+func (c *LocalGitx) CloseObjectReader() {
+	batch := c.objectBatch()
+	if batch == nil {
+		return
+	}
+	batch.mu.Lock()
+	defer batch.mu.Unlock()
+	if batch.idle != nil {
+		batch.idle.Stop()
+	}
+	batch.closeLocked()
+}
+
+// objectBatchTreeMaximumDepth bounds the walk below. A deeper tree is listed
+// by `ls-tree` instead, which answers the same entries.
+const objectBatchTreeMaximumDepth = 32
+
+// ObjectBatchTreeWalkMessage is the trace line of one tree walked on the
+// shared reader, the walk's counterpart of a git line for `ls-tree`.
+const (
+	ObjectBatchTreeWalkMessage  = "tree walked on the shared object reader"
+	objectBatchTreeWalkLogField = "commit"
+)
+
+var errObjectBatchTreeTooDeep = errors.New("gitx: the tree is deeper than the batch walk reads")
+
+// WalkCommitTree visits every entry of a commit's tree that `ls-tree -r`
+// lists, in the same order and with the same full names, but without blob
+// sizes (Size is -1). The walk reads tree objects on the store's batch
+// reader; a visit that fails stops it with the visit's own error.
+//
+// It answers an error, and visits nothing, for anything but an exact commit
+// ID of an object the store holds, and when the store keeps no shared reader:
+// the caller then lists the tree with `ls-tree`. A failure part-way is
+// answered too, after which the caller starts again from nothing.
+func (c *LocalGitx) WalkCommitTree(ctx context.Context, commit string, visit func(TreeEntry) error) error {
+	batch := c.objectBatch()
+	if batch == nil || !transportOID(commit) {
+		return errObjectBatchNotACommit
+	}
+	c.Log.Trace().Str(objectBatchTreeWalkLogField, commit).Msg(ObjectBatchTreeWalkMessage)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return batch.use(ctx, c, func(reader *ObjectReader) error {
+		tree, isCommit, err := reader.commitTreeIfCommit(commit)
+		if err != nil {
+			return err
+		}
+		if !isCommit {
+			return errObjectBatchNotACommit
+		}
+		return walkTreeEntries(reader, tree, "", objectBatchTreeMaximumDepth, visit)
+	})
+}
+
+var errObjectBatchNotACommit = errors.New("gitx: not an exact commit the shared reader can walk")
+
+func walkTreeEntries(reader *ObjectReader, tree, prefix string, depth int, visit func(TreeEntry) error) error {
+	if depth == 0 {
+		return errObjectBatchTreeTooDeep
+	}
+	entries, err := reader.ReadTreeEntries(tree)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		entry.Name = prefix + entry.Name
+		if entry.Type == transportTreeObjectTypeName {
+			if err := walkTreeEntries(reader, entry.OID, entry.Name+"/", depth-1, visit); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := visit(entry); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+var errObjectBatchNotATopEntry = errors.New("gitx: not a top-level name of an exact commit")
+
+// topTreeEntry answers what `ls-tree <commit> -- <name>` answers for one
+// top-level name of an exact commit, on the store's batch reader. Anything
+// else (another revision form, a nested path, a store without the reader)
+// is left to `ls-tree`.
+func (c *LocalGitx) topTreeEntry(ctx context.Context, commit, name string) (TreeEntry, bool, error) {
+	if !c.IsObjectReaderShared() || !transportOID(commit) || !isTopTreeName(name) {
+		return TreeEntry{}, false, errObjectBatchNotATopEntry
+	}
+	var entry TreeEntry
+	var found bool
+	err := c.UseObjectReader(ctx, func(reader *ObjectReader) error {
+		entry, found = TreeEntry{}, false
+		tree, err := reader.ReadCommitTree(commit)
+		if err != nil {
+			return err
+		}
+		entries, err := reader.ReadTreeEntries(tree)
+		if err != nil {
+			return err
+		}
+		for _, candidate := range entries {
+			if candidate.Name == name {
+				entry, found = candidate, true
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return TreeEntry{}, false, err
+	}
+	return TreeEntry{Mode: entry.Mode, OID: entry.OID, Name: name}, found, nil
+}
+
+func isTopTreeName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\x00*?[")
+}
+
+func isObjectBatchAnswer(err error) bool {
+	return errors.Is(err, ErrObjectMissing) || errors.Is(err, errObjectBatchNotACommit)
+}
+
+// commitTreeIfCommit answers the tree of a commit, or that the object is no
+// commit. Another object's content is read past, so the reader stays usable.
+func (r *ObjectReader) commitTreeIfCommit(oid string) (string, bool, error) {
+	objectType, size, err := r.requestAnyType(oid)
+	if err != nil {
+		return "", false, err
+	}
+	if objectType != transportCommitObjectTypeName {
+		if size > transportTreeReadMaximumBytes {
+			r.isBroken = true
+			return "", false, fmt.Errorf("gitx: the object %s is %d bytes, at most %d: %w",
+				oid, size, transportTreeReadMaximumBytes, ErrTransportLimit)
+		}
+		if _, err := io.CopyN(io.Discard, r.stdout, size+1); err != nil {
+			r.isBroken = true
+			return "", false, fmt.Errorf("gitx: reading past %s: %w", oid, err)
+		}
+		return "", false, nil
+	}
+	if size > transportTreeReadMaximumBytes {
+		r.isBroken = true
+		return "", false, fmt.Errorf("gitx: the commit %s is %d bytes, at most %d: %w",
+			oid, size, transportTreeReadMaximumBytes, ErrTransportLimit)
+	}
+	content := make([]byte, size+1)
+	if _, err := io.ReadFull(r.stdout, content); err != nil {
+		r.isBroken = true
+		return "", false, fmt.Errorf("gitx: reading the commit %s: %w", oid, err)
+	}
+	if content[size] != '\n' {
+		r.isBroken = true
+		return "", false, fmt.Errorf("gitx: the object %s has no terminating newline", oid)
+	}
+	line, _, _ := bytes.Cut(content[:size], []byte{'\n'})
+	tree, found := strings.CutPrefix(string(line), transportCommitTreeHeaderPrefix)
+	if !found || !transportOID(tree) {
+		return "", false, fmt.Errorf(transportTreeReadCommitError, oid)
+	}
+	return tree, true, nil
+}

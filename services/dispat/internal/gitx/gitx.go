@@ -687,6 +687,9 @@ type LocalGitx struct {
 	// turned it on (see object_memo.go).
 	memoMu sync.Mutex
 	memo   *objectMemo
+	// batch is the shared batch reader of a store that keeps a memo (see
+	// object_batch.go).
+	batch *objectBatch
 }
 
 var _ Gitx = (*LocalGitx)(nil)

@@ -45,6 +45,7 @@ func (c *LocalGitx) RememberImmutableObjects() {
 	defer c.memoMu.Unlock()
 	if c.memo == nil {
 		c.memo = newObjectMemo()
+		c.batch = newObjectBatch()
 	}
 }
 
@@ -93,6 +94,18 @@ func (c *LocalGitx) newCommitParentReader(ctx context.Context) *commitParentRead
 // CommitParents reads one commit's ordered parents.
 func (r *commitParentReader) CommitParents(oid string) ([]string, error) {
 	if parents, ok := r.memo.commitParents(oid); ok {
+		return parents, nil
+	}
+	if r.git.IsObjectReaderShared() {
+		var parents []string
+		if err := r.git.UseObjectReader(r.ctx, func(reader *ObjectReader) error {
+			var err error
+			parents, err = reader.CommitParents(oid)
+			return err
+		}); err != nil {
+			return nil, err
+		}
+		r.memo.rememberCommitParents(oid, parents)
 		return parents, nil
 	}
 	if r.reader == nil {

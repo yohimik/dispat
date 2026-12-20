@@ -26,7 +26,7 @@ const (
 func (m *GitMailbox) exactChoreographyOutputEntry(ctx context.Context,
 	commitOID string, result Result) ([]gitx.TreeEntry, error) {
 	plumbing := gitx.NewPlumbing(m.plumbing)
-	entry, found := plumbing.TreeEntryAtPath(ctx, commitOID, outputsDir)
+	entry, found := plumbing.CommitTreeEntryAtPath(ctx, commitOID, outputsDir)
 	if err := plumbing.Err(); err != nil {
 		return nil, err
 	}

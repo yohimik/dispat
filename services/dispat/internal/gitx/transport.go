@@ -1899,8 +1899,24 @@ func (r *ObjectReader) readObject(request transportObjectRead) (int64, error) {
 	return size, nil
 }
 
-// request asks for one object and answers the length the header promised.
+// request asks for one object of one type and answers the length the header
+// promised.
 func (r *ObjectReader) request(oid, objectType string) (int64, error) {
+	answered, size, err := r.requestAnyType(oid)
+	if err != nil {
+		return 0, err
+	}
+	if answered != objectType {
+		r.isBroken = true
+		return 0, fmt.Errorf("gitx: the object reader answered %q about %s, which is not a %s header",
+			oid+" "+answered+" "+strconv.FormatInt(size, 10), oid, objectType)
+	}
+	return size, nil
+}
+
+// requestAnyType asks for one object and answers its type and the length the
+// header promised.
+func (r *ObjectReader) requestAnyType(oid string) (string, int64, error) {
 	request := oid + "\n"
 	n, err := io.WriteString(r.stdin, request)
 	if err == nil && n != len(request) {
@@ -1908,40 +1924,40 @@ func (r *ObjectReader) request(oid, objectType string) (int64, error) {
 	}
 	if err != nil {
 		r.isBroken = true
-		return 0, fmt.Errorf("gitx: asking the object reader for %s: %w", oid, err)
+		return "", 0, fmt.Errorf("gitx: asking the object reader for %s: %w", oid, err)
 	}
 	header, err := r.stdout.ReadSlice('\n')
 	if errors.Is(err, bufio.ErrBufferFull) || len(header) > MaxObjectHeaderBytes {
 		r.isBroken = true
-		return 0, fmt.Errorf("gitx: the object header exceeds %d bytes: %w", MaxObjectHeaderBytes, ErrTransportLimit)
+		return "", 0, fmt.Errorf("gitx: the object header exceeds %d bytes: %w", MaxObjectHeaderBytes, ErrTransportLimit)
 	}
 	if err != nil {
 		r.isBroken = true
-		return 0, fmt.Errorf("gitx: the object reader did not answer about %s: %w", oid, err)
+		return "", 0, fmt.Errorf("gitx: the object reader did not answer about %s: %w", oid, err)
 	}
 	fields := strings.Fields(string(header))
 	if len(fields) > 0 && fields[0] != oid {
 		r.isBroken = true
-		return 0, fmt.Errorf("gitx: the object reader answered about %s instead of %s", fields[0], oid)
+		return "", 0, fmt.Errorf("gitx: the object reader answered about %s instead of %s", fields[0], oid)
 	}
 	if len(fields) == 2 && fields[1] == "missing" {
-		return 0, fmt.Errorf("gitx: %s: %w", oid, ErrObjectMissing)
+		return "", 0, fmt.Errorf("gitx: %s: %w", oid, ErrObjectMissing)
 	}
-	if len(fields) != 3 || fields[1] != objectType {
+	if len(fields) != 3 {
 		r.isBroken = true
-		return 0, fmt.Errorf("gitx: the object reader answered %q about %s, which is not a %s header",
-			strings.TrimSpace(string(header)), oid, objectType)
+		return "", 0, fmt.Errorf("gitx: the object reader answered %q about %s, which is not an object header",
+			strings.TrimSpace(string(header)), oid)
 	}
 	size, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil {
 		r.isBroken = true
-		return 0, fmt.Errorf("gitx: the length of %s is not a number: %w", oid, err)
+		return "", 0, fmt.Errorf("gitx: the length of %s is not a number: %w", oid, err)
 	}
 	if size < 0 {
 		r.isBroken = true
-		return 0, fmt.Errorf("gitx: the length of %s is negative", oid)
+		return "", 0, fmt.Errorf("gitx: the length of %s is negative", oid)
 	}
-	return size, nil
+	return fields[1], size, nil
 }
 
 // Close ends the reader and reports what git made of the session.

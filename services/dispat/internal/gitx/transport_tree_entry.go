@@ -21,3 +21,15 @@ func (p *Plumbing) TreeEntryAtPath(ctx context.Context, revision, path string) (
 	entry, found := entries[path]
 	return TreeEntry{Mode: entry.mode, OID: entry.oid, Name: path}, found
 }
+
+// CommitTreeEntryAtPath is TreeEntryAtPath for an exact commit ID. A
+// top-level name is read on the store's batch reader when it keeps one.
+func (p *Plumbing) CommitTreeEntryAtPath(ctx context.Context, commit, path string) (TreeEntry, bool) {
+	if p.err != nil {
+		return TreeEntry{}, treeEntryAtPathMissing
+	}
+	if entry, found, err := p.git.topTreeEntry(ctx, commit, path); err == nil {
+		return entry, found
+	}
+	return p.TreeEntryAtPath(ctx, commit, path)
+}

@@ -1223,22 +1223,24 @@ func (m *GitMailbox) readChainTip(ctx context.Context, branch, oid string) (Chai
 // it, and the walk is bounded by the same depth a fetched object is resolved
 // within: an attempt is at most assignment, claim, ready, go and result.
 func (m *GitMailbox) InspectChain(ctx context.Context, head gitx.RemoteHead) ([]ChainTip, error) {
-	reader, err := gitx.OpenObjectReader(ctx, m.plumbing)
-	if err != nil {
-		return nil, fmt.Errorf(mailboxParentReadErrorFormat, head.OID, err)
-	}
 	oids := make([]string, 0, m.maxDepth)
-	for oid := head.OID; len(oids) < m.maxDepth; {
-		var parents []string
-		parents, err = reader.CommitParents(oid)
-		if err != nil || len(parents) == mailboxRootParentCount {
-			break
+	err := m.plumbing.UseObjectReader(ctx, func(reader *gitx.ObjectReader) error {
+		oids = oids[:0]
+		for oid := head.OID; len(oids) < m.maxDepth; {
+			parents, err := reader.CommitParents(oid)
+			if err != nil {
+				return err
+			}
+			if len(parents) == mailboxRootParentCount {
+				return nil
+			}
+			parent := parents[mailboxFirstParentIndex]
+			oids = append(oids, parent)
+			oid = parent
 		}
-		parent := parents[mailboxFirstParentIndex]
-		oids = append(oids, parent)
-		oid = parent
-	}
-	if err = errors.Join(err, reader.Close()); err != nil {
+		return nil
+	})
+	if err != nil {
 		return nil, fmt.Errorf(mailboxParentReadErrorFormat, head.OID, err)
 	}
 	ancestors := make([]ChainTip, 0, len(oids))
@@ -1339,11 +1341,10 @@ func (m *GitMailbox) readTree(ctx context.Context, oid string) (transportTree, e
 	if found && isMailboxImmutableOID(oid) {
 		return cached, nil
 	}
-	plumbing := gitx.NewPlumbing(m.plumbing)
 	signatures := map[MessageKind]string{}
 	carried := transportTree{}
 	documents := 0
-	plumbing.ListTree(ctx, oid, func(entry gitx.TreeEntry) error {
+	visit := func(entry gitx.TreeEntry) error {
 		name, isMessage := strings.CutPrefix(entry.Name, messageDir+"/")
 		if !isMessage {
 			return nil
@@ -1357,9 +1358,18 @@ func (m *GitMailbox) readTree(ctx context.Context, oid string) (transportTree, e
 			signatures[MessageKind(found)] = entry.OID
 		}
 		return nil
-	})
-	if err := plumbing.Err(); err != nil {
-		return transportTree{}, fmt.Errorf("execution: listing the transport tree of %s: %w", oid, err)
+	}
+	// A message tree is a handful of entries: the store's batch reader
+	// answers it without a process. Anything it cannot answer is listed by
+	// `ls-tree`, from a clean start.
+	if !isMailboxImmutableOID(oid) || m.plumbing.WalkCommitTree(ctx, oid, visit) != nil {
+		clear(signatures)
+		carried, documents = transportTree{}, 0
+		plumbing := gitx.NewPlumbing(m.plumbing)
+		plumbing.ListTree(ctx, oid, visit)
+		if err := plumbing.Err(); err != nil {
+			return transportTree{}, fmt.Errorf("execution: listing the transport tree of %s: %w", oid, err)
+		}
 	}
 	// Exactly one message, with its signature beside it. Anything else is not
 	// a commit this protocol wrote, and guessing which of two documents was
