@@ -171,3 +171,31 @@ func TestResultWithoutAnAnswerIsSettledFromTheLedger(t *testing.T) {
 		})
 	}
 }
+
+// TestSealedRunRetiresAfterItsUnansweredContinuationIsReleased: the first
+// node is gone and the run is sealed, so no transaction can admit the
+// continuation it never answered. The retirement that reads the retained
+// feed releases the continuation's intent and slot, and the run retires
+// instead of being held open by a proposal nobody can decide.
+func TestSealedRunRetiresAfterItsUnansweredContinuationIsReleased(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	proposal := f.continuationProposal(t)
+	worker, run, pending := continuationLedgerRun(t, f, proposal)
+	run.frontier.sealed = true
+	run.channel = &workerReturnChannel{binding: f.binding, client: &fakeWorkerReturn{
+		lookup: func(ChoreographyReceiptQuery) (ChoreographyReceipt, bool, error) {
+			return ChoreographyReceipt{}, false, errWorkerRetainedFinalityHTTP
+		}}}
+	worker.slots = make(chan struct{}, 1)
+	worker.slots <- struct{}{}
+	pending.continuation.outcome = make(chan workerContinuationOutcome, 1)
+	pending.continuation.outcome <- workerContinuationOutcome{isUnknown: true}
+	run.pending = map[string]*workerCompiledClaim{proposal.Task: pending}
+	worker.compiledRuns = map[string]*workerCompiledRun{f.binding.Run: run}
+	worker.returnChannels = map[string]*workerReturnChannel{f.binding.Run: run.channel}
+	retired, err := worker.retireSealedCompiledRun(t.Context(), run)
+	require.NoError(t, err)
+	require.Empty(t, run.pending)
+	require.True(t, retired)
+	require.Empty(t, worker.slots, "the continuation's slot is given back")
+}
