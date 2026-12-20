@@ -176,3 +176,41 @@ func walkTestCommit(oid string) func(*ObjectReader) error {
 		return err
 	}
 }
+
+// TestSharedCommitParentReadRefusesEveryMalformedCommit: commit parents and
+// the mailbox's chain inspection read raw commit headers on the shared
+// reader with the parser a reader of their own used. A malformed header is
+// refused there too, is not remembered, and ends the shared reader.
+func TestSharedCommitParentReadRefusesEveryMalformedCommit(t *testing.T) {
+	root, git := initRepo(t)
+	git.RememberImmutableObjects()
+	tree := objectBatchTestEmptyTreeID
+	parent := objectBatchTestCommits(t, git, 1)[0]
+	for name, content := range map[string]string{
+		"no tree":             "parent " + parent + "\n\n",
+		"invalid tree":        "tree HEAD\n\n",
+		"duplicate tree":      "tree " + tree + "\ntree " + tree + "\n\n",
+		"invalid parent":      "tree " + tree + "\nparent HEAD\n\n",
+		"duplicate parent":    "tree " + tree + "\nparent " + parent + "\nparent " + parent + "\n\n",
+		"parent after author": "tree " + tree + "\n" + rawTransportTestIdentity + "parent " + parent + "\n\n",
+		"unterminated header": "tree " + tree + "\nparent " + parent,
+		"oversized header line": "tree " + tree + "\nparent " + parent + "\nx " +
+			strings.Repeat("x", MaxTreeEntryBytes) + "\n\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			commit := writeRawTransportCommit(t, root, content)
+			for range 2 {
+				_, err := git.CommitParents(t.Context(), commit)
+				require.Error(t, err, "refused every time: a refusal is never remembered")
+				assert.Nil(t, git.objectBatch().reader, "the refusal ends the shared reader")
+			}
+			err := git.UseObjectReader(t.Context(), func(reader *ObjectReader) error {
+				_, err := reader.CommitParents(commit)
+				return err
+			})
+			require.Error(t, err, "the chain inspection's read refuses it too")
+			_, err = git.CommitParents(t.Context(), parent)
+			require.NoError(t, err, "a sound commit is read again afterwards")
+		})
+	}
+}
