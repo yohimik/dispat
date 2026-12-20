@@ -132,3 +132,24 @@ const (
 	handoverTestSettleWait = 2 * time.Second
 	handoverTestSettlePoll = 10 * time.Millisecond
 )
+
+// TestContinuationGivesTheSlotBackWhenTheJournalHandsNothingOver: where
+// the journal no longer holds the finished task's lease, it hands nothing
+// over, and the finished task keeps its in-process slot to give back.
+func TestContinuationGivesTheSlotBackWhenTheJournalHandsNothingOver(t *testing.T) {
+	fixture := newContinuationFixture(t)
+	finished := fixture.fullNode(t, true, true)
+	require.NoError(t, fixture.worker.NodeSlots.ReleaseSettled(t.Context(), finished.slotLease.ID,
+		continuationTestSettleOID))
+	other, ok, err := fixture.worker.NodeSlots.TryReserve(t.Context(),
+		handoverTestIntentFor(fixture.run.binding, fixture.worker.Node, "cli:build", 1))
+	require.NoError(t, err)
+	require.True(t, ok)
+	offer, err := fixture.worker.offerContinuation(t.Context(), finished)
+	require.NoError(t, err)
+	require.Nil(t, offer)
+	require.False(t, finished.hasHandedOverSlot())
+	fixture.worker.releaseTaskSlot(finished)
+	require.Len(t, fixture.worker.slots, 1)
+	require.NoError(t, fixture.worker.NodeSlots.ReleaseSettled(t.Context(), other.ID, continuationTestSettleOID))
+}

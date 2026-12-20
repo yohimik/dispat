@@ -307,3 +307,20 @@ func TestNodeSlotJournalWithoutHandoverKeepsItsFormat(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, string(document), "handover")
 }
+
+// TestNodeSlotHandoverVersionStaysWhileAnotherRecordRemains: on a node of
+// two slots with two hand-overs, ending one keeps the hand-over version
+// for the other; ending the last writes the ordinary version again.
+func TestNodeSlotHandoverVersionStaysWhileAnotherRecordRemains(t *testing.T) {
+	j := newHandoverJournal(t, 2)
+	first, second := j.reserve("one", 1), j.reserve("two", 1)
+	third, ok := j.handOver(first, "three", 1)
+	require.True(t, ok)
+	fourth, ok := j.handOver(second, "four", 1)
+	require.True(t, ok)
+	j.requireUsed(2, nodeSlotHandoverVersion, first, second, third, fourth)
+	j.release(first)
+	j.requireUsed(2, nodeSlotHandoverVersion, second, third, fourth)
+	j.release(fourth)
+	j.requireUsed(2, nodeSlotVersion, second, third)
+}
