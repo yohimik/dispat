@@ -150,7 +150,7 @@ type ChoreographyFrontier struct {
 	isHeadPinned bool
 	// shareMembers and shareClaimedWeight are the signed capacity and
 	// draining state of the run's nodes and the weight of each node's
-	// admitted claims not yet final; shareLastClaim and sharePreviousClaim
+	// claims still charged on its capacity; shareLastClaim and sharePreviousClaim
 	// are the feed sequences of each node's latest claim and of the one
 	// before it. The share leaves out the nodes held up by a long task.
 	shareMembers       map[string]frontierShareMember

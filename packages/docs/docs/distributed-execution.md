@@ -562,15 +562,19 @@ node counts only when it may run the task itself. A node that joined after the r
 name takes in the list. Two executors that count the same executors never propose the same task while there are at
 least as many such tasks as executors.
 
-An executor that is held up does not count. It is held up when its claims leave no room for the first task of the
-order and no claim was given to it since the claim the choosing node held before its last one: it runs a task it
-began before the choosing node began its last two. A draining executor does not count either. The node choosing
-always counts, also when it hands the slot of the task it just finished to the next one. With two one-slot executors,
-two long tasks sorted first and short tasks after them, the second executor runs two short tasks while the first runs
-the first long task, and then takes the second long task instead of every short task before it. Two executors that
+An executor that is held up does not count. It is held up when the claims it still holds leave no room for the first
+task of the order and no claim was given to it since the claim the choosing node held before its last one. For a
+continuation, that is the claim the choosing node held before the task it just finished. A choosing node with no such
+claim counts every executor that was given a claim. A claim holds its slot until the orchestrator records the task's
+end, its retry or the settlement of its pickup; losing contact with a node does not free the slot. An executor on the
+task's list that never joined the run counts. A draining executor does not count. The node choosing always counts,
+also when it hands the slot of the task it just finished to the next one. With two one-slot executors, two long tasks
+sorted first and short tasks after them, the second executor runs two or three short tasks while the first runs the
+first long task, and then takes the second long task instead of every short task before it. It runs three when the
+first executor's claim of the long task came after the second executor's first claim. Two one-slot executors that
 finish tasks of one length in turn keep their places, even when one of them sees the other's newest claim a moment
-late. With three or more executors, two of them can disagree on whether a third is held up and propose one task; the
-orchestrator refuses one of the two proposals, which costs that node a round trip.
+late. With three or more executors, or an executor with several slots, two of them can disagree on whether another is
+held up and propose one task; the orchestrator refuses one of the two proposals, which costs that node a round trip.
 
 Taking the head on every node would be faster only when proposals cost nothing. Every node would propose the same
 task at the same moment, and the orchestrator refuses all but one. Each refusal costs the refused node a round trip
@@ -606,7 +610,10 @@ the finished task's slot to the continuation in its slot journal. A build of ind
 the next ready build the same way; a build that waits for its provider's publication is made ready by that publication
 on the orchestrator and is proposed as usual. The orchestrator holds the answer to a result that carries a continuation
 for up to 150 milliseconds, until the second transaction is written. When the hold expires, or the task is not the
-node's to take, it refuses the continuation with `not-ready`, and the node proposes as usual. Interpretation sends no
+node's to take, it refuses the continuation with `not-ready`. It also refuses it when an ordinary proposal that
+reached it first needs the same task or capacity, or when a claim decided between the two transactions took the freed
+slot. Such a refusal reads `stale-epoch` when the second transaction prepared the task after the position the
+continuation was bound to. After any refusal the node proposes as usual. Interpretation sends no
 continuation: every task's inputs are pinned to an identity the node derives before it proposes.
 
 At debug level the node logs `continuation attached to the result`, `continuation takes over the finished task's slot`
@@ -617,9 +624,12 @@ with its Result`, and `continuation admitted at the package settlement transacti
 with its `reason`. A refused hand-over is a warning: `handed-over continuation was not admitted; the finished task keeps
 its slot until its finality`. A node that restarts with a hand-over in its slot journal warns `the node slot journal
 holds a lease hand-over left by an earlier process; its shared weight is counted once until both leases settle`. A node
-whose result is not answered, because the orchestrator stopped, settles it from the signed ledger once the acceptance is
-there, and logs `result settled by its signed acceptance in the ledger; the first node did not answer` and, for its
-continuation, `continuation settled from the signed ledger; the first node did not answer`. A node of an earlier dispat,
+whose result is not answered, because the orchestrator stopped, settles it from the signed ledger once the acceptance
+and the decision of its attempt that names it are there, and logs `result settled by its signed acceptance in the
+ledger; the first node did not answer` and, for its continuation, `continuation settled from the signed ledger; the
+first node did not answer`. Until then it submits the result again for as long as it reports it. Without an event
+that refuses its continuation, it settles the continuation as refused only where a ledger head shows that the claim
+can no longer be admitted. A node of an earlier dispat,
 the previous release candidate included, does not implement coordination protocol 5, so the run is refused with
 `E225` as described in [input identity in interpretation](#input-identity-in-interpretation). An earlier dispat started
 on a slot journal that holds a hand-over refuses it with `invalid node slot summary` and leaves the journal unchanged;

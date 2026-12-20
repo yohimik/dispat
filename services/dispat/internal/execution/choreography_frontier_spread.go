@@ -181,8 +181,8 @@ func (f *ChoreographyFrontier) shareCandidate(position int) frontierShareCandida
 
 // shareTakerSince is whether the feed shows another node counting for this
 // node's share, where since is the feed sequence of the claim this node held
-// before the task whose slot it fills: the node is not draining, and its
-// admitted claims not yet final leave the head's weight of its signed
+// before the task whose slot it fills: the node is not draining, and the
+// claims still charged on its capacity leave the head's weight of its signed
 // capacity or one of them came after since. A node the feed shows no
 // capacity for counts, as the first node counts it.
 func (f *ChoreographyFrontier) shareTakerSince(since uint64) frontierShareTaker {

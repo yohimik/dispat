@@ -593,9 +593,9 @@ type choreographyContinuationShareQuery struct {
 
 // shareTakerSinceLocked is whether another node counts for a share at the
 // tip, as a node's frontier reads it from the feed: the node is not
-// draining, and its admitted claims not yet final leave the head's weight of
-// its signed capacity or one of them was admitted after the claim numbered
-// since. A node with no signed membership counts.
+// draining, and the claims still charged on its capacity leave the head's
+// weight of its signed capacity or one of them was admitted after the claim
+// numbered since. A node with no signed membership counts.
 func (b *FirstNodeBroker) shareTakerSinceLocked(since uint64) frontierShareTaker {
 	return func(node string, headWeight int) bool {
 		if b.members[node].Name == choreographyBrokerAbsentState {
