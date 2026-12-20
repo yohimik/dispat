@@ -74,8 +74,7 @@ applies the [pool check](../marketplace/clients.md#the-pool-check) with `economi
 verdict, and exits `1` when the check refuses the pool. For a job not yet created it first measures the capacity the
 chain checks when the job is funded: bond held before the next block outside the client, and bond held now, neither
 counting bond being released, less what open bonded jobs reserve, for the job's 16 seat locks; it names `ShallowPool`
-when that capacity is exhausted. It warns when one wallet holds so much that the other wallets could not seat an
-appeal.
+when that capacity is exhausted.
 
 ## Bonded job steps
 

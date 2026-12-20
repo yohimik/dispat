@@ -76,7 +76,11 @@ holds for you, such as a returned appeal bond.
 
 An appeal costs eleven juror fees, sent from the wallet rather than taken from stake. Before claiming, the miner
 checks that its wallet holds one appeal bond for this job and for every bonded job it still holds stake in, and
-refuses the job otherwise. At 100 S an appeal bond is 55 S; at 10 S it is 5.5 S.
+refuses the job otherwise. At 100 S an appeal bond is 55 S; at 10 S it is 5.5 S. The refusal reads `a bonded miner
+keeps an appeal bond per open bonded job in its wallet, <amount> for <n> jobs with this one; it holds <balance>`.
+When the chain cannot be read for one of the jobs it holds, the miner refuses the new job with that read's error
+rather than count less than the whole reserve; a job the chain no longer knows is left out. Either refusal skips
+the offer with the warning `miner assignment skipped or interrupted`.
 
 The miner also runs the [pool check](./clients.md#the-pool-check) a client runs, with the client and itself as parties,
 at the job's creation block and the job's own seat lock. `economics.allowShallowJuryPool: true` lowers its 64
@@ -143,10 +147,12 @@ miner that cannot push still serves the job and logs a warning that the jury may
 ```yaml title="Miner dispat.yaml"
 miner:
   sourceMirror: https://example.org/miner/sources.git
-``` When the first round of a challenge convicts the paid digest
-you committed, it appeals before the appeal window closes, one day after the first round's reveals, bonding the eleven
-fees from your wallet. It does not appeal the ruling of an escalation. Without an appeal by the honest side, a cartel with a third of the claimed
-tickets can make a false challenge pay; see [Risks and assumptions](./risks.md).
+```
+
+When the first round of a challenge convicts the paid digest you committed, the duty loop appeals before the appeal
+window closes, one day after the first round's reveals, bonding the eleven fees from your wallet. It does not appeal
+the ruling of an escalation. Without an appeal by the honest side, a cartel with a third of the claimed tickets can
+make a false challenge pay; see [Risks and assumptions](./risks.md).
 
 The appeal bond comes back first from the pot when the appeal changes the verdict or cannot be seated. An appeal that
 confirms the conviction pays its jurors from the bond.
@@ -168,6 +174,21 @@ When nobody revealed, or the revealed digests differ, a committed miner timed ou
 burned, and only when every slot of the job committed.
 
 A network failure that keeps you from revealing in time costs the same as staying silent on purpose.
+
+## When the duty loop cannot read the chain
+
+The duty loop makes a pass every 30 seconds. When a read from the chain fails, it logs a warning with the job and the
+error, leaves that job until the next pass and goes on with the others:
+
+| Warning | What the pass did not do |
+| --- | --- |
+| `job of a journaled commitment not read` | Look at a job you committed to and did not disclose, to challenge a silenced job's differing digest |
+| `challenge window of a silenced job not read` | Challenge a silenced job's differing digest, because the end of its window is unknown |
+| `case of a disputed bonded job this miner was paid for not read` | Appeal a first-round conviction of the digest you committed |
+
+The next pass tries again. A warning that repeats for a job means the chain endpoint does not answer for it: fix the
+endpoint before the challenge window or the one-day appeal window closes, or take the step by hand with
+`dispat miner case challenge <jobId> <digest>` or `dispat miner case appeal <jobId>`.
 
 ## Inspect and step a job by hand
 
