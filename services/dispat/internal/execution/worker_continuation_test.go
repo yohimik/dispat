@@ -58,7 +58,8 @@ func newContinuationFixture(t *testing.T) *continuationFixture {
 	binding := base.run.binding
 	var tasks []ChoreographyTaskSpec
 	for _, name := range []string{continuationTestLibrary, continuationTestApp, "api:build", "cli:build"} {
-		spec := ChoreographyTaskSpec{Task: name, Kind: KindBuild,
+		packageName, _, _ := strings.Cut(name, ":")
+		spec := ChoreographyTaskSpec{Task: name, Package: packageName, Kind: KindBuild,
 			Branch: FormatChoreographyTaskBranch(binding.Run, name), ReservationOID: strings.Repeat("a", 40),
 			Weight: 1, TemplateDigest: strings.Repeat("b", 64), EligibleNodes: []string{base.worker.Node},
 			Placement: PlacementWorker, Budget: ChoreographyBudgetBuild}
@@ -69,6 +70,14 @@ func newContinuationFixture(t *testing.T) *continuationFixture {
 	}
 	frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: binding, Node: base.worker.Node, Tasks: tasks})
 	require.NoError(t, err)
+	var policies []ChoreographyPackagePolicy
+	for _, spec := range tasks {
+		policies = append(policies, ChoreographyPackagePolicy{Package: spec.Package, Mode: KindRun,
+			OnError: packagePolicyContinueOnError})
+	}
+	outcomes, err := NewChoreographyPackageOutcomeEvaluator(policies)
+	require.NoError(t, err)
+	require.NoError(t, frontier.AttachOutcomePolicy(outcomes))
 	frontier.graphRootOID, frontier.initialized, frontier.started = base.run.rootOID, true, true
 	frontier.cursor = base.run.frontier.cursor
 	frontier.tasks[continuationTestLibrary].state = frontierBusy
@@ -146,6 +155,52 @@ func TestContinuationTakesTheNodesShareWhenTheSettlementReadiesNoTask(t *testing
 	offer := fixture.offer(t, "api:build")
 	require.NotNil(t, offer)
 	require.Equal(t, "cli:build", offer.proposal.Task, "the finished task is no candidate and lib:build is claimed")
+}
+
+// TestContinuationIsAttachedOnlyWhereItsSettlementCanCarryIt: the package
+// settlement transaction is the only place a continuation is admitted. A
+// task with no package, or whose package the first node settles itself, has
+// none; and where a child no continuation can name may be the one task the
+// settlement makes ready (a release build's publication, whose other
+// predecessor this node's feed does not show ended yet), the first node
+// would refuse any other task, so nothing is sent. The same child once
+// terminal, or a child a continuation can name, keeps the continuation.
+func TestContinuationIsAttachedOnlyWhereItsSettlementCanCarryIt(t *testing.T) {
+	for _, scenario := range []string{"no package", "package settled by the first node",
+		"executor-owned child that may be readied", "child not eligible here", "executor-owned child ended"} {
+		t.Run(scenario, func(t *testing.T) {
+			fixture := newContinuationFixture(t)
+			finished := fixture.run.frontier.tasks[continuationTestLibrary]
+			child := fixture.run.frontier.tasks[continuationTestApp]
+			// The child waits on a second predecessor the node's feed has
+			// not seen end, so the node alone cannot tell whether the
+			// settlement readies it.
+			child.remaining++
+			isAttached := false
+			switch scenario {
+			case "no package":
+				finished.spec.Package = frontierNoPackage
+			case "package settled by the first node":
+				finished.spec.ExecutorOwned = true
+			case "executor-owned child that may be readied":
+				child.spec.ExecutorOwned = true
+			case "child not eligible here":
+				child.spec.EligibleNodes = []string{"another-node"}
+			case "executor-owned child ended":
+				child.spec.ExecutorOwned = true
+				child.state = frontierTerminal
+				isAttached = true
+			}
+			offer := fixture.offer(t, continuationTestLibrary)
+			if !isAttached {
+				require.Nil(t, offer)
+				fixture.requireHeld(t, 0)
+				return
+			}
+			require.NotNil(t, offer)
+			require.NotEqual(t, continuationTestApp, offer.proposal.Task, "the node's share")
+		})
+	}
 }
 
 func TestContinuationIsNotAttachedWhileAnOrdinaryProposalIsPending(t *testing.T) {

@@ -39,7 +39,8 @@ const (
 // pending, not parked).
 func (f *ChoreographyFrontier) ContinuationTarget(finished string, isProposable func(string) bool) (string, bool, bool) {
 	task := f.tasks[finished]
-	if task == nil || f.failed || f.stopped || f.sealed || f.draining || !f.initialized || !f.started {
+	if task == nil || f.failed || f.stopped || f.sealed || f.draining || !f.initialized || !f.started ||
+		!f.isSettlementOpenToContinuation(task) {
 		return frontierContinuationNoTask, frontierContinuationShare, frontierContinuationMissing
 	}
 	var readied []string
@@ -63,6 +64,40 @@ func (f *ChoreographyFrontier) ContinuationTarget(finished string, isProposable 
 		return frontierContinuationNoTask, frontierContinuationShare, frontierContinuationMissing
 	}
 	return pick, frontierContinuationShare, frontierContinuationFound
+}
+
+// isSettlementOpenToContinuation answers whether the finished task's package
+// settlement transaction, the only place a continuation is admitted, can
+// carry one. That transaction follows only the terminal of a task of a
+// package the first node does not settle with the terminal itself. Where it
+// makes exactly one task ready, the continuation may name only that task,
+// so a child that no continuation of this node can name may be that one
+// task: this node's feed may not show yet that the child's other
+// predecessors ended, as for a release's publication that waits for the
+// previous one. Such a child keeps the continuation unsent.
+func (f *ChoreographyFrontier) isSettlementOpenToContinuation(task *choreographyFrontierTask) bool {
+	if f.graphRootOID == frontierNoGraphRootOID || task.spec.Package == frontierNoPackage ||
+		task.spec.ExecutorOwned {
+		return false
+	}
+	return !slices.ContainsFunc(task.children, func(name string) bool {
+		child := f.tasks[name]
+		return child != nil && child.state != frontierTerminal && !f.isContinuationNameable(child.spec)
+	})
+}
+
+// isContinuationNameable answers whether a continuation of this node may
+// name a task of this kind at all, whatever its state.
+func (f *ChoreographyFrontier) isContinuationNameable(spec ChoreographyTaskSpec) bool {
+	return !spec.Virtual && !spec.ExecutorOwned && f.isEligible(spec) && f.isContinuationTargetable(spec)
+}
+
+// IsTaskPackageSettled answers whether the feed shows the task's package
+// settled: by its terminal, or by the package settlement transaction that
+// followed it. No later transaction can then carry its continuation.
+func (f *ChoreographyFrontier) IsTaskPackageSettled(name string) bool {
+	task := f.tasks[name]
+	return task != nil && task.state == frontierTerminal && task.packageSettled
 }
 
 // continuationShare is the node's share of the tasks that are ready now or
@@ -98,8 +133,7 @@ func (f *ChoreographyFrontier) continuationShare(readied []string, isProposable 
 
 func (f *ChoreographyFrontier) isContinuationCandidate(name string, isProposable func(string) bool) bool {
 	task := f.tasks[name]
-	return task != nil && task.state == frontierReady && !task.spec.Virtual && !task.spec.ExecutorOwned &&
-		f.isEligible(task.spec) && isProposable(name) && f.isContinuationTargetable(task.spec)
+	return task != nil && task.state == frontierReady && isProposable(name) && f.isContinuationNameable(task.spec)
 }
 
 // isContinuationTargetable excludes the tasks whose input identity the node
