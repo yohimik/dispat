@@ -8,6 +8,7 @@ package integration
 // being refused while its preparation event is signed.
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -28,6 +29,10 @@ const (
 	// executionPreparedAheadReleaseCount is the independent packages the
 	// release case publishes.
 	executionPreparedAheadReleaseCount = 3
+	// executionPreparedAheadOneSlot and executionPreparedAheadTwoSlots are
+	// the worker's slots in the release cases.
+	executionPreparedAheadOneSlot      = 1
+	executionPreparedAheadTwoSlots     = 2
 	executionPreparedAheadFailScript   = `[ "$DISPAT_PACKAGE" != core ]`
 	executionPreparedAheadMessage      = "a ready task's inputs were prepared before its first proposal"
 	executionPreparationStartedMessage = "the first node prepares ready tasks ahead once no native writer can " +
@@ -155,6 +160,23 @@ func TestExecutionPreparedAheadClaimsEachTaskWithOneProposal(t *testing.T) {
 func executionPreparedAheadRelease(t *testing.T, adjust func(*models.File)) (harness.RunResult, harness.RunResult,
 	map[string]int) {
 	t.Helper()
+	return executionPreparedAheadReleaseOn(t, executionPreparedAheadReleaseRun{adjust: adjust,
+		slots: executionPreparedAheadOneSlot})
+}
+
+// executionPreparedAheadReleaseRun is how a prepared-ahead release runs:
+// the configuration change and the worker's slots.
+type executionPreparedAheadReleaseRun struct {
+	adjust func(*models.File)
+	slots  int
+}
+
+// executionPreparedAheadReleaseOn runs the prepared-ahead release as run
+// says.
+func executionPreparedAheadReleaseOn(t *testing.T, run executionPreparedAheadReleaseRun) (harness.RunResult,
+	harness.RunResult, map[string]int) {
+	t.Helper()
+	adjust := run.adjust
 	names := packageNames(executionPreparedAheadReleaseCount, "lib")
 	repo := harness.New(t)
 	mailbox := executionMailbox(t)
@@ -173,7 +195,7 @@ func executionPreparedAheadRelease(t *testing.T, adjust func(*models.File)) (har
 	repo.Commit("chore: configure the prepared-ahead release")
 	rig := newExecutionRigOver(t, repo, mailbox)
 	node := executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
-		settings.Concurrency = models.Int(1)
+		settings.Concurrency = models.Int(run.slots)
 	})
 	node.LogLevel = "debug"
 	worker := rig.startWorker(node, 0)
@@ -199,10 +221,37 @@ func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
 	res, reply, counts := executionPreparedAheadRelease(t, nil)
 	require.Equal(t, executionPreparedAheadReleaseCount,
 		strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage), "every build is prepared ahead")
-	require.Equal(t, executionPreparedAheadReleaseCount,
-		strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage),
-		"the worker proposes each build once: %+v", counts)
+	var proposals executionPreparedAheadProposals
+	proposals.add(reply)
+	require.Equal(t, executionPreparedAheadReleaseCount, proposals.total(),
+		"the worker claims each build with one proposal: %+v %+v", proposals, counts)
 	require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
+}
+
+// TestExecutionReleaseBuildCarriesTheNextBuild: in a compilation release of
+// independent packages, a build's package settlement makes ready only its
+// package's next stage, which the first node runs; that stage does not
+// count as the one task made ready, so the worker's continuation of the
+// finished build names its share, the next ready build, and the first node
+// admits it in the settlement transaction. On a one-slot and on a two-slot
+// worker at least one build is claimed by a continuation, each build with
+// one proposal, none refused, and every package is released.
+func TestExecutionReleaseBuildCarriesTheNextBuild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the durable distributed node-slot backend is unavailable on Windows")
+	}
+	for _, slots := range []int{executionPreparedAheadOneSlot, executionPreparedAheadTwoSlots} {
+		t.Run(fmt.Sprintf("%d slots", slots), func(t *testing.T) {
+			_, reply, counts := executionPreparedAheadReleaseOn(t, executionPreparedAheadReleaseRun{slots: slots})
+			var proposals executionPreparedAheadProposals
+			proposals.add(reply)
+			t.Logf("%+v proposals, ledger %+v", proposals, counts)
+			require.Equal(t, executionPreparedAheadReleaseCount, proposals.total(),
+				"each build is claimed with one proposal")
+			require.NotZero(t, proposals.continuations, "a finished build carries the next one")
+			require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
+		})
+	}
 }
 
 // executionPreparedAheadHeldBuilds is how many tasks the first node's start
@@ -245,13 +294,15 @@ func TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths(t *testing.T) {
 				cfg.Commit = &models.CommitConfig{Include: []string{tc.include}}
 			})
 			prepared := strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage)
-			proposals := strings.Count(reply.Stdout+reply.Stderr, pinnedClaimProposedMessage)
+			var proposals executionPreparedAheadProposals
+			proposals.add(reply)
 			held := executionPreparedAheadHeldBuilds(t, res)
-			t.Logf("held %d, prepared ahead %d, proposals %d, ledger %+v", held, prepared, proposals, counts)
+			t.Logf("held %d, prepared ahead %d, proposals %+v, ledger %+v", held, prepared, proposals, counts)
 			if !tc.isHeld {
 				require.Zero(t, held, "no build is held back")
 				require.Equal(t, executionPreparedAheadReleaseCount, prepared, "every build is prepared ahead")
-				require.Equal(t, executionPreparedAheadReleaseCount, proposals, "the worker proposes each build once")
+				require.Equal(t, executionPreparedAheadReleaseCount, proposals.total(),
+					"the worker claims each build with one proposal: %+v", proposals)
 				return
 			}
 			require.NotZero(t, held, "builds are held back by the other packages' steps")

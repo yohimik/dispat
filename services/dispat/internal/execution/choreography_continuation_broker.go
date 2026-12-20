@@ -413,13 +413,15 @@ func (b *FirstNodeBroker) judgeContinuationInputsLocked(c ChoreographyClaimPropo
 	return choreographyContinuationNoReason
 }
 
-// settlementReadiedLocked names the tasks the finished task's settlement
-// makes ready: the children whose last held edge it releases.
+// settlementReadiedLocked names the tasks a node can claim that the finished
+// task's settlement makes ready: the children whose last held edge it
+// releases, less executor-owned and virtual tasks.
 func (b *FirstNodeBroker) settlementReadiedLocked(finished *indexedChoreographyTask) []string {
 	var readied []string
 	for _, name := range finished.children {
 		if child := b.tasks[name]; child != nil && !child.terminal &&
-			child.remaining == choreographySettlementReadiedEdgeCount {
+			child.remaining == choreographySettlementReadiedEdgeCount &&
+			!child.spec.Virtual && !child.spec.ExecutorOwned {
 			readied = append(readied, name)
 		}
 	}
@@ -427,19 +429,24 @@ func (b *FirstNodeBroker) settlementReadiedLocked(finished *indexedChoreographyT
 	return readied
 }
 
-// isContinuationTaskSharedLocked is the share rule of §28.3: where the
-// settlement makes exactly one task ready, the continuation may name only
-// that task; otherwise only the task the first node's share of the ready
-// tasks assigns to the node. That share is chooseFrontierShare over the
-// ready tasks the node may run, the tasks already prepared (in T2 or before)
-// first as a node's own pick takes them, with no put-backs counted: the
-// first node cannot know a node's local put-backs, so its share may differ
-// from the node's own pick, and the continuation is then refused and the
-// node proposes as usual.
+// isContinuationTaskSharedLocked is the share rule of §28.3: the
+// continuation may name the task a node can claim that the settlement makes
+// ready, where it makes exactly one, or the task the first node's share of
+// the ready tasks assigns to the node. Executor-owned and virtual tasks are
+// not counted, so a release build's settlement, which readies its package's
+// next stage on the first node, still lets the build's node carry on. The
+// share is accepted in either case: a node whose feed does not show yet
+// that the readied task's other predecessors ended names its share, which
+// is its own as for any ordinary pick and never an idle node's. That share
+// is chooseFrontierShare over the ready tasks the node may run, the tasks
+// already prepared (in T2 or before) first as a node's own pick takes them,
+// with no put-backs counted: the first node cannot know a node's local
+// put-backs, so its share may differ from the node's own pick, and the
+// continuation is then refused and the node proposes as usual.
 func (b *FirstNodeBroker) isContinuationTaskSharedLocked(c ChoreographyClaimProposal, readied []string,
 	preparations []ChoreographyFrameReadyRequest) bool {
-	if len(readied) == choreographyContinuationSingleTask {
-		return c.Task == readied[0]
+	if len(readied) == choreographyContinuationSingleTask && c.Task == readied[0] {
+		return true
 	}
 	isPrepared := func(name string) bool {
 		return b.tasks[name].frameReady || slices.ContainsFunc(preparations, func(request ChoreographyFrameReadyRequest) bool {

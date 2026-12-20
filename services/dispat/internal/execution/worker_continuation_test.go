@@ -158,38 +158,39 @@ func TestContinuationTakesTheNodesShareWhenTheSettlementReadiesNoTask(t *testing
 }
 
 // TestContinuationIsAttachedOnlyWhereItsSettlementCanCarryIt: the package
-// settlement transaction is the only place a continuation is admitted. A
-// task with no package, or whose package the first node settles itself, has
-// none; and where a child no continuation can name may be the one task the
-// settlement makes ready (a release build's publication, whose other
-// predecessor this node's feed does not show ended yet), the first node
-// would refuse any other task, so nothing is sent. The same child once
-// terminal, or a child a continuation can name, keeps the continuation.
+// settlement transaction is the only place a continuation is admitted, and
+// a task with no package, or whose package the first node settles itself,
+// has none. Only tasks a node can claim count as made ready: where the
+// settlement readies a release's next stage, which the first node runs, or
+// a task this node may not run, or where this node's feed does not show the
+// readied task's other predecessor ended, the node names its share, which
+// the first node admits as well.
 func TestContinuationIsAttachedOnlyWhereItsSettlementCanCarryIt(t *testing.T) {
 	for _, scenario := range []string{"no package", "package settled by the first node",
-		"executor-owned child that may be readied", "child not eligible here", "executor-owned child ended"} {
+		"executor-owned child readied", "child not eligible here", "child behind another predecessor",
+		"claimable child beside an executor-owned one"} {
 		t.Run(scenario, func(t *testing.T) {
 			fixture := newContinuationFixture(t)
 			finished := fixture.run.frontier.tasks[continuationTestLibrary]
 			child := fixture.run.frontier.tasks[continuationTestApp]
-			// The child waits on a second predecessor the node's feed has
-			// not seen end, so the node alone cannot tell whether the
-			// settlement readies it.
-			child.remaining++
-			isAttached := false
+			isAttached := true
 			switch scenario {
 			case "no package":
 				finished.spec.Package = frontierNoPackage
+				isAttached = false
 			case "package settled by the first node":
 				finished.spec.ExecutorOwned = true
-			case "executor-owned child that may be readied":
+				isAttached = false
+			case "executor-owned child readied":
 				child.spec.ExecutorOwned = true
 			case "child not eligible here":
 				child.spec.EligibleNodes = []string{"another-node"}
-			case "executor-owned child ended":
-				child.spec.ExecutorOwned = true
-				child.state = frontierTerminal
-				isAttached = true
+			case "child behind another predecessor":
+				child.remaining++
+			case "claimable child beside an executor-owned one":
+				stage := fixture.run.frontier.tasks["cli:build"]
+				stage.spec.ExecutorOwned, stage.remaining = true, 1
+				finished.children = append(finished.children, "cli:build")
 			}
 			offer := fixture.offer(t, continuationTestLibrary)
 			if !isAttached {
@@ -198,16 +199,44 @@ func TestContinuationIsAttachedOnlyWhereItsSettlementCanCarryIt(t *testing.T) {
 				return
 			}
 			require.NotNil(t, offer)
+			fixture.requireHeld(t, 1)
+			if scenario == "claimable child beside an executor-owned one" {
+				require.Equal(t, continuationTestApp, offer.proposal.Task, "the one claimable task made ready")
+				return
+			}
 			require.NotEqual(t, continuationTestApp, offer.proposal.Task, "the node's share")
 		})
 	}
 }
 
-func TestContinuationIsNotAttachedWhileAnOrdinaryProposalIsPending(t *testing.T) {
+// TestContinuationShareNeedsItsPreparationByTheSettlement: the node's share
+// needs a prepared input and is neither prepared nor made ready by the
+// settlement, which would prepare it, as a build held back by a native
+// writer of what it reads: the first node would refuse it, so the node
+// sends no continuation; once it is prepared, the share is sent.
+func TestContinuationShareNeedsItsPreparationByTheSettlement(t *testing.T) {
+	fixture := newContinuationFixture(t)
+	share := fixture.run.frontier.tasks["cli:build"]
+	share.spec.NeedsPreparedInput = true
+	require.Nil(t, fixture.offer(t, "api:build"))
+	fixture.requireHeld(t, 0)
+	share.preparedInputOID = continuationTestOutputOID
+	offer := fixture.offer(t, "api:build")
+	require.NotNil(t, offer)
+	require.Equal(t, "cli:build", offer.proposal.Task)
+}
+
+// TestContinuationNamesItsShareWhileTheReadiedTaskHasAProposalPending: the
+// task the settlement readies already has an ordinary proposal of this node,
+// so the continuation never names it again; it names the node's share,
+// which the first node admits as well.
+func TestContinuationNamesItsShareWhileTheReadiedTaskHasAProposalPending(t *testing.T) {
 	fixture := newContinuationFixture(t)
 	fixture.run.pending[continuationTestApp] = &workerCompiledClaim{}
-	require.Nil(t, fixture.offer(t, continuationTestLibrary))
-	fixture.requireHeld(t, 0)
+	offer := fixture.offer(t, continuationTestLibrary)
+	require.NotNil(t, offer)
+	require.NotEqual(t, continuationTestApp, offer.proposal.Task)
+	fixture.requireHeld(t, 1)
 }
 
 func TestContinuationIsNotAttachedWhileTheNodeDrainsOrStops(t *testing.T) {
@@ -234,14 +263,20 @@ func TestContinuationIsNotAttachedWithoutAFreeSlot(t *testing.T) {
 	require.Equal(t, frontierReady, fixture.run.frontier.tasks[continuationTestApp].state)
 }
 
+// TestContinuationSkipsATargetWithAVirtualPredecessorOrPinnedInputs: a
+// readied task whose input identity the node cannot verify from its feed is
+// never named; the node names its share instead. An interpretation run pins
+// every input identity and sends no continuation at all.
 func TestContinuationSkipsATargetWithAVirtualPredecessorOrPinnedInputs(t *testing.T) {
 	fixture := newContinuationFixture(t)
 	fixture.run.frontier.tasks[continuationTestLibrary].spec.Virtual = true
-	require.Nil(t, fixture.offer(t, continuationTestLibrary))
+	offer := fixture.offer(t, continuationTestLibrary)
+	require.NotNil(t, offer)
+	require.NotEqual(t, continuationTestApp, offer.proposal.Task)
 	fixture.run.frontier.tasks[continuationTestLibrary].spec.Virtual = false
 	fixture.run.interpreted = &InterpretedRun{}
-	require.Nil(t, fixture.offer(t, continuationTestLibrary))
-	fixture.requireHeld(t, 0)
+	require.Nil(t, fixture.offer(t, "api:build"))
+	fixture.requireHeld(t, 1)
 }
 
 // A refused continuation gives back its lease intent and slot, is never sent

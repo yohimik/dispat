@@ -353,6 +353,58 @@ func TestContinuationShareRule(t *testing.T) {
 	assert.NotEqual(t, shared["node-b"], shared["node-c"], "an idle node's share is never taken")
 }
 
+// TestContinuationShareRuleCountsOnlyClaimableTasks: a release build's
+// settlement readies its package's next stage, which the first node runs,
+// and may ready a virtual task: neither counts as the one task made ready,
+// so the node's share is admitted. Where one claimable task is made ready,
+// the node may name it or its share, which a node whose feed lags names;
+// any other task is refused, and no node takes another node's share.
+func TestContinuationShareRuleCountsOnlyClaimableTasks(t *testing.T) {
+	executors := []string{"node-b", "node-c"}
+	spec := func(name string) ChoreographyTaskSpec {
+		return ChoreographyTaskSpec{Task: name, Weight: 1, EligibleNodes: executors}
+	}
+	stage := spec("lib:publish")
+	stage.ExecutorOwned, stage.EligibleNodes = true, nil
+	gate := spec("gate:run")
+	gate.Virtual = true
+	broker := &FirstNodeBroker{members: map[string]ChoreographyRuntimeNode{
+		"node-b": {Name: "node-b", Capacity: 1}, "node-c": {Name: "node-c", Capacity: 1}},
+		tasks: map[string]*indexedChoreographyTask{
+			"lib:publish": {spec: stage, remaining: 1}, "gate:run": {spec: gate, remaining: 1},
+			"x": {spec: spec("x"), remaining: 1}, "y": {spec: spec("y")}, "z": {spec: spec("z")}}}
+	finished := &indexedChoreographyTask{children: []string{"lib:publish", "gate:run"}}
+	require.Empty(t, broker.settlementReadiedLocked(finished), "executor-owned and virtual tasks do not count")
+	finished.children = append(finished.children, "x")
+	readied := broker.settlementReadiedLocked(finished)
+	require.Equal(t, []string{"x"}, readied)
+	proposal := func(node, task string) ChoreographyClaimProposal {
+		return ChoreographyClaimProposal{Node: node, Task: task}
+	}
+	shared := map[string]string{}
+	carriedShare := false
+	for _, node := range executors {
+		var accepted []string
+		for _, task := range []string{"x", "y", "z"} {
+			if broker.isContinuationTaskSharedLocked(proposal(node, task), readied, nil) {
+				accepted = append(accepted, task)
+			}
+		}
+		assert.Contains(t, accepted, "x", "the one claimable task made ready")
+		assert.LessOrEqual(t, len(accepted), 2, "that task or the node's share: %v", accepted)
+		carriedShare = carriedShare || len(accepted) == 2
+		for _, task := range []string{"y", "z"} {
+			if broker.isContinuationTaskSharedLocked(proposal(node, task), nil, nil) {
+				assert.Empty(t, shared[node], "with nothing claimable made ready, one share per node")
+				shared[node] = task
+			}
+		}
+	}
+	assert.True(t, carriedShare, "a node whose share is not the readied task may name its share")
+	require.Len(t, shared, 2)
+	assert.NotEqual(t, shared["node-b"], shared["node-c"], "an idle node's share is never taken")
+}
+
 // TestContinuationIsAnsweredOnlyOnceItsTransactionIsDurable: while T2's
 // push has an unknown outcome the continuation is answered unsettled, never
 // granted or refused; the retry pushes the same transaction, and the same

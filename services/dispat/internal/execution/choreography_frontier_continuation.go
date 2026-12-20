@@ -9,11 +9,13 @@ import (
 )
 
 // Continuation targets (SPEC §28.3). A node that finishes a task may name one
-// more task of the run with its Result. The first node admits it only where
-// the task is the one the Result's package settlement makes ready, when it
-// makes exactly one, or otherwise the task its share (chooseFrontierShare,
-// with no put-backs counted) assigns to the node. The node picks with its
-// own put-back counts, so the two picks can differ; the first node then
+// more task of the run with its Result. The first node admits the task a node
+// can claim that the Result's package settlement makes ready, when it makes
+// exactly one such task, or the task its share (chooseFrontierShare, with no
+// put-backs counted) assigns to the node. The node names the first where its
+// feed shows it and it may run it, and otherwise its share, so a feed that
+// lags behind the first node's costs nothing. The node picks its share with
+// its own put-back counts, so the two picks can differ; the first node then
 // refuses and the node proposes as usual, one refusal per finished task.
 const (
 	frontierContinuationReadiedEdgeCount = 1
@@ -43,53 +45,54 @@ func (f *ChoreographyFrontier) ContinuationTarget(finished string, isProposable 
 		!f.isSettlementOpenToContinuation(task) {
 		return frontierContinuationNoTask, frontierContinuationShare, frontierContinuationMissing
 	}
-	var readied []string
-	for _, name := range task.children {
-		child := f.tasks[name]
-		if child != nil && child.state != frontierTerminal && child.remaining == frontierContinuationReadiedEdgeCount {
-			readied = append(readied, name)
-		}
-	}
-	slices.Sort(readied)
-	if len(readied) == frontierContinuationSingleTask {
-		if !f.isContinuationCandidate(readied[0], isProposable) {
-			return frontierContinuationNoTask, frontierContinuationReadiedAlone, frontierContinuationMissing
-		}
+	readied := f.claimableReadied(task)
+	if len(readied) == frontierContinuationSingleTask && f.isContinuationCandidate(readied[0], isProposable) {
 		return readied[0], frontierContinuationReadiedAlone, frontierContinuationFound
 	}
 	pick, found := f.continuationShare(readied, func(name string) bool {
 		return name != finished && isProposable(name)
 	})
-	if !found || !f.isContinuationTargetable(f.tasks[pick].spec) {
+	if !found || !f.isContinuationTargetable(f.tasks[pick].spec) || !f.isPreparedByItsSettlement(pick, readied) {
 		return frontierContinuationNoTask, frontierContinuationShare, frontierContinuationMissing
 	}
 	return pick, frontierContinuationShare, frontierContinuationFound
 }
 
-// isSettlementOpenToContinuation answers whether the finished task's package
-// settlement transaction, the only place a continuation is admitted, can
-// carry one. That transaction follows only the terminal of a task of a
-// package the first node does not settle with the terminal itself. Where it
-// makes exactly one task ready, the continuation may name only that task,
-// so a child that no continuation of this node can name may be that one
-// task: this node's feed may not show yet that the child's other
-// predecessors ended, as for a release's publication that waits for the
-// previous one. Such a child keeps the continuation unsent.
-func (f *ChoreographyFrontier) isSettlementOpenToContinuation(task *choreographyFrontierTask) bool {
-	if f.graphRootOID == frontierNoGraphRootOID || task.spec.Package == frontierNoPackage ||
-		task.spec.ExecutorOwned {
-		return false
-	}
-	return !slices.ContainsFunc(task.children, func(name string) bool {
-		child := f.tasks[name]
-		return child != nil && child.state != frontierTerminal && !f.isContinuationNameable(child.spec)
-	})
+// isPreparedByItsSettlement answers whether a share task that needs a
+// prepared input has one by the settlement transaction: prepared already,
+// or made ready by that transaction, which prepares it. A task held back
+// from preparation, as by a native writer of what it reads, is refused as a
+// continuation, so the node does not send one.
+func (f *ChoreographyFrontier) isPreparedByItsSettlement(name string, readied []string) bool {
+	task := f.tasks[name]
+	return !task.spec.NeedsPreparedInput || task.preparedInputOID != frontierAbsentPreparedInputOID ||
+		slices.Contains(readied, name)
 }
 
-// isContinuationNameable answers whether a continuation of this node may
-// name a task of this kind at all, whatever its state.
-func (f *ChoreographyFrontier) isContinuationNameable(spec ChoreographyTaskSpec) bool {
-	return !spec.Virtual && !spec.ExecutorOwned && f.isEligible(spec) && f.isContinuationTargetable(spec)
+// isSettlementOpenToContinuation answers whether the finished task's package
+// settlement transaction, the only place a continuation is admitted, can
+// follow its terminal: only for a task of a package the first node does not
+// settle with the terminal itself.
+func (f *ChoreographyFrontier) isSettlementOpenToContinuation(task *choreographyFrontierTask) bool {
+	return f.graphRootOID != frontierNoGraphRootOID && task.spec.Package != frontierNoPackage &&
+		!task.spec.ExecutorOwned
+}
+
+// claimableReadied names the children whose last held edge the finished
+// task's settlement releases and that a node can claim: the first node
+// counts only those for the "exactly one task made ready" rule, so an
+// executor-owned stage or a virtual task never decides the continuation.
+func (f *ChoreographyFrontier) claimableReadied(task *choreographyFrontierTask) []string {
+	var readied []string
+	for _, name := range task.children {
+		child := f.tasks[name]
+		if child != nil && child.state != frontierTerminal && child.remaining == frontierContinuationReadiedEdgeCount &&
+			!child.spec.Virtual && !child.spec.ExecutorOwned {
+			readied = append(readied, name)
+		}
+	}
+	slices.Sort(readied)
+	return readied
 }
 
 // IsTaskPackageSettled answers whether the feed shows the task's package
@@ -133,7 +136,8 @@ func (f *ChoreographyFrontier) continuationShare(readied []string, isProposable 
 
 func (f *ChoreographyFrontier) isContinuationCandidate(name string, isProposable func(string) bool) bool {
 	task := f.tasks[name]
-	return task != nil && task.state == frontierReady && isProposable(name) && f.isContinuationNameable(task.spec)
+	return task != nil && task.state == frontierReady && !task.spec.Virtual && !task.spec.ExecutorOwned &&
+		f.isEligible(task.spec) && isProposable(name) && f.isContinuationTargetable(task.spec)
 }
 
 // isContinuationTargetable excludes the tasks whose input identity the node
