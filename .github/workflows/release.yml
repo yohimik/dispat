@@ -626,6 +626,10 @@ jobs:
           DISPAT_DOCS_BUILDER: ${{ steps.docs-builder.outputs.name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # dispat's treasury wallet, stamped into the release binaries by
+          # the dispat package's build (scripts/treasury-ldflags.sh). An
+          # absent secret is an empty value, which builds without one.
+          DISPAT_TREASURY: ${{ secrets.DISPAT_TREASURY }}
           # The docker space's login stage authenticates the image pushes.
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
