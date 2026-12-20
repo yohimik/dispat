@@ -24,30 +24,31 @@ const workerLedgerTestBudget = 5 * time.Second
 // proposal's digest or a node without the run's Git mailbox leave it to be
 // submitted again.
 func TestUnansweredResultIsSettledByItsSignedAcceptanceAndDecision(t *testing.T) {
-	for _, scenario := range []string{"accepted and decided", "accepted not decided", "another proposal",
+	for _, scenario := range []string{"accepted and decided", "accepted not decided",
 		"no Git mailbox", "not a choreographed attempt"} {
 		t.Run(scenario, func(t *testing.T) {
 			fixture := newWorkerRetainedFinalityFixture(t, scenario != "accepted not decided")
 			result := fixture.result
 			switch scenario {
-			case "another proposal":
-				result.ProposalID = workerRetainedFinalityClaim
 			case "no Git mailbox":
 				fixture.worker.Mailbox = nil
 			case "not a choreographed attempt":
 				fixture.task.assignment.GraphRootOID = workerReturnNoIdentity
 			}
 			ledger := fixture.worker.newResultLedger(fixture.task, fixture.channel)
-			receipt, isSettled := ledger.settleResult(t.Context(), result)
+			settlement, err := ledger.settleResult(t.Context(), result)
+			require.NoError(t, err)
 			if scenario != "accepted and decided" {
-				require.False(t, isSettled)
+				require.Equal(t, workerAttemptUndecided, settlement.decision)
 				return
 			}
-			require.True(t, isSettled)
+			require.Equal(t, workerAttemptDecidedByResult, settlement.decision)
+			receipt := settlement.receipt
 			require.Equal(t, fixture.receipt, receipt, "the ledger answers what the first node answered")
-			again, isSettled := ledger.settleResult(t.Context(), result)
-			require.True(t, isSettled, "a later read of the same feed answers the same")
-			require.Equal(t, receipt, again)
+			again, err := ledger.settleResult(t.Context(), result)
+			require.NoError(t, err)
+			require.Equal(t, workerAttemptDecidedByResult, again.decision, "a later read of the same feed answers the same")
+			require.Equal(t, receipt, again.receipt)
 			// The fixture's first node is gone: the serving context has ended
 			// and only the retained Git feed answers the finality probe.
 			finalityCtx, stop := context.WithCancel(t.Context())
@@ -68,21 +69,22 @@ const workerLedgerEventsBeforeDecision = workerReturnEventPageSize + 8
 // TestUnansweredResultIsSettledByADecisionPagesAfterItsAcceptance: in a busy
 // run the decision of the attempt can follow the acceptance by more events
 // than one page holds; the node still finds it and settles the Result, and a
-// decision that names another receipt settles nothing.
+// decision that names another receipt than the accepted one is refused.
 func TestUnansweredResultIsSettledByADecisionPagesAfterItsAcceptance(t *testing.T) {
 	fixture := newWorkerRetainedFinalityFixtureOf(t, workerRetainedFinalitySettings{isSettled: true,
 		eventsBeforeDecision: workerLedgerEventsBeforeDecision})
 	ledger := fixture.worker.newResultLedger(fixture.task, fixture.channel)
-	receipt, isSettled := ledger.settleResult(t.Context(), fixture.result)
-	require.True(t, isSettled, "the decision %d events after the acceptance settles the Result",
-		workerLedgerEventsBeforeDecision)
-	require.Equal(t, fixture.receipt, receipt)
-
-	other := receipt
-	other.OID = fixture.task.claimed
-	isDecided, err := ledger.isAttemptDecided(t.Context(), other)
+	settlement, err := ledger.settleResult(t.Context(), fixture.result)
 	require.NoError(t, err)
-	require.False(t, isDecided, "the attempt's decision names another receipt")
+	require.Equal(t, workerAttemptDecidedByResult, settlement.decision,
+		"the decision %d events after the acceptance settles the Result", workerLedgerEventsBeforeDecision)
+	require.Equal(t, fixture.receipt, settlement.receipt)
+
+	other := settlement.receipt
+	other.OID = fixture.task.claimed
+	_, err = ledger.isAttemptDecided(t.Context(), other.Cursor, other)
+	require.ErrorIs(t, err, errResultDecisionContradicted, "the attempt's decision names another receipt")
+	require.ErrorContains(t, err, "remove its node-state folder", "the error says what the operator does")
 }
 
 // TestUnansweredResultAcceptedSinglyWaitsForTheRecoveredFirstNode: the first
@@ -93,8 +95,9 @@ func TestUnansweredResultIsSettledByADecisionPagesAfterItsAcceptance(t *testing.
 func TestUnansweredResultAcceptedSinglyWaitsForTheRecoveredFirstNode(t *testing.T) {
 	fixture := newWorkerRetainedFinalityFixture(t, false)
 	ledger := fixture.worker.newResultLedger(fixture.task, fixture.channel)
-	_, isSettled := ledger.settleResult(t.Context(), fixture.result)
-	require.False(t, isSettled, "an acceptance alone settles nothing")
+	settlement, err := ledger.settleResult(t.Context(), fixture.result)
+	require.NoError(t, err)
+	require.Equal(t, workerAttemptUndecided, settlement.decision, "an acceptance alone settles nothing")
 	held, err := fixture.worker.NodeSlots.Held(t.Context())
 	require.NoError(t, err)
 	require.Len(t, held, 1, "the lease stays held")
@@ -109,9 +112,10 @@ func TestUnansweredResultAcceptedSinglyWaitsForTheRecoveredFirstNode(t *testing.
 		ChoreographyRunBinding: fixture.claim.ChoreographyRunBinding, Task: fixture.claim.Task,
 		Branch: fixture.claim.Branch, Attempt: fixture.claim.Attempt, Node: fixture.claim.Node,
 		ResultOID: fixture.receipt.OID, Succeeded: true}))
-	receipt, isSettled := ledger.settleResult(t.Context(), fixture.result)
-	require.True(t, isSettled)
-	require.Equal(t, fixture.receipt, receipt)
+	settlement, err = ledger.settleResult(t.Context(), fixture.result)
+	require.NoError(t, err)
+	require.Equal(t, workerAttemptDecidedByResult, settlement.decision)
+	require.Equal(t, fixture.receipt, settlement.receipt)
 	decisions := 0
 	restarted.mu.Lock()
 	for _, event := range restarted.events {

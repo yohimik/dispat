@@ -137,3 +137,53 @@ func TestRetainedNodeSlotIsSettledByItsRefusalEventUnderProtocol5(t *testing.T) 
 	require.Empty(t, admitted.settlementEvidence(changedDependencyFence{}, 3, head),
 		"its own claim settles it as admitted: the lease stays held for the claim")
 }
+
+// TestRetainedPickupSlotIsReleasedByItsAttemptsDecisionWhicheverReceipt: a
+// restarted node applies the live node's rule. The terminal or retry-ready
+// event of the lease's own pickup releases it where the ledger holds no
+// accepted effect of the pickup, whichever receipt it names; an accepted
+// effect that the decision contradicts keeps it held, and says what the
+// operator does; a lease without a pickup keeps the old rule.
+func TestRetainedPickupSlotIsReleasedByItsAttemptsDecisionWhicheverReceipt(t *testing.T) {
+	newState := func(pickupID string) *recoveredNodeSlot {
+		state := &recoveredNodeSlot{lease: NodeSlotLease{Intent: NodeSlotIntent{
+			Task: "pkg:build", Attempt: 1, PickupID: pickupID, Recovery: &NodeSlotRecoveryLocator{
+				Node: "node", AssignmentOID: "assignment", ProposalDigest: "exact"}}}}
+		require.NoError(t, state.apply(ChoreographyEvent{Kind: ChoreographyClaimAccepted,
+			Task: "pkg:build", Attempt: 1, Node: "node", PickupID: pickupID,
+			ProposalDigest: "exact", PriorTaskOID: "assignment", TaskOID: "claim-a"}))
+		return state
+	}
+	head := ChoreographyEventCursor{OID: "ledger-after-decision", Sequence: 9}
+	decision := func(kind ChoreographyEventKind, pickupID string) ChoreographyEvent {
+		return ChoreographyEvent{Kind: kind, Task: "pkg:build", Attempt: 1, Node: "node",
+			PickupID: pickupID, TaskOID: "decision", ResultReceiptOID: "another-receipt"}
+	}
+	for _, kind := range []ChoreographyEventKind{ChoreographyTerminal, ChoreographyRetryReady} {
+		state := newState("pickup-a")
+		require.NoError(t, state.apply(decision(kind, "pickup-a")))
+		require.Equal(t, "decision", state.settlementEvidence(laterPositionFence{head: head}, 1, head),
+			"the %s event of this pickup's attempt is its signed finality", kind)
+		require.ErrorContains(t, state.apply(ChoreographyEvent{Kind: ChoreographyResultAccepted,
+			Task: "pkg:build", Attempt: 1, Node: "node", PickupID: "pickup-a", TaskOID: "result",
+			ClaimOID: "claim-a", ResultReceiptOID: "receipt-a"}), "remove its node-state folder",
+			"an accepted effect read after the decision contradicts it")
+	}
+
+	accepted := newState("pickup-a")
+	require.NoError(t, accepted.apply(ChoreographyEvent{Kind: ChoreographyResultAccepted,
+		Task: "pkg:build", Attempt: 1, Node: "node", PickupID: "pickup-a", TaskOID: "result",
+		ClaimOID: "claim-a", ResultReceiptOID: "receipt-a"}))
+	require.ErrorContains(t, accepted.apply(decision(ChoreographyTerminal, "pickup-a")), "remove its node-state folder")
+	require.Empty(t, accepted.settlementEvidence(laterPositionFence{head: head}, 1, head))
+
+	settled := newState("pickup-a")
+	require.NoError(t, settled.apply(decision(ChoreographyPickupSettled, "pickup-a")))
+	require.Empty(t, settled.settlementEvidence(laterPositionFence{head: head}, 1, head),
+		"a pickup settlement without an accepted effect is no decision of the attempt")
+
+	legacy := newState("")
+	require.NoError(t, legacy.apply(decision(ChoreographyTerminal, "")))
+	require.Empty(t, legacy.settlementEvidence(laterPositionFence{head: head}, 1, head),
+		"a lease without a pickup is released only by its accepted effect's finality")
+}

@@ -32,7 +32,7 @@ const (
 	nodeSlotEpochOutsideRunErrorText                 = "execution: held node slot names an epoch outside its signed run"
 	nodeSlotExactDecisionMissingErrorFormat          = "execution: held node slot has no exact signed decision: %w"
 	nodeSlotFailedStatus                             = "failed"
-	nodeSlotFinalityEffectMismatchErrorText          = "execution: retained finality answers a different accepted effect"
+	nodeSlotFinalityEffectMismatchErrorText          = "execution: retained finality answers a different accepted effect than the ledger accepted from this node; only a faulty first node writes that, so the slot stays held: check that no process of the held task is left, then stop the node and remove its node-state folder"
 	nodeSlotGraphRootMismatchErrorFormat             = "execution: held node slot graph root is %s, expected %s"
 	nodeSlotGraphRootUnavailableErrorFormat          = "execution: held node slot graph root is unavailable: %w"
 	nodeSlotIdentityChangedErrorText                 = "execution: node slot identity changed"

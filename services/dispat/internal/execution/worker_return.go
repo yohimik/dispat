@@ -24,6 +24,21 @@ import (
 
 var errResultWithdrawn = errors.New(workerReturnWithdrawnError)
 
+// errResultDecidedElsewhere ends a report whose pickup's attempt the signed
+// ledger decided by another receipt: the slot is released and the warning
+// already says so.
+var errResultDecidedElsewhere = errors.New(workerReturnDecidedElsewhereError)
+
+// resultDecidedElsewhereError is a submission stopped by the decision of its
+// pickup's attempt that names another receipt, carried to the release.
+type resultDecidedElsewhereError struct {
+	decision ChoreographyEvent
+}
+
+func (e *resultDecidedElsewhereError) Error() string {
+	return fmt.Sprintf(workerReturnDecidedElsewhereErrorFormat, e.decision.Kind, e.decision.ResultReceiptOID)
+}
+
 type pendingReturnClaim struct {
 	tip        ChainTip
 	assignment Assignment
@@ -603,6 +618,9 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 	} else {
 		receipt, err = w.submitResultWithContinuation(ctx, task, channel, prepared, payload, offer)
 	}
+	if elsewhere := (*resultDecidedElsewhereError)(nil); errors.As(err, &elsewhere) {
+		return workerReturnNoIdentity, w.releaseDecidedElsewhere(ctx, task, elsewhere.decision)
+	}
 	if err != nil {
 		return workerReturnNoIdentity, err
 	}
@@ -639,8 +657,15 @@ func (w *Worker) submitResult(ctx context.Context, task *claimedTask, channel *w
 		if lookupErr == nil && found {
 			return settled, nil
 		}
-		if settled, isSettled := ledger.settleResult(ctx, prepared); isSettled {
-			return settled, nil
+		settlement, settleErr := ledger.settleResult(ctx, prepared)
+		if settleErr != nil {
+			return ChoreographyReceipt{}, settleErr
+		}
+		switch settlement.decision {
+		case workerAttemptDecidedByResult:
+			return settlement.receipt, nil
+		case workerAttemptDecidedElsewhere:
+			return ChoreographyReceipt{}, &resultDecidedElsewhereError{decision: settlement.event}
 		}
 		w.Log.Debug().Err(err).Str(ChoreographyRunLogField, prepared.Run).Str(ChoreographyTaskLogField, prepared.Task).
 			Msg(workerReturnResultResubmitMessage)
@@ -924,6 +949,20 @@ func (w *Worker) awaitNodeSlotDecisionUntil(ctx context.Context, request workerF
 		case <-time.After(pause):
 		}
 	}
+}
+
+// releaseDecidedElsewhere releases the slot of a pickup whose attempt the
+// signed ledger decided by another receipt than this node's Result. The
+// command has ended and that decision is the attempt's exact signed finality
+// (SPEC §28.4), so it is the release's evidence.
+func (w *Worker) releaseDecidedElsewhere(ctx context.Context, task *claimedTask, decision ChoreographyEvent) error {
+	if err := w.settleClaimedNodeSlot(ctx, task, decision.TaskOID); err != nil {
+		return err
+	}
+	w.Log.Warn().Str(ChoreographyRunLogField, task.assignment.Run).Str(ChoreographyTaskLogField, task.assignment.Task).
+		Int(ChoreographyAttemptLogField, task.assignment.Attempt).Str(workerReturnDecisionKindLogField, string(decision.Kind)).
+		Str(workerReturnDecisionReceiptLogField, decision.ResultReceiptOID).Msg(workerReturnDecidedElsewhereMessage)
+	return errResultDecidedElsewhere
 }
 
 func (w *Worker) settleClaimedNodeSlot(ctx context.Context, task *claimedTask, evidenceOID string) error {

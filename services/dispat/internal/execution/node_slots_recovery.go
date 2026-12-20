@@ -151,15 +151,21 @@ func (s *recoveredNodeSlot) apply(event ChoreographyEvent) error {
 		if s.effectOID != nodeSlotAbsentIdentityText && s.effectOID != effectOID {
 			return fmt.Errorf(nodeSlotAcceptedEffectsConflictErrorText)
 		}
+		if s.terminal != nil && s.terminal.ResultReceiptOID != effectOID {
+			return fmt.Errorf(nodeSlotFinalityEffectMismatchErrorText)
+		}
 		s.effectOID = effectOID
 	case ChoreographyTerminal, ChoreographyRetryReady, ChoreographyPickupSettled:
 		if event.PickupID != s.lease.Intent.PickupID {
 			return nil
 		}
-		if s.claimOID == nodeSlotAbsentIdentityText || s.effectOID == nodeSlotAbsentIdentityText || event.TaskOID == nodeSlotAbsentIdentityText {
+		if s.claimOID == nodeSlotAbsentIdentityText || event.TaskOID == nodeSlotAbsentIdentityText {
 			return nil
 		}
-		if event.ResultReceiptOID != s.effectOID {
+		if s.effectOID == nodeSlotAbsentIdentityText && !s.isDecidedElsewhere(event) {
+			return nil
+		}
+		if s.effectOID != nodeSlotAbsentIdentityText && event.ResultReceiptOID != s.effectOID {
 			return fmt.Errorf(nodeSlotFinalityEffectMismatchErrorText)
 		}
 		s.terminalOID = event.TaskOID
@@ -167,6 +173,16 @@ func (s *recoveredNodeSlot) apply(event ChoreographyEvent) error {
 		s.terminal = &copy
 	}
 	return nil
+}
+
+// isDecidedElsewhere is whether the event decides the attempt of the lease's
+// pickup without an accepted effect of this node in the ledger: its own
+// terminal or retry-ready event, which is the attempt's exact signed
+// finality whichever receipt it names (SPEC §28.4), as the live node reads
+// it after a Result that cannot be settled.
+func (s *recoveredNodeSlot) isDecidedElsewhere(event ChoreographyEvent) bool {
+	return s.lease.Intent.PickupID != nodeSlotAbsentIdentityText &&
+		(event.Kind == ChoreographyTerminal || event.Kind == ChoreographyRetryReady)
 }
 
 // RecoverHeldNodeSlots examines retained v3 leases before a restarted node

@@ -1228,7 +1228,7 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		w.resolveReportTimeout(len(carried) > 0))
 	defer done()
 	reported, err := w.returnTaskResult(reportCtx, task, report, carried)
-	if errors.Is(err, errResultWithdrawn) {
+	if errors.Is(err, errResultWithdrawn) || errors.Is(err, errResultDecidedElsewhere) {
 		return
 	}
 	if err != nil && w.acknowledgeResultWithdrawal(reportCtx, task, task.claimed, log) {

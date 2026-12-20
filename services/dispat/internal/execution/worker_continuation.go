@@ -246,9 +246,19 @@ func (w *Worker) submitResultWithContinuation(ctx context.Context, task *claimed
 			return ChoreographyReceipt{}, errResultWithdrawn
 		}
 		// The Result settled in the ledger is answered; its continuation's
-		// outcome stays unknown and is settled by its own receipt.
-		if settled, isSettled := ledger.settleResult(ctx, prepared); isSettled {
-			return settled, nil
+		// outcome stays unknown and is settled by its own receipt. An
+		// attempt decided without the Result carries no continuation, as a
+		// withdrawn one does.
+		settlement, settleErr := ledger.settleResult(ctx, prepared)
+		if settleErr != nil {
+			return ChoreographyReceipt{}, settleErr
+		}
+		switch settlement.decision {
+		case workerAttemptDecidedByResult:
+			return settlement.receipt, nil
+		case workerAttemptDecidedElsewhere:
+			outcome = workerContinuationOutcome{evidenceOID: settlement.event.TaskOID}
+			return ChoreographyReceipt{}, &resultDecidedElsewhereError{decision: settlement.event}
 		}
 		select {
 		case <-ctx.Done():
@@ -466,7 +476,7 @@ func (w *Worker) reportUnstartedContinuation(ctx context.Context, run *workerCom
 				Platform: Platform{OS: w.Report.OS, Arch: w.Report.Arch, Dispat: w.Report.Dispat},
 			}, nil)
 		}
-		if err != nil && !errors.Is(err, errResultWithdrawn) {
+		if err != nil && !errors.Is(err, errResultWithdrawn) && !errors.Is(err, errResultDecidedElsewhere) {
 			w.rememberTaskReturnFailure(err)
 			log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
 				Msg(continuationReportFailedMsg)
