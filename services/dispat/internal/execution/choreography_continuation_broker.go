@@ -228,36 +228,62 @@ func (b *FirstNodeBroker) refuseContinuationLocked(ctx context.Context, entry *c
 	close(entry.done)
 }
 
+// choreographyClaimArrival is an ordinary proposal while it is decided: what
+// it would charge if admitted.
+type choreographyClaimArrival struct {
+	task, node, budget string
+	weight             int
+}
+
+// choreographyEarlierArrivals sums the undecided ordinary proposals that
+// reached the broker before a continuation and compete with it.
+type choreographyEarlierArrivals struct {
+	isSameTask            bool
+	nodeWeight, runWeight int
+}
+
 // noteClaimArrivalLocked records an ordinary proposal's place in the arrival
 // order while it is decided.
-func (b *FirstNodeBroker) noteClaimArrivalLocked(task string) uint64 {
+func (b *FirstNodeBroker) noteClaimArrivalLocked(p ChoreographyClaimProposal) uint64 {
 	b.arrivalCounter++
 	if b.claimArrivals == nil {
-		b.claimArrivals = make(map[string]map[uint64]bool)
+		b.claimArrivals = make(map[uint64]choreographyClaimArrival)
 	}
-	if b.claimArrivals[task] == nil {
-		b.claimArrivals[task] = make(map[uint64]bool)
+	arrival := choreographyClaimArrival{task: p.Task, node: p.Node}
+	if task := b.tasks[p.Task]; task != nil {
+		arrival.budget, arrival.weight = task.spec.Budget, task.spec.Weight
 	}
-	b.claimArrivals[task][b.arrivalCounter] = true
+	b.claimArrivals[b.arrivalCounter] = arrival
 	return b.arrivalCounter
 }
 
-func (b *FirstNodeBroker) forgetClaimArrival(task string, arrival uint64) {
+func (b *FirstNodeBroker) forgetClaimArrival(arrival uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	delete(b.claimArrivals[task], arrival)
+	delete(b.claimArrivals, arrival)
 }
 
-// hasEarlierClaimArrivalLocked answers whether an ordinary proposal for the
-// task reached the broker before the continuation and is still undecided:
-// it is decided first, so the continuation does not take its task.
-func (b *FirstNodeBroker) hasEarlierClaimArrivalLocked(task string, arrival uint64) bool {
-	for earlier := range b.claimArrivals[task] {
-		if earlier < arrival {
-			return true
+// earlierClaimArrivalsLocked names what the ordinary proposals that reached
+// the broker before the continuation and are still undecided would take:
+// its own task, or weight of the node's capacity or of the run budget the
+// continuation needs. They are decided first (§28.3), so the continuation
+// never takes what one of them would have been admitted with.
+func (b *FirstNodeBroker) earlierClaimArrivalsLocked(c ChoreographyClaimProposal, budget string,
+	arrival uint64) choreographyEarlierArrivals {
+	var earlier choreographyEarlierArrivals
+	for order, competing := range b.claimArrivals {
+		if order >= arrival {
+			continue
+		}
+		earlier.isSameTask = earlier.isSameTask || competing.task == c.Task
+		if competing.node == c.Node {
+			earlier.nodeWeight += competing.weight
+		}
+		if competing.budget == budget {
+			earlier.runWeight += competing.weight
 		}
 	}
-	return false
+	return earlier
 }
 
 // captureContinuationLocked names the undecided continuation that waits for
@@ -314,7 +340,8 @@ func (b *FirstNodeBroker) judgeContinuationLocked(ctx context.Context, finished 
 		target.terminal {
 		return ChoreographyRefusalTerminal
 	}
-	if b.hasEarlierClaimArrivalLocked(c.Task, capture.entry.arrival) ||
+	earlier := b.earlierClaimArrivalsLocked(c, target.spec.Budget, capture.entry.arrival)
+	if earlier.isSameTask ||
 		target.claim != choreographyBrokerAbsentState || c.ExpectedOID != target.tip ||
 		(c.PickupID != choreographyBrokerAbsentState && target.pickups[c.PickupID] != nil) {
 		return ChoreographyRefusalBusy
@@ -331,6 +358,10 @@ func (b *FirstNodeBroker) judgeContinuationLocked(ctx context.Context, finished 
 	}
 	if b.nodeUsed[c.Node]+target.spec.Weight > b.nodeCaps[c.Node] {
 		return ChoreographyRefusalNodeCapacity
+	}
+	if b.used[target.spec.Budget]+target.spec.Weight+earlier.runWeight > b.budgets[target.spec.Budget] ||
+		b.nodeUsed[c.Node]+target.spec.Weight+earlier.nodeWeight > b.nodeCaps[c.Node] {
+		return ChoreographyRefusalBusy
 	}
 	// T2 is not written yet, so judging at the current head exempts exactly
 	// T2's own events; T1's events name the finished task and are no

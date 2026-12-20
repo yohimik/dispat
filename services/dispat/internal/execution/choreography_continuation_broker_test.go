@@ -4,6 +4,7 @@
 package execution
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -85,14 +86,126 @@ func TestContinuationIsAdmittedAtThePackageSettlementTransactionsTip(t *testing.
 func TestContinuationYieldsToAnEarlierProposal(t *testing.T) {
 	f := newSettlementTransactionFixture(t)
 	f.broker.mu.Lock()
-	earlier := f.broker.noteClaimArrivalLocked(f.consumer.Task)
+	earlier := f.broker.noteClaimArrivalLocked(ChoreographyClaimProposal{Task: f.consumer.Task, Node: "node-b"})
 	f.broker.mu.Unlock()
-	defer f.broker.forgetClaimArrival(f.consumer.Task, earlier)
+	defer f.broker.forgetClaimArrival(earlier)
 	entry := f.continuationEntry(t)
 	require.NoError(t, f.settle(t))
 	receipt := f.answer(t, entry)
 	assert.True(t, receipt.Refused)
 	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+}
+
+// TestContinuationYieldsToAnEarlierProposalForTheSameCapacity: an ordinary
+// proposal of another task that reached the first node before the Result and
+// is still undecided at T2's tip is decided first: where the node's capacity
+// or the run budget holds only one of them, the continuation is refused as
+// busy and leaves the room to it. Where both fit, the continuation is
+// admitted.
+func TestContinuationYieldsToAnEarlierProposalForTheSameCapacity(t *testing.T) {
+	for _, row := range []struct {
+		name       string
+		node       string
+		isRunFull  bool
+		isNodeFull bool
+		isAdmitted bool
+	}{
+		{name: "node capacity", node: "node-a", isNodeFull: true},
+		{name: "run budget", node: "node-b", isRunFull: true},
+		{name: "room for both", node: "node-a", isAdmitted: true},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newSettlementTransactionFixture(t)
+			f.broker.mu.Lock()
+			consumer := f.broker.tasks[f.consumer.Task].spec
+			f.broker.nodeCaps["node-a"] = f.broker.nodeUsed["node-a"] + 2*consumer.Weight
+			f.broker.budgets[consumer.Budget] = f.broker.used[consumer.Budget] + 2*consumer.Weight
+			if row.isNodeFull {
+				f.broker.nodeCaps["node-a"] -= consumer.Weight
+			}
+			if row.isRunFull {
+				f.broker.budgets[consumer.Budget] -= consumer.Weight
+			}
+			// An ordinary proposal of the build task, of the same weight
+			// and budget, in flight when the Result arrives.
+			earlier := f.broker.noteClaimArrivalLocked(ChoreographyClaimProposal{Task: f.build.Task, Node: row.node})
+			f.broker.mu.Unlock()
+			defer f.broker.forgetClaimArrival(earlier)
+			entry := f.continuationEntry(t)
+			require.NoError(t, f.settle(t))
+			receipt := f.answer(t, entry)
+			assert.Equal(t, row.isAdmitted, receipt.Accepted, "%+v", receipt)
+			if row.isAdmitted {
+				return
+			}
+			assert.True(t, receipt.Refused)
+			assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+		})
+	}
+}
+
+// TestContinuationOfATaskWithAVirtualPredecessorIsRefused: the build's
+// settlement releases the consumer's last edge, but the consumer also waits
+// on a virtual task, which has no terminal a reader could derive the inputs
+// digest from. The binding resolution names a result for every predecessor,
+// so only that rule refuses: the continuation naming the consumer is refused
+// and no claim of the consumer is written.
+func TestContinuationOfATaskWithAVirtualPredecessorIsRefused(t *testing.T) {
+	f := newSettlementTransactionFixtureOf(t, []ChoreographyTaskSpec{{Task: "core:build", Package: "core"},
+		{Task: "consumer:build", Package: "consumer",
+			Predecessors: []string{"core:build", "gate"}, NeedsPreparedInput: true},
+		{Task: "gate", Virtual: true}})
+	f.broker.mu.Lock()
+	gate := f.broker.tasks["gate"]
+	require.True(t, gate.terminal)
+	f.predecessors.Store(append(slices.Clone(f.predecessors.Load().([]string)),
+		choreographyPredecessorIdentity(gate.resultOutputOID, gate.tip)))
+	f.broker.mu.Unlock()
+	entry := f.continuationEntry(t)
+	require.NoError(t, f.settle(t))
+	f.broker.mu.Lock()
+	require.Zero(t, f.broker.tasks[f.consumer.Task].remaining, "the settlement makes the consumer ready")
+	f.broker.mu.Unlock()
+	receipt := f.answer(t, entry)
+	assert.True(t, receipt.Refused, "%+v", receipt)
+	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+	for _, event := range f.persist.events {
+		assert.Empty(t, event.SettlementLedgerOID, "no claim names a settlement transaction")
+	}
+}
+
+// TestContinuationIsRefusedForATaskNoOrdinaryProposalOfTheNodeCouldClaim: the
+// first node refuses a continuation of a task whose input identity is the
+// pinned snapshot set (its proposal must bind the node's own derivation,
+// which a continuation leaves unbound), one decided before execution started,
+// and one of a task offered to another node, and writes no claim for any.
+func TestContinuationIsRefusedForATaskNoOrdinaryProposalOfTheNodeCouldClaim(t *testing.T) {
+	for _, row := range []struct {
+		name   string
+		change func(*FirstNodeBroker, *indexedChoreographyTask)
+	}{
+		{name: "pinned input identity", change: func(_ *FirstNodeBroker, target *indexedChoreographyTask) {
+			target.spec.InputIdentity = ChoreographyInputIdentityPinned
+		}},
+		{name: "before execution starts", change: func(broker *FirstNodeBroker, _ *indexedChoreographyTask) {
+			broker.executionStarted = false
+		}},
+		{name: "offered to another node", change: func(_ *FirstNodeBroker, target *indexedChoreographyTask) {
+			target.offeredNode = "node-b"
+		}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newSettlementTransactionFixture(t)
+			entry := f.continuationEntry(t)
+			f.broker.mu.Lock()
+			row.change(f.broker, f.broker.tasks[f.consumer.Task])
+			f.broker.mu.Unlock()
+			require.NoError(t, f.settle(t))
+			receipt := f.answer(t, entry)
+			assert.True(t, receipt.Refused, "%+v", receipt)
+			assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+		})
+	}
 }
 
 // TestContinuationCapacityIsReadAtTheSecondTransaction: a claim decided

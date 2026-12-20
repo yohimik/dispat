@@ -658,7 +658,7 @@ type FirstNodeBroker struct {
 	// arrivals are the ordinary proposals being decided, by task and in the
 	// order they took the broker mutex (choreography_continuation_broker.go).
 	continuations  map[string]*choreographyPendingContinuation
-	claimArrivals  map[string]map[uint64]bool
+	claimArrivals  map[uint64]choreographyClaimArrival
 	arrivalCounter uint64
 	pathLengths    map[string]int
 }
@@ -920,8 +920,8 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	// Resolve them outside the broker mutex, then recheck the exact task and
 	// ledger epoch under that mutex before the remote CAS.
 	b.mu.Lock()
-	arrival := b.noteClaimArrivalLocked(p.Task)
-	defer b.forgetClaimArrival(p.Task, arrival)
+	arrival := b.noteClaimArrivalLocked(p)
+	defer b.forgetClaimArrival(arrival)
 	precheckTask := b.tasks[p.Task]
 	if p.ChoreographyRunBinding != b.binding || p.GraphRootOID != b.graphRootOID ||
 		precheckTask == nil || !b.nodeEligible(precheckTask.spec, p.Node) {

@@ -26,16 +26,25 @@ type settlementTransactionFixture struct {
 	carrierOID      string
 	captures        *atomic.Int32
 	pendingCaptures *atomic.Int32
+	// predecessors is what the first node's binding resolution names as
+	// the consumer's predecessor results.
+	predecessors *atomic.Value
 }
 
 func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture {
 	t.Helper()
+	return newSettlementTransactionFixtureOf(t, []ChoreographyTaskSpec{{Task: "core:build", Package: "core"},
+		{Task: "consumer:build", Package: "consumer",
+			Predecessors: []string{"core:build"}, NeedsPreparedInput: true}})
+}
+
+// newSettlementTransactionFixtureOf is the fixture over other tasks: the
+// first is the build, the second its consumer.
+func newSettlementTransactionFixtureOf(t *testing.T, tasks []ChoreographyTaskSpec) settlementTransactionFixture {
+	t.Helper()
 	fixture, persist, binding, build := newChoreographyLedgerFixtureWithSettings(t, choreographyLedgerFixtureSettings{
 		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds,
-		Protocol: ChoreographyDependencyScopedProtocolVersion,
-		Tasks: []ChoreographyTaskSpec{{Task: "core:build", Package: "core"},
-			{Task: "consumer:build", Package: "consumer",
-				Predecessors: []string{"core:build"}, NeedsPreparedInput: true}}})
+		Protocol: ChoreographyDependencyScopedProtocolVersion, Tasks: tasks})
 	consumer := persist.opts.Tasks[1]
 	carrierOID, err := fixture.mailbox.PrepareChoreographyPreparedCarrier(t.Context(),
 		ChoreographyPreparedCarrier{ChoreographyRunBinding: binding, GraphRootOID: persist.opts.GraphRootOID,
@@ -75,7 +84,7 @@ func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture 
 	f := settlementTransactionFixture{resultSettlementFixture: resultSettlementFixture{fixture: fixture,
 		persist: persist, broker: broker, opts: opts, binding: binding, build: build,
 		consumer: consumer, claim: claim, proposal: proposal},
-		carrierOID: carrierOID, captures: captures, pendingCaptures: pendingCaptures}
+		carrierOID: carrierOID, captures: captures, pendingCaptures: pendingCaptures, predecessors: predecessors}
 	t.Cleanup(broker.RegisterResultValidator(build.Task, func(Result) error { return nil }))
 	acceptPackageFixtureResult(t, fixture, broker, binding, build, claim, proposal,
 		"settlement-transaction-result", StatusSucceeded)
