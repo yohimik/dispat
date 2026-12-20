@@ -865,3 +865,20 @@ func TestBondedFirstRoundJurorCannotClaimAnAppealSeat(t *testing.T) {
 	time.Sleep(time.Second)
 	require.Equal(t, claimed, n.count("jury.claimSeat"), "no appeal seat for a first-round juror")
 }
+
+func TestBondedMinerRestartedWithAnOpenJobStillCountsItsAppealReserve(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	n.chain.Call(nil, "fake_setBalance", first.wallet, sonicTenths(15))
+	n.start(first, "miner")
+	n.start(second, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("both miners disclose", n.hasStatus(bondedStatusChallengeable), first, second)
+	n.kill(n.project)
+	n.kill(first)
+	n.start(first, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	refusal := "keeps an appeal bond per open bonded job in its wallet, 2.2 S for 2 jobs with this one"
+	n.eventually("the restarted miner counts the held job's reserve", func() bool { return strings.Contains(n.logs(first), refusal) }, first)
+	require.NotContains(t, n.logs(first), "miner started task", "the restarted miner takes no job it cannot appeal")
+}
