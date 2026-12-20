@@ -101,6 +101,9 @@ type nodeSlotTransaction struct {
 	Before   int           `json:"before"`
 	After    int           `json:"after"`
 	Evidence string        `json:"evidence,omitempty"`
+	// Handover is present exactly on the hand-over kinds; a release that
+	// knows none refuses the field and so fails closed on such a journal.
+	Handover *nodeSlotHandover `json:"handover,omitempty"`
 }
 
 // NodeSlotAuthority is one physical node's durable weighted capacity. The
@@ -228,12 +231,7 @@ func (a *NodeSlotAuthority) AuthorityID() string {
 // TryReserve atomically takes all Weight slots or none. Normal transitions
 // read only the fixed-size summary and this attempt's own lease file.
 func (a *NodeSlotAuthority) TryReserve(ctx context.Context, intent NodeSlotIntent) (NodeSlotLease, bool, error) {
-	if a == nil || intent.Run == nodeSlotAbsentIdentityText || intent.Task == nodeSlotAbsentIdentityText || len(intent.Run)+len(intent.Task) > nodeSlotMaximumIntentIdentityBytes ||
-		intent.Attempt < nodeSlotMinimumAttemptCount || intent.Weight < nodeSlotMinimumWeight || intent.Weight > a.capacity ||
-		!validNodeSlotPickup(intent) ||
-		(intent.Recovery != nil && intent.NativeRecovery != nil) ||
-		(intent.Recovery != nil && !validNodeSlotRecovery(intent)) ||
-		(intent.NativeRecovery != nil && !validNodeSlotNativeRecovery(intent)) {
+	if !a.isReservableIntent(intent) {
 		return NodeSlotLease{}, nodeSlotLeaseNotAcquiredState, fmt.Errorf(nodeSlotInvalidIntentErrorText)
 	}
 	lease := NodeSlotLease{ID: nodeSlotLeaseID(intent), Intent: intent}
@@ -266,6 +264,17 @@ func (a *NodeSlotAuthority) TryReserve(ctx context.Context, intent NodeSlotInten
 		return NodeSlotLease{}, nodeSlotLeaseNotAcquiredState, nil
 	}
 	return lease, nodeSlotLeaseAcquiredState, nil
+}
+
+// isReservableIntent reports whether an intent may be reserved on this node.
+func (a *NodeSlotAuthority) isReservableIntent(intent NodeSlotIntent) bool {
+	return a != nil && intent.Run != nodeSlotAbsentIdentityText && intent.Task != nodeSlotAbsentIdentityText &&
+		len(intent.Run)+len(intent.Task) <= nodeSlotMaximumIntentIdentityBytes &&
+		intent.Attempt >= nodeSlotMinimumAttemptCount && intent.Weight >= nodeSlotMinimumWeight && intent.Weight <= a.capacity &&
+		validNodeSlotPickup(intent) &&
+		(intent.Recovery == nil || intent.NativeRecovery == nil) &&
+		(intent.Recovery == nil || validNodeSlotRecovery(intent)) &&
+		(intent.NativeRecovery == nil || validNodeSlotNativeRecovery(intent))
 }
 
 // ReleaseSettled is called only after the caller verified a durable terminal
@@ -341,8 +350,10 @@ func validLocalCompletion(completion NodeSlotLocalCompletion) bool {
 
 func (a *NodeSlotAuthority) releaseLease(summary *nodeSlotSummary,
 	lease NodeSlotLease, evidence string) error {
-	txn := nodeSlotTransaction{Kind: nodeSlotReleaseTransactionKind, Lease: lease, Evidence: evidence,
-		Before: summary.Used, After: summary.Used - lease.Intent.Weight}
+	txn, err := a.releaseTransaction(*summary, lease, evidence)
+	if err != nil {
+		return err
+	}
 	if txn.After < nodeSlotNoOccupiedWeight {
 		return fmt.Errorf(nodeSlotReleaseExceedsUsageErrorText)
 	}
@@ -365,9 +376,9 @@ func (a *NodeSlotAuthority) Held(ctx context.Context) ([]NodeSlotLease, error) {
 		if err != nil {
 			return err
 		}
-		used := nodeSlotNoOccupiedWeight
-		for _, lease := range leases {
-			used += lease.Intent.Weight
+		used, err := a.countUsedWeight(summary, leases)
+		if err != nil {
+			return err
 		}
 		if used != summary.Used {
 			return fmt.Errorf(nodeSlotSummaryLeaseMismatchErrorText)
@@ -403,7 +414,7 @@ func (a *NodeSlotAuthority) currentSummary() (nodeSlotSummary, error) {
 	if err != nil {
 		return nodeSlotSummary{}, fmt.Errorf(nodeSlotJournalUnreadableErrorFormat, err)
 	}
-	if summary.Version != nodeSlotVersion || summary.Node != a.node ||
+	if !isNodeSlotVersion(summary.Version) || summary.Node != a.node ||
 		summary.AuthorityID != a.authorityID || summary.Capacity != a.capacity {
 		return nodeSlotSummary{}, fmt.Errorf(nodeSlotJournalChangedErrorText)
 	}
@@ -499,7 +510,8 @@ func (a *NodeSlotAuthority) applyTransaction(summary *nodeSlotSummary, txn nodeS
 	}
 	switch txn.Kind {
 	case nodeSlotReserveTransactionKind:
-		if txn.After-txn.Before != txn.Lease.Intent.Weight || txn.Evidence != nodeSlotAbsentIdentityText {
+		if txn.After-txn.Before != txn.Lease.Intent.Weight || txn.Evidence != nodeSlotAbsentIdentityText ||
+			txn.Handover != nil {
 			return fmt.Errorf(nodeSlotInvalidReserveTransactionErrorText)
 		}
 		if lease, err := a.readLease(txn.Lease.ID); errors.Is(err, os.ErrNotExist) {
@@ -512,7 +524,8 @@ func (a *NodeSlotAuthority) applyTransaction(summary *nodeSlotSummary, txn nodeS
 			return fmt.Errorf(nodeSlotLeaseConflictErrorText)
 		}
 	case nodeSlotReleaseTransactionKind:
-		if txn.Before-txn.After != txn.Lease.Intent.Weight || txn.Evidence == nodeSlotAbsentIdentityText {
+		if txn.Before-txn.After != txn.Lease.Intent.Weight || txn.Evidence == nodeSlotAbsentIdentityText ||
+			txn.Handover != nil {
 			return fmt.Errorf(nodeSlotInvalidReleaseTransactionErrorText)
 		}
 		if lease, err := a.readLease(txn.Lease.ID); err == nil && !equalNodeSlotLease(lease, txn.Lease) {
@@ -523,11 +536,23 @@ func (a *NodeSlotAuthority) applyTransaction(summary *nodeSlotSummary, txn nodeS
 		if err := a.removeDocument(a.leasePath(txn.Lease.ID)); err != nil {
 			return err
 		}
+	case nodeSlotHandoverTransactionKind:
+		if err := a.applyHandover(txn); err != nil {
+			return err
+		}
+	case nodeSlotHandoverReleaseTransactionKind:
+		if err := a.applyHandoverRelease(txn); err != nil {
+			return err
+		}
 	default:
 		return fmt.Errorf(nodeSlotUnknownTransactionErrorText)
 	}
-	if summary.Used != txn.After {
-		summary.Used = txn.After
+	version, err := a.resolveSummaryVersion(*summary, txn.Kind)
+	if err != nil {
+		return err
+	}
+	if summary.Used != txn.After || summary.Version != version {
+		summary.Used, summary.Version = txn.After, version
 		if err := a.writeSummary(*summary); err != nil {
 			return err
 		}
@@ -540,14 +565,28 @@ func (a *NodeSlotAuthority) auditLeases(summary nodeSlotSummary) error {
 	if err != nil {
 		return err
 	}
-	used := nodeSlotNoOccupiedWeight
-	for _, lease := range leases {
-		used += lease.Intent.Weight
+	used, err := a.countUsedWeight(summary, leases)
+	if err != nil {
+		return err
 	}
 	if used != summary.Used || used > summary.Capacity {
 		return fmt.Errorf(nodeSlotSummaryRetainedLeaseMismatchErrorText)
 	}
 	return nil
+}
+
+// countUsedWeight is the node's used capacity from its held leases: their
+// weights, the weight a hand-over shares counted once.
+func (a *NodeSlotAuthority) countUsedWeight(summary nodeSlotSummary, leases []NodeSlotLease) (int, error) {
+	shared, err := a.sharedWeightOf(summary, leases)
+	if err != nil {
+		return nodeSlotNoOccupiedWeight, err
+	}
+	used := -shared
+	for _, lease := range leases {
+		used += lease.Intent.Weight
+	}
+	return used, nil
 }
 
 func (a *NodeSlotAuthority) listLeases() ([]NodeSlotLease, error) {
@@ -657,7 +696,7 @@ func (a *NodeSlotAuthority) readSummary() (nodeSlotSummary, error) {
 	if err != nil || !exists {
 		return summary, err
 	}
-	if summary.Version != nodeSlotVersion || summary.Node == nodeSlotAbsentIdentityText ||
+	if !isNodeSlotVersion(summary.Version) || summary.Node == nodeSlotAbsentIdentityText ||
 		!validSlotHex(summary.AuthorityID, nodeSlotAuthorityIDHexCharacters) || summary.Capacity < nodeSlotMinimumWeight ||
 		summary.Used < nodeSlotNoOccupiedWeight || summary.Used > summary.Capacity {
 		return nodeSlotSummary{}, fmt.Errorf(nodeSlotInvalidSummaryErrorText)
