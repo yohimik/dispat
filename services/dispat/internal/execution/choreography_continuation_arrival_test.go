@@ -140,9 +140,11 @@ func TestContinuationIsDecidedAfterTheProposalsThatReachedTheFirstNodeFirst(t *t
 				return
 			}
 			assert.True(t, receipt.Refused, "%+v", receipt)
-			// Refused as busy; T2 has made its bound position stale, so the
-			// durable refusal may be signed as stale (vector 61).
-			assert.Contains(t, []string{ChoreographyRefusalBusy, ChoreographyRefusalStale}, receipt.RefusalReason)
+			// Refused as busy after T2, whose preparation of the consumer
+			// follows the continuation's bound position: the refusal is
+			// signed as stale and derived, no event written (vector 61).
+			assert.Equal(t, ChoreographyRefusalStale, receipt.RefusalReason)
+			assert.Empty(t, f.eventsOf(ChoreographyClaimRefused, f.consumer.Task))
 			assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
 		})
 	}
