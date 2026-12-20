@@ -53,9 +53,23 @@ const (
 	choreographyBrokerShareTakerUnknown = true
 )
 
+// choreographyContinuationResult names the Result a continuation came with.
+// The continuation is captured and judged only with that Result, once it is
+// the accepted one; a Result that is refused never holds up or lends its
+// continuation to another Result of the task.
+type choreographyContinuationResult struct {
+	task, node string
+	attempt    int
+}
+
+func continuationResultOf(p ChoreographyResultProposal) choreographyContinuationResult {
+	return choreographyContinuationResult{task: p.Task, node: p.Node, attempt: p.Attempt}
+}
+
 // choreographyPendingContinuation is one continuation from its arrival with
 // its Result until it is answered.
 type choreographyPendingContinuation struct {
+	result   choreographyContinuationResult
 	proposal ChoreographyClaimProposal
 	digest   string
 	arrival  uint64
@@ -107,20 +121,22 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 		}
 		return receipt, ChoreographyContinuationAnswer{Receipt: old}, nil
 	}
-	entry := b.registerContinuation(ctx, p.Task, continuation, query.ProposalDigest)
+	entry := b.registerContinuation(ctx, continuationResultOf(p), continuation, query.ProposalDigest)
 	receipt, err := b.AcceptResult(ctx, p, payload)
 	if err != nil {
-		b.abandonContinuation(p.Task, entry)
+		b.abandonContinuation(entry)
 		return receipt, ChoreographyContinuationAnswer{}, err
 	}
 	b.mu.Lock()
-	if task := b.tasks[p.Task]; task == nil || !task.terminal || !task.pendingPackageSettlement {
+	if task := b.tasks[p.Task]; task == nil || !task.terminal || !task.pendingPackageSettlement ||
+		!b.isAcceptedContinuationResultLocked(entry.result) {
 		// The terminal does not wait for a package settlement of its own,
-		// so no T2 will carry the claim (§28.4).
+		// or the Result is an earlier attempt's: no T2 will carry the
+		// claim (§28.4).
 		b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
 	}
 	b.mu.Unlock()
-	answer := b.awaitContinuation(ctx, p.Task, entry)
+	answer := b.awaitContinuation(ctx, entry)
 	return receipt, answer, nil
 }
 
@@ -198,48 +214,49 @@ func (b *FirstNodeBroker) validateContinuationIdentity(c ChoreographyClaimPropos
 }
 
 // registerContinuation takes the Result's place in the broker's arrival
-// order. A resubmission of the same continuation joins the pending one.
-func (b *FirstNodeBroker) registerContinuation(ctx context.Context, task string, c ChoreographyClaimProposal,
-	digest string) *choreographyPendingContinuation {
+// order, before the Result is judged. A resubmission of the same
+// continuation joins the pending one.
+func (b *FirstNodeBroker) registerContinuation(ctx context.Context, result choreographyContinuationResult,
+	c ChoreographyClaimProposal, digest string) *choreographyPendingContinuation {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.continuations == nil {
-		b.continuations = make(map[string]*choreographyPendingContinuation)
+		b.continuations = make(map[choreographyContinuationResult]*choreographyPendingContinuation)
 	}
-	if entry := b.continuations[task]; entry != nil && entry.digest == digest {
+	if entry := b.continuations[result]; entry != nil && entry.digest == digest {
 		return entry
 	}
 	b.arrivalCounter++
-	entry := &choreographyPendingContinuation{proposal: c, digest: digest, arrival: b.arrivalCounter,
-		done: make(chan struct{})}
-	if b.continuations[task] == nil {
-		b.continuations[task] = entry
+	entry := &choreographyPendingContinuation{result: result, proposal: c, digest: digest,
+		arrival: b.arrivalCounter, done: make(chan struct{})}
+	if b.continuations[result] == nil {
+		b.continuations[result] = entry
 	} else {
-		// Another continuation already waits for this task's settlement:
-		// this one is never carried by it.
+		// Another continuation already waits with the same Result: this
+		// one is never carried by its settlement.
 		entry.decided = true
 		entry.receipt, entry.err = b.persist.PersistRefusal(ctx, c, ChoreographyRefusalBusy)
 		close(entry.done)
 	}
-	b.log.Debug().Str(ChoreographyRunLogField, c.Run).Str(ChoreographyTaskLogField, task).
+	b.log.Debug().Str(ChoreographyRunLogField, c.Run).Str(ChoreographyTaskLogField, result.task).
 		Str(choreographyContinuationTaskLogField, c.Task).Msg(choreographyContinuationAttachedMessage)
 	return entry
 }
 
 // abandonContinuation forgets a continuation whose Result was not accepted:
 // nothing was answered, and the node submits both again.
-func (b *FirstNodeBroker) abandonContinuation(task string, entry *choreographyPendingContinuation) {
+func (b *FirstNodeBroker) abandonContinuation(entry *choreographyPendingContinuation) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.continuations[task] == entry && !entry.decided {
-		delete(b.continuations, task)
+	if b.continuations[entry.result] == entry && !entry.decided {
+		delete(b.continuations, entry.result)
 	}
 }
 
 // awaitContinuation holds the Result's answer until T2 decides the
 // continuation, at most choreographyContinuationHold; then the continuation
 // is refused, durably, before the answer.
-func (b *FirstNodeBroker) awaitContinuation(ctx context.Context, task string,
+func (b *FirstNodeBroker) awaitContinuation(ctx context.Context,
 	entry *choreographyPendingContinuation) ChoreographyContinuationAnswer {
 	timer := time.NewTimer(choreographyContinuationHold)
 	defer timer.Stop()
@@ -251,12 +268,12 @@ func (b *FirstNodeBroker) awaitContinuation(ctx context.Context, task string,
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !entry.decided {
-		b.log.Debug().Str(ChoreographyRunLogField, entry.proposal.Run).Str(ChoreographyTaskLogField, task).
+		b.log.Debug().Str(ChoreographyRunLogField, entry.proposal.Run).Str(ChoreographyTaskLogField, entry.result.task).
 			Str(choreographyContinuationTaskLogField, entry.proposal.Task).Msg(choreographyContinuationHoldMessage)
 		b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
 	}
-	if entry.decided && b.continuations[task] == entry {
-		delete(b.continuations, task)
+	if entry.decided && b.continuations[entry.result] == entry {
+		delete(b.continuations, entry.result)
 	}
 	if !entry.decided {
 		return ChoreographyContinuationAnswer{IsUnsettled: true}
@@ -347,14 +364,36 @@ func (b *FirstNodeBroker) earlierClaimArrivalsLocked(c ChoreographyClaimProposal
 	return earlier
 }
 
-// captureContinuationLocked names the undecided continuation that waits for
-// this task's settlement.
+// captureContinuationLocked names the undecided continuation that came with
+// the task's accepted Result and waits for its settlement.
 func (b *FirstNodeBroker) captureContinuationLocked(task string) *choreographyPendingContinuation {
-	entry := b.continuations[task]
-	if entry == nil || entry.decided {
-		return nil
+	for result, entry := range b.continuations {
+		if result.task == task && !entry.decided && b.isAcceptedContinuationResultLocked(result) {
+			return entry
+		}
 	}
-	return entry
+	return nil
+}
+
+// isAcceptedContinuationResultLocked answers whether the Result names the
+// task's accepted Result: its current attempt, from the node that holds the
+// claim or, once its pickup is decided, the node of the pickup whose Result
+// was accepted.
+func (b *FirstNodeBroker) isAcceptedContinuationResultLocked(result choreographyContinuationResult) bool {
+	finished := b.tasks[result.task]
+	if finished == nil || finished.attempt != result.attempt {
+		return false
+	}
+	if finished.owner != choreographyBrokerAbsentState && finished.result != choreographyBrokerAbsentState {
+		return finished.owner == result.node
+	}
+	for _, pickup := range finished.pickups {
+		if pickup.attempt == result.attempt && pickup.node == result.node &&
+			pickup.resultReceiptOID != choreographyBrokerAbsentState {
+			return true
+		}
+	}
+	return false
 }
 
 // admitContinuationLocked judges the continuation waiting for the finished

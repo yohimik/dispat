@@ -14,6 +14,12 @@ import (
 // continuationEntryOtherNode is a member that did not run the build.
 const continuationEntryOtherNode = "node-b"
 
+// nodeAResultOf names node-a's first-attempt Result of the task, the Result
+// the fixtures accept, as a continuation's registration names it.
+func nodeAResultOf(task string) choreographyContinuationResult {
+	return choreographyContinuationResult{task: task, node: "node-a", attempt: 1}
+}
+
 // heldContinuation is node-a's continuation for the consumer as the node
 // sends it with the build's Result: its input identity unbound.
 func (f settlementTransactionFixture) heldContinuation(t *testing.T) ChoreographyClaimProposal {
@@ -176,7 +182,7 @@ func TestContinuationEntryRefusesASecondContinuationForTheSameResult(t *testing.
 	require.NoError(t, err)
 	// The first submission's registration, as the entry makes it; its
 	// Result is accepted below by the second submission.
-	entry := f.broker.registerContinuation(t.Context(), f.build.Task, first, query.ProposalDigest)
+	entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), first, query.ProposalDigest)
 	second := first
 	second.PickupID, second.ProposalID = NewChoreographyPickupID(), "second-continuation"
 	completeChoreographyFixtureClaim(t, f.persist, &second)
@@ -215,7 +221,7 @@ func TestContinuationEntryAnswersAResubmissionFromTheLedger(t *testing.T) {
 				// its package settlement written before the hold ends.
 				query, err := FormatClaimReceiptQuery(continuation)
 				require.NoError(t, err)
-				entry := f.broker.registerContinuation(t.Context(), f.build.Task, continuation, query.ProposalDigest)
+				entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
 				payload, err := os.Open(f.heldPack.Name())
 				require.NoError(t, err)
 				receipt, err = f.broker.AcceptResult(t.Context(), f.heldResult, payload)
@@ -239,4 +245,84 @@ func TestContinuationEntryAnswersAResubmissionFromTheLedger(t *testing.T) {
 			assert.Len(t, f.eventsOf(ChoreographyTerminal, f.build.Task), 1)
 		})
 	}
+}
+
+// strangerContinuation is a continuation for the consumer that came with a
+// Result the first node refuses (another member's, or a fenced earlier
+// attempt's): valid for that Result, never for the build's accepted one.
+func (f settlementTransactionFixture) strangerContinuation(t *testing.T) (ChoreographyResultProposal,
+	ChoreographyClaimProposal, string) {
+	t.Helper()
+	result := f.heldResult
+	result.Node, result.ProposalID = continuationEntryOtherNode, "stranger-result"
+	proposal := f.heldContinuation(t)
+	proposal.Node, proposal.ProposalID, proposal.PickupID = continuationEntryOtherNode, "stranger-continuation",
+		NewChoreographyPickupID()
+	proposal.LeaseIntentID = nodeSlotLeaseID(NodeSlotIntent{Run: proposal.Run, Task: proposal.Task,
+		Attempt: proposal.Attempt, PickupID: proposal.PickupID})
+	require.NoError(t, proposal.validate())
+	query, err := FormatClaimReceiptQuery(proposal)
+	require.NoError(t, err)
+	return result, proposal, query.ProposalDigest
+}
+
+// isContinuationDecided answers whether the first node decided an entry.
+func isContinuationDecided(entry *choreographyPendingContinuation) bool {
+	select {
+	case <-entry.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// TestContinuationEntryIsNotHeldUpByARefusedResultsContinuation: a Result
+// the first node will refuse registers its continuation before the Result is
+// judged, as the entry does. The build's own continuation, registered in that
+// window, is not refused because of it, and the stranger's continuation is
+// dropped with its refused Result: the build's package settlement carries the
+// build's continuation and writes nothing for the stranger's.
+func TestContinuationEntryIsNotHeldUpByARefusedResultsContinuation(t *testing.T) {
+	f := newSettlementEntryFixture(t, "core")
+	stranger, strangerContinuation, strangerDigest := f.strangerContinuation(t)
+	f.broker.registerContinuation(t.Context(), continuationResultOf(stranger), strangerContinuation, strangerDigest)
+	continuation := f.heldContinuation(t)
+	query, err := FormatClaimReceiptQuery(continuation)
+	require.NoError(t, err)
+	entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
+	require.False(t, isContinuationDecided(entry), "the build's continuation is not refused for the stranger's")
+	_, err = f.broker.AcceptResult(t.Context(), f.heldResult, f.heldPayload(t))
+	require.NoError(t, err)
+	_, _, err = f.broker.AcceptResultWithContinuation(t.Context(), stranger, f.heldPayload(t), strangerContinuation)
+	require.Error(t, err, "the stranger's Result is refused")
+
+	f.noteBuildTerminal()
+	f.awaitPreparation(t)
+	require.NoError(t, f.settle(t))
+	granted := f.answer(t, entry)
+	require.True(t, granted.Accepted, "%+v", granted)
+	claims := f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task)
+	require.Len(t, claims, 1)
+	assert.Equal(t, continuation.ProposalID, claims[0].ProposalID)
+	assert.Empty(t, f.eventsOf(ChoreographyClaimRefused, f.consumer.Task), "nothing is written for the stranger's")
+}
+
+// TestContinuationEntryJudgesOnlyTheContinuationOfTheAcceptedResult: while a
+// refused Result's continuation is still registered, the build's accepted
+// Result (sent without one) is settled. Its package settlement transaction
+// does not judge the stranger's continuation: it carries no claim and writes
+// no refusal for it.
+func TestContinuationEntryJudgesOnlyTheContinuationOfTheAcceptedResult(t *testing.T) {
+	f := newSettlementEntryFixture(t, "core")
+	stranger, strangerContinuation, strangerDigest := f.strangerContinuation(t)
+	strangerEntry := f.broker.registerContinuation(t.Context(), continuationResultOf(stranger), strangerContinuation, strangerDigest)
+	_, err := f.broker.AcceptResult(t.Context(), f.heldResult, f.heldPayload(t))
+	require.NoError(t, err)
+	f.noteBuildTerminal()
+	f.awaitPreparation(t)
+	require.NoError(t, f.settle(t))
+	assert.False(t, isContinuationDecided(strangerEntry), "the build's settlement does not judge it")
+	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+	assert.Empty(t, f.eventsOf(ChoreographyClaimRefused, f.consumer.Task))
+	assert.Len(t, f.eventsOf(ChoreographyTaskPackageSettled, f.build.Task), 1)
 }

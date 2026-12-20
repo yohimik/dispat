@@ -666,10 +666,10 @@ type FirstNodeBroker struct {
 	// acceptance (see choreography_result_settlement_broker.go).
 	resultValidators map[string]func(Result) error
 	// continuations are the continuation proposals that accompany Result
-	// submissions, by the finished task, until they are answered; claim
+	// submissions, by the Result they came with, until they are answered; claim
 	// arrivals are the ordinary proposals being decided, by task and in the
 	// order they took the broker mutex (choreography_continuation_broker.go).
-	continuations  map[string]*choreographyPendingContinuation
+	continuations  map[choreographyContinuationResult]*choreographyPendingContinuation
 	claimArrivals  map[uint64]choreographyClaimArrival
 	arrivalCounter uint64
 	pathLengths    map[string]int

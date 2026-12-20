@@ -53,7 +53,7 @@ func TestContinuationResubmittedToARestartedFirstNode(t *testing.T) {
 			continuation := f.heldContinuation(t)
 			query, err := FormatClaimReceiptQuery(continuation)
 			require.NoError(t, err)
-			entry := f.broker.registerContinuation(t.Context(), f.build.Task, continuation, query.ProposalDigest)
+			entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
 			receipt, err := f.broker.AcceptResult(t.Context(), f.heldResult, f.heldPayload(t))
 			require.NoError(t, err)
 			var granted ChoreographyReceipt

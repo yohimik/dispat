@@ -24,12 +24,12 @@ func (f settlementTransactionFixture) continuationEntry(t *testing.T) *choreogra
 	proposal.ExpectedLedgerOID = f.claim.Cursor.OID
 	query, err := FormatClaimReceiptQuery(proposal)
 	require.NoError(t, err)
-	return f.broker.registerContinuation(t.Context(), f.build.Task, proposal, query.ProposalDigest)
+	return f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), proposal, query.ProposalDigest)
 }
 
 func (f settlementTransactionFixture) answer(t *testing.T, entry *choreographyPendingContinuation) ChoreographyReceipt {
 	t.Helper()
-	answer := f.broker.awaitContinuation(t.Context(), f.build.Task, entry)
+	answer := f.broker.awaitContinuation(t.Context(), entry)
 	require.False(t, answer.IsUnsettled)
 	return answer.Receipt
 }
@@ -254,7 +254,7 @@ func TestContinuationHoldExpiryRefusalIsNeverGrantedLater(t *testing.T) {
 	require.Len(t, refusals, 1, "the refusal is durable before the answer")
 	assert.Equal(t, entry.digest, refusals[0].ProposalDigest)
 
-	again := f.broker.registerContinuation(t.Context(), f.build.Task, entry.proposal, entry.digest)
+	again := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), entry.proposal, entry.digest)
 	require.NoError(t, f.settle(t))
 	f.answer(t, again)
 	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task), "no later T2 carries the claim")
@@ -269,7 +269,7 @@ func TestContinuationRefusalOutlivesANodeThatDisconnectedDuringTheHold(t *testin
 	entry := f.continuationEntry(t)
 	disconnected, disconnect := context.WithCancel(t.Context())
 	disconnect()
-	answer := f.broker.awaitContinuation(disconnected, f.build.Task, entry)
+	answer := f.broker.awaitContinuation(disconnected, entry)
 	require.False(t, answer.IsUnsettled, "the refusal is durable although the request ended")
 	require.True(t, answer.Receipt.Refused, "%+v", answer.Receipt)
 	refusals := f.eventsOf(ChoreographyClaimRefused, f.consumer.Task)
@@ -484,7 +484,7 @@ func TestContinuationIsAnsweredOnlyOnceItsTransactionIsDurable(t *testing.T) {
 	original := f.fixture.mailbox.remote
 	f.fixture.mailbox.remote = &choreographyAtomicUnknownTransport{transportx: original, always: true}
 	require.ErrorIs(t, f.settle(t), errChoreographyAtomicUnresolved)
-	answer := f.broker.awaitContinuation(t.Context(), f.build.Task, entry)
+	answer := f.broker.awaitContinuation(t.Context(), entry)
 	require.True(t, answer.IsUnsettled, "%+v", answer)
 
 	f.fixture.mailbox.remote = original

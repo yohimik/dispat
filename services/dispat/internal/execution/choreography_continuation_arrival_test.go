@@ -203,7 +203,7 @@ func (f settlementTransactionFixture) continuationEntryOf(t *testing.T, finished
 	require.NoError(t, proposal.validate())
 	query, err := FormatClaimReceiptQuery(proposal)
 	require.NoError(t, err)
-	return f.broker.registerContinuation(t.Context(), finished, proposal, query.ProposalDigest)
+	return f.broker.registerContinuation(t.Context(), nodeAResultOf(finished), proposal, query.ProposalDigest)
 }
 
 // TestContinuationIsAdmittedForTheReadiedTaskOrTheNodesShare: through a real
