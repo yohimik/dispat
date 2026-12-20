@@ -11033,8 +11033,9 @@ events it returns make ready is not yet written, so that the node does not propo
 and see the proposal refused as stale; the execution start makes every task without predecessors ready, so a read
 that returns it is held for their preparations as for any other, and a read from a position after the execution start
 is not held for them. Only a read that asks to wait for new events is held, for at most a bound the implementation
-documents, counted from the moment the feed holds an event after the read's position, and it is then answered with
-every event after that position, so that the hold delays those events and hides none.
+documents, counted from the moment the first node finds that the feed holds an event after the read's position, and
+it is then answered with the events after that position, as many as a page holds, so that the hold delays those
+events and hides none.
 A position that is not one of the run's ledger never becomes one: a position is the object
 identifier of a signed ledger record, a digest over the record's document, its signature and its parent, which no
 proposer can compute before the orchestrator signs the record. A stale claim is refused with an exact signed reason
