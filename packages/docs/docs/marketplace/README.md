@@ -29,9 +29,10 @@ re-executes a sample of payouts itself and challenges a mismatch. A jury drawn f
 and votes. A conviction slashes the miners that were paid for the wrong digest and refunds the sponsors; an upheld
 payout goes ahead. Miners deliver their artifacts only after their digest is paid.
 
-You trust that most of the juror pool is honest, online and re-executes, and that the task gives the same digest on
-any machine at any time. [Risks and assumptions](./risks.md) states every assumption with the numbers measured for
-it.
+You trust that hostile jurors hold less than about one third of the juror tickets that claim, that honest jurors are
+online and re-execute, and that the task gives the same digest on any machine at any time. The juror pool also limits
+how much bonded work can be open: each open job reserves juror bond of 8.8 times its reward. [Risks and
+assumptions](./risks.md) states every assumption with the numbers measured for it.
 
 ## Compare the two
 
@@ -39,7 +40,7 @@ it.
 | --- | --- | --- |
 | Turned on by | `minerKeys` with `visibility: private` (the default) | `openMarket: true` with `visibility: public` |
 | Who can mine | The miners whose keys the project pinned | Any miner with free stake for the lock |
-| Who you trust | The pinned operators | An honest, online majority of the juror pool for the reward, and a reproducible task |
+| Who you trust | The pinned operators | Jurors holding more than about two thirds of the tickets that claim being honest and online, and a reproducible task |
 | Stake | None | Miners lock 3 to 19 times their share (9 by default, at least 5 with three miners); jurors bond 11 fees per seat |
 | Quorum | 1 of 1, 2 of 2, 2 of 3 or 3 of 3 matching results | 2 of 2 or 3 of 3 matching results |
 | Smallest reward | 32 wei | 2 S per job |
@@ -48,7 +49,7 @@ it.
 | A wrong result | A dispute costs the miner two points; no money moves | A jury can slash the paid miners' locks and refund the sponsors |
 | A silent miner | Times out and loses two points | Pays one juror fee and the disclosers' shares, grossed up by the commission, from its lock |
 | Inputs | Private repositories allowed | Public source at an exact commit and an image pinned by digest |
-| What can go wrong | A pinned operator returns bad work and you lose the reward | A cartel holding about 40 to 50 % of the claimed jury tickets, less when honest jurors stay away, can convict honest miners or protect bad work; a task that is not reproducible convicts honest miners |
+| What can go wrong | A pinned operator returns bad work and you lose the reward | A cartel holding about half of the claimed jury tickets, about one third with paid decoys and less when honest jurors stay away, can convict honest miners or protect bad work; anyone can fill the pool's capacity and keep bonded jobs refused; a task that is not reproducible convicts honest miners |
 
 ## Which should I use
 
@@ -59,7 +60,8 @@ Use bonded mode only when all of these hold:
 - the task's inputs are public and the task gives the same digest on any machine at any time;
 - each job pays at least 2 S;
 - the marketplace you configure passes `dispat marketplace verify-deployment`;
-- a juror pool passes the [pool check](./clients.md#the-pool-check) for that reward;
+- a juror pool passes the [pool check](./clients.md#the-pool-check) for that reward and has room for the job's
+  reservation;
 - the run can wait for the challenge window, and the first node can re-execute a sample of the payouts.
 
 Read next:

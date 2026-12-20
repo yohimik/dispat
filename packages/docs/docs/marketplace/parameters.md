@@ -19,7 +19,7 @@ a new deployment. A client setting is read from the project's or the miner's con
 | Stake multiple with three miners | | At least 5 | Contract: `MINIMUM_TRIO_STAKE_MULTIPLE`; client: configuration loading |
 | Miner lock | Stake multiple times the share of the miner's commitment rank | | Contract: `DispatMarketplace.stakeFor` |
 | Free stake to take a slot | The lock of the last rank | | Contract: `DispatMarketplace` admission |
-| Juror pool at creation | Bond before the creation block, outside the client's, for 16 seat locks | Refused with `ShallowPool` below | Contract: `DispatJury.POOL_SEATS`, `DispatJury.admit` |
+| Juror bond reservation | 16 seat locks, 176 `f` or 8.8 times the reward, from full funding until the job ends | Refused with `ShallowPool` unless bond before the creation block outside the client's, and bond held now, cover every open reservation and this one; releasing bond counts for neither | Contract: `DispatJury.POOL_SEATS`, `DispatJury.admit` |
 | Challenge window | 1 hour | 1 hour to 3 days | Contract: `MINIMUM_CHALLENGE_SECONDS`, `MAXIMUM_CHALLENGE_SECONDS`; client: `bonded.challengeWindow` |
 | Disclosure window | 15 minutes | 10 minutes to 1 day | Contract: `DispatMarketplace`; client: fixed |
 | Acceptance margin | 1 minute | | Contract: `ACCEPTANCE_SECONDS` |
@@ -31,7 +31,7 @@ a new deployment. A client setting is read from the project's or the miner's con
 | Bounty | At most one more bond, from what the pot holds; none for the client or a sponsor | | Contract: `DispatMarketplace.resolve` |
 | Silence charge | `f` and the silent miner's part of the disclosers' shares, grossed up by the commission | At most its lock | Contract: `DispatBondedSettlement.endSilence` |
 | Silent timeout charge | `f`, burned, only when every slot committed | At most its lock | Contract: `DispatMarketplace` |
-| Neutral escalation charge | `f` per first-round seat that revealed a digest other than `NO_INPUTS`, split between the miners that revealed | At most each lock | Contract: `DispatBondedSettlement.chargeMiners` |
+| Neutral escalation charge | `f` per seat the first round seated, split between the miners that revealed | At most each lock | Contract: `DispatBondedSettlement.chargeMiners` |
 | Input announcement | One location string | 1 byte to 16 KiB | Contract: `DispatMarketplace.announceInputs` |
 
 ## Jury
@@ -47,10 +47,12 @@ a new deployment. A client setting is read from the project's or the miner's con
 | Vote reveal window | 1 hour | | Contract: `REVEAL_SECONDS` |
 | Appeal window | 1 day | From the end of the first round's reveals | Contract: `APPEAL_SECONDS` |
 | Seat lock | 11 `f` | | Contract: `JUROR_LOCK_MULTIPLE` |
-| Juror pay | `f` per seat that voted the deciding round's majority, or that revealed a digest when no majority formed; none for `NO_INPUTS` | From what the pot holds | Contract: `DispatJury.settleJurors` |
-| Slash for voting the paid digest against a majority for another | 11 `f` | | Contract: `JUROR_LOCK_MULTIPLE` |
+| Claim floor | 3 `f` (the absence charge) | A claim locks the seat lock, or all free bond when less is free; refused below this | Contract: `ABSENCE_MULTIPLE`, `DispatJury.claimSeat` |
+| Appeal seats | Not the appellant, and no ticket that sat in the first round | The wallet's other tickets may sit | Contract: `DispatJury.claimSeat` |
+| Juror pay | `f` per seat that voted the deciding round's majority, or that revealed a digest when no majority formed; none for `NO_INPUTS` | From what the pot holds, before a repaid appellant | Contract: `DispatJury.settleJurors` |
+| Slash for voting the paid digest against a majority for another | The seat's whole lock, 11 `f` for a full seat | | Contract: `JUROR_LOCK_MULTIPLE` |
 | Slash for absence or another wrong vote | 3 `f` | | Contract: `ABSENCE_MULTIPLE`; the [seat table](./bonded-jobs.md#settlement-and-slashing) |
-| Appeal bond | 11 `f` | | Contract: `DispatJury.appeal` |
+| Appeal bond | 11 `f` | Repaid in full when the appeal changes the verdict or cannot be seated; an appeal without a strict majority leaves the first ruling in force and pays its seats | Contract: `DispatJury.appeal`, `DispatJury.rule` |
 | `NO_INPUTS` | `keccak256("dispat.jury.no-inputs")` | | Contract: `DispatJury.NO_INPUTS` |
 
 ## Stake
@@ -59,7 +61,7 @@ a new deployment. A client setting is read from the project's or the miner's con
 | --- | --- | --- | --- |
 | Unbonding delay | 21 days | Longer than the longest bonded job, 15 days 6 hours; the contract fails to compile otherwise | Contract: `DispatStake.UNBONDING_SECONDS`, `LONGEST_BONDED_SECONDS` |
 | Juror bond | | 0 or at least 1.1 S | Contract: `DispatStake.MINIMUM_JUROR_BOND` |
-| Juror bond release | A cut stays lockable by seats for 15 days 6 hours, then `releaseJurorBond` frees it | A later rise takes the releasing bond back first | Contract: `DispatStake.JUROR_RELEASE_SECONDS` |
+| Juror bond release | A cut stays lockable by seats for 15 days 6 hours, then `releaseJurorBond` frees it | A later rise takes the releasing bond back first; a release never takes the pool's lockable bond below the reservations | Contract: `DispatStake.JUROR_RELEASE_SECONDS`, `DispatStake.releaseJurorBond` |
 | Tickets | Bond before the job's creation block, at most the current and releasing bond, divided by the seat lock | | Contract: `DispatJury.claimSeat` |
 | Jury code hash | The vault accepts only a jury with this runtime code hash | | Contract: `DispatStake.JURY_CODE_HASH` |
 | Burned stake | Sent to `0x000000000000000000000000000000000000dEaD` | | Contract: `DispatStake.burnPot` |
@@ -72,16 +74,21 @@ a new deployment. A client setting is read from the project's or the miner's con
 | Challenge probability | `max(0.2, 2/(1+stakeMultiple))` | Above `1.2/(1+stakeMultiple)`, at most 1 | Project: `bonded.challengeProbability` |
 | Run budget | | Covers each task's reward and 16 `f` per job, a challenge bond and an appeal bond | Project: `rewards.maximumPerRun` |
 | Posting reserve | Reward and 16 `f` per job, in what the run budget has left and in the wallet | | Client, fixed |
-| Deployment check | Before a deposit, a bond rise, posting and taking a bonded job | Once per chain and marketplace address | Client and miner, fixed |
-| Pool gate | 16 seat locks outside the client, checked first and named | | Client and miner, fixed |
+| Deployment check | Before a deposit, a bond rise, posting and taking a bonded job | A passed check is kept per chain, marketplace address and build | Client and miner, fixed |
+| Pool capacity | What `DispatJury.admit` measures at funding, less what open jobs reserve, for 16 seat locks; checked first and named | | Client, fixed |
 | Pool size | 64 dependable tickets outside the job's parties | 32 with the override | Project: `bonded.allowShallowPool`; miner: `economics.allowShallowJuryPool` |
 | Dependable bond | Bonded 3 days before the job's creation block, at it, and now | | Client and miner, fixed |
 | Other bond | At most 1/4 of the dependable tickets | | Client and miner, fixed |
 | Largest wallet | At most 1/10 of the dependable tickets | | Client and miner, fixed |
-| Turnout | At least 9/10 of seats voted over the last 64 seated rounds | Passes with a warning before any jury sat | Client and miner, fixed |
+| Turnout | At least 9/10 of seats voted over the last 64 seated rounds whose reveals ended | Passes with a warning before any jury sat | Client and miner, fixed |
 | Free stake before a claim | The lock of the first rank | | Miner, fixed |
 | Free stake before a commit | The lock of the rank the commitment takes | | Miner, fixed |
 | Wallet reserve | 11 `f` per open bonded job, the new one included | | Miner, fixed |
+| Largest bonded reward | Any | | Miner: `economics.maximumBondedReward` |
+| Largest stake multiple | Any | 3 to 19 | Miner: `economics.maximumStakeMultiple` |
+| Client exposure | The client's bonded rewards within 40 days at most the dependable bond divided by 32 | At least 1 | Miner: `economics.clientExposureMultiple` |
+| Source mirror | None | An HTTPS Git URL; jurors try at most 8 announced mirrors | Miner: `sourceMirror` |
+| Juror re-executions at once | 1 | At least 1 | Miner: `juryReexecutions` |
 | Double run | `TZ=Pacific/Kiritimati`, `LANG` and `LC_ALL` `tr_TR.UTF-8`, another path, half the CPU from `200%` | | Miner, fixed |
 | `SOURCE_DATE_EPOCH` | The source commit's time | | Project, fixed |
 | Jury duty | `juror: true` | | Miner: `juror` |
@@ -91,7 +98,8 @@ a new deployment. A client setting is read from the project's or the miner's con
 
 ## Deploy the contracts
 
-Deploy from one account, in this order:
+Deploy from one plain account, not a contract wallet, a relayer or a bundler, in this order, and send nothing else
+from that account until the script has finished:
 
 1. The `DispatBondedSettlement` library.
 2. `DispatJury`.
@@ -100,10 +108,11 @@ Deploy from one account, in this order:
 The marketplace's constructor creates its escrow, reputation and stake contracts and attaches the jury to them. The
 jury attaches once, and only to a marketplace deployed in a transaction of the jury's own deployer, so nobody can take
 it between the two deployments. The stake vault accepts only a jury whose runtime code hash is `JURY_CODE_HASH`, so a
-marketplace built with another jury fails to deploy. The script `contracts/sonic/script/DeployBondedMarket.s.sol`
-deploys in this order and reverts when the wiring differs; the contracts package README describes it under "Deploy
-and verify the bonded market". The repository publishes no deployed address, and the treasury you name receives the
-commission.
+marketplace built with another jury fails to deploy. The pinned hash holds for the contracts package's standard
+build: a jury built otherwise is refused by the vault and fails `verify-deployment`. The script
+`contracts/sonic/script/DeployBondedMarket.s.sol` deploys in this order and reverts when the wiring or a contract's
+code differs from this build; the contracts package README describes it under "Deploy and verify the bonded market".
+The repository publishes no deployed address, and the treasury you name receives the commission.
 
 ## Verify before you stake
 
@@ -115,7 +124,10 @@ dispat miner verify-deployment
 dispat marketplace verify-deployment
 ```
 
-Each prints one line per check: the vault's, jury's, escrow's and reputation's links to the marketplace and to each
-other, the treasury, the jury's code hash against the vault's pin, and the settlement library linked at every place
-the marketplace calls it. It exits `1` on a mismatch. dispat runs the same check before a stake deposit, a juror bond
-rise, posting a bonded job and taking one, and refuses all of them on a deployment that fails it.
+Each prints one line per check, 26 in all. They compare the runtime code of the marketplace, the stake vault, the
+jury, the escrow, the reputation contract and the settlement library with this build's, with the immutable and link
+ranges zeroed; check each immutable and each wiring read, both ways, against the deployment's own addresses; and
+check the treasury, the vault's pin of the jury's code hash, the commission and the jury's `NO_INPUTS` vote. A failed
+check prints what is wrong. The command exits `1` with `the bonded market's deployment fails <n> of 26 checks
+(<names>): do not stake into it or post bonded jobs on it`. dispat runs the same check before a stake deposit, a juror
+bond rise, posting a bonded job and taking one, and refuses all of them on a deployment that fails it.
