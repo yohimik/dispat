@@ -397,6 +397,9 @@ type indexedChoreographyTask struct {
 	frameReady               bool
 	preparedInputOID         string
 	pickups                  map[string]*indexedChoreographyPickup
+	// sharePreviousClaim is the number of the claim the owner held before
+	// this task's: a continuation's share counts from it.
+	sharePreviousClaim uint64
 }
 
 type indexedChoreographyPickup struct {
@@ -627,17 +630,22 @@ type FirstNodeBroker struct {
 	tasks                  map[string]*indexedChoreographyTask
 	nodeCaps               map[string]int
 	nodeUsed               map[string]int
-	budgets                map[string]int
-	used                   map[string]int
-	budgetWake             chan struct{}
-	resolveInputs          func(context.Context, string) (string, error)
-	resolveBindings        func(context.Context, string, string) (ChoreographyTaskBindings, error)
-	onClaimAccepted        func(ChoreographyTaskSpec, ChoreographyTaskBindings)
-	onFatalBinding         func(error)
-	validateJoinReport     func(*NodeReport) error
-	verifyNodeJoin         func(context.Context, ChoreographyJoinProposal) error
-	outcomePolicy          ChoreographyOutcomePolicyx
-	packageState           map[string]string
+	// shareClaimCount numbers the admitted claims in ledger order, and
+	// shareLastClaim holds each node's latest: the share leaves out a node
+	// held up by a long task (SPEC §28.3).
+	shareClaimCount    uint64
+	shareLastClaim     map[string]uint64
+	budgets            map[string]int
+	used               map[string]int
+	budgetWake         chan struct{}
+	resolveInputs      func(context.Context, string) (string, error)
+	resolveBindings    func(context.Context, string, string) (ChoreographyTaskBindings, error)
+	onClaimAccepted    func(ChoreographyTaskSpec, ChoreographyTaskBindings)
+	onFatalBinding     func(error)
+	validateJoinReport func(*NodeReport) error
+	verifyNodeJoin     func(context.Context, ChoreographyJoinProposal) error
+	outcomePolicy      ChoreographyOutcomePolicyx
+	packageState       map[string]string
 	// finallyRefused names the nodes this run refused for good (§28.3); see
 	// choreography_no_claim_expiry.go.
 	finallyRefused         map[string]bool
@@ -908,6 +916,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 			if task != nil && task.claim == choreographyBrokerAbsentState && task.tip == p.ExpectedOID &&
 				task.attempt == p.Attempt && task.remaining == choreographyBrokerNoClaimableEdges && !task.terminal {
 				task.claim, task.tip, task.owner = old.OID, old.OID, p.Node
+				b.noteShareClaimLocked(task, p.Node)
 				b.used[task.spec.Budget] += task.spec.Weight
 				b.nodeUsed[p.Node] += task.spec.Weight
 			}
@@ -1138,6 +1147,7 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	task.claim = receipt.OID
 	task.tip = receipt.OID
 	task.owner = p.Node
+	b.noteShareClaimLocked(task, p.Node)
 	if p.PickupID != choreographyBrokerAbsentState {
 		if task.pickups == nil {
 			task.pickups = make(map[string]*indexedChoreographyPickup)

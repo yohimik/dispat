@@ -21,6 +21,10 @@ const shareFirstNode = "a-first"
 
 var shareExecutors = []string{"build-a", "build-b"}
 
+// shareRoomEverywhere is a share's view where every executor has room: the
+// share is then taken among all of them.
+func shareRoomEverywhere(string, int) bool { return true }
+
 // shareSpec is a build of task eligible on executors after predecessors.
 func shareSpec(task string, executors []string, predecessors ...string) ChoreographyTaskSpec {
 	binding := testReturnBinding()
@@ -123,7 +127,7 @@ func TestFrontierShareGivesEachExecutorItsOwnEntry(t *testing.T) {
 			slices.SortFunc(pool, compareFrontierShareCandidates)
 			taken := map[int]int{}
 			for rank, node := range executors {
-				entry := chooseFrontierShare(pool, node)
+				entry := chooseFrontierShare(pool, node, shareRoomEverywhere)
 				require.GreaterOrEqual(t, entry, 0)
 				require.Less(t, entry, length)
 				if rank == 0 {
@@ -196,11 +200,11 @@ func TestFrontierShareOfANodeThatJoinedOrLeft(t *testing.T) {
 		}
 		pool := shareCandidates(lengths, executors)
 		slices.SortFunc(pool, compareFrontierShareCandidates)
-		joined := chooseFrontierShare(pool, joiner)
+		joined := chooseFrontierShare(pool, joiner, shareRoomEverywhere)
 		require.Equal(t, 1*length/3, joined, "rank 1 of 3 at %d entries", length)
 		met := 0
 		for _, node := range executors {
-			if chooseFrontierShare(pool, node) == joined {
+			if chooseFrontierShare(pool, node, shareRoomEverywhere) == joined {
 				met++
 			}
 		}
@@ -208,7 +212,7 @@ func TestFrontierShareOfANodeThatJoinedOrLeft(t *testing.T) {
 			continue
 		}
 		require.LessOrEqual(t, met, 1)
-		require.Equal(t, length/2, chooseFrontierShare(pool, "build-c"), "build-a's absence moves nothing")
+		require.Equal(t, length/2, chooseFrontierShare(pool, "build-c", shareRoomEverywhere), "build-a's absence moves nothing")
 	}
 	specs := []ChoreographyTaskSpec{}
 	for index := range 6 {
@@ -253,7 +257,7 @@ func TestFrontierShareWithMixedEligibility(t *testing.T) {
 				own = append(own, candidate)
 			}
 		}
-		picks[node] = own[chooseFrontierShare(own, node)].task
+		picks[node] = own[chooseFrontierShare(own, node, shareRoomEverywhere)].task
 	}
 	require.Equal(t, map[string]string{"a": "t2", "b": "t0", "c": "t2"}, picks)
 
@@ -283,7 +287,7 @@ func TestFrontierShareWithMixedEligibility(t *testing.T) {
 			if len(own) == 0 {
 				continue
 			}
-			task := own[chooseFrontierShare(own, node)]
+			task := own[chooseFrontierShare(own, node, shareRoomEverywhere)]
 			if other, isTaken := picked[task.task]; isTaken {
 				entries := 0
 				for _, candidate := range pool {
@@ -395,4 +399,116 @@ func TestFrontierSharePutsAReturnedTaskBehindItsEquals(t *testing.T) {
 	require.Equal(t, "a:build", selectSpread(t, frontier))
 	require.NoError(t, frontier.ReturnUnproposed("a:build"))
 	require.Equal(t, "b:build", selectSpread(t, frontier), "a waits behind b, which it had not tried")
+}
+
+// TestFrontierShareLeavesOutANodeHeldUpByALongTask: the skew cell's two
+// long builds sort first. build-a holds the first while build-b runs two
+// short ones: build-a has no room and was admitted no claim since build-b's
+// claim before its last, so build-b's share leaves it out and build-b takes
+// the second long build; counted among both, build-b took the middle and the
+// head waited for build-a (SPEC §28.3). build-a counts again with a slot
+// left, with a claim as recent as build-b's previous one, once its claim
+// ended or was retried, and where the feed shows no capacity for it; a
+// draining node never counts; the node choosing always counts, although its
+// own slots are full.
+func TestFrontierShareLeavesOutANodeHeldUpByALongTask(t *testing.T) {
+	specs := []ChoreographyTaskSpec{}
+	for index := 1; index <= 16; index++ {
+		specs = append(specs, shareSpec(fmt.Sprintf("p%02d:build", index), shareExecutors))
+	}
+	type step struct {
+		kind       ChoreographyEventKind
+		task, node string
+	}
+	choose := func(members []ChoreographyRuntimeNode, steps ...step) string {
+		frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: testReturnBinding(),
+			Node: "build-b", Tasks: slices.Clone(specs), Members: members})
+		require.NoError(t, err)
+		events := []ChoreographyEvent{}
+		for index, step := range steps {
+			sequence := uint64(index + 1)
+			events = append(events, ChoreographyEvent{Sequence: sequence, Kind: step.kind, Task: step.task,
+				Attempt: 1, Node: step.node, TaskOID: fmt.Sprintf("event-%d", sequence), OutputOID: "result",
+				Succeeded: true, ResultReceiptOID: "receipt"})
+		}
+		if len(events) > 0 {
+			require.NoError(t, frontier.ApplyEventPage(ChoreographyEventPage{
+				Cursor: ChoreographyEventCursor{OID: "ledger", Sequence: uint64(len(events))}, Events: events}))
+		}
+		return selectSpread(t, frontier)
+	}
+	roster := func(capacityOfA int) []ChoreographyRuntimeNode {
+		return []ChoreographyRuntimeNode{{Name: "build-a", Capacity: capacityOfA}, {Name: "build-b", Capacity: 1}}
+	}
+	claim := func(task, node string) step { return step{ChoreographyClaimAccepted, task, node} }
+	end := func(task, node string) step { return step{ChoreographyTerminal, task, node} }
+	held := []step{claim("p01:build", "build-a"), claim("p09:build", "build-b"), end("p09:build", "build-b"),
+		claim("p10:build", "build-b"), end("p10:build", "build-b")}
+	require.Equal(t, "p09:build", choose(roster(1)), "both have room: build-b takes the middle")
+	require.Equal(t, "p02:build", choose(roster(1), held...), "build-a is held up: build-b takes the head")
+	everyone := choose(nil, held...)
+	require.NotEqual(t, "p02:build", everyone)
+	require.Equal(t, everyone, choose(roster(2), held...), "build-a has a slot left")
+	require.Equal(t, everyone, choose(roster(1), append(slices.Clone(held), end("p01:build", "build-a"))...),
+		"build-a's claim ended")
+	require.Equal(t, choose(nil, append(slices.Clone(held), step{ChoreographyRetryReady, "p01:build", "build-a"})...),
+		choose(roster(1), append(slices.Clone(held), step{ChoreographyRetryReady, "p01:build", "build-a"})...),
+		"build-a's claim was retried")
+	require.Equal(t, everyone, choose(roster(1)[1:], held...), "a node with no signed capacity counts")
+	recent := []step{claim("p09:build", "build-b"), end("p09:build", "build-b"), claim("p01:build", "build-a"),
+		claim("p10:build", "build-b"), end("p10:build", "build-b")}
+	require.Equal(t, choose(nil, recent...), choose(roster(1), recent...),
+		"build-a's claim is as recent as build-b's previous one: it counts")
+	require.Equal(t, "p02:build", choose(roster(1), append(slices.Clone(held), claim("p11:build", "build-b"))...),
+		"build-b counts itself with its one slot taken, as for a continuation it hands that slot to")
+	frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: testReturnBinding(),
+		Node: "build-b", Tasks: slices.Clone(specs), Members: roster(1)})
+	require.NoError(t, err)
+	frontier.noteShareMember(ChoreographyMemberDraining, ChoreographyRuntimeNode{Name: "build-a"})
+	require.Equal(t, "p01:build", selectSpread(t, frontier), "a draining node takes no share")
+}
+
+// TestFrontierContinuationShareCountsFromTheClaimBeforeTheFinishedTask: a
+// node names its continuation at its feed position, where its finished task
+// is still claimed. The share counts from the node's claim before that
+// task's: build-a, held by a claim older than it, is left out and build-b
+// names the head; build-a, claimed after it, counts and build-b names the
+// task the share among both gives it.
+func TestFrontierContinuationShareCountsFromTheClaimBeforeTheFinishedTask(t *testing.T) {
+	specs := []ChoreographyTaskSpec{}
+	var policies []ChoreographyPackagePolicy
+	for index := 1; index <= 16; index++ {
+		spec := shareSpec(fmt.Sprintf("p%02d:build", index), shareExecutors)
+		spec.Package = fmt.Sprintf("p%02d", index)
+		specs = append(specs, spec)
+		policies = append(policies, ChoreographyPackagePolicy{Package: spec.Package, Mode: KindRun,
+			OnError: packagePolicyContinueOnError})
+	}
+	target := func(members []ChoreographyRuntimeNode, claims ...[2]string) string {
+		frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: testReturnBinding(),
+			Node: "build-b", Tasks: slices.Clone(specs), Members: members})
+		require.NoError(t, err)
+		outcomes, err := NewChoreographyPackageOutcomeEvaluator(policies)
+		require.NoError(t, err)
+		require.NoError(t, frontier.AttachOutcomePolicy(outcomes))
+		events := []ChoreographyEvent{}
+		for _, claim := range claims {
+			sequence := uint64(len(events) + 1)
+			events = append(events, ChoreographyEvent{Sequence: sequence, Kind: ChoreographyClaimAccepted,
+				Task: claim[0], Attempt: 1, Node: claim[1], TaskOID: fmt.Sprintf("claim-%d", sequence)})
+		}
+		require.NoError(t, frontier.ApplyEventPage(ChoreographyEventPage{
+			Cursor: ChoreographyEventCursor{OID: "ledger", Sequence: uint64(len(events))}, Events: events}))
+		frontier.graphRootOID, frontier.initialized, frontier.started = "root", true, true
+		name, _, found := frontier.ContinuationTarget("p10:build", func(string) bool { return true })
+		require.True(t, found)
+		return name
+	}
+	roster := []ChoreographyRuntimeNode{{Name: "build-a", Capacity: 1}, {Name: "build-b", Capacity: 1}}
+	held := [][2]string{{"p01:build", "build-a"}, {"p09:build", "build-b"}, {"p10:build", "build-b"}}
+	require.Equal(t, "p02:build", target(roster, held...), "build-a is held up by a claim older than p09's")
+	recent := [][2]string{{"p09:build", "build-b"}, {"p01:build", "build-a"}, {"p10:build", "build-b"}}
+	everyone := target(nil, recent...)
+	require.NotEqual(t, "p02:build", everyone)
+	require.Equal(t, everyone, target(roster, recent...), "build-a's claim is newer than p09's: it counts")
 }

@@ -49,6 +49,8 @@ const (
 	choreographyContinuationOwnPath    = 1
 	choreographyContinuationNoPath     = 0
 	choreographyContinuationSingleTask = 1
+
+	choreographyBrokerShareTakerUnknown = true
 )
 
 // choreographyPendingContinuation is one continuation from its arrival with
@@ -406,7 +408,8 @@ func (b *FirstNodeBroker) judgeContinuationLocked(ctx context.Context, finished 
 		return ChoreographyRefusalBusy
 	}
 	readied := b.settlementReadiedLocked(finished)
-	if !b.isContinuationTaskSharedLocked(c, readied, preparations) {
+	if !b.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{proposal: c, readied: readied,
+		preparations: preparations, since: finished.sharePreviousClaim}) {
 		return ChoreographyRefusalNotReady
 	}
 	if reason := b.judgeContinuationInputsLocked(c, capture.resolved, preparations); reason != choreographyContinuationNoReason {
@@ -497,8 +500,8 @@ func (b *FirstNodeBroker) settlementReadiedLocked(finished *indexedChoreographyT
 // with no put-backs counted: the first node cannot know a node's local
 // put-backs, so its share may differ from the node's own pick, and the
 // continuation is then refused and the node proposes as usual.
-func (b *FirstNodeBroker) isContinuationTaskSharedLocked(c ChoreographyClaimProposal, readied []string,
-	preparations []ChoreographyFrameReadyRequest) bool {
+func (b *FirstNodeBroker) isContinuationTaskSharedLocked(query choreographyContinuationShareQuery) bool {
+	c, readied, preparations := query.proposal, query.readied, query.preparations
 	if len(readied) == choreographyContinuationSingleTask && c.Task == readied[0] {
 		return true
 	}
@@ -515,7 +518,7 @@ func (b *FirstNodeBroker) isContinuationTaskSharedLocked(c ChoreographyClaimProp
 			continue
 		}
 		candidate := frontierShareCandidate{task: name, pathLength: b.pathLengthLocked(name),
-			eligibleNodes: task.spec.EligibleNodes}
+			weight: task.spec.Weight, eligibleNodes: task.spec.EligibleNodes}
 		ready = append(ready, candidate)
 		if isPrepared(name) {
 			prepared = append(prepared, candidate)
@@ -526,8 +529,45 @@ func (b *FirstNodeBroker) isContinuationTaskSharedLocked(c ChoreographyClaimProp
 		pool = prepared
 	}
 	slices.SortFunc(pool, compareFrontierShareCandidates)
-	pick := chooseFrontierShare(pool, c.Node)
+	pick := chooseFrontierShare(pool, c.Node, b.shareTakerSinceLocked(query.since))
 	return pick != frontierShareNoEntry && pool[pick].task == c.Task
+}
+
+// choreographyContinuationShareQuery is a continuation's share check: the
+// proposal, the claimable tasks its settlement makes ready, the preparations
+// of the settlement transaction, and since, the number of the claim its node
+// held before the finished task's.
+type choreographyContinuationShareQuery struct {
+	proposal     ChoreographyClaimProposal
+	readied      []string
+	preparations []ChoreographyFrameReadyRequest
+	since        uint64
+}
+
+// shareTakerSinceLocked is whether another node counts for a share at the
+// tip, as a node's frontier reads it from the feed: the node is not
+// draining, and its admitted claims not yet final leave the head's weight of
+// its signed capacity or one of them was admitted after the claim numbered
+// since. A node with no signed membership counts.
+func (b *FirstNodeBroker) shareTakerSinceLocked(since uint64) frontierShareTaker {
+	return func(node string, headWeight int) bool {
+		if b.members[node].Name == choreographyBrokerAbsentState {
+			return choreographyBrokerShareTakerUnknown
+		}
+		return !b.draining[node] && (b.nodeUsed[node]+headWeight <= b.nodeCaps[node] ||
+			b.shareLastClaim[node] > since)
+	}
+}
+
+// noteShareClaimLocked numbers an admitted claim in ledger order for the
+// share and makes it its node's latest.
+func (b *FirstNodeBroker) noteShareClaimLocked(task *indexedChoreographyTask, node string) {
+	if b.shareLastClaim == nil {
+		b.shareLastClaim = make(map[string]uint64)
+	}
+	b.shareClaimCount++
+	task.sharePreviousClaim = b.shareLastClaim[node]
+	b.shareLastClaim[node] = b.shareClaimCount
 }
 
 // pathLengthLocked is the number of tasks on the longest path from the task
@@ -568,6 +608,7 @@ func (b *FirstNodeBroker) settleContinuationLocked(ctx context.Context, entry *c
 	}
 	task := b.tasks[admitted.Task]
 	task.claim, task.tip, task.owner = receipt.OID, receipt.OID, admitted.Node
+	b.noteShareClaimLocked(task, admitted.Node)
 	// The claim binds the inputs digest the proposal left open, so the
 	// Result that answers it is checked against that digest, as a replay of
 	// the claim event sets it.

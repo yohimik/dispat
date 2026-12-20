@@ -74,6 +74,12 @@ type choreographyFrontierTask struct {
 	// its queue, unproposed or after a fenced refusal: such a task waits
 	// behind the equally long ones it had not tried yet.
 	putBackCount int
+	// claimNode names the node whose admitted claim holds the task until its
+	// terminal or retry, so the share can tell which nodes have room, and
+	// sharePreviousClaim is the feed sequence of that node's claim before
+	// this one: a continuation's share counts from it.
+	claimNode          string
+	sharePreviousClaim uint64
 }
 
 // A pickup remains indexed after contact loss or logical completion so a
@@ -138,13 +144,25 @@ type ChoreographyFrontier struct {
 	// isHeadPinned keeps a task put back to be proposed next at the head for
 	// one selection.
 	isHeadPinned bool
+	// shareMembers and shareClaimedWeight are the signed capacity and
+	// draining state of the run's nodes and the weight of each node's
+	// admitted claims not yet final; shareLastClaim and sharePreviousClaim
+	// are the feed sequences of each node's latest claim and of the one
+	// before it. The share leaves out the nodes held up by a long task.
+	shareMembers       map[string]frontierShareMember
+	shareClaimedWeight map[string]int
+	shareLastClaim     map[string]uint64
+	sharePreviousClaim map[string]uint64
 }
 
 type CompiledChoreographyFrontierOptions struct {
 	Binding      ChoreographyRunBinding
 	GraphRootOID string
 	Node         ChoreographyRuntimeNode
-	Tasks        []ChoreographyTaskSpec
+	// Members is the signed roster the run started with; membership events
+	// in the feed change it.
+	Members []ChoreographyRuntimeNode
+	Tasks   []ChoreographyTaskSpec
 }
 
 // NewCompiledChoreographyFrontier requires the exact signed complete graph
@@ -160,6 +178,7 @@ func NewCompiledChoreographyFrontier(options CompiledChoreographyFrontierOptions
 		Node:       node.Name,
 		Tasks:      specs,
 		NodePolicy: []ChoreographyRuntimeNode{node},
+		Members:    options.Members,
 	})
 	if err != nil {
 		return nil, err
@@ -173,6 +192,7 @@ type ChoreographyFrontierOptions struct {
 	Node       string
 	Tasks      []ChoreographyTaskSpec
 	NodePolicy []ChoreographyRuntimeNode
+	Members    []ChoreographyRuntimeNode
 }
 
 func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*ChoreographyFrontier, error) {
@@ -183,7 +203,12 @@ func NewChoreographyFrontier(options ChoreographyFrontierOptions) (*Choreography
 	}
 	f := &ChoreographyFrontier{binding: binding, node: node,
 		tasks:         make(map[string]*choreographyFrontierTask, len(specs)),
-		packageStatus: make(map[string]string), packageSettlements: make(map[string]string)}
+		packageStatus: make(map[string]string), packageSettlements: make(map[string]string),
+		shareMembers: make(map[string]frontierShareMember, len(options.Members)), shareClaimedWeight: make(map[string]int),
+		shareLastClaim: make(map[string]uint64), sharePreviousClaim: make(map[string]uint64)}
+	for _, member := range options.Members {
+		f.shareMembers[member.Name] = frontierShareMember{capacity: member.Capacity}
+	}
 	if len(nodePolicy) > frontierSingleNodePolicy || len(nodePolicy) == frontierSingleNodePolicy &&
 		(nodePolicy[frontierFirstNodePolicyIndex].Name != node || nodePolicy[frontierFirstNodePolicyIndex].Capacity <= frontierMinimumNodeCapacity) {
 		return nil, fmt.Errorf(frontierInvalidNodePolicyError)
@@ -312,7 +337,42 @@ func (f *ChoreographyFrontier) markTerminal(task *choreographyFrontierTask) {
 	if f.isOpenEligible(task) {
 		f.openEligible--
 	}
+	f.releaseClaimedWeight(task)
 	task.state = frontierTerminal
+}
+
+// noteShareClaim records an admitted claim for the share: its node holds
+// the task's weight until the task's terminal or retry, and the claim is
+// that node's latest.
+func (f *ChoreographyFrontier) noteShareClaim(task *choreographyFrontierTask, event ChoreographyEvent) {
+	task.claimNode = event.Node
+	task.sharePreviousClaim = f.shareLastClaim[event.Node]
+	f.shareClaimedWeight[event.Node] += task.spec.Weight
+	f.sharePreviousClaim[event.Node] = f.shareLastClaim[event.Node]
+	f.shareLastClaim[event.Node] = event.Sequence
+}
+
+// releaseClaimedWeight gives the share back the weight a final or retried
+// task's claim held on its node.
+func (f *ChoreographyFrontier) releaseClaimedWeight(task *choreographyFrontierTask) {
+	if task.claimNode == frontierNoNode {
+		return
+	}
+	f.shareClaimedWeight[task.claimNode] -= task.spec.Weight
+	task.claimNode = frontierNoNode
+}
+
+// noteShareMember applies a signed membership change of any node to what
+// the share reads: a join or capacity change sets the capacity, and a node
+// that drains takes no share again.
+func (f *ChoreographyFrontier) noteShareMember(kind ChoreographyEventKind, member ChoreographyRuntimeNode) {
+	known := f.shareMembers[member.Name]
+	if kind == ChoreographyMemberDraining {
+		known.isDraining = frontierMemberDraining
+	} else {
+		known.capacity = member.Capacity
+	}
+	f.shareMembers[member.Name] = known
 }
 
 // IsAwaitingWork reports whether this node may still be offered work by this
@@ -657,6 +717,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				f.failed = frontierQuarantined
 				return fmt.Errorf(frontierMembershipMismatchError)
 			}
+			f.noteShareMember(event.Kind, *event.Member)
 			if event.Node == f.node {
 				if event.Kind == ChoreographyMemberDraining {
 					f.draining = frontierMemberDraining
@@ -839,6 +900,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			}
 			task.offeredOID, task.offeredNode = frontierNoOfferOID, frontierNoNode
 			task.state = frontierBusy
+			f.noteShareClaim(task, event)
 		case ChoreographyResultAccepted, ChoreographyAckAccepted:
 			if event.PickupID != frontierNoProposalID {
 				if pickup == nil || pickup.settled || pickup.claimOID != event.ClaimOID ||
@@ -907,6 +969,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			pickup.contactLost = frontierPickupContactLossRecorded
 			task.currentPickupID = frontierNoProposalID
 			task.attempt++
+			f.releaseClaimedWeight(task)
 			task.state = frontierReady
 			f.ready = append(f.ready, event.Task)
 		case ChoreographyPickupSettled:
@@ -938,6 +1001,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				task.currentPickupID = frontierNoProposalID
 				task.tipOID = event.TaskOID
 				task.attempt++
+				f.releaseClaimedWeight(task)
 				task.state = frontierReady
 				f.ready = append(f.ready, event.Task)
 				continue
@@ -960,6 +1024,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			task.tipOID = event.TaskOID
 			task.offeredOID, task.offeredNode = frontierNoOfferOID, frontierNoNode
 			task.attempt++
+			f.releaseClaimedWeight(task)
 			task.state = frontierReady
 			if !task.spec.ExecutorOwned {
 				f.ready = append(f.ready, event.Task)

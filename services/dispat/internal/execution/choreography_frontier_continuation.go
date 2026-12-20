@@ -49,7 +49,7 @@ func (f *ChoreographyFrontier) ContinuationTarget(finished string, isProposable 
 	if len(readied) == frontierContinuationSingleTask && f.isContinuationCandidate(readied[0], isProposable) {
 		return readied[0], frontierContinuationReadiedAlone, frontierContinuationFound
 	}
-	pick, found := f.continuationShare(readied, func(name string) bool {
+	pick, found := f.continuationShare(readied, task.sharePreviousClaim, func(name string) bool {
 		return name != finished && isProposable(name)
 	})
 	if !found || !f.isContinuationTargetable(f.tasks[pick].spec) || !f.isPreparedByItsSettlement(pick, readied) {
@@ -105,8 +105,10 @@ func (f *ChoreographyFrontier) IsTaskPackageSettled(name string) bool {
 
 // continuationShare is the node's share of the tasks that are ready now or
 // that the settlement makes ready, prepared ones first, as spreadHead orders
-// them with this node's own put-back counts.
-func (f *ChoreographyFrontier) continuationShare(readied []string, isProposable func(string) bool) (string, bool) {
+// them with this node's own put-back counts, counted from since, the feed
+// sequence of this node's claim before the finished task's.
+func (f *ChoreographyFrontier) continuationShare(readied []string, since uint64,
+	isProposable func(string) bool) (string, bool) {
 	var ready, prepared []frontierShareCandidate
 	for _, name := range f.order {
 		task := f.tasks[name]
@@ -116,7 +118,7 @@ func (f *ChoreographyFrontier) continuationShare(readied []string, isProposable 
 			continue
 		}
 		candidate := frontierShareCandidate{task: name, pathLength: task.pathLength,
-			putBackCount: task.putBackCount, eligibleNodes: task.spec.EligibleNodes}
+			putBackCount: task.putBackCount, weight: task.spec.Weight, eligibleNodes: task.spec.EligibleNodes}
 		ready = append(ready, candidate)
 		if task.preparedInputOID != frontierAbsentPreparedInputOID {
 			prepared = append(prepared, candidate)
@@ -127,7 +129,7 @@ func (f *ChoreographyFrontier) continuationShare(readied []string, isProposable 
 		pool = prepared
 	}
 	slices.SortFunc(pool, compareFrontierShareCandidates)
-	pick := chooseFrontierShare(pool, f.node)
+	pick := chooseFrontierShare(pool, f.node, f.shareTakerSince(since))
 	if pick == frontierShareNoEntry {
 		return frontierContinuationNoTask, frontierContinuationMissing
 	}

@@ -320,6 +320,7 @@ func (b *FirstNodeBroker) replayEvent(event ChoreographyEvent) error {
 			return fmt.Errorf(choreographyReplayClaimError)
 		}
 		task.claim, task.tip, task.owner = event.TaskOID, event.TaskOID, event.Node
+		b.noteShareClaimLocked(task, event.Node)
 		if event.PickupID != choreographyReplayMissingIdentity {
 			if task.pickups == nil {
 				task.pickups = make(map[string]*indexedChoreographyPickup)

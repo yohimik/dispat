@@ -50,16 +50,19 @@ type workerCompiledRun struct {
 	carrier           ChoreographyGraphCarrier
 	channel           *workerReturnChannel
 	member            ChoreographyRuntimeNode
-	membershipEpoch   string
-	frontier          *ChoreographyFrontier
-	templates         map[string]ChoreographyCompiledTemplate
-	pending           map[string]*workerCompiledClaim
-	parked            map[string]compiledParkedCapacity
-	joinProposal      *ChoreographyJoinProposal
-	joining           bool
-	retainedFeed      *RetainedChoreographyFeed
-	interpreted       *InterpretedRun
-	claimRefresh      *compiledClaimRefresh
+	// rosterNodes is the signed roster the run started with; the frontier's
+	// share reads the other nodes' capacity from it.
+	rosterNodes     []ChoreographyRuntimeNode
+	membershipEpoch string
+	frontier        *ChoreographyFrontier
+	templates       map[string]ChoreographyCompiledTemplate
+	pending         map[string]*workerCompiledClaim
+	parked          map[string]compiledParkedCapacity
+	joinProposal    *ChoreographyJoinProposal
+	joining         bool
+	retainedFeed    *RetainedChoreographyFeed
+	interpreted     *InterpretedRun
+	claimRefresh    *compiledClaimRefresh
 	// isQuarantined stops selection after this node's independent derivation
 	// disagreed with the signed graph. Events still apply, so the run retires.
 	isQuarantined   bool
@@ -310,9 +313,9 @@ func (w *Worker) handleCompiledNotice(ctx context.Context,
 	}()
 	run := &workerCompiledRun{binding: binding, bootstrapOID: notice.BootstrapOID,
 		rootOID: rootOID, bootstrap: bootstrap, carrier: carrier, channel: channel,
-		interpreted: interpreted,
-		templates:   make(map[string]ChoreographyCompiledTemplate, len(carrier.Templates)),
-		pending:     make(map[string]*workerCompiledClaim), parked: make(map[string]compiledParkedCapacity)}
+		interpreted: interpreted, rosterNodes: slices.Clone(roster.Nodes),
+		templates: make(map[string]ChoreographyCompiledTemplate, len(carrier.Templates)),
+		pending:   make(map[string]*workerCompiledClaim), parked: make(map[string]compiledParkedCapacity)}
 	for _, template := range carrier.Templates {
 		run.templates[template.Task] = template
 	}
@@ -364,6 +367,7 @@ func (r *workerCompiledRun) openFrontier(node string) error {
 		Binding:      r.binding,
 		GraphRootOID: r.rootOID,
 		Node:         r.member,
+		Members:      r.rosterNodes,
 		Tasks:        specs,
 	})
 	if err != nil {

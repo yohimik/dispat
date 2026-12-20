@@ -332,19 +332,20 @@ func TestContinuationShareRule(t *testing.T) {
 	}
 	broker := &FirstNodeBroker{members: map[string]ChoreographyRuntimeNode{
 		"node-b": {Name: "node-b", Capacity: 1}, "node-c": {Name: "node-c", Capacity: 1}},
+		nodeCaps: map[string]int{"node-b": 1, "node-c": 1}, nodeUsed: map[string]int{},
 		tasks: map[string]*indexedChoreographyTask{
 			"a": {spec: spec("a"), remaining: 1}, "b": {spec: spec("b"), remaining: 1},
 			"c": {spec: spec("c"), remaining: 1}}}
 	proposal := func(node, task string) ChoreographyClaimProposal {
 		return ChoreographyClaimProposal{Node: node, Task: task}
 	}
-	assert.True(t, broker.isContinuationTaskSharedLocked(proposal("node-b", "a"), []string{"a"}, nil))
-	assert.False(t, broker.isContinuationTaskSharedLocked(proposal("node-b", "b"), []string{"a"}, nil))
+	assert.True(t, broker.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{proposal: proposal("node-b", "a"), readied: []string{"a"}}))
+	assert.False(t, broker.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{proposal: proposal("node-b", "b"), readied: []string{"a"}}))
 	readied := []string{"a", "b", "c"}
 	shared := map[string]string{}
 	for _, node := range executors {
 		for _, task := range readied {
-			if broker.isContinuationTaskSharedLocked(proposal(node, task), readied, nil) {
+			if broker.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{proposal: proposal(node, task), readied: readied}) {
 				assert.Empty(t, shared[node], "one task per node")
 				shared[node] = task
 			}
@@ -352,6 +353,72 @@ func TestContinuationShareRule(t *testing.T) {
 	}
 	require.Len(t, shared, 2)
 	assert.NotEqual(t, shared["node-b"], shared["node-c"], "an idle node's share is never taken")
+}
+
+// TestContinuationShareLeavesOutANodeHeldUpByALongTask: the first node
+// takes the share at the tip as a node's frontier does. While node-b holds as
+// much as its capacity and was admitted no claim since node-c's claim before
+// the finished task's, node-c's share is the head; with a slot left on
+// node-b, or a claim of node-b after that one, it is the middle. A draining
+// node never counts, a node with no signed membership always does, and the
+// node continuing counts itself although the tip still charges it.
+func TestContinuationShareLeavesOutANodeHeldUpByALongTask(t *testing.T) {
+	executors := []string{"node-b", "node-c"}
+	spec := func(name string) ChoreographyTaskSpec {
+		return ChoreographyTaskSpec{Task: name, Weight: 1, EligibleNodes: executors}
+	}
+	newBroker := func(capacityOfB, usedOfB, lastClaimOfB int) *FirstNodeBroker {
+		return &FirstNodeBroker{members: map[string]ChoreographyRuntimeNode{
+			"node-b": {Name: "node-b", Capacity: capacityOfB}, "node-c": {Name: "node-c", Capacity: 1}},
+			nodeCaps: map[string]int{"node-b": capacityOfB, "node-c": 1},
+			nodeUsed: map[string]int{"node-b": usedOfB, "node-c": 1}, draining: map[string]bool{},
+			shareLastClaim: map[string]uint64{"node-b": uint64(lastClaimOfB), "node-c": 3},
+			tasks: map[string]*indexedChoreographyTask{"a": {spec: spec("a")}, "b": {spec: spec("b")},
+				"c": {spec: spec("c")}}}
+	}
+	const since = 2
+	share := func(broker *FirstNodeBroker) string {
+		for _, task := range []string{"a", "b", "c"} {
+			if broker.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{
+				proposal: ChoreographyClaimProposal{Node: "node-c", Task: task}, since: since}) {
+				return task
+			}
+		}
+		return ""
+	}
+	assert.Equal(t, "b", share(newBroker(1, 0, 1)), "node-b has room: node-c takes the middle")
+	assert.Equal(t, "a", share(newBroker(1, 1, 1)), "node-b is held up: node-c takes the head")
+	assert.Equal(t, "b", share(newBroker(2, 1, 1)), "node-b has a slot left")
+	assert.Equal(t, "b", share(newBroker(1, 1, 3)), "node-b was admitted a claim after node-c's previous one")
+	draining := newBroker(1, 0, 3)
+	draining.draining["node-b"] = true
+	assert.Equal(t, "a", share(draining), "a draining node takes no share")
+	unknown := newBroker(1, 1, 1)
+	delete(unknown.members, "node-b")
+	assert.Equal(t, "b", share(unknown), "a node with no signed membership counts")
+
+	// The claims as the first node admits them, in ledger order: the
+	// finished task r counts from node-c's claim before it.
+	admitted := func(order ...[2]string) string {
+		broker := newBroker(1, 1, 0)
+		broker.shareLastClaim = nil
+		for _, claim := range order {
+			broker.tasks[claim[0]] = &indexedChoreographyTask{spec: spec(claim[0]), claim: claim[0]}
+			broker.noteShareClaimLocked(broker.tasks[claim[0]], claim[1])
+		}
+		for _, task := range []string{"a", "b", "c"} {
+			if broker.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{
+				proposal: ChoreographyClaimProposal{Node: "node-c", Task: task},
+				since:    broker.tasks["r"].sharePreviousClaim}) {
+				return task
+			}
+		}
+		return ""
+	}
+	assert.Equal(t, "a", admitted([2]string{"q", "node-b"}, [2]string{"p", "node-c"}, [2]string{"r", "node-c"}),
+		"node-b's claim precedes node-c's claim before r")
+	assert.Equal(t, "b", admitted([2]string{"p", "node-c"}, [2]string{"q", "node-b"}, [2]string{"r", "node-c"}),
+		"node-b's claim follows node-c's claim before r")
 }
 
 // TestContinuationShareRuleCountsOnlyClaimableTasks: a release build's
@@ -371,6 +438,7 @@ func TestContinuationShareRuleCountsOnlyClaimableTasks(t *testing.T) {
 	gate.Virtual = true
 	broker := &FirstNodeBroker{members: map[string]ChoreographyRuntimeNode{
 		"node-b": {Name: "node-b", Capacity: 1}, "node-c": {Name: "node-c", Capacity: 1}},
+		nodeCaps: map[string]int{"node-b": 1, "node-c": 1}, nodeUsed: map[string]int{},
 		tasks: map[string]*indexedChoreographyTask{
 			"lib:publish": {spec: stage, remaining: 1}, "gate:run": {spec: gate, remaining: 1},
 			"x": {spec: spec("x"), remaining: 1}, "y": {spec: spec("y")}, "z": {spec: spec("z")}}}
@@ -387,7 +455,7 @@ func TestContinuationShareRuleCountsOnlyClaimableTasks(t *testing.T) {
 	for _, node := range executors {
 		var accepted []string
 		for _, task := range []string{"x", "y", "z"} {
-			if broker.isContinuationTaskSharedLocked(proposal(node, task), readied, nil) {
+			if broker.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{proposal: proposal(node, task), readied: readied}) {
 				accepted = append(accepted, task)
 			}
 		}
@@ -395,7 +463,7 @@ func TestContinuationShareRuleCountsOnlyClaimableTasks(t *testing.T) {
 		assert.LessOrEqual(t, len(accepted), 2, "that task or the node's share: %v", accepted)
 		carriedShare = carriedShare || len(accepted) == 2
 		for _, task := range []string{"y", "z"} {
-			if broker.isContinuationTaskSharedLocked(proposal(node, task), nil, nil) {
+			if broker.isContinuationTaskSharedLocked(choreographyContinuationShareQuery{proposal: proposal(node, task)}) {
 				assert.Empty(t, shared[node], "with nothing claimable made ready, one share per node")
 				shared[node] = task
 			}
