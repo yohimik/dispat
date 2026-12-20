@@ -962,6 +962,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// Forgotten before the mutex is released: a continuation judged in
+	// between must not count a proposal already decided as undecided.
+	defer delete(b.claimArrivals, arrival)
 	if b.fault != nil {
 		return ChoreographyReceipt{}, b.fault
 	}
