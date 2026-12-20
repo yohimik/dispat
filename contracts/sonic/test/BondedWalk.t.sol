@@ -23,7 +23,8 @@ contract BondedWalker is BondedBase {
     uint256 private rng;
     uint256 private ghostIn;
     uint256 private ghostOut;
-    uint256[28] private hits;
+    uint256[30] private hits;
+    mapping(bytes32 => uint256) private openedAt;
 
     uint256 private constant OPENED = 0;
     uint256 private constant COMMITTED = 1;
@@ -53,6 +54,8 @@ contract BondedWalker is BondedBase {
     uint256 private constant SEATS_CLAIMED = 25;
     uint256 private constant REFUSED_RESERVED = 26;
     uint256 private constant PARTIAL_SEATS = 27;
+    uint256 private constant BOND_RELEASES = 28;
+    uint256 private constant RELEASES_HELD_BY_STALE_JOBS = 29;
 
     mapping(bytes32 => Market.Status) private endedAs;
 
@@ -152,6 +155,7 @@ contract BondedWalker is BondedBase {
         }
         bytes32 id = keccak256(abi.encode(block.chainid, address(market), address(this), spec));
         jobs.push(id);
+        openedAt[id] = time();
         ++hits[OPENED];
         if (deposit != reward) {
             bool funded = send(address(0x5907), address(escrow), reward - deposit, abi.encodeCall(escrow.fund, (id)));
@@ -424,6 +428,26 @@ contract BondedWalker is BondedBase {
         require(stake.pots(id) == 0, "a pot outlived its resolution");
     }
 
+    /// A leaving juror's release: the cap on the jury's reservations may hold part of it back only while a
+    /// reservation belongs to a job that can no longer seat (item 1 of R5).
+    function release(address who) private {
+        uint256 releasing = stake.releasingBond(who);
+        uint256 unlocked = stake.lockableBond(who) - stake.seatLocked(who);
+        uint256 due = time() < stake.releaseAt(who) ? 0 : releasing < unlocked ? releasing : unlocked;
+        send(who, address(stake), 0, abi.encodeCall(stake.releaseJurorBond, ()));
+        uint256 freed = releasing - stake.releasingBond(who);
+        if (freed != 0) ++hits[BOND_RELEASES];
+        if (freed == due) return;
+        bool isStale;
+        for (uint256 j; j < jobs.length; ++j) {
+            if (jury.reservations(jobs[j]) != 0 && time() >= openedAt[jobs[j]] + stake.LONGEST_BONDED_SECONDS()) {
+                isStale = true;
+            }
+        }
+        require(isStale, "a release held back while every reservation can still seat");
+        ++hits[RELEASES_HELD_BY_STALE_JOBS];
+    }
+
     function stakeStep() private {
         address who = actors[2 + rand(actors.length - 2)];
         uint256 action = rand(40) == 0 ? 5 : rand(6);
@@ -439,7 +463,7 @@ contract BondedWalker is BondedBase {
         } else if (action == 4) {
             send(who, address(stake), 0, abi.encodeCall(stake.setJurorBond, (rand(3) == 0 ? 0 : stake.seatLocked(who))));
         } else if (action == 5) {
-            send(who, address(stake), 0, abi.encodeCall(stake.releaseJurorBond, ()));
+            release(who);
         } else {
             warpTo(time() + 21 days);
         }
@@ -665,7 +689,7 @@ contract BondedWalker is BondedBase {
             if (i % 256 == 0) this.checkSettledOnce();
         }
         this.finish();
-        string[28] memory names = [
+        string[30] memory names = [
             "jobs opened",
             "commitments",
             "reveals",
@@ -693,7 +717,9 @@ contract BondedWalker is BondedBase {
             "jobs silenced",
             "seats claimed",
             "jobs refused: pool reserved",
-            "seats with a partial lock"
+            "seats with a partial lock",
+            "juror bond releases",
+            "releases held back by stale jobs"
         ];
         for (uint256 i; i < names.length; ++i) {
             emit log_named_uint(names[i], hits[i]);

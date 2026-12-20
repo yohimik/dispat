@@ -151,8 +151,10 @@ contract DispatJury {
 
     /// @notice Reserves, for a bonded job that became fully funded, POOL_SEATS seat locks of 11 `fee`s until it can no
     /// longer open or continue a case. Refused unless both cover every open job's reservation plus this one: the
-    /// bond held before the job's creation block outside `client` (the bond its tickets count), and the bond seats
-    /// can lock now. A case's seats never lock more than its reservation and the reservations never exceed the
+    /// bond held before the job's creation block outside `client` (the bond its tickets count), and the bond held
+    /// now. Neither counts bond whose owner asked to leave: a job reserved after that request never relies on it,
+    /// so the request's release time, which outlasts every job reserved before it, is never held up by a job that
+    /// can still seat. A case's seats never lock more than its reservation and the reservations never exceed the
     /// lockable bond, so the free lockable bond always covers what an open case may still lock, whatever other
     /// cases hold. Counted over the pool, not per wallet: the client software applies a stricter check per wallet.
     function admit(bytes32 jobId, address client, uint256 fee, uint64 createdBlock) external {
@@ -160,7 +162,7 @@ contract DispatJury {
         uint256 need = POOL_SEATS * JUROR_LOCK_MULTIPLE * fee;
         uint256 total = reserved + need;
         uint256 frozen = stake.totalBondedBefore(createdBlock) - stake.bondBefore(client, createdBlock);
-        if (frozen < total || stake.totalBonded() + stake.totalReleasing() < total) revert ShallowPool();
+        if (frozen < total || stake.totalBonded() < total) revert ShallowPool();
         reserved = total;
         reservations[jobId] = need;
         emit SeatsReserved(jobId, need, total);

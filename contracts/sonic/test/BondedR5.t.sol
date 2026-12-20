@@ -765,4 +765,112 @@ contract BondedR5Test is BondedBase {
         closeAndResolve(first);
         assertVaults();
     }
+
+    address private constant LEAVER = address(0x1EAF);
+
+    /// Sixteen one-seat jurors (88 S) and a leaving juror with sixteen seats of its own (88 S) outside the pool array.
+    function leaverPool() private {
+        dropIdleReserve();
+        addHonestJurors(16, LOCK);
+        fundStake(LEAVER, RESERVATION);
+        vm.prank(LEAVER);
+        stake.setJurorBond(RESERVATION);
+        nextBlock();
+    }
+
+    /// Item 1 of R5 (captive bond): a juror asks to leave; for forty days a client keeps as many fully funded bonded
+    /// jobs open as the pool admits, rolling them daily. Bond that asked to leave backs no new reservation, so only
+    /// one job fits at a time and the juror's release at JUROR_RELEASE_SECONDS takes its whole bond, while a job
+    /// that can still seat is reserved.
+    function testALeavingJurorIsReleasedOnTimeWhileJobsKeepRolling() public {
+        leaverPool();
+        vm.prank(LEAVER);
+        stake.setJurorBond(0);
+        uint64 releaseAt = stake.releaseAt(LEAVER);
+        nextBlock();
+        bytes32 live = openBonded(REWARD, 2, 9);
+        bool released;
+        for (uint256 day; day < 40; ++day) {
+            vm.expectRevert(DispatJury.ShallowPool.selector);
+            openBonded(REWARD, 2, 9);
+            require(jury.reserved() == RESERVATION, "one reservation, backed by the bond that stays");
+            if (!released && time() >= releaseAt) {
+                vm.prank(LEAVER);
+                stake.releaseJurorBond();
+                require(stake.free(LEAVER) == RESERVATION && stake.releasingBond(LEAVER) == 0, "released whole");
+                require(jury.reservations(live) == RESERVATION, "while a live job is reserved");
+                released = true;
+            }
+            vm.warp(market.getJob(live).spec.expiresAt);
+            market.expire(live);
+            nextBlock();
+            live = openBonded(REWARD, 2, 9);
+        }
+        require(released, "the release came at JUROR_RELEASE_SECONDS");
+    }
+
+    /// Item 1: a job created after the request counts no ticket of the releasing bond, and its reservation is not
+    /// backed by it: with only that bond beyond the pool's own reservation, its funding is refused.
+    function testAJobCreatedAfterTheRequestHasNoTicketOrReservationFromTheLeavingBond() public {
+        leaverPool();
+        bytes32 first = openBonded(REWARD, 2, 9);
+        vm.prank(LEAVER);
+        stake.setJurorBond(0);
+        nextBlock();
+        bytes32 after_ = market.openJob{value: REWARD / 2}(specAt(REWARD, 2, 9));
+        require(ticketsOf(after_, LEAVER) == 0, "no ticket from bond that asked to leave");
+        vm.expectRevert(DispatJury.ShallowPool.selector);
+        escrow.fund{value: REWARD / 2}(after_);
+        market.cancel(first);
+        escrow.fund{value: REWARD / 2}(after_);
+        require(jury.reservations(after_) == RESERVATION, "reserved against the bond that stays");
+    }
+
+    /// Item 1: a job created before the request can still seat the leaving bond and slash it.
+    function testAJobCreatedBeforeTheRequestStillSeatsAndSlashesTheLeavingBond() public {
+        leaverPool();
+        bytes32 id = openBonded(REWARD, 2, 9);
+        pair(id, GARBAGE, GARBAGE);
+        market.accept(id, GARBAGE);
+        challenge(id);
+        vm.prank(LEAVER);
+        stake.setJurorBond(0);
+        drawSeed(id, SEED);
+        for (uint256 t; t < 5; ++t) {
+            vm.prank(LEAVER);
+            jury.claimSeat(id, t);
+        }
+        closeClaims(id, 0);
+        require(jury.getSeats(id, 0).length == 5, "the leaving bond seats the case");
+        voteAndRule(id, 0, new bytes32[](5));
+        closeAndResolve(id);
+        require(stake.releasingBond(LEAVER) == RESERVATION - 5 * 3 * FEE, "absent: slashed from the leaving bond");
+    }
+
+    /// Item 1, the case the creation-block check alone misses: slashes after a job's creation block shrink the bond
+    /// that stays, so that block's count overstates it. Its funding must not lean on the bond that asked to leave,
+    /// or that job, which can seat past the juror's release time, would hold the release back.
+    function testSlashesAfterCreationDoNotLetALaterJobLeanOnTheLeavingBond() public {
+        leaverPool();
+        bytes32 slashed = openBonded(REWARD, 2, 9);
+        pair(slashed, TRUE_DIGEST, GARBAGE);
+        market.escalate(slashed);
+        drawSeed(slashed, SEED);
+        claimAll(slashed, 0);
+        closeClaims(slashed, 0);
+        voteAndRule(slashed, 0, new bytes32[](5));
+        vm.prank(LEAVER);
+        stake.setJurorBond(0);
+        uint64 releaseAt = stake.releaseAt(LEAVER);
+        nextBlock();
+        bytes32 later = market.openJob{value: REWARD / 2}(bondedSpec(REWARD, 2, 9, 600, 7 days, 1 hours));
+        closeAndResolve(slashed);
+        require(stake.totalBonded() == RESERVATION - 5 * 3 * FEE, "five absent seats were slashed");
+        vm.expectRevert(DispatJury.ShallowPool.selector);
+        escrow.fund{value: REWARD / 2}(later);
+        vm.warp(releaseAt);
+        vm.prank(LEAVER);
+        stake.releaseJurorBond();
+        require(stake.free(LEAVER) == RESERVATION, "the leaving juror's whole bond is released on time");
+    }
 }

@@ -28,7 +28,7 @@ contract DispatStake {
     uint256 public constant MINIMUM_JUROR_BOND = 1.1 ether;
     /// @notice keccak256 of DispatJury's runtime code; a test keeps it equal to the compiled jury. setJury accepts
     /// no other contract, so a marketplace cannot hand the vault to a jury of its deployer's choosing.
-    bytes32 public constant JURY_CODE_HASH = 0x6f7e03dace2f95ecd6bf476f7cfb17c3317942626b57115bf61ecef829bcda7f;
+    bytes32 public constant JURY_CODE_HASH = 0x0b8cc1304979a048646de2f34596140b532f440cc3bb10cefb269912644f8b0f;
     address private constant BURN_ADDRESS = 0x000000000000000000000000000000000000dEaD;
 
     struct Checkpoint {
@@ -157,9 +157,10 @@ contract DispatStake {
     }
 
     /// @notice Frees the account's lowered bond once its release time passed, except what seats still lock and what
-    /// the pool needs to keep its lockable bond above the jury's reservations. A job created while this bond
-    /// counted can no longer seat it by then; a reservation still held past that is a job nobody ended, and the
-    /// permissionless call that ends it releases the reservation.
+    /// the pool needs to keep its lockable bond above the jury's reservations. Every reservation taken after the cut
+    /// was covered by bond nobody had asked to release (DispatJury.admit), and every job reserved before it can no
+    /// longer seat by then, so this cap binds only on a job nobody ended; the permissionless call that ends it
+    /// releases the reservation.
     function releaseJurorBond() external {
         if (block.timestamp < releaseAt[msg.sender]) revert NotReady();
         uint256 unlocked = jurorBond[msg.sender] + releasingBond[msg.sender] - seatLocked[msg.sender];
