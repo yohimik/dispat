@@ -26,8 +26,8 @@ execution:
     visibility: public
     openMarket: true
     identityKeyEnv: PROJECT_SEED
-    resultRepository: https://example.org/team/results.git
-    resultVisibility: public
+    artifactsRepository: https://example.org/team/artifacts.git
+    artifactsVisibility: public
     verification:
       mode: quorum
       requiredMatches: 2
@@ -59,8 +59,8 @@ mining:
 
 Run `dispat compute docker --write` so the image is pinned by digest, and commit the configuration: a bonded offer
 names the exact source commit, and its commands and image must appear in that commit. The repository and the image
-must be readable by anyone, because jurors fetch them. Miners you do not know need write access to the result
-repository's `dispat-mining/` branches, so give them a separate result repository rather than the project's.
+must be readable by anyone, because jurors fetch them. Miners you do not know need write access to the artifacts
+repository's `dispat-mining/` branches, so give them a separate artifacts repository rather than the project's.
 
 Before you enable `openMarket`, run `dispat marketplace verify-deployment` to check the marketplace you configured,
 and `dispat marketplace pool` to see whether the juror pool passes the [pool check](#the-pool-check) for

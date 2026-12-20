@@ -19,7 +19,7 @@ miner:
     include:
       - url: https://example.org/team/source.git
         projectKey: "<project public key>"
-        resultRepository: https://example.org/team/results.git
+        artifactsRepository: https://example.org/team/artifacts.git
   concurrency: 2
   isolation:
     runtime: docker
@@ -124,8 +124,8 @@ The miner journals its salt before committing and reveals as soon as the contrac
 admission closes it has the job's disclosure window, 15 minutes as dispat offers it, to reveal.
 
 After a quorum reveals, the payout waits for the challenge window. The duty loop calls `finalize` once the window has
-passed, then publishes your sealed result to the project's result repository. It never publishes before your digest is
-paid, so a client cannot keep work it then has refunded.
+passed, then publishes your sealed result to the project's artifacts repository. It never publishes before your digest
+is paid, so a client cannot keep work it then has refunded.
 
 ## Challenges and appeals
 

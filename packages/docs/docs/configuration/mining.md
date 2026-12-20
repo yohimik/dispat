@@ -7,7 +7,7 @@ Both machines run dispat. They exchange signed Git evidence without a hosted job
 owns preparation, verification, release records, publication and tags.
 
 Start with an unpaid task in a private repository. Use a disposable checkout, a dedicated miner account and
-a restricted result repository. A miner runs code from the project. Review that code before granting access.
+a restricted artifacts repository. A miner runs code from the project. Review that code before granting access.
 
 ## Prepare the project
 
@@ -32,8 +32,8 @@ execution:
     identityKeyEnv: PROJECT_SEED
     minerKeys:
       builder: "<miner public key>"
-    resultRepository: git@example.org:team/results.git
-    resultVisibility: private
+    artifactsRepository: git@example.org:team/artifacts.git
+    artifactsVisibility: private
     scheduling:
       maxConcurrentMiners: 4
       maxConcurrentAssignments: 4
@@ -67,7 +67,7 @@ miner:
     include:
       - url: git@example.org:team/source.git
         projectKey: "<project public key>"
-        resultRepository: git@example.org:team/results.git
+        artifactsRepository: git@example.org:team/artifacts.git
         allowUnpaid: true
   concurrency: 2
   maxTryDuration: 15m
@@ -88,12 +88,12 @@ local Git credential helper or SSH agent on the miner. Never embed credentials i
 `dispat run verify --since all` in the project.
 
 The miner checks read access, materializes the pinned source without its Git directory, validates Docker
-and creates and removes a signed probe in the result repository **before claiming**. If both configurations
-omit `resultRepository`, the project repository must allow the probe and result writes. The first node must
-have read access to the result repository. Protect the canonical branches and tags on the Git server.
+and creates and removes a signed probe in the artifacts repository **before claiming**. If both configurations
+omit `artifactsRepository`, the project repository must allow the probe and artifact writes. The first node must
+have read access to the artifacts repository. Protect the canonical branches and tags on the Git server.
 Reserve `refs/heads/dispat-mining/` for the protocol. Limit miner writes to probes, pending proposals,
 encrypted claims and encrypted outcomes. Verify the actual repository visibility before choosing
-`resultVisibility`. It is an operator declaration.
+`artifactsVisibility`. It is an operator declaration.
 
 One logical CPU is `100%`. Write CPU and memory as positive whole numbers with their unit, such as `200%` and
 `4GiB`, without a sign. Dispat sets no CPU ceiling: Docker refuses a task that asks for more CPUs than the
@@ -151,8 +151,8 @@ A verified command failure on unpaid Git work is retryable within `execution.max
 ## Route linked packages
 
 For a linked fleet, list the approved origins on the first node under `execution.decentralized.repositories`.
-Use the owning repository names from the workspace. Each repository uses its own origin for results
-unless it declares a separate result repository.
+Use the owning repository names from the workspace. Each repository uses its own origin for artifacts
+unless it declares a separate artifacts repository.
 
 ```yaml
 execution:
@@ -164,8 +164,8 @@ execution:
       backend:
         url: git@example.org:team/backend.git
         visibility: private
-        resultRepository: git@example.org:team/results.git
-        resultVisibility: private
+        artifactsRepository: git@example.org:team/artifacts.git
+        artifactsVisibility: private
 ```
 
 Use explicitly approved repositories even with `allowPublic: true`. Public work needs Sonic, isolated
@@ -304,7 +304,7 @@ what a miner sends.
 ## Inspect failures
 
 - If no miner picks up an offer, compare the exact repository URLs, pinned public keys, platform,
-  image digest, time limit and unpaid-work policy. Check result write access on the miner.
+  image digest, time limit and unpaid-work policy. Check artifacts repository write access on the miner.
 - If replicas disagree, inspect the prepared source, image, target architecture and declared outputs.
   Logs can differ without changing the artifact digest.
 - Use `dispat miner status`, `dispat miner reputation`, `dispat miner earnings` and
