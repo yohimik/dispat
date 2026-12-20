@@ -2222,3 +2222,14 @@ events. It does not say that a position is held at most once: dispat holds each 
 that reads the answer reads on from a later position, which is what keeps it from being held again at the same one.
 Vector 56's held read now says that its first proposal is judged on the current state only where the preparations
 are written within the bound and no other dependency event follows them.
+
+Section 19.3 said that the versions given up are taken back "in the same order", after a sentence that names two
+orders: the passes, dependents with a cause of their own first, and within each pass §19.2's order of dependents and,
+for one dependent, of its providers. The engine and the model take back in the second alone, one §19.2 order over all
+pickups, the two passes taken together. The readings differ: with packages 1, 2 and 3 in that order, only 2 with a
+cause of its own, every version stage reading versions, 3's space building its consumers under `build`, and pickups 1
+← 2, 1 ← 3, 2 ← 1, 2 ← 3 and 3 ← 1 (the dependent first), all five are given up; taken back by dependent, 2 ← 1 and 3
+← 1 stay given up, taken back pass by pass, 1 ← 2 and 3 ← 1 do, and both outcomes are irreducible (checker B counted
+16 such cases of 33,344 with two and three packages). The text now names the engine's order, and the model pins the
+case, with a take-back in the order of the passes as its falsification. The model's exhaustive checks hold under any
+take-back order (they test that the take-back exists, not its order); the order rests on the pinned cases.

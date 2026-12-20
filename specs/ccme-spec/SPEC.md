@@ -7656,7 +7656,8 @@ A run that publishes several packages MAY fail partway. Implementations MUST:
   version decides) do not already lead from the provider's record to the step that would wait: first those of
   dependents with a cause of their own that survives every failure, whose version stage alone waits, then the others,
   and within each pass in the order §19.2 gives their dependents and, for one dependent, the order §19.2 gives its
-  providers (#99e). Once both passes are done, every version given up is taken back, in the same order, wherever its
+  providers (#99e). Once both passes are done, every version given up is taken back, in the order §19.2 gives their
+  dependents and, for one dependent, the order §19.2 gives its providers, the two passes taken together, wherever its
   waits then close no cycle with the versions kept, so that no version is given up only for a cycle through another
   version given up later (#99f). In deciding what to give up, an implementation MAY count a version stage's wait
   although that frame would speculate; this over-approximation gives up versions that speculation would have kept,
