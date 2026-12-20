@@ -95,3 +95,39 @@ func TestAnAppealSkipsOnlyTheTicketsThatSatInTheFirstRound(t *testing.T) {
 	_, rounds := m.node.Case(id)
 	require.Len(t, rounds[1], appealRoundSeats, "the first round's juror seats the appeal with its other tickets")
 }
+
+// TestANeutralEscalationChargesTheDisclosersOneFeePerSeatedSeat mirrors TestLocalEVMBondedMarket's
+// NeutralEscalationChargesFiveFees on the fake: five NO_INPUTS seats cost the two disclosers 1.25 S each.
+func TestANeutralEscalationChargesTheDisclosersOneFeePerSeatedSeat(t *testing.T) {
+	m := newBondedMarket(t)
+	ctx := t.Context()
+	m.commit()
+	_, err := m.first.Reveal(ctx, Result{JobID: m.id, Digest: m.paid, Salt: common.HexToHash("0x5a")})
+	require.NoError(t, err)
+	_, err = m.other.Reveal(ctx, Result{JobID: m.id, Digest: m.honest, Salt: common.HexToHash("0x5b")})
+	require.NoError(t, err)
+	_, err = m.client.Escalate(ctx, m.id)
+	require.NoError(t, err)
+	m.seat(0, firstRoundSeats)
+	_, err = m.juror.CommitVote(ctx, m.id, 0, NoInputs)
+	require.NoError(t, err)
+	m.node.Rewind(3661)
+	_, err = m.juror.RevealVote(ctx, m.id)
+	require.NoError(t, err)
+	m.node.Rewind(3601)
+	_, err = m.client.Rule(ctx, m.id)
+	require.NoError(t, err)
+	m.node.Rewind(86401)
+	_, err = m.client.CloseCase(ctx, m.id)
+	require.NoError(t, err)
+	_, err = m.client.Resolve(ctx, m.id)
+	require.NoError(t, err)
+	for _, miner := range []common.Address{m.firstAt, m.otherAt} {
+		require.Equal(t, milli(18750).String(), m.stake(miner).Free.ToInt().String(), "half of five fees for every seated seat")
+	}
+	require.Zero(t, m.stake(m.jurorAt).Credits.ToInt().Sign(), "NO_INPUTS seats earn no fee")
+	require.Zero(t, m.stake(m.jurorAt).SeatLocked.ToInt().Sign(), "and get their locks back")
+	reserved, err := m.client.Reserved(ctx)
+	require.NoError(t, err)
+	require.Zero(t, reserved.Sign(), "resolve released the reservation")
+}

@@ -305,6 +305,64 @@ func TestLocalEVMBondedMarket(t *testing.T) {
 		require.Zero(t, c.stake(challenger).CreditWei.Sign(), "and the challenge bond is lost")
 	})
 
+	t.Run("ReservationHoldsThePoolUntilTheJobEnds", func(t *testing.T) {
+		j := c.job(client, paid, paid, 0, 1)
+		reservation, err := client.Reservation(ctx, j.id)
+		require.NoError(t, err)
+		require.Equal(t, milli(88000).String(), reservation.String(), "a funded 10 S job reserves 176 fees of 0.5 S")
+		other, otherAddress := c.wallet()
+		head, err := other.Head(ctx)
+		require.NoError(t, err)
+		capacity, err := other.PoolCapacity(ctx, sonic.CapacityRequest{Client: otherAddress.Hex(), FeeWei: milli(500), CreatedBlock: head + 1})
+		require.NoError(t, err)
+		require.ErrorContains(t, capacity.Check(), "open bonded jobs reserve 88 S of the 88 S of juror bond", "the client reads what DispatJury.admit measures")
+		c.runs++
+		spec := sonic.JobSpec{Run: [32]byte{c.runs}, Task: [32]byte{2}, Recipe: [32]byte{3}, Policy: [32]byte{4}, Attempt: 1, Timeout: bondedTimeoutSeconds,
+			ExpiresAt: c.now() + 4*3600, Matches: 2, MaximumMiners: 2, Reward: milli(10000), Bonded: true, StakeMultiple: 3, ChallengeWindow: bondedWindowSeconds,
+			DisclosureWindow: bondedDisclosureDelay}
+		_, _, err = other.OpenJob(ctx, spec)
+		require.ErrorIs(t, err, sonic.ErrRejectedEstimate, "the chain refuses a second reservation (ShallowPool)")
+		_, err = client.Accept(ctx, j.id, paid)
+		require.NoError(t, err)
+		c.pass(bondedWindowSeconds)
+		_, err = client.Finalize(ctx, j.id)
+		require.NoError(t, err)
+		reserved, err := client.Reserved(ctx)
+		require.NoError(t, err)
+		require.Zero(t, reserved.Sign(), "finalize released the reservation")
+		raw, _, err := other.OpenJob(ctx, spec)
+		require.NoError(t, err, "admitted once the first job ended")
+		_, err = other.Cancel(ctx, common.HexToHash(raw))
+		require.NoError(t, err)
+	})
+
+	t.Run("NeutralEscalationChargesFiveFees", func(t *testing.T) {
+		j := c.job(client, paid, honest, 0, 1)
+		_, err := client.Escalate(ctx, j.id)
+		require.NoError(t, err)
+		credit := c.stake(juror).CreditWei
+		c.seat(juror, j.id)
+		_, err = juror.CommitVote(ctx, j.id, 0, sonic.NoInputs)
+		require.NoError(t, err)
+		c.pass(bondedTimeoutSeconds + 3600)
+		_, err = juror.RevealVote(ctx, j.id)
+		require.NoError(t, err)
+		c.pass(bondedRevealSeconds)
+		_, err = client.Rule(ctx, j.id)
+		require.NoError(t, err)
+		c.pass(bondedAppealSeconds)
+		_, err = client.CloseCase(ctx, j.id)
+		require.NoError(t, err)
+		_, err = client.Resolve(ctx, j.id)
+		require.NoError(t, err)
+		require.Equal(t, "cancelled", c.status(client, j.id), "neutral: the sponsors are refunded")
+		for _, miner := range j.miners {
+			require.Equal(t, milli(28750).String(), c.stake(miner).FreeWei.String(), "half of five fees for every seated seat")
+		}
+		require.Equal(t, credit.String(), c.stake(juror).CreditWei.String(), "NO_INPUTS seats earn no fee")
+		require.Zero(t, c.stake(juror).SeatLockedWei.Sign(), "and get their locks back")
+	})
+
 	t.Run("JurorBondReleasedAfterTheDelay", func(t *testing.T) {
 		_, err := juror.SetJurorBond(ctx, milli(44000))
 		require.NoError(t, err)
