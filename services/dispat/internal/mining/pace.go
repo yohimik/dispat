@@ -16,3 +16,18 @@ func paced(interval time.Duration) time.Duration {
 	}
 	return pace
 }
+
+// graceOverride shortens how long the first node waits past a confirmed miner's deadline for its claim and for a
+// paid miner's delivery, in a build whose linker sets it
+// (-X github.com/yohimik/dispat/services/dispat/internal/mining.graceOverride=3s), so an integration test reaches
+// a timed-out assignment or a dispute in seconds. Like dutyPaceOverride it can only shorten a wait.
+var graceOverride string
+
+// graced is the wait to allow instead of grace.
+func graced(grace time.Duration) time.Duration {
+	shorter, err := time.ParseDuration(graceOverride)
+	if err != nil || shorter <= 0 || shorter >= grace {
+		return grace
+	}
+	return shorter
+}

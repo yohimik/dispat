@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +30,8 @@ type pinnedNetworkOptions struct {
 	matches, maximum int
 	reward, budget   string
 	minReputation    int
+	// task is the task timeout; two minutes unless set.
+	task string
 	// miners are the names the project pins in minerKeys.
 	miners []string
 	binary string
@@ -87,12 +90,15 @@ func (n *pinnedNetwork) writePinnedProject(options pinnedNetworkOptions, keys ma
 	if options.budget == "" {
 		options.budget = "20 S"
 	}
+	if options.task == "" {
+		options.task = "2m"
+	}
 	var pinned []string
 	for name, key := range keys {
 		pinned = append(pinned, fmt.Sprintf("%q:%q", name, key))
 	}
 	n.project.repo.WriteConfig(fmt.Sprintf(`{"logFormat":"json",
- "execution":{"timeouts":{"admission":"25s","task":"2m"},"decentralized":{
+ "execution":{"timeouts":{"admission":"25s","task":"%s"},"decentralized":{
  "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"private","minReputation":%d,
  "minerKeys":{%s},
  "verification":{"requiredMatches":%d,"maximumMiners":%d},
@@ -103,7 +109,7 @@ func (n *pinnedNetwork) writePinnedProject(options pinnedNetworkOptions, keys ma
  "scripts":{"report":"write-report","verify":"echo work"},
  "runOutputs":{"Report":["coverage"]},
  "mining":{"scripts":{"report":{"placement":"miner"},"verify":{"placement":"miner","shards":{"count":%d}}}},
- "spaces":{"libs":{"path":"packages"}}}`, options.minReputation, strings.Join(pinned, ","), options.matches, options.maximum,
+ "spaces":{"libs":{"path":"packages"}}}`, options.task, options.minReputation, strings.Join(pinned, ","), options.matches, options.maximum,
 		bondedE2EResultURL, bondedChainID, bondedMarketAddress, options.reward, options.budget, strings.Repeat("a", 64), pinnedShards))
 }
 
@@ -319,4 +325,49 @@ func TestPinnedRunKilledDuringAdmissionIsRecoveredByTheNextRun(t *testing.T) {
 	n.chain.Call(&ids, "fake_jobs")
 	require.Len(t, ids, 2)
 	require.Equal(t, sonicWei(4), n.funds(n.project.wallet).EscrowCredits, "both deposits are back with the project")
+}
+
+// refuseDeliveries makes the result repository refuse every miner's outcome push, as a miner that never delivers.
+func (n *pinnedNetwork) refuseDeliveries() {
+	hook := filepath.Join(n.results, "hooks", "pre-receive")
+	require.NoError(n.t, os.WriteFile(hook, []byte(`#!/bin/sh
+while read old new ref; do
+  case "$ref" in */outcome/*) [ "$new" = 0000000000000000000000000000000000000000 ] || exit 1 ;; esac
+done
+`), 0o755))
+}
+
+func TestPinnedPaidMinersThatNeverDeliverAreDisputedOnce(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{miners: []string{"alpha", "beta"}, binary: harness.BuildVariant(t, harness.PinnedGracedLDFlag)})
+	first, second := n.addPinned("alpha"), n.addPinned("beta")
+	n.refuseDeliveries()
+	n.serve(first, second)
+	code, output := n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.Equal(t, 1, code, n.logs(first, second))
+	require.Contains(t, output, "no paid miner delivered artifacts that match the accepted digest")
+	require.NoFileExists(t, n.project.repo.Path("coverage/api.out"))
+	require.Equal(t, bondedStatusAccepted, n.status(n.job()))
+	require.Equal(t, 2, n.count("market.dispute"), "each paid miner is disputed once")
+	for _, miner := range []*bondedNode{first, second} {
+		reputation := n.reputation(miner.wallet)
+		require.Equal(t, 1, reputation.MinerTimedOut, "a dispute costs what a timeout costs")
+		require.Zero(t, reputation.MinerScore)
+		require.NotEqual(t, "0x0", n.funds(miner.wallet).EscrowCredits, "and moves no money")
+	}
+	require.Equal(t, 2, n.reputation(n.project.wallet).ClientDisputes, "the disputes count publicly against the project")
+}
+
+func TestPinnedSilentMinerIsTimedOutAndTheEscrowReturns(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, task: "35s", miners: []string{"alpha"},
+		binary: harness.BuildVariant(t, harness.PinnedGracedLDFlag)})
+	miner := n.addPinned("alpha")
+	n.chain.Call(nil, "fake_failFrom", "market.commitResult", miner.wallet)
+	n.serve(miner)
+	code, output := n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.Equal(t, 1, code, n.logs(miner))
+	require.Contains(t, output, "confirmed miner published no outcome before its deadline")
+	require.Equal(t, 1, n.count("market.timeoutAssignment"), "the run times the silent miner out to replace it")
+	require.Equal(t, 1, n.reputation(miner.wallet).MinerTimedOut)
+	require.Equal(t, bondedStatusCancelled, n.status(n.job()), "with nobody to replace it the run cancels the job")
+	require.Equal(t, sonicWei(2), n.funds(n.project.wallet).EscrowCredits)
 }

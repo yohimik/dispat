@@ -353,7 +353,7 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 		ctx = wait
 	}
 	if r.chain != nil {
-		wait, cancel := context.WithDeadline(ctx, a.deadline.Add(outcomeGrace))
+		wait, cancel := context.WithDeadline(ctx, a.deadline.Add(graced(outcomeGrace)))
 		defer cancel()
 		ctx = wait
 	}
@@ -621,7 +621,7 @@ func (r *round) collectPaid(ctx context.Context, hash [32]byte) (outcome, error)
 	}
 	window := r.deliveryWindow
 	if window == 0 {
-		window = deliveryTimeout
+		window = graced(deliveryTimeout)
 	}
 	wait, cancel := context.WithTimeout(ctx, window)
 	defer cancel()

@@ -27,3 +27,16 @@ func TestThePaceOverrideOnlyShortensAPause(t *testing.T) {
 		require.Equal(t, want, paced(dutyInterval), value)
 	}
 }
+
+// The release build waits the full grace for a claim and a delivery; the override only shortens it.
+func TestTheGraceOverrideOnlyShortensTheFirstNodesWaits(t *testing.T) {
+	require.Empty(t, graceOverride, "only a linker flag sets the override, and the release build passes none")
+	require.Equal(t, outcomeGrace, graced(outcomeGrace))
+	require.Equal(t, deliveryTimeout, graced(deliveryTimeout))
+	previous := graceOverride
+	t.Cleanup(func() { graceOverride = previous })
+	for value, want := range map[string]time.Duration{"3s": 3 * time.Second, "1h": outcomeGrace, "0s": outcomeGrace, "late": outcomeGrace} {
+		graceOverride = value
+		require.Equal(t, want, graced(outcomeGrace), value)
+	}
+}
