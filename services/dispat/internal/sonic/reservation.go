@@ -74,6 +74,31 @@ func (c *Client) Reservation(ctx context.Context, id [32]byte) (*big.Int, error)
 	return readContract(ctx, c, c.jury, c.court.PackReservations(id), c.court.UnpackReservations)
 }
 
+// ReleasableBond is what DispatStake.releaseJurorBond can still return to anyone: the pool's lockable bond (bonded
+// and releasing) above the jury's reservations, zero when they hold all of it.
+func (c *Client) ReleasableBond(ctx context.Context) (*big.Int, error) {
+	if err := c.bonded(ctx); err != nil {
+		return nil, err
+	}
+	bonded, err := readContract(ctx, c, c.stake, c.vault.PackTotalBonded(), c.vault.UnpackTotalBonded)
+	if err != nil {
+		return nil, err
+	}
+	releasing, err := readContract(ctx, c, c.stake, c.vault.PackTotalReleasing(), c.vault.UnpackTotalReleasing)
+	if err != nil {
+		return nil, err
+	}
+	reserved, err := c.Reserved(ctx)
+	if err != nil {
+		return nil, err
+	}
+	spare := bonded.Add(bonded, releasing).Sub(bonded, reserved)
+	if spare.Sign() < 0 {
+		return new(big.Int), nil
+	}
+	return spare, nil
+}
+
 // PoolCapacity measures what DispatJury.admit measures for a job.
 func (c *Client) PoolCapacity(ctx context.Context, request CapacityRequest) (PoolCapacity, error) {
 	client, err := c.wallet(request.Client)

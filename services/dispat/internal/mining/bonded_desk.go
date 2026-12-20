@@ -32,6 +32,8 @@ const (
 	jurorBondFreeFormat  = "juror bond of %s needs %s of free stake beyond the releasing bond it takes back, and the free stake is %s: deposit first"
 	unchangedBondError   = "juror bond already has that value"
 	noReleasingBondError = "juror release has nothing to release: a lower bond or juror unbond starts a release"
+	// Values: the releasing bond.
+	releaseReservedFormat = "juror release of %s waits: open bonded jobs reserve all of the pool's lockable juror bond, and a release never takes the pool below their reservations; it goes once one of them ends"
 	// Values: the releasing bond, the UTC time it can be released.
 	releaseNotDueFormat = "juror release of %s is due at %s: until then seats of jobs created before the cut can still lock it"
 	// Values: the releasing bond, the seat locks.
@@ -191,6 +193,13 @@ func (d *Desk) ReleaseJurorBond(ctx context.Context) (string, error) {
 	}
 	if new(big.Int).Add(status.JurorBondWei, status.ReleasingWei).Cmp(status.SeatLockedWei) <= 0 {
 		return "", fmt.Errorf(releaseLockedFormat, sonic.FormatAmount(status.ReleasingWei), sonic.FormatAmount(status.SeatLockedWei))
+	}
+	releasable, err := d.market.client.ReleasableBond(ctx)
+	if err != nil {
+		return "", err
+	}
+	if releasable.Sign() == 0 {
+		return "", fmt.Errorf(releaseReservedFormat, sonic.FormatAmount(status.ReleasingWei))
 	}
 	return d.market.client.ReleaseJurorBond(ctx)
 }

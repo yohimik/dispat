@@ -208,6 +208,9 @@ func TestBondedJurorBondCutStaysSeatedAndIsReleasedAfterTheDelay(t *testing.T) {
 	require.Contains(t, output, `"seats":5`, "the releasing bond is still lockable by the old job's seats")
 	rig.refused("juror release of 11 S is due at", "miner", "juror", "release")
 	rig.chain.Call(nil, "fake_rewind", bondedReleaseSeconds)
+	rig.refused("open bonded jobs reserve all of the pool's lockable juror bond", "miner", "juror", "release")
+	// The old job's 17.6 S reservation, backed by another juror's bond, leaves the cut bond releasable (R5).
+	rig.chain.Call(nil, "fake_bond", "0x0000000000000000000000000000000000005e5e", sonicMilli(17600))
 	rig.ok("miner", "juror", "release")
 	funds := rig.funds(rig.miner)
 	require.Equal(t, sonicMilli(5500), funds.Releasing, "the five seats keep 5.5 S until their case ends")
