@@ -32,14 +32,20 @@ func TestAThreeMinerQuorumNeedsAStakeMultipleOfFive(t *testing.T) {
 	require.NoError(t, CheckTrioStake(2, 3))
 }
 
-func TestAPoolBelowTheChainsGateIsRefusedByName(t *testing.T) {
-	report := PoolReport{SeatLockWei: sonictest.Wei(1), IsNew: true, GateSeats: 15, Tickets: 100, Largest: 5}
-	require.ErrorContains(t, report.Check(true), "ShallowPool", "the override never relaxes the chain's own gate")
-	report.GateSeats = 16
-	require.NoError(t, report.Check(false))
+// TestAPoolWhoseCapacityIsReservedIsRefusedInWords pins R5's gate: a 10 S job reserves 176 fees (88 S) and is
+// refused while open jobs reserve the rest of the bond that can back it, or while that bond is being released.
+func TestAPoolWhoseCapacityIsReservedIsRefusedInWords(t *testing.T) {
+	capacity := sonic.PoolCapacity{FrozenWei: sonictest.Wei(176), BondedWei: sonictest.Wei(176), ReservedWei: sonictest.Wei(89), NeedWei: sonictest.Wei(88)}
+	report := PoolReport{SeatLockWei: sonictest.Wei(1), IsNew: true, Capacity: capacity, Tickets: 100, Largest: 5}
+	err := report.Check(true)
+	require.ErrorContains(t, err, "the juror pool's capacity is exhausted (ShallowPool): open bonded jobs reserve 89 S of the 176 S", "the override never relaxes the chain's own gate")
+	require.ErrorContains(t, err, "this job needs 88 S more, 176 juror fees; the pool must hold 8.8 times the rewards of all open bonded jobs. Wait until open bonded jobs end")
+	report.Capacity.ReservedWei = sonictest.Wei(88)
+	require.NoError(t, report.Check(false), "two reservations of 88 S fit 176 S")
+	report.Capacity.BondedWei = sonictest.Wei(175)
+	require.ErrorContains(t, report.Check(false), "of the 175 S of juror bond", "bond being released backs no new job")
 	report.IsNew = false
-	report.GateSeats = 0
-	require.NoError(t, report.Check(false), "a created job already passed the gate")
+	require.NoError(t, report.Check(false), "a created job was reserved when it was funded")
 	require.True(t, report.IsAppealSeatable())
 	report.Largest, report.Tickets = 90, 100
 	require.False(t, report.IsAppealSeatable(), "ten tickets outside the largest wallet cannot seat an appeal of 11")
@@ -52,7 +58,7 @@ func TestAJobPostedOnAShallowPoolIsRefusedBeforeTheChainWouldRevert(t *testing.T
 	f.node.Bond(juror, sonictest.Wei(15))
 	var logs bytes.Buffer
 	err := client.market.checkPool(t.Context(), sonictest.Wei(2), 0, true, zerolog.New(&logs))
-	require.ErrorContains(t, err, "ShallowPool", "15 S of bond is 13 locks of 1.1 S: the chain's gate needs 16 outside the client")
+	require.ErrorContains(t, err, "ShallowPool", "15 S of bond cannot back the 17.6 S a 2 S job reserves")
 }
 
 // TestAJurorDrawsTheSeedOfACaseItHoldsTicketsFor: a juror records the seed of every case its bond buys a ticket

@@ -112,8 +112,8 @@ func TestTheClientDutyDrawsACaseOnItsJobAndAppealsAnUpheldChallenge(t *testing.T
 	f := newBondedFake(t)
 	client, clientAddress := f.projectDesk("CLIENT", "50 S")
 	_, jurorAddress := f.minerDesk("JUROR")
-	// 16 seat locks of the 3 S job's 1.65 S: DispatJury.admit's pool.
-	f.node.Bond(jurorAddress, sonictest.Wei(27))
+	// Both jobs stay open together and each reserves 176 juror fees (DispatJury.admit): 17.6 S and 26.4 S.
+	f.node.Bond(jurorAddress, sonictest.Wei(44))
 	miners := []common.Address{common.HexToAddress("0x01"), common.HexToAddress("0x02")}
 	paid, own := common.HexToHash("0xbad"), common.HexToHash("0x900d")
 	drawn := openBondedJob(t, client.market, 2)

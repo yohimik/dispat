@@ -50,7 +50,13 @@ func (c *Client) Fund(ctx context.Context, id string, amountWei *big.Int) (strin
 	if amountWei == nil || amountWei.Sign() <= 0 || amountWei.BitLen() > 256 {
 		return "", errors.New(invalidAmountError)
 	}
-	return c.send(ctx, payment{c.escrow, c.rewards.PackFund(hash), amountWei})
+	sent, err := c.send(ctx, payment{c.escrow, c.rewards.PackFund(hash), amountWei})
+	if errors.Is(err, ErrRejectedEstimate) {
+		if refusal := c.explainRefusedFunding(ctx, hash); refusal != nil {
+			return "", refusal
+		}
+	}
+	return sent, err
 }
 
 func (c *Client) Withdraw(ctx context.Context, recipient string) (string, error) {

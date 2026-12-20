@@ -26,12 +26,7 @@ const (
 	invalidOfferError      = "announced bonded offer does not hash to the job's recipe"
 	// A pool check asks for this many dependable seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
-	// poolGateSeats is DispatJury.POOL_SEATS: the seat locks of bond outside its client a bonded job needs to be
-	// created at all.
-	poolGateSeats = 16
-	// Values: the seat locks outside the client, the seat lock.
-	poolGateFormat    = "the chain refuses this bonded job (ShallowPool): its jurors' bond outside the client holds %d seat locks of %s before this block and DispatJury.admit needs 16"
-	appealPoolWarning = "one wallet holds so much of the juror pool that an appeal jury of 11 could not be seated from the others: an appeal would end unseated"
+	appealPoolWarning  = "one wallet holds so much of the juror pool that an appeal jury of 11 could not be seated from the others: an appeal would end unseated"
 	// blockhashHorizonBlocks is how far back the EVM serves a block hash: a later draw reschedules the seed.
 	blockhashHorizonBlocks = 256
 	seedDrawStep           = "draw"
@@ -296,10 +291,10 @@ type PoolReport struct {
 	// to claim. Largest is the largest wallet's snapshot.
 	Tickets, Other, Largest uint64
 	Wallets                 int
-	// GateSeats is DispatJury.admit's measure: seat locks of all bond before FrozenBlock outside the client's.
-	// IsNew marks a job not yet created, which the chain refuses below poolGateSeats (ShallowPool).
-	GateSeats uint64
-	IsNew     bool
+	// Capacity is DispatJury.admit's measure at FrozenBlock. IsNew marks a job not yet created: the client funds it in
+	// full when it opens it, so it is reserved then or refused (ShallowPool).
+	Capacity sonic.PoolCapacity
+	IsNew    bool
 	// Seats and Voted sum the latest seated jury rounds: seats that revealed a vote among seats seated. Tickets that
 	// won and were never claimed are not recorded on chain.
 	Seats, Voted int
@@ -330,8 +325,10 @@ func (p PoolReport) IsAppealSeatable() bool {
 // Check refuses a new job the chain's pool gate would refuse, then a pool that is not deep; allowShallow lowers
 // only the ticket count, to hardPoolTickets.
 func (p PoolReport) Check(allowShallow bool) error {
-	if p.IsNew && p.GateSeats < poolGateSeats {
-		return fmt.Errorf(poolGateFormat, p.GateSeats, sonic.FormatAmount(p.SeatLockWei))
+	if p.IsNew {
+		if err := p.Capacity.Check(); err != nil {
+			return err
+		}
 	}
 	if p.IsDeep() || allowShallow && p.Tickets >= hardPoolTickets && p.isFair() {
 		return nil
@@ -392,8 +389,10 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 		report.Other += all.Uint64() - held.Uint64()
 		report.Largest = max(report.Largest, all.Uint64())
 	}
-	if report.GateSeats, err = market.gateSeats(ctx, report, parties); err != nil {
-		return PoolReport{}, err
+	if report.IsNew {
+		if report.Capacity, err = market.capacity(ctx, gross, report.FrozenBlock, parties); err != nil {
+			return PoolReport{}, err
+		}
 	}
 	turnout, err := client.Turnout(ctx)
 	if err != nil {
@@ -405,25 +404,15 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 	return report, nil
 }
 
-// gateSeats is what DispatJury.admit measures: all bond before the frozen block less the client's (the first
-// party), in seat locks.
-func (market *marketplace) gateSeats(ctx context.Context, report PoolReport, parties []string) (uint64, error) {
-	outside, err := market.client.TotalBondedBefore(ctx, report.FrozenBlock)
-	if err != nil {
-		return 0, err
-	}
+// capacity is what DispatJury.admit measures for a job of this reward created at the block: the client is the first
+// party, or the signer.
+func (market *marketplace) capacity(ctx context.Context, gross *big.Int, block uint64, parties []string) (sonic.PoolCapacity, error) {
+	client := ""
 	if len(parties) > 0 {
-		own, err := market.client.BondBefore(ctx, parties[0], report.FrozenBlock)
-		if err != nil {
-			return 0, err
-		}
-		outside.Sub(outside, own)
+		client = parties[0]
 	}
-	seats := outside.Div(outside, report.SeatLockWei)
-	if !seats.IsUint64() {
-		return 0, nil
-	}
-	return seats.Uint64(), nil
+	fee := new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize))
+	return market.client.PoolCapacity(ctx, sonic.CapacityRequest{Client: client, FeeWei: fee, CreatedBlock: block})
 }
 
 func minimum(values ...*big.Int) *big.Int {

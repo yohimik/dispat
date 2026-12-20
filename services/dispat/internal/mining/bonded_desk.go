@@ -49,8 +49,8 @@ const (
 	// Values: the job, the deadline.
 	notBeforeFormat   = "the case of job %s waits until %s for this step"
 	notAfterFormat    = "the case of job %s closed this step at %s"
-	appealBarredError = "a juror seated in the first round, and the appellant, cannot sit on the appeal (DispatJury)"
-	noTicketsError    = "this juror holds no ticket for the case: its bond before the job was created is below one seat lock"
+	appealBarredError = "the appellant cannot sit on its appeal, nor can a ticket that sat in the first round (DispatJury)"
+	noTicketsError    = "this juror holds no ticket for the case: its bond before the job was created is below one seat lock, or every ticket of an appeal sat in the first round"
 	noSeatError       = "this wallet holds no seat in the current round"
 	noVoteError       = "the commit window is open: pass the digest your re-execution produced, or no-inputs"
 	// Values: the job.
@@ -560,11 +560,7 @@ func (d *Desk) ClaimSeats(ctx context.Context, id string, log zerolog.Logger) ([
 	if err != nil {
 		return nil, err
 	}
-	barred, err := d.market.isAppealBarred(ctx, r.hash(), r.Case, wallet)
-	if err != nil {
-		return nil, err
-	}
-	if barred {
+	if d.market.isAppealBarred(r.Case, wallet) {
 		return nil, errors.New(appealBarredError)
 	}
 	seats := jurySize

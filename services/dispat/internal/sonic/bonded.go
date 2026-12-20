@@ -358,6 +358,57 @@ func (c *Client) Seats(ctx context.Context, id [32]byte, round uint8) ([]string,
 	return jurors, err
 }
 
+// satKeys are the keys of a case's first-round seats, which DispatJury.claimSeat bars from the appeal ticket by
+// ticket; empty for a first round.
+type satKeys struct {
+	seed [32]byte
+	id   [32]byte
+	keys map[common.Hash]bool
+}
+
+func (s satKeys) hasSat(juror common.Address, ticket uint64) bool {
+	return len(s.keys) != 0 && s.keys[TicketKey(s.seed, s.id, 0, juror, ticket)]
+}
+
+func (c *Client) firstRoundKeys(ctx context.Context, id [32]byte, round uint8) (satKeys, error) {
+	if round == 0 {
+		return satKeys{}, nil
+	}
+	first, err := c.JuryRound(ctx, id, 0)
+	if err != nil {
+		return satKeys{}, err
+	}
+	seats, err := readContract(ctx, c, c.jury, c.court.PackGetSeats(id, 0), c.court.UnpackGetSeats)
+	if err != nil {
+		return satKeys{}, err
+	}
+	sat := satKeys{seed: first.Seed, id: id, keys: make(map[common.Hash]bool, len(seats))}
+	for _, seat := range seats {
+		sat.keys[seat.Key] = true
+	}
+	return sat, nil
+}
+
+// FreshTickets counts how many of a wallet's first `count` tickets an appeal round still seats: those whose
+// first-round key did not sit. In a first round every ticket counts.
+func (c *Client) FreshTickets(ctx context.Context, id [32]byte, round uint8, wallet string, count *big.Int) (uint64, error) {
+	address, err := c.wallet(wallet)
+	if err != nil {
+		return 0, err
+	}
+	sat, err := c.firstRoundKeys(ctx, id, round)
+	if err != nil {
+		return 0, err
+	}
+	fresh := uint64(0)
+	for ticket := uint64(0); new(big.Int).SetUint64(ticket).Cmp(count) < 0 && ticket < maximumTicketScan; ticket++ {
+		if !sat.hasSat(address, ticket) {
+			fresh++
+		}
+	}
+	return fresh, nil
+}
+
 // TicketKey is DispatJury.ticketKey, computed locally: keccak(abi.encode(seed, job, round, juror, ticket)).
 func TicketKey(seed, id [32]byte, round uint8, juror common.Address, ticket uint64) common.Hash {
 	var word [32]byte
@@ -366,7 +417,8 @@ func TicketKey(seed, id [32]byte, round uint8, juror common.Address, ticket uint
 }
 
 // BestTickets lists the signer's tickets of a seeded round with the lowest keys, at most `seats` of them: only those
-// can sit. Tickets come from the bond before the job was created, never more than the signer still bonds.
+// can sit. Tickets come from the bond before the job was created, never more than the signer still bonds; an
+// appeal leaves out the tickets that sat in the first round (DispatJury.claimSeat).
 func (c *Client) BestTickets(ctx context.Context, id [32]byte, round uint8, seatLockWei *big.Int, seats int) ([]uint64, error) {
 	current, err := c.Case(ctx, id)
 	if err != nil {
@@ -398,8 +450,15 @@ func (c *Client) BestTickets(ctx context.Context, id [32]byte, round uint8, seat
 		ticket uint64
 		key    *big.Int
 	}
+	sat, err := c.firstRoundKeys(ctx, id, round)
+	if err != nil {
+		return nil, err
+	}
 	var best []keyed
 	for ticket := uint64(0); count.IsUint64() && ticket < count.Uint64() && ticket < maximumTicketScan; ticket++ {
+		if sat.hasSat(sender, ticket) {
+			continue
+		}
 		best = append(best, keyed{ticket, TicketKey(r.Seed, id, round, sender, ticket).Big()})
 	}
 	slices.SortFunc(best, func(a, b keyed) int { return a.key.Cmp(b.key) })

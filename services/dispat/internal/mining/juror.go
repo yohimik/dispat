@@ -466,12 +466,8 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 		return false, nil
 	}
 	if phase == sonic.CaseClaiming && now < r.ClaimEnd && d.claimed[id] != current.Round+1 {
-		barred, err := d.market.isAppealBarred(ctx, id, current, wallet)
-		if err != nil {
-			return false, err
-		}
-		if barred {
-			// A first-round juror has no seat to claim in the appeal: its tickets would only waste estimates.
+		if d.market.isAppealBarred(current, wallet) {
+			// The appellant has no seat to claim in its appeal: its tickets would only waste estimates.
 			d.claimed[id] = current.Round + 1
 			return !hasVote || vote.Round != current.Round, nil
 		}
@@ -540,27 +536,18 @@ func (d *duty) holdsTicket(ctx context.Context, id [32]byte, wallet string, curr
 	if err != nil {
 		return false, err
 	}
-	if minimum(before, lockable).Cmp(new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))) < 0 {
+	count := new(big.Int).Div(minimum(before, lockable), new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple)))
+	if count.Sign() == 0 || d.market.isAppealBarred(current, wallet) {
 		return false, nil
 	}
-	barred, err := d.market.isAppealBarred(ctx, id, current, wallet)
-	return !barred, err
+	fresh, err := client.FreshTickets(ctx, id, current.Round, wallet, count)
+	return fresh > 0, err
 }
 
-// isAppealBarred reports what DispatJury.claimSeat refuses in an appeal: a juror seated in the first round, or the
-// appellant itself.
-func (market *marketplace) isAppealBarred(ctx context.Context, id [32]byte, current sonic.Case, wallet string) (bool, error) {
-	if current.Round == 0 {
-		return false, nil
-	}
-	if strings.EqualFold(current.Appellant.Hex(), wallet) {
-		return true, nil
-	}
-	seated, err := market.client.Seats(ctx, id, 0)
-	if err != nil {
-		return false, err
-	}
-	return slices.ContainsFunc(seated, func(juror string) bool { return strings.EqualFold(juror, wallet) }), nil
+// isAppealBarred reports the wallet DispatJury.claimSeat refuses in an appeal whatever its ticket: the appellant.
+// Its other tickets than those that sat in the first round may sit (sonic.Client.BestTickets leaves those out).
+func (market *marketplace) isAppealBarred(current sonic.Case, wallet string) bool {
+	return current.Round == 1 && strings.EqualFold(current.Appellant.Hex(), wallet)
 }
 
 // fits reports whether a seat's re-execution, queued after the runs already waiting, can finish before the round's
