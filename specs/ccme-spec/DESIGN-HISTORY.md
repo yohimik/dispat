@@ -2154,3 +2154,18 @@ the 12 release-build configurations included, and with lag wherever the node's s
 The earlier either-or rule over every task made ready admits no continuation in a release-build configuration,
 admitting any ready task takes another node's share, and the either-or rule over claimable tasks refuses a lagging
 node's share.
+
+## 2026-12-20: Corrections from the third check of the hand-off text
+
+The busy rule of section 28.3 was written per proposal: a continuation was refused where "a proposal that reached it
+earlier is still undecided ... or needs node capacity or run budget that admitting the continuation would leave
+short". Read that way, two earlier proposals that each leave room for the continuation, but not together, let the
+continuation in and one of them lose its claim, against the arrival order the paragraph states. The engine always
+summed the undecided earlier proposals, and the text now says so: the proposals that reached the first node earlier
+and are still undecided "together need" the capacity. The model's arrival-order check had one earlier proposal and
+could not tell the two readings apart; an enumeration with two earlier proposals (80 configurations, 30 schedules)
+now passes with the summed rule and fails with the per-proposal reading in 13 configurations, and vector 61 gains the
+case. The arrival order is kept for ordinary proposals only, as the engine and the model keep it: two continuations
+for the same task are decided at their own package settlement transactions, so the one written first is claimed and
+the other is refused, whichever reached the first node first. That costs the later continuation a refusal and never
+a second claim, and the text now says so in one clause instead of promising an order it does not keep.

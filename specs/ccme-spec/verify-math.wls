@@ -2635,14 +2635,15 @@ requireTrue["continuation claim, capacity between the transactions: one node of 
 requireTrue["continuation claim, capacity between the transactions: a continuation admitted at T2 without its capacity test exceeds the slot",
   (settleCapacityModel[]; !AllTrue[settleExplore[settleNoCapacity, "tx", {settleOk}][[2]], settleSound])];
 (* The arrival order of a continuation (§28.3): the first node decides a
-   continuation only after every proposal that reached it before the
-   Result, and where such a proposal is still undecided at the package
-   settlement transaction's tip and is for the continuation's own task, or
-   needs node capacity or run budget that admitting the continuation would
-   leave short, the continuation is refused as busy. One ordinary proposal P
-   and one Result carrying a continuation C arrive in either order and are
-   decided in any order after their arrivals, the continuation at T2 (the
-   6 schedules). Configurations: C's node of 1 or 2 slots with 0 up to all
+   continuation only after every ordinary proposal that reached it before
+   the Result, and where such proposals are still undecided at the package
+   settlement transaction's tip and include one for the continuation's own
+   task, or together need node capacity or run budget that admitting the
+   continuation would leave short, the continuation is refused as busy
+   (two earlier proposals: the enumeration after this one). One ordinary
+   proposal P and one Result carrying a continuation C arrive in either
+   order and are decided in any order after their arrivals, the
+   continuation at T2 (the 6 schedules). Configurations: C's node of 1 or 2 slots with 0 up to all
    in use, a run budget of 1 or 2 with 0 up to all spent, weights 1 or 2,
    P of the same task or another, of C's node or another node of 1 slot, of
    C's budget or another budget of 1, each with 0 or 1 in use. Checks: a P
@@ -2712,6 +2713,57 @@ requireTrue["continuation claim, arrival order: a busy rule for the same task on
     !settleArrivalFirst[settleArrivalConfigs, settleArrivalNodeOnly] &&
     !settleArrivalFirst[settleArrivalConfigs, settleArrivalBudgetOnly] &&
     !settleArrivalBoth[settleArrivalConfigs, settleArrivalAnyEarlier]];
+(* Two earlier proposals (§28.3): the ordinary proposals that reached the
+   first node before the Result and are still undecided at T2's tip are
+   counted together, not one at a time. P1 and P2, for two other tasks,
+   compete with the continuation C for one resource, the node's slots or
+   the run budget, whose arithmetic is the same; P1 arrives before P2, the
+   ordinary proposals are decided in their arrival order, and C is decided
+   at T2 after the Result's arrival (30 schedules). Configurations: a
+   capacity of 1 to 4 with 0 up to one less in use, weights 1 or 2 for C,
+   P1 and P2 (80). Checks: each P that arrived before the Result gets what
+   it gets when both are decided before C, every count within its
+   capacity, and with room for all three, in 6 configurations, all three
+   are admitted in every schedule. Negative control: the busy rule read per
+   proposal (settleArrivalEach), which admits C where each earlier proposal
+   alone would leave room for it but the two together do not, so that one
+   of them is refused, in 13 configurations. *)
+settleArrivalEach = "arrivalEach";
+settleArrivalTwoSchedules = Select[Permutations[{"a1", "a2", "aR", "d1", "d2", "dC"}],
+  Function[schedule, Module[{at = Position[schedule, #][[1, 1]] &},
+    at["a1"] < at["a2"] && at["d1"] < at["d2"] && at["a1"] < at["d1"] && at["a2"] < at["d2"] &&
+      at["aR"] < at["dC"]]]];
+settleArrivalTwoConfigs = Flatten[Table[{cap, used, wc, w1, w2},
+    {cap, 1, 4}, {used, 0, cap - 1}, {wc, 1, 2}, {w1, 1, 2}, {w2, 1, 2}], 4];
+settleArrivalTwoRun[cfg_, schedule_, rule_] := Module[
+  {cap = cfg[[1]], used = cfg[[2]], wc = cfg[[3]], w = {cfg[[4]], cfg[[5]]}, arrivedR = False,
+    earlier = {False, False}, decided = {False, False}, out = {None, None}, outC = None, k, open, busy},
+  Do[Which[
+      event === "a1", earlier[[1]] = !arrivedR,
+      event === "a2", earlier[[2]] = !arrivedR,
+      event === "aR", arrivedR = True,
+      event === "d1" || event === "d2",
+      k = If[event === "d1", 1, 2]; decided[[k]] = True;
+      If[used + w[[k]] <= cap, out[[k]] = "claimed"; used += w[[k]], out[[k]] = "refused"],
+      event === "dC",
+      open = Select[{1, 2}, earlier[[#]] && !decided[[#]] &];
+      busy = If[rule === settleArrivalEach, AnyTrue[open, used + wc + w[[#]] > cap &],
+        used + wc + Total[w[[open]]] > cap];
+      outC = Which[used + wc > cap, "refused", busy, "busy", True, used += wc; "claimed"]],
+    {event, schedule}];
+  {out, outC, used <= cap, earlier}];
+settleArrivalTwoFirst[rule_] := Select[settleArrivalTwoConfigs, Function[cfg, Module[
+    {alone = settleArrivalTwoRun[cfg, {"a1", "a2", "d1", "d2", "aR", "dC"}, settleSpec][[1]]},
+    !AllTrue[settleArrivalTwoSchedules, Function[schedule, Module[{run = settleArrivalTwoRun[cfg, schedule, rule]},
+        run[[3]] && AllTrue[{1, 2}, !run[[4, #]] || run[[1, #]] === alone[[#]] &]]]]]]];
+settleArrivalTwoRoom = Select[settleArrivalTwoConfigs, #[[2]] + #[[3]] + #[[4]] + #[[5]] <= #[[1]] &];
+requireTrue["continuation claim, arrival order with two earlier proposals: over 80 configurations and 30 schedules each, every ordinary proposal that reached the first node before the Result gets what it gets when both are decided before the continuation, the busy rule counting the undecided earlier proposals together, and with room for all three, in 6 configurations, all three are admitted in every schedule",
+  Length[settleArrivalTwoConfigs] == 80 && Length[settleArrivalTwoSchedules] == 30 &&
+    Length[settleArrivalTwoRoom] == 6 && settleArrivalTwoFirst[settleSpec] === {} &&
+    AllTrue[settleArrivalTwoRoom, Function[cfg, AllTrue[settleArrivalTwoSchedules,
+      settleArrivalTwoRun[cfg, #, settleSpec][[;; 2]] === {{"claimed", "claimed"}, "claimed"} &]]]];
+requireTrue["continuation claim, arrival order with two earlier proposals: the busy rule read per proposal admits a continuation that the two earlier proposals together leave no room for, and one of them is refused, in 13 configurations",
+  Length[settleArrivalTwoFirst[settleArrivalEach]] == 13];
 (* The node's physical slots across a hand-over (§28.4): a continuation's
    lease intent may take over the weight of the finishing task's lease
    while that lease is held by the node, its command has ended and its
