@@ -113,3 +113,39 @@ func TestPolyrepoCancelReadsReleaseTagsInTheControlRepository(t *testing.T) {
 	assert.Equal(t, "1.0.0-beta.1 -> 1.0.0-beta.2", harness.GraphLine(res.Events, "core").Str("version"))
 	assert.False(t, harness.IsCodePresent(res.Events, "E195"))
 }
+
+// TestPolyrepoCancelDoesNotReadAReleaseTagWithoutAProvenRevision: beta.0
+// shipped the breaking unit written in the control repository, but no
+// checkpoint moved the source's gitlink to beta.0's commit, so nothing
+// proves which control revision that release carried. Its tag is not read
+// for the unit, which is no E333; as the documented limit of §13.4a says,
+// the unit reads as never shipped, the cancel discards it, and beta.1, cut
+// after the cancel with a checkpoint and now core's baseline, is one the
+// window does not explain: the plan is refused with E195. With beta.0's
+// revision proven the train continues (the test above).
+func TestPolyrepoCancelDoesNotReadAReleaseTagWithoutAProvenRevision(t *testing.T) {
+	f := finalPolyrepo(t)
+	sourceCommit := func(message string) {
+		f.control.WriteFile("sources/lib/packages/core/step.txt", message+"\n")
+		commitPolyrepoSource(t, f.control, "sources/lib", message)
+	}
+	sourceCommit("chore(core): cut the stable release")
+	f.control.Git("-C", "sources/lib", "tag", "-a", "core@0.1.0", "-m", "release record")
+	f.control.Git("add", "sources/lib")
+	f.control.Git("commit", "-q", "-m", "chore(release): core@0.1.0")
+	f.control.CommitEmpty("feat(core)%beta!: breaking, written in the control repository")
+	sourceCommit("chore(core): cut beta.0")
+	f.control.Git("-C", "sources/lib", "tag", "-a", "core@1.0.0-beta.0", "-m", "release record")
+	f.control.CommitEmpty("cancel(core): too late, in the control repository")
+	sourceCommit("fix(core)%beta: two")
+	f.control.Git("-C", "sources/lib", "tag", "-a", "core@1.0.0-beta.1", "-m", "release record")
+	f.control.Git("add", "sources/lib")
+	f.control.Git("commit", "-q", "-m", "chore(release): core@1.0.0-beta.1")
+	sourceCommit("fix(core)%beta: three")
+	checkpointPolyrepoSource(t, f.control, "sources/lib")
+
+	res := f.control.Status()
+	assert.NotZero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.True(t, harness.IsCodePresent(res.Events, "E195"), "beta.1 is a baseline the window does not explain")
+	assert.False(t, harness.IsCodePresent(res.Events, "E333"), "an unproven tag is no boundary the plan applies")
+}
