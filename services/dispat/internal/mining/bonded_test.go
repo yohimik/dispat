@@ -1,6 +1,7 @@
 package mining
 
 import (
+	"math/big"
 	"testing"
 	"time"
 
@@ -38,4 +39,22 @@ func TestBondedJobLifetimeLeavesTheDisclosureAndAcceptanceWindows(t *testing.T) 
 	bonded := Offer{TimeoutSeconds: 120, Matches: 2, MaximumMiners: 2, IsBonded: true, DisclosureWindowSeconds: int(bondedDisclosureWindow / time.Second)}
 	contractFloor := time.Duration(bonded.TimeoutSeconds)*time.Second + bondedDisclosureWindow + acceptanceWindow
 	require.Greater(t, bonded.lifetime(admission)-admission, contractFloor, "a miner admitted at the end of the admission can still commit")
+}
+
+// TestTheBondReservesCoverEachSidesWorstCaseUnderR5 pins the reserves against R5's rules for a 10 S job (fee
+// 0.5 S): the client's 8 S is a lost challenge bond and a lost appeal bond, the miner's 5.5 S covers the larger of
+// its appeal and its challenge of a wrong discloser, and a neutral escalation's five fees, shared by the two
+// disclosers, fit the smallest stake lock a miner commits.
+func TestTheBondReservesCoverEachSidesWorstCaseUnderR5(t *testing.T) {
+	reward := new(big.Int).Mul(big.NewInt(10), big.NewInt(1e18))
+	fee := new(big.Int).Div(challengeBond(reward), big.NewInt(jurySize))
+	fees := func(count int64) *big.Int { return new(big.Int).Mul(fee, big.NewInt(count)) }
+	require.Equal(t, "500000000000000000", fee.String())
+	require.Equal(t, fees(jurySize+appealSize).String(), clientBondReserve(reward).String(), "a lost challenge and a lost appeal")
+	require.Equal(t, fees(appealSize).String(), appealBond(reward).String())
+	require.GreaterOrEqual(t, appealBond(reward).Cmp(challengeBond(reward)), 0, "the miner's appeal bond covers a challenge of a wrong discloser")
+	neutralShare := new(big.Int).Div(fees(jurySize), big.NewInt(2))
+	lastRankShare := new(big.Int).Mul(big.NewInt(2925), big.NewInt(1e15))
+	smallestLock := new(big.Int).Mul(lastRankShare, big.NewInt(minimumStakeMultiple))
+	require.Negative(t, neutralShare.Cmp(smallestLock), "1.25 S of a neutral escalation fits an 8.775 S lock")
 }

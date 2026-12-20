@@ -450,7 +450,11 @@ func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, create
 
 // checkAppealReserve refuses a bonded job unless the miner's wallet holds an appeal bond (11 juror fees) for it and
 // for every bonded job it still holds stake in, so it can appeal a false conviction or challenge a wrong discloser in
-// each of them within the window.
+// each of them within the window. That is a miner's worst wallet case per job under the R5 contracts: its daemon
+// sends one of the two, never both (a silent committer that challenges did not commit the paid digest, so it has
+// no conviction to appeal), and a hung or confirming appeal loses the 11 fees. What a job charges its stake (a
+// neutral escalation's 5 fees shared among the disclosers, a silence, a conviction) comes out of the stake it
+// locked at commit, which the contract caps each charge at.
 func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.Int) error {
 	balance, err := market.client.Balance(ctx)
 	if err != nil {

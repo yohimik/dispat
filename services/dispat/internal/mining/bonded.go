@@ -151,8 +151,11 @@ func offerLocation(work Work) (string, error) {
 }
 
 // clientBondReserve is what a client keeps per bonded job, in its run budget and its wallet, from posting to the
-// end: a challenge bond (jurySize fees) and an appeal bond (appealSize fees), 16 juror fees in all. A miner's bonds
-// per job are bounded by the same sum.
+// end: a challenge bond (jurySize fees) and an appeal bond (appealSize fees), 16 juror fees in all. That is its
+// worst case under the R5 contracts: a challenge the first round upholds keeps at most the 5-fee bond, and its
+// appeal loses the 11-fee bond when it confirms the ruling or ends without a strict majority (the first ruling
+// stands). The 5-fee charge of a neutral escalation falls on the disclosing miners' stake locks, never on the
+// client. A miner's wallet bonds per job are bounded by the same sum (see checkAppealReserve).
 func clientBondReserve(gross *big.Int) *big.Int {
 	return new(big.Int).Add(challengeBond(gross), appealBond(gross))
 }
