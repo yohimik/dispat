@@ -50,8 +50,8 @@ sends outputs back. That setup can take longer than the build itself.
 
 Measure your own graph, machines and transfer time before assuming that a larger pool will shorten the release. On
 tasks of a few hundred milliseconds, the [mode cells](./internals/experiments.mdx#distribution-modes) show a
-distributed dispat run seconds slower than a fixed hand-made split of the same tasks over the same two machines, and
-the split has no scheduling, transport or verification. How many seconds depends on the machines and the dispat
+distributed dispat run about a second slower than a fixed hand-made split of the same tasks over the same two
+executors, and the split has no scheduling, transport or verification. How much depends on the machines and the dispat
 version, so read the figures the cells record for the revision you run. A pool can pay off only where the builds are
 long enough to outweigh that coordination.
 
@@ -76,57 +76,54 @@ publish on the orchestrator.
 
 ### Which mode for which workload
 
-The mode cells hold every task for a fixed time, so they show what each mode adds. On candidate 5077c62b, measured on
-2026-12-16 on an arm64 Mac under Docker with two one-slot executors and three repetitions each:
+The mode cells hold every task for a fixed time, so they show what each mode adds and what a distributed run costs
+beside a static split of the same tasks. The table is the run of this release at commit 48dea18d on an arm64 Mac under
+Docker, with two one-slot executors: the median of nine repetitions per mode and tool, from three campaigns of three,
+and one run of each LLVM cell. The split column gives Nx's and Lerna's runs of the fixed splits the harness writes for
+each cell.
 
-| Workload | compilation | hybrid | interpretation | Choose |
-|---|---|---|---|---|
-| 16 independent builds of 250 ms (`wide`) | 5.09–5.12 s | 5.12–5.21 s | 5.38–5.48 s | compilation or hybrid |
-| 12 builds of 100 ms in a chain (`chain`) | 4.70–4.78 s | 4.70–4.75 s | 4.84–4.93 s | compilation or hybrid |
-| `wide` with a root budget of 3 (`narrow`) | 4.96–5.08 s | 4.96–5.12 s | 5.27–5.42 s | compilation or hybrid |
-| a 6-package chain release whose builds wait for their provider's publication (`release`) | 4.66–4.87 s | 4.43–4.94 s | 4.93–5.32 s | hybrid, which also keeps publish commands off the executors |
+| Workload | compilation | hybrid | interpretation | Nx, Lerna split | Choose |
+|---|---|---|---|---|---|
+| 16 independent builds of 250 ms (`wide`) | 4.43 s | 4.41 s | 4.58 s | 3.38 s, 3.43 s (eight per executor) | compilation or hybrid |
+| 12 builds of 100 ms in a chain (`chain`) | 3.70 s | 3.74 s | 4.23 s | 2.90 s, 2.95 s (the chain on one executor) | compilation or hybrid |
+| `wide` with a root budget of 3 (`narrow`) | 4.54 s | 4.36 s | 4.56 s | no cell | compilation or hybrid |
+| a 6-package chain release whose builds wait for their provider's publication (`release`) | 3.87 s | 3.79 s | 4.26 s | no cell | hybrid, which also keeps publish commands off the executors |
+| 2 builds of 4 s among 14 of 100 ms (`skew`) | 8.70 s | 8.66 s | 9.31 s | by turns 6.04 s, 6.12 s; knowing durations 6.06 s, 6.07 s; by package order 9.97 s, 10.09 s | compilation or hybrid |
+| 8 independent builds of 2 s (`long`) | 9.34 s | 9.36 s | 9.44 s | 8.85 s, 8.86 s (four per executor) | compilation or hybrid |
+| 5 levels of 2 builds of 1 s (`ladder`) | 6.75 s | 6.72 s | 7.01 s | level by level 6.77 s, 7.27 s; serial 11.57 s, 11.69 s | compilation or hybrid |
+| chains of 1, 2, 4 and 8 builds of 750 ms beside 4 builds of 250 ms (`chains`) | 9.02 s | 9.06 s | 10.43 s | knowing durations 7.69 s, 7.77 s; by turns 9.91 s, 9.97 s; level by level 11.27 s, 12.14 s; by package order 13.70 s, 13.62 s | compilation or hybrid |
+| the [LLVM build](./internals/experiments.mdx#llvm-distributed-build), `smoke` profile, one run each | 211.5 s | 207.8 s | 207.1 s | 231.2 s, 236.4 s (one backend build per executor) | compilation or hybrid |
 
-Compilation and hybrid run the same code for a `dispat run` sweep, and their ranges overlap in every cell.
-Interpretation was the slowest in every cell, by 0.1 to 0.4 seconds, because every node plans again; choose it for
-its independent verification. In every cell the first build started about 0.8 seconds after the run began, and in a
-chain each hand-off from a finished build to the next one took about 0.23 seconds.
+Compilation and hybrid are about equal: their medians are within 0.08 s of each other in every short-task cell but
+`narrow`, where hybrid was 0.19 s faster. Interpretation was slower than compilation in every short-task cell, by
+0.10 s in `long` to 1.41 s in `chains`, except `narrow`, where the two medians were 0.01 s apart: every node plans
+again, and interpretation sends no continuation, so a hand-off in the chain took 0.20 s against 0.17 s. On the LLVM
+build interpretation and hybrid finished about 2 % sooner than compilation, in a single run each, which is not enough
+to claim a difference. In every cell the first build started 0.4 to 0.6 seconds after the run began in compilation.
 
-The same cells show when distribution is slower than one machine. A run spends that start and every hand-off before
-the first remote task has saved anything, so a graph of short tasks, or a chain in which one task is ready at a time,
-finishes sooner on one machine. The `local` row of every cell runs the same fixture on one machine with the same two
-slots; read it beside the distributed rows of the revision you run. Distribution can pay off only where the
-executors add capacity the first machine lacks, or a platform it cannot build for, and each task is long enough to
-cover its hand-off. No cell yet measures executors on separate machines.
+Later commits of this release made every cell faster on the test VM, a 4-vCPU arm64 Linux VM. The figures below are
+VM differences, not Mac times: for each change, the median difference between interleaved pairs of runs of the build
+without it and the build with it, in compilation, and in how many pairs the build with it was faster. Each change was
+paired against its own baseline, so the rows do not add up exactly; the other commits after 48dea18d were not timed.
 
-Measured again after [the hand-off of a finished task](#a-finished-task-hands-its-slot-to-the-next-one) was built (rc
-0b393c12), in a 4-vCPU arm64 Linux VM rather than on the Mac, with two one-slot executors, each mode of a cell ran once
-per round, in the same order unless the row says the order alternated. The columns give the median difference from
-compilation in the same round; two rows are cells made for this comparison by changing how long each build holds:
+| Change, VM pairs | `wide` | `chain` | `narrow` | `release` | `skew` | `long` | `ladder` | `chains` |
+|---|---|---|---|---|---|---|---|---|
+| a held-up executor leaves the [share](#which-ready-task-a-node-proposes) | +0.01 s (3/10) | +0.02 s (2/8) | +0.02 s (2/8) | -0.01 s (7/11) | -1.41 s (13/14) | +0.01 s (4/10) | -0.02 s (5/9) | +0.02 s (3/9) |
+| fewer Git listings and fetches when a claim, a Result and its receipts are read | -0.22 s (10/10) | -0.27 s (10/10) | -0.16 s (7/7) | -0.17 s (7/7) | -0.18 s (7/7) | -0.11 s (7/7) | -0.11 s (7/7) | -0.14 s (6/7) |
+| one shared reader for each Git store's small objects | -0.14 s (7/9) | -0.12 s (8/10) | -0.11 s (4/4) | -0.64 s (4/4) | -0.10 s (4/4) | not paired | not paired | +0.01 s (2/4) |
+| a settlement [prepares the one task it readies](#a-finished-task-hands-its-slot-to-the-next-one) at the preparation limit | +0.05 s (2/7) | +0.02 s (3/7) | not paired | -0.09 s (6/7) | +0.02 s (6/12) | not paired | +0.03 s (2/6) | -0.31 s (5/7) |
 
-| Workload | hybrid minus compilation | interpretation minus compilation | Choose |
-|---|---|---|---|
-| `wide` | +0.06 s (5 rounds) | +0.21 s, slower in 5 of 5 | compilation or hybrid |
-| `wide` with builds of 0 ms, made for this comparison | -0.02 s (7 rounds) | +0.23 s, slower in 7 of 7 | compilation or hybrid |
-| `chain` | +0.01 s (7 rounds) | +0.42 s, slower in 7 of 7 | compilation or hybrid |
-| `release` | -0.02 s (7 rounds, order alternated) | +0.47 s, slower in 7 of 7 | hybrid, which also keeps publish commands off the executors |
-| `narrow` | -0.08 s (5 rounds) | +0.16 s, slower in 5 of 5 | compilation or hybrid |
-| `skew` | +0.01 s (6 rounds) | +0.58 s, slower in 6 of 6 | compilation or hybrid |
-| `long` | +0.05 s (4 rounds) | +0.11 s, slower in 3 of 4 | compilation or hybrid |
-| `long` with builds of 4 s, made for this comparison | +0.01 s (4 rounds) | +0.09 s, slower in 4 of 4 | compilation or hybrid |
-| `ladder` | +0.08 s (5 rounds) | +0.29 s, slower in 5 of 5 | compilation or hybrid |
-| `chains` | +0.04 s (4 rounds) | +0.70 s, slower in 3 of 4 | compilation or hybrid |
-
-Hybrid stayed within 0.1 s of compilation in every cell, in both directions. Interpretation was slower in every cell:
-it sends no continuation, and every node plans again. With tasks of 0 ms, where the first node's work is all there is,
-it was slower by about the same amount as with tasks of 250 ms; with tasks of 4 s its extra time was under 1 % of the
-run. No measured cell made hybrid or interpretation faster than compilation.
+The Mac's `skew` row was therefore measured before the share rule for held-up executors, which on the VM took 1.41 s
+off it in compilation, 1.52 s in hybrid and 2.06 s in interpretation. The `release` difference of the shared reader is
+inflated by one slow run of the build without it. A difference of a few hundredths of a second, in either direction,
+is within the pairs' spread.
 
 ### When to distribute, and which mode
 
 A distributed run pays a fixed start, about the time to the first build above, and a hand-off for every task: the
 first node admits each result and each claim one at a time, so when several executors finish together, each waits for
 the others' admissions. A static split by Nx or Lerna pays its tool's start and a smaller cost per task, and nothing
-else. Three consequences follow, and the mode cells measure each:
+else. These consequences follow, and the mode cells measure each:
 
 - **Even durations, independent tasks.** Split evenly by hand, the static split finishes first. dispat's extra cost
   is a fixed amount per task on each executor, whatever the task's duration, so it never catches up in seconds; it
@@ -145,14 +142,37 @@ else. Three consequences follow, and the mode cells measure each:
   executor and has to balance them by hand. The `chains` cell (chains of 1, 2, 4 and 8 builds of 750 ms beside 4
   builds of 250 ms) sets dispat beside the splits by package order, by turns and by known durations.
 
+In the run [above](#which-mode-for-which-workload), dispat's distributed run was faster than the static splits where
+the tasks were long or the split could not know their durations, and slower where many short tasks each needed a
+hand-off:
+
+- **Faster.** The LLVM build: 211.5 s in compilation against 231.2 s for Nx's split and 236.4 s for Lerna's, one run
+  each. `chains`: 9.02 s against every split that does not know durations, from 9.91 s by turns to 13.70 s by
+  package order. `ladder`: 6.75 s against 6.77 s for Nx level by level, a tie, and 7.27 s for Lerna.
+- **Slower.** `wide`: 4.43 s against 3.38 s and 3.43 s. `chain`: 3.70 s against 2.90 s and 2.95 s. `skew`: 8.70 s
+  against 6.04 s by turns, measured before the share rule for held-up executors. `long`: 9.34 s against 8.85 s.
+  `chains` against the split that knows every duration: 9.02 s against 7.69 s.
+
+The reason is the hand-off: each finished task costs two ledger transactions on the first node before the next task
+is decided, and a split pays nothing of the kind. With tasks of 100 to 250 ms that cost is most of the difference; it
+is under 6 % of `long`'s run of 2-second builds, and with builds of minutes, as in LLVM, it disappears.
+
+A release itself is faster with dispat, on one machine: in the
+[`timing` cells](./internals/experiments.mdx#planning-and-release-time), the release span, from the first release
+command to the end of the last, was 1.57 s for six packages against 2.48 s for
+Changesets, 4.28 s for Nx and 4.77 s for Lerna, and 5.26 s for 41 packages against 9.52 s, 20.4 s and 28.5 s,
+medians of three runs on the same Mac.
+
 In every cell the `local` row runs the same fixture on one machine with the executors' slots together. All the cells
-run on one host, so the executors add no capacity and `local` is the fastest row. Distribute when the executors add
+run on one host, so the executors add no capacity, and `local` is the fastest row in every cell but `chains`, where
+the split that knows every duration was faster. Distribute when the executors add
 capacity or platforms the first machine lacks, and the graph is uneven or levelled rather than evenly split.
 
 Choose the mode for what it adds, not for speed: compilation is the default, hybrid runs as
 compilation does and keeps first-only, publish and record commands off the executors, and interpretation makes every
-node plan again, which costs time in every cell. No cell finds hybrid or interpretation faster than compilation
-beyond the run-to-run spread: every mode runs the same work on the first node, so neither can save time there.
+node plan again, which cost time in every short-task cell but `narrow`. Beyond `narrow`, where hybrid was 0.19 s
+faster, and the single LLVM runs, about 2 %, no cell found hybrid or interpretation faster than compilation by more
+than 0.08 s.
 
 The [experiments page](./internals/experiments.mdx#distribution-modes) has the full figures for each cell and
 revision.
@@ -523,7 +543,7 @@ orchestrator refuses every proposal that is not bound to the current position, a
 
 In `compilation` and `hybrid`, the orchestrator prepares each delegated task's source state: it snapshots its
 checkout and signs a preparation event. It does so as soon as the task is ready, for as many ready tasks as the
-admitted nodes have slots, plus one, so a node's first proposal of a task is usually accepted. A task waits for an
+admitted nodes that are not draining have slots, or the task's run budget allows when that is fewer, plus one, so a node's first proposal of a task is usually accepted. A task waits for an
 unfinished first-node-only step that it does not precede only when that step can write a folder the task's inputs
 are compared over: its package's folder, the folders of the providers its build reads and of its version group, and
 the `commit.include` paths, less the folders inside them of packages its input check does not compare (below). An
@@ -601,8 +621,8 @@ task, the second settles the package and signs the preparation of the tasks that
 the claim of its next task, a continuation, in the headers of the request that carries its result, and the orchestrator
 decides it at the second transaction's tip, after any earlier proposal that competes for the same capacity, with the
 checks of an ordinary proposal. The continuation names the one task the settlement makes ready that a node may claim,
-which the second transaction prepares even when as many tasks as the admitted nodes have slots, plus one, are
-already prepared;
+which the second transaction prepares even when as many tasks as the
+[preparation limit](#preparing-inputs-ahead-in-compilation-and-hybrid) allows are already prepared;
 otherwise it names the node's share of the ready tasks, which the orchestrator computes from signed state as in
 [which ready task a node proposes](#which-ready-task-a-node-proposes): prepared tasks first, then the longest chain
 counted in tasks, then the task put back fewer times (the orchestrator counts no put-backs), then the task name, taken
