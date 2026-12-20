@@ -198,7 +198,7 @@ only through its provider's propagation now versions and builds after the provid
 `build` and the column reads `same`. Records measured before that change still show the longer `publish` chain there,
 which was the graph dispat ran then, not overhead. On the owner's runs of both revisions the release span fell from
 1.90 s to 1.60 s in `six` and from 7.18 s to 5.78 s in `wide`, one run each; candidate 5077c62b recorded 1.58 s and
-5.23 s on 2026-12-16.
+5.23 s on 2026-12-16, and commit 48dea18d 1.57 s and 5.26 s, medians of three runs.
 
 **Planning** is the duration of the tool's plan command: `dispat status`, `lerna version` with nothing committed,
 tagged or pushed in a scratch clone (lerna has no dry run), `nx release --dry-run`, and `changeset status --verbose`.
@@ -311,6 +311,25 @@ EXPERIMENT=midrelease TOOL=dispat SCENARIO=conflict \
 | `EXPERIMENTS_JOBS`            | how many cells run at once, four by default                                     |
 | `EXPERIMENTS_EXPECT`          | `0` records a dispat cell without gating on its verdict                         |
 
+To measure an unpublished candidate, build dispat for Linux on the host's architecture and run each campaign on it.
+The release experiments' sweep clears the records folder first, so run it before the others:
+
+```sh
+export EXPERIMENTS_DISPAT_ARTIFACT="$PWD/dispat" EXPERIMENTS_DISPAT_ID=candidate.<commit>.linux-arm64
+dispat exec experiments --for pkg:experiments --in pkg:experiments
+dispat exec mode-experiments --for pkg:experiments --in pkg:experiments
+EXPERIMENTS_BUILD_WORKLOAD=llvm EXPERIMENTS_BUILD_PROFILE=smoke EXPERIMENTS_BUILD_TIMEOUT=40m \
+  dispat exec build-experiments --for pkg:experiments --in pkg:experiments
+```
+
+`mode-experiments` runs the [mode cells](#distribution-modes) one at a time, as `mode-cells` lists them: `wide`,
+`chain`, `release`, `skew`, `long`, `ladder` and `chains` for every tool, and `narrow` for dispat alone, each with
+`EXPERIMENTS_MODES_REPETITIONS` repetitions per mode, three by default. Once its image is built, one cell runs again
+with `MODE_CELL=chain TOOL=dispat dispat exec mode-cell --for pkg:experiments --in pkg:experiments`.
+`build-experiments` runs the [LLVM cells](#llvm-distributed-build) at the `smoke` profile the release runs, once each
+or `EXPERIMENTS_BUILD_REPETITIONS` times. The records land in the folder `EXPERIMENTS_ARTIFACTS` names, mounted at
+`/artifacts` in every cell's container.
+
 Each cell leaves a folder with the transcript, every step's output, one observation per step, every failed
 expectation's own output, the registry's logs, the git calls the tool made, and `verdict.json`. A timing cell also
 leaves its timing records, `timing.jsonl`, its figures, `timing.json`, and the plan it read, `plan.json`. The harness itself, the
@@ -342,16 +361,18 @@ under a compiler. They record what each mode does, in counted columns and in tim
 In this release, compilation does the least work. Interpretation also re-derives the plan on every node and checks
 each task frame, which costs Git processes on every node. Hybrid runs exactly as compilation does and keeps the
 command text of first-only, publish and record steps out of the graph every executor receives: 306 bytes reached the
-executors in the release cell under compilation and interpretation, and none under hybrid. On candidate 5077c62b,
-measured on 2026-12-16 on an arm64 Mac under Docker with three repetitions each, the wide cell took 5.09–5.12 s in
-compilation, 5.12–5.21 s in hybrid and 5.38–5.48 s in interpretation, and the narrow cell completed 3 of 3 in every
-mode.
+executors in the release cell under compilation and interpretation, and none under hybrid. At commit 48dea18d,
+measured on an arm64 Mac under Docker in three campaigns of three repetitions each, the wide cell's median was 4.43 s
+in compilation, 4.41 s in hybrid and 4.58 s in interpretation, and every repetition of every cell completed.
 
-dispat still loses these short-task cells to the harness's fixed split. On that candidate the wide cell took 5.09–5.12 s
-in compilation against 3.31–3.42 s for Nx and 3.40–3.44 s for Lerna, and the chain 4.70–4.78 s against 2.75–2.81 s for Nx and
-2.87–2.95 s for Lerna: about 1.7 and 2 seconds more. The campaign recorded before the interpretation change lost by about
-3 seconds (6.35 s against 3.35 s in the wide cell). The split does no scheduling, transport or verification, so the gap
-is what dispat's coordination costs on tasks this short. Read the gap of the revision you run from the table below.
+dispat still loses these short-task cells to the harness's fixed split. At that commit the wide cell took 4.43 s in
+compilation against 3.38 s for Nx and 3.43 s for Lerna, and the chain 3.70 s against 2.90 s for Nx and 2.95 s for
+Lerna: about 1.0 and 0.8 seconds more. Candidate 5077c62b lost by about 1.7 and 2 seconds, and the campaign recorded
+before the interpretation change by about 3 seconds (6.35 s against 3.35 s in the wide cell). The split does no
+scheduling, transport or verification, so the gap is what dispat's coordination costs on tasks this short. Read the
+gap of the revision you run from the table below; the
+[distributed execution page](../distributed-execution.md#which-mode-for-which-workload) gives every cell of the
+48dea18d run and where dispat beat the splits.
 
 The `skew`, `long`, `ladder` and `chains` cells ask where a coordinator can pay for itself. `skew` has durations a split by
 package order cannot balance, beside the splits by turns and by known durations that can. `long` has tasks long
