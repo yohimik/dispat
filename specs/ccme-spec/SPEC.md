@@ -11056,7 +11056,11 @@ node sent the continuation, and the proposal is signed, so the first node cannot
 therefore leaves its input identity unbound, every value derived from a predecessor's terminal or from the
 preparation included, and carries a signed marker that it is a continuation. The two forms never pass for each other:
 an ordinary proposal MUST bind its input identity and is refused without it, and the first node MUST NOT admit a
-continuation document by the ordinary claim path. How the proposal and its answer accompany the submission and the
+continuation document by the ordinary claim path. A continuation that is not a valid continuation of the Result it
+accompanies (another node's, one that names the finished task itself, or one that binds its input identity) does not
+affect the Result: the first node accepts the Result as without a continuation and writes no claim; it refuses the
+continuation through the ledger where the proposal is otherwise this node's valid proposal, and otherwise answers it
+as a first node that does not decide continuations. How the proposal and its answer accompany the submission and the
 Result's answer is the implementation's, provided that a first node that does not decide continuations still reads
 the Result. The first node decides proposals and Result submissions in the order it receives them, so a continuation
 is decided only after every ordinary proposal that reached it before the Result, except that where the ordinary
@@ -11122,7 +11126,8 @@ that names the package settlement transaction of its Result or by its refusal, n
 events. A node that gets no answer for its Result, as when the first node has stopped, MAY settle it by the signed
 ledger instead: the event that accepts the Result and the decision of its attempt that follows it and names that
 acceptance are the Result's receipt as the first node would have answered it; the node then settles its continuation
-by the claim or the refusal event that binds it, and otherwise treats it as not admitted once the ledger holds its
+by the claim or the refusal event that binds it, or MAY settle it as refused where the ledger shows that the claim
+binding it proposed can no longer be admitted, and otherwise treats it as not admitted once the ledger holds its
 Result's whole package settlement transaction without such a claim or shows that none follows its Result's terminal,
 which is so where that terminal carries its package's outcome itself or its task has no package, or once the run is
 sealed. The node reads the claim at a ledger head at least as new as the one that showed it the package settlement or
@@ -12200,10 +12205,13 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     where task 2's input identity is the pinned source snapshot set, or where task 2 is offered to another node, the
     first node refuses A's continuation and writes no claim of task 2. A settles its continuation only by a claim of
     task 2 that names the package settlement transaction of its Result, read from its feed, or by its refusal; a
-    claim of task 2 that names no package settlement transaction does not settle it. Where the settlement makes ready
-    only a first-only stage, as a release build's publication, and no task a node can claim, A's continuation is
-    admitted for the task the first node's share assigns to A; where it makes one task ready that a node can claim,
-    A's continuation is admitted for that task or for A's share.
+    claim of task 2 that names no package settlement transaction does not settle it. Where A's Result carries
+    another node's proposal for task 2, or one that binds task 2's input identity, the first node accepts and
+    decides the Result as without a continuation and writes no claim and nothing that binds that proposal; where it
+    carries A's proposal for task 1 itself, the first node refuses it through the ledger. Where the settlement makes
+    ready only a first-only stage, as a release build's publication, and no task a node can claim, A's continuation
+    is admitted for the task the first node's share assigns to A; where it makes one task ready that a node can
+    claim, A's continuation is admitted for that task or for A's share.
 62. A crash of the first node before the first transaction's push, between the two transactions, after the second or
     after indexing it: where a recovered first node, its state rebuilt from the ledger (§28.4), serves the run again,
     the node submits its Result and continuation again with the same identities and gets exactly one Result receipt
