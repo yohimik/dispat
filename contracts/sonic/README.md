@@ -321,31 +321,56 @@ ever. For `DispatRewards`, check `rewards.execution()` and its `orchestrator()` 
 
 The bonded market is the `DispatBondedSettlement` library, linked into the marketplace, and five contracts:
 `DispatJury`, `DispatMarketplace`, and the `DispatStake`, `DispatEscrow` and `DispatReputation` contracts the
-marketplace creates in its constructor. Deploy them with the script, from one account:
+marketplace creates in its constructor. Deploy them with the script, from one plain account (not a contract
+wallet, a relayer or a bundler), and send nothing else from that account until the script has finished:
 
 ```sh
 DISPAT_TREASURY=0x... node scripts/forge.mjs script script/DeployBondedMarket.s.sol:DeployBondedMarket \
   --rpc-url <url> --broadcast
 ```
 
-Forge deploys the library first, then the script deploys the jury and the marketplace. The jury accepts only a
-marketplace deployed in a transaction of its own deployer, so nobody can attach it between the two
-transactions. The stake vault accepts only a jury whose runtime code hash equals `JURY_CODE_HASH`, the hash of
-this package's `DispatJury` (a test keeps the two equal), so a marketplace deployed with any other jury
-contract fails to deploy. The script then checks the wiring and emits `BondedMarketDeployed` with every address
-and runtime code hash; it reverts with `WiringMismatch` when anything differs.
+Forge deploys the library first, then the script deploys the jury and the marketplace. The two cannot share a
+transaction: together they exceed the initcode limit. The jury accepts only a marketplace deployed in a
+transaction whose origin deployed the jury, so nobody else can attach it between the two transactions. A
+deployer that calls another contract in between lets that contract take the jury: nothing can be stolen that
+way, because the marketplace then fails to deploy, but the jury is lost and the deployment must start again;
+a market that contract builds around the jury is not this build's and fails the check below.
+The stake vault accepts only a jury whose runtime code hash equals `JURY_CODE_HASH`, the hash of this
+package's `DispatJury` (a test keeps the two equal). The script then checks the deployment and emits
+`BondedMarketDeployed` with every address and runtime code hash; it reverts with `WiringMismatch` when a
+wiring read or a contract's code differs from this build.
 
-Before staking or bonding, check a deployment yourself:
+The vault, the escrow and the reputation are created in the marketplace's constructor, which is not part of
+the marketplace's runtime code. A marketplace with this build's runtime code can therefore still hold a vault
+of its deployer's own, and every wiring read and the jury pin can be right. Only a comparison of every
+contract's code tells such a deployment apart.
 
-1. Build this package at the release you trust and compare the marketplace's runtime code with the build,
-   with the library address substituted for its link placeholder.
-2. Compare the library's runtime code with the build. A deployed library carries its own address in its first
-   bytes, so compare it with that address substituted.
-3. Read `marketplace.stake()`, `marketplace.jury()` and `marketplace.escrow()`. Check that
-   `stake.marketplace()` and `jury.marketplace()` name the marketplace, `stake.jury()` names the jury,
-   `jury.stake()` names the vault, and `escrow.treasury()` is the treasury you expect.
-4. Check that the jury's code hash equals `stake.JURY_CODE_HASH()`. The vault already refused any other jury,
-   but the check needs no trust in the vault's code.
+Before staking or bonding, check a deployment with the dispat release you trust. With the marketplace
+configured under `sonic` in your dispat configuration:
+
+```sh
+dispat marketplace verify-deployment
+```
+
+It finds every contract from the chain (the marketplace's getters, the library link in its code), compares
+each runtime code with the hash this dispat build carries, after zeroing the immutable and link ranges the
+compiler reports, and holds each immutable and each wiring read to the deployment's own addresses. Nothing it
+compares against is read from the deployment: the vault's `JURY_CODE_HASH` is compared with the build's jury,
+not used as the expectation. Each check prints one line; the command exits 1 when one fails, for example:
+
+```text
+{"level":"error","check":"stake code hash","expected":"<this build's masked hash>","found":"DispatStake code is 1027 bytes, this build's is 7051","passed":false,"problem":"the stake vault's runtime code is not this build's DispatStake","message":"deployment check"}
+{"level":"error","error":"the bonded market's deployment fails 2 of 26 checks (stake code hash, stake.marketplace immutable): do not stake into it or post bonded jobs on it","message":"marketplace command failed"}
+```
+
+`dispat miner verify-deployment` runs the same checks, and dispat refuses stake and bonded jobs on a deployment
+that fails them. Without dispat, build this package at the release you trust and run the script's check
+against the deployment; it reverts with `WiringMismatch` naming the first difference:
+
+```sh
+node scripts/forge.mjs script script/DeployBondedMarket.s.sol:DeployBondedMarket --rpc-url <url> \
+  --sig 'check(address,address)' <marketplace> <treasury>
+```
 
 Recording a case's seed with `draw` is the duty of every juror holding tickets for the job and of every party.
 A seed block that lapses, or whose hash reads as zero, only schedules another (`SeedRescheduled` counts them);
