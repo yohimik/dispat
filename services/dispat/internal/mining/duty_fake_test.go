@@ -94,9 +94,11 @@ func TestAMinerDutyDrawsACaseAThirdWalletOpenedOnItsJob(t *testing.T) {
 	require.Equal(t, sonictest.PhaseClaiming, current.Phase)
 }
 
+// openBondedJob opens a job in its own partition per reward: DispatMarketplace opens the next attempt of a
+// partition only after the last one ended.
 func openBondedJob(t *testing.T, market *marketplace, reward int64) common.Hash {
 	t.Helper()
-	spec := sonic.JobSpec{Reward: sonictest.Wei(reward), Bonded: true, Matches: 2, MaximumMiners: 2, StakeMultiple: 9, ChallengeWindow: 3600, Timeout: 60, DisclosureWindow: 900,
+	spec := sonic.JobSpec{Reward: sonictest.Wei(reward), Bonded: true, Matches: 2, MaximumMiners: 2, StakeMultiple: 9, ChallengeWindow: 3600, Timeout: 60, Attempt: 1, Partition: uint32(reward), DisclosureWindow: 900,
 		ExpiresAt: uint64(time.Now().Add(time.Hour).Unix()), Run: common.HexToHash("0x7e"), Task: common.HexToHash("0x7a"), Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 	id, _, err := market.client.OpenJob(sonic.WithBudget(t.Context(), common.Hash(spec.Run).Hex(), market.rewardBudget), spec)
 	require.NoError(t, err)

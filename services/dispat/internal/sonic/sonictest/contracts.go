@@ -5,9 +5,7 @@ package sonictest
 import (
 	"errors"
 	"math/big"
-	"reflect"
 
-	"github.com/ethereum/go-ethereum/accounts/abi"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
@@ -91,18 +89,6 @@ var (
 	juryCode = []byte("fake DispatJury runtime")
 )
 
-func zeroOutputs(outputs abi.Arguments) []any {
-	values := make([]any, len(outputs))
-	for i, output := range outputs {
-		if output.Type.GetType() == reflect.TypeFor[*big.Int]() {
-			values[i] = new(big.Int)
-			continue
-		}
-		values[i] = reflect.New(output.Type.GetType()).Elem().Interface()
-	}
-	return values
-}
-
 func (n *Node) read(c call) ([]any, error) {
 	switch c.to {
 	case MarketAddress:
@@ -114,10 +100,7 @@ func (n *Node) read(c call) ([]any, error) {
 	case EscrowAddress:
 		return n.readEscrow(c)
 	case ReputationAddress:
-		if c.name == "marketplace" {
-			return []any{n.wiring[wiringReputationMarket]}, nil
-		}
-		return zeroOutputs(n.contract[c.to].Methods[c.name].Outputs), nil
+		return n.readReputation(c)
 	}
 	return nil, errors.New(unknownCallError + " " + c.name)
 }

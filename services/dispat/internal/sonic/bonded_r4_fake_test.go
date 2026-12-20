@@ -45,7 +45,7 @@ func newBondedMarket(t *testing.T) *bondedMarket {
 }
 
 func (m *bondedMarket) spec(matches uint8, multiple uint8) JobSpec {
-	return JobSpec{Reward: sonictest.Wei(10), Bonded: true, Matches: matches, MaximumMiners: matches, StakeMultiple: multiple, ChallengeWindow: 3600, Timeout: 60,
+	return JobSpec{Reward: sonictest.Wei(10), Bonded: true, Matches: matches, MaximumMiners: matches, StakeMultiple: multiple, ChallengeWindow: 3600, Timeout: 60, Attempt: 1,
 		DisclosureWindow: 600, ExpiresAt: uint64(time.Now().Add(time.Hour).Unix()), Run: common.HexToHash("0x7e"), Task: common.HexToHash("0x7a"),
 		Recipe: common.HexToHash("0x7f"), Policy: common.HexToHash("0x70")}
 }

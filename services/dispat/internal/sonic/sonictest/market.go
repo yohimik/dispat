@@ -57,6 +57,9 @@ type Job struct {
 	CreatedBlock uint64
 	Challenger   common.Address
 	Silenced     bool
+	// SettledAt starts the dispute window of a paid pinned job; Disputed are the miners its client disputed.
+	SettledAt uint64
+	Disputed  map[common.Address]bool
 	// Locks is each miner's stake locked for the job.
 	Locks map[common.Address]*big.Int
 	// The escrow pool: its target is the reward.
@@ -162,31 +165,103 @@ func validateSpec(spec bindings.MarketTypesJobSpec, now uint64) error {
 	return nil
 }
 
-// prepareOpen opens a job under the ID DispatMarketplace derives: keccak(chain, marketplace, client, spec).
+// prepareOpen opens one job funded by the call's value.
 func (n *Node) prepareOpen(c call) (func(), error) {
 	spec := *abi.ConvertType(c.args[0], new(bindings.MarketTypesJobSpec)).(*bindings.MarketTypesJobSpec)
 	if spec.Reward == nil || c.value.Cmp(spec.Reward) > 0 {
 		return nil, reverted(unfunded)
 	}
+	open, err := n.prepareJob(c.from, spec, c.value, map[common.Hash]*Job{})
+	if err != nil {
+		return nil, err
+	}
+	return open, nil
+}
+
+// prepareBatch is DispatMarketplace.openJobs (lines 135-145): one to 32 jobs, each funded in full by the client, the
+// value exactly their rewards.
+func (n *Node) prepareBatch(c call) (func(), error) {
+	specs := *abi.ConvertType(c.args[0], new([]bindings.MarketTypesJobSpec)).(*[]bindings.MarketTypesJobSpec)
+	if len(specs) == 0 || len(specs) > maximumBatchSize {
+		return nil, reverted(invalidJob)
+	}
+	total := new(big.Int)
+	// opened carries the batch's own earlier partitions, which the contract has already written when it opens the next.
+	opened := map[common.Hash]*Job{}
+	var steps []func()
+	for _, spec := range specs {
+		if spec.Reward == nil {
+			return nil, reverted(invalidJob)
+		}
+		total.Add(total, spec.Reward)
+		if total.Cmp(c.value) > 0 {
+			return nil, reverted(unfunded)
+		}
+		step, err := n.prepareJob(c.from, spec, spec.Reward, opened)
+		if err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+	}
+	if total.Cmp(c.value) != 0 {
+		return nil, reverted(invalidJob)
+	}
+	return func() {
+		for _, step := range steps {
+			step()
+		}
+	}, nil
+}
+
+// prepareJob is DispatMarketplace.open (lines 147-167): the job takes the ID keccak(chain, marketplace, client, spec)
+// and must be the next attempt of its partition, whose previous attempt ended without a payout.
+func (n *Node) prepareJob(client common.Address, spec bindings.MarketTypesJobSpec, deposit *big.Int, opened map[common.Hash]*Job) (func(), error) {
 	if err := validateSpec(spec, n.now()); err != nil {
 		return nil, err
 	}
-	id := crypto.Keccak256Hash(common.BigToHash(big.NewInt(ChainID)).Bytes(), common.BytesToHash(MarketAddress.Bytes()).Bytes(), common.BytesToHash(c.from.Bytes()).Bytes(), c.input[4:])
-	if n.jobs[id] != nil {
+	encoded, err := abi.Arguments{{Type: n.contract[MarketAddress].Methods["openJob"].Inputs[0].Type}}.Pack(spec)
+	if err != nil {
+		return nil, err
+	}
+	id := crypto.Keccak256Hash(common.BigToHash(big.NewInt(ChainID)).Bytes(), common.BytesToHash(MarketAddress.Bytes()).Bytes(), common.BytesToHash(client.Bytes()).Bytes(), encoded)
+	group := crypto.Keccak256Hash(common.LeftPadBytes(client.Bytes(), 32), spec.Run[:], spec.Task[:])
+	partition := crypto.Keccak256Hash(group[:], common.LeftPadBytes(big.NewInt(int64(spec.Partition)).Bytes(), 32))
+	prior := opened[partition]
+	if prior == nil {
+		prior = n.jobs[n.lastAttempt[partition]]
+	}
+	priorAttempt, priorStatus := uint8(0), uint8(0)
+	if prior != nil {
+		priorAttempt, priorStatus = prior.Spec.Attempt, prior.Status
+	}
+	if priorStatus == StatusOpen || priorStatus == StatusAccepted || spec.Attempt != priorAttempt+1 || n.jobs[id] != nil {
 		return nil, reverted(invalidJob)
 	}
-	job := &Job{Spec: spec, Client: c.from, Status: StatusOpen, CreatedBlock: n.head + 1, Locks: map[common.Address]*big.Int{},
-		GroupID: crypto.Keccak256Hash(common.LeftPadBytes(c.from.Bytes(), 32), spec.Run[:], spec.Task[:]), Assignments: map[common.Address]*Assignment{},
-		Balance: new(big.Int).Set(c.value), Contributed: new(big.Int).Set(c.value), PoolState: poolOpen, Contributions: map[common.Address]*big.Int{c.from: new(big.Int).Set(c.value)}}
+	job := &Job{Spec: spec, Client: client, Status: StatusOpen, CreatedBlock: n.head + 1, Locks: map[common.Address]*big.Int{},
+		GroupID: group, Assignments: map[common.Address]*Assignment{}, Disputed: map[common.Address]bool{},
+		Balance: new(big.Int).Set(deposit), Contributed: new(big.Int).Set(deposit), PoolState: poolOpen, Contributions: map[common.Address]*big.Int{client: new(big.Int).Set(deposit)}}
 	if spec.Bonded {
-		if err := n.admit(c.from, jurorFee(job), n.head+1); err != nil {
+		if err := n.admit(client, jurorFee(job), n.head+1); err != nil {
 			return nil, err
 		}
 	}
+	opened[partition] = job
 	return func() {
 		n.jobs[id] = job
-		n.emit(MarketAddress, "JobOpened", [32]byte(id), c.from, [32]byte(job.GroupID))
+		n.lastAttempt[partition] = id
+		if deposit.Cmp(spec.Reward) == 0 {
+			n.recordJobFunding(id, job)
+		}
+		n.emit(MarketAddress, "JobOpened", [32]byte(id), client, [32]byte(job.GroupID))
 	}, nil
+}
+
+// recordJobFunding is DispatMarketplace.recordFunding: a funded paid job counts once for its client.
+func (n *Node) recordJobFunding(id common.Hash, job *Job) {
+	if job.Spec.Reward.Sign() == 0 {
+		return
+	}
+	n.recordFunding(id, job.Client)
 }
 
 func (job *Job) requireOpen(now uint64) error {
@@ -205,7 +280,8 @@ func (n *Node) requireAdmission(job *Job, miner common.Address, now uint64) erro
 		return reverted(notReady)
 	}
 	isUnstaked := job.Spec.Bonded && amount(n.vault.free, miner).Cmp(stakeFor(job, int(job.Spec.Matches)-1)) < 0
-	if job.Client == miner || job.contribution(miner).Sign() != 0 || isUnstaked {
+	isUnproven := n.minerScore(miner) < job.Spec.MinimumReputation
+	if job.Client == miner || job.contribution(miner).Sign() != 0 || isUnproven || isUnstaked {
 		return reverted(ineligible)
 	}
 	return nil
@@ -315,9 +391,15 @@ func (n *Node) removeTimedOut(id common.Hash, job *Job, index int) {
 		n.chargeSilence(id, job, miner)
 	}
 	a.Phase = AssignmentTimedOut
+	job.removeActive(index)
+	n.releaseLock(job, miner)
+	n.timeout(id, job.Client, miner)
+	n.emit(MarketAddress, "AssignmentTimedOut", [32]byte(id), miner)
+}
+
+func (job *Job) removeActive(index int) {
 	job.Active[index] = job.Active[len(job.Active)-1]
 	job.Active = job.Active[:len(job.Active)-1]
-	n.releaseLock(job, miner)
 }
 
 func (n *Node) chargeSilence(id common.Hash, job *Job, miner common.Address) {
@@ -448,11 +530,43 @@ func (n *Node) hold(id common.Hash, job *Job, digest common.Hash, now uint64) {
 	n.emit(MarketAddress, "JobChallengeable", [32]byte(id), [32]byte(digest), job.DisclosedAt+job.Spec.ChallengeWindow)
 }
 
-// pay settles the escrow to the ranked miners, as DispatMarketplace.pay without the refuted-disagreement ranks.
+// isRefuted is DispatMarketplace.isRefuted: the first committers all disclosed the paid digest.
+func (job *Job) isRefuted(digest common.Hash) bool {
+	quorum := int(job.Spec.Matches)
+	if len(job.Miners) < quorum {
+		return false
+	}
+	for _, miner := range job.Miners[:quorum] {
+		if job.assignment(miner).Digest != digest {
+			return false
+		}
+	}
+	return true
+}
+
+// pay is DispatMarketplace.pay (lines 535-559): a disagreement the reveals refute pays only the first committers
+// and costs the client two points; each paid miner and the client score the task; an outvoted discloser is
+// charged a timeout.
 func (n *Node) pay(id common.Hash, job *Job, digest common.Hash, ranked []common.Address) {
+	if job.Disagreement && job.isRefuted(digest) {
+		ranked = ranked[:job.Spec.Matches]
+		n.clientTimeout(id, job.Client)
+		n.emit(MarketAddress, "DisagreementRefuted", [32]byte(id))
+	}
+	job.SettledAt = n.now()
 	job.Status = StatusAccepted
 	job.Result = digest
 	n.settleShares(job, ranked, len(ranked))
+	for _, miner := range ranked {
+		n.success(job.GroupID, job.Client, miner, job.Spec.Reward)
+	}
+	for _, miner := range job.Active {
+		if job.assignment(miner).Digest == digest {
+			continue
+		}
+		n.timeout(id, job.Client, miner)
+		n.emit(MarketAddress, "ResultOutvoted", [32]byte(id), miner)
+	}
 	n.emit(MarketAddress, "JobAccepted", [32]byte(id), [32]byte(digest))
 }
 
@@ -467,7 +581,7 @@ func share(wei *big.Int, bps int64) *big.Int {
 // shares of unfilled slots and their commission refunded to the sponsors.
 func (n *Node) settleShares(job *Job, ranked []common.Address, slots int) {
 	pool := new(big.Int).Set(job.Balance)
-	commission := share(pool, commissionBPS)
+	commission, remainder := n.commissionFor(job.GroupID, pool)
 	net := new(big.Int).Sub(pool, commission)
 	amounts := []*big.Int{new(big.Int).Set(net), new(big.Int), new(big.Int)}
 	switch slots {
@@ -485,7 +599,9 @@ func (n *Node) settleShares(job *Job, ranked []common.Address, slots int) {
 		}
 		amount(n.escrowCredits, ranked[i]).Add(amount(n.escrowCredits, ranked[i]), amounts[i])
 	}
-	if unfilled.Sign() != 0 {
+	if unfilled.Sign() == 0 {
+		n.commissionRemainder[job.GroupID] = remainder
+	} else {
 		paid := new(big.Int).Sub(net, unfilled)
 		commission.Div(commission.Mul(commission, paid), net)
 	}
@@ -495,6 +611,20 @@ func (n *Node) settleShares(job *Job, ranked []common.Address, slots int) {
 	if job.Balance.Sign() != 0 {
 		job.PoolState = poolCancelled
 	}
+}
+
+// commissionFor is DispatEscrow.commissionFor (lines 168-172): the sub-wei fraction of each settled job's
+// commission carries to the next settlement of the same task group, so splitting a task never lowers its fee.
+func (n *Node) commissionFor(group common.Hash, wei *big.Int) (commission, remainder *big.Int) {
+	carried := n.commissionRemainder[group]
+	if carried == nil {
+		carried = new(big.Int)
+	}
+	fraction := new(big.Int).Mod(wei, big.NewInt(fullBPS))
+	fraction.Mul(fraction, big.NewInt(commissionBPS)).Add(fraction, carried)
+	commission = new(big.Int).Div(wei, big.NewInt(fullBPS))
+	commission.Mul(commission, big.NewInt(commissionBPS)).Add(commission, new(big.Int).Div(fraction, big.NewInt(fullBPS)))
+	return commission, fraction.Mod(fraction, big.NewInt(fullBPS))
 }
 
 // chargeMiners is DispatBondedSettlement.chargeMiners: a conviction takes a losing miner's whole lock, a neutral
@@ -584,8 +714,13 @@ func (n *Node) payChallenger(id common.Hash, job *Job, current *juryCase, feesPa
 }
 
 func (n *Node) prepareMarket(c call) (func(), error) {
-	if c.name == "openJob" {
+	switch c.name {
+	case "openJob":
 		return n.prepareOpen(c)
+	case "openJobs":
+		return n.prepareBatch(c)
+	case "acceptJobs":
+		return n.prepareAcceptJobs(c)
 	}
 	id := common.Hash(c.args[0].([32]byte))
 	job := n.jobs[id]
@@ -594,31 +729,12 @@ func (n *Node) prepareMarket(c call) (func(), error) {
 	}
 	now := n.now()
 	switch c.name {
-	case "claim", "releaseClaim", "confirm", "commitResult", "reportFailure", "excuseFailure", "seal", "reveal", "recordDisagreement":
+	case "claim", "releaseClaim", "confirm", "commitResult", "reportFailure", "seal", "reveal":
 		return n.prepareRound(c, id, job, now)
 	case "accept":
-		digest := common.Hash(c.args[1].([32]byte))
-		if err := job.requireOpen(now); err != nil {
-			return nil, err
-		}
-		if digest == (common.Hash{}) {
-			return nil, reverted(invalidResult)
-		}
-		ranked := job.matching(digest)
-		if len(ranked) < int(job.Spec.Matches) {
-			return nil, reverted(notReady)
-		}
-		if err := job.canSettleTimeouts(now); err != nil {
-			return nil, err
-		}
-		return func() {
-			n.settleTimeouts(id, job)
-			if job.Spec.Bonded {
-				n.hold(id, job, digest, now)
-				return
-			}
-			n.pay(id, job, digest, ranked)
-		}, nil
+		return n.prepareAccept(id, job, common.Hash(c.args[1].([32]byte)), now)
+	case "recordDisagreement", "dispute", "excuseFailure", "withdrawFunding":
+		return n.preparePinned(c, id, job, now)
 	case "challenge":
 		return n.prepareChallenge(c, id, job, now)
 	case "escalate":
@@ -663,6 +779,7 @@ func (n *Node) prepareMarket(c call) (func(), error) {
 		}
 		return func() {
 			job.Status, job.PoolState = StatusCancelled, poolCancelled
+			n.recordCancellation(id, job.Client)
 			n.emit(MarketAddress, "JobCancelled", [32]byte(id))
 		}, nil
 	case "resolve":
@@ -795,6 +912,7 @@ func (n *Node) prepareRound(c call, id common.Hash, job *Job, now uint64) (func(
 			return nil, reverted(invalidAssignment)
 		}
 		return func() {
+			n.recordJobFunding(id, job)
 			a.Phase = AssignmentReserved
 			a.Deadline = min(now+reservationSeconds, job.Spec.ExpiresAt-job.finalization()-job.Spec.Timeout)
 		}, nil
@@ -811,6 +929,9 @@ func (n *Node) prepareRound(c call, id common.Hash, job *Job, now uint64) (func(
 		reserved := job.assignment(miner)
 		if job.Client != c.from {
 			return nil, reverted(unauthorized)
+		}
+		if !job.isFunded() {
+			return nil, reverted(unfunded)
 		}
 		if reserved.Phase != AssignmentReserved || now >= reserved.Deadline {
 			return nil, reverted(invalidAssignment)
@@ -923,17 +1044,7 @@ func (n *Node) prepareEscrow(c call) (func(), error) {
 		if job == nil || job.PoolState != poolCancelled {
 			return nil, reverted(invalidJob)
 		}
-		contribution := job.contribution(c.from)
-		if contribution.Sign() == 0 {
-			return nil, reverted("NoCredit()")
-		}
-		return func() {
-			returned := new(big.Int).Div(new(big.Int).Mul(contribution, job.Balance), job.Contributed)
-			delete(job.Contributions, c.from)
-			job.Contributed.Sub(job.Contributed, contribution)
-			job.Balance.Sub(job.Balance, returned)
-			amount(n.escrowCredits, c.from).Add(amount(n.escrowCredits, c.from), returned)
-		}, nil
+		return n.prepareReturn(job, c.from)
 	case "withdraw":
 		recipient := c.args[0].(common.Address)
 		credit := amount(n.escrowCredits, c.from)
@@ -941,7 +1052,7 @@ func (n *Node) prepareEscrow(c call) (func(), error) {
 			return nil, reverted("InvalidRecipient()")
 		}
 		if credit.Sign() == 0 {
-			return nil, reverted("NoCredit()")
+			return nil, reverted(noCredit)
 		}
 		return func() {
 			n.balance(recipient).Add(n.balance(recipient), credit)

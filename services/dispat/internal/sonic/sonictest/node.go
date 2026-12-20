@@ -65,9 +65,15 @@ type Node struct {
 	receipts map[common.Hash]*types.Receipt
 	txs      map[common.Hash]*types.Transaction
 	// sent lists the applied transactions as "contract.method" from sender, oldest first.
-	sent  []Sent
-	jobs  map[common.Hash]*Job
-	vault vault
+	sent []Sent
+	jobs map[common.Hash]*Job
+	// lastAttempt is DispatMarketplace.lastAttempt: the latest job of each partition of a client's run and task.
+	lastAttempt map[common.Hash]common.Hash
+	// commissionRemainder is DispatEscrow.commissionRemainder: the sub-wei commission carried within a task group.
+	commissionRemainder map[common.Hash]*big.Int
+	vault               vault
+	// reputation is DispatReputation, which only the marketplace writes.
+	reputation reputation
 	// escrowCredits are DispatEscrow.credits: payouts, refunds and the treasury's commission.
 	escrowCredits map[common.Address]*big.Int
 	// wiring holds the addresses each contract reports for the others; codes the runtime code of each address.
@@ -90,7 +96,7 @@ type Sent struct {
 // New starts an empty chain at block 100.
 func New() *Node {
 	n := &Node{contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
-		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, cases: map[common.Hash]*juryCase{}, vault: newVault(),
+		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, vault: newVault(), reputation: newReputation(),
 		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes()}
 	for block := range n.head + 1 {
 		n.times[block] = n.now() - (n.head - block)
@@ -221,6 +227,7 @@ func (n *Node) Rewind(seconds uint64) {
 	}
 	for _, job := range n.jobs {
 		back(&job.DisclosedAt)
+		back(&job.SettledAt)
 		back(&job.Spec.ExpiresAt)
 	}
 	for _, job := range n.jobs {
@@ -229,6 +236,7 @@ func (n *Node) Rewind(seconds uint64) {
 			back(&a.Deadline)
 		}
 	}
+	n.reputation.rewind(back)
 	for _, account := range n.vault.unbondingAt {
 		back(account)
 	}
