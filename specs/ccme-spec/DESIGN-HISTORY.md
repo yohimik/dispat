@@ -2189,7 +2189,9 @@ them. Where the first node writes them singly, its fallback after a refused tran
 acceptance and the decision of the attempt, the ledger shows the acceptance alone, and the node cannot settle its
 Result from it: it keeps the prepared Result and its lease and submits again until a recovered first node answers, or
 until recovery closes the run. That is a liveness gap of the singly written fallback, which costs waiting and never a
-wrong receipt or a second command; the sentence above now says what it covers.
+wrong receipt or a second command; the sentence above now says what it covers. An earlier build read only one page of
+32 events after the acceptance, so in a busy run, where the two events were written singly, the decision was never
+found; the node now reads to the head.
 
 Four sentences of section 28.3 were sharpened against the engine. The ledger "shows that none follows its Result's
 terminal" where that terminal carries its package's outcome itself or its task has no package: the engine's frontier
