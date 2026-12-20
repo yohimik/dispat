@@ -780,6 +780,38 @@ func TestBondedClientDutyRestartedMidCaseAppealsAndChallengesOnce(t *testing.T) 
 	require.Equal(t, 1, n.caseOf(job).Round)
 }
 
+// TestBondedRunEndingWithACaseOnItsJobWarnsToKeepTheDutyRunning is G3: a third wallet challenges the run's
+// payout, so `dispat run` ends unpaid; before it exits it warns, for that job, that `marketplace duty` must keep
+// running and until when. A duty killed before it drew and started again picks the job up from the journal and
+// records the seed alone.
+func TestBondedRunEndingWithACaseOnItsJobWarnsToKeepTheDutyRunning(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	watcher := n.addJuror("watcher")
+	n.start(first, "miner")
+	n.start(second, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("both miners disclose", n.hasStatus(bondedStatusChallengeable), first, second, n.project)
+	n.kill(first)
+	n.kill(second)
+	job := n.job()
+	n.ok(watcher, "miner", "case", "challenge", job)
+	result := n.wait(n.project)
+	require.NotEqual(t, 0, result.Code, "the payout was not made")
+	output := result.Stdout + result.Stderr
+	require.Contains(t, output, "bonded job "+job+" has an open jury case: keep `dispat marketplace duty` running from this project with the same signer until at least ")
+	require.Contains(t, output, "and then until `dispat marketplace case status "+job+"` shows the job final")
+	require.Contains(t, output, `"level":"warn"`)
+	n.start(n.project, "marketplace", "duty")
+	time.Sleep(time.Second)
+	n.kill(n.project)
+	require.Zero(t, n.count("jury.draw"), "the seed block is not mined yet")
+	n.start(n.project, "marketplace", "duty")
+	n.eventually("the restarted duty records the seed alone", n.mining(func() bool { return n.caseOf(job).Phase > bondedPhaseSeeding }), n.project)
+	require.Equal(t, 1, n.count("jury.draw"))
+	n.kill(n.project)
+}
+
 // runRefused runs the project's task and requires it to fail naming text, with no job opened on the chain.
 func (n *bondedNetwork) runRefused(text string) {
 	n.t.Helper()

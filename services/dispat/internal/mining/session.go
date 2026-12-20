@@ -34,12 +34,18 @@ const (
 	sourceDateError        = "bonded task source commit has no valid commit time"
 	bondedQuorumError      = "a bonded job needs verification.requiredMatches of 2 or 3 and maximumMiners equal to it"
 	unverifiableTaskError  = "a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys with private visibility"
+	// pendingDutyReportTimeout bounds the reads behind the closing report of bonded jobs that need the client duty.
+	pendingDutyReportTimeout = 30 * time.Second
 )
 
 type imagePins struct{ image, manifest string }
 
 type openedRecoverx interface {
 	RecoverOpened(context.Context, zerolog.Logger)
+}
+
+type pendingDutyReporterx interface {
+	reportPendingDuties(context.Context, zerolog.Logger)
 }
 
 type Session struct {
@@ -79,10 +85,18 @@ func NewSession(root string, x *models.ExecutionConfig, log zerolog.Logger, rele
 	return &Session{isRelease: release, root: root, attempts: x.ResolveMaxAttempts(), run: nonce(), log: log, cfg: cfg, admission: time.Duration(times.Admission) * time.Second, timeout: times.Task, limit: limit, slots: semaphore.NewWeighted(int64(limit))}
 }
 
+// Close tells the user which bonded jobs still need `dispat marketplace duty`, then closes the chain. The report
+// runs on its own bounded context: the run's context may be cancelled already, and the process is about to exit.
 func (s *Session) Close() {
-	if s != nil && s.chain != nil {
-		s.chain.Close()
+	if s == nil || s.chain == nil {
+		return
 	}
+	if reporter, ok := s.chain.(pendingDutyReporterx); ok {
+		ctx, cancel := context.WithTimeout(context.Background(), pendingDutyReportTimeout)
+		reporter.reportPendingDuties(ctx, s.log)
+		cancel()
+	}
+	s.chain.Close()
 }
 
 func (s *Session) IsRequired(rule *models.Mining) bool {
