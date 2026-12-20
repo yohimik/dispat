@@ -298,3 +298,23 @@ func (s *adminService) Join(id common.Hash, miner common.Address, digest common.
 func (s *adminService) Reveal(id common.Hash, miner common.Address, digest common.Hash) error {
 	return s.n.Reveal(id, miner, digest)
 }
+
+// ReputationOf is an account's miner and client history.
+type ReputationOf struct {
+	MinerScore, ClientScore                       uint8
+	MinerCompleted, MinerTimedOut, ClientDisputes uint64
+}
+
+// Reputation returns an account's miner and client history.
+func (n *Node) Reputation(account common.Address) ReputationOf {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	r := &n.reputation
+	miner, client := historyOf(r.miners, account).stats, historyOf(r.clients, account).stats
+	return ReputationOf{MinerScore: miner.Score, ClientScore: client.Score, MinerCompleted: miner.CompletedTasks, MinerTimedOut: miner.TimedOutAssignments,
+		ClientDisputes: r.activityOf(account).Disputes}
+}
+
+func (s *adminService) Reputation(account common.Address) ReputationOf {
+	return s.n.Reputation(account)
+}

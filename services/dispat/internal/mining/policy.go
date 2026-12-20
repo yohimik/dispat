@@ -144,7 +144,9 @@ func checkScores(policy models.MinerEconomics, repo models.MinerRepository, job 
 		if minimum < 0 || minimum > maximumReputationPoints {
 			return errors.New(invalidPolicyError)
 		}
-		required = max(required, minimum)
+		// An explicit floor replaces the reward tiers: it is how a miner serves a project with no paid history
+		// yet, whose score can only grow from work some miner accepts first.
+		required = minimum
 	}
 	if job.ClientScore < required {
 		return fmt.Errorf(insufficientClientScore, job.ClientScore, required)

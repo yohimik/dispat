@@ -129,6 +129,13 @@ func TestBondedJobOfANewProjectNeedsOnlyTheMinersOwnReputationFloor(t *testing.T
 	repo := models.MinerRepository{URL: "git@example.org:project/source.git"}
 	pinned := Offer{Reward: "2 S", TimeoutSeconds: 60, Matches: 2, MaximumMiners: 2}
 	require.ErrorContains(t, Eligible(config, repo, pinned), "client reputation 0 is below the required 1")
+	none := 0
+	config.Economics = &models.MinerEconomics{MinimumProjectReputation: &none}
+	require.NoError(t, Eligible(config, repo, pinned), "an explicit floor of 0 serves the first paid job of a new project")
+	pinned.Reward = "1000 S"
+	require.NoError(t, Eligible(config, repo, pinned), "and replaces every reward tier")
+	pinned.Reward = "2 S"
+	config.Economics = nil
 	bonded := pinned
 	bonded.IsBonded = true
 	require.NoError(t, Eligible(config, repo, bonded), "a bonded job's escrow, stake and jury answer for a project with no history")
