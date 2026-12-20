@@ -199,6 +199,11 @@ describes them, and [Risks and assumptions](../marketplace/risks.md) states what
 | `decentralized.bonded.allowShallowPool` | `false` | Lowers only the 64 dependable tickets, to 32 | Post bonded jobs on a juror pool that fails the [pool check](../marketplace/clients.md#the-pool-check). |
 | `miner.juror` | `false` | Needs `miner.sonic` and `miner.economics` | Serve on juries for bonded jobs; see [Serve on a jury](../marketplace/jurors.md). |
 | `miner.economics.allowShallowJuryPool` | `false` | Lowers only the 64 dependable tickets, to 32 | Accept bonded jobs on a juror pool that fails the pool check. |
+| `miner.juryReexecutions` | `1` | At least 1 | How many juror re-executions run at once, beside the duty loop. A seat whose re-execution could not finish before the commit window closes is not claimed. |
+| `miner.sourceMirror` | None | An HTTPS Git URL without credentials | A repository the miner owns. It pushes each committed bonded job's source there under `refs/dispat/sources/<jobId>` and announces it as `dispat-source:<url>` when the job is disputed and when it appeals; jurors try every announced mirror, at most 8, and accept only the offer's commit. Images are not mirrored. See [Mine bonded jobs](../marketplace/miners.md#challenges-and-appeals). |
+| `miner.economics.maximumBondedReward` | Any | A positive amount | Refuse bonded jobs with a larger reward. |
+| `miner.economics.maximumStakeMultiple` | Any | 3 to 19 | Refuse bonded jobs that lock more times the miner's share. |
+| `miner.economics.clientExposureMultiple` | `32` | At least 1 | Refuse a bonded job when the client's bonded jobs taken within 40 days, with this one, hold more rewards than the juror pool's dependable bond divided by this; the miner journals them. See [Mine bonded jobs](../marketplace/miners.md#limit-what-one-client-can-cost-you). |
 
 A `bonded` block without `openMarket: true` is refused. See [Post bonded jobs](../marketplace/clients.md) and
 [Mine bonded jobs](../marketplace/miners.md).
@@ -281,10 +286,14 @@ not prove distinct owners: an operator with several funded wallets can still fil
 By default a miner also requires the client's score to reach a tier that depends on the task's whole
 reward: 1 below 10 S, 10 from 10 S, 30 from 100 S and 60 from 1000 S. Change the thresholds with
 `economics.standardRewardFrom`, `mediumRewardFrom` and `highRewardFrom`. The tier follows the reward the
-client declares for the task, so a project can avoid it by splitting work into smaller tasks. A miner’s explicit `economics.minimumProjectReputation` applies even to unpaid
-Sonic work. Git-only projects have no public score. Use a separate miner configuration with an explicit
-repository and no positive client floor to accept that work. Higher scores require distinct counterparties. Reputation does not establish that a task
-is safe. Keep the isolation controls in place for every price tier.
+client declares for the task, so a project can avoid it by splitting work into smaller tasks. The tiers do not apply
+to a project the miner names by its URL and `projectKey`, nor to bonded jobs, where stake and the jury answer for each
+side. A miner’s explicit `economics.minimumProjectReputation` replaces the tiers: the miner then requires that score
+from every client, named projects and bonded jobs included, and it applies even to unpaid Sonic work. `0` serves a new
+project that has no paid history yet. Git-only projects have no public score. Use a separate miner configuration
+with an explicit repository and no positive client floor to accept that work. Higher scores require distinct
+counterparties. Reputation does not establish that a task is safe. Keep the isolation controls in place for every
+price tier.
 
 A miner result carries at most 128 KiB of console output, 8 MiB of declared output files and 1,024 files;
 see [Limits on a miner's result](./runtime.md#limits-on-a-miners-result). Longer console output is cut with a
@@ -299,6 +308,10 @@ what a miner sends.
   Logs can differ without changing the artifact digest.
 - Use `dispat miner status`, `dispat miner reputation`, `dispat miner earnings` and
   `dispat marketplace jobs` to inspect Sonic state. A withdrawal is a signed financial transaction.
+- A Sonic read or transaction the node refused ends with the node's answer, such as the contract's revert reason,
+  for example `Sonic transaction rejected during estimation. Check funding and contract state: ` followed by it. A
+  failure to reach the endpoint is reported without its text, which can carry the endpoint's address and
+  credentials.
 - For a bonded job, `dispat marketplace case status <jobId>` or `dispat miner case status <jobId>` shows the job, its
   challenge window, its case and the step that is due. See [the miner command](../cli/miner.md) and
   [the marketplace command](../cli/marketplace.md).
