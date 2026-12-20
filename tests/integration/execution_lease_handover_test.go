@@ -34,8 +34,14 @@ import (
 const (
 	leaseHandoverChainLength = 5
 	// leaseHandoverTaskSuffix makes a chain package's task of the sweep.
-	leaseHandoverTaskSuffix      = ":run"
-	leaseHandoverTaskScript      = `sleep 0.2 && printf '%s %s %s\n' ran "$DISPAT_PACKAGE" "$(pwd)" >> "$DISPAT_IT_EXECUTION_LOG"`
+	leaseHandoverTaskSuffix = ":run"
+	leaseHandoverTaskScript = `sleep 0.2 && printf '%s %s %s\n' ran "$DISPAT_PACKAGE" "$(pwd)" >> "$DISPAT_IT_EXECUTION_LOG"`
+	// leaseHandoverSpanScript also logs when a task's command starts, so the
+	// log's order shows whether two commands ever ran at once.
+	leaseHandoverSpanScript = `printf '%s %s\n' start "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG" && ` +
+		leaseHandoverTaskScript
+	leaseHandoverSpanStart       = "start"
+	leaseHandoverSpanEnd         = "ran"
 	leaseHandoverSampleInterval  = 15 * time.Millisecond
 	leaseHandoverTakenMessage    = "continuation takes over the finished task's slot"
 	leaseHandoverGrantedOutcome  = `"outcome":"granted"`
@@ -239,9 +245,11 @@ func (s *leaseHandoverSampler) finish() []leaseHandoverSample {
 // by the continuation its predecessor's Result carried, whose intent took
 // over the predecessor's lease: the node proposes once in the ordinary way,
 // and its journal, read under its lock all along, holds used capacity 1
-// whenever a task is leased and counts the shared weight once.
+// whenever a task is leased and counts the shared weight once. No two
+// commands ever run on the shared weight: every command's end is logged
+// before the next one's start.
 func TestExecutionLeaseHandoverRunsAChainOnAOneSlotNodeThroughContinuations(t *testing.T) {
-	rig := newLeaseHandoverRig(t, leaseHandoverTaskScript)
+	rig := newLeaseHandoverRig(t, leaseHandoverSpanScript)
 	node := rig.startWorker(leaseHandoverNodeConfig(rig), 0)
 	sampler := startLeaseHandoverSampler(t, newLeaseHandoverJournal(node, executionNode))
 	res := rig.sweep(nil, "--distribution-mode", "compilation")
@@ -272,6 +280,30 @@ func TestExecutionLeaseHandoverRunsAChainOnAOneSlotNodeThroughContinuations(t *t
 	require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, final, "every lease settled")
 	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
 	require.Equal(t, leaseHandoverChainLength, counts[pickupFailoverClaimKind])
+	requireLeaseHandoverCommandsApart(t, rig)
+}
+
+// requireLeaseHandoverCommandsApart reads the commands' start and end lines,
+// appended in the order they happened, and requires each command to end
+// before the next one starts.
+func requireLeaseHandoverCommandsApart(t *testing.T, rig *executionRig) {
+	t.Helper()
+	content, err := os.ReadFile(rig.builds)
+	require.NoError(t, err)
+	var spans []string
+	for _, line := range strings.Split(strings.TrimSpace(string(content)), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 || (fields[0] != leaseHandoverSpanStart && fields[0] != leaseHandoverSpanEnd) {
+			continue
+		}
+		spans = append(spans, fields[0]+" "+fields[1])
+	}
+	require.Len(t, spans, 2*leaseHandoverChainLength, "%s", content)
+	for index := 0; index < len(spans); index += 2 {
+		pkg := strings.TrimPrefix(spans[index], leaseHandoverSpanStart+" ")
+		require.Equal(t, leaseHandoverSpanStart+" "+pkg, spans[index], "a command starts only after the last one ended:\n%s", content)
+		require.Equal(t, leaseHandoverSpanEnd+" "+pkg, spans[index+1], "the command that started ends next:\n%s", content)
+	}
 }
 
 // leaseHandoverLongestHeld is the longest stretch of samples during which
