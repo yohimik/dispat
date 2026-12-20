@@ -8,6 +8,7 @@ const FOUNDRY_AMD64_ARCHITECTURE_NAME = 'amd64';
 const WINDOWS_PLATFORM_NAME = 'win32';
 const UNIX_EXECUTABLE_NAME = 'forge';
 const WINDOWS_EXECUTABLE_NAME = 'forge.exe';
+const FORGE_PACKAGE_MANIFEST_NAME = '@foundry-rs/forge/package.json';
 const PACKAGE_BINARY_PATH_SEGMENT = '/bin/';
 const SCRIPT_ARGUMENT_OFFSET = 2;
 const FAILURE_EXIT_CODE = 1;
@@ -17,7 +18,7 @@ const CHILD_ERROR_EVENT_NAME = 'error';
 const CHILD_EXIT_EVENT_NAME = 'exit';
 const FORWARDED_SIGNAL_NAMES = ['SIGINT', 'SIGTERM'];
 const UNSUPPORTED_PLATFORM_ERROR_MESSAGE = 'No pinned Forge binary supports this platform and architecture.';
-const MISSING_BINARY_ERROR_MESSAGE = 'Pinned Forge binary is unavailable. Run npm ci with optional dependencies enabled.';
+const MISSING_BINARY_ERROR_MESSAGE = 'Pinned Forge binary is unavailable. Run pnpm install with optional dependencies enabled.';
 const LAUNCH_ERROR_MESSAGE = 'Unable to launch the local Forge binary.';
 const PACKAGE_NAMES_BY_PLATFORM = {
   darwin: {
@@ -58,7 +59,11 @@ function resolveBinary(options) {
   const packageName = resolvePackageName({ platform, architecture });
   const executableName = resolveExecutableName({ platform });
   try {
-    return REQUIRE_FROM_SCRIPT.resolve(`${packageName}${PACKAGE_BINARY_PATH_SEGMENT}${executableName}`);
+    // The platform package is an optional dependency of @foundry-rs/forge, not of this package. pnpm links it beside
+    // Forge's own folder in its store rather than into this package's node_modules, so resolve it from there.
+    const forgeManifestPath = REQUIRE_FROM_SCRIPT.resolve(FORGE_PACKAGE_MANIFEST_NAME);
+    const requireFromForge = createRequire(forgeManifestPath);
+    return requireFromForge.resolve(`${packageName}${PACKAGE_BINARY_PATH_SEGMENT}${executableName}`);
   } catch (cause) {
     throw new Error(MISSING_BINARY_ERROR_MESSAGE, { cause });
   }

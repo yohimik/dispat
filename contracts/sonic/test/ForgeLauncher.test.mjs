@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { constants as systemConstants, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -12,7 +12,12 @@ const FOUNDRY_AMD64_ARCHITECTURE_NAME = 'amd64';
 const FORGE_TOOL_NAME = 'forge';
 const WINDOWS_EXECUTABLE_NAME = 'forge.exe';
 const PACKAGE_COMPONENT_SEPARATOR = '-';
-const OPTIONAL_PACKAGE_PATH_COMPONENTS = ['node_modules', '@foundry-rs'];
+const MODULES_DIRECTORY_NAME = 'node_modules';
+const PACKAGE_SCOPE_NAME = '@foundry-rs';
+const STORE_PACKAGE_PATH_COMPONENTS = [MODULES_DIRECTORY_NAME, '.pnpm', '@foundry-rs+forge@0.0.0', MODULES_DIRECTORY_NAME];
+const PACKAGE_MANIFEST_FILE_NAME = 'package.json';
+const FORGE_PACKAGE_MANIFEST_TEXT = '{"name":"@foundry-rs/forge","version":"0.0.0"}\n';
+const DIRECTORY_LINK_TYPE = 'junction';
 const BINARY_DIRECTORY_NAME = 'bin';
 const TEMPORARY_DIRECTORY_PREFIX = 'dispat-forge-launcher-';
 const LAUNCHER_SOURCE_RELATIVE_PATH = '../scripts/forge.mjs';
@@ -48,13 +53,22 @@ function resolveExecutableName(options) {
   return FORGE_TOOL_NAME;
 }
 
+// The layout pnpm installs: this package's node_modules links Forge into the store, and the platform package is
+// linked beside Forge there, where only Forge's own folder can resolve it.
 function createLauncherFixture(options) {
   const { context } = options;
   const directoryPath = mkdtempSync(join(tmpdir(), TEMPORARY_DIRECTORY_PREFIX));
   context.after(() => rmSync(directoryPath, { recursive: RECURSIVE_DIRECTORY_FLAG, force: FORCE_REMOVE_FLAG }));
   const architecture = resolveArchitecture({ architecture: process.arch });
   const packageName = [FORGE_TOOL_NAME, process.platform, architecture].join(PACKAGE_COMPONENT_SEPARATOR);
-  const binaryDirectoryPath = join(directoryPath, ...OPTIONAL_PACKAGE_PATH_COMPONENTS, packageName, BINARY_DIRECTORY_NAME);
+  const storeScopePath = join(directoryPath, ...STORE_PACKAGE_PATH_COMPONENTS, PACKAGE_SCOPE_NAME);
+  const forgePackagePath = join(storeScopePath, FORGE_TOOL_NAME);
+  mkdirSync(forgePackagePath, { recursive: RECURSIVE_DIRECTORY_FLAG });
+  writeFileSync(join(forgePackagePath, PACKAGE_MANIFEST_FILE_NAME), FORGE_PACKAGE_MANIFEST_TEXT);
+  const linkScopePath = join(directoryPath, MODULES_DIRECTORY_NAME, PACKAGE_SCOPE_NAME);
+  mkdirSync(linkScopePath, { recursive: RECURSIVE_DIRECTORY_FLAG });
+  symlinkSync(forgePackagePath, join(linkScopePath, FORGE_TOOL_NAME), DIRECTORY_LINK_TYPE);
+  const binaryDirectoryPath = join(storeScopePath, packageName, BINARY_DIRECTORY_NAME);
   mkdirSync(binaryDirectoryPath, { recursive: RECURSIVE_DIRECTORY_FLAG });
   const launcherPath = join(directoryPath, LAUNCHER_FILE_NAME);
   copyFileSync(new URL(LAUNCHER_SOURCE_RELATIVE_PATH, import.meta.url), launcherPath);
