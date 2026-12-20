@@ -180,3 +180,15 @@ func TestTheClientDutyReportsEveryDroppedRead(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, ids, "the expired job is settled after every dropped read")
 }
+
+// TestTheAppealReserveRefusesAJobWhenAHeldJobCannotBeRead: the reserve counts an appeal bond for every bonded job
+// the miner still holds; a held job that cannot be read refuses the new job instead of leaving its bond uncounted.
+func TestTheAppealReserveRefusesAJobWhenAHeldJobCannotBeRead(t *testing.T) {
+	f := newBondedFake(t)
+	market, miner := f.minerMarket("MINER", false)
+	held := common.HexToHash("0x7d1")
+	f.challengeableJob(held, common.HexToAddress("0xc1"), common.HexToHash("0xbad"), miner, common.HexToAddress("0x02"))
+	require.NoError(t, market.RememberBonded(held.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+	reads := f.requireEveryDroppedCallFails("eth_call", func() error { return market.checkAppealReserve(t.Context(), sonictest.Wei(2)) })
+	require.Positive(t, reads, "the held job is read")
+}

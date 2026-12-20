@@ -511,8 +511,11 @@ func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.In
 	}
 	for id := range records {
 		job, err := market.client.Job(ctx, id)
-		if err != nil {
+		if errors.Is(err, sonic.ErrUnknownJob) {
 			continue
+		}
+		if err != nil {
+			return err
 		}
 		reserve.Add(reserve, appealBond(job.RewardWei))
 	}
