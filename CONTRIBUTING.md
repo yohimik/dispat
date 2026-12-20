@@ -296,6 +296,16 @@ Publication happens in CI. The release workflow is the only place that pushes ta
 releases. Use `dispat status` to inspect the plan locally. Bare `dispat` and `dispat release` execute release stages;
 they are not preview commands. A request for local commits does not authorize a push.
 
+### The treasury wallet in release builds
+
+The release build stamps dispat's treasury wallet into the six gc binaries from the `DISPAT_TREASURY` environment
+variable, which the release workflow fills from the repository secret of the same name.
+[`scripts/treasury-ldflags.sh`](scripts/treasury-ldflags.sh) checks the value (`0x` and 40 hexadecimal digits, not the
+zero address), fails the build on a malformed one and prints only `treasury wallet: set` or `treasury wallet: not set`.
+With the variable unset or empty a build stamps nothing, as every local build and every fork does. The TinyGo binaries
+carry no Sonic client and no wallet. `dispat --version --log-level debug` names the wallet a binary carries, and
+`sh scripts/treasury-ldflags-test.sh` tests the stamp.
+
 ## Tests and evidence
 
 Use a regression test that fails for the original bug and asserts externally meaningful behavior. Prefer integration fixtures for configuration resolution, Git history, locking, dependency propagation, partial releases, and retry behavior. Include cancellation and failure paths, not only successful examples.

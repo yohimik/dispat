@@ -70,6 +70,10 @@ market's deployment fails <n> of 26 checks (<names>): do not stake into it or po
 the same check before a stake deposit, a juror bond rise and taking a bonded job, and refuses them on a deployment that
 fails it.
 
+A build that carries dispat's treasury wallet prints one more line, which changes nothing else: `the deployment pays
+this build's treasury wallet`, or `an independent deployment: its commission goes to <address>`. A build without one
+prints no such line; see [Verify before you stake](../marketplace/parameters.md#verify-before-you-stake).
+
 The pinned jury hash holds for the contracts package's standard build: a jury built otherwise is refused by the vault
 and fails this check. Deploy with the package's script from one plain account, and send nothing else from that account
 until the script has finished; see [Deploy the contracts](../marketplace/parameters.md#deploy-the-contracts).

@@ -47,7 +47,8 @@ project signer in the stake vault, not in the escrow.
 
 `dispat marketplace verify-deployment` runs the 26 checks of
 [`dispat miner verify-deployment`](./miner.md#verify-the-deployment) with the project's settings and exits `1` when one
-fails, naming the failed checks. The first node does not post bonded jobs on a deployment that fails it.
+fails, naming the failed checks. The first node does not post bonded jobs on a deployment that fails it. A build that
+carries dispat's treasury wallet also says whether the deployment pays it, as the miner command does.
 
 ## Juror pool
 

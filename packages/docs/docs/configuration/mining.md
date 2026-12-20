@@ -224,7 +224,9 @@ Without a match count the estimate uses the configured `requiredMatches`, or one
 without a `verification` block runs. For a successful 100 S job a marketplace built from this repository's
 contract source credits 35 S to its treasury. The repository publishes no deployed marketplace address:
 the address you configure decides which treasury receives the commission. The remaining 65 S goes
-to the matching miners in order of their first valid commitments.
+to the matching miners in order of their first valid commitments. A release build that carries dispat's treasury
+wallet says in `verify-deployment` whether the configured deployment pays it; see
+[Verify before you stake](../marketplace/parameters.md#verify-before-you-stake).
 
 | Matches | First | Second | Third |
 | --- | ---: | ---: | ---: |
