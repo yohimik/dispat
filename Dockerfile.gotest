@@ -571,11 +571,18 @@ COPY contracts/sonic/scripts ./scripts
 COPY contracts/sonic/src ./src
 COPY contracts/sonic/test ./test
 COPY contracts/sonic/script ./script
+COPY services/dispat/internal/sonic/bindings/Deployment.go /src/services/dispat/internal/sonic/bindings/
 RUN <<'EOF'
 set -eu
 pnpm run format:check
 node scripts/forge.mjs build --sizes --skip test --skip script
 pnpm test
+# The package's standard build (its build script: sources, scripts and tests in
+# one compiler run) into a folder of its own, so out stays the build the Go half
+# reads. Its jury must be the one the vault pins and the bindings expect: with
+# via-IR, the jury's code can depend on which files one run compiles.
+node scripts/forge.mjs build --out /tmp/standard/out --cache-path /tmp/standard/cache
+node scripts/check-jury-pin.mjs /tmp/standard/out /src/services/dispat/internal/sonic/bindings/Deployment.go
 EOF
 
 # The Go half, on the dispat source stage with the artifacts the suite above

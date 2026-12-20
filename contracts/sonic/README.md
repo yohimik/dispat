@@ -336,9 +336,12 @@ deployer that calls another contract in between lets that contract take the jury
 way, because the marketplace then fails to deploy, but the jury is lost and the deployment must start again;
 a market that contract builds around the jury is not this build's and fails the check below.
 The stake vault accepts only a jury whose runtime code hash equals `JURY_CODE_HASH`, the hash of this
-package's `DispatJury` (a test keeps the two equal). The script then checks the deployment and emits
-`BondedMarketDeployed` with every address and runtime code hash; it reverts with `WiringMismatch` when a
-wiring read or a contract's code differs from this build.
+package's `DispatJury` (a test keeps the two equal). The pin holds for the package's standard build
+(`pnpm run build`, which the script deploys from) with the pinned compiler and settings; the optimizer's output
+can change when other files are compiled together, and a jury built otherwise is refused by the vault (`setJury`
+reverts) and fails `verify-deployment`. The script then checks the deployment and emits `BondedMarketDeployed`
+with every address and runtime code hash; it reverts with `WiringMismatch` when a wiring read or a contract's code
+differs from this build.
 
 The vault, the escrow and the reputation are created in the marketplace's constructor, which is not part of
 the marketplace's runtime code. A marketplace with this build's runtime code can therefore still hold a vault
