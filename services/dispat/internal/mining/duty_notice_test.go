@@ -59,3 +59,24 @@ func TestTheCaseDutyRunsPastEveryDeadlineTheCaseHolds(t *testing.T) {
 	require.Equal(t, uint64(revealEnd), caseDutyEnd(sonic.Case{Round: 1, AppealEnd: seedDeadline}, sonic.JuryRound{SeedDeadline: seedDeadline, RevealEnd: revealEnd}), "an appeal round ends with its reveals")
 	require.Equal(t, uint64(appealEnd), caseDutyEnd(sonic.Case{AppealEnd: appealEnd}, sonic.JuryRound{}))
 }
+
+// TestTheEndOfRunNoticeReportsADroppedRead drops each chain read of the end-of-run duty notice in turn: the run
+// still ends, and the notice says that it could not tell which jobs need the client duty instead of naming none.
+func TestTheEndOfRunNoticeReportsADroppedRead(t *testing.T) {
+	f := newBondedFake(t)
+	client, _ := f.projectDesk("CLIENT", "50 S")
+	_, jurorAddress := f.minerDesk("JUROR")
+	f.node.Bond(jurorAddress, sonictest.Wei(80))
+	miners := []common.Address{common.HexToAddress("0x01"), common.HexToAddress("0x02")}
+	disputed := openBondedJob(t, client.market, 3)
+	f.node.Disclose(disputed, common.HexToHash("0xbad"), miners, 60)
+	watcher, _ := f.projectDesk("WATCHER", "50 S")
+	_, err := watcher.Challenge(t.Context(), disputed.Hex(), "")
+	require.NoError(t, err)
+	var logs bytes.Buffer
+	f.requireEveryDroppedReadIsReported(&logs, func() error {
+		client.market.reportPendingDuties(t.Context(), zerolog.New(&logs))
+		return nil
+	})
+	require.Contains(t, logs.String(), disputed.Hex(), "with every read answered the notice names the job")
+}
