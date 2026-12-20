@@ -881,6 +881,7 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 	budgets[BudgetPendingExternal] = sched.Len()
 	budgets[BudgetFirstNode] = r.FirstNodeConcurrency
 	firstNodeWaits := newFirstNodeWaits()
+	r.firstNodeTurns = newFirstNodeTurns()
 	stageBudget := func(t task) StageBudget {
 		if t.kind == taskPrepared {
 			if r.Remote != nil {
@@ -894,7 +895,11 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 		stage := r.plans[t.pkg].stage(t)
 		if r.isFirstNodeFrame(t, stage) {
 			firstNodeWaits.ready(t)
+			r.firstNodeTurns.frameReady(t)
 			return BudgetFirstNode
+		}
+		if r.isFirstNodePublication(t) {
+			r.firstNodeTurns.publicationReady(t)
 		}
 		if stage.Placement == PlacementByBuild && !stage.IsObserving && r.Remote != nil {
 			if pending, ok := r.Remote.(interface{ IsPendingExternalStage(string) bool }); ok &&
@@ -932,7 +937,11 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 				r.Log.Debug().Str("package", t.pkg).Str("stage", r.plans[t.pkg].stage(t).Name).Dur("waited", waited).
 					Int("capacity", r.FirstNodeConcurrency).Msg(firstNodeFrameWaitedLogText)
 			}
+			if r.isFirstNodePublication(t) {
+				r.firstNodeTurns.awaitTurn(tasks, t)
+			}
 			r.execute(tasks, t)
+			r.firstNodeTurns.frameClaimed(t)
 		})
 }
 
@@ -984,6 +993,14 @@ func (w *firstNodeWaits) start(t task) (time.Duration, bool) {
 func (r *run) isFirstNodeFrame(t task, stage Stage) bool {
 	return r.FirstNodeConcurrency > executorNoFirstNodeConcurrency && r.Remote != nil &&
 		r.BeginFirstOnlyTask != nil && stage.Budget == BudgetBuild && firstOnlyTask(t, stage)
+}
+
+// isFirstNodePublication reports whether a task is a publication or record of
+// a compiled run's first node, which takes a slot of that node from the
+// publish budget and waits for its turn behind the node's earlier frames.
+func (r *run) isFirstNodePublication(t task) bool {
+	return r.FirstNodeConcurrency > executorNoFirstNodeConcurrency && r.Remote != nil &&
+		r.BeginFirstOnlyTask != nil && (t.kind == taskPublish || t.kind == taskRecord)
 }
 
 // NativeFrameCheck is the check that follows one native frame: the frame's
@@ -1182,6 +1199,9 @@ type run struct {
 	// activePhysical counts leases already held on this first node. A package
 	// outcome tail reuses one instead of waiting for its own capacity-1 slot.
 	activePhysical map[string]int
+	// firstNodeTurns orders the first node's publications behind its frames
+	// that became ready earlier; set before the drain starts any task.
+	firstNodeTurns *firstNodeTurns
 	outcomes       map[string]*pendingOutcome
 	// touched (guarded by mu) records the packages a hook, a command or a
 	// native step ran for, which is what a skip restores the folder of: a
@@ -2546,6 +2566,7 @@ func (r *run) execute(ctx context.Context, t task) {
 			return
 		}
 		tc.firstOnlyFinish = finish
+		r.firstNodeTurns.frameClaimed(t)
 	}
 
 	switch t.kind {
