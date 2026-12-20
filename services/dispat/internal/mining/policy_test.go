@@ -136,10 +136,16 @@ func TestBondedJobOfANewProjectNeedsOnlyTheMinersOwnReputationFloor(t *testing.T
 	require.NoError(t, Eligible(config, repo, pinned), "and replaces every reward tier")
 	pinned.Reward = "2 S"
 	config.Economics = nil
+	named := repo
+	named.ProjectKey = "c2lnbmluZy1rZXk"
+	require.NoError(t, Eligible(config, named, pinned), "a project the miner names by its key skips the default tiers")
+	floor := 3
+	config.Economics = &models.MinerEconomics{MinimumProjectReputation: &floor}
+	require.ErrorContains(t, Eligible(config, named, pinned), "client reputation 0 is below the required 3", "an explicit floor still applies")
+	config.Economics = nil
 	bonded := pinned
 	bonded.IsBonded = true
 	require.NoError(t, Eligible(config, repo, bonded), "a bonded job's escrow, stake and jury answer for a project with no history")
-	floor := 3
 	config.Economics = &models.MinerEconomics{MinimumProjectReputation: &floor}
 	require.ErrorContains(t, Eligible(config, repo, bonded), "client reputation 0 is below the required 3")
 }

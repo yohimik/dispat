@@ -136,7 +136,7 @@ func checkScores(policy models.MinerEconomics, repo models.MinerRepository, job 
 	}
 	// Reputation gates no money in a bonded job, where escrow, stake and the jury answer for each side: a new
 	// project starts at zero points and is served unless the miner asks for points itself.
-	if group.Sign() == 0 && repo.URL != "" || job.IsBonded {
+	if group.Sign() == 0 && repo.URL != "" || job.IsBonded || isNamedProject(repo) {
 		required = 0
 	}
 	if policy.MinimumProjectReputation != nil {
@@ -155,6 +155,12 @@ func checkScores(policy models.MinerEconomics, repo models.MinerRepository, job 
 		return fmt.Errorf(disputingClientError, job.ClientDisputes, job.ClientCompletedTasks, maximumClientDisputePercent)
 	}
 	return nil
+}
+
+// isNamedProject reports whether the miner's own configuration names the project by its URL and signing key: the
+// miner made the trust decision itself, so the default client-score tiers do not apply to it.
+func isNamedProject(repo models.MinerRepository) bool {
+	return repo.URL != "" && repo.ProjectKey != ""
 }
 
 func minimumClientScore(policy models.MinerEconomics, group *big.Int) (int, error) {

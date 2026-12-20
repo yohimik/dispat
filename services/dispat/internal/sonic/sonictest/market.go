@@ -724,6 +724,10 @@ func (n *Node) prepareMarket(c call) (func(), error) {
 	}
 	id := common.Hash(c.args[0].([32]byte))
 	job := n.jobs[id]
+	if job == nil && c.name == "dispute" {
+		// DispatMarketplace.dispute reads an empty job, whose client is nobody (line 603).
+		return nil, reverted(unauthorized)
+	}
 	if job == nil {
 		return nil, reverted(invalidJob)
 	}

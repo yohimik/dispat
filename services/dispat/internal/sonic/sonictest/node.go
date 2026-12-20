@@ -1,9 +1,11 @@
 //go:build !tinygo
 
-// Package sonictest is a loopback Sonic node that keeps the state of the stake vault, the jury and the bonded
-// branch of the marketplace, for tests that drive the real client and, through cmd/fakesonic, the real binary.
-// It follows the contracts' rules closely enough to refuse what they refuse; Foundry and Anvil remain the
-// reference for the money they move.
+// Package sonictest is a loopback Sonic node that keeps the state of the stake vault, the jury, the marketplace
+// with its escrow and its reputation, for tests that drive the real client and, through cmd/fakesonic, the real
+// binary. It follows the contracts' rules closely enough to refuse what they refuse; Foundry and Anvil remain the
+// reference for the money they move. Known differences: it emits only the events the client reads or a test
+// counts, and the reputation's per-counterparty day is measured from the last scoring time, which a rewind moves,
+// rather than by calendar day.
 package sonictest
 
 import (

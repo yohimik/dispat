@@ -47,3 +47,13 @@ func TestOpenJobsBatchesAreFundedExactlyAndFollowTheAttemptRule(t *testing.T) {
 	}
 	require.Equal(t, uint64(2), n.reputation.activityOf(client).FundedJobs)
 }
+
+// TestDisputeOfAMissingJobIsUnauthorized pins DispatMarketplace.dispute's first check: an empty job has no client.
+func TestDisputeOfAMissingJobIsUnauthorized(t *testing.T) {
+	n := New()
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	err := n.apply(call{from: common.HexToAddress("0xc1"), to: MarketAddress, value: new(big.Int), name: "dispute",
+		args: []any{[32]byte(common.HexToHash("0x404")), common.HexToAddress("0x01"), [32]byte(common.HexToHash("0xe1"))}}, true)
+	require.ErrorContains(t, err, unauthorized)
+}

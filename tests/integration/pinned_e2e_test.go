@@ -134,7 +134,7 @@ func (n *pinnedNetwork) addUnpinned(name, seed string, extra ...string) *bondedN
 	repo.WriteConfig(fmt.Sprintf(`{"logFormat":"json","miner":{"name":"%s","identityKeyEnv":"MINER_SEED","payoutWallet":"0x2222222222222222222222222222222222222222",
  "concurrency":%d,"maxTryDuration":"5m",
  "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"MINER_SIGNER","marketplace":"%s"},
- "economics":{"maximumGasPerAttempt":"0.05 S","minimumProjectReputation":0},
+ "economics":{"maximumGasPerAttempt":"0.05 S"},
  "repositories":{"include":[{"url":"%s","resultRepository":"%s","projectKey":"%s"}]}}}`,
 		name, pinnedShards, bondedChainID, bondedMarketAddress, bondedE2ESourceURL, bondedE2EResultURL, n.projectIdentityKey))
 	return node
@@ -168,6 +168,9 @@ func (n *pinnedNetwork) runOK(miners ...*bondedNode) {
 func TestPinnedRunPaysTheRankedPairItsShareAndInstallsTheDelivery(t *testing.T) {
 	n := newPinnedNetwork(t, pinnedNetworkOptions{miners: []string{"alpha", "beta"}})
 	first, second := n.addPinned("alpha"), n.addPinned("beta")
+	config, err := os.ReadFile(first.repo.Path("dispat.json"))
+	require.NoError(t, err)
+	require.NotContains(t, string(config), "minimumProjectReputation", "a miner that names the new project by its key needs no client-score setting")
 	n.serve(first, second)
 	n.runOK(first, second)
 	data, err := os.ReadFile(n.project.repo.Path("coverage/api.out"))
