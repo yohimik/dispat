@@ -341,8 +341,12 @@ func (d *duty) challengeSilenced(ctx context.Context) {
 // appealConviction appeals a first-round conviction of the digest this miner committed after its own double run
 // agreed: without the honest side's appeal a third of the jury's tickets would make a false challenge pay.
 func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job, committed [32]byte, log zerolog.Logger) (isAppealed bool) {
+	if d.appealed[id] {
+		return false
+	}
 	current, err := d.market.client.Case(ctx, id)
-	if err != nil || d.appealed[id] {
+	if err != nil {
+		log.Warn().Err(err).Msg("case of a disputed bonded job this miner was paid for not read")
 		return false
 	}
 	isConviction := current.Paid == committed && current.FirstVerdict != committed

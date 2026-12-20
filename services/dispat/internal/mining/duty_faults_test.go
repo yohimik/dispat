@@ -132,7 +132,8 @@ func TestTheMinerDutyReportsEveryDroppedRead(t *testing.T) {
 	defer d.work.stop()
 	disputed := common.HexToHash("0x7c1")
 	disputedJob(t, f, disputed, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
-	require.NoError(t, market.RememberBonded(disputed.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+	delivery := &bondedDelivery{Hash: [32]byte(common.HexToHash("0xbad"))}
+	require.NoError(t, market.RememberBonded(disputed.Hex(), bondedRecord{Location: "dispat-offer:e30", Delivery: delivery}))
 	silenced := common.HexToHash("0x7c2")
 	f.node.AddJob(sonictest.JobOptions{ID: silenced, Client: common.HexToAddress("0xc1"), Miners: []common.Address{common.HexToAddress("0x02")}, Reward: (*hexutil.Big)(sonictest.Wei(2)),
 		Status: sonictest.StatusSilenced, Result: common.HexToHash("0xbad"), DisclosedAgo: 60})
