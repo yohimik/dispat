@@ -85,6 +85,12 @@ const (
 	// machine. A share kept for the busy first worker let nine to fourteen
 	// end first.
 	executionSkewShortsEndedBound = 4
+	// executionSkewRefusedBound is the most continuations the first node may
+	// refuse in the run. The share tolerates a feed one claim behind, so the
+	// two workers rarely name one task: one to five refusals were measured.
+	// A share that left out every worker without room made both name the
+	// head in turn and refused nine to thirteen of fifteen.
+	executionSkewRefusedBound = 7
 )
 
 // executionLongestPathPackages are the sweep's packages: two that nothing
@@ -172,8 +178,9 @@ func TestExecutionFirstPickupDoesNotWalkTheFrontier(t *testing.T) {
 // 0.2-second ones. The first worker runs the first long task; once the
 // second worker has finished two short tasks while that long task ran, its
 // share leaves the first worker out, and it starts the second long task
-// before the first ends. A share taken among both workers kept the head for
-// the busy one, and the second worker ran most short tasks first.
+// before the first ends, with few continuations refused. A share taken
+// among both workers kept the head for the busy one, and the second worker
+// ran most short tasks first.
 func TestExecutionSecondLongTaskStartsWhileTheFirstRuns(t *testing.T) {
 	skipWithoutNanosecondDate(t)
 	longs := packageNames(executionSkewLongCount, executionSkewLongPrefix)
@@ -229,6 +236,7 @@ func TestExecutionSecondLongTaskStartsWhileTheFirstRuns(t *testing.T) {
 		strings.Count(nodes, leaseHandoverGrantedOutcome), refused)
 	assert.True(t, starts[second].Before(ends[first]), "the second long task starts while the first runs")
 	assert.LessOrEqual(t, shortsEnded, executionSkewShortsEndedBound)
+	assert.LessOrEqual(t, refused, executionSkewRefusedBound, "few continuations are refused")
 }
 
 // executionSkewTimes reads the time each package's command recorded with a
