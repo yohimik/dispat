@@ -95,6 +95,8 @@ type Node struct {
 	// lateBlocks mines that many blocks before the next transaction of a "contract.method" lands, after its
 	// estimate passed: a transaction that waited in the mempool.
 	lateBlocks map[string]uint64
+	// reads counts the answered and failed reads of each "contract.method".
+	reads map[string]int
 }
 
 // Sent is one applied transaction.
@@ -111,7 +113,7 @@ func New() *Node { return NewOnChain(ChainID) }
 func NewOnChain(chainID uint64) *Node {
 	n := &Node{chainID: chainID, contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
 		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, reservations: newReservationBook(), vault: newVault(), reputation: newReputation(),
-		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}}
+		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}, reads: map[string]int{}}
 	for block := range n.head + 1 {
 		n.times[block] = n.now() - (n.head - block)
 	}
@@ -352,8 +354,16 @@ func (n *Node) contractName(address common.Address) string {
 	return "reputation"
 }
 
+// Reads counts the reads of a "contract.method", answered or not.
+func (n *Node) Reads(method string) int {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.reads[method]
+}
+
 // view answers a read.
 func (n *Node) view(c call) ([]byte, error) {
+	n.reads[n.contractName(c.to)+"."+c.name]++
 	method := n.contract[c.to].Methods[c.name]
 	values, err := n.read(c)
 	if err != nil {

@@ -77,6 +77,8 @@ type Client struct {
 	// binding ties the signer's journal to this marketplace once, on the journal's first use.
 	binding    sync.Once
 	bindingErr error
+	// treasury is the escrow's commission recipient once read: an immutable.
+	treasury *common.Address
 }
 
 func parseAddress(raw string) (common.Address, error) {
@@ -138,6 +140,7 @@ func NewClient(ctx context.Context, cfg Config) (*Client, error) {
 		return nil, errors.New(invalidContractError)
 	}
 	cfg.Log.Debug().Uint64("chain", cfg.ChainID).Str("marketplace", market.Hex()).Msg("Sonic marketplace connected")
+	client.noteBuildTreasury(ctx)
 	return client, nil
 }
 

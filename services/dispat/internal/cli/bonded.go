@@ -331,12 +331,12 @@ func runVerify(ctx context.Context, desk *mining.Desk, log zerolog.Logger) error
 		}
 		log.Info().Str("check", check.Name).Str("expected", check.Expected).Str("found", check.Found).Bool("passed", true).Msg("deployment check")
 	}
-	note, err := sonic.NoteTreasury(checks)
+	isPaid, err := sonic.IsBuildTreasuryPaid(checks)
 	if err != nil {
 		return err
 	}
-	if note.IsShown {
-		log.Info().Str("treasury", note.Treasury.Hex()).Bool("buildTreasury", note.IsBuildTreasury).Msg(note.Message())
+	if isPaid {
+		log.Info().Msg(sonic.BuildTreasuryPaidMessage)
 	}
 	if len(failed) > 0 {
 		return fmt.Errorf(deploymentFailedFormat, len(failed), len(checks), strings.Join(failed, ", "))

@@ -3,10 +3,12 @@
 package sonic
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
@@ -16,7 +18,8 @@ func setBuildTreasury(t *testing.T, value string) {
 	t.Helper()
 	previous := buildTreasury
 	buildTreasury = value
-	t.Cleanup(func() { buildTreasury = previous })
+	processTreasuries = newTreasuryBook()
+	t.Cleanup(func() { buildTreasury, processTreasuries = previous, newTreasuryBook() })
 }
 
 func TestBuildTreasuryIsAbsentInABuildThatNamesNone(t *testing.T) {
@@ -54,38 +57,99 @@ func TestBuildTreasuryRefusesAMalformedStamp(t *testing.T) {
 	}
 }
 
-func TestVerifyDeploymentNotesWhomTheCommissionPays(t *testing.T) {
+// treasuryClient connects to the fake chain with a logger the test reads.
+func treasuryClient(t *testing.T, url string, log *bytes.Buffer) *Client {
+	t.Helper()
+	t.Setenv("FAKE_RPC", url)
+	client, err := NewClient(t.Context(), Config{Marketplace: sonictest.MarketAddress.Hex(), ChainID: sonictest.ChainID, RPCEnv: "FAKE_RPC",
+		SignerEnv: "FAKE_KEY_TREASURY", JournalDir: t.TempDir(), MaximumGasWei: sonictest.Wei(1), Log: zerolog.New(log).Level(zerolog.DebugLevel)})
+	require.NoError(t, err)
+	t.Cleanup(client.Close)
+	return client
+}
+
+func lines(log *bytes.Buffer, level string) []string {
+	var found []string
+	for _, line := range strings.Split(log.String(), "\n") {
+		if strings.Contains(line, `"level":"`+level+`"`) {
+			found = append(found, line)
+		}
+	}
+	return found
+}
+
+const otherTreasury = "0x00000000000000000000000000000000000b0001"
+
+func TestAMarketplaceThatPaysAnotherTreasuryIsWarnedAboutOncePerProcess(t *testing.T) {
+	setBuildTreasury(t, otherTreasury)
 	node, url := fakeChain(t)
-	client, _ := fakeWallet(t, node, url, "TREASURY")
+	var log bytes.Buffer
+	first := treasuryClient(t, url, &log)
+	second := treasuryClient(t, url, &log)
+	checks, err := first.VerifyDeployment(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, failedChecks(t, checks), "an independent deployment passes every check")
+	_, err = second.VerifyDeployment(t.Context())
+	require.NoError(t, err, "the command goes on")
+	warnings := lines(&log, "warn")
+	require.Len(t, warnings, 1, log.String())
+	require.Contains(t, warnings[0], "this marketplace pays its commission to "+sonictest.TreasuryAddress.Hex()+
+		", not to this build's treasury "+common.HexToAddress(otherTreasury).Hex()+": it is not the marketplace this build was released for")
+	require.Contains(t, warnings[0], `"marketplace":"`+sonictest.MarketAddress.Hex()+`"`)
+	require.Contains(t, warnings[0], `"chainId":"`)
+	require.Equal(t, 2, node.Reads("escrow.treasury"), "one read per client: each deployment check reuses its client's")
+	paid, err := IsBuildTreasuryPaid(checks)
+	require.NoError(t, err)
+	require.False(t, paid)
+}
+
+func TestAMarketplaceThatPaysThisBuildsTreasuryIsNotWarnedAbout(t *testing.T) {
+	setBuildTreasury(t, strings.ToLower(sonictest.TreasuryAddress.Hex()))
+	_, url := fakeChain(t)
+	var log bytes.Buffer
+	client := treasuryClient(t, url, &log)
 	checks, err := client.VerifyDeployment(t.Context())
 	require.NoError(t, err)
-	require.Empty(t, failedChecks(t, checks))
+	require.Empty(t, lines(&log, "warn"), log.String())
+	paid, err := IsBuildTreasuryPaid(checks)
+	require.NoError(t, err)
+	require.True(t, paid)
+}
 
-	t.Run("no build treasury", func(t *testing.T) {
-		setBuildTreasury(t, "")
-		note, err := NoteTreasury(checks)
-		require.NoError(t, err)
-		require.False(t, note.IsShown)
-	})
-	t.Run("this build's treasury", func(t *testing.T) {
-		setBuildTreasury(t, strings.ToLower(sonictest.TreasuryAddress.Hex()))
-		note, err := NoteTreasury(checks)
-		require.NoError(t, err)
-		require.True(t, note.IsShown)
-		require.True(t, note.IsBuildTreasury)
-		require.Equal(t, "the deployment pays this build's treasury wallet", note.Message())
-	})
-	t.Run("an independent deployment", func(t *testing.T) {
-		setBuildTreasury(t, "0x00000000000000000000000000000000000b0001")
-		note, err := NoteTreasury(checks)
-		require.NoError(t, err)
-		require.True(t, note.IsShown)
-		require.False(t, note.IsBuildTreasury)
-		require.Equal(t, "an independent deployment: its commission goes to "+sonictest.TreasuryAddress.Hex(), note.Message())
-	})
-	t.Run("a malformed build treasury", func(t *testing.T) {
-		setBuildTreasury(t, "0xnot-an-address")
-		_, err := NoteTreasury(checks)
-		require.ErrorContains(t, err, "malformed DISPAT_TREASURY")
-	})
+func TestABuildWithoutATreasuryReadsNoTreasuryAndWarnsNothing(t *testing.T) {
+	setBuildTreasury(t, "")
+	node, url := fakeChain(t)
+	var log bytes.Buffer
+	treasuryClient(t, url, &log)
+	require.Zero(t, node.Reads("escrow.treasury"))
+	require.Empty(t, lines(&log, "warn"))
+	paid, err := IsBuildTreasuryPaid([]DeploymentCheck{{Name: checkEscrowTreasury, Found: sonictest.TreasuryAddress.Hex(), IsPassed: true}})
+	require.NoError(t, err)
+	require.False(t, paid)
+}
+
+func TestAnUnreadableTreasuryIsLoggedAtDebugAndNotReadAgain(t *testing.T) {
+	setBuildTreasury(t, otherTreasury)
+	node, url := fakeChain(t)
+	node.Answer(sonictest.EscrowAddress, "treasury") // no value: the read fails
+	var log bytes.Buffer
+	treasuryClient(t, url, &log)
+	treasuryClient(t, url, &log)
+	require.Equal(t, 1, node.Reads("escrow.treasury"), "one attempt per process, no retry")
+	require.Empty(t, lines(&log, "warn"))
+	require.Len(t, lines(&log, "debug"), 1+2, log.String()) // two "connected" lines and one unread line
+	require.Contains(t, log.String(), "the marketplace's treasury could not be read")
+}
+
+func TestAMalformedBuildTreasuryIsAnErrorAtVerifyAndAWarningAtConnect(t *testing.T) {
+	setBuildTreasury(t, "0xnot-an-address")
+	node, url := fakeChain(t)
+	var log bytes.Buffer
+	client := treasuryClient(t, url, &log)
+	require.Zero(t, node.Reads("escrow.treasury"))
+	require.Len(t, lines(&log, "warn"), 1)
+	checks, err := client.VerifyDeployment(t.Context())
+	require.NoError(t, err)
+	_, err = IsBuildTreasuryPaid(checks)
+	require.ErrorContains(t, err, "malformed DISPAT_TREASURY")
 }

@@ -325,9 +325,12 @@ func (c *Client) wiringChecks(ctx context.Context, found deployment) []Deploymen
 
 // treasuryCheck holds the escrow's commission recipient outside the market, in the escrow's own immutable.
 func (c *Client) treasuryCheck(ctx context.Context, found deployment) DeploymentCheck {
-	treasury, err := readContract(ctx, c, c.escrow, c.rewards.PackTreasury(), c.rewards.UnpackTreasury)
+	treasury, err := c.escrowTreasury(ctx)
 	if err != nil {
 		return failedCheck(checkEscrowTreasury, treasuryExpected, unreadableFound, treasuryProblem)
+	}
+	if wallet, isNamed, err := BuildTreasury(); err == nil && isNamed {
+		c.compareTreasury(wallet, treasury)
 	}
 	isOwnContract := false
 	for _, contract := range found.contracts() {

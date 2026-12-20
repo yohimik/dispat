@@ -225,7 +225,7 @@ without a `verification` block runs. For a successful 100 S job a marketplace bu
 contract source credits 35 S to its treasury. The repository publishes no deployed marketplace address:
 the address you configure decides which treasury receives the commission. The remaining 65 S goes
 to the matching miners in order of their first valid commitments. A release build that carries dispat's treasury
-wallet says in `verify-deployment` whether the configured deployment pays it; see
+wallet warns once, and goes on, when the configured marketplace pays another treasury; see
 [Verify before you stake](../marketplace/parameters.md#verify-before-you-stake).
 
 | Matches | First | Second | Third |

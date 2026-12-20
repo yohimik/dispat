@@ -132,11 +132,20 @@ check prints what is wrong. The command exits `1` with `the bonded market's depl
 (<names>): do not stake into it or post bonded jobs on it`. dispat runs the same check before a stake deposit, a juror
 bond rise, posting a bonded job and taking one, and refuses all of them on a deployment that fails it.
 
-A release build of dispat may carry dispat's own treasury wallet. Such a build prints one more line after the checks:
-`the deployment pays this build's treasury wallet`, or `an independent deployment: its commission goes to <address>`
-with the escrow's treasury. The line is information: an independent deployment is a legitimate one, and the line
-changes neither the exit status nor any refusal. A build without a treasury wallet, such as a local build or a fork's,
-prints no such line. `dispat --version --log-level debug` names the wallet a binary carries, or `none`:
+A release build of dispat may carry dispat's own treasury wallet. Every command that connects to a marketplace then
+reads the escrow's treasury once and, when it is another address, logs one warning per process and marketplace, with
+the fields `marketplace` and `chainId`:
+
+```text
+this marketplace pays its commission to <address>, not to this build's treasury <address>: it is not the marketplace this build was released for
+```
+
+The command goes on: an independent or private deployment is a legitimate one, and the warning changes neither the
+exit status nor any refusal. `verify-deployment` prints `the deployment pays this build's treasury wallet` after the
+checks when the treasuries match. A treasury that cannot be read is logged at debug level and not read again. A build
+without a treasury wallet, such as a local build or a fork's, reads nothing and warns nothing. The warning is not a
+security check: it tells a user of a released build that the commission goes elsewhere, and a rebuilt binary says
+whatever its builder set. `dispat --version --log-level debug` names the wallet a binary carries, or `none`:
 
 ```sh
 dispat --version --log-level debug
