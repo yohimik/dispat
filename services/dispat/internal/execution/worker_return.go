@@ -608,8 +608,8 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 }
 
 // submitResult submits a Result with no continuation until it is answered:
-// by the first node, by its receipt lookup, or by the signed ledger once the
-// transaction that accepts and decides it is there.
+// by the first node, by its receipt lookup, or by the signed ledger once its
+// acceptance and the decision of its attempt that names it are there.
 func (w *Worker) submitResult(ctx context.Context, task *claimedTask, channel *workerReturnChannel,
 	prepared ChoreographyResultProposal, payload io.ReadSeeker) (ChoreographyReceipt, error) {
 	query, err := FormatResultReceiptQuery(prepared)

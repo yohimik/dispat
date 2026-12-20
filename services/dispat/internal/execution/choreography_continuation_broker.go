@@ -19,8 +19,10 @@ import (
 // T2's last event. The Result's answer is held for at most
 // choreographyContinuationHold so it can carry the claim receipt.
 //
-// Every continuation that is not admitted is refused through PersistRefusal,
-// as any proposal: where it could still be admitted that writes a ledger
+// Every valid continuation that is not admitted is refused through
+// PersistRefusal, as any proposal (one the first node cannot validate as the
+// node's continuation of its Result binds nothing and is answered as
+// undecided): where it could still be admitted that writes a ledger
 // refusal event that binds it, durable before the answer, so no later T2
 // carries the claim. That is also what makes the answer crash-safe: a node
 // whose answer was lost submits the same Result and continuation again, and
@@ -35,7 +37,7 @@ const (
 	choreographyContinuationHold = returnEventWaitPreparationHold
 
 	choreographyBrokerContinuationOutsideItsResultError = "execution: a continuation proposal is decided only with the Result it accompanies"
-	choreographyContinuationNodeDiffersError            = "execution: a continuation names another node or the finished task itself"
+	choreographyContinuationNodeDiffersError            = "execution: a continuation is unmarked, names another node or names the finished task itself"
 	choreographyContinuationUnknownTaskErrorFormat      = "execution: a continuation names task %q, which the run does not have"
 
 	choreographyContinuationAttachedMessage  = "continuation registered with its Result"
@@ -539,8 +541,9 @@ func (b *FirstNodeBroker) settlementReadiedLocked(finished *indexedChoreographyT
 // share is accepted in either case: a node whose feed does not show yet
 // that the readied task's other predecessors ended names its share, which
 // is its own as for any ordinary pick and never an idle node's. That share
-// is chooseFrontierShare over the ready tasks the node may run, the tasks
-// already prepared (in T2 or before) first as a node's own pick takes them,
+// is chooseFrontierShare over the ready tasks the node may run, taken among
+// the executors less every node held up at the tip (hasShareRoomLocked), the
+// tasks already prepared (in T2 or before) first as a node's own pick takes them,
 // with no put-backs counted: the first node cannot know a node's local
 // put-backs, so its share may differ from the node's own pick, and the
 // continuation is then refused and the node proposes as usual.

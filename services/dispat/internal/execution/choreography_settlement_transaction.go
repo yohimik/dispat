@@ -192,9 +192,9 @@ func (g *GitChoreographyPersist) fallBackFromSettlementTransaction(ctx context.C
 		g.persistSingleTaskPackageSettlement(ctx, settlement, mutation)
 }
 
-// refuseChoreographyContinuation is the ordinary, unfenced refusal of a
-// continuation: the first node never admits it later, so the node proposes
-// again as it would after any refusal.
+// refuseChoreographyContinuation is the in-memory refusal of a continuation
+// the transaction does not carry; the broker makes it durable through
+// PersistRefusal before it answers, and never admits the proposal later.
 func refuseChoreographyContinuation(proposal *ChoreographyClaimProposal, reason string) ChoreographyReceipt {
 	if proposal == nil {
 		return ChoreographyReceipt{}

@@ -1387,8 +1387,9 @@ func (g *GitChoreographyPersist) PersistBlocked(ctx context.Context,
 	return oid, nil
 }
 
-// LookupReceipt walks only one exact task ref, never all task refs. This is
-// for ambiguous responses/restart reconciliation, not the normal poll path.
+// LookupReceipt walks only one exact task ref, never all task refs. Every
+// claim and continuation entry calls it first, so a resubmission after an
+// ambiguous response or a restart is answered from the ledger.
 func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q ChoreographyReceiptQuery) (receipt ChoreographyReceipt, isFound bool, err error) {
 	if !strings.HasPrefix(q.Branch, reservationBranchPrefix) ||
 		(q.Kind != choreographyClaimKind && q.Kind != choreographyResultKind && q.Kind != MessageAck) || q.ProposalDigest == choreographyGitAbsentState ||
