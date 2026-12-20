@@ -20,6 +20,8 @@ type sharePickupFixture struct {
 const (
 	sharePickupRoot     = "root"
 	sharePickupFarSince = 1 << 40
+	// sharePickupRaisedCapacity is node-a's capacity after a change.
+	sharePickupRaisedCapacity = 2
 )
 
 func newSharePickupFixture(t *testing.T) sharePickupFixture {
@@ -112,4 +114,27 @@ func TestFrontierShareChargesEachPickupUntilItIsDecided(t *testing.T) {
 		TaskOID: "retry-three", PriorTaskOID: "claim-three", PickupID: "pickup-three", ClaimOID: "claim-three",
 		ResultReceiptOID: "result-three", OutputOID: "output-three"})
 	f.requireCharged("retry", 0, 0)
+}
+
+// TestFrontierShareReadsTheCapacityOfAJoinOrAChange: a node's signed
+// capacity is what a later membership event says. node-a, raised to two
+// slots while it holds one, has room and counts; node-d, which joins with
+// one slot and holds nothing, counts; node-d, once it drains, does not.
+func TestFrontierShareReadsTheCapacityOfAJoinOrAChange(t *testing.T) {
+	f := newSharePickupFixture(t)
+	f.apply(ChoreographyEvent{Kind: ChoreographyClaimAccepted, Task: "build", Attempt: 1, Node: "node-a",
+		TaskOID: "claim-one", PriorTaskOID: "build-reservation", PickupID: "pickup-one", AssignmentOID: "assignment-one"})
+	taker := f.frontier.shareTakerSince(sharePickupFarSince)
+	require.False(t, taker("node-a", 1), "node-a holds its one slot")
+	member := func(kind ChoreographyEventKind, name string, capacity int) ChoreographyEvent {
+		return ChoreographyEvent{Kind: kind, Task: choreographyMembershipTaskID, Node: name, TaskOID: "member-" + name,
+			Member: &ChoreographyRuntimeNode{Name: name, Capacity: capacity}}
+	}
+	f.apply(member(ChoreographyMemberCapacityChanged, "node-a", sharePickupRaisedCapacity))
+	require.True(t, taker("node-a", 1), "node-a has a second slot")
+	require.False(t, taker("node-a", sharePickupRaisedCapacity), "but not room for a head of weight two")
+	f.apply(member(ChoreographyMemberJoined, "node-d", 1))
+	require.True(t, taker("node-d", 1), "node-d joined with a free slot")
+	f.apply(member(ChoreographyMemberDraining, "node-d", 1))
+	require.False(t, taker("node-d", 1), "node-d drains")
 }

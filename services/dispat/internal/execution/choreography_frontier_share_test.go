@@ -512,3 +512,59 @@ func TestFrontierContinuationShareCountsFromTheClaimBeforeTheFinishedTask(t *tes
 	require.NotEqual(t, "p02:build", everyone)
 	require.Equal(t, everyone, target(roster, recent...), "build-a's claim is newer than p09's: it counts")
 }
+
+// TestFrontierContinuationShareCountsFromTheFinishedTasksPreviousClaim:
+// build-b, of two slots, claimed p11 and p12, build-a then claimed p13, and
+// build-b ended p12, claimed and ended p14 and claimed p15. At this one feed
+// position, build-b's continuation after p15 counts from its claim of p14,
+// later than build-a's, so build-a, holding its one slot, is left out and
+// build-b names the head; its continuation after p11 counts from no claim,
+// so build-a counts and build-b names its share among both. The node's
+// latest previous claim, p14's for both, would not tell them apart.
+func TestFrontierContinuationShareCountsFromTheFinishedTasksPreviousClaim(t *testing.T) {
+	specs := []ChoreographyTaskSpec{}
+	var policies []ChoreographyPackagePolicy
+	for index := 1; index <= 16; index++ {
+		spec := shareSpec(fmt.Sprintf("p%02d:build", index), shareExecutors)
+		spec.Package = fmt.Sprintf("p%02d", index)
+		specs = append(specs, spec)
+		policies = append(policies, ChoreographyPackagePolicy{Package: spec.Package, Mode: KindRun,
+			OnError: packagePolicyContinueOnError})
+	}
+	steps := []ChoreographyEvent{
+		{Kind: ChoreographyClaimAccepted, Task: "p11:build", Node: "build-b"},
+		{Kind: ChoreographyClaimAccepted, Task: "p12:build", Node: "build-b"},
+		{Kind: ChoreographyClaimAccepted, Task: "p13:build", Node: "build-a"},
+		{Kind: ChoreographyTerminal, Task: "p12:build", Node: "build-b"},
+		{Kind: ChoreographyClaimAccepted, Task: "p14:build", Node: "build-b"},
+		{Kind: ChoreographyTerminal, Task: "p14:build", Node: "build-b"},
+		{Kind: ChoreographyClaimAccepted, Task: "p15:build", Node: "build-b"},
+	}
+	target := func(members []ChoreographyRuntimeNode, finished string) string {
+		frontier, err := NewChoreographyFrontier(ChoreographyFrontierOptions{Binding: testReturnBinding(),
+			Node: "build-b", Tasks: slices.Clone(specs), Members: members})
+		require.NoError(t, err)
+		outcomes, err := NewChoreographyPackageOutcomeEvaluator(policies)
+		require.NoError(t, err)
+		require.NoError(t, frontier.AttachOutcomePolicy(outcomes))
+		events := slices.Clone(steps)
+		for index := range events {
+			events[index].Sequence, events[index].Attempt = uint64(index+1), 1
+			events[index].TaskOID = fmt.Sprintf("event-%d", index+1)
+			if events[index].Kind == ChoreographyTerminal {
+				events[index].OutputOID, events[index].Succeeded, events[index].ResultReceiptOID = "result", true, "receipt"
+			}
+		}
+		require.NoError(t, frontier.ApplyEventPage(ChoreographyEventPage{
+			Cursor: ChoreographyEventCursor{OID: "ledger", Sequence: uint64(len(events))}, Events: events}))
+		frontier.graphRootOID, frontier.initialized, frontier.started = "root", true, true
+		name, _, found := frontier.ContinuationTarget(finished, func(string) bool { return true })
+		require.True(t, found)
+		return name
+	}
+	roster := []ChoreographyRuntimeNode{{Name: "build-a", Capacity: 1}, {Name: "build-b", Capacity: 2}}
+	require.Equal(t, "p01:build", target(roster, "p15:build"), "after p15: build-a is held up")
+	everyone := target(nil, "p11:build")
+	require.NotEqual(t, "p01:build", everyone)
+	require.Equal(t, everyone, target(roster, "p11:build"), "after p11: build-a counts")
+}
