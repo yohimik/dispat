@@ -146,6 +146,40 @@ func runSettlementTransactionCrash(t *testing.T, crash settlementTransactionCras
 		require.LessOrEqual(t, strings.Count(string(content), "settlement-start "+name+"\n"), 1, diagnostics...)
 	}
 	require.Equal(t, 1, strings.Count(string(content), "settlement-start core\n"), diagnostics...)
+	requireCrashRecoveredOnce(t, rig)
+}
+
+// requireCrashRecoveredOnce asserts what recovery after a crash at any point
+// of the two settlement transactions leaves on the closed run's ledger, task
+// by task: at most one acceptance of a Result, one terminal and one package
+// settlement, and at most one continuation claim naming a settlement. It
+// logs core's events, which differ by crash point.
+func requireCrashRecoveredOnce(t *testing.T, rig *executionRig) {
+	t.Helper()
+	counts := map[string]map[string]int{}
+	named := map[string]int{}
+	core := []string{}
+	for _, event := range executionLateJoinLedgerEvents(t, rig.mailbox) {
+		if counts[event.Task] == nil {
+			counts[event.Task] = map[string]int{}
+		}
+		counts[event.Task][event.Kind]++
+		if event.Kind == "claim-accepted" && event.SettlementLedgerOID != "" {
+			named[event.SettlementLedgerOID]++
+		}
+		if event.Task == "core:run" {
+			core = append(core, event.Kind)
+		}
+	}
+	for task, kinds := range counts {
+		for _, kind := range []string{"result-accepted", "terminal", "task-package-settled"} {
+			require.LessOrEqual(t, kinds[kind], 1, "%s %s", task, kind)
+		}
+	}
+	for settlement, claims := range named {
+		require.Equal(t, 1, claims, "claims naming %s", settlement)
+	}
+	t.Logf("core:run events after recovery: %v; continuation claims: %d", core, len(named))
 }
 
 // settlementTransactionCounts counts the settlements of `core` and the

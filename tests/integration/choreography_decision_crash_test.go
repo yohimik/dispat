@@ -112,6 +112,7 @@ func TestChoreographyCompiledSweepSettlesAHeldResultTransactionOnce(t *testing.T
 	_, err = os.Stat(filepath.Join(base, "active-run"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.Zero(t, peerGit.Matches())
+	requireCrashRecoveredOnce(t, rig)
 }
 
 func countLedgerKinds(kinds []string, kind string) int {
