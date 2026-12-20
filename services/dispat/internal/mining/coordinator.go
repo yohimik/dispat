@@ -558,6 +558,11 @@ func (r *round) escalate(ctx context.Context) error {
 		r.log.Warn().Err(err).Msg("bonded offer not announced; the miners' duty loops announce it")
 	}
 	for {
+		// A miner's duty may escalate first: once the job left the open state the jury has it, whoever sent it.
+		if status, _, err := r.chain.Settlement(ctx, r.job.JobID); err == nil && status != jobStatusOpen {
+			r.log.Warn().Str("status", status).Msg("a disagreeing bonded job is with the jury")
+			return failure
+		}
 		step, err := bonded.Advance(ctx, r.job.JobID)
 		if err == nil && step != "" {
 			r.log.Warn().Str("step", step).Msg("sent a disagreeing bonded job to the jury")

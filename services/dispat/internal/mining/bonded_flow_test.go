@@ -162,3 +162,17 @@ func TestBondsFollowTheJurorFee(t *testing.T) {
 	require.Equal(t, new(big.Int).Mul(big.NewInt(25), big.NewInt(1e18)), challengeBond(hundred), "five fees of 5 S")
 	require.Equal(t, new(big.Int).Mul(big.NewInt(55), big.NewInt(1e18)), appealBond(hundred), "eleven fees")
 }
+
+// A miner's duty can escalate a disagreement before the first node does: the first node then finds the job with
+// the jury and ends the task instead of waiting for a step of its own until the job expires.
+func TestAFirstNodeStopsEscalatingOnceAMinerSentTheJobToTheJury(t *testing.T) {
+	chain := &bondedChain{}
+	chain.status = jobStatusDisputed
+	r, _, _ := bondedRound(t, chain)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	err := r.escalate(ctx)
+	require.ErrorContains(t, err, disagreedBondedError)
+	require.NoError(t, ctx.Err(), "the escalation returns at once")
+	require.Zero(t, chain.advances, "nothing is left to send")
+}
