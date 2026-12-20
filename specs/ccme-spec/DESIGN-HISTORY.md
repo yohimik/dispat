@@ -2285,3 +2285,16 @@ of two one-slot nodes whose simultaneous choices see one claim behind that nodes
 task while the second long task starts at step 2 and the run ends at step 10. Its controls fail: a node that does not
 count itself, the share among every node (second long task at step 6, end at 12), and leaving out every node without
 room or counting from the last claim (nodes in turn meet three times). Vector 61 gains the held-up case.
+
+## 2026-12-21: A second review of the hand-off against the engine
+
+A node MAY settle a continuation as refused where the ledger shows that its claim can no longer be admitted. The text
+did not say where the ledger is read. A node's feed can return a page that ends inside a package settlement
+transaction, after the preparation of the continuation's task and before its claim; the preparation is then a
+dependency that follows the bound position and no claim is visible yet, so the rule would refuse a continuation that
+the next page shows claimed. That claim would have no runner: the first node's pickup deadline releases it and the
+attempt is lost, which with one attempt fails the task and its package. dispat derives the refusal only by looking
+the claim up at a ledger head, and a transaction is one push, so no head ends inside it; the text now restricts the
+rule to such a read, as it already restricted the release. In the pair model the rule, read at heads, refuses no
+continuation in the 12 states where the first node may still admit one, and read from the 8 prefixes that end just
+before a continuation's claim it refuses all 8.

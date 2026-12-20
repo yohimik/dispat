@@ -2938,6 +2938,32 @@ requireTrue["settlement from the ledger, pair model: settling a Result on its ac
           !settleNodeSettlesResult[ledger, #[[1]], #[[2]], settleSpec] &]]]] == 16 &&
       !settleLedgerResultExact[all[[2]], settleAcceptanceAlone] &&
       !settleLedgerReleaseSafe[all[[1]], settleReleaseAtFirst]]];
+(* A node MAY settle a continuation as refused where the ledger shows that
+   its claim can no longer be admitted (§28.3): no claim binds it and a
+   dependency event of its own follows its bound position. Read at a head,
+   which every state's ledger is, the rule never refuses one the first node
+   may still admit; read from a prefix that ends inside a package settlement
+   transaction, after its preparation and just before its claim, the same
+   rule refuses every continuation that claim admits, which is why the text
+   allows it only at a head. A node refused so proposes as usual while the
+   claim has no runner: the first node's pickup deadline releases it and
+   the attempt is lost. *)
+settleDerivedRefusal[ledger_, node_, doc_] := doc[[1]] === "c" &&
+  !AnyTrue[settleClaims[ledger], #[[3]] === node && #[[4]] === doc &] && settleStale[doc[[4]], doc[[2]], ledger, 0];
+settleClaimPrefixes[ledgers_] := Flatten[Table[Table[If[ledger[[a, 1]] === "claim" && Length[ledger[[a]]] >= 5 &&
+    ledger[[a, 5]] > 0, {{Take[ledger, a - 1], ledger[[a]]}}, {}], {a, Length[ledger]}], {ledger, ledgers}], 2];
+
+requireTrue["settlement from the ledger, pair model: a continuation settled as refused where the ledger read at a head shows that its claim can no longer be admitted is refused in none of the 12 states where the first node may still admit it",
+  Module[{},
+    settlePairModel[];
+    settleDerivedExplored = settleExplore[settleSpec, "tx", settleAllOutcomes];
+    Length[Select[settleDerivedExplored[[1]], settleUndecidedOf[#] =!= {} &]] == 12 &&
+      NoneTrue[settleDerivedExplored[[1]], Function[state, AnyTrue[settleUndecidedOf[state],
+        settleDerivedRefusal[state[[1]], #[[2]], #[[3]]] &]]]]];
+
+requireTrue["settlement from the ledger, pair model, negative control: read from the 8 prefixes that end inside a package settlement transaction just before a continuation's claim, the same rule refuses all 8 continuations that claim admits",
+  Module[{partial = settleClaimPrefixes[settleDerivedExplored[[2]]]},
+    Length[partial] == 8 && AllTrue[partial, settleDerivedRefusal[#[[1]], #[[2, 3]], #[[2, 4]]] &]]];
 (* The share rule with tasks no node claims (§28.3): the explored models
    above hold only tasks a node can claim, so the naming decision of T2 is
    enumerated on its own. A node of two ("n1", "n2") finishes a task whose

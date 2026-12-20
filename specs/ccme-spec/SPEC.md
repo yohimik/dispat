@@ -11143,8 +11143,9 @@ that names the package settlement transaction of its Result or by its refusal, n
 events. A node that gets no answer for its Result, as when the first node has stopped, MAY settle it by the signed
 ledger instead: the event that accepts the Result and the decision of its attempt that follows it and names that
 acceptance are the Result's receipt as the first node would have answered it; the node then settles its continuation
-by the claim or the refusal event that binds it, or MAY settle it as refused where the ledger shows that the claim
-binding it proposed can no longer be admitted, and otherwise treats it as not admitted once the ledger holds its
+by the claim or the refusal event that binds it, or MAY settle it as refused where the ledger, read at a head and
+never from a read that ends inside a package settlement transaction, shows that the claim its continuation proposed
+can no longer be admitted, and otherwise treats it as not admitted once the ledger holds its
 Result's whole package settlement transaction without such a claim or shows that none follows its Result's terminal,
 which is so where that terminal carries its package's outcome itself or its task has no package, or once the run is
 sealed. The node reads the claim at a ledger head at least as new as the one that showed it the package settlement or
