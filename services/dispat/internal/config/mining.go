@@ -96,18 +96,19 @@ func shardsFields(dst *public.Shards) fields {
 }
 func minerConfigFields(dst *public.MinerConfig) fields {
 	return fields{
-		"name":           str(&dst.Name),
-		"identitykeyenv": str(&dst.IdentityKeyEnv),
-		"signerenv":      str(&dst.SignerEnv),
-		"payoutwallet":   str(&dst.PayoutWallet),
-		"sonic":          obj(&dst.Sonic, sonicConfigFields),
-		"repositories":   obj(&dst.Repositories, minerRepositoriesFields),
-		"concurrency":    positiveMiningCount(&dst.Concurrency),
-		"maxtryduration": str(&dst.MaxTryDuration),
-		"resources":      obj(&dst.Resources, minerResourcesFields),
-		"isolation":      obj(&dst.Isolation, minerIsolationFields),
-		"economics":      obj(&dst.Economics, minerEconomicsFields),
-		"juror":          flag(&dst.Juror),
+		"name":             str(&dst.Name),
+		"identitykeyenv":   str(&dst.IdentityKeyEnv),
+		"signerenv":        str(&dst.SignerEnv),
+		"payoutwallet":     str(&dst.PayoutWallet),
+		"sonic":            obj(&dst.Sonic, sonicConfigFields),
+		"repositories":     obj(&dst.Repositories, minerRepositoriesFields),
+		"concurrency":      positiveMiningCount(&dst.Concurrency),
+		"maxtryduration":   str(&dst.MaxTryDuration),
+		"resources":        obj(&dst.Resources, minerResourcesFields),
+		"isolation":        obj(&dst.Isolation, minerIsolationFields),
+		"economics":        obj(&dst.Economics, minerEconomicsFields),
+		"juror":            flag(&dst.Juror),
+		"juryreexecutions": positiveMiningCount(&dst.JuryReexecutions),
 	}
 }
 func bondedConfigFields(dst *public.BondedConfig) fields {

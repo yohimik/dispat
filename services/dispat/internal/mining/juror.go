@@ -35,6 +35,8 @@ const (
 	invalidReexecutionWork = "bonded offer has no valid project, source, directory or platform"
 )
 
+var errMissingInputs = errors.New(missingInputsError)
+
 func rememberBonded(chain Chainx, job Work) error {
 	bonded, ok := chain.(bondedChainx)
 	if !ok {
@@ -162,11 +164,16 @@ type duty struct {
 	// revealed and claimed hold round + 1 once that round's vote was revealed or its tickets claimed.
 	revealed, claimed map[[32]byte]uint8
 	appealed          map[[32]byte]bool
+	// work runs this juror's re-executions beside the loop; decide is the re-execution it runs, verdict outside tests.
+	work   *reexecutions
+	decide func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error)
 }
 
 func newDuty(market *marketplace, limits minerCapacity, cfg *models.MinerConfig, log zerolog.Logger) *duty {
-	return &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{},
-		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}}
+	d := &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{},
+		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}, work: newReexecutions(cfg.JuryReexecutions)}
+	d.decide = d.verdict
+	return d
 }
 
 func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, log zerolog.Logger) error {
@@ -179,6 +186,7 @@ func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacit
 	}
 	defer chain.Close()
 	d := newDuty(chain.(*marketplace), limits, cfg, log)
+	defer d.work.stop()
 	if d.isJuror {
 		log.Info().Msg("serving jury duty for bonded jobs")
 	}
@@ -396,6 +404,7 @@ func (d *duty) serveJury(ctx context.Context) error {
 			continue
 		}
 		if done {
+			d.work.forget(id)
 			delete(d.cases, id)
 			delete(d.revealed, id)
 			delete(d.claimed, id)
@@ -466,6 +475,12 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 			d.claimed[id] = current.Round + 1
 			return !hasVote || vote.Round != current.Round, nil
 		}
+		if !d.fits(current, r, job, now) {
+			log.Info().Uint8("round", current.Round).Uint64("timeoutSeconds", job.TimeoutSeconds).Dur("backlog", d.work.backlog()).
+				Msg("no jury seat claimed: re-executing this job after the runs already queued would not finish before the commit deadline")
+			d.claimed[id] = current.Round + 1
+			return !hasVote || vote.Round != current.Round, nil
+		}
 		lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
 		seats := jurySize
 		if current.Round == 1 {
@@ -492,12 +507,8 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	if phase == sonic.CaseVoting && isSeated {
 		switch {
 		case now < r.CommitEnd && (!hasVote || vote.Round != current.Round):
-			first, err := client.JuryRound(ctx, id, 0)
-			if err != nil {
-				return false, err
-			}
-			digest, err := d.verdict(ctx, job, first, head, now+uint64(jurorCommitMargin/time.Second) > r.CommitEnd, log)
-			if err != nil {
+			digest, isReady, err := d.verdictFor(ctx, id, job, current.Round, r, head, now, log)
+			if err != nil || !isReady {
 				return false, err
 			}
 			if _, err := client.CommitVote(ctx, id, current.Round, digest); err != nil {
@@ -552,10 +563,54 @@ func (market *marketplace) isAppealBarred(ctx context.Context, id [32]byte, curr
 	return slices.ContainsFunc(seated, func(juror string) bool { return strings.EqualFold(juror, wallet) }), nil
 }
 
-// verdict re-executes the announced offer. When no announced offer hashes to the recipe, or the run keeps failing
-// until the commit window is about to close, the juror votes NO_INPUTS: it upholds a challenged digest and is
-// neutral in an escalation, so missing inputs cost the juror nothing.
-func (d *duty) verdict(ctx context.Context, job sonic.Job, r sonic.JuryRound, head uint64, isLate bool, log zerolog.Logger) ([32]byte, error) {
+// fits reports whether a seat's re-execution, queued after the runs already waiting, can finish before the round's
+// commit deadline: there is no honest vote for a run that ran out of time, so such a seat is not claimed.
+func (d *duty) fits(current sonic.Case, r sonic.JuryRound, job sonic.Job, now uint64) bool {
+	commitEnd := r.ClaimEnd + current.VotingSeconds
+	start := max(now, r.ClaimEnd) + uint64(d.work.backlog()/time.Second)
+	return start+job.TimeoutSeconds+uint64(jurorCommitMargin/time.Second) <= commitEnd
+}
+
+// verdictFor is the digest a seated juror commits, once its re-execution beside the loop finished. It reports
+// isReady false while the run is queued or running. A run that failed is started again with the announcements seen
+// by then; at the commit margin without a digest the juror votes NO_INPUTS, which upholds a challenged digest and
+// is neutral in an escalation.
+func (d *duty) verdictFor(ctx context.Context, id [32]byte, job sonic.Job, round uint8, r sonic.JuryRound, head, now uint64, log zerolog.Logger) (_ [32]byte, isReady bool, _ error) {
+	key := reexecutionKey{job: id, round: round}
+	exists, done, digest, err := d.work.result(key)
+	if done && err == nil {
+		return digest, true, nil
+	}
+	if now+uint64(jurorCommitMargin/time.Second) > r.CommitEnd {
+		d.work.forget(id)
+		if errors.Is(err, errMissingInputs) || !exists {
+			log.Warn().Msg("no announced offer hashes to the recipe, voting NO_INPUTS")
+			return sonic.NoInputs, true, nil
+		}
+		log.Error().Err(err).Msg("re-execution did not succeed before the commit deadline, voting NO_INPUTS")
+		return sonic.NoInputs, true, nil
+	}
+	if exists && !done {
+		return [32]byte{}, false, nil
+	}
+	if done {
+		log.Warn().Err(err).Msg("re-execution of a disputed bonded job failed, running it again")
+		d.work.forget(id)
+	}
+	first, err := d.market.client.JuryRound(ctx, id, 0)
+	if err != nil {
+		return [32]byte{}, false, err
+	}
+	deadline := time.Unix(int64(r.CommitEnd), 0).Add(-jurorCommitMargin)
+	d.work.start(ctx, key, deadline, time.Duration(job.TimeoutSeconds)*time.Second, func(ctx context.Context) ([32]byte, error) {
+		return d.decide(ctx, job, first, head, log)
+	})
+	return [32]byte{}, false, nil
+}
+
+// verdict re-executes the newest announced offer that hashes to the recipe and returns the digest an honest miner
+// commits; with no such offer it returns errMissingInputs.
+func (d *duty) verdict(ctx context.Context, job sonic.Job, r sonic.JuryRound, head uint64, log zerolog.Logger) ([32]byte, error) {
 	// Announcements come with the challenge or the escalation, a few blocks before the first seed block, or later.
 	from := max(r.DrawBlock, dutyLookbackBlocks) - dutyLookbackBlocks
 	locations, err := d.market.client.Announcements(ctx, common.HexToHash(job.ID), from, head)
@@ -569,19 +624,7 @@ func (d *duty) verdict(ctx context.Context, job sonic.Job, r sonic.JuryRound, he
 			continue
 		}
 		log.Info().Msg("re-executing a disputed bonded job")
-		digest, err := reexecute(ctx, work, d.limits, log)
-		if err == nil {
-			return digest, nil
-		}
-		if !isLate {
-			return [32]byte{}, err
-		}
-		log.Error().Err(err).Msg("re-execution failed until the commit deadline, voting NO_INPUTS")
-		return sonic.NoInputs, nil
+		return reexecute(ctx, work, d.limits, log)
 	}
-	if !isLate {
-		return [32]byte{}, errors.New(missingInputsError)
-	}
-	log.Warn().Msg("no announced offer hashes to the recipe, voting NO_INPUTS")
-	return sonic.NoInputs, nil
+	return [32]byte{}, errMissingInputs
 }

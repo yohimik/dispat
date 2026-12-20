@@ -166,6 +166,8 @@ type MinerConfig struct {
 	Economics      *MinerEconomics    `json:"economics,omitempty"`
 	// Juror opts the miner into jury duty for bonded jobs; it stakes and opts in on chain separately.
 	Juror bool `json:"juror,omitempty"`
+	// JuryReexecutions is how many juror re-executions run at once beside the duty loop; 1 by default.
+	JuryReexecutions int `json:"juryReexecutions,omitempty"`
 }
 
 type MinerRepositories struct {
