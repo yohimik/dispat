@@ -29,6 +29,10 @@ type PlanningConfigInvocation struct {
 	QuietParserSet  bool
 	Workers         []string
 	ImportedConfigs []string
+	// Network is --network: it selects the sonic entry the effective configuration holds, so the captured
+	// configuration is loaded with it too. It stays on this node: peers plan without the marketplace.
+	Network    string
+	NetworkSet bool
 }
 
 func (a *App) SetPlanningConfigInvocation(invocation PlanningConfigInvocation) {
@@ -227,6 +231,7 @@ func (i PlanningConfigInvocation) flagSet() (*pflag.FlagSet, error) {
 	flags.String(pinnedPlanningLogLevelFlagName, pinnedPlanningAbsentText, pinnedPlanningAbsentText)
 	flags.String(pinnedPlanningLogFormatFlagName, pinnedPlanningAbsentText, pinnedPlanningAbsentText)
 	flags.StringArray(config.WorkerFlag, nil, pinnedPlanningAbsentText)
+	flags.String(config.NetworkFlag, pinnedPlanningAbsentText, pinnedPlanningAbsentText)
 	if i.ConcurrencySet {
 		values := make([]string, len(i.Concurrency))
 		for index, value := range i.Concurrency {
@@ -242,6 +247,7 @@ func (i PlanningConfigInvocation) flagSet() (*pflag.FlagSet, error) {
 	}{
 		{i.LogLevelSet, pinnedPlanningLogLevelFlagName, i.LogLevel},
 		{i.LogFormatSet, pinnedPlanningLogFormatFlagName, i.LogFormat},
+		{i.NetworkSet, config.NetworkFlag, i.Network},
 	} {
 		if entry.enabled {
 			if err := flags.Set(entry.name, entry.value); err != nil {

@@ -38,6 +38,8 @@ type options struct {
 
 	// miner and marketplace: the reward a juror pool or a juror position is measured for
 	sonicReward *string
+	// miner, marketplace, release and run: the entry of a named sonic block this invocation uses
+	sonicNetwork *string
 
 	// preview
 	pvChangelog, pvGithub *bool
@@ -158,6 +160,7 @@ func declareFlags(fs *pflag.FlagSet) *options {
 
 func (o *options) declareSonicFlags(fs *pflag.FlagSet) {
 	o.sonicReward = fs.String("reward", "", "miner and marketplace pool, miner juror status: the gross reward the juror pool or the tickets are measured for, for example '10 S'")
+	o.sonicNetwork = fs.String(config.NetworkFlag, "", "miner, marketplace, release and run: use this entry of the sonic block's networks instead of its configured network, for example testnet")
 }
 
 func (o *options) declareSemverFlags(fs *pflag.FlagSet) {

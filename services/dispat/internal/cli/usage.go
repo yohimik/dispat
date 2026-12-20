@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
 
@@ -130,7 +131,7 @@ just created. A name alone reaches the repository being released, and
 configured link is.
 
 This is what a bare "dispat" does.`,
-		flags: append([]string{releaseStrictFlagName, requireReleaseFlagName, linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName}, selectionFlags...),
+		flags: append([]string{releaseStrictFlagName, requireReleaseFlagName, linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName, config.NetworkFlag}, selectionFlags...),
 	},
 	{
 		name:  cmdStatus,
@@ -180,7 +181,7 @@ carried back and merged into this checkout once every task has answered.
 A link with no endpoint reaches the repository being released.
 
 "dispat <script>" is a shorthand when <script> is not a command name.`,
-		flags: append(append([]string{"runtime"}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName),
+		flags: append(append([]string{"runtime"}, windowFlags...), linkedWorkerFlagName, distributionModeFlagName, returnEndpointFlagName, returnListenFlagName, config.NetworkFlag),
 	},
 	{
 		name:  cmdInit,
@@ -418,8 +419,9 @@ Links are proposed without changes unless --write or --interactive is used.`,
 			"verify-deployment compares the runtime code of the marketplace, stake vault, jury, escrow, reputation and settlement library with this build, their immutables and wiring with each other, the vault's jury pin and the treasury, names each check and exits 1 on a mismatch (staking is refused on such a deployment); " +
 			"pool [jobId] [--reward <amount>] measures the juror pool; case <action> <jobId> runs one step of a bonded job or its case: status, challenge [digest], escalate, finalize, expire, draw, " +
 			"claim-seat, seat, vote [digest|no-inputs], rule, appeal, close, resolve, or next for whichever permissionless step is due. " +
-			"vote commits a digest while commits are open and reveals the journaled vote after. Every step is refused with its reason before anything is signed.",
-		flags: []string{"reward"},
+			"vote commits a digest while commits are open and reveals the journaled vote after. Every step is refused with its reason before anything is signed.\n\n" +
+			"--network <name> uses that entry of miner.sonic.networks instead of miner.sonic.network, for example to serve a testnet.",
+		flags: []string{"reward", config.NetworkFlag},
 	},
 	{name: cmdMarketplace, args: "jobs | estimate | balance | fund | refund | withdraw | stake | pool | case | duty | verify-deployment", short: "inspect Sonic jobs, quote rewards or manage escrow",
 		long: "Use jobs [jobId], estimate [amount [matches]], balance [wallet], fund <jobId> <amount>, refund <jobId> or withdraw [recipient]. Refund credits the original sponsor after cancellation or expiry, or at once when a bonded job was silenced; withdraw transfers the project signer's credit. The estimate defaults to the configured required matches, or one. Quote amounts with their unit, for example '10 S'.\n\n" +
@@ -427,8 +429,9 @@ Links are proposed without changes unless --write or --interactive is used.`,
 			"pool [jobId] [--reward <amount>] measures the juror pool for the configured or given reward, or for a job, and exits 1 when it refuses it; " +
 			"case <action> <jobId> runs one step of a bonded job or its case with the project signer: status, challenge [digest], escalate, finalize, expire, draw, seat, rule, appeal, close, resolve or next; " +
 			"verify-deployment checks the bonded market's deployment as the miner command does and exits 1 on a mismatch; bonded jobs are not posted on a deployment that fails it; " +
-			"duty keeps every job this signer opened moving until it is final (draws, rules, resolves, finalizes, refunds, and appeals a ruling that upholds a digest it challenged, by a run or by hand) and runs until stopped.",
-		flags: []string{"reward"}},
+			"duty keeps every job this signer opened moving until it is final (draws, rules, resolves, finalizes, refunds, and appeals a ruling that upholds a digest it challenged, by a run or by hand) and runs until stopped.\n\n" +
+			"--network <name> uses that entry of execution.decentralized.sonic.networks instead of its network, for example to fund a testnet job.",
+		flags: []string{"reward", config.NetworkFlag}},
 	{
 		name:  cmdChoreographer,
 		short: "serve the tasks an orchestrator addressed to this node",

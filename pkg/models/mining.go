@@ -52,12 +52,44 @@ func ParseTaskDuration(value string) (time.Duration, error) {
 	return duration, nil
 }
 
+// SonicConfig is one Sonic network, written flat, or a set of named networks, written as Networks with Network
+// naming the entry used by default. The loader replaces the named form with the selected entry, so the rest of
+// dispat only ever reads the flat fields.
 type SonicConfig struct {
 	ChainID     uint64 `json:"chainId,omitempty"`
 	RPCEnv      string `json:"rpcEnv,omitempty"`
 	SignerEnv   string `json:"signerEnv,omitempty"`
 	Marketplace string `json:"marketplace,omitempty"`
+	// Network names the entry of Networks a command uses unless its --network flag selects another.
+	Network string `json:"network,omitempty"`
+	// Networks are the named networks, each stating every flat field. The names are local labels: they never
+	// enter what is signed or sent.
+	Networks map[string]SonicConfig `json:"networks,omitempty"`
 }
+
+// IsNamed reports the named form: a network name or a networks map instead of the flat fields.
+func (c SonicConfig) IsNamed() bool { return c.Network != "" || len(c.Networks) > 0 }
+
+// IsFlatFormWritten reports whether any field of the flat form is written.
+func (c SonicConfig) IsFlatFormWritten() bool {
+	return c.ChainID != 0 || c.RPCEnv != "" || c.SignerEnv != "" || c.Marketplace != ""
+}
+
+// SonicNetworkSelection is the network one sonic block resolved to for one invocation.
+type SonicNetworkSelection struct {
+	// Block is where the block is written: execution.decentralized.sonic or miner.sonic.
+	Block string
+	// Name is the selected entry of a named block; empty for the flat form.
+	Name string
+	// ConfiguredName is the block's own network, which the --network flag replaced when IsOverridden.
+	ConfiguredName string
+	IsOverridden   bool
+	ChainID        uint64
+	Marketplace    string
+}
+
+// IsNamed reports a block written in the named form.
+func (s SonicNetworkSelection) IsNamed() bool { return s.Name != "" }
 
 type RewardConfig struct {
 	PerTask           string `json:"perTask,omitempty"`

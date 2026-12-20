@@ -10,7 +10,17 @@ import (
 	public "github.com/yohimik/dispat/pkg/models"
 )
 
+// sonicConfigFields reads a sonic block: the flat fields of one network, or the named networks and the name of
+// the default one. Validation refuses a block that writes both forms.
 func sonicConfigFields(dst *public.SonicConfig) fields {
+	table := sonicNetworkFields(dst)
+	table["network"] = str(&dst.Network)
+	table["networks"] = objMap(&dst.Networks, sonicNetworkFields)
+	return table
+}
+
+// sonicNetworkFields reads one network: the flat block or one entry of networks, which cannot nest further.
+func sonicNetworkFields(dst *public.SonicConfig) fields {
 	return fields{
 		"chainid":     chainID(&dst.ChainID),
 		"rpcenv":      str(&dst.RPCEnv),

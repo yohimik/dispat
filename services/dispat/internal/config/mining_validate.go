@@ -118,15 +118,39 @@ func validateSonicConfig(c *public.SonicConfig, signer, gas string, active bool)
 	if c == nil {
 		return nil
 	}
+	if err := validateSonicNetworks(c, signer, active); err != nil {
+		return err
+	}
+	return validateSonicGasBudget(gas, active)
+}
+
+// validateSonicNetworks validates the flat block, or every entry of the named form exactly as a flat block.
+func validateSonicNetworks(c *public.SonicConfig, signer string, active bool) error {
+	if !c.IsNamed() {
+		return validateSonicNetwork(*c, signer, active)
+	}
+	if err := validateSonicForm(c, signer); err != nil {
+		return err
+	}
+	for _, name := range sortedKeys(c.Networks) {
+		if err := validateSonicNetwork(c.Networks[name], "", active); err != nil {
+			return fmt.Errorf(invalidSonicNetworkErrorFormat, name, err)
+		}
+	}
+	return nil
+}
+
+func validateSonicNetwork(c public.SonicConfig, signer string, active bool) error {
 	if signer == "" {
 		signer = c.SignerEnv
 	}
 	if c.ChainID == 0 || !envname.IsValid(c.RPCEnv) || (active || signer != "") && !envname.IsValid(signer) || c.SignerEnv != "" && !envname.IsValid(c.SignerEnv) {
 		return errors.New(invalidSonicChainError)
 	}
-	if err := validateMiningAddress("sonic.marketplace", c.Marketplace); err != nil {
-		return err
-	}
+	return validateMiningAddress("sonic.marketplace", c.Marketplace)
+}
+
+func validateSonicGasBudget(gas string, active bool) error {
 	if !active && gas == "" {
 		return nil
 	}

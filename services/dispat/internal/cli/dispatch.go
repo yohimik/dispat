@@ -1033,6 +1033,11 @@ func (r *runner) runConfigured() int {
 		if code, refused := r.refuseWorkerAuthority(log); refused {
 			return code
 		}
+		if err := checkSonicNetwork(cfg, r.inv.cmd, r.sonicNetworkRequest()); err != nil {
+			log.Error().Err(err).Msg("marketplace command failed")
+			return 1
+		}
+		logSonicNetwork(log, cfg, r.inv.cmd)
 		ctx, stop := signalCtx()
 		defer stop()
 		if r.inv.cmd == cmdMiner && len(r.inv.args) == 1 {
@@ -1057,6 +1062,10 @@ func (r *runner) runConfigured() int {
 	cfg, err := config.LoadResolvedControl(found, r.fs, len(*r.o.configs) > 0)
 	if err != nil {
 		logConfigError(r.boot, err).Msg("invalid configuration")
+		return 1
+	}
+	if err := r.checkRunSonicNetwork(cfg); err != nil {
+		r.boot.Error().Err(err).Msg("invalid configuration")
 		return 1
 	}
 	// Who this process is, now that the file has said so, and on everything
@@ -1108,6 +1117,9 @@ func (r *runner) runConfigured() int {
 	log := sender.Attach(newLogger(cfg.LogLevel, cfg.LogFormat, r.stdout))
 	command := configuredCommand{config: cfg, root: resolvedRoot, path: cfgPath, log: log}
 	r.logConfiguration(command)
+	if isMarketplaceUsedBy(cfg, r.inv.cmd) {
+		logSonicNetwork(log, cfg, r.inv.cmd)
+	}
 	migrationLog := log
 	if r.inv.cmd == cmdExec {
 		migrationLog = sender.Attach(newLogger(cfg.LogLevel, cfg.LogFormat, r.stderr))
@@ -1146,12 +1158,30 @@ func (r *runner) runConfigured() int {
 // the default log settings and whatever --log-level and --log-format say.
 // isOfflineEstimate reports a `dispat marketplace estimate`, which quotes a
 // reward split from its arguments alone and so needs no project.
+// sonicNetworkRequest is this invocation's --network.
+func (r *runner) sonicNetworkRequest() sonicNetworkRequest {
+	return sonicNetworkRequest{name: *r.o.sonicNetwork, isRequested: r.fs.Changed(config.NetworkFlag)}
+}
+
+// checkRunSonicNetwork refuses a release's or a run's --network that no named network answers. Other commands
+// that load this configuration do not take the flag.
+func (r *runner) checkRunSonicNetwork(cfg *config.File) error {
+	if r.inv.cmd != cmdRelease && r.inv.cmd != cmdRun {
+		return nil
+	}
+	return checkSonicNetwork(cfg, r.inv.cmd, r.sonicNetworkRequest())
+}
+
 func (r *runner) isOfflineEstimate() bool {
 	return r.inv.cmd == cmdMarketplace && len(r.inv.args) > sonicActionIndex && r.inv.args[sonicActionIndex] == sonicEstimateCommand
 }
 
 func (r *runner) estimateWithoutConfig() int {
 	log := newLogger(orDefault(*r.o.logLevel, "info"), orDefault(*r.o.logFormat, "pretty"), r.stdout)
+	if err := checkSonicNetwork(nil, r.inv.cmd, r.sonicNetworkRequest()); err != nil {
+		log.Error().Err(err).Msg("marketplace command failed")
+		return 1
+	}
 	if err := runSonic(context.Background(), r.inv.args, nil, log); err != nil {
 		log.Error().Err(err).Msg("marketplace command failed")
 		return 1
@@ -1253,6 +1283,7 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 			QuietParser: *o.quietParser, QuietParserSet: r.fs.Changed(planningQuietParserFlagName),
 			Workers:         append([]string(nil), (*o.choreographers)...),
 			ImportedConfigs: append([]string(nil), (*o.configs)...),
+			Network:         *o.sonicNetwork, NetworkSet: r.fs.Changed(config.NetworkFlag),
 		})
 	}
 	if r.inv.cmd == cmdCommit && r.gitAuthoring {

@@ -288,6 +288,8 @@ type File struct {
 	// resolves to. (Its type is deliberately not ParserConfig: that struct is
 	// the file's raw shape, this is the parser's.)
 	ResolvedParser ccme.Config `json:"-"`
+	// SonicNetworks says, for each sonic block the file writes, which network the loader resolved it to.
+	SonicNetworks []SonicNetworkSelection `json:"-"`
 }
 
 // ParserConfig is the top-level `parser` object: the commit-message parser

@@ -541,6 +541,9 @@ func load(found ResolvedFile, flags *pflag.FlagSet, cliImports bool) (*File, err
 	if err := validate(&cfg, cliImports); err != nil {
 		return nil, fmt.Errorf("config: %w", err)
 	}
+	if err := selectSonicNetworks(&cfg, flags); err != nil {
+		return nil, fmt.Errorf("config: %w", err)
+	}
 	return &cfg, nil
 }
 
