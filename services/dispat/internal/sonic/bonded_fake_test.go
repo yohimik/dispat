@@ -129,6 +129,8 @@ func TestAChallengeSeatsAJuryThatConvictsAndRepaysTheChallenger(t *testing.T) {
 	require.Equal(t, new(big.Int).Mul(current.Fee, big.NewInt(10)).String(), status.CreditWei.String(), "a challenger outside the sponsors gets twice its bond on a conviction")
 	turnout, err := juror.Turnout(ctx)
 	require.NoError(t, err)
-	require.Equal(t, []RoundTurnout{{JobID: id, Round: 0, Seats: 5, Voted: 5}}, turnout)
+	round, err := juror.JuryRound(ctx, id, 0)
+	require.NoError(t, err)
+	require.Equal(t, []RoundTurnout{{JobID: id, Round: 0, Seats: 5, Voted: 5, RevealEnd: round.RevealEnd}}, turnout, "the round's reveal deadline tells when its turnout is final")
 	require.Zero(t, node.Stake(miners[0]).Locked.ToInt().Sign(), "the convicted quorum's locks are gone")
 }

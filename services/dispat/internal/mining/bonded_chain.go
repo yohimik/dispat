@@ -398,9 +398,7 @@ func (market *marketplace) pool(ctx context.Context, gross *big.Int, created uin
 	if err != nil {
 		return PoolReport{}, err
 	}
-	for _, round := range turnout {
-		report.Seats, report.Voted = report.Seats+round.Seats, report.Voted+round.Voted
-	}
+	report.Seats, report.Voted = finalTurnout(turnout, unixNow())
 	return report, nil
 }
 
@@ -413,6 +411,19 @@ func (market *marketplace) capacity(ctx context.Context, gross *big.Int, block u
 	}
 	fee := new(big.Int).Div(challengeBond(gross), big.NewInt(jurySize))
 	return market.client.PoolCapacity(ctx, sonic.CapacityRequest{Client: client, FeeWei: fee, CreatedBlock: block})
+}
+
+// finalTurnout sums the seats and the revealed seats of the rounds whose reveal window has ended. A round whose
+// jurors may still reveal has no final turnout: counting it would read every jury mid-vote as absent and refuse
+// every bonded job while any case is open.
+func finalTurnout(rounds []sonic.RoundTurnout, now uint64) (seats, voted int) {
+	for _, round := range rounds {
+		if now < round.RevealEnd {
+			continue
+		}
+		seats, voted = seats+round.Seats, voted+round.Voted
+	}
+	return seats, voted
 }
 
 func minimum(values ...*big.Int) *big.Int {

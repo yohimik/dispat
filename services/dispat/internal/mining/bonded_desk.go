@@ -324,9 +324,7 @@ func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 	if err != nil {
 		return JurorReport{}, err
 	}
-	for _, round := range turnout {
-		report.Seats, report.Voted = report.Seats+round.Seats, report.Voted+round.Voted
-	}
+	report.Seats, report.Voted = finalTurnout(turnout, unixNow())
 	return report, nil
 }
 

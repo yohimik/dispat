@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,9 @@ func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork
 	script, err := os.ReadFile(repo.Path("bin/docker"))
 	require.NoError(t, err)
 	reported := strings.Replace(string(script), `printf 'from verified miner'`, `printf '%s' "${REPORT_TEXT:-`+bondedE2EReport+`}"`, 1)
+	// A node whose SLOW_FLAG file exists runs each task for 40 s, as a juror re-executing a long job.
+	reported = strings.Replace(reported, `   echo "container ran"; exit`, `   if [ -n "${SLOW_FLAG:-}" ] && [ -e "$SLOW_FLAG" ]; then sleep 40; fi
+   echo "container ran"; exit`, 1)
 	require.NoError(t, os.WriteFile(repo.Path("bin/docker"), []byte(reported), 0o755))
 	n := &bondedNetwork{t: t, chain: harness.StartFakeSonic(t), bin: harness.BuildVariant(t, harness.BondedPacedLDFlag)}
 	n.source, n.results = repo.AddBareRemote(), t.TempDir()
@@ -935,4 +939,37 @@ func TestBondedMinerRestartedWithAnOpenJobStillCountsItsAppealReserve(t *testing
 	refusal := "keeps an appeal bond per open bonded job in its wallet, 2.2 S for 2 jobs with this one"
 	n.eventually("the restarted miner counts the held job's reserve", func() bool { return strings.Contains(n.logs(first), refusal) }, first)
 	require.NotContains(t, n.logs(first), "miner started task", "the restarted miner takes no job it cannot appeal")
+}
+
+func TestBondedJurorSeedsAndClaimsASecondCaseWhileItsFirstReexecutionRuns(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	n.project.env = append(n.project.env, bondedE2EBadReport)
+	slow := filepath.Join(t.TempDir(), "slow")
+	require.NoError(t, os.WriteFile(slow, nil, 0o600))
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	juror := n.addJuror("juror-a", "SLOW_FLAG="+slow)
+	n.chain.Call(nil, "fake_rewind", bondedE2EBondAgeSeconds)
+	daemons := []*bondedNode{first, second, juror}
+	job := n.disputedRun(daemons...)
+	n.eventually("the first round seeds", n.mining(func() bool { return n.caseOf(job).Phase > bondedPhaseSeeding }), daemons...)
+	n.eventually("the juror claims its first seats", n.methodCount("jury.claimSeat", bondedFirstSeats), daemons...)
+	n.chain.Call(nil, "fake_rewind", bondedClaimSeconds)
+	n.eventually("the jury is seated and the juror starts its 40 s re-execution", func() bool {
+		return n.caseOf(job).Phase == bondedPhaseVoting && strings.Contains(n.output(juror), "re-executing a disputed bonded job")
+	}, daemons...)
+	started := time.Now()
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the second run is challenged", func() bool {
+		ids := n.jobIDs()
+		return len(ids) == 2 && n.status(ids[0]) == bondedStatusDisputed && n.status(ids[1]) == bondedStatusDisputed
+	}, daemons...)
+	n.eventually("the busy juror seeds and claims the second case", n.mining(n.methodCount("jury.claimSeat", bondedFirstSeats+1)), daemons...)
+	require.Less(t, time.Since(started), 40*time.Second, "within the first case's re-execution")
+	require.Zero(t, n.count("jury.commitVote"), "the first case's vote waits for its run")
+}
+
+// output is what the node's running process printed so far.
+func (n *bondedNetwork) output(node *bondedNode) string {
+	stdout, stderr := node.proc.CapturedOutput()
+	return stdout + stderr
 }

@@ -850,11 +850,13 @@ const (
 	participationRounds = 64
 )
 
-// RoundTurnout is one seated jury round: its seats and how many of them revealed a vote.
+// RoundTurnout is one seated jury round: its seats and how many of them revealed a vote. Before RevealEnd the
+// round's jurors may still reveal, so its count is not final.
 type RoundTurnout struct {
 	JobID        [32]byte
 	Round        uint8
 	Seats, Voted int
+	RevealEnd    uint64
 }
 
 type turnoutCursor struct {
@@ -933,6 +935,16 @@ func (c *Client) Turnout(ctx context.Context) ([]RoundTurnout, error) {
 			delete(cursor.Seated, common.Hash(old.JobID).Hex()+recordSeparator+strconv.Itoa(int(old.Round)))
 		}
 		cursor.Rounds = cursor.Rounds[len(cursor.Rounds)-participationRounds:]
+	}
+	for i := range cursor.Rounds {
+		if cursor.Rounds[i].RevealEnd != 0 {
+			continue
+		}
+		r, err := c.JuryRound(ctx, cursor.Rounds[i].JobID, cursor.Rounds[i].Round)
+		if err != nil {
+			return nil, err
+		}
+		cursor.Rounds[i].RevealEnd = r.RevealEnd
 	}
 	cursor.Next = head + 1
 	return cursor.Rounds, writeRecord(path, cursor)

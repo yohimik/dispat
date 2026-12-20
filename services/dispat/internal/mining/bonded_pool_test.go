@@ -10,6 +10,7 @@ import (
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
 
@@ -57,4 +58,18 @@ func TestThePoolCheckReadsTheFrozenPoolAndRefusesPositionedBond(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(1), report.Largest)
 	require.True(t, report.IsTurnedOut())
+}
+
+// TestAJuryMidVoteDoesNotCountAsAbsent pins a bug the G1 end-to-end test found: a seated round whose reveal window
+// was still open counted as zero of five seats voting, so while any jury voted every bonded job was refused for
+// turnout. Only rounds past their reveal deadline count.
+func TestAJuryMidVoteDoesNotCountAsAbsent(t *testing.T) {
+	const now = 1000
+	rounds := []sonic.RoundTurnout{{Round: 0, Seats: 5, Voted: 5, RevealEnd: now - 1}, {Round: 0, Seats: 5, Voted: 0, RevealEnd: now + 1}}
+	seats, voted := finalTurnout(rounds, now)
+	require.Equal(t, 5, seats)
+	require.Equal(t, 5, voted)
+	require.True(t, PoolReport{Seats: seats, Voted: voted}.IsTurnedOut())
+	seats, voted = finalTurnout(rounds, now+1)
+	require.False(t, PoolReport{Seats: seats, Voted: voted}.IsTurnedOut(), "past its deadline the absent jury counts")
 }
