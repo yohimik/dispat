@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -29,9 +30,10 @@ const (
 	BondedPacedLDFlag = "-X github.com/yohimik/dispat/services/dispat/internal/mining.dutyPaceOverride=200ms"
 	// PinnedGracedLDFlag adds to BondedPacedLDFlag a first node that waits 4 s, not minutes, past a miner's deadline
 	// for its claim and after a payout for the deliveries.
-	PinnedGracedLDFlag  = BondedPacedLDFlag + " -X github.com/yohimik/dispat/services/dispat/internal/mining.graceOverride=4s"
-	fakeSonicStartLimit = 30 * time.Second
-	fakeSonicCallLimit  = 10 * time.Second
+	PinnedGracedLDFlag   = BondedPacedLDFlag + " -X github.com/yohimik/dispat/services/dispat/internal/mining.graceOverride=4s"
+	fakeSonicChainIDFlag = "-chain-id"
+	fakeSonicStartLimit  = 30 * time.Second
+	fakeSonicCallLimit   = 10 * time.Second
 )
 
 var fakeSonicBuild struct {
@@ -89,6 +91,17 @@ type FakeSonic struct {
 // StartFakeSonic builds the node once and starts one for the test; it stops when the test ends.
 func StartFakeSonic(t testing.TB) *FakeSonic {
 	t.Helper()
+	return startFakeSonic(t)
+}
+
+// StartFakeSonicOnChain is StartFakeSonic for a node that reports another chain id: a second network.
+func StartFakeSonicOnChain(t testing.TB, chainID uint64) *FakeSonic {
+	t.Helper()
+	return startFakeSonic(t, fakeSonicChainIDFlag, strconv.FormatUint(chainID, 10))
+}
+
+func startFakeSonic(t testing.TB, args ...string) *FakeSonic {
+	t.Helper()
 	Build(t)
 	fakeSonicBuild.once.Do(func() {
 		root, err := monorepoRoot()
@@ -106,7 +119,7 @@ func StartFakeSonic(t testing.TB) *FakeSonic {
 	if fakeSonicBuild.err != "" {
 		t.Fatalf("building the fake Sonic node: %s", fakeSonicBuild.err)
 	}
-	cmd := exec.Command(fakeSonicBuild.path)
+	cmd := exec.Command(fakeSonicBuild.path, args...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

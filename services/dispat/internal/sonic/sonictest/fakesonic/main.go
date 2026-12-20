@@ -6,6 +6,7 @@ package main
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -16,7 +17,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
 )
 
-const readHeaderTimeout = 5 * time.Second
+const (
+	readHeaderTimeout = 5 * time.Second
+	chainIDFlag       = "chain-id"
+	chainIDUsage      = "the chain id the node reports, for a second network beside the first"
+)
 
 func main() {
 	if err := serve(); err != nil {
@@ -26,7 +31,9 @@ func main() {
 }
 
 func serve() error {
-	handler, err := sonictest.New().Handler()
+	chainID := flag.Uint64(chainIDFlag, sonictest.ChainID, chainIDUsage)
+	flag.Parse()
+	handler, err := sonictest.NewOnChain(*chainID).Handler()
 	if err != nil {
 		return err
 	}

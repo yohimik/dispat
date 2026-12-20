@@ -300,7 +300,7 @@ func (n *Node) Join(id common.Hash, miner common.Address, digest common.Hash) er
 	if err := n.act(job.Client, MarketAddress, "confirm", [32]byte(id), miner); err != nil {
 		return err
 	}
-	return n.act(miner, MarketAddress, "commitResult", [32]byte(id), [32]byte(computeCommitment(id, miner, digest, digest)))
+	return n.act(miner, MarketAddress, "commitResult", [32]byte(id), [32]byte(n.computeCommitment(id, miner, digest, digest)))
 }
 
 // Reveal has a miner disclose the digest it committed with Join.

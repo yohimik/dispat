@@ -36,6 +36,8 @@ type pinnedNetworkOptions struct {
 	// miners are the names the project pins in minerKeys.
 	miners []string
 	binary string
+	// sonic is the project's sonic block; one network on the fake chain unless set.
+	sonic string
 }
 
 // pinnedNetwork is a bonded network whose project pays only miners it pins by key, privately: no stake, no jury.
@@ -44,6 +46,8 @@ type pinnedNetwork struct {
 	identities map[string]pinnedIdentity
 	// config is the project's first configuration.
 	config string
+	// minerSonic is the sonic block of the miners added from now on; one network on the fake chain unless set.
+	minerSonic string
 }
 
 func newPinnedNetwork(t *testing.T, options pinnedNetworkOptions) *pinnedNetwork {
@@ -99,6 +103,9 @@ func (n *pinnedNetwork) writePinnedProject(options pinnedNetworkOptions, keys ma
 	if options.task == "" {
 		options.task = "2m"
 	}
+	if options.sonic == "" {
+		options.sonic = pinnedSonicBlock("PROJECT_SIGNER")
+	}
 	var pinned []string
 	for name, key := range keys {
 		pinned = append(pinned, fmt.Sprintf("%q:%q", name, key))
@@ -109,14 +116,19 @@ func (n *pinnedNetwork) writePinnedProject(options pinnedNetworkOptions, keys ma
  "minerKeys":{%s},
  "verification":{"requiredMatches":%d,"maximumMiners":%d},
  "artifactsRepository":"%s","artifactsVisibility":"private",
- "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"PROJECT_SIGNER","marketplace":"%s"},
+ "sonic":%s,
  "rewards":{"perTask":"%s","maximumPerRun":"%s","maximumGasPerRun":"1 S"}}},
  "runtime":{"type":"docker","image":"alpine@sha256:%s"},
  "scripts":{"report":"write-report","verify":"echo work"},
  "runOutputs":{"Report":["coverage"]},
  "mining":{"scripts":{"report":{"placement":"miner"},"verify":{"placement":"miner","shards":{"count":%d}}}},
  "spaces":{"libs":{"path":"packages"}}}`, options.task, options.minReputation, strings.Join(pinned, ","), options.matches, options.maximum,
-		bondedE2EArtifactsURL, bondedChainID, bondedMarketAddress, options.reward, options.budget, strings.Repeat("a", 64), pinnedShards))
+		bondedE2EArtifactsURL, options.sonic, options.reward, options.budget, strings.Repeat("a", 64), pinnedShards))
+}
+
+// pinnedSonicBlock is one network on the fake chain, signed by the key in signerEnv.
+func pinnedSonicBlock(signerEnv string) string {
+	return fmt.Sprintf(`{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"%s","marketplace":"%s"}`, bondedChainID, signerEnv, bondedMarketAddress)
 }
 
 // addPinned starts nothing: it gives a pinned miner its own repository and wallet, serving only this project.
@@ -131,12 +143,16 @@ func (n *pinnedNetwork) addUnpinned(name, seed string, extra ...string) *bondedN
 	repo := harness.New(n.t)
 	repo.WorkFrom()
 	node := n.node(repo, "MINER_SIGNER", append([]string{"MINER_SEED=" + seed}, extra...)...)
+	sonic := n.minerSonic
+	if sonic == "" {
+		sonic = pinnedSonicBlock("MINER_SIGNER")
+	}
 	repo.WriteConfig(fmt.Sprintf(`{"logFormat":"json","miner":{"name":"%s","identityKeyEnv":"MINER_SEED","payoutWallet":"0x2222222222222222222222222222222222222222",
  "concurrency":%d,"maxTryDuration":"5m",
- "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"MINER_SIGNER","marketplace":"%s"},
+ "sonic":%s,
  "economics":{"maximumGasPerAttempt":"0.05 S"},
  "repositories":{"include":[{"url":"%s","artifactsRepository":"%s","projectKey":"%s"}]}}}`,
-		name, pinnedShards, bondedChainID, bondedMarketAddress, bondedE2ESourceURL, bondedE2EArtifactsURL, n.projectIdentityKey))
+		name, pinnedShards, sonic, bondedE2ESourceURL, bondedE2EArtifactsURL, n.projectIdentityKey))
 	return node
 }
 

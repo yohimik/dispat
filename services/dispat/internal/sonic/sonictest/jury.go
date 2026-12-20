@@ -58,10 +58,10 @@ func ticketKey(seed, id common.Hash, round uint8, juror common.Address, ticket *
 	return crypto.Keccak256Hash(seed[:], id[:], word[:], common.LeftPadBytes(juror.Bytes(), 32), common.LeftPadBytes(ticket.Bytes(), 32))
 }
 
-func voteCommitment(id common.Hash, round uint8, juror common.Address, digest, salt common.Hash) common.Hash {
+func (n *Node) voteCommitment(id common.Hash, round uint8, juror common.Address, digest, salt common.Hash) common.Hash {
 	var word [32]byte
 	word[31] = round
-	return crypto.Keccak256Hash(common.LeftPadBytes(big.NewInt(ChainID).Bytes(), 32), common.LeftPadBytes(JuryAddress.Bytes(), 32), id[:], word[:],
+	return crypto.Keccak256Hash(common.LeftPadBytes(new(big.Int).SetUint64(n.chainID).Bytes(), 32), common.LeftPadBytes(JuryAddress.Bytes(), 32), id[:], word[:],
 		common.LeftPadBytes(juror.Bytes(), 32), digest[:], salt[:])
 }
 
@@ -124,7 +124,7 @@ func (n *Node) prepareJury(c call) (func(), error) {
 			return nil, reverted(notReady)
 		}
 		cast := r.votes[c.from]
-		if digest == (common.Hash{}) || cast == nil || cast.digest != (common.Hash{}) || cast.commitment != voteCommitment(id, current.Round, c.from, digest, salt) {
+		if digest == (common.Hash{}) || cast == nil || cast.digest != (common.Hash{}) || cast.commitment != n.voteCommitment(id, current.Round, c.from, digest, salt) {
 			return nil, reverted(invalidVote)
 		}
 		return func() {

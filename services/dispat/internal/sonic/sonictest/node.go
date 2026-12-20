@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	// ChainID is the chain the node reports.
+	// ChainID is the chain a node reports unless NewOnChain names another.
 	ChainID          = 146
 	estimatedGas     = 60000
 	gasPriceWei      = 10
@@ -56,7 +56,9 @@ var (
 // Node is the loopback chain. Its clock is the wall clock: tests move a job or a case through time with Rewind,
 // which shifts every recorded time into the past, because the client compares deadlines with time.Now.
 type Node struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+	// chainID is the chain this node reports, signs transactions for and binds job ids and commitments to.
+	chainID  uint64
 	contract map[common.Address]*abi.ABI
 	head     uint64
 	// times holds every block's timestamp.
@@ -103,8 +105,11 @@ type Sent struct {
 }
 
 // New starts an empty chain at block 100.
-func New() *Node {
-	n := &Node{contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
+func New() *Node { return NewOnChain(ChainID) }
+
+// NewOnChain is New for another chain id, as a second network beside the first.
+func NewOnChain(chainID uint64) *Node {
+	n := &Node{chainID: chainID, contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
 		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, reservations: newReservationBook(), vault: newVault(), reputation: newReputation(),
 		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}}
 	for block := range n.head + 1 {
@@ -415,7 +420,7 @@ func (a callArgs) decoded(n *Node) (call, error) {
 	return n.decode(from, *a.To, (*big.Int)(a.Value), input)
 }
 
-func (s *ethService) ChainId() hexutil.Uint64 { return ChainID }
+func (s *ethService) ChainId() hexutil.Uint64 { return hexutil.Uint64(s.n.chainID) }
 
 func (s *ethService) BlockNumber() hexutil.Uint64 { return hexutil.Uint64(s.n.Head()) }
 
@@ -475,7 +480,7 @@ func (s *ethService) SendRawTransaction(raw hexutil.Bytes) (common.Hash, error) 
 	if err := tx.UnmarshalBinary(raw); err != nil {
 		return common.Hash{}, err
 	}
-	from, err := types.Sender(types.LatestSignerForChainID(big.NewInt(ChainID)), tx)
+	from, err := types.Sender(types.LatestSignerForChainID(new(big.Int).SetUint64(s.n.chainID)), tx)
 	if err != nil || tx.To() == nil {
 		return common.Hash{}, errors.New("invalid sender")
 	}

@@ -134,7 +134,7 @@ func (n *Node) readMarket(c call) ([]any, error) {
 		job := n.job(id())
 		return []any{append([]common.Address{}, job.Active...), append([]common.Address{}, job.Miners...), job.Closed}, nil
 	case "computeCommitment":
-		return []any{[32]byte(computeCommitment(id(), account(1), c.args[2].([32]byte), c.args[3].([32]byte)))}, nil
+		return []any{[32]byte(n.computeCommitment(id(), account(1), c.args[2].([32]byte), c.args[3].([32]byte)))}, nil
 	case "isDisclosable":
 		return []any{n.job(id()).isDisclosable(now)}, nil
 	case "isAcceptable":
@@ -262,7 +262,7 @@ func (n *Node) readJury(c call) ([]any, error) {
 	case "revealedSeats":
 		return []any{big.NewInt(int64(n.round(id(), c.args[1].(uint8)).revealedSeats()))}, nil
 	case "voteCommitment":
-		return []any{[32]byte(voteCommitment(id(), c.args[1].(uint8), c.args[2].(common.Address), c.args[3].([32]byte), c.args[4].([32]byte)))}, nil
+		return []any{[32]byte(n.voteCommitment(id(), c.args[1].(uint8), c.args[2].(common.Address), c.args[3].([32]byte), c.args[4].([32]byte)))}, nil
 	case "ticketKey":
 		r := n.round(id(), c.args[1].(uint8))
 		return []any{[32]byte(ticketKey(r.Seed, id(), c.args[1].(uint8), c.args[2].(common.Address), c.args[3].(*big.Int)))}, nil

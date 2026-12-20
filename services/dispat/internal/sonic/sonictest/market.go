@@ -234,7 +234,7 @@ func (n *Node) prepareJob(client common.Address, spec bindings.MarketTypesJobSpe
 	if err != nil {
 		return nil, err
 	}
-	id := crypto.Keccak256Hash(common.BigToHash(big.NewInt(ChainID)).Bytes(), common.BytesToHash(MarketAddress.Bytes()).Bytes(), common.BytesToHash(client.Bytes()).Bytes(), encoded)
+	id := crypto.Keccak256Hash(common.BigToHash(new(big.Int).SetUint64(n.chainID)).Bytes(), common.BytesToHash(MarketAddress.Bytes()).Bytes(), common.BytesToHash(client.Bytes()).Bytes(), encoded)
 	group := crypto.Keccak256Hash(common.LeftPadBytes(client.Bytes(), 32), spec.Run[:], spec.Task[:])
 	partition := crypto.Keccak256Hash(group[:], common.LeftPadBytes(big.NewInt(int64(spec.Partition)).Bytes(), 32))
 	prior := opened.partitions[partition]
@@ -1017,7 +1017,7 @@ func (n *Node) prepareRound(c call, id common.Hash, job *Job, now uint64) (func(
 		if a.Phase != AssignmentCommitted {
 			return nil, reverted(invalidAssignment)
 		}
-		if digest == (common.Hash{}) || salt == (common.Hash{}) || computeCommitment(id, c.from, digest, salt) != a.Commitment {
+		if digest == (common.Hash{}) || salt == (common.Hash{}) || n.computeCommitment(id, c.from, digest, salt) != a.Commitment {
 			return nil, reverted(invalidResult)
 		}
 		return func() {
@@ -1035,8 +1035,8 @@ func (job *Job) closeAdmission(now uint64) {
 	job.Closed, job.ClosedAt = true, now
 }
 
-func computeCommitment(id common.Hash, miner common.Address, digest, salt common.Hash) common.Hash {
-	return crypto.Keccak256Hash(common.LeftPadBytes(big.NewInt(ChainID).Bytes(), 32), common.LeftPadBytes(MarketAddress.Bytes(), 32), id[:],
+func (n *Node) computeCommitment(id common.Hash, miner common.Address, digest, salt common.Hash) common.Hash {
+	return crypto.Keccak256Hash(common.LeftPadBytes(new(big.Int).SetUint64(n.chainID).Bytes(), 32), common.LeftPadBytes(MarketAddress.Bytes(), 32), id[:],
 		common.LeftPadBytes(miner.Bytes(), 32), digest[:], salt[:])
 }
 
