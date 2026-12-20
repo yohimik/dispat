@@ -22,6 +22,9 @@ import (
 
 const (
 	voteRecordSuffix      = ".vote"
+	dutyJournalSuffix     = ".duty"
+	exposureJournalSuffix = ".exposure"
+	invalidExposureRecord = "Sonic miner exposure record is invalid"
 	invalidVoteRecord     = "Sonic juror vote record is invalid"
 	bondedContractsError  = "Sonic marketplace did not return valid stake and jury addresses"
 	changedVoteError      = "Sonic juror vote for this round was already journaled with another digest"
@@ -611,12 +614,39 @@ func (c *Client) SaveDutyState(state DutyState) error {
 	return writeRecord(path, state)
 }
 
-func (c *Client) dutyPath() (string, error) {
+func (c *Client) dutyPath() (string, error) { return c.signerJournalPath(dutyJournalSuffix) }
+
+// ExposureLedger reads the miner's journal of bonded jobs per client, as the caller wrote it; nil when none exists.
+func (c *Client) ExposureLedger() (json.RawMessage, error) {
+	path, err := c.signerJournalPath(exposureJournalSuffix)
+	if err != nil {
+		return nil, err
+	}
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+// SaveExposureLedger replaces the miner's journal of bonded jobs per client.
+func (c *Client) SaveExposureLedger(record json.RawMessage) error {
+	if !json.Valid(record) {
+		return errors.New(invalidExposureRecord)
+	}
+	path, err := c.signerJournalPath(exposureJournalSuffix)
+	if err != nil {
+		return err
+	}
+	return writeRecord(path, record)
+}
+
+func (c *Client) signerJournalPath(suffix string) (string, error) {
 	sender, err := c.wallet("")
 	if err != nil {
 		return "", err
 	}
-	return c.journalPath(sender.Hex() + ".duty")
+	return c.journalPath(sender.Hex() + suffix)
 }
 
 // Head is the latest block number.

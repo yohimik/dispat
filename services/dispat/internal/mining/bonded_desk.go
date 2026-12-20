@@ -106,8 +106,6 @@ func (d *Desk) Close() { d.market.Close() }
 
 func formatTime(unix uint64) string { return time.Unix(int64(unix), 0).UTC().Format(utcTimeLayout) }
 
-func unixNow() uint64 { return uint64(time.Now().Unix()) }
-
 func (d *Desk) DepositStake(ctx context.Context, wei *big.Int) (string, error) {
 	if err := d.market.client.CheckDeployment(ctx); err != nil {
 		return "", err

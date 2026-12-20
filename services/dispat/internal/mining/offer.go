@@ -3,6 +3,7 @@ package mining
 
 import (
 	"context"
+	"math/big"
 	"time"
 )
 
@@ -22,6 +23,10 @@ type Offer struct {
 	StakeMultiple           int  `json:",omitempty"`
 	ChallengeWindowSeconds  int  `json:",omitempty"`
 	DisclosureWindowSeconds int  `json:",omitempty"`
+	// ClientWallet and DependableJurorBondWei are what the miner read from the chain for a bonded job: they are
+	// never part of the signed offer.
+	ClientWallet           string   `json:"-"`
+	DependableJurorBondWei *big.Int `json:"-"`
 }
 
 // lifetime is how long a job with these terms stays open: every round's admission and execution and a buffer. A

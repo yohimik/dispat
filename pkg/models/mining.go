@@ -208,4 +208,11 @@ type MinerEconomics struct {
 	AllowUnpaid              bool   `json:"allowUnpaid,omitempty"`
 	// AllowShallowJuryPool accepts bonded jobs on a juror pool of 32 to 63 dependable tickets, not 64; nothing else.
 	AllowShallowJuryPool bool `json:"allowShallowJuryPool,omitempty"`
+	// MaximumBondedReward is the largest reward of a bonded job the miner takes; empty takes any.
+	MaximumBondedReward string `json:"maximumBondedReward,omitempty"`
+	// MaximumStakeMultiple is the largest stake multiple of a bonded job the miner locks; zero takes any.
+	MaximumStakeMultiple int `json:"maximumStakeMultiple,omitempty"`
+	// ClientExposureMultiple is how many times the rewards of the bonded jobs the miner took from one client in the
+	// last 40 days the juror pool's dependable bond must hold; zero means 32.
+	ClientExposureMultiple int `json:"clientExposureMultiple,omitempty"`
 }

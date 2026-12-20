@@ -65,6 +65,11 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 	if err != nil {
 		return err
 	}
+	if job.IsBonded {
+		if err := checkBondedCaps(config, job, reward); err != nil {
+			return err
+		}
+	}
 	if reward.Sign() == 0 && !policy.AllowUnpaid {
 		return errors.New("miner does not accept unpaid assignments")
 	}
@@ -97,6 +102,15 @@ func Eligible(config *models.MinerConfig, repo models.MinerRepository, job Offer
 		return errors.New("successful payout cannot cover estimated gas")
 	}
 	return checkPayout(policy, repo, payout, job.TimeoutSeconds)
+}
+
+// checkBondedCaps refuses a bonded job above the miner's reward or stake multiple cap.
+func checkBondedCaps(config *models.MinerConfig, job Offer, reward *big.Int) error {
+	caps, err := parseBondedCaps(config.Economics)
+	if err != nil {
+		return err
+	}
+	return caps.check(job, reward)
 }
 
 func checkDuration(machine, repo string, seconds int) error {

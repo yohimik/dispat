@@ -4,6 +4,7 @@
 package config
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -82,4 +83,20 @@ func TestPaidWorkStaysOnPinnedMinersOrBondedJobs(t *testing.T) {
 	require.NoError(t, validateTrustMode(&public.MarketplaceConfig{Rewards: paid}), "read-only lookups keep their budget")
 	_, err := loadModel(t, executionConfig(&ExecutionConfig{Decentralized: &public.MarketplaceConfig{OpenMarket: true}}), "pkgs/core")
 	require.ErrorContains(t, err, bondedVisibilityError)
+}
+
+func TestMinerBondedCapsLoadAndInvalidOnesAreRefused(t *testing.T) {
+	root := writeRawFile(t, `{"spaces":{"libs":{"path":"packages"}},"miner":{"economics":{"maximumBondedReward":"50 S","maximumStakeMultiple":9,"clientExposureMultiple":79}}}`, "packages")
+	cfg, err := Load(filepath.Join(root, "dispat.json"), nil)
+	require.NoError(t, err)
+	require.Equal(t, public.MinerEconomics{MaximumBondedReward: "50 S", MaximumStakeMultiple: 9, ClientExposureMultiple: 79}, *cfg.Miner.Economics)
+	for setting, message := range map[string]string{
+		`"maximumBondedReward":"0 S"`:  "economics.maximumBondedReward must be a positive S amount",
+		`"maximumStakeMultiple":20`:    "economics.maximumStakeMultiple must be between 3 and 19",
+		`"clientExposureMultiple":-32`: "economics.clientExposureMultiple must be at least 1",
+	} {
+		root := writeRawFile(t, `{"spaces":{"libs":{"path":"packages"}},"miner":{"economics":{`+setting+`}}}`, "packages")
+		_, err := Load(filepath.Join(root, "dispat.json"), nil)
+		require.ErrorContains(t, err, message)
+	}
 }

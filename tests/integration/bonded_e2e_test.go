@@ -25,6 +25,10 @@ const (
 	bondedE2EPoolWallets = 12
 	bondedE2EPoolBond    = 77
 	bondedE2EJurorBond   = "7.7 S"
+	// Eleven 1.1 S seat locks per wallet: a pool whose dependable bond holds two 2 S jobs of one client at 32 times.
+	bondedE2EDeepPoolBond = 121
+	// A miner sums one client's bonded rewards over 40 days.
+	bondedE2EExposureWindowSeconds = 40 * 86400
 	// Bond counts as dependable once it is 72 hours old when a job is created.
 	bondedE2EBondAgeSeconds = 73 * 3600
 	// Five open 2 S jobs reserve 88 S of the default 92.4 S pool: a sixth does not fit.
@@ -943,11 +947,41 @@ func TestBondedMinerRestartedWithAnOpenJobStillCountsItsAppealReserve(t *testing
 	require.NotContains(t, n.logs(first), "miner started task", "the restarted miner takes no job it cannot appeal")
 }
 
+// TestBondedMinersCapOneClientsRewardsByTheDependablePoolUntilTheWindowEnds: the default pool passes every pool
+// check for a 2 S job, but its 92.4 S of dependable bond, divided by 32, holds only one of the client's jobs per
+// miner: both miners refuse the second run's job with the numbers, and take the client's work again once the first
+// job is final and 40 days old.
+func TestBondedMinersCapOneClientsRewardsByTheDependablePoolUntilTheWindowEnds(t *testing.T) {
+	n := newBondedNetwork(t, bondedNetworkOptions{})
+	first, second := n.addMiner("alpha"), n.addMiner("beta")
+	n.start(first, "miner")
+	n.start(second, "miner")
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("both miners disclose", n.hasStatus(bondedStatusChallengeable), first, second)
+	n.kill(n.project)
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	refusal := "would hold 4 S of rewards within 40 days with this job of 2 S: the juror pool's dependable bond of 92.4 S divided by economics.clientExposureMultiple 32 allows 2.8875 S"
+	n.eventually("both miners refuse the client's second job", func() bool {
+		return strings.Contains(n.logs(first), refusal) && strings.Contains(n.logs(second), refusal)
+	}, first, second)
+	require.Equal(t, 2, n.count("market.commitResult"), "only the first job's commitments")
+	n.kill(n.project)
+	n.chain.Call(nil, "fake_rewind", bondedE2EExposureWindowSeconds)
+	final := "journaled job final, its record removed"
+	n.eventually("the miners finalize the first job", func() bool {
+		return strings.Contains(n.logs(first), final) && strings.Contains(n.logs(second), final)
+	}, first, second)
+	n.start(n.project, "run", "report", "--since", "all", "--package", "api")
+	n.eventually("the miners take the client's work again", n.methodCount("market.commitResult", 4), first, second)
+	n.kill(n.project)
+}
+
 // TestBondedJurorSeedsAndClaimsASecondCaseWhileItsFirstReexecutionRuns: a juror re-executes beside its duty loop,
 // so a slow run of one case does not hold back the seed or the claims of the next. The pool holds both jobs'
-// reservations (DispatJury.admit: 17.6 S each of 100.1 S).
+// reservations (DispatJury.admit: 17.6 S each of 152.9 S) and, at 32 times, both jobs' 4 S of the miners'
+// exposure to the client.
 func TestBondedJurorSeedsAndClaimsASecondCaseWhileItsFirstReexecutionRuns(t *testing.T) {
-	n := newBondedNetwork(t, bondedNetworkOptions{})
+	n := newBondedNetwork(t, bondedNetworkOptions{poolWallets: bondedE2EPoolWallets, poolBondTenths: bondedE2EDeepPoolBond})
 	n.project.env = append(n.project.env, bondedE2EBadReport)
 	slow := filepath.Join(t.TempDir(), "slow")
 	require.NoError(t, os.WriteFile(slow, nil, 0o600))

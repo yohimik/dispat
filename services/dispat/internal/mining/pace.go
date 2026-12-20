@@ -8,6 +8,9 @@ import "time"
 // that does not parse changes nothing.
 var dutyPaceOverride string
 
+// unixNow is the wall clock in Unix seconds, the clock the chain's deadlines are compared with.
+func unixNow() uint64 { return uint64(time.Now().Unix()) }
+
 // paced is the pause to wait instead of interval.
 func paced(interval time.Duration) time.Duration {
 	pace, err := time.ParseDuration(dutyPaceOverride)

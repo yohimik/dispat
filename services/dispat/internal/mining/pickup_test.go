@@ -33,7 +33,7 @@ func pickupFixture(t *testing.T) (*miner, *mailbox, Work) {
 	require.NoError(t, err)
 	source, err := box.publish(t.Context(), box.source, "pinned/source", "fixture")
 	require.NoError(t, err)
-	return &miner{cfg: cfg, log: zerolog.Nop(), limits: limits}, box, Work{
+	return &miner{cfg: cfg, log: zerolog.Nop(), limits: limits, exposure: newExposureLedger(bondedCaps{exposureMultiple: defaultClientExposureMultiple}, zerolog.Nop())}, box, Work{
 		ID: nonce(), Project: box.source, ResultRepository: box.source, Source: source, Directory: ".", Platform: script.MinerPlatform, Task: "test", Command: "work", Count: 1, Attempt: 1,
 		Image: "alpine@sha256:" + strings.Repeat("a", 64), Manifest: "alpine@sha256:" + strings.Repeat("b", 64),
 		ExpiresAt: time.Now().Add(time.Minute).Unix(),

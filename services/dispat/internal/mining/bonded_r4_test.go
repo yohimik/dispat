@@ -57,7 +57,7 @@ func TestAJobPostedOnAShallowPoolIsRefusedBeforeTheChainWouldRevert(t *testing.T
 	_, juror := f.minerDesk("JUROR")
 	f.node.Bond(juror, sonictest.Wei(15))
 	var logs bytes.Buffer
-	err := client.market.checkPool(t.Context(), sonictest.Wei(2), 0, true, zerolog.New(&logs))
+	_, err := client.market.checkPool(t.Context(), sonictest.Wei(2), 0, true, zerolog.New(&logs))
 	require.ErrorContains(t, err, "ShallowPool", "15 S of bond cannot back the 17.6 S a 2 S job reserves")
 }
 

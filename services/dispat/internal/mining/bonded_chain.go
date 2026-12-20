@@ -24,6 +24,8 @@ const (
 	// Values: the challenge bond, the appeal bond, what the run budget has left, the wallet balance.
 	challengeReserveFormat = "a challenge bonds %s and keeps %s for an appeal of a ruling that upholds the paid digest: rewards.maximumPerRun has %s left for this run and the wallet holds %s"
 	invalidOfferError      = "announced bonded offer does not hash to the job's recipe"
+	// Value: the decoding error.
+	invalidExposureLedgerFormat = "the miner's journal of bonded jobs per client is invalid: %w"
 	// A pool check asks for this many dependable seat-equivalents outside the parties, none above a tenth of them.
 	minimumPoolTickets = 64
 	appealPoolWarning  = "one wallet holds so much of the juror pool that an appeal jury of 11 could not be seated from the others: an appeal would end unseated"
@@ -278,6 +280,32 @@ func (market *marketplace) ForgetBonded(id string) error {
 	return market.client.ForgetBonded(common.HexToHash(id))
 }
 
+func (market *marketplace) exposureEntries() ([]exposureEntry, error) {
+	data, err := market.client.ExposureLedger()
+	if err != nil || data == nil {
+		return nil, err
+	}
+	var entries []exposureEntry
+	if err := json.Unmarshal(data, &entries); err != nil {
+		return nil, fmt.Errorf(invalidExposureLedgerFormat, err)
+	}
+	return entries, nil
+}
+
+func (market *marketplace) saveExposure(entries []exposureEntry) error {
+	data, err := json.Marshal(entries)
+	if err != nil {
+		return err
+	}
+	return market.client.SaveExposureLedger(data)
+}
+
+func (market *marketplace) head(ctx context.Context) (uint64, error) { return market.client.Head(ctx) }
+
+func (market *marketplace) blockTime(ctx context.Context, block uint64) (uint64, error) {
+	return market.client.BlockTime(ctx, block)
+}
+
 // PoolReport is the juror pool that would judge a job, measured for one reward in tickets (bond / seat lock per
 // wallet, the unit seats follow) outside the job's parties, at the job's creation block: every round of its case
 // seats from bond as it stood before that block.
@@ -334,6 +362,11 @@ func (p PoolReport) Check(allowShallow bool) error {
 		return nil
 	}
 	return fmt.Errorf(shallowPoolFormat, p.Tickets, p.AgedBlock, p.Other, p.Largest, sonic.FormatAmount(p.SeatLockWei), p.Voted, p.Seats)
+}
+
+// DependableWei is the dependable bond in whole seat locks: bond that holds no ticket seats nobody.
+func (p PoolReport) DependableWei() *big.Int {
+	return new(big.Int).Mul(new(big.Int).SetUint64(p.Tickets), p.SeatLockWei)
 }
 
 func seatLock(gross *big.Int) *big.Int {
@@ -438,25 +471,25 @@ func minimum(values ...*big.Int) *big.Int {
 
 // checkPool refuses a bonded job whose juror pool cannot seat a fair jury for this reward (PoolReport.IsDeep).
 // allowShallow takes the risk down to hardPoolTickets and says so; below that nothing is offered.
-func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, created uint64, allowShallow bool, log zerolog.Logger, parties ...string) error {
+func (market *marketplace) checkPool(ctx context.Context, gross *big.Int, created uint64, allowShallow bool, log zerolog.Logger, parties ...string) (PoolReport, error) {
 	report, err := market.pool(ctx, gross, created, parties...)
 	if err != nil {
-		return err
+		return PoolReport{}, err
 	}
 	if err := report.Check(allowShallow); err != nil {
-		return err
+		return PoolReport{}, err
 	}
 	if !report.IsAppealSeatable() {
 		log.Warn().Uint64("largestWallet", report.Largest).Uint64("tickets", report.Tickets+report.Other).Msg(appealPoolWarning)
 	}
 	if !report.IsDeep() {
 		log.Warn().Err(report.Check(false)).Msg("bonded job on a shallow juror pool: an unseated jury upholds the paid digest and a small cartel holds many seats")
-		return nil
+		return report, nil
 	}
 	if report.Seats == 0 {
 		log.Warn().Uint64("tickets", report.Tickets).Msg("no jury has sat yet: the pool's online share is assumed, not measured")
 	}
-	return nil
+	return report, nil
 }
 
 // checkAppealReserve refuses a bonded job unless the miner's wallet holds an appeal bond (11 juror fees) for it and

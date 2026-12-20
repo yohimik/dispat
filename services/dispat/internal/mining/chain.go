@@ -154,7 +154,7 @@ func (market *marketplace) Open(ctx context.Context, work Work) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		if err := market.checkPool(ctx, spec.Reward, 0, market.allowShallowPool, market.log, client); err != nil {
+		if _, err := market.checkPool(ctx, spec.Reward, 0, market.allowShallowPool, market.log, client); err != nil {
 			return "", err
 		}
 		if err := market.checkPostingReserve(ctx, spec); err != nil {
@@ -208,6 +208,7 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 	if err := checkCompleted(miner.CompletedTasks, work.MinimumCompletedJobs); err != nil {
 		return Offer{}, "", err
 	}
+	terms := work.Terms
 	if spec.Bonded {
 		if err := market.client.CheckDeployment(ctx); err != nil {
 			return Offer{}, "", err
@@ -219,14 +220,15 @@ func (market *marketplace) Inspect(ctx context.Context, work Work) (Offer, strin
 		if err != nil {
 			return Offer{}, "", err
 		}
-		if err := market.checkPool(ctx, spec.Reward, created, market.allowShallowPool, market.log, job.Client, miner.Address); err != nil {
+		report, err := market.checkPool(ctx, spec.Reward, created, market.allowShallowPool, market.log, job.Client, miner.Address)
+		if err != nil {
 			return Offer{}, "", err
 		}
 		if err := market.checkAppealReserve(ctx, spec.Reward); err != nil {
 			return Offer{}, "", err
 		}
+		terms.ClientWallet, terms.DependableJurorBondWei = job.Client, report.DependableWei()
 	}
-	terms := work.Terms
 	terms.ClientScore = int(client.ClientScore)
 	terms.ClientCompletedTasks, terms.ClientDisputes = client.ClientCompletedTasks, client.ClientDisputes
 	terms.MinerScore = int(miner.MinerScore)

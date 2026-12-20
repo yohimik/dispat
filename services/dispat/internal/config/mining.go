@@ -160,6 +160,9 @@ func minerEconomicsFields(dst *public.MinerEconomics) fields {
 		"minimumprojectreputation": numPtr(&dst.MinimumProjectReputation),
 		"allowunpaid":              flag(&dst.AllowUnpaid),
 		"allowshallowjurypool":     flag(&dst.AllowShallowJuryPool),
+		"maximumbondedreward":      str(&dst.MaximumBondedReward),
+		"maximumstakemultiple":     num(&dst.MaximumStakeMultiple),
+		"clientexposuremultiple":   num(&dst.ClientExposureMultiple),
 	}
 }
 

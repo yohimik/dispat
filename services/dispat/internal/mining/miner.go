@@ -67,6 +67,8 @@ type miner struct {
 	cfg       *models.MinerConfig
 	log       zerolog.Logger
 	limits    minerCapacity
+	// exposure bounds the bonded rewards the miner takes from one client.
+	exposure *exposureLedger
 }
 
 func capacity(cfg *models.MinerConfig) (minerCapacity, int, error) {
@@ -158,7 +160,11 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	active := make(chan struct{}, count)
 	stop := make(chan error, count)
 	seen := map[string]bool{}
-	m := miner{cfg: cfg, log: log, limits: limits}
+	caps, err := parseBondedCaps(cfg.Economics)
+	if err != nil {
+		return err
+	}
+	m := miner{cfg: cfg, log: log, limits: limits, exposure: newExposureLedger(caps, log)}
 	workers.Go(func() {
 		if err := resumeReveals(ctx, cfg, log); err != nil {
 			log.Warn().Err(err).Msg("journaled Sonic reveals not resumed")
@@ -304,6 +310,12 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err := Eligible(m.cfg, p.repo, terms); err != nil {
 		return err
 	}
+	if terms.IsBonded && chain != nil {
+		if err := m.exposure.admit(ctx, chain, job.JobID, terms); err != nil {
+			return err
+		}
+		defer m.exposure.release(job.JobID)
+	}
 	if err := m.manifests.verify(ctx, job); err != nil {
 		return err
 	}
@@ -415,7 +427,12 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		// and the duty sweep removes the record once the job ended either way.
 		remember := func() error { return rememberPinnedDelivery(chain, box, job, ref, hash, ciphertext) }
 		if job.Terms.IsBonded {
-			remember = func() error { return rememberBonded(chain, job) }
+			remember = func() error {
+				if err := rememberBonded(chain, job); err != nil {
+					return err
+				}
+				return m.exposure.commit(ctx, chain, job.JobID)
+			}
 		}
 		if err := remember(); err != nil {
 			return err

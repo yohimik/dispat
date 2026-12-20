@@ -39,6 +39,9 @@ func ValidateLimits(cfg *models.MinerConfig) error {
 	if _, _, err := capacity(cfg); err != nil {
 		return err
 	}
+	if _, err := parseBondedCaps(cfg.Economics); err != nil {
+		return err
+	}
 	if cfg.Economics != nil {
 		_, err := minimumClientScore(*cfg.Economics, new(big.Int))
 		return err

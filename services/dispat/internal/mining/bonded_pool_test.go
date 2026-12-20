@@ -25,7 +25,8 @@ func TestThePoolCheckReadsTheFrozenPoolAndRefusesPositionedBond(t *testing.T) {
 		f.node.Bond(common.BigToAddress(big.NewInt(int64(5000+i))), new(big.Int).Div(sonictest.Wei(11), big.NewInt(10)))
 	}
 	f.node.Rewind(4 * 86400)
-	require.NoError(t, market.checkPool(t.Context(), gross, 0, false, zerolog.Nop()), "64 dependable single-ticket wallets")
+	_, err := market.checkPool(t.Context(), gross, 0, false, zerolog.Nop())
+	require.NoError(t, err, "64 dependable single-ticket wallets")
 	var cartel []*Desk
 	for i := range 17 {
 		desk, _ := f.minerDesk("CARTEL" + string(rune('A'+i)))
@@ -51,7 +52,7 @@ func TestThePoolCheckReadsTheFrozenPoolAndRefusesPositionedBond(t *testing.T) {
 	require.Equal(t, minimumPoolTickets, liveTickets, "the live pool shows only the honest wallets: the old check passed")
 	created, err := market.client.CreatedBlock(t.Context(), id)
 	require.NoError(t, err)
-	err = market.checkPool(t.Context(), gross, created, true, zerolog.Nop(), client.Hex(), miner.Hex())
+	_, err = market.checkPool(t.Context(), gross, created, true, zerolog.Nop(), client.Hex(), miner.Hex())
 	require.ErrorContains(t, err, "holds 64 dependable seat-equivalents outside its parties")
 	require.ErrorContains(t, err, "and 17 more that are not", "17 positioned tickets exceed a quarter of 64, even with allowShallowPool")
 	report, err := market.pool(t.Context(), gross, created, client.Hex())
