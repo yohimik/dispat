@@ -47,11 +47,12 @@ const (
 	// Values: the seed block, the latest block.
 	seedBlockFormat = "the seed block %d is not mined yet (latest %d): draw after it"
 	// Values: the job, the deadline.
-	notBeforeFormat = "the case of job %s waits until %s for this step"
-	notAfterFormat  = "the case of job %s closed this step at %s"
-	noTicketsError  = "this juror holds no ticket for the case: its bond before the job was created is below one seat lock"
-	noSeatError     = "this wallet holds no seat in the current round"
-	noVoteError     = "the commit window is open: pass the digest your re-execution produced, or no-inputs"
+	notBeforeFormat   = "the case of job %s waits until %s for this step"
+	notAfterFormat    = "the case of job %s closed this step at %s"
+	appealBarredError = "a juror seated in the first round, and the appellant, cannot sit on the appeal (DispatJury)"
+	noTicketsError    = "this juror holds no ticket for the case: its bond before the job was created is below one seat lock"
+	noSeatError       = "this wallet holds no seat in the current round"
+	noVoteError       = "the commit window is open: pass the digest your re-execution produced, or no-inputs"
 	// Values: the job.
 	noJournaledVoteFormat = "no vote of this signer is journaled for job %s: it committed none from this machine"
 	notEscalatableError   = "escalate needs an open bonded job whose disclosed digests disagree past the disclosure deadline"
@@ -554,6 +555,17 @@ func (d *Desk) ClaimSeats(ctx context.Context, id string, log zerolog.Logger) ([
 	}
 	if err := notAfter(r, r.Round.ClaimEnd); err != nil {
 		return nil, err
+	}
+	wallet, err := d.market.client.Address()
+	if err != nil {
+		return nil, err
+	}
+	barred, err := d.market.isAppealBarred(ctx, r.hash(), r.Case, wallet)
+	if err != nil {
+		return nil, err
+	}
+	if barred {
+		return nil, errors.New(appealBarredError)
 	}
 	seats := jurySize
 	if r.Case.Round == 1 {

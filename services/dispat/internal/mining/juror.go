@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -418,7 +419,7 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 	ctx = d.market.budget(ctx, job)
 	phase := sonic.CasePhase(current.Phase)
 	if phase == sonic.CaseSeeding {
-		isHolder, err := d.holdsTicket(ctx, wallet, current)
+		isHolder, err := d.holdsTicket(ctx, id, wallet, current)
 		if err != nil || !isHolder {
 			return !isHolder && !hasVote, err
 		}
@@ -426,6 +427,15 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 		return false, nil
 	}
 	if phase == sonic.CaseClaiming && now < r.ClaimEnd && d.claimed[id] != current.Round+1 {
+		barred, err := d.market.isAppealBarred(ctx, id, current, wallet)
+		if err != nil {
+			return false, err
+		}
+		if barred {
+			// A first-round juror has no seat to claim in the appeal: its tickets would only waste estimates.
+			d.claimed[id] = current.Round + 1
+			return !hasVote || vote.Round != current.Round, nil
+		}
 		lock := new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))
 		seats := jurySize
 		if current.Round == 1 {
@@ -479,7 +489,7 @@ func (d *duty) judge(ctx context.Context, id [32]byte, head uint64, vote sonic.P
 
 // holdsTicket reports whether the wallet's bond buys a ticket in the case's round: its bond before the job was
 // created, at most what it can still lock, covers a seat lock, and it did not sit in the first round of an appeal.
-func (d *duty) holdsTicket(ctx context.Context, wallet string, current sonic.Case) (bool, error) {
+func (d *duty) holdsTicket(ctx context.Context, id [32]byte, wallet string, current sonic.Case) (bool, error) {
 	client := d.market.client
 	before, err := client.BondBefore(ctx, wallet, current.CreatedBlock)
 	if err != nil {
@@ -492,7 +502,24 @@ func (d *duty) holdsTicket(ctx context.Context, wallet string, current sonic.Cas
 	if minimum(before, lockable).Cmp(new(big.Int).Mul(current.Fee, big.NewInt(jurorLockMultiple))) < 0 {
 		return false, nil
 	}
-	return true, nil
+	barred, err := d.market.isAppealBarred(ctx, id, current, wallet)
+	return !barred, err
+}
+
+// isAppealBarred reports what DispatJury.claimSeat refuses in an appeal: a juror seated in the first round, or the
+// appellant itself.
+func (market *marketplace) isAppealBarred(ctx context.Context, id [32]byte, current sonic.Case, wallet string) (bool, error) {
+	if current.Round == 0 {
+		return false, nil
+	}
+	if strings.EqualFold(current.Appellant.Hex(), wallet) {
+		return true, nil
+	}
+	seated, err := market.client.Seats(ctx, id, 0)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(seated, func(juror string) bool { return strings.EqualFold(juror, wallet) }), nil
 }
 
 // verdict re-executes the announced offer. When no announced offer hashes to the recipe, or the run keeps failing
