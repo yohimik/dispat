@@ -255,9 +255,10 @@ miner that delivers nothing or a different result within ten minutes is disputed
 points, and the client's dispute count rises. A miner refuses a client whose disputes exceed 10% of its paid
 tasks. A
 silent miner delays payment by at most that minute and alone loses points. A miner reveals as soon as
-the contract allows it, without waiting for the first node, and journals its salt before committing, so
-a restarted miner still reveals. A confirmed miner that publishes no outcome before its deadline is timed
-out and replaced while admission is still open.
+the contract allows it, without waiting for the first node, and journals its salt and its sealed outcome
+before committing, so a restarted miner still reveals, and its duty loop, which runs when `miner.sonic` and
+`miner.economics` are set, delivers the outcome once the contract has paid its digest. A confirmed miner that
+publishes no outcome before its deadline is timed out and replaced while admission is still open.
 
 A failing command reported on time keeps the miner's slot until the first node checks the signed outcome
 against the reported evidence and excuses it: then it earns nothing and costs nothing. A report the first
