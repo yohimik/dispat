@@ -66,7 +66,14 @@ scripts:
     # bootstrapped by dispat; its API requests meet the
     # unauthenticated rate limit on a runner sharing its IP.
     # An empty token is omitted from the builder's secret list.
-    - DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_EXPORT_BASE="$PWD/dist" dispat exec export-binaries --for pkg:dispat
+    #
+    # DISPAT_TREASURY, dispat's treasury wallet, comes from the release
+    # workflow's secret. The check fails here, before the builder starts, on
+    # a malformed value and prints only whether one is set; the variable is
+    # always passed (empty when unset), so the build argument has a value
+    # and a build without one stamps nothing (scripts/treasury-ldflags.sh).
+    - sh ../../scripts/treasury-ldflags.sh > /dev/null
+    - DISPAT_TREASURY="${DISPAT_TREASURY:-}" DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_EXPORT_BASE="$PWD/dist" dispat exec export-binaries --for pkg:dispat
     # Already this stage's outputs, in $DISPAT_OUTPUT's own format. A
     # nested `dispat exec`, which is how the CI build gate below runs this
     # script, has no output file, and /dev/null takes the lines nobody reads.
@@ -87,7 +94,7 @@ scripts:
   # the CI build gate below, checks dist/ in this folder.
   smoke:
     - dispat exec link --for pkg:dispat
-    - DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_OUTPUT_DIST_DIR="${DISPAT_OUTPUT_DIST_DIR:-$PWD/dist}" dispat exec test-binaries --for pkg:dispat
+    - DISPAT_TREASURY="${DISPAT_TREASURY:-}" DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_OUTPUT_DIST_DIR="${DISPAT_OUTPUT_DIST_DIR:-$PWD/dist}" dispat exec test-binaries --for pkg:dispat
     - dispat exec unlink --for pkg:dispat
     - dispat exec verify-unlinked --for pkg:dispat
   # The CI build gate `dispat run build` executes: the release build and
@@ -181,6 +188,7 @@ runtimes:
         args:
           DISPAT_VERSION: $DISPAT_VERSION
           DISPAT_EXPORT_BASE: $DISPAT_EXPORT_BASE
+          DISPAT_TREASURY: $DISPAT_TREASURY
         output: {type: local, destination: dist}
         secrets: {GITHUB_TOKEN: GITHUB_TOKEN}
     test-binaries:
@@ -191,6 +199,7 @@ runtimes:
         target: test
         args:
           DISPAT_VERSION: $DISPAT_VERSION
+          DISPAT_TREASURY: $DISPAT_TREASURY
         secrets: {GITHUB_TOKEN: GITHUB_TOKEN}
         contexts: {dist: $DISPAT_OUTPUT_DIST_DIR}
     test:unit:

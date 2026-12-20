@@ -47,6 +47,14 @@ FROM golang:${GO_VERSION}-alpine AS build
 # outside a release.
 ARG DISPAT_VERSION=dev
 
+# dispat's treasury wallet, from the release workflow's DISPAT_TREASURY secret.
+# Empty in every other build, which then stamps nothing (see
+# scripts/treasury-ldflags.sh). A build argument rather than a build secret:
+# the address is public once it is in the binary, and a changed value must
+# invalidate the cross-compile below, which a secret mount does not.
+ARG DISPAT_TREASURY=
+COPY scripts/treasury-ldflags.sh /opt/dispat-build/treasury-ldflags.sh
+
 WORKDIR /src
 
 # pkg/ beside services/, in the layout the host has: the release build is
@@ -72,6 +80,7 @@ ENV GOWORK=off
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     set -eu; \
+    treasury_flag="$(sh /opt/dispat-build/treasury-ldflags.sh)"; \
     mkdir -p /out; \
     assets=""; \
     for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
@@ -80,7 +89,7 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       case "$GOOS" in windows) ext=".exe" ;; *) ext="" ;; esac; \
       name="dispat-${GOOS}-${GOARCH}${ext}"; \
       GOOS="$GOOS" GOARCH="$GOARCH" CGO_ENABLED=0 go build -trimpath \
-        -ldflags "-s -w -X github.com/yohimik/dispat/services/dispat/internal/cli.Version=${DISPAT_VERSION}" \
+        -ldflags "-s -w -X github.com/yohimik/dispat/services/dispat/internal/cli.Version=${DISPAT_VERSION} ${treasury_flag}" \
         -o "/out/$name" .; \
       echo "built $name (version ${DISPAT_VERSION})"; \
       assets="${assets}${assets:+ }$name"; \
@@ -88,7 +97,8 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
     echo "DISPAT_EXPORT_GITHUB=$assets" > /out/dispat-output
 
 # The two extra linux binaries, built by the TinyGo fork: the same source and
-# the same version stamp, roughly half the bytes. They are additive downloads
+# the same version stamp, roughly half the bytes. They carry no treasury
+# wallet: a TinyGo build has no Sonic client, so nothing in it would read one. They are additive downloads
 # under names of their own — `dispat self-update` and install.sh resolve
 # `dispat-<os>-<arch>`, which is a contract nothing here touches — so a
 # release carries them beside the six rather than instead of any of them.
@@ -329,6 +339,10 @@ ARG TARGETARCH
 # same case there.
 ARG DISPAT_VERSION=dev
 
+# The release's treasury wallet, when it has one: each gc linux binary must
+# name it. Compared, never printed.
+ARG DISPAT_TREASURY=
+
 RUN apk add --no-cache git && git --version
 
 # Copied here, after the compiles, so a test-only change never invalidates
@@ -378,6 +392,13 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
       fi; \
       echo "executed $name: $(echo "$out" | grep 'dispat ')"; \
     done; \
+    if [ -n "$DISPAT_TREASURY" ]; then \
+      for name in dispat-linux-amd64 dispat-linux-arm64; do \
+        /out/$name --version --log-level debug | grep -qix "treasury wallet: $DISPAT_TREASURY" \
+          || { echo "$name does not carry the treasury wallet DISPAT_TREASURY names" >&2; exit 1; }; \
+        echo "$name carries the treasury wallet"; \
+      done; \
+    fi; \
     GOWORK=/src/go.work DISPAT_TEST_BINARY="/out/dispat-linux-${TARGETARCH}" \
       go test -C /src/tests/integration -run 'TestSmoke' -count=1 -timeout 20m .; \
     echo "smoke suite passed against dispat-linux-${TARGETARCH}"

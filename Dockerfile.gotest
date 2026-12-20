@@ -284,10 +284,14 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 USER gopher
 COPY --chown=gopher:gopher scripts/install-tools.sh scripts/test-install-tools.py ./scripts/
+COPY --chown=gopher:gopher scripts/treasury-ldflags.sh scripts/treasury-ldflags-test.sh ./scripts/
 COPY --chown=gopher:gopher .aqua ./.aqua
+# The release build's treasury stamp beside it: the flag the release prints
+# must reach the binary's verbose --version, and a malformed value must fail.
 RUN --mount=type=cache,target=/home/gopher/.cache/go-build,uid=1001,gid=1001 \
     go build -o /tmp/dispat-bootstrap ./services/dispat \
  && DISPAT_TEST_BINARY=/tmp/dispat-bootstrap python3 scripts/test-install-tools.py \
+ && sh scripts/treasury-ldflags-test.sh /src \
  && touch /tmp/bootstrap-tested
 
 # The repository tooling's own suite, profiled like every other module's. It

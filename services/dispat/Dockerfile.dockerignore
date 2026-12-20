@@ -27,6 +27,7 @@ services/dispat/dist
 !scripts
 scripts/*
 !scripts/install-tools.sh
+!scripts/treasury-ldflags.sh
 
 # Full integration tests validate the same fixtures used by the landing demos.
 !packages

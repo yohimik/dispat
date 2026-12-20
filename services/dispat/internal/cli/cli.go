@@ -131,6 +131,18 @@ func versionLine() string {
 	return "dispat " + build.Version + " (" + build.Platform(runtime.GOOS, runtime.GOARCH) + ")"
 }
 
+const (
+	treasuryLinePrefix = "treasury wallet: "
+	treasuryNone       = "none"
+	treasuryNoneTinyGo = "none (a TinyGo build has no Sonic client)"
+)
+
+// isVerboseVersion is whether --version also names the build's treasury wallet: at log level debug or trace.
+func isVerboseVersion(level string) bool {
+	parsed, err := zerolog.ParseLevel(level)
+	return err == nil && parsed <= zerolog.DebugLevel
+}
+
 // Run is the program entry point; it returns the process exit code.
 //
 // What it does itself is the housekeeping that belongs to the process rather

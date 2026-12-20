@@ -106,6 +106,9 @@ func (r *runner) versionOrHelp() (int, bool) {
 		r.update.status = true
 		fmt.Fprintln(r.stdout, logo)
 		fmt.Fprintln(r.stdout, "\n"+versionLine())
+		if isVerboseVersion(orDefault(*r.o.logLevel, "info")) {
+			fmt.Fprintln(r.stdout, treasuryLine())
+		}
 		return 0, true
 	}
 	if *r.o.showHelp {
