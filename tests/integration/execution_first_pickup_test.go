@@ -239,6 +239,97 @@ func TestExecutionSecondLongTaskStartsWhileTheFirstRuns(t *testing.T) {
 	assert.LessOrEqual(t, refused, executionSkewRefusedBound, "few continuations are refused")
 }
 
+// The chains-at-the-limit sweep: a chain of five and a chain of three, each
+// task held executionLimitChainsHoldScript, beside six tasks nothing waits
+// for. The two workers carry the chains, so the free tasks stay prepared and
+// unclaimed and fill the first node's preparation limit while both run.
+const (
+	executionLimitChainsHoldScript = "sleep 0.3"
+	// executionLimitChainsShareRefusedBound is the most continuations the
+	// first node may refuse in the run: a worker whose chain ended names its
+	// share of the free tasks, which a feed one claim behind can make
+	// another worker's. None may name a chain's next task: where its
+	// settlement did not prepare that task at the filled limit, the
+	// continuation was refused not-ready, once or twice a run.
+	executionLimitChainsShareRefusedBound = 1
+	executionLimitChainsTaskSuffix        = ":run\""
+	executionLimitChainsTaskField         = `"task":"`
+)
+
+// executionLimitChainsPackages are a chain a0 <- ... <- a4, a chain b0 <- b1
+// <- b2 and six free tasks. The free tasks sort last, so the first node
+// prepares the chain heads first, as the benchmark's cell names its tasks.
+var executionLimitChainsPackages = []string{"a0", "a1", "a2", "a3", "a4", "b0", "b1", "b2",
+	"z0", "z1", "z2", "z3", "z4", "z5"}
+
+// executionLimitChainsSuccessors are the chain tasks a settlement makes ready.
+var executionLimitChainsSuccessors = []string{"a1", "a2", "a3", "a4", "b1", "b2"}
+
+// TestExecutionChainContinuationsAreGrantedAtThePreparationLimit: in a
+// compilation sweep on two one-slot workers, the workers carry a chain of five
+// and a chain of three from one task to the next by continuations while six
+// free tasks, prepared and unclaimed, fill the first node's preparation limit.
+// Each settlement still prepares the one task it makes ready, so no
+// continuation that names a chain's next task is refused.
+func TestExecutionChainContinuationsAreGrantedAtThePreparationLimit(t *testing.T) {
+	skipDistributedModeOnWindows(t)
+	repo := harness.New(t)
+	mailbox := executionMailbox(t)
+	cfg := libsConfig(echoBuild, len(executionLimitChainsPackages))
+	cfg.Scripts["tests"] = models.Script{executionRecordingScript, executionLimitChainsHoldScript}
+	cfg.Dependencies = []models.DependencyConfig{{Consumer: "a1", Provider: "a0"},
+		{Consumer: "a2", Provider: "a1"}, {Consumer: "a3", Provider: "a2"}, {Consumer: "a4", Provider: "a3"},
+		{Consumer: "b1", Provider: "b0"}, {Consumer: "b2", Provider: "b1"}}
+	// One slot on the first node, as in the benchmark's chains cell: the
+	// limit is then the three slots plus one, which the free tasks fill.
+	cfg.Execution = &models.ExecutionConfig{SecretEnv: executionSecretEnv, Concurrency: models.Int(1),
+		Workers: []models.ExecutionWorkerConfig{
+			{Name: executionNode, Endpoint: "file://" + mailbox},
+			{Name: executionSecondNode, Endpoint: "file://" + mailbox},
+		},
+		Timeouts: &models.ExecutionTimeoutsConfig{Preflight: 30}}
+	executionSweepPinnedToWorkers(&cfg)
+	for _, name := range executionLimitChainsPackages {
+		repo.SeedPackage("packages", name)
+	}
+	repo.WriteFile(".gitignore", "/coverage/\n")
+	repo.WriteConfigModel(cfg)
+	repo.Commit("feat(a0,a1,a2,a3,a4,b0,b1,b2,z0,z1,z2,z3,z4,z5): bootstrap free tasks and two chains")
+	rig := newExecutionRigOver(t, repo, mailbox)
+	workers := make([]*executionWorker, 0, 2)
+	for _, name := range []string{executionNode, executionSecondNode} {
+		workers = append(workers, rig.startWorker(executionWorkerConfig(rig.mailbox,
+			func(settings *models.ExecutionConfig) {
+				settings.Name = name
+				settings.Concurrency = models.Int(1)
+			}), 0))
+	}
+
+	res := rig.sweep(nil, "--distribution-mode", "compilation")
+
+	replies := stopAll(t, workers)
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s\nnodes:\n%s\n%s", res.Stdout, res.Stderr,
+		replies[0].Stdout, replies[1].Stdout)
+	require.Len(t, rig.runs(), len(executionLimitChainsPackages), "every task ran once")
+	nodes := replies[0].Stdout + replies[0].Stderr + replies[1].Stdout + replies[1].Stderr
+	refused := strings.Count(nodes, leaseHandoverRefusedOutcome)
+	t.Logf("%d continuations granted, %d refused", strings.Count(nodes, leaseHandoverGrantedOutcome), refused)
+	var successorsRefused []string
+	for _, line := range strings.Split(nodes, "\n") {
+		if !strings.Contains(line, leaseHandoverRefusedOutcome) {
+			continue
+		}
+		t.Log(line)
+		for _, successor := range executionLimitChainsSuccessors {
+			if strings.Contains(line, executionLimitChainsTaskField+successor+executionLimitChainsTaskSuffix) {
+				successorsRefused = append(successorsRefused, successor)
+			}
+		}
+	}
+	assert.Empty(t, successorsRefused, "a chain's next task is granted to its continuation")
+	assert.LessOrEqual(t, refused, executionLimitChainsShareRefusedBound)
+}
+
 // executionSkewTimes reads the time each package's command recorded with a
 // mark, by package.
 func executionSkewTimes(t *testing.T, runs []executionRun, mark string) map[string]time.Time {
