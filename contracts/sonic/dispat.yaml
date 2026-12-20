@@ -37,7 +37,6 @@ scripts:
     corepack pnpm install --frozen-lockfile --ignore-scripts --filter @dispat/sol
     corepack pnpm run format:check
     corepack pnpm test
-    corepack pnpm run demo
   vet: |
     set -eu
     export COREPACK_ENABLE_DOWNLOAD_PROMPT=0

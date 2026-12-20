@@ -1,9 +1,8 @@
 # Dispat Solidity package (`sol`)
 
 `sol` ports Dispat's normalized forward-release computation to Solidity for
-[Sonic's EVM](https://docs.soniclabs.com/sonic/build-on-sonic). It also represents repository history as an
-append-only local blockchain ledger, coordinates work across execution nodes, and escrows sponsored open-source
-build rewards. A GitHub Actions runner can act as the first worker and the exclusive publisher. The existing Go CLI remains available.
+[Sonic's EVM](https://docs.soniclabs.com/sonic/build-on-sonic). It also coordinates work across execution nodes and
+escrows sponsored open-source build rewards. A GitHub Actions runner can act as the first worker and the exclusive publisher. The existing Go CLI remains available.
 
 The implementation follows the planning rules in
 [CCME at `7bee84063815ad0e0018cfb9fccb5214ab3b1612`](https://github.com/yohimik/dispat/blob/7bee84063815ad0e0018cfb9fccb5214ab3b1612/specs/ccme-spec/SPEC.md).
@@ -22,7 +21,6 @@ pnpm install --frozen-lockfile --filter @dispat/sol
 pnpm run build
 pnpm test
 pnpm run test:gas
-pnpm run demo
 ```
 
 The workspace lockfile, `pnpm-lock.yaml` at the repository root, pins the
@@ -48,8 +46,8 @@ dispat run vet --package sol --since all
 dispat run test:checks --package sol --since all
 ```
 
-`test:checks` connects this package to the existing RC checks lane and runs formatting, the full Solidity suite, and
-the local ledger demo. Package scripts install the pinned dependencies with lifecycle scripts disabled. The local Forge launcher preserves
+`test:checks` connects this package to the existing RC checks lane and runs formatting and the full Solidity suite.
+Package scripts install the pinned dependencies with lifecycle scripts disabled. The local Forge launcher preserves
 the native executable's exit status, including failed tests. Package releases use `contracts/sonic/v{version}` tags,
 update the package manifest, and record source through the existing Dispat release flow. The workspace lockfile does
 not record the package's version, so a release leaves it unchanged. Releases do not deploy contracts or publish an npm
@@ -60,7 +58,6 @@ package.
 | Contract or library | Responsibility |
 | --- | --- |
 | `DispatPlanner` | Pure release computation from a normalized snapshot, or a prepared history projection. |
-| `DispatLedger` | Authorized, append-only commit DAG, normalized units, immutable release records, and hash-linked ledger events. |
 | `DispatFederation` | Selects single, specified, or discovered repository histories and projects cross-repository boundaries. |
 | `DispatExecution` | Pins a plan and task graph, accepts node claims and results, and retains uncertain work for reconciliation. |
 | `DispatRewards` | Pools sponsor funds for open-source command tasks, pays accepted external builders, and refunds unused rewards. |
@@ -70,32 +67,6 @@ package.
 | `DispatTaskGraph` | Validates command → publish → record prerequisites and provider ordering across the full package graph. |
 | `CCMEHistory` | Ancestry, baseline selection, fresh/train windows, source delivery, corrections, and cancellation. |
 | `CCMEChannels`, `CCMEVersion`, `CCMEGraph` | Channel precedence, version arithmetic, bounded propagation, and full-graph ordering. |
-
-## A local blockchain as history
-
-Deploy `DispatPlanner`, then `DispatLedger(planner, packages, edges)` on a local EVM. `pnpm run demo` executes this
-lifecycle in Forge's local simulation; it uses neither an RPC endpoint nor transaction broadcasting.
-
-The ledger's owner appends an entire commit with `appendCommit(id, parents, units)`. Commits and units receive stable
-append-order indices. Parent bits identify earlier commits; branches and merges remain a DAG. The most recently
-appended commit is the selected HEAD. `projectSnapshot()` projects only its reachable ancestry, remaps indices, and returns
-the newest-first unit stream the planner consumes. `projectSnapshotAt(commitIndex)` selects another HEAD using the current
-release inventory; it does not rewind Ethereum state to an earlier block.
-
-Units supplied to `appendCommit` are in ascending, one-based order within the commit. Their `commitIndex` is the new
-commit's index. `correctionTargets` uses permanent ledger unit indices; the ledger remaps them when producing a
-snapshot. A commit's content cannot be amended by appending units later.
-
-`appendRelease(packageIndex, commitIndex, version)` records an externally established publication. An identical receipt
-is idempotent. The same package/version cannot point at another commit. No method deletes commits or release records.
-Every mutation extends a hash chain containing the chain ID, ledger address, sequence, prior hash, record kind, and
-payload hash. Ledger events expose those commitments. The owner supplies the facts; these hashes do not prove that a
-Git server or external registry contains them.
-
-`compute()` reads the ledger and returns a plan. Planning is read-only. Release receipts must be appended only after
-the corresponding publication is known to have succeeded. A provider and consumer recorded on the same source commit
-still require the external ordering/reconciliation discipline of CCME §19.3; a Git-style tag alone cannot establish
-which external upload happened first.
 
 ## Normalized planner input
 
@@ -444,7 +415,7 @@ baseline/stable boundary rows and 4,096 cancellation observations. These are rej
 gas guarantees. Worst-case inputs can exceed a node's call/transaction gas budget. Do not truncate old history to fit:
 that can erase release debt. Archival checkpoints would need a separately specified proof-preserving format.
 
-Tests execute locally, including fuzzed history immutability and version properties. Public Sonic deployment,
+Tests execute locally, including fuzzed version properties. Public Sonic deployment,
 network-load behavior, external executor integration, and a complete Appendix B conformance campaign are separate
 work. Sonic's documented network settings are [mainnet chain 146 and testnet chain 14601](https://docs.soniclabs.com/sonic/build-on-sonic/getting-started);
 this package never chooses a network or reads a private key automatically.
