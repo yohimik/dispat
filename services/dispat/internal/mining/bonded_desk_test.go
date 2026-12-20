@@ -18,8 +18,9 @@ import (
 
 // bondedFake is the stateful loopback chain with the journals of every wallet in one private folder.
 type bondedFake struct {
-	t    *testing.T
-	node *sonictest.Node
+	t      *testing.T
+	node   *sonictest.Node
+	faults *sonictest.Faults
 }
 
 func newBondedFake(t *testing.T) *bondedFake {
@@ -28,11 +29,27 @@ func newBondedFake(t *testing.T) *bondedFake {
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 	node := sonictest.New()
-	server, err := node.Serve()
+	server, faults, err := node.ServeFaults()
 	require.NoError(t, err)
 	t.Cleanup(server.Close)
 	t.Setenv("FAKE_SONIC_RPC", server.URL)
-	return &bondedFake{t: t, node: node}
+	return &bondedFake{t: t, node: node, faults: faults}
+}
+
+// requireEveryDroppedCallFails drops each call of the JSON-RPC method the action makes, one run at a time, and
+// requires every run to fail with the endpoint's fault; it returns how many calls of the method the action makes.
+func (f *bondedFake) requireEveryDroppedCallFails(method string, action func() error) int {
+	f.t.Helper()
+	for skip := 0; ; skip++ {
+		f.faults.Fail(method, skip)
+		err := action()
+		if !f.faults.IsFired() {
+			f.faults.Clear()
+			require.NoError(f.t, err, "%s with no dropped call", method)
+			return skip
+		}
+		require.ErrorContains(f.t, err, sonictest.FaultMessage, "dropped %s call %d", method, skip)
+	}
 }
 
 func (f *bondedFake) sonicConfig() *models.SonicConfig {
