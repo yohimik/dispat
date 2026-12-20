@@ -40,10 +40,10 @@ Escrow credit and vault credit are separate: `withdraw` moves the first and `sta
 
 | Action | What it does |
 | --- | --- |
-| `juror bond <amount>` | Set the juror bond to this amount. A bond is zero or at least 1.1 S. A rise takes back the releasing bond first, then free stake. A cut becomes releasing bond. Jobs created from the next block on count the new bond. |
+| `juror bond <amount> [--reward <amount>]` | Set the juror bond to this amount. A bond is zero or at least 1.1 S. A rise takes back the releasing bond first, then free stake. A cut becomes releasing bond. Jobs created from the next block on count the new bond. A malformed `--reward` is refused before anything is signed. It warns when the bond's remainder over whole seat locks of a job of this reward, 2 S when not given, is below the three-fee claim floor. |
 | `juror unbond` | Cut the whole juror bond: it becomes releasing bond. |
-| `juror release` | Return the releasing bond to free stake once its release time has passed, except what claimed seats still lock. |
-| `juror status [--reward <amount>]` | Show the bond, the tickets it buys at the seat lock of a job of this reward (2 S when not given), the open cases from the seeds of the last 4,096 blocks and the journaled votes, the seats held, the turnout of past juries, and the releasing bond with its release time. |
+| `juror release` | Return the releasing bond to free stake once its release time has passed, except what claimed seats still lock and what keeps the pool's lockable bond above the open jobs' reservations. When those hold all of it, it is refused before signing with `juror release of <amount> waits: open bonded jobs reserve all of the pool's lockable juror bond, and a release never takes the pool below their reservations; it goes once one of them ends`. |
+| `juror status [--reward <amount>]` | Show the bond, the tickets it buys at the seat lock of a job of this reward (2 S when not given), the open cases from the seeds of the last 4,096 blocks and the journaled votes, the seats held, the turnout of past juries, and the releasing bond with its release time. It warns like `juror bond` when the bond's remainder over whole seat locks is below the claim floor. |
 
 A cut juror bond stops counting for new jobs at once, but seats of jobs created before the cut can still lock it for 15
 days and 6 hours. `juror bond` and `juror unbond` print the releasing amount and its `releaseAt`.
@@ -51,10 +51,18 @@ days and 6 hours. `juror bond` and `juror unbond` print the releasing amount and
 ## Verify the deployment
 
 `dispat miner verify-deployment` checks the configured marketplace against the contracts this build was made for and
-prints one line per check: the stake vault's, jury's, escrow's and reputation's links to the marketplace and to each
-other, the treasury, the jury's runtime code hash against the vault's pin, and the settlement library linked into the
-marketplace. It exits `1` when a check fails. The miner runs the same check before a stake deposit, a juror bond rise
-and taking a bonded job, and refuses them on a deployment that fails it.
+prints one line per check, 26 in all. It compares the runtime code of the marketplace, the stake vault, the jury, the
+escrow, the reputation contract and the settlement library with this build's, with the immutable and link ranges
+zeroed; checks each immutable and each wiring read, both ways, against the deployment's own addresses; and checks the
+treasury, the vault's pin of the jury's code hash, the commission and the jury's `NO_INPUTS` vote. Nothing it compares
+against is read from the deployment. A failed check prints what is wrong, and the command exits `1` with `the bonded
+market's deployment fails <n> of 26 checks (<names>): do not stake into it or post bonded jobs on it`. The miner runs
+the same check before a stake deposit, a juror bond rise and taking a bonded job, and refuses them on a deployment that
+fails it.
+
+The pinned jury hash holds for the contracts package's standard build: a jury built otherwise is refused by the vault
+and fails this check. Deploy with the package's script from one plain account, and send nothing else from that account
+until the script has finished; see [Deploy the contracts](../marketplace/parameters.md#deploy-the-contracts).
 
 ## Juror pool
 
@@ -63,9 +71,11 @@ measures a job created now with this reward, 2 S when not given; with one it mea
 at its reward and without its client. It prints the seat lock, the dependable and other tickets, the creation and
 three-day-old blocks it read, the largest wallet's tickets, the wallets, and the seats past juries held and voted. It
 applies the [pool check](../marketplace/clients.md#the-pool-check) with `economics.allowShallowJuryPool`, prints the
-verdict, and exits `1` when the check refuses the pool. For a job not yet created it names the chain's `ShallowPool`
-gate first, 16 seat locks outside the client. It warns when one wallet holds so much that an appeal could not be
-seated.
+verdict, and exits `1` when the check refuses the pool. For a job not yet created it first measures the capacity the
+chain checks when the job is funded: bond held before the next block outside the client, and bond held now, neither
+counting bond being released, less what open bonded jobs reserve, for the job's 16 seat locks; it names `ShallowPool`
+when that capacity is exhausted. It warns when one wallet holds so much that the other wallets could not seat an
+appeal.
 
 ## Bonded job steps
 

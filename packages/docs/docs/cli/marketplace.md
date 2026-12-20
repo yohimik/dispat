@@ -35,17 +35,18 @@ project signer in the stake vault, not in the escrow.
 
 ## Verify the deployment
 
-`dispat marketplace verify-deployment` runs the checks of
+`dispat marketplace verify-deployment` runs the 26 checks of
 [`dispat miner verify-deployment`](./miner.md#verify-the-deployment) with the project's settings and exits `1` when one
-fails. The first node does not post bonded jobs on a deployment that fails it.
+fails, naming the failed checks. The first node does not post bonded jobs on a deployment that fails it.
 
 ## Juror pool
 
 `dispat marketplace pool [jobId] [--reward <amount>]` measures the juror pool that would judge a job. Without a job
 ID it measures a job created now with this reward, `rewards.perTask` when not given and 2 S without either; with one it
 measures that job at its creation block, at its reward and without its client. It prints the same figures as
-[`dispat miner pool`](./miner.md#juror-pool), names the chain's `ShallowPool` gate first for a job not yet created,
-applies the [pool check](../marketplace/clients.md#the-pool-check) with
+[`dispat miner pool`](./miner.md#juror-pool), measures the capacity the chain checks at funding first for a job not
+yet created and names `ShallowPool` when it is exhausted, applies the
+[pool check](../marketplace/clients.md#the-pool-check) with
 `bonded.allowShallowPool`, and exits `1` when the check refuses the pool. Run it before enabling `openMarket`.
 
 ## Bonded job steps
@@ -71,7 +72,8 @@ a restart resumes every job. A silenced job's deposit comes back through the dut
 takes it back at once.
 
 A dispat run does not appeal. Keep `dispat marketplace duty` running while challenged or disputed jobs of the project
-are open.
+are open, and for a day after any challenge on them, whoever challenged. A run that ends while its bonded jobs still
+need the duty warns, for each job, until when.
 
 ## Exit status
 
