@@ -1,0 +1,123 @@
+//go:build !tinygo && !windows
+
+package mining
+
+import (
+	"bytes"
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic"
+	"github.com/yohimik/dispat/services/dispat/internal/sonic/sonictest"
+)
+
+const (
+	journalReadOnlyMode = 0o500
+	journalWritableMode = 0o700
+	journalRecordMode   = 0o600
+)
+
+// dutyReadMethods are the JSON-RPC reads a duty loop makes.
+var dutyReadMethods = []string{"eth_call", "eth_getLogs", "eth_blockNumber", "eth_getBlockByNumber"}
+
+// requireEveryDroppedReadIsReported drops each call of each read method the action makes, one run at a time, and
+// requires the loop to report the endpoint's fault, as its error or in a log line, never to pass over it.
+func (f *bondedFake) requireEveryDroppedReadIsReported(logs *bytes.Buffer, action func() error) {
+	f.t.Helper()
+	for _, method := range dutyReadMethods {
+		for skip := 0; ; skip++ {
+			f.faults.Fail(method, skip)
+			logs.Reset()
+			err := action()
+			if !f.faults.IsFired() {
+				f.faults.Clear()
+				require.NoError(f.t, err, "%s with no dropped call", method)
+				break
+			}
+			isReported := err != nil && strings.Contains(err.Error(), sonictest.FaultMessage) || strings.Contains(logs.String(), sonictest.FaultMessage)
+			require.True(f.t, isReported, "dropped %s call %d is neither returned nor logged: %v\n%s", method, skip, err, logs.String())
+		}
+	}
+}
+
+// TestAJurorReportsEveryDroppedReadInEveryPhaseOfACase drops each chain read of the juror's duty loop in turn while
+// a case moves through its claim, commit, reveal, ruling and closing, and requires each to be reported; the case
+// still ends with the juror's vote revealed and the case resolved.
+func TestAJurorReportsEveryDroppedReadInEveryPhaseOfACase(t *testing.T) {
+	f := newBondedFake(t)
+	market, juror := f.minerMarket("JUROR", true)
+	f.node.Bond(juror, sonictest.Wei(12))
+	var logs bytes.Buffer
+	d := newDuty(market, minerCapacity{}, &models.MinerConfig{Juror: true}, zerolog.New(&logs))
+	defer d.work.stop()
+	d.decide = func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error) {
+		return [32]byte(common.HexToHash("0xbad")), nil
+	}
+	serve := func() error { return d.serveJury(t.Context()) }
+	id := common.HexToHash("0x7a1")
+	seatedCase(t, f, d, id, fastRunSeconds)
+	f.requireEveryDroppedReadIsReported(&logs, serve)
+	f.node.Rewind(claimWindowSeconds)
+	f.requireEveryDroppedReadIsReported(&logs, serve)
+	require.Eventually(t, func() bool { require.NoError(t, serve()); return countSent(f.node, "jury.commitVote", juror) == 1 }, reexecutionWait, growthPoll)
+	f.node.Rewind(fastCommitWindowSeconds)
+	f.requireEveryDroppedReadIsReported(&logs, serve)
+	require.Equal(t, 1, countSent(f.node, "jury.revealVote", juror))
+	f.node.Rewind(revealWindowSeconds)
+	f.requireEveryDroppedReadIsReported(&logs, serve)
+	f.node.Rewind(appealWindowSeconds)
+	f.requireEveryDroppedReadIsReported(&logs, serve)
+	require.NoError(t, serve())
+	require.Equal(t, 1, countSent(f.node, "market.resolve", juror))
+	require.Empty(t, d.cases)
+}
+
+// TestTheMinerDutyWarnsWhenItsJournalCannotBeWrittenOrRead: a read-only journal folder leaves a disputed job's
+// inputs unannounced and an ended job's record in place, each with a warning, and the next pass after the folder is
+// writable again does both; a corrupt record stops the pass with a warning instead of acting on half a journal.
+func TestTheMinerDutyWarnsWhenItsJournalCannotBeWrittenOrRead(t *testing.T) {
+	f := newBondedFake(t)
+	market, miner := f.minerMarket("MINER", false)
+	var logs bytes.Buffer
+	d := newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.New(&logs))
+	defer d.work.stop()
+	disputed, ended := common.HexToHash("0x7b1"), common.HexToHash("0x7b2")
+	disputedJob(t, f, disputed, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
+	f.node.AddJob(sonictest.JobOptions{ID: ended, Client: common.HexToAddress("0xc1"), Reward: (*hexutil.Big)(sonictest.Wei(2)), Status: sonictest.StatusCancelled})
+	for _, id := range []common.Hash{disputed, ended} {
+		require.NoError(t, market.RememberBonded(id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+	}
+	journal := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "dispat", "sonic")
+	require.NoError(t, os.Chmod(journal, journalReadOnlyMode))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(journal, journalWritableMode)) })
+	d.sweep(t.Context())
+	require.Contains(t, logs.String(), "bonded job inputs not announced to its jury")
+	require.Contains(t, logs.String(), "bonded job record not removed")
+	require.Contains(t, logs.String(), "permission denied")
+	require.Zero(t, countSent(f.node, "market.announceInputs", miner))
+
+	require.NoError(t, os.Chmod(journal, journalWritableMode))
+	logs.Reset()
+	d.sweep(t.Context())
+	require.Equal(t, 1, countSent(f.node, "market.announceInputs", miner))
+	records, err := market.BondedRecords()
+	require.NoError(t, err)
+	require.Equal(t, map[string]bondedRecord{disputed.Hex(): {Location: "dispat-offer:e30", Announced: true}}, records)
+
+	paths, err := filepath.Glob(filepath.Join(journal, "*"+miner.Hex()+"-"+disputed.Hex()+".bonded"))
+	require.NoError(t, err)
+	require.Len(t, paths, 1)
+	require.NoError(t, os.WriteFile(paths[0], []byte("{"), journalRecordMode))
+	logs.Reset()
+	d.sweep(t.Context())
+	require.Contains(t, logs.String(), "journaled bonded jobs not read")
+	require.Equal(t, 1, countSent(f.node, "market.announceInputs", miner), "nothing is acted on from a corrupt journal")
+}
