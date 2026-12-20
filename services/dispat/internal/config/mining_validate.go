@@ -29,9 +29,9 @@ const (
 	negativeCompletedJobsError                = "minimumCompletedJobs cannot be negative"
 	invalidMinimumCPUErrorFormat              = "minimumCPU: %w"
 	invalidMinimumMemoryErrorFormat           = "minimumMemory: %w"
-	invalidResultRepositoryErrorFormat        = "resultRepository: %w"
-	exposedResultRepositoryError              = "public assignments cannot expose a private or unverified result repository"
-	publicResultRepositoryError               = "private or unverified inputs cannot use a public result repository"
+	invalidArtifactsRepositoryErrorFormat     = "artifactsRepository: %w"
+	exposedArtifactsRepositoryError           = "public assignments cannot expose a private or unverified artifacts repository"
+	publicArtifactsRepositoryError            = "private or unverified inputs cannot use a public artifacts repository"
 	invalidDecentralizedRepositoryErrorFormat = "decentralized.repositories[%q]: %w"
 	invalidIdentityKeyEnvError                = "identityKeyEnv must name an environment variable"
 	invalidMinerKeysError                     = "minerKeys requires distinct identities under valid miner names"
@@ -233,26 +233,26 @@ func validateMarket(c *public.MarketplaceConfig) error {
 	if err := validateVisibility(c.Visibility); err != nil {
 		return err
 	}
-	if err := validateVisibility(c.ResultVisibility); err != nil {
+	if err := validateVisibility(c.ArtifactsVisibility); err != nil {
 		return err
 	}
-	if c.ResultRepository != "" {
-		if err := mining.ValidateURL(c.ResultRepository); err != nil {
-			return fmt.Errorf(invalidResultRepositoryErrorFormat, err)
+	if c.ArtifactsRepository != "" {
+		if err := mining.ValidateURL(c.ArtifactsRepository); err != nil {
+			return fmt.Errorf(invalidArtifactsRepositoryErrorFormat, err)
 		}
 	}
-	if c.Visibility == visibilityPublic && (c.ResultVisibility == visibilityPrivate || c.ResultRepository != "" && c.ResultVisibility != visibilityPublic) {
-		return errors.New(exposedResultRepositoryError)
+	if c.Visibility == visibilityPublic && (c.ArtifactsVisibility == visibilityPrivate || c.ArtifactsRepository != "" && c.ArtifactsVisibility != visibilityPublic) {
+		return errors.New(exposedArtifactsRepositoryError)
 	}
-	if c.ResultVisibility == visibilityPublic && c.Visibility != visibilityPublic {
-		return errors.New(publicResultRepositoryError)
+	if c.ArtifactsVisibility == visibilityPublic && c.Visibility != visibilityPublic {
+		return errors.New(publicArtifactsRepositoryError)
 	}
 	for _, name := range sortedKeys(c.Repositories) {
 		repo := c.Repositories[name]
 		if err := mining.ValidateURL(repo.URL); err != nil {
 			return fmt.Errorf(invalidDecentralizedRepositoryErrorFormat, name, err)
 		}
-		if err := validateMarket(&public.MarketplaceConfig{Visibility: repo.Visibility, ResultVisibility: repo.ResultVisibility, ResultRepository: repo.ResultRepository}); err != nil {
+		if err := validateMarket(&public.MarketplaceConfig{Visibility: repo.Visibility, ArtifactsVisibility: repo.ArtifactsVisibility, ArtifactsRepository: repo.ArtifactsRepository}); err != nil {
 			return fmt.Errorf(invalidDecentralizedRepositoryErrorFormat, name, err)
 		}
 	}
@@ -473,9 +473,9 @@ func validateRepositoryRule(repo public.MinerRepository) error {
 	if err := mining.ValidateURL(repo.URL); err != nil {
 		return err
 	}
-	if repo.ResultRepository != "" {
-		if err := mining.ValidateURL(repo.ResultRepository); err != nil {
-			return fmt.Errorf(invalidResultRepositoryErrorFormat, err)
+	if repo.ArtifactsRepository != "" {
+		if err := mining.ValidateURL(repo.ArtifactsRepository); err != nil {
+			return fmt.Errorf(invalidArtifactsRepositoryErrorFormat, err)
 		}
 	}
 	if repo.ProjectKey != "" {

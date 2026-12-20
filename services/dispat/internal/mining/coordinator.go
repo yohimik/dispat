@@ -21,12 +21,12 @@ import (
 )
 
 const (
-	unreadableResultRepositoryFormat = "cannot read result repository: %w"
-	minerAdmissionFormat             = "miner admission: %w"
-	unmatchedQuorumError             = "no matching miner quorum, settlement disputed"
-	minerReplacementFormat           = "miner replacement: %w"
-	unresolvedSettlementFormat       = "unresolved financial settlement for %s: %w"
-	unresolvedBondedSettlementFormat = "unresolved bonded settlement for %s: %w"
+	unreadableArtifactsRepositoryFormat = "cannot read artifacts repository: %w"
+	minerAdmissionFormat                = "miner admission: %w"
+	unmatchedQuorumError                = "no matching miner quorum, settlement disputed"
+	minerReplacementFormat              = "miner replacement: %w"
+	unresolvedSettlementFormat          = "unresolved financial settlement for %s: %w"
+	unresolvedBondedSettlementFormat    = "unresolved bonded settlement for %s: %w"
 )
 
 var (
@@ -79,8 +79,8 @@ type assignment struct {
 func (r *round) perform(ctx context.Context, admission time.Duration) (_ outcome, failure error) {
 	var empty outcome
 	// Probe only this job's refs: listing every evidence ref fails once a repository holds thousands.
-	if _, err := r.list(ctx, r.result, r.job.ID+"/*"); err != nil {
-		return empty, fmt.Errorf(unreadableResultRepositoryFormat, err)
+	if _, err := r.list(ctx, r.artifacts, r.job.ID+"/*"); err != nil {
+		return empty, fmt.Errorf(unreadableArtifactsRepositoryFormat, err)
 	}
 	public, secret, err := box.GenerateKey(rand.Reader)
 	if err != nil {
@@ -215,11 +215,11 @@ func (r *round) release(ctx context.Context) {
 
 // prune deletes this job's working refs once the job is over; only the signed
 // decision under /verified stays. Evidence refs would otherwise grow without
-// bound in the result repository.
+// bound in the artifacts repository.
 func (r *round) prune(ctx context.Context) {
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
-	for _, remote := range []string{r.result, r.source} {
+	for _, remote := range []string{r.artifacts, r.source} {
 		refs, err := r.list(cleanup, remote, r.job.ID+"/*", r.job.ID+"/*/*")
 		if err != nil {
 			r.log.Warn().Err(err).Msg("mining evidence not pruned")
@@ -261,7 +261,7 @@ func (r *round) candidates(ctx context.Context, refs map[string]string) []candid
 			continue
 		}
 		var p proposal
-		key, err := r.read(ctx, r.result, ref, id, &p)
+		key, err := r.read(ctx, r.artifacts, ref, id, &p)
 		if err != nil || p.Offer != r.advert || p.Name == "" {
 			r.seen[id] = true
 			continue
@@ -285,7 +285,7 @@ func (r *round) candidates(ctx context.Context, refs map[string]string) []candid
 
 func (r *round) admit(ctx context.Context, count int) error {
 	for {
-		refs, err := r.list(ctx, r.result, r.job.ID+"/pending/*")
+		refs, err := r.list(ctx, r.artifacts, r.job.ID+"/pending/*")
 		if err != nil {
 			return err
 		}
@@ -371,7 +371,7 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 	if r.chain != nil {
 		ref = r.job.ID + claimInfix + a.oid
 	}
-	if _, err := r.await(ctx, r.result, ref, a.key, &ciphertext); err != nil {
+	if _, err := r.await(ctx, r.artifacts, ref, a.key, &ciphertext); err != nil {
 		if r.chain != nil && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
 			return errSilentMiner
 		}
@@ -644,7 +644,7 @@ func (r *round) collectPaid(ctx context.Context, hash [32]byte) (outcome, error)
 	}
 	var invalid []disputed
 	for len(pending) > 0 {
-		refs, err := r.list(wait, r.result, patterns...)
+		refs, err := r.list(wait, r.artifacts, patterns...)
 		if err != nil {
 			break
 		}
@@ -706,7 +706,7 @@ func (r *round) dispute(ctx context.Context, miners []disputed) {
 
 func (r *round) delivered(ctx context.Context, a assignment, ref, id string, hash [32]byte) (outcome, [32]byte, error) {
 	var ciphertext []byte
-	key, err := r.read(ctx, r.result, ref, id, &ciphertext)
+	key, err := r.read(ctx, r.artifacts, ref, id, &ciphertext)
 	evidence := sha256.Sum256(ciphertext)
 	if err != nil {
 		return outcome{}, evidence, err
@@ -738,7 +738,7 @@ func (s *Session) partition(ctx context.Context, job Work) (outcome, error) {
 		return empty, err
 	}
 	defer os.RemoveAll(dir)
-	repo := models.MinerRepository{URL: job.Project, ResultRepository: job.ResultRepository}
+	repo := models.MinerRepository{URL: job.Project, ArtifactsRepository: job.ArtifactsRepository}
 	m, err := newMailbox(ctx, dir, repo, s.key)
 	if err != nil {
 		return empty, err

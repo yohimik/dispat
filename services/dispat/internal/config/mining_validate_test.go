@@ -13,11 +13,11 @@ import (
 
 func TestMiningRulesRejectUnsafeVisibilityAndUnknownOperators(t *testing.T) {
 	for name, market := range map[string]*public.MarketplaceConfig{
-		"private pool on public project":              {Visibility: "public", Pools: map[string]public.MinerPool{"secret": {Visibility: "private"}}},
-		"private result repo on public project":       {Visibility: "public", ResultVisibility: "private", ResultRepository: "git@example.org:acme/results.git"},
-		"unknown result visibility on public project": {Visibility: "public", ResultRepository: "git@example.org:acme/results.git"},
-		"public result repo on unknown project":       {ResultVisibility: "public"},
-		"unbound operator":                            {Pools: map[string]public.MinerPool{"allowed": {AllowedMiners: []string{"unknown"}}}},
+		"private pool on public project":                 {Visibility: "public", Pools: map[string]public.MinerPool{"secret": {Visibility: "private"}}},
+		"private artifacts repo on public project":       {Visibility: "public", ArtifactsVisibility: "private", ArtifactsRepository: "git@example.org:acme/artifacts.git"},
+		"unknown artifacts visibility on public project": {Visibility: "public", ArtifactsRepository: "git@example.org:acme/artifacts.git"},
+		"public artifacts repo on unknown project":       {ArtifactsVisibility: "public"},
+		"unbound operator":                               {Pools: map[string]public.MinerPool{"allowed": {AllowedMiners: []string{"unknown"}}}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := loadModel(t, executionConfig(&ExecutionConfig{Decentralized: market}), "pkgs/core")

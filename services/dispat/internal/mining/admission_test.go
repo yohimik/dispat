@@ -88,11 +88,11 @@ func TestAdmissionRejectsUnboundSourcesAndOutputs(t *testing.T) {
 		tc.change(&trial)
 		require.ErrorContains(t, session.Execute(ctx, trial), tc.reason)
 	}
-	cfg.ResultRepository = "http://example.invalid"
+	cfg.ArtifactsRepository = "http://example.invalid"
 	require.ErrorContains(t, session.Execute(ctx, task), "HTTPS")
-	cfg.ResultRepository = "https://example.invalid/other.git"
-	require.ErrorContains(t, session.Execute(ctx, task), "private result")
-	cfg.ResultRepository = ""
+	cfg.ArtifactsRepository = "https://example.invalid/other.git"
+	require.ErrorContains(t, session.Execute(ctx, task), "private artifacts repository")
+	cfg.ArtifactsRepository = ""
 	cfg.Visibility = publicVisibility
 	cfg.Pools = map[string]models.MinerPool{"ci": {Visibility: privateVisibility}}
 	task.Rule.Pool = "ci"
@@ -150,7 +150,7 @@ func TestPrivateAdmissionRejectsReplaysAndIneligibleOperators(t *testing.T) {
 	}{
 		{"starter", "stale", peer}, {"unlisted", r.advert, peer}, {"self", r.advert, project}, {"duplicate", r.advert, other}, {"unknown", r.advert, peer}, {"starter", r.advert, peer},
 	} {
-		_, err := claim.actor.publish(ctx, project.result, job.ID+"/pending/"+nonce(), proposal{Name: claim.name, Offer: claim.offer})
+		_, err := claim.actor.publish(ctx, project.artifacts, job.ID+"/pending/"+nonce(), proposal{Name: claim.name, Offer: claim.offer})
 		require.NoError(t, err)
 	}
 	wait, stop := context.WithTimeout(ctx, 3*time.Second)
@@ -182,7 +182,7 @@ func TestPrivateResultMustArriveBySignedDeadline(t *testing.T) {
 	public, secret, err := box.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	r := round{mailbox: project, job: Work{ID: nonce(), Recipient: *public, Terms: Offer{IsPrivate: true, TimeoutSeconds: 1}}, log: zerolog.Nop(), secret: secret, advert: nonce(), seen: map[string]bool{}, keys: map[string]string{"bob": peer.identity()}}
-	id, err := peer.publish(ctx, peer.result, r.job.ID+"/pending/"+nonce(), proposal{Offer: r.advert, Name: "bob"})
+	id, err := peer.publish(ctx, peer.artifacts, r.job.ID+"/pending/"+nonce(), proposal{Offer: r.advert, Name: "bob"})
 	require.NoError(t, err)
 	require.NoError(t, r.admit(ctx, 1))
 	var accepted approval
@@ -192,7 +192,7 @@ func TestPrivateResultMustArriveBySignedDeadline(t *testing.T) {
 	result := outcome{Offer: r.advert, Approval: r.admitted[0].oid, Success: true}
 	encrypted, err := result.seal(*public)
 	require.NoError(t, err)
-	_, err = peer.publish(ctx, peer.result, r.job.ID+"/outcome/"+result.Approval, encrypted)
+	_, err = peer.publish(ctx, peer.artifacts, r.job.ID+"/outcome/"+result.Approval, encrypted)
 	require.NoError(t, err)
 	require.ErrorIs(t, r.receive(ctx, &r.admitted[0]), context.DeadlineExceeded)
 	require.Empty(t, r.admitted[0].hash)

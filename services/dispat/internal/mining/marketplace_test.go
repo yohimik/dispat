@@ -323,11 +323,11 @@ func TestSonicAdmissionRequiresWalletProofAndCompletedJobs(t *testing.T) {
 	r.job.MinimumCompletedJobs = 101
 	p := proposal{Offer: r.advert, Name: "builder", Wallet: f.wallet}
 	ref := r.job.ID + "/pending/"
-	_, err := peer.publish(ctx, peer.result, ref+nonce(), p)
+	_, err := peer.publish(ctx, peer.artifacts, ref+nonce(), p)
 	require.NoError(t, err)
 	p.WalletSignature, err = f.miner.signProposal(p, peer.identity())
 	require.NoError(t, err)
-	_, err = peer.publish(ctx, peer.result, ref+nonce(), p)
+	_, err = peer.publish(ctx, peer.artifacts, ref+nonce(), p)
 	require.NoError(t, err)
 	wait, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
 	defer stop()

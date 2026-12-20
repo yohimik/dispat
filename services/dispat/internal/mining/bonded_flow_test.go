@@ -93,7 +93,7 @@ func bondedRound(t *testing.T, chain *bondedChain) (*round, outcome, [32]byte) {
 	require.NoError(t, err)
 	cipher, err := delivered.seal(*public)
 	require.NoError(t, err)
-	_, err = peer.publish(t.Context(), peer.result, job.ID+"/outcome/"+winner.oid, cipher)
+	_, err = peer.publish(t.Context(), peer.artifacts, job.ID+"/outcome/"+winner.oid, cipher)
 	require.NoError(t, err)
 	chain.status, chain.accepted = jobStatusChallengeable, winner.hash
 	r := &round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: "offer", job: job, secret: secret, admitted: []assignment{winner, winner}, finalPollInterval: 10 * time.Millisecond}
@@ -147,7 +147,7 @@ func TestABondedMinerHoldsItsResultUntilThePayoutIsFinal(t *testing.T) {
 	record := chain.records["bonded"]
 	require.NotNil(t, record.Delivery)
 	require.Equal(t, []byte("sealed"), record.Delivery.Ciphertext)
-	refs, err := project.list(t.Context(), project.result, job.ID+"/outcome/*")
+	refs, err := project.list(t.Context(), project.artifacts, job.ID+"/outcome/*")
 	require.NoError(t, err)
 	require.Empty(t, refs, "nothing is delivered before the payout is final")
 	encoded, err := json.Marshal(record)

@@ -263,7 +263,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	}
 }
 
-var errWriteDenied = errors.New(resultAccessError)
+var errWriteDenied = errors.New(artifactsAccessError)
 
 func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	key, err := signingKey(m.cfg.IdentityKeyEnv)
@@ -301,7 +301,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err := checkStorage(); err != nil {
 		return err
 	}
-	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ResultRepository != box.result || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) {
+	if job.ID+taskSuffix != p.ref || job.Project != p.repo.URL || job.ArtifactsRepository != box.artifacts || projectKey != p.repo.ProjectKey || !filepath.IsLocal(job.Directory) {
 		return errors.New(invalidSourceError)
 	}
 	if job.Platform != script.MinerPlatform {
@@ -387,7 +387,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		}
 	}
 	name := job.ID + "/pending/" + nonce()
-	pending, err := box.publish(ctx, box.result, name, request)
+	pending, err := box.publish(ctx, box.artifacts, name, request)
 	if err != nil {
 		return err
 	}
@@ -441,7 +441,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 		return err
 	}
 	if chain == nil {
-		if _, err = box.publish(ctx, box.result, job.ID+"/outcome/"+oid, ciphertext); err != nil {
+		if _, err = box.publish(ctx, box.artifacts, job.ID+"/outcome/"+oid, ciphertext); err != nil {
 			return err
 		}
 		if !result.Success {
@@ -488,7 +488,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 			return err
 		}
 	}
-	if _, err = box.publish(ctx, box.result, job.ID+claimInfix+oid, claim); err != nil {
+	if _, err = box.publish(ctx, box.artifacts, job.ID+claimInfix+oid, claim); err != nil {
 		return err
 	}
 	if !result.Success {
@@ -534,7 +534,7 @@ func deliver(ctx context.Context, chain Chainx, box *mailbox, job Work, ref stri
 			return err
 		}
 		if status == jobStatusAccepted && paid == hash {
-			_, err = box.publish(ctx, box.result, ref, ciphertext)
+			_, err = box.publish(ctx, box.artifacts, ref, ciphertext)
 			return err
 		}
 		// A bonded payout waits for its challenge window and maybe a jury: the duty sweep delivers once paid.

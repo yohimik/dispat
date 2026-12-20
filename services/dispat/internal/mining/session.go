@@ -24,20 +24,20 @@ import (
 )
 
 const (
-	unboundedShardsError              = "shards require a bounded count and independent output paths"
-	unknownMinerPoolError             = "unknown miner pool"
-	excludedPlatformError             = "miner pool excludes target platform"
-	outsideProjectPoolError           = "miner outside project pool"
-	unapprovedLinkedRepositoryError   = "linked mining requires an approved repository URL"
-	privateOfferOnPublicSourceError   = "a public source cannot carry a private offer"
-	unpinnedMinerKeysError            = "private execution requires pinned minerKeys"
-	publicResultForPrivateInputsError = "private inputs require a private result repository"
-	unauthorizedInputsError           = "task requires inputs outside the authorized repository"
-	uncommittedInputsError            = "miner inputs must match committed project sources"
-	missingProjectBudgetError         = "paid assignments require a project budget"
-	rewardAboveRunBudgetError         = "reward exceeds project run budget"
-	indivisibleTaskBudgetError        = "task budget must divide exactly into shard rewards"
-	sonicRequiredForTaskError         = "paid, public or replicated tasks require Sonic"
+	unboundedShardsError                 = "shards require a bounded count and independent output paths"
+	unknownMinerPoolError                = "unknown miner pool"
+	excludedPlatformError                = "miner pool excludes target platform"
+	outsideProjectPoolError              = "miner outside project pool"
+	unapprovedLinkedRepositoryError      = "linked mining requires an approved repository URL"
+	privateOfferOnPublicSourceError      = "a public source cannot carry a private offer"
+	unpinnedMinerKeysError               = "private execution requires pinned minerKeys"
+	publicArtifactsForPrivateInputsError = "private inputs require a private artifacts repository"
+	unauthorizedInputsError              = "task requires inputs outside the authorized repository"
+	uncommittedInputsError               = "miner inputs must match committed project sources"
+	missingProjectBudgetError            = "paid assignments require a project budget"
+	rewardAboveRunBudgetError            = "reward exceeds project run budget"
+	indivisibleTaskBudgetError           = "task budget must divide exactly into shard rewards"
+	sonicRequiredForTaskError            = "paid, public or replicated tasks require Sonic"
 )
 
 const (
@@ -257,7 +257,7 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 		}
 		root, requiredURL = t.RepoRoot, approved.URL
 		overlay := *cfg
-		overlay.Visibility, overlay.ResultVisibility, overlay.ResultRepository = approved.Visibility, approved.ResultVisibility, approved.ResultRepository
+		overlay.Visibility, overlay.ArtifactsVisibility, overlay.ArtifactsRepository = approved.Visibility, approved.ArtifactsVisibility, approved.ArtifactsRepository
 		cfg = &overlay
 	}
 	if cfg.Visibility == publicVisibility && pool.Visibility == privateVisibility {
@@ -276,15 +276,15 @@ func (s *Session) prepare(ctx context.Context, t Task) (Work, error) {
 	if err != nil || ValidateURL(job.Project) != nil || requiredURL != "" && job.Project != requiredURL {
 		return job, errors.New(badRemote)
 	}
-	job.ResultRepository = cfg.ResultRepository
-	if job.ResultRepository == "" {
-		job.ResultRepository = job.Project
+	job.ArtifactsRepository = cfg.ArtifactsRepository
+	if job.ArtifactsRepository == "" {
+		job.ArtifactsRepository = job.Project
 	}
-	if err = ValidateURL(job.ResultRepository); err != nil {
+	if err = ValidateURL(job.ArtifactsRepository); err != nil {
 		return job, err
 	}
-	if terms.IsPrivate && job.Project != job.ResultRepository && cfg.ResultVisibility != privateVisibility {
-		return job, errors.New(publicResultForPrivateInputsError)
+	if terms.IsPrivate && job.Project != job.ArtifactsRepository && cfg.ArtifactsVisibility != privateVisibility {
+		return job, errors.New(publicArtifactsForPrivateInputsError)
 	}
 	job.Source, err = source.git(ctx, nil, "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {

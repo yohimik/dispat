@@ -62,11 +62,11 @@ func newPinnedNetwork(t *testing.T, options pinnedNetworkOptions) *pinnedNetwork
 		options.binary = harness.BuildVariant(t, harness.BondedPacedLDFlag)
 	}
 	n := &pinnedNetwork{bondedNetwork: &bondedNetwork{t: t, chain: harness.StartFakeSonic(t), bin: options.binary}, identities: map[string]pinnedIdentity{}}
-	n.source, n.results = repo.AddBareRemote(), t.TempDir()
-	repo.Git("init", "-q", "--bare", n.results)
+	n.source, n.artifacts = repo.AddBareRemote(), t.TempDir()
+	repo.Git("init", "-q", "--bare", n.artifacts)
 	n.dockerEnv = append(env, "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=2",
 		"GIT_CONFIG_KEY_0=url.file://"+n.source+".insteadOf", "GIT_CONFIG_VALUE_0="+bondedE2ESourceURL,
-		"GIT_CONFIG_KEY_1=url.file://"+n.results+".insteadOf", "GIT_CONFIG_VALUE_1="+bondedE2EResultURL)
+		"GIT_CONFIG_KEY_1=url.file://"+n.artifacts+".insteadOf", "GIT_CONFIG_VALUE_1="+bondedE2EArtifactsURL)
 	public, seed := minerIdentity(t)
 	n.projectIdentityKey = public
 	n.project = n.node(repo, "PROJECT_SIGNER", "PROJECT_SEED="+seed)
@@ -108,7 +108,7 @@ func (n *pinnedNetwork) writePinnedProject(options pinnedNetworkOptions, keys ma
  "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"private","minReputation":%d,
  "minerKeys":{%s},
  "verification":{"requiredMatches":%d,"maximumMiners":%d},
- "resultRepository":"%s","resultVisibility":"private",
+ "artifactsRepository":"%s","artifactsVisibility":"private",
  "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"PROJECT_SIGNER","marketplace":"%s"},
  "rewards":{"perTask":"%s","maximumPerRun":"%s","maximumGasPerRun":"1 S"}}},
  "runtime":{"type":"docker","image":"alpine@sha256:%s"},
@@ -116,7 +116,7 @@ func (n *pinnedNetwork) writePinnedProject(options pinnedNetworkOptions, keys ma
  "runOutputs":{"Report":["coverage"]},
  "mining":{"scripts":{"report":{"placement":"miner"},"verify":{"placement":"miner","shards":{"count":%d}}}},
  "spaces":{"libs":{"path":"packages"}}}`, options.task, options.minReputation, strings.Join(pinned, ","), options.matches, options.maximum,
-		bondedE2EResultURL, bondedChainID, bondedMarketAddress, options.reward, options.budget, strings.Repeat("a", 64), pinnedShards))
+		bondedE2EArtifactsURL, bondedChainID, bondedMarketAddress, options.reward, options.budget, strings.Repeat("a", 64), pinnedShards))
 }
 
 // addPinned starts nothing: it gives a pinned miner its own repository and wallet, serving only this project.
@@ -135,8 +135,8 @@ func (n *pinnedNetwork) addUnpinned(name, seed string, extra ...string) *bondedN
  "concurrency":%d,"maxTryDuration":"5m",
  "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"MINER_SIGNER","marketplace":"%s"},
  "economics":{"maximumGasPerAttempt":"0.05 S"},
- "repositories":{"include":[{"url":"%s","resultRepository":"%s","projectKey":"%s"}]}}}`,
-		name, pinnedShards, bondedChainID, bondedMarketAddress, bondedE2ESourceURL, bondedE2EResultURL, n.projectIdentityKey))
+ "repositories":{"include":[{"url":"%s","artifactsRepository":"%s","projectKey":"%s"}]}}}`,
+		name, pinnedShards, bondedChainID, bondedMarketAddress, bondedE2ESourceURL, bondedE2EArtifactsURL, n.projectIdentityKey))
 	return node
 }
 
@@ -336,9 +336,9 @@ func TestPinnedRunKilledDuringAdmissionIsRecoveredByTheNextRun(t *testing.T) {
 	require.Equal(t, sonicWei(4), n.funds(n.project.wallet).EscrowCredits, "both deposits are back with the project")
 }
 
-// refuseDeliveries makes the result repository refuse every miner's outcome push, as a miner that never delivers.
+// refuseDeliveries makes the artifacts repository refuse every miner's outcome push, as a miner that never delivers.
 func (n *pinnedNetwork) refuseDeliveries() {
-	hook := filepath.Join(n.results, "hooks", "pre-receive")
+	hook := filepath.Join(n.artifacts, "hooks", "pre-receive")
 	require.NoError(n.t, os.WriteFile(hook, []byte(`#!/bin/sh
 while read old new ref; do
   case "$ref" in */outcome/*) [ "$new" = 0000000000000000000000000000000000000000 ] || exit 1 ;; esac
@@ -415,11 +415,11 @@ func TestPinnedRunRefusesWorkItsMinersCannotCarryBeforeSpending(t *testing.T) {
 		delete(decentralized, "minerKeys")
 	})
 	refused("paid work runs only on miners pinned in minerKeys with private visibility", "report", func(decentralized, _ map[string]any) {
-		decentralized["visibility"], decentralized["resultVisibility"] = "public", "public"
+		decentralized["visibility"], decentralized["artifactsVisibility"] = "public", "public"
 	})
 	refused("a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys", "verify",
 		func(decentralized, _ map[string]any) {
-			decentralized["visibility"], decentralized["resultVisibility"] = "public", "public"
+			decentralized["visibility"], decentralized["artifactsVisibility"] = "public", "public"
 			decentralized["rewards"].(map[string]any)["perTask"] = "0 S"
 		})
 }

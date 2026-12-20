@@ -41,34 +41,34 @@ func TestMailboxRejectsStaleCachedEvidence(t *testing.T) {
 	b, remote := localMailbox(t)
 	ctx := t.Context()
 	name := "task/offer"
-	id, err := b.publish(ctx, b.result, name, "first")
+	id, err := b.publish(ctx, b.artifacts, name, "first")
 	require.NoError(t, err)
-	newer, err := b.publish(ctx, b.result, "different/offer", "different")
+	newer, err := b.publish(ctx, b.artifacts, "different/offer", "different")
 	require.NoError(t, err)
 	_, err = b.git(ctx, nil, "--git-dir="+remote, "update-ref", branchRoot+name, newer, id)
 	require.NoError(t, err)
 	var data string
-	_, err = b.read(ctx, b.result, name, id, &data)
+	_, err = b.read(ctx, b.artifacts, name, id, &data)
 	require.Error(t, err)
 	require.Empty(t, data)
-	_, err = b.read(ctx, b.result, name, newer, &data)
+	_, err = b.read(ctx, b.artifacts, name, newer, &data)
 	require.ErrorContains(t, err, badSignature)
 }
 
 func TestMailboxChecksPinnedSourceAndProbe(t *testing.T) {
 	b, _ := localMailbox(t)
 	ctx := t.Context()
-	require.Equal(t, testMailboxURL, b.result)
+	require.Equal(t, testMailboxURL, b.artifacts)
 	require.NoError(t, b.probe(ctx))
 	refs, err := b.list(ctx, b.source, "*")
 	require.NoError(t, err)
 	require.Empty(t, refs)
 	name := "example/offer"
-	id, err := b.publish(ctx, b.result, name, "original")
+	id, err := b.publish(ctx, b.artifacts, name, "original")
 	require.NoError(t, err)
 	require.True(t, objectID.MatchString(id))
-	_, err = b.publish(ctx, b.result, name, "replacement")
-	require.ErrorContains(t, err, resultAccessError)
+	_, err = b.publish(ctx, b.artifacts, name, "replacement")
+	require.ErrorContains(t, err, artifactsAccessError)
 	refs, err = b.list(ctx, b.source, "*/offer")
 	require.NoError(t, err)
 	require.Equal(t, map[string]string{name: id}, refs)
@@ -93,8 +93,8 @@ func TestMailboxChecksPinnedSourceAndProbe(t *testing.T) {
 	require.Error(t, err)
 	_, err = b.publish(ctx, b.source, "bad", make(chan int))
 	require.Error(t, err)
-	b.result = "https://example.invalid/unavailable.git"
-	require.ErrorContains(t, b.probe(ctx), resultAccessError)
+	b.artifacts = "https://example.invalid/unavailable.git"
+	require.ErrorContains(t, b.probe(ctx), artifactsAccessError)
 }
 
 func TestMailboxURLAndKey(t *testing.T) {
@@ -104,7 +104,7 @@ func TestMailboxURLAndKey(t *testing.T) {
 	for _, value := range []string{"", "file:///tmp/other", "http://host/example", "ext::run", "https://user:pass@host/path", "ssh://git:pass@host/repo", "git@host:../repo.git", "https://host/%2E%2e/repo", "ssh://host/%0Apath", "git@host:org/../repo", "https://host/path?token=secret", "ssh://-option/repo", "https://host/path#fragment"} {
 		require.ErrorContains(t, ValidateURL(value), badRemote, value)
 	}
-	_, err := newMailbox(t.Context(), t.TempDir(), models.MinerRepository{URL: testMailboxURL, ResultRepository: "http://example.invalid/"}, nil)
+	_, err := newMailbox(t.Context(), t.TempDir(), models.MinerRepository{URL: testMailboxURL, ArtifactsRepository: "http://example.invalid/"}, nil)
 	require.ErrorContains(t, err, badRemote)
 	const seedEnv = "DISPAT_TEST_SEED"
 	for _, value := range []string{"", "not a key", "Zg"} {
@@ -138,7 +138,7 @@ func TestMailboxProbeRequiresLeaseCleanup(t *testing.T) {
 	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "parent"))
 	_, err := b.git(ctx, nil, "--git-dir="+remote, "config", "receive.denyDeletes", "true")
 	require.NoError(t, err)
-	require.ErrorContains(t, b.probe(ctx), resultAccessError)
+	require.ErrorContains(t, b.probe(ctx), artifactsAccessError)
 	refs, err := b.list(ctx, b.source, "probes/*")
 	require.NoError(t, err)
 	require.Len(t, refs, 1)
@@ -158,9 +158,9 @@ func TestMailboxRejectsMissingEvidence(t *testing.T) {
 	_, err = b.read(ctx, b.source, name, id, &data)
 	require.Error(t, err)
 	t.Setenv("GIT_AUTHOR_DATE", "invalid-date")
-	_, err = b.publish(ctx, b.result, "cannot-commit", "proposal")
+	_, err = b.publish(ctx, b.artifacts, "cannot-commit", "proposal")
 	require.ErrorContains(t, err, "commit-tree")
 	b.dir = filepath.Join(b.dir, "absent")
-	_, err = b.publish(ctx, b.result, "absent", "body")
+	_, err = b.publish(ctx, b.artifacts, "absent", "body")
 	require.ErrorContains(t, err, "hash-object")
 }

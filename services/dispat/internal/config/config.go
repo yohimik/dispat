@@ -477,6 +477,9 @@ func withSchemaHint(err error) error {
 	if err == nil || !errors.Is(err, lib.ErrUnknownKey) {
 		return err
 	}
+	if renamed := renamedMiningKey(err); renamed != "" {
+		return fmt.Errorf(renamedMiningKeyErrorFormat, err, renamed)
+	}
 	return fmt.Errorf("%w%s", err, schemaHint)
 }
 

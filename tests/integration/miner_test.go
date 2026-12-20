@@ -25,7 +25,7 @@ func minerIdentity(t *testing.T) (string, string) {
 	return base64.RawURLEncoding.EncodeToString(public), base64.RawURLEncoding.EncodeToString(key.Seed())
 }
 
-func TestRunPrivateMinerSeparateResults(t *testing.T) {
+func TestRunPrivateMinerSeparateArtifacts(t *testing.T) {
 	if os.Getuid() <= 0 {
 		t.Skip("requires non-root POSIX Docker client")
 	}
@@ -33,15 +33,15 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
 	miner := harness.New(t)
 	miner.WorkFrom()
 	source := project.AddBareRemote()
-	results := miner.AddBareRemote()
+	artifacts := miner.AddBareRemote()
 	const url = "git@project.invalid:team/source.git"
-	const dest = "git@project.invalid:team/results.git"
+	const dest = "git@project.invalid:team/artifacts.git"
 	projectKey, projectSeed := minerIdentity(t)
 	minerKey, minerSeed := minerIdentity(t)
 	project.WriteConfig(fmt.Sprintf(`{
  "execution":{"timeouts":{"admission":"25s","task":"30s"},"decentralized":{
  "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"private",
- "resultRepository":"%s","resultVisibility":"private","minReputation":0,"minerKeys":{"builder":"%s"}}},
+ "artifactsRepository":"%s","artifactsVisibility":"private","minReputation":0,"minerKeys":{"builder":"%s"}}},
  "runtime":{"type":"docker","image":"alpine@sha256:%s"},
  "scripts":{"verify":"echo work","report":"write-report"},
  "runOutputs":{"Report":["coverage"]},
@@ -51,8 +51,8 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
 	project.Git("push", "origin", "HEAD:refs/heads/main")
 	project.Git("remote", "set-url", "origin", url)
 	miner.WriteConfig(fmt.Sprintf(`{"miner":{"name":"builder","identityKeyEnv":"MINER_SEED","concurrency":2,"maxTryDuration":"1m",
- "repositories":{"include":[{"url":"%s","resultRepository":"%s","projectKey":"%s","allowUnpaid":true}]}}}`, url, dest, projectKey))
-	routing := []string{"GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.file://" + source + ".insteadOf", "GIT_CONFIG_VALUE_0=" + url, "GIT_CONFIG_KEY_1=url.file://" + results + ".insteadOf", "GIT_CONFIG_VALUE_1=" + dest}
+ "repositories":{"include":[{"url":"%s","artifactsRepository":"%s","projectKey":"%s","allowUnpaid":true}]}}}`, url, dest, projectKey))
+	routing := []string{"GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.file://" + source + ".insteadOf", "GIT_CONFIG_VALUE_0=" + url, "GIT_CONFIG_KEY_1=url.file://" + artifacts + ".insteadOf", "GIT_CONFIG_VALUE_1=" + dest}
 	projectEnv := append(append(append([]string{}, env...), routing...), "PROJECT_SEED="+projectSeed)
 	minerEnv := append(append(env, routing...), "MINER_SEED="+minerSeed)
 	worker := miner.StartCommandEnv(minerEnv, "miner")
@@ -67,7 +67,7 @@ func TestRunPrivateMinerSeparateResults(t *testing.T) {
 	require.Equal(t, 2, strings.Count(calls, "--platform linux/"+runtime.GOARCH))
 	require.Equal(t, 2, strings.Count(calls, "--entrypoint /bin/sh alpine@sha256:"+strings.Repeat("b", 64)))
 	require.Equal(t, 2, strings.Count(calls, "imagetools inspect --raw alpine@sha256:"+strings.Repeat("a", 64)))
-	require.Zero(t, strings.Count(project.Git("ls-remote", results), "/outcome/"), "settled evidence is pruned")
+	require.Zero(t, strings.Count(project.Git("ls-remote", artifacts), "/outcome/"), "settled evidence is pruned")
 	refs := project.Git("ls-remote", source)
 	require.Equal(t, 2, strings.Count(refs, "/verified"))
 	require.NotContains(t, refs, "/offer")

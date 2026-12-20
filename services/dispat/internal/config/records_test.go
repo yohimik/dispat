@@ -459,6 +459,21 @@ func TestUnknownKeyPointsAtSelfUpdate(t *testing.T) {
 	assert.Contains(t, err.Error(), "dispat self-update --check")
 }
 
+func TestRenamedArtifactsRepositoryKeysNameTheirNewKeys(t *testing.T) {
+	for old, renamed := range map[string]string{"resultRepository": "artifactsRepository", "resultVisibility": "artifactsVisibility"} {
+		root := writeRawRepo(t, map[string]any{
+			"spaces":    map[string]any{"libs": map[string]any{"path": "pkgs"}},
+			"execution": map[string]any{"decentralized": map[string]any{old: "private"}},
+		}, "pkgs/core")
+		_, err := Load(filepath.Join(root, "dispat.json"), nil)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, lib.ErrUnknownKey)
+		assert.Contains(t, err.Error(), old)
+		assert.Contains(t, err.Error(), "it is now "+renamed)
+		assert.NotContains(t, err.Error(), "newer config schema", "the key was renamed, not added by a newer dispat")
+	}
+}
+
 func TestOtherConfigErrorsCarryNoSchemaHint(t *testing.T) {
 	root := writeRawRepo(t, map[string]any{
 		"spaces":      map[string]any{"libs": map[string]any{"path": "pkgs"}},

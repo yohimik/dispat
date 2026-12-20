@@ -35,7 +35,7 @@ func pickupFixture(t *testing.T) (*miner, *mailbox, Work) {
 	source, err := box.publish(t.Context(), box.source, "pinned/source", "fixture")
 	require.NoError(t, err)
 	return &miner{cfg: cfg, log: zerolog.Nop(), limits: limits, exposure: newExposureLedger(bondedCaps{exposureMultiple: defaultClientExposureMultiple}, zerolog.Nop())}, box, Work{
-		ID: nonce(), Project: box.source, ResultRepository: box.source, Source: source, Directory: ".", Platform: script.MinerPlatform, Task: "test", Command: "work", Count: 1, Attempt: 1,
+		ID: nonce(), Project: box.source, ArtifactsRepository: box.source, Source: source, Directory: ".", Platform: script.MinerPlatform, Task: "test", Command: "work", Count: 1, Attempt: 1,
 		Image: "alpine@sha256:" + strings.Repeat("a", 64), Manifest: "alpine@sha256:" + strings.Repeat("b", 64),
 		ExpiresAt: time.Now().Add(time.Minute).Unix(),
 		Terms:     Offer{IsPrivate: true, MaximumMiners: 1, Matches: 1, TimeoutSeconds: 30, Reward: zeroReward},
@@ -57,7 +57,7 @@ func TestPickupRejectsOutOfScopeAndUnfundedOffers(t *testing.T) {
 		modify     func(*Work)
 	}{
 		{"wrong source", invalidSourceError, func(w *Work) { w.Project = unlistedRepository }},
-		{"wrong destination", invalidSourceError, func(w *Work) { w.ResultRepository = unlistedRepository }},
+		{"wrong destination", invalidSourceError, func(w *Work) { w.ArtifactsRepository = unlistedRepository }},
 		{"wrong platform", "offer is for darwin/arm64 and this miner executes only " + script.MinerPlatform + ": an offer carries its first node's platform", func(w *Work) { w.Platform = "darwin/arm64" }},
 		{"outside project", invalidSourceError, func(w *Work) { w.Directory = "../" }},
 		{"insufficient cpu", "CPU or memory", func(w *Work) { w.MinimumCPU = defaultCPU + 1 }},
@@ -109,8 +109,8 @@ func TestServeWriteDeniedStopsBeforePickup(t *testing.T) {
 		t.Skip("requires non-root POSIX Docker client")
 	}
 	m, box, work := pickupFixture(t)
-	work.ResultRepository = unlistedRepository
-	m.cfg.Repositories.Include[0].ResultRepository = unlistedRepository
+	work.ArtifactsRepository = unlistedRepository
+	m.cfg.Repositories.Include[0].ArtifactsRepository = unlistedRepository
 	postPickup(t, box, m, work)
 	_, err := box.publish(t.Context(), box.source, "invalid/offer", "ignored")
 	require.NoError(t, err)
@@ -246,7 +246,7 @@ func TestPickupVerifiesSignedApprovalBeforeExecution(t *testing.T) {
 			require.NoError(t, err)
 			<-done
 			require.ErrorContains(t, picked, tc.want)
-			results, err := box.list(ctx, box.result, work.ID+"/outcome/*")
+			results, err := box.list(ctx, box.artifacts, work.ID+"/outcome/*")
 			require.NoError(t, err)
 			if tc.modify != nil {
 				require.Empty(t, results)
@@ -255,7 +255,7 @@ func TestPickupVerifiesSignedApprovalBeforeExecution(t *testing.T) {
 			ref := work.ID + "/outcome/" + approved
 			require.Contains(t, results, ref)
 			var encrypted []byte
-			_, err = box.read(ctx, box.result, ref, results[ref], &encrypted)
+			_, err = box.read(ctx, box.artifacts, ref, results[ref], &encrypted)
 			require.NoError(t, err)
 			outcome, err := openResult(encrypted, public, secret)
 			require.NoError(t, err)

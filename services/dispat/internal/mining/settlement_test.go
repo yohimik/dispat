@@ -71,7 +71,7 @@ func TestSilentMinerIsTimedOutAndReplacedWithinTheJob(t *testing.T) {
 	p := proposal{Offer: r.advert, Name: "replacement", Wallet: f.wallet}
 	p.WalletSignature, err = f.miner.signProposal(p, replacement.identity())
 	require.NoError(t, err)
-	pending, err := replacement.publish(ctx, replacement.result, r.job.ID+"/pending/"+nonce(), p)
+	pending, err := replacement.publish(ctx, replacement.artifacts, r.job.ID+"/pending/"+nonce(), p)
 	require.NoError(t, err)
 	worker := make(chan error, 1)
 	go func() {
@@ -81,7 +81,7 @@ func TestSilentMinerIsTimedOutAndReplacedWithinTheJob(t *testing.T) {
 			var cipher []byte
 			cipher, err = outcome{Offer: r.advert, Approval: oid, Success: true}.claim([32]byte{7}).seal(r.job.Recipient)
 			if err == nil {
-				_, err = replacement.publish(ctx, replacement.result, r.job.ID+claimInfix+oid, cipher)
+				_, err = replacement.publish(ctx, replacement.artifacts, r.job.ID+claimInfix+oid, cipher)
 			}
 		}
 		worker <- err
@@ -115,13 +115,13 @@ func TestReportedFailureIsExcusedWithItsSignedEvidence(t *testing.T) {
 	forged.oid, forged.wallet = nonce(), "0xforged"
 	cipher, err := outcome{Offer: r.advert, Approval: forged.oid, Log: "exit 1"}.claim(constant).seal(r.job.Recipient)
 	require.NoError(t, err)
-	_, err = peer.publish(ctx, peer.result, r.job.ID+claimInfix+forged.oid, cipher)
+	_, err = peer.publish(ctx, peer.artifacts, r.job.ID+claimInfix+forged.oid, cipher)
 	require.NoError(t, err)
 	require.ErrorContains(t, r.receive(ctx, &forged), unverifiedFailureError)
 	require.Empty(t, chain.excused)
 	cipher, err = failed.claim(evidence).seal(r.job.Recipient)
 	require.NoError(t, err)
-	_, err = peer.publish(ctx, peer.result, r.job.ID+claimInfix+a.oid, cipher)
+	_, err = peer.publish(ctx, peer.artifacts, r.job.ID+claimInfix+a.oid, cipher)
 	require.NoError(t, err)
 	require.ErrorIs(t, r.receive(ctx, &a), errSettledFailure)
 	require.Equal(t, []string{"0xfailed"}, chain.excused)
@@ -199,7 +199,7 @@ func TestPaidMinerSettlesAndReleasesArtifactsOnlyAfterPayment(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			refs, err := box.list(t.Context(), box.result, ref)
+			refs, err := box.list(t.Context(), box.artifacts, ref)
 			require.NoError(t, err)
 			require.Equal(t, tc.wantDelivered, len(refs) == 1, "artifacts are released only for a paid digest")
 			require.Equal(t, tc.wantAccepts, tc.chain.acceptCalls)
@@ -244,7 +244,7 @@ func TestProposalsAreAdmittedByOnChainScoreNotByChance(t *testing.T) {
 	for _, name := range []string{"sybil1", "known", "sybil2"} {
 		peer := roundPeer(t)
 		ref := r.job.ID + "/pending/" + nonce()
-		oid, err := peer.publish(ctx, peer.result, ref, proposal{Offer: r.advert, Name: name, Wallet: "0x" + name})
+		oid, err := peer.publish(ctx, peer.artifacts, ref, proposal{Offer: r.advert, Name: name, Wallet: "0x" + name})
 		require.NoError(t, err)
 		refs[ref] = oid
 	}

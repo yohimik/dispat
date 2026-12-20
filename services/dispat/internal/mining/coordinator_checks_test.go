@@ -31,7 +31,7 @@ func TestASonicClaimStatesADigestAndNoArtifacts(t *testing.T) {
 		a := assignment{key: peer.identity(), oid: nonce(), wallet: "0xminer", deadline: time.Now().Add(time.Minute)}
 		cipher, err := claim(a.oid).seal(r.job.Recipient)
 		require.NoError(t, err)
-		_, err = peer.publish(ctx, peer.result, r.job.ID+claimInfix+a.oid, cipher)
+		_, err = peer.publish(ctx, peer.artifacts, r.job.ID+claimInfix+a.oid, cipher)
 		require.NoError(t, err)
 		require.EqualError(t, r.receive(ctx, &a), badSignature, name)
 		require.Zero(t, a.hash, name)
@@ -39,7 +39,7 @@ func TestASonicClaimStatesADigestAndNoArtifacts(t *testing.T) {
 	a := assignment{key: peer.identity(), oid: nonce(), wallet: "0xminer", deadline: time.Now().Add(time.Minute)}
 	cipher, err := outcome{Offer: r.advert, Approval: a.oid, Success: true}.claim([32]byte{7}).seal(r.job.Recipient)
 	require.NoError(t, err)
-	_, err = peer.publish(ctx, peer.result, r.job.ID+claimInfix+a.oid, cipher)
+	_, err = peer.publish(ctx, peer.artifacts, r.job.ID+claimInfix+a.oid, cipher)
 	require.NoError(t, err)
 	require.NoError(t, r.receive(ctx, &a))
 	require.Equal(t, [32]byte{7}, a.hash)
@@ -93,7 +93,7 @@ func TestOnlyTheMinersPaidForTheDigestAreReadAndDisputed(t *testing.T) {
 	other := outcome{Offer: "offer", Approval: "outvoted", Success: true, Artifacts: artifactList{{Path: "out", Data: []byte("other")}}}
 	cipher, err := other.seal(*public)
 	require.NoError(t, err)
-	_, err = outvoted.publish(t.Context(), outvoted.result, job.ID+"/outcome/outvoted", cipher)
+	_, err = outvoted.publish(t.Context(), outvoted.artifacts, job.ID+"/outcome/outvoted", cipher)
 	require.NoError(t, err)
 	for _, isBonded := range []bool{false, true} {
 		chain := &roundChain{}
@@ -121,7 +121,7 @@ func TestTheFirstNodeNeverAdmitsItsOwnKey(t *testing.T) {
 	job := Work{ID: nonce(), Terms: Offer{TimeoutSeconds: 1}}
 	r := round{mailbox: project, job: job, advert: nonce(), log: zerolog.Nop(), seen: map[string]bool{}}
 	for _, actor := range []*mailbox{project, peer} {
-		_, err := actor.publish(ctx, project.result, job.ID+"/pending/"+nonce(), proposal{Name: "worker", Offer: r.advert})
+		_, err := actor.publish(ctx, project.artifacts, job.ID+"/pending/"+nonce(), proposal{Name: "worker", Offer: r.advert})
 		require.NoError(t, err)
 	}
 	wait, stop := context.WithTimeout(ctx, 3*time.Second)

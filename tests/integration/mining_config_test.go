@@ -24,7 +24,7 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
   "execution":{"decentralized":{
    "enabled":true,"tasks":true,"visibility":"private","minReputation":1,
    "identityKeyEnv":"PROJECT_IDENTITY","minerKeys":{"alpha":"%s","beta":"%s"},
-   "resultRepository":"git@example.org:acme/results.git","resultVisibility":"private",
+   "artifactsRepository":"git@example.org:acme/artifacts.git","artifactsVisibility":"private",
    "verification":{"mode":"quorum","requiredMatches":2,"maximumMiners":2},
    "pools":{"prod":{"minimumCPU":"400%%","minimumMemory":"4GB","minReputation":10,
     "platforms":["linux/amd64"],"allowedMiners":["alpha","beta"]}},
@@ -38,7 +38,7 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
    "payoutWallet":"0x2222222222222222222222222222222222222222",
    "sonic":{"chainId":14601,"rpcEnv":"RPC","marketplace":"0x1111111111111111111111111111111111111111"},
    "repositories":{"include":[{"url":"ssh://git@example.org/acme/private.git",
-    "projectKey":"%s","resultRepository":"git@example.org:acme/results.git","maxTryDuration":"20m","minimumReward":"1 S"}]},
+    "projectKey":"%s","artifactsRepository":"git@example.org:acme/artifacts.git","maxTryDuration":"20m","minimumReward":"1 S"}]},
    "concurrency":2,"maxTryDuration":"1h","resources":{"cpu":"800%%","memory":"32GB","storage":"200GB"},
    "isolation":{"runtime":"docker","network":"disabled","cpu":"200%%","memory":"4GiB"},
    "economics":{"minimumReward":"1 S","minimumRewardPerHour":"3 S/h","maximumGasPerAttempt":"0.1 S","minimumProjectReputation":1}
@@ -60,7 +60,7 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
 		{`"pool":"prod"`, `"minReputation":-1`},
 		{`"maximumPerRun":"200 S"`, `"maximumPerRun":"bad"`},
 		{"MINER_SIGNER", "!"},
-		{`"resultRepository":"git@example.org:acme/results.git","maxTryDuration"`, `"resultRepository":"http://unauthorized","maxTryDuration"`},
+		{`"artifactsRepository":"git@example.org:acme/artifacts.git","maxTryDuration"`, `"artifactsRepository":"http://unauthorized","maxTryDuration"`},
 		{"400%", "4"}, {"4GB", "-1GB"}, {"4GB", "500000000000000000GB"}, {"4GB", "4.25GB"},
 		{"4GiB", "64GiB"}, {"200GB", "200"}, {"200%", "2000%"}, {"20m", "20"}, {"1h", "1"}, {"30m", "-30s"},
 		{"1h", "0s"}, {"30m", "1.5s"}, {"1h", "9999999999999999999999h"}, {"1 S", "-1 S"},
@@ -82,11 +82,11 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
 		{`"reward":"5 S"`, `"stages":{"test":{"reward":"0 S"}}`}, {`"timeout":"30m"`, `"timeout":"0"`},
 		{"alpha\",\"beta", "alpha\",\"ALPHA"}, {"alpha\",\"beta", "alpha\",\"unknown"},
 		{key('a'), "bad-key"}, {key('a'), key('b')}, {key('p'), "bad-project"},
-		{"git@example.org:acme/results.git", "http://example.org/acme/results.git"},
+		{"git@example.org:acme/artifacts.git", "http://example.org/acme/artifacts.git"},
 		{"ssh://git@example.org/acme/private.git", "https://secret:never-display@example.org/acme/private.git"},
 		{"ssh://git@example.org/acme/private.git", "file:///tmp/private.git"},
-		{`"resultVisibility":"private"`, `"resultVisibility":"public"`},
-		{`"resultVisibility":"private"`, `"resultVisibility":"other"`},
+		{`"artifactsVisibility":"private"`, `"artifactsVisibility":"public"`},
+		{`"artifactsVisibility":"private"`, `"artifactsVisibility":"other"`},
 		{`"visibility":"private"`, `"visibility":"public"`},
 		{`"name":"alpha"`, `"name":"alpha..invalid"`},
 		{`"network":"disabled"`, `"network":"host"`},
@@ -106,7 +106,7 @@ func TestMiningConfigurationAndSpendingAuthority(t *testing.T) {
 	r.WriteConfig(pinnedRelease)
 	pinned := r.Command("exec", "verify")
 	require.Equal(t, 0, pinned.Code, pinned.Stderr)
-	single := strings.NewReplacer(`"visibility":"private"`, `"visibility":"public"`, `"resultVisibility":"private"`, `"resultVisibility":"public"`,
+	single := strings.NewReplacer(`"visibility":"private"`, `"visibility":"public"`, `"artifactsVisibility":"private"`, `"artifactsVisibility":"public"`,
 		`"mode":"quorum","requiredMatches":2,"maximumMiners":2`, `"mode":"single","requiredMatches":1,"maximumMiners":1`).Replace(pinnedRelease)
 	r.WriteConfig(single)
 	refused := r.Command("exec", "verify")

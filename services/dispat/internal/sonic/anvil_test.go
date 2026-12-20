@@ -154,7 +154,7 @@ func TestLocalEVMEscrowAndRankedSettlement(t *testing.T) {
 func paidGitQuorum(t *testing.T, conf sonic.Config, clients []*sonic.Client, treasury common.Address) {
 	const image = "alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f"
 	const project = "git@project.invalid:team/source.git"
-	const results = "git@project.invalid:team/results.git"
+	const artifacts = "git@project.invalid:team/artifacts.git"
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
@@ -171,7 +171,7 @@ func paidGitQuorum(t *testing.T, conf sonic.Config, clients []*sonic.Client, tre
 	git("config", "--global", "url.file://"+dir+"/.insteadOf", "git@project.invalid:team/")
 	git("remote", "add", "origin", project)
 	git("init", "--bare", "source.git")
-	git("init", "--bare", "results.git")
+	git("init", "--bare", "artifacts.git")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "input"), []byte("verified"), 0600))
 	git("add", "input")
 	git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
@@ -184,13 +184,13 @@ func paidGitQuorum(t *testing.T, conf sonic.Config, clients []*sonic.Client, tre
 	}
 	projectKey := identity("TEST_PROJECT_ID")
 	network := &models.SonicConfig{ChainID: conf.ChainID, RPCEnv: conf.RPCEnv, Marketplace: conf.Marketplace, SignerEnv: "LOCAL_FIRST_NODE"}
-	market := &models.MarketplaceConfig{IdentityKeyEnv: "TEST_PROJECT_ID", Enabled: true, Tasks: true, ResultRepository: results, ResultVisibility: "private", MinerKeys: map[string]string{}, Sonic: network,
+	market := &models.MarketplaceConfig{IdentityKeyEnv: "TEST_PROJECT_ID", Enabled: true, Tasks: true, ArtifactsRepository: artifacts, ArtifactsVisibility: "private", MinerKeys: map[string]string{}, Sonic: network,
 		Verification: &models.Verification{RequiredMatches: 2, MaximumMiners: 3}, Rewards: &models.RewardConfig{MaximumPerRun: "1 S", PerTask: "1 S", MaximumGasPerRun: "0.1 S"}}
 	var workers []*models.MinerConfig
 	for _, env := range []string{"LOCAL_MINER_A", "LOCAL_MINER_B"} {
 		id := env + "_ID"
 		market.MinerKeys[env] = identity(id)
-		workers = append(workers, &models.MinerConfig{Name: env, IdentityKeyEnv: id, SignerEnv: env, Sonic: network, Economics: &models.MinerEconomics{MaximumGasPerAttempt: "0.1 S"}, Repositories: &models.MinerRepositories{Include: []models.MinerRepository{{URL: project, ResultRepository: results, ProjectKey: projectKey}}}})
+		workers = append(workers, &models.MinerConfig{Name: env, IdentityKeyEnv: id, SignerEnv: env, Sonic: network, Economics: &models.MinerEconomics{MaximumGasPerAttempt: "0.1 S"}, Repositories: &models.MinerRepositories{Include: []models.MinerRepository{{URL: project, ArtifactsRepository: artifacts, ProjectKey: projectKey}}}})
 	}
 	log := zerolog.New(os.Stderr)
 	session := mining.NewSession(dir, &models.ExecutionConfig{Decentralized: market, Timeouts: &models.ExecutionTimeoutsConfig{Admission: 45, Task: 45}}, log, false)

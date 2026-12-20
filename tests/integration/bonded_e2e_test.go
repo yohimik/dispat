@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	bondedE2ESourceURL = "git@project.invalid:team/source.git"
-	bondedE2EResultURL = "git@project.invalid:team/results.git"
+	bondedE2ESourceURL    = "git@project.invalid:team/source.git"
+	bondedE2EArtifactsURL = "git@project.invalid:team/artifacts.git"
 	// The miners every test adds, and the Git URL rewrites the network sets before a juror adds its own.
 	bondedE2EFirstMiner     = "alpha"
 	bondedE2ESecondMiner    = "beta"
@@ -73,7 +73,7 @@ type bondedNetwork struct {
 	project *bondedNode
 	// dockerEnv routes Git to the bare remotes and puts the fake docker on PATH.
 	dockerEnv          []string
-	source, results    string
+	source, artifacts  string
 	projectIdentityKey string
 	// mirrors are the miners' source mirrors by miner name; sourceMirrors configures the miners to push to them.
 	mirrors       map[string]string
@@ -106,8 +106,8 @@ func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork
    echo "container ran"; exit`, bondedE2ESlowRunSeconds), 1)
 	require.NoError(t, os.WriteFile(repo.Path("bin/docker"), []byte(reported), 0o755))
 	n := &bondedNetwork{t: t, chain: harness.StartFakeSonic(t), bin: harness.BuildVariant(t, harness.BondedPacedLDFlag)}
-	n.source, n.results = repo.AddBareRemote(), t.TempDir()
-	repo.Git("init", "-q", "--bare", n.results)
+	n.source, n.artifacts = repo.AddBareRemote(), t.TempDir()
+	repo.Git("init", "-q", "--bare", n.artifacts)
 	// Each miner's source mirror is an HTTPS URL served from a bare repository.
 	n.mirrors = map[string]string{}
 	for _, name := range []string{bondedE2EFirstMiner, bondedE2ESecondMiner} {
@@ -116,7 +116,7 @@ func newBondedNetwork(t *testing.T, options bondedNetworkOptions) *bondedNetwork
 	}
 	n.dockerEnv = append(env, "GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT="+strconv.Itoa(bondedE2EGitConfigCount),
 		"GIT_CONFIG_KEY_0=url.file://"+n.source+".insteadOf", "GIT_CONFIG_VALUE_0="+bondedE2ESourceURL,
-		"GIT_CONFIG_KEY_1=url.file://"+n.results+".insteadOf", "GIT_CONFIG_VALUE_1="+bondedE2EResultURL,
+		"GIT_CONFIG_KEY_1=url.file://"+n.artifacts+".insteadOf", "GIT_CONFIG_VALUE_1="+bondedE2EArtifactsURL,
 		"GIT_CONFIG_KEY_2=url.file://"+n.mirrors[bondedE2EFirstMiner]+".insteadOf", "GIT_CONFIG_VALUE_2="+bondedE2EMirrorURL(bondedE2EFirstMiner),
 		"GIT_CONFIG_KEY_3=url.file://"+n.mirrors[bondedE2ESecondMiner]+".insteadOf", "GIT_CONFIG_VALUE_3="+bondedE2EMirrorURL(bondedE2ESecondMiner))
 	n.sourceMirrors = options.sourceMirrors
@@ -167,7 +167,7 @@ func (n *bondedNetwork) writeProject(options bondedNetworkOptions) {
  "identityKeyEnv":"PROJECT_SEED","enabled":true,"tasks":true,"visibility":"%s","openMarket":true,
  "bonded":{"challengeProbability":"1","stakeMultiple":%d,"allowShallowPool":%t},
  "verification":{"requiredMatches":%d,"maximumMiners":%d},
- "resultRepository":"%s","resultVisibility":"%s",
+ "artifactsRepository":"%s","artifactsVisibility":"%s",
  "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"PROJECT_SIGNER","marketplace":"%s"},
  "rewards":{"perTask":"%s","maximumPerRun":"%s","maximumGasPerRun":"1 S"}}},
  "runtime":{"type":"docker","image":"%s"},
@@ -175,7 +175,7 @@ func (n *bondedNetwork) writeProject(options bondedNetworkOptions) {
  "runOutputs":{"Report":["coverage"]},
  "mining":{"scripts":{"report":{"placement":"miner"}}},
  "spaces":{"libs":{"path":"packages"}}}`, options.visibility, options.stakeMultiple, options.allowShallowPool, options.matches, options.matches,
-		bondedE2EResultURL, options.visibility, bondedChainID, bondedMarketAddress, options.reward, options.budget, options.image))
+		bondedE2EArtifactsURL, options.visibility, bondedChainID, bondedMarketAddress, options.reward, options.budget, options.image))
 }
 
 // pool bonds the passive juror wallets and ages every bond past the dependable age.
@@ -200,8 +200,8 @@ func (n *bondedNetwork) minerConfig(name, url string, isJuror bool) string {
  "concurrency":1,"maxTryDuration":"5m","juror":%t,`+mirror+`
  "sonic":{"chainId":%d,"rpcEnv":"SONIC_RPC","signerEnv":"MINER_SIGNER","marketplace":"%s"},
  "economics":{"maximumGasPerAttempt":"0.05 S"},
- "repositories":{"allowPublic":true,"include":[{"url":"%s","resultRepository":"%s","projectKey":"%s"}]}}}`,
-		name, isJuror, bondedChainID, bondedMarketAddress, url, bondedE2EResultURL, n.projectIdentityKey)
+ "repositories":{"allowPublic":true,"include":[{"url":"%s","artifactsRepository":"%s","projectKey":"%s"}]}}}`,
+		name, isJuror, bondedChainID, bondedMarketAddress, url, bondedE2EArtifactsURL, n.projectIdentityKey)
 }
 
 // addMiner stakes a new miner wallet through dispat miner stake deposit; start serves it.
@@ -329,9 +329,9 @@ func (n *bondedNetwork) funds(wallet string) bondedFunds {
 	return funds
 }
 
-// deliveries are the miners' outcome refs in the result repository: the client can read nothing else.
+// deliveries are the miners' outcome refs in the artifacts repository: the client can read nothing else.
 func (n *bondedNetwork) deliveries() int {
-	return strings.Count(n.project.repo.Git("ls-remote", n.results), "/outcome/")
+	return strings.Count(n.project.repo.Git("ls-remote", n.artifacts), "/outcome/")
 }
 
 func (n *bondedNetwork) count(method string) int {

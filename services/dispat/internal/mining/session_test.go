@@ -54,7 +54,7 @@ func TestPrivateGitMiningRoundTrip(t *testing.T) {
 		t.Skip("miner requires non-root POSIX host")
 	}
 	const project = "git@project.invalid:team/source.git"
-	const results = "git@project.invalid:team/results.git"
+	const artifacts = "git@project.invalid:team/artifacts.git"
 	dir := t.TempDir()
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(dir, "gitconfig"))
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
@@ -69,7 +69,7 @@ func TestPrivateGitMiningRoundTrip(t *testing.T) {
 	git("config", "--global", "url.file://"+dir+"/.insteadOf", "git@project.invalid:team/")
 	git("remote", "add", "origin", project)
 	git("init", "--bare", "source.git")
-	git("init", "--bare", "results.git")
+	git("init", "--bare", "artifacts.git")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "source.txt"), []byte("ok"), 0600))
 	git("add", "source.txt")
 	git("-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "-qm", "fixture")
@@ -79,11 +79,11 @@ func TestPrivateGitMiningRoundTrip(t *testing.T) {
 	minerKey := testIdentity(t, "MINER_ID")
 	starter := 0
 	cfg := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{
-		MinReputation: &starter, Enabled: true, Tasks: true, ResultRepository: results, ResultVisibility: "private", IdentityKeyEnv: "PROJECT_ID", MinerKeys: map[string]string{"bob": minerKey}}}
+		MinReputation: &starter, Enabled: true, Tasks: true, ArtifactsRepository: artifacts, ArtifactsVisibility: "private", IdentityKeyEnv: "PROJECT_ID", MinerKeys: map[string]string{"bob": minerKey}}}
 	s := NewSession(dir, cfg, zerolog.Nop(), false)
 	defer s.Close()
 	unpaid := true
-	repo := models.MinerRepository{URL: project, ResultRepository: results, ProjectKey: projectKey, AllowUnpaid: &unpaid}
+	repo := models.MinerRepository{URL: project, ArtifactsRepository: artifacts, ProjectKey: projectKey, AllowUnpaid: &unpaid}
 	worker := &models.MinerConfig{Name: "bob", IdentityKeyEnv: "MINER_ID", Repositories: &models.MinerRepositories{Include: []models.MinerRepository{repo}}}
 	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Second)
 	defer cancel()
@@ -98,7 +98,7 @@ func TestPrivateGitMiningRoundTrip(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(dir, "result.txt"))
 	require.NoError(t, err)
 	require.Equal(t, "ok", string(data))
-	refs := git("ls-remote", results)
+	refs := git("ls-remote", artifacts)
 	require.NotContains(t, refs, "/outcome/", "settled evidence is pruned")
 	require.NotContains(t, refs, "/pending/")
 	require.NotContains(t, refs, "/probes/")

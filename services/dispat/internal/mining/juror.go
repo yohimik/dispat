@@ -62,7 +62,7 @@ func rememberDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32
 	}
 	return updateBonded(bonded, job.JobID, func(record *bondedRecord) {
 		record.Location = location
-		record.Delivery = &bondedDelivery{Project: box.source, Result: box.result, Ref: ref, Hash: hash, Ciphertext: ciphertext}
+		record.Delivery = &bondedDelivery{Project: box.source, ArtifactsRepository: box.artifacts, Ref: ref, Hash: hash, Ciphertext: ciphertext}
 	})
 }
 
@@ -93,7 +93,7 @@ func rememberPinnedDelivery(chain Chainx, box *mailbox, job Work, ref string, ha
 	if !ok {
 		return errors.New(unbondedChainError)
 	}
-	delivery := &bondedDelivery{Project: box.source, Result: box.result, Ref: ref, Hash: hash, Ciphertext: ciphertext}
+	delivery := &bondedDelivery{Project: box.source, ArtifactsRepository: box.artifacts, Ref: ref, Hash: hash, Ciphertext: ciphertext}
 	return journal.RememberBonded(job.JobID, bondedRecord{Delivery: delivery})
 }
 
@@ -362,7 +362,7 @@ func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job,
 	return true
 }
 
-// deliver publishes a held bonded outcome to the client's result repository, signed by the miner's identity.
+// deliver publishes a held bonded outcome to the client's artifacts repository, signed by the miner's identity.
 func (d *duty) deliver(ctx context.Context, delivery bondedDelivery) (failure error) {
 	key, err := signingKey(d.identityKeyEnv)
 	if err != nil {
@@ -377,11 +377,11 @@ func (d *duty) deliver(ctx context.Context, delivery bondedDelivery) (failure er
 			failure = errors.Join(failure, err)
 		}
 	}()
-	box, err := newMailbox(ctx, dir, models.MinerRepository{URL: delivery.Project, ResultRepository: delivery.Result}, key)
+	box, err := newMailbox(ctx, dir, models.MinerRepository{URL: delivery.Project, ArtifactsRepository: delivery.ArtifactsRepository}, key)
 	if err != nil {
 		return err
 	}
-	_, err = box.publish(ctx, box.result, delivery.Ref, delivery.Ciphertext)
+	_, err = box.publish(ctx, box.artifacts, delivery.Ref, delivery.Ciphertext)
 	return err
 }
 

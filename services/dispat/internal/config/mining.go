@@ -1,9 +1,12 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"maps"
+	"strings"
 
+	lib "github.com/yohimik/dispat/pkg/config"
 	public "github.com/yohimik/dispat/pkg/models"
 )
 
@@ -24,28 +27,28 @@ func rewardConfigFields(dst *public.RewardConfig) fields {
 	}
 }
 func miningSourceFields(dst *public.MiningSource) fields {
-	return fields{"url": str(&dst.URL), "visibility": str(&dst.Visibility), "resultrepository": str(&dst.ResultRepository), "resultvisibility": str(&dst.ResultVisibility)}
+	return fields{"url": str(&dst.URL), "visibility": str(&dst.Visibility), "artifactsrepository": str(&dst.ArtifactsRepository), "artifactsvisibility": str(&dst.ArtifactsVisibility)}
 }
 func marketplaceConfigFields(dst *public.MarketplaceConfig) fields {
 	return fields{
-		"identitykeyenv":   str(&dst.IdentityKeyEnv),
-		"repositories":     objMap(&dst.Repositories, miningSourceFields),
-		"resultvisibility": str(&dst.ResultVisibility),
-		"minerkeys":        strMap(&dst.MinerKeys),
-		"resultrepository": str(&dst.ResultRepository),
-		"enabled":          flag(&dst.Enabled),
-		"visibility":       str(&dst.Visibility),
-		"releases":         flag(&dst.Releases),
-		"openmarket":       flag(&dst.OpenMarket),
-		"bonded":           obj(&dst.Bonded, bondedConfigFields),
-		"tasks":            flag(&dst.Tasks),
-		"participate":      flagPtr(&dst.Participate),
-		"minreputation":    numPtr(&dst.MinReputation),
-		"scheduling":       obj(&dst.Scheduling, schedulingFields),
-		"verification":     obj(&dst.Verification, verificationFields),
-		"rewards":          obj(&dst.Rewards, rewardConfigFields),
-		"sonic":            obj(&dst.Sonic, sonicConfigFields),
-		"pools":            objMap(&dst.Pools, minerPoolFields),
+		"identitykeyenv":      str(&dst.IdentityKeyEnv),
+		"repositories":        objMap(&dst.Repositories, miningSourceFields),
+		"artifactsvisibility": str(&dst.ArtifactsVisibility),
+		"minerkeys":           strMap(&dst.MinerKeys),
+		"artifactsrepository": str(&dst.ArtifactsRepository),
+		"enabled":             flag(&dst.Enabled),
+		"visibility":          str(&dst.Visibility),
+		"releases":            flag(&dst.Releases),
+		"openmarket":          flag(&dst.OpenMarket),
+		"bonded":              obj(&dst.Bonded, bondedConfigFields),
+		"tasks":               flag(&dst.Tasks),
+		"participate":         flagPtr(&dst.Participate),
+		"minreputation":       numPtr(&dst.MinReputation),
+		"scheduling":          obj(&dst.Scheduling, schedulingFields),
+		"verification":        obj(&dst.Verification, verificationFields),
+		"rewards":             obj(&dst.Rewards, rewardConfigFields),
+		"sonic":               obj(&dst.Sonic, sonicConfigFields),
+		"pools":               objMap(&dst.Pools, minerPoolFields),
 	}
 }
 func minerPoolFields(dst *public.MinerPool) fields {
@@ -128,11 +131,11 @@ func minerRepositoriesFields(dst *public.MinerRepositories) fields {
 }
 func minerRepositoryFields(dst *public.MinerRepository) fields {
 	return fields{"projectkey": str(&dst.ProjectKey),
-		"url":              str(&dst.URL),
-		"resultrepository": str(&dst.ResultRepository),
-		"allowunpaid":      flagPtr(&dst.AllowUnpaid),
-		"minimumreward":    str(&dst.MinimumReward),
-		"maxtryduration":   str(&dst.MaxTryDuration),
+		"url":                 str(&dst.URL),
+		"artifactsrepository": str(&dst.ArtifactsRepository),
+		"allowunpaid":         flagPtr(&dst.AllowUnpaid),
+		"minimumreward":       str(&dst.MinimumReward),
+		"maxtryduration":      str(&dst.MaxTryDuration),
 	}
 }
 func minerResourcesFields(dst *public.MinerResources) fields {
@@ -247,4 +250,22 @@ func ResolveMining(base *public.Mining, name string, stage bool) *public.Mining 
 		return mergeMining(base, &rule)
 	}
 	return base
+}
+
+// renamedMiningKeyErrorFormat names the key that replaced an unknown one. Builds before the release named the
+// artifacts repository's keys after results; their configurations would otherwise be told only of a newer schema.
+const renamedMiningKeyErrorFormat = "%w; it is now %s"
+
+var renamedMiningKeys = map[string]string{
+	"resultrepository": "artifactsRepository",
+	"resultvisibility": "artifactsVisibility",
+}
+
+// renamedMiningKey is the new name of the unknown key err reports, or "" when the key was never renamed.
+func renamedMiningKey(err error) string {
+	var unknown *lib.UnknownKeyError
+	if !errors.As(err, &unknown) {
+		return ""
+	}
+	return renamedMiningKeys[strings.ToLower(unknown.Key[strings.LastIndex(unknown.Key, keyDelim)+1:])]
 }

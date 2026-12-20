@@ -69,20 +69,20 @@ type RewardConfig struct {
 // MiningSource pins the repository authorized by the first node, including
 // the result destination. Linked packages cannot override this mapping.
 type MiningSource struct {
-	URL              string `json:"url"`
-	Visibility       string `json:"visibility,omitempty"`
-	ResultRepository string `json:"resultRepository,omitempty"`
-	ResultVisibility string `json:"resultVisibility,omitempty"`
+	URL                 string `json:"url"`
+	Visibility          string `json:"visibility,omitempty"`
+	ArtifactsRepository string `json:"artifactsRepository,omitempty"`
+	ArtifactsVisibility string `json:"artifactsVisibility,omitempty"`
 }
 type MarketplaceConfig struct {
-	Repositories     map[string]MiningSource `json:"repositories,omitempty"`
-	IdentityKeyEnv   string                  `json:"identityKeyEnv,omitempty"`
-	ResultVisibility string                  `json:"resultVisibility,omitempty"`
-	MinerKeys        map[string]string       `json:"minerKeys,omitempty"`
-	ResultRepository string                  `json:"resultRepository,omitempty"`
-	Enabled          bool                    `json:"enabled,omitempty"`
-	Visibility       string                  `json:"visibility,omitempty"`
-	Releases         bool                    `json:"releases,omitempty"`
+	Repositories        map[string]MiningSource `json:"repositories,omitempty"`
+	IdentityKeyEnv      string                  `json:"identityKeyEnv,omitempty"`
+	ArtifactsVisibility string                  `json:"artifactsVisibility,omitempty"`
+	MinerKeys           map[string]string       `json:"minerKeys,omitempty"`
+	ArtifactsRepository string                  `json:"artifactsRepository,omitempty"`
+	Enabled             bool                    `json:"enabled,omitempty"`
+	Visibility          string                  `json:"visibility,omitempty"`
+	Releases            bool                    `json:"releases,omitempty"`
 	// OpenMarket admits paid work to miners the project has not pinned, as bonded jobs: miners lock stake, a
 	// challenge window follows each payout and a staked jury rules on disputes. It needs public visibility.
 	OpenMarket    bool                 `json:"openMarket,omitempty"`
@@ -179,12 +179,12 @@ type MinerRepositories struct {
 }
 
 type MinerRepository struct {
-	ProjectKey       string `json:"projectKey,omitempty"`
-	URL              string `json:"url,omitempty"`
-	ResultRepository string `json:"resultRepository,omitempty"`
-	AllowUnpaid      *bool  `json:"allowUnpaid,omitempty"`
-	MinimumReward    string `json:"minimumReward,omitempty"`
-	MaxTryDuration   string `json:"maxTryDuration,omitempty"`
+	ProjectKey          string `json:"projectKey,omitempty"`
+	URL                 string `json:"url,omitempty"`
+	ArtifactsRepository string `json:"artifactsRepository,omitempty"`
+	AllowUnpaid         *bool  `json:"allowUnpaid,omitempty"`
+	MinimumReward       string `json:"minimumReward,omitempty"`
+	MaxTryDuration      string `json:"maxTryDuration,omitempty"`
 }
 
 type MinerResources struct {

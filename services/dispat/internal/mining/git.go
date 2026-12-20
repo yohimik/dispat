@@ -40,15 +40,15 @@ const (
 )
 
 const (
-	branchRoot          = "refs/heads/dispat-mining/"
-	evidenceFile        = "evidence.json"
-	maxEvidenceBytes    = 24 << 20
-	maxGitResponseBytes = 1 << 20
-	gitDeadline         = 2 * time.Minute
-	signingError        = "miner identity requires a base64url Ed25519 seed in the configured environment variable"
-	badSignature        = "execution evidence signature or branch identity is invalid"
-	badRemote           = "repository requires an HTTPS or SSH Git URL without embedded credentials"
-	resultAccessError   = "cannot confirm create-only write access to the result repository"
+	branchRoot           = "refs/heads/dispat-mining/"
+	evidenceFile         = "evidence.json"
+	maxEvidenceBytes     = 24 << 20
+	maxGitResponseBytes  = 1 << 20
+	gitDeadline          = 2 * time.Minute
+	signingError         = "miner identity requires a base64url Ed25519 seed in the configured environment variable"
+	badSignature         = "execution evidence signature or branch identity is invalid"
+	badRemote            = "repository requires an HTTPS or SSH Git URL without embedded credentials"
+	artifactsAccessError = "cannot confirm create-only write access to the artifacts repository"
 )
 
 var (
@@ -106,20 +106,20 @@ type envelope struct {
 }
 
 type mailbox struct {
-	dir, source, result string
-	private             ed25519.PrivateKey
+	dir, source, artifacts string
+	private                ed25519.PrivateKey
 }
 
 func newMailbox(ctx context.Context, dir string, repo models.MinerRepository, key ed25519.PrivateKey) (*mailbox, error) {
-	if repo.ResultRepository == "" {
-		repo.ResultRepository = repo.URL
+	if repo.ArtifactsRepository == "" {
+		repo.ArtifactsRepository = repo.URL
 	}
-	for _, remote := range []string{repo.URL, repo.ResultRepository} {
+	for _, remote := range []string{repo.URL, repo.ArtifactsRepository} {
 		if err := ValidateURL(remote); err != nil {
 			return nil, err
 		}
 	}
-	m := &mailbox{dir: dir, source: repo.URL, result: repo.ResultRepository, private: key}
+	m := &mailbox{dir: dir, source: repo.URL, artifacts: repo.ArtifactsRepository, private: key}
 	_, err := m.git(ctx, nil, "init", "--quiet")
 	return m, err
 }
@@ -240,7 +240,7 @@ func (m *mailbox) appendSigned(ctx context.Context, remote, name, parent string,
 	_, pushErr := m.git(ctx, nil, "push", "--force-with-lease="+ref+":"+parent, remote, id+":"+ref)
 	refs, err := m.list(ctx, remote, name)
 	if err != nil || refs[name] != id {
-		return "", errors.Join(errors.New(resultAccessError), pushErr, err)
+		return "", errors.Join(errors.New(artifactsAccessError), pushErr, err)
 	}
 	return id, nil
 }
@@ -271,15 +271,15 @@ func (m *mailbox) read(ctx context.Context, remote, name, id string, into any) (
 
 func (m *mailbox) probe(ctx context.Context) error {
 	ref := "probes/" + nonce()
-	id, err := m.publish(ctx, m.result, ref, nonce())
+	id, err := m.publish(ctx, m.artifacts, ref, nonce())
 	if err != nil {
 		return err
 	}
 	full := branchRoot + ref
-	_, pushErr := m.git(ctx, nil, "push", "--force-with-lease="+full+":"+id, m.result, ":"+full)
-	refs, err := m.list(ctx, m.result, ref)
+	_, pushErr := m.git(ctx, nil, "push", "--force-with-lease="+full+":"+id, m.artifacts, ":"+full)
+	refs, err := m.list(ctx, m.artifacts, ref)
 	if err != nil || refs[ref] != "" {
-		return errors.Join(errors.New(resultAccessError), pushErr, err)
+		return errors.Join(errors.New(artifactsAccessError), pushErr, err)
 	}
 	return nil
 }

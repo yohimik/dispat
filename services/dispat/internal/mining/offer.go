@@ -46,7 +46,7 @@ type Work struct {
 	MinimumCompletedJobs, MinimumCPU                                 int
 	MinimumMemory                                                    int64
 	Commands                                                         []string
-	ResultRepository                                                 string
+	ArtifactsRepository                                              string
 	ID, Run, Task, Source, Image, Command, Directory, Project, JobID string
 	Index, Count, Attempt                                            int
 	Recipient                                                        [32]byte

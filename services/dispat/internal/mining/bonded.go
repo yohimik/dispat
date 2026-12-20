@@ -204,7 +204,7 @@ type bondedRecord struct {
 }
 
 type bondedDelivery struct {
-	Project, Result, Ref string
-	Hash                 [32]byte
-	Ciphertext           []byte
+	Project, ArtifactsRepository, Ref string
+	Hash                              [32]byte
+	Ciphertext                        []byte
 }

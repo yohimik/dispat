@@ -93,7 +93,7 @@ func TestRoundGitRetryAndDisagreement(t *testing.T) {
 				previous = advert
 				pending := map[string]string{}
 				for name, b := range workers {
-					oid, err := b.publish(ctx, b.result, offer.ID+"/pending/"+nonce(), proposal{Name: name, Offer: advert})
+					oid, err := b.publish(ctx, b.artifacts, offer.ID+"/pending/"+nonce(), proposal{Name: name, Offer: advert})
 					require.NoError(t, err)
 					pending[name] = oid
 				}
@@ -105,7 +105,7 @@ func TestRoundGitRetryAndDisagreement(t *testing.T) {
 					result := outcome{Offer: advert, Approval: oid, Success: i == tc.attempts, Artifacts: artifactList{{Path: "out", Data: []byte(name)}}}
 					cipher, err := result.seal(offer.Recipient)
 					require.NoError(t, err)
-					_, err = b.publish(ctx, b.result, offer.ID+"/outcome/"+oid, cipher)
+					_, err = b.publish(ctx, b.artifacts, offer.ID+"/outcome/"+oid, cipher)
 					require.NoError(t, err)
 				}
 			}
@@ -196,7 +196,7 @@ func TestRoundRejectsInvalidOutcomes(t *testing.T) {
 		if tc.oid == "cipher" {
 			cipher[0] ^= 1
 		}
-		_, err = peer.publish(ctx, peer.result, r.job.ID+"/outcome/"+a.oid, cipher)
+		_, err = peer.publish(ctx, peer.artifacts, r.job.ID+"/outcome/"+a.oid, cipher)
 		require.NoError(t, err)
 		require.ErrorContains(t, r.receive(ctx, &a), tc.want)
 		require.Empty(t, a.hash)
@@ -280,7 +280,7 @@ func TestRoundFinancialSettlement(t *testing.T) {
 			}
 			cipher, err := delivered.seal(*public)
 			require.NoError(t, err)
-			_, err = peer.publish(ctx, peer.result, job.ID+"/outcome/"+winner.oid, cipher)
+			_, err = peer.publish(ctx, peer.artifacts, job.ID+"/outcome/"+winner.oid, cipher)
 			require.NoError(t, err)
 			r := round{mailbox: project, log: zerolog.Nop(), chain: chain, advert: "offer", job: job, secret: secret, admitted: []assignment{winner}}
 			result, err := r.settle(ctx, winner)
@@ -308,8 +308,8 @@ func TestRoundUnavailableRepository(t *testing.T) {
 	project, _ := localMailbox(t)
 	cfg := &models.MarketplaceConfig{}
 	session := &Session{cfg: cfg, attempts: 3, key: project.private, log: zerolog.Nop()}
-	_, err := session.attempt(t.Context(), Work{ID: nonce(), Project: testMailboxURL, ResultRepository: "https://example.invalid/unavailable.git"})
-	require.ErrorContains(t, err, "cannot read result repository")
+	_, err := session.attempt(t.Context(), Work{ID: nonce(), Project: testMailboxURL, ArtifactsRepository: "https://example.invalid/unavailable.git"})
+	require.ErrorContains(t, err, "cannot read artifacts repository")
 	refs, err := project.list(t.Context(), project.source, "*")
 	require.NoError(t, err)
 	require.Empty(t, refs)
@@ -357,7 +357,7 @@ func TestRoundCannotOverwriteDecisionOrPayWithoutEvidence(t *testing.T) {
 	require.Equal(t, "different decision", decision)
 
 	r.job.ID = nonce()
-	r.result = "https://example.invalid/unavailable.git"
+	r.artifacts = "https://example.invalid/unavailable.git"
 	require.ErrorContains(t, r.admit(ctx, 2), "Git ls-remote")
 	session := Session{cfg: &models.MarketplaceConfig{}, key: project.private}
 	_, err = session.partition(ctx, Work{Project: "http://example.invalid/source"})
@@ -368,7 +368,7 @@ func TestEvidenceListingAndPruningScaleToTenThousandRefs(t *testing.T) {
 	const otherJobRefCount = 10000
 	project, remote := localMailbox(t)
 	ctx := t.Context()
-	oid, err := project.publish(ctx, project.result, "seed/outcome/seed", "seed")
+	oid, err := project.publish(ctx, project.artifacts, "seed/outcome/seed", "seed")
 	require.NoError(t, err)
 	var updates strings.Builder
 	for i := range otherJobRefCount {
@@ -376,21 +376,21 @@ func TestEvidenceListingAndPruningScaleToTenThousandRefs(t *testing.T) {
 	}
 	_, err = project.git(ctx, []byte(updates.String()), "--git-dir="+remote, "update-ref", "--stdin")
 	require.NoError(t, err)
-	_, err = project.list(ctx, project.result, "*")
+	_, err = project.list(ctx, project.artifacts, "*")
 	require.ErrorContains(t, err, "ls-remote", "a repository-wide listing exceeds the response bound")
 	r := round{mailbox: project, log: zerolog.Nop(), job: Work{ID: nonce()}}
-	refs, err := r.list(ctx, r.result, r.job.ID+"/*")
+	refs, err := r.list(ctx, r.artifacts, r.job.ID+"/*")
 	require.NoError(t, err)
 	require.Empty(t, refs)
 	for _, name := range []string{"/pending/a", "/outcome/b", "/assigned/a", verifiedSuffix} {
-		_, err = project.publish(ctx, project.result, r.job.ID+name, name)
+		_, err = project.publish(ctx, project.artifacts, r.job.ID+name, name)
 		require.NoError(t, err)
 	}
-	refs, err = r.list(ctx, r.result, r.job.ID+"/pending/*")
+	refs, err = r.list(ctx, r.artifacts, r.job.ID+"/pending/*")
 	require.NoError(t, err)
 	require.Len(t, refs, 1)
 	r.prune(ctx)
-	refs, err = r.list(ctx, r.result, r.job.ID+"/*")
+	refs, err = r.list(ctx, r.artifacts, r.job.ID+"/*")
 	require.NoError(t, err)
 	require.Equal(t, []string{r.job.ID + verifiedSuffix}, slices.Collect(maps.Keys(refs)))
 }
@@ -409,7 +409,7 @@ func TestPaidMinersAreReadTogetherAndOnlyAnUndeliveredWindowIsDisputed(t *testin
 		result.Approval = a.oid
 		cipher, err := result.seal(*public)
 		require.NoError(t, err)
-		_, err = peer.publish(t.Context(), peer.result, job.ID+"/outcome/"+a.oid, cipher)
+		_, err = peer.publish(t.Context(), peer.artifacts, job.ID+"/outcome/"+a.oid, cipher)
 		require.NoError(t, err)
 	}
 	t.Run("the second miner delivers while the first stays silent", func(t *testing.T) {
@@ -433,7 +433,7 @@ func TestPaidMinersAreReadTogetherAndOnlyAnUndeliveredWindowIsDisputed(t *testin
 		wrong.Artifacts = artifactList{{Path: "out", Data: []byte("different")}}
 		cipher, err := (outcome{Offer: "offer", Approval: "late", Success: true, Artifacts: wrong.Artifacts}).seal(*public)
 		require.NoError(t, err)
-		_, err = late.publish(t.Context(), late.result, job.ID+"/outcome/late", cipher)
+		_, err = late.publish(t.Context(), late.artifacts, job.ID+"/outcome/late", cipher)
 		require.NoError(t, err)
 		_, err = r.collectPaid(t.Context(), hash)
 		require.ErrorContains(t, err, undeliveredResultError)
