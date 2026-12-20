@@ -126,3 +126,110 @@ func TestContinuationEntryAcceptsTheResultAndDeclinesAnInvalidContinuation(t *te
 		})
 	}
 }
+
+// settlementEntryTasks is the build and its consumer of the settlement
+// fixture, the build's Result held for the entry.
+func newSettlementEntryFixture(t *testing.T, buildPackage string) settlementTransactionFixture {
+	t.Helper()
+	return newSettlementTransactionFixtureWith(t, []ChoreographyTaskSpec{{Task: "core:build", Package: buildPackage},
+		{Task: "consumer:build", Package: "consumer", Predecessors: []string{"core:build"},
+			NeedsPreparedInput: true}}, settlementResultHeld)
+}
+
+// TestContinuationEntryRefusesWhereNoPackageSettlementFollows: the build's
+// terminal decides everything about it (the task has no package), so no
+// package settlement transaction follows to carry a claim. The first node
+// accepts the Result and refuses the continuation through the ledger; no
+// claim is written, and the refusal answers the node.
+func TestContinuationEntryRefusesWhereNoPackageSettlementFollows(t *testing.T) {
+	f := newSettlementEntryFixture(t, "")
+	continuation := f.heldContinuation(t)
+	_, answer := f.submitHeldResult(t, continuation)
+	f.broker.mu.Lock()
+	build := f.broker.tasks[f.build.Task]
+	isTerminal, isPending := build.terminal, build.pendingPackageSettlement
+	f.broker.mu.Unlock()
+	require.True(t, isTerminal)
+	require.False(t, isPending, "no package settlement follows this terminal")
+	requireContinuationRefused(t, continuation, answer)
+	assert.Equal(t, ChoreographyRefusalNotReady, answer.Receipt.RefusalReason)
+	assert.Len(t, f.eventsOf(ChoreographyClaimRefused, f.consumer.Task), 1, "the refusal is written")
+	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+	assert.Empty(t, f.eventsOf(ChoreographyTaskPackageSettled, f.build.Task))
+}
+
+// TestContinuationEntryRefusesASecondContinuationForTheSameResult: while one
+// continuation of the Result waits for its package settlement transaction,
+// a different one submitted with the same Result is refused as busy at once,
+// through the ledger; the transaction carries only the first one's claim.
+func TestContinuationEntryRefusesASecondContinuationForTheSameResult(t *testing.T) {
+	f := newSettlementEntryFixture(t, "core")
+	first := f.heldContinuation(t)
+	query, err := FormatClaimReceiptQuery(first)
+	require.NoError(t, err)
+	// The first submission's registration, as the entry makes it; its
+	// Result is accepted below by the second submission.
+	entry := f.broker.registerContinuation(t.Context(), f.build.Task, first, query.ProposalDigest)
+	second := first
+	second.PickupID, second.ProposalID = NewChoreographyPickupID(), "second-continuation"
+	completeChoreographyFixtureClaim(t, f.persist, &second)
+	second.Bindings, second.BindingsDigest, second.resolvedBindings = ChoreographyTaskBindings{}, "", nil
+	second.ExpectedLedgerOID = first.ExpectedLedgerOID
+	_, answer := f.submitHeldResult(t, second)
+	requireContinuationRefused(t, second, answer)
+	assert.Equal(t, ChoreographyRefusalBusy, answer.Receipt.RefusalReason)
+
+	f.noteBuildTerminal()
+	f.awaitPreparation(t)
+	require.NoError(t, f.settle(t))
+	granted := f.answer(t, entry)
+	require.True(t, granted.Accepted, "%+v", granted)
+	claims := f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task)
+	require.Len(t, claims, 1, "the transaction carries one claim")
+	assert.Equal(t, first.ProposalID, claims[0].ProposalID)
+}
+
+// TestContinuationEntryAnswersAResubmissionFromTheLedger: a node whose
+// answer was lost submits the same Result and continuation again. The first
+// node looks the continuation's receipt up first and answers the same Result
+// receipt and the same claim or refusal receipt, writing nothing again.
+func TestContinuationEntryAnswersAResubmissionFromTheLedger(t *testing.T) {
+	for _, row := range []struct {
+		name      string
+		isGranted bool
+	}{{name: "granted", isGranted: true}, {name: "refused at the hold's end"}} {
+		t.Run(row.name, func(t *testing.T) {
+			f := newSettlementEntryFixture(t, "core")
+			continuation := f.heldContinuation(t)
+			var receipt ChoreographyReceipt
+			var answer ChoreographyContinuationAnswer
+			if row.isGranted {
+				// The first submission, by the steps the entry takes, with
+				// its package settlement written before the hold ends.
+				query, err := FormatClaimReceiptQuery(continuation)
+				require.NoError(t, err)
+				entry := f.broker.registerContinuation(t.Context(), f.build.Task, continuation, query.ProposalDigest)
+				payload, err := os.Open(f.heldPack.Name())
+				require.NoError(t, err)
+				receipt, err = f.broker.AcceptResult(t.Context(), f.heldResult, payload)
+				require.NoError(t, err)
+				require.NoError(t, payload.Close())
+				f.noteBuildTerminal()
+				f.awaitPreparation(t)
+				require.NoError(t, f.settle(t))
+				answer = ChoreographyContinuationAnswer{Receipt: f.answer(t, entry)}
+				require.True(t, answer.Receipt.Accepted, "%+v", answer.Receipt)
+			} else {
+				receipt, answer = f.submitHeldResult(t, continuation)
+				requireContinuationRefused(t, continuation, answer)
+			}
+			written := f.eventCount()
+			again, repeated := f.submitHeldResult(t, continuation)
+			assert.Equal(t, receipt, again, "the same Result receipt")
+			assert.Equal(t, answer, repeated, "the same continuation receipt")
+			assert.Equal(t, written, f.eventCount(), "nothing is written twice")
+			assert.Len(t, f.eventsOf(ChoreographyResultAccepted, f.build.Task), 1)
+			assert.Len(t, f.eventsOf(ChoreographyTerminal, f.build.Task), 1)
+		})
+	}
+}
