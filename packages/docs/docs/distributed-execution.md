@@ -559,8 +559,18 @@ run on. Among the tasks that may run on exactly those executors, the node takes 
 list of those executors, scaled to the number of such tasks. With two executors, the first in name order takes the
 head and the second the task half way down; each further slot of a node takes its share of what is left. The first
 node counts only when it may run the task itself. A node that joined after the run started counts at the place its
-name takes in the list. Two executors of the same tasks never propose the same task while there are at least as
-many such tasks as executors.
+name takes in the list. Two executors that count the same executors never propose the same task while there are at
+least as many such tasks as executors.
+
+An executor that is held up does not count. It is held up when its claims leave no room for the first task of the
+order and no claim was given to it since the claim the choosing node held before its last one: it runs a task it
+began before the choosing node began its last two. A draining executor does not count either. The node choosing
+always counts, also when it hands the slot of the task it just finished to the next one. With two one-slot executors,
+two long tasks sorted first and short tasks after them, the second executor runs two short tasks while the first runs
+the first long task, and then takes the second long task instead of every short task before it. Two executors that
+finish tasks of one length in turn keep their places, even when one of them sees the other's newest claim a moment
+late. With three or more executors, two of them can disagree on whether a third is held up and propose one task; the
+orchestrator refuses one of the two proposals, which costs that node a round trip.
 
 Taking the head on every node would be faster only when proposals cost nothing. Every node would propose the same
 task at the same moment, and the orchestrator refuses all but one. Each refusal costs the refused node a round trip
@@ -589,7 +599,8 @@ decides it at the second transaction's tip, after any earlier proposal that comp
 checks of an ordinary proposal. The continuation names the one task the settlement makes ready that a node may claim;
 otherwise it names the node's share of the ready tasks, which the orchestrator computes from signed state as in
 [which ready task a node proposes](#which-ready-task-a-node-proposes): prepared tasks first, then the longest chain
-counted in tasks, then the task put back fewer times (the orchestrator counts no put-backs), then the task name. A node
+counted in tasks, then the task put back fewer times (the orchestrator counts no put-backs), then the task name, taken
+among the executors that are not held up at the second transaction's tip. A node
 with a free slot reserves it for the continuation. A node whose slots are all taken, a one-slot node included, hands
 the finished task's slot to the continuation in its slot journal. A build of independent packages in a release carries
 the next ready build the same way; a build that waits for its provider's publication is made ready by that publication
