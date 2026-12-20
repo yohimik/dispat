@@ -2241,3 +2241,12 @@ so: each of them holds that folder, without the folders of the packages nested i
 each, so it is compared wherever either is relevant. Vector 19h gains the case, and now says that neither package
 provides for the other, which its outcome assumes. The folder model has one package per folder and the nested block
 two; a time line with two packages of one folder is not modelled.
+
+Section 13.4a reads a polyrepository release tag for `C` only at a revision §27.6 proves, and said nothing where §27.6
+proves none, although §27.6 otherwise fails with `E333` rather than guess. That is deliberate and now stated: such a
+tag is evidence that a release shipped `C`, not a boundary the plan applies, so the plan leaves it out (dispat's
+`releaseTagCommits` does the same). It is a limit: a release that did ship `C` with no checkpoint or explicit tuple
+for `C`'s repository reads as not having shipped it, so a later cancel of `C` for `P` discards `C` as a source and
+may leave `P` a baseline its window does not explain (`E195`). Recording the revision of every repository a release
+incorporates avoids it. Failing with `E333` instead would refuse every cancel in such a workspace, including the many
+whose units no release shipped.

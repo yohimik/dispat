@@ -2308,26 +2308,30 @@ sourcePackages(u) =
                          or not ( cancelledFor(C, P) or held(P) ) }
 ```
 
-`cancelledFor(C, X)` is true when `C` is an ancestor-or-self of some `cancel` commit whose resolved scope contains `X`
-(§10.3). `shippedBy` reads the tags by ancestry, not by version: a prerelease cut on another branch whose commit
+`cancelledFor(C, X)` is true when `C` is an ancestor-or-self of some `cancel` commit whose resolved scope contains
+`X` (§10.3). `shippedBy` reads the tags by ancestry, not by version: a prerelease cut on another branch whose commit
 holds `C` shipped it, even after a stable release on a different branch has become the baseline. Under the
 polyrepository profile (§27) that ancestry is the history of `C`'s repository, the control repository's included:
 each release tag of `P` is read there at its own commit where that repository owns `P`, and otherwise at the revision
 of that repository the release incorporated, as §27.6 proves a consumer's boundary; a tag for which §27.6 proves no
-such revision is not read for `C`. A member of a version group reads its own tags alone, wherever its siblings'
-repositories lie. That answers the source side. On the package's own side such a history cannot continue: where a side-branch prerelease that shipped `C`
-is merged after the main line released stable with `C` cancelled, `C` is outside `W(P)` while the prerelease, now
-`baseline(P)`, carries it, so the next prerelease is `E195` and a graduation `E185`, as for any baseline the window
-does not explain (#46, #47): the run is refused, not published below that prerelease. An exact `Release-As` above
-it, or a stable release from the side branch, resolves it. Without a cancel
-`discharged` is `C not in Wfresh(P)`: every commit a release tag of `P` contains, a
-prerelease tag included, counts as released. A release whose own commit already holds a cancel that discarded `C`
-for `P` was computed without `C`, on the stable line as on a train, and every later release contains that cancel as
-well: such a `C` is released only where an earlier release, cut before the cancel, shipped it. Otherwise it is never
-discharged, so the cancel goes on discarding it, on the bump axis while `C` stays in `W(P)` (§10.3, §10.5) and as a
-source for good: a cancelled unit never becomes `P`'s contribution again by a later release of `P` (Appendix B
-vector 44b, #134).
-`held(P)` is true when `P`'s effective `Release-As` directive is `none` (§13.6a).
+such revision is not read for `C`. That is no `E333`: such a tag is evidence that a release shipped `C`, not a
+boundary the plan applies, and without its revision nothing shows that it did. It is a limit of the profile: where a
+release did ship `C` but no checkpoint or explicit tuple records its revision of `C`'s repository, `C` reads as never
+shipped by it, so a later cancel of `C` for `P` discards it as a source for good and, on `P`'s own side, may leave a
+baseline the window does not explain (`E195`); recording that revision for every repository a release incorporates
+avoids it. A member of a version group reads its own tags alone, wherever its siblings' repositories lie. That
+answers the source side. On the package's own side such a history cannot continue: where a side-branch prerelease
+that shipped `C` is merged after the main line released stable with `C` cancelled, `C` is outside `W(P)` while the
+prerelease, now `baseline(P)`, carries it, so the next prerelease is `E195` and a graduation `E185`, as for any
+baseline the window does not explain (#46, #47): the run is refused, not published below that prerelease. An exact
+`Release-As` above it, or a stable release from the side branch, resolves it. Without a cancel `discharged` is `C not
+in Wfresh(P)`: every commit a release tag of `P` contains, a prerelease tag included, counts as released. A release
+whose own commit already holds a cancel that discarded `C` for `P` was computed without `C`, on the stable line as on
+a train, and every later release contains that cancel as well: such a `C` is released only where an earlier release,
+cut before the cancel, shipped it. Otherwise it is never discharged, so the cancel goes on discarding it, on the bump
+axis while `C` stays in `W(P)` (§10.3, §10.5) and as a source for good: a cancelled unit never becomes `P`'s
+contribution again by a later release of `P` (Appendix B vector 44b, #134). `held(P)` is true when `P`'s effective
+`Release-As` directive is `none` (§13.6a).
 
 **Delivery.** On the bump axis a source's contribution is admitted for a target until the source has **delivered** it:
 
