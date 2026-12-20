@@ -91,6 +91,10 @@ type choreographyFrontierPickup struct {
 	resultReceiptOID, outputOID                       string
 	attempt                                           int
 	contactLost, settled                              bool
+	// isCharged is whether the pickup's claim still holds the task's weight
+	// on its node for the share: until that pickup is decided or settled,
+	// as the first node keeps its charge, a contact loss included.
+	isCharged bool
 }
 
 func (t *choreographyFrontierTask) noteFailedPrepared(packageName string) {
@@ -342,10 +346,15 @@ func (f *ChoreographyFrontier) markTerminal(task *choreographyFrontierTask) {
 }
 
 // noteShareClaim records an admitted claim for the share: its node holds
-// the task's weight until the task's terminal or retry, and the claim is
-// that node's latest.
+// the task's weight until the task's terminal or retry, or for a pickup
+// until that pickup is decided or settled, and the claim is that node's
+// latest.
 func (f *ChoreographyFrontier) noteShareClaim(task *choreographyFrontierTask, event ChoreographyEvent) {
-	task.claimNode = event.Node
+	if pickup := task.pickups[event.PickupID]; event.PickupID != frontierNoProposalID && pickup != nil {
+		pickup.isCharged = true
+	} else {
+		task.claimNode = event.Node
+	}
 	task.sharePreviousClaim = f.shareLastClaim[event.Node]
 	f.shareClaimedWeight[event.Node] += task.spec.Weight
 	f.sharePreviousClaim[event.Node] = f.shareLastClaim[event.Node]
@@ -360,6 +369,16 @@ func (f *ChoreographyFrontier) releaseClaimedWeight(task *choreographyFrontierTa
 	}
 	f.shareClaimedWeight[task.claimNode] -= task.spec.Weight
 	task.claimNode = frontierNoNode
+}
+
+// releasePickupWeight gives the share back the weight a pickup's claim held
+// on its node, once that pickup is decided or settled.
+func (f *ChoreographyFrontier) releasePickupWeight(task *choreographyFrontierTask, pickup *choreographyFrontierPickup) {
+	if pickup == nil || !pickup.isCharged {
+		return
+	}
+	f.shareClaimedWeight[pickup.node] -= task.spec.Weight
+	pickup.isCharged = false
 }
 
 // noteShareMember applies a signed membership change of any node to what
@@ -969,7 +988,6 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 			pickup.contactLost = frontierPickupContactLossRecorded
 			task.currentPickupID = frontierNoProposalID
 			task.attempt++
-			f.releaseClaimedWeight(task)
 			task.state = frontierReady
 			f.ready = append(f.ready, event.Task)
 		case ChoreographyPickupSettled:
@@ -984,6 +1002,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				return fmt.Errorf(frontierPickupIdentityError)
 			}
 			pickup.settled = frontierPickupSettlementRecorded
+			f.releasePickupWeight(task, pickup)
 		case ChoreographyRetryReady:
 			if event.PickupID != frontierNoProposalID {
 				if pickup == nil || pickup.settled || task.state != frontierBusy ||
@@ -1001,7 +1020,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				task.currentPickupID = frontierNoProposalID
 				task.tipOID = event.TaskOID
 				task.attempt++
-				f.releaseClaimedWeight(task)
+				f.releasePickupWeight(task, pickup)
 				task.state = frontierReady
 				f.ready = append(f.ready, event.Task)
 				continue
@@ -1044,6 +1063,7 @@ func (f *ChoreographyFrontier) ApplyEventPage(page ChoreographyEventPage) error 
 				pickup.settled = frontierPickupSettlementRecorded
 				task.currentPickupID = frontierNoProposalID
 				task.tipOID = event.TaskOID
+				f.releasePickupWeight(task, pickup)
 				f.markTerminal(task)
 				task.terminal = event
 				task.outputOID = event.OutputOID
