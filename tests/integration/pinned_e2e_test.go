@@ -4,6 +4,7 @@
 package integration
 
 import (
+	"encoding/json"
 	"fmt"
 	"math/big"
 	"os"
@@ -41,6 +42,8 @@ type pinnedNetworkOptions struct {
 type pinnedNetwork struct {
 	*bondedNetwork
 	identities map[string]pinnedIdentity
+	// config is the project's first configuration.
+	config string
 }
 
 func newPinnedNetwork(t *testing.T, options pinnedNetworkOptions) *pinnedNetwork {
@@ -74,6 +77,9 @@ func newPinnedNetwork(t *testing.T, options pinnedNetworkOptions) *pinnedNetwork
 		keys[name] = public
 	}
 	n.writePinnedProject(options, keys)
+	config, err := os.ReadFile(repo.Path("dispat.json"))
+	require.NoError(t, err)
+	n.config = string(config)
 	repo.Commit("feat(api,app): introduce packages")
 	repo.Git("push", "origin", "HEAD:refs/heads/main")
 	repo.Git("remote", "set-url", "origin", bondedE2ESourceURL)
@@ -370,4 +376,69 @@ func TestPinnedSilentMinerIsTimedOutAndTheEscrowReturns(t *testing.T) {
 	require.Equal(t, 1, n.reputation(miner.wallet).MinerTimedOut)
 	require.Equal(t, bondedStatusCancelled, n.status(n.job()), "with nobody to replace it the run cancels the job")
 	require.Equal(t, sonicWei(2), n.funds(n.project.wallet).EscrowCredits)
+}
+
+// reconfigure commits a change of the project's first configuration, so the sources still match the commit.
+func (n *pinnedNetwork) reconfigure(change func(decentralized, mining map[string]any)) {
+	n.t.Helper()
+	var cfg map[string]any
+	require.NoError(n.t, json.Unmarshal([]byte(n.config), &cfg))
+	decentralized := cfg["execution"].(map[string]any)["decentralized"].(map[string]any)
+	scripts := cfg["mining"].(map[string]any)["scripts"].(map[string]any)
+	change(decentralized, scripts["report"].(map[string]any))
+	n.project.repo.WriteConfigRaw(cfg)
+	n.project.repo.Commit("chore: reconfigure mining")
+}
+
+func TestPinnedRunRefusesWorkItsMinersCannotCarryBeforeSpending(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	refused := func(text, script string, change func(decentralized, mining map[string]any)) {
+		t.Helper()
+		n.reconfigure(change)
+		code, output := n.run(n.project, "run", script, "--since", "all", "--package", "api")
+		require.Equal(t, 1, code, output)
+		require.Contains(t, output, text)
+		require.Empty(t, n.jobIDs(), "refused before any job is opened")
+	}
+	refused(`mining.pool \"missing\" is undefined`, "report", func(_, rule map[string]any) { rule["pool"] = "missing" })
+	refused(`miner \"beta\" requires a matching entry in execution.decentralized.minerKeys`, "report", func(decentralized, rule map[string]any) {
+		decentralized["pools"] = map[string]any{"trusted": map[string]any{"allowedMiners": []string{"alpha"}}}
+		rule["pool"], rule["miners"] = "trusted", []string{"beta"}
+	})
+	refused("paid work requires Sonic and a maximumPerRun budget covering the gross reward", "report", func(decentralized, rule map[string]any) {
+		rule["reward"] = "30 S"
+	})
+	refused("private execution requires pinned minerKeys", "report", func(decentralized, rule map[string]any) {
+		delete(decentralized, "minerKeys")
+	})
+	refused("paid work runs only on miners pinned in minerKeys with private visibility", "report", func(decentralized, _ map[string]any) {
+		decentralized["visibility"], decentralized["resultVisibility"] = "public", "public"
+	})
+	refused("a mined task without declared outputs, every sharded task included, runs only on miners pinned in minerKeys", "verify",
+		func(decentralized, _ map[string]any) {
+			decentralized["visibility"], decentralized["resultVisibility"] = "public", "public"
+			decentralized["rewards"].(map[string]any)["perTask"] = "0 S"
+		})
+}
+
+func TestPinnedRunAdmitsOnlyMinersPinnedByKeyAndAboveItsScore(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{matches: 1, maximum: 1, miners: []string{"alpha"}})
+	// A miner that claims the pinned name with its own key, and the pinned miner itself below the project's floor.
+	_, seed := minerIdentity(t)
+	impostor := n.addUnpinned("alpha", seed)
+	n.serve(impostor)
+	code, output := n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.Equal(t, 1, code, output)
+	require.Contains(t, output, "no miner claimed the task before the admission deadline")
+	require.Zero(t, n.count("market.confirm"), "a proposal signed by another key is never confirmed")
+	n.stop(impostor)
+	n.reconfigure(func(decentralized, _ map[string]any) { decentralized["minReputation"] = 1 })
+	pinned := n.addPinned("alpha")
+	claims := n.count("market.claim")
+	n.serve(pinned)
+	code, output = n.run(n.project, "run", "report", "--since", "all", "--package", "api")
+	require.Equal(t, 1, code, output)
+	require.Contains(t, output, "no miner claimed the task before the admission deadline")
+	require.Equal(t, claims, n.count("market.claim"), "a miner below the job's on-chain floor does not claim it")
+	require.Contains(t, n.output(pinned), "miner reputation 0 is below the required 1")
 }
