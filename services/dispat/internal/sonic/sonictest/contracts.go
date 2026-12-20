@@ -260,6 +260,10 @@ func (n *Node) readJury(c call) ([]any, error) {
 			return []any{r.DispatJuryRound}, nil
 		}
 		return []any{append([]bindings.DispatJurySeat{}, r.seats...)}, nil
+	case "seatedCount":
+		return []any{big.NewInt(int64(len(n.round(id(), c.args[1].(uint8)).seats)))}, nil
+	case "revealedSeats":
+		return []any{big.NewInt(int64(n.round(id(), c.args[1].(uint8)).revealedSeats()))}, nil
 	case "voteCommitment":
 		return []any{[32]byte(voteCommitment(id(), c.args[1].(uint8), c.args[2].(common.Address), c.args[3].([32]byte), c.args[4].([32]byte)))}, nil
 	case "ticketKey":

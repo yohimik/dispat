@@ -27,6 +27,17 @@ func (r *juryRound) digest(juror common.Address) common.Hash {
 	return common.Hash{}
 }
 
+// revealedSeats is DispatJury.revealedSeats: the seats that revealed a digest, NO_INPUTS being none.
+func (r *juryRound) revealedSeats() int {
+	count := 0
+	for _, seat := range r.seats {
+		if digest := r.digest(seat.Juror); digest != (common.Hash{}) && digest != noInputs {
+			count++
+		}
+	}
+	return count
+}
+
 type juryCase struct {
 	bindings.DispatJuryCase
 	rounds [2]*juryRound

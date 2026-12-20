@@ -441,3 +441,34 @@ func TestR5SilenceNeedsEveryCommitmentAndMarksTheCommittersItCharged(t *testing.
 	require.ErrorContains(t, h.send(h.minerA, MarketAddress, r5Milli(2500), "challenge", [32]byte(id)), unauthorized, "a discloser does not challenge")
 	require.NoError(t, h.send(h.minerB, MarketAddress, r5Milli(2500), "challenge", [32]byte(id)), "the charged committer challenges")
 }
+
+// TestR5TheJuryCountsSeatsAndRevealedDigestsAndLogsItsReservations: seatedCount counts every seat, revealedSeats
+// only those that revealed a digest (NO_INPUTS and absence are none), and admit and release are logged as
+// SeatsReserved and SeatsReleased with the job's amount and the total left.
+func TestR5TheJuryCountsSeatsAndRevealedDigestsAndLogsItsReservations(t *testing.T) {
+	h := newR5Chain(t)
+	pool := h.jurors(16, Wei(6))
+	id := h.escalated()
+	h.seat(id, pool[:jurySize])
+	digests := uniform(jurySize, common.HexToHash("0x900d"))
+	digests[0], digests[1] = noInputs, common.Hash{}
+	h.voteAndRule(id, pool[:jurySize], digests)
+	for name, want := range map[string]int64{"seatedCount": jurySize, "revealedSeats": jurySize - 2} {
+		values, err := h.n.readJury(call{name: name, args: []any{[32]byte(id), uint8(0)}})
+		require.NoError(t, err)
+		require.Equal(t, big.NewInt(want), values[0], name)
+	}
+	h.closeAndResolve(id)
+	reserved, released := h.n.contract[JuryAddress].Events["SeatsReserved"], h.n.contract[JuryAddress].Events["SeatsReleased"]
+	var amounts []string
+	for _, entry := range h.n.logs {
+		if entry.Topics[1] != id || entry.Topics[0] != reserved.ID && entry.Topics[0] != released.ID {
+			continue
+		}
+		values, err := reserved.Inputs.NonIndexed().Unpack(entry.Data)
+		require.NoError(t, err)
+		amounts = append(amounts, values[0].(*big.Int).String()+"/"+values[1].(*big.Int).String())
+	}
+	need := new(big.Int).Mul(jurorFee(h.n.jobs[id]), big.NewInt(poolSeats*jurorLockMultiple)).String()
+	require.Equal(t, []string{need + "/" + need, need + "/0"}, amounts, "reserved at funding, released at resolve")
+}
