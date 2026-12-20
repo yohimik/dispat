@@ -44,9 +44,10 @@ WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY --from=dependency-manifests /manifests/packages/docs/package.json ./packages/docs/
 COPY --from=dependency-manifests /manifests/packages/cli/package.json ./packages/cli/
+# The store flag is on the command line because pnpm-workspace.yaml names
+# the checkout's own store, which outranks `pnpm config set`.
 RUN --mount=type=cache,target=/pnpm-store \
-    pnpm config set store-dir /pnpm-store \
- && pnpm install --frozen-lockfile --ignore-scripts
+    pnpm install --store-dir /pnpm-store --frozen-lockfile --ignore-scripts
 
 # The lockfile sync the packages space runs after autoVersion rewrites a
 # package.json: pnpm regenerates the lockfile in here, and the export hands

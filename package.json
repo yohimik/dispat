@@ -2,7 +2,7 @@
   "name": "dispat-monorepo",
   "version": "0.0.0",
   "private": true,
-  "description": "pnpm workspace root. The Go modules under pkg/ and services/ are unrelated to it; only packages/* live here.",
+  "description": "pnpm workspace root. The Go modules under pkg/ and services/ are unrelated to it; only packages/* and contracts/sonic live here.",
   "packageManager": "pnpm@12.29.0",
   "scripts": {
     "docs:start": "pnpm --filter dispat-docs start",

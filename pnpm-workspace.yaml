@@ -1,7 +1,17 @@
 packages:
   - 'packages/*'
+  - 'contracts/sonic'
 
 # core-js's postinstall only prints a funding notice; nothing in the docs
-# build depends on it running.
+# build depends on it running. @foundry-rs/forge's postinstall downloads a
+# Forge binary when its platform package is missing; the contracts' launcher
+# runs the pinned platform package instead, so the download never runs.
 allowBuilds:
   core-js: false
+  '@foundry-rs/forge': false
+
+# The store lives in the checkout, so every install of this workspace links
+# from the same path: the contracts' Docker runtime mounts the checkout at its
+# host path and installs into the node_modules a host install made, and pnpm
+# refuses to link one node_modules from two stores.
+storeDir: node_modules/.pnpm-store

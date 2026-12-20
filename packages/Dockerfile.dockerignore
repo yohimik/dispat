@@ -10,3 +10,8 @@ packages/docs/*
 !packages/cli
 packages/cli/*
 !packages/cli/package.json
+!contracts
+contracts/*
+!contracts/sonic
+contracts/sonic/*
+!contracts/sonic/package.json
