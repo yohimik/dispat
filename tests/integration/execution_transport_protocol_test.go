@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -140,21 +141,38 @@ func TestExecutionMalformedMailboxListingCannotStartRelease(t *testing.T) {
 
 // TestExecutionMalformedTreeStreamCannotPublish verifies the tree metadata
 // boundary separately from blob framing. The worker reads the bootstrap tree
-// during preflight, so a corrupt listing is refused before any task starts.
+// during preflight, so a corrupt tree is refused before any task starts.
+//
+// A message tree is walked on the store's shared batch reader, and a tree it
+// cannot read is listed by `ls-tree` instead. Each class of corruption is put
+// on both: the walk must refuse the corrupt tree object (else the listing
+// would never be asked), and the listing's own parser then names what is
+// wrong with its record. A corrupt listing alone still meets the bootstrap's
+// file check, which refuses it as a broken chain.
 func TestExecutionMalformedTreeStreamCannotPublish(t *testing.T) {
-	for _, tc := range []struct{ name, output, want string }{
-		{"missing path", "100644 blob deadbeef 0\x00", "has no path"},
-		{"missing field", "100644 blob deadbeef\tdist/file\x00", "rather than four"},
-		{"truncated record", "100644 blob deadbeef 0\tdist/file", "ended mid-entry"},
-		{"oversized terminated record", "100644 blob deadbeef 0\t" + strings.Repeat("x", 1<<17) + "\x00", "exceeds"},
+	blobID := strings.Repeat("\x01", executionTreeObjectIDBytes)
+	for _, tc := range []struct{ name, output, tree, want string }{
+		{"missing path", "100644 blob deadbeef 0\x00", "100644 file", "has no path"},
+		{"missing field", "100644 blob deadbeef\tdist/file\x00", "file\x00" + blobID, "rather than four"},
+		{"truncated record", "100644 blob deadbeef 0\tdist/file", "100644 file\x00" + blobID[:3], "ended mid-entry"},
+		{"oversized terminated record", "100644 blob deadbeef 0\t" + strings.Repeat("x", 1<<17) + "\x00",
+			"100644 " + strings.Repeat("x", 1<<17) + "\x00" + blobID, "exceeds"},
+		{"listing only", "100644 blob deadbeef 0\x00", "", executionBootstrapChainRefusal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			rig := newExecutionFaultOutputs(t)
 			fault := harness.NewGitFault(t, harness.GitFault{Pattern: "*ls-tree -r -l -z*", Output: tc.output})
-			worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0, fault.Env()...)
+			env, marker := fault.Env(), ""
+			if tc.tree != "" {
+				env, marker = executionBatchTreeReply(t, env, tc.tree)
+			}
+			worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0, env...)
 			res := rig.release()
 			reply := stopAll(t, []*executionWorker{worker})[0]
 			require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+			if marker != "" {
+				require.FileExists(t, marker, "the shared reader was answered a corrupt tree object")
+			}
 			assert.Positive(t, fault.Matches())
 			assert.Contains(t, reply.Stdout+reply.Stderr, tc.want)
 			assert.Empty(t, executionReleasedPackages(res))
@@ -166,6 +184,59 @@ func TestExecutionMalformedTreeStreamCannotPublish(t *testing.T) {
 				"the run did not publish a runtime ledger after failed preflight")
 		})
 	}
+}
+
+// executionTreeObjectIDBytes is the length of a SHA-1 id inside a tree object.
+const executionTreeObjectIDBytes = 20
+
+// executionBootstrapChainRefusal is what a worker logs for a bootstrap whose
+// tree fails its file check.
+const executionBootstrapChainRefusal = "authenticating retained run bootstrap: execution: the message was rejected (chain)"
+
+// executionBatchTreeReply puts a stand-in in front of the Git that env runs:
+// every `cat-file --batch` session is served object by object, and each tree
+// object asked for is answered with body as its content. Everything else
+// reaches that Git unchanged. It answers env with the stand-in first, and the
+// file the stand-in writes once it served a corrupt tree.
+func executionBatchTreeReply(t *testing.T, env []string, body string) ([]string, string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the Git protocol fixture uses a POSIX shell")
+	}
+	path, isPath := strings.CutPrefix(env[0], "PATH=")
+	require.True(t, isPath, "the environment starts with its PATH")
+	next, _, _ := strings.Cut(path, string(os.PathListSeparator))
+	shim := t.TempDir()
+	marker := filepath.Join(shim, "matched")
+	bodyFile := filepath.Join(shim, "tree")
+	require.NoError(t, os.WriteFile(bodyFile, []byte(body), 0o600))
+	script := `#!/bin/sh
+case "$*" in
+*cat-file\ --batch)
+  previous=
+  repository=.
+  for argument do
+    if [ "$previous" = -C ]; then repository=$argument; fi
+    previous=$argument
+  done
+  while IFS= read -r oid; do
+    if [ "$(GIT_NO_REPLACE_OBJECTS=1 "$DISPAT_IT_TREE_GIT" -C "$repository" cat-file -t "$oid" 2>/dev/null)" = tree ]; then
+      printf hit >> "$DISPAT_IT_TREE_MARKER"
+      printf '%s tree %s\n' "$oid" "$DISPAT_IT_TREE_SIZE"
+      cat "$DISPAT_IT_TREE_BODY"
+      printf '\n'
+      continue
+    fi
+    printf '%s\n' "$oid" | "$DISPAT_IT_TREE_GIT" "$@" || exit "$?"
+  done
+  exit 0;;
+esac
+exec "$DISPAT_IT_TREE_GIT" "$@"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o755))
+	return append(append([]string{"PATH=" + shim + string(os.PathListSeparator) + path}, env[1:]...),
+		"DISPAT_IT_TREE_GIT="+filepath.Join(next, "git"), "DISPAT_IT_TREE_MARKER="+marker,
+		"DISPAT_IT_TREE_BODY="+bodyFile, "DISPAT_IT_TREE_SIZE="+strconv.Itoa(len(body))), marker
 }
 
 // TestExecutionInvalidMessageSizeCannotStartRelease refuses corrupt size
