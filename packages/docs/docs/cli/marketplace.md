@@ -68,8 +68,8 @@ stopped. Every 30 seconds it records the seed of a case on those jobs, schedules
 horizon or lapses a round whose day has passed, seats, rules, closes and resolves the case, finalizes a payout after
 its window, and refunds the escrow an ended job leaves. When the project challenged a payout, by a dispat run or with
 `case challenge`, and the first round upholds the paid digest, the duty appeals. Its state is the signer's journal, so
-a restart resumes every job. A silenced job's deposit comes back through the duty once the job has ended; `refund`
-takes it back at once.
+a restart resumes every job. A silenced job's deposit comes back on the duty's next pass, while the disclosers' pay
+waits for the challenge window; `refund` takes the deposit back at once.
 
 A dispat run does not appeal. Keep `dispat marketplace duty` running while challenged or disputed jobs of the project
 are open, and for a day after any challenge on them, whoever challenged. A run that ends while its bonded jobs still

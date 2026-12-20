@@ -157,8 +157,9 @@ before the job or has left since, and may return only to claim a seat. The check
 At 100 S a seat lock is 55 S, so each open 100 S job reserves 880 S of juror bond, and 64 dependable tickets take 3,520
 S. `bonded.allowShallowPool: true` lowers only the first rule, to 32 dependable tickets, and logs a warning; the other
 rules still apply. An unseatable jury leaves whatever digest was paid in force, and a small pool lets a small cartel
-hold many seats. When one wallet holds so much of the pool that the other wallets could not seat an appeal of eleven,
-the check passes with a warning. Such a wallet can also decide both rounds itself; see [Risks and
+hold many seats. The tenth rule also leaves every appeal seatable: an appeal bars only the appellant and the tickets
+that sat in the first round, so a pool the check admits keeps at least 24 other dependable tickets for the appeal's
+eleven seats. A juror that splits its bond over many wallets can still decide both rounds; see [Risks and
 assumptions](./risks.md#one-wallet-can-decide-both-rounds).
 `dispat marketplace pool` runs the check for `rewards.perTask`, and `dispat marketplace pool <jobId>` for a posted job.
 
@@ -197,6 +198,12 @@ day longer once anyone challenges the job, and then until `dispat marketplace ca
 final. Recording the seed is every party's duty: a round whose seed
 nobody records within a day lapses, and a lapsed challenge loses its bond.
 
-The silence rule cancels a job's escrow at once, but the duty takes the deposit back only once the silenced job has
-ended after its window. `dispat marketplace refund <jobId>` takes it back right away.
+The silence rule cancels a job's escrow at once, and the duty takes the deposit back on its next pass, also when the
+silent miner's challenge has already made the job disputed; the disclosers' pay waits for the challenge window.
+`dispat marketplace refund <jobId>` takes the deposit back right away.
+
+When a pass cannot read one of the jobs the signer opened, the duty logs `opened Sonic job not read` with the job
+and the error, leaves that job until the next pass, 30 seconds later, and goes on with the others. A warning that
+repeats for a job means the chain endpoint does not answer for it: fix the endpoint before the job's challenge or
+appeal window closes, or take the due step by hand with `dispat marketplace case next <jobId>`.
 `dispat marketplace case status <jobId>` shows one job and the step that is due.
