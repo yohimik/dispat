@@ -2294,7 +2294,9 @@ settleFree[ledger_] := Module[{settled = settleOf["settle", ledger], prepared = 
    three tasks it is the task settleShareOf below (chooseFrontierShare's
    rank * tasks / nodes) gives; the "share" violation settleStep records
    restates the naming rule, and the share is checked as a property over a
-   fork with two nodes (below). *)
+   fork with two nodes (below). No node here is held up, so the share is
+   taken among every node; the nodes it leaves out are checked in the last
+   block. *)
 settleShare[node_, ledger_] := Module[{free = settleFree[ledger], index = settleNodeIndex[node]},
   If[free === {}, None, If[index <= Length[free], free[[index]], First[free]]]];
 (* a dependency event for the task after the bound position and before the
@@ -3838,5 +3840,101 @@ Do[
         " of the schedules, and again without each property that rejected it; first ", InputForm[First[failures]],
         "; the search rejects it in ", search[[1]], ": ", InputForm[search[[2]]]]]],
   {variant, claimVariantResults}];
+
+(* The share among the nodes not held up (§28.3). The share of a node's
+   continuation is taken among the nodes that may run the tasks, less a
+   draining node and a node held up: one whose admitted claims not yet
+   final leave less of its capacity than the head of the share's order
+   needs and that was admitted no claim after the claim the choosing node
+   held before the one whose slot it fills; the choosing node always
+   counts. The models above have no node held up (every other node there
+   has room or a claim that recent), so their share is taken among every
+   node. Checked here: the entry is defined in every static configuration
+   and is the head where no other node counts; in a simulation of two
+   one-slot nodes whose simultaneous choices see the state one claim
+   behind, two nodes finishing tasks of one length in turn never meet on
+   one task, and of two long tasks sorted first the second starts after
+   two short ones while the first runs. Negative controls: a node that does
+   not count itself takes no entry; the share among every executor keeps
+   the head for a busy node (the second long task waits for the first to
+   end); leaving out every node without room, or counting from the
+   choosing node's last claim instead of the one before it, makes the two
+   nodes in turn name one task. *)
+shareHeldRule = "held"; shareRoomRule = "room"; shareOwnSinceRule = "ownSince"; shareAllRule = "all";
+shareNoSelfRule = "noSelf";
+(* other = {name, capacity, used weight, number of its latest claim,
+   draining}: whether it counts for a node choosing whose claim before its
+   last is numbered since and its last own. *)
+shareCounts[rule_, other_, weight_, since_, own_] := Which[
+  rule === shareAllRule, True,
+  other[[5]], False,
+  rule === shareRoomRule, other[[3]] + weight <= other[[2]],
+  rule === shareOwnSinceRule, other[[3]] + weight <= other[[2]] || other[[4]] > own,
+  True, other[[3]] + weight <= other[[2]] || other[[4]] > since];
+shareTakersOf[rule_, self_, others_, weight_, since_, own_] := Sort[Join[If[rule === shareNoSelfRule, {}, {self}],
+  #[[1]] & /@ Select[others, shareCounts[rule, #, weight, since, own] &]]];
+(* the entry, 1-based, the node takes of a pool of length entries; None
+   where the node is not among the takers *)
+shareEntryOf[rule_, self_, others_, weight_, since_, own_, entries_] := Module[
+  {takers = shareTakersOf[rule, self, others, weight, since, own], rank},
+  rank = Position[takers, self];
+  If[rank === {} || entries == 0, None, Floor[(rank[[1, 1]] - 1) entries / Length[takers]] + 1]];
+(* Static configurations: node n2 of three chooses; each other node has
+   capacity 1 or 2, a used weight, a latest claim before (0) or after (2)
+   the choosing node's claim before its last (1), and may drain; the head
+   weighs 1 or 2; the pool holds 1, 2 or 4 entries. *)
+shareOtherStates = Flatten[Table[{c, u, l, d}, {c, {1, 2}}, {u, 0, c}, {l, {0, 2}}, {d, {False, True}}], 3];
+shareStaticConfigs = Flatten[Table[{"n2", Prepend[o1, "n1"], Prepend[o3, "n3"], w, n},
+  {o1, shareOtherStates}, {o3, shareOtherStates}, {w, {1, 2}}, {n, {1, 2, 4}}], 3];
+shareStaticEntry[rule_, cfg_] := shareEntryOf[rule, cfg[[1]], {cfg[[2]], cfg[[3]]}, cfg[[4]], 1, 1, cfg[[5]]];
+shareDefined[rule_] := AllTrue[shareStaticConfigs, Function[cfg, With[{entry = shareStaticEntry[rule, cfg]}, IntegerQ[entry] && 1 <= entry <= cfg[[5]]]]];
+shareAloneTakesHead[rule_] := AllTrue[Select[shareStaticConfigs,
+    !shareCounts[shareHeldRule, #[[2]], #[[4]], 1, 1] && !shareCounts[shareHeldRule, #[[3]], #[[4]], 1, 1] &],
+  shareStaticEntry[rule, #] === 1 &];
+(* Two one-slot nodes n1, n2 in whole time steps. Nodes that finish in the
+   same step choose together from the state before the step: neither sees
+   the other's finish or new claim, a feed one claim behind. In name order
+   a node whose pick another took this step is refused once (a collision)
+   and picks again from the state after the earlier claims. Returns
+   {collisions, start of each task}. *)
+shareSimulate[rule_, durations_] := Module[{pool = First /@ durations, names = {"n1", "n2"}, task = {None, None},
+    ending = {0, 0}, claim = {0, 0}, previous = {0, 0}, claims = 0, collisions = 0, starts = {}, t = 0,
+    choosers, before, taken, view, others, entry, pick},
+  While[(pool =!= {} || AnyTrue[{1, 2}, ending[[#]] > t &]) && t < 100,
+    choosers = Select[{1, 2}, ending[[#]] <= t &];
+    before = {pool, task, claim};
+    taken = {};
+    Do[
+      If[pool === {}, Continue[]];
+      others = Table[{names[[o]], 1, If[before[[2, o]] =!= None, 1, 0], before[[3, o]], False},
+        {o, DeleteCases[{1, 2}, node]}];
+      entry = shareEntryOf[rule, names[[node]], others, 1, previous[[node]], claim[[node]], Length[before[[1]]]];
+      pick = before[[1, entry]];
+      If[!MemberQ[pool, pick],
+        collisions++;
+        others = Table[{names[[o]], 1, If[task[[o]] =!= None, 1, 0], claim[[o]], False},
+          {o, DeleteCases[{1, 2}, node]}];
+        entry = shareEntryOf[rule, names[[node]], others, 1, previous[[node]], claim[[node]], Length[pool]];
+        pick = pool[[entry]]];
+      pool = DeleteCases[pool, pick];
+      claims++; previous[[node]] = claim[[node]]; claim[[node]] = claims;
+      task[[node]] = pick; ending[[node]] = t + First[Cases[durations, {pick, d_} :> d]]; AppendTo[starts, {pick, t}],
+      {node, choosers}];
+    t++];
+  {collisions, starts, t}];
+shareLockstep = Table[{"a" <> ToString[k], 1}, {k, 8}];
+shareSkew = Join[{{"L1", 6}, {"L2", 6}}, Table[{"s" <> ToString[k], 1}, {k, 8}]];
+shareSkewStart[rule_] := First[Cases[shareSimulate[rule, shareSkew][[2]], {"L2", start_} :> start]];
+requireTrue["share among the nodes not held up: in 2,400 configurations of a node choosing among three the entry is defined, and in the 1,020 where neither other node counts the node takes the head; in two one-slot nodes' simulation, finishing in turn they never name one task, and the second long task starts at step 2 while the first runs to step 6, every task once, done at step 10",
+  Length[shareStaticConfigs] == 2400 && shareDefined[shareHeldRule] &&
+    Length[Select[shareStaticConfigs, !shareCounts[shareHeldRule, #[[2]], #[[4]], 1, 1] &&
+      !shareCounts[shareHeldRule, #[[3]], #[[4]], 1, 1] &]] == 1020 && shareAloneTakesHead[shareHeldRule] &&
+    shareSimulate[shareHeldRule, shareLockstep][[1]] == 0 && shareSimulate[shareHeldRule, shareSkew][[1]] == 0 &&
+    shareSkewStart[shareHeldRule] == 2 && shareSimulate[shareHeldRule, shareSkew][[3]] == 10 &&
+    Sort[First /@ shareSimulate[shareHeldRule, shareSkew][[2]]] === Sort[First /@ shareSkew]];
+requireTrue["share among the nodes not held up, negative controls: a node not counting itself takes no entry, the share among every executor keeps the head for a busy node (second long task at step 6, done at 12), and leaving out every node without room or counting from the last claim makes nodes finishing in turn name one task",
+  !shareDefined[shareNoSelfRule] && !shareAloneTakesHead[shareAllRule] && shareSkewStart[shareAllRule] == 6 &&
+    shareSimulate[shareAllRule, shareSkew][[3]] == 12 && shareSimulate[shareRoomRule, shareLockstep][[1]] > 0 &&
+    shareSimulate[shareOwnSinceRule, shareLockstep][[1]] > 0];
 
 Print["All optional CCME mathematical checks passed."];

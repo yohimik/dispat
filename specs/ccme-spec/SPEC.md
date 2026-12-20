@@ -11080,13 +11080,19 @@ event of its own between its bound position and the package settlement transacti
 proposal. A continuation MAY name only a task that a node can claim and that its package settlement transaction makes
 ready, where that transaction makes exactly one such task ready, or, whether or not it does, the task that the first
 node's deterministic share of the ready tasks among the nodes assigns to that node, a function of signed state that
-the implementation documents; a first-only task and a virtual task are not counted as made ready. The share
-alternative never takes a task that the share assigns to another node and not to that node; the one task made ready
-can be another node's share at that tip, and is admitted because no node could propose it before the transaction that
-settles the continuation's own Result. A node can therefore name the one such task where its feed shows it and it may
-run it, and otherwise its share, so that a feed that lags behind the first node's costs no refusal where the two
-shares agree; since a continuation is refused where no package settlement transaction follows its Result's terminal,
-or where its task's preparation is neither in the ledger nor in that transaction, a node gains nothing by sending one
+the implementation documents; a first-only task and a virtual task are not counted as made ready. The share is taken
+among the nodes that may run the tasks less every node held up at that tip: a draining node, and a node whose admitted
+claims not yet final leave less of its admitted capacity than the first task in the share's order needs and to which
+no claim was admitted after the claim that the continuation's node held before the finished task's. The continuation's
+node always counts. A task is so never kept for a node that runs a task begun before the continuation's node began the
+last two tasks it ran, and two nodes that finish tasks of one length in turn are not both sent to one task by a feed
+that lags one claim behind. The share alternative never takes a task that the share assigns to another node and not to
+that node; the one task made ready can be another node's share at that tip, and is admitted because no node could
+propose it before the transaction that settles the continuation's own Result. A node can therefore name the one such
+task where its feed shows it and it may run it, and otherwise its share, so that a feed that lags behind the first
+node's costs no refusal where the two shares agree; since a continuation is refused where no package settlement
+transaction follows its Result's terminal, or where its task's preparation is neither in the ledger nor in that
+transaction, a node gains nothing by sending one
 there. An admitted continuation is the last event of the package settlement transaction, a claim that names that
 transaction's first event, the package settlement. The first node binds the continuation's input identity in that
 claim from signed state at the transaction's tip, as it derives it for its own preparation: the inputs digest from
@@ -12217,7 +12223,11 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     through the ledger. Where the settlement makes ready only a first-only stage, as a release build's publication,
     and no task a node can claim, A's continuation is admitted for the task the first node's share assigns to A;
     where it makes one task ready that a node can claim, A's continuation is admitted for that task or for A's
-    share.
+    share. Where B, of one slot and eligible for the same tasks, holds a task whose claim precedes A's claim before
+    task 1's, tasks 3 and 4 are ready, and task 1's settlement makes no task ready that a node can claim, B is held
+    up, A's share is taken among A alone, and A's continuation is admitted for the first of tasks 3 and 4 in the
+    share's order and refused for the other; where B's claim follows that claim of A, or B has a slot left, B counts,
+    and A's continuation is admitted for A's place among A and B. A draining B never counts.
 62. A crash of the first node before the first transaction's push, between the two transactions, after the second or
     after indexing it: where a recovered first node, its state rebuilt from the ledger (§28.4), serves the run again,
     the node submits its Result and continuation again with the same identities and gets exactly one Result receipt

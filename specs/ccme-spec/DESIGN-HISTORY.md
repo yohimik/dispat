@@ -2252,3 +2252,36 @@ for `C`'s repository reads as not having shipped it, so a later cancel of `C` fo
 may leave `P` a baseline its window does not explain (`E195`). Recording the revision of every repository a release
 incorporates avoids it. Failing with `E333` instead would refuse every cancel in such a workspace, including the many
 whose units no release shipped.
+
+## 2026-12-21: The share leaves out a node held up by a longer task
+
+Section 28.3 let the implementation document the share of the ready tasks among the nodes, and dispat took it among
+every node that may run the tasks: the first of them took the head of the order, the second the entry half way down.
+A node kept that place while it ran a long task. In the measured skew cell (two 4-second builds sorted before fourteen
+0.1-second ones, two one-slot executors) the second long build was the busy node's share, and the other node ran every
+short build first: the second long build started 3.3 to 3.7 seconds late in every run, 0.65 seconds slower than the
+release before the held start read, which had started it at once only by the order its first proposals happened to
+take.
+
+The share is now taken among the nodes that may run the tasks less every node held up: a draining node, and a node
+whose admitted claims not yet final leave less of its capacity than the first task in the order needs and to which no
+claim was admitted after the claim the continuation's node held before the finished task's. The node choosing always
+counts, so a node that hands its finished task's slot to its continuation counts that slot. Leaving out every node
+without room was tried first and rejected: two nodes finishing short tasks in turn each saw the other busy and both
+named the head, and a feed one claim behind turned that into a refused continuation on almost every hand-off (12 of 15
+in the integration test). Counting from the claim before the finished task's tolerates that lag: a node busy with a
+task begun after it is still counted, and the nodes keep their places. The price is that the second long task starts
+after two short tasks rather than one. With three or more nodes, two choosing nodes with different previous claims
+can disagree on a third node held up between them and meet on one task; that costs one refusal, as a lagging feed
+does, and never a second claim.
+
+The share decides only which task a node proposes first and which task a continuation may name; an ordinary proposal
+of any ready task is decided as before, so no ready task is left without a node that may claim it, and a node with
+room always has an entry. Nothing in a document changes and readers do not check the share, so no protocol marker is
+needed: a node of the earlier protocol 5 builds against a first node with this rule names a share the first node may
+refuse, and proposes as usual; released binaries are refused protocol 5 runs already. The model's new block checks
+over 2,400 configurations that the entry is defined and is the head where no other node counts, and in a simulation
+of two one-slot nodes whose simultaneous choices see one claim behind that nodes finishing in turn never meet on a
+task while the second long task starts at step 2 and the run ends at step 10. Its controls fail: a node that does not
+count itself, the share among every node (second long task at step 6, end at 12), and leaving out every node without
+room or counting from the last claim (nodes in turn meet three times). Vector 61 gains the held-up case.
