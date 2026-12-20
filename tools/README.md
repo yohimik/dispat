@@ -27,7 +27,7 @@ Five verbs:
   saved logs, coverage profiles, benchmark streams and the release experiments' records into
   `packages/docs/data/report.json`, which the documentation site reads at build time. `-keep` carries an earlier
   report's measurements forward for the modules this run did not measure; `-modules` writes the list of modules it did,
-  which is what the docs build checks itself against; `-experiments` names the campaign's results folder, which
+  which is what the docs build checks itself against; `-experiments` names the campaign's artifacts folder, which
   defaults to `experiments` under the coverage folder.
 - `testreport render <log>` summarises an existing log file so you can inspect a past run without running the tests
   again.

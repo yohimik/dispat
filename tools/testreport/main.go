@@ -213,7 +213,7 @@ func build(args []string) error {
 	keep := fs.String("keep", "", "an earlier report whose measurements are carried over for the modules this run did not measure")
 	modules := fs.String("modules", "", "where to list the modules this run benchmarked, one per line")
 	requireFresh := fs.Bool("require-fresh", false, "require every coverage profile to carry the tested commit")
-	experimentsDir := fs.String("experiments", "", "the release experiments' results folder; <coverage>/experiments when empty")
+	experimentsDir := fs.String("experiments", "", "the release experiments' artifacts folder; <coverage>/experiments when empty")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}

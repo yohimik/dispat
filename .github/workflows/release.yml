@@ -299,7 +299,7 @@ jobs:
         env:
           EXPERIMENTS_DISPAT_ARTIFACT: ${{ runner.temp }}/dispat-fresh/dispat
           EXPERIMENTS_DISPAT_ID: candidate.${{ github.sha }}.linux-amd64
-          EXPERIMENTS_RESULTS: ${{ runner.temp }}/candidate-experiments
+          EXPERIMENTS_ARTIFACTS: ${{ runner.temp }}/candidate-experiments
         run: |
           set -eu
           dispat exec candidate-record --for pkg:experiments --in pkg:experiments > "$RUNNER_TEMP/experiment-candidate.json"
@@ -333,7 +333,7 @@ jobs:
         env:
           EXPERIMENTS_DISPAT_ARTIFACT: ${{ runner.temp }}/dispat-fresh/dispat
           EXPERIMENTS_DISPAT_ID: candidate.${{ github.sha }}.linux-amd64
-          EXPERIMENTS_RESULTS: ${{ runner.temp }}/candidate-mode-experiments
+          EXPERIMENTS_ARTIFACTS: ${{ runner.temp }}/candidate-mode-experiments
           EXPERIMENTS_EVIDENCE: ${{ runner.temp }}/candidate-mode-evidence
         run: dispat exec candidate-modes --for pkg:experiments --in pkg:experiments
 

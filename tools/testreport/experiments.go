@@ -1,7 +1,7 @@
 package main
 
-// The release experiments' half: reading what tests/experiments left in a
-// results folder, and rendering it.
+// The release experiments' half: reading what tests/experiments left in an
+// artifacts folder, and rendering it.
 //
 // The harness writes two files per cell that anyone else has a use for.
 // verdict.json is what the run decided: the protocol's steps with their exit
@@ -74,7 +74,7 @@ type observedPackage struct {
 	State    string `json:"state"`
 }
 
-// readExperiments folds every cell in a results folder into the report.
+// readExperiments folds every cell in an artifacts folder into the report.
 //
 // An absent folder is a warning rather than an error, for the same reason an
 // absent benchmark stream is: a run that measured nothing still has coverage
@@ -565,7 +565,7 @@ func writeLegacyTimingNote(out *bufio.Writer, campaign Experiments) {
 
 func escapePipes(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
 
-// experiments is the verb: the campaign's table, from a results folder.
+// experiments is the verb: the campaign's table, from an artifacts folder.
 //
 //	testreport experiments [-markdown] [dir]
 //
@@ -582,7 +582,7 @@ func experiments(args []string, w io.Writer) error {
 		return err
 	}
 	if fs.NArg() > 1 {
-		return fmt.Errorf("experiments takes one results folder, got %d", fs.NArg())
+		return fmt.Errorf("experiments takes one artifacts folder, got %d", fs.NArg())
 	}
 	dir := filepath.Join("coverage", experimentsDirName)
 	if fs.NArg() == 1 {

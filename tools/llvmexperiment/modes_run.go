@@ -59,8 +59,8 @@ func runModesCampaign(parent context.Context, args []string) error {
 		}
 	}
 	cellID := modesCellDirectoryPrefix + strings.Join([]string{settings.Cell.Name, settings.Tool, settings.TrialID}, "-")
-	settings.Output = filepath.Join(settings.Results, cellID)
-	if err := os.MkdirAll(settings.Results, directoryMode); err != nil {
+	settings.Output = filepath.Join(settings.Artifacts, cellID)
+	if err := os.MkdirAll(settings.Artifacts, directoryMode); err != nil {
 		return err
 	}
 	if err := os.Mkdir(settings.Output, directoryMode); err != nil {

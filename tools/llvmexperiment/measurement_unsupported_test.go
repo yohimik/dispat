@@ -19,14 +19,14 @@ func TestUnsupportedChangesetsProducerKeepsSchedulePremisesUnavailable(t *testin
 	}
 	t.Setenv("PATH", toolsRoot+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("MEASUREMENT_TEST_COMMAND_LOG", commands)
-	settings, err := parseOptions([]string{"--tool", changesetsTool, "--mode", distributedMode, "--trial-id", "unsupported-premise", "--results", t.TempDir()})
+	settings, err := parseOptions([]string{"--tool", changesetsTool, "--mode", distributedMode, "--trial-id", "unsupported-premise", "--artifacts", t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := runExperiment(t.Context(), settings); err != nil {
 		t.Fatal(err)
 	}
-	output := filepath.Join(settings.Results, "llvm-full-distributed-changesets-unsupported-premise-r1")
+	output := filepath.Join(settings.Artifacts, "llvm-full-distributed-changesets-unsupported-premise-r1")
 	body, err := os.ReadFile(filepath.Join(output, "verdict.json"))
 	if err != nil {
 		t.Fatal(err)

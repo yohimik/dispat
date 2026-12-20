@@ -98,7 +98,7 @@ const (
 	releaseWorkflowModesCondition                = "matrix.lane == 'modes'"
 	releaseWorkflowModesCommand                  = "dispat exec candidate-modes --for pkg:experiments --in pkg:experiments"
 	releaseWorkflowModeCampaignCommand           = "mode-experiments"
-	releaseWorkflowModesResultsPath              = "${{ runner.temp }}/candidate-mode-experiments"
+	releaseWorkflowModesArtifactsPath            = "${{ runner.temp }}/candidate-mode-experiments"
 	releaseWorkflowModesEvidenceEnvironment      = "EXPERIMENTS_EVIDENCE"
 	releaseWorkflowModesEvidencePath             = "${{ runner.temp }}/candidate-mode-evidence"
 	releaseWorkflowModesArtifactName             = "candidate-mode-experiments-${{ github.run_id }}-${{ github.run_attempt }}"
@@ -113,8 +113,8 @@ const (
 	releaseWorkflowCandidateArtifactPath         = "${{ runner.temp }}/dispat-fresh/dispat"
 	releaseWorkflowCandidateIdentityEnvironment  = "EXPERIMENTS_DISPAT_ID"
 	releaseWorkflowCandidateIdentityValue        = "candidate.${{ github.sha }}.linux-amd64"
-	releaseWorkflowCandidateResultsEnvironment   = "EXPERIMENTS_RESULTS"
-	releaseWorkflowCandidateResultsPath          = "${{ runner.temp }}/candidate-experiments"
+	releaseWorkflowCandidateArtifactsEnvironment = "EXPERIMENTS_ARTIFACTS"
+	releaseWorkflowCandidateArtifactsPath        = "${{ runner.temp }}/candidate-experiments"
 	releaseWorkflowCandidateReceiptPath          = "${{ runner.temp }}/experiment-candidate.json"
 	releaseWorkflowCandidateArtifactName         = "candidate-experiments-${{ github.run_id }}-${{ github.run_attempt }}"
 	releaseWorkflowUploadActionPrefix            = "actions/upload-artifact@"
@@ -335,7 +335,7 @@ func TestReleaseWorkflowRequiresParallelCompleteLanes(t *testing.T) {
 			if step.If != releaseWorkflowModesCondition || step.ContinueOnError || !strings.Contains(step.Run, releaseWorkflowModesCommand) ||
 				step.Env[releaseWorkflowCandidateArtifactEnvironment] != releaseWorkflowCandidateArtifactPath ||
 				step.Env[releaseWorkflowCandidateIdentityEnvironment] != releaseWorkflowCandidateIdentityValue ||
-				step.Env[releaseWorkflowCandidateResultsEnvironment] != releaseWorkflowModesResultsPath ||
+				step.Env[releaseWorkflowCandidateArtifactsEnvironment] != releaseWorkflowModesArtifactsPath ||
 				step.Env[releaseWorkflowModesEvidenceEnvironment] != releaseWorkflowModesEvidencePath {
 				t.Fatal(releaseWorkflowModesSerialError + "; " + releaseWorkflowModesBindingError)
 			}
@@ -344,7 +344,7 @@ func TestReleaseWorkflowRequiresParallelCompleteLanes(t *testing.T) {
 		if strings.HasPrefix(step.Uses, releaseWorkflowUploadActionPrefix) && step.With[releaseWorkflowArtifactNameKey] == releaseWorkflowModesArtifactName {
 			if !isModesRequired || step.ContinueOnError || !strings.Contains(step.If, releaseWorkflowModesCondition) ||
 				!strings.Contains(step.If, releaseWorkflowAlwaysCondition) ||
-				!strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowModesResultsPath) ||
+				!strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowModesArtifactsPath) ||
 				!strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowModesEvidencePath) {
 				t.Fatal(releaseWorkflowModesArtifactError)
 			}
@@ -373,14 +373,14 @@ func TestReleaseWorkflowRequiresParallelCompleteLanes(t *testing.T) {
 			if step.If != releaseWorkflowExperimentCondition || step.ContinueOnError ||
 				step.Env[releaseWorkflowCandidateArtifactEnvironment] != releaseWorkflowCandidateArtifactPath ||
 				step.Env[releaseWorkflowCandidateIdentityEnvironment] != releaseWorkflowCandidateIdentityValue ||
-				step.Env[releaseWorkflowCandidateResultsEnvironment] != releaseWorkflowCandidateResultsPath {
+				step.Env[releaseWorkflowCandidateArtifactsEnvironment] != releaseWorkflowCandidateArtifactsPath {
 				t.Fatal(releaseWorkflowExperimentBindingError)
 			}
 			isExperimentRequired = isReleaseWorkflowStepPresent
 		}
 		if strings.HasPrefix(step.Uses, releaseWorkflowUploadActionPrefix) && step.With[releaseWorkflowArtifactNameKey] == releaseWorkflowCandidateArtifactName {
 			if !isExperimentRequired || step.ContinueOnError || !strings.Contains(step.If, releaseWorkflowExperimentCondition) ||
-				!strings.Contains(step.If, releaseWorkflowAlwaysCondition) || !strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowCandidateResultsPath) ||
+				!strings.Contains(step.If, releaseWorkflowAlwaysCondition) || !strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowCandidateArtifactsPath) ||
 				!strings.Contains(step.With[releaseWorkflowArtifactPathKey], releaseWorkflowCandidateReceiptPath) {
 				t.Fatal(releaseWorkflowExperimentArtifactError)
 			}

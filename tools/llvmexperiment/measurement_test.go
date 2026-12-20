@@ -131,14 +131,14 @@ func TestTaskRecordingPreservesFailedAndInterruptedAttempts(t *testing.T) {
 }
 
 func TestTrialAndRepetitionDirectoriesNeverOverwrite(t *testing.T) {
-	settings, err := parseOptions([]string{"--tool", changesetsTool, "--mode", distributedMode, "--trial-id", "immutable", "--results", t.TempDir()})
+	settings, err := parseOptions([]string{"--tool", changesetsTool, "--mode", distributedMode, "--trial-id", "immutable", "--artifacts", t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := runExperiment(context.Background(), settings); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(settings.Results, "llvm-full-distributed-changesets-immutable-r1", "verdict.json")
+	path := filepath.Join(settings.Artifacts, "llvm-full-distributed-changesets-immutable-r1", "verdict.json")
 	first, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestTrialAndRepetitionDirectoriesNeverOverwrite(t *testing.T) {
 	if err := runExperiment(context.Background(), settings); err != nil {
 		t.Fatal(err)
 	}
-	entries, err := os.ReadDir(settings.Results)
+	entries, err := os.ReadDir(settings.Artifacts)
 	if err != nil || len(entries) != 2 {
 		t.Fatalf("repetition did not get its own directory: %v", err)
 	}

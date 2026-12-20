@@ -271,7 +271,7 @@ sets a summary per tool and mode above the cells: completed trials of all trials
 range and count. A failed, blocked or unsupported trial counts as a trial with no duration. Each cell writes `verdict.json`, `observations.jsonl` and
 `transcript.txt`; the verdict's `llvm` or `linuxKernel` object records availability, workload, source revision,
 resource budget, executor names, duration and artifact digests. The release experiments' sweep clears the whole
-results folder before it reruns, so run the build experiments after it when both are wanted in one folder.
+artifacts folder before it reruns, so run the build experiments after it when both are wanted in one folder.
 
 The LLVM `full` profile configures and builds LLVM core twice, once with X86 and once with AArch64. Each
 configuration builds the default `all` target, including its tools and libraries. Clang and other subprojects,
@@ -408,7 +408,7 @@ MODE_CELL=release TOOL=dispat dispat exec mode-cell --for pkg:experiments --in p
 The records land as `modes-<cell>-<tool>-<trial>/`, with the console in `modes-<cell>-<tool>.log`. A failed dispat cell
 fails the campaign after every cell is recorded; a failed Nx or Lerna cell is a record of that tool. The release
 experiments' cache ignores the `llvm-`, `linux-kernel-` and `modes-` folders, which every release measures again. The
-release experiments' sweep clears the whole results folder, so run the mode cells after it when both are wanted in one
+release experiments' sweep clears the whole artifacts folder, so run the mode cells after it when both are wanted in one
 folder.
 
 `candidate-modes` is the campaign on an unpublished candidate, the form both workflows run. It takes the candidate
@@ -540,8 +540,8 @@ dispat exec cells --for pkg:experiments --in pkg:experiments
 `build` takes the version from `EXPERIMENTS_DISPAT_VERSION`, or the newest `docker/dispat-alpine/v*` tag when it is
 unset. To measure an unpublished candidate, set `EXPERIMENTS_DISPAT_ARTIFACT` to its executable and
 `EXPERIMENTS_DISPAT_ID` to an explicit identity such as a full commit plus build target. Candidate mode records that
-identity and the executable's computed SHA-256 in every verdict; shipped-image mode remains the default. `EXPERIMENTS_RESULTS` moves the
-results folder, `EXPERIMENTS_JOBS` sets how many cells run at once (four), and `EXPERIMENTS_EXPECT=0` records a dispat
+identity and the executable's computed SHA-256 in every verdict; shipped-image mode remains the default. `EXPERIMENTS_ARTIFACTS` moves the
+artifacts folder, `EXPERIMENTS_JOBS` sets how many cells run at once (four), and `EXPERIMENTS_EXPECT=0` records a dispat
 cell without gating on its verdict.
 
 The release's parallel test matrix runs the standard campaign against the checkout binary before publication.
@@ -581,7 +581,7 @@ Underneath, one cell is one container:
 docker buildx build --file tests/experiments/Dockerfile \
   --build-arg DISPAT_VERSION=1.7.1 --build-context measurement-source=./tools \
   --load -t dispat-experiments tests/experiments
-docker run --rm -v "$PWD/coverage/experiments:/results" dispat-experiments midrelease dispat conflict
+docker run --rm -v "$PWD/coverage/experiments:/artifacts" dispat-experiments midrelease dispat conflict
 ```
 
 The binary under test is copied out of the published `yohimik/dispat-alpine:<version>` image, so the experiments run

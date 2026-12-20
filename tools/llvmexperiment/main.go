@@ -54,7 +54,7 @@ const (
 	privateFileMode           = 0600
 	executableFileMode        = 0755
 	defaultSourcePath         = "/opt/llvm-project"
-	defaultResultsPath        = "/results"
+	defaultArtifactsPath      = "/artifacts"
 	defaultToolsPath          = "/opt/tools/node_modules"
 	taskFileName              = "llvm-task.json"
 	manifestFileName          = "manifest.json"
@@ -75,7 +75,7 @@ type options struct {
 	Mode       string
 	Profile    string
 	Source     string
-	Results    string
+	Artifacts  string
 	Tools      string
 	Work       string
 	Jobs       int
@@ -201,7 +201,7 @@ func parseOptions(args []string) (options, error) {
 	flags.StringVar(&settings.Mode, "mode", compilationMode, "compilation, interpretation, hybrid, distributed, or manual-split")
 	flags.StringVar(&settings.Profile, "profile", fullProfile, "full LLVM build, or explicitly partial smoke build")
 	flags.StringVar(&settings.Source, "source", defaultSourcePath, "prepared immutable LLVM source checkout")
-	flags.StringVar(&settings.Results, "results", defaultResultsPath, "campaign results directory")
+	flags.StringVar(&settings.Artifacts, "artifacts", defaultArtifactsPath, "campaign artifacts directory")
 	flags.StringVar(&settings.Tools, "tools", defaultToolsPath, "installed pinned competitor node_modules directory")
 	flags.StringVar(&settings.Work, "work", os.TempDir(), "parent for a fresh disposable workspace")
 	flags.IntVar(&settings.Jobs, "jobs", defaultJobsCount, "Ninja parallelism on each of two executor processes")
@@ -288,8 +288,8 @@ func runExperiment(parent context.Context, settings options) error {
 		settings.TrialID = identity
 	}
 	cell := strings.Join([]string{describeWorkload(settings.Workload).Name, settings.Profile, settings.Mode, settings.Tool, settings.TrialID, fmt.Sprintf("r%d", settings.Repetition)}, "-")
-	output := filepath.Join(settings.Results, cell)
-	if err := os.MkdirAll(settings.Results, directoryMode); err != nil {
+	output := filepath.Join(settings.Artifacts, cell)
+	if err := os.MkdirAll(settings.Artifacts, directoryMode); err != nil {
 		return err
 	}
 	if err := os.Mkdir(output, directoryMode); err != nil {

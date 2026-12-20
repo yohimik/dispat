@@ -17,7 +17,7 @@ class MeasurementTest(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = pathlib.Path(self.temporary.name)
-        self.output = self.root / "results" / "timing-six-dispat"
+        self.output = self.root / "artifacts" / "timing-six-dispat"
         self.output.mkdir(parents=True)
         self.repo = self.root / "repo"
         self.repo.mkdir()
@@ -138,9 +138,9 @@ class MeasurementTest(unittest.TestCase):
         self.assertEqual((self.directory / "timing.jsonl").read_text(), "retained first trial")
         self.assertEqual(measurement.read_json(pathlib.Path(second["directory"]) / "trial.json")["repetition"], 2)
 
-    def test_legacy_raw_links_remain_readable_when_results_move_out_of_container(self):
+    def test_legacy_raw_links_remain_readable_when_artifacts_move_out_of_container(self):
         (self.directory / "timing.jsonl").write_text("retained timing record")
-        destination = self.root / "downloaded-results"
+        destination = self.root / "downloaded-artifacts"
         shutil.move(str(self.output.parent), destination)
         relocated = destination / self.output.name / "timing.jsonl"
         self.assertFalse(os.path.isabs(os.readlink(relocated)))

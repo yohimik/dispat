@@ -9,7 +9,7 @@
 # deferred-build; timing takes six (default) or wide; orphan records no
 # scenario. Every scenario runs under every tool.
 #
-# Everything the run leaves behind goes under /results/<experiment>[-<scenario>]-<tool>/:
+# Everything the run leaves behind goes under /artifacts/<experiment>[-<scenario>]-<tool>/:
 # the transcript, every step's output, one observation per step, the git
 # calls the tool made, and verdict.json. The exit code is the verdict when
 # the tool under test is dispat, and 0 otherwise: the compared tools' runs
@@ -24,7 +24,7 @@ set -u
 EXPERIMENT=${1:?experiment}
 TOOL=${2:?tool}
 
-# Validated before either reaches a path, a results folder or a `bash -c`
+# Validated before either reaches a path, an artifacts folder or a `bash -c`
 # string: these three arrive from a workflow matrix and from a caller's
 # environment, and an experiment that interpolated them unchecked would run
 # whatever it was handed.
@@ -40,21 +40,21 @@ if [ "$EXPERIMENT" = orphan ]; then
   # One scenario, so it has no name. The verdict records the empty string
   # rather than "clean", which would claim a choice the experiment never made.
   SCENARIO=""
-  OUT=/results/$EXPERIMENT-$TOOL
+  OUT=/artifacts/$EXPERIMENT-$TOOL
 elif [ "$EXPERIMENT" = midrelease ]; then
   SCENARIO=${3:-clean}
   case "$SCENARIO" in
     clean|conflict) ;;
     *) echo "no such scenario: $SCENARIO (clean, conflict)" >&2; exit 2 ;;
   esac
-  OUT=/results/$EXPERIMENT-$SCENARIO-$TOOL
+  OUT=/artifacts/$EXPERIMENT-$SCENARIO-$TOOL
 elif [ "$EXPERIMENT" = timing ]; then
   SCENARIO=${3:-six}
   case "$SCENARIO" in
     six|wide) ;;
     *) echo "no such scenario: $SCENARIO (six, wide)" >&2; exit 2 ;;
   esac
-  OUT=/results/$EXPERIMENT-$SCENARIO-$TOOL
+  OUT=/artifacts/$EXPERIMENT-$SCENARIO-$TOOL
 else
   SCENARIO=${3:-build}
   case "$SCENARIO" in
@@ -63,7 +63,7 @@ else
       echo "no such scenario: $SCENARIO (build, publish, build-distributed, deselected, held, deferred, deferred-build)" >&2
       exit 2 ;;
   esac
-  OUT=/results/$EXPERIMENT-$SCENARIO-$TOOL
+  OUT=/artifacts/$EXPERIMENT-$SCENARIO-$TOOL
 fi
 [ -f "/exp/$EXPERIMENT/$TOOL.sh" ] || { echo "no protocol for $EXPERIMENT/$TOOL" >&2; exit 2; }
 

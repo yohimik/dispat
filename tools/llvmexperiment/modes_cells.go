@@ -236,7 +236,7 @@ type modesOptions struct {
 	Tool           string
 	Mode           string
 	Repetitions    int
-	Results        string
+	Artifacts      string
 	Tools          string
 	Work           string
 	Timeout        time.Duration
@@ -254,7 +254,7 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna or changesets")
 	flags.StringVar(&settings.Mode, "mode", "", "one dispat distribution mode, or local; all four when omitted")
 	flags.IntVar(&settings.Repetitions, "repetitions", defaultModesRepetitionsCount, "timed repetitions of every mode")
-	flags.StringVar(&settings.Results, "results", defaultResultsPath, "campaign results directory")
+	flags.StringVar(&settings.Artifacts, "artifacts", defaultArtifactsPath, "campaign artifacts directory")
 	flags.StringVar(&settings.Tools, "tools", defaultToolsPath, "installed pinned competitor node_modules directory")
 	flags.StringVar(&settings.Work, "work", os.TempDir(), "parent for a fresh disposable workspace")
 	flags.DurationVar(&settings.Timeout, "timeout", defaultModesCellTimeout, "maximum elapsed time for the whole cell")

@@ -45,13 +45,13 @@ scripts:
     : "${EXPERIMENT:?EXPERIMENT is required (orphan, midrelease, propagation, timing)}"
     : "${TOOL:?TOOL is required (lerna, nx, changesets, dispat)}"
     ROOT=$(git rev-parse --show-toplevel)
-    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
+    ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
     cell=$EXPERIMENT${SCENARIO:+-$SCENARIO}-$TOOL
-    mkdir -p "$RESULTS"
+    mkdir -p "$ARTIFACTS"
     rc=0
-    docker run --rm -v "$RESULTS:/results" \
+    docker run --rm -v "$ARTIFACTS:/artifacts" \
       -e "EXPECT=${EXPERIMENTS_EXPECT:-1}" \
-      dispat-experiments "$EXPERIMENT" "$TOOL" ${SCENARIO:-} > "$RESULTS/$cell.log" 2>&1 || rc=$?
+      dispat-experiments "$EXPERIMENT" "$TOOL" ${SCENARIO:-} > "$ARTIFACTS/$cell.log" 2>&1 || rc=$?
     echo "$cell: exit $rc"
     exit "$rc"
   # One cell, built first: the by-hand form, for re-recording a single
@@ -102,24 +102,24 @@ scripts:
   experiments: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
-    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
+    ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
     . "$ROOT/tests/experiments/lib/cache.sh"
     dispat exec build --for pkg:experiments --in pkg:experiments
-    mkdir -p "$RESULTS"
+    mkdir -p "$ARTIFACTS"
     image=$(docker image inspect --format '{{.Id}}' dispat-experiments)
     expected=$(dispat exec cells --for pkg:experiments --in pkg:experiments | awk '
       NF == 2 { print $1 "-" $2 }
       NF == 3 { print $1 "-" $3 "-" $2 }
     ' | sort)
-    if experiment_cache_valid "$RESULTS" "$image" "$expected"; then
+    if experiment_cache_valid "$ARTIFACTS" "$image" "$expected"; then
       echo "reusing $(printf '%s\n' "$expected" | sed '/^$/d' | wc -l | tr -d ' ') complete cells from the identical experiments image $image"
       exit 0
     fi
-    docker run --rm -v "$RESULTS:/results" --entrypoint find dispat-experiments \
-      /results -mindepth 1 -maxdepth 1 ! -name execution-measurements -exec rm -rf '{}' +
-    echo "running $(printf '%s\n' "$expected" | sed '/^$/d' | wc -l | tr -d ' ') cells, ${EXPERIMENTS_JOBS:-4} at a time and the timing cells alone, into $RESULTS"
+    docker run --rm -v "$ARTIFACTS:/artifacts" --entrypoint find dispat-experiments \
+      /artifacts -mindepth 1 -maxdepth 1 ! -name execution-measurements -exec rm -rf '{}' +
+    echo "running $(printf '%s\n' "$expected" | sed '/^$/d' | wc -l | tr -d ' ') cells, ${EXPERIMENTS_JOBS:-4} at a time and the timing cells alone, into $ARTIFACTS"
     sweep() { # <jobs>: the cells on stdin, that many at a time
-      EXPERIMENTS_RESULTS="$RESULTS" xargs -P "$1" -L 1 sh -c \
+      EXPERIMENTS_ARTIFACTS="$ARTIFACTS" xargs -P "$1" -L 1 sh -c \
         'EXPERIMENT=$0 TOOL=$1 SCENARIO=${2:-} dispat exec cell --for pkg:experiments --in pkg:experiments'
     }
     cells=$(dispat exec cells --for pkg:experiments --in pkg:experiments)
@@ -127,7 +127,7 @@ scripts:
     printf '%s\n' "$cells" | grep -v '^timing ' | sweep "${EXPERIMENTS_JOBS:-4}" || rc=$?
     printf '%s\n' "$cells" | grep '^timing ' | sweep 1 || rc=$?
     if [ "$rc" -eq 0 ]; then
-      experiment_cache_write "$RESULTS" "$image" "$expected"
+      experiment_cache_write "$ARTIFACTS" "$image" "$expected"
     fi
     exit "$rc"
   # The table over whatever the cells recorded, through the same verb the
@@ -136,7 +136,7 @@ scripts:
   #
   # A build of Dockerfile.gotest like every other gate, which means it
   # reads the repository's own coverage/experiments through the build
-  # context: EXPERIMENTS_RESULTS moves where the cells write, and a
+  # context: EXPERIMENTS_ARTIFACTS moves where the cells write, and a
   # summary of a folder outside the checkout is a `testreport experiments`
   # away rather than this script's business.
   summary-export: dispat:build
@@ -199,12 +199,12 @@ scripts:
     profile=${EXPERIMENTS_BUILD_PROFILE:-full}
     timeout=${EXPERIMENTS_BUILD_TIMEOUT:-4h}
     ROOT=$(git rev-parse --show-toplevel)
-    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
-    mkdir -p "$RESULTS"
-    log=$RESULTS/$EXPERIMENTS_BUILD_WORKLOAD-$profile-$DISTRIBUTION_MODE-$TOOL.log
+    ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
+    mkdir -p "$ARTIFACTS"
+    log=$ARTIFACTS/$EXPERIMENTS_BUILD_WORKLOAD-$profile-$DISTRIBUTION_MODE-$TOOL.log
     echo "$EXPERIMENTS_BUILD_WORKLOAD $TOOL $DISTRIBUTION_MODE: building the $profile profile, repetition ${EXPERIMENTS_BUILD_REPETITION:-1}, limit $timeout"
     rc=0
-    docker run --rm --cpus "${EXPERIMENTS_BUILD_CPUS:-4}" -v "$RESULTS:/results" \
+    docker run --rm --cpus "${EXPERIMENTS_BUILD_CPUS:-4}" -v "$ARTIFACTS:/artifacts" \
       -e NX_CLOUD_ACCESS_TOKEN -e EXPERIMENTS_NX_CLOUD_ID -e NX_CLOUD_API -e NX_CLOUD_ENCRYPTION_KEY \
       "dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD" --tool "$TOOL" --mode "$DISTRIBUTION_MODE" --profile "$profile" \
       --jobs "${EXPERIMENTS_BUILD_JOBS:-2}" --timeout "$timeout" --repetition "${EXPERIMENTS_BUILD_REPETITION:-1}" \
@@ -234,19 +234,19 @@ scripts:
     set -eu
     : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required (llvm, linux-kernel)}"
     ROOT=$(git rev-parse --show-toplevel)
-    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
+    ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
     image=dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD
     dispat exec build-image --for pkg:experiments --in pkg:experiments
-    mkdir -p "$RESULTS"
-    docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
-      /results -mindepth 1 -maxdepth 1 -name "$EXPERIMENTS_BUILD_WORKLOAD-*" -exec rm -rf '{}' +
+    mkdir -p "$ARTIFACTS"
+    docker run --rm -v "$ARTIFACTS:/artifacts" --entrypoint find "$image" \
+      /artifacts -mindepth 1 -maxdepth 1 -name "$EXPERIMENTS_BUILD_WORKLOAD-*" -exec rm -rf '{}' +
     owner="$(id -u):$(id -g)"
-    trap 'docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
-      /results -mindepth 1 -maxdepth 1 -name "$EXPERIMENTS_BUILD_WORKLOAD-*" -exec chown -R "$owner" "{}" +' EXIT
+    trap 'docker run --rm -v "$ARTIFACTS:/artifacts" --entrypoint find "$image" \
+      /artifacts -mindepth 1 -maxdepth 1 -name "$EXPERIMENTS_BUILD_WORKLOAD-*" -exec chown -R "$owner" "{}" +' EXIT
     docker run --rm --entrypoint sh "$image" -c 'find /opt -type f -exec cat {} + > /dev/null'
     cells=$(dispat exec build-cells --for pkg:experiments --in pkg:experiments)
     repetitions=${EXPERIMENTS_BUILD_REPETITIONS:-1}
-    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD cells one at a time, $repetitions repetitions each, into $RESULTS"
+    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') $EXPERIMENTS_BUILD_WORKLOAD cells one at a time, $repetitions repetitions each, into $ARTIFACTS"
     failed=0
     repetition=1
     while [ "$repetition" -le "$repetitions" ]; do
@@ -343,13 +343,13 @@ scripts:
     : "${MODE_CELL:?MODE_CELL is required (wide, chain, release, narrow)}"
     : "${TOOL:?TOOL is required (dispat, nx, lerna, changesets)}"
     ROOT=$(git rev-parse --show-toplevel)
-    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
-    mkdir -p "$RESULTS"
-    log=$RESULTS/modes-$MODE_CELL-$TOOL.log
+    ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
+    mkdir -p "$ARTIFACTS"
+    log=$ARTIFACTS/modes-$MODE_CELL-$TOOL.log
     repetitions=${EXPERIMENTS_MODES_REPETITIONS:-3}
     echo "mode cell $MODE_CELL $TOOL: $repetitions repetitions"
     rc=0
-    docker run --rm --cpus "${EXPERIMENTS_MODES_CPUS:-4}" -v "$RESULTS:/results" dispat-experiments-modes \
+    docker run --rm --cpus "${EXPERIMENTS_MODES_CPUS:-4}" -v "$ARTIFACTS:/artifacts" dispat-experiments-modes \
       --cell "$MODE_CELL" --tool "$TOOL" --repetitions "$repetitions" > "$log" 2>&1 || rc=$?
     if [ "$rc" -ne 0 ]; then
       tail -n 40 "$log" >&2
@@ -366,17 +366,17 @@ scripts:
   mode-experiments: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
-    RESULTS=${EXPERIMENTS_RESULTS:-$ROOT/coverage/experiments}
+    ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
     image=dispat-experiments-modes
     dispat exec mode-image --for pkg:experiments --in pkg:experiments
-    mkdir -p "$RESULTS"
-    docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
-      /results -mindepth 1 -maxdepth 1 -name 'modes-*' -exec rm -rf '{}' +
+    mkdir -p "$ARTIFACTS"
+    docker run --rm -v "$ARTIFACTS:/artifacts" --entrypoint find "$image" \
+      /artifacts -mindepth 1 -maxdepth 1 -name 'modes-*' -exec rm -rf '{}' +
     owner="$(id -u):$(id -g)"
-    trap 'docker run --rm -v "$RESULTS:/results" --entrypoint find "$image" \
-      /results -mindepth 1 -maxdepth 1 -name "modes-*" -exec chown -R "$owner" "{}" +' EXIT
+    trap 'docker run --rm -v "$ARTIFACTS:/artifacts" --entrypoint find "$image" \
+      /artifacts -mindepth 1 -maxdepth 1 -name "modes-*" -exec chown -R "$owner" "{}" +' EXIT
     cells=$(dispat exec mode-cells --for pkg:experiments --in pkg:experiments)
-    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') mode cells one at a time into $RESULTS"
+    echo "running $(printf '%s\n' "$cells" | wc -l | tr -d ' ') mode cells one at a time into $ARTIFACTS"
     failed=0
     while read -r cell tool; do
       rc=0

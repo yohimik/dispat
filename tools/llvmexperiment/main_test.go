@@ -53,14 +53,14 @@ func TestMissingCloudAndUnsupportedNeverAcquireTiming(t *testing.T) {
 	t.Setenv(cloudIDEnvironmentName, "")
 	for _, tool := range []string{nxTool, lernaTool, changesetsTool} {
 		t.Run(tool, func(t *testing.T) {
-			settings, err := parseOptions([]string{"--tool", tool, "--mode", distributedMode, "--results", t.TempDir(), "--trial-id", "availability"})
+			settings, err := parseOptions([]string{"--tool", tool, "--mode", distributedMode, "--artifacts", t.TempDir(), "--trial-id", "availability"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if err := runExperiment(context.Background(), settings); err != nil {
 				t.Fatal(err)
 			}
-			content, err := os.ReadFile(filepath.Join(settings.Results, "llvm-full-distributed-"+tool+"-availability-r1", "verdict.json"))
+			content, err := os.ReadFile(filepath.Join(settings.Artifacts, "llvm-full-distributed-"+tool+"-availability-r1", "verdict.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -85,14 +85,14 @@ func TestConfiguredExecutorFailuresFailTheCampaignAndRetainEvidence(t *testing.T
 		{dispatTool, hybridMode}, {nxTool, distributedMode}, {lernaTool, distributedMode}, {nxTool, manualSplitMode}, {lernaTool, manualSplitMode},
 	} {
 		tool, mode := cell.tool, cell.mode
-		settings, err := parseOptions([]string{"--tool", tool, "--mode", mode, "--source", t.TempDir(), "--results", t.TempDir(), "--trial-id", "failure"})
+		settings, err := parseOptions([]string{"--tool", tool, "--mode", mode, "--source", t.TempDir(), "--artifacts", t.TempDir(), "--trial-id", "failure"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if err := runExperiment(context.Background(), settings); err == nil {
 			t.Fatalf("configured %s failure did not fail the campaign", tool)
 		}
-		content, err := os.ReadFile(filepath.Join(settings.Results, "llvm-full-"+mode+"-"+tool+"-failure-r1", "verdict.json"))
+		content, err := os.ReadFile(filepath.Join(settings.Artifacts, "llvm-full-"+mode+"-"+tool+"-failure-r1", "verdict.json"))
 		if err != nil {
 			t.Fatal(err)
 		}

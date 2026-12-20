@@ -19,7 +19,7 @@
 #   docker buildx build --file tests/experiments/Dockerfile \
 #     --build-context measurement-source=./tools \
 #     --build-arg DISPAT_VERSION=1.7.1 --load -t dispat-experiments tests/experiments
-#   docker run --rm -v "$PWD/coverage/experiments:/results" dispat-experiments midrelease dispat
+#   docker run --rm -v "$PWD/coverage/experiments:/artifacts" dispat-experiments midrelease dispat
 ARG DISPAT_VERSION=1.7.1
 ARG NODE_VERSION=22
 ARG DISPAT_BINARY_SOURCE=shipped-binary

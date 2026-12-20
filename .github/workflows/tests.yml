@@ -247,7 +247,7 @@ jobs:
           GITHUB_EVENT_BEFORE: ${{ github.event.before }}
           EXPERIMENTS_DISPAT_ARTIFACT: ${{ runner.temp }}/dispat-fresh/dispat
           EXPERIMENTS_DISPAT_ID: candidate.${{ github.sha }}.linux-amd64
-          EXPERIMENTS_RESULTS: ${{ runner.temp }}/candidate-mode-experiments
+          EXPERIMENTS_ARTIFACTS: ${{ runner.temp }}/candidate-mode-experiments
           EXPERIMENTS_EVIDENCE: ${{ runner.temp }}/candidate-mode-evidence
         run: |
           dispat if --changed --since "$(sh scripts/ci-base.sh)" --consumers -p dispat,tools,experiments \

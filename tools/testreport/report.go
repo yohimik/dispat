@@ -170,7 +170,7 @@ type Experiments struct {
 }
 
 // Cell is one run of one protocol against one tool: the unit the harness
-// executes, records and names its results folder after.
+// executes, records and names its artifacts folder after.
 type Cell struct {
 	// ID is that folder's name, which is also how a cell is named on a
 	// command line: `midrelease-conflict-dispat`.
