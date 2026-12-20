@@ -43,9 +43,9 @@ days and 6 hours from its creation.
 
 ## Stake before you claim
 
-Check the marketplace first: `dispat miner verify-deployment` compares its wiring and code with the contracts this
-build was made for and exits `1` on a mismatch. A deposit, a juror bond rise and taking a bonded job are refused on a
-deployment that fails it.
+Check the marketplace first: `dispat miner verify-deployment` compares the runtime code of every contract of the
+deployment, and how they name each other, with the contracts this build was made for, and exits `1` on a mismatch. A
+deposit, a juror bond rise and taking a bonded job are refused on a deployment that fails it.
 
 Deposit native S into the marketplace's stake vault. Committing to a bonded job locks `stakeMultiple` times the share
 your commitment rank can earn. The contract admits you to a bonded slot only when your free stake covers at least the
@@ -78,8 +78,33 @@ An appeal costs eleven juror fees, sent from the wallet rather than taken from s
 checks that its wallet holds one appeal bond for this job and for every bonded job it still holds stake in, and
 refuses the job otherwise. At 100 S an appeal bond is 55 S; at 10 S it is 5.5 S.
 
-The miner also runs the [pool check](./clients.md#the-pool-check) a client runs, with the client and itself as
-parties, at the job's creation block. `economics.allowShallowJuryPool: true` lowers its 64 dependable tickets to 32.
+The miner also runs the [pool check](./clients.md#the-pool-check) a client runs, with the client and itself as parties,
+at the job's creation block and the job's own seat lock. `economics.allowShallowJuryPool: true` lowers its 64
+dependable tickets to 32.
+
+## Limit what one client can cost you
+
+A client that wants your stake can buy into the juror pool and challenge your results. Buying a share of the pool pays
+only when the rewards it can have judged are large against the honest bond, so the miner bounds what it takes from one
+client. Before it claims a bonded job, it adds the rewards of the client's bonded jobs it committed to within the last
+40 days, or still holds stake in, and of those it is about to take, and refuses the job when the sum exceeds the pool's
+dependable bond at the job's seat lock divided by `economics.clientExposureMultiple`, 32 by default. The refusal begins
+`bonded jobs from client <wallet> would hold <amount> of rewards within 40 days with this job of <amount>`. The miner
+journals these jobs with its signer, so a restart keeps counting them. The bound comes from [Risks and
+assumptions](./risks.md#how-much-one-counterparty-can-have-judged): 32 times holds while work is delivered only after
+payment, as dispat does; lower it only for clients you know.
+
+Two caps bound one job: `economics.maximumBondedReward` refuses a larger reward, and `economics.maximumStakeMultiple`,
+3 to 19, refuses a job that locks more times your share. Both are off by default.
+
+```yaml title="Miner dispat.yaml"
+miner:
+  economics:
+    maximumGasPerAttempt: "0.5 S"
+    maximumBondedReward: "100 S"
+    maximumStakeMultiple: 9
+    clientExposureMultiple: 32
+```
 
 ## The double run
 
@@ -105,7 +130,20 @@ paid, so a client cannot keep work it then has refunded.
 ## Challenges and appeals
 
 When a challenge opens a case, the duty loop announces the job's offer on chain so jurors can re-execute it, records
-the round's seed, and moves the case on like anyone may. When the first round of a challenge convicts the paid digest
+the round's seed, and moves the case on like anyone may.
+
+A client that hosts the source can withhold it from the jury, and jurors that cannot fetch it vote `NO_INPUTS`, which
+leaves a first-round conviction in force. Set `miner.sourceMirror` to an HTTPS Git repository you own and can push to
+without a prompt. After committing to a bonded job the miner pushes the job's source commit there under
+`refs/dispat/sources/<jobId>`, and when the job is disputed, and again when it appeals, it announces the mirror as
+`dispat-source:<url>` beside the offer. Jurors try the project's repository first, then every announced mirror, at most
+eight, and accept only the offer's exact commit. Images are not mirrored: pull them from a registry anyone can read. A
+miner that cannot push still serves the job and logs a warning that the jury may have no inputs to clear its result.
+
+```yaml title="Miner dispat.yaml"
+miner:
+  sourceMirror: https://example.org/miner/sources.git
+``` When the first round of a challenge convicts the paid digest
 you committed, it appeals before the appeal window closes, one day after the first round's reveals, bonding the eleven
 fees from your wallet. It does not appeal the ruling of an escalation. Without an appeal by the honest side, a cartel with a third of the claimed
 tickets can make a false challenge pay; see [Risks and assumptions](./risks.md).
