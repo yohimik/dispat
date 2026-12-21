@@ -435,7 +435,9 @@ func TestExecutionSpeculativeConsumerBuildsOnAChoreographerBeforeProviderRecord(
 	cfg := harness.BaseFile(3, 3)
 	cfg.Scripts = map[string]models.Script{
 		"core-build": {executionRecordingScript, mark("core-build")},
-		"app-build":  {executionRecordingScript, `touch "$` + executionGateEnv + `"`, mark("$DISPAT_PACKAGE-build")},
+		// The build is marked before it opens the gate: a gate that passed then
+		// proves the mark is older, however late the next command is spawned.
+		"app-build": {executionRecordingScript, mark("$DISPAT_PACKAGE-build"), `touch "$` + executionGateEnv + `"`},
 		"core-gate": {repo.TsmarkCommandScript(harness.TsmarkCommandOptions{LogFile: "timeline.log",
 			Label: "core-prepublish", Command: `i=0; while [ ! -f "$` + executionGateEnv + `" ] && [ $i -lt ` +
 				speculationGateIterations + ` ]; do sleep 0.05; i=$((i+1)); done; [ -f "$` + executionGateEnv + `" ]`})},
