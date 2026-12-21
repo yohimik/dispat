@@ -7833,8 +7833,11 @@ one against its plan:
 
 1. a receipt whose release tag the input already holds is checked against the remote. In tag-only mode, the peeled
    targets of both local and remote tags MUST equal the receipt's tag-target commit before the receipt is removed; a
-   matching local-only tag is pushed first. In release-commit mode, a local tag at a later commit without an atomic
-   remote finalization is ambiguous and MUST retain the receipt rather than guess that commit's identity;
+   matching local-only tag is pushed first. In release-commit mode, a release tag whose local and remote peeled targets
+   both equal the receipt's tag-target commit is a finished release record: the receipt MUST be removed and the tag
+   MUST NOT be written again, while a tag at any other target, or one the store does not hold, MUST retain the receipt
+   unless a prepared finalization binds it. A local tag at a later commit without an atomic remote finalization is
+   ambiguous and MUST retain the receipt rather than guess that commit's identity;
 2. a receipt on the run's own head, whose package the plan releases at the receipt's version, is a publication with its
    record pending: the run MUST NOT publish that package again. It may finish the record in a new release commit only
    when the retry proves its produced artefact identity matches the receipt. A mismatch or missing identity refuses

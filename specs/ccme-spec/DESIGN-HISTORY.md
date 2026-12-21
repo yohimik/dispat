@@ -2429,3 +2429,16 @@ principles in physics is an analogy. The optional WolframScript checks gained si
 histories, an independent and a dependent density, a law with an atom, the place of the minimum and the shared path)
 and one arithmetic illustration of additivity against amplitudes. They pass in Mathics 9.0.0, run as a separate block,
 and were not run in Wolfram.
+
+## 2026-12-22: A receipt beside a release tag that is already finished
+
+Section 19.4 removes a receipt once its release tag is in the authoritative store, but its first settlement case stated
+that removal only for tag-only mode, and for release-commit mode only the retention of a local tag at a later commit.
+The engine read the silence as a refusal of every tagged receipt in release-commit mode. A package whose publish stage
+commits, tags and pushes itself has its tag in the store before its receipt is written, so a run stopped before
+finalization leaves both, and every later run then refused to start.
+
+The first case now says that a tag whose local and remote peeled targets both equal the receipt's tag target removes the
+receipt. The authority is the verified remote tag, which the section already calls a stable precondition; a local tag
+alone still is none. Every other tag keeps the receipt, except where a prepared finalization binds a same-checkout
+retry, as before. No conformance vector changes.
