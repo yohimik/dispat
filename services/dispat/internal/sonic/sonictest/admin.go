@@ -4,6 +4,7 @@ package sonictest
 
 import (
 	"math/big"
+	"slices"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -243,6 +244,21 @@ func (s *adminService) Jobs() []common.Hash { return s.n.Jobs() }
 func (s *adminService) Case(id common.Hash) bindings.DispatJuryCase {
 	current, _ := s.n.Case(id)
 	return current
+}
+
+// Jurors returns the wallets seated in a case's round, each once, in seat order.
+func (s *adminService) Jurors(id common.Hash, round uint8) []common.Address {
+	_, rounds := s.n.Case(id)
+	if int(round) >= len(rounds) {
+		return nil
+	}
+	var jurors []common.Address
+	for _, seat := range rounds[round] {
+		if !slices.Contains(jurors, seat.Juror) {
+			jurors = append(jurors, seat.Juror)
+		}
+	}
+	return jurors
 }
 
 func (s *adminService) Seat(id common.Hash, juror common.Address, key common.Hash) {
