@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -22,15 +23,20 @@ import (
 )
 
 const (
-	transactionTimeout        = 2 * time.Minute
-	gasCapError               = "Sonic requires a positive gas spending limit sufficient for this transaction"
-	invalidAmountError        = "Sonic payment must be a positive uint256 amount in wei"
-	uncertainTransactionError = "Sonic transaction %s is unresolved. Retry the identical operation to reconcile the signed transaction"
-	pendingTransactionError   = "a different pending Sonic transaction for this signer must be reconciled first"
-	pendingJournalError       = "Sonic journal contains an invalid signed transaction"
-	revertedTransactionError  = "Sonic transaction %s reverted"
-	gasEstimationError        = "Sonic transaction rejected during estimation. Check funding and contract state"
-	rejectedEstimateFormat    = "%w: %w"
+	transactionTimeout               = 2 * time.Minute
+	gasCapError                      = "Sonic requires a positive gas spending limit sufficient for this transaction"
+	invalidAmountError               = "Sonic payment must be a positive uint256 amount in wei"
+	uncertainTransactionError        = "Sonic transaction %s is unresolved. Retry the identical operation to reconcile the signed transaction"
+	pendingTransactionError          = "a different pending Sonic transaction for this signer must be reconciled first"
+	pendingJournalError              = "Sonic journal contains an invalid signed transaction"
+	revertedTransactionError         = "Sonic transaction %s reverted"
+	earlierTransactionSettledMessage = "a mined Sonic transaction of an earlier operation was set aside for its retry"
+	// settledRecordInfix names a mined transaction set aside beside the pending journal.
+	settledRecordInfix = ".settled-"
+	// maximumSettledRecords bounds the transactions set aside: past it, a pending one blocks as before.
+	maximumSettledRecords  = 16
+	gasEstimationError     = "Sonic transaction rejected during estimation. Check funding and contract state"
+	rejectedEstimateFormat = "%w: %w"
 )
 
 type payment struct {
@@ -116,17 +122,26 @@ func (c *Client) send(ctx context.Context, p payment) (string, error) {
 		// Consume its mined receipt only when this refund targets the same job.
 		// Never rebroadcast a different pending operation.
 		if !c.refundsExpiry(p, tx) {
-			return tx.Hash().Hex(), errors.New(pendingTransactionError)
-		}
-		receipt, err := c.rpc.TransactionReceipt(ctx, tx.Hash())
-		if err != nil {
-			return tx.Hash().Hex(), fmt.Errorf(uncertainTransactionError, tx.Hash().Hex())
-		}
-		if _, err = finishReceipt(path, tx.Hash(), receipt); err != nil {
-			return tx.Hash().Hex(), err
+			if !c.setEarlierAside(ctx, path, tx) {
+				return tx.Hash().Hex(), errors.New(pendingTransactionError)
+			}
+		} else {
+			receipt, err := c.rpc.TransactionReceipt(ctx, tx.Hash())
+			if err != nil {
+				return tx.Hash().Hex(), fmt.Errorf(uncertainTransactionError, tx.Hash().Hex())
+			}
+			if _, err = finishReceipt(path, tx.Hash(), receipt); err != nil {
+				return tx.Hash().Hex(), err
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
+	}
+	if settled, err := c.takeSettled(path, p); err != nil || settled != nil {
+		if err != nil {
+			return "", err
+		}
+		return c.reconcile(ctx, path, settled)
 	}
 	opts := bind.NewKeyedTransactor(key, c.chainID)
 	opts.Context = ctx
@@ -159,6 +174,72 @@ func (c *Client) send(ctx context.Context, p payment) (string, error) {
 	}
 	c.cfg.Log.Info().Str("transaction", tx.Hash().Hex()).Str("gasLimitWei", ceiling.String()).Msg("Submitting signed Sonic transaction")
 	return c.broadcast(ctx, path, tx)
+}
+
+// setEarlierAside moves the journaled transaction of another operation out of the way once the chain mined it: a
+// process killed after it broadcast that transaction left it journaled, and the operation that owns it may never be
+// retried, as a juror restarted after its commit goes on to reveal. The transaction is kept as a settled record, so
+// a retry of its own operation still answers with its hash rather than sending it again. One that is not mined may
+// still be, and a full set of settled records keeps no more, so either blocks every other operation, as it always
+// did.
+func (c *Client) setEarlierAside(ctx context.Context, path string, tx *types.Transaction) bool {
+	hash := tx.Hash()
+	settled, err := settledRecords(path)
+	if err != nil || len(settled) >= maximumSettledRecords {
+		return false
+	}
+	receipt, err := c.rpc.TransactionReceipt(ctx, hash)
+	if err != nil || receipt == nil || receipt.TxHash != hash || receipt.BlockNumber == nil || receipt.BlockHash == (common.Hash{}) {
+		return false
+	}
+	if os.Rename(path, path+settledRecordInfix+hash.Hex()) != nil || syncJournal(path) != nil {
+		return false
+	}
+	c.cfg.Log.Info().Str("transaction", hash.Hex()).Msg(earlierTransactionSettledMessage)
+	return true
+}
+
+// takeSettled finds a settled record of this very operation and puts it back as the pending transaction, so the
+// operation is reconciled against its receipt like any retry.
+func (c *Client) takeSettled(path string, p payment) (*types.Transaction, error) {
+	settled, err := settledRecords(path)
+	if err != nil {
+		return nil, err
+	}
+	for _, record := range settled {
+		raw, err := os.ReadFile(record)
+		if err != nil {
+			return nil, err
+		}
+		tx := new(types.Transaction)
+		if tx.UnmarshalBinary(raw) != nil {
+			return nil, errors.New(pendingJournalError)
+		}
+		if tx.To() == nil || *tx.To() != p.to || tx.Value().Cmp(p.value) != 0 || !bytes.Equal(tx.Data(), p.input) {
+			continue
+		}
+		if err := os.Rename(record, path); err != nil {
+			return nil, err
+		}
+		return tx, syncJournal(path)
+	}
+	return nil, nil
+}
+
+// settledRecords lists the transactions set aside beside the pending journal at path.
+func settledRecords(path string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	prefix := filepath.Base(path) + settledRecordInfix
+	var records []string
+	for _, entry := range entries {
+		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), prefix) {
+			records = append(records, filepath.Join(filepath.Dir(path), entry.Name()))
+		}
+	}
+	return records, nil
 }
 
 func (c *Client) refundsExpiry(p payment, tx *types.Transaction) bool {

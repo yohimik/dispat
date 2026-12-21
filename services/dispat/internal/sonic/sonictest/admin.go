@@ -211,6 +211,10 @@ func (s *adminService) SetBalance(account common.Address, wei *hexutil.Big) {
 
 func (s *adminService) Delay(method string, blocks uint64) { s.n.Delay(method, blocks) }
 
+func (s *adminService) WithholdReceipts(method string) { s.n.WithholdReceipts(method) }
+
+func (s *adminService) ReleaseReceipts() { s.n.ReleaseReceipts() }
+
 func (s *adminService) FailFrom(method string, from common.Address) { s.n.FailFrom(method, from) }
 
 func (s *adminService) Rewire(link string, address common.Address) { s.n.Rewire(link, address) }

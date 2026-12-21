@@ -811,9 +811,13 @@ func TestBondedJurorRestartedMidVoteRevealsItsJournaledVoteOnce(t *testing.T) {
 	job := n.disputedRun(daemons...)
 	n.start(n.project, "marketplace", "duty")
 	n.eventually("the juror seats", n.mining(n.methodCount("jury.claimSeat", bondedFirstSeats)), daemons...)
+	// The node mines the commit but answers no receipt for it, so the juror is killed with its commit still
+	// journaled as its pending transaction: the restarted juror must go on to reveal all the same.
+	n.chain.Call(nil, "fake_withholdReceipts", "jury.commitVote")
 	n.chain.Call(nil, "fake_rewind", bondedClaimSeconds)
 	n.eventually("the juror commits", n.methodCount("jury.commitVote", 1), daemons...)
 	n.kill(juror)
+	n.chain.Call(nil, "fake_releaseReceipts")
 	n.start(juror, "miner")
 	n.chain.Call(nil, "fake_rewind", n.caseOf(job).VotingSeconds+1)
 	n.eventually("the restarted juror reveals", n.methodCount("jury.revealVote", 1), daemons...)

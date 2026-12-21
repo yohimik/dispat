@@ -288,6 +288,8 @@ func TestAmbiguousFundingReconcilesOriginalHash(t *testing.T) {
 	hash, err := c.Fund(ctx, jobHash.Hex(), big.NewInt(1))
 	require.ErrorContains(t, err, "unresolved")
 	require.NotContains(t, err.Error(), "private credential")
+	// Unmined as far as the node says, the funding may still land: nothing else is sent meanwhile.
+	node.missingReceipt.Store(true)
 	_, err = c.Withdraw(ctx, "")
 	require.ErrorContains(t, err, "different pending")
 	previous, err := c.Fund(ctx, jobHash.Hex(), big.NewInt(1))
@@ -512,6 +514,7 @@ func TestRefundReconcilesUncertainExpiryOnlyForSameJob(t *testing.T) {
 	node.ambiguous.Store(true)
 	_, err := c.Expire(t.Context(), jobHash)
 	require.ErrorContains(t, err, "unresolved")
+	node.missingReceipt.Store(true)
 	_, err = c.Refund(t.Context(), common.HexToHash("0x9876").Hex())
 	require.ErrorContains(t, err, "different pending")
 	_, err = c.Refund(t.Context(), jobHash.Hex())

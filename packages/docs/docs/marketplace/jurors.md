@@ -122,7 +122,7 @@ paid digest. It never earns a fee: it gets the lock back unless a majority voted
 then loses three fees.
 
 The vote is committed during the commit window, which starts when the claims end, lasts the job's timeout plus one
-hour and at most 25 hours, and revealed during the following hour. Your first commit seats the jury if nobody has. The duty loop journals the vote and reveals it after a restart. A wallet with
+hour and at most 25 hours, and revealed during the following hour. Your first commit seats the jury if nobody has. The duty loop journals the vote and reveals it after a restart, also one that killed it before it read its commit's receipt: a mined transaction of another operation does not hold the signer's next one back. A wallet with
 several seats votes once for all of them.
 
 When the loop could not serve a seat, `dispat miner case claim-seat <jobId>` claims your tickets, `dispat miner case

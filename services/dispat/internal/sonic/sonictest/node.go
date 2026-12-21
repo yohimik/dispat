@@ -97,6 +97,10 @@ type Node struct {
 	lateBlocks map[string]uint64
 	// reads counts the answered and failed reads of each "contract.method".
 	reads map[string]int
+	// withholding names a "contract.method" whose mined transactions get no receipt until released, as a node
+	// that mined a transaction whose sender was killed before it read the receipt; withheld holds those receipts.
+	withholding string
+	withheld    map[common.Hash]*types.Receipt
 }
 
 // Sent is one applied transaction.
@@ -227,6 +231,26 @@ func (n *Node) FailFrom(method string, from common.Address) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.failing, n.failingFrom = method, from
+}
+
+// WithholdReceipts keeps the receipts of the "contract.method"'s mined transactions back until ReleaseReceipts.
+func (n *Node) WithholdReceipts(method string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.withholding = method
+	if n.withheld == nil {
+		n.withheld = map[common.Hash]*types.Receipt{}
+	}
+}
+
+// ReleaseReceipts answers every withheld receipt from now on and withholds no more.
+func (n *Node) ReleaseReceipts() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for hash, receipt := range n.withheld {
+		n.receipts[hash] = receipt
+	}
+	n.withholding, n.withheld = "", nil
 }
 
 // Delay mines blocks before the next transaction of the "contract.method" lands, after its estimate passed.
@@ -514,7 +538,12 @@ func (s *ethService) SendRawTransaction(raw hexutil.Bytes) (common.Hash, error) 
 	hash := tx.Hash()
 	s.n.txs[hash] = tx
 	block := new(big.Int).SetUint64(s.n.head)
-	s.n.receipts[hash] = &types.Receipt{TxHash: hash, Status: status, BlockNumber: block, BlockHash: crypto.Keccak256Hash(block.Bytes()), Logs: []*types.Log{}, Type: tx.Type()}
+	receipt := &types.Receipt{TxHash: hash, Status: status, BlockNumber: block, BlockHash: crypto.Keccak256Hash(block.Bytes()), Logs: []*types.Log{}, Type: tx.Type()}
+	if s.n.withholding != "" && status == types.ReceiptStatusSuccessful && s.n.sent[len(s.n.sent)-1].Method == s.n.withholding {
+		s.n.withheld[hash] = receipt
+		return hash, nil
+	}
+	s.n.receipts[hash] = receipt
 	return hash, nil
 }
 

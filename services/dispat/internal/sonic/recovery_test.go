@@ -191,3 +191,49 @@ func TestDiscoveryRejectsInvalidEventsAndUnreadableCheckpoints(t *testing.T) {
 	_, err = NewClient(ctx, cfg)
 	require.ErrorContains(t, err, "address")
 }
+
+// TestAMinedEarlierTransactionIsSetAsideForItsRetry: a process killed after
+// it broadcast one operation's transaction leaves it journaled, and that
+// operation may never be retried: a juror restarted after its commit goes on
+// to reveal. Once the chain mined the journaled transaction, the next
+// operation sets it aside and goes on, and a retry of the earlier operation
+// still answers with its hash instead of sending it again. One the chain may
+// still mine blocks every other operation.
+func TestAMinedEarlierTransactionIsSetAsideForItsRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		isMined bool
+	}{
+		{name: "mined", isMined: true},
+		{name: "not yet mined"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, node := setupClient(t)
+			path := pendingFile(t, c)
+			node.ambiguous.Store(true)
+			committed, err := c.Cancel(t.Context(), jobHash)
+			require.ErrorContains(t, err, "unresolved")
+			require.FileExists(t, path)
+			node.missingReceipt.Store(!tc.isMined)
+			revealed, err := c.Expire(t.Context(), jobHash)
+			if !tc.isMined {
+				require.ErrorContains(t, err, pendingTransactionError)
+				require.Equal(t, committed, revealed)
+				require.FileExists(t, path)
+				require.Equal(t, int32(1), node.submissions.Load(), "no transaction of another nonce")
+				return
+			}
+			require.NoError(t, err)
+			require.NotEqual(t, committed, revealed)
+			require.NoFileExists(t, path)
+			require.Equal(t, int32(2), node.submissions.Load())
+			again, err := c.Cancel(t.Context(), jobHash)
+			require.NoError(t, err)
+			require.Equal(t, committed, again, "the earlier operation's retry answers with its mined transaction")
+			require.Equal(t, int32(2), node.submissions.Load(), "and sends nothing again")
+			records, err := settledRecords(path)
+			require.NoError(t, err)
+			require.Empty(t, records)
+		})
+	}
+}
