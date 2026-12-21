@@ -22,6 +22,15 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/sonic"
 )
 
+// Why the duty sweep leaves a disputed job this miner was paid for unappealed.
+const (
+	appealWithoutDelivery = "no delivery of this miner is journaled for the job"
+	appealAlreadySent     = "this node already appealed"
+	appealUnruled         = "the case is not ruled"
+	appealNoConviction    = "the ruling does not convict the digest this miner committed"
+	appealWindowClosed    = "the appeal window has closed by this machine's clock"
+)
+
 const (
 	// dutyInterval paces the bonded sweep and jury duty; their windows are hours long.
 	dutyInterval = 30 * time.Second
@@ -186,6 +195,8 @@ type duty struct {
 	// revealed and claimed hold round + 1 once that round's vote was revealed or its tickets claimed.
 	revealed, claimed map[[32]byte]uint8
 	appealed          map[[32]byte]bool
+	// appealReasons holds why the sweep last left a disputed job unappealed, so each reason is traced once.
+	appealReasons map[[32]byte]string
 	// work runs this juror's re-executions beside the loop; decide is the re-execution it runs, verdict outside tests.
 	work   *reexecutions
 	decide func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error)
@@ -193,7 +204,7 @@ type duty struct {
 
 func newDuty(market *marketplace, limits minerCapacity, cfg *models.MinerConfig, log zerolog.Logger) *duty {
 	d := &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{},
-		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}, work: newReexecutions(cfg.JuryReexecutions)}
+		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}, appealReasons: map[[32]byte]string{}, work: newReexecutions(cfg.JuryReexecutions)}
 	d.decide = d.verdict
 	return d
 }
@@ -254,6 +265,7 @@ func (d *duty) sweep(ctx context.Context) {
 				log.Warn().Err(err).Msg("bonded job record not removed")
 			}
 			delete(d.appealed, common.HexToHash(id))
+			delete(d.appealReasons, common.HexToHash(id))
 			continue
 		}
 		if err != nil {
@@ -261,6 +273,9 @@ func (d *duty) sweep(ctx context.Context) {
 			continue
 		}
 		hash := common.HexToHash(id)
+		if job.Status == jobStatusDisputed && record.Delivery == nil {
+			d.leaveUnappealed(hash, log, appealWithoutDelivery, nil)
+		}
 		if job.Status == jobStatusDisputed && record.Delivery != nil && d.appealConviction(ctx, hash, job, record.Delivery.Hash, log) {
 			// The appeal jury fetches the inputs again: announce them for it too.
 			if err := d.announceInputs(ctx, id, record); err != nil {
@@ -342,6 +357,7 @@ func (d *duty) challengeSilenced(ctx context.Context) {
 // agreed: without the honest side's appeal a third of the jury's tickets would make a false challenge pay.
 func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job, committed [32]byte, log zerolog.Logger) (isAppealed bool) {
 	if d.appealed[id] {
+		d.leaveUnappealed(id, log, appealAlreadySent, nil)
 		return false
 	}
 	current, err := d.market.client.Case(ctx, id)
@@ -350,7 +366,15 @@ func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job,
 		return false
 	}
 	isConviction := current.Paid == committed && current.FirstVerdict != committed
-	if sonic.CasePhase(current.Phase) != sonic.CaseRuled || !isConviction || uint64(time.Now().Unix()) >= current.AppealEnd {
+	switch {
+	case sonic.CasePhase(current.Phase) != sonic.CaseRuled:
+		d.leaveUnappealed(id, log, appealUnruled, &current)
+		return false
+	case !isConviction:
+		d.leaveUnappealed(id, log, appealNoConviction, &current)
+		return false
+	case uint64(time.Now().Unix()) >= current.AppealEnd:
+		d.leaveUnappealed(id, log, appealWindowClosed, &current)
 		return false
 	}
 	if _, err := d.market.client.Appeal(d.market.budget(ctx, job), id); err != nil {
@@ -360,6 +384,21 @@ func (d *duty) appealConviction(ctx context.Context, id [32]byte, job sonic.Job,
 	d.appealed[id] = true
 	log.Warn().Msg("appealed a conviction of this miner's reproduced result")
 	return true
+}
+
+// leaveUnappealed traces at debug why the sweep leaves a disputed job unappealed, once per change of reason, with
+// the case values it compared when it read the case.
+func (d *duty) leaveUnappealed(id [32]byte, log zerolog.Logger, reason string, current *sonic.Case) {
+	if d.appealReasons[id] == reason {
+		return
+	}
+	d.appealReasons[id] = reason
+	event := log.Debug().Str("reason", reason)
+	if current != nil {
+		event = event.Uint8("phase", uint8(current.Phase)).Uint8("round", current.Round).Uint64("appealEnd", current.AppealEnd).
+			Int64("now", time.Now().Unix()).Str("paid", common.Hash(current.Paid).Hex()).Str("firstVerdict", common.Hash(current.FirstVerdict).Hex())
+	}
+	event.Msg("disputed bonded job not appealed by this miner")
 }
 
 // deliver publishes a held bonded outcome to the client's artifacts repository, signed by the miner's identity.
