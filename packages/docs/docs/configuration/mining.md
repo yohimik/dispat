@@ -401,7 +401,9 @@ read without the lock, so a bound journal can be listed there. When the contract
 same chain, the new marketplace starts with a fresh duty cursor and exposure ledger once the old one's open jobs and
 cases have finished or timed out; going back to the old marketplace finds its own duty state and exposure ledger as
 they were. A duty state or exposure ledger written by an earlier build belongs to the marketplace the journal was
-bound to.
+bound to. A journal written before this release has no binding: the first marketplace that opens it adopts it, its
+per-job records included. When you upgrade, let each signer's open jobs finish with their marketplace before you
+point that signer at another marketplace on the same chain.
 
 ## Inspect failures
 

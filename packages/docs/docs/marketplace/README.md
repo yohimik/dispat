@@ -116,5 +116,7 @@ keys. Mainnet's endpoint and keys are not read, and the Sonic journal keeps the 
 When you redeploy the testnet contracts, update `marketplace` in the testnet entry: the new marketplace starts with a
 fresh duty cursor and exposure ledger, and the same keys are refused there until the old marketplace's open jobs and
 jury cases have finished or timed out.
-For bonded jobs run `dispat marketplace duty --network testnet` beside the run. [Choose the Sonic
+For bonded jobs run `dispat marketplace duty --network testnet` beside the run. `--network` is a flag of the command
+it is given to: a `dispat` that a script of the run starts uses the configured `network` unless the script passes
+`--network` itself. [Choose the Sonic
 network](../configuration/mining.md#choose-the-sonic-network) lists every rule and refusal.
