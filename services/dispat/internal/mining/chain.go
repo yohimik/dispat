@@ -25,6 +25,7 @@ const (
 	unconfirmedAssignmentError = "Sonic has no confirmed assignment for this operator"
 	insufficientHistoryError   = "Sonic miner has insufficient completed tasks for the requested pool"
 	unavailableHistoryError    = "Sonic miner history unavailable"
+	uncheckedJournalMessage    = "Sonic journal not checked at start; the first operation that journals reports why"
 )
 
 const (
@@ -106,18 +107,28 @@ func minerNetwork(cfg *models.MinerConfig) models.SonicConfig {
 }
 
 // bindMinerJournal binds a Sonic miner's journal before it serves; a miner without the marketplace keeps none.
-func bindMinerJournal(ctx context.Context, cfg *models.MinerConfig) error {
+func bindMinerJournal(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) error {
 	if cfg.Sonic == nil || cfg.Economics == nil {
 		return nil
 	}
-	return bindJournal(ctx, minerNetwork(cfg))
+	return bindJournal(ctx, minerNetwork(cfg), log)
 }
 
 // bindJournal ties the signer's Sonic journal to the configured marketplace when a command that journals starts,
 // so a journal another marketplace on the chain still holds stops the command with its refusal before anything
-// is signed, rather than failing each job at its first record.
-func bindJournal(ctx context.Context, network models.SonicConfig) error {
-	return sonic.BindJournal(ctx, sonic.Config{ChainID: network.ChainID, Marketplace: network.Marketplace, SignerEnv: network.SignerEnv})
+// is signed, rather than failing each job at its first record. Only that refusal stops it: a missing key or an
+// unreadable journal stopped no command before it opened a job, and the first operation that journals still
+// reports it.
+func bindJournal(ctx context.Context, network models.SonicConfig, log zerolog.Logger) error {
+	err := sonic.BindJournal(ctx, sonic.Config{ChainID: network.ChainID, Marketplace: network.Marketplace, SignerEnv: network.SignerEnv})
+	var refusal *sonic.ForeignJournalError
+	if errors.As(err, &refusal) {
+		return err
+	}
+	if err != nil {
+		log.Debug().Err(err).Msg(uncheckedJournalMessage)
+	}
+	return nil
 }
 
 func connect(ctx context.Context, cfg models.SonicConfig, limit string, log zerolog.Logger) (*sonic.Client, error) {

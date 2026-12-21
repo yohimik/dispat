@@ -38,6 +38,14 @@ const (
 // and the miner's exposure ledger. Each marketplace keeps its own, named after it.
 var marketplaceJournalSuffixes = []string{dutyJournalSuffix, exposureJournalSuffix}
 
+// ForeignJournalError refuses a marketplace whose signer's journal on the chain another marketplace still holds.
+// Commands that journal stop at their start on it, and on nothing else the journal reports then.
+type ForeignJournalError struct {
+	message string
+}
+
+func (e *ForeignJournalError) Error() string { return e.message }
+
 // jobRecordSuffixes are the per-job records a signer journals; only these hold the journal.
 var jobRecordSuffixes = []string{openedRecordSuffix, revealRecordSuffix, bondedRecordSuffix, voteRecordSuffix}
 
@@ -205,8 +213,8 @@ func (j signerJournal) refuseHeldJournal(owner common.Address) error {
 		return err
 	}
 	c := j.client
-	return fmt.Errorf(foreignJournalErrorFormat, j.dir, len(hold.records), formatHeldRecordNames(hold.records), hold.cases,
-		owner.Hex(), j.sender.Hex(), c.chainID, c.market.Hex())
+	return &ForeignJournalError{message: fmt.Sprintf(foreignJournalErrorFormat, j.dir, len(hold.records),
+		formatHeldRecordNames(hold.records), hold.cases, owner.Hex(), j.sender.Hex(), c.chainID, c.market.Hex())}
 }
 
 // formatHeldRecordNames names the first records that hold a journal, so the user can find them.

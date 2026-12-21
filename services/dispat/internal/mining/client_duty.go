@@ -23,7 +23,7 @@ func ServeClientDuty(ctx context.Context, cfg *models.MarketplaceConfig, log zer
 		return err
 	}
 	if cfg != nil && cfg.Sonic != nil {
-		if err := bindJournal(ctx, *cfg.Sonic); err != nil {
+		if err := bindJournal(ctx, *cfg.Sonic, log); err != nil {
 			return err
 		}
 	}

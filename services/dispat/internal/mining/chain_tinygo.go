@@ -27,9 +27,9 @@ func verifyMinerHistory(context.Context, Chainx, string, int) error {
 
 func resumeReveals(context.Context, *models.MinerConfig, zerolog.Logger) error { return nil }
 
-func bindMinerJournal(context.Context, *models.MinerConfig) error { return nil }
+func bindMinerJournal(context.Context, *models.MinerConfig, zerolog.Logger) error { return nil }
 
-func bindJournal(context.Context, models.SonicConfig) error { return nil }
+func bindJournal(context.Context, models.SonicConfig, zerolog.Logger) error { return nil }
 
 func rememberBonded(Chainx, Work) error { return errors.New(unsupportedSonicError) }
 

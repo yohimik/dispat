@@ -3,6 +3,7 @@
 package mining
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"os"
@@ -83,4 +84,17 @@ func TestClientDutyStartIsRefusedByAJournalAnotherMarketplaceHolds(t *testing.T)
 		t.Skip(bondedModeRefusedError)
 	}
 	requireJournalRefusal(t, err, dir)
+}
+
+// Only the refusal stops a start: a run whose tasks stay local, or a miner, without a signer key, starts as before,
+// and the first operation that journals reports the key.
+func TestAStartWithoutASignerKeyIsNotRefusedByTheJournal(t *testing.T) {
+	f := newBondedFake(t)
+	network := f.sonicConfig()
+	network.SignerEnv = "FAKE_SONIC_KEY_ABSENT"
+	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
+	var logs bytes.Buffer
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs).Level(zerolog.DebugLevel), false).BindJournal(t.Context()))
+	require.Contains(t, logs.String(), `"level":"debug"`)
+	require.Contains(t, logs.String(), "Sonic journal not checked at start")
 }

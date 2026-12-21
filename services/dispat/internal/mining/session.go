@@ -122,7 +122,7 @@ func (s *Session) BindJournal(ctx context.Context) error {
 	if s == nil || s.cfg.Sonic == nil {
 		return nil
 	}
-	return bindJournal(ctx, *s.cfg.Sonic)
+	return bindJournal(ctx, *s.cfg.Sonic, s.log)
 }
 
 func (s *Session) IsRequired(rule *models.Mining) bool {
