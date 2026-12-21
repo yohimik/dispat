@@ -5,6 +5,9 @@ package mining
 import (
 	"context"
 	"crypto/rand"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -256,4 +259,42 @@ func TestProposalsAreAdmittedByOnChainScoreNotByChance(t *testing.T) {
 		r.seen[c.id] = true
 	}
 	require.Empty(t, r.candidates(ctx, refs), "a weighed proposal is read once")
+}
+
+// stallingEvidenceListings puts a git first on PATH whose ls-remote never
+// answers, so the read of a miner's evidence is still running when its
+// deadline falls; every other git command is the real one.
+func stallingEvidenceListings(t *testing.T) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin := t.TempDir()
+	script := "#!/bin/sh\nfor arg in \"$@\"; do\n  if [ \"$arg\" = ls-remote ]; then exec sleep 60; fi\ndone\nexec " + real + " \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestSilentMinerDeadlineDuringAnEvidenceReadTimesItOut: the deadline falls
+// while a listing of the miner's evidence runs and kills it. That is the
+// silent miner's deadline, not a failed read: it leads to the time-out and
+// the replacement, never to a failed package with the escrow locked.
+func TestSilentMinerDeadlineDuringAnEvidenceReadTimesItOut(t *testing.T) {
+	r := settlementRound(t, &settlementChain{})
+	stallingEvidenceListings(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	silent := assignment{key: roundPeer(t).identity(), oid: "silent", wallet: "0xsilent",
+		deadline: time.Now().Add(time.Second - graced(outcomeGrace))}
+	require.ErrorIs(t, r.receive(ctx, &silent), errSilentMiner)
+}
+
+// TestGitOnlyDeadlineDuringAnEvidenceReadEndsTheRead: without a contract the
+// same killed read ends as the approval's deadline, as one that starts late does.
+func TestGitOnlyDeadlineDuringAnEvidenceReadEndsTheRead(t *testing.T) {
+	r := settlementRound(t, nil)
+	stallingEvidenceListings(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	late := assignment{key: roundPeer(t).identity(), oid: "late", deadline: time.Now().Add(time.Second)}
+	require.ErrorIs(t, r.receive(ctx, &late), context.DeadlineExceeded)
 }

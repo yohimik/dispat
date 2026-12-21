@@ -372,8 +372,10 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 		ref = r.job.ID + claimInfix + a.oid
 	}
 	if _, err := r.await(ctx, r.artifacts, ref, a.key, &ciphertext); err != nil {
-		if r.chain != nil && parent.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return errSilentMiner
+		// The deadline can fall while a Git read of the evidence runs; that read then ends killed, not with
+		// the context's error. The deadline decides, whichever error the read returned.
+		if parent.Err() == nil && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return deadlineError(r.chain != nil)
 		}
 		return err
 	}
@@ -404,6 +406,15 @@ func (r *round) receive(ctx context.Context, a *assignment) error {
 	a.result = result
 	a.hash, err = result.digest(r.job)
 	return err
+}
+
+// deadlineError is how a miner's passed deadline ends its outcome's read: on Sonic it is a silent miner, timed out
+// and replaced; a Git-only approval has no contract to enforce its cutoff, and the read simply ran out of time.
+func deadlineError(isSonic bool) error {
+	if isSonic {
+		return errSilentMiner
+	}
+	return context.DeadlineExceeded
 }
 
 // excuse releases a miner whose signed failure outcome matches the evidence it
