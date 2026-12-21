@@ -40,16 +40,17 @@ const (
 	// log's order shows whether two commands ever ran at once.
 	leaseHandoverSpanScript = `printf '%s %s\n' start "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG" && ` +
 		leaseHandoverTaskScript
-	leaseHandoverSpanStart       = "start"
-	leaseHandoverSpanEnd         = "ran"
-	leaseHandoverSampleInterval  = 15 * time.Millisecond
-	leaseHandoverTakenMessage    = "continuation takes over the finished task's slot"
-	leaseHandoverGrantedOutcome  = `"outcome":"granted"`
-	leaseHandoverAttachedText    = "continuation attached to the result"
-	leaseHandoverVersion         = 2
-	leaseHandoverOrdinaryKind    = 1
-	leaseHandoverRefusedOutcome  = `"outcome":"refused"`
-	leaseHandoverReleasedMessage = "handed-over continuation was not admitted"
+	leaseHandoverSpanStart         = "start"
+	leaseHandoverSpanEnd           = "ran"
+	leaseHandoverSampleInterval    = 15 * time.Millisecond
+	leaseHandoverTakenMessage      = "continuation takes over the finished task's slot"
+	leaseHandoverGrantedOutcome    = `"outcome":"granted"`
+	leaseHandoverAttachedText      = "continuation attached to the result"
+	leaseHandoverContinuationField = "continuation"
+	leaseHandoverVersion           = 2
+	leaseHandoverOrdinaryKind      = 1
+	leaseHandoverRefusedOutcome    = `"outcome":"refused"`
+	leaseHandoverReleasedMessage   = "handed-over continuation was not admitted"
 	// leaseHandoverAnswerHoldPast is longer than the first node holds a
 	// Result's answer for its T2.
 	leaseHandoverAnswerHoldPast   = time.Second
@@ -388,12 +389,15 @@ func TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight(t *testing.T)
 	require.LessOrEqual(t, granted+refused, taken, "a continuation is answered only on a hand-over")
 	require.GreaterOrEqual(t, proposals, leaseHandoverOrdinaryKind+1, "the refused task is proposed in the ordinary way")
 	// The held settlement is the one refusal the scenario forces; any other
-	// comes from a settlement that landed after the answer hold.
+	// comes from a settlement that landed after the answer hold. Which tasks
+	// travel as continuations is the node's choice: the first Result carries
+	// none where the node's feed does not show the next task yet, so the
+	// counts are held to each other, not to the chain's length.
 	timing := harness.TimingBounds(t)
-	require.Equal(timing, leaseHandoverChainLength-1, taken, log)
 	require.Equal(timing, 1, refused, log)
-	require.Equal(timing, leaseHandoverChainLength-2, granted)
-	require.Equal(timing, leaseHandoverOrdinaryKind+1, proposals, "only the refused task is proposed in the ordinary way")
+	require.Equal(timing, granted+refused, taken, "every hand-over is answered:\n%s", log)
+	require.Equal(timing, leaseHandoverChainLength-granted, proposals,
+		"every task no continuation took is proposed once in the ordinary way")
 	final, ok := journal.read(t)
 	require.True(t, ok)
 	require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, final, "every lease settled")
@@ -411,6 +415,10 @@ type leaseHandoverCrash struct {
 	journal leaseHandoverJournal
 	first   *harness.Proc
 	held    *harness.GitFault
+	// continuation is the task the killed node's held hand-over names, as
+	// the node logged it: the first Result need not carry a continuation,
+	// so it is not the chain's second task in every run.
+	continuation string
 }
 
 // crashLeaseHandoverNode kills the node once its journal holds the
@@ -452,7 +460,13 @@ func crashLeaseHandoverNode(t *testing.T, previous string) *leaseHandoverCrash {
 		}
 	}
 	node.proc.Signal(syscall.SIGKILL)
-	node.proc.Wait()
+	killed := node.proc.Wait()
+	for _, event := range harness.ParseEvents(killed.Stdout + "\n" + killed.Stderr) {
+		if event.Str("message") == leaseHandoverTakenMessage {
+			crash.continuation = event.Str(leaseHandoverContinuationField)
+		}
+	}
+	require.NotEmpty(t, crash.continuation, "the killed node logged the hand-over it held:\n%s", killed.Stdout)
 	return crash
 }
 
@@ -527,10 +541,15 @@ func TestExecutionLeaseHandoverNodeRestartsWithAHandoverRecord(t *testing.T) {
 	require.Equal(t, recovered.Used, recovered.Weight, "%+v", recovered)
 	log := crash.finish(t, node)
 	require.Contains(t, log, leaseHandoverRecoveredMessage)
-	continuation := leaseHandoverChain()[1] + leaseHandoverTaskSuffix
-	refused, named := 0, 0
+	refused, named, others := 0, 0, 0
 	for _, event := range executionLateJoinLedgerEvents(t, crash.rig.mailbox) {
-		if event.Task != continuation || event.Node != executionNode {
+		if event.Node != executionNode {
+			continue
+		}
+		if event.Task != crash.continuation {
+			if event.Kind == pinnedClaimRefusedKind {
+				others++
+			}
 			continue
 		}
 		if event.Kind == pinnedClaimRefusedKind {
@@ -540,8 +559,10 @@ func TestExecutionLeaseHandoverNodeRestartsWithAHandoverRecord(t *testing.T) {
 			named++
 		}
 	}
-	require.Equal(t, 1, refused, "the refusal is durable although the node never read it")
-	require.Zero(t, named, "no package settlement transaction admits the continuation")
+	require.Equal(t, 1, refused, "the refusal of %s is durable although the node never read it", crash.continuation)
+	require.Zero(t, named, "no package settlement transaction admits %s", crash.continuation)
+	// A later continuation may be refused where its settlement lands after the first node's answer hold.
+	require.Zero(harness.TimingBounds(t), others, "no other continuation of the chain is refused")
 }
 
 // leaseHandoverJournalBytes is every document of the journal folder, by
