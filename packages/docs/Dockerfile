@@ -80,10 +80,15 @@ COPY --from=counter-test /counter-test-ok /counter-test-ok
 # verification/bonded-market.test.mjs reads them. Copied here rather than into
 # the source stage, so a code change does not invalidate the site build.
 COPY pkg/models/mining.go ./pkg/models/mining.go
-COPY services/dispat/internal/mining/bonded.go services/dispat/internal/mining/bonded_chain.go ./services/dispat/internal/mining/
+COPY services/dispat/internal/mining/bonded.go services/dispat/internal/mining/bonded_chain.go services/dispat/internal/mining/bonded_desk.go services/dispat/internal/mining/exposure.go services/dispat/internal/mining/reexecution.go services/dispat/internal/mining/source_mirror.go ./services/dispat/internal/mining/
+COPY services/dispat/internal/sonic/reservation.go ./services/dispat/internal/sonic/
 COPY services/dispat/internal/cli/bonded.go services/dispat/internal/cli/usage.go services/dispat/internal/cli/options.go ./services/dispat/internal/cli/
 COPY contracts/sonic/src/DispatMarketplace.sol contracts/sonic/src/DispatJury.sol contracts/sonic/src/DispatStake.sol contracts/sonic/src/DispatEscrow.sol contracts/sonic/src/DispatBondedSettlement.sol ./contracts/sonic/src/
 COPY contracts/sonic/script/DeployBondedMarket.s.sol ./contracts/sonic/script/
+COPY tests/integration/bonded_rounds_test.go ./tests/integration/
+# The recorded mode cells plugins/test-report/modes.test.mjs renders, the same
+# fixtures testreport's tests read, so the two readings cannot drift apart.
+COPY tools/testreport/testdata/modes-experiments ./tools/testreport/testdata/modes-experiments
 RUN pnpm --filter dispat-docs typecheck \
  && pnpm --filter dispat-docs test
 

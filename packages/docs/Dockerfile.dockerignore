@@ -42,6 +42,13 @@ services/dispat/internal/*
 services/dispat/internal/mining/*
 !services/dispat/internal/mining/bonded.go
 !services/dispat/internal/mining/bonded_chain.go
+!services/dispat/internal/mining/bonded_desk.go
+!services/dispat/internal/mining/exposure.go
+!services/dispat/internal/mining/reexecution.go
+!services/dispat/internal/mining/source_mirror.go
+!services/dispat/internal/sonic
+services/dispat/internal/sonic/*
+!services/dispat/internal/sonic/reservation.go
 !services/dispat/internal/cli
 services/dispat/internal/cli/*
 !services/dispat/internal/cli/bonded.go
@@ -66,6 +73,21 @@ contracts/sonic/src/*
 !contracts/sonic/script
 contracts/sonic/script/*
 !contracts/sonic/script/DeployBondedMarket.s.sol
+!tests
+tests/*
+!tests/integration
+tests/integration/*
+!tests/integration/bonded_rounds_test.go
+
+# plugins/test-report/modes.test.mjs renders the recorded mode cells that
+# testreport's own tests read, from the same folder.
+!tools
+tools/*
+!tools/testreport
+tools/testreport/*
+!tools/testreport/testdata
+tools/testreport/testdata/*
+!tools/testreport/testdata/modes-experiments
 
 # .git is here on purpose: showLastUpdateTime reads the history of every page.
 !.git
