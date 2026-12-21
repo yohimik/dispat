@@ -36,7 +36,9 @@ func TestReexecutionsRunBesideTheCallerBoundedAndStopWithoutLeaks(t *testing.T) 
 	release := make(chan struct{})
 	slow := reexecutionKey{job: [32]byte{1}}
 	queued := reexecutionKey{job: [32]byte{2}}
+	started := make(chan struct{})
 	w.start(t.Context(), slow, time.Now().Add(time.Hour), time.Hour, func(ctx context.Context) ([32]byte, error) {
+		close(started)
 		select {
 		case <-release:
 			return [32]byte{7}, nil
@@ -44,6 +46,12 @@ func TestReexecutionsRunBesideTheCallerBoundedAndStopWithoutLeaks(t *testing.T) 
 			return [32]byte{}, ctx.Err()
 		}
 	})
+	// Runs take a free slot in no set order, so the slow run must hold the only slot before the next one starts.
+	select {
+	case <-started:
+	case <-time.After(reexecutionWait):
+		t.Fatal("the slow run did not start")
+	}
 	ran := make(chan struct{})
 	w.start(t.Context(), queued, time.Now().Add(time.Hour), time.Minute, func(context.Context) ([32]byte, error) {
 		close(ran)
@@ -56,6 +64,8 @@ func TestReexecutionsRunBesideTheCallerBoundedAndStopWithoutLeaks(t *testing.T) 
 	close(release)
 	require.Eventually(t, func() bool { _, done, digest, _ := w.result(queued); return done && digest == [32]byte{8} }, reexecutionWait, time.Millisecond)
 	<-ran
+	// The slow run frees its slot before it records its digest, so the queued run can be done first.
+	require.Eventually(t, func() bool { _, done, _, _ := w.result(slow); return done }, reexecutionWait, time.Millisecond)
 	_, _, digest, err := w.result(slow)
 	require.NoError(t, err)
 	require.Equal(t, [32]byte{7}, digest)
