@@ -24,7 +24,6 @@ const (
 	marketplaceBindingSuffix         = ".marketplace"
 	marketplaceJournalSeparator      = "."
 	signerJournalLockSuffix          = ".lock"
-	signerJournalLockWait            = 30 * time.Second
 	heldRecordNamesShownCount        = 3
 	heldRecordNamesSeparator         = ", "
 	invalidJournalBindingErrorFormat = "the Sonic journal binding %s does not name a marketplace address"
@@ -33,6 +32,10 @@ const (
 	heldRecordNamesMoreFormat        = " (%s and %d more)"
 	foreignJournalErrorFormat        = "the Sonic journal %s holds %d job records%s and %d unfinished jury cases of marketplace %s for signer %s on chain %s, and this command uses marketplace %s: let them finish or time out with that marketplace, or sign with another key"
 )
+
+// signerJournalLockWait bounds the wait for the signer's journal lock, which is held only for file operations: a
+// longer wait means a stuck holder. A variable so that a test can shorten it.
+var signerJournalLockWait = 30 * time.Second
 
 // marketplaceJournalSuffixes are a signer's journals that describe one marketplace as a whole: the juror's duty state
 // and the miner's exposure ledger. Each marketplace keeps its own, named after it.
@@ -119,7 +122,10 @@ func (j signerJournal) lock(ctx context.Context) (func(), error) {
 	if err := fsx.LockExclusive(ctx, file); err != nil {
 		return nil, errors.Join(fmt.Errorf(signerJournalLockErrorFormat, path, err), file.Close())
 	}
-	return func() { _ = file.Close() }, nil
+	return func() {
+		fsx.UnlockExclusive(file)
+		_ = file.Close()
+	}, nil
 }
 
 func isUnwritableJournal(err error) bool {

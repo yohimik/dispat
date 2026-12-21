@@ -45,7 +45,7 @@ func (c *bondedChain) Advance(context.Context, string) (string, error) {
 	return "", nil
 }
 
-func (c *bondedChain) RememberBonded(id string, record bondedRecord) error {
+func (c *bondedChain) RememberBonded(ctx context.Context, id string, record bondedRecord) error {
 	if c.records == nil {
 		c.records = map[string]bondedRecord{}
 	}
@@ -53,9 +53,11 @@ func (c *bondedChain) RememberBonded(id string, record bondedRecord) error {
 	return nil
 }
 
-func (c *bondedChain) BondedRecords() (map[string]bondedRecord, error) { return c.records, nil }
+func (c *bondedChain) BondedRecords(ctx context.Context) (map[string]bondedRecord, error) {
+	return c.records, nil
+}
 
-func (c *bondedChain) ForgetBonded(id string) error {
+func (c *bondedChain) ForgetBonded(ctx context.Context, id string) error {
 	delete(c.records, id)
 	return nil
 }

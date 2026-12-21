@@ -461,10 +461,10 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if result.Success {
 		// Journal before committing: a commitment that lands while its call fails still reveals after a restart,
 		// and the duty sweep removes the record once the job ended either way.
-		remember := func() error { return rememberPinnedDelivery(chain, box, job, ref, hash, ciphertext) }
+		remember := func() error { return rememberPinnedDelivery(ctx, chain, box, job, ref, hash, ciphertext) }
 		if job.Terms.IsBonded {
 			remember = func() error {
-				if err := rememberBonded(chain, job); err != nil {
+				if err := rememberBonded(ctx, chain, job); err != nil {
 					return err
 				}
 				return m.exposure.commit(ctx, chain, job.JobID)
@@ -508,7 +508,7 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err := deliver(settlement, chain, box, job, ref, hash, ciphertext, m.log); err != nil || job.Terms.IsBonded {
 		return err
 	}
-	return forgetPinnedDelivery(chain, job)
+	return forgetPinnedDelivery(ctx, chain, job)
 }
 
 // mirrorSource pushes a committed bonded job's source to the miner's mirror and journals it for the duty to
@@ -519,7 +519,7 @@ func (m *miner) mirrorSource(ctx context.Context, chain Chainx, box *mailbox, jo
 		m.log.Warn().Err(err).Str("job", job.JobID).Msg("bonded job's source not mirrored: if its client withholds its repository, the jury has no inputs to clear this miner's result")
 		return
 	}
-	if err := rememberMirror(chain, job, m.cfg.SourceMirror); err != nil {
+	if err := rememberMirror(ctx, chain, job, m.cfg.SourceMirror); err != nil {
 		m.log.Warn().Err(err).Str("job", job.JobID).Msg("bonded job's source mirror not journaled: a dispute will not announce it")
 		return
 	}
@@ -542,7 +542,7 @@ func deliver(ctx context.Context, chain Chainx, box *mailbox, job Work, ref stri
 		}
 		// A bonded payout waits for its challenge window and maybe a jury: the duty sweep delivers once paid.
 		if job.Terms.IsBonded && (status == jobStatusChallengeable && paid == hash || status == jobStatusDisputed) {
-			if err := rememberDelivery(chain, box, job, ref, hash, ciphertext); err != nil {
+			if err := rememberDelivery(ctx, chain, box, job, ref, hash, ciphertext); err != nil {
 				return err
 			}
 			log.Info().Str("job", job.JobID).Msg("bonded artifacts held until their payout is final")

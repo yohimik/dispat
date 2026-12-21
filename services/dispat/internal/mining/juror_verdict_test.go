@@ -44,7 +44,7 @@ func TestAJurorWhoseRunKeepsFailingVotesNoInputsAndSaysWhy(t *testing.T) {
 	f.node.Rewind(commitMarginRewindSeconds)
 	require.NoError(t, d.serveJury(t.Context()))
 	require.Equal(t, 1, countSent(f.node, "jury.commitVote", juror))
-	votes, err := market.client.PendingVotes()
+	votes, err := market.client.PendingVotes(t.Context())
 	require.NoError(t, err)
 	require.Len(t, votes, 1)
 	require.Equal(t, sonic.NoInputs, votes[0].Digest)

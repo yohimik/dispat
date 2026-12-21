@@ -50,7 +50,7 @@ func isBondedPending(status string) bool {
 
 // sweepClient makes one pass over the journaled jobs.
 func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) {
-	records, err := market.BondedRecords()
+	records, err := market.BondedRecords(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("journaled bonded challenges not read")
 	}
@@ -69,12 +69,12 @@ func (market *marketplace) sweepClient(ctx context.Context, log zerolog.Logger) 
 			continue
 		}
 		if !isBondedPending(job.Status) {
-			if err := market.ForgetBonded(id); err != nil {
+			if err := market.ForgetBonded(ctx, id); err != nil {
 				jobLog.Warn().Err(err).Msg("challenged bonded job record not removed")
 			}
 		}
 	}
-	ids, err := market.client.OpenedJobs()
+	ids, err := market.client.OpenedJobs(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("journaled Sonic jobs not read")
 		return

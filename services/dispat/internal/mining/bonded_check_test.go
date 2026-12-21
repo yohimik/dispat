@@ -25,11 +25,11 @@ func (c *faultyBondedChain) AnnounceInputs(ctx context.Context, id, location str
 	return c.bondedChain.AnnounceInputs(ctx, id, location)
 }
 
-func (c *faultyBondedChain) RememberBonded(id string, record bondedRecord) error {
+func (c *faultyBondedChain) RememberBonded(ctx context.Context, id string, record bondedRecord) error {
 	if c.rememberErr != nil {
 		return c.rememberErr
 	}
-	return c.bondedChain.RememberBonded(id, record)
+	return c.bondedChain.RememberBonded(ctx, id, record)
 }
 
 func (c *faultyBondedChain) Challenge(ctx context.Context, id string) error {

@@ -254,16 +254,16 @@ func (market *marketplace) advanceCase(ctx context.Context, hash common.Hash, no
 	return "", nil
 }
 
-func (market *marketplace) RememberBonded(id string, record bondedRecord) error {
+func (market *marketplace) RememberBonded(ctx context.Context, id string, record bondedRecord) error {
 	data, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	return market.client.RememberBonded(common.HexToHash(id), data)
+	return market.client.RememberBonded(ctx, common.HexToHash(id), data)
 }
 
-func (market *marketplace) BondedRecords() (map[string]bondedRecord, error) {
-	jobs, err := market.client.BondedJobs()
+func (market *marketplace) BondedRecords(ctx context.Context) (map[string]bondedRecord, error) {
+	jobs, err := market.client.BondedJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -278,12 +278,12 @@ func (market *marketplace) BondedRecords() (map[string]bondedRecord, error) {
 	return records, nil
 }
 
-func (market *marketplace) ForgetBonded(id string) error {
-	return market.client.ForgetBonded(common.HexToHash(id))
+func (market *marketplace) ForgetBonded(ctx context.Context, id string) error {
+	return market.client.ForgetBonded(ctx, common.HexToHash(id))
 }
 
-func (market *marketplace) exposureEntries() ([]exposureEntry, error) {
-	data, err := market.client.ExposureLedger()
+func (market *marketplace) exposureEntries(ctx context.Context) ([]exposureEntry, error) {
+	data, err := market.client.ExposureLedger(ctx)
 	if err != nil || data == nil {
 		return nil, err
 	}
@@ -294,12 +294,12 @@ func (market *marketplace) exposureEntries() ([]exposureEntry, error) {
 	return entries, nil
 }
 
-func (market *marketplace) saveExposure(entries []exposureEntry) error {
+func (market *marketplace) saveExposure(ctx context.Context, entries []exposureEntry) error {
 	data, err := json.Marshal(entries)
 	if err != nil {
 		return err
 	}
-	return market.client.SaveExposureLedger(data)
+	return market.client.SaveExposureLedger(ctx, data)
 }
 
 func (market *marketplace) head(ctx context.Context) (uint64, error) { return market.client.Head(ctx) }
@@ -505,7 +505,7 @@ func (market *marketplace) checkAppealReserve(ctx context.Context, gross *big.In
 		return err
 	}
 	reserve := appealBond(gross)
-	records, err := market.BondedRecords()
+	records, err := market.BondedRecords(ctx)
 	if err != nil {
 		return err
 	}

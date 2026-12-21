@@ -102,7 +102,7 @@ func TestAMinerLoopLapsesASeedNobodyDrewForADay(t *testing.T) {
 	market, miner := f.minerMarket("MINER", false)
 	id := common.HexToHash("0x12")
 	disputedJob(t, f, id, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
-	require.NoError(t, market.RememberBonded(id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+	require.NoError(t, market.RememberBonded(t.Context(), id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
 	f.node.Mine(300)
 	newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.Nop()).sweep(t.Context())
 	r, err := market.client.JuryRound(t.Context(), id, 0)
@@ -139,7 +139,7 @@ func TestEveryLoopDrawsAgainAfterADrawThatLandedPastTheHorizon(t *testing.T) {
 			id := common.HexToHash("0x13")
 			market, miner := f.minerMarket("MINER", false)
 			disputedJob(t, f, id, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
-			require.NoError(t, market.RememberBonded(id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+			require.NoError(t, market.RememberBonded(t.Context(), id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
 			return id, miner, func() { newDuty(market, minerCapacity{}, &models.MinerConfig{}, zerolog.Nop()).sweep(t.Context()) }
 		}},
 		{"juror duty", func(f *bondedFake) (common.Hash, common.Address, func()) {

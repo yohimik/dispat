@@ -290,7 +290,7 @@ func (d *Desk) Juror(ctx context.Context, gross *big.Int) (JurorReport, error) {
 	if err != nil {
 		return JurorReport{}, err
 	}
-	votes, err := client.PendingVotes()
+	votes, err := client.PendingVotes(ctx)
 	if err != nil {
 		return JurorReport{}, err
 	}
@@ -484,12 +484,12 @@ func (d *Desk) Challenge(ctx context.Context, id, digest string) (string, error)
 		}
 	}
 	if d.market.rewardBudget != nil {
-		records, err := d.market.BondedRecords()
+		records, err := d.market.BondedRecords(ctx)
 		if err != nil {
 			return "", err
 		}
 		if _, isJournaled := records[r.Job.ID]; !isJournaled {
-			if err := d.market.RememberBonded(r.Job.ID, bondedRecord{Challenged: (*[32]byte)(&own)}); err != nil {
+			if err := d.market.RememberBonded(ctx, r.Job.ID, bondedRecord{Challenged: (*[32]byte)(&own)}); err != nil {
 				return "", err
 			}
 		}
@@ -650,7 +650,7 @@ func (d *Desk) Vote(ctx context.Context, id, digest string) (string, error) {
 	if err := notAfter(r, r.Round.RevealEnd); err != nil {
 		return "", err
 	}
-	votes, err := d.market.client.PendingVotes()
+	votes, err := d.market.client.PendingVotes(ctx)
 	if err != nil {
 		return "", err
 	}

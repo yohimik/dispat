@@ -46,7 +46,7 @@ func (market *marketplace) reportPendingDuties(ctx context.Context, log zerolog.
 }
 
 func (market *marketplace) pendingDuties(ctx context.Context) ([]pendingDuty, error) {
-	ids, err := market.client.OpenedJobs()
+	ids, err := market.client.OpenedJobs(ctx)
 	if err != nil {
 		return nil, err
 	}

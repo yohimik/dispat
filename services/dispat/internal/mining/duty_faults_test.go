@@ -93,7 +93,7 @@ func TestTheMinerDutyWarnsWhenItsJournalCannotBeWrittenOrRead(t *testing.T) {
 	disputedJob(t, f, disputed, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
 	f.node.AddJob(sonictest.JobOptions{ID: ended, Client: common.HexToAddress("0xc1"), Reward: (*hexutil.Big)(sonictest.Wei(2)), Status: sonictest.StatusCancelled})
 	for _, id := range []common.Hash{disputed, ended} {
-		require.NoError(t, market.RememberBonded(id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+		require.NoError(t, market.RememberBonded(t.Context(), id.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
 	}
 	journal := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "dispat", "sonic")
 	require.NoError(t, os.Chmod(journal, journalReadOnlyMode))
@@ -108,7 +108,7 @@ func TestTheMinerDutyWarnsWhenItsJournalCannotBeWrittenOrRead(t *testing.T) {
 	logs.Reset()
 	d.sweep(t.Context())
 	require.Equal(t, 1, countSent(f.node, "market.announceInputs", miner))
-	records, err := market.BondedRecords()
+	records, err := market.BondedRecords(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, map[string]bondedRecord{disputed.Hex(): {Location: "dispat-offer:e30", Announced: true}}, records)
 
@@ -133,13 +133,13 @@ func TestTheMinerDutyReportsEveryDroppedRead(t *testing.T) {
 	disputed := common.HexToHash("0x7c1")
 	disputedJob(t, f, disputed, common.HexToAddress("0xc1"), miner, common.HexToAddress("0x02"))
 	delivery := &bondedDelivery{Hash: [32]byte(common.HexToHash("0xbad"))}
-	require.NoError(t, market.RememberBonded(disputed.Hex(), bondedRecord{Location: "dispat-offer:e30", Delivery: delivery}))
+	require.NoError(t, market.RememberBonded(t.Context(), disputed.Hex(), bondedRecord{Location: "dispat-offer:e30", Delivery: delivery}))
 	silenced := common.HexToHash("0x7c2")
 	f.node.AddJob(sonictest.JobOptions{ID: silenced, Client: common.HexToAddress("0xc1"), Miners: []common.Address{common.HexToAddress("0x02")}, Reward: (*hexutil.Big)(sonictest.Wei(2)),
 		Status: sonictest.StatusSilenced, Result: common.HexToHash("0xbad"), DisclosedAgo: 60})
 	_, err := market.client.CommitResult(t.Context(), sonic.Result{JobID: silenced, Digest: common.HexToHash("0x900d"), Salt: common.HexToHash("0x5a17")})
 	require.Error(t, err, "a silenced job takes no commitment")
-	pending, err := market.client.PendingReveals()
+	pending, err := market.client.PendingReveals(t.Context())
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "the commitment was journaled before it was signed")
 	f.requireEveryDroppedReadIsReported(&logs, func() error {
@@ -152,7 +152,7 @@ func TestTheMinerDutyReportsEveryDroppedRead(t *testing.T) {
 		return nil
 	})
 	require.Equal(t, 1, countSent(f.node, "market.announceInputs", miner), "announced once, after every dropped read")
-	pending, err = market.client.PendingReveals()
+	pending, err = market.client.PendingReveals(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, pending)
 }
@@ -167,7 +167,7 @@ func TestTheClientDutyReportsEveryDroppedRead(t *testing.T) {
 	f.node.Bond(jurorAddress, sonictest.Wei(44))
 	own := common.HexToHash("0x900d")
 	opened := openGrowthJob(t, client.market, 1)
-	require.NoError(t, client.market.RememberBonded(opened.Hex(), bondedRecord{Location: "dispat-offer:e30", Challenged: (*[32]byte)(&own)}))
+	require.NoError(t, client.market.RememberBonded(t.Context(), opened.Hex(), bondedRecord{Location: "dispat-offer:e30", Challenged: (*[32]byte)(&own)}))
 	sweep := func() error {
 		client.market.sweepClient(t.Context(), zerolog.New(&logs))
 		return nil
@@ -176,7 +176,7 @@ func TestTheClientDutyReportsEveryDroppedRead(t *testing.T) {
 	f.node.Rewind(2 * 3600)
 	f.requireEveryDroppedReadIsReported(&logs, sweep)
 	require.NoError(t, sweep())
-	ids, err := client.market.client.OpenedJobs()
+	ids, err := client.market.client.OpenedJobs(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, ids, "the expired job is settled after every dropped read")
 }
@@ -188,7 +188,7 @@ func TestTheAppealReserveRefusesAJobWhenAHeldJobCannotBeRead(t *testing.T) {
 	market, miner := f.minerMarket("MINER", false)
 	held := common.HexToHash("0x7d1")
 	f.challengeableJob(held, common.HexToAddress("0xc1"), common.HexToHash("0xbad"), miner, common.HexToAddress("0x02"))
-	require.NoError(t, market.RememberBonded(held.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
+	require.NoError(t, market.RememberBonded(t.Context(), held.Hex(), bondedRecord{Location: "dispat-offer:e30"}))
 	reads := f.requireEveryDroppedCallFails("eth_call", func() error { return market.checkAppealReserve(t.Context(), sonictest.Wei(2)) })
 	require.Positive(t, reads, "the held job is read")
 }

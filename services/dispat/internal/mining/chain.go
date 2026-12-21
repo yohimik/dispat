@@ -327,7 +327,7 @@ func (market *marketplace) Accept(ctx context.Context, id string, digest [32]byt
 		// A bonded job only becomes challengeable here: its escrow stays journaled until it is final.
 		return err
 	}
-	return market.client.ForgetOpened(common.HexToHash(id))
+	return market.client.ForgetOpened(ctx, common.HexToHash(id))
 }
 
 // budget charges a client's transaction to its run budget, and a miner's to its per-job gas budget and bonds.
@@ -347,7 +347,7 @@ func (market *marketplace) budget(ctx context.Context, job sonic.Job) context.Co
 // RecoverOpened refunds the jobs an earlier first node opened and left funded. A job still running is left alone:
 // it may belong to another process with the same signer, so only its expiry releases it.
 func (market *marketplace) RecoverOpened(ctx context.Context, log zerolog.Logger) {
-	ids, err := market.client.OpenedJobs()
+	ids, err := market.client.OpenedJobs(ctx)
 	if err != nil {
 		log.Warn().Err(err).Msg("earlier Sonic jobs not recovered")
 		return
@@ -450,7 +450,7 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 	hash := common.HexToHash(id)
 	job, err := market.client.Job(ctx, id)
 	if errors.Is(err, sonic.ErrUnknownJob) {
-		return true, market.client.ForgetOpened(hash)
+		return true, market.client.ForgetOpened(ctx, hash)
 	}
 	if err != nil {
 		return false, err
@@ -480,7 +480,7 @@ func (market *marketplace) Release(ctx context.Context, id string, isCancellable
 			return false, err
 		}
 	}
-	return true, market.client.ForgetOpened(hash)
+	return true, market.client.ForgetOpened(ctx, hash)
 }
 
 // refundDeposit takes the signer's contribution back from a cancelled escrow, once: the contribution the chain
@@ -524,7 +524,7 @@ func resumeReveals(ctx context.Context, cfg *models.MinerConfig, log zerolog.Log
 	}
 	defer chain.Close()
 	market := chain.(*marketplace)
-	pending, err := market.client.PendingReveals()
+	pending, err := market.client.PendingReveals(ctx)
 	if err != nil {
 		return err
 	}
@@ -544,7 +544,7 @@ func (market *marketplace) resumeReveal(ctx context.Context, wallet string, resu
 	id := common.Hash(result.JobID).Hex()
 	job, err := market.client.Job(ctx, id)
 	if errors.Is(err, sonic.ErrUnknownJob) {
-		return market.client.ForgetReveal(result.JobID)
+		return market.client.ForgetReveal(ctx, result.JobID)
 	}
 	if err != nil {
 		return err
@@ -558,7 +558,7 @@ func (market *marketplace) resumeReveal(ctx context.Context, wallet string, resu
 		return nil
 	}
 	if job.Status != jobStatusOpen || sonic.AssignmentPhase(assignment.Phase) != sonic.PhaseCommitted {
-		return market.client.ForgetReveal(result.JobID)
+		return market.client.ForgetReveal(ctx, result.JobID)
 	}
 	wait, cancel := context.WithDeadline(ctx, time.Unix(int64(job.ExpiresAt), 0))
 	defer cancel()

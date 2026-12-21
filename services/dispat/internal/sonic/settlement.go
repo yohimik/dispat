@@ -68,8 +68,8 @@ func (c *Client) writeJobRecord(ctx context.Context, id [32]byte, suffix string,
 	})
 }
 
-func (c *Client) forgetRecord(id [32]byte, suffix string) error {
-	return c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+func (c *Client) forgetRecord(ctx context.Context, id [32]byte, suffix string) error {
+	return c.useSignerJournal(ctx, func(journal signerJournal) error {
 		path := journal.recordPath(id, suffix)
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -79,9 +79,9 @@ func (c *Client) forgetRecord(id [32]byte, suffix string) error {
 }
 
 // records lists the job IDs this signer journaled with the given suffix.
-func (c *Client) records(suffix string) ([][32]byte, error) {
+func (c *Client) records(ctx context.Context, suffix string) ([][32]byte, error) {
 	var ids [][32]byte
-	err := c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+	err := c.useSignerJournal(ctx, func(journal signerJournal) error {
 		var err error
 		ids, err = journal.records(suffix)
 		return err
@@ -90,8 +90,8 @@ func (c *Client) records(suffix string) ([][32]byte, error) {
 }
 
 // readJobRecords hands read every record with the suffix, listed and read under one hold of the journal lock.
-func (c *Client) readJobRecords(suffix string, read func(id [32]byte, path string) error) error {
-	return c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+func (c *Client) readJobRecords(ctx context.Context, suffix string, read func(id [32]byte, path string) error) error {
+	return c.useSignerJournal(ctx, func(journal signerJournal) error {
 		ids, err := journal.records(suffix)
 		if err != nil {
 			return err
@@ -106,9 +106,9 @@ func (c *Client) readJobRecords(suffix string, read func(id [32]byte, path strin
 }
 
 // PendingReveals returns the commitments this signer made and has not yet disclosed.
-func (c *Client) PendingReveals() ([]Result, error) {
+func (c *Client) PendingReveals(ctx context.Context) ([]Result, error) {
 	results := []Result{}
-	err := c.readJobRecords(revealRecordSuffix, func(id [32]byte, path string) error {
+	err := c.readJobRecords(ctx, revealRecordSuffix, func(id [32]byte, path string) error {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -126,12 +126,18 @@ func (c *Client) PendingReveals() ([]Result, error) {
 	return results, nil
 }
 
-func (c *Client) ForgetReveal(id [32]byte) error { return c.forgetRecord(id, revealRecordSuffix) }
+func (c *Client) ForgetReveal(ctx context.Context, id [32]byte) error {
+	return c.forgetRecord(ctx, id, revealRecordSuffix)
+}
 
 // OpenedJobs returns the jobs this signer opened whose escrow it has not yet settled or recovered.
-func (c *Client) OpenedJobs() ([][32]byte, error) { return c.records(openedRecordSuffix) }
+func (c *Client) OpenedJobs(ctx context.Context) ([][32]byte, error) {
+	return c.records(ctx, openedRecordSuffix)
+}
 
-func (c *Client) ForgetOpened(id [32]byte) error { return c.forgetRecord(id, openedRecordSuffix) }
+func (c *Client) ForgetOpened(ctx context.Context, id [32]byte) error {
+	return c.forgetRecord(ctx, id, openedRecordSuffix)
+}
 
 func (c *Client) IsDisclosable(ctx context.Context, id [32]byte) (bool, error) {
 	return readContract(ctx, c, c.market, c.jobs.PackIsDisclosable(id), c.jobs.UnpackIsDisclosable)
@@ -202,17 +208,17 @@ func (c *Client) WithdrawFunding(ctx context.Context, id [32]byte) (string, erro
 
 // RememberBonded journals a bonded job this signer holds stake in, with the caller's record of it (where its
 // inputs are, what it delivers once paid), so a restarted node still finishes it.
-func (c *Client) RememberBonded(id [32]byte, record json.RawMessage) error {
+func (c *Client) RememberBonded(ctx context.Context, id [32]byte, record json.RawMessage) error {
 	if !json.Valid(record) {
 		return errors.New(invalidBondedRecord)
 	}
-	return c.writeJobRecord(context.Background(), id, bondedRecordSuffix, record)
+	return c.writeJobRecord(ctx, id, bondedRecordSuffix, record)
 }
 
 // BondedJobs returns the journaled bonded jobs and their records.
-func (c *Client) BondedJobs() (map[[32]byte]json.RawMessage, error) {
+func (c *Client) BondedJobs(ctx context.Context) (map[[32]byte]json.RawMessage, error) {
 	jobs := map[[32]byte]json.RawMessage{}
-	err := c.readJobRecords(bondedRecordSuffix, func(id [32]byte, path string) error {
+	err := c.readJobRecords(ctx, bondedRecordSuffix, func(id [32]byte, path string) error {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -229,4 +235,6 @@ func (c *Client) BondedJobs() (map[[32]byte]json.RawMessage, error) {
 	return jobs, nil
 }
 
-func (c *Client) ForgetBonded(id [32]byte) error { return c.forgetRecord(id, bondedRecordSuffix) }
+func (c *Client) ForgetBonded(ctx context.Context, id [32]byte) error {
+	return c.forgetRecord(ctx, id, bondedRecordSuffix)
+}

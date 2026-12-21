@@ -162,7 +162,7 @@ func TestARestartedFirstNodeRecoversOnlyTheEscrowsThatEnded(t *testing.T) {
 	lost, _, err := c.project.client.OpenJob(sonic.WithBudget(ctx, pinnedRunID, c.project.rewardBudget), spec)
 	require.ErrorIs(t, err, sonic.ErrRejectedEstimate, "journaled, then never mined")
 	c.f.node.Fail("")
-	opened, err := c.project.client.OpenedJobs()
+	opened, err := c.project.client.OpenedJobs(t.Context())
 	require.NoError(t, err)
 	require.Len(t, opened, 3)
 
@@ -177,7 +177,7 @@ func TestARestartedFirstNodeRecoversOnlyTheEscrowsThatEnded(t *testing.T) {
 	require.Contains(t, logs.String(), `"job":"`+elapsed.Hex()+`","message":"recovered the escrow of an earlier Sonic job"`)
 	require.Equal(t, "expired", c.status(elapsed))
 	require.Equal(t, "expired", c.status(running), "an elapsed job with a silent miner is expired too")
-	opened, err = c.project.client.OpenedJobs()
+	opened, err = c.project.client.OpenedJobs(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, opened, "the lost job %s is forgotten with the ended ones", lost)
 	credit := c.f.node.Stake(c.f.node.Job(elapsed).Client).EscrowCredits.ToInt()

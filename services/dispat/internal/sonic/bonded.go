@@ -563,9 +563,9 @@ func readVote(path string) (voteRecord, error) {
 }
 
 // PendingVotes lists the votes this signer journaled and has not forgotten.
-func (c *Client) PendingVotes() ([]PendingVote, error) {
+func (c *Client) PendingVotes(ctx context.Context) ([]PendingVote, error) {
 	votes := []PendingVote{}
-	err := c.readJobRecords(voteRecordSuffix, func(id [32]byte, path string) error {
+	err := c.readJobRecords(ctx, voteRecordSuffix, func(id [32]byte, path string) error {
 		record, err := readVote(path)
 		if err != nil {
 			return err
@@ -579,7 +579,9 @@ func (c *Client) PendingVotes() ([]PendingVote, error) {
 	return votes, nil
 }
 
-func (c *Client) ForgetVote(id [32]byte) error { return c.forgetRecord(id, voteRecordSuffix) }
+func (c *Client) ForgetVote(ctx context.Context, id [32]byte) error {
+	return c.forgetRecord(ctx, id, voteRecordSuffix)
+}
 
 // DutyState is what a juror's duty loop keeps across restarts: the next block it reads seeds from and the cases
 // it found and has not finished. A case found before a restart is served after it, even with no vote journaled.
@@ -589,9 +591,9 @@ type DutyState struct {
 }
 
 // DutyState reads the juror's duty state; an earlier build kept the block alone.
-func (c *Client) DutyState() (DutyState, error) {
+func (c *Client) DutyState(ctx context.Context) (DutyState, error) {
 	var state DutyState
-	err := c.useMarketplaceJournal(dutyJournalSuffix, func(path string) error {
+	err := c.useMarketplaceJournal(ctx, dutyJournalSuffix, func(path string) error {
 		var err error
 		state, err = readDutyState(path)
 		return err
@@ -617,14 +619,14 @@ func readDutyState(path string) (DutyState, error) {
 	return state, nil
 }
 
-func (c *Client) SaveDutyState(state DutyState) error {
-	return c.useMarketplaceJournal(dutyJournalSuffix, func(path string) error { return writeRecord(path, state) })
+func (c *Client) SaveDutyState(ctx context.Context, state DutyState) error {
+	return c.useMarketplaceJournal(ctx, dutyJournalSuffix, func(path string) error { return writeRecord(path, state) })
 }
 
 // ExposureLedger reads the miner's journal of bonded jobs per client, as the caller wrote it; nil when none exists.
-func (c *Client) ExposureLedger() (json.RawMessage, error) {
+func (c *Client) ExposureLedger(ctx context.Context) (json.RawMessage, error) {
 	var ledger json.RawMessage
-	err := c.useMarketplaceJournal(exposureJournalSuffix, func(path string) error {
+	err := c.useMarketplaceJournal(ctx, exposureJournalSuffix, func(path string) error {
 		data, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -639,17 +641,17 @@ func (c *Client) ExposureLedger() (json.RawMessage, error) {
 }
 
 // SaveExposureLedger replaces the miner's journal of bonded jobs per client.
-func (c *Client) SaveExposureLedger(record json.RawMessage) error {
+func (c *Client) SaveExposureLedger(ctx context.Context, record json.RawMessage) error {
 	if !json.Valid(record) {
 		return errors.New(invalidExposureRecord)
 	}
-	return c.useMarketplaceJournal(exposureJournalSuffix, func(path string) error { return writeRecord(path, record) })
+	return c.useMarketplaceJournal(ctx, exposureJournalSuffix, func(path string) error { return writeRecord(path, record) })
 }
 
 // useMarketplaceJournal hands use the path of a journal the signer keeps for this client's marketplace, under the
 // signer's journal lock.
-func (c *Client) useMarketplaceJournal(suffix string, use func(path string) error) error {
-	return c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+func (c *Client) useMarketplaceJournal(ctx context.Context, suffix string, use func(path string) error) error {
+	return c.useSignerJournal(ctx, func(journal signerJournal) error {
 		return use(journal.marketplacePath(c.market, suffix))
 	})
 }

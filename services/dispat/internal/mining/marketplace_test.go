@@ -375,19 +375,19 @@ func TestRestartedMinerResumesOnlyLiveJournaledReveals(t *testing.T) {
 	// The salt reaches the journal before the commit transaction is signed.
 	_, err := f.miner.client.CommitResult(ctx, result)
 	require.Error(t, err)
-	pending, err := f.miner.client.PendingReveals()
+	pending, err := f.miner.client.PendingReveals(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, []sonic.Result{result}, pending)
 	state := f.view
 	state.assignment.Phase = uint8(sonic.PhaseCommitted)
 	f.node.view.Store(state)
 	require.Error(t, f.miner.resumeReveal(ctx, f.wallet, result), "this loopback RPC accepts no transaction")
-	pending, err = f.miner.client.PendingReveals()
+	pending, err = f.miner.client.PendingReveals(t.Context())
 	require.NoError(t, err)
 	require.Len(t, pending, 1, "an undisclosed commitment stays journaled")
 	f.node.view.Store(f.view)
 	require.NoError(t, f.miner.resumeReveal(ctx, f.wallet, result))
-	pending, err = f.miner.client.PendingReveals()
+	pending, err = f.miner.client.PendingReveals(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, pending, "a commitment that never reached the chain is forgotten")
 }

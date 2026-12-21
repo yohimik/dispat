@@ -37,7 +37,7 @@ const (
 
 var errMissingInputs = errors.New(missingInputsError)
 
-func rememberBonded(chain Chainx, job Work) error {
+func rememberBonded(ctx context.Context, chain Chainx, job Work) error {
 	bonded, ok := chain.(bondedChainx)
 	if !ok {
 		return errors.New(unbondedChainError)
@@ -46,12 +46,12 @@ func rememberBonded(chain Chainx, job Work) error {
 	if err != nil {
 		return err
 	}
-	return bonded.RememberBonded(job.JobID, bondedRecord{Location: location})
+	return bonded.RememberBonded(ctx, job.JobID, bondedRecord{Location: location})
 }
 
 // rememberDelivery keeps a bonded outcome until its digest is paid: the duty sweep delivers it after finalize or a
 // jury's verdict, never before, so a client cannot keep work it then gets refunded for.
-func rememberDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte) error {
+func rememberDelivery(ctx context.Context, chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte) error {
 	bonded, ok := chain.(bondedChainx)
 	if !ok {
 		return errors.New(unbondedChainError)
@@ -60,50 +60,50 @@ func rememberDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32
 	if err != nil {
 		return err
 	}
-	return updateBonded(bonded, job.JobID, func(record *bondedRecord) {
+	return updateBonded(ctx, bonded, job.JobID, func(record *bondedRecord) {
 		record.Location = location
 		record.Delivery = &bondedDelivery{Project: box.source, ArtifactsRepository: box.artifacts, Ref: ref, Hash: hash, Ciphertext: ciphertext}
 	})
 }
 
 // rememberMirror journals the source mirror that holds a bonded job's source commit, for the duty to announce.
-func rememberMirror(chain Chainx, job Work, mirror string) error {
+func rememberMirror(ctx context.Context, chain Chainx, job Work, mirror string) error {
 	bonded, ok := chain.(bondedChainx)
 	if !ok {
 		return errors.New(unbondedChainError)
 	}
-	return updateBonded(bonded, job.JobID, func(record *bondedRecord) { record.Mirror = mirror })
+	return updateBonded(ctx, bonded, job.JobID, func(record *bondedRecord) { record.Mirror = mirror })
 }
 
 // updateBonded changes one field of a journaled bonded record and keeps the others.
-func updateBonded(bonded bondedChainx, id string, update func(*bondedRecord)) error {
-	records, err := bonded.BondedRecords()
+func updateBonded(ctx context.Context, bonded bondedChainx, id string, update func(*bondedRecord)) error {
+	records, err := bonded.BondedRecords(ctx)
 	if err != nil {
 		return err
 	}
 	record := records[id]
 	update(&record)
-	return bonded.RememberBonded(id, record)
+	return bonded.RememberBonded(ctx, id, record)
 }
 
 // rememberPinnedDelivery journals a pinned outcome before its commitment: a miner restarted before the payout
 // reveals the journaled commitment and its duty sweep delivers this outcome once the contract paid its digest.
-func rememberPinnedDelivery(chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte) error {
+func rememberPinnedDelivery(ctx context.Context, chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte) error {
 	journal, ok := chain.(bondedChainx)
 	if !ok {
 		return errors.New(unbondedChainError)
 	}
 	delivery := &bondedDelivery{Project: box.source, ArtifactsRepository: box.artifacts, Ref: ref, Hash: hash, Ciphertext: ciphertext}
-	return journal.RememberBonded(job.JobID, bondedRecord{Delivery: delivery})
+	return journal.RememberBonded(ctx, job.JobID, bondedRecord{Delivery: delivery})
 }
 
 // forgetPinnedDelivery drops the journaled outcome of a pinned job this process delivered itself.
-func forgetPinnedDelivery(chain Chainx, job Work) error {
+func forgetPinnedDelivery(ctx context.Context, chain Chainx, job Work) error {
 	journal, ok := chain.(bondedChainx)
 	if !ok {
 		return errors.New(unbondedChainError)
 	}
-	return journal.ForgetBonded(job.JobID)
+	return journal.ForgetBonded(ctx, job.JobID)
 }
 
 // sampleReexecution re-executes a bonded job for the first node with the default miner limits.
@@ -231,7 +231,7 @@ func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacit
 // sweep finalizes, escalates, expires and resolves the journaled bonded jobs: none of these steps may depend
 // on a counterparty.
 func (d *duty) sweep(ctx context.Context) {
-	records, err := d.market.BondedRecords()
+	records, err := d.market.BondedRecords(ctx)
 	if err != nil {
 		d.log.Warn().Err(err).Msg("journaled bonded jobs not read")
 		return
@@ -250,7 +250,7 @@ func (d *duty) sweep(ctx context.Context) {
 			if err == nil {
 				log.Info().Str("status", job.Status).Bool("bonded", job.Bonded).Msg("journaled job final, its record removed")
 			}
-			if err := d.market.ForgetBonded(id); err != nil {
+			if err := d.market.ForgetBonded(ctx, id); err != nil {
 				log.Warn().Err(err).Msg("bonded job record not removed")
 			}
 			delete(d.appealed, common.HexToHash(id))
@@ -282,7 +282,7 @@ func (d *duty) announce(ctx context.Context, id string, record bondedRecord, log
 	}
 	log.Info().Bool("sourceMirror", record.Mirror != "").Msg("announced a disputed bonded job's inputs to its jury")
 	record.Announced = true
-	if err := d.market.RememberBonded(id, record); err != nil {
+	if err := d.market.RememberBonded(ctx, id, record); err != nil {
 		log.Warn().Err(err).Msg("announcement of a bonded job's inputs not journaled")
 	}
 }
@@ -304,7 +304,7 @@ func (d *duty) announceInputs(ctx context.Context, id string, record bondedRecor
 // digest inside the window, so a wrong discloser is not paid from its lock.
 func (d *duty) challengeSilenced(ctx context.Context) {
 	client := d.market.client
-	pending, err := client.PendingReveals()
+	pending, err := client.PendingReveals(ctx)
 	if err != nil {
 		d.log.Warn().Err(err).Msg("journaled Sonic reveals not read")
 		return
@@ -332,7 +332,7 @@ func (d *duty) challengeSilenced(ctx context.Context) {
 			}
 			log.Warn().Msg("challenged the disclosers' digest of a job this miner left silent")
 		}
-		if err := client.ForgetReveal(result.JobID); err != nil {
+		if err := client.ForgetReveal(ctx, result.JobID); err != nil {
 			log.Warn().Err(err).Msg("journaled reveal not removed")
 		}
 	}
@@ -402,7 +402,7 @@ func (d *duty) serveJury(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	state, err := client.DutyState()
+	state, err := client.DutyState(ctx)
 	if err != nil {
 		return err
 	}
@@ -431,10 +431,10 @@ func (d *duty) serveJury(ctx context.Context) error {
 	}
 	// The cases are journaled before they are served, so a restart between finding a case and claiming or
 	// voting in it still serves it.
-	if err := d.saveDuty(client, state.Next); err != nil {
+	if err := d.saveDuty(ctx, client, state.Next); err != nil {
 		return err
 	}
-	votes, err := client.PendingVotes()
+	votes, err := client.PendingVotes(ctx)
 	if err != nil {
 		return err
 	}
@@ -455,21 +455,21 @@ func (d *duty) serveJury(ctx context.Context) error {
 			delete(d.cases, id)
 			delete(d.revealed, id)
 			delete(d.claimed, id)
-			if err := client.ForgetVote(id); err != nil {
+			if err := client.ForgetVote(ctx, id); err != nil {
 				return err
 			}
 		}
 	}
-	return d.saveDuty(client, state.Next)
+	return d.saveDuty(ctx, client, state.Next)
 }
 
-func (d *duty) saveDuty(client *sonic.Client, next uint64) error {
+func (d *duty) saveDuty(ctx context.Context, client *sonic.Client, next uint64) error {
 	state := sonic.DutyState{Next: next}
 	for id := range d.cases {
 		state.Cases = append(state.Cases, id)
 	}
 	slices.SortFunc(state.Cases, func(a, b [32]byte) int { return bytes.Compare(a[:], b[:]) })
-	return client.SaveDutyState(state)
+	return client.SaveDutyState(ctx, state)
 }
 
 // judge serves one case: it claims the signer's winning tickets while claims are open, re-executes and commits

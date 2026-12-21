@@ -102,7 +102,7 @@ func (c *Client) Reveal(ctx context.Context, result Result) (string, error) {
 	if err != nil {
 		return hash, err
 	}
-	return hash, c.ForgetReveal(result.JobID)
+	return hash, c.ForgetReveal(ctx, result.JobID)
 }
 
 func (c *Client) Accept(ctx context.Context, id, digest [32]byte) (string, error) {

@@ -95,10 +95,10 @@ type exposureEntry struct {
 
 // exposureJournalx is the chain side of the exposure ledger: the signer's journal and the chain's clock.
 type exposureJournalx interface {
-	exposureEntries() ([]exposureEntry, error)
-	saveExposure([]exposureEntry) error
+	exposureEntries(context.Context) ([]exposureEntry, error)
+	saveExposure(context.Context, []exposureEntry) error
 	// BondedRecords are the bonded jobs the miner still holds stake in: they count whatever their age.
-	BondedRecords() (map[string]bondedRecord, error)
+	BondedRecords(context.Context) (map[string]bondedRecord, error)
 	head(context.Context) (uint64, error)
 	blockTime(context.Context, uint64) (uint64, error)
 }
@@ -162,11 +162,11 @@ func (l *exposureLedger) admit(ctx context.Context, chain Chainx, id string, job
 // current reads the journaled entries that still count, a job still held or committed within the window, and
 // writes the journal back without the others, so it never grows past the jobs of one window.
 func (l *exposureLedger) current(ctx context.Context, journal exposureJournalx) ([]exposureEntry, error) {
-	entries, err := journal.exposureEntries()
+	entries, err := journal.exposureEntries(ctx)
 	if err != nil {
 		return nil, err
 	}
-	held, err := journal.BondedRecords()
+	held, err := journal.BondedRecords(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -189,7 +189,7 @@ func (l *exposureLedger) current(ctx context.Context, journal exposureJournalx) 
 	if len(kept) == len(entries) {
 		return kept, nil
 	}
-	if err := journal.saveExposure(kept); err != nil {
+	if err := journal.saveExposure(ctx, kept); err != nil {
 		return nil, err
 	}
 	l.log.Debug().Int("pruned", len(entries)-len(kept)).Msg("bonded exposure older than 40 days pruned")
@@ -212,12 +212,12 @@ func (l *exposureLedger) commit(ctx context.Context, chain Chainx, id string) er
 	if !ok {
 		return errors.New(unknownExposureError)
 	}
-	entries, err := journal.exposureEntries()
+	entries, err := journal.exposureEntries(ctx)
 	if err != nil {
 		return err
 	}
 	entry.Block = head
-	if err := journal.saveExposure(append(entries, entry)); err != nil {
+	if err := journal.saveExposure(ctx, append(entries, entry)); err != nil {
 		return err
 	}
 	delete(l.pending, id)

@@ -245,7 +245,7 @@ func TestAChallengeByHandIsJournaledForTheClientDutyToAppeal(t *testing.T) {
 	require.ErrorContains(t, err, "must be 32 bytes of hex")
 	_, err = client.Challenge(t.Context(), id.Hex(), "")
 	require.NoError(t, err)
-	records, err := client.market.BondedRecords()
+	records, err := client.market.BondedRecords(t.Context())
 	require.NoError(t, err)
 	require.NotNil(t, records[id.Hex()].Challenged, "the duty appeals an upheld ruling on it")
 	require.Equal(t, [32]byte{}, *records[id.Hex()].Challenged)

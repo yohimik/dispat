@@ -151,10 +151,10 @@ type bondedChainx interface {
 	// job, finalize an unchallenged one, or draw, rule, close and resolve its jury. It reports the step taken.
 	Advance(context.Context, string) (string, error)
 	// RememberBonded journals a bonded job this node holds stake in until the job is final.
-	RememberBonded(string, bondedRecord) error
+	RememberBonded(context.Context, string, bondedRecord) error
 	// BondedRecords reads them back.
-	BondedRecords() (map[string]bondedRecord, error)
-	ForgetBonded(string) error
+	BondedRecords(context.Context) (map[string]bondedRecord, error)
+	ForgetBonded(context.Context, string) error
 }
 
 // offerLocation encodes the offer as the marketplace's recipe hashes it: without its job ID.

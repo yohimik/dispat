@@ -544,7 +544,7 @@ func (r *round) check(ctx context.Context, hash [32]byte) error {
 	// against it, also after a restart.
 	location, err := offerLocation(r.job)
 	if err == nil {
-		err = r.chain.(bondedChainx).RememberBonded(r.job.JobID, bondedRecord{Location: location, Challenged: &digest})
+		err = r.chain.(bondedChainx).RememberBonded(ctx, r.job.JobID, bondedRecord{Location: location, Challenged: &digest})
 	}
 	if err != nil {
 		r.log.Error().Err(err).Msg("bonded challenge not journaled, payout left unchallenged")

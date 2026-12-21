@@ -31,19 +31,23 @@ func bindMinerJournal(context.Context, *models.MinerConfig, zerolog.Logger) erro
 
 func bindJournal(context.Context, models.SonicConfig, zerolog.Logger) error { return nil }
 
-func rememberBonded(Chainx, Work) error { return errors.New(unsupportedSonicError) }
+func rememberBonded(context.Context, Chainx, Work) error { return errors.New(unsupportedSonicError) }
 
-func rememberMirror(Chainx, Work, string) error { return errors.New(unsupportedSonicError) }
-
-func rememberDelivery(Chainx, *mailbox, Work, string, [32]byte, []byte) error {
+func rememberMirror(context.Context, Chainx, Work, string) error {
 	return errors.New(unsupportedSonicError)
 }
 
-func rememberPinnedDelivery(Chainx, *mailbox, Work, string, [32]byte, []byte) error {
+func rememberDelivery(context.Context, Chainx, *mailbox, Work, string, [32]byte, []byte) error {
 	return errors.New(unsupportedSonicError)
 }
 
-func forgetPinnedDelivery(Chainx, Work) error { return errors.New(unsupportedSonicError) }
+func rememberPinnedDelivery(context.Context, Chainx, *mailbox, Work, string, [32]byte, []byte) error {
+	return errors.New(unsupportedSonicError)
+}
+
+func forgetPinnedDelivery(context.Context, Chainx, Work) error {
+	return errors.New(unsupportedSonicError)
+}
 
 func serveDuty(context.Context, *models.MinerConfig, minerCapacity, zerolog.Logger) error { return nil }
 

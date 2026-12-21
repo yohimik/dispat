@@ -3,14 +3,17 @@
 package sonic
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
 const journalRaceRoundCount = 500
@@ -56,26 +59,26 @@ func TestLiveClientsOfTwoMarketplacesNeverShareTheJournal(t *testing.T) {
 	sender, dir := newJournalSigner(t)
 	first, second := journalClient(t, dir, firstJournalMarketplace), journalClient(t, dir, secondJournalMarketplace)
 	firstJob, secondJob := common.HexToHash("0xa1"), common.HexToHash("0xb2")
-	_, err := first.BondedJobs()
+	_, err := first.BondedJobs(t.Context())
 	require.NoError(t, err)
-	_, err = second.BondedJobs()
+	_, err = second.BondedJobs(t.Context())
 	require.NoError(t, err, "an idle journal moves")
 	require.Equal(t, `"`+secondJournalMarketplace.Hex()+`"`, readJournalMarker(t, dir, sender), "the move is written")
-	require.NoError(t, second.RememberBonded(secondJob, []byte(`{"of":"b"}`)))
+	require.NoError(t, second.RememberBonded(t.Context(), secondJob, []byte(`{"of":"b"}`)))
 
-	err = first.RememberBonded(firstJob, []byte(`{"of":"a"}`))
+	err = first.RememberBonded(t.Context(), firstJob, []byte(`{"of":"a"}`))
 	require.ErrorContains(t, err, "holds 1 job records (146-"+sender.Hex()+"-"+secondJob.Hex()+".bonded)")
 	require.ErrorContains(t, err, "of marketplace "+secondJournalMarketplace.Hex())
 	require.Empty(t, journalFilesNaming(t, dir, firstJob.Hex()), "no record of the refused marketplace is on disk")
-	_, err = first.PendingReveals()
+	_, err = first.PendingReveals(t.Context())
 	require.Error(t, err)
 
-	require.NoError(t, second.ForgetBonded(secondJob))
-	require.NoError(t, first.RememberBonded(firstJob, []byte(`{"of":"a"}`)), "an emptied journal moves back")
-	err = second.RememberBonded(secondJob, []byte(`{"of":"b"}`))
+	require.NoError(t, second.ForgetBonded(t.Context(), secondJob))
+	require.NoError(t, first.RememberBonded(t.Context(), firstJob, []byte(`{"of":"a"}`)), "an emptied journal moves back")
+	err = second.RememberBonded(t.Context(), secondJob, []byte(`{"of":"b"}`))
 	require.ErrorContains(t, err, "holds 1 job records (146-"+sender.Hex()+"-"+firstJob.Hex()+".bonded)")
 	require.Empty(t, journalFilesNaming(t, dir, secondJob.Hex()))
-	jobs, err := first.BondedJobs()
+	jobs, err := first.BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
 }
@@ -95,7 +98,7 @@ func TestSimultaneousFirstRecordsOfTwoMarketplacesBindOneOfThem(t *testing.T) {
 			client := journalClient(t, dir, marketplace)
 			group.Go(func() {
 				<-start
-				err := client.RememberBonded(id, []byte(`{}`))
+				err := client.RememberBonded(t.Context(), id, []byte(`{}`))
 				mutex.Lock()
 				errs[marketplace] = err
 				mutex.Unlock()
@@ -120,24 +123,24 @@ func TestStrayTemporaryRecordDoesNotHoldTheJournal(t *testing.T) {
 	sender, dir := newJournalSigner(t)
 	job := common.HexToHash("0x1234")
 	holder := journalClient(t, dir, firstJournalMarketplace)
-	require.NoError(t, holder.RememberBonded(job, []byte(`{}`)))
-	require.NoError(t, holder.ForgetBonded(job))
+	require.NoError(t, holder.RememberBonded(t.Context(), job, []byte(`{}`)))
+	require.NoError(t, holder.ForgetBonded(t.Context(), job))
 	stray := filepath.Join(dir, "146-"+sender.Hex()+"-"+job.Hex()+bondedRecordSuffix+".tmp-123456")
 	require.NoError(t, os.WriteFile(stray, []byte(`{`), 0o600))
-	jobs, err := journalClient(t, dir, firstJournalMarketplace).BondedJobs()
+	jobs, err := journalClient(t, dir, firstJournalMarketplace).BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, jobs)
-	_, err = journalClient(t, dir, secondJournalMarketplace).BondedJobs()
+	_, err = journalClient(t, dir, secondJournalMarketplace).BondedJobs(t.Context())
 	require.NoError(t, err, "a stray temporary file holds nothing")
 }
 
 // Only regular files are records: a folder with a record's name holds nothing.
 func TestFolderNamedLikeARecordDoesNotHoldTheJournal(t *testing.T) {
 	sender, dir := newJournalSigner(t)
-	_, err := journalClient(t, dir, firstJournalMarketplace).BondedJobs()
+	_, err := journalClient(t, dir, firstJournalMarketplace).BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.NoError(t, os.Mkdir(filepath.Join(dir, "146-"+sender.Hex()+"-"+common.HexToHash("0x12").Hex()+bondedRecordSuffix), 0o700))
-	_, err = journalClient(t, dir, secondJournalMarketplace).BondedJobs()
+	_, err = journalClient(t, dir, secondJournalMarketplace).BondedJobs(t.Context())
 	require.NoError(t, err)
 }
 
@@ -148,10 +151,10 @@ func TestRefusalNamesTheRecordsThatHoldTheJournal(t *testing.T) {
 	var names []string
 	for _, raw := range []string{"0x11", "0x12", "0x13", "0x14", "0x15"} {
 		id := common.HexToHash(raw)
-		require.NoError(t, holder.RememberBonded(id, []byte(`{}`)))
+		require.NoError(t, holder.RememberBonded(t.Context(), id, []byte(`{}`)))
 		names = append(names, "146-"+sender.Hex()+"-"+id.Hex()+bondedRecordSuffix)
 	}
-	_, err := journalClient(t, dir, secondJournalMarketplace).BondedJobs()
+	_, err := journalClient(t, dir, secondJournalMarketplace).BondedJobs(t.Context())
 	require.ErrorContains(t, err, "the Sonic journal "+dir+" holds 5 job records ("+strings.Join(names[:3], ", ")+" and 2 more) and 0 unfinished jury cases")
 	require.NotContains(t, err.Error(), "\n")
 }
@@ -162,10 +165,10 @@ func TestTransientJournalErrorFailsThatUseOnly(t *testing.T) {
 	marker := filepath.Join(dir, "146-"+sender.Hex()+marketplaceBindingSuffix)
 	require.NoError(t, os.WriteFile(marker, []byte(`"`+firstJournalMarketplace.Hex()+`"`), 0o000))
 	client := journalClient(t, dir, firstJournalMarketplace)
-	_, err := client.BondedJobs()
+	_, err := client.BondedJobs(t.Context())
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.NoError(t, os.Chmod(marker, 0o600))
-	_, err = client.BondedJobs()
+	_, err = client.BondedJobs(t.Context())
 	require.NoError(t, err)
 }
 
@@ -178,10 +181,10 @@ func TestFailedAdoptionIsTriedAgain(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	client := journalClient(t, dir, firstJournalMarketplace)
-	_, err := client.DutyState()
+	_, err := client.DutyState(t.Context())
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.NoError(t, os.Chmod(dir, 0o700))
-	state, err := client.DutyState()
+	state, err := client.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{Next: 77}, state)
 }
@@ -191,15 +194,15 @@ func TestFailedAdoptionIsTriedAgain(t *testing.T) {
 func TestBoundJournalIsListedInAReadOnlyFolder(t *testing.T) {
 	sender, dir := newJournalSigner(t)
 	job := common.HexToHash("0x1234")
-	require.NoError(t, journalClient(t, dir, firstJournalMarketplace).RememberBonded(job, []byte(`{}`)))
+	require.NoError(t, journalClient(t, dir, firstJournalMarketplace).RememberBonded(t.Context(), job, []byte(`{}`)))
 	require.NoError(t, os.Remove(filepath.Join(dir, "146-"+sender.Hex()+signerJournalLockSuffix)))
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	client := journalClient(t, dir, firstJournalMarketplace)
-	jobs, err := client.BondedJobs()
+	jobs, err := client.BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	require.ErrorIs(t, client.RememberBonded(common.HexToHash("0x99"), []byte(`{}`)), os.ErrPermission)
+	require.ErrorIs(t, client.RememberBonded(t.Context(), common.HexToHash("0x99"), []byte(`{}`)), os.ErrPermission)
 }
 
 // A named duty state is never replaced by the unnamed one an earlier build left.
@@ -209,7 +212,7 @@ func TestAdoptionKeepsAnExistingNamedJournal(t *testing.T) {
 	require.NoError(t, os.WriteFile(prefix+marketplaceBindingSuffix, []byte(`"`+firstJournalMarketplace.Hex()+`"`), 0o600))
 	require.NoError(t, os.WriteFile(prefix+"."+firstJournalMarketplace.Hex()+dutyJournalSuffix, []byte(`{"Next":500}`), 0o600))
 	require.NoError(t, os.WriteFile(prefix+dutyJournalSuffix, []byte(`{"Next":77}`), 0o600))
-	state, err := journalClient(t, dir, firstJournalMarketplace).DutyState()
+	state, err := journalClient(t, dir, firstJournalMarketplace).DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{Next: 500}, state)
 }
@@ -227,13 +230,13 @@ func TestSimultaneousStartsOnAnEarlierJournalAllSucceed(t *testing.T) {
 		var group sync.WaitGroup
 		errs := make([]error, 2)
 		start := make(chan struct{})
-		group.Go(func() { <-start; _, errs[0] = reveals.PendingReveals() })
-		group.Go(func() { <-start; _, errs[1] = duty.DutyState() })
+		group.Go(func() { <-start; _, errs[0] = reveals.PendingReveals(t.Context()) })
+		group.Go(func() { <-start; _, errs[1] = duty.DutyState(t.Context()) })
 		close(start)
 		group.Wait()
 		require.NoError(t, errs[0])
 		require.NoError(t, errs[1])
-		state, err := duty.DutyState()
+		state, err := duty.DutyState(t.Context())
 		require.NoError(t, err)
 		require.Equal(t, DutyState{Next: 77}, state)
 		require.NoFileExists(t, prefix+dutyJournalSuffix)
@@ -262,4 +265,56 @@ func TestAdoptionRacingAProcessWithoutTheLockSucceeds(t *testing.T) {
 		require.NoError(t, errs[1])
 		require.FileExists(t, prefix+"."+firstJournalMarketplace.Hex()+dutyJournalSuffix)
 	}
+}
+
+const (
+	journalLockTestBound    = 200 * time.Millisecond
+	journalLockTestDeadline = 5 * time.Second
+	journalLockTestInterval = 50 * time.Millisecond
+)
+
+// holdSignerJournalLock takes the signer's journal lock as another process would and keeps it for the test.
+func holdSignerJournalLock(t *testing.T, dir string, sender common.Address) string {
+	t.Helper()
+	path := filepath.Join(dir, "146-"+sender.Hex()+signerJournalLockSuffix)
+	holder, err := fsx.OpenLockFile(path, 0o600)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = holder.Close() })
+	require.NoError(t, fsx.LockExclusive(t.Context(), holder))
+	return path
+}
+
+// rememberWithin runs a journal write and fails the test when it does not end within the deadline.
+func rememberWithin(t *testing.T, ctx context.Context, client *Client) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- client.RememberBonded(ctx, common.HexToHash("0x1234"), []byte(`{}`)) }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(journalLockTestDeadline):
+		t.Fatal("the journal write still waits for the lock")
+		return nil
+	}
+}
+
+// A holder that never lets go ends the wait at the bound, with the lock file named.
+func TestJournalLockWaitEndsAtItsBound(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	previous := signerJournalLockWait
+	signerJournalLockWait = journalLockTestBound
+	t.Cleanup(func() { signerJournalLockWait = previous })
+	path := holdSignerJournalLock(t, dir, sender)
+	err := rememberWithin(t, t.Context(), journalClient(t, dir, firstJournalMarketplace))
+	require.EqualError(t, err, "the Sonic journal lock "+path+" was not taken: context deadline exceeded")
+}
+
+// An interrupt ends the wait at once, long before the bound.
+func TestJournalLockWaitEndsWhenTheCallerIsInterrupted(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	holdSignerJournalLock(t, dir, sender)
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(journalLockTestInterval, cancel)
+	err := rememberWithin(t, ctx, journalClient(t, dir, firstJournalMarketplace))
+	require.ErrorIs(t, err, context.Canceled)
 }

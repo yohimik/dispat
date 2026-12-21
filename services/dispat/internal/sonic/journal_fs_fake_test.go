@@ -36,7 +36,7 @@ func TestCorruptOrUnreadableCursorsAreRefusedInWords(t *testing.T) {
 	require.NoError(t, err)
 	_, err = c.Turnout(ctx)
 	require.NoError(t, err)
-	require.NoError(t, c.SaveDutyState(DutyState{Next: 5, Cases: [][32]byte{{1}}}))
+	require.NoError(t, c.SaveDutyState(t.Context(), DutyState{Next: 5, Cases: [][32]byte{{1}}}))
 	pool, err := c.journalPath(c.stake.Hex() + ".pool")
 	require.NoError(t, err)
 	turnout, err := c.journalPath(c.jury.Hex() + ".turnout")
@@ -46,7 +46,7 @@ func TestCorruptOrUnreadableCursorsAreRefusedInWords(t *testing.T) {
 	reads := map[string]func() error{
 		pool:    func() error { _, err := c.JurorPool(ctx); return err },
 		turnout: func() error { _, err := c.Turnout(ctx); return err },
-		duty:    func() error { _, err := c.DutyState(); return err },
+		duty:    func() error { _, err := c.DutyState(t.Context()); return err },
 	}
 	for path, read := range reads {
 		require.NoError(t, os.WriteFile(path, []byte(corruptJournalText), journalTestRecordMode))
@@ -57,7 +57,7 @@ func TestCorruptOrUnreadableCursorsAreRefusedInWords(t *testing.T) {
 		require.NoError(t, os.Remove(path))
 	}
 	require.NoError(t, os.WriteFile(duty, []byte(legacyDutyBlockText), journalTestRecordMode))
-	state, err := c.DutyState()
+	state, err := c.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{Next: legacyDutyBlock}, state, "an earlier build's bare block number still reads")
 
@@ -80,12 +80,12 @@ func TestAJournalThatCannotBeWrittenRefusesBeforeAnythingIsSigned(t *testing.T) 
 	ctx := t.Context()
 	node.Bond(address, sonictest.Wei(6))
 	id := common.HexToHash("0x0f5")
-	require.NoError(t, c.RememberBonded(id, []byte(`{}`)))
+	require.NoError(t, c.RememberBonded(t.Context(), id, []byte(`{}`)))
 	require.NoError(t, os.Chmod(c.cfg.JournalDir, readOnlyJournalMode))
 	t.Cleanup(func() { require.NoError(t, os.Chmod(c.cfg.JournalDir, writableJournalMode)) })
-	require.ErrorIs(t, c.SaveDutyState(DutyState{Next: 1}), os.ErrPermission)
-	require.ErrorIs(t, c.RememberBonded(id, []byte(`{}`)), os.ErrPermission)
-	require.ErrorIs(t, c.ForgetBonded(id), os.ErrPermission)
+	require.ErrorIs(t, c.SaveDutyState(t.Context(), DutyState{Next: 1}), os.ErrPermission)
+	require.ErrorIs(t, c.RememberBonded(t.Context(), id, []byte(`{}`)), os.ErrPermission)
+	require.ErrorIs(t, c.ForgetBonded(t.Context(), id), os.ErrPermission)
 	_, err := c.JurorPool(ctx)
 	require.ErrorIs(t, err, os.ErrPermission, "the pool cursor is written after its read")
 	_, err = c.Turnout(ctx)
@@ -96,7 +96,7 @@ func TestAJournalThatCannotBeWrittenRefusesBeforeAnythingIsSigned(t *testing.T) 
 	require.ErrorIs(t, err, os.ErrPermission)
 	require.Empty(t, node.Methods(), "nothing signed without its journal")
 	require.NoError(t, os.Chmod(c.cfg.JournalDir, writableJournalMode))
-	jobs, err := c.BondedJobs()
+	jobs, err := c.BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.Len(t, jobs, 1, "the record the refused removal left is still there")
 }

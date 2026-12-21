@@ -26,7 +26,7 @@ func (c *Client) recordPath(id [32]byte, suffix string) (path string, err error)
 
 // dutyPath names this client's duty state, for tests that write it on disk themselves.
 func (c *Client) dutyPath() (path string, err error) {
-	err = c.useMarketplaceJournal(dutyJournalSuffix, func(duty string) error {
+	err = c.useMarketplaceJournal(context.Background(), dutyJournalSuffix, func(duty string) error {
 		path = duty
 		return nil
 	})
@@ -51,27 +51,27 @@ func TestSignerJournalStaysWithTheMarketplaceThatHoldsItsJobs(t *testing.T) {
 	job := common.HexToHash("0x1234")
 
 	holder := journalClient(t, dir, first)
-	require.NoError(t, holder.RememberBonded(job, []byte(`{"stage":"paid"}`)))
+	require.NoError(t, holder.RememberBonded(t.Context(), job, []byte(`{"stage":"paid"}`)))
 
 	other := journalClient(t, dir, second)
-	_, err = other.BondedJobs()
+	_, err = other.BondedJobs(t.Context())
 	require.ErrorContains(t, err, "holds 1 job records (146-"+crypto.PubkeyToAddress(key.PublicKey).Hex()+"-"+job.Hex()+".bonded) and 0 unfinished jury cases of marketplace "+first.Hex())
 	require.ErrorContains(t, err, "and this command uses marketplace "+second.Hex()+": let them finish or time out with that marketplace, or sign with another key")
-	_, err = journalClient(t, dir, second).PendingReveals()
+	_, err = journalClient(t, dir, second).PendingReveals(t.Context())
 	require.ErrorContains(t, err, "the Sonic journal "+dir+" holds 1 job records")
-	_, err = journalClient(t, dir, second).ExposureLedger()
+	_, err = journalClient(t, dir, second).ExposureLedger(t.Context())
 	require.Error(t, err)
 
-	jobs, err := journalClient(t, dir, first).BondedJobs()
+	jobs, err := journalClient(t, dir, first).BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	require.NoError(t, holder.ForgetBonded(job))
+	require.NoError(t, holder.ForgetBonded(t.Context(), job))
 
 	moved := journalClient(t, dir, second)
-	jobs, err = moved.BondedJobs()
+	jobs, err = moved.BondedJobs(t.Context())
 	require.NoError(t, err, "a journal that holds no job moves to the marketplace that uses it")
 	require.Empty(t, jobs)
-	_, err = journalClient(t, dir, first).BondedJobs()
+	_, err = journalClient(t, dir, first).BondedJobs(t.Context())
 	require.NoError(t, err)
 }
 
@@ -85,10 +85,10 @@ func TestSignerJournalWrittenBeforeTheBindingIsAdopted(t *testing.T) {
 	job := common.HexToHash("0x5678")
 	legacy := filepath.Join(dir, "146-"+sender.Hex()+"-"+job.Hex()+bondedRecordSuffix)
 	require.NoError(t, os.WriteFile(legacy, []byte(`{}`), 0o600))
-	jobs, err := journalClient(t, dir, common.HexToAddress("0xaa")).BondedJobs()
+	jobs, err := journalClient(t, dir, common.HexToAddress("0xaa")).BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
-	_, err = journalClient(t, dir, common.HexToAddress("0xbb")).BondedJobs()
+	_, err = journalClient(t, dir, common.HexToAddress("0xbb")).BondedJobs(t.Context())
 	require.Error(t, err)
 }
 
@@ -109,14 +109,14 @@ func TestRedeployedMarketplaceStartsFromItsOwnDutyAndExposure(t *testing.T) {
 	_, dir := newJournalSigner(t)
 	first, second := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
 	old := journalClient(t, dir, first)
-	require.NoError(t, old.SaveDutyState(DutyState{Next: 500}))
-	require.NoError(t, old.SaveExposureLedger([]byte(`[{"client":"a"}]`)))
+	require.NoError(t, old.SaveDutyState(t.Context(), DutyState{Next: 500}))
+	require.NoError(t, old.SaveExposureLedger(t.Context(), []byte(`[{"client":"a"}]`)))
 
 	redeployed := journalClient(t, dir, second)
-	state, err := redeployed.DutyState()
+	state, err := redeployed.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{}, state)
-	exposure, err := redeployed.ExposureLedger()
+	exposure, err := redeployed.ExposureLedger(t.Context())
 	require.NoError(t, err)
 	require.Nil(t, exposure)
 }
@@ -125,17 +125,17 @@ func TestRedeployedMarketplaceStartsFromItsOwnDutyAndExposure(t *testing.T) {
 func TestReturningToAMarketplaceFindsItsDutyAndExposure(t *testing.T) {
 	_, dir := newJournalSigner(t)
 	first, second := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
-	require.NoError(t, journalClient(t, dir, first).SaveDutyState(DutyState{Next: 500}))
-	require.NoError(t, journalClient(t, dir, first).SaveExposureLedger([]byte(`[{"client":"a"}]`)))
+	require.NoError(t, journalClient(t, dir, first).SaveDutyState(t.Context(), DutyState{Next: 500}))
+	require.NoError(t, journalClient(t, dir, first).SaveExposureLedger(t.Context(), []byte(`[{"client":"a"}]`)))
 	other := journalClient(t, dir, second)
-	require.NoError(t, other.SaveDutyState(DutyState{Next: 9}))
-	require.NoError(t, other.SaveExposureLedger([]byte(`[{"client":"b"}]`)))
+	require.NoError(t, other.SaveDutyState(t.Context(), DutyState{Next: 9}))
+	require.NoError(t, other.SaveExposureLedger(t.Context(), []byte(`[{"client":"b"}]`)))
 
 	back := journalClient(t, dir, first)
-	state, err := back.DutyState()
+	state, err := back.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{Next: 500}, state)
-	exposure, err := back.ExposureLedger()
+	exposure, err := back.ExposureLedger(t.Context())
 	require.NoError(t, err)
 	require.JSONEq(t, `[{"client":"a"}]`, string(exposure))
 }
@@ -150,18 +150,18 @@ func TestLegacyDutyAndExposureAreAdoptedByTheBoundMarketplaceOnly(t *testing.T) 
 	require.NoError(t, os.WriteFile(prefix+exposureJournalSuffix, []byte(`[{"client":"legacy"}]`), 0o600))
 
 	other := journalClient(t, dir, second)
-	state, err := other.DutyState()
+	state, err := other.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{}, state, "another marketplace never reads the bound one's legacy state")
-	exposure, err := other.ExposureLedger()
+	exposure, err := other.ExposureLedger(t.Context())
 	require.NoError(t, err)
 	require.Nil(t, exposure)
 
 	bound := journalClient(t, dir, first)
-	state, err = bound.DutyState()
+	state, err = bound.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{Next: 77}, state)
-	exposure, err = bound.ExposureLedger()
+	exposure, err = bound.ExposureLedger(t.Context())
 	require.NoError(t, err)
 	require.JSONEq(t, `[{"client":"legacy"}]`, string(exposure))
 }
@@ -169,12 +169,12 @@ func TestLegacyDutyAndExposureAreAdoptedByTheBoundMarketplaceOnly(t *testing.T) 
 func TestUnfinishedJuryCaseOnAMarketplaceRefusesAnother(t *testing.T) {
 	sender, dir := newJournalSigner(t)
 	first, second := common.HexToAddress("0xaa"), common.HexToAddress("0xbb")
-	require.NoError(t, journalClient(t, dir, first).SaveDutyState(DutyState{Next: 5, Cases: [][32]byte{common.HexToHash("0x99")}}))
-	_, err := journalClient(t, dir, second).DutyState()
+	require.NoError(t, journalClient(t, dir, first).SaveDutyState(t.Context(), DutyState{Next: 5, Cases: [][32]byte{common.HexToHash("0x99")}}))
+	_, err := journalClient(t, dir, second).DutyState(t.Context())
 	require.EqualError(t, err, "the Sonic journal "+dir+" holds 0 job records and 1 unfinished jury cases of marketplace "+first.Hex()+
 		" for signer "+sender.Hex()+" on chain 146, and this command uses marketplace "+second.Hex()+
 		": let them finish or time out with that marketplace, or sign with another key")
-	require.NoError(t, journalClient(t, dir, first).SaveDutyState(DutyState{Next: 6}))
-	_, err = journalClient(t, dir, second).DutyState()
+	require.NoError(t, journalClient(t, dir, first).SaveDutyState(t.Context(), DutyState{Next: 6}))
+	_, err = journalClient(t, dir, second).DutyState(t.Context())
 	require.NoError(t, err, "a finished case releases the journal")
 }

@@ -63,10 +63,10 @@ func TestTheJurorDutyForgetsEveryCaseItClosed(t *testing.T) {
 		require.Empty(t, d.claimed, "cycle %d", cycle)
 		require.Empty(t, d.revealed, "cycle %d", cycle)
 		require.Zero(t, d.work.count(), "cycle %d", cycle)
-		state, err := market.client.DutyState()
+		state, err := market.client.DutyState(t.Context())
 		require.NoError(t, err)
 		require.Empty(t, state.Cases, "cycle %d", cycle)
-		votes, err := market.client.PendingVotes()
+		votes, err := market.client.PendingVotes(t.Context())
 		require.NoError(t, err)
 		require.Empty(t, votes, "cycle %d", cycle)
 	}
@@ -83,15 +83,15 @@ func TestTheClientDutyForgetsEveryJobThatEnded(t *testing.T) {
 	own := common.HexToHash("0x900d")
 	for cycle := range growthCycleCount {
 		id := openGrowthJob(t, client.market, uint32(cycle))
-		require.NoError(t, client.market.RememberBonded(id.Hex(), bondedRecord{Location: "dispat-offer:e30", Challenged: (*[32]byte)(&own)}))
+		require.NoError(t, client.market.RememberBonded(t.Context(), id.Hex(), bondedRecord{Location: "dispat-offer:e30", Challenged: (*[32]byte)(&own)}))
 		f.node.Rewind(2 * 3600)
 		for range growthCycleCount {
 			client.market.sweepClient(t.Context(), zerolog.Nop())
 		}
-		opened, err := client.market.client.OpenedJobs()
+		opened, err := client.market.client.OpenedJobs(t.Context())
 		require.NoError(t, err)
 		require.Empty(t, opened, "cycle %d", cycle)
-		records, err := client.market.BondedRecords()
+		records, err := client.market.BondedRecords(t.Context())
 		require.NoError(t, err)
 		require.Empty(t, records, "cycle %d", cycle)
 	}
@@ -111,7 +111,7 @@ func TestTheExposureLedgerHoldsOnlyOneWindowOfJobs(t *testing.T) {
 		require.NoError(t, ledger.admit(ctx, market, id, offer))
 		require.NoError(t, ledger.commit(ctx, market, id))
 		ledger.release(id)
-		entries, err := market.exposureEntries()
+		entries, err := market.exposureEntries(t.Context())
 		require.NoError(t, err)
 		require.Len(t, entries, 1, "cycle %d: the jobs of earlier windows are pruned", cycle)
 		require.Empty(t, ledger.pending, "cycle %d", cycle)

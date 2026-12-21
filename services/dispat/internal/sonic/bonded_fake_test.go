@@ -103,7 +103,7 @@ func TestAChallengeSeatsAJuryThatConvictsAndRepaysTheChallenger(t *testing.T) {
 	require.NoError(t, err)
 	_, err = juror.CommitVote(ctx, id, 0, honest)
 	require.NoError(t, err)
-	votes, err := juror.PendingVotes()
+	votes, err := juror.PendingVotes(t.Context())
 	require.NoError(t, err)
 	require.Len(t, votes, 1)
 	node.Rewind(3661)
