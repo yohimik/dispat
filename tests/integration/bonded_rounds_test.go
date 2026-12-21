@@ -14,6 +14,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
 )
 
 const (
@@ -187,6 +188,40 @@ func TestBondedDeploymentVerificationGatesStakingAndNamesEachCheck(t *testing.T)
 	require.Contains(t, output, `"passed":false`)
 	rig.refused("fails its deployment check (stake.jury)", "miner", "stake", "deposit", "1 S")
 	require.Empty(t, rig.chain.Methods(), "nothing is signed on a failing deployment")
+}
+
+// treasuryStampLDFlag stamps a treasury wallet into the build, as the release build does from DISPAT_TREASURY.
+const treasuryStampLDFlag = "-X github.com/yohimik/dispat/services/dispat/internal/sonic.buildTreasury="
+
+// verifyWithStamp runs verify-deployment with a build that carries the given treasury stamp.
+func (rig *bondedRig) verifyWithStamp(stamp string) (int, string) {
+	rig.t.Helper()
+	result := rig.repo.CommandBinEnv(harness.BuildVariant(rig.t, treasuryStampLDFlag+stamp), rig.env, "marketplace", "verify-deployment")
+	return result.Code, result.Stdout + result.Stderr
+}
+
+// A release build that carries the fake deployment's treasury says, after the checks, that the deployment pays it,
+// and warns nothing.
+func TestBondedDeploymentVerificationSaysWhenItPaysTheBuildsTreasury(t *testing.T) {
+	rig := newBondedRig(t, "50 S")
+	code, output := rig.verifyWithStamp(bondedTreasury)
+	require.Equal(t, 0, code, output)
+	require.Equal(t, 1, strings.Count(output, `"message":"the deployment pays this build's treasury wallet"`), output)
+	require.Contains(t, output, "matches this build")
+	require.NotContains(t, output, `"level":"warn"`)
+}
+
+// The treasury code never refuses: a build with a malformed stamp, which only a hand-made build can carry, warns once
+// and verify-deployment ends as the checks say.
+func TestBondedDeploymentVerificationGoesOnWithAMalformedTreasuryStamp(t *testing.T) {
+	rig := newBondedRig(t, "50 S")
+	code, output := rig.verifyWithStamp("0xnot-an-address")
+	require.Equal(t, 0, code, output)
+	require.Equal(t, 1, strings.Count(output, `"level":"warn"`), output)
+	require.Contains(t, output, "the binary was built with a malformed DISPAT_TREASURY")
+	require.Equal(t, bondedDeploymentCheckCount, strings.Count(output, `"passed":true`), output)
+	require.Contains(t, output, "matches this build")
+	require.NotContains(t, output, "pays this build's treasury wallet")
 }
 
 // A vault with the build's interface but other code (the reviewer's vault with a sweep, or a proxy) passes every

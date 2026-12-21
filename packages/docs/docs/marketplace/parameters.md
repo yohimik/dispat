@@ -143,7 +143,10 @@ this marketplace pays its commission to <address>, not to this build's treasury 
 The command goes on: an independent or private deployment is a legitimate one, and the warning changes neither the
 exit status nor any refusal. `verify-deployment` prints `the deployment pays this build's treasury wallet` after the
 checks when the treasuries match. A treasury that cannot be read is logged at debug level and not read again. A build
-without a treasury wallet, such as a local build or a fork's, reads nothing and warns nothing. The warning is not a
+without a treasury wallet, such as a local build or a fork's, reads nothing and warns nothing. A binary whose stamp
+is not an address, which only a hand-made build can carry, warns once `this build's treasury wallet "<value>" is not a
+nonzero 0x-prefixed address of 40 hexadecimal digits: the binary was built with a malformed DISPAT_TREASURY` and goes
+on; `verify-deployment` then ends as its checks say. The warning is not a
 security check: it tells a user of a released build that the commission goes elsewhere, and a rebuilt binary says
 whatever its builder set. `dispat --version --log-level debug` names the wallet a binary carries, or `none`:
 

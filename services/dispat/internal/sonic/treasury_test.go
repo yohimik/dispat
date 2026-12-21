@@ -98,9 +98,7 @@ func TestAMarketplaceThatPaysAnotherTreasuryIsWarnedAboutOncePerProcess(t *testi
 	require.Contains(t, warnings[0], `"marketplace":"`+sonictest.MarketAddress.Hex()+`"`)
 	require.Contains(t, warnings[0], `"chainId":"`)
 	require.Equal(t, 2, node.Reads("escrow.treasury"), "one read per client: each deployment check reuses its client's")
-	paid, err := IsBuildTreasuryPaid(checks)
-	require.NoError(t, err)
-	require.False(t, paid)
+	require.False(t, IsBuildTreasuryPaid(checks))
 }
 
 func TestAMarketplaceThatPaysThisBuildsTreasuryIsNotWarnedAbout(t *testing.T) {
@@ -111,9 +109,7 @@ func TestAMarketplaceThatPaysThisBuildsTreasuryIsNotWarnedAbout(t *testing.T) {
 	checks, err := client.VerifyDeployment(t.Context())
 	require.NoError(t, err)
 	require.Empty(t, lines(&log, "warn"), log.String())
-	paid, err := IsBuildTreasuryPaid(checks)
-	require.NoError(t, err)
-	require.True(t, paid)
+	require.True(t, IsBuildTreasuryPaid(checks))
 }
 
 func TestABuildWithoutATreasuryReadsNoTreasuryAndWarnsNothing(t *testing.T) {
@@ -123,9 +119,7 @@ func TestABuildWithoutATreasuryReadsNoTreasuryAndWarnsNothing(t *testing.T) {
 	treasuryClient(t, url, &log)
 	require.Zero(t, node.Reads("escrow.treasury"))
 	require.Empty(t, lines(&log, "warn"))
-	paid, err := IsBuildTreasuryPaid([]DeploymentCheck{{Name: checkEscrowTreasury, Found: sonictest.TreasuryAddress.Hex(), IsPassed: true}})
-	require.NoError(t, err)
-	require.False(t, paid)
+	require.False(t, IsBuildTreasuryPaid([]DeploymentCheck{{Name: checkEscrowTreasury, Found: sonictest.TreasuryAddress.Hex(), IsPassed: true}}))
 }
 
 func TestAnUnreadableTreasuryIsLoggedAtDebugAndNotReadAgain(t *testing.T) {
@@ -141,15 +135,17 @@ func TestAnUnreadableTreasuryIsLoggedAtDebugAndNotReadAgain(t *testing.T) {
 	require.Contains(t, log.String(), "the marketplace's treasury could not be read")
 }
 
-func TestAMalformedBuildTreasuryIsAnErrorAtVerifyAndAWarningAtConnect(t *testing.T) {
+func TestAMalformedBuildTreasuryIsAWarningAtConnectAndNothingMoreAtVerify(t *testing.T) {
 	setBuildTreasury(t, "0xnot-an-address")
 	node, url := fakeChain(t)
 	var log bytes.Buffer
 	client := treasuryClient(t, url, &log)
 	require.Zero(t, node.Reads("escrow.treasury"))
-	require.Len(t, lines(&log, "warn"), 1)
+	warnings := lines(&log, "warn")
+	require.Len(t, warnings, 1)
+	require.Contains(t, warnings[0], "malformed DISPAT_TREASURY")
 	checks, err := client.VerifyDeployment(t.Context())
 	require.NoError(t, err)
-	_, err = IsBuildTreasuryPaid(checks)
-	require.ErrorContains(t, err, "malformed DISPAT_TREASURY")
+	require.False(t, IsBuildTreasuryPaid(checks))
+	require.Len(t, lines(&log, "warn"), 1, "the verification adds no warning")
 }

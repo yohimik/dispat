@@ -126,17 +126,18 @@ func (c *Client) compareTreasury(wallet, treasury common.Address) {
 }
 
 // IsBuildTreasuryPaid is whether the escrow.treasury check of checks read this build's treasury wallet: false when
-// the build names none or the check read no address. A deployment that pays another treasury was already warned
-// about when the client connected.
-func IsBuildTreasuryPaid(checks []DeploymentCheck) (bool, error) {
+// the build names none, its stamp is malformed, or the check read no address. A deployment that pays another
+// treasury, and a malformed stamp, were already warned about when the client connected; the treasury code never
+// refuses, so neither ends a verification.
+func IsBuildTreasuryPaid(checks []DeploymentCheck) bool {
 	wallet, isNamed, err := BuildTreasury()
 	if err != nil || !isNamed {
-		return false, err
+		return false
 	}
 	for _, check := range checks {
 		if check.Name == checkEscrowTreasury && treasuryAddressPattern.MatchString(check.Found) {
-			return common.HexToAddress(check.Found) == wallet, nil
+			return common.HexToAddress(check.Found) == wallet
 		}
 	}
-	return false, nil
+	return false
 }
