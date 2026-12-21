@@ -65,6 +65,12 @@ const (
 	// consumer it makes ready with write-tree before it builds T2.
 	leaseHandoverResultPackPattern  = "*index-pack*"
 	leaseHandoverPreparationPattern = "*write-tree*"
+	// leaseHandoverConcurrentCaptures is how many captures the first node
+	// starts at once after it received the first Result: the settlement
+	// transaction's preparation of the next task and one beside it, in either
+	// order. Holding only the first that claimed the fault's ordinal let the
+	// transaction through whenever the other capture won the race.
+	leaseHandoverConcurrentCaptures = 2
 )
 
 // leaseHandoverChain is a chain of leaseHandoverChainLength packages, each
@@ -342,7 +348,8 @@ func TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight(t *testing.T)
 	journal := newLeaseHandoverJournal(node, executionNode)
 	sampler := startLeaseHandoverSampler(t, journal)
 	held := harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverResultPackPattern,
-		Pattern: leaseHandoverPreparationPattern, Nth: 1, Hold: true})
+		Pattern: leaseHandoverPreparationPattern, Nth: 1, Onward: true, Through: leaseHandoverConcurrentCaptures,
+		Hold: true})
 	first := rig.repo.StartReleaseEnv(append(rig.env(), held.Env()...), "run", "tests", "--since", "all",
 		"--return-endpoint", rig.returnURL, "--distribution-mode", "compilation")
 	deadline := time.After(settlementTransactionWait)
@@ -419,7 +426,8 @@ func crashLeaseHandoverNode(t *testing.T, previous string) *leaseHandoverCrash {
 	}
 	node := rig.startWorker(cfg, 0, crash.home...)
 	crash.held = harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverResultPackPattern,
-		Pattern: leaseHandoverPreparationPattern, Nth: 1, Hold: true})
+		Pattern: leaseHandoverPreparationPattern, Nth: 1, Onward: true, Through: leaseHandoverConcurrentCaptures,
+		Hold: true})
 	crash.first = rig.repo.StartReleaseEnv(append(rig.env(), crash.held.Env()...), "run", "tests", "--since", "all",
 		"--return-endpoint", rig.returnURL, "--distribution-mode", "compilation")
 	deadline := time.After(settlementTransactionWait)
