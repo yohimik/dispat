@@ -442,3 +442,5 @@ To credit unused escrow after cancellation or expiry, use `dispat marketplace re
 the sponsor's credentials. Review the network, account and gas allowance first. The command can submit
 a transaction. `dispat marketplace fund <jobId> "10 S"` likewise spends funds. Standard builds on
 Linux and macOS support signing. Windows builds support reads, and TinyGo builds omit Sonic access.
+A TinyGo build also refuses to serve as a miner or to install a job's artifacts: TinyGo's `os` has
+no `Root` to keep the storage scan and the artifact writes inside the workspace.
