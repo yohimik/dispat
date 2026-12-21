@@ -71,16 +71,41 @@ type journalHold struct {
 
 func (h journalHold) isHeld() bool { return len(h.records) > 0 || h.cases > 0 }
 
+// UnboundJournal is a signer's journal that holds job records written before it was bound to a marketplace: the
+// first marketplace that writes to it takes them. Records is zero where the journal is bound, empty or absent.
+type UnboundJournal struct {
+	Dir     string
+	Signer  common.Address
+	Records int
+}
+
 // CheckJournal answers why another marketplace on the configured chain still holds the signer's journal, or
-// nothing. It reads no chain and writes nothing: a command that journals calls it at its start, so the refusal stops
-// the command before anything is signed, and a command that then opens no job leaves the journal as it found it.
-func CheckJournal(ctx context.Context, cfg Config) error {
+// nothing, and reports the job records of a journal that is not bound yet, so the command can warn of them. It
+// reads no chain and writes nothing: a command that journals calls it at its start, so the refusal stops the
+// command before anything is signed, and a command that then opens no job leaves the journal as it found it.
+func CheckJournal(ctx context.Context, cfg Config) (UnboundJournal, error) {
 	market, err := parseAddress(cfg.Marketplace)
 	if err != nil {
-		return err
+		return UnboundJournal{}, err
 	}
 	client := &Client{cfg: cfg, chainID: new(big.Int).SetUint64(cfg.ChainID), market: market}
-	return client.readSignerJournal(ctx, func(signerJournal) error { return nil })
+	var unbound UnboundJournal
+	err = client.readSignerJournal(ctx, func(j signerJournal) error {
+		_, isBound, err := readJournalBinding(j.file(j.sender.Hex() + marketplaceBindingSuffix))
+		if err != nil || isBound {
+			return err
+		}
+		hold, err := j.hold(j.client.market)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		unbound = UnboundJournal{Dir: j.dir, Signer: j.sender, Records: len(hold.records)}
+		return err
+	})
+	if err != nil {
+		return UnboundJournal{}, err
+	}
+	return unbound, nil
 }
 
 // writeSignerJournal runs write on the signer's journal, bound to this client's marketplace, under the journal's

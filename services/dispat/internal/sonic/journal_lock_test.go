@@ -414,7 +414,8 @@ func TestAReadOfAnAbsentJournalCreatesNothing(t *testing.T) {
 	state, err := client.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{}, state)
-	require.NoError(t, CheckJournal(t.Context(), client.cfg.withMarketplace(firstJournalMarketplace)))
+	_, err = CheckJournal(t.Context(), client.cfg.withMarketplace(firstJournalMarketplace))
+	require.NoError(t, err)
 	require.NoDirExists(t, dir)
 }
 
@@ -456,9 +457,45 @@ func TestTheStartUpCheckLeavesAnotherIdleMarketplacesBinding(t *testing.T) {
 	content, err := os.ReadFile(marker)
 	require.NoError(t, err)
 	other := journalClient(t, dir, secondJournalMarketplace).cfg.withMarketplace(secondJournalMarketplace)
-	require.NoError(t, CheckJournal(t.Context(), other))
+	_, err = CheckJournal(t.Context(), other)
+	require.NoError(t, err)
 	requireSameMarker(t, marker, before, content)
 	require.NoError(t, holder.RememberBonded(t.Context(), job, []byte(`{}`)))
 	var refusal *ForeignJournalError
-	require.ErrorAs(t, CheckJournal(t.Context(), other), &refusal)
+	_, err = CheckJournal(t.Context(), other)
+	require.ErrorAs(t, err, &refusal)
+}
+
+// The start-up check of a journal an earlier build wrote before the binding passes and reports its job records,
+// which the first marketplace that writes to it takes, and binds nothing.
+func TestTheStartUpCheckReportsTheRecordsOfAnUnboundJournal(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	prefix := filepath.Join(dir, "146-"+sender.Hex())
+	require.NoError(t, os.WriteFile(prefix+recordSeparator+common.HexToHash("0x11").Hex()+bondedRecordSuffix, []byte(`{}`), 0o600))
+	cfg := journalClient(t, dir, firstJournalMarketplace).cfg.withMarketplace(firstJournalMarketplace)
+	unbound, err := CheckJournal(t.Context(), cfg)
+	require.NoError(t, err)
+	require.Equal(t, UnboundJournal{Dir: dir, Signer: sender, Records: 1}, unbound)
+	require.NoFileExists(t, prefix+marketplaceBindingSuffix, "the check binds nothing")
+}
+
+// A bound journal's records belong to its marketplace: the start-up check reports none.
+func TestTheStartUpCheckReportsNoRecordsOfABoundJournal(t *testing.T) {
+	_, dir := newJournalSigner(t)
+	client := journalClient(t, dir, firstJournalMarketplace)
+	require.NoError(t, client.RememberBonded(t.Context(), common.HexToHash("0x11"), []byte(`{}`)))
+	unbound, err := CheckJournal(t.Context(), client.cfg.withMarketplace(firstJournalMarketplace))
+	require.NoError(t, err)
+	require.Zero(t, unbound.Records)
+}
+
+// The start-up check of a journal nobody wrote yet reports no records and creates nothing.
+func TestTheStartUpCheckOfAnAbsentJournalReportsNothing(t *testing.T) {
+	_, parent := newJournalSigner(t)
+	dir := filepath.Join(parent, "sonic")
+	client := journalClient(t, dir, firstJournalMarketplace)
+	unbound, err := CheckJournal(t.Context(), client.cfg.withMarketplace(firstJournalMarketplace))
+	require.NoError(t, err)
+	require.Zero(t, unbound.Records)
+	require.NoDirExists(t, dir)
 }

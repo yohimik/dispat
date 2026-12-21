@@ -26,6 +26,7 @@ const (
 	insufficientHistoryError   = "Sonic miner has insufficient completed tasks for the requested pool"
 	unavailableHistoryError    = "Sonic miner history unavailable"
 	uncheckedJournalMessage    = "Sonic journal not checked at start; the first operation that journals reports why"
+	unboundJournalFormat       = "the Sonic journal %s holds %d job records written before it was bound to a marketplace; the first marketplace that writes to it takes them: finish those jobs with their marketplace first"
 )
 
 const (
@@ -118,15 +119,21 @@ func checkMinerJournal(ctx context.Context, cfg *models.MinerConfig, log zerolog
 // marketplace on the chain still holds stops the command with its refusal before anything is signed, rather than
 // failing each job at its first record. It writes nothing, so a command that then opens no job leaves the journal
 // as it found it. Only that refusal stops it: a missing key or an unreadable journal stopped no command before it
-// opened a job, and the first operation that journals still reports it.
+// opened a job, and the first operation that journals still reports it. A journal an earlier build wrote before the
+// binding passes with one warning: the first marketplace that writes to it takes its job records.
 func checkJournal(ctx context.Context, network models.SonicConfig, log zerolog.Logger) error {
-	err := sonic.CheckJournal(ctx, sonic.Config{ChainID: network.ChainID, Marketplace: network.Marketplace, SignerEnv: network.SignerEnv})
+	unbound, err := sonic.CheckJournal(ctx, sonic.Config{ChainID: network.ChainID, Marketplace: network.Marketplace, SignerEnv: network.SignerEnv})
 	var refusal *sonic.ForeignJournalError
 	if errors.As(err, &refusal) {
 		return err
 	}
 	if err != nil {
 		log.Debug().Err(err).Msg(uncheckedJournalMessage)
+		return nil
+	}
+	if unbound.Records > 0 {
+		log.Warn().Uint64("chainId", network.ChainID).Str("signer", unbound.Signer.Hex()).
+			Msgf(unboundJournalFormat, unbound.Dir, unbound.Records)
 	}
 	return nil
 }

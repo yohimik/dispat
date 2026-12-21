@@ -414,7 +414,10 @@ own duty state and exposure ledger as they were. A duty state or exposure ledger
 to the marketplace the journal is bound to or, where there is no binding yet, to the first marketplace that writes;
 a read before that write already sees it. A journal written before this release has no binding: the first marketplace
 that writes to it adopts it, its per-job records included. When you upgrade, let each signer's open jobs finish with
-their marketplace before you point that signer at another marketplace on the same chain.
+their marketplace before you point that signer at another marketplace on the same chain. While such a journal holds
+job records, the start-up check passes and logs one warning with the chain ID and the signer: `the Sonic journal
+<dir> holds <N> job records written before it was bound to a marketplace; the first marketplace that writes to it
+takes them: finish those jobs with their marketplace first`.
 
 ## Inspect failures
 

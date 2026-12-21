@@ -123,3 +123,26 @@ func TestARunStartLeavesTheJournalAsItFoundIt(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "no lock file is created")
 }
+
+// A run that opens marketplace jobs on a journal an earlier build wrote before the binding starts, and warns once
+// that the first marketplace that writes to it takes its job records.
+func TestARunStartWarnsOnceOfAnUnboundJournalsRecords(t *testing.T) {
+	f := newBondedFake(t)
+	env, signer := f.key("UNBOUND")
+	network := f.sonicConfig()
+	network.SignerEnv = env
+	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
+	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "dispat", "sonic")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	prefix := filepath.Join(dir, fmt.Sprintf("%d-%s", sonictest.ChainID, signer.Hex()))
+	require.NoError(t, os.WriteFile(prefix+"-"+common.HexToHash("0x77").Hex()+".reveal", []byte(`{}`), 0o600))
+	var logs bytes.Buffer
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs), false).CheckJournal(t.Context()))
+	message := "the Sonic journal " + dir + " holds 1 job records written before it was bound to a marketplace; " +
+		"the first marketplace that writes to it takes them: finish those jobs with their marketplace first"
+	require.Equal(t, 1, strings.Count(logs.String(), message), logs.String())
+	require.Equal(t, 1, strings.Count(logs.String(), `"level":"warn"`))
+	require.Contains(t, logs.String(), fmt.Sprintf(`"chainId":%d`, sonictest.ChainID))
+	require.Contains(t, logs.String(), `"signer":"`+signer.Hex()+`"`)
+	require.NoFileExists(t, prefix+".marketplace", "the check binds nothing")
+}
