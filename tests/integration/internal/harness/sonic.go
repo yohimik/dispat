@@ -81,6 +81,25 @@ func BuildVariant(t testing.TB, ldflags string) string {
 	return out
 }
 
+// fakeSonicBuildArgs instruments the fake node like dispat under DISPAT_COVERDIR: sonictest and fakesonic live in
+// the services/dispat module, so the integration denominator must hold their blocks. Otherwise it is a plain build,
+// also in the race and TinyGo lanes, where DISPAT_COVERDIR is unset or refused.
+func fakeSonicBuildArgs() []string {
+	if coverDir() == "" {
+		return nil
+	}
+	return []string{"-cover", "-covermode=atomic", "-coverpkg=" + productionCoverpkg()}
+}
+
+// fakeSonicEnv points an instrumented fake node at the coverage folder; it writes its counters when main returns,
+// which it does once the harness closes its stdin.
+func fakeSonicEnv() []string {
+	if dir := coverDir(); dir != "" {
+		return []string{"GOCOVERDIR=" + dir}
+	}
+	return nil
+}
+
 // FakeSonic is a running loopback Sonic node that keeps the state of the stake vault, the jury and bonded jobs.
 // Tests steer it through its fake_ JSON-RPC namespace.
 type FakeSonic struct {
@@ -110,7 +129,7 @@ func startFakeSonic(t testing.TB, args ...string) *FakeSonic {
 			return
 		}
 		out := filepath.Join(binaries.dir, "fakesonic")
-		if err := goBuild(goTool(), out, filepath.Join(root, filepath.FromSlash(fakeSonicPackage))); err != nil {
+		if err := goBuild(goTool(), out, filepath.Join(root, filepath.FromSlash(fakeSonicPackage)), fakeSonicBuildArgs()...); err != nil {
 			fakeSonicBuild.err = err.Error()
 			return
 		}
@@ -120,6 +139,7 @@ func startFakeSonic(t testing.TB, args ...string) *FakeSonic {
 		t.Fatalf("building the fake Sonic node: %s", fakeSonicBuild.err)
 	}
 	cmd := exec.Command(fakeSonicBuild.path, args...)
+	cmd.Env = append(os.Environ(), fakeSonicEnv()...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
