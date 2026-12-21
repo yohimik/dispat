@@ -55,7 +55,7 @@ func rememberBonded(ctx context.Context, chain Chainx, job Work) error {
 	if err != nil {
 		return err
 	}
-	return bonded.RememberBonded(ctx, job.JobID, bondedRecord{Location: location})
+	return bonded.UpdateBonded(ctx, job.JobID, func(record *bondedRecord) { record.Location = location })
 }
 
 // rememberDelivery keeps a bonded outcome until its digest is paid: the duty sweep delivers it after finalize or a
@@ -69,7 +69,7 @@ func rememberDelivery(ctx context.Context, chain Chainx, box *mailbox, job Work,
 	if err != nil {
 		return err
 	}
-	return updateBonded(ctx, bonded, job.JobID, func(record *bondedRecord) {
+	return bonded.UpdateBonded(ctx, job.JobID, func(record *bondedRecord) {
 		record.Location = location
 		record.Delivery = &bondedDelivery{Project: box.source, ArtifactsRepository: box.artifacts, Ref: ref, Hash: hash, Ciphertext: ciphertext}
 	})
@@ -81,18 +81,7 @@ func rememberMirror(ctx context.Context, chain Chainx, job Work, mirror string) 
 	if !ok {
 		return errors.New(unbondedChainError)
 	}
-	return updateBonded(ctx, bonded, job.JobID, func(record *bondedRecord) { record.Mirror = mirror })
-}
-
-// updateBonded changes one field of a journaled bonded record and keeps the others.
-func updateBonded(ctx context.Context, bonded bondedChainx, id string, update func(*bondedRecord)) error {
-	records, err := bonded.BondedRecords(ctx)
-	if err != nil {
-		return err
-	}
-	record := records[id]
-	update(&record)
-	return bonded.RememberBonded(ctx, id, record)
+	return bonded.UpdateBonded(ctx, job.JobID, func(record *bondedRecord) { record.Mirror = mirror })
 }
 
 // rememberPinnedDelivery journals a pinned outcome before its commitment: a miner restarted before the payout
@@ -296,8 +285,9 @@ func (d *duty) announce(ctx context.Context, id string, record bondedRecord, log
 		return
 	}
 	log.Info().Bool("sourceMirror", record.Mirror != "").Msg("announced a disputed bonded job's inputs to its jury")
-	record.Announced = true
-	if err := d.market.RememberBonded(ctx, id, record); err != nil {
+	// The record read at the start of the sweep may be stale: the miner's assignment journals its delivery
+	// meanwhile, and writing that copy back would drop it.
+	if err := d.market.UpdateBonded(ctx, id, func(current *bondedRecord) { current.Announced = true }); err != nil {
 		log.Warn().Err(err).Msg("announcement of a bonded job's inputs not journaled")
 	}
 }

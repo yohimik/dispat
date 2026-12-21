@@ -215,6 +215,29 @@ func (c *Client) RememberBonded(ctx context.Context, id [32]byte, record json.Ra
 	return c.writeJobRecord(ctx, id, bondedRecordSuffix, record)
 }
 
+// UpdateBonded rewrites one job's bonded record from its current content under one hold of the signer's journal
+// lock, so writers of different fields cannot lose each other's change. update gets nil when there is no record.
+func (c *Client) UpdateBonded(ctx context.Context, id [32]byte, update func(json.RawMessage) (json.RawMessage, error)) error {
+	return c.writeSignerJournal(ctx, func(journal signerJournal) error {
+		path := journal.recordPath(id, bondedRecordSuffix)
+		current, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if current != nil && !json.Valid(current) {
+			return errors.New(invalidBondedRecord)
+		}
+		record, err := update(current)
+		if err != nil {
+			return err
+		}
+		if !json.Valid(record) {
+			return errors.New(invalidBondedRecord)
+		}
+		return writeRecord(path, record)
+	})
+}
+
 // BondedJobs returns the journaled bonded jobs and their records.
 func (c *Client) BondedJobs(ctx context.Context) (map[[32]byte]json.RawMessage, error) {
 	jobs := map[[32]byte]json.RawMessage{}

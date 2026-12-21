@@ -152,6 +152,8 @@ type bondedChainx interface {
 	Advance(context.Context, string) (string, error)
 	// RememberBonded journals a bonded job this node holds stake in until the job is final.
 	RememberBonded(context.Context, string, bondedRecord) error
+	// UpdateBonded changes one record in place and keeps the fields other writers journaled meanwhile.
+	UpdateBonded(context.Context, string, func(*bondedRecord)) error
 	// BondedRecords reads them back.
 	BondedRecords(context.Context) (map[string]bondedRecord, error)
 	ForgetBonded(context.Context, string) error

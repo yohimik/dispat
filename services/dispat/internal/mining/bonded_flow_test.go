@@ -53,6 +53,12 @@ func (c *bondedChain) RememberBonded(ctx context.Context, id string, record bond
 	return nil
 }
 
+func (c *bondedChain) UpdateBonded(ctx context.Context, id string, update func(*bondedRecord)) error {
+	record := c.records[id]
+	update(&record)
+	return c.RememberBonded(ctx, id, record)
+}
+
 func (c *bondedChain) BondedRecords(ctx context.Context) (map[string]bondedRecord, error) {
 	return c.records, nil
 }

@@ -262,6 +262,20 @@ func (market *marketplace) RememberBonded(ctx context.Context, id string, record
 	return market.client.RememberBonded(ctx, common.HexToHash(id), data)
 }
 
+// UpdateBonded changes a journaled bonded record in place under the journal lock and keeps its other fields.
+func (market *marketplace) UpdateBonded(ctx context.Context, id string, update func(*bondedRecord)) error {
+	return market.client.UpdateBonded(ctx, common.HexToHash(id), func(data json.RawMessage) (json.RawMessage, error) {
+		var record bondedRecord
+		if data != nil {
+			if err := json.Unmarshal(data, &record); err != nil {
+				return nil, err
+			}
+		}
+		update(&record)
+		return json.Marshal(record)
+	})
+}
+
 func (market *marketplace) BondedRecords(ctx context.Context) (map[string]bondedRecord, error) {
 	jobs, err := market.client.BondedJobs(ctx)
 	if err != nil {
