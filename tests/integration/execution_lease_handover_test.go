@@ -61,15 +61,20 @@ const (
 	leaseHandoverPreviousServeWait   = 2 * time.Second
 	leaseHandoverRunWait             = 60 * time.Second
 	leaseHandoverPreviousServedText  = "worker started"
-	// The first node reads a Result's pack with index-pack and prepares the
-	// consumer it makes ready with write-tree before it builds T2.
-	leaseHandoverResultPackPattern  = "*index-pack*"
-	leaseHandoverPreparationPattern = "*write-tree*"
+	// A Result that carries a continuation is the one whose first node looks
+	// the continuation's claim and the Result up on two task branches in one
+	// listing (choreography_continuation_broker.go); an ordinary Result reads
+	// one. The first Result need not carry one: a node attaches a
+	// continuation only where its feed already shows the next task, which a
+	// TinyGo node on arm64 did not for the chain's first task. The first node
+	// then prepares the consumer the settlement makes ready with write-tree
+	// before it builds T2.
+	leaseHandoverContinuationPattern = "*ls-remote --heads -- * refs/heads/dispat-task-* refs/heads/dispat-task-*"
+	leaseHandoverPreparationPattern  = "*write-tree*"
 	// leaseHandoverConcurrentCaptures is how many captures the first node
-	// starts at once after it received the first Result: the settlement
+	// starts at once after it received that Result: the settlement
 	// transaction's preparation of the next task and one beside it, in either
-	// order. Holding only the first that claimed the fault's ordinal let the
-	// transaction through whenever the other capture won the race.
+	// order, so both are held.
 	leaseHandoverConcurrentCaptures = 2
 )
 
@@ -347,7 +352,7 @@ func TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight(t *testing.T)
 	node := rig.startWorker(leaseHandoverNodeConfig(rig), 0)
 	journal := newLeaseHandoverJournal(node, executionNode)
 	sampler := startLeaseHandoverSampler(t, journal)
-	held := harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverResultPackPattern,
+	held := harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverContinuationPattern,
 		Pattern: leaseHandoverPreparationPattern, Nth: 1, Onward: true, Through: leaseHandoverConcurrentCaptures,
 		Hold: true})
 	first := rig.repo.StartReleaseEnv(append(rig.env(), held.Env()...), "run", "tests", "--since", "all",
@@ -358,7 +363,7 @@ func TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight(t *testing.T)
 		case <-deadline:
 			held.Resume()
 			result := first.Wait()
-			t.Fatalf("the settlement push was not held; matches=%d\n%s", held.Matches(), result.Stderr)
+			t.Fatalf("the settlement push was not held; matches=%d\n%s\n%s", held.Matches(), held.Record(), result.Stderr)
 		case <-time.After(settlementTransactionPoll):
 		}
 	}
@@ -378,7 +383,7 @@ func TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight(t *testing.T)
 	granted := strings.Count(log, leaseHandoverGrantedOutcome)
 	proposals := strings.Count(log, pinnedClaimProposedMessage)
 	t.Logf("%d hand-overs, %d continuations granted, %d refused, %d ordinary proposals", taken, granted, refused, proposals)
-	require.Positive(t, refused, "the continuation whose settlement was held is refused:\n%s", log)
+	require.Positive(t, refused, "the continuation whose settlement was held is refused:\n%s\n%s", held.Record(), log)
 	require.Equal(t, refused, strings.Count(log, leaseHandoverReleasedMessage), "each refusal is warned about once")
 	require.LessOrEqual(t, granted+refused, taken, "a continuation is answered only on a hand-over")
 	require.GreaterOrEqual(t, proposals, leaseHandoverOrdinaryKind+1, "the refused task is proposed in the ordinary way")
@@ -425,7 +430,7 @@ func crashLeaseHandoverNode(t *testing.T, previous string) *leaseHandoverCrash {
 		require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, created)
 	}
 	node := rig.startWorker(cfg, 0, crash.home...)
-	crash.held = harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverResultPackPattern,
+	crash.held = harness.NewGitFault(t, harness.GitFault{ArmAfter: leaseHandoverContinuationPattern,
 		Pattern: leaseHandoverPreparationPattern, Nth: 1, Onward: true, Through: leaseHandoverConcurrentCaptures,
 		Hold: true})
 	crash.first = rig.repo.StartReleaseEnv(append(rig.env(), crash.held.Env()...), "run", "tests", "--since", "all",
@@ -442,7 +447,7 @@ func crashLeaseHandoverNode(t *testing.T, previous string) *leaseHandoverCrash {
 		case <-deadline:
 			crash.held.Resume()
 			result := crash.first.Wait()
-			t.Fatalf("the hand-over was not held; matches=%d\n%s", crash.held.Matches(), result.Stderr)
+			t.Fatalf("the hand-over was not held; matches=%d\n%s\n%s", crash.held.Matches(), crash.held.Record(), result.Stderr)
 		case <-time.After(settlementTransactionPoll):
 		}
 	}

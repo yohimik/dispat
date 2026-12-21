@@ -23,10 +23,12 @@ package harness
 // means, the ordinal narrows it further.
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -264,6 +266,38 @@ func (f *GitFault) Matches() int {
 	return len(entries)
 }
 
+// Record is the fault's account of what it saw, for a failure message: the
+// invocation that armed it, then every matched invocation by ordinal, with
+// the time it started and whether it was held.
+func (f *GitFault) Record() string {
+	f.t.Helper()
+	var record strings.Builder
+	if armed, err := os.ReadFile(filepath.Join(f.dir, "armed")); err == nil {
+		record.WriteString("armed: " + string(armed))
+	}
+	entries, err := os.ReadDir(f.matches)
+	if err != nil {
+		return record.String() + err.Error()
+	}
+	ordinals := make([]int, 0, len(entries))
+	for _, entry := range entries {
+		if ordinal, err := strconv.Atoi(entry.Name()); err == nil {
+			ordinals = append(ordinals, ordinal)
+		}
+	}
+	slices.Sort(ordinals)
+	for _, ordinal := range ordinals {
+		dir := filepath.Join(f.matches, strconv.Itoa(ordinal))
+		argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
+		state := "passed"
+		if _, err := os.Stat(filepath.Join(dir, "held")); err == nil {
+			state = "held"
+		}
+		fmt.Fprintf(&record, "%d %s: %s", ordinal, state, argv)
+	}
+	return record.String()
+}
+
 // gitFaultScript is the stand-in itself.
 //
 // The ordinal is claimed with `mkdir`, which is the one counter a shell can
@@ -323,7 +357,7 @@ drain_changed_files_input() {
 }
 if [ -n "$DISPAT_IT_GIT_FAULT_ARM" ] && [ ! -f "$DISPAT_IT_GIT_FAULT_HOLD_DIR/armed" ]; then
 	case "$*" in
-	$DISPAT_IT_GIT_FAULT_ARM) : > "$DISPAT_IT_GIT_FAULT_HOLD_DIR/armed" ;;
+	$DISPAT_IT_GIT_FAULT_ARM) printf '%s %s\n' "$(date +%s.%N)" "$*" > "$DISPAT_IT_GIT_FAULT_HOLD_DIR/armed" ;;
 	esac
 	exec "$DISPAT_IT_GIT_REAL" "$@"
 fi
@@ -361,6 +395,7 @@ $DISPAT_IT_GIT_FAULT_PATTERN)
 	while ! mkdir "$DISPAT_IT_GIT_FAULT_DIR/$ordinal" 2>/dev/null; do
 		ordinal=$((ordinal + 1))
 	done
+	printf '%s %s\n' "$(date +%s.%N)" "$*" > "$DISPAT_IT_GIT_FAULT_DIR/$ordinal/argv"
 	selected=0
 	if [ "$DISPAT_IT_GIT_FAULT_NTH" -eq 0 ]; then
 		selected=1
@@ -377,6 +412,7 @@ $DISPAT_IT_GIT_FAULT_PATTERN)
 	if [ "$selected" -eq 1 ]; then
 		if [ "$DISPAT_IT_GIT_FAULT_HOLD" -eq 1 ]; then
 			printf '%s\n' "$$" > "$DISPAT_IT_GIT_FAULT_HOLD_DIR/held-pid"
+			: > "$DISPAT_IT_GIT_FAULT_DIR/$ordinal/held"
 			: > "$DISPAT_IT_GIT_FAULT_HOLD_DIR/held"
 			while [ ! -f "$DISPAT_IT_GIT_FAULT_HOLD_DIR/resumed" ]; do
 				sleep 0.1
