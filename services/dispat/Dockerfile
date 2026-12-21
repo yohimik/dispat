@@ -342,6 +342,10 @@ ARG DISPAT_VERSION=dev
 # The release's treasury wallet, when it has one: each gc linux binary must
 # name it. Compared, never printed.
 ARG DISPAT_TREASURY=
+# Set by the upstream release (as true): then a wallet must have reached this
+# stage too, so a value lost on the way to the builder fails here rather than
+# shipping binaries the comparison below never checked.
+ARG DISPAT_TREASURY_REQUIRED=
 
 RUN apk add --no-cache git && git --version
 
@@ -372,6 +376,9 @@ ENV DISPAT_UPDATE_CHECK=false
 RUN --mount=type=cache,target=/root/.cache/go-build \
     --mount=type=cache,target=/go/pkg/mod \
     set -eu; \
+    if [ -n "$DISPAT_TREASURY_REQUIRED" ] && [ -z "$DISPAT_TREASURY" ]; then \
+      echo "this release must carry the treasury wallet, and the test stage received none" >&2; exit 1; \
+    fi; \
     for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64 windows/amd64 windows/arm64; do \
       GOOS="${target%/*}"; \
       GOARCH="${target#*/}"; \

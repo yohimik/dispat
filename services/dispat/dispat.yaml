@@ -93,10 +93,13 @@ scripts:
   # binaries, so what is checked is the bytes about to be published. The
   # fixture binaries the gate compiles read pkg/* through the same link
   # bracket the build holds. A run with no build output to read, such as
-  # the CI build gate below, checks dist/ in this folder.
+  # the CI build gate below, checks dist/ in this folder. Both treasury
+  # variables are always passed, empty when unset, so the builder's
+  # arguments have a value; a release that requires a wallet fails the
+  # stage when none reached it.
   smoke:
     - dispat exec link --for pkg:dispat
-    - DISPAT_TREASURY="${DISPAT_TREASURY:-}" DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_OUTPUT_DIST_DIR="${DISPAT_OUTPUT_DIST_DIR:-$PWD/dist}" dispat exec test-binaries --for pkg:dispat
+    - DISPAT_TREASURY_REQUIRED="${DISPAT_TREASURY_REQUIRED:-}" DISPAT_TREASURY="${DISPAT_TREASURY:-}" DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_OUTPUT_DIST_DIR="${DISPAT_OUTPUT_DIST_DIR:-$PWD/dist}" dispat exec test-binaries --for pkg:dispat
     - dispat exec unlink --for pkg:dispat
     - dispat exec verify-unlinked --for pkg:dispat
   # The CI build gate `dispat run build` executes: the release build and
@@ -202,6 +205,7 @@ runtimes:
         args:
           DISPAT_VERSION: $DISPAT_VERSION
           DISPAT_TREASURY: $DISPAT_TREASURY
+          DISPAT_TREASURY_REQUIRED: $DISPAT_TREASURY_REQUIRED
         secrets: {GITHUB_TOKEN: GITHUB_TOKEN}
         contexts: {dist: $DISPAT_OUTPUT_DIST_DIR}
     test:unit:
