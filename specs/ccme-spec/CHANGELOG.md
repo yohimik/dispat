@@ -1,5 +1,1614 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.14 (2026-12-21)
+
+### Features
+
+- leave a node held up by a longer task out of the share ([f635ccd](https://github.com/yohimik/dispat/commit/f635ccd13289b89d43961db0d07080dfa346c45a)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 now says which nodes the share of a continuation is taken
+  among: the nodes that may run the tasks less a draining node and a node
+  held up, one whose admitted claims not yet final leave less of its
+  capacity than the first task in the order needs and to which no claim
+  was admitted after the claim the continuation's node held before the
+  finished task's. The continuation's node always counts.
+
+  The share among every node kept the head of the order for a node busy
+  with a long task, and the measured skew cell started its second long
+  build 3.3-3.7 s late. Leaving out every node without room made two
+  nodes finishing in turn name one task behind a lagging feed; counting
+  from the claim before the finished task's does not.
+
+  Vector 61 gains the held-up case. The model's new block checks the
+  entry over 2,400 configurations and simulates two one-slot nodes whose
+  simultaneous choices see one claim behind: nodes in turn never meet, the
+  second long task starts at step 2, the run ends at step 10. Controls
+  fail: a node not counting itself, the share among every node (step 6,
+  end 12), and leaving out every node without room or counting from the
+  last claim (three meetings). Design history records the rejected rule.
+
+- an invalid continuation never costs its Result ([2a64625](https://github.com/yohimik/dispat/commit/2a64625fa386d6300dee15977bde90705d39835f)) (by yohimik, Claude Opus 5.5)
+  §28.3 now states what the engine does with a continuation that is not a
+  valid continuation of the Result it accompanies (another node's, one that
+  names the finished task itself, or one that binds its input identity): the
+  first node accepts the Result as without a continuation and writes no
+  claim; it refuses the continuation through the ledger where the proposal
+  is otherwise the node's valid proposal, and otherwise answers it as a
+  first node that does not decide continuations. Vector 61 shows both.
+
+  It also permits what the engine's receipt lookup already does: a node
+  MAY settle its continuation as refused where the ledger shows that the
+  claim binding it proposed can no longer be admitted (a derived stale
+  refusal, with no event written).
+
+  Checked against acceptResultDecliningContinuation and LookupReceipt;
+  tests: TestContinuationEntryAcceptsTheResultAndDeclinesAnInvalidContinuation,
+  TestContinuationAnsweredAsUndecidedReachesTheNodeAsNotDecided. Not
+  modelled: the pair model has no second sender of a continuation.
+
+- let packages that share one folder hold it together ([aa49de9](https://github.com/yohimik/dispat/commit/aa49de9a4552dcb33f8c033489f455d7a52bec2d)) (by yohimik, Claude Opus 5.5)
+  Section 28.6 had no rule for two packages with the same folder: "the
+  deepest folder that holds it" ties, and "lying strictly within" leaves
+  neither out. The engine's ResolveHeldFolders gives both packages the same
+  held folder. The text now says so: packages whose folders are one and the
+  same folder hold it together, and a path in it belongs to each of them, so
+  it is compared wherever one of them is relevant. Vector 19h gains the
+  case and states its premise that neither package provides for the other.
+  A folder time line with two packages of one folder is not modelled.
+
+- settle an unanswered Result from the ledger ([9249f98](https://github.com/yohimik/dispat/commit/9249f9850088e90db358c4eed68e910a371a0123)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 states three engine changes that have landed. A node that
+  gets no answer for its Result, as when the first node stops during the
+  answer hold, MAY settle it by the signed ledger: the acceptance and the
+  decision of its attempt that names it are its receipt, and its
+  continuation is settled by the claim or refusal that binds it, or treated
+  as not admitted once the ledger holds the whole package settlement
+  transaction without a claim, shows that none follows, or the run is
+  sealed.
+
+  The share rule now counts only tasks a node can claim as made ready, so a
+  release build's settlement, which readies only its first-only
+  publication, still carries the node's share; the first node admits the
+  single claimable readied task or the node's share in every case, which
+  closes a node's feed lag. A descriptive sentence says what a node names.
+  The lease hand-over names "takes part in no other hand-over" among its
+  conditions. Vector 61 gains the release-build and one-claimable cases;
+  vector 62 drops its engine-pending marker and gains a node restarted
+  during the hold and a first node that stops before it answers.
+
+  DESIGN-HISTORY records why, the hand-over as built and the slot ledger
+  version that makes earlier releases refuse a hand-over (implementation
+  matter, not in the specification). The settlement block of the model
+  gains settling from the ledger over the pair model with every outcome
+  (213 states) and an enumeration of the share rule with first-only and
+  virtual tasks (256 configurations), with five negative controls.
+  Requirement EXE-90 states the built hand-over, ledger settlement and
+  share rule and maps 19 more tests.
+
+- settle a Result in two transactions with a continuation ([f4508bc](https://github.com/yohimik/dispat/commit/f4508bc3bdc23fb407d252a7a8e05fd470cc7248)) (by yohimik, Claude Opus 5.5)
+  Several consecutive ledger transitions may share one atomic leased push,
+  each its own signed event, visible all or nothing, decided by one listing
+  when the outcome is unknown and left pending after a lost reply. A final
+  Result is settled in two: its acceptance and terminal, then, once its
+  outputs are installed and admitted, its package settlement, the
+  preparations it makes ready and at most one continuation claim. One
+  transaction was rejected: the settlement's content is known only after
+  the outputs are installed, which needs the acceptance durable first.
+
+  A continuation proposal may accompany the Result, decided after earlier
+  proposals at the second transaction's tip with only its events exempt
+  from the stale test; its capacity is read there, a hold that ends first
+  refuses it durably, and the claim names the package settlement so a
+  replaying reader accepts it. The proposal leaves its input identity
+  unbound under a signed continuation marker, because the terminal and the
+  preparation it derives from do not exist when it is sent: the first node
+  binds it in the claim, a reader re-derives the inputs digest for a claim
+  that names its transaction, and the node verifies it with the prepared
+  input. An ordinary proposal must bind its identity, and neither form is
+  admitted as the other. A refusal's signed reason is informative, an
+  unknown second push answers the continuation as unsettled, and its
+  intent may take over the finishing task's lease, the shared weight
+  counted once, so a node with every slot in use can send one. Readers
+  decode strictly, so a later event field needs a new protocol version.
+
+  The engine built against this text found it short in five places. A
+  continuation is refused as busy also where an earlier undecided proposal
+  of another task needs node capacity or run budget that admitting it would
+  leave short, so it never takes what an earlier proposal reached first; it
+  may not name a task with a virtual predecessor, whose inputs digest no
+  reader derives, nor one whose input identity is the pinned source
+  snapshot set, which a continuation leaves unbound; the claim rule names a
+  task offered to another node; and the node, whose feed reader never reads
+  other nodes' claim documents, settles its continuation only by a claim
+  that names a package settlement transaction it has read. A first node may
+  hold a node's feed read while a due preparation is unwritten; the
+  execution start makes the tasks without predecessors ready for that hold,
+  so a node does not propose one before its preparation.
+
+  Vectors 56 and 60 to 62. The WolframScript model runs pair, chain, join,
+  fairness, share and capacity models, the input identity with every form
+  a node may send (651 states in the pair model), the node's slots across
+  a hand-over and the arrival order of a continuation against an earlier
+  proposal (1800 configurations, six schedules each), with twenty-two
+  negative controls; the join model is checked in five parts of one
+  exploration, each well under the per-check limit. Virtual predecessors
+  and pinned input identities are not modelled. Requirement rows EXE-89
+  and EXE-90 are mapped to the engine's unit and integration tests and
+  marked critical.
+
+- bind a runtime-bearing frame only under protocol 5 ([550c43f](https://github.com/yohimik/dispat/commit/550c43f298ae7bd7a3cc4cf92a69c85a92c5fb74)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 now states the version gate the engine enforces: protocol 5
+  is the first whose readers run a frame's runtime; a frame naming an
+  image or a build definition is bound only under a protocol 5 or later
+  bootstrap, which earlier readers refuse before any effect, and an
+  assignment offered under an earlier protocol refuses it and releases its
+  slot. A frame whose runtimes are all the host binds under any protocol.
+  Vector 57 says the same.
+
+- keep a moved zero train moved for every member ([162c7e4](https://github.com/yohimik/dispat/commit/162c7e4f6822b4e24bd55af8303a7f509bd9aaf3)) (by yohimik, Claude Opus 5.5)
+  After a depth-1 group at major zero under preserveMajorZero moved to
+  the next minor, a rider's next fix fell back below its prerelease
+  (E195) and the graduation below it (E185). While the group's train has
+  moved the minor, the line now keeps it (#155a); the move is computed
+  from the engaged members' highest stable baseline, and a member resting
+  on stable is not pulled in. Section 11.4 defines the first prerelease
+  tags and the surviving breaking unit; W171 and W170 are one rule across
+  10.5, 13.4a and 13.5a; 19.3 says the given-up set is not minimal; 28.3,
+  28.6 and 28.11 wording. The WolframScript gains the lost dev-edge
+  conjuncts, a second step for the group, and replay-backed source cases.
+
+- settle cancels on every release and the pickup order ([2c7f3f1](https://github.com/yohimik/dispat/commit/2c7f3f1794f7f94f9d099c77627693e1a7b634c9)) (by yohimik, Claude Opus 5.5)
+  discharged asks every release tag, by ancestry, whether it shipped a
+  unit before a cancel, so a stable release never revives a cancelled
+  unit as a contribution; W171 reports what a cancel on a train kept, and
+  13.5a, 10.1, 10.3 and vector 45 agree. Section 19.3 orders the pickups
+  given up by dependent, then provider, reads "the order" as the run's
+  fixed edges, takes back what closes no cycle, and allows counting a
+  speculative frame's wait; records chained in advance follow the task
+  graph. 28.3, 28.6 and 28.11 are made precise, E233 gets a row, and the
+  WolframScript gains a cancel replay, the source side and the train
+  gaps checker C found.
+
+- move every prerelease train on a breaking change ([63785b8](https://github.com/yohimik/dispat/commit/63785b808fdcb9a638443bf04f0c407c92a6cfac)) (by yohimik, Claude Opus 5.5)
+  A package never released stable kept the target initialVersion whatever
+  arrived, and a depth-1 group at major zero under preserveMajorZero did
+  not engage on a breaking unit. Section 11.4 now moves a train once a
+  breaking unit arrives after its first prerelease, to the next minor
+  under preserveMajorZero and to 1.0.0 without it, and lists exactly where
+  a breaking unit moves nothing; section 13.9a engages the group so every
+  member moves (#155, #156). The WolframScript checks both with
+  falsifications; the engine conforms as an implementation without
+  preserveMajorZero.
+
+- state external executors and a frame's runtime ([f4b0fff](https://github.com/yohimik/dispat/commit/f4b0fff8456863a538a79b6611247cb73c9a729b)) (by yohimik, Claude Opus 5.5)
+  Section 28.1 confines "no second worker product" to its own nodes and
+  admits external executors through another transport, never beside
+  choreographers. Section 28.11 states the optional profile as far as it
+  is settled: authority, the signed offer over one committed tree, signed
+  Git-ref evidence, pinned identities and deadlines, result verification
+  and the local fallback; settlement, rewards and reputation stay outside
+  the specification. The planning envelope fixes the runtime of every
+  command-bearing part of a frame, a mutable tag resolved once by the
+  orchestrator, as part of the frame's identity; vectors 57 and 58.
+
+- keep a cancel in effect past the prerelease cut with it ([83b53c7](https://github.com/yohimik/dispat/commit/83b53c795c2414ea9bcf0f34190eaadabd9451d7)) (by yohimik, Claude Opus 5.5)
+  discharged(P, C) now holds for a commit a prerelease of the train
+  contains only where that prerelease was not cut with the commit already
+  cancelled for P, and section 10.3 says a discarded unit stays discarded
+  while it is in the pending window (#52a). Section 10.5, #52 and W171 now
+  agree with sections 10.3, 13.4a and 13.5a that a cancel does not discard
+  units a published prerelease carries. The WolframScript prerelease
+  block checks the cancel against a train, with the literal Wfresh reading
+  as its falsification, and pins the major-zero reading of 12.5 and 12.6.
+
+- break 19.3 dev cycles, state signed edges and command window ([679ab5f](https://github.com/yohimik/dispat/commit/679ab5fb892fdc43f612ce9a0fc9a099063a95df)) (by yohimik)
+  Section 19.3 now says that a provider on a cycle with its dependent that no
+  edge of the publication or propagation order puts first supplies it no
+  picked-up version and is not waited for; section 9.4 names the exception,
+  13.1 and 13.11 say what remains, and vector 99d states the case. The
+  normative WolframScript reading gained the vector and a conjunct pinning
+  a pickup whatever brought its provider into the plan (checker C X4).
+
+  Section 28 says that the signed graph carries each package's direct
+  providers over every kind and its picked-up providers, and that the
+  outcome waits are signed task edges (checker C X3). Section 28.6 states
+  the command window as the engine keeps it: from the command's start, on
+  the capture of its revalidation, a write before the start ending up in
+  the artefact, and no window for a publication that leaves without its
+  command (checker C X2, checker A N2 and N3). The folder block gained the
+  revalidation as an event, such publications and foreign reverts after a
+  registration closes: 1655 time lines exact, five new falsifications.
+
+- look up claims and refusals first, admit signed, settle once ([3377410](https://github.com/yohimik/dispat/commit/3377410e244718a548a624f2b06c7452e7c0989a)) (by yohimik, Claude Opus 5.5)
+  Checker A's round-7 findings on section 28.3, checked against the engine:
+
+  3.3: the decision looked a proposal up among written refusals only, then
+  judged the bound position, so an admitted proposal delivered again after a
+  lost receipt (its own claim being a dependency event) read as one to refuse
+  as stale, a signed refusal that proves it unaccepted. The engine answers
+  with the receipt; the text now looks the identity up among claims and
+  written refusals first, and the MUST applies to any other proposal.
+  3.4: a written refusal is answered only once its event is durable, as the
+  engine does and as a claim is. 3.2: the reader also requires that no
+  earlier refusal event binds the claim's proposal (engine replay now
+  checks it). 3.5: one reading of settlement: the first dependency event after
+  the bound position admits the proposal when it is its own claim and
+  otherwise overtakes it; "overtakes" replaces the third meaning of "fence"
+  (C X11), and the older settlement sentences point to it. 3.8: a decline of
+  a proposal that passes validation with no dependency event can starve two
+  nodes (A: 8 rounds, none admitted); the engine never declines one, and the
+  MAY is now a MUST in a run that signs the rule. 3.9: a join refusal is no
+  dependency, like a claim refusal. C X11: the proposal ID is in the list of
+  proposal fields and names one proposal; one reused with other fields gets no
+  signed answer; a position's object identifier covers the record's
+  signature; the unchanged-claim sentence names the node. Vector 56 gains the
+  receipt, reuse, durable-refusal, join-refusal, reader and settlement cases,
+  vector 55 is unchanged, and DESIGN-HISTORY records the reasons and the
+  engine corrections.
+
+- state which contributions survive a failure in 19.3 ([d451c72](https://github.com/yohimik/dispat/commit/d451c725e41786d1980934af2cfc9e6979fcb4bf)) (by yohimik, Claude Opus 5.5)
+  The owner ruled on SPEC 19.3 (ruling A). A contribution is no cause of the
+  dependent's own when its source failed or was blocked, or when every path
+  by which it reaches the dependent over propagation.kinds passes a failed
+  or blocked package the dependent depends on over publish.blockingKinds; a
+  failed optional dependency cuts nothing and leaves the dependent its
+  baseline. The prose lists the causes (fresh bump, exact Release-As, a
+  channel change not propagated from a dead package, the version of a live
+  direct provider it picks up, a surviving contribution), and run() defines
+  ownCauses and blocks a package with none left where a blocking dependency
+  died or a cause was lost.
+
+  Vector 79 states its plan, feat(core)^^, and both runs: docs-site publishes
+  naming ui's baseline, its version frame waits, and the resume releases ui
+  and @acme/theme only. Vectors 70 and 80h and rows 91 and 100 say why; 13.11
+  separates the closure from the path question. DESIGN-HISTORY records the
+  problem, the three options, why A, and the engine change. This corrects an
+  ambiguous rule under which vector 79 and row 100 already held, hence fix.
+
+- refuse a claim as stale only when what it depends on changed ([73b0bcd](https://github.com/yohimik/dispat/commit/73b0bcdb60ccf71fa63da7a3a31220e1f1b6b100)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 refused every proposal whose expected ledger epoch was not the
+  current head. Measured on the dispat engine with two one-slot nodes and
+  sixteen independent tasks, that cost 2.25 to 2.44 proposals per accepted
+  claim, all extra ones stale refusals of a task the same node then claimed;
+  a 64-package sweep needed about 2.6 and a 512-package one 2.4.
+
+  A claim's dependencies are now named: every signed event that names its
+  task, every membership event that names its node, and every run-level event.
+  The orchestrator may admit a proposal bound to an earlier position of the
+  run that no dependency event follows; it validates it against the current
+  state, charges capacity and budget one admission at a time and
+  compare-and-swaps on the current head. A refusal at a later position is
+  written to the ledger, a position from before the orchestrator's last start
+  is refused, and the rule must be signed in the bootstrap so that a reader
+  that does not implement it refuses the run before effects. Vector 56 is
+  added, with a DESIGN-HISTORY entry naming the rejected alternatives. Vector 54's
+  sentence that compilation and hybrid keep the earlier protocol now allows
+  for a bootstrap that signs the dependency-scoped admission.
+
+  verify-math.wls gains a finite model of the rule with nine broken variants,
+  one of them the rule inverted. It was not run in Wolfram (no engine here);
+  a Python mirror counts the same states (A new 39284, A old 78391, B new
+  8883, B old 17274, C new 13778, C old 23053, every broken rule rejected),
+  and Mathics 10.0.1 ran the block at reduced depth with the Python counts.
+  verify.sh passes.
+
+- let interpretation take input identity from pinned snapshots ([e61f493](https://github.com/yohimik/dispat/commit/e61f493f187d61e4b3c419620d01419b605b5ffd)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 now states that in interpretation, when the fixed graph has no
+  native-writer task, each task's prepared input identity is the pinned
+  source snapshot set of its input closure in the signed bootstrap, derived
+  by every node from the envelope, with no separate preparation event; the
+  claim proposal binds the digest of the node's independently derived
+  complete bindings, and the orchestrator refuses a differing digest with an
+  exact signed refusal before any claim is persisted. A graph with a native
+  writer keeps the signed preparation event. Vector 55 covers the rule, its
+  refusal under io-integrity and the native-writer case. The 28.9 mapping is
+  unchanged (io-integrity already covers the refusal).
+
+  A dated DESIGN-HISTORY entry records the rule and, as 28.1 requires, what
+  this release candidate implements per mode, including that deferred
+  canonical task references are designed and not implemented. Vector 54 and
+  the deferred-reference text are not added.
+
+  No quantitative statement of 13.11 changes, so verify-math.wls is
+  untouched; it was not executed here (no Wolfram engine in this VM).
+  verify.sh passes.
+
+- overlap an owner's publish commands between exclusive records ([8f5e690](https://github.com/yohimik/dispat/commit/8f5e6900010c2d59f4a6557d2af7dd54f3e23ba5)) (by yohimik, Claude Opus 5.5)
+  Section 28.6 serialized publication and recording within one owner, and the
+  dispat engine implemented that as a chain of whole publish tasks. What has
+  to stay serial is narrower: every write to the shared checkout that belongs
+  to publication (admitted output sets, publication hooks, native records)
+  and the record transactions. An implementation may now let the publication
+  commands of one owner overlap within the publish budget, where each command
+  runs between its own revalidation and its end with no such write in
+  between, and where a revalidation after the command reports a changed
+  relevant input outside the overlapping packages' folders as an io-integrity
+  failure of a recorded publication. Fleets keep the section 27.2
+  serialization.
+
+  Section 28.3's lane sentence says an overlapping command is not a relevant
+  writer of another package of its owner. Section 13.11 states the owner term
+  as sum(x_i + r_i) + max(max(p_i), sum(p_i) / m_p) and the overlap floor
+  max(p_i) + sum(r_i); Records and capacity says why re-taking the lane for a
+  record forms no wait cycle. Vector 19 is rewritten and 19a added.
+
+  The design's draft lane checks modelled records overlapping commands, which
+  is not the reader-writer lane; the WolframScript additions instead
+  enumerate every schedule the lane premises admit (1-2 publications,
+  preparations in {0,1}, durations in {1,2}; 136 owners, 20816 schedules in
+  the Python mirror, 0 failures; 1672 owners and 85.7 million schedules with
+  three publications, 0 failures). verify-math.wls was NOT executed here
+  (wolframscript is not installed); the owner must run
+  wolframscript -file specs/ccme-spec/verify-math.wls.
+  No existing check was changed.
+
+- read a blocking provider's planned version in a version frame ([56b97d3](https://github.com/yohimik/dispat/commit/56b97d32f314e12116fc6265fc50ada3b7722daf)) (by yohimik, Claude Opus 5.5)
+  Section 19.2a made every version frame that consumes a changed provider
+  version wait for that provider's record, so under `build` and `none` every
+  such consumer ran with the `publish` relation in duration. The frame may
+  now read the provider's planned version before the provider's outcome is
+  known where the provider's failure blocks the consumer under section 19.3
+  anyway: the provider's relation is blocking, or every cause of the
+  consumer is a contribution the provider owes it. Such a consumer whose
+  provider fails is blocked with W194 and nothing it prepared or built over
+  the planned version is published, so no rebuild is needed and vector 80b
+  is unchanged. A consumer with a cause of its own still waits, unless an
+  implementation rebuilds it through a task its compiled graph already
+  holds.
+
+  Section 13.11 states what the waiting frame costs, the one-provider
+  saving min(b_1, p_0), and the work and span bound of the optional
+  rebuild, with the witness where a rebuild ends later than waiting. The
+  realisability paragraph names speculative frames as the ones that add no
+  outcome edge. Vector 80f pins one edge with and without a cause of the
+  consumer's own and under `publish`.
+
+  verify-math.wls gains checks that build the waiting and speculative
+  release graphs from their precedence premises: failure-free spans with
+  the star and chain forms, the engine rule (speculation only where a
+  failure blocks, so no rework and failures only remove publications), the
+  rebuild bound and witness, the Min[b1, p0] saving by Reduce, and the
+  timing fixtures' measured inputs on the six and wide graphs. The
+  WolframScript file was not executed here (wolframscript is not
+  installed); run `wolframscript -file specs/ccme-spec/verify-math.wls`.
+  A Python mirror with the same bounds passed: 548 failure-free, 33,296
+  engine-rule and 33,296 rework cases, no failure.
+
+### Fixes
+
+- record the continuation rule and four rule fixes in history ([a207efe](https://github.com/yohimik/dispat/commit/a207efe2f4321ea092947e9344d950c5d45bb533)) (by yohimik, Claude Opus 5.5)
+  The feat that made an invalid continuation never cost its Result
+  changed SPEC.md without a design-history entry. It now has one, dated
+  2026-12-20 beside the other hand-off entries, with the correction that
+  narrowed its refusal to a continuation naming the finished task.
+
+  Four fix commits changed a rule of SPEC.md without the history: the
+  speculative frame's bound on shared folders (19.2a, vector 80i), the
+  order in which a continuation is decided, what readers check of a
+  continuation's claim and which documents earlier readers decode
+  strictly, and the held feed read's bound and page. Each extends the
+  entry of the rule it corrected. The other fixes of that list only
+  reworded or restated rules already recorded.
+
+- name the finality that releases a pickup's lease ([678b773](https://github.com/yohimik/dispat/commit/678b77373e5b4ca99f053e51f9f42d300e56cd95)) (by yohimik, Claude Opus 5.5)
+  Section 28.4 retains a pickup's physical lease until exact signed finality
+  or Ack evidence settles it, without saying which event that finality is.
+  It now says: the terminal or retry-ready event of the pickup's attempt,
+  whichever receipt it names, a Result of its node or not, and the node
+  keeps the lease where the ledger accepted from the pickup an effect other
+  than the one that event names, which only a faulty first node writes.
+  Section 28.3 says what follows for a node whose Result the first node did
+  not answer and the ledger never accepted: it stops submitting it and that
+  event releases the lease; a seal alone decides nothing, since the run is
+  sealed only after that event. This makes explicit what exact signed
+  finality already meant, which the engine now follows; DESIGN-HISTORY
+  records why.
+
+- state what the share counts and where its guarantee ends ([4ec1b09](https://github.com/yohimik/dispat/commit/4ec1b0978c00e9c120d174fc60c04fbe68169b53)) (by yohimik, Claude Opus 5.5)
+  The share rule ended with a guarantee that is false beyond two one-slot
+  nodes: with a third node, or a node of several slots, two nodes that
+  finish tasks in turn can both be sent to one task, and a node of two
+  slots can keep the head for a node running an older task. The rule also
+  left its terms to reading: which claim it counts from, what a claim not
+  yet final is, which nodes take part and in which order.
+
+  The text now names the claim counted from (the latest admitted to the
+  continuation's node before the finished task's claim, and what holds
+  where there is none), ties the held capacity to the charge that the
+  capacity rule releases, names the nodes (the signed executors of the
+  first task, a listed executor that never joined included, and the
+  continuation's node) and the share's order, and states the guarantee as
+  a consequence for one-slot nodes with its limit: one refusal, never a
+  second claim. Vector 61 separates the rule from one that never leaves
+  a node out. The model's share block says it checks one node's choice,
+  and the design history says what it does not model.
+
+- count a held read's bound from when the first node sees it ([e30b3da](https://github.com/yohimik/dispat/commit/e30b3dad8b9244c941ba10a66f30e8fee4fc410f)) (by yohimik, Claude Opus 5.5)
+  The held feed read's bound was counted from the moment the feed holds an
+  event after the read's position; dispat counts it from when the first
+  node handling the read finds that event, and answers with the events
+  after the position up to a page's limit rather than every one.
+
+- say what readers check and what a node does unsettled ([658ea1f](https://github.com/yohimik/dispat/commit/658ea1f8bd46bc441d7ef40d5f40e0cd839d952b)) (by yohimik, Claude Opus 5.5)
+  A reader was said to check that a continuation's claim is the last event
+  of its package settlement transaction; readers check that it names a
+  package settlement, that only preparations lie between the two and that
+  no dependency of its own lies between its bound position and the
+  settlement. The rest, the transaction's one push included, is not in the
+  ledger and rests on the trust a node places in the first node, as the
+  text now says, with what a faulty first node could do with it.
+
+  The text now says what a node that reads the ledger for its Result does
+  at the head (submits again) and at the seal (does not settle it there),
+  that a lease granted to a continuation whose identity the node finds
+  wrong is released at the finality of the attempt it reports, and which
+  documents earlier readers decode strictly and which leniently.
+
+- derive a continuation's refusal only at a ledger head ([e86ba56](https://github.com/yohimik/dispat/commit/e86ba5676bb959c999a8c5d7619ddf889349e3b6)) (by yohimik, Claude Opus 5.5)
+  A node may settle a continuation as refused where the ledger shows that
+  its claim can no longer be admitted, but the text did not say where the
+  ledger is read. A feed page can end inside a package settlement
+  transaction, after the preparation of the continuation's task and before
+  its claim; the rule would then refuse a continuation the next page shows
+  claimed, leaving a claim without a runner until the pickup deadline. The
+  engine derives the refusal only at a head. The text now says so, and
+  "the claim binding it proposed" reads "the claim its continuation
+  proposed". The pair model checks the rule at heads (it fires in none of
+  the 12 states where the first node may still admit) with a negative
+  control (it fires on all 8 prefixes that end just before a claim).
+
+- say which continuations the first node refuses and when ([c11e1fa](https://github.com/yohimik/dispat/commit/c11e1fa61223527f5fef6741856389f3b6be95c3)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 said the first node refuses through the ledger a continuation
+  that is "otherwise this node's valid proposal", but it refuses so only one
+  that names the finished task and is otherwise this node's valid
+  continuation, as vector 61 says; any other one it cannot validate as this
+  node's continuation of the Result, a task the run does not have included,
+  is answered as by a first node that does not decide continuations. That
+  refusal is signed stale and derived from the ledger, since the Result's
+  acceptance and terminal follow the bound position. A valid continuation
+  that the ordinary claim rule does not admit is refused at the package
+  settlement transaction's tip. A continuation is considered only with the
+  accepted Result it accompanied.
+
+  The continuation was said to be decided "only after" every earlier
+  ordinary proposal; the first node decides it at the tip while such
+  proposals may be undecided, as though after them: it never takes what
+  they need, and the share is computed with their tasks still unclaimed.
+  Vectors 61 and 62 say "decided" where a refusal signed stale writes no
+  event, and vector 61 gains the unknown task and the refused Result.
+
+- reconcile §28.3 with three hand-off engine corrections ([73af3a5](https://github.com/yohimik/dispat/commit/73af3a5d8f7098be9b89160f8be525be6b4e4b87)) (by yohimik, Claude Opus 5.5)
+  - Readers check that a continuation's claim is the last event of a package
+    settlement transaction and names its first event; which Result the
+    continuation accompanied is not in the ledger, so only the node that
+    sent it checks that the named settlement is its finished task's
+    (isContinuationBindingValidLocked; the node's frontier check). Vector
+    61 says so where A settles its continuation.
+  - A node settling an unanswered Result from the ledger reads after the
+    acceptance until it finds the attempt's decision, the ledger's head or
+    the run's seal; DESIGN-HISTORY records the one-page read it replaces.
+  - On a verification mismatch the node confirms its pending ref only to
+    report the failed attempt; nothing of the task runs.
+  - Vector 61: the continuation refused as busy behind two earlier
+    proposals is written after T2 and MAY be signed as stale, as the
+    engine signs it and the test accepts.
+
+- say why an unproven polyrepo tag is no E333, and its cost ([219206c](https://github.com/yohimik/dispat/commit/219206c65c4bc7a646d4a01fa6d3b052caa02d72)) (by yohimik, Claude Opus 5.5)
+  Section 13.4a leaves a release tag out where section 27.6 proves no
+  revision of C's repository for it, while 27.6 otherwise fails with E333.
+  The text now says why: such a tag is evidence that a release shipped C,
+  not a boundary the plan applies (cancel.go releaseTagCommits leaves it
+  out too). It also states the limit checker B named: a release that did
+  ship C without a checkpoint or explicit tuple reads as not having shipped
+  it, so a later cancel discards C as a source and may leave P a baseline
+  its window does not explain (E195); recording the revision avoids it.
+
+- restrict the folder mutants' equivalence to one package ([780f746](https://github.com/yohimik/dispat/commit/780f746180133c7c2dde1b2a96172ffb7e5afe6a)) (by yohimik, Claude Opus 5.5)
+  The Z14 comment in verify-math.wls said four folderCheckRun mutants are
+  "equivalent to folderSpec under the text". That holds only for a folder
+  held by one package whose registered writers and command run one after
+  another; with a shared folder each mutant differs from folderSpec (checker
+  B's counterexamples), so shared folders are now listed as unmodelled for
+  all four, and the argument is called an argument, not a proof. Comment
+  only: no check changed.
+
+  Section 19.2a says "contains" where a folder holds another package's
+  folder (the held folder is now its own term), and row 99f names the build
+  wait it means: a's build waiting for b's under b's build relation.
+
+- take given-up versions back in one 19.2 order ([46451f0](https://github.com/yohimik/dispat/commit/46451f08d8022c888ae959105551ca5e5840f147)) (by yohimik, Claude Opus 5.5)
+  Section 19.3 said versions given up are taken back "in the same order"
+  after naming two orders (the passes, and 19.2's order within each). The
+  engine (restoreDeferredPickups walks the waits once) and the model take
+  back in one 19.2 order of dependents and, for one dependent, of their
+  providers, the two passes taken together; the readings publish different
+  ranges in 16 of 33,344 two- and three-package cases. The text now names
+  that order.
+
+  The model pins checker B's own-mixed three-package case (given up:
+  2 <- 1 and 3 <- 1) and gains devPassTakeBack, a take-back in the order of
+  the passes, as its falsification (it keeps 1 <- 2 and 3 <- 1 given up).
+  All four dev-cycle checks re-run and pass; the three-package check ran in
+  four parts of 128 cases (10, 21, 30, 47 s) to stay within the call limit.
+
+- name the leniently read documents and bound the held read ([14072f4](https://github.com/yohimik/dispat/commit/14072f4bc9c17ef3332dac0cbcb85e3817e8d857)) (by yohimik, Claude Opus 5.5)
+  Section 28.3's rule that a later field needs a new coordination protocol
+  version named only what ledger and feed readers decode strictly. Earlier
+  readers decode the bootstrap, assignments and their frames, notices and
+  acknowledgements without refusing unknown fields (the engine comment in
+  choreography_distribution_policy.go); the text now says so, which is why
+  a frame's runtime is bound under protocol 5.
+
+  The held feed read now holds only a read that asks to wait for new
+  events, for at most the documented bound counted from the moment the feed
+  holds an event after the read's position, and answers every event after
+  it, hiding none (choreography_return_wait.go: 150 ms, wait requests only).
+  Vector 56's held read is conditional on the preparations being written in
+  the bound. Protocol 4 is named where the pinned identity is bound.
+
+- state how a node settles a continuation from the ledger ([fb0aa56](https://github.com/yohimik/dispat/commit/fb0aa562fe55b43b3c6d9441593ee22b9f7fbba3)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 now names what the engine does where the text was vague or
+  wrong. The ledger shows that no package settlement follows a Result's
+  terminal where that terminal carries its package's outcome or its task
+  has no package (the frontier's own criterion). A node reads the claim at
+  a ledger head at least as new as the one that showed the settlement, so a
+  page cut inside the transaction releases nothing it claims. A mismatched
+  granted continuation is reported as an attempt failed before its inputs
+  under io-integrity, the retry rule deciding. A hold that ends while the
+  claiming transaction is pending ends unsettled, not refused.
+
+  Vector 62 allows both recoveries: a recovered first node answers the
+  resubmission, or recovery closes the run; either way at most one
+  acceptance, terminal, settlement and claim, and no command twice.
+  DESIGN-HISTORY corrects "every Result whose acceptance is durable can be
+  settled" (true only for the two-transaction path) and names the liveness
+  gap of the singly written fallback. Two model labels say what their
+  controls show (c17 lease count, c19 acceptance alone); re-run, both pass.
+
+- claim only what the share rule keeps from other nodes ([7dce7c3](https://github.com/yohimik/dispat/commit/7dce7c365c6f1a28194d388353e8dce53f6a2b7a)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 said a continuation's share "never takes an idle node's
+  share". The one claimable task a settlement makes ready may be another
+  node's share at the tip; it is admitted because no node could propose it
+  before the transaction that settles the continuation's own Result. The
+  text now claims only what holds: the share alternative never takes a task
+  the share assigns to another node and not to the continuation's node.
+
+  The model's share check restated the naming rule. It is replaced by a
+  property over the two-node fork the block defined and never used (first
+  nine levels, 375 states, 40 admitted continuations; a continuation naming
+  any ready task breaks it), with the 40 enumerated cases where the single
+  readied task is the other node's share counted. The one-node fork and its
+  part of the fairness check are dropped; settleShare's comment says why it
+  equals settleShareOf for the models' nodes and tasks.
+
+- count earlier proposals together in the busy rule ([b3028c6](https://github.com/yohimik/dispat/commit/b3028c69b29af5e9256f8bb9d81bb99f4892e026)) (by yohimik, Claude Opus 5.5)
+  Section 28.3 wrote the busy rule per proposal: two earlier undecided
+  proposals that each leave room for a continuation, but not together, let
+  the continuation in and one of them lose its claim. The engine sums them
+  (earlierClaimArrivalsLocked); the text now says the undecided earlier
+  proposals "together need" the capacity, and that the arrival order holds
+  for ordinary proposals only: of two continuations for one task, at most
+  the one whose package settlement transaction is written first is claimed.
+
+  The model gains an enumeration with two earlier proposals (80
+  configurations, 30 schedules): it passes with the summed rule and its
+  negative control, the rule read per proposal, fails in 13 configurations.
+  Vector 61 gains the two-proposal case; DESIGN-HISTORY records both.
+
+- say where a polyrepo tag is read and check the dev-cycle give-ups ([63bbadf](https://github.com/yohimik/dispat/commit/63bbadf00c7b7f53c7e5bb8820140d0efbcaa9c1)) (by yohimik, Claude Opus 5.5)
+  Section 13.4a's shippedBy read every release tag by ancestry without
+  saying in which history; the engine reads a polyrepo package's tag in the
+  unit's repository, at its own commit where that repository owns the
+  package and otherwise at the revision its checkpoint proves there. The
+  section says so, says that a group member reads its own tags alone, and
+  vector 29 of section 27.10 states the control-repository case.
+
+  The section 19.3 WolframScript checks had no version stage and no build
+  wait, so #99e and #99f were pinned by engine unit tests alone. A model of
+  the give-ups now plans both, the first pass and the manifest-order case,
+  and runs 576 two-package and 512 three-package cases for the two
+  properties the text states (Mathics PASS, 33 s and 127 s). Ordering by
+  provider, one pass or no take-back misplans; no take-back also fails
+  both. The normative-reading comment says what conjunct 21 alone pins.
+
+- say that a command's folder leaves out the packages nested in it ([5d78ed3](https://github.com/yohimik/dispat/commit/5d78ed370e34f3fd375de835d1059e82777e960e)) (by yohimik, Claude Opus 5.5)
+  Section 28.6 gave a changed path to the package with the deepest folder
+  that holds it, but its sentences on a running command's window spoke only
+  of the command's folder, and the engine kept and took that folder whole,
+  nested packages included (verification pass 4, F4-KEEP-1): a nested
+  package versioned while the outer command ran was built without its
+  version edit, or published before E234 reported it. Section 28.6 now says
+  once that the folder a package's writers write, keep or take is the one
+  it holds, without the folders of the packages nested in it; section
+  28.3's capture sentence names it, and section 19.2a's case for a nested
+  speculative stage no longer leans on the outer window. Vector 19h states
+  the nested case, both orders, a root host and three levels.
+
+  The WolframScript folder checks had one folder. A new check enumerates a
+  host, a nested frame, a capture and a foreign write (525 time lines,
+  Mathics PASS); keeping or taking the host's whole folder, or reading its
+  own path live, fails. The block now says why checker C's four folder
+  survivors (Z14) are equivalent to the rule under the text.
+
+- decide the poset width without graph builtins ([8110777](https://github.com/yohimik/dispat/commit/811077701ca07daea285034f4847fe07115a479c)) (by yohimik, Claude Opus 5.5)
+  TransitiveClosureGraph and EdgeQ do not exist in Mathics, so the width
+  was 1 for every graph there: the reverse-labelled width check passed
+  vacuously and the bounded-width span check failed. The reachability
+  closure is now computed by the file itself; both checks pass in Mathics
+  over 75 DAGs and 3,282 schedules. The header names the symbolic checks
+  that need Wolfram proper.
+
+- give up only the dev-cycle pickups whose waits close a cycle ([04b10ab](https://github.com/yohimik/dispat/commit/04b10ab7906e63be37e44b1d720ef1cd50983ba0)) (by yohimik, Claude Opus 5.5)
+  Section 19.3 now gives a picked-up version up only where a wait it causes
+  lies on a cycle with the run's order that the order does not close by a
+  path of its own, greedily in the plan's order, and a dependent that gives
+  one up keeps the provider's pre-run version whenever the provider
+  publishes, as sections 9.4 and 19.5 and the reconciliation comment now
+  say. #99a and vector 100a state the E233 refusal of the builds, and the
+  section 15 citations name rows, not vectors.
+
+  The folder block's close admits the registered content only for a path
+  written after the read, and a build reading during a command reads the
+  revalidation's capture; a two-foreign-write family of 878 time lines and
+  two falsifications are added. Section 28.3 names the reused-ID answer
+  after lock loss and compares content in its stored form; section 28.6
+  states the deepest-holder rule for commit.include paths and ahead
+  preparation. A new check pins section 11.4: a breaking change arriving
+  mid-train moves the whole train and resets its counter.
+
+- state the kept folder of a running command and an uncaptured end ([973116e](https://github.com/yohimik/dispat/commit/973116ed5d3deb7c98a756e10a865d92fc7abc3e)) (by yohimik, Claude Opus 5.5)
+  The engine now reads a running publication command's folder, in every
+  capture of the checkout, as the command's revalidation captured it, starts
+  a command only once a capture in progress has ended, and closes a
+  command's window taking nothing where its end cannot be captured; it
+  registers a native write as the repository stores it at its path.
+  Sections 28.3 and 28.6 and the execution reference say so, and the design
+  history records it.
+
+  The folder block gained a command that creates and deletes a file twice
+  (944 time lines) and one whose end is not captured (500), both exact, and
+  a falsification that leaves that window open; each check stays under 80 s
+  in Mathics.
+
+- say which stale refusals the first node repeats after lock loss ([684c3f3](https://github.com/yohimik/dispat/commit/684c3f31fdcdef358e90c474392e2700438b18c4)) (by yohimik, Claude Opus 5.5)
+  Checker A (round 9, N4): section 28.3 said that after lock loss "only a
+  proposal it decided before gets a signed answer, its receipt or refusal". A
+  stale refusal writes no event, so whether it is repeated after the loss was
+  open. Both readings are safe, since the ledger alone determines it.
+
+  The engine's answer, measured with a probe and now pinned: the lookup
+  derives a stale refusal from the replayed ledger before any lock check, so a
+  proposal bound to a ledger position that a dependency event follows is
+  refused as stale after lock loss whether or not it was decided before; a
+  proposal bound to a position the ledger does not hold reaches the decision,
+  which needs the lock, and gets no answer, like every other new proposal.
+  Section 28.3, vector 56 and the distributed-execution page now say that, and
+  DESIGN-HISTORY records why.
+
+  TestClaimBindingAdmitsNothingAfterLockLoss now also requires the stale
+  refusal of a proposal decided stale before the loss and of one never decided,
+  and no answer for a proposal bound to another ledger's position. Under a
+  mutant that checks the lock in the lookup's stale branch it fails, and it is
+  the only claim-binding test that does. verify.sh passes.
+
+- scope the proposer's proposal-ID rule to its task ([b3eb8d8](https://github.com/yohimik/dispat/commit/b3eb8d85d59356f25581ca9314a3d07b5110856d)) (by yohimik, Claude Opus 5.5)
+  Checker C (round 9, the N8 remainder): section 28.3 said that a node gives a
+  proposal ID to no other proposal at all, while the orchestrator's lookup, a
+  ledger reader, vector 56 and the claim block of verify-math.wls compare IDs
+  only among the claims and refusals of the proposal's task. An ID reused for
+  another task was therefore against the text yet neither refused nor rejected.
+
+  The engine decides which reading is right: a node's proposal ID is
+  sha256(kind, run, task, attempt, bound state) (returnProposalID), the broker
+  and the receipt index look a proposal up on its task's branch, and the replay
+  verifier checks reuse per task. IDs are meaningful per task, so the
+  proposer's sentence now says "no other proposal of that task" and that IDs
+  are compared only among a task's claims and refusals; the engine's IDs are
+  distinct across tasks anyway. DESIGN-HISTORY records the change. verify.sh
+  passes; the block needs no change.
+
+- state the signed graph's reach and a blocked task's skip ([13fc0d6](https://github.com/yohimik/dispat/commit/13fc0d6a6916692efd40b89d6e2ba113ef9da8f2)) (by yohimik, Claude Opus 5.5)
+  Section 28 now says that the signed graph carries the edges of every
+  workspace package section 19.3's walks can cross, released or not (vector
+  104), so every node decides a block over the full graph as the first
+  node's executor does, and that a task the shared policy blocks before any
+  claim settles its package as blocked with W194, not failed.
+
+  The two equivalences among the optional WolframScript checks of section
+  13.11 are written with And, Or and Not instead of Equivalent, which means
+  the same in Wolfram and which Mathics's FullSimplify leaves unevaluated.
+  The design history records both.
+
+- exercise MUST admit, forgotten claims and decrease guard in claim block ([6ebd0fd](https://github.com/yohimik/dispat/commit/6ebd0fd589fe2920f8fefbe9918e074c09d0f0e4)) (by yohimik, Claude Opus 5.5)
+  Checker C (round 8): the new MUST-admit property was exercised by no variant,
+  and a rule that declines in writing every proposal bound to an earlier
+  position passed the whole search with it switched off (N3); a restart that
+  rebuilds refusals but forgets claims was rejected by one schedule and only at
+  B's last level (N4); four variants had one rejecting property in the search
+  (X12); the reader did not test proposal-ID reuse (N8). Checker B: removing the
+  capacity-decrease guard was seen only at C's committed depth. Checker A: name
+  what the variants that reach no safety property break, and the crash windows.
+
+  Added: variants decline-earlier and restart-forgets-claims (24 in all); a
+  property that a written refusal names a reason validation on the current
+  state gives (with MUST admit, two search paths for decline-earlier); a
+  property that no proposal is refused in writing twice (a second search path
+  for restart-forgets-refusals); a restart allowed once any proposal is decided
+  (restart-forgets-claims rejected at depth 4 in B, A and C, restart-floor at A
+  5); a reader test for proposal-ID reuse with a reader case (ids per proposal);
+  schedules for a capacity decrease below the node's claims (the guard, now one
+  function the search and the schedules share), for a crash after a durable
+  refusal event and before its answer, and for an admitted proposal and a
+  written refusal delivered again after a restart (30 in all). The comment
+  names the eleven variants that reach a safety or permanence property, the
+  real consequence of the others (a wrong signed answer, a lease held, lost
+  progress) or that they are conventional, why four stay single-property in
+  the search, why the canonical scan is the text's list, the depth margins,
+  that the reader's ID, position and refusal tests are observable only in the
+  reader cases, the crash windows and the one restart.
+
+  Measured: Python mirror B 34,394, A 90,053, C 38,482 states (expanded 8,209,
+  19,589, 6,542) and the twelve asserted outcome counts; every variant rejected
+  by at least two schedules, again with each rejecting property off, and by the
+  search. Mathics 9.0.0 in the owner's VM (block verbatim but for the depth
+  constant and the iteration-limit preamble): at reduction 3 every count,
+  schedule count and search result of all 24 variants equals the mirror's
+  (twelve slices; the two variants the decrease schedule adds to re-run after
+  it); at reduction 2 the true rule's counts equal the mirror's (A, then B and
+  C); with the decrease guard removed the block fails at that schedule.
+
+- make claim MUST admit hold the lock, name proposal-ID reuse for readers ([3f61ceb](https://github.com/yohimik/dispat/commit/3f61ceb7e004d7e56f61e558cb7bb2a43679aa28)) (by yohimik, Claude Opus 5.5)
+  Checker A (round 8): after lock loss the orchestrator "accepts no new claim"
+  (section 28.6), yet section 28.3 said a signed run MUST admit a proposal
+  that passes validation, and holding the lock is not in that validation. The
+  MUST now binds an orchestrator that holds the run's lock; after the loss it
+  makes no new decision and answers only proposals it decided before, as the
+  engine does (pinned in the lock-loss test).
+
+  Checker C (round 8, N8): a ledger reader also rejects a claim under a
+  proposal ID that an earlier claim or refusal event of its task binds with
+  another digest, and the lookup's reuse rule is scoped to the task, as the
+  engine checks it. Vector 56 states both. DESIGN-HISTORY records the lock
+  condition, the reader test and the model's new properties and variants. The
+  two section 28.3 paragraphs and vector 56 were reflowed.
+
+- model trusted folder writes and pin the picked-up provider's plan ([1247563](https://github.com/yohimik/dispat/commit/12475634e9fb0e9774d98dca0dd735e23d3fae9e)) (by yohimik, Claude Opus 5.5)
+  A new Wolfram block models what a revalidation may report in another
+  package's folder: a command, a group member's frame and a restoration in
+  turn, the read and one foreign write anywhere, a check at every moment.
+  On 856 time lines the registration rule of SPEC 28.3 and the command
+  window of 28.6 report exactly the foreign writes that persist; captures
+  around the frame, a command's folder read as at its start, and the
+  folder left out after the command each misreport a pinned time line.
+
+  The normative 19.3 check gains two conjuncts: a picked-up version is a
+  planned provider's, and the plan comes from the owed pairs, not from
+  reachability.
+
+- recognise trusted folder writes by registration, not captures ([46d94a8](https://github.com/yohimik/dispat/commit/46d94a8a952fd101c61554210cb401151d47bbb5)) (by yohimik, Claude Opus 5.5)
+  SPEC 28.3 recognised the run's own writes of a package folder from two
+  captures around the writer, so a foreign write landing while a
+  restoration or a group member's frame ran was taken for the writer's,
+  and a check between the writer's write and its closing capture reported
+  the legitimate write. A restoration and a frame's native step now
+  register each path and the content they will leave before they write; a
+  path counts as theirs only while it holds that content, or, while the
+  registration is open, what was expected before it. Anything else is
+  foreign whenever it landed. A frame's scripts register nothing.
+
+  A publication command is a script, so 28.6 attributes to it what changes
+  in its folder from its revalidation to its end, and says plainly that a
+  write landing there meanwhile is not detected. A revalidation takes the
+  paths the command changed, or all of them where its build read the
+  folder later, for the command's, and expects what it left afterwards;
+  the check after a command compares overlapping publications' folders by
+  the same rule instead of leaving them out, and compares record files,
+  since no record lands between a command's two revalidations.
+
+  Vectors 19f and 19g gain a foreign write during the writer; 19f says its
+  build consumes no version of ui, as 80b's does not. A publication that
+  leaves without a command frees its recording capacity and the lane too.
+  DESIGN-HISTORY records the round and the engine changes it asks for.
+
+- count a picked-up version only once its provider has published ([f29b296](https://github.com/yohimik/dispat/commit/f29b29625860339f0f0aca77d3692780e1198da3)) (by yohimik, Claude Opus 5.5)
+  Checker C asked what a version picked up over an edge outside
+  publish.orderKinds means when SPEC 19.3 decides the dependent: nothing
+  orders the provider first, so its version may not exist yet or may still
+  fail. The engine already answers it: a package whose every cause comes
+  from packages releasing in the run waits for each of their outcomes,
+  whatever the edge kind, before it is decided. 19.3 now says so, run()'s
+  order names those waits, and the configuration reference describes the
+  wait. Nothing a user sees changes.
+
+  DESIGN-HISTORY credits checker A alone with the depth case and gives
+  both checkers' counts with their domains.
+
+- model receipts, reader identity tests and capacity in the claim block ([8bde8a0](https://github.com/yohimik/dispat/commit/8bde8a033df6f33be4633d788abefb37af553f21)) (by yohimik, Claude Opus 5.5)
+  Checkers A, B and C on the round-3 claim block: the block never decided an
+  admitted proposal again (hiding A 3.3); two lookup mutants, keyed by task
+  and node or made after the stale test, passed every schedule (C X12); the
+  reader's position test could not be observed (B M3); dropping the
+  node-capacity check with its property passed the search (B M4c); and five
+  variants had one rejecting property in the search.
+
+  The rule's lookup now covers claims and written refusals; admitted
+  proposals are delivered again in the search and must get their receipt; no
+  other proposal may get a found answer; where no dependency event follows, a
+  proposal a refreshed one would be admitted for must be admitted (the text's
+  new MUST, a second search property for refusal-is-dependency and
+  restart-floor); the reader also rejects a claim of a refused proposal; no
+  state may exceed a node's admitted capacity or the budget, apart from the
+  decisions, and a capacity decrease no longer falls below the node's claims
+  (C's modelling liberty, 6 states of C's last level). Six reader cases
+  observe each of the reader's tests. Six schedules were added (an admitted
+  proposal again, with and without a restart; a written refusal again after
+  its node's membership event; a node's refreshed proposal after its
+  refusal, with and without a restart; a second restart-floor case), and
+  three variants (lookup-refusals-only, lookup-by-task-and-node,
+  lookup-after-stale), 22 in all, each rejected by two schedules with no
+  exception, again with each rejecting property switched off, and by the
+  search; the comment states the search margins and matches the code.
+  claimCount no longer uses Flatten.
+
+  Measured: Python mirror B 28,338, A 74,804, C 37,200 states and the twelve
+  asserted outcome counts (admitted again 10,681); every variant rejected by
+  the search. Mathics 9.0.0 in the owner's VM (block verbatim but for the depth
+  constant and a raised $IterationLimit): at reduction 3, in eight slices, and
+  at reduction 2 for the true rule, every count, schedule count and search
+  result equals the mirror's; the FAIL branches for a missing second path, a
+  variant search timeout, a message in a run, a main rule failing only the
+  search, the reader position test removed and B's M4c each exit 1.
+
+- pin the picked-up version with depth and split the span checks ([c595efd](https://github.com/yohimik/dispat/commit/c595efd093bde3b8205d76d44a8edefe32397d1b)) (by yohimik, Claude Opus 5.5)
+  The 19.3 model gains a set of owed pairs, so a propagation depth can be
+  stated, and the normative check pins the picked-up version at three
+  packages with depth (SPEC 19.3's example) and over an optional edge at
+  four; the comment no longer claims the cause changes nothing below four
+  packages. The edge-kind loop and the model comparison say they test
+  consistency, which checks pin the readings, and why the loop stays at
+  three packages.
+
+  The span-lane check is split in six parts, each well within the time
+  bound under Mathics, and the enumeration tests the gating and an
+  unrecorded slot before it places records. New parts: spans that open
+  before the commands, where the bar on spans decides, and a publication
+  withheld after its revalidation, whose span ends where it leaves. Two
+  \[Equivalent] operators become Equivalent, which Mathics parses.
+
+- end a span that runs no command and trust the run's folder writers ([4d05a3b](https://github.com/yohimik/dispat/commit/4d05a3b9bc27449b84a4dc6210a2a970de0c2ec2)) (by yohimik, Claude Opus 5.5)
+  A publication withheld by its revalidation, failed, cancelled or stopped
+  before its command never ended its span by the letter of 13.11 and 28.6,
+  so every revalidation it overlapped waited for ever and the owner's lane
+  stopped. Its span now ends where it leaves its shared hold, freeing its
+  slot where it holds one, as the engine's publish task already does. The
+  span's start agrees with the lane's downgrade after a preparing write.
+  28.6 states what the two revalidations compare (the build's read, then
+  the first revalidation's), why record files are left out, and that a
+  running command's folder is read as it was when the command started.
+
+  28.3 and 28.6 state the engine's trusted writers of a package folder:
+  the publication command, the restoration of a failed or blocked
+  package's folder, and a group member's sign or version frame. Vectors
+  19f and 19g show the last two. A group member's frame write during an
+  overlapped command is no longer reported in some schedules and not in
+  others: it is the member's own in every revalidation (vector 19e). The
+  engine's revalidation after an overlapped command does not apply this
+  yet.
+
+  Vector 19e's start was wrong: under the lane C starts at 4 and the three
+  end at 6 under either slot discipline. Records and capacity loses three
+  slips. DESIGN-HISTORY: "6 with or without the order" holds in the lane
+  and, without the lane, only with the slot held to the record; the
+  benchmark's excess falls with the budget, so it is no fixed cost; a new
+  entry records the round.
+
+- state the picked-up version and the channel change in 19.3 ([5abd732](https://github.com/yohimik/dispat/commit/5abd732eb6e4d4df0aba24d50a445a7208bfd332)) (by yohimik, Claude Opus 5.5)
+  The owner keeps the version a package picks up from a live direct
+  provider as a cause of its own. SPEC 19.3 now says what that version is
+  (a direct provider's new version, over any edge kind, that the manifests
+  take up, released in this run or owed as a catch-up) and that it counts
+  whatever brought the provider into the plan, with the depth example the
+  checkers found: theme -> ui -> core, the default depth 0, feat(core)^^
+  and feat(ui) in one run, core fails, and theme proceeds on ui's new
+  version. run() defines pickedUp and channelSource. A channel change is
+  carried by its unit, not by the packages between, so only its source's
+  failure loses it; the text now says so. 19.2a drops its wording from
+  before the ruling.
+
+  DESIGN-HISTORY: the claim that the picked-up version changes nothing
+  below four packages held only without depth, and is corrected; the
+  second run of vector 79 also releases @acme/theme; the reason for ruling
+  A is the role of publish.blockingKinds, not a version that would not
+  exist.
+
+- carry refusal permanence in the claim model's rule and assert its counts ([7643b40](https://github.com/yohimik/dispat/commit/7643b40a7d96346a6de5962ea6e9cda21ee96ea0)) (by yohimik, Claude Opus 5.5)
+  Checker C found that the claim block's decision function admitted a proposal
+  already refused in writing, the schedule runner's replay branch supplying the
+  expected answer, so a restart that forgets written refusals passed every
+  schedule and the search. The rule now does the engine's identity lookup
+  before judging, written proposals are delivered again in the search, and the
+  harness has no replay branch of its own; four variants were added
+  (restart-forgets-refusals, restart-forgets-node-marks, restart-floor,
+  no-node-capacity), nineteen in all.
+
+  Other changes from the review: the preparation signed at the decision is in
+  the ledger the properties read, so it needs no exemption; the reader checks
+  that the bound position is one before the claim, with an explicit range
+  instead of Take with an empty span; a restart follows a written refusal as
+  well as a stale one; configuration C admits node 1 with no capacity, so a
+  node-capacity refusal is written from depth 2 (1,234 times, against 8 at the
+  last level before) and refusal-is-dependency is reached by the search at
+  depth 4; nine schedules were added (node capacity, a drain and a membership
+  event before a restart, a written refusal across a restart, a foreign
+  position as the ledger grows, a preparation at the decision, run stopping
+  after an admission, a proposal bound before the restart head). Every variant
+  is rejected by two schedules (restart-floor by its one case), again by the
+  schedules with each property that rejected it switched off, and by the
+  search. The state and outcome counts are asserted; a depth reduction is
+  printed and one that leaves a run no depth fails; the PASS line no longer
+  splices a Sequence into If; results are computed in statements that print
+  nothing, clear of the Mathics Check-after-Print defect, and no local copied
+  from another variable is changed in part.
+
+  Measured: the Python mirror counts B 28,338, A 74,804, C 37,206 states
+  (7,513, 17,926 and 6,471 expanded) and the eleven outcome counts the block
+  asserts, and rejects every variant in the search. Mathics 9.0.0 in the
+  owner's VM, run on the block verbatim except for the depth constant and a
+  raised $IterationLimit: at reduction 3 the schedules pass, B 399, A 704,
+  C 125 states and the outcome counts equal the mirror's, and each variant has
+  the mirror's schedule count and search result (five slices of 84 to 101 s);
+  at reduction 2 the true rule gives B 1,857, A 3,856, C 987 and all eleven
+  outcome counts equal to the mirror's. A reduction of 6, a broken main rule
+  and a count mismatch each print FAIL and exit 1.
+
+- name what keeps a claim refusal final and require the restart rebuild ([65f1eea](https://github.com/yohimik/dispat/commit/65f1eea1c05c9185ad2e35d753818d9bf2ca82ae)) (by yohimik, Claude Opus 5.5)
+  Checker C's round-6 review of section 28.3 found the dependency-scoped claim
+  rule's text inconsistent in seven places (W1 to W7); each was checked against
+  the engine before the text changed.
+
+  W1: the restart fallback (an orchestrator that does not rebuild its marks
+  refuses as stale every proposal bound before its first write) contradicted
+  vector 56's unconditional restart case and the written decline of a proposal
+  no dependency follows, and its floor, which included the restart head, kept a
+  quiet run from moving. The engine always rebuilds by replay, so the rebuild is
+  now required (MUST) and the fallback is gone; the model's restart-floor
+  variant shows that a floor below the head is rejected as well.
+
+  W2: "a claim refusal changes no state" is replaced by what it changes: nothing
+  another proposal's validation reads; a pinned-identity refusal only removes
+  its node from the admission-deadline count (the engine's finallyRefused is
+  read only by no-claim expiry). The pinned paragraph's "refused at most once"
+  was not what the engine does: a proposal the node had sent before the refusal
+  is decided on its own. Vector 55 says so.
+
+  W3: the identity that keeps a written refusal final is named: the proposal ID
+  and the digest of its exact fields, which the refusal event binds; the
+  decision looks it up first, and the restart rebuilds that index with the
+  marks (the engine's refused map, rebuilt in ledger replay, consulted by
+  LookupReceipt before the judge).
+
+  W4: the two stale refusals without an event of their own are explained: a
+  preparation signed at the decision is written before the answer and is the
+  dependency; a position is the object identifier of a signed record, which no
+  proposer can compute before it is signed, so a non-position never becomes one.
+
+  W5: the ambiguous-reply and new-lease sentences now name the same three
+  settlements (receipt, refusal, fence), the dependency event being a fence,
+  and the node's settlement sentence is scoped to a signed run, with the fence
+  of an unsigned run stated. W6: the reader sentence and vector 56 now give the
+  same test (a position of the same ledger before the claim, no dependency
+  between, replay validation). W7: the feed list names the queue fence apart
+  from the claim refusal, and the unrelated-join sentence is conditional on an
+  unsigned run. DESIGN-HISTORY records the rebuild, the identity and the cost
+  of a written decline.
+
+- check the ruled reading of 19.3 in Wolfram ([93af064](https://github.com/yohimik/dispat/commit/93af064b1d05fa2ca5a1976801e64bd9630c5cba)) (by yohimik, Claude Opus 5.5)
+  Name "kinds" as the normative reading of SPEC 19.3, add the version a
+  package picks up from a live direct provider to it, and keep "run" and
+  "path" as non-normative comparisons. A new check confirms the normative
+  reading on vectors 70 and 79 as the workspace states them, rows 91 and 100,
+  and the four-package case where the picked-up version decides; the vector
+  check drops its "not a confirmation of vector 79" label now that the
+  vector states its plan. Below four packages the added cause changes no
+  outcome, so the edge-kind loop and the model comparison stand.
+
+- model spans that open before the command and pin run()'s filling ([ac8fdb3](https://github.com/yohimik/dispat/commit/ac8fdb3d433516693be056b062d8c920bb63ebd0)) (by yohimik, Claude Opus 5.5)
+  The gated lane model of round 3 had no gap between a span's start and
+  its command and no slot held while waiting, so it could not see the
+  deadlock of the round-3 sentence. It is replaced: a span opens at or
+  before its command, the order bars new spans (28.6) or, as the
+  falsification, commands (the round-3 sentence), and the budget slot is
+  held over the command or from the span to the record (the engine). It
+  checks that 1, 2, 1 at budget 2 ends at 6 with spans opening at the
+  command under either slot release, at 5 where all three spans open at 0
+  and the slot covers only the command (the waiting publication's command
+  is admitted), that barring commands then admits no schedule within the
+  serial horizon 7, and vector 19c's 5 and 7 under the engine's slot. The
+  clause and inequality that decided nothing are gone, and the comment
+  says that touching spans do not overlap.
+
+  The publish check compared two spans of one edge list; it now compares
+  the speculative graph with the publish wait against the relation
+  table's closed form b0 + p0 + b1 + p1, which can fail. The "run" reading
+  no longer claims to be run() literally: its comment says how it fills
+  the undefined ownCauses (a contribution counts only from a source that
+  neither failed nor was blocked, along a path avoiding the bad set), and
+  checker C's two smallest cases now pin that filling.
+
+  Mirror (scratch, checker C's translation extended): 26 checks pass, 77
+  must-fail mutants fail (among them barring commands, no slot, the two
+  other fillings of ownCauses, build's saving under publish), the span
+  lane agrees with an independent timed model on 32 owners. The new code
+  copies no part of one local into another and uses only constructs
+  already in the file. WolframScript was not run.
+
+- tidy the round-3 wording the checkers flagged ([de319e5](https://github.com/yohimik/dispat/commit/de319e5b59b57dfc8b02c45ca071d83c7fafcc73)) (by yohimik, Claude Opus 5.5)
+  - 19.2a gives the reason for the second direction of vector 80i: where
+    a consumer's folder holds or shares another package's, restoring it
+    after a block would reach that package's files.
+  - Vector 80h's title no longer says "a speculative consumer", and it
+    states that both edges are of a blocking kind, which outcome (1)
+    needs under run()'s reading.
+  - The pinned-identity refusal cited 28.4 for a rule that is in 28.3's
+    admission paragraph; it now points there, and says the refusal is
+    written as a ledger refusal event like every refusal that is not
+    stale, which is what lets a restarted first node read it back.
+  - The glossary's "lacks a record" now matches the registry ("an
+    incomplete record").
+
+- bar new spans, not commands, while an overlapped revalidation waits ([6adad87](https://github.com/yohimik/dispat/commit/6adad87279a33d70543a9f04c9c15efcf6c09f50)) (by yohimik, Claude Opus 5.5)
+  Round 3 measured overlap from the revalidation before a command but
+  said "No command of the owner starts while such a revalidation waits".
+  A publication that has revalidated and waits to start then blocks the
+  revalidation that waits for it: stuck at any budget below the number of
+  publications (checker A: tok0 acqS+reval0 start0 tok1 acqS+reval1 end0;
+  checker C: all three revalidated at 0 has no schedule). The engine never
+  had it: its lane grants no new shared hold while a writer waits and lets
+  a holder that has revalidated start (fix-d's lane tests under a budget
+  below the count). 28.6 now bars new spans, defines where a span begins
+  (at or before the revalidation, once no publication write will precede
+  the command), says that touching spans do not overlap, and warns that
+  barring commands deadlocks. It also defines a package's relevant inputs
+  (the owner's folders of relevantPackages without their own record files,
+  and the shared files its build captured), as the engine's pathspecs do.
+
+  13.11's lane is now the engine's order, each clause read from
+  ownerlane.go and publication_lane.go: shared at once or exclusive with
+  downgrade, shared grants only while no writer holds or waits, a command
+  starts once no holder revalidates, leaving the shared hold and queueing
+  exclusively in one step, writers in the order revalidations, records,
+  preparations, yield before the record. The liveness argument now covers
+  two slot disciplines: slot last (lanes first, slot held only for the
+  command) and slot first (the engine: slot and budget before any lane,
+  held to the command or the record); taking lanes first and holding the
+  slot through the record deadlocks and is not permitted.
+
+  Explicit-state model (up to three publications, preparing writes or not,
+  budgets 1..n, both slot orders and releases): the new rule has no stuck
+  state and never lets a publication write or a non-overlapping command
+  into a revalidation's window, except lanes-first with the slot held to
+  the record (deadlock, forbidden); the old sentence deadlocks in every
+  combination. Durations: 1, 2, 1 at budget 2 end at 6 slot-first either
+  way, 5 slot-last; four equal commands still attain O; vector 19c 5 and
+  7. 13.11 and vector 19e now say so, 19e adds that a version frame's
+  write during a sibling's command fails closed, and DESIGN-HISTORY
+  replaces the unverified benchmark attribution with fix-d's measurement
+  at budgets 1, 2 and 3 (overlap occurs at 2; 1.0 to 1.7 units above the
+  model at each budget). The overlap docs say the same.
+
+- make the claim check test what section 28.3 now says ([abff8fb](https://github.com/yohimik/dispat/commit/abff8fbe63ddb6afea7a37199c1aa68ae8c55468)) (by yohimik, Claude Opus 5.5)
+  The independent checks found that the claim block's properties could not
+  tell several wrong rules from the right one: a claim event that does not
+  move its task's mark, run stopping that is not run-level, and a written
+  refusal that is no event all survived every run, and two variants were
+  rejected only because the model gave a mismatch no answer. It also never
+  refused a position of no ledger of this run, node capacity never bound,
+  configuration C had no refusal at all, and B never claimed its second task.
+
+  The block now keeps the ledger as a list of events, and its properties use
+  one canonical reading of the dependency list, independent of the rule
+  under test: a proposal the text says must be refused as stale is; a
+  decline of any other one is written; a written refusal is an event; every
+  admitted claim is accepted by the reader rule; the node's feed rule never
+  settles an admitted proposal as refused; with the earlier refinement,
+  permanence, safety and old-rule checks. Twelve scripted schedules cover the
+  cases of vector 56, including the head-bound refusal delivered again,
+  another node's refusal of the task, a foreign position and a restart that
+  rebuilds the marks. Configurations: B, a chain whose successor needs
+  preparation (depth 6, 28,338 states); A, budget 1 (depth 6, 74,477); C,
+  capacities 2 and 1 with a capacity decrease, budget 2 (depth 5, 36,452).
+  Each outcome the checks rely on is asserted to occur. Fifteen broken
+  variants are each rejected by a schedule, and all but one by the search
+  (refusal-is-dependency needs 179,631 states to be reached there). The old
+  start mode is gone: a run's rule never changes between processes. The
+  frontier is built with one Flatten instead of a quadratic Join, and
+  claimDepthReduction at the top of the block lowers every depth for an
+  interpreter run.
+
+  Not run in Wolfram (no engine here). The Python mirror
+  ($HOME/scratch/c3b/r2/claim_model.py) passes with the counts above and
+  rejects every variant; Mathics 10.0.1 ran the block with a depth reduction
+  of 3 and matched the mirror's counts (B 399, A 704, C 127 states; 18
+  later-head admissions, 12, 6 and 28 stale refusals by membership, run and
+  position, 2 restarts). verify.sh passes.
+
+- state the claim rule's refusals, dependencies and restart exactly ([1a91ea7](https://github.com/yohimik/dispat/commit/1a91ea7ff83c75f933fbdd51f6edad767494d243)) (by yohimik, Claude Opus 5.5)
+  Two independent checks of today's dependency-scoped claim admission rule
+  (section 28.3) found the text weaker than the engine and the check:
+
+  - A proposal bound to the current head and refused for capacity, budget,
+    readiness or stopping needed no event, yet after an unrelated event it
+    became a proposal bound to an earlier position that nothing it depends
+    on followed, and could be admitted. Every refusal that is not stale is
+    now written, whatever position the proposal is bound to, and so is a
+    decline of a proposal no dependency event follows; a stale refusal
+    needs no event because its dependency event stays after the position.
+  - The MUST sentence parsed so that a position followed by a dependency
+    event was one the orchestrator could identify. It now names two
+    conditions: a position that is not one of the run's ledger, and a
+    position that a dependency event follows.
+  - "A position it wrote or read since it last started" had three readings.
+    The positions are a function of the signed ledger, which a restarted
+    orchestrator replays: it rebuilds them and decides as before, and one
+    that does not must refuse every proposal bound before its first write
+    after the restart. No restart event is added.
+  - The dependency list now classes every event kind of the 28.4 feed: an
+    event names a task, the membership or the run; a settled package
+    outcome names the task that settled it; a claim refusal is not a
+    dependency, since it changes no state and would otherwise make another
+    node's proposal for the same task stale. The list decides staleness and
+    what a reader accepts; safety rests on validation at the current state.
+  - The membership epoch a proposal binds is its own node's; the reader
+    accepts a claim in addition to the replayed validation; a node settles
+    a proposal by its receipt or signed refusal reply (final), a refusal
+    event binding it, or the first dependency event after its position that
+    is not its own claim, and run stopping settles every one still open;
+    the refusal of a run is named under execution-configuration and a later
+    reader refuses to read or reconcile it; 28.4's unrelated-join sentence
+    says what a signed run does; vector 55's refusal is written; vector 56
+    gains the head-bound replay, another node's refusal and the restart.
+
+  The DESIGN-HISTORY entry gives the real reason refusals are written and
+  replaces the stated floor rationale, and its status now says that it
+  supersedes the protocol statement of the pinned-input entry of the same
+  date.
+
+- model 19.3's run() and the revalidation order in Wolfram ([09cc219](https://github.com/yohimik/dispat/commit/09cc219be837a0492b6747e4bfdf6d37afd14e78)) (by yohimik, Claude Opus 5.5)
+  The edge-kind model's "kinds" reading was described as 19.3's run(),
+  but it also blocks a package whose only source failed over an optional
+  edge, which run() alone does not (checker C: 76 of 1,048 cases differ).
+  The comment now says what each reading is, run() is added literally as
+  a third reading, and the rule is checked sound and exact under all three
+  (244 provider pairs each, 3 packages; the independent model finds the
+  same at 4 packages, 28,468 each, which the loop does not run for time).
+  The model's choice that a failed source's contribution is lost is now
+  pinned (one optional edge from a changed package that fails: run() keeps
+  the consumer, kinds and path block it), and the check of vectors 70 and
+  79's shapes says it records the readings and does not confirm vector 79.
+  A new loop checks that releaseSettle and releaseKindSettle block the
+  same packages where every edge is blocking and every package releases
+  (1,644 cases over the three readings).
+
+  The lane model gains 28.6's revalidation order (spans from revalidation
+  to command end, no command starting and no record running while a
+  revalidation waits): commands 1, 2, 1 at budget 2 end at 5 without it
+  and 6 with it, 6 also when the budget slot is held through the record as
+  in the engine, and vector 19c's 5 and 7 are unchanged. Also checked: the
+  comment's limit of O' (three unit publications at budget 2 end at 5
+  against 9/2) and that under publish speculation saves nothing.
+
+  Mirror (scratch): checker C's translation extended, 26 checks pass, 72
+  must-fail mutants fail (among them run() blocking with an empty bad set,
+  a failed source still counting, no gating, gating at the command's own
+  end), the gated lane agrees with an independent model on 16 owners and
+  the edge-kind settle on 3,144 instances. WolframScript was not run.
+
+- say what W194 skips and when a refused node stops counting ([eb2d531](https://github.com/yohimik/dispat/commit/eb2d531a303be9b89bbc216e1c6ed45b5c8d747b)) (by yohimik, Claude Opus 5.5)
+  W194's two definitions said "not attempted", but a speculative consumer
+  has run its version frame and build before it is blocked; only its
+  publication is not attempted. They also cited 19.3 for the incomplete
+  record, which 19.4 (publication receipts) defines. Both now say "its
+  publication not attempted" and cite 19.4.
+
+  The pinned-identity refusal made a node ineligible by reference only;
+  28.4's eligibility rule now names it, and 28.3 says that a task whose
+  claim the first node had already accepted for that node keeps it. The
+  engine now implements the rule (e165ab20: the first node stops counting
+  a node it refused this way, also after replaying the refusal), so
+  DESIGN-HISTORY no longer calls it an open change.
+
+- keep speculative writes out of a nested package's artefact ([9915de2](https://github.com/yohimik/dispat/commit/9915de2bc9886eb8836d5e299f0feea2f016e3aa)) (by yohimik, Claude Opus 5.5)
+  Checker C found that vector 80i's shape is not covered for the artefact:
+  cli's folder lies inside docs's, docs's publication command packs its
+  folder, and a speculative manifest write of cli is neither ordered
+  against that command (a version frame takes no owner lane and is no
+  publication write) nor detected (the revalidation after a command does
+  not look inside the publishing package's own folder). 19.2a bounded only
+  the record. Its MUST NOT now covers the published artefact too, and a
+  stage whose folder is shared with, holds or lies inside another
+  package's waits for its provider's record, which is what the engine does
+  (packageFolders.IsShared: repository root, shared folder, holder or
+  holdee; pinned by the speculation test rows "inside/holding another
+  package's folder"). Vector 80i states both directions.
+
+  Also, from both checkers:
+  - the rebuild permission applies in runs where the consumer proceeds,
+    not where it ends blocked;
+  - vector 80h no longer presupposes a reading of 19.3: whether core's
+    failure alone blocks cli depends on how 19.3 counts base's
+    contribution through core, and both outcomes hold either way (cli's
+    only source failed; an incomplete record blocks consumers by 19.4);
+  - DESIGN-HISTORY described the engine's speculation two ways; it now
+    says the engine counts a version picked up from the provider as owed
+    by it, as in vector 79's shape.
+
+- define overlap by spans and state what the revalidation order costs ([c280492](https://github.com/yohimik/dispat/commit/c280492837de9aaa348bdedab12413d30f54f5b9)) (by yohimik, Claude Opus 5.5)
+  Checker A found two gaps in the round-2 order of 28.6. A command that
+  ran when a publication revalidated, but ended before that publication's
+  command started, did not "overlap its command", so its folder was not
+  excluded and its own write was reported (order sd ra wd ed kd sa ea ka
+  cd ca). The engine already counts it: a publication holds the lane
+  shared from its revalidation to the end of its command and records
+  overlap between those spans (TestOwnerLaneCountsACommandRunningAtA
+  RevalidationAsOverlapping). 28.6 now defines overlap that way, and the
+  revalidation waits for every publication that overlapped it, so the
+  order above is not admitted and the write is never reported.
+
+  The order also costs: no command starts while a revalidation waits, so
+  under a budget below the publication count a freed slot is not refilled
+  until the overlapping group has ended. An exhaustive model (one owner,
+  three publications, commands 1 to 3, records 1, budgets 2 and 3) finds
+  the least end higher in 15 of 54 owners; commands 1, 2, 1 with a budget
+  of 2 end at 6, not 5. 13.11 and vector 19e now say so, and that O and
+  O' stay lower bounds. The engine shows no cost (fix-d's benchmark: 7.10
+  to 7.34 units before, 7.03 to 7.23 after) because its publish task holds
+  the budget slot until the record ends; with that premise the model ends
+  at 6 either way. DESIGN-HISTORY records both.
+
+  13.11's lane now contains the revalidation step (exclusive, ahead of
+  records and preparations, no shared hold granted while it waits, yielding
+  to other waiting revalidations before the record), and its wait-cycle
+  sentence covers it. 28.6 also says which writes are not ordered against
+  a command (a version frame's write, a restoration, a stage writing the
+  shared checkout), that a revalidation reports them only where they
+  change relevant inputs and then fails closed, and that publications the
+  change does not affect still run, as the engine does (a critical on a
+  published package stops nothing). Vector 19e says why C's folder is a
+  relevant input of A (version group, not a provider) and follows 19d.
+
+- check the stated numbers and both readings of 19.3 in Wolfram ([cca412e](https://github.com/yohimik/dispat/commit/cca412e93be283e4c3cdb08810e4de8368ce8d48)) (by yohimik, Claude Opus 5.5)
+  The round-2 checks found stated numbers with no Wolfram check and a
+  speculation model that could not express a non-blocking edge.
+
+  Added, each with a Python mirror and falsifications that fail:
+  - the two Reduce identities again by exact enumeration on the integer
+    grid 0..4, which decides them (both sides are positively homogeneous
+    and piecewise linear with unit coefficients), since neither Mathics
+    nor the VM can run Reduce;
+  - section 13.11's greedy example with a two-pool list scheduler (one
+    build slot, two publication slots): 4 waiting, 5 speculative in
+    package order, and a speculative schedule of 4;
+  - 19.3 with edge kinds, sources and packages outside the plan, in the
+    two readings the open question on its prose leaves (the bad set of
+    run(), and every failed or blocked package, the engine's): the
+    19.2a rule is sound and exact under both (244 provider pairs each),
+    and vectors 70 and 79's shapes give the stated outcomes;
+  - vector 19c's recording capacities for three publications (1 gives 9,
+    which is Wunit, and 2 gives 7);
+  - the ten-publication owner term 19, attained.
+
+  The lane loop now asserts O' as the least makespan, which holds for at
+  most two publications (case argument in the comment; for three it can be
+  exceeded, 5 against 9/2). The comment no longer cites "vectors 70 and
+  91", which mixed two numbering series, and the summary counts cases.
+
+  Mirror (scratch, outside the repository): checker C's translation,
+  extended: 22 checks pass, 63 must-fail mutants all fail, among them O'
+  replaced by O (passes under >=, fails under ==), speculation on every
+  blocking edge, the letter reading on vector 79, capacity 1 claimed at
+  8; the edge-kind translation agrees with an independent model on 2,096
+  settle instances. WolframScript was not run.
+
+- define a native writer by placement and give a refused claim an end ([3825545](https://github.com/yohimik/dispat/commit/3825545b5affa115f87ca1ec39ff3effa0f2e10f)) (by yohimik, Claude Opus 5.5)
+  The corrected 28.3 defined a native-writer task as "any task the first
+  node runs in its own checkout, a first-only or local-authority task".
+  The first phrase depends on which node claims a task, the condition "the
+  fixed graph contains no native-writer task" has to be a property of the
+  graph, and "local-authority task" appears nowhere else. The engine's
+  test is by signed placement: a task is a native writer when it is
+  first-only (version, sign, syncLock, beforeAll, any stage placed on the
+  first node), a publication or a record. The text now says that.
+
+  The protocol requirement existed only in vector 54, which said every
+  interpretation bootstrap names the version, while DESIGN-HISTORY tied it
+  to graphs without a native writer. The engine signs protocol 4 for every
+  interpretation run (ChoreographyBootstrapProtocol); 28.3's body now
+  states it, vector 54 drops "predates" and "keep the earlier version",
+  and DESIGN-HISTORY says the same.
+
+  A refused pinned-identity claim left the task ready with no end. The
+  engine quarantines the refused node, which proposes nothing more in that
+  run; the rule now says so, and that a task every admitted eligible node
+  was refused reaches the no-claim failure after the admission deadline.
+  By reading, the engine does not yet: its no-claim expiry requires that
+  no compatible admitted node remain, and a quarantined node is still
+  admitted, so such a task waits. DESIGN-HISTORY records that as an open
+  engine change; the 28.9 io-integrity row points to this outcome.
+
+- order the overlapped revalidation before the owner's next write ([46296fa](https://github.com/yohimik/dispat/commit/46296fa7ea482a15a9f5dbbe1c71d9d0dc4f986d)) (by yohimik, Claude Opus 5.5)
+  Checkers A and C found three problems in the corrected 28.6 and 28.3.
+
+  28.3's stray-write clause said a later "publication or record" whose
+  inputs the write changed "is withheld by that effect's own check as
+  above", but the check above is the superseded-native-state check, which
+  the same sentence says does not fire, and vector 19a records both
+  overlapping publications although their records follow the write. The
+  engine withholds only a later publication of another package, by its
+  revalidation before the command (the integration test withholds app,
+  records ui and docs); no record is checked again. 28.3, 28.6 and 19a now
+  say exactly that.
+
+  28.6 fixed only the earliest moment of the revalidation after an
+  overlapped command. A sibling's record or hook, or a command that starts
+  after this one ended (A's case: sa sb ea sc wc eb pa ec), could then be
+  reported as a failure of a publication whose command saw nothing wrong.
+  The rule now runs the revalidation once every overlapping command has
+  ended and before the owner's next publication write or command, its own
+  record included, all waiting revalidations first; vector 19e states the
+  three-command case. The engine starts no new command while the
+  revalidation waits (writer preference), but a sibling's waiting record
+  can take the lane first (verification pass 2, F-LANE-1). work/fix-d
+  (b9806067) changes that: waiting revalidations get the lane before any
+  record or preparation, and no command starts during a check.
+
+  Also: the default now starts a publication at its revalidation where it
+  has no preparing write, so two such publications are serial by default;
+  "this guarantees" is limited to the writes the first condition covers;
+  the writes that belong to publication are listed in full, the
+  reconciliation to published providers included, and a version frame's
+  manifest writes are said not to be among them (the engine's version
+  frame takes no owner lane), which 19.5 now matches; the io-integrity row
+  names its exceptions; vector 19c states the recording reservation for
+  the budget-3 case (capacity 2 gives 7, 3 gives 5, 1 gives 9 in the
+  exact model); vector 19d says which sentence is the requirement.
+
+- let the speculation rule defer to 19.3 on which causes count ([c34ca06](https://github.com/yohimik/dispat/commit/c34ca06c4e85f5782ac255d534b34f401106df11)) (by yohimik, Claude Opus 5.5)
+  The corrected 19.2a sentence added a gloss: "a contribution that reaches
+  C only through a failed or blocked package is no cause of its own, as
+  vectors 70 and 91 read 19.3". Over an edge outside publish.blockingKinds
+  it decides a case that 19.3's own run() decides the other way: in vector
+  79's shape with the plan from feat(core)^^, the gloss leaves docs-site
+  no cause when ui fails, 19.3's run() lets it publish. The engine reads it
+  the gloss's way (scratch test: docs-site speculates on ui and is skipped
+  when ui fails; with a change of its own it publishes). Vector 79 does not
+  state its plan, so this belongs to the open question on 19.3's prose.
+  The rule now says "in a run in which P is the only package that fails,
+  19.3 blocks C" and leaves the counting of causes to 19.3. A model with
+  edge kinds, sources and packages outside the plan finds that rule equal
+  to soundness under both readings (28,468 provider pairs each, up to 4
+  packages) and blocking monotone in the failed set, so the rule stays
+  right whichever way the owner rules. The citation, which mixed vector
+  70 of Appendix B with row 91 of the edge-case table, is gone.
+
+  "Exactly", "no wider condition is sound" and "in every other case, the
+  stage waits" now say "without a rebuild", which the next permission
+  grants; the rebuild runs in every run in which P fails or is blocked,
+  and not where P publishes. "Then every cause of C is a contribution that
+  P owes it, or one owed by a package that P's failure blocks" and "only
+  where P's failure also blocks the others" were false for 10 of 188 of
+  the rule's own pairs (vector 80h's shape among them) and are removed;
+  "blocked" now says "blocked, or has itself failed".
+
+  Vector 80g gains the rebuild exception of 80f (2) and says that its
+  second case changes no span. Vector 80h is written consumer first, as
+  80c, 80f and 80g are. W194's definition and the glossary's "Blocked"
+  now cover a blocked provider and an incomplete record, as the engine
+  reports them (the skip reason names the incomplete record, code W194).
+  DESIGN-HISTORY records the vector 79 reading and that isBlocking also
+  blocks case (2) of vector 80f, the same departure.
+
+- make the speculation and owner lane checks test the corrected rules ([a33c787](https://github.com/yohimik/dispat/commit/a33c787e23e516a09287d7541be5185cecada635)) (by yohimik, Claude Opus 5.5)
+  Two independent checkers translated today's Wolfram additions by hand.
+  All eleven held, but the check "speculation only where a failure
+  blocks" still passed with the speculation rule inverted or with every
+  consumer speculating: each of its clauses was true by construction, and
+  its 19.3 model blocked a consumer on any failed provider, with a fixed
+  "own" flag in place of the consumer's causes.
+
+  releaseSettle now blocks a consumer only when it has no cause of its
+  own and every provider failed or was blocked, as vectors 70 and 91 read
+  19.3, and releaseSpeculates applies 19.2a as corrected: a frame
+  speculates where the provider's failure alone blocks the consumer. The
+  engine check gains the clause checker C proposed, that a consumer which
+  proceeds past a failed or blocked provider waited for its record, in
+  place of the clause that restated the model. New checks: two providers
+  (vector 80g); the saving under none, Min[b1, b0 + p0], with the instance
+  where Min[b1, p0] is wrong; the owner term O' with preparing writes in
+  the lane loop; a budget of 2 for three publications (vector 19c: no
+  schedule by 6, one at 7); the floor's recording-capacity premise; two
+  prepared publications that gain nothing (8 = O' > O = 6).
+
+  The model spans of the timing checks and the distributed-six check are
+  labelled as model values, with the source of every input; the record
+  duration 2/25 is labelled as the design's assumption. The twelve working
+  variables that leaked into the global namespace are Module locals, and
+  the four enumerating checks pass their result to requireTrue, which
+  prints a counterexample on failure as the baseline loop does.
+
+  Mirror: checker C's hand translation, extended (scratch, outside the
+  repository): all 16 checks pass, 548, 33296 and 33296 release instances
+  and 136 owners as before, zero disagreements with the independent
+  models; all 52 mutants fail, among them the inverted rule, every
+  consumer speculating, "no bump of its own", O' + 1, O' counting every
+  publication, the recording capacity ignored and Min[b1, p0] under none.
+  Its lexical and structural readers find balanced brackets, no unknown
+  symbol and no arity error. WolframScript was not run: the owner runs it.
+
+- define the native writer of pinned input identity and its refusal ([7b963c3](https://github.com/yohimik/dispat/commit/7b963c379b74143372c7b76bc7cb92c1f0ad7b60)) (by yohimik, Claude Opus 5.5)
+  28.3's pinned input identity applied "when the fixed graph contains no
+  native-writer task" without saying what counts as one; read with the
+  earlier sentence about native preparation that writes shared manifests,
+  a version frame or a record might not count, and with them the rule
+  would never apply to a release. The engine counts every task the first
+  node runs in its own checkout (first-only or local authority), whether
+  or not it writes, so every release has one; the text now says that.
+
+  The claim digest sentence bound the digest on every interpretation
+  proposal, while the engine binds it only for a pinned-identity task and
+  treats a digest on a prepared-input task as an error; it now says so,
+  names the refusal's class (io-integrity, which vector 55 alone stated)
+  and that the task stays ready for another node, because no claim is
+  persisted. A peer under the pinned identity now also reads the immutable
+  pinned snapshot, as the prepared case already said.
+
+  Vector 54 fills the gap before 55, which a Markdown renderer showed as
+  54: a choreographer that predates the protocol version carrying the
+  pinned identity refuses the bootstrap before effects and the preflight
+  fails under execution-configuration, as the engine's E225 does. Vector
+  55 states the digest, the unclaimed task and the native-writer example.
+  DESIGN-HISTORY's status line no longer says that no node executes the
+  first-only frames it also says the first node runs.
+
+- say what overlapping publication commands keep serial and detect ([90f134c](https://github.com/yohimik/dispat/commit/90f134c7d0cc16a15621842fb492fc15c64a52b3)) (by yohimik, Claude Opus 5.5)
+  Today's 28.6 sentence no longer said that one owner's publications are
+  serial when an implementation does not overlap them, although 13.11
+  relies on it; said a command "runs between its own revalidation and the
+  end of its command", which is circular; spoke of "this guarantee"
+  without naming one; and did not say when the revalidation after the
+  command runs, so vector 19a held only in some timings. A clean-room
+  model found 18 of 234 event orders in which a revalidation taken right
+  after the package's own command misses a stray write that a
+  still-running command makes later.
+
+  28.6 now states the default (one publication completes before the next
+  one's first write), the two conditions under which commands may overlap,
+  what each guarantees, and that the revalidation runs once no command
+  that overlapped it is still running. That is what the engine does: it
+  revalidates after taking the lane exclusively again, and a scratch test
+  in which a's command ends, b's command then writes and ends, records the
+  order "end a, write by b, end b, recheck b, recheck a" and the E234
+  critical on a. It also says that the reported publication counts as
+  published under 19.3, that a later effect reading the changed input is
+  withheld by its own check (the integration test withholds app), that a
+  command's stray write is no native preparation in 28.3's sense, and that
+  28.6's condition is the normative one, the lane of 13.11 one protocol
+  that meets it. Vector 19 states the default; 19a its outcome; 19b the
+  late write; 19d the exclusive preparation with a failing case.
+
+  DESIGN-HISTORY no longer calls the old chain stronger than 28.6 (28.6
+  then serialized publication and recording), no longer says the
+  revalidation reads nothing, names the assumed record duration behind the
+  0.87 to 0.45 s prediction, and records the measurement with and without
+  preparing writes. Distributed six, compilation, concurrency 4, consumer
+  publication span (publish started to published), this VM:
+
+    setting            off            on
+    no buildOutputs    0.757 (3 runs) 0.563 (3 runs), commands overlap
+    buildOutputs       0.805 (3 runs) 0.707 (4 runs), no command overlaps
+
+- state the owner lane bounds that overlapping commands leave true ([7939f69](https://github.com/yohimik/dispat/commit/7939f69127a47236c7016df6921a7e09023b8c53)) (by yohimik, Claude Opus 5.5)
+  Today's 13.11 change gave clause 1 the owner term O with overlapping
+  publication commands, but four unchanged passages still bounded an owner
+  by sum(p_i + r_i): B0, "each owner's sum", the ten-package example and
+  the distributed lower bound. With overlap that is false: two
+  publications with commands and records of 1 and a budget of 2 end at 3,
+  not 4. They now use O, or say that the publications are serialized
+  whole, and the ten-package example adds the overlapped value 19.
+
+  O is a lower bound that the lane of "Records and capacity" does not
+  attain when publications have preparing writes: there the later
+  preparation would fall inside the earlier shared span, so two
+  publications with preparing writes never overlap. Clause 1 now states
+  that with its proof and the stronger term O' = sum(x_i + r_i) +
+  max(max p_i, sum p_i / m_p, sum of p_i over prepared publications),
+  which equals the serial sum when every publication prepares. An
+  exhaustive model of 492 owners (1 to 3 publications, budgets 1 to n)
+  never finds a schedule below O'; O' + 1 and O' under 28.6's weaker
+  condition (preparations before any command) are both falsified, the
+  second at 6 < 8, which is why O alone is stated without the downgrade.
+
+  The overlap floor max(p_i) + sum(r_i) now names its recording-capacity
+  premise; with a capacity of 1 the model ends at 4, not 3. "Records and
+  capacity" says it serializes records and preparing writes, says which
+  condition is normative (28.6) and which protocol its argument assumes,
+  and Wunit counts the preparing writes a record unit holds its capacity
+  through. Vector 19c gives the budget and recording-capacity cases.
+
+- let a version frame speculate only where its provider's failure blocks ([78d3220](https://github.com/yohimik/dispat/commit/78d3220df88dde8aca5527ddfd9ad5da2c8a8aa4)) (by yohimik, Claude Opus 5.5)
+  The 19.2a rule of today let a consumer's version frame read a provider's
+  planned version where "the provider's relation is blocking, or every cause
+  of the consumer is a contribution the provider owes it". The first case is
+  not defined anywhere in the specification. Read as a blocking edge kind it
+  lets the frame of vector 80f (2) speculate, and the next sentence then
+  blocks a consumer that 19.3 and vectors 80b, 80d and 80f say proceeds. Two
+  independent clean-room checks found it; the second case alone was sound in
+  every instance they enumerated.
+
+  The rule now states the condition operationally: in a run in which the
+  provider alone fails, the consumer has no cause of its own. An exhaustive
+  model (1 to 4 packages, every edge kind, cause and failure set; 47,096
+  provider pairs) finds that condition equal to soundness in every
+  instance, so no wider condition exists; it kills the literal first case,
+  the inverted rule, every-consumer speculation and "no bump of its own"
+  (two providers). The rule now also says that under publish the frame
+  waits, which is what vector 80f (3) asserts; limits the W194 sentence to
+  consumers speculative under it; requires the optional rebuild to reach
+  the consumers of a rebuilt consumer; and states the shared-folder bound
+  for an implementation that can take writes back. Vector 80f's last
+  sentence no longer reads as if blocking case (2) with a rebuild conformed.
+  Vectors 80g (two providers), 80h (provider blocked, record incomplete) and
+  80i (shared folder) are added.
+
+  19.2a's preface said manifest reconciliation "waits for nothing" and
+  19.5 let reconciliation be computed up front and corrected; both now
+  point to the rule, and 19.5 says that correcting a manifest does not
+  correct what was built over it.
+
+  13.11 now gives the saving for none, min(b1, b0 + p0), says that build's
+  min(b1, p0) needs that relation, names the relation of the rebuild
+  example and states that under budgets a greedy schedule can lengthen
+  (three packages, 4 waiting and 5 speculative).
+
+  The engine already follows the corrected rule: scratch tests show a
+  consumer with its own cause waits and proceeds past a failed provider, a
+  consumer owed by two providers waits on both and proceeds, and the vector
+  70 shape blocks theme. It also speculates on an isBlocking provider,
+  which its own 19.3 departure of 2026-10-25 makes sound; DESIGN-HISTORY now
+  says so, and that the 1.68 to 1.45 s measurement removed the frame's work
+  and so estimates from above.
+
+- keep a consumer in a shared folder waiting for its provider's record ([7cc9289](https://github.com/yohimik/dispat/commit/7cc9289c945181945cf0911dc7e9d0f791f04d1c)) (by yohimik, Claude Opus 5.5)
+  A consumer whose version frame read a provider's planned version is
+  restored, when the provider fails, only where the run owns its folder. The
+  repository root and a folder holding another package's folder are never
+  restored, and a published package's release commit stages its whole folder.
+  So in release-commit mode a blocked consumer nested in a published package
+  had its manifest edit, naming a provider version that never shipped,
+  committed and pushed; at the repository root the edit stayed in the working
+  tree and the retry refused it. Before speculative frames this consumer's
+  version frame waited for the record and wrote nothing.
+
+  The frame now speculates only when the consumer's folder is not its
+  repository's root and neither holds nor lies in another package's folder.
+  The rule reads package folders alone, so every node derives the same graph.
+  Restoring exactly the files a frame wrote was not taken: version, syncLock
+  and build stages of other packages write the same shared folders at the
+  same time, so no record of one frame's writes is exact there.
+
+  An interrupted run cancels a speculative consumer without restoring it, as
+  it does every cancelled package. After this change such a consumer's folder
+  is one no release commit stages, which the new interruption test shows; the
+  retry's refusal of the folder stays documented in recovery.md.
+
+  SPEC 19.2a gains the bound that a speculative stage's writes never reach
+  another package's record. The new integration test fails on the previous
+  binary (pushed manifest carried "^0.1.0"; the root retry was refused).
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## specs/ccme-spec/v3.1.0-rc.13 (2026-12-16)
 
 ### Fixes
