@@ -1,5 +1,114 @@
 # Changelog
 
+## specs/agent-guide/v1.11.0-rc.11 (2026-12-21)
+
+### Fixes
+
+- say that openMarket pays unpinned miners as bonded jobs ([39450c0](https://github.com/yohimik/dispat/commit/39450c0e15cf7e5f7c43ee0b16ebe5b164833dca)) (by yohimik, Claude Opus 5.5)
+  The agent guide still said that openMarket stays refused until the
+  bonded marketplace mode exists. This release candidate ships that mode
+  enabled (isBondedModeReleased is true): pinned miners stay the default,
+  and openMarket: true runs paid work for unpinned miners as bonded jobs
+  with stake, a challenge window and a jury. The guide now says so, with
+  the visibility, quorum and run-budget conditions configuration loading
+  enforces.
+
+- pay only pinned miners until the open market has bonds ([8d04ff9](https://github.com/yohimik/dispat/commit/8d04ff924a4a9bbede86dfd34aeb97cdaf92025a)) (by yohimik, Claude Opus 5.5)
+  A disclosed quorum is paid for whatever digest it reveals and a dispute
+  returns no money, so two colluding wallets take 65% of the gross for
+  garbage in two of three, and a sole miner pays itself in one of one.
+  Until a bonded mode exists the safe default is the only mode: paid work
+  runs only on miners pinned in minerKeys with private visibility.
+
+  Configuration loading refuses a public project with a positive
+  rewards.perTask, and the new openMarket setting with a message that the
+  open market needs the bonded marketplace mode, so no configuration can
+  switch an unbonded open market on. The first node refuses a paid task on
+  a public pool, and marketplace estimate prints the trust mode. mining.md,
+  the agent guide and the contract README state the limits of the
+  unbonded mechanism plainly.
+
+- mine release stages only on pinned miners or under a quorum ([dfdcfd6](https://github.com/yohimik/dispat/commit/dfdcfd6594160d5276c407a1187b5f5db157dda7)) (by yohimik, Claude Opus 5.5)
+  With decentralized.releases on, visibility public, no minerKeys and
+  single verification, any wallet with a proposal signature and the
+  minimum score could take a release stage, and the first node installed
+  that one anonymous miner's declared outputs and then published them.
+  The output-less restriction did not cover it because a release stage
+  declares its outputs.
+
+  Configuration loading now refuses release mining unless the project
+  pins its miners (private visibility with minerKeys) or asks for a
+  verification quorum of at least two matching results, and the first
+  node refuses a mined release stage on a public pool with fewer than two
+  matches. mining.md, the agent guide and the contract README say so.
+
+- bring the experiments page and guides in line with this release ([bc49994](https://github.com/yohimik/dispat/commit/bc49994ed8b1f07ea5863aa636b27b5ea01cbc4d)) (by yohimik, Claude Opus 5.5)
+  The experiments page and the harness README said the timing consumers wait
+  for core's record and that their records show `publish`; with speculative
+  version frames those consumers version and build after core's build and
+  the records show `build`, so the "Lk as the records ran" column reads
+  `same` and only older records show the longer chain. The owner's runs
+  put the release span at 1.90 to 1.60 s (six) and 7.18 to 5.78 s (wide).
+  Both described the two-valued first build start as a defect being fixed;
+  it is fixed on this branch, so they now say what older campaigns show and
+  why every repetition is still kept. The page's deferred-build paragraph
+  described a gate and a W194 the dispat protocol never has: there the
+  refused upload is E228, the lock stays and cli neither versions nor
+  builds, as the README and the protocol's assertions say.
+
+  distributed-execution.md now states the 3 s start-up window at the 250 ms
+  poll; the --log-format and logFormat references state the sub-second
+  RFC 3339 `time` field. The agent guide's hybrid sentence now says a hybrid
+  sweep runs as compilation (cli/run.md, bindHybridTaskPolicy over a sweep
+  with no first-only task), and the guide gains what an agent needs about
+  version frames over a planned provider version, the {build: publish}
+  remedy, and execution.overlapPublications.
+
+- document that one release compiles, joins and retires a run ([23bc94e](https://github.com/yohimik/dispat/commit/23bc94ed79c7ee58d6316c65b44769cec19a9691)) (by yohimik, Claude Opus 5.5)
+  Speculative version frames change the signed graph digest of every plan
+  with a speculative pair. A choreographer on the previous release refuses
+  such a run ("peer task graph differs from the signed run"), and a newer
+  binary refuses to retire a sealed run the previous one left ("retained
+  release cannot be independently replanned"), because retirement recomputes
+  the plan and the graph and compares digests. The same boundary holds for
+  the signed overlapPublications input and for a new bootstrap protocol.
+
+  The distributed-execution page gains "One release per run": every node on
+  the same release, upgrade between runs, and retire a sealed run with the
+  release that started it (before upgrading, or after reinstalling it with
+  self-update --release). The recovery page and the agent guide's distributed
+  section point to it.
+
+  A unit test shows the digest moves only for a plan with a speculative pair:
+  the previous release's waiting graph, reproduced by nesting a package in
+  the consumer's folder, digests differently, and an own-cause consumer's
+  graph does not. The refusal at the reconcile boundary is the existing
+  recomputePeerReleasePlan test; no retained sealed run was staged.
+
+- document overlapping publication commands and the E234 diagnostic ([6b91984](https://github.com/yohimik/dispat/commit/6b919843ee54c12742bdd28cd6986e7e706fa4a7)) (by yohimik, Claude Opus 5.5)
+  The configuration reference describes execution.overlapPublications: what
+  may overlap, what stays one at a time (output installation, the login,
+  beforePublish and postPublish, every record), what bounds the overlap (the
+  publish budget and the orchestrator's concurrency, so nothing overlaps at
+  the default capacity of 1), what a publish command must not do while it is
+  on, what the revalidation after an overlapped command can and cannot
+  detect, and why it is off by default. Distributed execution, the
+  Kubernetes example, the architecture page and the agent guide's fleet
+  paragraph state the order with the setting, and the diagnostics table
+  gains E234. The releasing and recovery reference states no distributed
+  publication order and is unchanged.
+
+- clarify miner isolation, output verification and placement limits ([5375e56](https://github.com/yohimik/dispat/commit/5375e56a947c23650241bc112dc2065fe16ecbed)) (by yohimik, OpenAI GPT-6)
+
+- document runtime migration, miner setup and Sonic settlement ([5b95a30](https://github.com/yohimik/dispat/commit/5b95a30eadd3f612cc5aaee93d0537b2c9512a44)) (by yohimik, OpenAI GPT-6)
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+- OpenAI GPT-6
+
+
 ## specs/agent-guide/v1.11.0-rc.10 (2026-12-15)
 
 ### Fixes

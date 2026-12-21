@@ -1,6 +1,6 @@
 # dispat AI agent skill (agent work guide)
 
-**Version:** 1.11.0-rc.10
+**Version:** 1.11.0-rc.11
 
 **License:** MIT. See [LICENSE](./LICENSE).
 
