@@ -112,3 +112,39 @@ func TestAPayoutChallengedByAnotherIsNotFinalForThisRound(t *testing.T) {
 	r.chain = &bondedChain{roundChain: roundChain{status: jobStatusChallengeable, accepted: hash}, finalizeAfter: 100}
 	require.ErrorIs(t, r.awaitFinal(ctx, hash), context.Canceled, "a cancelled wait ends")
 }
+
+// interruptedJournalChain records the state of the context a challenge is journaled with.
+type interruptedJournalChain struct {
+	*bondedChain
+	journaled  bool
+	journalErr error
+}
+
+func (c *interruptedJournalChain) RememberBonded(ctx context.Context, id string, record bondedRecord) error {
+	if record.Challenged != nil {
+		c.journaled, c.journalErr = true, ctx.Err()
+	}
+	return c.bondedChain.RememberBonded(ctx, id, record)
+}
+
+// TestAChallengeOfAnInterruptedRunIsJournaledOnTheDetachedContext pins that the challenge record is written with
+// the finalization context that outlives the interrupt: the journal lock honours the caller's context, so the
+// run's cancelled one would fail the write at once and leave the payout unchallenged.
+func TestAChallengeOfAnInterruptedRunIsJournaledOnTheDetachedContext(t *testing.T) {
+	inner := &bondedChain{}
+	r, _, hash := bondedRound(t, inner)
+	chain := &interruptedJournalChain{bondedChain: inner}
+	r.chain = chain
+	ctx, interrupt := context.WithCancel(t.Context())
+	defer interrupt()
+	r.sample = func() bool { return true }
+	r.reexecute = func(context.Context, Work) ([32]byte, error) {
+		interrupt()
+		return [32]byte{9}, nil
+	}
+	err := r.check(ctx, hash)
+	require.ErrorContains(t, err, challengedResultError)
+	require.True(t, chain.journaled, "the differing digest is journaled")
+	require.NoError(t, chain.journalErr, "the challenge is journaled with a context that outlives the interrupt")
+	require.Len(t, inner.challenged, 1)
+}
