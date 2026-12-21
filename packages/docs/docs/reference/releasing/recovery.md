@@ -25,7 +25,7 @@ What the remote holds after a stop depends on the commit policy.
 | Policy | What reaches the remote after each publish | What a stopped run leaves |
 |--------|---------------------------------------------|---------------------------|
 | `commit.enabled` off, `commit.push` on | A receipt first, then the release tag and its aliases; a successful tag push consumes the receipt | Tags for packages whose record push completed; a rejected tag push retains its receipt for a retry |
-| `commit.enabled` on, `commit.push` on | A publication receipt, `refs/dispat/receipts/<tag>`, after a successful receipt push | Receipts for packages whose record push completed; a stop before it can leave a published package unrecorded |
+| `commit.enabled` on, `commit.push` on | A publication receipt, `refs/dispat/receipts/<tag>`, after a successful receipt push | Receipts for packages whose record push completed, when the run was killed before its closing phase; a stop before that push can leave a published package unrecorded |
 | `commit.push` off | Nothing; CI pushes | Tags in the runner's checkout only |
 
 A receipt names the planned head, any exported tag target, the package, the version and the `INTEGRITY` the package
@@ -46,7 +46,9 @@ on, an unreadable authoritative store refuses the run before it can start anothe
 - **Its tag already exists.** In tag-only mode, local and remote peeled targets must match the receipt's tag target;
   a matching local-only tag is pushed first. A conflicting tag retains the receipt. In release-commit mode, the final
   branch, any new tags and receipt deletion are one atomic remote update. A same-checkout retry uses a local marker
-  written before the tag to prove its exact receipt and target; a local tag without that marker fails closed.
+  written before the tag to prove its exact receipt and target. Without that marker, the run removes the receipt when
+  the local and the remote tag both name the receipt's tag target, which is what a killed run leaves for a package
+  whose publish stage runs `dispat commit --tag --push`. Any other local tag fails closed.
 - **On a commit the checkout's head does not reach.** It cannot affect this plan and is left alone, with a warning.
 
 In release-commit mode, finalize atomically pushes the branch and tags while deleting their receipts. An unsupported
@@ -225,6 +227,12 @@ A user hook that is running when the interrupt arrives is stopped, and no later 
 tags and the push it brackets go on. A run that is never interrupted has no such limit. A timeout is reported as a
 recording failure (`E223`), with the local tags and commits left available for inspection. The run still exits
 non-zero and its closing webhook says `interrupted`.
+
+A run that stops by itself while its process is alive records the same way. When a task waits for one of the node's
+`execution.concurrency` slots longer than `execution.timeouts.task`, dispat stops the remaining work, reports those
+packages as `cancelled` and exits non-zero. Before it exits, it finishes the release commit, the tags, the push and
+the GitHub releases of every package that published, and removes their receipts. The next run releases only what
+remains. Only a run whose process is killed leaves receipts for the next run to settle.
 
 A fleet released from a [control repository](../../control-repository.md#source-history-mode) recovers by the same
 rule, with the records spread across the repositories that own them. Each successful package is tagged in its owner

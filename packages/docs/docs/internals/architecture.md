@@ -141,6 +141,10 @@ read it back as a release tag.
     the durable records run on a context of their own: the run's cancellation does not reach them, and an interrupt
     gives them five minutes from the moment it arrives. An uninterrupted run is not bounded by it. The hooks stay on
     the live run: an interrupt stops the hook that is running, `postAll` included, and no later hook starts.
+    A task graph that stopped early, for example because a task never got a slot of `execution.concurrency`, goes
+    through this step and the two after it like one that finished, and the run then fails with what stopped it. When
+    a publication's outcome is unknown (`E228`), or a distributed run lost its coordination state, dispat writes the
+    records of the packages it knows published, without hooks or a new `commit.include` synchronization.
 13. Run the finalize phase when `commit` is enabled. When a package whose version or `syncLock` stage ran did not
     publish while another did, a single history first re-synchronizes the `commit.include` paths: the unpublished
     packages' tracked files and those paths go back to HEAD, leaving published folders and changelogs alone, and the

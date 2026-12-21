@@ -300,7 +300,7 @@ that set one stops loading after the upgrade until you lower it.
 |-------------|---------|-------------------------------------------------------------------------------------------------------------|
 | `preflight` | `60`    | one worker's answer to the probe sent after planning and before any dispatch                                 |
 | `admission` | `600`   | the finite window, up to 604800 seconds (seven days), after successful global hooks and signed execution-start for a preauthorized late worker to join; expiry fails still-inert worker-only tasks without inventing a command result |
-| `task`      | `3600`  | one claimed task. The signed task carries the deadline and the node enforces it too |
+| `task`      | `3600`  | one claimed task. The signed task carries the deadline and the node enforces it too. It also bounds how long a task waits for one of the `execution.concurrency` slots; a wait that ends there stops the run, which still [records every package that published](../reference/releasing/recovery.md#recover-an-interrupted-run) |
 | `cancel`    | `60`    | the wait for a withdrawn task to acknowledge. Capacity is held until it does                                 |
 
 Raise `preflight` when the nodes are started by the same pipeline as the release: it has to cover the time a machine
