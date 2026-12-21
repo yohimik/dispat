@@ -1,0 +1,225 @@
+//go:build !windows
+
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package integration
+
+// A package that published is recorded by the run that published it, whatever
+// another package does to that run afterwards (CCME SPEC.md §19.3, §19.4). The
+// receipt protects a run that was killed; a run that is still alive when its
+// task graph stops owes the release commit, the tags, the push and the GitHub
+// releases of everything it published.
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/pkg/models"
+
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
+)
+
+const (
+	stoppedSlotWaitSeconds    = 4
+	stoppedSlotHolderSeconds  = "120"
+	stoppedStartTimeout       = 60 * time.Second
+	stoppedStartPollInterval  = 20 * time.Millisecond
+	stoppedCapacityErrorText  = "local node capacity did not become available"
+	stoppedGitHubTokenEnvName = "DISPAT_IT_TOKEN"
+)
+
+// useFreshMachine gives the following dispat processes a user directory of
+// their own. The slots of execution.concurrency belong to the machine's user,
+// so a killed run keeps its slot there, and the retry of a CI job starts on
+// another machine.
+func useFreshMachine(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+}
+
+// stoppedRelease is core and cli publishing first, then two packages that
+// build only once both are out, on a single local slot. The marker file makes
+// the later builds fail or hold the slot; without it they succeed.
+type stoppedRelease struct {
+	repo     *harness.Repo
+	registry fileRegistry
+	remote   string
+	marker   string
+	started  string
+	releases func() []string
+}
+
+// failLater makes the first build after core and cli fail.
+const failLater = "exit 1"
+
+// holdLater keeps the only local slot in the first build after core and cli,
+// so the other one waits for it.
+const holdLater = "sleep " + stoppedSlotHolderSeconds
+
+func newStoppedRelease(t *testing.T, later string) stoppedRelease {
+	t.Helper()
+	useFreshMachine(t)
+	reg := newFileRegistry(t)
+	dir := t.TempDir()
+	s := stoppedRelease{repo: harness.New(t), registry: reg,
+		marker: filepath.Join(dir, "marker"), started: filepath.Join(dir, "started")}
+	require.NoError(t, os.WriteFile(s.marker, nil, 0o644))
+	srv, bodies := githubFake(t)
+	s.releases = func() []string {
+		var tags []string
+		for _, created := range decodeAll[struct {
+			TagName string `json:"tag_name"`
+		}](t, bodies()) {
+			tags = append(tags, created.TagName)
+		}
+		return tags
+	}
+	t.Setenv(stoppedGitHubTokenEnvName, "tkn")
+
+	cfg := harness.BaseFile(2)
+	cfg.Scripts = map[string]models.Script{
+		"build": {reg.build()}, "publish": {reg.publish()}, "verify": {reg.verify()},
+		"later-build": {`if [ -f ` + harness.ShQuote(s.marker) + ` ]; then echo "$DISPAT_PACKAGE" >> ` +
+			harness.ShQuote(s.started) + `; ` + later + `; fi`, reg.build()}}
+	cfg.Spaces = map[string]models.SpaceConfig{
+		"libs": {Path: models.PathList{"packages"}, Flow: buildPublish(),
+			IsBuildWaitingPublish: &models.StageRelation{Build: models.StageWaitPublish}},
+		"sites": {Path: models.PathList{"sites"},
+			Flow: &models.SpaceFlowConfig{Build: []string{"later-build"}, Publish: []string{"publish"}}}}
+	for _, consumer := range []string{"docs", "wiki"} {
+		for _, provider := range []string{"cli", "core"} {
+			cfg.Dependencies = append(cfg.Dependencies, models.DependencyConfig{Consumer: consumer, Provider: provider})
+		}
+	}
+	cfg.Execution = &models.ExecutionConfig{Concurrency: models.Int(1),
+		Timeouts: &models.ExecutionTimeoutsConfig{Task: stoppedSlotWaitSeconds}}
+	cfg.Commit = &models.CommitConfig{Enabled: models.Bool(true), Push: true}
+	cfg.Publish = &models.PublishConfig{AdoptPublished: &models.AdoptPublishedConfig{Verify: []string{"verify"}}}
+	cfg.GitHub = &models.GitHubConfig{Enabled: models.Bool(true), AllPackages: models.Bool(true),
+		Owner: "acme", Repo: "mono", APIURL: srv.URL, TokenEnv: stoppedGitHubTokenEnvName}
+	s.remote = s.repo.AddBareRemote()
+	s.repo.WriteConfigModel(cfg)
+	s.repo.SeedPackage("packages", "cli")
+	s.repo.SeedPackage("packages", "core")
+	s.repo.SeedPackage("sites", "docs")
+	s.repo.SeedPackage("sites", "wiki")
+	s.repo.Commit("feat(cli,core,docs,wiki): first release")
+	s.repo.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
+	return s
+}
+
+// requirePublishedAreRecorded checks everything the stopped run owes cli and
+// core, and that nothing claims docs or wiki.
+func (s stoppedRelease) requirePublishedAreRecorded(t *testing.T, stopped harness.RunResult) {
+	t.Helper()
+	output := "stdout:\n" + stopped.Stdout + "\nstderr:\n" + stopped.Stderr
+	require.NotZero(t, stopped.Code, output)
+	require.Equal(t, 1, s.registry.uploads(t, "cli@0.1.0"), output)
+	require.Equal(t, 1, s.registry.uploads(t, "core@0.1.0"), output)
+
+	refs := remoteRefs(t, s.repo, s.remote)
+	require.Contains(t, refs, "refs/tags/cli@0.1.0", output)
+	require.Contains(t, refs, "refs/tags/core@0.1.0", output)
+	assert.NotContains(t, refs, "refs/tags/docs@0.1.0")
+	assert.NotContains(t, refs, "refs/tags/wiki@0.1.0")
+	assert.Empty(t, receiptsOn(refs), "the records replaced the receipts")
+	assert.Equal(t, "chore(release): cli@0.1.0, core@0.1.0",
+		s.repo.Git("log", "-1", "--format=%s", refs["refs/heads/"+harness.DefaultBranch]),
+		"the release commit is on the remote branch")
+	assert.ElementsMatch(t, []string{"cli@0.1.0", "core@0.1.0"}, s.releases())
+	statuses := summaryStatuses(stopped.Events)
+	assert.Equal(t, "published", statuses["cli"], output)
+	assert.Equal(t, "published", statuses["core"], output)
+}
+
+// requireRestReleasesOnce removes the cause and releases again from a fresh
+// clone, as CI does: only docs and wiki are left, and nothing uploads twice.
+func (s stoppedRelease) requireRestReleasesOnce(t *testing.T) {
+	t.Helper()
+	require.NoError(t, os.Remove(s.marker))
+	next := harness.Clone(t, s.remote).ReleaseOK()
+	assert.Equal(t, map[string]string{"docs": "published", "wiki": "published"}, summaryStatuses(next.Events))
+	assert.False(t, harness.IsCodePresent(next.Events, "W246"), "no publication waited for its record")
+	for _, name := range []string{"cli", "core", "docs", "wiki"} {
+		assert.Equal(t, 1, s.registry.uploads(t, name+"@0.1.0"), name)
+	}
+	refs := remoteRefs(t, s.repo, s.remote)
+	assert.Contains(t, refs, "refs/tags/docs@0.1.0")
+	assert.Contains(t, refs, "refs/tags/wiki@0.1.0")
+	assert.Empty(t, receiptsOn(refs))
+	assert.ElementsMatch(t, []string{"cli@0.1.0", "core@0.1.0", "docs@0.1.0", "wiki@0.1.0"}, s.releases())
+}
+
+// TestFailedPackageLeavesEarlierPublicationsRecorded: a build that fails after
+// two packages published costs neither of them its record.
+func TestFailedPackageLeavesEarlierPublicationsRecorded(t *testing.T) {
+	s := newStoppedRelease(t, failLater)
+	s.requirePublishedAreRecorded(t, s.repo.Release())
+	s.requireRestReleasesOnce(t)
+}
+
+// TestStalledSlotWaitLeavesEarlierPublicationsRecorded: a task whose wait for
+// the only local slot ends at execution.timeouts.task stops the task graph.
+// The run is alive, so it records what it published before it exits. The
+// 1.11.0-rc.14 release published five packages, stopped this way and left
+// them with receipts alone.
+func TestStalledSlotWaitLeavesEarlierPublicationsRecorded(t *testing.T) {
+	s := newStoppedRelease(t, holdLater)
+	stopped := s.repo.Release()
+	require.Contains(t, stopped.Stdout, stoppedCapacityErrorText)
+	s.requirePublishedAreRecorded(t, stopped)
+	s.requireRestReleasesOnce(t)
+}
+
+// TestInterruptedSlotWaitLeavesEarlierPublicationsRecorded: an interrupt that
+// ends a wait for the local slot is an interrupt like any other, and the
+// completed publications keep their records.
+func TestInterruptedSlotWaitLeavesEarlierPublicationsRecorded(t *testing.T) {
+	s := newStoppedRelease(t, holdLater)
+	proc := s.repo.StartRelease()
+	require.Eventually(t, func() bool {
+		data, err := os.ReadFile(s.started)
+		return err == nil && strings.TrimSpace(string(data)) != ""
+	}, stoppedStartTimeout, stoppedStartPollInterval, "no later build started")
+	proc.Signal(os.Interrupt)
+	s.requirePublishedAreRecorded(t, proc.Wait())
+	s.requireRestReleasesOnce(t)
+}
+
+// TestStoppedDistributedReleaseRecordsWhatPublished: the first node of a
+// distributed run that can no longer write its coordination ledger stops the
+// task graph. The publication it completed before that is a fact of the source
+// repository, and it is recorded there while the unsettled coordination state
+// stays for reconciliation.
+func TestStoppedDistributedReleaseRecordsWhatPublished(t *testing.T) {
+	rig := newExecutionPrepareWorkspace(t, func(_ *harness.Repo, cfg *models.File) {
+		cfg.IsBuildWaitingPublish = models.StageRelationOf(true)
+		cfg.Commit = &models.CommitConfig{Enabled: models.Bool(true), Push: true}
+	})
+	rig.commitTo("everything moved", "assets", "docs", "ui")
+	rig.repo.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
+	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
+	fault := harness.NewGitFault(t, harness.GitFault{Pattern: "*push*dispat-ledger-*",
+		ArmAfter: "*push*refs/dispat/receipts/assets@*", Onward: true, Nth: 1})
+	res := rig.repo.CommandEnv(append(rig.env(), fault.Env()...), "release", "--return-endpoint", rig.returnURL)
+	stopAll(t, workers)
+
+	require.NotZero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	require.Equal(t, 1, fault.Matches(), "the ledger write after the publication failed")
+	require.NotEmpty(t, remoteRecord(t, rig.origin, "assets@1.1.0"), "stdout:\n%s", res.Stdout)
+	refs := remoteRefs(t, rig.repo, rig.origin)
+	assert.Empty(t, receiptsOn(refs), "the record replaced the receipt")
+	assert.NotContains(t, refs, "refs/tags/ui@1.1.0")
+	assert.Equal(t, "chore(release): assets@1.1.0",
+		rig.repo.Git("log", "-1", "--format=%s", refs["refs/heads/"+harness.DefaultBranch]))
+	assert.True(t, remoteHoldsLock(t, rig.origin), "the unsettled coordination state keeps the release lock")
+}

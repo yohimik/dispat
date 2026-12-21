@@ -2253,6 +2253,10 @@ The upload count is the evidence: a version accepted twice is the failure every 
 | `TestWideReleaseRemovesItsReceiptsWithOnePush` | A release-commit run that publishes six packages pushes one receipt per package while it publishes and, once the release commit and its tags are on the remote, removes all six receipts with exactly one push, the atomic push that carries the release commit and its tags, and pushes no deletion of a receipt the remote no longer carries; the remote and the checkout then hold no receipt and every version was uploaded once. |
 | `TestLeftoverReceiptsAreSettledUnderTheLock` | In tag-only mode, a receipt whose tag the checkout holds is removed, while one on a commit the head does not reach is left with a warning. A completed run leaves no receipt behind. |
 | `TestUnpreparedCommitModeReceiptKeepsLocalTag` | In commit mode, a local tag and receipt without their prepared finalization marker are insufficient proof of an atomic release target. The retry retains the receipt, uploads nothing again, and fails closed. |
+| `TestFailedPackageLeavesEarlierPublicationsRecorded` | In release-commit mode with push on, a build that fails after two packages published leaves both with the release commit on the remote branch, their tags, their GitHub releases and no receipt. The next run from a fresh clone releases only the two that remain and uploads nothing twice. |
+| `TestStalledSlotWaitLeavesEarlierPublicationsRecorded` | The same outcome when the task graph stops because a task's wait for the only `execution.concurrency` slot reached `execution.timeouts.task`: the run exits nonzero with its summary, after it recorded what published. |
+| `TestInterruptedSlotWaitLeavesEarlierPublicationsRecorded` | The same outcome when an interrupt ends that wait. |
+| `TestStoppedDistributedReleaseRecordsWhatPublished` | A distributed run that cannot write its coordination ledger after a publication records that package in the source repository, consumes its receipt, and keeps the release lock for reconciliation. |
 
 ### Goal 31: corrections and reverted changelogs (`corrections_test.go`, `final_plan_faults_test.go`)
 

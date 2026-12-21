@@ -26,7 +26,8 @@ type publicationUnsettledRecording struct {
 
 // recordKnownPublishedWhileUnsettled completes records for packages whose
 // publication was already verified before another package's external publish
-// became uncertain. The uncertain package has no publish outcome to record.
+// became uncertain, or before a distributed run lost its coordination state.
+// An uncertain package has no publish outcome to record.
 // Run hooks and shared include regeneration could start new operator effects
 // or consume its unverified source, so this path does neither. The caller's
 // release exclusion remains held after these known records finish.

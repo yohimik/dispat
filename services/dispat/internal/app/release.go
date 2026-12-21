@@ -411,31 +411,30 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	} else {
 		results = executor.Run(ctx, pl)
 	}
-	if a.publicationExclusionErr != nil {
-		var stopErr error
-		if stopCompiledPicker != nil {
-			stopErr = stopCompiledPicker()
-			stopCompiledPicker = nil
+	var stopErr error
+	if stopCompiledPicker != nil {
+		if stopErr = stopCompiledPicker(); stopErr != nil {
+			a.log.Error().Err(stopErr).Msg(releasePickerUnsettledLogText)
 		}
+		stopCompiledPicker = nil
+	}
+	// Whatever stopped the run, the packages that published are owed their
+	// records (§19.3). Only the closing around those records differs: with
+	// an effect or coordination state unsettled it starts no operator script.
+	if a.publicationExclusionErr != nil || (coordinator != nil && errors.Join(err, stopErr) != nil) {
 		recordErr := a.recordKnownPublishedWhileUnsettled(completionCtx, publicationUnsettledRecording{
 			plan: pl, results: results, hooks: hooks, github: gh, fleet: fleet,
 		})
 		return results, errors.Join(a.publicationExclusionErr, err, stopErr, recordErr)
 	}
-	if err != nil {
-		return nil, err
-	}
-	if stopCompiledPicker != nil {
-		if stopErr := stopCompiledPicker(); stopErr != nil {
-			return nil, stopErr
-		}
-		stopCompiledPicker = nil
-		ctx = completionCtx
-	}
+	ctx = completionCtx
 	if coordinator != nil {
 		a.reportPreparedProviders(coordinator)
 	}
-	return a.completeRelease(ctx, pl, results, hooks, gh, fleet, cleanup.finish, wh, start)
+	if err != nil && isAnyReleasePublished(results) {
+		a.log.Info().Msg(releaseStoppedRecordingLogText)
+	}
+	return a.completeRelease(ctx, pl, results, hooks, gh, fleet, cleanup.finish, wh, start, err)
 }
 
 // checkReleaseEntry refuses a release that may not start here. checkGit runs
@@ -1035,9 +1034,13 @@ func publishByRepository(rel *plan.Release) string {
 // run. The records therefore run on a lifetime of their own (see
 // detachRecording), and whether the run was interrupted is read only once
 // they are written, because an interrupt can arrive at any moment of them.
+//
+// graphErr is what stopped the task graph of a run that is still alive, such
+// as a task that never got the local slot. It fails the run and takes nothing
+// from the packages that published before it (§19.3).
 func (a *App) completeRelease(ctx context.Context, pl *plan.Plan, results map[string]*release.Result,
 	hooks *runHooks, gh *ghDispatch, fleet *workspaceRecorder, finishCleanup func() error, wh *webhook.Dispatcher,
-	start time.Time) (map[string]*release.Result, error) {
+	start time.Time, graphErr error) (map[string]*release.Result, error) {
 	crit := &criticals{}
 	a.recordCompletedReleases(ctx, closingRecord{plan: pl, results: results, hooks: hooks, gh: gh, fleet: fleet}, crit)
 	// The coordination refs this run created are closed before the locks go
@@ -1064,16 +1067,16 @@ func (a *App) completeRelease(ctx context.Context, pl *plan.Plan, results map[st
 	if wh != nil {
 		// The one closing delivery, whatever the outcome: the status names
 		// the run's own word for it, the same word the exit code speaks.
-		status := releaseFinalStatus(interrupted, failed, crit.err())
+		status := releaseFinalStatus(interrupted, failed, errors.Join(graphErr, crit.err()))
 		wh.Event(a.releaseFinishedEvent(pl, results, status))
 	}
 	if interrupted {
 		return results, ctx.Err()
 	}
 	if failed > 0 {
-		return results, fmt.Errorf("%d package(s) failed", failed)
+		return results, errors.Join(fmt.Errorf("%d package(s) failed", failed), graphErr)
 	}
-	return results, crit.err()
+	return results, errors.Join(graphErr, crit.err())
 }
 
 // closingRecord is what the closing phase records from: the plan, what every

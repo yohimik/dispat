@@ -22,6 +22,7 @@ const (
 	preflightMissingGraphErrorText              = "distributed preflight has no compiled task graph"
 	preflightMissingReturnChannelErrorText      = "distributed preflight has no return channel"
 	releaseBeforeEffectsRefusalLogText          = "refusing release before task effects"
+	releaseStoppedRecordingLogText              = "the run stopped early; recording the packages that published"
 	releaseCleanupRetainedLogText               = "release cleanup retained its lock and evidence"
 	releasePickerUnsettledLogText               = "first-node compiled picker stopped before settlement"
 	releasePlanningBytesChangedErrorText        = "execution: source or configuration bytes changed while the release plan was computed"
