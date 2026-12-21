@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -119,26 +118,97 @@ func TestStoragePreflightPostflightAndStop(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
-// Git init probes core.symlinks with a link in .git that it removes at once. probingGitInits puts a git first
-// on PATH that holds such a link for 20 ms before it runs the real init, so a scan meets it for certain.
-func probingGitInits(t *testing.T) {
+// probeLink is a link shaped like Git's core.symlinks probe; name and target as a test needs them.
+const (
+	probeLinkName      = "tq7Xb2Z"
+	otherProbeLinkName = "tprobe"
+	otherLinkTarget    = "elsewhere"
+	probeFileBytes     = 3 * storageBlockBytes
+	gitInitRepeats     = 40
+)
+
+// slotWithGitFolders makes a slot with the folders a host Git and a task write, and a file in each Git folder.
+func slotWithGitFolders(t *testing.T) string {
 	t.Helper()
-	real, err := exec.LookPath("git")
-	require.NoError(t, err)
-	bin := t.TempDir()
-	script := "#!/bin/sh\nln -s testing tprobe && sleep 0.02 && rm tprobe || exit 1\nexec " + real + " \"$@\"\n"
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	dir := t.TempDir()
+	for _, folder := range append([]string{"source", filepath.Join(".git", "objects")}, gitInitFolders...) {
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, folder), 0o700))
+	}
+	for _, folder := range gitInitFolders {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, folder, "config"), make([]byte, probeFileBytes), 0o600))
+	}
+	return dir
 }
 
-// TestAGitInitProbeDoesNotEndWatchedStorage: a link that a scan meets once and that is gone at the next scan is
-// Git's own probe, not a linked path of the workload: it must not end the task the watch belongs to.
-func TestAGitInitProbeDoesNotEndWatchedStorage(t *testing.T) {
-	probingGitInits(t)
+// TestAScanPassesGitsProbeLinkOnlyWhereTheHostsGitMakesIt: the link `git init` makes for an instant to probe
+// core.symlinks is passed over directly in .git and rerun/.git, and only with its own target; the rest of the
+// slot is still counted. Any other link fails the scan at once, as before.
+func TestAScanPassesGitsProbeLinkOnlyWhereTheHostsGitMakesIt(t *testing.T) {
+	ctx := t.Context()
+	for _, folder := range gitInitFolders {
+		dir := slotWithGitFolders(t)
+		without, err := remainingStorage(ctx, dir, defaultStorageBytes)
+		require.NoError(t, err)
+		link := filepath.Join(dir, folder, probeLinkName)
+		require.NoError(t, os.Symlink(gitInitProbeTarget, link))
+		with, err := remainingStorage(ctx, dir, defaultStorageBytes)
+		require.NoError(t, err, "the probe link in %s is Git's own", folder)
+		require.Equal(t, without, with, "everything beside the probe link in %s is still counted", folder)
+		_, err = remainingStorage(ctx, dir, defaultStorageBytes-without-storageBlockBytes)
+		require.ErrorIs(t, err, errStorageLimit, "the size check runs past the probe link in %s", folder)
+		require.NoError(t, os.Remove(link))
+		require.NoError(t, os.Symlink(otherLinkTarget, link))
+		_, err = remainingStorage(ctx, dir, defaultStorageBytes)
+		require.ErrorIs(t, err, errStoragePath, "a link with another target in %s", folder)
+	}
+	for _, link := range []string{
+		filepath.Join("source", probeLinkName),
+		filepath.Join(".git", "objects", probeLinkName),
+		filepath.Join(".git", otherProbeLinkName),
+		probeLinkName,
+	} {
+		dir := slotWithGitFolders(t)
+		require.NoError(t, os.Symlink(gitInitProbeTarget, filepath.Join(dir, link)))
+		_, err := remainingStorage(ctx, dir, defaultStorageBytes)
+		require.ErrorIs(t, err, errStoragePath, "a probe-shaped link at %s is the workload's", link)
+	}
+}
+
+// TestAFolderRemovedMidScanIsGoneButTheSlotIsNot: a folder that vanishes between its Lstat and its listing is
+// gone like a vanished file; a slot folder that is gone fails the scan and ends a watched task at once.
+func TestAFolderRemovedMidScanIsGoneButTheSlotIsNot(t *testing.T) {
+	dir := slotWithGitFolders(t)
+	open := openScannedDirectory
+	t.Cleanup(func() { openScannedDirectory = open })
+	removed := filepath.Join(".git", "objects")
+	openScannedDirectory = func(root *os.Root, name string) (*os.File, error) {
+		if filepath.Clean(name) == removed {
+			require.NoError(t, root.RemoveAll(removed))
+		}
+		return open(root, name)
+	}
+	_, err := remainingStorage(t.Context(), dir, defaultStorageBytes)
+	require.NoError(t, err, "a folder removed mid-walk")
+	openScannedDirectory = open
+	ctx, finish, err := watchStorageEvery(t.Context(), dir, defaultStorageBytes, time.Millisecond)
+	require.NoError(t, err)
+	require.NoError(t, os.RemoveAll(dir))
+	select {
+	case <-ctx.Done():
+		require.ErrorIs(t, context.Cause(ctx), os.ErrNotExist)
+	case <-time.After(5 * time.Second):
+		t.Fatal("storage monitor did not end the task whose slot is gone")
+	}
+	require.ErrorIs(t, finish(), os.ErrNotExist)
+}
+
+// TestGitInitUnderAWatchedStorageIsNotEnded runs the host's real `git init` under a watch that scans every
+// millisecond: its probe link is passed over, so no scan ends the init.
+func TestGitInitUnderAWatchedStorageIsNotEnded(t *testing.T) {
 	_, key, err := ed25519.GenerateKey(rand.Reader)
 	require.NoError(t, err)
 	repo := models.MinerRepository{URL: "https://example.invalid/project.git"}
-	for range 3 {
+	for range gitInitRepeats {
 		dir := t.TempDir()
 		ctx, finish, err := watchStorageEvery(t.Context(), dir, defaultStorageBytes, time.Millisecond)
 		require.NoError(t, err)

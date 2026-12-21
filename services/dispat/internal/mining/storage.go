@@ -6,7 +6,6 @@ package mining
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"time"
 
 	"github.com/yohimik/dispat/services/dispat/internal/script"
@@ -51,7 +50,7 @@ func watchStorage(parent context.Context, dir string, limit int64) (context.Cont
 	return watchStorageEvery(parent, dir, limit, storageInterval)
 }
 
-// watchStorageEvery scans dir every interval; watchStorage scans every storageInterval.
+// watchStorageEvery checks dir every interval while the task runs; watchStorage checks every storageInterval.
 func watchStorageEvery(parent context.Context, dir string, limit int64, interval time.Duration) (context.Context, func() error, error) {
 	if _, err := remainingStorage(parent, dir, limit); err != nil {
 		return nil, nil, err
@@ -61,28 +60,18 @@ func watchStorageEvery(parent context.Context, dir string, limit int64, interval
 	go func() {
 		timer := time.NewTimer(interval)
 		defer timer.Stop()
-		isSuspect := false
 		for {
 			select {
 			case <-ctx.Done():
 				done <- nil
 				return
 			case <-timer.C:
-				_, err := remainingStorage(ctx, dir, limit)
-				switch {
-				case err == nil:
-					isSuspect = false
-					timer.Reset(interval)
-				case !isSuspect && isFleetingStorageFailure(err):
-					// Git init probes core.symlinks with a link it removes at once, and Git removes its
-					// temporary files: only a path that is still there at the next scan ends the task.
-					isSuspect = true
-					timer.Reset(storageInterval)
-				default:
+				if _, err := remainingStorage(ctx, dir, limit); err != nil {
 					cancel(err)
 					done <- err
 					return
 				}
+				timer.Reset(interval)
 			}
 		}
 	}()
@@ -95,9 +84,4 @@ func watchStorageEvery(parent context.Context, dir string, limit int64, interval
 		return err
 	}
 	return ctx, finish, nil
-}
-
-// isFleetingStorageFailure tells a scan failure that a running Git leaves for an instant: a linked or vanished path.
-func isFleetingStorageFailure(err error) bool {
-	return errors.Is(err, errStoragePath) || errors.Is(err, fs.ErrNotExist)
 }
