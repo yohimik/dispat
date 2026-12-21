@@ -4460,7 +4460,8 @@ of the work/span inequality and establish no fastest observer, minimum log size 
 
 The optional [WolframScript checks](./verify-math.wls) verify the displayed capacity and scaling algebra,
 enumerate one-pool DAG/list schedules with one to four vertices, and check the stated sharp and packing examples.
-They also compare the chain-window scan formulas with measured counts recorded on 2026-10-25. The finite cases
+They also compare the chain-window scan formulas with measured counts recorded on 2026-10-25, and check example
+laws of the expected completion-time objective below by exact sums and integrals. The finite cases and examples
 supplement the proofs above; they do not prove the claims for arbitrary DAGs or establish uniqueness or
 global planner optimality. WolframScript is not required for dispat's regular build or test suite.
 
@@ -5378,40 +5379,63 @@ are realized. A strategy may be a nonanticipating policy: its decisions may depe
 already available to it, but not on future outcomes. Its outcome distribution is induced by that strategy
 and the fixed probability model; distributions are not independent optimization variables.
 
-For each strategy, let `H_pi` be a measurable random finite timed DAG whose realization `H_pi(omega)`
-completely represents the resulting execution, measured from a common origin. Require measurable finite
+For each strategy, the fixed probability model and that strategy induce a probability space
+`(Omega_pi, F_pi, P_pi)` of complete execution histories. Each `omega in Omega_pi` is one complete possible
+execution, represented by a finite timed DAG `H_pi(omega)` measured from a common origin; `F_pi` is its
+sigma-algebra of events, which are sets of histories, and the map `H_pi` is measurable. Require measurable finite
 nonnegative `d_v` and `e_v`, stage durations `w_v = d_v + e_v`, and the preceding combined-DAG premises.
 The graph must account for all required discovery, execution, planning, transfer, coordination, initial
 delays, resource ordering and waits. Its earliest starts must realize the represented execution; any
-additional policy idling must be represented explicitly. Thus the preceding path formula gives its modeled completion time
-`C_pi(omega) = T(H_pi(omega))`, not merely a lower bound obtained by omitting elapsed time.
+additional policy idling must be represented explicitly. Thus the preceding path formula gives the history's
+modeled completion time `C_pi(omega) = T(H_pi(omega))`, not merely a lower bound obtained by omitting elapsed
+time. `C_pi` is measurable and nonnegative.
 
-Fix a measurable tie-breaking rule that selects one longest path `p_pi(omega)` in each nonempty graph.
-Define `D_pi(omega) = sum_{v in p_pi(omega)} d_v` and
-`E_pi(omega) = sum_{v in p_pi(omega)} e_v` on that same selected path. For the empty graph set
-`D_pi = E_pi = C_pi = 0`. Then `D_pi + E_pi = C_pi` for every outcome. These variables are path sums,
-not totals over parallel work, and their two maxima are not selected separately. Selecting the realized
-longest path retrospectively defines the measured variables; it gives no future information to the policy.
+Require `E[C_pi] < infinity` for every admissible strategy, where `E[.]` denotes expectation under `P_pi`.
+The expected completion-time objective is
 
-Let `nu_pi` be the induced joint probability law of `(D_pi, E_pi)` on `[0,infinity)^2`, and require
-`E[C_pi] < infinity` for every admissible strategy, where `E[.]` denotes expectation. The law may be
-discrete, deterministic, continuous or mixed. The expected completion-time objective is
+`T = min_{pi in Pi} ∫_{Omega_pi} C_pi(omega) dP_pi(omega) = min_{pi in Pi} E[C_pi]`.
 
-`T = min_{pi in Pi} ∬_{[0,infinity)^2} (D + E) d nu_pi(D,E) = min_{pi in Pi} E[C_pi]`.
+`C_pi` is measured in seconds and `P_pi` is dimensionless, so the integral and `T` have units of seconds.
+The probability measure may be discrete, deterministic, continuous or mixed; this form covers every case
+without a density. The finite nonempty strategy set and finite expectations ensure that the minimum exists.
+The strategies are compared only through their own expectations, so no joint law of different strategies'
+histories is needed. The minimum remains outside the expectation: this chooses one admissible strategy before
+outcomes are realized, not the best strategy separately for each realized outcome of the fixed model. Where
+that model is one probability space on which every strategy's completion time is defined,
+`min_{pi in Pi} E[C_pi] >= E[min_{pi in Pi} C_pi]`, and the inequality can be strict. This objective neither
+asserts that dispat attains the minimum nor changes the preceding scheduling premises or any execution-mode
+or release-authority rule.
 
-If every induced law admits a joint density `f_pi` with respect to `dD dE`, then `f_pi >= 0`,
-`∬_{[0,infinity)^2} f_pi(D,E) dD dE = 1`, and the same objective can be written
+For each strategy, the integral is a classical expectation. `P_pi` is a probability measure: it is real,
+nonnegative and has total mass one. Disjoint sets of histories contribute additively, and no amplitudes or
+interference between histories are defined, so writing the expectation as an integral over histories does not
+make it a quantum path integral.
+It is a stochastic minimum-completion-time objective. Choosing, among admissible alternatives, one that
+minimizes a functional resembles variational principles in physics only by analogy; a connection to quantum
+path integrals is conceptual, not an equivalence established by this formula.
+
+The same objective has an equivalent summary in discovery and execution time. Fix a measurable tie-breaking
+rule that selects one longest path `p_pi(omega)` in each nonempty graph. Define
+`D_pi(omega) = sum_{v in p_pi(omega)} d_v` and `E_pi(omega) = sum_{v in p_pi(omega)} e_v` on that same
+selected path. For the empty graph set `D_pi = E_pi = C_pi = 0`. Then `D_pi + E_pi = C_pi` for every history.
+These variables are path sums, not totals over parallel work, and their two maxima are not selected
+separately. Selecting the realized longest path retrospectively defines the measured variables; it gives no
+future information to the policy.
+
+Let `nu_pi` be the joint probability law of `(D_pi, E_pi)` on `[0,infinity)^2`: the image of `P_pi` under
+`omega -> (D_pi(omega), E_pi(omega))`. It summarizes the histories while preserving their completion times.
+Because `D_pi + E_pi = C_pi` for every history, the change of variables gives
+
+`∬_{[0,infinity)^2} (D + E) d nu_pi(D,E) = ∫_{Omega_pi} C_pi(omega) dP_pi(omega)`.
+
+No independence between discovery and execution is assumed. In the further special case where every joint law
+admits a density `f_pi` with respect to `dD dE`, `f_pi >= 0`, `∬_{[0,infinity)^2} f_pi(D,E) dD dE = 1`, and
+the same objective can be written
 
 `T = min_{pi in Pi} ∬_{[0,infinity)^2} (D + E) f_pi(D,E) dD dE`.
 
-No independence between discovery and execution is assumed. With both coordinates measured in seconds,
-the joint density has units `seconds^-2`, so the integral and `T` have units of seconds. A deterministic
-or other law without such a density uses the probability-law formula above. The equality with expected
-completion time follows from `D_pi + E_pi = C_pi` and integration against their joint law. The finite
-nonempty strategy set and finite expectations ensure that the minimum exists. The minimum remains
-outside the expectation: this chooses one admissible strategy before outcomes, not the best strategy
-separately after observing each outcome. This objective neither asserts that dispat attains the minimum
-nor changes the preceding scheduling premises or any execution-mode or release-authority rule.
+With both coordinates measured in seconds, the joint density has units `seconds^-2`, so this integral also
+has units of seconds. A deterministic or other law without such a density uses either of the forms above.
 
 For a scoped input lower bound, use a fresh query model with `R` independently addressable records and no
 trusted summary. If, at a base input, each record can be changed alone to an admitted input requiring a

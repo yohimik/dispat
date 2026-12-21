@@ -10,7 +10,10 @@
    FAIL there and need Wolfram proper; each is also checked by a finite grid
    or an algebra system outside this file. Every other check is decided by
    enumeration with constructs both interpreters have, the poset width of the
-   12th included. *)
+   12th included, or, for the expected completion-time objective at the end of
+   the file, by exact sums and integrals. Those seven pass in Mathics 9.0.0
+   when run as a separate block, since the file stops at its first FAIL there,
+   and have not been run in Wolfram. *)
 
 Print["Wolfram Language: ", $Version];
 
@@ -3966,5 +3969,50 @@ requireTrue["share among the nodes not held up, negative controls: a node not co
   !shareDefined[shareNoSelfRule] && !shareAloneTakesHead[shareAllRule] && shareSkewStart[shareAllRule] == 6 &&
     shareSimulate[shareAllRule, shareSkew][[3]] == 12 && shareSimulate[shareRoomRule, shareLockstep][[1]] > 0 &&
     shareSimulate[shareOwnSinceRule, shareLockstep][[1]] > 0];
+
+(* Expected completion-time objective over execution histories, with the law
+   of (D, E) on the selected longest path as its summary. The laws below are
+   examples; the general equality is the change of variables in the text. *)
+objectiveHistories = Table[{objectiveMass[k], objectiveD[k], objectiveE[k]}, {k, 3}];
+AppendTo[objectiveHistories, {objectiveMass[4], objectiveD[1], objectiveE[1]}];
+objectiveImage = Table[{Total[First /@ Select[objectiveHistories, Rest[#] === pair &]], pair},
+  {pair, Union[Rest /@ objectiveHistories]}];
+requireTrue["expected objective, finite histories: the sum of p C over four histories equals the sum of (D + E) under the image law, whose three values merge two histories",
+  Length[objectiveImage] == 3 &&
+    Expand[Total[(#[[1]] (#[[2]] + #[[3]])) & /@ objectiveHistories]] ===
+      Expand[Total[(#[[1]] Total[#[[2]]]) & /@ objectiveImage]]];
+
+objectiveIntegral[integrand_] := Integrate[Integrate[integrand, {x, 0, Infinity}], {y, 0, Infinity}];
+objectiveExponential = 2 3 Exp[-2 x - 3 y];
+requireTrue["expected objective, independent exponential density with rates 2 and 3: total mass 1 and E[D + E] = 1/2 + 1/3",
+  objectiveIntegral[objectiveExponential] == 1 &&
+    objectiveIntegral[(x + y) objectiveExponential] == 1/2 + 1/3];
+objectiveDependent[t_] := Exp[-x - y] (1 + t (1 - 2 Exp[-x]) (1 - 2 Exp[-y]));
+requireTrue["expected objective, dependent density (FGM copula on unit exponentials, t = -1, 0, 1/2, 1): total mass 1 and E[D + E] = 2 for every t, while E[D E] = 1 + t/4 changes, so no independence is needed",
+  AllTrue[{-1, 0, 1/2, 1}, Function[t,
+    objectiveIntegral[objectiveDependent[t]] == 1 &&
+      objectiveIntegral[(x + y) objectiveDependent[t]] == 2 &&
+      objectiveIntegral[x y objectiveDependent[t]] == 1 + t/4]]];
+requireTrue["expected objective, mixed law: with an atom of mass q at C = 0 beside that exponential density, E[C] = (1 - q)(1/2 + 1/3), and the density part carries mass 1 - q only",
+  Expand[q 0 + objectiveIntegral[(1 - q) (x + y) objectiveExponential] - (1 - q) (1/2 + 1/3)] === 0 &&
+    Expand[objectiveIntegral[(1 - q) objectiveExponential] - (1 - q)] === 0];
+
+(* Two strategies with completion times (x1, x2) and (y1, y2) on two shared
+   outcomes of probability p and 1 - p. *)
+objectiveMinOfMeans[{p_, x1_, x2_, y1_, y2_}] := Min[p x1 + (1 - p) x2, p y1 + (1 - p) y2];
+objectiveMeanOfMins[{p_, x1_, x2_, y1_, y2_}] := p Min[x1, y1] + (1 - p) Min[x2, y2];
+objectiveGrid = Flatten[Table[{p, x1, x2, y1, y2},
+  {p, {0, 1/4, 1/2, 3/4, 1}}, {x1, 0, 3}, {x2, 0, 3}, {y1, 0, 3}, {y2, 0, 3}], 4];
+requireTrue["expected objective, the minimum outside the expectation: min E = 2 against E min = 1 in the example, and min E >= E min at all 1,280 grid points, strictly at 216",
+  objectiveMinOfMeans[{1/2, 1, 3, 3, 1}] == 2 && objectiveMeanOfMins[{1/2, 1, 3, 3, 1}] == 1 &&
+    Length[objectiveGrid] == 1280 &&
+    AllTrue[objectiveGrid, objectiveMinOfMeans[#] >= objectiveMeanOfMins[#] &] &&
+    Length[Select[objectiveGrid, objectiveMinOfMeans[#] > objectiveMeanOfMins[#] &]] == 216];
+objectivePaths = {{3, 1}, {1, 3}};
+requireTrue["expected objective, D and E on the same path: paths (3, 1) and (1, 3) complete at 4, while separately selected maxima give 6",
+  Max[Total /@ objectivePaths] == 4 &&
+    Max[First /@ objectivePaths] + Max[Last /@ objectivePaths] == 6];
+requireTrue["expected objective, classical additivity: two histories of probability 1/4 add to 1/2, while amplitudes 1/2 and -1/2 give |sum|^2 = 0 against a sum of squares of 1/2",
+  1/4 + 1/4 == 1/2 && Abs[1/2 + (-1/2)]^2 == 0 && Abs[1/2]^2 + Abs[-1/2]^2 == 1/2];
 
 Print["All optional CCME mathematical checks passed."];

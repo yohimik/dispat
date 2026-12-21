@@ -2406,3 +2406,26 @@ also after a restart. A seal is still no evidence: the run is sealed only once e
 pickup's own decision precedes it and is the evidence. Where the ledger accepted from the pickup an effect other than
 the one its decision names, only a faulty first node wrote both, and the node keeps the lease and says how the
 operator frees it: check that no process of the task is left, then stop the node and remove its node-state folder.
+
+## 2026-12-21: The completion-time objective over execution histories
+
+Section 13.11 stated the expected completion-time objective as an integral of `D + E` against the joint law of
+discovery and execution time on the selected longest path, and then in density form. The home page showed the density
+form, which needs a law that real executions rarely have: a run served from the cache, a fixed delay or a finite set of
+outcomes puts mass on points, and no joint density represents it. The primary statement is now one integral of the
+completion time over complete execution histories, `min_{pi in Pi} ∫_{Omega_pi} C_pi(omega) dP_pi(omega)`. It holds for
+discrete, deterministic, continuous and mixed laws alike, and `omega` now means one complete execution, whose timed DAG
+is `H_pi(omega)`. The premises, the finite strategy set and the minimum outside the expectation are unchanged. Each
+strategy has its own space of histories, so the section says that no joint law of different strategies is needed, and
+compares the objective with the expected minimum only where one probability space carries every completion time.
+
+The joint law stays as an equivalent summary. It is the image of the measure on histories, and since `D + E` is the
+completion time of every history, both integrals are equal by a change of variables; the density form is its special
+case where a density exists. The summary keeps the completion times and drops the rest of a history.
+
+An integral over histories can be mistaken for a quantum path integral, so the section says that each is a classical
+expectation: probabilities add, and no amplitudes or interference are defined. The resemblance to variational
+principles in physics is an analogy. The optional WolframScript checks gained six checks of example laws (finite
+histories, an independent and a dependent density, a law with an atom, the place of the minimum and the shared path)
+and one arithmetic illustration of additivity against amplitudes. They pass in Mathics 9.0.0, run as a separate block,
+and were not run in Wolfram.
