@@ -85,6 +85,9 @@ func (rig *bondedRig) fakeJury(job string, votes ...string) []string {
 
 func TestBondedSilencedJobRefundsAtOnceAndPaysTheDiscloserAfterTheWindow(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	job, paid, honest := "0x"+strings.Repeat("21", 32), "0x"+strings.Repeat("ba", 32), "0x"+strings.Repeat("90", 32)
 	rig.silencedJob(job, paid, honest)
 	require.Equal(t, sonicMilli(14000), rig.funds(rig.miner).Free, "the silent miner paid one 0.5 S fee and 5.5 S: 3.575 S grossed up by the commission")
@@ -100,6 +103,9 @@ func TestBondedSilencedJobRefundsAtOnceAndPaysTheDiscloserAfterTheWindow(t *test
 
 func TestBondedSilentMinerChallengesAWrongDiscloserAndTheSeatTableShowsWhoLostWhat(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	job, paid, honest := "0x"+strings.Repeat("22", 32), "0x"+strings.Repeat("ba", 32), "0x"+strings.Repeat("90", 32)
 	rig.silencedJob(job, paid, honest)
 	rig.ok("miner", "case", "challenge", job, honest)
@@ -120,6 +126,9 @@ func TestBondedSilentMinerChallengesAWrongDiscloserAndTheSeatTableShowsWhoLostWh
 
 func TestBondedSeedsRescheduleAndLapseThroughTheCaseStepsAndTheClientDuty(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	job, paid := "0x"+strings.Repeat("23", 32), "0x"+strings.Repeat("ba", 32)
 	rig.challengeableJob(job, paid)
 	rig.ok("marketplace", "case", "challenge", job)
@@ -161,6 +170,9 @@ func TestBondedSeedsRescheduleAndLapseThroughTheCaseStepsAndTheClientDuty(t *tes
 
 func TestBondedLapsedAppealKeepsTheFirstRulingAndLosesItsBond(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	job, paid, honest := "0x"+strings.Repeat("25", 32), "0x"+strings.Repeat("ba", 32), "0x"+strings.Repeat("90", 32)
 	rig.challengeableJob(job, paid)
 	rig.ok("miner", "case", "challenge", job)
@@ -178,6 +190,9 @@ func TestBondedLapsedAppealKeepsTheFirstRulingAndLosesItsBond(t *testing.T) {
 
 func TestBondedDeploymentVerificationGatesStakingAndNamesEachCheck(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	output := rig.ok("marketplace", "verify-deployment")
 	require.Equal(t, bondedDeploymentCheckCount, strings.Count(output, `"passed":true`), output)
 	require.Contains(t, output, "matches this build")
@@ -228,6 +243,9 @@ func TestBondedDeploymentVerificationGoesOnWithAMalformedTreasuryStamp(t *testin
 // wiring read; only the comparison of its runtime code with the build's tells it apart.
 func TestBondedDeploymentVerificationComparesEveryContractsCode(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	rig.chain.Call(nil, "fake_setCode", bondedFakeStakeAddress, "0x6001")
 	code, output := rig.run("marketplace", "verify-deployment")
 	require.Equal(t, 1, code, output)
@@ -241,6 +259,9 @@ func TestBondedDeploymentVerificationComparesEveryContractsCode(t *testing.T) {
 
 func TestBondedJurorBondCutStaysSeatedAndIsReleasedAfterTheDelay(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	rig.ok("miner", "stake", "deposit", "20 S")
 	rig.ok("miner", "juror", "bond", "11 S")
 	rig.chain.Call(nil, "fake_mine", 1)

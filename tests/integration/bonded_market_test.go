@@ -86,6 +86,17 @@ func (rig *bondedRig) writeConfig(budget string, isShallowAllowed bool) {
 		sonic("PROJECT_SIGNER"), budget, sonic("MINER_SIGNER"), isShallowAllowed))
 }
 
+// isRefusedByTinyGo reports whether the binary under test is a TinyGo build, after it requires that build's
+// refusal of a marketplace command: a TinyGo build has no Sonic client, and the scenario after it does not apply.
+func (rig *bondedRig) isRefusedByTinyGo() bool {
+	rig.t.Helper()
+	if !harness.IsTinyGo() {
+		return false
+	}
+	rig.refused(tinyGoSonicRefusal, "miner", "stake", "status")
+	return true
+}
+
 // run runs a dispat command and returns its exit code and output.
 func (rig *bondedRig) run(args ...string) (int, string) {
 	result := rig.repo.CommandEnv(rig.env, args...)
@@ -150,6 +161,9 @@ func (rig *bondedRig) rule(job, digest string) {
 
 func TestBondedStakeAndJurorCommandsMoveTheVault(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	output := rig.ok("miner", "stake", "deposit", "20 S")
 	require.Contains(t, output, `"message":"stake deposited"`)
 	rig.refused("exceeds the free stake 20 S", "miner", "stake", "request-withdraw", "30 S")
@@ -173,6 +187,9 @@ func TestBondedStakeAndJurorCommandsMoveTheVault(t *testing.T) {
 
 func TestBondedChallengeConvictsThroughTheJuryAndRepaysTheBond(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	rig.chain.Call(nil, "fake_bond", rig.miner, sonicWei(6))
 	job, paid := "0x"+strings.Repeat("0c", 32), "0x"+strings.Repeat("ba", 32)
 	rig.challengeableJob(job, paid)
@@ -199,6 +216,9 @@ func TestBondedChallengeConvictsThroughTheJuryAndRepaysTheBond(t *testing.T) {
 
 func TestBondedFalseChallengeIsUpheldAndPaysTheQuorum(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	rig.chain.Call(nil, "fake_bond", rig.miner, sonicWei(6))
 	job, paid := "0x"+strings.Repeat("0d", 32), "0x"+strings.Repeat("ba", 32)
 	rig.challengeableJob(job, paid)
@@ -217,6 +237,9 @@ func TestBondedFalseChallengeIsUpheldAndPaysTheQuorum(t *testing.T) {
 
 func TestBondedEscalationAndUnseatedRoundsEndWithoutAJury(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	escalated := "0x" + strings.Repeat("0e", 32)
 	rig.chain.Call(nil, "fake_addJob", map[string]any{"ID": escalated, "Client": rig.project, "Miners": []string{"0x0000000000000000000000000000000000000101", "0x0000000000000000000000000000000000000102"},
 		"Reward": sonicWei(2), "Status": 1, "Disagrees": true, "Result": "0x" + strings.Repeat("aa", 32)})
@@ -248,6 +271,9 @@ func TestBondedEscalationAndUnseatedRoundsEndWithoutAJury(t *testing.T) {
 
 func TestBondedJurorVoteSurvivesARestartWithoutASecondVote(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	rig.chain.Call(nil, "fake_bond", rig.miner, sonicWei(6))
 	job, digest := "0x"+strings.Repeat("1a", 32), "0x"+strings.Repeat("90", 32)
 	rig.challengeableJob(job, "0x"+strings.Repeat("ba", 32))
@@ -266,6 +292,9 @@ func TestBondedJurorVoteSurvivesARestartWithoutASecondVote(t *testing.T) {
 
 func TestBondedPoolCheckPrintsItsPreconditions(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	output := rig.repo.CommandEnv(rig.env, "marketplace", "pool").Stdout
 	require.Contains(t, output, `"verdict":"refused"`)
 	for i := range 70 {
@@ -286,6 +315,9 @@ func TestBondedPoolCheckPrintsItsPreconditions(t *testing.T) {
 
 func TestBondedChallengeBondsCountAgainstTheRunBudget(t *testing.T) {
 	rig := newBondedRig(t, "1 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	job := "0x" + strings.Repeat("1b", 32)
 	rig.challengeableJob(job, "0x"+strings.Repeat("ba", 32))
 	rig.refused("a challenge bonds 0.5 S and keeps 1.1 S for an appeal", "marketplace", "case", "challenge", job)
@@ -296,6 +328,9 @@ func TestBondedChallengeBondsCountAgainstTheRunBudget(t *testing.T) {
 
 func TestTheClientDutyDrawsACaseAThirdWalletOpenedOnItsJob(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	job := "0x" + strings.Repeat("1c", 32)
 	rig.challengeableJob(job, "0x"+strings.Repeat("ba", 32))
 	// The miner's wallet plays the third party here; the project only journaled the job as its own.
@@ -332,6 +367,9 @@ func checksumAddress(t *testing.T, rig *bondedRig) string {
 
 func TestBondedModeRefusedBuildRefusesEveryBondedCommand(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	refused := harness.BuildVariant(t, harness.BondedRefusedLDFlag)
 	for _, args := range [][]string{
 		{"miner", "stake", "deposit", "1 S"}, {"miner", "stake", "status"}, {"miner", "juror", "bond", "2 S"}, {"miner", "pool"},
@@ -348,6 +386,9 @@ func TestBondedModeRefusedBuildRefusesEveryBondedCommand(t *testing.T) {
 
 func TestBondedOpenMarketConfigurationIsRefusedBeforeTheChain(t *testing.T) {
 	rig := newBondedRig(t, "50 S")
+	if rig.isRefusedByTinyGo() {
+		return
+	}
 	open := func(visibility string, matches int) {
 		rig.repo.WriteConfig(fmt.Sprintf(`{"logFormat":"json","execution":{"decentralized":{"enabled":true,"tasks":true,"openMarket":true,"visibility":"%s",
  "verification":{"requiredMatches":%d,"maximumMiners":%d},
