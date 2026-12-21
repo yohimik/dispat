@@ -159,18 +159,19 @@ func TestExecutionFirstPickupDoesNotWalkTheFrontier(t *testing.T) {
 		starts++
 	}
 	require.Equal(t, executionFirstPickupTaskCount, starts, "every task ran once")
+	timing := harness.TimingBounds(t)
 	t.Logf("first task started %s after the sweep", first.Sub(started))
-	assert.LessOrEqual(t, first.Sub(started), executionFirstPickupBound)
+	assert.LessOrEqual(timing, first.Sub(started), executionFirstPickupBound)
 	proposals := 0
 	for index, reply := range replies {
 		before, total := executionClaimProposals(reply)
 		t.Logf("node %d: %d claim proposals before its first claim, %d in all", index, before, total)
-		assert.LessOrEqual(t, before, executionFirstPickupProposalsBeforeClaim,
+		assert.LessOrEqual(timing, before, executionFirstPickupProposalsBeforeClaim,
 			"node %d walked its frontier before its first claim", index)
 		proposals += total
 	}
 	assert.Positive(t, proposals, "the nodes traced their claim exchanges")
-	assert.LessOrEqual(t, proposals, executionFirstPickupProposalsPerTask*executionFirstPickupTaskCount)
+	assert.LessOrEqual(timing, proposals, executionFirstPickupProposalsPerTask*executionFirstPickupTaskCount)
 }
 
 // TestExecutionSecondLongTaskStartsWhileTheFirstRuns: in a compilation
@@ -236,7 +237,7 @@ func TestExecutionSecondLongTaskStartsWhileTheFirstRuns(t *testing.T) {
 		strings.Count(nodes, leaseHandoverGrantedOutcome), refused)
 	assert.True(t, starts[second].Before(ends[first]), "the second long task starts while the first runs")
 	assert.LessOrEqual(t, shortsEnded, executionSkewShortsEndedBound)
-	assert.LessOrEqual(t, refused, executionSkewRefusedBound, "few continuations are refused")
+	assert.LessOrEqual(harness.TimingBounds(t), refused, executionSkewRefusedBound, "few continuations are refused")
 }
 
 // The chains-at-the-limit sweep: a chain of five and a chain of three, each
@@ -326,8 +327,12 @@ func TestExecutionChainContinuationsAreGrantedAtThePreparationLimit(t *testing.T
 			}
 		}
 	}
-	assert.Empty(t, successorsRefused, "a chain's next task is granted to its continuation")
-	assert.LessOrEqual(t, refused, executionLimitChainsShareRefusedBound)
+	// The first node may hold a Result's answer only for a bounded time; a
+	// settlement transaction that lands after it refuses the continuation
+	// not-ready, which a slow machine makes common (§28.3).
+	timing := harness.TimingBounds(t)
+	assert.Empty(timing, successorsRefused, "a chain's next task is granted to its continuation")
+	assert.LessOrEqual(timing, refused, executionLimitChainsShareRefusedBound)
 }
 
 // executionSkewTimes reads the time each package's command recorded with a

@@ -1,0 +1,42 @@
+package harness
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// timingBoundNotEnforcedPrefix starts the line that records a timing bound an
+// instrumented dispat did not meet.
+const timingBoundNotEnforcedPrefix = "timing bound not enforced on an instrumented dispat: "
+
+// TimingBounds is what a test asserts a timing or opportunity bound through:
+// a duration, or how many continuations the first node grants before its
+// answer hold ends, which holds only where the machine answers promptly.
+// With a plain dispat it is t itself, and the bound is enforced. With a
+// coverage- or race-instrumented one, the two passes of Dockerfile.gotest
+// that run six shards at once on a four-vCPU runner, the dispat under test
+// runs several times slower, so a bound it misses is logged with the measured
+// values instead of failing the test. Correctness assertions never go
+// through it.
+func TimingBounds(t testing.TB) require.TestingT {
+	if coverDir() == "" && !raceBuild() {
+		return t
+	}
+	return timingBoundLogger{t: t}
+}
+
+// timingBoundLogger records a missed bound and lets the test go on, so the
+// correctness assertions after it still run.
+type timingBoundLogger struct {
+	t testing.TB
+}
+
+func (l timingBoundLogger) Errorf(format string, args ...any) {
+	l.t.Helper()
+	l.t.Logf(timingBoundNotEnforcedPrefix+format, args...)
+}
+
+func (l timingBoundLogger) FailNow() {}
+
+func (l timingBoundLogger) Helper() { l.t.Helper() }

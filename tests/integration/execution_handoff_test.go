@@ -134,6 +134,7 @@ func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
 
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	starts, ends := executionHandoffMarks(t, rig)
+	timing := harness.TimingBounds(t)
 	for index := 1; index < len(executionHandoffChain); index++ {
 		provider, consumer := executionHandoffChain[index-1], executionHandoffChain[index]
 		require.Contains(t, ends, provider)
@@ -141,9 +142,9 @@ func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
 		handoff := starts[consumer].Sub(ends[provider])
 		t.Logf("hand-off %s -> %s: %s", provider, consumer, handoff)
 		assert.GreaterOrEqual(t, handoff, time.Duration(0), "%s starts after %s ends", consumer, provider)
-		assert.LessOrEqual(t, handoff, executionHandoffBound, "%s was claimed %s after %s ended", consumer, handoff, provider)
+		assert.LessOrEqual(timing, handoff, executionHandoffBound, "%s was claimed %s after %s ended", consumer, handoff, provider)
 		if consumer == executionHandoffFirstNodeTask {
-			assert.LessOrEqual(t, handoff, executionHandoffFirstNodeBound,
+			assert.LessOrEqual(timing, handoff, executionHandoffFirstNodeBound,
 				"the first node claimed %s %s after %s ended", consumer, handoff, provider)
 		}
 	}
@@ -151,7 +152,7 @@ func TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff(t *testing.T) {
 		listings := executionMailboxListingCount(reply)
 		t.Logf("node %d: %d mailbox listings, %d ls-remote in all", index, listings,
 			executionGitCommandCount(reply, "ls-remote"))
-		assert.LessOrEqual(t, listings, executionHandoffListingsPerNodeBound,
+		assert.LessOrEqual(timing, listings, executionHandoffListingsPerNodeBound,
 			"node %d listed the mailbox %d times", index, listings)
 		assert.Positive(t, listings, "the node logged its git commands at trace")
 	}

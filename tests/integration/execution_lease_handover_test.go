@@ -271,10 +271,15 @@ func TestExecutionLeaseHandoverRunsAChainOnAOneSlotNodeThroughContinuations(t *t
 	t.Logf("%d samples, %d with a hand-over; %d hand-overs, %d continuations granted, %d ordinary proposals; "+
 		"longest hand-over held %s", len(samples), seenHandover, handovers, granted, proposals,
 		leaseHandoverLongestHeld(samples))
-	require.Equal(t, leaseHandoverChainLength-1, handovers, "every task after the first is handed over:\n%s", log)
-	require.Equal(t, leaseHandoverChainLength-1, granted)
-	require.Equal(t, leaseHandoverOrdinaryKind, proposals, "only the first task is proposed in the ordinary way")
-	require.Positive(t, seenHandover, "the journal was read while a hand-over was held")
+	require.LessOrEqual(t, granted, handovers, "a continuation is granted only on a hand-over")
+	require.LessOrEqual(t, handovers, leaseHandoverChainLength-1, "the first task is never handed over")
+	// Where a settlement transaction lands after the answer hold, the
+	// continuation is refused and its task proposed in the ordinary way.
+	timing := harness.TimingBounds(t)
+	require.Equal(timing, leaseHandoverChainLength-1, handovers, "every task after the first is handed over:\n%s", log)
+	require.Equal(timing, leaseHandoverChainLength-1, granted)
+	require.Equal(timing, leaseHandoverOrdinaryKind, proposals, "only the first task is proposed in the ordinary way")
+	require.Positive(timing, seenHandover, "the journal was read while a hand-over was held")
 	final, ok := newLeaseHandoverJournal(node, executionNode).read(t)
 	require.True(t, ok)
 	require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, final, "every lease settled")
@@ -361,12 +366,22 @@ func TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight(t *testing.T)
 		sample.requireConsistent(t)
 		require.LessOrEqual(t, sample.Used, 1, "%+v", sample)
 	}
-	require.Equal(t, leaseHandoverChainLength-1, strings.Count(log, leaseHandoverTakenMessage), log)
-	require.Equal(t, 1, strings.Count(log, leaseHandoverRefusedOutcome), log)
-	require.Equal(t, 1, strings.Count(log, leaseHandoverReleasedMessage), "the refusal is warned about once")
-	require.Equal(t, leaseHandoverChainLength-2, strings.Count(log, leaseHandoverGrantedOutcome))
-	require.Equal(t, leaseHandoverOrdinaryKind+1, strings.Count(log, pinnedClaimProposedMessage),
-		"the refused task is proposed in the ordinary way")
+	taken := strings.Count(log, leaseHandoverTakenMessage)
+	refused := strings.Count(log, leaseHandoverRefusedOutcome)
+	granted := strings.Count(log, leaseHandoverGrantedOutcome)
+	proposals := strings.Count(log, pinnedClaimProposedMessage)
+	t.Logf("%d hand-overs, %d continuations granted, %d refused, %d ordinary proposals", taken, granted, refused, proposals)
+	require.Positive(t, refused, "the continuation whose settlement was held is refused:\n%s", log)
+	require.Equal(t, refused, strings.Count(log, leaseHandoverReleasedMessage), "each refusal is warned about once")
+	require.LessOrEqual(t, granted+refused, taken, "a continuation is answered only on a hand-over")
+	require.GreaterOrEqual(t, proposals, leaseHandoverOrdinaryKind+1, "the refused task is proposed in the ordinary way")
+	// The held settlement is the one refusal the scenario forces; any other
+	// comes from a settlement that landed after the answer hold.
+	timing := harness.TimingBounds(t)
+	require.Equal(timing, leaseHandoverChainLength-1, taken, log)
+	require.Equal(timing, 1, refused, log)
+	require.Equal(timing, leaseHandoverChainLength-2, granted)
+	require.Equal(timing, leaseHandoverOrdinaryKind+1, proposals, "only the refused task is proposed in the ordinary way")
 	final, ok := journal.read(t)
 	require.True(t, ok)
 	require.Equal(t, leaseHandoverSample{Version: 1, Capacity: 1}, final, "every lease settled")

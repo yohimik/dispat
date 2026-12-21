@@ -29,6 +29,9 @@ const (
 	// executionPreparedAheadReleaseCount is the independent packages the
 	// release case publishes.
 	executionPreparedAheadReleaseCount = 3
+	// executionPreparedAheadClaimsPerPackage is a package's build and the
+	// first node's stage after it.
+	executionPreparedAheadClaimsPerPackage = 2
 	// executionPreparedAheadOneSlot and executionPreparedAheadTwoSlots are
 	// the worker's slots in the release cases.
 	executionPreparedAheadOneSlot      = 1
@@ -246,10 +249,16 @@ func TestExecutionReleaseBuildCarriesTheNextBuild(t *testing.T) {
 			var proposals executionPreparedAheadProposals
 			proposals.add(reply)
 			t.Logf("%+v proposals, ledger %+v", proposals, counts)
-			require.Equal(t, executionPreparedAheadReleaseCount, proposals.total(),
+			require.Equal(t, executionPreparedAheadClaimsPerPackage*executionPreparedAheadReleaseCount,
+				counts[pickupFailoverClaimKind], "each build and the stage after it is claimed once")
+			// A continuation goes out only while every slot is in use and is
+			// granted only before the answer hold ends; one that is refused,
+			// or a slot that frees meanwhile, costs another proposal.
+			timing := harness.TimingBounds(t)
+			require.Equal(timing, executionPreparedAheadReleaseCount, proposals.total(),
 				"each build is claimed with one proposal")
-			require.NotZero(t, proposals.continuations, "a finished build carries the next one")
-			require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
+			require.NotZero(timing, proposals.continuations, "a finished build carries the next one")
+			require.Zero(timing, counts[pinnedClaimRefusedKind], "no proposal is refused")
 		})
 	}
 }

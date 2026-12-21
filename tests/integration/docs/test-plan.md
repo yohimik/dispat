@@ -612,6 +612,14 @@ Flakiness posture: *ordering* assertions (`AssertSequential`) are structural and
 duration. *Overlap* assertions rely on 100-400 ms sleeps, sitting well above process-launch jitter. The suite passes
 repeated runs under `-count` and `-race`.
 
+*Latency and opportunity* bounds are another matter: how soon a node notices its terminal or takes the next task, how
+many continuations the first node grants before its bounded answer hold ends rather than refusing them not-ready or
+stale, how many hand-overs a run makes. They hold only where the machine answers promptly, so a test asserts them
+through `harness.TimingBounds`, which enforces them against a plain dispat and only logs the measured values against a
+coverage- or race-instrumented one, the two CI passes that run six shards at once on four vCPUs. That every task ran
+once, that the ledger and the slot journal agree, and that a refused continuation's task is still claimed are asserted
+unconditionally.
+
 ## Coverage matrix
 
 ### Goal 1: plan logic (`plan_test.go`, `admission_test.go`, `admission_removed_provider_test.go`, `final_history_boundaries_test.go`, `final_planning_logs_test.go`, `history_unrelated_roots_test.go`, `unicode_identity_test.go`)

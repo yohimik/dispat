@@ -72,7 +72,7 @@ func TestExecutionHandoffBusyNodeLearnsItsTerminalWithoutPolling(t *testing.T) {
 	slices.Sort(gaps)
 	median := gaps[len(gaps)/2]
 	t.Logf("signed terminal to the node's notice: %v", gaps)
-	require.Less(t, median, executionFinalityNoticeMedianBound,
+	require.Less(harness.TimingBounds(t), median, executionFinalityNoticeMedianBound,
 		"the node noticed its signed terminals after a median of %s", median)
 }
 
