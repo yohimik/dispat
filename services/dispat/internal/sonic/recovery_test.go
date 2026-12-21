@@ -3,15 +3,19 @@
 package sonic
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"math/big"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -192,6 +196,34 @@ func TestDiscoveryRejectsInvalidEventsAndUnreadableCheckpoints(t *testing.T) {
 	require.ErrorContains(t, err, "address")
 }
 
+// settledHashes lists the transaction hashes of the signer's settled records.
+func settledHashes(t *testing.T, c *Client) []string {
+	t.Helper()
+	records, err := c.collectSettled(pendingFile(t, c))
+	require.NoError(t, err)
+	hashes := make([]string, 0, len(records))
+	for _, record := range records {
+		hashes = append(hashes, strings.TrimPrefix(filepath.Base(record.path), filepath.Base(pendingFile(t, c))+settledRecordMarker))
+	}
+	return hashes
+}
+
+// logTo sends the client's log to a buffer the test reads.
+func logTo(c *Client) *bytes.Buffer {
+	var log bytes.Buffer
+	c.cfg.Log = zerolog.New(&log)
+	return &log
+}
+
+// leaveUnread signs an operation whose response is lost, so its mined transaction stays journaled as pending.
+func leaveUnread(t *testing.T, node *sonicNode, operation func() (string, error)) string {
+	t.Helper()
+	node.ambiguous.Store(true)
+	hash, err := operation()
+	require.ErrorContains(t, err, "unresolved")
+	return hash
+}
+
 // TestAMinedEarlierTransactionIsSetAsideForItsRetry: a process killed after
 // it broadcast one operation's transaction leaves it journaled, and that
 // operation may never be retried: a juror restarted after its commit goes on
@@ -210,30 +242,144 @@ func TestAMinedEarlierTransactionIsSetAsideForItsRetry(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			c, node := setupClient(t)
 			path := pendingFile(t, c)
-			node.ambiguous.Store(true)
-			committed, err := c.Cancel(t.Context(), jobHash)
-			require.ErrorContains(t, err, "unresolved")
+			cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
 			require.FileExists(t, path)
 			node.missingReceipt.Store(!tc.isMined)
-			revealed, err := c.Expire(t.Context(), jobHash)
+			expired, err := c.Expire(t.Context(), jobHash)
 			if !tc.isMined {
 				require.ErrorContains(t, err, pendingTransactionError)
-				require.Equal(t, committed, revealed)
+				require.Equal(t, cancelled, expired)
 				require.FileExists(t, path)
 				require.Equal(t, int32(1), node.submissions.Load(), "no transaction of another nonce")
 				return
 			}
 			require.NoError(t, err)
-			require.NotEqual(t, committed, revealed)
+			require.NotEqual(t, cancelled, expired)
 			require.NoFileExists(t, path)
 			require.Equal(t, int32(2), node.submissions.Load())
+			log := logTo(c)
 			again, err := c.Cancel(t.Context(), jobHash)
 			require.NoError(t, err)
-			require.Equal(t, committed, again, "the earlier operation's retry answers with its mined transaction")
+			require.Equal(t, cancelled, again, "the earlier operation's retry answers with its mined transaction")
 			require.Equal(t, int32(2), node.submissions.Load(), "and sends nothing again")
-			records, err := settledRecords(path)
-			require.NoError(t, err)
-			require.Empty(t, records)
+			require.Contains(t, log.String(), settledAnswerMessage)
+			require.Empty(t, settledHashes(t, c))
 		})
 	}
+}
+
+// TestASettledRecordAnswersOnlyWithinItsRetention: an identical operation
+// within the retention is answered by the earlier transaction, and logged so;
+// past it, the record is gone and the operation is sent.
+func TestASettledRecordAnswersOnlyWithinItsRetention(t *testing.T) {
+	c, node := setupClient(t)
+	cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
+	_, err := c.Expire(t.Context(), jobHash)
+	require.NoError(t, err)
+	require.Equal(t, []string{cancelled}, settledHashes(t, c))
+	record := pendingFile(t, c) + settledRecordMarker + cancelled
+	old := time.Now().Add(-(settledRecordRetentionHours + 1) * time.Hour)
+	require.NoError(t, os.Chtimes(record, old, old))
+	log := logTo(c)
+	again, err := c.Cancel(t.Context(), jobHash)
+	require.NoError(t, err)
+	require.NotEqual(t, cancelled, again, "past the retention the identical operation is a new one")
+	require.Equal(t, int32(3), node.submissions.Load())
+	require.NoFileExists(t, record)
+	require.Contains(t, log.String(), settledRecordExpiredMessage)
+}
+
+// TestFullSettledRecordsDropTheOldest: at the cap the oldest record is
+// dropped with a warning and the next incident still proceeds.
+func TestFullSettledRecordsDropTheOldest(t *testing.T) {
+	c, node := setupClient(t)
+	var hashes []string
+	for i := range maximumSettledRecordCount {
+		job := common.BigToHash(big.NewInt(int64(i + 1)))
+		hashes = append(hashes, leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), job) }))
+		_, err := c.Expire(t.Context(), job)
+		require.NoError(t, err)
+		modified := time.Now().Add(time.Duration(i-maximumSettledRecordCount) * time.Minute)
+		require.NoError(t, os.Chtimes(pendingFile(t, c)+settledRecordMarker+hashes[i], modified, modified))
+	}
+	require.Len(t, settledHashes(t, c), maximumSettledRecordCount)
+	log := logTo(c)
+	leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
+	_, err := c.Expire(t.Context(), jobHash)
+	require.NoError(t, err, "a full set of records does not block the signer")
+	remaining := settledHashes(t, c)
+	require.Len(t, remaining, maximumSettledRecordCount)
+	require.NotContains(t, remaining, hashes[0], "the oldest is dropped")
+	require.Contains(t, log.String(), settledRecordEvictedMessage)
+	require.Contains(t, log.String(), hashes[0])
+}
+
+// TestARevertedEarlierTransactionIsNotKept: a reverted transaction protects
+// nothing, so it is dropped with a warning, the next operation proceeds, and
+// a retry of the reverted operation is sent anew.
+func TestARevertedEarlierTransactionIsNotKept(t *testing.T) {
+	c, node := setupClient(t)
+	cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
+	node.failed.Store(true)
+	log := logTo(c)
+	_, err := c.Expire(t.Context(), jobHash)
+	require.ErrorContains(t, err, "reverted", "the fake reverts every transaction while failing")
+	require.Contains(t, log.String(), earlierTransactionRevertedMessage)
+	require.Contains(t, log.String(), cancelled)
+	require.Empty(t, settledHashes(t, c))
+	require.NoFileExists(t, pendingFile(t, c))
+	node.failed.Store(false)
+	again, err := c.Cancel(t.Context(), jobHash)
+	require.NoError(t, err)
+	require.NotEqual(t, cancelled, again)
+	require.Equal(t, int32(3), node.submissions.Load())
+}
+
+// TestTheMatchingSettledRecordAnswers: of two settled records, the one of
+// the retried operation answers it and the other stays.
+func TestTheMatchingSettledRecordAnswers(t *testing.T) {
+	c, node := setupClient(t)
+	other := common.HexToHash("0x9876")
+	cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
+	_, err := c.Cancel(t.Context(), other)
+	require.NoError(t, err)
+	expired := leaveUnread(t, node, func() (string, error) { return c.Expire(t.Context(), jobHash) })
+	_, err = c.Expire(t.Context(), other)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{cancelled, expired}, settledHashes(t, c))
+	again, err := c.Expire(t.Context(), jobHash)
+	require.NoError(t, err)
+	require.Equal(t, expired, again)
+	require.Equal(t, []string{cancelled}, settledHashes(t, c))
+	require.Equal(t, int32(4), node.submissions.Load())
+}
+
+// TestASettledRecordWithoutItsReceiptStaysSettled: where the node no longer
+// answers the receipt, the retry is unresolved, the record stays settled and
+// nothing is sent or made pending again.
+func TestASettledRecordWithoutItsReceiptStaysSettled(t *testing.T) {
+	c, node := setupClient(t)
+	cancelled := leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
+	_, err := c.Expire(t.Context(), jobHash)
+	require.NoError(t, err)
+	node.missingReceipt.Store(true)
+	again, err := c.Cancel(t.Context(), jobHash)
+	require.ErrorContains(t, err, "unresolved")
+	require.Equal(t, cancelled, again)
+	require.Equal(t, []string{cancelled}, settledHashes(t, c))
+	require.NoFileExists(t, pendingFile(t, c))
+	require.Equal(t, int32(2), node.submissions.Load())
+}
+
+// TestAnUnreadableReceiptKeepsTheEarlierTransactionPending: an RPC error on
+// the receipt read refuses the next operation as before and moves nothing.
+func TestAnUnreadableReceiptKeepsTheEarlierTransactionPending(t *testing.T) {
+	c, node := setupClient(t)
+	leaveUnread(t, node, func() (string, error) { return c.Cancel(t.Context(), jobHash) })
+	node.reject.Store("eth_getTransactionReceipt")
+	_, err := c.Expire(t.Context(), jobHash)
+	require.ErrorContains(t, err, pendingTransactionError)
+	require.FileExists(t, pendingFile(t, c))
+	require.Empty(t, settledHashes(t, c))
+	require.Equal(t, int32(1), node.submissions.Load())
 }
