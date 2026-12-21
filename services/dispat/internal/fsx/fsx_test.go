@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -124,4 +125,17 @@ func assertOnly(t *testing.T, dir, name string) {
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, name, entries[0].Name())
+}
+
+// TestSetModificationTimeKeepsTheGivenTime: the copy of a file takes the
+// original's modification time to the nanosecond the filesystem keeps.
+func TestSetModificationTimeKeepsTheGivenTime(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "index")
+	require.NoError(t, os.WriteFile(path, []byte("index"), 0o600))
+	modified := time.Unix(1_000_000_000, 123_456_789)
+	require.NoError(t, SetModificationTime(path, modified))
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().Equal(modified), "%s", info.ModTime())
+	require.ErrorIs(t, SetModificationTime(filepath.Join(t.TempDir(), "missing"), modified), os.ErrNotExist)
 }

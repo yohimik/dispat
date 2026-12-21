@@ -34,6 +34,7 @@ import (
 
 	"github.com/rs/zerolog"
 
+	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
@@ -735,7 +736,7 @@ func copyIndexOnce(real, path string, between func()) (bool, error) {
 	if !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
 		return true, nil
 	}
-	if err := os.Chtimes(path, before.ModTime(), before.ModTime()); err != nil {
+	if err := fsx.SetModificationTime(path, before.ModTime()); err != nil {
 		return false, fmt.Errorf("execution: keeping the time of the index %s on its copy: %w", real, err)
 	}
 	return false, nil

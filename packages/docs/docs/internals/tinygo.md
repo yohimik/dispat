@@ -284,6 +284,8 @@ The following limitations remain even when the matrix and integration suite pass
   calling it fails at link time. dispat's only signal call is `signal.NotifyContext`, so nothing in dispat reaches it.
 - **`os.Chtimes` is unimplemented.** The TinyGo build uses the supported timestamp syscall when self-update
   promotes or retains a rollback copy. Its retention period starts at that update, even when the file itself is old.
+  A distributed run's capture keeps the index's time on its copy of the index through the same syscall, so Git
+  re-hashes a racily clean file there as it does in the checkout.
 - **A script's bounded pipe wait does not fire.** A script may leave a child holding the pipes its output is read
   through. The gc build stops waiting for those pipes after five seconds and reports the script by its own exit. The
   scheduler here is single-threaded, so the blocking read of the inherited pipe stalls every goroutine, the timer
