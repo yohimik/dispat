@@ -286,6 +286,9 @@ The following limitations remain even when the matrix and integration suite pass
   promotes or retains a rollback copy. Its retention period starts at that update, even when the file itself is old.
   A distributed run's capture keeps the index's time on its copy of the index through the same syscall, so Git
   re-hashes a racily clean file there as it does in the checkout.
+- **Sockets are opened without close-on-exec.** A task command that outlived a killed first node kept its return
+  listener, so the restarted node could not bind the port. The TinyGo build marks its sockets close-on-exec after it
+  listens, accepts or dials the return channel, which is what the standard library does for every socket.
 - **A script's bounded pipe wait does not fire.** A script may leave a child holding the pipes its output is read
   through. The gc build stops waiting for those pipes after five seconds and reports the script by its own exit. The
   scheduler here is single-threaded, so the blocking read of the inherited pipe stalls every goroutine, the timer

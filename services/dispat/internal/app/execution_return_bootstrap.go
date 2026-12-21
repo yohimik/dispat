@@ -150,6 +150,7 @@ func openRetainedRunReturnChannel(options retainedRunReturnChannelOptions) (*run
 	if err != nil {
 		return nil, fmt.Errorf(retainedReturnListenerBindErrorFormat, err)
 	}
+	channel.server.logInheritance(options.log)
 	if err := bindTaskReturnHandler(taskReturnHandlerBinding{binding: binding, signer: signer,
 		limits: limits, resultTransferTimeout: options.resultTransferTimeout,
 		broker: broker, channel: channel, log: options.log}); err != nil {
@@ -213,6 +214,7 @@ func (a *App) openRunReturnChannel(endpoint, listen string) (*runReturnChannel, 
 		return nil, execution.NewDiagnostic(execution.CodeConfiguration, execution.CategoryConfiguration,
 			returnListenerBindErrorFormat, err)
 	}
+	server.logInheritance(a.log)
 	return &runReturnChannel{endpoint: endpoint, certPin: identity.CertPin, gate: gate, server: server}, nil
 }
 

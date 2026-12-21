@@ -14,6 +14,7 @@ const (
 	runReturnCertificateExtraDays             = 0
 	runReturnCertificateValidConstraintsState = true
 	runReturnNetworkName                      = "tcp"
+	runReturnInheritedListenerMessage         = "the return listener could not be kept out of the task commands"
 	runReturnReadHeaderTimeoutSeconds         = 10
 	runReturnMaximumHeaderBytes               = 64 << 10
 	runReturnCompletionBufferCount            = 1

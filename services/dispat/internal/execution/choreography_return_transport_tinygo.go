@@ -14,6 +14,8 @@ import (
 	"net"
 	"net/http"
 	"sync"
+
+	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
 const returnTinyGoOriginMismatchError = "execution: pinned return transport refuses a different endpoint"
@@ -59,6 +61,8 @@ func (t *pinnedReturnTransport) RoundTrip(req *http.Request) (*http.Response, er
 		}
 		return nil, err
 	}
+	// The connection stays out of task commands started meanwhile, as a standard build's does.
+	_ = fsx.MarkSocketsCloseOnExec()
 	var closeOnce sync.Once
 	done := make(chan struct{})
 	closeConn := func() {

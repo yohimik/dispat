@@ -7,11 +7,16 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net"
+	"os"
 	"os/exec"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
 const (
@@ -21,6 +26,12 @@ const (
 	tinyGoLinuxProbeAcceptTimeoutError = "accept closed-socket probe timed out"
 	tinyGoLinuxProbeLingerError        = "set closed-socket probe linger: %v"
 	tinyGoLinuxProbeCloseError         = "close closed-socket probe peer: %v"
+	tinyGoLinuxInheritedHelperEnv      = "DISPAT_TINYGO_INHERITED_LISTENER_HELPER"
+	tinyGoLinuxInheritedHelperRun      = "-test.run=^TestTinyGoLinuxListenerStaysOutOfAChild$"
+	tinyGoLinuxInheritedHelperError    = "the inherited-listener helper printed no address: %v %q"
+	tinyGoLinuxInheritedRebindError    = "a child kept its exited parent's listener port %s: %v"
+	// tinyGoLinuxInheritedChildSeconds outlives the rebind below.
+	tinyGoLinuxInheritedChildSeconds = "5"
 )
 
 func TestTinyGoLinuxClosedSocketReturnsBrokenPipe(t *testing.T) {
@@ -105,4 +116,46 @@ func TestTinyGoLinuxChildRetainsDefaultBrokenPipeDisposition(t *testing.T) {
 	if !ok || !status.Signaled() || status.Signal() != syscall.SIGPIPE {
 		t.Fatalf("child inherited altered SIGPIPE behavior: status=%v output=%q", exitErr.ProcessState.Sys(), output)
 	}
+}
+
+// TestTinyGoLinuxListenerStaysOutOfAChild: TinyGo opens sockets without
+// close-on-exec, so a task command that outlived a killed first node held its
+// listener, and the restarted node could not bind the port. A helper copy of
+// this test binary listens, marks its sockets, starts a child that outlives
+// it and exits without closing anything; the port must be free at once.
+func TestTinyGoLinuxListenerStaysOutOfAChild(t *testing.T) {
+	if os.Getenv(tinyGoLinuxInheritedHelperEnv) != "" {
+		serveTinyGoLinuxInheritedListener()
+		return
+	}
+	helper := exec.Command(os.Args[0], tinyGoLinuxInheritedHelperRun)
+	helper.Env = append(os.Environ(), tinyGoLinuxInheritedHelperEnv+"=1")
+	output, err := helper.Output()
+	address := strings.TrimSpace(string(output))
+	if err != nil || address == "" {
+		t.Fatalf(tinyGoLinuxInheritedHelperError, err, output)
+	}
+	again, err := net.Listen("tcp", address)
+	if err != nil {
+		t.Fatalf(tinyGoLinuxInheritedRebindError, address, err)
+	}
+	_ = again.Close()
+}
+
+// serveTinyGoLinuxInheritedListener is the helper: it prints its listener's
+// address and exits, leaving its child running for a few seconds.
+func serveTinyGoLinuxInheritedListener() {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		os.Exit(1)
+	}
+	if fsx.MarkSocketsCloseOnExec() != nil {
+		os.Exit(1)
+	}
+	child := exec.Command("sleep", tinyGoLinuxInheritedChildSeconds)
+	if child.Start() != nil {
+		os.Exit(1)
+	}
+	fmt.Println(listener.Addr().String())
+	os.Exit(0)
 }

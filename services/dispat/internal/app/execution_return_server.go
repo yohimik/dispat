@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 type runReturnServer struct {
@@ -19,6 +21,17 @@ type runReturnServer struct {
 	// stopping is closed when the server begins to close, so a held event
 	// request answers instead of holding the shutdown.
 	stopping chan struct{}
+	// inheritanceErr is why a TinyGo build could not keep the listener out
+	// of its children; the server runs either way.
+	inheritanceErr error
+}
+
+// logInheritance reports, at debug level, a listener a TinyGo build could
+// not keep out of the task commands it starts.
+func (s *runReturnServer) logInheritance(log zerolog.Logger) {
+	if s.inheritanceErr != nil {
+		log.Debug().Err(s.inheritanceErr).Msg(runReturnInheritedListenerMessage)
+	}
 }
 
 // startRunReturnServer binds before preflight, so the signed endpoint sent to
@@ -27,10 +40,11 @@ type runReturnServer struct {
 // still owe a peer signed Cancel/Result/Ack settlement through this listener.
 // The caller closes it after the coordinator has settled or retained refs.
 func startRunReturnServer(listen string, cert tls.Certificate, handler http.Handler) (*runReturnServer, error) {
-	listener, err := net.Listen(runReturnNetworkName, listen)
+	bound, err := net.Listen(runReturnNetworkName, listen)
 	if err != nil {
 		return nil, err
 	}
+	listener, inheritanceErr := markReturnListener(bound)
 	server := &http.Server{
 		ReadHeaderTimeout: runReturnReadHeaderTimeoutSeconds * time.Second,
 		MaxHeaderBytes:    runReturnMaximumHeaderBytes,
@@ -38,7 +52,7 @@ func startRunReturnServer(listen string, cert tls.Certificate, handler http.Hand
 	server.Handler, server.ConnContext = runReturnTLSProofAdapter(handler)
 	server.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
 	state := &runReturnServer{server: server, done: make(chan error, runReturnCompletionBufferCount),
-		address: listener.Addr().String(), stopping: make(chan struct{})}
+		address: listener.Addr().String(), stopping: make(chan struct{}), inheritanceErr: inheritanceErr}
 	go func() { state.done <- server.Serve(tls.NewListener(listener, server.TLSConfig)) }()
 	return state, nil
 }
