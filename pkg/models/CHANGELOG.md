@@ -1,5 +1,227 @@
 # Changelog
 
+## pkg/models/v1.11.0-rc.10 (2026-12-21)
+
+### Features
+
+- select a named Sonic network from the config or with --network ([07d7399](https://github.com/yohimik/dispat/commit/07d7399bb987cb7b095808e623687489a6d029af)) (by yohimik, Claude Opus 5.5)
+  A sonic block, at execution.decentralized.sonic and at miner.sonic, may
+  now name several networks under networks and pick the default with
+  network; the flat form keeps its meaning. --network on miner,
+  marketplace, release and run selects another entry for one invocation,
+  for example to test on a testnet with nothing on mainnet touched.
+
+  The loader validates every entry as a flat block, refuses a block that
+  writes both forms, a name outside [a-z0-9-], a default that names no
+  entry, two names for one chainId and marketplace, and miner.signerEnv
+  beside networks (a key would sign on every network). It then replaces
+  the block with the selected entry, so everything downstream reads one
+  flat block and the name enters nothing that is signed or hashed: a named
+  block resolving to the values of a flat one loads byte for byte alike.
+
+  --network beside a flat or absent block is refused with "no named
+  networks are configured", an unknown name lists the configured ones,
+  and a foreign command refuses the flag as before. Each command logs the
+  network once at info and warns when the flag overrides the configured
+  one; the RPC endpoint and the signer stay out of the log. The private
+  planner of a distributed run reloads its configuration with the same
+  selection; peers plan without it.
+
+- let bonded miners mirror a job's source for its jury ([194a179](https://github.com/yohimik/dispat/commit/194a179f030b0441d5ac33b96a4147435199e582)) (by yohimik, Claude Opus 5.5)
+  The R5 economics review (e5, N4) found that a client which challenges an
+  honest result and then withholds its repository makes every honest
+  appeal seat vote NO_INPUTS: the appeal hangs and the false first-round
+  conviction stands. Jurors fetched the source only from the project.
+
+  DispatMarketplace lets a miner of a challengeable, silenced or disputed
+  job announce inputs. miner.sourceMirror names an HTTPS Git repository:
+  after committing to a bonded job the miner pushes the source commit it
+  ran, with its history, to refs/dispat/sources/<job>, and when the job is
+  disputed, and again when it appeals a conviction, its duty announces the
+  mirror beside the offer. A juror tries the project first, then every
+  announced HTTPS mirror, newest first and at most eight, each fetch
+  bounded by the Git deadline and the juror's storage limit, and accepts a
+  mirror only when the ref holds exactly the commit the offer (hashed into
+  the job's recipe) names. A miner that cannot push warns and still serves
+  the job.
+
+- cap a bonded miner's reward, stake multiple and exposure per client ([f98c9ae](https://github.com/yohimik/dispat/commit/f98c9ae6536181795dcd2b064a4cd4d79b73dfb2)) (by yohimik, Claude Opus 5.5)
+  The economics review (e4 M3, m6) found that the pool check scales with one
+  job's reward: one operator's 3,520 S in 11 aged wallets passes it for
+  every 100 S job and can be the whole jury of several jobs of one client at
+  once. A miner had no setting to bound what one job or one client could
+  cost it.
+
+  miner.economics gains maximumBondedReward and maximumStakeMultiple, and
+  clientExposureMultiple (default 32): a miner refuses a bonded job whose
+  client would hold more rewards against it within 40 days, the job
+  included, than the juror pool's dependable bond (whole seat locks at this
+  job's seat lock, as the pool check measures it) divided by the multiple.
+  The refusal names both numbers. Committed jobs are journaled per signer
+  with their commit block, so the bound survives a restart and ages on the
+  chain's clock; entries older than 40 days whose job is no longer held are
+  pruned, and jobs admitted but not committed count in memory until their
+  pickup ends, so parallel slots cannot pass the bound together.
+
+  The busy-juror end-to-end test now bonds a pool that holds both of its
+  runs' jobs at 32 times; every other bonded end-to-end test passes on the
+  defaults.
+
+- withdraw a project's bonds and reserve its appeal at posting ([9510d6e](https://github.com/yohimik/dispat/commit/9510d6ee917556a04ab0fc9978af8aba3adbf4a9)) (by yohimik, Claude Opus 5.5)
+  A project's returned challenge bonds and bounties land in the stake
+  vault, and only a miner command could withdraw them: `dispat
+  marketplace stake withdraw|status` now does it with the project
+  signer.
+
+  A hand challenge (`case challenge <jobId> [digest]`) is journaled like
+  a run's, so `dispat marketplace duty` appeals a ruling that upholds the
+  paid digest against it.
+
+  Fixes:
+  - a bonded job is posted only when the run budget and the wallet hold
+    its reward plus 16 juror fees (a challenge and an appeal bond), and
+    the run's budget check counts the same 16 fees per job; it counted 5,
+    so a run could post a job it then could not challenge and appeal
+  - `marketplace estimate` reports the bonded trust mode with openMarket
+  - BondedConfig comments now state the 1h window, the default sampling
+    rate and the 1.2/(1+k) floor the code enforces, and that
+    allowShallowPool lowers only the 64-ticket floor
+
+- run bonded jobs end to end in the first node and the miner ([17c6ed1](https://github.com/yohimik/dispat/commit/17c6ed133304dfaf47e46a3fd0989d58f54c93fc)) (by yohimik, Claude Opus 5.5)
+  - The first node samples a bonded payout at q once it is challengeable,
+    re-executes it in the pinned runtime and challenges a different
+    digest after announcing the offer; it then finalizes the job and only
+    then reads the deliveries. A disagreement goes to the jury.
+  - A miner double-runs a bonded task under another time zone, locale,
+    path and CPU share and reports a failure instead of committing when
+    the digests differ. It holds its sealed result in the journal and
+    delivers it only once its digest is paid.
+  - A duty loop finalizes, expires, escalates and resolves journaled
+    bonded jobs, announces their offer to a jury, and for a juror claims
+    winning tickets, re-executes, commits and reveals, voting NO_INPUTS
+    when no offer verifies.
+  - Bonded offers fix SOURCE_DATE_EPOCH to the source commit time, carry
+    a 15 minute disclosure window and a 1 hour challenge window, refuse a
+    sample at or below 1.2/(1+k) and need 2 S. Client and miner refuse a
+    juror pool under 64 seat-equivalents or with a wallet above a tenth,
+    unless allowShallowPool takes the risk. CheckBondedMode is the one
+    switch that refuses the open market.
+
+- open the paid market to unpinned miners as bonded jobs ([7bf5eec](https://github.com/yohimik/dispat/commit/7bf5eec605d9ebe021a209a830e3773ab522d9b9)) (by yohimik, Claude Opus 5.5)
+  openMarket now turns paid public work into bonded jobs instead of being
+  refused: miners lock stakeMultiple times their share, each payout waits
+  for a challenge window and a staked jury rules on disputes. The new
+  bonded settings take stakeMultiple (3 to 19, default 9), challengeWindow
+  (1h to 72h, default 6h) and challengeProbability, which defaults to
+  max(0.2, 2/(1+k)) and is refused at or below 1/(1+k), where cheating
+  pays. openMarket needs public visibility, since jurors re-execute the
+  job, and a quorum of 2 or 3 with maximumMiners equal to it. A miner
+  refuses a bonded job before claiming it when its free stake cannot cover
+  the lock of the best rank. Miners opt into jury duty with juror.
+
+- let a repository's publication commands overlap in a distributed release ([26718e5](https://github.com/yohimik/dispat/commit/26718e5eb11d3131aefd324cd24201d0c002bb7f)) (by yohimik, Claude Opus 5.5)
+  A distributed single-history release chained every publish task of the
+  repository into the signed graph, so one package's hooks, command and
+  records all ran before the next package's started. execution.
+  overlapPublications (default false) replaces that chain with a
+  reader-writer lane per repository: the installation of admitted outputs, the
+  beforePublish hook, the space login, the records and postPublish take the
+  lane exclusively; the lock and relevance revalidation and the publication
+  command take it shared, entered directly when nothing before the check
+  writes the checkout and by an atomic downgrade otherwise, so no writer comes
+  between a check and its command. Waiting writers are preferred, so a record
+  never waits for commands that started after it asked. After a command that
+  overlapped others, the package is revalidated with the lane exclusive
+  again, outside its own folder and the overlapping packages' folders; a
+  change is E234 (io-integrity) on a recorded publication and the run fails.
+
+  With the setting off the compiled graph and its digest are byte for byte
+  what they were (golden test taken before the change). With it on, the
+  first node, the executor and every peer compile the same graph: the
+  setting travels in the release's pinned invocation, which a binary that
+  does not know it refuses to decode before any effect. Fleets keep their
+  whole-task serialization, and a run without choreographers has no lane.
+  Overlap needs execution.concurrency >= 2 on the orchestrator; concurrent
+  commands are bounded by the publish budget and that capacity.
+
+  Tests: lane semantics (exclusion, downgrade, writer preference, cancelled
+  waits, -race), the executor with a probing runner (hooks and records never
+  beside a command, budget 2 of 3, one fresh check per publication, lock
+  loss, E234 critical) and six integration scenarios, each run 5 times, 5/5.
+
+- exchange signed Git assignments and verify Sonic miner results ([e7fff71](https://github.com/yohimik/dispat/commit/e7fff71e40a26960665cf6c1b43819abeb0197d8)) (by yohimik, OpenAI GPT-6)
+
+- describe runtime, mining and Sonic execution policies ([44339cb](https://github.com/yohimik/dispat/commit/44339cb3ac8c95c11185d73b0c84eab880a986ae)) (by yohimik, OpenAI GPT-6)
+
+### Fixes
+
+- name the mining repository for outputs the artifacts repository ([dfc2a1f](https://github.com/yohimik/dispat/commit/dfc2a1fc93fb074859a8a978c86cb77c809f6dbf)) (by yohimik, Claude Opus 5.5)
+  The marketplace keys resultRepository and resultVisibility become
+  artifactsRepository and artifactsVisibility at all three paths:
+  execution.decentralized, its repositories.<name> entries and the miner's
+  repositories.include entries. The Go fields, error and log texts, test
+  names and test-plan rows follow. The keys were never released, so there
+  is no alias; a configuration that still uses an old key fails with an
+  unknown-key error that names the new key.
+
+  mining.Work is hashed as JSON into the job recipe and announced as the
+  offer location, so its field name is part of those bytes: the recipe
+  and the job id of identical work change, and a client and a miner or
+  juror must run the same build. The miner's journaled delivery field
+  becomes ArtifactsRepository.
+
+- re-execute a juror's cases beside its duty loop ([9c1dfdb](https://github.com/yohimik/dispat/commit/9c1dfdb81f71675a08cffa1fd8fb127188370410)) (by yohimik, Claude Opus 5.5)
+  The juror's duty loop re-executed a case synchronously, for up to the
+  job's timeout of as much as a day. Meanwhile the node recorded no seed,
+  claimed no seat, revealed no vote and sent no appeal, so one slow case
+  could cost its other seats their absence penalties.
+
+  Re-executions now run beside the loop, at most miner.juryReexecutions at
+  a time (1 by default). The loop commits a finished run's digest on its
+  next pass, starts a failed run again while time remains, and at the
+  commit margin votes NO_INPUTS as before. It claims no seat whose run,
+  queued after the runs already waiting, could not finish before the
+  commit deadline, and says so at info. Stopping the loop cancels the runs
+  and waits for them; the journaled cases make a restart run them again.
+  Unit tests cover the bound, the deadline, the restart of a failed run,
+  the claim refusal, a second case served while a run is slow, and that
+  no goroutine outlives the stop.
+
+- pay only pinned miners until the open market has bonds ([8d04ff9](https://github.com/yohimik/dispat/commit/8d04ff924a4a9bbede86dfd34aeb97cdaf92025a)) (by yohimik, Claude Opus 5.5)
+  A disclosed quorum is paid for whatever digest it reveals and a dispute
+  returns no money, so two colluding wallets take 65% of the gross for
+  garbage in two of three, and a sole miner pays itself in one of one.
+  Until a bonded mode exists the safe default is the only mode: paid work
+  runs only on miners pinned in minerKeys with private visibility.
+
+  Configuration loading refuses a public project with a positive
+  rewards.perTask, and the new openMarket setting with a message that the
+  open market needs the bonded marketplace mode, so no configuration can
+  switch an unbonded open market on. The first node refuses a paid task on
+  a public pool, and marketplace estimate prints the trust mode. mining.md,
+  the agent guide and the contract README state the limits of the
+  unbonded mechanism plainly.
+
+- read quantity units strictly and treat 0s like 0 ([c3cc5a7](https://github.com/yohimik/dispat/commit/c3cc5a7e7e42420c814905d2fa730709efa71490)) (by yohimik, Claude Opus 5.5)
+  Durations went through Go's own grammar, so a stated limit could carry a
+  sign, a fraction or a sub-second unit: 0.5m, +10m and 2000ms loaded.
+  CPU and byte quantities went through strconv, which also took +200% and
+  +4GiB. A duration now holds whole hours, minutes and seconds only and a
+  quantity an unsigned whole number. An execution timeout of 0s keeps the
+  default as 0 already did instead of being refused.
+
+  Neither parser sets a ceiling of its own. Each setting bounds its value
+  where it is read, and Docker refuses more CPUs than the machine has. The
+  execution and mining guides state the grammar. A quoted legacy number
+  such as "600" was already read as seconds; a test now covers it.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+- OpenAI GPT-6
+
+
 ## pkg/models/v1.11.0-rc.9 (2026-12-15)
 
 ### Fixes
