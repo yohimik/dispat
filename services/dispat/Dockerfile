@@ -287,7 +287,10 @@ COPY tools /src/tools
 COPY packages/cli/dispat.yaml /src/packages/cli/dispat.yaml
 COPY packages/docs/dispat.yaml /src/packages/docs/dispat.yaml
 COPY packages/docs/demo/fixtures /src/packages/docs/demo/fixtures
-COPY go.work /src/go.work
+# go.work.sum beside go.work: without ./tools the workspace's sums are the
+# modules' go.sum files and this one, and a sum missing from all of them sends
+# Go to the checksum database, which this stage cannot reach.
+COPY go.work go.work.sum /src/
 COPY --from=tiny-fixtures /fixtures /fixtures
 RUN cd /src/tools && GOWORK=off go build -o /usr/local/bin/testreport ./testreport \
  && cd /src && go work edit -dropuse=./tools go.work \
@@ -433,7 +436,9 @@ COPY pkg/models/go.mod pkg/models/go.sum pkg/models/
 COPY pkg/scanner/go.mod pkg/scanner/go.sum pkg/scanner/
 COPY pkg/writer/go.mod pkg/writer/go.sum pkg/writer/
 COPY services/dispat/go.mod services/dispat/go.sum services/dispat/
-COPY go.work /src/go.work
+# go.work.sum too, as in tiny-test: the workspace without ./tools needs sums
+# only that file and tools/go.sum hold.
+COPY go.work go.work.sum /src/
 RUN go work edit -dropuse=./tests/integration -dropuse=./tools /src/go.work
 RUN go mod download
 

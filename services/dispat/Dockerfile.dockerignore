@@ -8,6 +8,7 @@
 # children are filtered.
 *
 !go.work
+!go.work.sum
 !pkg
 !services
 services/*
