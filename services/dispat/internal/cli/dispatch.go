@@ -1154,11 +1154,6 @@ func (r *runner) runConfigured() int {
 	return r.dispatch(ctx, command)
 }
 
-// authorCommitWithoutConfig is `dispat commit` standing in for `git commit`
-// in a repository with no dispat configuration: the commit is authored under
-// the default log settings and whatever --log-level and --log-format say.
-// isOfflineEstimate reports a `dispat marketplace estimate`, which quotes a
-// reward split from its arguments alone and so needs no project.
 // sonicNetworkRequest is this invocation's --network.
 func (r *runner) sonicNetworkRequest() sonicNetworkRequest {
 	return sonicNetworkRequest{name: *r.o.sonicNetwork, isRequested: r.fs.Changed(config.NetworkFlag)}
@@ -1173,6 +1168,8 @@ func (r *runner) checkRunSonicNetwork(cfg *config.File) error {
 	return checkSonicNetwork(cfg, r.inv.cmd, r.sonicNetworkRequest())
 }
 
+// isOfflineEstimate reports a `dispat marketplace estimate`, which quotes a
+// reward split from its arguments alone and so needs no project.
 func (r *runner) isOfflineEstimate() bool {
 	return r.inv.cmd == cmdMarketplace && len(r.inv.args) > sonicActionIndex && r.inv.args[sonicActionIndex] == sonicEstimateCommand
 }
@@ -1190,6 +1187,9 @@ func (r *runner) estimateWithoutConfig() int {
 	return 0
 }
 
+// authorCommitWithoutConfig is `dispat commit` standing in for `git commit`
+// in a repository with no dispat configuration: the commit is authored under
+// the default log settings and whatever --log-level and --log-format say.
 func (r *runner) authorCommitWithoutConfig() int {
 	root, rootErr := filepath.Abs(*r.o.root)
 	if rootErr != nil {
