@@ -288,7 +288,7 @@ the same `<KEY>` scheme:
 DISPAT_PUBLISHED_PACKAGES="CORE"              # keys of published packages
 DISPAT_FAILED_PACKAGES="UI"                   # keys of failed packages
 DISPAT_SKIPPED_PACKAGES="APP"                 # keys of packages skipped because a provider failed
-DISPAT_CANCELLED_PACKAGES=""                  # keys of packages an interrupted run never ran
+DISPAT_CANCELLED_PACKAGES=""                  # keys of packages a stopped run did not finish
 DISPAT_UNPLANNED_PACKAGES="UTILS"             # keys of packages the plan did not release
                                               # (unchanged, or held by Release-As: none)
 DISPAT_RESULT_CORE_NAME="core"                # one block per planned package
@@ -302,9 +302,10 @@ DISPAT_RESULT_APP_BLOCKED_BY="ui"             # skipped packages only: the provi
 
 The five list variables are set even when empty. A shell for-loop iterates zero times instead of reading an unset
 variable. `_FAILED_STAGE` and `_BLOCKED_BY` are **unset** when there is nothing to report. Unplanned packages carry no
-`DISPAT_RESULT_*` block. Their state is the workspace listing's baseline entry. A `cancelled` status means the run was
-interrupted, like a Ctrl-C or a killed CI job, before the package ran. Nothing about it failed. The next run picks it
-up unchanged.
+`DISPAT_RESULT_*` block. Their state is the workspace listing's baseline entry. A `cancelled` status means the run
+stopped before the package finished: it was interrupted, like a Ctrl-C or a cancelled CI job, or it
+[stopped by itself](./releasing/recovery.md#recover-an-interrupted-run), for example because a task never got a slot
+of `execution.concurrency`. Nothing about the package failed. The next run picks it up unchanged.
 
 ## Size
 

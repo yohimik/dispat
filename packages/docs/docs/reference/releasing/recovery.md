@@ -48,7 +48,10 @@ on, an unreadable authoritative store refuses the run before it can start anothe
   branch, any new tags and receipt deletion are one atomic remote update. A same-checkout retry uses a local marker
   written before the tag to prove its exact receipt and target. Without that marker, the run removes the receipt when
   the local and the remote tag both name the receipt's tag target, which is what a killed run leaves for a package
-  whose publish stage runs `dispat commit --tag --push`. Any other local tag fails closed.
+  whose publish stage runs `dispat commit --tag --push`. Any other local tag fails closed. The stopped run may not
+  have written the GitHub release or the changelog entry of such a package, and no later run writes them. dispat
+  warns when it removes the receipt; check both, and
+  [repair a missing GitHub release](#repair-github-metadata-after-the-package-was-recorded) with `dispat github`.
 - **On a commit the checkout's head does not reach.** It cannot affect this plan and is left alone, with a warning.
 
 In release-commit mode, finalize atomically pushes the branch and tags while deleting their receipts. An unsupported
@@ -232,7 +235,10 @@ A run that stops by itself while its process is alive records the same way. When
 `execution.concurrency` slots longer than `execution.timeouts.task`, dispat stops the remaining work, reports those
 packages as `cancelled` and exits non-zero. Before it exits, it finishes the release commit, the tags, the push and
 the GitHub releases of every package that published, and removes their receipts. The next run releases only what
-remains. Only a run whose process is killed leaves receipts for the next run to settle.
+remains. Nobody interrupted this run, so its [run hooks](../../configuration/run-hooks.md) run as after any other:
+`postAll` and the hooks after it can see packages in `DISPAT_CANCELLED_PACKAGES`. A run whose process is killed leaves
+its receipts for the next run to settle, and so does a run whose closing push is refused or whose record of a package
+is incomplete.
 
 A fleet released from a [control repository](../../control-repository.md#source-history-mode) recovers by the same
 rule, with the records spread across the repositories that own them. Each successful package is tagged in its owner

@@ -56,7 +56,7 @@ run refused before that (a blocked plan, failed verification, a failed `run.befo
 | `package.published` | When one package's publish frame completes, carrying the release tag.                             |
 | `package.failed`    | When one package fails, naming the failed stage and the error.                                    |
 | `package.skipped`   | When one package is skipped because a dependency failed, with `code: "W194"` and `blockedBy`.     |
-| `package.cancelled` | When an interrupted run stops a package before or during its work.                                |
+| `package.cancelled` | When a run that was interrupted, or that stopped by itself, stops a package before or during its work. |
 | `script.progress`   | When a stage script raises it through [`dispat trigger progress`](../cli/trigger.md), with a 0 to 100 value and an optional message. |
 | `script.<word>`     | When a stage script raises its own event through [`dispat trigger <word>`](../cli/trigger.md): the family is open-ended, and a subscription may name any word a trigger can say. |
 
