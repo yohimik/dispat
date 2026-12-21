@@ -616,7 +616,8 @@ repeated runs under `-count` and `-race`.
 many continuations the first node grants before its bounded answer hold ends rather than refusing them not-ready or
 stale, how many hand-overs a run makes. They hold only where the machine answers promptly, so a test asserts them
 through `harness.TimingBounds`, which enforces them against a plain dispat and only logs the measured values against a
-coverage- or race-instrumented one, the two CI passes that run six shards at once on four vCPUs. That every task ran
+coverage- or race-instrumented one, the two CI passes that run six shards at once on four vCPUs, and against a
+TinyGo one, whose gate runs six shards too and whose single-threaded scheduler answers later. That every task ran
 once, that the ledger and the slot journal agree, and that a refused continuation's task is still claimed are asserted
 unconditionally.
 

@@ -7,20 +7,21 @@ import (
 )
 
 // timingBoundNotEnforcedPrefix starts the line that records a timing bound an
-// instrumented dispat did not meet.
-const timingBoundNotEnforcedPrefix = "timing bound not enforced on an instrumented dispat: "
+// instrumented or TinyGo dispat did not meet.
+const timingBoundNotEnforcedPrefix = "timing bound not enforced on an instrumented or TinyGo dispat: "
 
 // TimingBounds is what a test asserts a timing or opportunity bound through:
 // a duration, or how many continuations the first node grants before its
 // answer hold ends, which holds only where the machine answers promptly.
-// With a plain dispat it is t itself, and the bound is enforced. With a
+// With a plain gc dispat it is t itself, and the bound is enforced. With a
 // coverage- or race-instrumented one, the two passes of Dockerfile.gotest
-// that run six shards at once on a four-vCPU runner, the dispat under test
-// runs several times slower, so a bound it misses is logged with the measured
+// that run six shards at once on a four-vCPU runner, or with a TinyGo one,
+// whose single-threaded scheduler answers later and which the TinyGo gate
+// runs in six shards too, a bound it misses is logged with the measured
 // values instead of failing the test. Correctness assertions never go
 // through it.
 func TimingBounds(t testing.TB) require.TestingT {
-	if !IsInstrumented() {
+	if !IsInstrumented() && !IsTinyGo() {
 		return t
 	}
 	return timingBoundLogger{t: t}
