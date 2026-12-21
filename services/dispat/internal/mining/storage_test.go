@@ -7,8 +7,12 @@ package mining
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -113,4 +117,46 @@ func TestStoragePreflightPostflightAndStop(t *testing.T) {
 	cancel()
 	_, _, err = watchStorage(parent, dir, defaultStorageBytes)
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+// Git init probes core.symlinks with a link in .git that it removes at once. probingGitInits puts a git first
+// on PATH that holds such a link for 20 ms before it runs the real init, so a scan meets it for certain.
+func probingGitInits(t *testing.T) {
+	t.Helper()
+	real, err := exec.LookPath("git")
+	require.NoError(t, err)
+	bin := t.TempDir()
+	script := "#!/bin/sh\nln -s testing tprobe && sleep 0.02 && rm tprobe || exit 1\nexec " + real + " \"$@\"\n"
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestAGitInitProbeDoesNotEndWatchedStorage: a link that a scan meets once and that is gone at the next scan is
+// Git's own probe, not a linked path of the workload: it must not end the task the watch belongs to.
+func TestAGitInitProbeDoesNotEndWatchedStorage(t *testing.T) {
+	probingGitInits(t)
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	repo := models.MinerRepository{URL: "https://example.invalid/project.git"}
+	for range 3 {
+		dir := t.TempDir()
+		ctx, finish, err := watchStorageEvery(t.Context(), dir, defaultStorageBytes, time.Millisecond)
+		require.NoError(t, err)
+		_, err = newMailbox(ctx, dir, repo, key)
+		require.NoError(t, errors.Join(err, context.Cause(ctx), finish()))
+	}
+}
+
+func TestALastingLinkedPathStillEndsWatchedStorage(t *testing.T) {
+	dir := t.TempDir()
+	ctx, finish, err := watchStorageEvery(t.Context(), dir, defaultStorageBytes, time.Millisecond)
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink(t.TempDir(), filepath.Join(dir, "source")))
+	select {
+	case <-ctx.Done():
+		require.ErrorIs(t, context.Cause(ctx), errStoragePath)
+	case <-time.After(5 * time.Second):
+		t.Fatal("storage monitor failed to end the task")
+	}
+	require.ErrorIs(t, finish(), errStoragePath)
 }
