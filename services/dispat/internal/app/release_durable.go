@@ -40,6 +40,14 @@ import (
 // push; a single receipt is removed by the push that settles it alone.
 const receiptBatchMinimumCount = 2
 
+const (
+	receiptLocalTagUnreadableErrorFormat  = "the local tag for receipt %s could not be read: %w"
+	receiptRemoteTagUnreadableErrorFormat = "the remote tag for receipt %s could not be read: %w"
+	receiptTagUnpreparedErrorFormat       = "local tag %s has no prepared finalization matching its receipt; receipt kept"
+	receiptTagRecordedLogText             = "the release tag of an earlier run's receipt is on the remote; removing the receipt"
+	receiptTagRefPrefix                   = "refs/tags/"
+)
+
 // receiptLedger is what one run knows about receipts: the ones an earlier run
 // left that this run finishes, and the ones this run wrote. Both are removed
 // once the tag they stand in for is on the remote.
@@ -361,7 +369,8 @@ func (a *App) consumeReceipts(ctx context.Context, remote string, rels []*plan.R
 // settles each one against the plan, answering the plan the run executes.
 //
 //   - A receipt whose tag this checkout holds is left over from a run whose
-//     record finished; it is removed once the remote holds the tag as well.
+//     record finished; it is removed once the remote holds the tag at the
+//     receipt's target as well.
 //   - A receipt on this run's head whose package the plan releases at the
 //     receipt's version is pending: the run publishes nothing for it and
 //     records it as it records the rest.
@@ -586,9 +595,25 @@ func (a *App) settleReceiptsOnce(ctx context.Context, pl *plan.Plan, head, remot
 // tag here and the receipt there, and removing the receipt then would leave
 // the remote with neither, so the tag is pushed first. A tag that cannot be
 // pushed keeps its receipt, with a warning.
+//
+// A run with release commits pushes no tag here, because one at a later commit
+// is only known to be a release through its prepared finalization (§19.4). It
+// removes the receipt of a tag that is finished already: a publish stage that
+// records itself with `dispat commit --tag --push` puts its tag on the remote
+// before its receipt is written, and a run stopped before finalize leaves both.
 func (a *App) settleTaggedReceipt(ctx context.Context, remote string, r gitx.Receipt, log zerolog.Logger) error {
 	if a.cfg.Commit.IsPushEnabled() {
-		return fmt.Errorf("local tag %s has no prepared finalization matching its receipt; receipt kept", r.Tag)
+		isRecorded, err := a.isReceiptTargetTagged(ctx, remote, r)
+		if err != nil {
+			return err
+		}
+		if !isRecorded {
+			return fmt.Errorf(receiptTagUnpreparedErrorFormat, r.Tag)
+		}
+		log.Info().Str("commit", r.Commit).Str("remote", gitx.RedactURL(remote)).
+			Msg(receiptTagRecordedLogText)
+		a.removeReceipt(ctx, remote, r)
+		return nil
 	}
 	local, err := a.git.ResolveCommit(ctx, "refs/tags/"+r.Tag)
 	if err != nil {
@@ -627,6 +652,23 @@ func (a *App) settleTaggedReceipt(ctx context.Context, remote string, r gitx.Rec
 	}
 	a.removeReceipt(ctx, remote, r)
 	return nil
+}
+
+// isReceiptTargetTagged reports whether the release tag names the receipt's own
+// tag target both in this checkout and on the remote.
+func (a *App) isReceiptTargetTagged(ctx context.Context, remote string, r gitx.Receipt) (bool, error) {
+	local, err := a.git.ResolveCommit(ctx, receiptTagRefPrefix+r.Tag)
+	if err != nil {
+		return false, fmt.Errorf(receiptLocalTagUnreadableErrorFormat, r.Tag, err)
+	}
+	if local != r.Commit {
+		return false, nil
+	}
+	stored, err := a.git.RemoteTagCommit(ctx, remote, r.Tag)
+	if err != nil {
+		return false, fmt.Errorf(receiptRemoteTagUnreadableErrorFormat, r.Tag, err)
+	}
+	return stored == r.Commit, nil
 }
 
 // isReceiptPlanned reports whether the plan releases the receipt's package at

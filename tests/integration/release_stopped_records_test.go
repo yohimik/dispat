@@ -14,6 +14,7 @@ package integration
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -193,6 +194,42 @@ func TestInterruptedSlotWaitLeavesEarlierPublicationsRecorded(t *testing.T) {
 	proc.Signal(os.Interrupt)
 	s.requirePublishedAreRecorded(t, proc.Wait())
 	s.requireRestReleasesOnce(t)
+}
+
+// TestKilledReleaseSettlesSelfRecordedAndPendingReceiptsTogether: a package
+// whose publish stage runs `dispat commit --tag --push` has its tag on the
+// remote before the run writes its receipt. A run killed before finalize
+// leaves that tag beside its receipt, and a sibling with a receipt alone. The
+// next run removes the first receipt, records the sibling from the second
+// (W246), and releases what remains without a second upload.
+func TestKilledReleaseSettlesSelfRecordedAndPendingReceiptsTogether(t *testing.T) {
+	s := newStoppedRelease(t, failLater)
+	require.NoError(t, os.Remove(s.marker))
+	s.repo.WriteFile("packages/core/dispat.json", `{"flow":{"publish":["publish","record"]},"scripts":{"record":`+
+		strconv.Quote(s.repo.DispatCommand("commit", "--tag", "--push"))+`}}`)
+	s.repo.Commit("chore: core records itself")
+	s.repo.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
+
+	s.registry.killDuring(t, "docs")
+	killed := s.repo.Release()
+	output := "stdout:\n" + killed.Stdout + "\nstderr:\n" + killed.Stderr
+	require.NotZero(t, killed.Code, output)
+	before := remoteRefs(t, s.repo, s.remote)
+	require.Contains(t, before, "refs/tags/core@0.1.0", output)
+	require.NotContains(t, before, "refs/tags/cli@0.1.0", output)
+	require.Subset(t, receiptsOn(before), []string{"cli@0.1.0", "core@0.1.0"}, output)
+
+	useFreshMachine(t)
+	next := harness.Clone(t, s.remote).ReleaseOK()
+	assert.True(t, harness.IsCodePresentForPackage(next.Events, "W246", "cli"), "stdout:\n%s", next.Stdout)
+	assert.False(t, harness.IsCodePresentForPackage(next.Events, "W246", "core"), "core was recorded already")
+	after := remoteRefs(t, s.repo, s.remote)
+	assert.Equal(t, before["refs/tags/core@0.1.0"], after["refs/tags/core@0.1.0"], "the tag was not rewritten")
+	assert.Empty(t, receiptsOn(after))
+	for _, name := range []string{"cli", "core", "docs", "wiki"} {
+		assert.Contains(t, after, "refs/tags/"+name+"@0.1.0")
+		assert.Equal(t, 1, s.registry.uploads(t, name+"@0.1.0"), name)
+	}
 }
 
 // TestStoppedDistributedReleaseRecordsWhatPublished: the first node of a

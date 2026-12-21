@@ -570,14 +570,17 @@ func TestLeftoverReceiptsAreSettledUnderTheLock(t *testing.T) {
 }
 
 // A release-commit run cannot infer an unfinished atomic finalization from
-// a local tag alone. The prepared target is the evidence binding its tag,
-// branch and receipt; without that evidence it keeps the receipt and starts
-// no new publication.
+// a local tag alone: the tag names the release commit and the receipt the
+// commit the release was planned on. The prepared target is the evidence
+// binding its tag, branch and receipt; without that evidence it keeps the
+// receipt and starts no new publication.
 func TestUnpreparedCommitModeReceiptKeepsLocalTag(t *testing.T) {
 	reg := newFileRegistry(t)
 	r, remote := durabilityRepo(t, reg, &models.CommitConfig{Enabled: models.Bool(true), Push: true})
+	planned := r.Git("rev-parse", "HEAD")
 	r.ReleaseOK()
-	writeReceiptByHand(t, r, "core", "0.1.0", r.Git("rev-parse", "core@0.1.0^{}"))
+	require.NotEqual(t, planned, r.Git("rev-parse", "core@0.1.0^{}"))
+	writeReceiptByHand(t, r, "core", "0.1.0", planned)
 	r.WriteFile("packages/core/second.txt", "second\n")
 	r.Commit("feat(core): second release")
 
