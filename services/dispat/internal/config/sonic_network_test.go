@@ -85,7 +85,10 @@ func TestSonicNamedFormRefusals(t *testing.T) {
 	entry := func(chain, marketplace string) string {
 		return `{"chainId":` + chain + `,"rpcEnv":"RPC_` + chain + `","marketplace":"` + marketplace + `"}`
 	}
-	market := "0x00000000000000000000000000000000000000aa"
+	signed := func(chain, marketplace, signer string) string {
+		return `{"chainId":` + chain + `,"rpcEnv":"RPC_` + chain + `","signerEnv":"` + signer + `","marketplace":"` + marketplace + `"}`
+	}
+	market, otherMarket := "0x00000000000000000000000000000000000000aa", "0x00000000000000000000000000000000000000bb"
 	for name, tc := range map[string]struct{ block, minerSigner, message string }{
 		"flat keys beside networks": {block: `{"chainId":146,"network":"mainnet","networks":{"mainnet":` + mainnetSonicEntry + `}}`,
 			message: "sonic: chainId, rpcEnv, signerEnv and marketplace cannot be combined with networks; state them in each networks entry"},
@@ -98,13 +101,15 @@ func TestSonicNamedFormRefusals(t *testing.T) {
 			message: `sonic.network "testnet" is not an entry of sonic.networks (configured: mainnet)`},
 		"one deployment under two names": {block: `{"network":"a","networks":{"a":` + entry("146", market) + `,"b":` + entry("146", "0x"+strings.ToUpper(market[2:])) + `}}`,
 			message: `sonic.networks "a" and "b" name the same chainId and marketplace`},
+		"one key on two marketplaces of one chain": {block: `{"network":"a","networks":{"a":` + signed("146", market, "SONIC_KEY") + `,"b":` + signed("146", otherMarket, "SONIC_KEY") + `}}`,
+			message: `sonic.networks "a" and "b" name the same chainId and signerEnv; a key signs for one marketplace per chain`},
 		"entry without rpcEnv": {block: `{"network":"mainnet","networks":{"mainnet":` + mainnetSonicEntry + `,"testnet":{"chainId":14601,"marketplace":"` + market + `"}}}`,
 			message: `sonic.networks["testnet"]: Sonic requires a positive chainId and valid RPC and signer environment variable names`},
 		"entry with a bad marketplace": {block: `{"network":"mainnet","networks":{"mainnet":` + entry("146", "0x0") + `}}`,
 			message: `sonic.networks["mainnet"]: sonic.marketplace requires a nonzero 20-byte Ethereum address`},
 		"nested networks": {block: `{"network":"mainnet","networks":{"mainnet":{"networks":{}}}}`, message: "networks"},
 		"miner signer beside networks": {block: namedSonicBlock, minerSigner: "MINER_KEY",
-			message: "miner: signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry so a key signs on one network only"},
+			message: "miner: signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry, the key that entry signs with"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			miner := `{"sonic":` + tc.block + `}`
@@ -117,6 +122,8 @@ func TestSonicNamedFormRefusals(t *testing.T) {
 	}
 	_, err := loadSonicFile(t, sonicFile(`{"network":"mainnet","networks":{"mainnet":`+mainnetSonicEntry+`}}`, mainnetSonicEntry))
 	require.NoError(t, err)
+	_, err = loadSonicFile(t, sonicFile(mainnetSonicEntry, `{"network":"mainnet","networks":{"mainnet":`+signed("146", market, "SONIC_KEY")+`,"testnet":`+signed("14601", otherMarket, "SONIC_KEY")+`}}`))
+	require.NoError(t, err, "one key on a testnet and a mainnet is the user's choice")
 }
 
 func TestNetworkFlagRefusesANameNoBlockConfigures(t *testing.T) {

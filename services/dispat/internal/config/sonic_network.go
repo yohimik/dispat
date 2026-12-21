@@ -30,8 +30,9 @@ const (
 	invalidSonicNetworkNameErrorFormat = "sonic.networks name %q must be lowercase letters, digits and hyphens"
 	unknownSonicNetworkErrorFormat     = "sonic.network %q is not an entry of sonic.networks (configured: %s)"
 	sharedSonicNetworkErrorFormat      = "sonic.networks %q and %q name the same chainId and marketplace"
+	sharedSonicSignerErrorFormat       = "sonic.networks %q and %q name the same chainId and signerEnv; a key signs for one marketplace per chain"
 	invalidSonicNetworkErrorFormat     = "sonic.networks[%q]: %w"
-	minerSignerWithNetworksError       = "signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry so a key signs on one network only"
+	minerSignerWithNetworksError       = "signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry, the key that entry signs with"
 	unknownNetworkFlagErrorFormat      = "--network %q is not an entry of %s.networks (configured: %s)"
 	emptyNetworkFlagError              = "--network needs the name of a sonic.networks entry"
 	sonicNetworkNameSeparator          = ", "
@@ -68,16 +69,27 @@ func validateSonicForm(c *public.SonicConfig, minerSigner string) error {
 }
 
 // refuseSharedSonicNetworks refuses two names for one deployment: the names are local labels, and two of them
-// for the same chain and marketplace would let one invocation's state pass for another's.
+// for the same chain and marketplace would let one invocation's state pass for another's. It also refuses one key
+// on two marketplaces of one chain, whose journal holds the jobs of one marketplace at a time; one key on two
+// chains is allowed.
 func refuseSharedSonicNetworks(networks map[string]public.SonicConfig, names []string) error {
-	namedBy := make(map[string]string, len(names))
+	deployments := make(map[string]string, len(names))
+	signers := make(map[string]string, len(names))
 	for _, name := range names {
 		network := networks[name]
-		identity := fmt.Sprintf(sonicNetworkIdentityFormat, network.ChainID, strings.ToLower(network.Marketplace))
-		if earlier, ok := namedBy[identity]; ok {
+		deployment := fmt.Sprintf(sonicNetworkIdentityFormat, network.ChainID, strings.ToLower(network.Marketplace))
+		if earlier, ok := deployments[deployment]; ok {
 			return fmt.Errorf(sharedSonicNetworkErrorFormat, earlier, name)
 		}
-		namedBy[identity] = name
+		deployments[deployment] = name
+		if network.SignerEnv == "" {
+			continue
+		}
+		signer := fmt.Sprintf(sonicNetworkIdentityFormat, network.ChainID, network.SignerEnv)
+		if earlier, ok := signers[signer]; ok {
+			return fmt.Errorf(sharedSonicSignerErrorFormat, earlier, name)
+		}
+		signers[signer] = name
 	}
 	return nil
 }

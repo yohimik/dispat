@@ -360,8 +360,12 @@ Configuration loading checks every entry as it checks a flat block, and refuses:
 | A name outside lowercase letters, digits and hyphens | `sonic.networks name "Main" must be lowercase letters, digits and hyphens` |
 | A `network` that names no entry | `sonic.network "testnet" is not an entry of sonic.networks (configured: mainnet)` |
 | Two entries with one `chainId` and `marketplace` | `sonic.networks "a" and "b" name the same chainId and marketplace` |
+| Two entries with one `chainId` and `signerEnv` | `sonic.networks "a" and "b" name the same chainId and signerEnv; a key signs for one marketplace per chain` |
 | An invalid entry | the flat block's message after `sonic.networks["testnet"]: ` |
-| `miner.signerEnv` beside a miner's `networks` | `miner: signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry so a key signs on one network only` |
+| `miner.signerEnv` beside a miner's `networks` | `miner: signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry, the key that entry signs with` |
+
+A signer's journal holds the jobs of one marketplace per chain (see below), so two entries on one chain need two
+keys. One key on two chains, such as a testnet and a mainnet, is allowed.
 
 `--network` applies to every named `sonic` block of the file, so a file whose project and miner blocks both name
 networks needs the entry in both. It is refused where it cannot select anything:
