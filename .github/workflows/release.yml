@@ -630,6 +630,9 @@ jobs:
           # the dispat package's build (scripts/treasury-ldflags.sh). An
           # absent secret is an empty value, which builds without one.
           DISPAT_TREASURY: ${{ secrets.DISPAT_TREASURY }}
+          # Forks release without a treasury; the upstream repository must
+          # not, so there an empty DISPAT_TREASURY fails the build.
+          DISPAT_TREASURY_REQUIRED: ${{ github.repository == 'yohimik/dispat' && 'true' || '' }}
           # The docker space's login stage authenticates the image pushes.
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
