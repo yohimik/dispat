@@ -226,22 +226,46 @@ func (c *Client) journalPath(name string) (string, error) {
 
 // journalDir is the private folder of the Sonic journal, created on first use.
 func (c *Client) journalDir() (string, error) {
-	dir := c.cfg.JournalDir
-	if dir == "" {
-		base, err := os.UserConfigDir()
-		if err != nil {
-			return "", err
-		}
-		dir = filepath.Join(base, "dispat", "sonic")
+	dir, err := c.journalFolderPath()
+	if err != nil {
+		return "", err
 	}
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", err
 	}
+	return dir, checkJournalFolder(dir)
+}
+
+// existingJournalDir is the journal folder where it exists, and whether it does; a read creates no folder.
+func (c *Client) existingJournalDir() (string, bool, error) {
+	dir, err := c.journalFolderPath()
+	if err != nil {
+		return "", false, err
+	}
+	if _, err := os.Lstat(dir); errors.Is(err, os.ErrNotExist) {
+		return dir, false, nil
+	}
+	return dir, true, checkJournalFolder(dir)
+}
+
+func (c *Client) journalFolderPath() (string, error) {
+	if c.cfg.JournalDir != "" {
+		return c.cfg.JournalDir, nil
+	}
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "dispat", "sonic"), nil
+}
+
+// checkJournalFolder refuses a journal folder other users can reach.
+func checkJournalFolder(dir string) error {
 	info, err := os.Lstat(dir)
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
-		return "", errors.New(publicJournalDirectoryError)
+		return errors.New(publicJournalDirectoryError)
 	}
-	return dir, nil
+	return nil
 }
 
 // journalFile names a journal of this client's chain in the journal folder.

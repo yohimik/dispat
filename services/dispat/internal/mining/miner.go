@@ -148,7 +148,7 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	if err != nil {
 		return err
 	}
-	if err := bindMinerJournal(ctx, cfg, log); err != nil {
+	if err := checkMinerJournal(ctx, cfg, log); err != nil {
 		return err
 	}
 	key, err := signingKey(cfg.IdentityKeyEnv)

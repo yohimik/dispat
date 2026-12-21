@@ -17,7 +17,7 @@ import (
 
 // recordPath names one job's record of this client's signer, for tests that write a record on disk themselves.
 func (c *Client) recordPath(id [32]byte, suffix string) (path string, err error) {
-	err = c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+	err = c.writeSignerJournal(context.Background(), func(journal signerJournal) error {
 		path = journal.recordPath(id, suffix)
 		return nil
 	})
@@ -26,7 +26,7 @@ func (c *Client) recordPath(id [32]byte, suffix string) (path string, err error)
 
 // dutyPath names this client's duty state, for tests that write it on disk themselves.
 func (c *Client) dutyPath() (path string, err error) {
-	err = c.useMarketplaceJournal(context.Background(), dutyJournalSuffix, func(duty string) error {
+	err = c.writeMarketplaceJournal(context.Background(), dutyJournalSuffix, func(duty string) error {
 		path = duty
 		return nil
 	})
@@ -85,11 +85,16 @@ func TestSignerJournalWrittenBeforeTheBindingIsAdopted(t *testing.T) {
 	job := common.HexToHash("0x5678")
 	legacy := filepath.Join(dir, "146-"+sender.Hex()+"-"+job.Hex()+bondedRecordSuffix)
 	require.NoError(t, os.WriteFile(legacy, []byte(`{}`), 0o600))
-	jobs, err := journalClient(t, dir, common.HexToAddress("0xaa")).BondedJobs(t.Context())
+	first := journalClient(t, dir, common.HexToAddress("0xaa"))
+	jobs, err := first.BondedJobs(t.Context())
 	require.NoError(t, err)
 	require.Len(t, jobs, 1)
+	jobs, err = journalClient(t, dir, common.HexToAddress("0xbb")).BondedJobs(t.Context())
+	require.NoError(t, err, "a read binds nothing: until a marketplace writes, the earlier journal is every reader's")
+	require.Len(t, jobs, 1)
+	require.NoError(t, first.RememberBonded(t.Context(), common.HexToHash("0x9abc"), []byte(`{}`)))
 	_, err = journalClient(t, dir, common.HexToAddress("0xbb")).BondedJobs(t.Context())
-	require.Error(t, err)
+	require.Error(t, err, "the first write adopted it, the earlier record included")
 }
 
 // journalSigner sets a fresh signer key and returns its address and a private journal folder.
@@ -177,4 +182,10 @@ func TestUnfinishedJuryCaseOnAMarketplaceRefusesAnother(t *testing.T) {
 	require.NoError(t, journalClient(t, dir, first).SaveDutyState(t.Context(), DutyState{Next: 6}))
 	_, err = journalClient(t, dir, second).DutyState(t.Context())
 	require.NoError(t, err, "a finished case releases the journal")
+}
+
+// withMarketplace is the configuration of a client of that marketplace on chain 146, as a command starts with it.
+func (cfg Config) withMarketplace(marketplace common.Address) Config {
+	cfg.ChainID, cfg.Marketplace = 146, marketplace.Hex()
+	return cfg
 }

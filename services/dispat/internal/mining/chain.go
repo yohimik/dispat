@@ -106,21 +106,21 @@ func minerNetwork(cfg *models.MinerConfig) models.SonicConfig {
 	return network
 }
 
-// bindMinerJournal binds a Sonic miner's journal before it serves; a miner without the marketplace keeps none.
-func bindMinerJournal(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) error {
+// checkMinerJournal checks a Sonic miner's journal before it serves; a miner without the marketplace keeps none.
+func checkMinerJournal(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) error {
 	if cfg.Sonic == nil || cfg.Economics == nil {
 		return nil
 	}
-	return bindJournal(ctx, minerNetwork(cfg), log)
+	return checkJournal(ctx, minerNetwork(cfg), log)
 }
 
-// bindJournal ties the signer's Sonic journal to the configured marketplace when a command that journals starts,
-// so a journal another marketplace on the chain still holds stops the command with its refusal before anything
-// is signed, rather than failing each job at its first record. Only that refusal stops it: a missing key or an
-// unreadable journal stopped no command before it opened a job, and the first operation that journals still
-// reports it.
-func bindJournal(ctx context.Context, network models.SonicConfig, log zerolog.Logger) error {
-	err := sonic.BindJournal(ctx, sonic.Config{ChainID: network.ChainID, Marketplace: network.Marketplace, SignerEnv: network.SignerEnv})
+// checkJournal reads the signer's Sonic journal when a command that journals starts, so a journal another
+// marketplace on the chain still holds stops the command with its refusal before anything is signed, rather than
+// failing each job at its first record. It writes nothing, so a command that then opens no job leaves the journal
+// as it found it. Only that refusal stops it: a missing key or an unreadable journal stopped no command before it
+// opened a job, and the first operation that journals still reports it.
+func checkJournal(ctx context.Context, network models.SonicConfig, log zerolog.Logger) error {
+	err := sonic.CheckJournal(ctx, sonic.Config{ChainID: network.ChainID, Marketplace: network.Marketplace, SignerEnv: network.SignerEnv})
 	var refusal *sonic.ForeignJournalError
 	if errors.As(err, &refusal) {
 		return err

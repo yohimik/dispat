@@ -28,6 +28,7 @@ const (
 	heldRecordNamesSeparator         = ", "
 	invalidJournalBindingErrorFormat = "the Sonic journal binding %s does not name a marketplace address"
 	signerJournalLockErrorFormat     = "the Sonic journal lock %s was not taken: %w"
+	journalWriteProbePattern         = ".write-probe-*"
 	heldRecordNamesFormat            = " (%s)"
 	heldRecordNamesMoreFormat        = " (%s and %d more)"
 	foreignJournalErrorFormat        = "the Sonic journal %s holds %d job records%s and %d unfinished jury cases of marketplace %s for signer %s on chain %s, and this command uses marketplace %s: let them finish or time out with that marketplace, or sign with another key"
@@ -52,12 +53,14 @@ func (e *ForeignJournalError) Error() string { return e.message }
 // jobRecordSuffixes are the per-job records a signer journals; only these hold the journal.
 var jobRecordSuffixes = []string{openedRecordSuffix, revealRecordSuffix, bondedRecordSuffix, voteRecordSuffix}
 
-// signerJournal is a signer's journal on this client's chain while the client holds its lock and the binding names
-// the client's marketplace.
+// signerJournal is a signer's journal on this client's chain as one operation sees it: for a write, under its lock
+// and bound to the client's marketplace; for a read, this marketplace's view of it.
 type signerJournal struct {
 	client *Client
 	dir    string
 	sender common.Address
+	// readsUnnamed is whether a read sees the unnamed journals of an earlier build.
+	readsUnnamed bool
 }
 
 // journalHold is what a marketplace's part of a signer's journal still has to finish.
@@ -68,24 +71,24 @@ type journalHold struct {
 
 func (h journalHold) isHeld() bool { return len(h.records) > 0 || h.cases > 0 }
 
-// BindJournal ties the signer's journal on the configured chain to the configured marketplace, or answers why
-// another marketplace there still holds it. It reads no chain: a command that journals calls it at its start, so
-// the refusal stops the command before anything is signed.
-func BindJournal(ctx context.Context, cfg Config) error {
+// CheckJournal answers why another marketplace on the configured chain still holds the signer's journal, or
+// nothing. It reads no chain and writes nothing: a command that journals calls it at its start, so the refusal stops
+// the command before anything is signed, and a command that then opens no job leaves the journal as it found it.
+func CheckJournal(ctx context.Context, cfg Config) error {
 	market, err := parseAddress(cfg.Marketplace)
 	if err != nil {
 		return err
 	}
 	client := &Client{cfg: cfg, chainID: new(big.Int).SetUint64(cfg.ChainID), market: market}
-	return client.useSignerJournal(ctx, func(signerJournal) error { return nil })
+	return client.readSignerJournal(ctx, func(signerJournal) error { return nil })
 }
 
-// useSignerJournal runs use on the signer's journal, bound to this client's marketplace, under the journal's lock.
-// The binding is read again on every use: another process, or another client of this one, may have moved it since,
-// and a record must never be written for a marketplace the binding no longer names. The lock is held only for
+// writeSignerJournal runs write on the signer's journal, bound to this client's marketplace, under the journal's
+// lock. The binding is read again on every write: another process, or another client of this one, may have moved it
+// since, and a record must never be written for a marketplace the binding no longer names. The lock is held only for
 // these file operations, never across a transaction, so a wait longer than signerJournalLockWait means a stuck
-// holder rather than a busy one.
-func (c *Client) useSignerJournal(ctx context.Context, use func(signerJournal) error) error {
+// holder rather than a busy one. A write never goes on without the lock.
+func (c *Client) writeSignerJournal(ctx context.Context, write func(signerJournal) error) error {
 	sender, err := c.wallet("")
 	if err != nil {
 		return err
@@ -95,7 +98,11 @@ func (c *Client) useSignerJournal(ctx context.Context, use func(signerJournal) e
 		return err
 	}
 	journal := signerJournal{client: c, dir: dir, sender: sender}
-	unlock, err := journal.lock(ctx)
+	file, err := fsx.OpenLockFile(journal.lockPath(), recordFileMode)
+	if err != nil {
+		return fmt.Errorf(signerJournalLockErrorFormat, journal.lockPath(), err)
+	}
+	unlock, err := journal.lock(ctx, file)
 	if err != nil {
 		return err
 	}
@@ -103,24 +110,46 @@ func (c *Client) useSignerJournal(ctx context.Context, use func(signerJournal) e
 	if err := journal.bind(); err != nil {
 		return err
 	}
-	return use(journal)
+	return write(journal)
 }
 
-// lock takes the signer's journal lock. A folder that refuses the lock file is one this process cannot write a
-// record in either, so it is read without the lock: a listing of a bound journal still works there.
-func (j signerJournal) lock(ctx context.Context) (func(), error) {
-	path := j.file(j.sender.Hex() + signerJournalLockSuffix)
-	file, err := fsx.OpenLockFile(path, recordFileMode)
-	if isUnwritableJournal(err) {
-		return func() {}, nil
-	}
+// readSignerJournal runs read on this marketplace's view of the signer's journal and binds nothing: a read creates
+// no folder, lock file or binding and never moves the binding. It refuses only where another marketplace still holds
+// the journal. It takes the lock where its file exists; where that file cannot be opened it reads without it only in
+// a folder that refuses every write, where no record can change under it.
+func (c *Client) readSignerJournal(ctx context.Context, read func(signerJournal) error) error {
+	sender, err := c.wallet("")
 	if err != nil {
-		return nil, fmt.Errorf(signerJournalLockErrorFormat, path, err)
+		return err
 	}
+	dir, isPresent, err := c.existingJournalDir()
+	if err != nil {
+		return err
+	}
+	journal := signerJournal{client: c, dir: dir, sender: sender, readsUnnamed: true}
+	if !isPresent {
+		return read(journal)
+	}
+	unlock, err := journal.lockForReading(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	journal, err = journal.view()
+	if err != nil {
+		return err
+	}
+	return read(journal)
+}
+
+func (j signerJournal) lockPath() string { return j.file(j.sender.Hex() + signerJournalLockSuffix) }
+
+// lock waits, until ctx ends or signerJournalLockWait passes, for the lock on file, and answers how to release it.
+func (j signerJournal) lock(ctx context.Context, file *os.File) (func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, signerJournalLockWait)
 	defer cancel()
 	if err := fsx.LockExclusive(ctx, file); err != nil {
-		return nil, errors.Join(fmt.Errorf(signerJournalLockErrorFormat, path, err), file.Close())
+		return nil, errors.Join(fmt.Errorf(signerJournalLockErrorFormat, j.lockPath(), err), file.Close())
 	}
 	return func() {
 		fsx.UnlockExclusive(file)
@@ -128,8 +157,61 @@ func (j signerJournal) lock(ctx context.Context) (func(), error) {
 	}, nil
 }
 
-func isUnwritableJournal(err error) bool {
-	return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS)
+// lockForReading takes the lock for a read without creating its file. No lock file means that nothing which takes
+// the lock wrote here yet.
+func (j signerJournal) lockForReading(ctx context.Context) (func(), error) {
+	file, err := os.OpenFile(j.lockPath(), os.O_RDWR, 0)
+	if errors.Is(err, os.ErrNotExist) || err != nil && isUnwritableFolder(j.dir, err) {
+		return func() {}, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf(signerJournalLockErrorFormat, j.lockPath(), err)
+	}
+	return j.lock(ctx, file)
+}
+
+// isUnwritableFolder reports a journal folder that refuses every write, judged by the error that refused the lock
+// file and by creating and removing one probe file.
+func isUnwritableFolder(dir string, refusal error) bool {
+	if errors.Is(refusal, syscall.EROFS) {
+		return true
+	}
+	if !errors.Is(refusal, os.ErrPermission) {
+		return false
+	}
+	probe, err := os.CreateTemp(dir, journalWriteProbePattern)
+	if err != nil {
+		return errors.Is(err, os.ErrPermission) || errors.Is(err, syscall.EROFS)
+	}
+	_ = probe.Close()
+	_ = os.Remove(probe.Name())
+	return false
+}
+
+// view is this marketplace's view of the journal: the refusal where another marketplace still holds it, its own
+// records and journals otherwise. The unnamed journals of an earlier build are part of the view where a write by
+// this marketplace would adopt them: where the binding names it, or where there is none yet.
+func (j signerJournal) view() (signerJournal, error) {
+	owner, isBound, err := readJournalBinding(j.file(j.sender.Hex() + marketplaceBindingSuffix))
+	if err != nil {
+		return j, err
+	}
+	if !isBound || owner == j.client.market {
+		return j, nil
+	}
+	j.readsUnnamed = false
+	return j, j.refuseHeldJournal(owner)
+}
+
+// marketplaceReadPath names the journal of this marketplace a read uses: its own, or the unnamed one of an earlier
+// build that its first write would adopt.
+func (j signerJournal) marketplaceReadPath(suffix string) string {
+	named := j.marketplacePath(j.client.market, suffix)
+	unnamed := j.file(j.sender.Hex() + suffix)
+	if j.readsUnnamed && !isRegularFile(named) && isRegularFile(unnamed) {
+		return unnamed
+	}
+	return named
 }
 
 // bind ties a signer's per-job records on one chain to one marketplace. Their names carry the chain, the signer and
@@ -137,8 +219,7 @@ func isUnwritableJournal(err error) bool {
 // each other's jobs. Records that can still end hold the journal: per-job records and a duty state with unfinished
 // cases. A journal holding none moves to the marketplace that uses it, which is how a redeployed marketplace on the
 // same chain takes over. A journal written before the binding is adopted by the first marketplace that opens it, and
-// so are its unnamed duty state and exposure ledger. The binding is written only when it changes, so a bound journal
-// is read in a folder this process cannot write.
+// so are its unnamed duty state and exposure ledger, at its first write. The binding is written only when it changes.
 func (j signerJournal) bind() error {
 	path := j.file(j.sender.Hex() + marketplaceBindingSuffix)
 	owner, isBound, err := readJournalBinding(path)
@@ -280,6 +361,9 @@ func (j signerJournal) parseRecordName(entry os.DirEntry) ([32]byte, string, boo
 // records lists the job IDs this signer journaled with the given suffix.
 func (j signerJournal) records(suffix string) ([][32]byte, error) {
 	entries, err := os.ReadDir(j.dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
 		return nil, err
 	}

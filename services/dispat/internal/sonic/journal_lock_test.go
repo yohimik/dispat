@@ -62,9 +62,9 @@ func TestLiveClientsOfTwoMarketplacesNeverShareTheJournal(t *testing.T) {
 	_, err := first.BondedJobs(t.Context())
 	require.NoError(t, err)
 	_, err = second.BondedJobs(t.Context())
-	require.NoError(t, err, "an idle journal moves")
-	require.Equal(t, `"`+secondJournalMarketplace.Hex()+`"`, readJournalMarker(t, dir, sender), "the move is written")
+	require.NoError(t, err, "an idle journal is read by another marketplace")
 	require.NoError(t, second.RememberBonded(t.Context(), secondJob, []byte(`{"of":"b"}`)))
+	require.Equal(t, `"`+secondJournalMarketplace.Hex()+`"`, readJournalMarker(t, dir, sender), "a write moves an idle journal")
 
 	err = first.RememberBonded(t.Context(), firstJob, []byte(`{"of":"a"}`))
 	require.ErrorContains(t, err, "holds 1 job records (146-"+sender.Hex()+"-"+secondJob.Hex()+".bonded)")
@@ -172,18 +172,20 @@ func TestTransientJournalErrorFailsThatUseOnly(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// A failed adoption of an earlier build's journal is tried again by the next use.
+// A failed adoption of an earlier build's journal is tried again by the next write.
 func TestFailedAdoptionIsTriedAgain(t *testing.T) {
 	sender, dir := newJournalSigner(t)
 	prefix := filepath.Join(dir, "146-"+sender.Hex())
-	require.NoError(t, os.WriteFile(prefix+marketplaceBindingSuffix, []byte(`"`+firstJournalMarketplace.Hex()+`"`), 0o600))
+	client := journalClient(t, dir, firstJournalMarketplace)
+	require.NoError(t, client.ForgetBonded(t.Context(), common.HexToHash("0x11")), "binds the journal and makes its lock file")
+	client = journalClient(t, dir, firstJournalMarketplace)
 	require.NoError(t, os.WriteFile(prefix+dutyJournalSuffix, []byte(`{"Next":77}`), 0o600))
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
-	client := journalClient(t, dir, firstJournalMarketplace)
-	_, err := client.DutyState(t.Context())
-	require.ErrorIs(t, err, os.ErrPermission)
+	require.ErrorIs(t, client.ForgetBonded(t.Context(), common.HexToHash("0x11")), os.ErrPermission)
 	require.NoError(t, os.Chmod(dir, 0o700))
+	require.NoError(t, client.ForgetBonded(t.Context(), common.HexToHash("0x11")))
+	require.NoFileExists(t, prefix+dutyJournalSuffix)
 	state, err := client.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{Next: 77}, state)
@@ -212,13 +214,15 @@ func TestAdoptionKeepsAnExistingNamedJournal(t *testing.T) {
 	require.NoError(t, os.WriteFile(prefix+marketplaceBindingSuffix, []byte(`"`+firstJournalMarketplace.Hex()+`"`), 0o600))
 	require.NoError(t, os.WriteFile(prefix+"."+firstJournalMarketplace.Hex()+dutyJournalSuffix, []byte(`{"Next":500}`), 0o600))
 	require.NoError(t, os.WriteFile(prefix+dutyJournalSuffix, []byte(`{"Next":77}`), 0o600))
-	state, err := journalClient(t, dir, firstJournalMarketplace).DutyState(t.Context())
+	client := journalClient(t, dir, firstJournalMarketplace)
+	require.NoError(t, client.ForgetBonded(t.Context(), common.HexToHash("0x11")), "a write adopts")
+	state, err := client.DutyState(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, DutyState{Next: 500}, state)
 }
 
-// A miner starts its reveal resumption and its duty loop at once, each with its own client, on a journal an earlier
-// build wrote: both start, and the unnamed journals end up named exactly once.
+// A miner's reveal resumption and its duty loop write at once, each with its own client, on a journal an earlier
+// build wrote: both succeed, and the unnamed journals end up named exactly once.
 func TestSimultaneousStartsOnAnEarlierJournalAllSucceed(t *testing.T) {
 	sender, dir := newJournalSigner(t)
 	prefix := filepath.Join(dir, "146-"+sender.Hex())
@@ -230,8 +234,8 @@ func TestSimultaneousStartsOnAnEarlierJournalAllSucceed(t *testing.T) {
 		var group sync.WaitGroup
 		errs := make([]error, 2)
 		start := make(chan struct{})
-		group.Go(func() { <-start; _, errs[0] = reveals.PendingReveals(t.Context()) })
-		group.Go(func() { <-start; _, errs[1] = duty.DutyState(t.Context()) })
+		group.Go(func() { <-start; errs[0] = reveals.ForgetReveal(t.Context(), common.HexToHash("0x11")) })
+		group.Go(func() { <-start; errs[1] = duty.ForgetVote(t.Context(), common.HexToHash("0x11")) })
 		close(start)
 		group.Wait()
 		require.NoError(t, errs[0])
@@ -317,4 +321,144 @@ func TestJournalLockWaitEndsWhenTheCallerIsInterrupted(t *testing.T) {
 	time.AfterFunc(journalLockTestInterval, cancel)
 	err := rememberWithin(t, ctx, journalClient(t, dir, firstJournalMarketplace))
 	require.ErrorIs(t, err, context.Canceled)
+}
+
+const journalPollCount = 40
+
+// requireSameMarker fails when the binding was rewritten since before was taken.
+func requireSameMarker(t *testing.T, marker string, before os.FileInfo, content []byte) {
+	t.Helper()
+	after, err := os.Stat(marker)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(before, after), "the binding was rewritten")
+	data, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, string(content), string(data))
+}
+
+// A lock file this process cannot open in a folder it can write is another holder's: a write returns the lock's
+// error and writes nothing, and a read does not go around it either.
+func TestALockFileThatCannotBeOpenedRefusesAWriteInAWritableFolder(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	client := journalClient(t, dir, firstJournalMarketplace)
+	require.NoError(t, client.RememberBonded(t.Context(), common.HexToHash("0x11"), []byte(`{}`)))
+	lock := filepath.Join(dir, "146-"+sender.Hex()+signerJournalLockSuffix)
+	marker := filepath.Join(dir, "146-"+sender.Hex()+marketplaceBindingSuffix)
+	before, err := os.Stat(marker)
+	require.NoError(t, err)
+	content, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(lock, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(lock, 0o600) })
+
+	job := common.HexToHash("0x12")
+	err = client.RememberBonded(t.Context(), job, []byte(`{}`))
+	require.ErrorContains(t, err, "the Sonic journal lock "+lock+" was not taken: ")
+	require.NotContains(t, err.Error(), "\n")
+	require.Empty(t, journalFilesNaming(t, dir, job.Hex()), "nothing is written without the lock")
+	requireSameMarker(t, marker, before, content)
+	_, err = client.BondedJobs(t.Context())
+	require.ErrorContains(t, err, "the Sonic journal lock "+lock+" was not taken: ")
+	require.Empty(t, journalFilesNaming(t, dir, "probe"), "the write probe leaves nothing behind")
+}
+
+// In a folder that refuses every write a lock file nobody can open guards nothing, so a read goes on without it.
+func TestAReadOnlyFolderIsReadPastALockFileThatCannotBeOpened(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	require.NoError(t, journalClient(t, dir, firstJournalMarketplace).RememberBonded(t.Context(), common.HexToHash("0x11"), []byte(`{}`)))
+	lock := filepath.Join(dir, "146-"+sender.Hex()+signerJournalLockSuffix)
+	require.NoError(t, os.Chmod(lock, 0o000))
+	require.NoError(t, os.Chmod(dir, 0o500))
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700); _ = os.Chmod(lock, 0o600) })
+	jobs, err := journalClient(t, dir, firstJournalMarketplace).BondedJobs(t.Context())
+	require.NoError(t, err)
+	require.Len(t, jobs, 1)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 3, "the probe leaves nothing behind: lock, binding and the record")
+}
+
+// Reads never bind: two idle clients of two marketplaces polling the journal leave the binding as it was.
+func TestReadsOfTwoIdleMarketplacesNeverRewriteTheBinding(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	first, second := journalClient(t, dir, firstJournalMarketplace), journalClient(t, dir, secondJournalMarketplace)
+	job := common.HexToHash("0x11")
+	require.NoError(t, first.RememberBonded(t.Context(), job, []byte(`{}`)))
+	require.NoError(t, first.ForgetBonded(t.Context(), job))
+	marker := filepath.Join(dir, "146-"+sender.Hex()+marketplaceBindingSuffix)
+	before, err := os.Stat(marker)
+	require.NoError(t, err)
+	content, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	for range journalPollCount {
+		for _, client := range []*Client{first, second} {
+			_, err := client.BondedJobs(t.Context())
+			require.NoError(t, err)
+			_, err = client.DutyState(t.Context())
+			require.NoError(t, err)
+			_, err = client.ExposureLedger(t.Context())
+			require.NoError(t, err)
+		}
+	}
+	requireSameMarker(t, marker, before, content)
+}
+
+// A read of a journal nobody wrote yet creates nothing: no folder, no lock file, no binding.
+func TestAReadOfAnAbsentJournalCreatesNothing(t *testing.T) {
+	_, parent := newJournalSigner(t)
+	dir := filepath.Join(parent, "sonic")
+	client := journalClient(t, dir, firstJournalMarketplace)
+	jobs, err := client.BondedJobs(t.Context())
+	require.NoError(t, err)
+	require.Empty(t, jobs)
+	state, err := client.DutyState(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, DutyState{}, state)
+	require.NoError(t, CheckJournal(t.Context(), client.cfg.withMarketplace(firstJournalMarketplace)))
+	require.NoDirExists(t, dir)
+}
+
+// The first read after an upgrade sees the duty state and exposure ledger an earlier build kept, as the adoption at
+// the first write will give them to this marketplace, and adopts nothing itself.
+func TestTheFirstReadAfterAnUpgradeSeesTheEarlierBuildsState(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	prefix := filepath.Join(dir, "146-"+sender.Hex())
+	require.NoError(t, os.WriteFile(prefix+dutyJournalSuffix, []byte(`{"Next":77}`), 0o600))
+	require.NoError(t, os.WriteFile(prefix+exposureJournalSuffix, []byte(`[{"client":"legacy"}]`), 0o600))
+	client := journalClient(t, dir, firstJournalMarketplace)
+	state, err := client.DutyState(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, DutyState{Next: 77}, state)
+	exposure, err := client.ExposureLedger(t.Context())
+	require.NoError(t, err)
+	require.JSONEq(t, `[{"client":"legacy"}]`, string(exposure))
+	require.NoFileExists(t, prefix+marketplaceBindingSuffix, "a read binds nothing")
+	require.FileExists(t, prefix+dutyJournalSuffix, "a read adopts nothing")
+
+	require.NoError(t, client.ForgetBonded(t.Context(), common.HexToHash("0x11")))
+	require.NoFileExists(t, prefix+dutyJournalSuffix, "the first write adopts")
+	state, err = client.DutyState(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, DutyState{Next: 77}, state)
+}
+
+// The start-up check only reads: it leaves another idle marketplace's binding where it is and is still refused
+// where that marketplace holds a record.
+func TestTheStartUpCheckLeavesAnotherIdleMarketplacesBinding(t *testing.T) {
+	sender, dir := newJournalSigner(t)
+	holder := journalClient(t, dir, firstJournalMarketplace)
+	job := common.HexToHash("0x11")
+	require.NoError(t, holder.RememberBonded(t.Context(), job, []byte(`{}`)))
+	require.NoError(t, holder.ForgetBonded(t.Context(), job))
+	marker := filepath.Join(dir, "146-"+sender.Hex()+marketplaceBindingSuffix)
+	before, err := os.Stat(marker)
+	require.NoError(t, err)
+	content, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	other := journalClient(t, dir, secondJournalMarketplace).cfg.withMarketplace(secondJournalMarketplace)
+	require.NoError(t, CheckJournal(t.Context(), other))
+	requireSameMarker(t, marker, before, content)
+	require.NoError(t, holder.RememberBonded(t.Context(), job, []byte(`{}`)))
+	var refusal *ForeignJournalError
+	require.ErrorAs(t, CheckJournal(t.Context(), other), &refusal)
 }

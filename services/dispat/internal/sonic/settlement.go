@@ -63,13 +63,13 @@ func writeRecord(path string, body any) error {
 
 // writeJobRecord journals one job's record under the signer's journal lock, for this client's marketplace only.
 func (c *Client) writeJobRecord(ctx context.Context, id [32]byte, suffix string, body any) error {
-	return c.useSignerJournal(ctx, func(journal signerJournal) error {
+	return c.writeSignerJournal(ctx, func(journal signerJournal) error {
 		return writeRecord(journal.recordPath(id, suffix), body)
 	})
 }
 
 func (c *Client) forgetRecord(ctx context.Context, id [32]byte, suffix string) error {
-	return c.useSignerJournal(ctx, func(journal signerJournal) error {
+	return c.writeSignerJournal(ctx, func(journal signerJournal) error {
 		path := journal.recordPath(id, suffix)
 		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
@@ -81,7 +81,7 @@ func (c *Client) forgetRecord(ctx context.Context, id [32]byte, suffix string) e
 // records lists the job IDs this signer journaled with the given suffix.
 func (c *Client) records(ctx context.Context, suffix string) ([][32]byte, error) {
 	var ids [][32]byte
-	err := c.useSignerJournal(ctx, func(journal signerJournal) error {
+	err := c.readSignerJournal(ctx, func(journal signerJournal) error {
 		var err error
 		ids, err = journal.records(suffix)
 		return err
@@ -91,7 +91,7 @@ func (c *Client) records(ctx context.Context, suffix string) ([][32]byte, error)
 
 // readJobRecords hands read every record with the suffix, listed and read under one hold of the journal lock.
 func (c *Client) readJobRecords(ctx context.Context, suffix string, read func(id [32]byte, path string) error) error {
-	return c.useSignerJournal(ctx, func(journal signerJournal) error {
+	return c.readSignerJournal(ctx, func(journal signerJournal) error {
 		ids, err := journal.records(suffix)
 		if err != nil {
 			return err

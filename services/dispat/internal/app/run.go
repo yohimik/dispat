@@ -178,7 +178,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false)
 	defer session.Close()
-	if err := session.BindJournal(ctx); err != nil {
+	if err := session.CheckJournal(ctx); err != nil {
 		return err
 	}
 	work := &scriptWork{session: session,

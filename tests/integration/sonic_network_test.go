@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -22,8 +23,10 @@ const (
 	// heldJournalMarketplace is another marketplace on the fake mainnet whose job the journal still holds.
 	heldJournalMarketplace = "0x000000000000000000000000000000000000a0a0"
 	heldJournalJob         = "0x0000000000000000000000000000000000000000000000000000000000000077"
-	journalBindingPattern  = "146-*.marketplace"
 )
+
+// walletPattern finds the signer a Sonic account line names, in the spelling the journal's file names use.
+var walletPattern = regexp.MustCompile(`"wallet":"(0x[0-9a-fA-F]{40})"`)
 
 // namedSonicBlock is a sonic block whose default network is the fake mainnet and whose testnet is the second fake
 // chain, each signed by its own key.
@@ -89,20 +92,17 @@ func nodeHome(t *testing.T, node *bondedNode) string {
 	return ""
 }
 
-// A miner whose signer's journal on the chain still holds a job of another marketplace stops at its start with the
-// refusal, exits non-zero and signs nothing, instead of serving and failing each job at its first record.
+// A miner whose signer's journal on the chain still holds a job of another marketplace, as a command of that
+// marketplace leaves it, stops at its start with the refusal, exits non-zero and signs nothing, instead of serving and failing each job at its first record.
 func TestMinerStartIsRefusedByAJournalAnotherMarketplaceOnTheChainHolds(t *testing.T) {
 	n := newPinnedNetwork(t, pinnedNetworkOptions{miners: []string{"alpha"}})
 	miner := n.addPinned("alpha")
-	n.serve(miner)
-	n.eventually("the miner binds its journal and starts", func() bool { return strings.Contains(n.output(miner), "miner started") })
-	n.stop(miner)
+	signer := walletPattern.FindStringSubmatch(n.ok(miner, "miner", "reputation"))
+	require.Len(t, signer, 2, "the miner's signer, as the journal spells it")
 	journal := filepath.Join(nodeHome(t, miner), "dispat", "sonic")
-	bindings, err := filepath.Glob(filepath.Join(journal, journalBindingPattern))
-	require.NoError(t, err)
-	require.Len(t, bindings, 1, "the miner's journal is bound to its marketplace")
-	signerPrefix := strings.TrimSuffix(bindings[0], ".marketplace")
-	require.NoError(t, os.WriteFile(bindings[0], []byte(`"`+heldJournalMarketplace+`"`), 0o600))
+	require.NoError(t, os.MkdirAll(journal, 0o700))
+	signerPrefix := filepath.Join(journal, fmt.Sprintf("%d-%s", bondedChainID, signer[1]))
+	require.NoError(t, os.WriteFile(signerPrefix+".marketplace", []byte(`"`+heldJournalMarketplace+`"`), 0o600))
 	record := signerPrefix + "-" + heldJournalJob + ".reveal"
 	require.NoError(t, os.WriteFile(record, []byte(`{}`), 0o600))
 	applied := n.chain.Methods()

@@ -65,8 +65,8 @@ func TestRunSessionStartIsRefusedByAJournalAnotherMarketplaceHolds(t *testing.T)
 	network := f.sonicConfig()
 	network.SignerEnv = env
 	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
-	requireJournalRefusal(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false).BindJournal(t.Context()), dir)
-	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), true).BindJournal(t.Context()), "releases open no marketplace job")
+	requireJournalRefusal(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false).CheckJournal(t.Context()), dir)
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), true).CheckJournal(t.Context()), "releases open no marketplace job")
 }
 
 // `dispat marketplace duty` serves nothing but the journal, so a held one stops it at its start.
@@ -94,7 +94,32 @@ func TestAStartWithoutASignerKeyIsNotRefusedByTheJournal(t *testing.T) {
 	network.SignerEnv = "FAKE_SONIC_KEY_ABSENT"
 	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
 	var logs bytes.Buffer
-	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs).Level(zerolog.DebugLevel), false).BindJournal(t.Context()))
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.New(&logs).Level(zerolog.DebugLevel), false).CheckJournal(t.Context()))
 	require.Contains(t, logs.String(), `"level":"debug"`)
 	require.Contains(t, logs.String(), "Sonic journal not checked at start")
+}
+
+// A run whose tasks all stay local checks the journal at its start and leaves nothing behind: no journal folder
+// where there was none, and another idle marketplace's binding where it was.
+func TestARunStartLeavesTheJournalAsItFoundIt(t *testing.T) {
+	f := newBondedFake(t)
+	env, signer := f.key("LOCAL")
+	network := f.sonicConfig()
+	network.SignerEnv = env
+	execution := &models.ExecutionConfig{Decentralized: &models.MarketplaceConfig{Enabled: true, Tasks: true, Sonic: network}}
+	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "dispat", "sonic")
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false).CheckJournal(t.Context()))
+	require.NoDirExists(t, dir)
+
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	marker := filepath.Join(dir, fmt.Sprintf("%d-%s.marketplace", sonictest.ChainID, signer.Hex()))
+	bound := []byte(`"` + heldJournalMarketplace.Hex() + `"`)
+	require.NoError(t, os.WriteFile(marker, bound, 0o600))
+	require.NoError(t, NewSession(t.TempDir(), execution, zerolog.Nop(), false).CheckJournal(t.Context()))
+	data, err := os.ReadFile(marker)
+	require.NoError(t, err)
+	require.Equal(t, string(bound), string(data), "the binding stays with the idle marketplace")
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "no lock file is created")
 }

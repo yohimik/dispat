@@ -392,18 +392,28 @@ the same signer is refused with one line such as `the Sonic journal <folder> hol
 0 unfinished jury cases of marketplace <address> for signer <wallet> on chain 14601, and this command uses marketplace
 <address>: let them finish or time out with that marketplace, or sign with another key`. The line names up to three
 of the record files. `dispat miner`, `dispat marketplace duty`, and a run or release that opens marketplace jobs check
-the journal when they start, so the refusal ends the command with a non-zero exit status before anything is signed. Only job records (`.opened`, `.reveal`, `.bonded`, `.vote`) hold the journal; the temporary file
-of a write that a killed process left behind does not. Every write and every listing reads the binding again under a
-lock file per chain and signer, `<chainId>-<signer>.lock` in the journal folder, so two processes, or a long-running
-miner and a command started later, never write records of two marketplaces into one journal. The lock is held only
-while the files are read or written, never while a transaction waits. A journal folder dispat cannot write is still
-read without the lock, so a bound journal can be listed there. When the contracts are redeployed on the
-same chain, the new marketplace starts with a fresh duty cursor and exposure ledger once the old one's open jobs and
-cases have finished or timed out; going back to the old marketplace finds its own duty state and exposure ledger as
-they were. A duty state or exposure ledger written by an earlier build belongs to the marketplace the journal was
-bound to. A journal written before this release has no binding: the first marketplace that opens it adopts it, its
-per-job records included. When you upgrade, let each signer's open jobs finish with their marketplace before you
-point that signer at another marketplace on the same chain.
+the journal when they start, so the refusal ends the command with a non-zero exit status before anything is signed;
+the check only reads, so a run whose tasks all stay local leaves the journal as it found it. Only job records
+(`.opened`, `.reveal`, `.bonded`, `.vote`) hold the journal; the temporary file of a write that a killed process left
+behind does not.
+
+Only a write binds the journal or moves the binding: a record, a duty state or an exposure ledger is written under a
+lock file per chain and signer, `<chainId>-<signer>.lock` in the journal folder, after the binding is read again, so
+two processes, or a long-running miner and a command started later, never write records of two marketplaces into one
+journal. A write that cannot open or take the lock writes nothing and fails with `the Sonic journal lock <path> was
+not taken: <cause>`. A listing or a state read creates no folder, lock file or binding and leaves the binding where it
+is: it reads this marketplace's own records, duty state and exposure ledger, or is refused while another marketplace
+holds the journal. It takes the lock where the lock file exists, and reads without it only where that file cannot be
+opened in a journal folder that refuses every write. The lock is held only while the files are read or written,
+never while a transaction waits.
+
+When the contracts are redeployed on the same chain, the new marketplace starts with a fresh duty cursor and exposure
+ledger once the old one's open jobs and cases have finished or timed out; going back to the old marketplace finds its
+own duty state and exposure ledger as they were. A duty state or exposure ledger written by an earlier build belongs
+to the marketplace the journal is bound to or, where there is no binding yet, to the first marketplace that writes;
+a read before that write already sees it. A journal written before this release has no binding: the first marketplace
+that writes to it adopts it, its per-job records included. When you upgrade, let each signer's open jobs finish with
+their marketplace before you point that signer at another marketplace on the same chain.
 
 ## Inspect failures
 
