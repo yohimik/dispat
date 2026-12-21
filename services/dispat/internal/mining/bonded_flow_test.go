@@ -178,3 +178,41 @@ func TestAFirstNodeStopsEscalatingOnceAMinerSentTheJobToTheJury(t *testing.T) {
 	require.NoError(t, ctx.Err(), "the escalation returns at once")
 	require.Zero(t, chain.advances, "nothing is left to send")
 }
+
+// jobDeadline and slowerThanTheDeadline time a bonded settlement whose sample or finalization outlives the job.
+const (
+	jobDeadline           = 200 * time.Millisecond
+	slowerThanTheDeadline = 400 * time.Millisecond
+)
+
+// TestABondedSettlementOutlivingTheJobDeadlineStillCollects: a matching sample or a finalization that ends past
+// the job's deadline is followed by the verified proof and the collection on the delivery's context.
+func TestABondedSettlementOutlivingTheJobDeadlineStillCollects(t *testing.T) {
+	for _, name := range []string{"sample", "finalization"} {
+		t.Run(name, func(t *testing.T) {
+			chain := &bondedChain{}
+			r, delivered, hash := bondedRound(t, chain)
+			r.delivery = t.Context()
+			if name == "sample" {
+				r.sample = func() bool { return true }
+				r.reexecute = func(ctx context.Context, _ Work) ([32]byte, error) {
+					select {
+					case <-ctx.Done():
+						return [32]byte{}, ctx.Err()
+					case <-time.After(slowerThanTheDeadline):
+						return hash, nil
+					}
+				}
+			} else {
+				chain.finalizeAfter = int(slowerThanTheDeadline / r.finalPollInterval)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), jobDeadline)
+			defer cancel()
+			result, err := r.settle(ctx, r.admitted[0])
+			require.NoError(t, err)
+			require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded, "the settlement outlived the job's deadline")
+			require.Equal(t, delivered.Artifacts, result.Artifacts)
+			require.Empty(t, chain.challenged)
+		})
+	}
+}

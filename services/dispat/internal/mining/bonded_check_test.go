@@ -169,3 +169,22 @@ func TestABondedSampleOutlivesTheJobDeadline(t *testing.T) {
 	require.NoError(t, sampleErr, "the sample does not end at the job's deadline")
 	require.Len(t, chain.challenged, 1)
 }
+
+// TestABondedSampleCutByShutdownWarnsOnceAndDoesNotChallenge: a sample whose delivery context ends logs one
+// warning and leaves the payout unchallenged.
+func TestABondedSampleCutByShutdownWarnsOnceAndDoesNotChallenge(t *testing.T) {
+	chain := &bondedChain{}
+	r, _, hash := bondedRound(t, chain)
+	var logs bytes.Buffer
+	r.log = zerolog.New(&logs)
+	delivery, shutdown := context.WithCancel(t.Context())
+	shutdown()
+	r.delivery = delivery
+	r.sample = func() bool { return true }
+	r.reexecute = func(ctx context.Context, _ Work) ([32]byte, error) { return [32]byte{}, ctx.Err() }
+	require.NoError(t, r.check(t.Context(), hash))
+	require.Equal(t, 1, bytes.Count(logs.Bytes(), []byte(`"level":"warn"`)), logs.String())
+	require.Contains(t, logs.String(), "bonded payout sample could not run")
+	require.Empty(t, chain.challenged)
+	require.Empty(t, chain.announced)
+}

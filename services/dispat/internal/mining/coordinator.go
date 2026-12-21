@@ -460,7 +460,13 @@ func (r *round) settle(ctx context.Context, winner assignment) (outcome, error) 
 			}
 		}
 	}
-	proof, err := r.publish(ctx, r.source, r.job.ID+verifiedSuffix, hash)
+	// A bonded payout is final only after its window, long past the job's deadline: the proof is published on
+	// the delivery's context like the collection, each Git command keeping its own bound.
+	publication := ctx
+	if r.job.Terms.IsBonded && r.delivery != nil {
+		publication = r.delivery
+	}
+	proof, err := r.publish(publication, r.source, r.job.ID+verifiedSuffix, hash)
 	if err != nil {
 		return empty, err
 	}
@@ -535,13 +541,13 @@ func (r *round) check(ctx context.Context, hash [32]byte) error {
 		r.log.Debug().Msg("bonded payout not sampled")
 		return nil
 	}
-	// The sample has until the challenge window closes, not until the job's deadline: it runs on the delivery's
-	// context like awaitFinal, and the re-execution keeps its own bounds.
-	sample := ctx
+	// The sample runs on the delivery's context like awaitFinal: it ends at the re-execution's own bounds or at
+	// shutdown, not at the job's deadline. Nothing ties it to the challenge window yet.
+	reexecution := ctx
 	if r.delivery != nil {
-		sample = r.delivery
+		reexecution = r.delivery
 	}
-	digest, err := r.reexecute(sample, r.job)
+	digest, err := r.reexecute(reexecution, r.job)
 	if err != nil {
 		r.log.Warn().Err(err).Msg("bonded payout sample could not run; the payout stays unchallenged")
 		return nil
