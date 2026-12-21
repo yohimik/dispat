@@ -234,6 +234,101 @@ func TestFlowPackagesWithoutAPublishAreStillRecorded(t *testing.T) {
 	assert.FileExists(t, r.Path("packages", "bare", "CHANGELOG.md"))
 }
 
+// TestFlowEmptyBuildAndPublishKeepTheWholeRecord: emptying a package's build
+// and publish slots stops its commands and nothing else. In a pushed release
+// commit the package still gets its manifest version, a changelog entry with
+// the change in it, its tag and its GitHub release, and a consumer that waits
+// for its publication builds afterwards. The slots are cleared by an empty
+// list or an empty string, never stated at all, or cleared beside a
+// postPublish hook that stays.
+func TestFlowEmptyBuildAndPublishKeepTheWholeRecord(t *testing.T) {
+	type ghRelease struct {
+		TagName string `json:"tag_name"`
+		Body    string `json:"body"`
+	}
+	for _, row := range []struct {
+		name      string
+		inherited *models.SpaceFlowConfig
+		own       string
+		ran       []string
+	}{
+		{name: "empty lists clear the inherited scripts", inherited: buildPublish(),
+			own: `{build: [], publish: []}`},
+		{name: "empty strings clear the inherited scripts", inherited: buildPublish(),
+			own: `{build: "", publish: ""}`},
+		{name: "slots absent"},
+		{name: "empty lists beside a postPublish hook",
+			inherited: &models.SpaceFlowConfig{Build: []string{"build"}, Publish: []string{"publish"},
+				PostPublish: []string{"postPublish"}},
+			own: `{build: [], publish: []}`,
+			ran: []string{"postPublish"}},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			srv, bodies := githubFake(t)
+			t.Setenv("DISPAT_IT_TOKEN", "tkn")
+			r := harness.New(t)
+			remote := r.AddBareRemote()
+			cfg := harness.BaseFile(2, 2)
+			cfg.Scripts = flowStageLog("build", "publish", "postPublish")
+			cfg.Spaces = map[string]models.SpaceConfig{
+				"images": {Path: models.PathList{"images"}, Flow: row.inherited,
+					IsBuildWaitingPublish: models.StageRelationOf(true)},
+				"sites": {Path: models.PathList{"sites"}, Flow: buildPublish()},
+			}
+			cfg.AutoVersion = &models.AutoVersionConfig{Enabled: models.Bool(true)}
+			cfg.Dependencies = models.Dependencies{{Consumer: "site", Provider: "image", Keep: true}}
+			cfg.Commit = &models.CommitConfig{Enabled: models.Bool(true), Push: true}
+			cfg.GitHub = &models.GitHubConfig{Enabled: models.Bool(true), AllPackages: models.Bool(true),
+				Owner: "acme", Repo: "mono", APIURL: srv.URL, TokenEnv: "DISPAT_IT_TOKEN"}
+			r.WriteConfigModel(cfg)
+			r.WriteFile(".gitignore", "stages.log\n")
+			seedManifest(r, "images", "image")
+			seedManifest(r, "sites", "site")
+			if row.own != "" {
+				r.WriteFile("images/image/dispat.yaml", "flow: "+row.own+"\n")
+			}
+			r.Commit("feat(image,site): ship the first image")
+			r.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
+
+			res := r.ReleaseOK()
+
+			assert.Equal(t, row.ran, flowStageSequence(t, r, "image"), "no build or publish command of the image ran")
+			assert.Equal(t, []string{"build", "publish"}, flowStageSequence(t, r, "site"))
+			published, built := -1, -1
+			for i, ev := range res.Events {
+				switch {
+				case ev.Package() == "image" && strings.HasPrefix(ev.Str("message"), "published"):
+					published = i
+				case ev.Package() == "site" && ev.Str("message") == "build started":
+					built = i
+				}
+			}
+			require.NotEqual(t, -1, published, "%s", res.Stdout)
+			assert.Greater(t, built, published, "the site's build waited for the image\n%s", res.Stdout)
+
+			assert.ElementsMatch(t, []string{"image@0.1.0", "site@0.1.0"}, r.TagList())
+			refs := remoteRefs(t, r, remote)
+			assert.Contains(t, refs, "refs/tags/image@0.1.0")
+			assert.Contains(t, refs, "refs/tags/site@0.1.0")
+			assert.Empty(t, receiptsOn(refs), "finalize consumed the receipts")
+			assert.Contains(t, r.Git("show", "image@0.1.0:images/image/package.json"), `"0.1.0"`)
+			changelog := r.Git("show", "image@0.1.0:images/image/CHANGELOG.md")
+			assert.Contains(t, changelog, "0.1.0")
+			assert.Contains(t, changelog, "ship the first image")
+			notes := map[string]string{}
+			for _, release := range decodeAll[ghRelease](t, bodies()) {
+				notes[release.TagName] = release.Body
+			}
+			assert.Len(t, notes, 2)
+			assert.Contains(t, notes["image@0.1.0"], "ship the first image")
+
+			tags := r.TagList()
+			r.ReleaseOK()
+			assert.Equal(t, tags, r.TagList(), "the recorded version is not released again")
+		})
+	}
+}
+
 // TestFlowParallelStagesRunAtOnce: a stage declared parallel to the tests
 // starts while the tests run, and the publish waits for both.
 func TestFlowParallelStagesRunAtOnce(t *testing.T) {
