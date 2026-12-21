@@ -613,13 +613,18 @@ func TestBondedRunConvictedHonestMinersAppealFromTheirReserveAndWin(t *testing.T
 	n.start(n.project, "marketplace", "duty")
 	n.juryRound(job, 0, bondedFirstSeats, 1, daemons...)
 	require.False(t, n.caseOf(job).IsUpheld, "a juror that runs what the client runs convicts")
+	// The first-round juror's other tickets may sit in the appeal, and its vote would join the two the round
+	// below waits for: the clock would then move on before both appeal jurors revealed, and an appeal changes
+	// the first ruling only by a strict majority of its eleven seats. Its duty ends with its round.
+	n.stop(juror)
+	daemons = []*bondedNode{first, second}
 	n.eventually("the miners appeal the conviction of their reproduced result", func() bool { return n.caseOf(job).Round == 1 }, daemons...)
 	for _, node := range appeal {
 		n.start(node, "miner")
 	}
 	daemons = append(daemons, appeal...)
 	n.juryRound(job, 1, bondedAppealSeats, len(appeal), daemons...)
-	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury overturns the conviction")
+	require.True(t, n.caseOf(job).IsUpheld, "the appeal jury overturns the conviction: %+v\n%s", n.caseOf(job), n.logs(daemons...))
 	n.eventually("the miners' duty delivers the paid artifacts", func() bool { return n.deliveries() > 0 }, daemons...)
 	require.Equal(t, bondedStatusAccepted, n.status(job))
 	for _, miner := range []*bondedNode{first, second} {

@@ -20,10 +20,18 @@ const timingBoundNotEnforcedPrefix = "timing bound not enforced on an instrument
 // values instead of failing the test. Correctness assertions never go
 // through it.
 func TimingBounds(t testing.TB) require.TestingT {
-	if coverDir() == "" && !raceBuild() {
+	if !IsInstrumented() {
 		return t
 	}
 	return timingBoundLogger{t: t}
+}
+
+// IsInstrumented reports whether the dispat under test is a coverage- or
+// race-instrumented build, which runs several times slower than a plain one:
+// a test scales a hard time limit of its own by it, rather than a bound it
+// asserts, which goes through TimingBounds.
+func IsInstrumented() bool {
+	return coverDir() != "" || raceBuild()
 }
 
 // timingBoundLogger records a missed bound and lets the test go on, so the

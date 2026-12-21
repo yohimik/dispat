@@ -38,6 +38,10 @@ const (
 	// took 25-35 s on a loaded four-CPU VM.
 	executionSweepScaleRunBound  = 120 * time.Second
 	executionSweepScaleTinyGoMul = 5
+	// executionSweepScaleInstrumentedMul scales the hard limit for a race- or
+	// coverage-instrumented dispat, which a loaded CI runner slows several
+	// times: the race pass once took longer than the plain limit.
+	executionSweepScaleInstrumentedMul = 4
 	// executionSweepScaleMinimumTasksPerSecond is the throughput floor of the
 	// large sweep, about a sixth of what it measured (3.1 tasks/s at 128).
 	executionSweepScaleMinimumTasksPerSecond = 0.5
@@ -204,9 +208,15 @@ func measureExecutionSweepScale(t *testing.T, packages int) executionSweepScaleM
 	if harness.IsTinyGo() {
 		bound *= executionSweepScaleTinyGoMul
 	}
+	if harness.IsInstrumented() {
+		bound *= executionSweepScaleInstrumentedMul
+	}
 	started := time.Now()
 	res := rig.repo.StartReleaseEnv(rig.env("GIT_TRACE2_EVENT="+trace), "run", "tests", "--since", "all",
-		"--distribution-mode", "compilation", "--return-endpoint", rig.returnURL).WaitFor(bound)
+		"--distribution-mode", "compilation", "--return-endpoint", rig.returnURL).WaitForDiagnostic(bound, func() {
+		t.Logf("the %d-package sweep did not finish within %s; %d of its tasks had run", packages, bound,
+			len(rig.nodesByPackage()))
+	})
 	elapsed := time.Since(started).Seconds()
 	require.Equal(t, 0, res.Code, "%d packages\nstdout:\n%s\nstderr:\n%s", packages, res.Stdout, res.Stderr)
 	finished, isFinished := executionLine(res, "run finished")
@@ -230,13 +240,21 @@ func TestExecutionRunSweepCostPerTaskStaysFlat(t *testing.T) {
 	small := measureExecutionSweepScale(t, executionSweepScaleSmallPackages)
 	large := measureExecutionSweepScale(t, executionSweepScaleLargePackages)
 	t.Logf("small %+v large %+v", small, large)
+	// Every bound below is a cost of the first node's waiting as much as of
+	// its work: a slow machine polls more often per task.
+	timing := harness.TimingBounds(t)
 	if !harness.IsTinyGo() {
-		require.GreaterOrEqual(t, float64(large.tasks)/large.seconds, executionSweepScaleMinimumTasksPerSecond)
+		require.GreaterOrEqual(timing, float64(large.tasks)/large.seconds, executionSweepScaleMinimumTasksPerSecond,
+			"the %d-task sweep took %.1f s", large.tasks, large.seconds)
 	}
-	require.LessOrEqual(t, large.gitPerTask, float64(executionSweepScaleGitPerTaskBound))
-	require.LessOrEqual(t, large.listingPerTask, float64(executionSweepScaleListingPerTaskBound))
-	require.LessOrEqual(t, large.gitPerTask, small.gitPerTask*executionSweepScaleGrowthRatio)
-	require.LessOrEqual(t, large.listingPerTask, small.listingPerTask*executionSweepScaleGrowthRatio)
+	require.LessOrEqual(timing, large.gitPerTask, float64(executionSweepScaleGitPerTaskBound),
+		"Git processes per task at %d tasks", large.tasks)
+	require.LessOrEqual(timing, large.listingPerTask, float64(executionSweepScaleListingPerTaskBound),
+		"listings per task at %d tasks", large.tasks)
+	require.LessOrEqual(timing, large.gitPerTask, small.gitPerTask*executionSweepScaleGrowthRatio,
+		"Git processes per task grew from %.1f at %d tasks", small.gitPerTask, small.tasks)
+	require.LessOrEqual(timing, large.listingPerTask, small.listingPerTask*executionSweepScaleGrowthRatio,
+		"listings per task grew from %.1f at %d tasks", small.listingPerTask, small.tasks)
 }
 
 // TestExecutionRunSweepPacesFetchMaintenancePerRepository: the first node of a

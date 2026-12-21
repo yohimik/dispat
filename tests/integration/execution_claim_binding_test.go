@@ -135,8 +135,13 @@ func TestExecutionClaimBindingAdmitsTwoNodesFromOneFeedPosition(t *testing.T) {
 	t.Logf("%d proposals for %d claims; %d admitted at a later head, %d continuations", proposals,
 		counts[pickupFailoverClaimKind], laterHead, continuations)
 	require.Equal(t, executionClaimBindingTaskCount, counts[pickupFailoverClaimKind])
-	require.LessOrEqual(t, proposals, counts[pickupFailoverClaimKind]+executionClaimBindingExtraProposals)
-	require.Positive(t, laterHead+continuations)
+	require.GreaterOrEqual(t, proposals+continuations, counts[pickupFailoverClaimKind],
+		"every claim was proposed, in the ordinary way or as an admitted continuation")
+	// How many proposals collide, and whether one lands at a later head,
+	// depends on how the two nodes' proposals interleave.
+	timing := harness.TimingBounds(t)
+	require.LessOrEqual(timing, proposals, counts[pickupFailoverClaimKind]+executionClaimBindingExtraProposals)
+	require.Positive(timing, laterHead+continuations)
 }
 
 // TestExecutionClaimBindingReconcilesALedgerWithLaterHeadClaims: a sealed

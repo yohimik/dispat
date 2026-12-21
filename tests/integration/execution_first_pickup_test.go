@@ -236,7 +236,7 @@ func TestExecutionSecondLongTaskStartsWhileTheFirstRuns(t *testing.T) {
 		"%d continuations granted, %d refused", starts[second].Sub(starts[first]), shortsEnded,
 		strings.Count(nodes, leaseHandoverGrantedOutcome), refused)
 	assert.True(t, starts[second].Before(ends[first]), "the second long task starts while the first runs")
-	assert.LessOrEqual(t, shortsEnded, executionSkewShortsEndedBound)
+	assert.LessOrEqual(harness.TimingBounds(t), shortsEnded, executionSkewShortsEndedBound)
 	assert.LessOrEqual(harness.TimingBounds(t), refused, executionSkewRefusedBound, "few continuations are refused")
 }
 

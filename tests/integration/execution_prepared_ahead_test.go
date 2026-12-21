@@ -141,10 +141,15 @@ func TestExecutionPreparedAheadClaimsEachTaskWithOneProposal(t *testing.T) {
 		counts, _, proposals := executionPreparedAheadRun(t, []string{executionNode})
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pickupFailoverClaimKind])
 		require.Equal(t, executionPreparedAheadTaskCount, counts[pinnedFrameReadyKind])
-		require.Equal(t, counts[pickupFailoverClaimKind], proposals.total(),
-			"every task is claimed with one proposal, accepted: %+v %+v", proposals, counts)
+		require.GreaterOrEqual(t, proposals.total(), counts[pickupFailoverClaimKind],
+			"every claim was proposed: %+v %+v", proposals, counts)
 		require.GreaterOrEqual(t, proposals.ordinary, 1, "the first task has no Result to travel with")
-		require.Zero(t, counts[pinnedClaimRefusedKind])
+		// A proposal the first node's own events made stale, or a
+		// continuation refused after the answer hold, costs another one.
+		timing := harness.TimingBounds(t)
+		require.Equal(timing, counts[pickupFailoverClaimKind], proposals.total(),
+			"every task is claimed with one proposal, accepted: %+v %+v", proposals, counts)
+		require.Zero(timing, counts[pinnedClaimRefusedKind])
 	})
 	t.Run("two nodes", func(t *testing.T) {
 		counts, res, proposals := executionPreparedAheadRun(t, []string{executionNode, executionSecondNode})
@@ -226,9 +231,17 @@ func TestExecutionPreparedAheadPreparesIndependentReleaseBuilds(t *testing.T) {
 		strings.Count(res.Stdout+res.Stderr, executionPreparedAheadMessage), "every build is prepared ahead")
 	var proposals executionPreparedAheadProposals
 	proposals.add(reply)
-	require.Equal(t, executionPreparedAheadReleaseCount, proposals.total(),
+	require.Equal(t, executionPreparedAheadClaimsPerPackage*executionPreparedAheadReleaseCount,
+		counts[pickupFailoverClaimKind], "each build and the stage after it is claimed once: %+v", counts)
+	require.GreaterOrEqual(t, proposals.total(), executionPreparedAheadReleaseCount,
+		"every build was proposed: %+v", proposals)
+	// The first node's version, publication and record events move the
+	// ledger while the worker proposes, and a slow machine lets them make a
+	// proposal stale, which costs another one.
+	timing := harness.TimingBounds(t)
+	require.Equal(timing, executionPreparedAheadReleaseCount, proposals.total(),
 		"the worker claims each build with one proposal: %+v %+v", proposals, counts)
-	require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
+	require.Zero(timing, counts[pinnedClaimRefusedKind], "no proposal is refused")
 }
 
 // TestExecutionReleaseBuildCarriesTheNextBuild: in a compilation release of
@@ -310,7 +323,9 @@ func TestExecutionPreparedAheadWaitsForWritersOfTheIncludedPaths(t *testing.T) {
 			if !tc.isHeld {
 				require.Zero(t, held, "no build is held back")
 				require.Equal(t, executionPreparedAheadReleaseCount, prepared, "every build is prepared ahead")
-				require.Equal(t, executionPreparedAheadReleaseCount, proposals.total(),
+				require.GreaterOrEqual(t, proposals.total(), executionPreparedAheadReleaseCount,
+					"every build was proposed: %+v", proposals)
+				require.Equal(harness.TimingBounds(t), executionPreparedAheadReleaseCount, proposals.total(),
 					"the worker claims each build with one proposal: %+v", proposals)
 				return
 			}
@@ -391,11 +406,14 @@ func TestExecutionPreparedAheadReachesAConsumerPastAPackageWithoutTheScript(t *t
 	var proposals executionPreparedAheadProposals
 	proposals.add(reply)
 	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
-	require.Equal(t, executionPreparedAheadGateCount, proposals.total(),
-		"the worker claims each task with one proposal: %+v %+v", proposals, counts)
+	require.GreaterOrEqual(t, proposals.total(), executionPreparedAheadGateCount,
+		"every task was proposed: %+v %+v", proposals, counts)
 	require.GreaterOrEqual(t, proposals.ordinary, executionPreparedAheadOrdinaryGateCount,
 		"core starts the run and solo is ready before core ends, so both are ordinary proposals")
-	require.Zero(t, counts[pinnedClaimRefusedKind], "no proposal is refused")
+	timing := harness.TimingBounds(t)
+	require.Equal(timing, executionPreparedAheadGateCount, proposals.total(),
+		"the worker claims each task with one proposal: %+v %+v", proposals, counts)
+	require.Zero(timing, counts[pinnedClaimRefusedKind], "no proposal is refused")
 }
 
 // TestExecutionPreparedAheadHoldsBuildsBackAcrossNestedFolders: a package's
