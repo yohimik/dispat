@@ -4,6 +4,7 @@ package sonic
 
 import (
 	"bytes"
+	"math/big"
 	"strings"
 	"testing"
 
@@ -148,4 +149,36 @@ func TestAMalformedBuildTreasuryIsAWarningAtConnectAndNothingMoreAtVerify(t *tes
 	require.NoError(t, err)
 	require.False(t, IsBuildTreasuryPaid(checks))
 	require.Len(t, lines(&log, "warn"), 1, "the verification adds no warning")
+}
+
+// Two marketplaces on one chain are two deployments: each that pays another treasury is warned about once.
+func TestEachMarketplaceOnAChainIsWarnedAboutOnce(t *testing.T) {
+	setBuildTreasury(t, otherTreasury)
+	var log bytes.Buffer
+	second := common.HexToAddress("0x00000000000000000000000000000000000a0099")
+	for _, marketplace := range []common.Address{sonictest.MarketAddress, second} {
+		for range 2 {
+			client := &Client{cfg: Config{Log: zerolog.New(&log)}, chainID: big.NewInt(sonictest.ChainID), market: marketplace}
+			client.compareTreasury(common.HexToAddress(otherTreasury), sonictest.TreasuryAddress)
+		}
+	}
+	warnings := lines(&log, "warn")
+	require.Len(t, warnings, 2, log.String())
+	require.Contains(t, warnings[1], `"marketplace":"`+second.Hex()+`"`)
+}
+
+// A treasury the connection could not read is read and compared again by verify-deployment.
+func TestVerifyDeploymentComparesATreasuryTheConnectionCouldNotRead(t *testing.T) {
+	setBuildTreasury(t, otherTreasury)
+	node, url := fakeChain(t)
+	node.Answer(sonictest.EscrowAddress, "treasury") // no value: the read fails
+	var log bytes.Buffer
+	client := treasuryClient(t, url, &log)
+	require.Empty(t, lines(&log, "warn"))
+	node.Answer(sonictest.EscrowAddress, "treasury", sonictest.TreasuryAddress)
+	_, err := client.VerifyDeployment(t.Context())
+	require.NoError(t, err)
+	warnings := lines(&log, "warn")
+	require.Len(t, warnings, 1, log.String())
+	require.Contains(t, warnings[0], "this marketplace pays its commission to "+sonictest.TreasuryAddress.Hex())
 }

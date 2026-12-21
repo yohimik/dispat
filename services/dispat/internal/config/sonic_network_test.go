@@ -107,7 +107,8 @@ func TestSonicNamedFormRefusals(t *testing.T) {
 			message: `sonic.networks["testnet"]: Sonic requires a positive chainId and valid RPC and signer environment variable names`},
 		"entry with a bad marketplace": {block: `{"network":"mainnet","networks":{"mainnet":` + entry("146", "0x0") + `}}`,
 			message: `sonic.networks["mainnet"]: sonic.marketplace requires a nonzero 20-byte Ethereum address`},
-		"nested networks": {block: `{"network":"mainnet","networks":{"mainnet":{"networks":{}}}}`, message: "networks"},
+		"nested networks": {block: `{"network":"mainnet","networks":{"mainnet":{"networks":{"inner":` + mainnetSonicEntry + `}}}}`,
+			message: `unknown key "miner.sonic.networks.mainnet.networks"`},
 		"miner signer beside networks": {block: namedSonicBlock, minerSigner: "MINER_KEY",
 			message: "miner: signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry, the key that entry signs with"},
 	} {
