@@ -19,7 +19,19 @@ import (
 const (
 	fakeSonicChainHex = "0x3909"
 	fakeSonicChainID  = 14601
+	// tinyGoSonicRefusal is how a TinyGo build answers every marketplace
+	// command and every miner command but serving: it has no Sonic client.
+	tinyGoSonicRefusal = "Sonic marketplace commands require a standard Go build of dispat"
 )
+
+// requireRefusedByTinyGo runs a marketplace or miner command on a TinyGo
+// build and requires its refusal, before it reads a chain or spends anything.
+func requireRefusedByTinyGo(t *testing.T, r *harness.Repo, args ...string) {
+	t.Helper()
+	refused := r.Command(args...)
+	require.Equal(t, 1, refused.Code, args)
+	require.Contains(t, refused.Stdout+refused.Stderr, tinyGoSonicRefusal, args)
+}
 
 // newFakeSonicNode answers the chain ID and the marketplace's two contract
 // lookups, and refuses every other call, so a command gets exactly as far as
@@ -74,6 +86,13 @@ func TestMarketplaceCommandsRefuseBeforeSpending(t *testing.T) {
  "miner":{"name":"alpha","payoutWallet":"0x2222222222222222222222222222222222222222",`+sonic+`}}`, fakeSonicChainID, fakeSonicChainID)
 	output := func(result harness.RunResult) string { return result.Stdout + result.Stderr }
 	r.WriteConfig("{}")
+	if harness.IsTinyGo() {
+		r.WriteConfig(project)
+		for _, args := range [][]string{{"marketplace", "jobs"}, {"miner", "jobs"}, {"marketplace", "fund", "0x01", "1 S"}} {
+			requireRefusedByTinyGo(t, r, args...)
+		}
+		return
+	}
 	for _, args := range [][]string{{"marketplace", "jobs"}, {"miner", "jobs"}} {
 		refused := r.Command(args...)
 		require.Equal(t, 1, refused.Code, args)

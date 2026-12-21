@@ -18,6 +18,16 @@ import (
 	"github.com/yohimik/dispat/tests/integration/internal/harness"
 )
 
+const (
+	// tinyGoMinerWorkspaceRefusal is how a TinyGo build refuses to serve as a
+	// miner: its os has no Root to keep storage scans and artifact writes
+	// inside the workspace.
+	tinyGoMinerWorkspaceRefusal = "miner storage and artifact installation require the standard Go build of dispat"
+	// tinyGoMinerRefusalWait bounds the refused miner's start: it clones its
+	// mailboxes before it measures their storage.
+	tinyGoMinerRefusalWait = time.Minute
+)
+
 func minerIdentity(t *testing.T) (string, string) {
 	t.Helper()
 	public, key, err := ed25519.GenerateKey(rand.Reader)
@@ -55,6 +65,13 @@ func TestRunPrivateMinerSeparateArtifacts(t *testing.T) {
 	routing := []string{"GIT_ALLOW_PROTOCOL=file", "GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=url.file://" + source + ".insteadOf", "GIT_CONFIG_VALUE_0=" + url, "GIT_CONFIG_KEY_1=url.file://" + artifacts + ".insteadOf", "GIT_CONFIG_VALUE_1=" + dest}
 	projectEnv := append(append(append([]string{}, env...), routing...), "PROJECT_SEED="+projectSeed)
 	minerEnv := append(append(env, routing...), "MINER_SEED="+minerSeed)
+	if harness.IsTinyGo() {
+		refused := miner.StartCommandEnv(minerEnv, "miner").WaitFor(tinyGoMinerRefusalWait)
+		require.NotZero(t, refused.Code)
+		require.Contains(t, refused.Stdout+refused.Stderr, tinyGoMinerWorkspaceRefusal)
+		require.NotContains(t, refused.Stdout+refused.Stderr, minerSeed)
+		return
+	}
 	worker := miner.StartCommandEnv(minerEnv, "miner")
 	defer func() { worker.Signal(os.Interrupt); worker.WaitFor(10 * time.Second) }()
 	run := project.CommandEnv(projectEnv, "run", "verify", "--since", "all", "--package", "api")
@@ -82,6 +99,10 @@ func TestRunPrivateMinerSeparateArtifacts(t *testing.T) {
 func TestMarketplaceEstimateUsesGrossBudget(t *testing.T) {
 	r := harness.New(t)
 	r.WriteConfig("{}")
+	if harness.IsTinyGo() {
+		requireRefusedByTinyGo(t, r, "marketplace", "estimate", "100 S", "2")
+		return
+	}
 	for i, expected := range []string{"65 S", "29.25 S", "16.25 S"} {
 		result := r.Command("marketplace", "estimate", "100 S", fmt.Sprint(i+1))
 		require.Equal(t, 0, result.Code, result.Stderr)
@@ -100,6 +121,10 @@ func TestMarketplaceEstimateUsesGrossBudget(t *testing.T) {
 
 func TestMarketplaceEstimateRunsOutsideAProjectWithOfferDefaults(t *testing.T) {
 	outside := harness.New(t)
+	if harness.IsTinyGo() {
+		requireRefusedByTinyGo(t, outside, "marketplace", "estimate", "100 S")
+		return
+	}
 	offline := outside.Command("marketplace", "estimate", "100 S")
 	require.Equal(t, 0, offline.Code, offline.Stdout+offline.Stderr)
 	require.Contains(t, offline.Stdout+offline.Stderr, "65 S")
