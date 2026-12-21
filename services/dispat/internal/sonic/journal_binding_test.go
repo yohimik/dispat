@@ -3,6 +3,7 @@
 package sonic
 
 import (
+	"context"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -13,6 +14,24 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/stretchr/testify/require"
 )
+
+// recordPath names one job's record of this client's signer, for tests that write a record on disk themselves.
+func (c *Client) recordPath(id [32]byte, suffix string) (path string, err error) {
+	err = c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+		path = journal.recordPath(id, suffix)
+		return nil
+	})
+	return path, err
+}
+
+// dutyPath names this client's duty state, for tests that write it on disk themselves.
+func (c *Client) dutyPath() (path string, err error) {
+	err = c.useMarketplaceJournal(dutyJournalSuffix, func(duty string) error {
+		path = duty
+		return nil
+	})
+	return path, err
+}
 
 // journalClient is a client of one marketplace on chain 146 whose journal lives in dir; the journal needs no RPC.
 func journalClient(t *testing.T, dir string, marketplace common.Address) *Client {
@@ -36,7 +55,7 @@ func TestSignerJournalStaysWithTheMarketplaceThatHoldsItsJobs(t *testing.T) {
 
 	other := journalClient(t, dir, second)
 	_, err = other.BondedJobs()
-	require.ErrorContains(t, err, "holds 1 job records and 0 unfinished jury cases of marketplace "+first.Hex())
+	require.ErrorContains(t, err, "holds 1 job records (146-"+crypto.PubkeyToAddress(key.PublicKey).Hex()+"-"+job.Hex()+".bonded) and 0 unfinished jury cases of marketplace "+first.Hex())
 	require.ErrorContains(t, err, "and this command uses marketplace "+second.Hex()+": let them finish or time out with that marketplace, or sign with another key")
 	_, err = journalClient(t, dir, second).PendingReveals()
 	require.ErrorContains(t, err, "the Sonic journal "+dir+" holds 1 job records")

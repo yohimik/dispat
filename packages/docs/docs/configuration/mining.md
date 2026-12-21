@@ -384,9 +384,15 @@ signer is logged.
 The Sonic journal keeps each chain's records apart by chain ID, and each marketplace's juror duty state and miner
 exposure ledger apart by its address. A signer's per-job records on one chain belong to one marketplace. While that
 marketplace still has job records or unfinished jury cases in the journal, another marketplace on the same chain with
-the same signer is refused with one line such as `the Sonic journal <folder> holds 2 job records and 0 unfinished jury
-cases of marketplace <address> for signer <wallet> on chain 14601, and this command uses marketplace <address>: let
-them finish or time out with that marketplace, or sign with another key`. When the contracts are redeployed on the
+the same signer is refused with one line such as `the Sonic journal <folder> holds 2 job records (<file>, <file>) and
+0 unfinished jury cases of marketplace <address> for signer <wallet> on chain 14601, and this command uses marketplace
+<address>: let them finish or time out with that marketplace, or sign with another key`. The line names up to three
+of the record files. Only job records (`.opened`, `.reveal`, `.bonded`, `.vote`) hold the journal; the temporary file
+of a write that a killed process left behind does not. Every write and every listing reads the binding again under a
+lock file per chain and signer, `<chainId>-<signer>.lock` in the journal folder, so two processes, or a long-running
+miner and a command started later, never write records of two marketplaces into one journal. The lock is held only
+while the files are read or written, never while a transaction waits. A journal folder dispat cannot write is still
+read without the lock, so a bound journal can be listed there. When the contracts are redeployed on the
 same chain, the new marketplace starts with a fresh duty cursor and exposure ledger once the old one's open jobs and
 cases have finished or timed out; going back to the old marketplace finds its own duty state and exposure ledger as
 they were. A duty state or exposure ledger written by an earlier build belongs to the marketplace the journal was

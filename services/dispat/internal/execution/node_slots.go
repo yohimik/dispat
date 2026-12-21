@@ -402,10 +402,10 @@ func (a *NodeSlotAuthority) withLock(ctx context.Context, action func() error) e
 		return err
 	}
 	defer file.Close()
-	if err := lockNodeSlotFile(ctx, file); err != nil {
+	if err := fsx.LockExclusive(ctx, file); err != nil {
 		return err
 	}
-	defer unlockNodeSlotFile(file)
+	defer fsx.UnlockExclusive(file)
 	return action()
 }
 

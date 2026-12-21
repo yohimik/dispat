@@ -68,7 +68,6 @@ const (
 	nodeSlotLocalSettlementUnreadableErrorFormat     = "execution: local node slot settlement is unreadable: %w"
 	nodeSlotLocalSettlementsUnreadableErrorFormat    = "execution: local node slot settlements are unreadable: %w"
 	nodeSlotLockFileName                             = "slots.lock"
-	nodeSlotLockRetryMilliseconds                    = 10
 	nodeSlotMacOSPlatformName                        = "darwin"
 	nodeSlotMaximumCapacityWeight                    = 1 << 20
 	nodeSlotMaximumIntentIdentityBytes               = 1024

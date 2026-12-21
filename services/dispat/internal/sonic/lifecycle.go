@@ -40,11 +40,7 @@ func (c *Client) OpenJob(ctx context.Context, spec JobSpec) (string, string, err
 	// The selector precedes a static tuple identical to Solidity's abi.encode(spec).
 	id := crypto.Keccak256Hash(common.BigToHash(c.chainID).Bytes(), common.BytesToHash(c.market.Bytes()).Bytes(), common.BytesToHash(sender.Bytes()).Bytes(), data[4:])
 	// A first node that stops after this point finds the funded job again on its next start.
-	path, err := c.recordPath(id, openedRecordSuffix)
-	if err != nil {
-		return "", "", err
-	}
-	if err := writeRecord(path, spec.ExpiresAt); err != nil {
+	if err := c.writeJobRecord(ctx, id, openedRecordSuffix, spec.ExpiresAt); err != nil {
 		return "", "", err
 	}
 	hash, err := c.send(ctx, payment{c.market, data, spec.Reward})
@@ -91,11 +87,7 @@ func (c *Client) CommitResult(ctx context.Context, result Result) (string, error
 	}
 	input := c.jobs.PackComputeCommitment(result.JobID, miner, result.Digest, result.Salt)
 	digest := crypto.Keccak256Hash(common.BigToHash(c.chainID).Bytes(), common.BytesToHash(c.market.Bytes()).Bytes(), input[4:])
-	path, err := c.recordPath(result.JobID, revealRecordSuffix)
-	if err != nil {
-		return "", err
-	}
-	if err := writeRecord(path, revealRecord{Digest: result.Digest, Salt: result.Salt}); err != nil {
+	if err := c.writeJobRecord(ctx, result.JobID, revealRecordSuffix, revealRecord{Digest: result.Digest, Salt: result.Salt}); err != nil {
 		return "", err
 	}
 	return c.submit(ctx, c.jobs.PackCommitResult(result.JobID, digest))

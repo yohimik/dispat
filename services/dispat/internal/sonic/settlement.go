@@ -8,22 +8,19 @@ import (
 	"errors"
 	"math/big"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
 const (
-	revealRecordSuffix   = ".reveal"
-	openedRecordSuffix   = ".opened"
-	bondedRecordSuffix   = ".bonded"
-	invalidBondedRecord  = "Sonic bonded job record is invalid"
-	recordSeparator      = "-"
-	recordFileMode       = 0600
-	invalidRevealRecord  = "Sonic reveal record does not hold a nonzero digest and salt"
-	journalListingSuffix = "probe"
+	revealRecordSuffix  = ".reveal"
+	openedRecordSuffix  = ".opened"
+	bondedRecordSuffix  = ".bonded"
+	invalidBondedRecord = "Sonic bonded job record is invalid"
+	recordSeparator     = "-"
+	recordFileMode      = 0600
+	invalidRevealRecord = "Sonic reveal record does not hold a nonzero digest and salt"
 )
 
 // AssignmentPhase follows DispatVerification.Phase.
@@ -52,14 +49,6 @@ func (c *Client) Address() (string, error) {
 	return address.Hex(), nil
 }
 
-func (c *Client) recordPath(id [32]byte, suffix string) (string, error) {
-	sender, err := c.journalSigner()
-	if err != nil {
-		return "", err
-	}
-	return c.journalPath(sender.Hex() + recordSeparator + common.Hash(id).Hex() + suffix)
-}
-
 // A record must reach the disk before the transaction it describes is signed.
 func writeRecord(path string, body any) error {
 	data, err := json.Marshal(body)
@@ -72,72 +61,67 @@ func writeRecord(path string, body any) error {
 	return syncJournal(path)
 }
 
+// writeJobRecord journals one job's record under the signer's journal lock, for this client's marketplace only.
+func (c *Client) writeJobRecord(ctx context.Context, id [32]byte, suffix string, body any) error {
+	return c.useSignerJournal(ctx, func(journal signerJournal) error {
+		return writeRecord(journal.recordPath(id, suffix), body)
+	})
+}
+
 func (c *Client) forgetRecord(id [32]byte, suffix string) error {
-	path, err := c.recordPath(id, suffix)
-	if err != nil {
-		return err
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return syncJournal(path)
+	return c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+		path := journal.recordPath(id, suffix)
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return syncJournal(path)
+	})
 }
 
 // records lists the job IDs this signer journaled with the given suffix.
 func (c *Client) records(suffix string) ([][32]byte, error) {
-	sender, err := c.journalSigner()
-	if err != nil {
-		return nil, err
-	}
-	probe, err := c.journalPath(journalListingSuffix)
-	if err != nil {
-		return nil, err
-	}
-	prefix := c.chainID.String() + recordSeparator + sender.Hex() + recordSeparator
-	entries, err := os.ReadDir(filepath.Dir(probe))
-	if err != nil {
-		return nil, err
-	}
 	var ids [][32]byte
-	for _, entry := range entries {
-		name, ok := strings.CutPrefix(entry.Name(), prefix)
-		if !ok || !entry.Type().IsRegular() {
-			continue
-		}
-		raw, ok := strings.CutSuffix(name, suffix)
-		if !ok {
-			continue
-		}
-		id, err := parseHash(raw)
+	err := c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+		var err error
+		ids, err = journal.records(suffix)
+		return err
+	})
+	return ids, err
+}
+
+// readJobRecords hands read every record with the suffix, listed and read under one hold of the journal lock.
+func (c *Client) readJobRecords(suffix string, read func(id [32]byte, path string) error) error {
+	return c.useSignerJournal(context.Background(), func(journal signerJournal) error {
+		ids, err := journal.records(suffix)
 		if err != nil {
-			continue
+			return err
 		}
-		ids = append(ids, id)
-	}
-	return ids, nil
+		for _, id := range ids {
+			if err := read(id, journal.recordPath(id, suffix)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // PendingReveals returns the commitments this signer made and has not yet disclosed.
 func (c *Client) PendingReveals() ([]Result, error) {
-	ids, err := c.records(revealRecordSuffix)
-	if err != nil {
-		return nil, err
-	}
-	results := make([]Result, 0, len(ids))
-	for _, id := range ids {
-		path, err := c.recordPath(id, revealRecordSuffix)
-		if err != nil {
-			return nil, err
-		}
+	results := []Result{}
+	err := c.readJobRecords(revealRecordSuffix, func(id [32]byte, path string) error {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		var record revealRecord
 		if json.Unmarshal(data, &record) != nil || record.Digest == (common.Hash{}) || record.Salt == (common.Hash{}) {
-			return nil, errors.New(invalidRevealRecord)
+			return errors.New(invalidRevealRecord)
 		}
 		results = append(results, Result{JobID: id, Digest: record.Digest, Salt: record.Salt})
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return results, nil
 }
@@ -222,33 +206,25 @@ func (c *Client) RememberBonded(id [32]byte, record json.RawMessage) error {
 	if !json.Valid(record) {
 		return errors.New(invalidBondedRecord)
 	}
-	path, err := c.recordPath(id, bondedRecordSuffix)
-	if err != nil {
-		return err
-	}
-	return writeRecord(path, record)
+	return c.writeJobRecord(context.Background(), id, bondedRecordSuffix, record)
 }
 
 // BondedJobs returns the journaled bonded jobs and their records.
 func (c *Client) BondedJobs() (map[[32]byte]json.RawMessage, error) {
-	ids, err := c.records(bondedRecordSuffix)
-	if err != nil {
-		return nil, err
-	}
-	jobs := make(map[[32]byte]json.RawMessage, len(ids))
-	for _, id := range ids {
-		path, err := c.recordPath(id, bondedRecordSuffix)
-		if err != nil {
-			return nil, err
-		}
+	jobs := map[[32]byte]json.RawMessage{}
+	err := c.readJobRecords(bondedRecordSuffix, func(id [32]byte, path string) error {
 		data, err := os.ReadFile(path)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if !json.Valid(data) {
-			return nil, errors.New(invalidBondedRecord)
+			return errors.New(invalidBondedRecord)
 		}
 		jobs[id] = data
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return jobs, nil
 }

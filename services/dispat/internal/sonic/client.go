@@ -14,7 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ethereum/go-ethereum"
@@ -74,9 +74,9 @@ type Client struct {
 	stake, jury common.Address
 	vault       *bindings.Stake
 	court       *bindings.Jury
-	// binding ties the signer's journal to this marketplace once, on the journal's first use.
-	binding    sync.Once
-	bindingErr error
+	// unnamedJournalsAdopted is set once the unnamed journals of an earlier build were adopted; a failed attempt
+	// is not remembered.
+	unnamedJournalsAdopted atomic.Bool
 	// treasury is the escrow's commission recipient once read: an immutable.
 	treasury *common.Address
 }
@@ -217,6 +217,15 @@ func (c *Client) Account(ctx context.Context, wallet string) (Account, error) {
 }
 
 func (c *Client) journalPath(name string) (string, error) {
+	dir, err := c.journalDir()
+	if err != nil {
+		return "", err
+	}
+	return c.journalFile(dir, name), nil
+}
+
+// journalDir is the private folder of the Sonic journal, created on first use.
+func (c *Client) journalDir() (string, error) {
 	dir := c.cfg.JournalDir
 	if dir == "" {
 		base, err := os.UserConfigDir()
@@ -232,5 +241,10 @@ func (c *Client) journalPath(name string) (string, error) {
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return "", errors.New(publicJournalDirectoryError)
 	}
-	return filepath.Join(dir, c.chainID.String()+"-"+name), nil
+	return dir, nil
+}
+
+// journalFile names a journal of this client's chain in the journal folder.
+func (c *Client) journalFile(dir, name string) string {
+	return filepath.Join(dir, c.chainID.String()+"-"+name)
 }

@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
 func TestNodeSlotsReserveFullWeightAcrossAuthorities(t *testing.T) {
@@ -304,7 +306,7 @@ func TestNodeSlotOSLockHelper(t *testing.T) {
 	require.NoError(t, err)
 	file, err := os.OpenFile(filepath.Join(a.dir, "slots.lock"), os.O_RDWR, 0o600)
 	require.NoError(t, err)
-	require.NoError(t, lockNodeSlotFile(context.Background(), file))
+	require.NoError(t, fsx.LockExclusive(context.Background(), file))
 	fmt.Println("locked")
 	time.Sleep(5 * time.Second)
 }
