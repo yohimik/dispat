@@ -152,3 +152,30 @@ func TestNetworkFlagRefusesANameNoBlockConfigures(t *testing.T) {
 	require.ErrorContains(t, err, `--network "testnet" is not an entry of miner.sonic.networks (configured: mainnet)`,
 		"one invocation is on one network: every named block of the file must answer the flag")
 }
+
+// The project's and the miner's blocks of one file, as this invocation resolves them, cannot sign with one key for two
+// marketplaces of one chain: the journal holds one marketplace's jobs per chain and key.
+func TestOneKeyOnTwoMarketplacesOfOneChainAcrossBlocksIsRefused(t *testing.T) {
+	const message = "execution.decentralized.sonic and miner.sonic name the same chainId and signerEnv with different marketplaces; a key signs for one marketplace per chain"
+	other := `{"chainId":146,"rpcEnv":"SONIC_RPC","signerEnv":"SONIC_KEY","marketplace":"0x00000000000000000000000000000000000000cc"}`
+	_, err := loadSonicFile(t, sonicFile(mainnetSonicEntry, other))
+	require.ErrorContains(t, err, message)
+
+	sameMarketplace := `{"chainId":146,"rpcEnv":"SONIC_RPC","signerEnv":"SONIC_KEY","marketplace":"0x00000000000000000000000000000000000000AA"}`
+	_, err = loadSonicFile(t, sonicFile(mainnetSonicEntry, sameMarketplace))
+	require.NoError(t, err, "one marketplace in both blocks")
+	otherKey := `{"chainId":146,"rpcEnv":"SONIC_RPC","signerEnv":"MINER_KEY","marketplace":"0x00000000000000000000000000000000000000cc"}`
+	_, err = loadSonicFile(t, sonicFile(mainnetSonicEntry, otherKey))
+	require.NoError(t, err, "two keys")
+
+	minerSigner := `{"spaces":{"libs":{"path":"packages"}},"execution":{"decentralized":{"sonic":` + mainnetSonicEntry +
+		`}},"miner":{"signerEnv":"SONIC_KEY","sonic":` + otherKey + `}}`
+	_, err = loadSonicFile(t, minerSigner)
+	require.ErrorContains(t, err, message, "miner.signerEnv is the key the miner signs with")
+
+	testnetMiner := `{"chainId":14601,"rpcEnv":"SONIC_TESTNET_RPC","signerEnv":"SONIC_TESTNET_KEY","marketplace":"0x00000000000000000000000000000000000000cc"}`
+	_, err = loadSonicFile(t, sonicFile(namedSonicBlock, testnetMiner))
+	require.NoError(t, err, "the project's default network is the mainnet")
+	_, err = loadSonicFile(t, sonicFile(namedSonicBlock, testnetMiner), "testnet")
+	require.ErrorContains(t, err, message, "--network selects the project's testnet entry")
+}

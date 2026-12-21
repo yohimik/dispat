@@ -361,6 +361,7 @@ Configuration loading checks every entry as it checks a flat block, and refuses:
 | A `network` that names no entry | `sonic.network "testnet" is not an entry of sonic.networks (configured: mainnet)` |
 | Two entries with one `chainId` and `marketplace` | `sonic.networks "a" and "b" name the same chainId and marketplace` |
 | Two entries with one `chainId` and `signerEnv` | `sonic.networks "a" and "b" name the same chainId and signerEnv; a key signs for one marketplace per chain` |
+| `execution.decentralized.sonic` and `miner.sonic`, as the invocation resolves them, with one `chainId` and signer (`miner.signerEnv` where set) and different marketplaces | `execution.decentralized.sonic and miner.sonic name the same chainId and signerEnv with different marketplaces; a key signs for one marketplace per chain` |
 | An invalid entry | the flat block's message after `sonic.networks["testnet"]: ` |
 | `miner.signerEnv` beside a miner's `networks` | `miner: signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry, the key that entry signs with` |
 

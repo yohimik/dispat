@@ -31,6 +31,7 @@ const (
 	unknownSonicNetworkErrorFormat     = "sonic.network %q is not an entry of sonic.networks (configured: %s)"
 	sharedSonicNetworkErrorFormat      = "sonic.networks %q and %q name the same chainId and marketplace"
 	sharedSonicSignerErrorFormat       = "sonic.networks %q and %q name the same chainId and signerEnv; a key signs for one marketplace per chain"
+	sharedSonicSignerAcrossBlocksError = "execution.decentralized.sonic and miner.sonic name the same chainId and signerEnv with different marketplaces; a key signs for one marketplace per chain"
 	invalidSonicNetworkErrorFormat     = "sonic.networks[%q]: %w"
 	minerSignerWithNetworksError       = "signerEnv cannot be combined with sonic.networks; state signerEnv in each sonic.networks entry, the key that entry signs with"
 	unknownNetworkFlagErrorFormat      = "--network %q is not an entry of %s.networks (configured: %s)"
@@ -128,7 +129,27 @@ func selectSonicNetworks(c *File, flags *pflag.FlagSet) error {
 		}
 		c.SonicNetworks = append(c.SonicNetworks, selection)
 	}
-	return nil
+	return refuseOneSignerAcrossBlocks(c)
+}
+
+// refuseOneSignerAcrossBlocks refuses a file whose project and miner blocks, as this invocation resolves them, sign
+// with one key for two marketplaces of one chain: the signer's journal holds one marketplace's jobs per chain, so the
+// miner and the project would refuse each other at run time. The miner signs with miner.signerEnv where it is set.
+func refuseOneSignerAcrossBlocks(c *File) error {
+	if c.Execution == nil || c.Execution.Decentralized == nil || c.Execution.Decentralized.Sonic == nil ||
+		c.Miner == nil || c.Miner.Sonic == nil {
+		return nil
+	}
+	project, miner := c.Execution.Decentralized.Sonic, c.Miner.Sonic
+	minerSigner := miner.SignerEnv
+	if c.Miner.SignerEnv != "" {
+		minerSigner = c.Miner.SignerEnv
+	}
+	if project.ChainID != miner.ChainID || project.SignerEnv == "" || project.SignerEnv != minerSigner ||
+		strings.EqualFold(project.Marketplace, miner.Marketplace) {
+		return nil
+	}
+	return errors.New(sharedSonicSignerAcrossBlocksError)
 }
 
 func selectSonicNetwork(block sonicBlock, requested string) (public.SonicNetworkSelection, error) {
