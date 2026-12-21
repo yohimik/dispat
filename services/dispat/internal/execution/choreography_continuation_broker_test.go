@@ -481,13 +481,13 @@ func TestContinuationShareRuleCountsOnlyClaimableTasks(t *testing.T) {
 func TestContinuationIsAnsweredOnlyOnceItsTransactionIsDurable(t *testing.T) {
 	f := newSettlementTransactionFixture(t)
 	entry := f.continuationEntry(t)
-	original := f.fixture.mailbox.remote
-	f.fixture.mailbox.remote = &choreographyAtomicUnknownTransport{transportx: original, always: true}
+	original := f.remote.load()
+	f.remote.use(&choreographyAtomicUnknownTransport{transportx: original, always: true})
 	require.ErrorIs(t, f.settle(t), errChoreographyAtomicUnresolved)
 	answer := f.broker.awaitContinuation(t.Context(), entry)
 	require.True(t, answer.IsUnsettled, "%+v", answer)
 
-	f.fixture.mailbox.remote = original
+	f.remote.use(original)
 	require.NoError(t, f.settle(t))
 	receipt := f.answer(t, entry)
 	require.True(t, receipt.Accepted, "%+v", receipt)

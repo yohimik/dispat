@@ -14,6 +14,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 const settlementTransactionQuietPeriod = 200 * time.Millisecond
@@ -35,6 +37,82 @@ type settlementTransactionFixture struct {
 	// reads records the reads of the branches a test watches; it wraps the
 	// remote before any goroutine of the fixture can read it.
 	reads *receiptBranchReads
+	// remote is the mailbox's remote, which a test replaces through it while
+	// the fixture's preparer may be reading the mailbox.
+	remote *swappableRemote
+}
+
+// swappableRemote is a remote a test replaces while another goroutine uses
+// it: the replacement is atomic, so each call goes to the remote before it or
+// to the one after it, never to a half-written field.
+type swappableRemote struct {
+	current atomic.Pointer[swappedRemote]
+}
+
+type swappedRemote struct{ transportx }
+
+func newSwappableRemote(remote transportx) *swappableRemote {
+	s := &swappableRemote{}
+	s.use(remote)
+	return s
+}
+
+// load is the remote the calls now go to.
+func (s *swappableRemote) load() transportx { return s.current.Load().transportx }
+
+// use sends every later call to remote.
+func (s *swappableRemote) use(remote transportx) { s.current.Store(&swappedRemote{remote}) }
+
+func (s *swappableRemote) PushCreate(ctx context.Context, remote, oid, branch string) error {
+	return s.load().PushCreate(ctx, remote, oid, branch)
+}
+
+func (s *swappableRemote) PushCreateAtomic(ctx context.Context, remote string, refs []gitx.CreateRef) error {
+	return s.load().PushCreateAtomic(ctx, remote, refs)
+}
+
+func (s *swappableRemote) PushAdvance(ctx context.Context, remote, oid, branch, expectedOld string) error {
+	return s.load().PushAdvance(ctx, remote, oid, branch, expectedOld)
+}
+
+func (s *swappableRemote) PushAtomicAdvances(ctx context.Context, remote string,
+	refs []gitx.BranchAdvance) error {
+	return s.load().PushAtomicAdvances(ctx, remote, refs)
+}
+
+func (s *swappableRemote) ListRemoteHeads(ctx context.Context, remote, pattern string) ([]gitx.RemoteHead, error) {
+	return s.load().ListRemoteHeads(ctx, remote, pattern)
+}
+
+func (s *swappableRemote) ListRemoteHeadsExact(ctx context.Context, remote string,
+	branches []string) ([]gitx.RemoteHead, error) {
+	return s.load().ListRemoteHeadsExact(ctx, remote, branches)
+}
+
+func (s *swappableRemote) FetchRefs(ctx context.Context, remote string, branches []string) error {
+	return s.load().FetchRefs(ctx, remote, branches)
+}
+
+func (s *swappableRemote) DeleteRemoteBranchesLease(ctx context.Context, remote string,
+	leases []gitx.BranchLease) ([]gitx.BranchOutcome, error) {
+	return s.load().DeleteRemoteBranchesLease(ctx, remote, leases)
+}
+
+func (s *swappableRemote) DeleteLocalTransportRefs(ctx context.Context, branches []string) error {
+	return s.load().DeleteLocalTransportRefs(ctx, branches)
+}
+
+func (s *swappableRemote) ResolveFetchedCommit(ctx context.Context, localRef, wantOID string, maxDepth int) error {
+	return s.load().ResolveFetchedCommit(ctx, localRef, wantOID, maxDepth)
+}
+
+func (s *swappableRemote) ResolveFetchedCommitTip(ctx context.Context, localRef, wantOID string,
+	maxDepth int) (string, error) {
+	return s.load().ResolveFetchedCommitTip(ctx, localRef, wantOID, maxDepth)
+}
+
+func (s *swappableRemote) ResolveCommit(ctx context.Context, rev string) (string, error) {
+	return s.load().ResolveCommit(ctx, rev)
 }
 
 func newSettlementTransactionFixture(t *testing.T) settlementTransactionFixture {
@@ -81,7 +159,8 @@ func newSettlementTransactionFixtureFrom(t *testing.T, settings settlementFixtur
 		AuthorityID: "0123456789abcdef0123456789abcdef", AdmissionSeconds: choreographyTestAdmissionSeconds,
 		Protocol: ChoreographyDependencyScopedProtocolVersion, Tasks: tasks})
 	reads := &receiptBranchReads{transportx: fixture.mailbox.remote}
-	fixture.mailbox.remote = reads
+	remote := newSwappableRemote(reads)
+	fixture.mailbox.remote = remote
 	consumer := persist.opts.Tasks[1]
 	carrierOID, err := fixture.mailbox.PrepareChoreographyPreparedCarrier(t.Context(),
 		ChoreographyPreparedCarrier{ChoreographyRunBinding: binding, GraphRootOID: persist.opts.GraphRootOID,
@@ -128,7 +207,7 @@ func newSettlementTransactionFixtureFrom(t *testing.T, settings settlementFixtur
 		persist: persist, broker: broker, opts: opts, binding: binding, build: build,
 		consumer: consumer, claim: claim, proposal: proposal},
 		carrierOID: carrierOID, captures: captures, pendingCaptures: pendingCaptures, predecessors: predecessors,
-		reads: reads}
+		reads: reads, remote: remote}
 	t.Cleanup(broker.RegisterResultValidator(build.Task, func(Result) error { return nil }))
 	if isResultHeld {
 		f.heldResult, f.heldPack = prepareChoreographyFixturePickupResult(t, fixture,
@@ -174,6 +253,14 @@ func (f settlementTransactionFixture) settle(t *testing.T) error {
 		TaskID: f.build.Task, PackageOutcome: resultSettlementBuiltOutcome})
 }
 
+// pendingPush is the first node's pending ledger push, read under the
+// persist's lock, since the fixture's preparer writes the ledger too.
+func (f settlementTransactionFixture) pendingPush() *choreographyAtomicPush {
+	f.persist.mu.Lock()
+	defer f.persist.mu.Unlock()
+	return f.persist.pending
+}
+
 func (f settlementTransactionFixture) frameReadyCount() int {
 	f.persist.mu.Lock()
 	defer f.persist.mu.Unlock()
@@ -192,8 +279,8 @@ func (f settlementTransactionFixture) frameReadyCount() int {
 // a restarted first node replays the same prepared state.
 func TestSettlementTransactionWritesSettlementAndPreparationInOnePush(t *testing.T) {
 	f := newSettlementTransactionFixture(t)
-	counter := &ledgerChainCountingTransport{transportx: f.fixture.mailbox.remote}
-	f.fixture.mailbox.remote = counter
+	counter := &ledgerChainCountingTransport{transportx: f.remote.load()}
+	f.remote.use(counter)
 	require.NoError(t, f.settle(t))
 	require.Len(t, counter.pushes, 1, "settlement and preparation share one push")
 	events := f.lastEvents(2)
@@ -279,7 +366,7 @@ func TestSettlementTransactionFallsBackToSingleWritesWhenRefused(t *testing.T) {
 	hookPath := filepath.Join(f.fixture.endpoint, "hooks", "pre-receive")
 	require.NoError(t, os.WriteFile(hookPath, []byte(hook), choreographyRefusalHookFileMode))
 	require.NoError(t, f.settle(t))
-	require.Nil(t, f.persist.pending)
+	require.Nil(t, f.pendingPush())
 	require.Eventually(t, func() bool { return f.frameReadyCount() == 1 },
 		readyPreparationTestBound, readyPreparationTestPoll, "the preparer prepares the consumer")
 	f.persist.mu.Lock()
@@ -296,19 +383,20 @@ func TestSettlementTransactionFallsBackToSingleWritesWhenRefused(t *testing.T) {
 // then settles the package and prepares the consumer exactly once.
 func TestSettlementTransactionWithALostReplyStaysPending(t *testing.T) {
 	f := newSettlementTransactionFixture(t)
-	original := f.fixture.mailbox.remote
-	f.fixture.mailbox.remote = &choreographyAtomicUnknownTransport{transportx: original, always: true}
+	original := f.remote.load()
+	f.remote.use(&choreographyAtomicUnknownTransport{transportx: original, always: true})
 	require.ErrorIs(t, f.settle(t), errChoreographyAtomicUnresolved)
-	require.Len(t, f.persist.pending.mutations, 2, "the whole transaction stays pending")
-	pending := f.persist.pending.newLedger()
+	held := f.pendingPush()
+	require.Len(t, held.mutations, 2, "the whole transaction stays pending")
+	pending := held.newLedger()
 	f.broker.mu.Lock()
 	require.Equal(t, 1, f.broker.tasks[f.consumer.Task].remaining)
 	require.True(t, f.broker.tasks[f.build.Task].pendingPackageSettlement)
 	f.broker.mu.Unlock()
 
-	f.fixture.mailbox.remote = original
+	f.remote.use(original)
 	require.NoError(t, f.settle(t))
-	require.Nil(t, f.persist.pending)
+	require.Nil(t, f.pendingPush())
 	require.Equal(t, pending, remoteChoreographyOID(t, f.fixture, f.persist.opts.Ledger.Branch),
 		"the retry pushes the same commits")
 	require.Equal(t, 1, f.frameReadyCount())
@@ -352,8 +440,8 @@ func TestSettlementTransactionEndsWithAContinuationThatNamesIt(t *testing.T) {
 	inputs, err := f.broker.readyInputsDigest(f.broker.tasks[f.consumer.Task])
 	f.broker.mu.Unlock()
 	require.NoError(t, err)
-	counter := &ledgerChainCountingTransport{transportx: f.fixture.mailbox.remote}
-	f.fixture.mailbox.remote = counter
+	counter := &ledgerChainCountingTransport{transportx: f.remote.load()}
+	f.remote.use(counter)
 	receipt, err := f.persist.PersistTaskPackageSettlementTransaction(t.Context(), ChoreographySettlementTransaction{
 		Settlement: ChoreographyTaskPackageSettlement{TaskID: f.build.Task, TerminalOID: terminal,
 			PackageOutcome: resultSettlementBuiltOutcome},
