@@ -17,22 +17,29 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestGitFaultChangedFilesReplyConsumesItsRequest(t *testing.T) {
+func TestGitFaultRepliesConsumeTheirFiniteRequest(t *testing.T) {
 	// Larger than the pipe buffer: a successful early reply cannot hide the
 	// writer's broken pipe behind scheduling that happens to accept a tiny query.
 	input := strings.Repeat(strings.Repeat("a", 40)+"\n", 32768)
-	for name, tc := range map[string]struct{ output, firstInputLine string }{
-		"text":                {output: " "},
-		"framed bytes":        {output: "\x1einvalid\x1f\x00"},
-		"selected first line": {output: " ", firstInputLine: strings.Repeat("a", 40)},
+	listing := []string{"log", "--no-walk=unsorted", "--stdin"}
+	for name, tc := range map[string]struct {
+		output, firstInputLine string
+		args                   []string
+	}{
+		"text":                   {output: " ", args: listing},
+		"framed bytes":           {output: "\x1einvalid\x1f\x00", args: listing},
+		"selected first line":    {output: " ", firstInputLine: strings.Repeat("a", 40), args: listing},
+		"hashed transport files": {output: "\n", args: []string{"hash-object", "-w", "--no-filters", "--stdin-paths"}},
+		"hashed content":         {output: "\n", args: []string{"hash-object", "-w", "--stdin"}},
+		"reference transaction":  {output: "\n", args: []string{"update-ref", "--stdin"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fault := NewGitFault(t, GitFault{Pattern: "*log --no-walk=unsorted --stdin*", Output: tc.output,
+			fault := NewGitFault(t, GitFault{Pattern: "*" + strings.Join(tc.args, " ") + "*", Output: tc.output,
 				FirstInputLine: tc.firstInputLine})
 			ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, "sh", "-c", `exec git "$@"`, "sh",
-				"-c", "maintenance.autoDetach=false", "-C", t.TempDir(), "log", "--no-walk=unsorted", "--stdin")
+			cmd := exec.CommandContext(ctx, "sh", append([]string{"-c", `exec git "$@"`, "sh",
+				"-c", "maintenance.autoDetach=false", "-C", t.TempDir()}, tc.args...)...)
 			cmd.WaitDelay = time.Second
 			cmd.Env = append(os.Environ(), fault.Env()...)
 			var stdout, stderr bytes.Buffer

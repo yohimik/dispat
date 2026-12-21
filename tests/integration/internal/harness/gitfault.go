@@ -329,14 +329,20 @@ pass_through() {
 	fi
 	exec "$DISPAT_IT_GIT_REAL" "$@"
 }
-drain_changed_files_input() {
-	# LocalGitx sends this finite listing request before reading the reply.
-	# A successful replacement must consume it or an early exit can produce
-	# EPIPE instead of the malformed reply the scenario meant to test. Skip
-	# only the global options LocalGitx prepends, inspecting verb and option
-	# tokens rather than matching words inside paths or configuration values.
-	# Other protocols, notably interactive cat-file --batch, must not wait
-	# for EOF. After already let the real command consume its own request.
+drain_request_input() {
+	# A replacement reply must consume a finite request dispat writes on stdin
+	# before it reads the reply, or the early exit can make dispat's write fail
+	# with EPIPE instead of reporting the malformed reply the scenario meant to
+	# test. Those requests end: LocalGitx.runStream hands os/exec a reader that
+	# is not a file (services/dispat/internal/gitx/gitx.go:835-836), so os/exec
+	# copies it and closes the pipe at its end; the mining mailbox does the same
+	# (services/dispat/internal/mining/git.go git). The finite requests are
+	# log --no-walk=unsorted --stdin, hash-object --stdin and --stdin-paths, and
+	# update-ref --stdin. Skip only the global options LocalGitx prepends,
+	# inspecting verb and option tokens rather than matching words inside paths
+	# or configuration values. cat-file --batch is interactive: it answers each
+	# request while the caller keeps stdin open, so it must never wait for EOF.
+	# After already let the real command consume its own request.
 	[ "$DISPAT_IT_GIT_FAULT_AFTER" -eq 0 ] || return 0
 	while [ "$#" -gt 0 ]; do
 		case "$1" in
@@ -349,6 +355,18 @@ drain_changed_files_input() {
 				cat >/dev/null
 				return "$?"
 			fi
+			return 0
+			;;
+		hash-object|update-ref)
+			shift
+			for option in "$@"; do
+				case "$option" in
+				--stdin|--stdin-paths)
+					cat >/dev/null
+					return "$?"
+					;;
+				esac
+			done
 			return 0
 			;;
 		*) return 0 ;;
@@ -427,12 +445,12 @@ $DISPAT_IT_GIT_FAULT_PATTERN)
 			fi
 		fi
 		if [ -n "$DISPAT_IT_GIT_FAULT_OUTPUT_FILE" ]; then
-			drain_changed_files_input "$@" || exit "$?"
+			drain_request_input "$@" || exit "$?"
 			cat "$DISPAT_IT_GIT_FAULT_OUTPUT_FILE"
 			exit 0
 		fi
 		if [ -n "$DISPAT_IT_GIT_FAULT_OUTPUT" ]; then
-			drain_changed_files_input "$@" || exit "$?"
+			drain_request_input "$@" || exit "$?"
 			printf '%s' "$DISPAT_IT_GIT_FAULT_OUTPUT"
 			exit 0
 		fi
