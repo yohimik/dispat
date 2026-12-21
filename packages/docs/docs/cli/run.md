@@ -252,7 +252,10 @@ effects. See [Running on worker nodes](#running-on-worker-nodes).
 
 Opens the run's marketplace jobs on that entry of `execution.decentralized.sonic.networks` instead of its `network`,
 for example `--network testnet`. It is refused when the project's `sonic` block is flat or absent and when the name is
-not an entry. See [Choose the Sonic network](../configuration/mining.md#choose-the-sonic-network).
+not an entry. When the marketplace is disabled or does not take this command's work (`tasks` is not set), the flag
+is accepted, the run opens no job on that network, and it warns `--network "testnet" selects a Sonic network, but
+this command opens no marketplace job`; the exit status does not change. See
+[Choose the Sonic network](../configuration/mining.md#choose-the-sonic-network).
 
 ### `--return-endpoint`, `--return-listen`
 

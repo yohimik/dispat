@@ -1120,9 +1120,7 @@ func (r *runner) runConfigured() int {
 	log := sender.Attach(newLogger(cfg.LogLevel, cfg.LogFormat, r.stdout))
 	command := configuredCommand{config: cfg, root: resolvedRoot, path: cfgPath, log: log}
 	r.logConfiguration(command)
-	if isMarketplaceUsedBy(cfg, r.inv.cmd) {
-		logSonicNetwork(log, cfg, r.inv.cmd)
-	}
+	logRunSonicNetwork(log, cfg, r.inv.cmd, r.sonicNetworkRequest())
 	migrationLog := log
 	if r.inv.cmd == cmdExec {
 		migrationLog = sender.Attach(newLogger(cfg.LogLevel, cfg.LogFormat, r.stderr))

@@ -10,9 +10,10 @@ import (
 )
 
 const (
-	unnamedSonicNetworkErrorFormat = "--network %q: no named networks are configured in %s"
-	sonicNetworkLogMessage         = "Sonic network"
-	sonicNetworkOverrideMessage    = "--network overrides the configured sonic.network"
+	unnamedSonicNetworkErrorFormat  = "--network %q: no named networks are configured in %s"
+	sonicNetworkLogMessage          = "Sonic network"
+	sonicNetworkOverrideMessage     = "--network overrides the configured sonic.network"
+	unusedSonicNetworkWarningFormat = "--network %q selects a Sonic network, but this command opens no marketplace job"
 )
 
 // sonicNetworkRequest is the --network value of one invocation and whether it was passed.
@@ -63,6 +64,19 @@ func sonicNetworkEvent(log zerolog.Logger, selection public.SonicNetworkSelectio
 		event = event.Str("network", selection.Name)
 	}
 	return event.Uint64("chainId", selection.ChainID).Str("marketplace", selection.Marketplace)
+}
+
+// logRunSonicNetwork names the network a release or a run opens marketplace jobs on. --network on one that opens
+// none is accepted, since the named block answers it, but warned about: the command runs locally while the user
+// asked for a network.
+func logRunSonicNetwork(log zerolog.Logger, cfg *config.File, cmd string, request sonicNetworkRequest) {
+	if isMarketplaceUsedBy(cfg, cmd) {
+		logSonicNetwork(log, cfg, cmd)
+		return
+	}
+	if request.isRequested {
+		log.Warn().Msgf(unusedSonicNetworkWarningFormat, request.name)
+	}
 }
 
 // isMarketplaceUsedBy reports whether a release or a run can open marketplace jobs, which is when it names the
