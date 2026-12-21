@@ -272,7 +272,9 @@ RUN --mount=type=cache,target=/root/.cache/go-build \
 # say, so it never touches the binary this gate accepts, and the harness skips
 # it under a prebuilt TinyGo run. Naming it here keeps the rule below absolute:
 # a test that skips for any other reason fails the gate, and the gate says
-# which test it was.
+# which test it was. The five mixed-release scenarios are left out the same
+# way: each needs an earlier release's binary in DISPAT_IT_PREVIOUS_BINARY,
+# is run by hand, and skips everywhere else.
 FROM tiny-build AS tiny-test
 ARG TARGETARCH
 # The TinyGo binary under test is the one in dist, never the one this stage's
@@ -315,7 +317,7 @@ RUN --mount=type=cache,target=/home/gopher/.cache,uid=1001,gid=1001 \
     DISPAT_TEST_BINARY="/dist/dispat-tiny-linux-${TARGETARCH}" \
       testreport test tiny-integration --shards 6 -- \
         -C /src/tests/integration -count=1 -timeout 120m \
-        -skip '^TestGoInstallBuildUsesTheGoToolchainForUpdates$' ./...; \
+        -skip '^(TestGoInstallBuildUsesTheGoToolchainForUpdates|TestExecutionClaimBindingPreviousReleaseNodeRefusesTheRun|TestExecutionClaimBindingPreviousReleaseRefusesToRetireTheRun|TestExecutionClaimBindingNodeServesAPreviousReleaseRun|TestExecutionLeaseHandoverJournalFailsClosedForAPreviousRelease|TestExecutionRuntimeFramePreviousReleaseNodeNeverRunsItOnTheHost)$' ./...; \
     cp /src/coverage/testlog/tiny-integration.json /gate/integration.json; \
     jq -s -e 'any(.[]; .Action == "pass" and .Package == "github.com/yohimik/dispat/tests/integration" and (has("Test") | not)) and all(.[]; .Action != "fail" and (.Action != "skip" or (has("Test") | not)))' /gate/integration.json > /dev/null \
       || { jq -r 'select(has("Test") and (.Action == "skip" or .Action == "fail")) | "\(.Action): \(.Test)"' /gate/integration.json; \
