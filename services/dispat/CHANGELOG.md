@@ -1,5 +1,5560 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.14 (2026-12-21)
+
+### Features
+
+- warn when a marketplace pays another treasury than the build's ([013682b](https://github.com/yohimik/dispat/commit/013682bff49dda69904ae81e57cc84d971aa0427)) (by yohimik, Claude Opus 5.5)
+  A build that carries dispat's treasury wallet now reads the escrow's
+  treasury when a Sonic client connects and, when the marketplace pays
+  its commission elsewhere, logs one warning per process and marketplace
+  that names both addresses, with the marketplace and chain id. The
+  command goes on: an independent or private deployment is legitimate,
+  and a rebuilt binary says whatever its builder set, so this is not a
+  security check. Every command that connects is covered, since the
+  release run, the marketplace commands, the miner and the juror all
+  connect through sonic.NewClient.
+
+  A build without a treasury reads nothing. The read is shared with the
+  deployment check of the same client; a failed read is a debug line and
+  is not tried again in the process. verify-deployment keeps its line for
+  a matching treasury; the independent-deployment line is replaced by the
+  warning. The fake chain counts reads so the tests can prove each case.
+
+- stamp dispat's treasury wallet into the release binaries ([b3cda69](https://github.com/yohimik/dispat/commit/b3cda6913f897e0dbd9d36e47764ffec5ff62f21)) (by yohimik, Claude Opus 5.5)
+  The release build reads DISPAT_TREASURY, dispat's treasury wallet, and
+  stamps it into internal/sonic.buildTreasury of the six gc binaries with
+  -X. scripts/treasury-ldflags.sh checks the value first (0x and 40
+  hexadecimal digits, not the zero address) and fails the build on a
+  malformed one; it prints only whether the wallet is set. An unset or
+  empty variable builds as before, which is every local build and fork.
+  The TinyGo binaries are not stamped: they carry no Sonic client.
+
+  The release-build and smoke scripts always pass the variable (empty
+  when unset) and the export-binaries and test-binaries runtimes forward
+  it by name, so the value reaches Buildx through its environment and
+  never appears on a command line. The smoke stage refuses a linux gc
+  binary that does not name the wallet the release set.
+
+  dispat marketplace verify-deployment adds one information line when the
+  build names a treasury: the deployment pays this build's treasury
+  wallet, or it is an independent deployment and its commission goes to
+  the escrow's own treasury. The exit status is unchanged. A verbose
+  --version (--log-level debug or trace) names the build's treasury wallet
+  or none, so a published binary can be checked without a chain; the
+  plain --version is unchanged.
+
+  Tests: the accessor (unset, valid, malformed, zero address), the note on
+  the fake chain (none, match, independent, malformed), the verbose
+  version line, and scripts/treasury-ldflags-test.sh, run by the
+  test-bootstrap stage, which builds dispat with the flag the script
+  prints and reads the address back from --version. Seven mutants killed.
+
+- select a named Sonic network from the config or with --network ([07d7399](https://github.com/yohimik/dispat/commit/07d7399bb987cb7b095808e623687489a6d029af)) (by yohimik, Claude Opus 5.5)
+  A sonic block, at execution.decentralized.sonic and at miner.sonic, may
+  now name several networks under networks and pick the default with
+  network; the flat form keeps its meaning. --network on miner,
+  marketplace, release and run selects another entry for one invocation,
+  for example to test on a testnet with nothing on mainnet touched.
+
+  The loader validates every entry as a flat block, refuses a block that
+  writes both forms, a name outside [a-z0-9-], a default that names no
+  entry, two names for one chainId and marketplace, and miner.signerEnv
+  beside networks (a key would sign on every network). It then replaces
+  the block with the selected entry, so everything downstream reads one
+  flat block and the name enters nothing that is signed or hashed: a named
+  block resolving to the values of a flat one loads byte for byte alike.
+
+  --network beside a flat or absent block is refused with "no named
+  networks are configured", an unknown name lists the configured ones,
+  and a foreign command refuses the flag as before. Each command logs the
+  network once at info and warns when the flag overrides the configured
+  one; the RPC endpoint and the signer stay out of the log. The private
+  planner of a distributed run reloads its configuration with the same
+  selection; peers plan without it.
+
+- let bonded miners mirror a job's source for its jury ([194a179](https://github.com/yohimik/dispat/commit/194a179f030b0441d5ac33b96a4147435199e582)) (by yohimik, Claude Opus 5.5)
+  The R5 economics review (e5, N4) found that a client which challenges an
+  honest result and then withholds its repository makes every honest
+  appeal seat vote NO_INPUTS: the appeal hangs and the false first-round
+  conviction stands. Jurors fetched the source only from the project.
+
+  DispatMarketplace lets a miner of a challengeable, silenced or disputed
+  job announce inputs. miner.sourceMirror names an HTTPS Git repository:
+  after committing to a bonded job the miner pushes the source commit it
+  ran, with its history, to refs/dispat/sources/<job>, and when the job is
+  disputed, and again when it appeals a conviction, its duty announces the
+  mirror beside the offer. A juror tries the project first, then every
+  announced HTTPS mirror, newest first and at most eight, each fetch
+  bounded by the Git deadline and the juror's storage limit, and accepts a
+  mirror only when the ref holds exactly the commit the offer (hashed into
+  the job's recipe) names. A miner that cannot push warns and still serves
+  the job.
+
+- cap a bonded miner's reward, stake multiple and exposure per client ([f98c9ae](https://github.com/yohimik/dispat/commit/f98c9ae6536181795dcd2b064a4cd4d79b73dfb2)) (by yohimik, Claude Opus 5.5)
+  The economics review (e4 M3, m6) found that the pool check scales with one
+  job's reward: one operator's 3,520 S in 11 aged wallets passes it for
+  every 100 S job and can be the whole jury of several jobs of one client at
+  once. A miner had no setting to bound what one job or one client could
+  cost it.
+
+  miner.economics gains maximumBondedReward and maximumStakeMultiple, and
+  clientExposureMultiple (default 32): a miner refuses a bonded job whose
+  client would hold more rewards against it within 40 days, the job
+  included, than the juror pool's dependable bond (whole seat locks at this
+  job's seat lock, as the pool check measures it) divided by the multiple.
+  The refusal names both numbers. Committed jobs are journaled per signer
+  with their commit block, so the bound survives a restart and ages on the
+  chain's clock; entries older than 40 days whose job is no longer held are
+  pruned, and jobs admitted but not committed count in memory until their
+  pickup ends, so parallel slots cannot pass the bound together.
+
+  The busy-juror end-to-end test now bonds a pool that holds both of its
+  runs' jobs at 32 times; every other bonded end-to-end test passes on the
+  defaults.
+
+- show each jury seat's outcome and refund a silenced job's sponsors ([c8713cb](https://github.com/yohimik/dispat/commit/c8713cb209fd1ee890e9155358031702ea58081e)) (by yohimik, Claude Opus 5.5)
+  A silenced bonded job cancels its escrow at once, but marketplace refund
+  refused it as settled and the client's duty never took the deposit back,
+  so a sponsor's money waited for nothing. Refund and the duty now return
+  it while the disclosers' compensation waits for the window.
+
+  A juror whose bond was cut after a job's creation could still lock it on
+  chain, yet BestTickets counted only the remaining bond, so such a juror
+  left seats it was owed to others; it now counts the releasing part.
+
+  marketplace case status prints, once a case is final, every seat's vote
+  and what the seat table gave it: lock back and one fee, lock back
+  without a fee, three fees lost, the whole lock lost, or absent.
+
+  Real-binary tests (MNR-07..09) cover the silenced flow and its winning
+  challenge, seed reschedules and lapses by the case steps and the client
+  duty, a lapsed appeal, deployment verification, the juror bond release
+  and the trio stake refusal, with the fake chain driving miners through
+  new fake_openJob, fake_join and fake_reveal controls.
+
+- release cut juror bonds and verify the bonded deployment ([1e59869](https://github.com/yohimik/dispat/commit/1e59869b77c530e0d1f2df2c811bd6c6b3d7dd4d)) (by yohimik, Claude Opus 5.5)
+  R4 changed what the bonded client must do. A cut juror bond now stays
+  lockable until its release time, a job is created only on a pool of 16
+  seat locks outside its client, a seed lapses after a day, and a jury
+  built with other settings is refused by the vault.
+
+  - dispat miner juror release returns a released bond; juror unbond and a
+    lower bond report the releasing amount and releaseAt; stake status and
+    juror status show both.
+  - dispat miner|marketplace verify-deployment prints each wiring, code
+    hash, treasury and library check and exits 1 on a mismatch; staking,
+    a bond rise, posting and taking a bonded job are refused on a failing
+    deployment, checked once per chain and marketplace address.
+  - The pool check names the chain's ShallowPool gate first, counts a cut
+    bond only for jobs created before the cut, and warns when one wallet
+    holds so much that an appeal could not be seated.
+  - Juror loops draw the seed of every case their bond reaches, miners and
+    clients theirs; past the hash horizon a draw reschedules, past the
+    seed deadline it lapses the round (steps reschedule and lapse).
+  - A three-miner quorum needs bonded.stakeMultiple 5; a miner does not
+    commit without free stake for its rank's lock; estimate shows the
+    locks and the grossed-up silent charges of a bonded quorum.
+
+- withdraw a project's bonds and reserve its appeal at posting ([9510d6e](https://github.com/yohimik/dispat/commit/9510d6ee917556a04ab0fc9978af8aba3adbf4a9)) (by yohimik, Claude Opus 5.5)
+  A project's returned challenge bonds and bounties land in the stake
+  vault, and only a miner command could withdraw them: `dispat
+  marketplace stake withdraw|status` now does it with the project
+  signer.
+
+  A hand challenge (`case challenge <jobId> [digest]`) is journaled like
+  a run's, so `dispat marketplace duty` appeals a ruling that upholds the
+  paid digest against it.
+
+  Fixes:
+  - a bonded job is posted only when the run budget and the wallet hold
+    its reward plus 16 juror fees (a challenge and an appeal bond), and
+    the run's budget check counts the same 16 fees per job; it counted 5,
+    so a run could post a job it then could not challenge and appeal
+  - `marketplace estimate` reports the bonded trust mode with openMarket
+  - BondedConfig comments now state the 1h window, the default sampling
+    rate and the 1.2/(1+k) floor the code enforces, and that
+    allowShallowPool lowers only the 64-ticket floor
+
+- add bonded stake, juror, pool and case commands with a client duty ([1307ef6](https://github.com/yohimik/dispat/commit/1307ef66b8f3e2fc60f6b525581150ba2da825b7)) (by yohimik, Claude Opus 5.5)
+  Bonded mode had no command line: stake, juror bonds and every
+  permissionless step of a job or its case needed the miner daemon or a
+  counterparty. New commands, each refused with its reason before
+  anything is signed and each behind CheckBondedMode:
+  - dispat miner stake deposit|request-withdraw|withdraw|status
+  - dispat miner juror bond|unbond|status [--reward]
+  - dispat miner|marketplace pool [--reward]: the pool numbers and verdict
+  - dispat miner|marketplace case <step> <jobId>: status, challenge,
+    escalate, finalize, expire, draw, claim-seat, seat, vote, rule,
+    appeal, close, resolve, next
+  - dispat marketplace duty: the client's loop over the jobs it opened;
+    it draws cases on them whoever opened them, finalizes, resolves,
+    refunds, and appeals a ruling that upholds a digest its own
+    re-execution disputed (journaled, so a restart neither loses nor
+    repeats it)
+  A client challenge now keeps an appeal bond in the run budget and the
+  wallet, and is refused by name without one.
+
+  Fixes found while testing against a stateful loopback chain
+  (internal/sonic/sonictest, also served by sonictest/fakesonic):
+  - a miner's automatic appeal and challenge of a wrong discloser were
+    always refused by the spending journal: its bonded budget had no
+    limit for bonds; it is now one challenge and one appeal per job
+  - a juror restarted after finding a case and before voting lost the
+    seat: the duty state now journals the cases it serves
+
+- challenge a wrong discloser and size the bonded reserves in Go ([be08d47](https://github.com/yohimik/dispat/commit/be08d478b3d03a3cb91b397d4f19bc2fe0a52d3c)) (by yohimik, Claude Opus 5.5)
+  - A miner that left a bonded job silent challenges the disclosers' digest
+    inside the window when it differs from its own committed result; its
+    journaled reveal is kept for that until then.
+  - The appeal reserve covers one appeal bond for every bonded job the
+    miner still holds stake in plus the new one, with a named message.
+  - The pool check also reads past juries' turnout from JurorDrawn and
+    VoteRevealed events and asks for 9/10 of seats voting over the last
+    64 seated rounds, warning only when no jury has sat yet.
+  - Silenced jobs are finalized after their window by the duty loops and
+    by recovery of the first node.
+
+- claim the best tickets and appeal false convictions in Go ([d10ba58](https://github.com/yohimik/dispat/commit/d10ba5860cd6730157d8fc52ae4019315cd71247)) (by yohimik, Claude Opus 5.5)
+  The Go bindings follow R3. A juror claims its lowest-key tickets, at
+  most one per seat, from the bond it held before the job was created.
+  Client and miner refuse a pool under 64 tickets, with less than 4/5 of
+  the bond outside the parties usable as tickets or a wallet above a
+  tenth; allowShallowPool overrides down to 32 tickets. A miner keeps the
+  appeal bond in its wallet before taking a bonded job and appeals a
+  first-round conviction of the digest it committed.
+
+- run bonded jobs end to end in the first node and the miner ([17c6ed1](https://github.com/yohimik/dispat/commit/17c6ed133304dfaf47e46a3fd0989d58f54c93fc)) (by yohimik, Claude Opus 5.5)
+  - The first node samples a bonded payout at q once it is challengeable,
+    re-executes it in the pinned runtime and challenges a different
+    digest after announcing the offer; it then finalizes the job and only
+    then reads the deliveries. A disagreement goes to the jury.
+  - A miner double-runs a bonded task under another time zone, locale,
+    path and CPU share and reports a failure instead of committing when
+    the digests differ. It holds its sealed result in the journal and
+    delivers it only once its digest is paid.
+  - A duty loop finalizes, expires, escalates and resolves journaled
+    bonded jobs, announces their offer to a jury, and for a juror claims
+    winning tickets, re-executes, commits and reveals, voting NO_INPUTS
+    when no offer verifies.
+  - Bonded offers fix SOURCE_DATE_EPOCH to the source commit time, carry
+    a 15 minute disclosure window and a 1 hour challenge window, refuse a
+    sample at or below 1.2/(1+k) and need 2 S. Client and miner refuse a
+    juror pool under 64 seat-equivalents or with a wallet above a tenth,
+    unless allowShallowPool takes the risk. CheckBondedMode is the one
+    switch that refuses the open market.
+
+- read the ticket jury and link the settlement library in Go ([b11de26](https://github.com/yohimik/dispat/commit/b11de26245058b22ee89c5cf2c1babf0a4afcc60)) (by yohimik, Claude Opus 5.5)
+  The Go bindings follow the R2 contracts: juror bonds replace opt-in, a
+  round is seeded, its winning tickets claimed and its jury seated, and an
+  absence can be reported. The client computes ticket keys locally with
+  the jury's encoding, lists its winning tickets from the bond it held
+  before the round opened, and finds seeded rounds by their SeedDrawn
+  events. The local EVM test deploys the jury and the settlement library
+  first and links the library into the marketplace.
+
+- open the paid market to unpinned miners as bonded jobs ([7bf5eec](https://github.com/yohimik/dispat/commit/7bf5eec605d9ebe021a209a830e3773ab522d9b9)) (by yohimik, Claude Opus 5.5)
+  openMarket now turns paid public work into bonded jobs instead of being
+  refused: miners lock stakeMultiple times their share, each payout waits
+  for a challenge window and a staked jury rules on disputes. The new
+  bonded settings take stakeMultiple (3 to 19, default 9), challengeWindow
+  (1h to 72h, default 6h) and challengeProbability, which defaults to
+  max(0.2, 2/(1+k)) and is refused at or below 1/(1+k), where cheating
+  pays. openMarket needs public visibility, since jurors re-execute the
+  job, and a quorum of 2 or 3 with maximumMiners equal to it. A miner
+  refuses a bonded job before claiming it when its free stake cannot cover
+  the lock of the best rank. Miners opt into jury duty with juror.
+
+- add Sonic client calls for stake, jury and bonded jobs ([a135df9](https://github.com/yohimik/dispat/commit/a135df9f8a2e1d735e1dfaebd3ff8e8930fcdd4e)) (by yohimik, Claude Opus 5.5)
+  The client reads the stake vault and the jury from the marketplace on
+  first use and signs deposits, unbonding, withdrawals, juror opt-in and
+  opt-out, challenges and appeals bonded with the seats times the juror
+  fee, escalation, finalize, resolve, input announcements, draws, rulings
+  and closing. A juror vote is journaled with its salt before the
+  commitment is signed, so a restart reveals the same vote and never
+  commits another digest in the same round.
+
+- let a repository's publication commands overlap in a distributed release ([26718e5](https://github.com/yohimik/dispat/commit/26718e5eb11d3131aefd324cd24201d0c002bb7f)) (by yohimik, Claude Opus 5.5)
+  A distributed single-history release chained every publish task of the
+  repository into the signed graph, so one package's hooks, command and
+  records all ran before the next package's started. execution.
+  overlapPublications (default false) replaces that chain with a
+  reader-writer lane per repository: the installation of admitted outputs, the
+  beforePublish hook, the space login, the records and postPublish take the
+  lane exclusively; the lock and relevance revalidation and the publication
+  command take it shared, entered directly when nothing before the check
+  writes the checkout and by an atomic downgrade otherwise, so no writer comes
+  between a check and its command. Waiting writers are preferred, so a record
+  never waits for commands that started after it asked. After a command that
+  overlapped others, the package is revalidated with the lane exclusive
+  again, outside its own folder and the overlapping packages' folders; a
+  change is E234 (io-integrity) on a recorded publication and the run fails.
+
+  With the setting off the compiled graph and its digest are byte for byte
+  what they were (golden test taken before the change). With it on, the
+  first node, the executor and every peer compile the same graph: the
+  setting travels in the release's pinned invocation, which a binary that
+  does not know it refuses to decode before any effect. Fleets keep their
+  whole-task serialization, and a run without choreographers has no lane.
+  Overlap needs execution.concurrency >= 2 on the orchestrator; concurrent
+  commands are bounded by the publish budget and that capacity.
+
+  Tests: lane semantics (exclusion, downgrade, writer preference, cancelled
+  waits, -race), the executor with a probing runner (hooks and records never
+  beside a command, budget 2 of 3, one fresh check per publication, lock
+  loss, E234 critical) and six integration scenarios, each run 5 times, 5/5.
+
+- select pinned runtimes and place eligible package tasks on miners ([eb8efb1](https://github.com/yohimik/dispat/commit/eb8efb1aea54b2ff1030289e57f92b65e25cc27f)) (by yohimik, OpenAI GPT-6)
+
+- exchange signed Git assignments and verify Sonic miner results ([e7fff71](https://github.com/yohimik/dispat/commit/e7fff71e40a26960665cf6c1b43819abeb0197d8)) (by yohimik, OpenAI GPT-6)
+
+- run isolated scripts and declarative Buildx tasks through Docker ([f3af115](https://github.com/yohimik/dispat/commit/f3af1150b667df0fb027ff79cd2c7b20ebe251a6)) (by yohimik, OpenAI GPT-6)
+
+- coordinate Sonic transactions with generated Go Ethereum bindings ([f51690a](https://github.com/yohimik/dispat/commit/f51690a484083bf5ddfe22921621512b2b94a6fd)) (by yohimik, OpenAI GPT-6)
+
+### Fixes
+
+- keep a miner's journaled delivery when its duty announces a dispute ([de3f881](https://github.com/yohimik/dispat/commit/de3f8814a9a8fd4a85aca997d81649096383130d)) (by yohimik, Claude Opus 5.5)
+  A convicted honest miner sometimes never appealed. Its duty sweep read
+  the job's bonded record, the miner's assignment then journaled its
+  held delivery, and the sweep's announcement of the disputed job wrote
+  back the whole record it had read, without the delivery. With no
+  delivery journaled the sweep never appealed the conviction, and would
+  not have delivered after a final payout. The window is the few
+  milliseconds between the sweep's read and its write, while a dispute
+  lands as the miner journals its delivery: on a real chain a challenge
+  right after the payout hits it too.
+
+  The journal now changes a bonded record in place under one hold of
+  the signer's journal lock (sonic.Client.UpdateBonded). The offer,
+  mirror, delivery and announcement writers of a miner all use it, so
+  none drops a field another wrote meanwhile.
+
+- trace why the miner duty leaves a disputed job unappealed ([c3dfa18](https://github.com/yohimik/dispat/commit/c3dfa1872628260c0469a032fffd50bc896a2020)) (by yohimik, Claude Opus 5.5)
+  A convicted miner whose duty sweep decided not to appeal said nothing:
+  every false path of appealConviction and sweep returned silently, so a
+  lost appeal (and the miner's bond) left no trace of its reason. The
+  duty now logs at debug, once per change of reason and job, why it
+  leaves a disputed job it was paid for unappealed: no delivery
+  journaled, already appealed, case not ruled, ruling not a conviction
+  of the committed digest, or appeal window closed by this machine's
+  clock, with the case's phase, round, appeal end, the clock, the paid
+  digest and the first verdict.
+
+- publish a bonded proof on the delivery context after the window ([acb4bb4](https://github.com/yohimik/dispat/commit/acb4bb4dd8a8315aed03346238aeb79a37bcc1e4)) (by yohimik, Claude Opus 5.5)
+  ba85e1ab let the payout sample outlive the job's deadline, and
+  awaitFinal already waited on the delivery context, but settle then
+  published the verified proof on the job-deadline context: a bonded job
+  whose sample or finalization ended past the deadline failed with "Git
+  hash-object failed for mining evidence: context deadline exceeded"
+  after its payout was final, and collected no artifacts. A bonded job
+  now publishes the proof on the delivery context, as collectPaid
+  already does; each Git command keeps its own bound. No other step of
+  settle after check and awaitFinal runs on the deadline context.
+
+  The sample's comment now says what is true: it runs on the delivery
+  context and ends at its own bounds or at shutdown, not at the job's
+  deadline; nothing ties it to the challenge window yet. Its context is
+  named reexecution beside the predicate r.sample. A sample cut by
+  shutdown logs one warning and does not challenge.
+
+- pass only Git's own probe link in a miner storage scan ([7846c13](https://github.com/yohimik/dispat/commit/7846c13515c965e7468970b8e8b5a547b210ecd0)) (by yohimik, Claude Opus 5.5)
+  2fb73c4f let any linked or vanished path stand for one scan, which also
+  let a FIFO, a too-deep path or a gone slot folder pass once, a
+  flickering link live on and a failed scan skip its size check. Go
+  back to failing at the first scan and narrow the exception to exactly
+  what the host's Git makes: a symlink named t plus six characters,
+  directly in <slot>/.git or <slot>/rerun/.git, whose target is
+  "testing". The task's container mounts only the source folders, so a
+  workload cannot write there. The scan counts on past that link, so the
+  size check always runs.
+
+  A folder removed between its Lstat and its listing is now gone like a
+  vanished file; the slot folder itself gone stays fatal at once.
+
+- run the bonded payout sample on the delivery context, not to expiry ([c9efe64](https://github.com/yohimik/dispat/commit/c9efe642a2c2248c8b5617639495dd03e9d5311e)) (by yohimik, Claude Opus 5.5)
+  The client's sample re-executed a bonded payout on the job's deadline
+  context, so a payment that landed near expiry cut the re-execution and
+  left the payout unchallenged. It now runs on the delivery context, as
+  awaitFinal does: it ends at its own bounds or at shutdown, not at the
+  job's deadline. Nothing ties it to the challenge window yet.
+
+- let a miner storage scan pass Git's own symlink probe ([2fb73c4](https://github.com/yohimik/dispat/commit/2fb73c4f76fda46eef185b81b7f73f1235f62cf7)) (by yohimik, Claude Opus 5.5)
+  git init probes core.symlinks with a link in .git that it removes at
+  once. A storage scan that met that link took it for a linked path of
+  the workload, cancelled the task and SIGTERMed the init. The client's
+  bonded payout sample then failed with "Git init failed ... signal:
+  terminated" plus the linked-path error and left a wrong paid digest
+  unchallenged; miner pickups and juror re-executions share the watch.
+
+  A linked or vanished path now ends the task only when the next scan,
+  a storage interval later, still meets it. finish() keeps its strict
+  final scan, and a growing workload is still cancelled at once.
+
+- expire set-aside Sonic transactions and reconcile them in place ([58c2d4f](https://github.com/yohimik/dispat/commit/58c2d4f1ea5568cdc6efffbc91248ee1a4c3fd9d)) (by yohimik, Claude Opus 5.5)
+  Review of the set-aside journal records: a settled record answered any
+  later operation with the same destination, value and calldata with its
+  old hash, sending nothing, for good; the records were never collected,
+  so the seventeenth incident blocked the signer again; a reverted
+  transaction was kept; a retry made a settled record pending again and
+  could broadcast its spent nonce; and every cause was reported as a
+  different pending transaction.
+
+  A settled record now answers for 24 hours from its signing and is then
+  dropped. Past 16 the oldest is dropped with a warning. A reverted
+  earlier transaction is dropped with a warning and the operation goes
+  on. A matching record is reconciled where it lies: with its receipt the
+  operation is answered by it, with a warning, and the record consumed;
+  without one the record stays and the operation is unresolved. Journal
+  errors name what failed. Unit tests cover each case under -race.
+
+- let a signer go on past another operation's mined transaction ([77e0d61](https://github.com/yohimik/dispat/commit/77e0d617f272d0529a7bae37005e8b9f5d503cfe)) (by yohimik, Claude Opus 5.5)
+  The race job failed the bonded juror restart test: the juror was
+  killed after its commit was mined but before it read the receipt, so
+  the commit stayed journaled as the signer's pending transaction, and
+  the restarted juror's reveal was refused every tick
+  with "a different pending Sonic transaction for this signer must be
+  reconciled first". Only a retry of the commit itself could clear it, and
+  a juror that sees its commit on chain never retries it: it is slashed as
+  absent. Every operation of a signer shares that journal.
+
+  A pending transaction of another operation that has a receipt is now
+  set aside as a settled record, and the operation goes on; a retry of the
+  earlier operation takes its record back and answers with its hash, so
+  nothing is sent twice. One without a receipt, or past 16 records, blocks
+  as before. The fake chain can withhold a method's receipts, and the
+  test now kills the juror inside that window: it failed every run before
+  and passes 10 of 10 plain and 10 of 10 race-built under load.
+
+- time a silent miner out when its deadline kills an evidence read ([4836b23](https://github.com/yohimik/dispat/commit/4836b23b29ecd04cf9a697744cc749dc4a099574)) (by yohimik, Claude Opus 5.5)
+  On the arm64 TinyGo gate a pinned run failed its package with the
+  escrow locked instead of timing its silent miner out: the miner's
+  deadline fell while a git ls-remote of its evidence ran, the deadline
+  killed it, and the read ended in "Git ls-remote failed for mining
+  evidence: signal: terminated". The outcome read took only an error that
+  is the context's own deadline as the miner's deadline, and a killed Git
+  command does not return that.
+
+  The read now asks its deadline context: when that passed and the run
+  goes on, a Sonic miner is silent, timed out and replaced, and a Git-only
+  approval's read ends with its deadline, whatever the killed read
+  returned. Two unit tests with a git whose ls-remote never answers fail
+  with the CI error before and pass after; the pinned silent-miner test
+  passes 3 runs quiet and 3 under race-built load, and every pinned test
+  passes.
+
+- keep a TinyGo build's sockets out of the commands it starts ([4e0d41a](https://github.com/yohimik/dispat/commit/4e0d41a7967839c12095f1d502663424ce3e0170)) (by yohimik, Claude Opus 5.5)
+  Against the tiny binary, a first node restarted while a task command
+  it had started still ran could not bind its retained return listener:
+  "address already in use". TinyGo's net opens sockets without
+  close-on-exec, so every child held the listener, and its TCPListener
+  has no SyscallConn to reach the descriptor.
+
+  fsx.MarkSocketsCloseOnExec marks every socket descriptor in
+  /proc/self/fd close-on-exec in the TinyGo build, the standard library's
+  rule for every socket, and does nothing in the standard build. The
+  return listener runs it after it listens and after each accept, and the
+  return transport after it dials; a missing /proc is logged at debug.
+  TestTinyGoLinuxListenerStaysOutOfAChild fails without the marking and
+  passes with it under TinyGo; the restart test passes 3 of 3 against a
+  TinyGo arm64 build and against gc, and ten tests that start commands
+  with output pipes pass against the tiny binary.
+
+- leave the five mixed-release scenarios out of the TinyGo gate ([c8435d4](https://github.com/yohimik/dispat/commit/c8435d494bce592a435093e313df730e1c874031)) (by yohimik, Claude Opus 5.5)
+  The TinyGo acceptance gate refuses any skipped test, and five scenarios
+  skip wherever DISPAT_IT_PREVIOUS_BINARY names no earlier release: the
+  three claim-binding ones, the lease hand-over journal and the runtime
+  frame against a previous release. CI reported them as its 5 skips.
+
+  tiny-test now leaves them out by name beside the go install test, as
+  its comment says it does for a test that cannot run there.
+
+- keep the index time on a capture's copy in the TinyGo build too ([8323df5](https://github.com/yohimik/dispat/commit/8323df504416aaeb2d0bc6256c15fc079e351fa3)) (by yohimik, Claude Opus 5.5)
+  The TinyGo acceptance gate failed 165 tests on both arches: every
+  distributed release or sweep that the tiny binary started stopped at its
+  first capture, "keeping the time of the index ... on its copy: operation
+  not implemented". The capture keeps the index's time on its copy so Git
+  re-hashes a racily clean file (3fe014bb), through os.Chtimes, which
+  TinyGo's os does not implement.
+
+  fsx.SetModificationTime sets the time with os.Chtimes in the standard
+  build, unchanged, and with syscall.UtimesNano under TinyGo, the call
+  self-update already uses there; a TinyGo probe sets and reads back the
+  time to the nanosecond. Against a TinyGo arm64 build, the six named
+  release, sweep and worker tests pass.
+
+- give the workspaces without ./tools the checksums they need ([71b12bf](https://github.com/yohimik/dispat/commit/71b12bfe672c22a69d5372c1320090d7a44e20c1)) (by yohimik, Claude Opus 5.5)
+  The tiny-test stage failed on both runners before listing a test: its
+  workspace drops ./tools, and the go.mod sums of golang.org/x/tools
+  v0.37.0, gopkg.in/check.v1 of 2020-11 and others lived only in
+  go.work.sum, which the stage did not copy, or in tools/go.sum alone, so
+  Go asked the checksum database the stage cannot reach.
+
+  go.work.sum now holds the check.v1 line too, the build context admits
+  it, and tiny-test and bootstrap-deps, whose workspaces leave ./tools
+  out, copy it beside go.work. In copies of those stages with the module
+  cache fed offline and the database unreachable, the listing of the
+  integration suite failed before and lists 1969 tests now.
+
+- keep the TinyGo build off os.Root in miner storage and artifacts ([6b3aeb4](https://github.com/yohimik/dispat/commit/6b3aeb485aaea49a0ccd0b5e4d0564b2731f355d)) (by yohimik, Claude Opus 5.5)
+  The tiny-build stage of services/dispat/Dockerfile failed in CI: TinyGo's
+  os has no Root or OpenRoot, and the miner's storage scan and the
+  artifact installation used both. Both paths are reachable in a TinyGo
+  binary, a Sonic-less miner and a private Git-only job, and a walk that
+  checks a path before opening it cannot keep the same containment.
+
+  The scan and the installation now build only with the standard
+  toolchain, unchanged. The TinyGo build refuses them with an error that
+  names the standard Go build, and the mining reference says so. The
+  TinyGo 0.43.0-net.2 build of the CLI compiles, links and runs on
+  linux/arm64 and linux/amd64.
+
+- warn at start of the records an unbound Sonic journal holds ([2774eb8](https://github.com/yohimik/dispat/commit/2774eb8aefc2b2f6127b7084edfaae38ae751a59)) (by yohimik, Claude Opus 5.5)
+  A journal written before the marketplace binding existed passed the
+  start-up check in silence, although the first marketplace that writes to
+  it adopts its per-job records, also those of jobs another marketplace on
+  the chain opened.
+
+  CheckJournal now also reports the job records of a journal that has no
+  binding yet, still reading only and creating nothing, and the commands
+  that check the journal at their start log one warning naming the folder,
+  the count, the chain ID and the signer. The configuration page quotes it.
+
+- journal a bonded challenge on the detached finalization context ([9c1a9e2](https://github.com/yohimik/dispat/commit/9c1a9e2626efd7a31c436a6f811d69221dec3109)) (by yohimik, Claude Opus 5.5)
+  The client's challenge of a bonded payout announced the offer and sent the
+  challenge on a detached finalization context, but journaled the differing
+  digest with the run's cancellable context. The journal lock honours the
+  caller's context, so an interrupted run whose lock was contended failed the
+  write at once and left the payout unchallenged.
+
+  The challenge record is now journaled with the finalization context, like
+  the announcement and the challenge around it, and a unit test pins that the
+  journal sees a live context after the run is interrupted.
+
+- fail the smoke stage when a required treasury wallet did not arrive ([a59a398](https://github.com/yohimik/dispat/commit/a59a398a6d405c59d06fa007a3605542400b8ad1)) (by yohimik, Claude Opus 5.5)
+  The smoke stage compared the binaries' wallet with DISPAT_TREASURY only
+  when that value was non-empty in the stage, so a wallet lost between
+  the runner and the builder, common to both builds, shipped unstamped
+  binaries without a failure. The smoke script and the test-binaries
+  runtime now also pass DISPAT_TREASURY_REQUIRED (always exported, empty
+  when unset, as DISPAT_TREASURY is), and the Dockerfile's test stage
+  fails first with "this release must carry the treasury wallet, and the
+  test stage received none" when it is set and DISPAT_TREASURY is empty.
+
+  Checked without Docker: with a recorder docker the engine passes both
+  variables as name-only build arguments, valued in the client's
+  environment, in all four combinations; the extracted RUN script passes
+  sh -n and busybox sh -n; the check alone fails only when required and
+  empty. No Docker build was run.
+
+- check the Sonic journal before a release or run does anything ([e7c8114](https://github.com/yohimik/dispat/commit/e7c8114c2944cab99345f4a40c11312d836a8b99)) (by yohimik, Claude Opus 5.5)
+  A release checked the journal after it had taken its locks, written
+  its dispatch refs and sent the "release started" webhook event, so a
+  refusal at start was announced as a started release that failed; a run
+  checked it after planning. Both now check it right after their
+  arguments are validated, before the release logs that it started and
+  before any lock, ref or event, so a refused command has done nothing.
+  The app tests drive a release and a run against a journal another
+  marketplace holds and see the refusal, no webhook request and nothing
+  written in the repository folder.
+
+- refuse one signer on two marketplaces of one chain across sonic blocks ([dc5def2](https://github.com/yohimik/dispat/commit/dc5def2cd2852010389394f271b13625605bad2f)) (by yohimik, Claude Opus 5.5)
+  The rule that one key signs for one marketplace per chain was checked
+  inside one sonic.networks block only. A file whose
+  execution.decentralized.sonic and miner.sonic resolve, for the
+  invocation, to the same chainId and signer but different marketplaces
+  loaded, and the project and the miner then refused each other's
+  journal at run time. The loader now refuses it after network
+  selection with "execution.decentralized.sonic and miner.sonic name the
+  same chainId and signerEnv with different marketplaces; a key signs for
+  one marketplace per chain". The miner's signer is miner.signerEnv where
+  set; one marketplace in both blocks, or two keys, stays allowed.
+
+- bind the Sonic journal on writes only and never write without its lock ([84cfedb](https://github.com/yohimik/dispat/commit/84cfedb4605d8fa4675a67c129b9ecddd1f170ad)) (by yohimik, Claude Opus 5.5)
+  Every journal operation took the lock and bound the journal, a listing
+  included, and went on without the lock whenever its file could not be
+  opened. So a lock file another user left unreadable in a writable
+  folder let a write through with no lock; two idle marketplaces polling
+  rewrote the binding on every read; and the start-up check of a run
+  whose tasks all stay local created the journal folder, the lock file
+  and the binding, moving it away from another idle marketplace.
+
+  Now only a write (a record, a duty state, an exposure ledger) takes the
+  lock, binds or moves the binding and adopts an earlier build's unnamed
+  journals, and a write that cannot open or take the lock fails with
+  "the Sonic journal lock <path> was not taken: <cause>" and writes
+  nothing. A listing, a state read and the start-up check (now
+  sonic.CheckJournal and Session.CheckJournal) create nothing and leave
+  the binding where it is: they read this marketplace's view, the earlier
+  build's duty state and exposure ledger included where its first write
+  would adopt them, or are refused while another marketplace holds the
+  journal. A read takes the lock where its file exists and goes on
+  without it only in a folder that refuses every write, judged by the
+  error and by one probe file it removes again.
+
+- let an interrupt end the wait for the Sonic journal lock ([fd7952b](https://github.com/yohimik/dispat/commit/fd7952b49ea22fcd59fe18c07f32df36ad167ff5)) (by yohimik, Claude Opus 5.5)
+  The journal operations waited for the signer's journal lock on
+  context.Background(), so an interrupt was not honoured until the 30 s
+  bound ran out. The journal methods of the Sonic client (records, duty
+  state, exposure ledger and their forgets) now take the caller's
+  context, and so do the miner's wrappers and helpers that call them; an
+  interrupt ends the wait at once and the 30 s bound still holds. The
+  lock is released explicitly before its file is closed, as the node
+  slot lock is.
+
+  Tests: a holder that never lets go ends the wait at a shortened bound
+  with "the Sonic journal lock <path> was not taken: context deadline
+  exceeded", and a cancelled context ends it at once.
+
+- stop a command at its start on the journal's refusal alone ([e65127a](https://github.com/yohimik/dispat/commit/e65127afb7511b4486f4ad981fdeddc5436c4579)) (by yohimik, Claude Opus 5.5)
+  The start-up binding of the Sonic journal returned every error it met.
+  A run whose marketplace tasks all stay local, or a miner, with no
+  signer key in its environment, then failed at its start, although it
+  never opens a job and ran before (the mining configuration integration
+  test runs such a project). Only the refusal of a journal that another
+  marketplace holds now stops the command, through sonic's new
+  ForeignJournalError; any other error is a debug line, "Sonic journal
+  not checked at start; the first operation that journals reports why",
+  and the first operation that journals reports it as before.
+
+- let verify-deployment finish when the treasury stamp is malformed ([c4ad8b6](https://github.com/yohimik/dispat/commit/c4ad8b681b6b5c205c6490a14a18396eda525a76)) (by yohimik, Claude Opus 5.5)
+  verify-deployment returned the error of a malformed treasury stamp
+  before its summary and exited 1 on a correct deployment: the one place
+  the treasury code refused, though it is meant never to refuse. The
+  stamp is already warned about once when the client connects, so
+  IsBuildTreasuryPaid now answers false for it, and the command goes on
+  to its normal summary and exit status.
+
+  Two integration tests drive verify-deployment with stamped builds: the
+  fake deployment's treasury prints "the deployment pays this build's
+  treasury wallet" and no warning; a malformed stamp warns once and exits
+  as its checks say.
+
+- put the CLI's doc comments back on their functions ([06cf86e](https://github.com/yohimik/dispat/commit/06cf86e4662fe4b1f346a32395daf705b36d2434)) (by yohimik, Claude Opus 5.5)
+  Adding sonicNetworkRequest between two comments left the doc comments of
+  isOfflineEstimate and authorCommitWithoutConfig stacked on the new
+  function, so godoc showed three descriptions on one method and none on
+  the two it described. Each comment is on its own function again and
+  sonicNetworkRequest has its own.
+
+- warn when --network names a network a run or release does not use ([a6dbeeb](https://github.com/yohimik/dispat/commit/a6dbeebd1f9b3dba0280326d57a7552010abb7b6)) (by yohimik, Claude Opus 5.5)
+  `dispat run --network <name>` and `dispat release --network <name>` on
+  a named sonic block whose marketplace is disabled, or does not take
+  that command's work, were accepted and logged nothing, so the command
+  ran locally while the user had asked for a network. Such a command now
+  warns `--network "<name>" selects a Sonic network, but this command
+  opens no marketplace job`, once, and ends with the exit status it has
+  without the flag. A command that opens marketplace jobs still logs the
+  "Sonic network" line and no warning.
+
+  The CLI test also pins which command uses the marketplace: a run with
+  tasks only, a release with releases only.
+
+- allow network names only as words joined by single hyphens ([e26e58f](https://github.com/yohimik/dispat/commit/e26e58f80c8e1ecb6a964a13414f47d8f11795b8)) (by yohimik, Claude Opus 5.5)
+  sonic.networks names were matched by ^[a-z0-9-]+$, so "-", "--x", "a-"
+  and "a--b" were accepted as names, which the documentation does not
+  describe and which read as flags or typos on a command line. A name is
+  now one or more words of lowercase letters and digits joined by single
+  hyphens (^[a-z0-9]+(-[a-z0-9]+)*$): "0" and "testnet-2" are accepted,
+  the others are refused with `sonic.networks name "a-" must be lowercase
+  letters and digits, in words joined by single hyphens`.
+
+- refuse one signer on two marketplaces of one chain in sonic.networks ([2745bdd](https://github.com/yohimik/dispat/commit/2745bdd19a441006ffb0850b9ee7b0a42ba3c740)) (by yohimik, Claude Opus 5.5)
+  Nothing refused two sonic.networks entries of one block that name the
+  same chainId and the same signerEnv, so one key could be configured on
+  two marketplaces of one chain: exactly the case the journal binding
+  refuses later, at a command's start. The loader now refuses it as
+  `sonic.networks "a" and "b" name the same chainId and signerEnv; a key
+  signs for one marketplace per chain`. One key on two chain ids, such as
+  a testnet and a mainnet, stays allowed.
+
+  The miner.signerEnv refusal said a per-entry signerEnv was needed "so a
+  key signs on one network only", which is not what the rules enforce; it
+  now says each entry states the key that entry signs with.
+
+- stop a command at its start when another marketplace holds its journal ([c8bb5bf](https://github.com/yohimik/dispat/commit/c8bb5bf3cffb06b37b0d27121143a273936737da)) (by yohimik, Claude Opus 5.5)
+  The journal's refusal of another marketplace did not stop anything:
+  dispat miner logged it as warnings ("journaled Sonic reveals not
+  resumed", "bonded jobs and jury duty not served") and went on to accept
+  work it then failed at each job's first record, a run logged "earlier
+  Sonic jobs not recovered" and failed job by job, and marketplace duty
+  warned on every pass. The configuration docs promised one line.
+
+  dispat miner, dispat marketplace duty, and a run or release whose
+  session opens marketplace jobs now bind the journal when they start,
+  from the configuration alone (chain id, marketplace and signer, no RPC
+  call), and return the refusal as the command's error: one error line,
+  a non-zero exit status, and nothing signed.
+
+- hold the Sonic journal binding between processes and clients ([fb62234](https://github.com/yohimik/dispat/commit/fb62234a9bd73a4b83392fd06dfbd0d1429bfabf)) (by yohimik, Claude Opus 5.5)
+  The binding that keeps a signer's per-job records with one marketplace
+  was checked once per client and taken without a lock. A long-lived
+  client (a miner's duty loop, a run's session) kept writing after
+  another marketplace took the idle journal, so the next start of that
+  marketplace listed, and forgot, the first one's records. The check also
+  cached any first error for the client's life, rewrote the binding on
+  every start, lost the race to adopt an earlier build's unnamed duty
+  state when a miner started two clients at once, and counted the
+  temporary file of a killed write as a job record that held the journal
+  for ever.
+
+  Every journal write and listing now takes a lock file per chain and
+  signer, <chain>-<signer>.lock, reads the binding again, and refuses when
+  another marketplace still holds the journal; the lock is held for the
+  file operations only, never across a transaction. The binding is
+  written only when it is made or moved, so a bound journal is listed in
+  a folder dispat cannot write, which is read without the lock. Only a
+  successful adoption is remembered; an unnamed journal another process
+  adopted first counts as adopted, and a named one is never replaced.
+  Only regular files with the four record suffixes hold the journal, and
+  the refusal names up to three of them. The lock is execution's node
+  slot lock, lifted into fsx so linux, darwin and windows share it.
+
+- fail a release that must carry the treasury but has none ([dfd7f78](https://github.com/yohimik/dispat/commit/dfd7f78fc3a71719f51aab5eb3d906ddb91d40fb)) (by yohimik, Claude Opus 5.5)
+  A release whose DISPAT_TREASURY was empty at the runner, because the
+  secret was missing, renamed or scoped to another environment, built and
+  published unstamped binaries: the build printed "treasury wallet: not
+  set" and the smoke stage skipped its comparison. Nothing failed.
+
+  scripts/treasury-ldflags.sh now fails with one line when
+  DISPAT_TREASURY_REQUIRED is non-empty and DISPAT_TREASURY is empty. The
+  release-build script runs it on the runner before the builder starts,
+  so that check is enough; the Dockerfile's build stage never receives the
+  requirement and still stamps whatever value it gets. A fork that leaves
+  the requirement unset releases without a treasury as before.
+
+  The script's test covers required and empty (fails), required and set
+  (stamps), not required and empty (passes), and values with an embedded
+  newline, which only the length check refuses: without it the script
+  printed a second -X flag.
+
+- let a redeployed marketplace take over a signer's Sonic journal ([7a6f417](https://github.com/yohimik/dispat/commit/7a6f4170dea0c276cfbcfc90fc5fcccf98d25915)) (by yohimik, Claude Opus 5.5)
+  307c9b4c bound a signer's journal on a chain to one marketplace and
+  counted its duty state and exposure ledger as jobs. Nothing removes
+  those two files: a juror writes its block cursor on the first poll and
+  a miner its exposure ledger with the first bonded job, so after either
+  the signer could never use a redeployed marketplace on the same chain,
+  which is how a testnet is tried.
+
+  Only records that can end now hold the journal: per-job records and a
+  duty state that still lists unfinished cases. The duty state and the
+  exposure ledger are named after their marketplace, so a new marketplace
+  starts from its own empty state and going back finds the old one's as
+  it was. The unnamed files of an earlier build are adopted, once, by the
+  marketplace the journal is bound to. The refusal names the journal
+  folder and how many job records and cases hold it, and says they must
+  finish or time out first.
+
+- keep a signer's Sonic journal with the marketplace that holds its jobs ([307c9b4](https://github.com/yohimik/dispat/commit/307c9b4cbc65b39e13267e681df10eb42e1b635d)) (by yohimik, Claude Opus 5.5)
+  The Sonic journal names its files by chain id and signer, and the job
+  records, the duty journal and the exposure ledger are listed by that
+  prefix alone. Two marketplace deployments on one chain, now one named
+  network away from each other, would read, reveal, dispute and report
+  each other's jobs and share one exposure ledger.
+
+  The signer's journal on a chain is now bound to one marketplace on its
+  first use. A journal that still describes a job is refused to another
+  marketplace with the addresses of both; one that describes none moves.
+  A journal written before the binding is adopted by the first
+  marketplace that opens it. The pending-transaction journal stays the
+  account's on the whole chain. Networks with different chain ids were
+  already apart.
+
+- call a miner's sealed outcome its sealed artifacts ([c517f3f](https://github.com/yohimik/dispat/commit/c517f3fd68b74d5c04245e9497d9fccf514aa723)) (by yohimik, Claude Opus 5.5)
+  Name what a miner seals, delivers and holds for the client its sealed
+  artifacts: openSealedArtifacts, the authentication, omitted-root, limit
+  and evidence errors, five log lines, five unit tests, one integration
+  test with its test-plan and requirement rows, and the miners, runtime
+  and mining pages (the runtime heading and its anchor move to "Limits on
+  a miner's sealed artifacts").
+
+  No serialized or hashed name changes: the sealed outcome's JSON keys,
+  both digests and the sealing carry no "result", so client, miner and
+  juror builds on either side agree. The undelivered-artifacts text stays
+  byte for byte, since its SHA-256 is dispute evidence; a new unit test
+  pins the text and its digest. The contract's terms keep their word: the
+  committed and revealed result, the paid digest, a quorum of matching
+  results and the errors of unpaid, challenged or disagreeing results.
+
+- name the mining repository for outputs the artifacts repository ([dfc2a1f](https://github.com/yohimik/dispat/commit/dfc2a1fc93fb074859a8a978c86cb77c809f6dbf)) (by yohimik, Claude Opus 5.5)
+  The marketplace keys resultRepository and resultVisibility become
+  artifactsRepository and artifactsVisibility at all three paths:
+  execution.decentralized, its repositories.<name> entries and the miner's
+  repositories.include entries. The Go fields, error and log texts, test
+  names and test-plan rows follow. The keys were never released, so there
+  is no alias; a configuration that still uses an old key fails with an
+  unknown-key error that names the new key.
+
+  mining.Work is hashed as JSON into the job recipe and announced as the
+  offer location, so its field name is part of those bytes: the recipe
+  and the job id of identical work change, and a client and a miner or
+  juror must run the same build. The miner's journaled delivery field
+  becomes ArtifactsRepository.
+
+- pin that the shared reader refuses every malformed commit header ([f2e610c](https://github.com/yohimik/dispat/commit/f2e610c3a6463daa1414426856e62c35e45ce2fd)) (by yohimik, Claude Opus 5.5)
+  Commit parents (memo misses) and the mailbox's chain inspection read raw
+  commit headers on the shared batch reader since 6e5277a7, with the same
+  parser a reader of their own used, so no new input is accepted. Nothing
+  tested that path with a malformed commit, though.
+
+  The test writes each malformed header class (no, invalid or repeated
+  tree; invalid, repeated or misplaced parent; no terminating blank line;
+  a header line over its bound) and reads it twice through the store and
+  once through UseObjectReader, as the chain inspection does: refused
+  every time, never remembered, the shared reader ended, and a sound
+  commit read afterwards. Mutants: refusal ignored and remembered, reader
+  kept after a refusal: killed.
+
+- read a tree object no more loosely than its ls-tree listing ([00ae6ca](https://github.com/yohimik/dispat/commit/00ae6ca0470212cc252f7f72ec75f82c52a9e694)) (by yohimik, Claude Opus 5.5)
+  Since the shared batch reader (6e5277a7) a message tree and a Result's
+  outputs entry are read from the tree object instead of `ls-tree`. That
+  parser accepted two things the listing path did not give it:
+
+  - an entry name of any length up to the 16 MiB object bound, where the
+    listing parser refuses a record over MaxTreeEntryBytes (64 KiB);
+  - any octal mode, read as itself, where `ls-tree` prints the canonical
+    mode git stands for (a zero-padded "040000" directory was walked as a
+    blob, so its entries were not seen).
+
+  A tree object entry is now refused unless its mode is one git writes
+  (100644, 100755, 120000, 40000, 160000) and its full path, as the walk
+  names it, is within MaxTreeEntryBytes less the largest listing header.
+  A refused tree ends the shared reader, and the caller lists the tree
+  with `ls-tree`, whose parser decides as it did before the reader. The
+  same parser serves the join prefetch, which now refuses the same trees.
+
+  Tests: every malformed tree object class (no path terminator, no mode,
+  empty mode or name, truncated id, trailing bytes, oversized entry or
+  nested path, non-canonical or non-octal mode) refused by the walk and
+  the top-level entry read, nothing visited, reader ended and restarted;
+  a path at the bound accepted; malformed reader answers about a tree or
+  commit (header, other object or type, size, cut short, no terminator)
+  refused, broken where the pipe is mid-object. Mutants (overlay): mode
+  check, entry bound, path bound, ending the reader, empty name, broken
+  flag: all killed.
+
+- release the slot of an attempt the ledger decided without the result ([6f96df6](https://github.com/yohimik/dispat/commit/6f96df6b8bf7d31b36c9c780e4779ccd3da567ec)) (by yohimik, Claude Opus 5.5)
+  When the first node did not answer a Result and the signed ledger held no
+  acceptance of it, but the terminal or retry-ready event of the node's own
+  pickup decided the attempt by another receipt, the node submitted the
+  Result again until its report budget ended, logged E229 and kept the
+  task's slot until its next start; a restart did not free it either where
+  the ledger held no accepted effect of the pickup.
+
+  isAttemptDecided now has a third outcome, decided elsewhere: the pickup's
+  own decision, read from the ledger's root, where the Result has no
+  acceptance. submitResult and submitResultWithContinuation stop on it (the
+  continuation is released by the same evidence, as after a withdrawal),
+  and returnTaskResult releases the slot through settleClaimedNodeSlot with
+  that event as evidence and warns what happened instead of E229. The seal
+  alone is still no evidence: the pickup's own decision precedes it.
+  RecoverHeldNodeSlots applies the same rule to a pickup lease with no
+  accepted effect in the ledger. Where the ledger accepted the node's effect
+  and the decision names another receipt, the node still fails closed (only
+  a faulty first node writes that), now also on the live path, and both
+  errors say what the operator does.
+
+  Tests: one submission then a release and the warning, alone and with a
+  continuation; the seal and another pickup's decision settle nothing; the
+  restart rule for terminal and retry-ready, a contradicting acceptance
+  before or after, a pickup settlement and a lease without a pickup. Ten
+  overlay mutants, one per decision, are each killed.
+
+- prepare the one task a settlement readies at the preparation limit ([b76268d](https://github.com/yohimik/dispat/commit/b76268da543206dadbe960264c90081afa2cc901)) (by yohimik, Claude Opus 5.5)
+  A package settlement transaction prepared the tasks it made ready only
+  while fewer ready tasks were prepared and unclaimed than the preparation
+  limit (the admitted nodes' slots, bounded by the run budget, plus one).
+  In the chains cell (two chains of unequal length, two one-slot nodes)
+  that limit was usually filled by the heads of the other chains, so the
+  transaction carried no preparation of the finished task's successor, and
+  the continuation naming it was refused not-ready: the node then proposed
+  as usual. Two traced runs on the rc binary: 4 not-ready continuation
+  refusals each, 3 of them this case (after p02, p08 and p04), 1 a share
+  disagreement from a lagging feed.
+
+  The settlement now prepares the one claimable task it makes ready, the
+  task a continuation may name by that alone (SPEC 28.3), regardless of the
+  limit; every other preparation stays bounded by it, and a settlement that
+  readies several tasks prepares none beyond it. The limit is engine policy
+  (SPEC 28.4 prepares "every task that settlement makes ready and that the
+  first node prepares ahead"), so no specification change is needed.
+
+- answer a store's small object reads on one shared batch reader ([6e5277a](https://github.com/yohimik/dispat/commit/6e5277a7a7bddeac99e21ac09eb822ae09cbc64a)) (by yohimik, Claude Opus 5.5)
+  A first node started about 13 `git cat-file --batch` readers and 19
+  `ls-tree` processes per hand-off to read commit parents, message trees
+  and a Result's outputs entry; a node about 7 and 3. A store that keeps
+  the immutable object memo now keeps one batch reader for these reads:
+  started by the first read, ended after 2 s idle and at any read that
+  leaves its pipe mid-object, and every failed read is repeated on a
+  reader of its own. Message trees of exact commit IDs are walked on it
+  with the entries and order `ls-tree -r` lists; anything else is still
+  listed by `ls-tree`. Signed document reads keep a reader of their own,
+  whose clean exit is checked per read.
+
+  Measured on the VM (traced chain): first-node processes per hop 52 -> 39
+  (ls-tree 19 -> 6), node 24 -> 22; a commit read 0.41 -> 0.03 ms
+  (BenchmarkCommitParentsOnObjectReader, 1 -> 0.005 processes per read).
+  Objects written by another process after the reader started, loose or
+  packed, are read without a restart on git 2.34.
+
+- read a Result's two receipt branches with one listing and fetch ([d8673ed](https://github.com/yohimik/dispat/commit/d8673ededc0279800f773bf80e11a27606fe1454)) (by yohimik, Claude Opus 5.5)
+  A Result that comes with a continuation is looked up twice before it is
+  admitted: the continuation's claim on its task branch and the Result on
+  its own, each with a listing and a fetch of its branch. Both lookups now
+  read the two branches together, one listing and one fetch.
+
+  The shared answer stands only while the first node has written nothing
+  since it listed: every write of a canonical task branch is a ledger
+  transaction of the first node, so a lookup made at the ledger tip of the
+  listing sees what a new listing would. Once the ledger moved, or while a
+  transaction with an unknown outcome is pending, the lookup lists and
+  fetches again. Each lookup still reads and verifies the branch history
+  as before; nothing written changes.
+
+  Per lone hop (traced chain run): first-node git processes 54 -> 52,
+  ls-remote 8 -> 7, fetch 2 -> 1.
+
+- read a granted claim's task branch once before its pending push ([204e78d](https://github.com/yohimik/dispat/commit/204e78d4ceb5c2bdb7500fa602c341257d5e2274)) (by yohimik, Claude Opus 5.5)
+  A node that was granted a claim read its task branch three times before
+  the command started, each time with a listing and a fetch: to verify the
+  claim, again before pushing the pending ref, and again after it. Now:
+
+  - the verification fetches the branch without listing it first (the
+    fetch reads the remote's tip; a failed fetch is followed by one listing
+    that tells a branch that is gone, still a rejection, from a transport
+    failure, still an error) and answers the tip it walked from;
+  - the start reuses that verified tip instead of reading the branch again
+    before the pending push;
+  - after the pending push the branch is listed, as authority is checked
+    again before any command (SPEC 28.4), and fetched only when it moved
+    past the claim, whose objects the node already holds.
+
+  The pending ref is still confirmed at its exact remote OID before any
+  command or hook, and a Cancel that lands meanwhile is still found by the
+  read after the pending push. Per lone hop (traced chain run): node git
+  processes 28 -> 24, ls-remote 6 -> 4, fetch 3 -> 1.
+
+- confirm hand-off pushes without listings the push already answers ([3fc9c78](https://github.com/yohimik/dispat/commit/3fc9c789895e69285a60cc7492a38646f3416d07)) (by yohimik, Claude Opus 5.5)
+  Five git listings per lone hand-off told the engine nothing that the push
+  before or after them did not:
+
+  - a pickup ref (pending or outcome) is created by a create-only push,
+    which refuses a branch that carries another object and answers success
+    for this exact one, so the listing before it goes; the read that settles
+    a push which did not report success stays (SPEC 28.4: a lost push reply
+    is reconciled against the same immutable ref and object);
+  - a ledger transaction whose atomic push reports every ref applied is not
+    read back; one exact listing of all its refs still decides every other
+    outcome (SPEC 28.4: "Where a push's outcome is unknown, one exact
+    listing of all the transaction's refs decides it");
+  - the first node reads a pickup's pending and outcome refs with one exact
+    listing instead of two (both refs are create-only).
+
+  Nothing written to the ledger changes. Per lone hop (traced chain run on
+  the VM): ls-remote node 8 -> 6, first node 13 -> 8; git processes node
+  30 -> 28, first node 59 -> 54.
+
+- say why a claim answered from its receipt keeps the share's order ([05cbf84](https://github.com/yohimik/dispat/commit/05cbf84407f4d59dd6f10efaf1eef3581cd26d80)) (by yohimik, Claude Opus 5.5)
+  The first node numbers a claim for the share when it answers the claim
+  from a durable receipt, not where the claim stands in the ledger. Only
+  a push of unknown outcome leaves a written claim unrecorded, and its
+  fault stops every later admission and settlement transaction, so no
+  claim is numbered in between. The comment says so.
+
+- say in the docs how far a node's share keeps its place ([eb2a30e](https://github.com/yohimik/dispat/commit/eb2a30e6225a5d08c173d2b86d6529c770cea336)) (by yohimik, Claude Opus 5.5)
+  The docs said the second executor runs two short tasks before the
+  second long task, that executors finishing in turn keep their places,
+  and counted from the claim before the choosing node's last. The engine
+  runs two or three, the places hold for one-slot executors, a
+  continuation counts from the claim before the finished task's, and a
+  listed executor that never joined counts. The hand-off section also
+  named only one refusal of a continuation and let a node settle its
+  Result by the acceptance alone.
+
+  The page now says each of these as the engine does, and three comments
+  say "claims still charged" where they said "not yet final".
+
+- test a joined node's capacity and a two-slot node's continuation ([eabeee9](https://github.com/yohimik/dispat/commit/eabeee90f11acde14af741981231da2d0a2a699c)) (by yohimik, Claude Opus 5.5)
+  The frontier reads a node's capacity from membership events, but a
+  frontier that ignored the capacity of a join or a change passed every
+  test. And no test told the claim before the finished task's from the
+  node's latest previous claim: they differ only on a node of several
+  slots that finishes an older task.
+
+  One test now raises a node's capacity and lets another join and drain,
+  and checks whether each counts for a share. Another lets a two-slot
+  node name its continuation after an older and after a newer task at one
+  feed position: the other node is left out for one and counted for the
+  other.
+
+- test that a node's share and the first node's read one ledger alike ([3180d7f](https://github.com/yohimik/dispat/commit/3180d7f99c7701bd60af6d9601ff7bf5920b478c)) (by yohimik, Claude Opus 5.5)
+  A node takes its share from its frontier and the first node from its
+  replayed state, and a continuation is admitted only where the two
+  agree. No test fed both the same events: the frontier released a
+  contact-lost pickup's weight that the first node kept, and no test
+  noticed.
+
+  One event list now goes to a node's frontier and to the first node's
+  replay: claims of weight one and two, a cancel and a contact loss, a
+  newer pickup of the task, the older pickup's reply and terminal, the
+  newer pickup's settlement, a retry and its claim. At every position
+  both sides charge each node the same weight and agree on whether it
+  counts for a share, counted from every earlier claim. Releasing at a
+  contact loss on either side, releasing the newest claimer at an older
+  pickup's terminal, ignoring a claim's weight or not numbering a claim
+  each fail it.
+
+- test the share's claim numbering through a signed ledger ([b30019e](https://github.com/yohimik/dispat/commit/b30019ebf4a1b30ffe2a71585bb3fdb56bfdc617)) (by yohimik, Claude Opus 5.5)
+  The first node numbers admitted claims in ledger order at four sites
+  (AcceptClaim, its answer from a durable receipt, a continuation's
+  settlement and a replay), and a continuation's share counts from the
+  claim its node held before the finished task's. No test went from the
+  ledger to that number: a first node that skipped any site, or passed
+  none at the call, still passed.
+
+  The test admits claims of two nodes on a real signed ledger, lets the
+  package settlement transaction admit a continuation for the node's
+  share, and checks the share counted from the build's and from the
+  continuation's previous claim at the first node and after a replay.
+  Each of the five hand-made mutants (one per site, and the call site
+  counting from no claim) fails it.
+
+- charge a node's share weight per pickup as the first node does ([9cd2b60](https://github.com/yohimik/dispat/commit/9cd2b607540012f51cb2fd64482124dd2f0f1721)) (by yohimik, Claude Opus 5.5)
+  A node's frontier released a node's claimed weight for the share at a
+  pickup's contact loss, while the first node keeps that node's capacity
+  charged until the pickup is settled, as section 28.3 says. With retries
+  after an uncertain attempt a lost one-slot node then counted on every
+  node and was left out at the first node for the rest of the run, so every
+  share continuation with two or more entries was refused. A terminal
+  carried by an older pickup also released the newer claimer's weight.
+
+  The frontier now charges each pickup's claim to that pickup's node and
+  releases it at that pickup's terminal, retry or settlement, never at a
+  contact loss, where the first node releases it.
+
+- make the hand-off requirement rows say what their tests show ([ab23830](https://github.com/yohimik/dispat/commit/ab23830018b7f47a3914e5f923477c8532a19ff2)) (by yohimik, Claude Opus 5.5)
+  EXE-90 said a continuation is decided after earlier proposals; it is
+  decided as though after them, and its busy half is driven by one node's
+  proposals, the fixture having one member. The busy test now asserts the
+  reason the engine signs, stale with no event written, since the refusal
+  is decided after the transaction made the bound position stale. The row
+  says the node's identity check meets a fake first node and maps the real
+  first node's acceptance of the failed Result, the refused-Result cases
+  and the refusal a node derives from the ledger. EXE-89 says what its
+  crash tests assert, and EXE-92 which test runs an earlier release.
+
+- correct six comments of the hand-off that the engine contradicts ([575a664](https://github.com/yohimik/dispat/commit/575a664419ce3a14a2bbc3b2f769820bd5a6a180)) (by yohimik, Claude Opus 5.5)
+  The broker header said every continuation not admitted is refused
+  through PersistRefusal (one it cannot validate is answered undecided);
+  the share comment omitted the nodes held up; the node-differs error is
+  also returned for an unmarked proposal; LookupReceipt is called first by
+  every claim and continuation entry, not only on reconciliation; a
+  transaction's refusal of its continuation is always made durable after;
+  and a node settles its Result from the ledger by the acceptance and the
+  decision of its attempt, which need not be one transaction.
+
+- test that the first node accepts a granted continuation's failure ([d4c7d95](https://github.com/yohimik/dispat/commit/d4c7d9597a2308129e5eea4a558bd61872a17a8d)) (by yohimik, Claude Opus 5.5)
+  Both mismatch tests ended at a fake that answered a terminal receipt, so
+  no test showed what the real first node does with the failed Result a
+  node reports when it finds a granted continuation's identity wrong. The
+  first node accepts it as the answer to the continuation's claim, checked
+  against the inputs digest the claim bound, so the task's retry rule
+  decides the attempt; it is not refused for its inputs digest, which
+  would have left the node submitting until its report budget ran out.
+
+- forget a decided proposal's arrival before the broker unlocks ([2e32e46](https://github.com/yohimik/dispat/commit/2e32e4633b82b4467acb94e5a6b6e971cb0d8ae8)) (by yohimik, Claude Opus 5.5)
+  AcceptClaim forgot an ordinary proposal's arrival in a deferred call that
+  ran after the broker mutex was released and took it again. A package
+  settlement transaction built in that hand-over judged its continuation
+  against a proposal already decided as though it were still undecided: an
+  admitted one counted twice against the node's capacity and run budget, a
+  refused one still took its task, and the continuation was refused as busy
+  for nothing. The arrival is now forgotten under the mutex that decided
+  it; the earlier deferred call stays for the paths that return before the
+  decision. The window is one mutex hand-over that Go's mutex lets the
+  releasing goroutine win, so no unit test opens it deterministically.
+
+- test the refusals a node and the first node derive from the ledger ([6ff1710](https://github.com/yohimik/dispat/commit/6ff17108dea70574d8fb892738a2cf60518b49b3)) (by yohimik, Claude Opus 5.5)
+  No test settled a continuation by a refusal derived from the ledger, and
+  none asserted which form the first node's refusal of a continuation that
+  names its finished task takes. The node now settles a continuation as
+  refused, stale, where the ledger at its head shows that the claim can no
+  longer be admitted, with no event written; a feed page that ends inside
+  the package settlement transaction, after the preparation and before the
+  claim, still settles it by its claim. The first node's refusal of a
+  continuation for the finished task is signed stale and derived, since the
+  Result's acceptance and terminal follow its bound position.
+
+- answer a continuation for a task the run lacks as undecided ([7b63ec5](https://github.com/yohimik/dispat/commit/7b63ec509c26e8d15d2411fb44951874e6412301)) (by yohimik, Claude Opus 5.5)
+  A continuation that named a task the run does not have passed the
+  continuation's identity checks; looking its receipt up then failed, as
+  no task ref exists, and the first node answered it as unsettled on every
+  resubmission, so the node submitted the same pair until its report budget
+  ran out. Such a continuation binds nothing a refusal could bind: the first
+  node now answers it as a first node that does not decide continuations,
+  accepts the Result and writes nothing.
+
+- judge a continuation only with the Result it came with ([52e102f](https://github.com/yohimik/dispat/commit/52e102ff7c92a7facbdb32f29438dc070da3049a)) (by yohimik, Claude Opus 5.5)
+  The first node registered a continuation by its finished task before the
+  Result was judged. A Result it then refused (another member's, or a fenced
+  earlier attempt's) left its continuation registered for that task: the
+  real Result's continuation arriving in that window was refused as busy,
+  and a package settlement transaction built then judged the stranger's
+  continuation with the real Result.
+
+  The entry is now tied to the node and attempt of its Result. Only the
+  continuation of the task's accepted Result is captured and judged at the
+  package settlement transaction; a refused Result's entry holds up no
+  other Result's continuation and is dropped with it, and a continuation
+  that came with an earlier attempt's Result is refused.
+
+- leave a node held up by a longer task out of the share ([04ea97d](https://github.com/yohimik/dispat/commit/04ea97d12d9b1f25836981e1e637dbc6cee6dd2b)) (by yohimik, Claude Opus 5.5)
+  The share of the ready tasks was taken among every executor of the head
+  task, so a node kept its place at the head while it ran a long task. In
+  the skew cell the second 4-second build was node 1's share while node 1
+  ran the first, and node 2 ran all 14 short builds before it: the second
+  long build started 3.3-3.7 s late in every compilation run.
+
+  The share now leaves out a draining node and a node held up: one whose
+  admitted claims not yet final leave less than the head's weight of its
+  signed capacity and that was admitted no claim since the choosing node's
+  claim before the task whose slot it fills. Such a node runs a task
+  longer than the choosing node's last one. A node busy with a task as
+  recent as that claim still counts, so two nodes finishing tasks of one
+  length in turn keep their places although a feed lags one claim behind;
+  leaving out every node without room made both name the head and refused
+  12 of 15 continuations as stale in the skew test. The node choosing
+  always counts, so a finishing node counts the slot it hands over. A
+  node's frontier reads capacities from the roster and the membership
+  events and claims from the feed; the first node reads the same facts at
+  the package settlement tip, claims numbered in ledger order.
+
+- test two Results of one node settling with their own continuations ([a816dea](https://github.com/yohimik/dispat/commit/a816deaca7af9fca213c646fc8013372a7ab31d6)) (by yohimik, Claude Opus 5.5)
+  A node of two slots runs two builds at once and each Result carries a
+  continuation for the task its own package settlement readies. The test
+  settles both: each settlement transaction carries at most one claim, its
+  own continuation's, naming that transaction's first event, and the node's
+  capacity is never exceeded; with one slot only the first continuation is
+  admitted and the second is refused without a claim.
+
+  Mutants that fail it: no node capacity check at T2's tip; a settlement
+  that takes the latest waiting continuation instead of its own Result's.
+
+- test the mismatch path of a handed-over continuation lease ([bd49344](https://github.com/yohimik/dispat/commit/bd493445565762beb8e2f70a2ca0e3f167edcc2d)) (by yohimik, Claude Opus 5.5)
+  A one-slot node's granted continuation holds the lease its finished task
+  handed over. Where the claim binds another input identity than the one the
+  node derives, nothing of the task runs and the attempt is reported failed;
+  the new test shows the node-slot journal keeps its used capacity at 1, both
+  leases held, until the finished task's lease and the failed Result's lease
+  settle, and no other lease fits meanwhile. The existing mismatch test's
+  setup moves into a helper both tests share.
+
+  Releasing the continuation's lease when the report ends, instead of at the
+  Result's finality, fails the test.
+
+- test the continuation's claim rule through real settlements ([4636956](https://github.com/yohimik/dispat/commit/46369569550380a356cf2569e4a13798349ccf6f)) (by yohimik, Claude Opus 5.5)
+  The continuation of §28.3 is judged at T2's tip as an ordinary proposal of
+  its node. New tests drive it through the package settlement transaction:
+
+  - refused, no claim written, where the node is ineligible or draining, the
+    membership epoch differs, the run budget is full with no competing
+    proposal, or the run stops or is sealed while T2 is prepared;
+  - refused where an earlier ordinary proposal takes its free target, decided
+    before T2 or still undecided at its tip (that proposal is then admitted);
+  - admitted for the one claimable task the settlement readies although the
+    share names another, and for the node's share, a task free before;
+  - vector 61: a proposal for the readied task decided before T2 is refused
+    as not ready, one bound before T2 and decided after it as stale.
+
+  Mutants that fail the tests: no eligibility check, no epoch check, no
+  budget check, no single-readied rule, no share match, no same-task
+  arrival, ordinary claims without the readiness or binding check. The
+  stopping, sealed and already-claimed checks of the judgement are backed by
+  later checks (T2 writes no preparation; the share skips claimed tasks), so
+  removing one alone changes no outcome.
+
+- test the continuation against proposals registered by AcceptClaim ([89d2ee9](https://github.com/yohimik/dispat/commit/89d2ee94cc4d4a17bef50054cc687f4ff2562b36)) (by yohimik, Claude Opus 5.5)
+  The busy rule of §28.3 sums every ordinary proposal that reached the first
+  node before the Result and is undecided at T2's tip. Earlier tests injected
+  those arrivals; this one sends two proposals of the node through
+  AcceptClaim and holds them in the binding resolution, the step the claim
+  takes outside the broker mutex after registering its arrival. With room
+  for both proposals but not the continuation as well (node capacity or run
+  budget), the continuation is refused and T2 carries no claim, and both
+  proposals are admitted; with room for all three, all are admitted.
+
+  Counting each earlier proposal alone (max instead of sum, node or run
+  weight) fails the test.
+
+- test resubmission to a recovered first node and crash outcomes ([8e38558](https://github.com/yohimik/dispat/commit/8e3855866f83f1fee8605dcbfd322d278c6ca786)) (by yohimik, Claude Opus 5.5)
+  A node whose answer was lost submits its Result and continuation again.
+  New unit test: the first node stops after the Result's transaction, after
+  the package settlement transaction that carries the claim, or after it
+  answered; the node resubmits to a first node recovered from the ledger and
+  gets the same Result receipt, the same claim receipt where the claim was
+  written (a refusal through the ledger where it was not), and nothing is
+  written twice; a cold read shows one acceptance, one terminal, at most one
+  settlement and at most one claim.
+
+  The two crash integration tests now also assert, task by task, at most one
+  acceptance, one terminal and one package settlement and one claim per named
+  settlement on the ledger the command line's recovery closes, and log what
+  each crash point leaves of core's events.
+
+- test that readers refuse a second claim and unknown fields ([e73d9b8](https://github.com/yohimik/dispat/commit/e73d9b8d78c3a055f29e779db833c9b23c5ad3bb)) (by yohimik, Claude Opus 5.5)
+  Two reader rules had no test. A package settlement transaction carries at
+  most one continuation claim: a ledger forged below the writer (which
+  refuses to write it) with two claims naming the same settlement is
+  refused by a cold reader, a restarted first node and the retained feed,
+  while the second claim alone passes. Records, events and pages are decoded
+  strictly: a ledger whose last record is replaced by a signed twin with one
+  unknown field, in the record or in its event, is refused by the same three
+  readers, and a node refuses a signed feed page with an unknown field on
+  the page or in an event; the twins without the field pass.
+
+- test how a node settles from the ledger at its edges ([e096402](https://github.com/yohimik/dispat/commit/e096402798489ccf0b199ea71388ab4545d51a51)) (by yohimik, Claude Opus 5.5)
+  The node settles an unanswered Result and continuation from the signed
+  ledger. New tests build the node's frontier from the ledger's own events
+  rather than setting its state by hand:
+
+  - the feed shows the finished task's package settled and the ledger holds
+    the claim that names that settlement: the continuation is granted, also
+    when the feed page ended inside the transaction, between the settlement
+    and the claim, because the claim is looked up at a head at least as new;
+  - a finished task without a package: its terminal event shows that no
+    package settlement follows, and only from that event on is the
+    continuation released;
+  - an acceptance written alone, the first node gone: the Result is not
+    settled and its lease stays held; after a first node recovered from the
+    ledger decides the attempt once, the Result settles with its receipt.
+
+- report a granted continuation that binds another identity ([1705c6b](https://github.com/yohimik/dispat/commit/1705c6bb266ffd4279d3a2656296859f10dfcb03)) (by yohimik, Claude Opus 5.5)
+  A node that is granted a continuation whose claim binds another input
+  identity than the one it derives from the signed feed must not run the
+  task and must report the attempt failed before its inputs. That report
+  never left the node: an attempt's outcome is published only on a
+  confirmed pickup, and the continuation's pending ref is, by design, not
+  pushed before the verification. The node logged that the report failed,
+  ended with that error and kept the lease until the first node gave up on
+  the pickup.
+
+  The node now confirms the pickup only after the verification failed, as a
+  cancelled pickup does, and then reports the failure; no command starts.
+  The step after the assignment is fetched is a function of its own so the
+  test can drive it with a real pickup ledger and a first node that records
+  the Result: one failed Result, nothing of the task begun, the slot given
+  back. Deleting the verification or the pickup confirmation fails it.
+
+- grant a continuation only by the settlement of its own Result ([50583d5](https://github.com/yohimik/dispat/commit/50583d56a773ee204c1a6085b62cf8ccf6d7be5f)) (by yohimik, Claude Opus 5.5)
+  A node took a granted continuation's claim as valid when it named any
+  package settlement the feed had applied; nothing tied it to the task whose
+  Result the continuation accompanied. The first node is the trusted writer,
+  so this was reader strictness, not a hostile path.
+
+  The node's frontier now records which task each applied package
+  settlement settles, and the node verifies that the claim names the
+  settlement of its finished task; any other one is a mismatch, as a claim
+  that binds another input identity is. Ledger readers do not get the same
+  check: neither the continuation document nor the claim event carries the
+  finished task, and protocol 5 documents stay unchanged.
+
+- test the first node's continuation entry end to end ([6aeefba](https://github.com/yohimik/dispat/commit/6aeefba31ca557483e40130e5f6321c196a7335f)) (by yohimik, Claude Opus 5.5)
+  AcceptResultWithContinuation, the entry a node's Result and continuation
+  reach, had no unit test of its own: the tests registered continuations
+  directly. New tests drive it with the build's Result held back by the
+  settlement fixture: a Result whose terminal leaves no package settlement
+  pending gets its continuation refused through the ledger and no claim; a
+  second, different continuation for the same Result is refused as busy
+  while the first is carried by the transaction; and a resubmission after a
+  lost answer is answered from the ledger first, with the same Result and
+  continuation receipts and nothing written again, for a granted and for a
+  refused continuation.
+
+- accept a Result whose continuation is not valid for it ([183f359](https://github.com/yohimik/dispat/commit/183f3598236f3fb0859494abad3c11813b21a630)) (by yohimik, Claude Opus 5.5)
+  A continuation that failed validation (another node's, the finished task
+  itself, one that binds its inputs) made the whole Result submission fail
+  before the Result was accepted, and the node submitted the same pair again
+  and again until its report budget ended. Unreachable for an honest node.
+
+  The first node now accepts the Result as if no continuation came with it
+  and writes no claim. A continuation of the node's own finished task, valid
+  in every other respect, is refused through the ledger like any proposal
+  and a resubmission gets the same refusal; any other one binds nothing and
+  is answered as a first node that does not decide continuations answers it,
+  so the node releases it. Tests drive the real entry,
+  AcceptResultWithContinuation, and the wire answer.
+
+- find a Result's decision beyond the first page after its acceptance ([b219f54](https://github.com/yohimik/dispat/commit/b219f54b64e5559553957a27579bfe0c8b1dc7a2)) (by yohimik, Claude Opus 5.5)
+  A node whose Result went unanswered settles it from the signed ledger by
+  the acceptance and the decision of its attempt that follows it and names
+  it. The node read only one page (32 events) after the acceptance, so in a
+  busy run, where a first node writes the two singly with other events
+  between, the decision was never found and the node kept resubmitting.
+
+  The node now reads page after page until it finds the attempt's first
+  decision, the feed's end or the run's seal, and stops when its context
+  ends. The test writes 40 other events between the acceptance and the
+  decision: the Result settles, and a decision that names another receipt
+  settles nothing. The file's doc comments no longer say the two events are
+  one transaction.
+
+- refuse a bonded job when a held job's appeal bond cannot be read ([6b7f0fa](https://github.com/yohimik/dispat/commit/6b7f0fa1d1130e855f548a5c9472640c04231ba0)) (by yohimik, Claude Opus 5.5)
+  Before a miner commits stake to a bonded job, its wallet must hold an
+  appeal bond for that job and for every bonded job it still holds. A held
+  job whose read failed was left out of the sum, so a dropped read let the
+  miner take the job with less than the reserve the rule requires. The
+  check now refuses the job with the read's error; a job the chain no longer
+  knows is still left out. The test drops each read of the check in turn and
+  failed on the held job's read before this change.
+
+- test the end-of-run duty notice against dropped reads ([71b279a](https://github.com/yohimik/dispat/commit/71b279ab161e6a144ceaadc7e00b0c9c64379ac7)) (by yohimik, Claude Opus 5.5)
+  The notice that names the jobs still needing `dispat marketplace duty`
+  had its read failures uncovered (duty_notice.go 82.5 %). Each chain read
+  of the notice is now dropped in turn, and each must be reported in the
+  notice's warning rather than leave a run that names no job; with every
+  read answered the notice names the disputed job.
+
+- parse the juror's reward once before warning about bond slack ([25547ed](https://github.com/yohimik/dispat/commit/25547edce7f1dd3abc4776586c3ac9c67278bb99)) (by yohimik, Claude Opus 5.5)
+  The juror bond and status commands parsed the reward, then the slack
+  warning parsed it again and returned an error neither caller could
+  receive: both had refused a bad reward already. The warning now takes the
+  parsed reward and returns nothing, which removes two unreachable error
+  returns; the warning's text and when it is given are unchanged.
+
+- settle a hung appeal's first round by the first ruling in case status ([1279344](https://github.com/yohimik/dispat/commit/12793440d223dad875c33e82fb396a7416a0d295)) (by yohimik, Claude Opus 5.5)
+  DispatJury.settleJurors settles an appeal's seats by the appeal's strict
+  majority and the first round's seats by the appeal's majority when it has
+  one, else by the first round's own. The case status computed one majority
+  for every round: for an appeal without a strict majority it showed the
+  first round's seats in the "no majority" column, so a first-round vote for
+  the paid digest against a conviction read "paid" while the chain took its
+  lock, and the hung appeal was marked as the deciding round although the
+  first ruling stays in force. Each round now gets the chain's column and
+  the deciding round is the one whose majority stands; the extra read of the
+  appeal round is gone (a lapsed or unseated appeal has no seats).
+
+- test corrupt and unwritable Sonic journals ([22ece09](https://github.com/yohimik/dispat/commit/22ece09e664c1866c1195e0de7849849ad5a2c5a)) (by yohimik, Claude Opus 5.5)
+  The client's file-system branches were uncovered (settlement.go 83.6 %,
+  spending.go 88.1 %, the cursors in bonded.go). Corrupt juror-pool, turnout
+  and duty cursors are now refused with the cursor error, a cursor that is
+  not a file passes its read error on, an earlier build's bare duty block
+  still reads, and a corrupt spending journal refuses the budget's figure
+  and any signing under it. With the journal folder read-only, records and
+  cursors fail with the permission error and no transaction is signed
+  without its record.
+
+- warn when a miner cannot read the case of a job it was paid for ([9086fd5](https://github.com/yohimik/dispat/commit/9086fd5481cbdad62772339587d7f57dad26459a)) (by yohimik, Claude Opus 5.5)
+  Before appealing a first-round conviction of its own reproduced digest, a
+  miner's duty reads the job's case. A failed read returned without a word,
+  so the pass looked as if no appeal was due while the appeal window ran.
+  The read now warns, the next pass tries again, and the case is no longer
+  read for a job this miner already appealed. The dropped-read test of the
+  miner's duty now carries a paid delivery and failed on the case read
+  before this change.
+
+- warn when the client duty cannot read one of its opened jobs ([6cc60ec](https://github.com/yohimik/dispat/commit/6cc60ecdcfe3a49692090f29fbe65e3a62d12702)) (by yohimik, Claude Opus 5.5)
+  The client duty reads each job it opened to refund, advance or settle it.
+  A failed read was passed over without a word and the job went to the
+  settlement step, which read it a second time; a bonded job whose read
+  failed was not advanced in that pass. The duty now warns and leaves the
+  job to the next pass; an unknown job still goes to settlement, which
+  forgets it. The test drops each read of the pass in turn, before and after
+  the job expires, and failed on the second read before this change.
+
+- warn when a silenced job of a journaled commitment cannot be read ([19315e6](https://github.com/yohimik/dispat/commit/19315e6359e3e08fe3531ecc699d307240c7ffe3)) (by yohimik, Claude Opus 5.5)
+  A miner's duty challenges a silenced job's disclosed digest when it
+  differs from the result this miner committed and never disclosed. When
+  the job or its challenge window could not be read, the pass skipped the
+  commitment without a word, so an unreachable endpoint looked like nothing
+  to do while the challenge window ran out. Both reads now warn and the next
+  pass tries again. The test drops each read of that pass and of the pass
+  over bonded jobs in turn and requires every fault to be reported; it
+  failed on the first dropped read before this change.
+
+- test the juror loop against dropped reads and a refusing journal ([e5bc138](https://github.com/yohimik/dispat/commit/e5bc1383f083cccf3fbe44e9206fd52c269a11a5)) (by yohimik, Claude Opus 5.5)
+  The juror's duty loop and the miner's pass over its bonded jobs had their
+  error branches uncovered (juror.go 84.8 %). A juror now runs a case through
+  its claim, commit, reveal, ruling and closing while each chain read of
+  every pass is dropped in turn, and each fault must come back as the pass's
+  error or a warning; the case still ends revealed and resolved. A read-only
+  journal folder leaves a disputed job's inputs unannounced and an ended
+  job's record in place, each with a warning, and the next pass does both; a
+  corrupt record stops the pass before it acts on half a journal.
+
+- name the inline error messages of the mining and Sonic packages ([43c2bdb](https://github.com/yohimik/dispat/commit/43c2bdb2d802f2a30b379cd3f9b268fa6d044c65)) (by yohimik, Claude Opus 5.5)
+  CONTRIBUTING asks for every error message as a named package-level
+  constant. The round-3 review (N13) counted the inline literals of the
+  mining package; 55 were left there and 8 in the Sonic client. Each is now
+  a constant named after what is wrong (Error) or a format (Format); the
+  texts are unchanged, so no user-visible message moves.
+
+- name the platform when a miner skips another architecture's offer ([ae5abab](https://github.com/yohimik/dispat/commit/ae5abab65de1589cf6ffb0faa9af51358718e06d)) (by yohimik, Claude Opus 5.5)
+  An offer carries the first node's own platform (linux/<arch>), and a miner
+  executes only its own. A miner skipped an offer of another architecture
+  with "miner requires an explicit Git project URL and a pinned Docker
+  workload", which names neither cause nor platform (open item N10 of the
+  round-3 review). The skip now says which platform the offer is for, which
+  one the miner executes, and that an offer carries its first node's
+  platform.
+
+- pin the bounds of the daemons' long-lived maps and journals ([7375e50](https://github.com/yohimik/dispat/commit/7375e505faaa9a423fd30c1f7bbeb63fbf202e85)) (by yohimik, Claude Opus 5.5)
+  The juror duty, the client duty, the exposure ledger and the turnout
+  cursor keep state for as long as a daemon runs. Each structure now has a
+  test that runs it through more cycles than its bound and requires it to
+  return to that bound: the juror's cases, claim and reveal marks,
+  re-execution backlog, journaled duty state and pending votes are empty
+  after every closed case; the client's opened-job and challenge journals
+  are empty after every ended job; the exposure journal holds one 40-day
+  window and nothing stays pending; the turnout cursor keeps the latest 64
+  rounds and forgets the seat holders of older ones. None of them grew.
+
+- skip wallets that left the juror pool when checking a new job ([f1c1a0c](https://github.com/yohimik/dispat/commit/f1c1a0c64c1daa769352b92769210a28b45b5c90)) (by yohimik, Claude Opus 5.5)
+  The juror-pool journal lists every wallet that ever bonded, and the pool
+  check read two bonds of each, also of wallets whose bond is now zero. For
+  a new job the pool's own read up to the head already says such a wallet
+  holds nothing, so the check skips it. A created job still reads every
+  wallet: a wallet that left after the creation seats from its earlier bond,
+  which is why the journal is not pruned.
+
+  BenchmarkPoolCheck (testreport bench, linux/arm64 VM, -benchtime 3x, the
+  loopback fake chain in process, so B/op includes the fake's side):
+
+    shape (wallets/left)  before c316253d      after
+    100/0                 10.6 ms  204 reads   11.0 ms  204 reads
+    100/90                12.3 ms  204 reads    2.2 ms   24 reads
+    10000/0                899 ms 20004 reads   911 ms 20004 reads
+    10000/9000             886 ms 20004 reads    91 ms  2004 reads
+
+  Threshold: skip when departed wallets are over a tenth of a check's reads;
+  here they were 88 % and 90 %. Allocations fall in step (406 MB to 44 MB).
+
+- drop the appeal pool warning that no admitted pool can trigger ([9921012](https://github.com/yohimik/dispat/commit/9921012a1b997af4b7918005a7487b9e46e575f8)) (by yohimik, Claude Opus 5.5)
+  The pool check warned "an appeal would end unseated" when the bond outside
+  the largest wallet held fewer than 11 tickets. That reason dates from the
+  wallet-level appeal bar. DispatJury.claimSeat now bars only the appellant
+  and the tickets that sat in the first round, and the check refuses any pool
+  with a wallet above a tenth of its dependable tickets or fewer than 32 of
+  them. Every pool it admits keeps at least 24 fresh dependable tickets for
+  the appeal's 11 seats, so the warning was unreachable and its condition was
+  stale. A test enumerates every admitted pool up to 128 tickets and pins the
+  invariant; the reason is stated where the rule lives.
+
+- let a release build's continuation carry the next build ([48af9b2](https://github.com/yohimik/dispat/commit/48af9b2947ab9ae3f4157b80c9f205373bc1f7fa)) (by yohimik, Claude Opus 5.5)
+  The first node admits a continuation for the one task its package
+  settlement makes ready, where it makes exactly one, and otherwise for the
+  node's share. A release build's settlement makes ready its package's next
+  stage, which the first node runs, so every continuation of a release
+  build was refused and release flows gained nothing from the hand-off.
+
+  Only tasks a node can claim now count as made ready: executor-owned and
+  virtual tasks are left out, on the first node and on the node alike. The
+  first node also admits the node's share where one claimable task is made
+  ready, since a node whose feed does not yet show that task's other
+  predecessor ended names its share; a share is the node's own, never an
+  idle node's. The node sends no continuation whose share needs a prepared
+  input that neither exists nor comes with the settlement, which the first
+  node would refuse. In a compilation release of three packages a finished
+  build now carries the next one on a one-slot and a two-slot worker with
+  no refusal; the sweeps' counts are unchanged (six tasks: 3 ordinary and 3
+  continuations; a five-step chain: 4 hand-overs, 1 ordinary proposal).
+
+- cover retiring a sealed run whose continuation was not answered ([d9db453](https://github.com/yohimik/dispat/commit/d9db4538f5ab297d0c0384018b138e1d7768ef8c)) (by yohimik, Claude Opus 5.5)
+  A mutation that dropped the retirement path's settlement of unanswered
+  continuations survived the unit tests, and the crash integration test
+  too, because there the recovering first node still serves the run's
+  feed. The new test seals a run whose first node is gone and checks that
+  the retirement releases the continuation's slot and retires the run.
+
+- settle an unanswered result from the signed ledger ([69d1a85](https://github.com/yohimik/dispat/commit/69d1a85e90a5a2a8fa950f732235f9edd3fc8206)) (by yohimik, Claude Opus 5.5)
+  A one-slot node that sends a continuation gets its Result's answer only
+  once the package settlement transaction is durable. When the first node
+  died while that transaction's push was held, the node never got an
+  answer: it resubmitted until its report budget ended and exited with
+  E229, although the transaction that accepts the Result and decides the
+  attempt was already in the ledger.
+
+  A node now settles a Result the first node does not answer from its
+  run's retained feed, as it already settles the attempt's finality: the
+  acceptance and the attempt's decision naming it are the receipt the
+  first node would have answered. Its continuation is settled only by the
+  claim or refusal event that binds it, and otherwise released once the
+  feed shows its finished task's package settled or the run sealed; while
+  the first node cannot answer, the retirement path settles it, so the
+  continuation's intent never holds the run open. The submission loop of a
+  Result without a continuation moves into submitResult.
+
+- attach a continuation only where a settlement can carry it ([0257d78](https://github.com/yohimik/dispat/commit/0257d7804d1487dc74e542ce1c89cc03731c5f61)) (by yohimik, Claude Opus 5.5)
+  A continuation is admitted only in its finished task's package settlement
+  transaction, and where that transaction makes exactly one task ready it
+  may name only that task. A release build's settlement makes its package's
+  publication ready, which no node can claim, so the first node refused
+  every continuation a finished release build sent: one wasted round trip
+  per build. The node missed it because its feed had not yet shown the
+  publication's other predecessor end. The node now attaches a continuation
+  only when the finished task has a package the first node does not settle
+  itself and none of its unfinished children is a task no continuation can
+  name, and it records whether the feed shows a task's package settled.
+
+- persist a continuation refusal after its node disconnects ([c3c8281](https://github.com/yohimik/dispat/commit/c3c828126cf1f19cda7ec8625d6de7fac4060f95)) (by yohimik, Claude Opus 5.5)
+  When the first node's hold of a Result's answer ended because the node's
+  request was cancelled, the refusal of the continuation was persisted with
+  that cancelled context and failed. The continuation then stayed undecided
+  and the package settlement transaction admitted it for a node that never
+  got an answer. The refusal is the finalization of a decision already
+  taken, so it is now written with a bounded context detached from the
+  request, as SPEC 28.3 requires a durable refusal before the answer.
+
+- cover a second hand-over record and a journal handing nothing over ([cd043f2](https://github.com/yohimik/dispat/commit/cd043f2941f7deac6264b2f8ebe79e2868ff1114)) (by yohimik, Claude Opus 5.5)
+  Two unit scenarios the mutation pass found uncovered: with two hand-overs
+  on a two-slot node, ending one keeps the hand-over version for the other;
+  and where the journal no longer holds the finished task's lease, it hands
+  nothing over and the finished task keeps its in-process slot to give back.
+
+- send a continuation from a full node on its finished task's lease ([7f82d53](https://github.com/yohimik/dispat/commit/7f82d53e614d000591c425a44469901985a44df0)) (by yohimik, Claude Opus 5.5)
+  A finished task's continuation was reserved only on a free slot, so a
+  node whose slots were all busy, every one-slot node of a chain among
+  them, never sent one and paid an ordinary proposal round trip per task.
+  When no slot is free the node now reserves the continuation's intent
+  by the lease hand-over: only while the finished task's lease is still
+  held and not settled, its command returned with its process group known
+  stopped, and its Result prepared and pushed. The finished task's
+  in-process slot passes to the continuation, whose release or run gives
+  it back, so no two commands run on the shared weight. A handed-over
+  continuation that is not admitted releases its own intent and nothing the
+  finished lease holds (warned once); a node that restarts on a journal
+  with a hand-over warns that it recovers one.
+
+  A chain of five tasks on one one-slot node now runs with one ordinary
+  proposal and four continuations, used capacity 1 throughout.
+
+- let a node slot journal hand a lease's weight over to its successor ([4a6d42f](https://github.com/yohimik/dispat/commit/4a6d42f083e16ce9d590ec53485d6e2a84029ecd)) (by yohimik, Claude Opus 5.5)
+  A node whose slots are all busy, every one-slot node among them, could
+  send no continuation: the finishing task's lease stays held in the slot
+  journal until its finality, and a second lease of weight one does not fit
+  beside it. TryReserveHandover lets a successor lease take over the weight
+  of a held predecessor lease (SPEC §28, lease hand-over): used capacity
+  grows only by the successor's excess weight, a record beside the two
+  ordinary lease documents names the pair, and every count of the node's
+  slots (summary, audit on open, Held, recovery) subtracts the shared weight
+  once. Releasing either lease frees only what the other does not hold and
+  drops the record. A lease takes part in one hand-over at a time, so a
+  chain hands over at every step once the earlier predecessor settled.
+
+  While a record exists the summary carries version 2, which a release
+  without the hand-over refuses as an invalid summary, and the hand-over
+  write-ahead transactions carry a field such a release cannot decode: an
+  older process fails closed instead of counting shared weight twice. The
+  last record's release writes version 1 again, so a journal without
+  hand-overs keeps its format in both directions.
+
+- make a juror's seat claim lock at least the absence charge ([2cc985d](https://github.com/yohimik/dispat/commit/2cc985d5b783469d636e0fda4e99428aaaf7619a)) (by yohimik, Claude Opus 5.5)
+  A claim locked the seat lock, or the wallet's free bond down to an eighth
+  of it. Such a seat could not pay its charges: three floor seats that
+  convicted a paid digest left the pot short, so a right appellant was
+  repaid as little as 7.1 of its 11 fees (economics N2, security N2,
+  mutation finding S1), and a hostile seat risked 1.375 fees.
+
+  DispatJury.claimSeat now refuses a claim below the absence charge,
+  ABSENCE_MULTIPLE (3) fees. The floor is written lock / JUROR_LOCK_MULTIPLE
+  * ABSENCE_MULTIPLE, exactly 3 fees: the form ABSENCE_MULTIPLE * c.fee
+  made the jury's via-IR code differ between the whole src folder and the
+  smaller file set the tests compile (setUp reverted in CI order). The
+  SEAT_FLOOR_DIVISOR getter is removed; the resolve notice now states the
+  real order (seats, then the appellant). JURY_CODE_HASH is 0xa6f8618e...;
+  the bindings are regenerated, the fake chain and the client's bond-slack
+  warning use the same floor, and the tests assert it.
+
+  New BondedK1.t.sol ports the reviews' traces with their K1 outcomes, the
+  S1 states (challenged and silenced) and a fuzz over every lock a claim
+  accepts; the settlement fuzz now asserts full payment of every named
+  payee. Forge, CI order: 392 tests in 31 suites pass.
+
+- test the Sonic escrow commands against the fake chain ([53d874e](https://github.com/yohimik/dispat/commit/53d874e546942b02b768435934e10d5478bad402)) (by yohimik, Claude Opus 5.5)
+  `dispat marketplace fund|refund|jobs|balance|withdraw` and `dispat miner
+  status|withdraw` ran only through argument checks. A test drives them on
+  the fake chain: a fund above rewards.maximumPerRun and a refund of a job
+  still active or already paid are refused before signing, an elapsed job
+  is expired and both deposits are credited, and the reads print what the
+  chain holds.
+
+- refuse an unreadable --reward before setting the juror bond ([5454488](https://github.com/yohimik/dispat/commit/54544883c986906c26c44616879d2706f5371fb2)) (by yohimik, Claude Opus 5.5)
+  `dispat miner juror bond 5 S --reward=many` signed the new bond and only
+  then failed on the reward its slack warning reads, so the command exited
+  with an error after it had changed the bond. The reward is now parsed
+  before the transaction. The test also pins the releasing bond and its
+  date in the stake and juror reports after an unbond, and the commands
+  refused without a signer configuration.
+
+- test that reports and the juror's reveal rest on every read ([319f4ba](https://github.com/yohimik/dispat/commit/319f4ba8918daae854f0b48fe3b5075791e96d96)) (by yohimik, Claude Opus 5.5)
+  The case, pool, juror and stake reports a person decides on, and the
+  juror loop's reveal, read several contracts first; none was tested with
+  a read that fails. Tests now drop each call of each JSON-RPC method in
+  turn: every report fails with the node's answer instead of showing a
+  zero, a reveal command signs nothing, and a juror pass that lost a read
+  before its reveal reports it and signs nothing, while a read lost after
+  the reveal only delays moving the case on.
+
+- test that the client duty and the exposure bound act only on reads ([e3ea3e4](https://github.com/yohimik/dispat/commit/e3ea3e4ab4928a9d7eee94c26ab8a06458fec92b)) (by yohimik, Claude Opus 5.5)
+  The client duty appeals a ruling that upholds the paid digest, and the
+  miner's exposure bound decides whether stake is locked for a client;
+  neither was tested with a read that fails. Tests now drop every read the
+  appeal decision rests on, one pass at a time: each pass that lost one
+  reports it and appeals nothing, a refused appeal is an error, and the
+  pass that reads everything appeals. The exposure bound refuses the job
+  on a chain without its journal and on every dropped head or block-time
+  read, rather than count the client's earlier rewards as none.
+
+- test the seat table and a juror's NO_INPUTS verdicts ([fefd386](https://github.com/yohimik/dispat/commit/fefd3865396b2ec6a0f365481b05703b7c09c1e1)) (by yohimik, Claude Opus 5.5)
+  The seat table a case report shows was checked only on the outcomes one
+  flow produced. A table test now walks every row of DispatJury.resolve
+  (absent, NO_INPUTS returned or charged, the paid digest's lock, other
+  losers, no majority) and the strict-majority rule. A juror whose run
+  keeps failing for another reason than missing inputs commits NO_INPUTS
+  at the commit margin and logs the failure as an error, and announcements
+  that are not the job's offer (an offer of another recipe, a mirror, a
+  foreign URL) leave the juror without inputs.
+
+- test the source-mirror fallbacks when the project is gone ([56f48d3](https://github.com/yohimik/dispat/commit/56f48d34932e61b576e6a9a4ba2f43ab358ff041)) (by yohimik, Claude Opus 5.5)
+  A juror passes over a mirror that cannot be read for the next one, names
+  every failed attempt when none serves the commit, refuses an invalid
+  source object ID before fetching, and never tries or announces a mirror
+  over plain HTTP; a miner whose project is gone has nothing to mirror.
+
+- stop the Git remote helper with a cancelled mining fetch ([b73ca19](https://github.com/yohimik/dispat/commit/b73ca19d3ddc3be94933df8888955ea5278744cc)) (by yohimik, Claude Opus 5.5)
+  A juror's fetch from a source mirror that accepts the connection and
+  never answers was cancelled at the deadline, but only the git process
+  was killed: its remote helper (git-remote-https) lived on and held the
+  connection open until the server gave up, one leaked process per stalled
+  fetch. Mining Git commands now run in a process group of their own, as
+  gitx's do, so cancelling one signals the helper too. The test fails
+  without the change: the stalled server's request is never released.
+
+- test that a client challenges a sample only announced and journaled ([84c10d3](https://github.com/yohimik/dispat/commit/84c10d3b7e5279ca0890fd368b0fbfa749c20783)) (by yohimik, Claude Opus 5.5)
+  The client's challenge of a bonded payout whose re-execution differs has
+  three steps before money moves: announce the offer for the jury, journal
+  the digest for the duty's appeal, then bond the challenge. Only the path
+  where all succeed was tested. A test now fails each step in turn and
+  requires that no challenge is signed without the two before it, that
+  every failure is logged as an error and returned, and that an unsampled
+  payout is neither re-executed nor challenged. awaitFinal is pinned for a
+  payout another party challenged, one paid for another digest, a chain
+  without bonded steps and a cancelled wait.
+
+- pin the claim, payment, delivery, own-key and output-link checks ([d7a1544](https://github.com/yohimik/dispat/commit/d7a154458b00329bf437f914ce76c579c1ca2ded)) (by yohimik, Claude Opus 5.5)
+  Five checks of the first node survived mutation because no test failed
+  without them (Ca, Cd, Ck, M16, M19 of the round-3 review): a Sonic
+  claim with a zero digest or with artifacts, a job paid for another
+  digest, the delivery of a miner that claimed another digest, the first
+  node's own key offered as a miner, and a declared output under a linked
+  folder. A test now fails for each mutant (checked by hand: every one of
+  the five mutants fails its test). The bonded delivery that disputes
+  nobody and warns instead is asserted beside Ck.
+
+- test the pinned chain steps, recovery and stake checks on the chain ([9f9c56f](https://github.com/yohimik/dispat/commit/9f9c56fbf4af810210223fdf0dd552b25fd505a9)) (by yohimik, Claude Opus 5.5)
+  The project's pinned wrappers (excuse, timeout, disagreement, dispute,
+  expire), RecoverOpened and the miner's two stake checks ran only through
+  interface fakes or not at all. Tests now drive them against the stateful
+  fake chain: each wrapper refuses an unknown job and a step the contract
+  would refuse, without signing; a restarted first node leaves a running
+  job alone, expires an elapsed one, takes both deposits back and forgets
+  a journaled job the chain never saw; a silenced bonded job returns the
+  deposit once and stays open for its window; and a stake check refuses
+  the lock its free stake cannot cover and fails on every dropped read.
+
+- test that every bonded case step refuses another state in words ([829230b](https://github.com/yohimik/dispat/commit/829230bf841e137e2c61a8d78ea4faeccc05b023)) (by yohimik, Claude Opus 5.5)
+  The case commands were tested along one path only, so their guards (job
+  status, case phase, windows, the first-round juror's appeal, a reveal
+  with no journaled vote) ran without an assertion. A test walks a case
+  from challengeable to resolved and, at each state, sends every other
+  step, requiring a refusal that names the state and no transaction.
+  Expiring and escalating an open job are pinned the same way.
+
+- keep the node's answer in Sonic read and estimation errors ([8dec648](https://github.com/yohimik/dispat/commit/8dec648b3c7ac71fc6c2d23c100ea91d25e79b76)) (by yohimik, Claude Opus 5.5)
+  A refused estimate, a failed contract read, an event page and a head read
+  replaced every cause with a constant, so a person saw "rejected during
+  estimation" without the revert reason the contract gave (N4), and every
+  event page failure was called an input-announcement failure. The client
+  now keeps what the node answered (a JSON-RPC error such as a revert
+  reason) and still drops a transport failure, whose text can carry the
+  endpoint address and its credentials.
+
+  The fake chain gains a fault endpoint that drops a chosen call of a
+  method. A test drops every call each decision read makes, one run at a
+  time, and requires each run to fail with the node's answer rather than
+  read a missing answer as zero.
+
+- explain why a first node publication's turn cannot deadlock ([a9d1c82](https://github.com/yohimik/dispat/commit/a9d1c8272f491858bf83a35d582bd12c59b57f60)) (by yohimik, Claude Opus 5.5)
+  A publication of the first node waits for every first node frame that
+  became ready before it. A frame that never claimed would block every
+  later publication for good, so the wait was checked for that: the drain
+  starts every queued frame unless the run's tasks stop, which ends the
+  wait as well; frames and publications take slots of different budgets,
+  so a waiting publication holds nothing a frame needs; and a frame never
+  waits for a publication that became ready after it, because reading a
+  publication's outcome makes the frame its successor in the graph. The
+  comment on awaitTurn records the argument.
+
+- hold a feed read over the execution start for the roots' preparation ([b160f20](https://github.com/yohimik/dispat/commit/b160f204454d0ca795812eb6b4852a5f5fede29a)) (by yohimik, Claude Opus 5.5)
+  The execution start makes the roots ready, and the first node starts its
+  ahead preparer only after signing it. A node whose held feed read
+  returned the start in between proposed a root before its preparation;
+  the preparation then lay between the proposal's bound position and its
+  decision, so the proposal was refused as stale and the node paid a
+  second round trip for its first task. The held read did not wait,
+  because only the end of a task counted as an event that makes a
+  preparation due, and candidates found by the preparer's first full
+  evaluation counted as due since before every event.
+
+  The broker now announces at the execution start that a preparer is about
+  to run, a read over the start is held (at most the existing 150 ms)
+  while a root's preparation is due, and the first evaluation counts its
+  candidates since the start. A read that already has the start is never
+  held.
+
+  TestExecutionPreparedAheadClaimsEachTaskWithOneProposal failed 3 of 6 and
+  2 of 14 runs before (first proposal refused stale at run start); after:
+  30 of 30 under a load of 4 to 9, with "6 proposals for 6 claims" in the
+  two-node case every time (7 to 9 before), and
+  TestExecutionPreparedAheadPreparesIndependentReleaseBuilds 12 of 12.
+
+- decide a continuation after earlier proposals competing for it ([f7c5da3](https://github.com/yohimik/dispat/commit/f7c5da36d6d0f8618d6e3b7f68b6f21082895dfb)) (by yohimik, Claude Opus 5.5)
+  The first node decides proposals in the order they reach it (SPEC 28.3),
+  but it tracked earlier arrivals per task only: an ordinary proposal of
+  another task, still undecided when the Result's package settlement was
+  built, could lose the node capacity or the run budget to a continuation
+  that arrived after it. Each undecided arrival now records the node,
+  budget and weight it would charge; the continuation is refused as busy
+  where the capacity left does not hold it together with those earlier
+  proposals, so a continuation never starves an ordinary proposal.
+
+  Adds the broker tests for the continuation refusals the text implies: a
+  task with a virtual predecessor (the binding resolution names every
+  predecessor, so only that rule refuses; without it the claim would be
+  written), a task with a pinned input identity, one offered to another
+  node, and one decided before execution started. No claim is written for
+  any of them.
+
+- refuse a claim whose document has the wrong form for its event ([a387d1b](https://github.com/yohimik/dispat/commit/a387d1b3d61e0e32a369e2118b02e50ef4abd4a0)) (by yohimik, Claude Opus 5.5)
+  A claim that names its settlement transaction must carry a continuation
+  document and an unnamed claim must not (SPEC 28.3). The ledger replay
+  already refused both, but the input invalidation reader accepted either
+  form for an event it was handed, and a node started a granted
+  continuation from a claim the feed showed without naming a package
+  settlement. Both readers now check the form; the replay shares the same
+  predicate.
+
+  Tests forge ledgers through the persistence below the broker: a named
+  claim of an ordinary proposal, an unnamed claim of a continuation, and a
+  named claim binding another inputs digest are refused by a cold ledger
+  reader, a restarted first node, the retained feed that verifies attempt
+  finality, and (for the form) the input invalidation reader; the valid
+  named claim passes all of them.
+
+- send a finished task's continuation from the node with its result ([6f9c034](https://github.com/yohimik/dispat/commit/6f9c03401b288d189d0b354faf503bbdf384331e)) (by yohimik, Claude Opus 5.5)
+  A node that finishes a task successfully now asks its poll goroutine, which
+  owns the compiled run, for one continuation: the task the Result's package
+  settlement makes ready when it makes exactly one, otherwise the node's share
+  of the ready tasks with its own put-back counts. None is sent while an
+  ordinary proposal of the node for that task is pending, for a pinned input
+  identity or a virtual predecessor, in an interpreted run, while the node
+  drains or stops, or without a free slot: the lease intent is reserved
+  exactly as an ordinary proposal's, so a full node sends none yet.
+
+  The answer is settled on the poll goroutine. A grant waits for the claim in
+  the applied feed, verifies the assignment against the input identity the
+  node derives from the predecessors' terminals and the preparation, never
+  the proposal's unbound one, and starts through the pending-ref check. A
+  mismatch is not run and is reported as a failed attempt before its inputs.
+  A refusal, or a first node that did not decide it, releases the intent and
+  the node proposes as usual; it is never sent again for the same Result. An
+  unsettled or lost answer resubmits the same Result and continuation.
+
+  A late ledger refusal of a continuation the node already gave back no
+  longer marks the task's next ordinary selection as refused.
+
+  A continuation's signed document leaves its inputs digest unbound, so
+  every check that compares a claim document with an assignment, a Result,
+  a pending ref or a ledger event now accepts that unbound form for a
+  continuation only, against the digest the other object binds; the first
+  node records the digest the claim binds, so the Result that answers it is
+  accepted, and the pending ref carries the assignment's digest. A replaying
+  reader still derives a named claim's digest from the ledger.
+
+- let a node submit the same result file again after no answer ([24dadf4](https://github.com/yohimik/dispat/commit/24dadf4d8645c3ce8ff75c9c85521bf9a14d7f87)) (by yohimik, Claude Opus 5.5)
+  A node that got no answer to its Result submits the same prepared file
+  again. The client handed the file itself to the HTTP request as its body,
+  and the transport closes a body that can be closed, so every resubmission
+  found a closed file and failed as "payload length changed": the Result
+  could never be answered and the node's slot stayed held. The body is now
+  passed without its Close.
+
+  The first node now warns with the cause when it answers a proposal as
+  not settled, and the node logs each resubmission at debug, so the cause of
+  an unanswered Result is visible in the logs.
+
+- decide a result's continuation claim in its package settlement ([1eae97e](https://github.com/yohimik/dispat/commit/1eae97e1a88df8733c58db20228837cafa74cd09)) (by yohimik, Claude Opus 5.5)
+  A node's successful, final Result may carry one claim proposal of the same
+  node in HTTP headers, never in the strictly decoded Result document, so a
+  first node without the feature still reads the Result. The first node
+  holds the answer for at most 150 ms and judges the continuation when the
+  package settlement transaction is built, at its tip: ready, prepared in
+  that transaction or earlier, unclaimed, eligible, within node and run
+  capacity there (the terminal freed the slot one push earlier), not stale
+  (the Result's events name the finished task and are no dependency), after
+  every proposal for the task that reached the broker first, and the one
+  task the settlement makes ready or the first node's share otherwise.
+
+  The proposal leaves its input identity unbound, marked continuation: the
+  predecessor's terminal and the preparation do not exist when it is sent.
+  The claim binds the inputs digest the first node derives, and a replaying
+  reader re-derives it for a claim that names its transaction only. Every
+  refusal goes through PersistRefusal, durable before the answer, so a
+  resubmission after a lost answer or a restart is answered by lookup and a
+  later transaction never carries a refused continuation. An unknown push
+  outcome answers the continuation as unsettled.
+
+- drop the membership spread that the share pick no longer reads ([0bd89a4](https://github.com/yohimik/dispat/commit/0bd89a4ce363610cf3d554fa2d99862f689e6e79)) (by yohimik, Claude Opus 5.5)
+  The pick takes a node's share among a task's eligible executors
+  (chooseFrontierShare), so FrontierSelectionSpread, SpreadSelection and
+  the frontier's spread field were written by the compiled worker and read
+  by nobody. They are removed with their constructors and the test that
+  only exercised them; the share tests are unchanged.
+
+- assert the held feed read on the signed preparation, not a clock floor ([0970bcf](https://github.com/yohimik/dispat/commit/0970bcfb886864e09c3070bda7a5b998f6011266)) (by yohimik, Claude Opus 5.5)
+  TestFeedReadWaitsForThePreparationAnEventMadeDue measured the wait from a
+  clock reading taken after the signing timer was armed and required at
+  least the timer's 40 ms, so a scheduling delay between the two made it
+  fail once with 37.8 ms. The property is that the read is answered only
+  after the preparation is signed: the test now asserts that directly and
+  keeps the upper bound against the hold limit.
+
+- let a settlement transaction end with a named continuation claim ([817032e](https://github.com/yohimik/dispat/commit/817032eeae29553b816f3774496ae6445ffcd1ab)) (by yohimik, Claude Opus 5.5)
+  A continuation claim is admitted as the last event of the settlement
+  transaction it rides on, so the transaction's own preparation of the
+  claimed task follows the claim's bound position. The claim event now names
+  the transaction by the ledger commit of its first event, the package
+  settlement, and readers exempt from the claim's stale rule exactly that
+  transaction's events, and only through the reference: the named commit must
+  be a settlement followed by preparations alone up to the claim, and no
+  event the claim depends on may lie between its bound position and the
+  commit. A claim that names anything else is invalid for every reader.
+
+  The first node writes a continuation only under protocol 5, only for a
+  task whose preparation is in the transaction or earlier and whose claim
+  binds that prepared input, and never outside the transaction: a refused
+  transaction writes the settlement alone and refuses the continuation. The
+  claim's dependency marks keep each task's earlier mark for the reader rule
+  and no longer record one event twice. The broker and the wire protocol do
+  not send continuations yet.
+
+- settle a package and prepare its consumers in one push ([db14ce2](https://github.com/yohimik/dispat/commit/db14ce28cdb863e0ef2045b26d1f883de50cf619)) (by yohimik, Claude Opus 5.5)
+  The first node wrote a finished task's package settlement and then, from
+  its background preparer, one preparation event per consumer the settlement
+  made ready: one push each, and a reader between them saw a ready task with
+  no preparation. The settlement now carries those preparations in one
+  ledger transaction (T2): the inputs are captured before the settlement is
+  signed, reading the ledger as if it were, under the native input lane, and
+  the preparer skips the tasks the transaction prepared. A refused
+  transaction falls back to the settlement alone and the preparer prepares
+  the consumers as before; an unresolved one stays pending and its retry
+  pushes the same commits. Only a settlement that releases its edges
+  unchanged carries preparations: a succeeded task with admitted outputs
+  whose outcome kills no package.
+
+- accept a successful result and decide its attempt in one push ([89623d6](https://github.com/yohimik/dispat/commit/89623d6f481c1ec58846c0670d231e457e878a66)) (by yohimik, Claude Opus 5.5)
+  A successful Result is final for its attempt, yet the first node wrote its
+  acceptance, answered the node, and only then wrote the terminal from the
+  coordinator's wait: two durable writes and a goroutine hop on every
+  hand-off. The broker now writes both in one ledger transaction when the
+  Result answers the task's active claim, succeeded, and passes the
+  coordinator's output check, which the coordinator's wait registers with
+  the broker for its task. The output is imported and verified before the
+  transaction is built, and the node is answered only once the transaction
+  is durable. The coordinator's wait finds the pickup already decided and
+  admits the outputs exactly as after its own decision; the package's
+  settlement and the release of its consumers stay after output admission,
+  as before. A refused transaction, or a decision that cannot be prepared,
+  falls back to the acceptance alone and the decision follows as before.
+
+  The crash test that held the decision push now holds the transaction: no
+  reader sees either event while it is held, and recovery settles the
+  attempt once without running the command again.
+
+- warn a bonded run that samples below 2/(1+stakeMultiple) ([80d9e33](https://github.com/yohimik/dispat/commit/80d9e334bf2ea9115b0933dcf2d886bf1e3cc253)) (by yohimik, Claude Opus 5.5)
+  The configuration refuses a challenge probability at or below the
+  refusal floor 1.2/(1+stakeMultiple) and defaults to 2/(1+stakeMultiple).
+  Between the two it was accepted silently, yet the economics review (e4,
+  m7) finds that there a garbage quorum breaks even with about 0.38 of the
+  jury's seats, not 0.5: the floor is not a safe setting. A run of an
+  open-market project now warns once, naming both numbers.
+
+- pin the silence refund of a trio's timed-out committer on the fake ([bf74463](https://github.com/yohimik/dispat/commit/bf744630ea930fa563bcf0b4c77a453f688ba62c)) (by yohimik, Claude Opus 5.5)
+  The R5 security re-check's n1 rule says the refund of a convicted
+  silenced job goes only to the committer the silence charged. The fake
+  chain had no test with the contract's amounts. The new test replays
+  BondedR5.t.sol's n1 trace on the fake through the client: a 10 S trio at
+  stake multiple 5, C timed out first for one 0.5 S fee, B silenced for
+  4.5 S after A's late reveal; C may not challenge, and after B's challenge
+  convicts A, B is credited 9 S (4 S beyond one fee and twice its 2.5 S
+  bond) and C nothing. The fake agreed with every amount.
+
+- bind the jury's reservation events and seat counts in the fake ([b7bad2c](https://github.com/yohimik/dispat/commit/b7bad2c8d9ea9f5d8a6e5b2dac2bc38bce3b1179)) (by yohimik, Claude Opus 5.5)
+  DispatJury emits SeatsReserved and SeatsReleased and serves seatedCount
+  and revealedSeats, but the client binding did not declare them, so the
+  fake chain dropped the events (its emitter skips undeclared names) and
+  could not serve the reads. generate.sh now asks for the four names and
+  the regenerated Jury binding declares them; Deployment.go and
+  DeploymentCode.go come out byte-identical. The fake serves both reads,
+  counting only seats that revealed a digest, as the contract does.
+
+- keep a miner serving when a project's repository cannot be listed ([5131ba3](https://github.com/yohimik/dispat/commit/5131ba38d8cee08decfc79059ec3d6828f5a9a24)) (by yohimik, Claude Opus 5.5)
+  The miner daemon returned, and with it its duty loop, as soon as listing
+  the offers of one configured repository failed. A client that took its
+  repository down after challenging an honest result therefore stopped the
+  miners that could appeal the conviction, record seeds and deliver: the
+  end-to-end test of a withholding client found the daemons gone before the
+  appeal round was resolved.
+
+  A repository that cannot be listed is now reported once per outage at
+  warning level, the miner keeps serving the others and its duty, and the
+  recovery is reported at info level.
+
+- warn a juror whose bond holds no slack above its seat locks ([9c04d95](https://github.com/yohimik/dispat/commit/9c04d95df3447a13cad1b697f26d625983de6a92)) (by yohimik, Claude Opus 5.5)
+  DispatJury.claimSeat locks what is free down to an eighth of the seat
+  lock. Once a smaller case's seat locked part of a ticket, the rest of a
+  bond that holds exact seat locks cannot claim again: the R5 economics
+  review (e5, C4 and n2) finds slack below the claim floor worthless and
+  asks that honest bond not sit at an exact multiple of a seat lock.
+
+  `dispat miner juror bond` and `dispat miner juror status` now warn when
+  the bond holds whole seat locks of the reward (--reward, 2 S by default)
+  with less to spare than the claim floor, and name both amounts. The
+  floor's divisor is one constant beside the pool check's, to follow the
+  contract when the floor becomes the absence charge.
+
+- count a juror's claimed seats in its re-execution backlog ([c26b241](https://github.com/yohimik/dispat/commit/c26b241dc0b3a1ace76ce39bee79e88e560c7c6a)) (by yohimik, Claude Opus 5.5)
+  A juror's claim checks that the seat's re-execution, queued after the runs
+  it already owes, ends before the commit deadline. Runs start only once a
+  jury is seated, so seats claimed in one claim window were not counted: a
+  juror with one slot claimed two cases whose runs could not both finish,
+  and the second voted NO_INPUTS at its commit margin. A claimed seat now
+  reserves its run's timeout in the backlog until the run starts or the case
+  ends, and the backlog lays the owed runs on the slots instead of dividing
+  their sum, so a free slot means no wait.
+
+  The R5 economics review (e5, C1 and C4) asks that a busy juror still
+  seats, commits, reveals, rules, closes and resolves on time with nobody
+  else acting; a new test runs one case through all of these while another
+  case's re-execution is still running.
+
+- warn at the end of a run that a bonded job still needs its duty ([2b22902](https://github.com/yohimik/dispat/commit/2b229024777df1b2918697551bd4aeeb4e5c52d1)) (by yohimik, Claude Opus 5.5)
+  The economics review (e4, client precondition 6) requires the client's
+  duty to run for a day after any challenge on its job, whoever sent it: a
+  client whose duty stopped cannot record the seed, appeal or collect. A run
+  whose payout a third wallet challenged ended with "Sonic job ended without
+  paying this miner's result" and nothing said the duty had to run.
+
+  Closing a mining session now reads every bonded job this signer opened
+  that still needs the client duty and warns, per job, what to keep running
+  and until when: for an open case the latest deadline it holds (the seed
+  deadline a day after the challenge, the reveals and, after a first round,
+  the appeal window), for a payout still in its window the window's end. The
+  report runs on a bounded context of its own, as the run's may already be
+  cancelled. `marketplace duty` already resumed from the journal; the new
+  end-to-end test proves it after a stop before the seed block.
+
+- prove the deployment check refuses rogue bonded deployments ([fa2563e](https://github.com/yohimik/dispat/commit/fa2563e6e399170e19acf80f6b5771d8a03d0288)) (by yohimik, Claude Opus 5.5)
+  A local-chain test deploys the genuine market in the deploy script's order
+  and requires every check to pass, then deploys the reviewer's installer:
+  the build's marketplace runtime code whose constructor made a vault with a
+  sweep, another escrow, or a proxy for the reputation, plus a jury with
+  other code and a marketplace linked to another library. Each fails with the
+  check that names the contract, and the sweep takes a staker's deposit from
+  the vault the check refused. The rogue contracts import nothing from the
+  Solidity package, so the compiled fixtures outlive its next change.
+
+- compare the code of every contract of a bonded deployment ([c9c7b07](https://github.com/yohimik/dispat/commit/c9c7b0790395cd46f556411c900af3c4b534e41e)) (by yohimik, Claude Opus 5.5)
+  verify-deployment compared neither the marketplace's nor the vault's code
+  and took the jury's pinned hash from the vault under test, so a deployment
+  whose constructor created a vault with a sweep passed every check.
+
+  generate.sh now emits the keccak256 of each contract's runtime code with
+  its immutable and link ranges zeroed (marketplace, stake vault, jury,
+  escrow, reputation, settlement library), the ranges themselves and the
+  sources they came from. The verifier masks the code at each address the
+  same way and compares it with those hashes, holds each immutable to one
+  value and to the deployment's own addresses, compares the vault's pin with
+  the build's jury, and names each of its 26 checks. A passed check is
+  journaled per build, so an older build's record does not skip new checks.
+
+- count a jury's turnout only once its reveal window has ended ([37603b8](https://github.com/yohimik/dispat/commit/37603b849f005c2fbc063175a0284e6da360da08)) (by yohimik, Claude Opus 5.5)
+  The pool check sums the seats and revealed seats of the latest juries and
+  refuses below 9/10 voting. A round still in its commit or reveal window
+  counted as seated with nobody voting, so while any jury was mid-vote
+  every bonded job was refused for turnout: a project's second disputed
+  run failed this way in the juror re-execution end-to-end test. Turnout
+  now records each round's reveal deadline (read once per round and kept
+  in its cursor) and the pool check and the juror position report count only
+  rounds past it.
+
+- explain a juror release held back by the jury's reservations ([e8947ec](https://github.com/yohimik/dispat/commit/e8947ecda9fe199917ef04ec6e6e8ead65c96593)) (by yohimik, Claude Opus 5.5)
+  Under R5 the vault releases a cut juror bond only above the reservations
+  of open bonded jobs, so `miner juror release` failed with an opaque
+  estimation error while jobs held the pool's whole lockable bond. It now
+  says that the release waits for those reservations and goes once a job
+  ends. The real-binary test of a cut bond meets that refusal before
+  another juror's bond backs the old job's reservation.
+
+- state the worst case each bonded reserve covers under R5 ([4f262d4](https://github.com/yohimik/dispat/commit/4f262d4f6300266f80522d79a547387351f7e266)) (by yohimik, Claude Opus 5.5)
+  R5 changed what a hung appeal and a neutral escalation cost, so the client's
+  posting reserve (reward + 16 fees) and the miner's wallet reserve (11 fees
+  per open bonded job) were re-derived. Both stay: a client loses at most a
+  challenge bond and an appeal bond, now also when the appeal hangs; a miner
+  sends one appeal or one challenge per job, never both; a neutral
+  escalation's five fees fall on the disclosers' stake locks, capped at the
+  lock. The comments now show these cases and a test pins the amounts.
+
+- check the R5 reservation and neutral charge on the real contracts ([630d23e](https://github.com/yohimik/dispat/commit/630d23e5f6836f1b6a3ae386085969e2239cc478)) (by yohimik, Claude Opus 5.5)
+  Nobody had run the local-chain bonded test on the R5 contracts. It passes
+  unchanged (its jobs end one at a time, so the 88 S pool holds each one's
+  reservation) and now also checks what R5 added: a funded job reserves 176
+  fees, a second job is refused while the pool holds the first and admitted
+  once it ends, the client's capacity read gives the chain's numbers, and a
+  neutral escalation charges the disclosers one fee per seated seat while
+  NO_INPUTS seats get their locks back. The same neutral case runs on the
+  fake chain with the same amounts.
+
+- gate bonded jobs on the juror pool's reserved capacity ([051b823](https://github.com/yohimik/dispat/commit/051b823ec5da3db563d531857031234e86835101)) (by yohimik, Claude Opus 5.5)
+  Under R5 every funded bonded job reserves 176 juror fees of the pool until
+  it ends, so the client's gate counted seat locks against a frozen bond the
+  chain no longer uses alone: a second job was posted and then refused with
+  an opaque estimation error, and a sponsor's funding failed the same way.
+
+  The gate now reads what DispatJury.admit measures (bond before the
+  creation block outside the client, bond nobody is releasing, reserved())
+  and refuses in words: the pool's capacity is exhausted, it must hold 8.8
+  times the rewards of all open bonded jobs, and the user can wait, lower
+  the reward or post pinned work. A refused `marketplace fund` gets the
+  same explanation. An appeal excludes only the tickets that sat in round
+  0: the juror loop, `case claim-seat` and the seat draw offer the wallet's
+  other tickets instead of skipping the appeal.
+
+- follow the R5 bonded contracts in the fake Sonic chain ([7c46d1c](https://github.com/yohimik/dispat/commit/7c46d1cc6b373f40d6d99e39271ebff76bdf2e17)) (by yohimik, Claude Opus 5.5)
+  The fake chain still modelled revision 4: it admitted a bonded job at
+  creation against the frozen bond alone, locked whole seats, ruled a hung
+  appeal by itself and paid a neutral escalation per revealed seat, so every
+  test of the bonded client ran against rules the contracts no longer have.
+
+  Admission is one function, DispatJury.admit at full funding (openJob,
+  openJobs counting the batch's earlier jobs, or the escrow funding that
+  completes a job): 176 fees of bond before the creation block outside the
+  client and of bond nobody is releasing must cover every reservation.
+  Finalize, the bonded expire tail, cancel, a withdrawal that leaves the job
+  unfunded and settleJurors release it; reserved and reservations are read
+  like the contract's views. Claims lock what is free above 1/8 of the seat
+  lock and every charge is capped at the seat's lock; only the tickets that
+  sat in round 0 are barred from the appeal; an appeal without a strict
+  majority leaves the first ruling; seats settle appeal first, by the round
+  that has a winner; a neutral escalation charges one fee per seated seat;
+  a silence needs every slot committed and marks the committers it charged;
+  a juror's bond is released only above the reservations.
+
+  Tests replay BondedR5.t.sol with its amounts (ten cases), including the
+  captive-bond rule of rc 50bcd1c1.
+
+- re-execute a juror's cases beside its duty loop ([9c1dfdb](https://github.com/yohimik/dispat/commit/9c1dfdb81f71675a08cffa1fd8fb127188370410)) (by yohimik, Claude Opus 5.5)
+  The juror's duty loop re-executed a case synchronously, for up to the
+  job's timeout of as much as a day. Meanwhile the node recorded no seed,
+  claimed no seat, revealed no vote and sent no appeal, so one slow case
+  could cost its other seats their absence penalties.
+
+  Re-executions now run beside the loop, at most miner.juryReexecutions at
+  a time (1 by default). The loop commits a finished run's digest on its
+  next pass, starts a failed run again while time remains, and at the
+  commit margin votes NO_INPUTS as before. It claims no seat whose run,
+  queued after the runs already waiting, could not finish before the
+  commit deadline, and says so at info. Stopping the loop cancels the runs
+  and waits for them; the journaled cases make a restart run them again.
+  Unit tests cover the bound, the deadline, the restart of a failed run,
+  the claim refusal, a second case served while a run is slow, and that
+  no goroutine outlives the stop.
+
+- report a draw that landed past the horizon as a reschedule ([18ae665](https://github.com/yohimik/dispat/commit/18ae66522cf4e41394bf2ece2518fb3f5287310f)) (by yohimik, Claude Opus 5.5)
+  A draw sent while the seed block was drawable but mined past the
+  256-block horizon only schedules a new seed block. Every duty loop and
+  case next read the round afresh on their next pass and drew again, but
+  they reported the late draw as "draw", so the log said the seed was
+  recorded when it was not. The step now reads the round after the draw
+  and reports "reschedule" when the round was rescheduled.
+
+  A fake-chain control mines blocks between a transaction's estimate and
+  its inclusion; a test drives the miner, juror and client duty loops and
+  case next through a late draw and shows each draws again until the seed
+  is recorded.
+
+- skip the client-score tiers for a project the miner names by key ([30cb9c3](https://github.com/yohimik/dispat/commit/30cb9c329413fadef4c87739a9aa3c89c6c0b931)) (by yohimik, Claude Opus 5.5)
+  A miner that lists a project with its URL and signing key has made the
+  trust decision itself, so the default client-score tiers no longer apply
+  to that project; an explicit minimumProjectReputation still does, and a
+  project served without being named keeps the tiers. The pinned miners of
+  the end-to-end harness now take a new project's paid jobs with no client
+  score setting at all.
+
+  The fake chain reverts a dispute of a missing job with Unauthorized, as
+  DispatMarketplace does, and its package comment lists what it still does
+  not model.
+
+- reserve juror bond per funded bonded job and price hung rounds ([10c474b](https://github.com/yohimik/dispat/commit/10c474bc8a0c0bc88bbad7dacc58ece0b87a88b2)) (by yohimik, Claude Opus 5.5)
+  The creation gate admitted every bonded job against the same frozen bond,
+  while a seat lock is exclusive until resolve: decoy escalations without
+  inputs locked the honest pool for free and a challenged garbage quorum
+  went unjudged and paid (security re-check F1, economics re-check B1).
+
+  DispatJury.admit now reserves 16 seat locks per job once it is fully
+  funded (openJob or the escrow's funding hook) and refuses with
+  ShallowPool unless the bond before the creation block outside the client
+  and the lockable bond both cover every reservation; finalize, expire,
+  cancel, a withdrawn funding and settleJurors release it. The vault keeps
+  its lockable bond above the reservations when a cut bond is released.
+
+  A claim locks the seat lock or the wallet's free bond above 1/8 of it,
+  and a seat loses at most what it locked, so smaller locks elsewhere never
+  take a ticket away. A neutral escalation charges its disclosers one fee
+  per seated seat. An appeal changes a ruling only by a strict majority for
+  a digest; its seats are paid from the lost appeal bond before any
+  repayment. Only the tickets that sat in round 0 are barred from the
+  appeal. A silence needs every slot committed, and only the committers it
+  charged are refunded or may challenge.
+
+  Regressions with the reviewers' pools in test/BondedR5.t.sol (21 tests);
+  walks and invariants check the reservation sum; bindings regenerated.
+
+- name a journaled delivery's mode instead of calling it bonded ([53b7ea7](https://github.com/yohimik/dispat/commit/53b7ea70e3e074e553be0eb9c70da9128856d717)) (by yohimik, Claude Opus 5.5)
+  The duty sweep now also delivers pinned results a restarted miner
+  journaled; its two delivery log lines called every such result bonded.
+  They name the journaled result and carry whether its job is bonded.
+
+- keep the pinned fake-chain tests out of the tinygo build ([e16d009](https://github.com/yohimik/dispat/commit/e16d009fd2e81f42ab0db8d05805a652b581ac44)) (by yohimik, Claude Opus 5.5)
+  The sonic package's fake-chain tests build without tinygo only, as the
+  fake chain does; the pinned ones lacked the constraint, so the tinygo
+  vet of the package failed.
+
+- test pinned timeouts and disputes end to end with a shorter grace ([263cf0a](https://github.com/yohimik/dispat/commit/263cf0a794fbab6b61623cd3c2835c899c19d0e3)) (by yohimik, Claude Opus 5.5)
+  A pinned run waits two minutes past a miner's deadline for its claim and
+  ten minutes for a paid delivery, so no integration test reached the
+  timeout or the dispute. A test-only linker variable, graceOverride, can
+  shorten both waits the way dutyPaceOverride shortens the duty pauses; the
+  release build sets neither, which a unit test pins.
+
+  With a 4 s grace, a silent confirmed miner is timed out on chain for two
+  points and the run cancels the job into a refund, and a paid pair that
+  cannot deliver is disputed once each, keeps its shares and counts twice
+  against the project.
+
+- keep an early pinned proposal for the slot a disagreement opens ([26927cc](https://github.com/yohimik/dispat/commit/26927cc0f4eb7e3e9423d058b30c0c3856ae9c81)) (by yohimik, Claude Opus 5.5)
+  The first node marked every proposal it read as seen, also those it read
+  in the poll that filled the quorum and never weighed. When the first two
+  pinned results then disagreed and the run recorded the disagreement, the
+  third miner that had proposed with them was skipped for good, and the
+  run failed with "miner admission: context deadline exceeded" while the
+  escrow stayed locked until the job expired.
+
+  A proposal now counts as seen once admission weighs it. The pinned
+  end-to-end tests cover this case and the ranked trio (0.52, 0.455 and
+  0.325 S of 2 S) and three output-less shards whose carried commission
+  remainder pays the treasury one more wei than each shard alone.
+
+- deliver a pinned result after a miner restarts before its reveal ([d33f188](https://github.com/yohimik/dispat/commit/d33f188c3ef5455fd4a920c423d1fc065883d5be)) (by yohimik, Claude Opus 5.5)
+  A pinned miner kept its sealed outcome only in memory. Restarted between
+  its commitment and the payout, it revealed the journaled commitment, the
+  contract paid it, and nobody delivered the artifacts: a one-miner job's
+  run waited the ten-minute delivery window and then disputed the miner.
+
+  The miner now journals a pinned outcome before it commits, as it already
+  did for bonded jobs, and its duty sweep delivers the record once the
+  contract paid that digest and removes it when the job ends. A miner that
+  delivers in process removes the record itself. The sweep no longer tries
+  to escalate an open pinned job.
+
+- let a miner's explicit project floor serve a new project's paid job ([999a6b9](https://github.com/yohimik/dispat/commit/999a6b901993826406b97ed377208f350d0f2912)) (by yohimik, Claude Opus 5.5)
+  A miner required a client score of at least 1 for any paid pinned job
+  below 10 S, and economics.minimumProjectReputation could only raise that
+  tier. A project's score grows only from work some miner was paid for, so
+  no miner could take the first paid job of a new project: the first
+  end-to-end pinned run against a chain that keeps reputation stopped at
+  "client reputation 0 is below the required 1".
+
+  An explicit minimumProjectReputation now replaces the reward tiers, so a
+  miner that sets it to 0 serves a new project. The pinned end-to-end
+  harness drives dispat run and two pinned miner daemons through a paid
+  job: 0.715 S and 0.585 S to the ranked pair, 0.7 S to the treasury, two
+  points to each miner and to the project, the delivery installed.
+
+- model pinned jobs, reputation and the escrow carry in the fake chain ([a0d7082](https://github.com/yohimik/dispat/commit/a0d7082ad0cd0e786b64c1315894936a5c3f2b31)) (by yohimik, Claude Opus 5.5)
+  The fake Sonic node modelled only what bonded jobs need: reputation reads
+  returned zero, and dispute, excuseFailure, recordDisagreement,
+  withdrawFunding, openJobs and acceptJobs were missing, as were the
+  last-attempt rule of a partition, the refuted-disagreement ranks of pay
+  and the escrow's commission remainder carried within a task group.
+
+  Each rule now follows the Solidity it cites, and sonic tests drive the
+  real client through it with the amounts of Marketplace.t.sol, Escrow.t.sol
+  and Reputation.t.sol. Two existing fake tests opened attempt 0, which the
+  contract refuses; they open attempt 1 in their own partitions now.
+
+- journal a bonded job's announcement instead of resending it ([5d94dac](https://github.com/yohimik/dispat/commit/5d94dac6c1c0db2471580d54d891aebc38465814)) (by yohimik, Claude Opus 5.5)
+  A miner's duty remembered in memory which disputed jobs it had
+  announced to their jury, so every restart sent the announcement of
+  every disputed job again, a paid transaction each. The bonded record
+  now carries Announced, written after the announcement. The duty also
+  forgot neither the jobs it had appealed nor the cases whose tickets it
+  had claimed; both are dropped with the job or the case now, so a
+  long-running daemon's memory stays bounded by its open jobs and cases.
+
+- assert that a release build paces its duty loops at 30 seconds ([96cccf5](https://github.com/yohimik/dispat/commit/96cccf5595ac794fb7a1827866cc2649053a616b)) (by yohimik, Claude Opus 5.5)
+  The test-only linker variable mining.dutyPaceOverride is an unexported
+  package variable: only -X sets it, no configuration or environment path
+  reads it, and the release build scripts pass no such flag. A test now
+  asserts that a build without the flag pauses the duty loops and the
+  first node's wait for a final payout 30 s, and that the override only
+  shortens: a longer, zero, negative or malformed value changes nothing.
+
+- test a restarted miner's reserve and the unwired vault and jury ([b2ed181](https://github.com/yohimik/dispat/commit/b2ed181e6fefdae48b1e742c947a31b1f601f627)) (by yohimik, Claude Opus 5.5)
+  A miner restarted while its first bonded job waits in the challenge
+  window still counts that job's appeal bond: the project's next job is
+  refused naming 2.2 S for 2 jobs and no task starts. A client of a
+  marketplace deployed without its stake vault and jury refuses each
+  vault and jury operation by name and sends nothing.
+
+- test the bonded refusals through the real run and daemons ([37bd7d4](https://github.com/yohimik/dispat/commit/37bd7d4bc7179d7836f7e3091e1ece6629ab7bf1)) (by yohimik, Claude Opus 5.5)
+  `dispat run` with openMarket refuses, by name and with no job opened, a
+  reward below 2 S, a trio below stake multiple 5, a budget below the
+  reward and 16 fees, private visibility, a pool below the chain's gate,
+  a fair pool below 64 dependable tickets and a failing deployment;
+  allowShallowPool opens on 42 tickets while a miner without its own
+  allowance refuses. A miner without its appeal reserve, a miner of a
+  refused build and a first-round juror asking for an appeal seat are
+  refused by name and claim nothing. The fake chain can set a wallet's
+  balance (fake_setBalance). Row MNR-15.
+
+- refuse an appeal seat to a first-round juror before signing ([a9baad6](https://github.com/yohimik/dispat/commit/a9baad60b56e6fadc49bd9389b2ff91c7782b5d4)) (by yohimik, Claude Opus 5.5)
+  DispatJury bars a juror seated in the first round, and the appellant,
+  from the appeal. `miner case claim-seat` sent the claim anyway and
+  reported only "Sonic transaction rejected during estimation", and a
+  juror daemon spent an estimate on every winning ticket each pass. Both
+  now read the first round's seats and the appellant first: the command
+  names the rule, and the daemon leaves the appeal to other jurors.
+
+- keep a miner of a refused build from taking bonded jobs ([a6a94c2](https://github.com/yohimik/dispat/commit/a6a94c2bbe66052af492793b189f42942d0c132e)) (by yohimik, Claude Opus 5.5)
+  A build that ships bonded mode refused refused every bonded command and
+  never opened a bonded job, but its miner daemon still claimed, ran and
+  committed stake to another client's bonded job: nothing on the miner's
+  admission path read the release switch. Eligible now refuses a bonded
+  offer in such a build; pinned work goes on.
+
+- name the 2 S floor when a bonded job's reward is below it ([1316f8d](https://github.com/yohimik/dispat/commit/1316f8d1c678f56514d7b41336af0ec5ece51f25)) (by yohimik, Claude Opus 5.5)
+  A bonded job whose per-shard reward was below DispatMarketplace's 2 S
+  floor was refused only when its job spec was built, as "Sonic job has
+  invalid partition, attempt, duration, reputation or quorum", which
+  names everything but the reward. The terms of a run now refuse it
+  first and say the reward, the floor and the way out.
+
+- stop escalating a bonded job a miner already sent to the jury ([09d8db7](https://github.com/yohimik/dispat/commit/09d8db7afe6071cff9dbf3e32f80132a88cea4b2)) (by yohimik, Claude Opus 5.5)
+  When two miners disagree, the first node escalated the job and waited
+  until its own Advance call took a step. A miner's duty escalates the
+  same job, often first; the first node then found no step until a seed
+  block was drawable and, on a chain without new blocks, held the task
+  until the job expired. It now reads the job first and ends the task as
+  soon as the job has left the open state, whoever escalated it.
+
+- refund a silenced job's sponsors from the client duty at once ([9be39de](https://github.com/yohimik/dispat/commit/9be39decb41f5d22aa50fe6a1c0e4773176e49bc)) (by yohimik, Claude Opus 5.5)
+  The silence rule cancels a bonded job's escrow at once, and the commit
+  that introduced the silenced refund says the client duty returns the
+  deposit then; `dispat marketplace duty` only advanced a silenced job, so
+  the deposit came back after the window, at finalize. The duty now
+  refunds a silenced job's deposit on its next pass, and a disputed one
+  too, since the silent miner's challenge can turn a silenced job into a
+  disputed one before the pass and its escrow stays cancelled. The
+  contribution the chain still holds keeps the refund to one; a disputed
+  job whose escrow is not cancelled is refused at estimation and skipped
+  (sonic.ErrRejectedEstimate names that refusal).
+
+  The help of `marketplace refund` now says it also refunds a silenced
+  job at once.
+
+  The fake chain can fail one method for one sender (fake_failFrom), so a
+  test can silence one miner. Tests: a silent miner's job refunds the
+  sponsors at once and exactly once and pays the discloser at the
+  window's end; a silent miner challenges a wrong disclosure from its
+  duty and wins, with the sponsors refunded while the case is open. Row
+  MNR-12.
+
+- drive bonded runs end to end through the real daemons ([8f9ecc1](https://github.com/yohimik/dispat/commit/8f9ecc1df12ba2cc7374f74b3b447ea8669bbd34)) (by yohimik, Claude Opus 5.5)
+  The bonded integration tests drove each step with a command or a fake
+  shortcut; nothing ran `dispat run` against miner and juror daemons. A
+  new harness starts the fake chain, a project with openMarket and the
+  fake docker, two `dispat miner` daemons and juror daemons, all built
+  with a test-only linker variable (mining.dutyPaceOverride) that
+  shortens the 30-second pauses of the duty loops and of the first node's
+  wait for a final payout; it can only shorten a pause.
+
+  The fake chain now mines a transaction whose execution reverts with a
+  failed receipt, as a chain does when another sender's transaction
+  overtakes it; it used to reject it at sending, which left the sender's
+  pending journal blocking every later transaction. It also lists its
+  jobs (fake_jobs), so a test can follow the job a real client opened.
+
+  Tests: a run delivers only after the challenge window is finalized;
+  a challenge from the client's sample convicts wrong miners through a
+  juror daemon, their appeal goes unseated and the duty refunds the
+  escrow. Rows MNR-10 and MNR-11.
+
+- serve bonded jobs of a project that has no reputation yet ([9a1a4d3](https://github.com/yohimik/dispat/commit/9a1a4d36346f897c70c0341ade08657e40093b8a)) (by yohimik, Claude Opus 5.5)
+  A miner required at least one client reputation point for any paid job
+  below 10 S, and a project starts at zero points on chain, so every
+  miner with default economics refused every bonded job of a new project
+  ("client reputation 0 is below the required 1"). The bonded design makes
+  reputation informational: escrow, stake and the jury answer for each
+  side. A bonded job now needs only the miner's own explicit
+  minimumProjectReputation; pinned jobs keep the reward tiers.
+
+- give a bonded job its disclosure window in the job lifetime ([d776c89](https://github.com/yohimik/dispat/commit/d776c89907dbeb29fdda438e474ffc6b37d09f7d)) (by yohimik, Claude Opus 5.5)
+  DispatMarketplace opens a bonded job only when now + timeout + disclosure
+  window (15 minutes) + acceptance (1 minute) is before expiresAt, and
+  admits a miner only while that holds. The first node set expiresAt to
+  the admission and execution of every round plus a 5-minute buffer, so
+  every bonded job with an admission under 11 minutes was refused at
+  estimation ("Sonic transaction rejected during estimation") and no
+  bonded job ever reached a miner. The lifetime of a bonded job now adds
+  its disclosure and acceptance windows; pinned jobs keep theirs.
+
+  Found by the first end-to-end run of `dispat run` on the fake chain.
+
+- keep a first node's publication behind its earlier ready frames ([c16d6c7](https://github.com/yohimik/dispat/commit/c16d6c7b7b6295d4240a5350f88634916dcf213b)) (by yohimik, Claude Opus 5.5)
+  A compiled run's first node takes its own sign and version frames from
+  the first node budget, in the order they became ready, but its
+  publications and records from the publish budget. Both then take a slot
+  of the same node, and nothing ordered the two: a provider's publication
+  that became ready while its consumers' version frames still waited for
+  the node's only slot took it first and held it through its hooks. The
+  consumers' builds, which those frames release to the other nodes, waited
+  for the whole publication.
+
+  b28cd2be made nodes poll every 50 ms while a run starts, so a provider's
+  build is now admitted before the consumers are versioned. Since then
+  TestExecutionChangedProviderWithholdsDependentPublications and
+  TestExecutionRelevantNativeChangeWithholdsPublication fail: assets'
+  postPublish waits for a consumer's build that waits for the slot the
+  hook holds, and gives up after 30 s with exit 9. Bisect over the 47
+  engine commits of 2c7f3f17..c8713cb2: b4469647 passed 14 of 14 runs,
+  b28cd2be failed 2 of 4.
+
+  A first node publication or record now waits until every first node
+  frame that became ready before it has claimed its slot or ended. The
+  wait follows claims, not ends, so it never leaves the node's capacity
+  idle. TestFirstNodePublicationWaitsForEarlierReadyFrames fails 8 of 8
+  runs without the wait. On this VM the two integration tests passed 8
+  and 10 runs with it (rc head: 1 of 7 and 3 of 8 failed).
+
+- test the real bonded contracts through the client on Anvil ([f920a6a](https://github.com/yohimik/dispat/commit/f920a6a46a6ce68adee059fd31962f36e2808962)) (by yohimik, Claude Opus 5.5)
+  The local-chain test is the one place the deployed contracts and the Go
+  client meet, and it exercised only pinned jobs. It now deploys in the
+  order of script/DeployBondedMarket.s.sol (library, jury, marketplace
+  from one account, the jury's code matching the vault's pin) and drives
+  the bonded market through the client: the deployment check, an 88 S
+  juror bond, a job finalized after its window, a challenge convicted by
+  five seats (5 S to the challenger, 2.5 S in fees, the 10.725 S lock
+  taken), a silenced 10 S job (6 S charge, 10 S refunded at once, 3.575 S
+  to the discloser and 1.925 S to the treasury), a seed rescheduled past
+  the hash horizon and lapsed after a day, and a juror bond released after
+  15 d 6 h. The fake chain agreed with every amount.
+
+  A jury replaced by other code does not answer its wiring reads, and
+  verify-deployment then failed with a read error instead of naming the
+  check; an unanswered read is now a failed check ("no answer").
+
+- model the R4 bonded contracts in the fake chain ([801704c](https://github.com/yohimik/dispat/commit/801704c21530195d4872cd3552f9b78cec1b0c4f)) (by yohimik, Claude Opus 5.5)
+  The fake Sonic chain is the reference the real-binary tests run against,
+  and it still followed the bonded contracts before R4: every draw seeded,
+  no pool gate, a bond cut took effect at once, every voting seat was paid,
+  and the miners' commit, reveal and silence steps were not modelled.
+
+  The fake now follows DispatJury, DispatStake, DispatMarketplace and
+  DispatBondedSettlement: seeds reschedule past the hash horizon and lapse
+  after a day, the first commit seats the jury, the appeal window is
+  absolute and first-round jurors cannot claim appeal seats; the pool gate
+  refuses a shallow pool; a cut bond is releasing and stays lockable until
+  releaseJurorBond; the seat table, the silent committer's grossed-up
+  charge, the held compensation and the challenger's payout match the
+  contract tests (a 10 S job: 6.0 S charge, 3.575 S to the discloser,
+  1.925 S to the treasury, 0.5 S burned). Claims, confirmations, commits,
+  reveals, timeouts, the escrow and the deployment wiring are modelled too.
+
+  The bindings gain the release, total, wiring and code-hash reads, the
+  case and job events, and the settlement library's link offsets and code,
+  so the client can check a deployment; the client reads the releasing
+  bond, releases it, and lists opened cases.
+
+- take a node's share among the task's eligible executors ([3b8e11a](https://github.com/yohimik/dispat/commit/3b8e11a1fdf54918e791f0efa41a09316a15f0b1)) (by yohimik, Claude Opus 5.5)
+  A node picked pool[rank*len/count] of its sorted ready window with rank
+  and count from the signed membership, which counts the first node even
+  when it runs no executor task. With two executors they were ranks 1 and
+  2 of 3 and started at a third and two thirds of the pool, so the head,
+  the longest chain, was taken last.
+
+  chooseFrontierShare is now the one definition of a node's share: over a
+  pool ordered by the longest chain below a task, then tasks this node put
+  back fewer times, then task name, the node takes rank*entries/count
+  among the entries eligible on the head's executors, ranked in that
+  sorted list. Equal pools give every node the same order, and two
+  executors of a task never meet on one entry while it has as many
+  entries as executors. A late joiner counts at its name's place in a
+  list one longer; slots and durations do not enter.
+
+  Measured on the VM (exp/claimorder, chains cell, 2 executors, 10
+  interleaved rounds): -2.26 s median paired difference, faster in 10/10.
+  The integration test shows the head of a four-task chain among the
+  first two claims; with the membership index it was claimed fifth.
+
+- keep bonded juries seatable, lapse-proof and paid by the seat table ([d249a3d](https://github.com/yohimik/dispat/commit/d249a3d8df73fc0baec92e7bee6ccd1aca1dd166)) (by yohimik, Claude Opus 5.5)
+  A self-challenge could let three seed blocks lapse and void the jury, a
+  pool emptied after a job's creation left its challenge unjudged, honest
+  minority jurors were slashed when no digest won, first-round jurors sat
+  on their own appeal and a silent second wallet bought a result without
+  commission. The contracts now refuse or price each of these.
+
+  - A lapsed or zero seed block only reschedules (counted in
+    SeedRescheduled); a round with no seed a day after it opened lapses:
+    the paid digest stands and the bond is burned, an escalation ends
+    neutral, a lapsed appeal keeps the first ruling and its bond.
+  - Deadlines are absolute, so the longest bonded job is 15 d 6 h; a
+    juror's bond cut stays lockable for that long (releaseJurorBond).
+  - A bonded job needs 16 seat locks of bond outside its client before
+    its creation block (DispatJury.admit, ShallowPool).
+  - Seats follow one table: without a strict majority only absence pays,
+    NO_INPUTS gets its lock back but no fee, and round-0 jurors cannot
+    claim appeal seats; the first commit seats the jury.
+  - A silent committer pays the disclosers' shares grossed up by their
+    commission, which the escrow credits to the treasury; three-miner
+    jobs need a stake multiple of 5 so the lock covers it.
+  - The stake vault accepts only the jury with the pinned code hash, the
+    jury attaches only to its deployer's marketplace, slashAbsent is gone.
+  - m2, m5, m8, m10, m11: no fee for a lone committer, only silent
+    committers challenge a silenced job, a bonded slot needs stake, inputs
+    can be announced while silenced, events for every state.
+  - resolve moved into DispatBondedSettlement: the marketplace is 21,818
+    B (2,758 spare). Go bindings regenerated; the fake chain drops the
+    removed drawsLeft field.
+
+- drive the bonded commands through a loopback chain in integration ([fb3df16](https://github.com/yohimik/dispat/commit/fb3df161206326a99b9881483173bb541d0dc1d5)) (by yohimik, Claude Opus 5.5)
+  The integration suite had no chain that keeps state, so no bonded
+  command ran end to end through the binary. The harness now builds and
+  starts sonictest/fakesonic (stake vault, jury and the bonded branch of
+  the marketplace, steered through a fake_ namespace) and can build dispat
+  with bonded mode refused through a linker flag.
+
+  New scenarios under MNR-04..06: stake and juror commands, a conviction
+  through a seated jury with the bond repaid, an upheld false challenge,
+  an escalation and unseated rounds, a juror vote across a restart, the
+  frozen pool check, the challenge reserve in the run budget, the client
+  duty drawing a case a third wallet opened, the refused build, and
+  invalid open-market settings.
+
+- check the juror pool frozen at the job's creation block ([9e82abd](https://github.com/yohimik/dispat/commit/9e82abdf0862ea2e01cc0a1389ad04fdae0cccdd)) (by yohimik, Claude Opus 5.5)
+  The jury seats from bond as it stood before the job's creation block,
+  but the pool check read the live pool. A cartel could bond one block
+  before a job, unbond at once and bond again only to claim: absent from
+  the live pool, it passed the check (economics re-check R3-2).
+
+  The check now reads every wallet that ever bonded at the creation
+  block (the next block for a job not yet created). Bond is dependable
+  only when it was bonded three days before, at creation and still now;
+  the rest of the snapshot may be at most a quarter of the dependable
+  tickets. 64/32 apply to dependable tickets, no wallet may exceed a
+  tenth of them, and allowShallowPool lowers only the 64. The rule that
+  4/5 of the bond be usable did nothing once there is no total to
+  dilute and is removed. The printed turnout says it counts seats that
+  voted among seats seated, not tickets claimed.
+
+  `dispat miner|marketplace pool` takes an optional job ID and prints
+  the dependable and other tickets with the frozen and aged blocks.
+
+- put the plan package's doc comments on their declarations ([a2e4fef](https://github.com/yohimik/dispat/commit/a2e4fefe3c6af11c950cf0eac068e412fc178a48)) (by yohimik, Claude Opus 5.5)
+  Verification pass 4 (F4-STYLE-1) found the doc comment of IsInvalid on
+  IsPickupDeferred. IsChanged, IsReleasing and IsFreshOwnBump still named
+  their pre-rename predicates, and inert's comment began with a fragment.
+  restoreDeferredPickups said a take-back keeps the graph acyclic; it keeps
+  a cycle off the waits taken back, which is what its check reads.
+  releaseTagCommits' comment was correct and is unchanged. Comments only.
+
+- state the same-second round-trip gap of the capture reading ([d596984](https://github.com/yohimik/dispat/commit/d596984b9c39a105c2318dad3e9256767031bb83)) (by yohimik, Claude Opus 5.5)
+  CaptureSequence's comment claimed that taking a commit's first capture
+  reading can only report a change, never miss one. Pass 3 (F3B-READ-1)
+  showed one exception. Snapshot commits carry a one-second time, so a tree
+  that changes and comes back within one second gets its first commit back.
+  A build that read the state on its return is given the earlier reading. A
+  foreign write that leaves exactly the content a writer between the two
+  readings registered or left is then taken for that writer's.
+
+  The comment now states the gap, what it needs (a round trip within one
+  second and a foreign write of those very bytes), and what would close it:
+  keying the reading by capture rather than by commit. That would change
+  every caller of the clock, so the reading is unchanged.
+
+- tell a publication command's end however its commands end ([5f870bf](https://github.com/yohimik/dispat/commit/5f870bf69c33513e048dcd5a44a963055051d326)) (by yohimik, Claude Opus 5.5)
+  stageFrame told the observer that a publication command had ended only
+  after the commands returned. A panic in the command sequence left the
+  command's window running, and every later capture of the checkout would
+  keep that folder as the command's check read it.
+
+  The commands now run in runStageCommands, which defers the end. The rest
+  of the frame is unchanged: the choreographer placement and the sequence
+  run as before. TestPublicationCommandEndIsToldWhenItsCommandPanics panics
+  in the publication command and expects the observer to have been told
+  "started" and then "ended". Without the defer, it is told only "started".
+
+- report a failed release of the worktree order's lock file ([102c66d](https://github.com/yohimik/dispat/commit/102c66d8e5f74e301a9828f2ec31d7ba2decd131)) (by yohimik, Claude Opus 5.5)
+  The Windows unlock of the worktree order's lock file discarded the errors
+  of UnlockFileEx and of Close with `_ =`, and the Unix one discarded the
+  error of Close. CONTRIBUTING never ignores a cleanup error. Both now return
+  the failures, joined on Windows, and the caller logs them at debug level.
+  The lock is dropped with the handle, or with the process at the latest, so
+  a failed unlock costs another process a wait at most.
+
+  The order's comment now states the limit pass 3 named (F3B-WT-2): the file
+  lock gives a waiting worktree add no preference over the fetches of other
+  processes, as the in-process turn does. An add can therefore wait as long as
+  other processes keep the shared lock taken without a break. Polling
+  LOCK_NB / FAIL_IMMEDIATELY offers no fair queue to build one on.
+
+  TestWorktreeAdmissionUnlockAnswersItsFailure gives a handle back twice and
+  expects the second unlock to report an error. The Windows path is vetted and
+  built only.
+
+- read live provider updates under the run lock in settleOutcome ([c99991a](https://github.com/yohimik/dispat/commit/c99991ac9093f9f6b814677f1e382f635da43ff3)) (by yohimik, Claude Opus 5.5)
+  settleOutcome resolves which provider updates are still live for the
+  outcome hook of a package that nothing runs for any more. It read
+  r.results without r.mu, while other packages' tasks settle their results
+  under it: markPublished writes res.Status. Pass 4 caught the race under
+  -race in TestVersionStageRunsUnderItsConfiguredName. The other two callers
+  of liveProviderUpdates already hold the lock.
+
+  The read now takes r.mu around that one call (executor.go, the three lines
+  around liveProviderUpdates in settleOutcome). Both callers of settleOutcome
+  release the lock first.
+
+  TestOutcomeHookReadsProviderResultsUnderTheRunLock settles the provider
+  under the lock beside the hook, with nothing else ordering the two. Under
+  -race it reports the read in liveProviderUpdates without the lock and
+  passes with it. The release unit suite passed 10 runs under -race.
+
+- match a read's excepted folders by binary search ([59f363f](https://github.com/yohimik/dispat/commit/59f363f4097cb1c626db436fa17f771bc5f846cd)) (by yohimik, Claude Opus 5.5)
+  To find the writers a read meets, the ahead preparation tested every
+  written path against every excepted folder of the read. Under
+  `include: [packages]` each of P independent packages reads the include
+  with the other P-1 package folders left out, so the pass that counts each
+  task's blockers once per run made P x P x P string comparisons under the
+  broker's mutex.
+
+  isExcepted now looks up the path and each folder holding it in the sorted
+  Except list, one binary search per segment. collectBlockers sorts a read's
+  Except when the scope did not, copying it rather than sorting the scope's
+  list in place. The pass is now P x P x log P, and it stays under the mutex:
+  it reads the broker's task table once per run, and at 2,000 packages it
+  takes a fifth of a second.
+
+  BenchmarkExceptedIncludeReads, the pass-4 kernel (each package's own
+  folder plus the excepted include), on the shared VM:
+
+    packages   before        after
+    1,000      4.03 s/op     36.2 ms/op
+    2,000      33.30 s/op    211.7 ms/op
+
+  TestExceptedReadMeetsOnlyTheWritersOutsideItsExceptions covers a nested
+  folder, a sibling whose name begins with an excepted one, a holder of the
+  read and an Except listed out of order. Skipping the ancestor walk or the
+  sort fails it.
+
+- read the index time before copying its bytes ([2b5881f](https://github.com/yohimik/dispat/commit/2b5881f1626551cf63e1f7148fcb0bf705f9e3ac)) (by yohimik, Claude Opus 5.5)
+  copyRepositoryIndex copied the index and only then read the time of the
+  index file by its path. If git replaced the index in between, the copy got
+  the old entries under the new index's time. A racily clean entry then
+  looked older than its index, and a same-size rewrite of its file was
+  captured with the old blob: the stale-blob condition that the copy keeps the
+  time to prevent.
+
+  The time is now read from the open index before its bytes and again after
+  them. Git replaces its index by renaming a new file over it, so the open
+  file stays the old index, and the copy holds that index's bytes under that
+  index's time. A writer that rewrites the file in place between the two
+  reads changes its time or size. The copy is then taken again, up to three
+  times, before the capture fails.
+
+  TestIndexCopyHoldsOneIndexWithItsTime rewrites the index between the
+  reading of its time and its bytes, by a rename and in place. Reading the
+  time by path after the copy fails the rename case. Dropping the second
+  reading fails the in-place case.
+
+- read every paid miner together before disputing a delivery ([7025d57](https://github.com/yohimik/dispat/commit/7025d578a25ddc1b4d1e29704543e99b3fb57257)) (by yohimik, Claude Opus 5.5)
+  The first node read paid miners one after another and disputed the first
+  one as soon as its outcome did not arrive, although a second paid miner
+  could still deliver. It now polls every paid outcome ref together,
+  installs the first delivery whose artifacts hash to the paid digest,
+  disputes a wrong delivery, and disputes a silent miner only when its
+  whole delivery window passed with no valid delivery. Disputes run in
+  their own bounded context, since the window may already be over.
+
+- write consecutive ledger events as one leased transaction ([e966748](https://github.com/yohimik/dispat/commit/e966748e9efd357a2616000a07ddbfb04ad0943d)) (by yohimik, Claude Opus 5.5)
+  A hand-off on the first node writes several signed ledger events in a row
+  (result accepted, terminal, package settlement, preparation, claim), each
+  with its own push, read-back listing and pre-read. persistChain writes such
+  events as one transaction: every event stays its own signed commit whose
+  ledger parent is the previous event, and one atomic push leases every ref
+  the events move on its exact prior OID and advances it to the OID the last
+  event leaves. One exact listing decides the outcome: all refs new is
+  landed, all prior after a refusal is not landed, anything else is
+  unresolved exactly as an unresolved single write. A lost reply keeps the
+  transaction pending even when the refs are all prior, because the push may
+  still land; its retry pushes the same commits. A pending transaction counts
+  as indexed only when its last commit is.
+
+  persistAtomic is now the one-event transaction, so every existing write
+  runs through the same code; the claim write is split so a later step can
+  put a claim inside a transaction. Nothing writes a chain yet.
+
+- read a run's graph and ledger once when a node joins it ([9b1bedf](https://github.com/yohimik/dispat/commit/9b1bedf2f020bce315809bcd37afa4a785bfbb91)) (by yohimik, Claude Opus 5.5)
+  A node joining a run read the ledger branch four times, each a listing
+  and a fetch of its own (the initialization check, the task-ledger
+  projection, the ledger root and again for the roster), the graph branch
+  once more, and the message tree of every task ref with an ls-tree of its
+  own. In the 16-task wide cell the join took 85 ms of the 0.36 s before
+  the first build on a quiet VM.
+
+  The join now runs under a read step: the graph and ledger branches are
+  listed together and fetched together once, and every later read of
+  them within the join answers from that read. Only reads run under the
+  step; the graph carrier's coherence retry forgets the ledger first so
+  it sees the ledger as it is now. The task refs' message trees are read
+  through one cat-file --batch before they are verified, with exactly
+  what readTree reads (the message folder at any depth), so the checks
+  that follow find them cached; anything not a complete message is left
+  to readTree.
+
+  BenchmarkJoinVerification (testreport bench, 10x, count 2; rc 5f26a254
+  with its own benchmark file):
+    16 tasks: round-trips/join 8 -> 4, fetches 4 -> 2, git processes 63 -> 44,
+              100-117 -> 38 ms/op
+    64 tasks: round-trips/join 9 -> 5, fetches 5 -> 3, git processes 208 -> 141,
+              245-271 -> 92-95 ms/op
+
+- write a signed message's objects with one git process ([9ebaeaa](https://github.com/yohimik/dispat/commit/9ebaeaa37691c4a955cfca7bbec0ee7e19908506)) (by yohimik, Claude Opus 5.5)
+  Every signed transport message is two blobs, two trees and a commit, and
+  each was written by a git process of its own: hash-object twice, mktree
+  twice, commit-tree. The first node writes several messages for every
+  task of a distributed run, so in the 12-task chain cell it started about
+  600 processes for them alone.
+
+  The transport now computes the five objects itself, in the repository's
+  own object format (SHA-1 or SHA-256, read once per repository), and
+  hands them to one `git unpack-objects --strict` as a pack. Git still
+  writes every object, with its own permissions, fsync and temporary-file
+  rename, and --strict refuses a carried entry or a parent the store does
+  not hold, as mktree and commit-tree did. The ids are the ones those
+  commands wrote: a test compares both writes in SHA-1 and SHA-256
+  repositories, with git's special tree ordering, executable and symlink
+  entries and two parents.
+
+  The message kind stays on the command line as `-c dispat.message=dispat
+  transport <kind>`, so the integration suite's Git fault stand-in still
+  selects one message: every pattern that named `commit-tree ... dispat
+  transport <kind>` now names `dispat transport <kind> unpack-objects`, and
+  the preflight and worker cases that failed the first blob, tree or commit
+  of a message now fail its one write. Each changed fault test was run and
+  its fault fired (held, armed or matched as the test asserts).
+
+  BenchmarkTransportMessageWrite (testreport bench, 50x, count 3):
+  git-invocations/message 5 -> 1. Chain cell, compilation, 5 interleaved
+  pairs against rc 5f26a254: first-node git processes 2609-2611 -> 2014-2016
+  per run, hand-off median 0.167-0.195 -> 0.162-0.164 s.
+
+- leave nested package folders out of a running command's folder ([469ff8d](https://github.com/yohimik/dispat/commit/469ff8df9083dce179f9eedcbdb1a42434846877)) (by yohimik, Claude Opus 5.5)
+  A capture taken while a publication command runs kept the command's whole
+  folder as its check read it, and a check attributed every path of that
+  folder to the command, other packages' folders nested inside it included:
+  for a root package, the entire repository. A nested package versioned
+  while the outer command ran was then built from a snapshot without its own
+  version edit (E227), or, with the outer command waiting for its
+  publication, published and tagged before E234 reported it.
+
+  The folder a package holds is now one definition, execution.HeldFolder:
+  its folder less the nearest package folders nested in it, resolved once
+  per repository from the plan. The deepest-holder rule of the input check,
+  the keep of a running command's folder, the attribution of a path to a
+  window and the comparison of what an ended command left all read it. A
+  keep's Except folders are staged from the working tree after the kept
+  paths are restored, and the kept paths inside them are restored again, so
+  a nested command still running keeps its own folder whatever the order of
+  the keeps; an excepted folder no tree or working tree holds is staged as
+  removed, since git add refuses a pathspec that matches nothing.
+
+  The integration test covers both overlap orders from pass 4, overlap off
+  (where the host publishes first in the repository's chain), a root host and
+  three levels with two commands running. All five cases fail with the keep's
+  Except dropped, and the publication and three-level cases fail with the
+  ended window's comparison not excluding the nested folders.
+
+- keep a feed read off the broker lock while a claim is decided ([d06d395](https://github.com/yohimik/dispat/commit/d06d3954717438bacdbd51ea971e2b10a4b90283)) (by yohimik, Claude Opus 5.5)
+  The previous commit asked the broker under its mutex, on every feed read,
+  whether a preparation was due. A claim decision holds that mutex for a
+  whole ledger write, so a node's feed read now waited for other nodes'
+  claims; TestExecutionInterpretationTwoPeersRaceOneTaskOneClaimAccepted,
+  which holds the first claim decision, saw the second peer never propose.
+
+  A read now takes the mutex only after the events it has not read name a
+  task whose end can ready a task the preparer prepares ahead, which the
+  graph fixes and the broker keeps outside the mutex; and then only with
+  TryLock: a busy broker counts as due, and the read asks again every
+  5 ms within its 150 ms hold. Reads after any other event, which are
+  nearly all of them in a wide run, are answered as before.
+
+- answer a feed read once the task it made ready is prepared ([7b5f694](https://github.com/yohimik/dispat/commit/7b5f6942c6e0b458f52c9e500d3c7ec385c25d6c)) (by yohimik, Claude Opus 5.5)
+  In compilation and hybrid the first node signs a preparation event for a
+  task as soon as the task is ready, and a proposal bound to a position
+  before that event is refused as stale (SPEC 28.3). In a chain, the event
+  that made the next task ready woke both nodes at once; each proposed it
+  before its preparation landed and was refused, then proposed again. The
+  12-task chain cell paid two refused proposals per hand-off, serialized
+  on the first node with the proposal that won.
+
+  A feed read, held or not, whose cursor precedes the event that made a
+  task ready is now answered once the preparer has signed that task's
+  preparation, for at most 150 ms, and at once when no preparation is due.
+  The feed, the events and the claim rules are unchanged; only the moment
+  of the answer moves.
+
+  Chain cell, compilation, this VM: refused proposals per run 22 -> 11
+  (only the node that lost the race), claim requests per hand-off 4 -> 2;
+  interleaved runs (6 pairs, load 2.8-3.4) hand-off median 182-222 ms ->
+  174-206 ms.
+
+- list the ledger once per first-node decision step ([158df56](https://github.com/yohimik/dispat/commit/158df567b9d1d185cf90a2e41ff77b978fa9383c)) (by yohimik, Claude Opus 5.5)
+  A claim admission already read the ledger tip once per step. Admitting a
+  Result, deciding an attempt, settling a task's package and signing a ready
+  task's preparation did not: each read the ledger head and then listed the
+  ledger again for its compare-and-swap, so one decision listed the same
+  ref two or three times within milliseconds. In the 12-task chain mode
+  cell the first node made 35 listings per hand-off.
+
+  Those decisions now run in a ledger read step too. Within a step the tip
+  read first, or the tip this process has just pushed and read back,
+  stands for the remote tip; a step that sees the local tip move lists
+  again, and nothing is kept across steps. The first node is the ledger's
+  only writer and every write is a leased atomic push, so a ledger moved by
+  anyone else is still refused by the push itself and read back as an
+  unresolved outcome.
+
+  Chain cell, compilation, this VM: first-node listings per hand-off
+  35 -> 26 (with the one-listing read-back). The preparation step lists
+  the ledger twice (before and after its write) instead of three times;
+  TestReadyPreparationListsTheLedgerOncePerStep pins it.
+
+- read a ledger write's refs back with one remote listing ([4745ab8](https://github.com/yohimik/dispat/commit/4745ab8418f17fe9033aaf9a0146e728f04c10c4)) (by yohimik, Claude Opus 5.5)
+  Every signed ledger write of the first node moves the task ref, the ledger
+  and sometimes a slot ref in one atomic push, and then read each of them
+  back with an ls-remote of its own before it answered. A claim, a Result,
+  a decision, a preparation and a settlement each paid two or three
+  listings for one transaction; on a hosted remote each is a round trip on
+  the hand-off between two tasks.
+
+  The read-back now lists the refs of the transaction together in one
+  exact listing. It settles the push exactly as before: landed when every
+  ref is at its new tip, refused when every ref is still at its old one,
+  unresolved otherwise, and one listing gives one consistent view of them.
+
+  BenchmarkAcceptClaimRemoteReads (testreport bench, 10x, count 3; rc
+  0ff7f06d with the same file):
+    remote-listings/claim  4 -> 3
+    git-invocations/claim 28 -> 27
+  Test transports that fail or count pattern listings see the exact
+  listing as one pattern listing per ref, so their faults stay where they
+  were.
+
+- poll quickly while a node waits for a run it is about to join ([b28cd2b](https://github.com/yohimik/dispat/commit/b28cd2be3f8e0b78161802a3a875f875eabed27e)) (by yohimik, Claude Opus 5.5)
+  A node started beside its run polled its mailbox every 250 ms, so it saw
+  the first node's probe up to a quarter of a second after it was written,
+  and once it had answered the probe it saw the run's notice up to another
+  quarter of a second after the run started. In the 16-task wide mode cell
+  the first build started 0.71-0.94 s into the run; both waits were idle
+  time on the critical path of every distributed run.
+
+  A node now polls every 50 ms while it holds no run in its first two
+  seconds, and for two seconds after it answers a probe until it reads that
+  run's notice. Both windows are bounded, so a long-lived choreographer pays
+  about forty extra listings per probe and nothing while idle. Claims,
+  probes and the signed feed are unchanged.
+
+  BenchmarkWorkerRunNoticeWait (testreport bench, 200x, count 3, simulated
+  clock; rc 0ff7f06d with the same file minus the new fields):
+    notice-wait-ms/op  259.8 -> 54.5
+    polls/op (first 2 s) 8.0 -> 13.1
+  Wide cell, this VM: first build 0.71-0.94 s -> 0.50-0.53 s.
+
+- read a release tag in the repository of the unit it may have shipped ([b446964](https://github.com/yohimik/dispat/commit/b4469647d0f4804780aa9f24ec4664b252bee3f1)) (by yohimik, Claude Opus 5.5)
+  Round 14 resolved a polyrepo package's release tags only in the
+  repositories its windows cover, so a unit the control repository's
+  history carries for the package, and a cancel there, were asked about
+  against no tag at all: beta.0 shipped the unit, a later cancel covered
+  it, and once beta.1 was cut the plan failed with E195. Each tag is now
+  read in the repository of the commit asked about, at the revision its
+  checkpoint proves there. An integration test writes the unit and the
+  cancel in the control repository; resolving only the package's own
+  repository fails it with E195.
+
+- say when a dev-cycle pickup is given up for the run ([fc286f9](https://github.com/yohimik/dispat/commit/fc286f906572a23abc9558dea5ce05bc2060e787)) (by yohimik, Claude Opus 5.5)
+  The plan logs one info line per provider version a package gives up to
+  avoid a dev-dependency cycle, and the version stage a debug line when it
+  writes the pre-run version instead; until now the first word was W197 at
+  the package's next release. The autoversion page says so.
+
+- test a cancelled only unit, W171 and the pickup order ([e7371f0](https://github.com/yohimik/dispat/commit/e7371f0aaa88024e32899917527dae4f08001257)) (by yohimik, Claude Opus 5.5)
+  Integration tests release beside a package whose only unit was cancelled
+  and plan a cancel on a train that keeps what beta.0 shipped with W171. A
+  unit test lists one dependent's dev providers in three orders and gets
+  the same pickups given up.
+
+- read every release tag of a polyrepo package for a cancel ([8f0169a](https://github.com/yohimik/dispat/commit/8f0169a729ce7d19b389581a36b64c3563000fbd)) (by yohimik, Claude Opus 5.5)
+  Across several histories the releases that can have shipped a unit were
+  only the stable and published boundaries, so a unit beta.0 shipped and a
+  later cancel covered counted as never shipped once beta.1 was cut: the
+  cancel retracted published work and the plan failed with E195, where one
+  repository continues the train. Every release tag of the package is now
+  read in each repository its windows cover, at the revision the release
+  carried there, resolved as the boundaries are, so both layouts ask the
+  same set. An integration test runs the control layout with a cancel after
+  the tag, before it, and a unit landed again.
+
+- read bonded marketplace jobs through regenerated bindings ([97e372b](https://github.com/yohimik/dispat/commit/97e372bdc236126b8fd89ab7dce1cc41e971f539)) (by yohimik, Claude Opus 5.5)
+  The marketplace's job spec gained the bonded fields and two job states,
+  challengeable and disputed. The bindings are regenerated with the
+  abigen v1.16.7 library from the new ABI, and job reads name the new
+  states instead of refusing them as unknown. Pinned jobs set the bonded
+  fields to zero, so their job IDs and behaviour are unchanged.
+
+- refuse loader and engine names on the Docker client and keep builders ([42671e9](https://github.com/yohimik/dispat/commit/42671e9801959b5a193a2d45e5f648ae22894f56)) (by yohimik, Claude Opus 5.5)
+  A multi-line or long task value reaches the container through the docker
+  client's own environment under its own name. The rule that kept such a
+  value off names the client reads only covered what dispat hands it, so
+  LD_PRELOAD, DYLD_INSERT_LIBRARIES, KUBECONFIG, REQUEST_METHOD or OTEL_*
+  could reach the dynamic loader or the client's libraries. No shell-
+  independent way exists to rename a value inside an image, so the rule is
+  now an explicit deny-list, documented with its reasons: the loader, the
+  Go runtime with its TLS and proxy settings, telemetry, engine, registry
+  and cloud credential lookups, and user and locale settings.
+
+  The client's minimal environment dropped the variables a docker-
+  compatible client needs: CONTAINER_*, CONTAINERS_* (podman's engine
+  selection), NIX_SSL_CERT_FILE, KRB5CCNAME and KRB5_CONFIG now pass.
+
+  A shared Buildx builder that failed verification was removed although
+  another task or process could be using it. Dispat now never removes one:
+  it uses the first of the name and its -2, -3 and -4 alternatives that
+  verifies, creating the first that does not exist, and trusts a builder by
+  name when Buildx prints no driver options.
+
+- bind a runtime-bearing frame only under a protocol that runs it ([0ed4c5b](https://github.com/yohimik/dispat/commit/0ed4c5b466a339918c4df963093187ef1af5d3a9)) (by yohimik, Claude Opus 5.5)
+  A node of 1.11.0-rc.13 or earlier decodes an assignment frame without
+  rejecting unknown fields, so a frame naming a Docker image would run on
+  its host. Today such a node refuses every run first, because each new run
+  signs bootstrap protocol 5, which it does not implement; the
+  mixed-version test confirms that no task runs on its host. Nothing tied
+  runtimes to that protocol, though: binding a resumed run signed with
+  protocol 3 or 4, or offering a protocol 2 assignment, could still place
+  such a frame on a node of an earlier release.
+
+  Protocol 5 is now also the first protocol whose readers execute runtimes.
+  Binding a compiled template, on the first node and on an interpreting
+  node, refuses a frame that names an image or a Buildx target unless the
+  run's bootstrap protocol is 5 or later, and a protocol 2 offer refuses it
+  before any effect and returns its slot. An explicit OS runtime is what an
+  earlier reader does anyway and stays allowed.
+
+- bind a miner's failure evidence to the run it reports ([8c745b5](https://github.com/yohimik/dispat/commit/8c745b5aa1df075ad9df77f70a935fb2685a7479)) (by yohimik, Claude Opus 5.5)
+  A failure report carried the success digest of a failed result with no
+  artifacts: sha256 of the offer, a false flag and nothing else, the same
+  constant for every run. Any miner could report it without running, and
+  the first node excused every signed failure claim, so leaving a held
+  slot was free in the shipped client.
+
+  The evidence is now the hash of the signed offer and the console log
+  the miner sealed for the client. The first node excuses a failure only
+  when the claim it decrypted carries exactly that hash for the log it
+  contains, and the contract's excuse still checks that the hash is the
+  one reported on chain; any other claim is left to time out with the
+  missed-deadline penalty.
+
+- pay only pinned miners until the open market has bonds ([8d04ff9](https://github.com/yohimik/dispat/commit/8d04ff924a4a9bbede86dfd34aeb97cdaf92025a)) (by yohimik, Claude Opus 5.5)
+  A disclosed quorum is paid for whatever digest it reveals and a dispute
+  returns no money, so two colluding wallets take 65% of the gross for
+  garbage in two of three, and a sole miner pays itself in one of one.
+  Until a bonded mode exists the safe default is the only mode: paid work
+  runs only on miners pinned in minerKeys with private visibility.
+
+  Configuration loading refuses a public project with a positive
+  rewards.perTask, and the new openMarket setting with a message that the
+  open market needs the bonded marketplace mode, so no configuration can
+  switch an unbonded open market on. The first node refuses a paid task on
+  a public pool, and marketplace estimate prints the trust mode. mining.md,
+  the agent guide and the contract README state the limits of the
+  unbonded mechanism plainly.
+
+- mine release stages only on pinned miners or under a quorum ([dfdcfd6](https://github.com/yohimik/dispat/commit/dfdcfd6594160d5276c407a1187b5f5db157dda7)) (by yohimik, Claude Opus 5.5)
+  With decentralized.releases on, visibility public, no minerKeys and
+  single verification, any wallet with a proposal signature and the
+  minimum score could take a release stage, and the first node installed
+  that one anonymous miner's declared outputs and then published them.
+  The output-less restriction did not cover it because a release stage
+  declares its outputs.
+
+  Configuration loading now refuses release mining unless the project
+  pins its miners (private visibility with minerKeys) or asks for a
+  verification quorum of at least two matching results, and the first
+  node refuses a mined release stage on a public pool with fewer than two
+  matches. mining.md, the agent guide and the contract README say so.
+
+- give up pickups by dependent and take back what closes no cycle ([674895d](https://github.com/yohimik/dispat/commit/674895d2348d0b530aa141c78171fe7d9b67f3e3)) (by yohimik, Claude Opus 5.5)
+  The pickups a dev cycle gives up are examined by dependent in plan
+  order and, for one dependent, by provider in plan order, whatever order
+  the manifests list them in. Once both passes are done every pickup given
+  up is taken back where its waits close no cycle with what is kept, so a
+  version given up only for a cycle through a later one is kept: two
+  packages that dev-depend on each other give up one version, not two.
+
+- keep a cancelled unit out of the sources after any release ([2d93c09](https://github.com/yohimik/dispat/commit/2d93c09419922cf2064353fc31f93855072b7890)) (by yohimik, Claude Opus 5.5)
+  A unit cancelled for core became core's contribution again once core
+  released stable with the cancel in its history, so the next plan at the
+  same HEAD bumped app by it (vector 44b). A commit is now discharged only
+  where some release tag of the package, read by ancestry, contains it
+  without a cancel that discards it. A cancel whose barrier covers units a
+  prerelease carried keeps them and warns W171, also where it discards
+  pending ones, so a partial cancel is not silent. Tests also pin that a
+  breaking unit mid-train moves a never-released package and a depth-1
+  group at major zero to 1.0.0, as the text says without
+  preserveMajorZero.
+
+- score only paid Sonic work and gate the slot beyond a quorum ([5ac61aa](https://github.com/yohimik/dispat/commit/5ac61aaa6980da640bdb9a186247b247df7c9f57)) (by yohimik, Claude Opus 5.5)
+  Reputation cost gas only: zero-reward jobs and client-chosen task pairs
+  scored, so score 100 took 100 free jobs, and a client could fill the
+  third slot of two of three with its own wallet and recover 16.25% of
+  the gross. A settled job now earns one point per whole S of its reward,
+  at most three per task and five per counterparty and day; work under
+  1 S is not history. Reaching 100 by self-dealing now costs about 35 S
+  of commission plus gas over four days with five wallets, against about
+  5 S of gas before.
+
+  The slot beyond the quorum opens only after the client calls
+  recordDisagreement while the first committers hold every slot. If they
+  reveal the same digest, only they are paid and the client loses two
+  points, so a wallet of its own admitted on a false claim gets nothing.
+  A sponsor of a job, like its client, cannot hold a slot. The first node
+  records the disagreement before admitting a third miner and admits
+  proposals by on-chain score instead of random map order.
+
+  Wallets still do not prove distinct owners: one operator with several
+  funded wallets can fill a quorum, or supply the deciding result in a
+  genuine disagreement and recover a share. The README's trust model and
+  mining.md say what the contract enforces and what it cannot.
+
+- place output-less mined tasks only on pinned miners ([cac289e](https://github.com/yohimik/dispat/commit/cac289e28e885784879ae0e2c84ecd77c64e9b5f)) (by yohimik, Claude Opus 5.5)
+  Without declared outputs a mined result's digest is sha256 of the public
+  offer, the success flag and no artifacts, so a miner could commit it
+  without running anything and be paid, and replicas only agreed on a
+  constant: lazy strictly dominated honest at every compute cost in the E2
+  games. Every sharded task is in this class because shards cannot declare
+  outputs.
+
+  The first node now refuses such a task unless it runs on miners pinned
+  in minerKeys with private visibility, where the project chose whom to
+  trust. A contract cannot tell an executed command from a computed
+  digest, and a client-chosen challenge proves execution only for commands
+  that consume it, which no generic command does; declared outputs are the
+  evidence a lazy miner cannot produce. mining.md states the rule.
+
+- truncate a miner's console log and name the output limits ([c6e7859](https://github.com/yohimik/dispat/commit/c6e7859cb9d1381d2789567d81f3c15ad50e9f74)) (by yohimik, Claude Opus 5.5)
+  Console output over 128 KiB made the log writer fail, so the Docker
+  client died, the container was removed and the task was reported as a
+  command failure, on chain a failure report. The miner now keeps the
+  first 128 KiB and replaces the rest with one marker. The log is not
+  part of the result digest, so the cut cannot change which results
+  match; a test checks the digest with and without the log.
+
+  Declared outputs over 8 MiB or 1,024 files failed with "artifact must
+  be a regular file under a declared output root", which named the wrong
+  cause. collect now says the outputs hold more than the limit a miner
+  result may carry. The limits stay fixed: the first node must accept
+  exactly what a miner sends, and mining.md says so. Three mutants (no
+  truncation, the old size message, the old count message) each fail the
+  new tests. Git transfers keep failing past their own bound.
+
+- pay a disclosed Sonic quorum without the client's consent ([a161315](https://github.com/yohimik/dispat/commit/a16131573df057484ba04797443a508bfd6ff4de)) (by yohimik, Claude Opus 5.5)
+  The client read every miner's result before payment and paying stayed its
+  decision: letting the job expire refunded it in full, commission
+  included. Now anyone, a paid miner included, can accept a disclosed
+  quorum, and expire pays a disclosed quorum exactly as accept would; only
+  a job without one is refunded. The Go miner sends the client only a
+  sealed claim with its digest, and only once a quorum of results is
+  committed, so a wallet of the client's own cannot copy it; it settles
+  the job itself when nobody else does and releases its encrypted
+  artifacts after the contract has paid its digest. The first node
+  installs the first delivery whose artifacts hash to the paid digest.
+
+  The client's remedy for a paid result it rejects is dispute within
+  seven days of settlement. A dispute moves no money: it costs the miner
+  two points and counts in clientActivity.disputes, and a miner refuses a
+  client whose disputes exceed 10% of its paid tasks.
+
+  In the adapted E2 model the counterexample "a revealed quorum is paid
+  even if the client withholds acceptance" is gone for every policy; with
+  100 S a withholding client now pays 100 S (65 S to the miner, 35 S to
+  the treasury) instead of nothing. A digest can still be disclosed
+  without payment when no quorum forms, but the artifacts are not.
+
+- persist a consumer blocked behind a record-blocked provider ([4a38afe](https://github.com/yohimik/dispat/commit/4a38afe179141f104e8e02c84abaadc151447ab0)) (by yohimik, Claude Opus 5.5)
+  TestExecutionControlCheckpointFailureKeepsSourceSuccess failed on rc and
+  on the pre-merge integration build, not in this VM's environment: it
+  passes on remotemain and 5cd90742, and bisecting rc puts the first bad
+  commit at 44d6cc6a "fix: skip a consumer blocked before any node claimed
+  its build". The provider publishes while the control repository's
+  checkpoint fails, so its outcome is record-blocked, and the executor
+  skips a consumer whose build no node claimed, carrying that outcome over
+  to it (markBlocked). Before 44d6cc6a such a consumer failed, which the
+  persisted blocked terminal accepts; since then it is skipped with the
+  record-blocked outcome, and PersistBlocked refused that outcome as not
+  matching the planned package outcome. The run then stalled and ended
+  without a summary, so the test saw no published package.
+
+  PersistBlocked now accepts record-blocked, as it accepts failed, for a
+  task blocked by another package; a package blocked by itself still
+  cannot carry it. The new unit test fails without the change; the
+  integration test passes 3 of 3 (one consumer's build, claimed before the
+  provider's record failed, still waits out the test's rendezvous, which
+  takes it about 35 s).
+
+- check a configured image with the runtime's own reference rule ([b414295](https://github.com/yohimik/dispat/commit/b414295945c1819b0b2f9ddd11cb8d723d258b8e)) (by yohimik, Claude Opus 5.5)
+  The configuration kept a second copy of the Docker image pattern, and no
+  test covered its refusal of a registry host that starts with a dash; a
+  change to one copy would have let the two layers disagree. The runtime
+  and image settings now read the reference through the runtime's single
+  IsDockerImageReference, and a configuration test checks valid and
+  refused references for both `image` and `build.image`.
+
+- keep task values from the Docker client's helpers and host variables ([70272f5](https://github.com/yohimik/dispat/commit/70272f5a1bda3ea0afe20d7e9ecd194802259329)) (by yohimik, Claude Opus 5.5)
+  A multi-line or long task value reached the container through the docker
+  client's environment, which was the whole host environment plus the
+  value. Whether the client misread it depended on a list of names it might
+  read, which missed SSL_CERT_FILE, AWS_* and GIT_*, and a credential
+  helper or CLI plugin the client started inherited the value, a PEM secret
+  being the typical one.
+
+  Such a client now gets a minimal environment built by dispat: PATH, HOME,
+  the user and locale, TMPDIR, the ssh agent, XDG runtime and config
+  folders, TLS and proxy settings and every DOCKER_* variable, plus
+  DOCKER_CLI_HOOKS=false and the task values. A task value may not reuse
+  one of those names, a DOCKER_* name or a Go runtime setting. The image is
+  checked and pulled first with the host's own environment and no task
+  value, and the run uses --pull never, so no credential helper starts.
+
+  Variable names now follow what Docker carries: any UTF-8 name without
+  whitespace, '=' or a leading '#', so `my-var` works as on the host. On
+  macOS, a command whose arguments and environment pass the 1 MiB ARG_MAX
+  is refused naming its largest variable. Shared Buildx builders are now
+  verified before reuse: the name includes the Docker endpoint, and a
+  builder whose driver or BuildKit digest differs, or that does not start,
+  is removed and created again. The runtime exports its image reference
+  rule for the configuration.
+
+- mark a restoration's paths written once its checkout has run ([91b546a](https://github.com/yohimik/dispat/commit/91b546a87d4254100e24a8976bae719f6a91bf95)) (by yohimik, Claude Opus 5.5)
+  A restoration registered its paths before writing and never marked them
+  written, so they counted as written at its end. A check after that end,
+  for a build that read a foreign write landing between the restored
+  content and the end, then took the restored content for the
+  restoration's own: a later revert to it went unreported when no check
+  fell between the end and the revert.
+
+  The executor now tells the restoration observer once the folder has
+  been restored (FolderRestored, not told when the restoration fails), and
+  the check marks every path the restoration registered written then.
+  The run guards a restoration from registration to end, so a capture
+  between its write and its end does not happen today; the mark keeps the
+  record exact whatever runs there.
+
+  Tests: the coordinator marks only unmarked paths and none after the end;
+  the check marks on FolderRestored before the end; the executor tells
+  FolderRestored between the restore and the end, and not after a failed
+  one. Dropping any of the three fails its test.
+
+- keep the index time on a capture's copy of the index ([3fe014b](https://github.com/yohimik/dispat/commit/3fe014bbd98e3ed88ae6657d87cdef2bf3288d90)) (by yohimik, Claude Opus 5.5)
+  A capture hashes the working tree through a copy of the repository's
+  index, and the copy was stamped with the time it was made. Git trusts an
+  entry's cached stat only where the entry is older than its index file;
+  an entry as recent as the index is racily clean and its file is hashed
+  again. Against a newer copy every such entry looked older, so a file
+  rewritten with the same size in the timestamp of the index write was
+  captured with its old blob: a version frame's 1.0.0 -> 1.0.1 edit right
+  after the run started went missing from every capture, the build ran
+  without it, and the check after the next frame withheld the package for
+  its own package.json (E227). Reproduced with plain git (copy the index,
+  then git add) and in the logs: the captures after the edit returned the
+  tree from before it, while the file held 1.0.1. A faster restarted VM put
+  the edit into the index's timestamp; slower runs had hidden it.
+
+  The copy now keeps the index's modification time. The new unit test
+  fails without it. The three integration tests that failed 3 to 4 runs
+  of 6 on the base pass 20 runs of 20 unloaded and 20 of 20 with three
+  CPU burners (load up to 7.7).
+
+- build go-mod-tidy and release-test from the repository root ([df3126a](https://github.com/yohimik/dispat/commit/df3126a99b0cce6e1daa72c31cb29fd1537d0c3a)) (by yohimik, Claude Opus 5.5)
+  Both Buildx targets named their context and Dockerfile as ../.. from the
+  package folder, which holds only for a module two levels down: `dispat
+  exec go-mod-tidy --for pkg:tools` failed with "Docker runtime path must
+  stay inside the repository root". The callers now start the build at the
+  repository root with --in root, the targets name the root's own context
+  and Dockerfile, and tidy-export writes go.mod and go.sum under the
+  module's path, so the local export lands in the module at any depth.
+  Checked with a recording docker for tools, the six pkg modules and
+  services/dispat (tidy) and for models, writer and dispat (release-test):
+  the root Dockerfile and context, each module's MODULE and cache scope. The
+  comment states that a run by hand needs --fallback and --env dispat for
+  the cache scope's DISPAT_PACKAGE.
+
+- report a Buildx builder that cannot be created by name ([21b693a](https://github.com/yohimik/dispat/commit/21b693afc8dafb8d0967da62d0c521da22369b5e)) (by yohimik, Claude Opus 5.5)
+  When `docker buildx create` failed, the error carried Docker's own exit
+  status, so `dispat exec` ended with that status and printed nothing of
+  its own, as if the build had exited with it. The failure now names the
+  builder and exits 1 like any other runtime error, while Docker's own
+  message still reaches the task's error stream.
+
+- refuse a Docker image runtime on a Windows host by name ([849d804](https://github.com/yohimik/dispat/commit/849d8041aca4039d937b51be8cb6ffa15c612142)) (by yohimik, Claude Opus 5.5)
+  The image runtime mounts the checkout at its own host path inside a Linux
+  container. A Windows path such as C:\repo is no valid container path, so
+  the command failed inside Docker with an error that did not say why, and
+  the runtime guide did not state which hosts it supports. Dispat now
+  refuses the command before starting Docker and names WSL and runtime.type
+  os as the ways out, and the guide states that image runtimes need a Linux
+  or macOS host. A Buildx target sends the checkout as its build context
+  and is not refused.
+
+- read quantity units strictly and treat 0s like 0 ([c3cc5a7](https://github.com/yohimik/dispat/commit/c3cc5a7e7e42420c814905d2fa730709efa71490)) (by yohimik, Claude Opus 5.5)
+  Durations went through Go's own grammar, so a stated limit could carry a
+  sign, a fraction or a sub-second unit: 0.5m, +10m and 2000ms loaded.
+  CPU and byte quantities went through strconv, which also took +200% and
+  +4GiB. A duration now holds whole hours, minutes and seconds only and a
+  quantity an unsigned whole number. An execution timeout of 0s keeps the
+  default as 0 already did instead of being refused.
+
+  Neither parser sets a ceiling of its own. Each setting bounds its value
+  where it is read, and Docker refuses more CPUs than the machine has. The
+  execution and mining guides state the grammar. A quoted legacy number
+  such as "600" was already read as seconds; a test now covers it.
+
+- refuse a Docker registry host that starts with a dash ([9525582](https://github.com/yohimik/dispat/commit/95255821f5e25f47f9d228900455e2aba19cc559)) (by yohimik, Claude Opus 5.5)
+  The image patterns of the runtime configuration and of the Docker runtime
+  accepted a registry host with a port whose name started with "-", such as
+  "-registry:5000/node:24". That reference reached `docker run` and
+  `docker buildx imagetools inspect` as an argument Docker could read as an
+  option. A registry host must now start with a letter or a digit.
+
+  The runtime tests also cover an output file in the temporary folder whose
+  name lacks the dispat-output- prefix, which no test refused before.
+
+- run a marketplace estimate outside a dispat project ([a1d5690](https://github.com/yohimik/dispat/commit/a1d5690a82229aa3d317ad46167fc3fdac6ea1a2)) (by yohimik, Claude Opus 5.5)
+  The agent guide calls `dispat marketplace estimate` an offline estimate,
+  yet it stopped with "config file not found" outside a dispat project.
+  The estimate now runs without a configuration file, with the same
+  one-of-one default a project without a verification block uses; the
+  other marketplace commands still need a project.
+
+- reuse one Buildx builder per pinned BuildKit image ([4bc95db](https://github.com/yohimik/dispat/commit/4bc95db0d271e54f43ea3b9c8a815845853c85f0)) (by yohimik, Claude Opus 5.5)
+  Every dispat:build task created a docker-container builder and removed it
+  with its state, so no build on a developer machine or in one CI job ever
+  found a layer in BuildKit's cache: this repository's eight test:unit
+  targets each rebuilt the shared Dockerfile.gotest stages from nothing.
+
+  Builds now share a builder named after the first 12 characters of the
+  BuildKit image digest. Dispat creates it on first use, under a lock for
+  the process and with a second inspect when another process created it
+  first, and keeps it. A choreographer keeps a builder of its own per task,
+  because removing it is how a cancelled build is proved to have stopped.
+
+  BenchmarkBuildxBuilderLifecycle, 200 builds, count 3, linux/arm64 VM,
+  through testreport bench with a fake docker:
+
+    revision                 builder-creates/op  removals/op  docker-calls/op
+    rc ef24beed              1.000               1.000        3.005
+    this commit              0.005               0            2.010
+
+  The time a warm build saves needs a Docker engine; the owner's check
+  script gains a buildcache group that times one target cold and warm.
+
+- carry multi-line task variables into Docker containers ([c10553b](https://github.com/yohimik/dispat/commit/c10553beba41c345ffdc59e57b355d7eaac1d897)) (by yohimik, Claude Opus 5.5)
+  The container runtime wrote every task variable to a Docker env-file and
+  refused any value with a line break. Dispat itself puts one headline per
+  line into DISPAT_FEATURES, DISPAT_FIXES, DISPAT_BREAKING_CHANGES and
+  DISPAT_DEPENDENCIES, so a package with two units of one kind could run
+  nothing under a Docker runtime: this repository's own vet sweep, checks
+  lane and the sol release stages stopped before any container started.
+
+  Single-line values still travel in the env-file. A value with a line
+  break or more than 32 KiB is passed as a name-only --env and read by the
+  Docker client from its own environment, which carries it byte for byte.
+  A variable the client reads itself (DOCKER_*, proxies, PATH, HOME and
+  similar) is refused there by name, as are a NUL byte, text that is not
+  UTF-8 and an entry over the 128 KiB Linux limit, which Docker cannot
+  carry. Repeated names keep their last value in both channels.
+
+- settle Sonic jobs when the contract allows and refund failed escrow ([7448db1](https://github.com/yohimik/dispat/commit/7448db1ea89811013261d0e073bbebcf1de96ec4)) (by yohimik, Claude Opus 5.5)
+  The coordinator waited for a reveal ref from every admitted miner until
+  the offer expired, so one silent or outvoted miner voided a matching
+  quorum's payment. It now polls isAcceptable and accepts as soon as the
+  quorum has revealed and every other miner has revealed or passed its
+  disclosure window. A miner reveals once isDisclosable is true instead of
+  waiting for the client's seal ref, which a silent client never wrote,
+  and its salt and digest are journaled before the commit transaction, so
+  a restart between commit and reveal no longer costs it two points.
+
+  A proposal whose confirmation reverts is skipped instead of ending the
+  admission: a free Git ref aborted the task before. A confirmed miner
+  that publishes no outcome by its deadline is timed out and replaced
+  while admission is still open. A reported failure is excused on chain
+  only when its evidence is the digest of the decrypted signed outcome.
+
+  A failed job is cancelled and refunded at once when no miner holds a
+  slot; the first node journals every job it opens and a later run
+  refunds the expired ones an earlier run left funded. dispat marketplace
+  withdraw moves a project-only signer's credit. The first node reads the
+  deployed commission for maximumCommission and refuses timeouts over one
+  day or expiries over seven days before signing; the deadline buffer is
+  five minutes and a miner stops its command 30 seconds before the commit
+  deadline.
+
+  Each job's working evidence refs are pruned after it ends, keeping only
+  the verified decision, and the result-repository probe lists only the
+  job's refs: a repository-wide listing failed at about 8,000 refs. The
+  new test lists and prunes beside 10,000 refs. The estimate defaults to
+  one match, as a run without a verification block does. Bindings were
+  regenerated with the abigen v1.16.7 library for the new methods.
+
+- keep a cancel a prerelease was cut with after its tag ([ef58063](https://github.com/yohimik/dispat/commit/ef58063a2d9cc4b88d06155035d50b13b6b4a911)) (by yohimik, Claude Opus 5.5)
+  A unit cancelled before a prerelease was cut counted again once that
+  tag existed: every commit the baseline tag contained was taken as
+  released, and a cancel cannot reach released work. contracts/sonic
+  planned 0.1.0-rc.0 -> 1.0.0-rc.0 for a breaking unit cancelled before
+  rc.0. A commit is now released by the train only where some prerelease
+  tag of the train contains it without containing a cancel that discards
+  it for the package, for the package's own bump, its sources and a
+  propagated contribution alike; a cancel after that prerelease still
+  cannot retract it. On rc only sol's plan changes, to 0.1.0-rc.1.
+
+- show a live reader compares a folder strictly after a lost end ([ef24bee](https://github.com/yohimik/dispat/commit/ef24beed96b30a55e18f44ded4c6f5a54ce5e60e)) (by yohimik, Claude Opus 5.5)
+  A frame run in the checkout itself, a package with no declared output
+  roots on the first node, reads a running command's folder live, while
+  §28.3 now takes a read during a command as the command's revalidation
+  capture. That only differs once the command's end was not captured, and
+  there the engine already fails closed: such a frame is recorded against
+  no capture, so its check reads at no clock reading against the planned
+  head, and the window of an uncaptured end takes nothing, so what the
+  command left is reported. A unit test pins both answers, and the comment
+  on the kept folders says so; no engine change.
+
+- expect a path a writer wrote before the read as the build read it ([9840f7f](https://github.com/yohimik/dispat/commit/9840f7fa68a1d012599dcab5ac7d5635fc29179a)) (by yohimik, Claude Opus 5.5)
+  A registered writer's end made its content the only one expected at a
+  path for every build that read before the end, also where the writer
+  had written the path before the build read it. Checker C's case was
+  then missed: a frame writes its version edit, something else writes
+  the file, the build reads that, the frame ends, and the version edit is
+  put back by somebody else; the check took the edit for the frame's.
+
+  A registration now keeps, per path, the clock reading taken once the
+  writer wrote it: the native step marks each file after writing it
+  (NativeWriteDone), and a path never marked, every path a restoration
+  takes back, is written by the end. At the end, a path written after the
+  build read it is expected to hold the registered content alone; a path
+  written before is expected as the build read it, the registered content
+  no longer, unless that is what the build read. Marking at the write, not
+  at the registration, keeps a capture taken between the two from being
+  read as having seen the write.
+
+  The timeline is a unit case (reported now; both mutants, the old end
+  rule and keeping the registered content, miss it). An integration test
+  cannot order it: a build's capture never falls inside a frame's guard.
+
+- give up a dev-cycle pickup only where its wait would close a cycle ([0fc5b80](https://github.com/yohimik/dispat/commit/0fc5b80ee1fb62fb55e7d359f8f890e6f2071d6d)) (by yohimik, Claude Opus 5.5)
+  Round 9 left out every picked-up version from a provider on a cycle with
+  its consumer that no edge of the orders put first. Checkers A and C showed
+  that this also dropped versions whose waits close no cycle: in checker C's
+  case (app depends on core, app and fixtures dev-depend on each other,
+  feat(fixtures) and feat(core)^, core fails) app was blocked though nothing
+  of fixtures waits for app, and a direct edge rather than a path of the
+  orders decided which provider counted as first.
+
+  The plan now models the run's order at the grain the waits need: each
+  package's version stage, build and record, the publication, propagation
+  and blocking order between records, and the builds' waits under the
+  provider relation. A pickup makes the consumer's version stage wait for the
+  provider's record and, without a cause of its own, its record too. Pickups
+  are given up one at a time in the plan's order, first those of consumers
+  with a cause of their own, only while one of their waits lies on a cycle
+  that the fixed edges do not already imply; a pickup that closes no cycle
+  keeps its version. A distributed run's chain of records per repository now
+  follows the edges stated before it instead of the bare plan order, so it
+  closes no cycle the waits avoided.
+
+  TestReleaseDevCycleKeepsEveryPickupThatClosesNoCycle (checker C's and
+  checker A's cases, here and distributed) and the new plan tests fail
+  before this change.
+
+- say why a kept folder is never an input a build did not read ([a448e90](https://github.com/yohimik/dispat/commit/a448e900657b54c39a10e6e0820b624dd6c66ce4)) (by yohimik, Claude Opus 5.5)
+  Checker A asked whether a build that runs during another package's
+  publication command can be recorded against that command's kept folder
+  while its process reads the live tree, with the command's in-progress
+  files in it. It cannot: every build recorded against a capture also runs
+  on it. A node's task, the first node's own included, materializes the
+  snapshot commit as a detached worktree, and a frame isolated on the
+  first node is a worktree of the commit its manifest names, so the
+  remembered snapshot, a signed result's input identity and reused outputs
+  all hold what the build read. Only a frame run in the checkout itself,
+  for a package with no declared output roots, reads the live tree, as on
+  one machine; it is recorded against no capture, its check compares the
+  planned head, and it signs no result and admits no outputs. The comment
+  on captureKeepingRunningFolders now says so.
+
+- say when a restored path cannot match its registration ([611d04f](https://github.com/yohimik/dispat/commit/611d04f71622e91931ad75b6c46cb46d6ef515a2)) (by yohimik, Claude Opus 5.5)
+  A restoration registers each tracked path it takes back with the index's
+  blob, which is what a capture stores for the file the checkout writes
+  only where the path's filters give that blob back. For a blob committed
+  with CRLF line ends before a text attribute, or ahead of a clean filter,
+  a capture stores the blob where git trusts the file's cached stat and
+  the filtered bytes where it hashes the file again. In a scratch
+  repository the capture after the restoration stored the filtered blob,
+  not the registered one. No one registered content matches both, git status
+  reports such a path modified whenever it hashes it, which usually makes
+  the release refuse the folder first, and git add --renormalize removes
+  the case, so the comment of RevertDirContents now says so rather than
+  the registration doubling its git calls for a rare repository.
+
+- leave other packages' folders out of an include's read scope ([3c19685](https://github.com/yohimik/dispat/commit/3c19685d2b2a4092d8b20b4007598a3b68598be1)) (by yohimik, Claude Opus 5.5)
+  The first node prepares a build ahead only while no unfinished step can
+  write what its inputs are compared over. A commit.include pattern, or a
+  folder holding the package folders, made every other package's version,
+  publication and record step such a writer, although the check leaves
+  their folders to them, so in the 41-package fixture with include
+  packages one build of 41 was prepared ahead.
+
+  A read folder now names the folders of the packages the task was not
+  built from that lie inside it, and a writer of only those folders holds
+  the task back no more; an include that is such a package's folder reads
+  nothing, and one naming a file inside it still waits for that package's
+  steps, as the check compares it.
+
+  Measured on the 41 independent packages with include packages,
+  interleaved, load 2.2 to 3.8: 38.9, 44.6, 40.3 and 37.7 s with 41 builds
+  prepared ahead, against 47.1, 45.0, 43.0, 44.2 and 42.6 s with one;
+  without the include 39.0 to 40.2 s.
+
+- compare only the files a relevant package or no package holds ([4025625](https://github.com/yohimik/dispat/commit/40256251e8f42038f0171f2a99e4686227702761)) (by yohimik, Claude Opus 5.5)
+  A commit.include path that holds the package folders, such as packages
+  or the repository root, made the relevant-input check compare every
+  folder it reaches: another package's record wrote its changelog there,
+  and a consumer's version frame its manifest, after a package was built,
+  so a distributed release withheld that package with E227 while a local
+  release of the same plan published it. §28.6 compares the relevant
+  packages' folders and the shared files outside every package folder.
+
+  A changed path is now compared only where the package with the deepest
+  folder holding it is in the checked package's relevantPackages set,
+  where no package holds it, or where an include names it inside its
+  holder's folder, such as the lock file of a repository whose root is a
+  package, which stays compared as before. The rule applies in the check
+  before a publication, the check after a frame and the recheck after an
+  overlapped command, and so also to a package nested inside a relevant
+  one. Starting from the coverage agent's proposal, which made a root
+  package hold every shared file.
+
+  The include test runs again: before, both include cases withhold b with
+  E227 naming packages/a/CHANGELOG.md and packages/c/package.json; now all
+  four cases pass in 3 runs of 3, and a shared file under the include
+  written by something else after the build still withholds b, naming
+  that file alone. The six-package fixture with include packages failed with E227
+  before and releases now.
+
+- leave a dev-cycle provider's version to the dependent's next release ([38a4e35](https://github.com/yohimik/dispat/commit/38a4e35111772381af2f2c2c1ad3959b9f7705a3)) (by yohimik, Claude Opus 5.5)
+  Section 19.3 makes a dependent with no cause of its own wait for the
+  outcome of every provider whose version it would count, whatever the edge
+  kind. Along a cycle through devDependencies (lib depends on core,
+  testutils on lib, lib dev-depends on testutils, plan from feat(core)^^)
+  that wait meets the publication order head on. The engine did not hang:
+  it refused the ordinary release as E233 before dispatch, here and
+  distributed, and under the default build relation it refused the
+  workspace itself.
+
+  The plan now lists, per consumer, the providers on a common cycle of the
+  workspace graph with it that no edge over publish.orderKinds or
+  propagation.kinds orders first. Such a provider is left out of the
+  consumer's Updates, so it is neither waited for nor counted as a picked-up
+  version, and the version stage writes the version it published before
+  the run. The waits that remain run between cycles or along the order, so
+  they close none.
+
+  TestReleaseDevCycleLeavesTheBackPickupToALaterRelease (local and
+  distributed, with and without core failing, under a one-minute limit)
+  and TestDeferredPickupsBreakEveryCycleOutsideThePublicationOrder fail
+  before this change. Requirement PUB-39 maps them; the spaces reference
+  says what such a cycle does.
+
+- write the first node's own result pack outside the checkout ([9b3119b](https://github.com/yohimik/dispat/commit/9b3119b4f1a2300dc8d486003b62c56b9ed2ecb1)) (by yohimik, Claude Opus 5.5)
+  The first node hands the result of a task it ran itself, a version frame
+  for example, to its broker as a pack file. It created that file with
+  os.CreateTemp in its plumbing folder, which is the root of the checkout
+  being released. While the pack was written, every capture of the
+  worktree could read it as an untracked file of the repository: with a
+  commit.include of "." a package's check found
+  "dispat-local-result-NNN" changed and withheld it with E227, and so
+  could the check of a package at the repository root; a run killed
+  meanwhile left the file in the checkout.
+
+  The pack is now created in the process's temporary folder, where the
+  return channel already writes the result packs nodes send. The broker
+  reads it through the open file, so where it lies changes nothing else.
+
+  TestExecutionFirstNodeKeepsItsResultPackOutOfTheCheckout holds the git
+  command that writes the first such pack and finds it in the checkout
+  before this change (2 of 2 runs) and in the temporary folder after it
+  (6 of 6). Also ran: the execution unit tests matching
+  Local|FirstLocal|ResultPack|Return, and the integration first-local,
+  restart, prepared-ahead, publication, overlap, mode and hybrid slices.
+
+- drop the unused written mark of folder registrations ([7377128](https://github.com/yohimik/dispat/commit/7377128f7d4f29b4bbf9790797e2aec47174d2d3)) (by yohimik, Claude Opus 5.5)
+  Nothing in production marked a registration's writes done before its
+  end, so its Written reading always equalled Closed (pass 3b F3B-STYLE-1).
+  The mark, its method and the reading are gone, and the check expects the
+  registered content alone once a writer has ended after the build read
+  the folder, which is what it did.
+
+  Comparing a registered mode had no test (N14): a case now changes the
+  mode of a registered file. The restoration paragraph of the distributed
+  execution page said a restoration reads only the index; it lists the
+  folder's changed and untracked files in the checkout as well (F3B-DOC-1).
+
+- unlock the worktree admission file before closing it on windows ([6b2d372](https://github.com/yohimik/dispat/commit/6b2d372bc6801daff43eb11b3581779d7af02e0a)) (by yohimik, Claude Opus 5.5)
+  On Windows the admission lock was given back by closing the handle only,
+  and Windows may release the lock of a closed handle some time later, so
+  another process waiting for a worktree add or a fetch could wait that
+  long (pass 3b F3B-WT-2). The byte range is now unlocked with UnlockFileEx
+  first; closing still drops it where that fails. Compiled for Windows; the
+  cross-process admission test runs only on a Windows machine.
+
+- stage a native write's copy outside the package folder ([dfd3618](https://github.com/yohimik/dispat/commit/dfd361865b1a777c7b59f608936587d881bf9465)) (by yohimik, Claude Opus 5.5)
+  The native step ran each manifest writer on a copy in a hidden folder
+  beside the manifest, under the manifest's own name, so a process killed
+  while it existed left a second package.json inside the package folder
+  for later runs and for other tools' workspace globs (pass 3b F3B-NAT-1).
+  The copy now lives in a folder of the system's temporary folder, which no
+  capture of a checkout reads, and its bytes are written over the manifest
+  through a temporary file beside it, the way the writers write their own,
+  so the copy no longer has to share the manifest's file system.
+
+- compare a folder strictly once its command's end is not captured ([f706fc9](https://github.com/yohimik/dispat/commit/f706fc90f496597707998617df92500f76b81e7c)) (by yohimik, Claude Opus 5.5)
+  When the capture at the end of a publication command failed, its window
+  stayed open for the rest of the run, and every later check took a path
+  of that folder that differed from the command's check for the command's,
+  so a write there after the command ended, by a hook or an overlapping
+  command, went unreported (pass 3b F3B-WIN-1), while the warning said the
+  check would read such writes as changes. The window now closes with
+  nothing left and takes nothing: later checks compare the folder as
+  anybody's, the command's own writes included, and the warning and the
+  comments say so.
+
+  The new integration case leaves a file nobody may read in the command's
+  folder, so the end capture fails, and its postPublish hook writes the
+  folder: the consumer is withheld with E227 where it was recorded before.
+  It is skipped as root, who reads such a file.
+
+- register a native write as git stores it at its path ([79e76a0](https://github.com/yohimik/dispat/commit/79e76a06d268c533f6fb79ae019d2d52714d1a76)) (by yohimik, Claude Opus 5.5)
+  The native step of a version group member's frame registered the bytes
+  it writes hashed with git hash-object --stdin, which applies no
+  attributes, while every capture stores what git add stores. With a text
+  eol=crlf attribute, core.autocrlf or a clean filter the two never match,
+  so a member's own version write withheld its sibling with E227 (pass 3b
+  F3B-CRLF-1): the CRLF case added to the group frame test fails before
+  this change and passes after it. The step now hashes with --path, which
+  applies the path's attributes and filters.
+
+  A restoration registers index blobs, which a capture of the restored
+  files reproduces: a new gitx test restores a folder of a CRLF checkout
+  and compares every registered path with what a capture then reads, an
+  untracked file removed as absent included, which no test pinned before.
+
+- keep a running publication's folder out of every capture ([79a0789](https://github.com/yohimik/dispat/commit/79a0789f3be2cdd4b894dec18fc386930186cd43)) (by yohimik, Claude Opus 5.5)
+  Round 7 stopped captures from keeping the folder of a running publication
+  command, so a capture taken while a command creates and removes files in
+  its own folder, as npm pack does with its tarball, cargo publish with
+  target/package or Gradle and Maven with their build folders, walks that
+  churn and can fail twice. A sibling's build dispatch, or its revalidation
+  before its own command (pass 2's F-LANE-3), then stopped the run: in the
+  new integration test the old engine fails every churn case, overlap on
+  and off, with E228 after a gate timeout.
+
+  Every capture taken while commands run, for a build, a revalidation, the
+  check after a frame or the end of another command, now takes a running
+  command's folder from the capture its own check accepted, which the
+  window rule gives to the command anyway. A command starts only between
+  captures, under a lock of its own rather than the snapshot guard, so its
+  start waits for no frame. Where a kept path would be reported, the check
+  reads that one file from the working tree: a path the command changed
+  since its check is the command's, one it did not change is compared as
+  before. A write into a folder whose command is not running is still
+  reported.
+
+  Measured against integration, interleaved, load 1.5 to 3.1: 41 packages
+  in one version group 43.3 and 41.8 s against 41.3 and 41.6 s, git
+  processes 15100 and 15077 against 15074 and 15042; 41 independent
+  packages 38.3 s against 38.2 s; six packages 4.30 to 4.49 s against
+  4.35 to 4.36 s, and 6.09 to 6.13 s against 6.13 to 6.25 s in a group.
+  Each churn case now passes in 1.3 to 1.8 s.
+
+- name the dependency of a stale refusal the claim lookup finds ([06114f4](https://github.com/yohimik/dispat/commit/06114f4a6f7a319831634bd9de22181a757decc3)) (by yohimik, Claude Opus 5.5)
+  Found in round 6 while driving two nodes into one task: the receipt lookup
+  refuses as stale a proposal bound to a ledger position that a dependency
+  event follows, before the decision runs, and AcceptClaim returned that
+  refusal with only the generic "claim refused" line (reason stale-epoch).
+  The distributed-execution page says the debug log names the dependency that
+  made a proposal stale, which held only for the decision's own stale path
+  (an unknown position, or a dependency that moved before the CAS).
+
+  AcceptClaim now calls logLookupStaleClaim for a stale refusal from the
+  lookup: when debug lines are written it judges the binding again and logs
+  the decision's "claim refused as stale: ..." line with dependency,
+  boundSequence and headSequence; with debug off it judges nothing. A verdict
+  it cannot read leaves the refusal line alone; the answer is unchanged.
+
+  TestClaimBindingLogsTheDependencyOfAStaleRefusalTheLookupFinds requires one
+  line each for a lookup-path stale refusal (dependency task, bound = head - 1)
+  and a decision-path one (dependency ledger-position). Without the broker
+  change it fails with only the second line. Listed under the test plan's bug
+  fences. The execution unit package passes (114 s).
+
+- say which stale refusals the first node repeats after lock loss ([684c3f3](https://github.com/yohimik/dispat/commit/684c3f31fdcdef358e90c474392e2700438b18c4)) (by yohimik, Claude Opus 5.5)
+  Checker A (round 9, N4): section 28.3 said that after lock loss "only a
+  proposal it decided before gets a signed answer, its receipt or refusal". A
+  stale refusal writes no event, so whether it is repeated after the loss was
+  open. Both readings are safe, since the ledger alone determines it.
+
+  The engine's answer, measured with a probe and now pinned: the lookup
+  derives a stale refusal from the replayed ledger before any lock check, so a
+  proposal bound to a ledger position that a dependency event follows is
+  refused as stale after lock loss whether or not it was decided before; a
+  proposal bound to a position the ledger does not hold reaches the decision,
+  which needs the lock, and gets no answer, like every other new proposal.
+  Section 28.3, vector 56 and the distributed-execution page now say that, and
+  DESIGN-HISTORY records why.
+
+  TestClaimBindingAdmitsNothingAfterLockLoss now also requires the stale
+  refusal of a proposal decided stale before the loss and of one never decided,
+  and no answer for a proposal bound to another ledger's position. Under a
+  mutant that checks the lock in the lookup's stale branch it fails, and it is
+  the only claim-binding test that does. verify.sh passes.
+
+- skip a consumer blocked before any node claimed its build ([44d6cc6](https://github.com/yohimik/dispat/commit/44d6cc6a2a65968fda0b415ea9934dd56209bf1b)) (by yohimik, Claude Opus 5.5)
+  A consumer whose delegated build was placed while its provider was alive,
+  and which the shared outcome policy then blocked before any node claimed
+  the build, ended failed with "compiled task ... was blocked by <provider>",
+  where a release without nodes skips it with W194 at its next admission.
+  None of its work ran, and the decision is section 19.3's block.
+
+  The executor now settles such a stop as that block, when its own section
+  19.3 evaluation names the same provider: the package is skipped with W194
+  and blockedBy, it gets the package.skipped event and webhook, its onSkip
+  script instead of onFail, the skipped status in the summary and in
+  release.finished, and the signed Blocked terminal carries the skipped
+  outcome. Any other stop without a claim still fails the package.
+
+  TestReleaseBlocksAConsumerAlikeWhereverItsBuildIsPlaced releases vectors
+  70 and 104 under vector 79's plan on one machine and with the consumer's
+  build on a choreographer stopped until the consumer settles, and requires
+  the same outcome from both; it and
+  TestDelegatedTaskBlockedBeforeAnyClaimSkipsThePackage fail before this
+  change. Requirement EXE-88 maps them.
+
+- sign the edges of every package the plan's graph names ([f1fd7ac](https://github.com/yohimik/dispat/commit/f1fd7ac3c6906b5e664c0f3bd3f7f3d6b9decb2a)) (by yohimik, Claude Opus 5.5)
+  Section 19.3 decides a block over the whole workspace graph, packages the
+  run does not release included. The executor walks the plan's graph, while
+  the first node's shared evaluator and the nodes walk the package policies
+  signed into the graph root, which came from the plan's releases only. A
+  computed plan holds a release for every workspace package, so the two
+  agreed there; a plan that names a package only in its edges did not, and
+  a consumer blocked through that package was blocked by the executor and
+  let through by the evaluator.
+
+  PackagePolicies now also signs, for every package the graph names without
+  a release, the part of a policy the graph alone gives: its edges, the
+  providers it reaches and their relations. A computed plan's policies are
+  unchanged. TestSignedPoliciesDecideThroughAPackageThePlanDoesNotRelease
+  fails before this change.
+
+- say when a first node frame waited and correct the overlap page ([d7d0544](https://github.com/yohimik/dispat/commit/d7d0544434d33844e74d89c574974a0e8941d4e6)) (by yohimik, Claude Opus 5.5)
+  A first node frame that was ready before a slot of the first node's own
+  budget was free started without a word, so a run whose sign and version
+  frames queued there told nobody why. It now says so at debug level with
+  how long it waited and the capacity.
+
+  The page on overlapping publication commands still said that a version
+  group member's frame writing a sibling's input during a command is
+  reported as E234; the check takes the native step's registered writes and
+  a restoration's for theirs, compares the record files, and reports a hook
+  or script of that stage as E234. The page now says so.
+
+  The new log fields name their keys with constants, and the wait for a
+  local node slot refuses a nil authority of the concrete type, which the
+  interface's nil check did not catch.
+
+- give each repository its own turn between worktree adds and fetches ([0ab92ee](https://github.com/yohimik/dispat/commit/0ab92ee2eeeba9ad1a8c7943a9163159b0b83e9d)) (by yohimik, Claude Opus 5.5)
+  Verification measured a slow fetch into one repository holding a worktree
+  add into another for 1.70 s, and a fetch into a third behind it for 1.41 s.
+  The turn is now one per repository, keyed by its common git folder, so an
+  add waits for the fetches into its own repository and nothing else. A
+  waiting add still goes before the fetches that arrive after it, and now
+  leaves when its context ends.
+
+  An invocation that had to wait says so at trace level with how long, in
+  this process or at the lock file, and so does a fetch that runs without
+  automatic maintenance because of the pace. The three constants for git's
+  fetch are one.
+
+  Tests: an add into one repository and a fetch into a third enter while a
+  fetch into another is held; a stopped add leaves and lets the fetch behind
+  it run; the invocations that never wait are entered with a bound, so a
+  regression fails instead of hanging. Each mutation fails within 2 s.
+
+- take a folder writer's writes from its registration, not captures ([86ff028](https://github.com/yohimik/dispat/commit/86ff0286dff97819c147017e7c849bda3b796df1)) (by yohimik, Claude Opus 5.5)
+  The run took a write in a package's folder for its own writer's from two
+  captures of the checkout around the writer, so a foreign write that landed
+  while a restoration or a group member's frame ran was taken for the
+  writer's, and so was every file the frame's scripts wrote. §28.3 and §28.6
+  now recognise trusted writes by what the writer states.
+
+  A restoration registers, inside its guard and before it writes, each path
+  it takes back with the index content it restores and each untracked file
+  it removes as absent. The native step of a group member's sign or version
+  frame runs each manifest writer on a copy beside the file, registers the
+  bytes it will write and renames the copy over the file. Scripts register
+  nothing. A publication command, a script, is known by its window: while it
+  runs a path of its folder is the command's where it differs from what its
+  revalidation read, every path where the reader read the folder after
+  that, and once it ended the paths it took must hold what it left. Every
+  check, the one after a native frame included, replays these per path in
+  the order of one clock that also orders the captures. Captures no longer
+  read a running writer's folder as it was; the revalidation after an
+  overlapped command compares the other commands' folders and the record
+  files.
+
+  New gated tests fail on the integration head for a foreign write during a
+  frame, a frame script's write and two writes the check after an overlapped
+  command missed; mutations of each change fail them. On the 41-package
+  version group the frames cost 91 to 99 ms per run instead of 266 to 290,
+  and the run starts about 280 fewer git processes; release times overlap.
+
+- order worktree adds against fetches across processes ([fc67d08](https://github.com/yohimik/dispat/commit/fc67d08c3a6504e3b5c08f68651ae92eeac74f50)) (by yohimik, Claude Opus 5.5)
+  The admission that keeps a fetch from reading a worktree's unfinished HEAD
+  held within one process only. Another process can use the same repository
+  at the same moment: `dispat preview` adds a history worktree to the
+  checkout a distributed run fetches its replies into, and a second command
+  started in a busy checkout fetches before the run journal refuses it.
+
+  The turn is now per repository, keyed by its common git folder, which is
+  read from the folder rather than asked of git. After the in-process turn a
+  fetch takes a shared and a worktree add an exclusive advisory lock on a
+  file in that folder, without blocking first and then polling until its
+  context ends. The kernel drops the lock with a process that dies, so a
+  crash leaves only the empty file; a filesystem without advisory locks
+  keeps the in-process order alone.
+
+  A test races 150 fetches against another process adding worktrees; without
+  the file lock it fails 3 of 3 runs with the production message. A fetch's
+  turn costs 2.2 to 2.4 us with the lock and 1.5 to 1.6 us without, against
+  4.0 to 4.3 ms for the fetch itself.
+
+- reject a replayed claim under a reused proposal ID ([0382851](https://github.com/yohimik/dispat/commit/0382851c5d7d3de1c290c277a11375afe3b2e1de)) (by yohimik, Claude Opus 5.5)
+  Checker C (round 8, N8): the reader did not test proposal-ID reuse. Checked
+  first: the broker answers a proposal under the ID of a claimed or refused
+  proposal of its task with other fields without a signature, but replay
+  accepted a claim under such an ID when the persistence below the broker
+  wrote one (new test, which failed before the change). verifyAcceptedClaimEvent
+  now rejects a claim whose proposal ID an earlier claim or refusal event of
+  its task binds with another digest, the same per-task scope as the broker's
+  check; removing the condition fails the test.
+
+  Checker A (round 8) asked whether the rule's new MUST admit binds an
+  orchestrator that lost its lock. The lock-loss test now pins what the engine
+  does: after the loss neither a proposal that would be admitted nor one that
+  would be refused in writing gets a signed answer, nothing is written, and a
+  claim decided before the loss still gets its receipt. Execution unit tests,
+  the race slice of the claim tests and the claim, handoff, pickup, recovery,
+  restart, claim-race, interpretation and failover integration slices pass with
+  a binary built from this tree, the mixed-release claim tests with dispat-base.
+
+- leave a failed or skipped package out of the check after a frame ([e828aaf](https://github.com/yohimik/dispat/commit/e828aafc49ebabc7d16925e609f0e4ccbe97407f)) (by yohimik, Claude Opus 5.5)
+  The check after a native frame compared the accepted build of every package
+  of the repository whose publication had not started, failed ones included.
+  A package whose build was accepted and whose beforePublish hook then wrote
+  into its folder and failed was reported as a withheld publication with
+  E227, and the version frame of an unrelated package that ran after it
+  failed with it, so that package was not released either.
+
+  §28.3 makes the check guard a later publication or record that uses the
+  build, and a package whose outcome settled, published, failed, skipped or
+  cancelled, has none left. A consumer that still publishes compares that
+  package's folder as one of its own inputs. The check now also leaves out
+  every package whose outcome settled.
+
+  The new integration test fails on the integration head (2 of 2) and
+  passes with the change (10 of 10). It fails again with the answer not
+  passed to the check, with the skip disabled, or with only published
+  packages counted as settled.
+
+- add a worktree only while no fetch of the process runs ([044e0ee](https://github.com/yohimik/dispat/commit/044e0ee6a147b54b588988fd5eb190cae19f7e6f)) (by yohimik, Claude Opus 5.5)
+  TestExecutionRunSweepUnderRunOnlyOrchestratorStaysLocal failed about once
+  in 140 runs, on both builds: the orchestrator's fetch of a task reply
+  failed with "fatal: bad object worktrees/checkout/HEAD", the run was
+  interrupted and the sweep exited 1. The test was right; the engine raced.
+  `git worktree add` writes the new worktree's HEAD as the null object id
+  before it points it at the commit, and a fetch's connectivity check walks
+  the HEAD of every worktree. A frame isolated on the orchestrator adds its
+  worktree to the repository the mailbox fetches into, and a node adds task
+  checkouts to the cache its poll fetches into.
+
+  Every git invocation now passes a process-wide admission: a worktree add
+  runs while no fetch runs, fetches still run beside each other, and no
+  other command waits. Removing or pruning a worktree needs no turn.
+
+  Measured with git alone: 13 of 300 fetches failed beside a loop of adds,
+  0 of 400 with the adds ordered. A gitx test races 150 fetches against
+  adds; without the admission it fails 5 of 5 runs with the production
+  message. The sweep test passed 277 of 277 runs with the fix (load 1.5 to
+  5.1); the integration head failed it 2 of 285.
+
+- leave a package whose command started out of the check after a frame ([f180dd7](https://github.com/yohimik/dispat/commit/f180dd7edd346915defca500e0fc56a386fd7cd6)) (by yohimik, Claude Opus 5.5)
+  The check after a native frame left published packages out (49afc802),
+  but still compared a package whose publication command was running. When
+  another command wrote into that package's relevant inputs while it ran,
+  the check after the next version frame reported "publication withheld"
+  for a package whose command could no longer be withheld, signed an input
+  invalidation and failed the frame that was writing, so a third package,
+  the frame's own, was never released. §28.3 makes that check for the
+  dependent publication or record that uses a Result; once the command has
+  started nothing of it can be withheld, its record is not withheld for
+  such a write, and the revalidation after an overlapped command is the
+  one that reports a write during it (§28.6, vector 19e).
+
+  The executor marks a package when its publication command starts, and
+  the check after a native frame leaves out every package whose command
+  started or that is published.
+
+  TestExecutionGroupMemberFrameDuringAnOverlappedCommandIsItsOwn, its case
+  in which d's command writes into a's folder while b's runs: the previous
+  commit's binary fails a's version frame (a not released, E227 on b);
+  with this one b alone is reported, with E234, and a, b and d are tagged.
+  TestExecutionPublishedPackageInputsAreNotCheckedAgain still passes.
+
+- read the run's own folder writes as theirs after an overlapped command ([78e1137](https://github.com/yohimik/dispat/commit/78e113721b127f0c45964bc583b2d63e18582675)) (by yohimik, Claude Opus 5.5)
+  The revalidation that follows a publication command which overlapped
+  another compared the package's relevant inputs with what its check
+  before the command accepted, leaving out only the folders of the
+  overlapping commands. It did not read the writes of the run's own
+  writers of a package folder as theirs, as the check before a command
+  and the check after a native frame already do: a version frame of a
+  member of the package's version group that wrote its own folder while
+  the command ran failed the run with E234 on a package that had done
+  nothing wrong. Whether it did depended on scheduling.
+
+  The revalidation now passes its changed paths through the same filter,
+  with the capture before the command as the state the build was read
+  against and the capture after it as the current one: a path counts as
+  unchanged where the writer found it as that capture held it and it is
+  now as the writer left it. A write by anything else into the folder
+  during the command is still reported (§28.6, vectors 19e and 19g).
+
+  TestExecutionGroupMemberFrameDuringAnOverlappedCommandIsItsOwn forces
+  the order with gate files: b's command overlaps d's, a's version frame
+  writes a's folder while b's command runs and a's own publication starts
+  only once no command runs. With the filter call removed (the integration
+  binary at the previous commit) both cases fail: b is reported with E234
+  for a's package.json; with it the frame's write passes and a write by
+  d's command into a's folder is still reported, naming that file alone.
+
+- wake a node slot waiter when a task of the process gives one back ([2837a25](https://github.com/yohimik/dispat/commit/2837a25061de3b679142e92fed48dd33ddd57544)) (by yohimik, Claude Opus 5.5)
+  A task of the first node that waits for one of the node's slots, a
+  publication or record, a native frame after a refused claim, an outcome
+  hook or a local sweep task, tried the durable slot authority again every
+  100 ms. When a task of the same process gave a slot back, the waiter
+  found it only at its next poll.
+
+  The slot authority now signals every release it makes in this process,
+  and a waiter takes that signal before each reservation it tries, so a
+  release between a refused reservation and the wait is not missed. A slot
+  another process gives back is still found by the poll; the poll is never
+  taken as evidence that a task stopped.
+
+  BenchmarkLocalSlotHandoff (testreport bench, linux/arm64, 10x, count 3;
+  four tasks of one process want one slot, each holds it 2 ms; poll is the
+  waiter with no release signal, the integration head's path):
+
+    metric                      poll            wake
+    wait-ms/task                154.3-155.7     18.7-19.2
+    reservation-retries/task    1.500           1.500
+    ns/op (one round of four)   310-313 M       40-41 M
+
+  In the six-package release no task waited for a slot. In the 41-package
+  release (one choreographer, compilation, a measurement build that logs
+  each wait; wake and poll interleaved), tasks waited 1.49-1.53 s in all
+  with the signal and 2.15-2.22 s without it; the release took 38.7-39.8 s
+  and 39.1-39.5 s, within noise, and against the integration head 39.3 s
+  and 38.9 s. Every run published 41.
+
+  TestLocalSlotWaitTakesASlotReleasedHere gets a slot released between a
+  refused reservation and the wait within half a poll interval; taking the
+  signal after the reservation, or ignoring it, fails it.
+  TestNodeSlotReleaseWakesThisProcess covers both kinds of release and a
+  refused one; dropping the signal from a local release fails it.
+
+- leave a published package out of the check after a native frame ([7d7169b](https://github.com/yohimik/dispat/commit/7d7169b00d9c0221314e99bfe15ea6e0d08ef534)) (by yohimik, Claude Opus 5.5)
+  After every version, sign or lock-file frame the first node compares
+  the accepted builds of that repository with the checkout, and a change
+  signs an input invalidation that stops the run. It compared packages
+  that were already published and recorded too. When a published package
+  then wrote into its own folder, from its announce stage for example,
+  the next native frame of another package found the change: it reported
+  "publication withheld" for a package that was already out and failed
+  the frame that was writing, so a package with a fix of its own whose
+  version frame waited for its provider's record was never released.
+
+  §28.3 makes the check for the dependent publication or record that uses
+  a Result, and says a record that follows a command that already ran is
+  not withheld for such a write. A published package's build feeds no
+  effect of the run any more: its publication ran, its record is not
+  withheld, and a consumer's own check compares the consumer's inputs. So
+  the check now leaves published packages out. The executor hands it a
+  predicate over the run's results with the frame's stage and package.
+
+  TestExecutionPublishedPackageInputsAreNotCheckedAgain fails with the
+  integration binary (b reported withheld, z failed at its version
+  stage, exit 1) and passes 4/4. Mutations: checking published packages
+  instead of the others fails it; skipping every package fails the unit
+  test of the selection.
+
+- report a script that failed on a node as the package's own failure ([a25178b](https://github.com/yohimik/dispat/commit/a25178b47a5a671e435deae4f7d7d68e99d383a2)) (by yohimik, Claude Opus 5.5)
+  A hook or command that failed on a node was reported with E227 and the
+  io-integrity category, "ui:1: could not be executed: the node reported
+  the build frame as failed (exit 4)". The node had executed the frame;
+  its script failed. The same failure in a frame run on the orchestrator,
+  or in a release with no workers, carries no code: the package fails at
+  its stage with the script's exit status, as §19.3 describes, and §28.9's
+  io-integrity is for input or output data that cannot be used.
+
+  A result whose before hook, commands or after hook failed now fails the
+  package with no code: "the node build-a reported that a command of the
+  build frame failed: exit status 4". The stage, the label of the failing
+  part, the onFail hook and the exit status of the run are unchanged; the
+  event lines about the package lose "code": "E227", and so does the
+  package.failed webhook's code. A frame that failed at its inputs, its
+  outputs or its deadline keeps E227, and so does a cancelled one. A sweep
+  task gets the same treatment, wherever it ran.
+
+  TestExecutionRemoteBuildFailureFailsThePackageLocally (before hook,
+  script, after hook) and TestExecutionRunSweepFailuresAreThePackagesOwn
+  (on a worker, on the orchestrator) fail with the integration binary and
+  pass. TestNodeReportedScriptFailureIsThePackagesOwn covers the six
+  parts; treating an input failure as a script's, or no failure as one,
+  each fail it.
+
+- settle a refused claim by its event and check proposal identity on replay ([319a6fc](https://github.com/yohimik/dispat/commit/319a6fc5cdf7886fbcf5576b8f7a41cd50f45e25)) (by yohimik, Claude Opus 5.5)
+  Checkers A and C reviewed the round-3 claim rule; each finding was checked
+  against the engine with a unit test first.
+
+  A node that restarts with a proposal pending settled it only by a fence:
+  under protocol 5 that is a later dependency event, and since round 2 a
+  claim refusal is no dependency, so the refusal event that binds the exact
+  proposal was read and then ignored, leaving the lease held until the next
+  event of the task or node, or run stopping. settlementEvidence now settles
+  on that event (regression test; removing the clause fails it).
+
+  A ledger reader accepted a claim of a proposal that an earlier refusal
+  event binds, because the refusal is no dependency; the broker never writes
+  one, but the persistence below it does when handed one. Replay now rejects
+  such a claim. A proposal under the ID of a refused proposal with other
+  fields was decided again and could be refused a second time under the same
+  ID; it now gets no signed answer, as one under the ID of a claim already
+  did. A join refusal is no dependency: it changes no member epoch and the
+  engine writes none.
+
+  Pinned as the engine already does it: an admitted proposal delivered again
+  after a lost receipt gets its receipt, though its own claim and another
+  claim follow its bound position, before and after a restart (a mutation
+  that skips receipts in the lookup is killed); a written refusal is answered
+  only once its event is on the remote, an unknown push giving no answer, and
+  the reply names the remote head. A refused node's own claim still settles
+  its lease as admitted. Mutations of each of the four fixes are killed. The
+  execution unit tests and the claim, handoff, pickup, recovery, restart,
+  interpretation, late-join, hybrid, sweep and run integration slices pass
+  with a binary built from this tree, the mixed-release claim tests with
+  dispat-base.
+
+- version the first node's ready frames in plan order ([19a0def](https://github.com/yohimik/dispat/commit/19a0def46052a2023d677b46563a6d72297421be)) (by yohimik, Claude Opus 5.5)
+  In a distributed release the first node's own sign and version frames
+  each hold one of its slots. All the frames that became ready together
+  were started at once and waited for a slot by polling it, so they ran
+  in whatever order the polls landed, most often the reverse of the plan.
+  In the six-package release (core, then api, cli and ui behind core's
+  record, one choreographer, publications chained in plan order) ui was
+  versioned first, its build took the only worker slot, and api's
+  publication, the first of the chain, waited a whole build longer.
+
+  The executor now starts those frames, the first node's build-budget
+  frames of a compiled run, no faster than the node's capacity, in the
+  order they became ready, which among frames ready together is the
+  plan's; the lock-file frames keep the budget that serializes them, and
+  the run's budgets still bound every frame on the signed broker. The
+  next frame takes the slot the previous one gave back without polling.
+
+  Release, run-release-dist.sh (one choreographer, publish = 0.2 s write),
+  interleaved, integration head 0f20da8f vs this commit, same VM:
+
+    shape, mode          runs  integration head     this commit
+    six, compilation     6+6   4.433-4.467 s        4.181-4.217 s
+    six, hybrid          2+2   4.184-4.479 s        4.195-4.217 s
+    wide (41), compil.   2+2   37.27-37.33 s        36.54-37.33 s
+
+  Every run published 4 (41); the versions ran ui, cli, api with the
+  integration head and api, cli, ui with this commit.
+
+  BenchmarkFirstNodeFrameStarts (testreport bench, linux/arm64, 20x,
+  count 3; eight version frames ready together on a first node of capacity
+  one; off is FirstNodeConcurrency zero, the integration head's path):
+
+    metric                    off              on
+    out-of-order-starts/op    6.000            0
+    slot-polls/op             100.0-103.2      7.5-12.6
+
+  TestFirstNodeFramesStartInReadyOrder fails when the frames start all at
+  once.
+
+- let a group member's own version frame withhold no sibling ([4400256](https://github.com/yohimik/dispat/commit/4400256a65cdfb939f56a65113b5295c4ff3c837)) (by yohimik, Claude Opus 5.5)
+  The members of a version group read each other's folders in a
+  distributed run, because they release as one version, but nothing orders
+  one member's sign or version frame before another member's build. A
+  member whose version frame waits for a provider's record, because it has
+  a cause of its own, wrote its folder after its sibling was built from
+  it. The check that follows every native frame then read that write as a
+  change to the sibling's inputs: it reported "publication withheld" for a
+  sibling that was already published and failed the writing member's
+  version frame, so the group split, with the sibling at the new version
+  and the member not released, where a run on one machine released both.
+
+  Ordering every member's frame before its siblings' builds would hold
+  each sibling's build behind that provider's record, on one machine too,
+  and closes a cycle in a valid graph (a member picks up a provider that
+  consumes a sibling). Instead the frame is a writer of its own folder,
+  like the package's publication command and the restoration of its
+  folder: while the frame holds its guard, whose shared side keeps every
+  capture out and whose repository lane keeps every other native writer
+  out, the coordinator captures the checkout as the frame finds it and as
+  it leaves it, before the check that follows the frame. A sibling's check
+  then reads exactly that write as the frame's own; every other write in
+  the folder is still a changed input. Only a package that another
+  releasing member of its group reads is captured, two captures per sign
+  or version frame.
+
+  TestExecutionGroupMemberVersionFrameAfterASiblingBuildWithholdsNothing
+  fails with the integration binary (exit 1, a not released) and passes.
+  Mutations: the observer not wired fails it; the frame told after the
+  check and captures that take the guard's exclusive side fail unit tests.
+
+- let a restored folder withhold no consumer that proceeds past it ([e00d3fe](https://github.com/yohimik/dispat/commit/e00d3fef9848436cd484e199555c3e12e8a84281)) (by yohimik, Claude Opus 5.5)
+  Under §19.3 a consumer that depends on a failed or blocked package only
+  over an optional edge keeps the contribution behind it and publishes
+  (vector 79). In a distributed run such a consumer could still be
+  withheld: when its build read the package's folder while it held the
+  package's version edit, and the package then failed or was skipped and
+  its folder was restored, the consumer's pre-publication check found the
+  folder changed and withheld it with E227. A run on one machine published
+  it, and the change was the run's own restoration of a version that never
+  shipped.
+
+  The restoration is now a trusted writer of the package's own folder, as
+  the package's publication command already is (§28.6). The coordinator
+  captures the checkout as the restoration finds it and, under the same
+  exclusive guard, reads the folder that way in every capture until the
+  restoration ends; then it captures what the restoration left. A check
+  ignores a changed path in that folder only when the consumer read it as
+  the first of the folder's writers found it and it is now as the last of
+  them left it, with nothing written there between one writer and the
+  next, so a publication command followed by the restoration of the same
+  folder is followed through both. A write by anything else before,
+  between or after them is still a changed input. The consumer's
+  manifests still name only what the package published (§19.5): its
+  version frame either reads nothing of the package or waits for its
+  record over an optional edge.
+
+  TestReleaseContributionSurvivesTheRestorationOfAFailedOptionalDependency
+  (ui fails at its gate, or is skipped behind a blocking provider whose
+  test failed, on one machine and with the builds on a choreographer):
+  the integration binary withholds docs with E227 in both distributed
+  cases, the fix publishes it in all four. A write into the restored
+  folder after the restoration is still reported, naming only that file.
+  Mutations: no observer wired, the observer told after the restore, the
+  end or the link condition dropped, and no keep during the restoration
+  each fail a test. Each restored folder costs two captures.
+
+- leave a run that admitted the node's name as another member ([3308683](https://github.com/yohimik/dispat/commit/330868352010c1895cbbeea4c6fa598351946f37)) (by yohimik, Claude Opus 5.5)
+  After the second recovery (a node's node-state folder removed), a run
+  that admitted the node before can no longer give it a task, and the node
+  sets that run's notice aside. When the node had been killed rather than
+  stopped, it had not drained itself, so the run still counted the earlier
+  member as an eligible node and waited for it with no end: its build
+  could never claim, and the admission deadline never applied.
+
+  The recovered node now leaves such a run as the member the run admitted,
+  with the signed drain every leaving node sends (§28.4), naming that
+  member's capacity authority from the signed roster. The run then no
+  longer counts it, so a task no other node can take fails at the admission
+  deadline with the signed no-claim failure, and the run ends. A drain
+  releases nothing; claims accepted from the earlier member settle as
+  before. A run whose signed ledger already shows it stopping or sealed is
+  set aside at debug without a drain or warning, so a leftover notice of an
+  ended run no longer warns on every start. An unreachable orchestrator is
+  tried on at most three polls; the warning's verify field says whether the
+  node left, could not, or was refused.
+
+  TestExecutionRecoveredNodeLetsTheWaitingReleaseEnd fails with the
+  integration binary (the release never ends within 60 s) and passes in
+  about 12 s; the next release from the same checkout publishes. The
+  interrupted-run test now expects no warning for that ended run. Mutations:
+  no attempt bound and ignoring the ledger's stop each fail a test.
+
+- prepare a ready build while only unrelated native writers remain ([6c9cab7](https://github.com/yohimik/dispat/commit/6c9cab7c827f010452f07ea09f8f1e05404314c2)) (by yohimik, Claude Opus 5.5)
+  The first node prepared a ready task ahead only when the task preceded
+  every unfinished native writer. In a release every package's version,
+  publication and record is such a writer, so a build was prepared ahead
+  only if it preceded the whole release, and almost every build was
+  prepared on its first proposal instead, which the first node refuses.
+  Each pass also compared every ready task with every writer.
+
+  A task is now held back only by an unfinished writer it does not precede
+  that can write a folder its inputs are compared over (§28.3: unrelated
+  native writes do not invalidate a Result). The app answers the folders
+  from the plan: a task reads its package's, its build providers' and its
+  version group's folders and the commit.include paths; a version, sign,
+  publication or record writes its package's folder; a lock-file step,
+  beforeAll and any other first-node stage may write anywhere. Without an
+  answer a task reads, and a writer writes, everything, as before.
+
+  The blocking writers are counted per task once per run, from a folder
+  index and the task's descendants, and released when a writer ends. The
+  candidates are kept from the ledger: a pass reads only the events since
+  its last one and evaluates the tasks they name, their children through
+  virtual tasks and a settled package's tasks; when the feed cannot be
+  read every task is evaluated again.
+
+  BenchmarkReadyPreparationPasses (testreport bench, linux/arm64, 10x,
+  count 3; release-shaped graph, a pass after every event; before =
+  integration with counters only):
+
+    tasks  task-evaluations/event  writer-checks/event  prepared-ahead/build
+    64     64.79 -> 3.812          6.87-7.20 -> 0.635   0.0625 -> 1.000
+    512    512.8 -> 3.977          54.9-55.8 -> 0.663   0.0078 -> 1.000
+
+    whole run: 64 tasks 125-135 us -> 139-152 us, 512 tasks 5.02-5.34 ms
+    -> 1.20-1.39 ms.
+
+  Release cell with one choreographer (interleaved, integration binary
+  against this change with the selection order fix): wide (41 packages)
+  40.13-40.64 s -> 37.15-37.36 s over 4 pairs, builds prepared ahead 13-14
+  -> 41, claim refusals 27-28 -> 1; six packages 4.37-4.76 s -> 4.36-4.92 s
+  (8 pairs, compilation) and 4.51-4.72 s -> 4.49-4.61 s (5 pairs, hybrid),
+  ranges overlap, no change claimed there.
+
+  TestExecutionPreparedAheadPreparesIndependentReleaseBuilds fails with the
+  integration binary (1 of 3 builds prepared ahead). Mutations (writer
+  folders ignored, descendants ignored, a writer's end not applied, events
+  not applied, every task evaluated each pass) each fail the unit tests.
+
+- let a node propose the ready task with the most work behind it first ([5001c33](https://github.com/yohimik/dispat/commit/5001c33bae545ae1a41b676ad726383eba33d216)) (by yohimik, Claude Opus 5.5)
+  A node picks among its ready tasks, prepared ones first, in the order they
+  became ready. A repository's publications are recorded in plan order, so
+  when several builds of one repository were ready at once the node could
+  build the package whose publication comes first last, and every
+  publication then waited for it. On the six-package release cell it built
+  ui, cli, api while the publications run api, cli, ui.
+
+  The frontier now measures once, from the signed graph, how many tasks the
+  longest path from each task to the graph's end holds, and a node takes
+  the ready task with the longest path first, prepared tasks still before
+  unprepared ones and the node's share of the queue unchanged. The order is
+  the node's private selection (§28.3); claims are validated as before.
+
+  TestFrontierSpreadPrefersTheTaskWithMoreWorkBehindIt fails without the
+  ordering. BenchmarkFrontierSpreadCollisions is unchanged (0 same-task
+  proposals per round with spreading at 2 and 4 nodes).
+
+- read a mode run's probe claim at the run's protocol ([69443ce](https://github.com/yohimik/dispat/commit/69443ce15f64181f0635401bbe6cdd18758594e8)) (by yohimik, Claude Opus 5.5)
+  In a distribution-mode run the first node writes a peer's probe claim and
+  then its result as two pushes of its own. The preflight waiter rereads the
+  probe branch on its own timer, and when it read between the two pushes it
+  verified the claim at the legacy protocol, refused the run's own v3 claim
+  and logged "result rejected" with reason protocol and E226 before the
+  result arrived and preflight passed. The owner's Docker mode cells showed
+  it in 10 to 30 percent of runs. The same check accepted a legacy claim in
+  a v3 run as the probe's cleanup boundary.
+
+  A claim is now verified at the protocol of the assignment it answers, and
+  the probe the waiter reads carries the run's probe protocol. A forged
+  claim for another kind of work is refused for what it binds (replay), no
+  longer for its protocol.
+
+  Measured on a two-package fixture with two choreographers and every git
+  push delayed by 300 ms: main 20 of 20 compilation runs and 3 of 3
+  interpretation runs logged the warning, this change 0 of 15 compilation,
+  0 of 3 hybrid and 0 of 3 interpretation runs. Without the delay local
+  pushes close the window and both showed 0 of 30.
+
+- read a publication's own folder writes as its output, not an input change ([7d182aa](https://github.com/yohimik/dispat/commit/7d182aab96a0cf5557bb4b79da16dfc750ea1abb)) (by yohimik, Claude Opus 5.5)
+  A publication command may write its own package's folder. A build
+  dispatched while it ran captured whatever the command's files looked like
+  at that instant, so a file the command removed again (or left behind)
+  showed up later as a changed relevant input and the dependent was
+  withheld with E227, with execution.overlapPublications off as well as on.
+
+  While a publication command runs, every capture of the checkout (a build's
+  dispatch, a preparation, a check, a native frame's check) now reads that
+  package's folder as the package's own accepted check captured it. When the
+  command ends, under the exclusive snapshot guard, the folder's post-command
+  state is captured once. A check ignores a changed path in that folder only
+  when its baseline equals the checked state there and its current state
+  equals the post-command state, which is exactly the command's own writes.
+  A stray write into another package's input, or into the folder after the
+  command ended, still differs from the post-command state and is reported
+  (vector 19a holds). A consumer built during the command is built without
+  the command's files and is not withheld for them.
+
+  The executor tells a PublicationCommandObserverx when a command starts and
+  ends; the relevant-input check passes it to the coordinator, which keeps
+  the running and ended commands. Runs without a signed graph capture
+  nothing. Cost: one capture of the checkout per publication command
+  (BenchmarkPublicationCommandCaptures: 1.000 captures/publication,
+  3.02 git processes, about 1.2 ms on a small repository).
+
+- stage an ignored output root beside a kept folder ([843f49c](https://github.com/yohimik/dispat/commit/843f49cf134af013f5d0cbf8cd771c43119d4f2f)) (by yohimik, Claude Opus 5.5)
+  A capture that keeps a folder from an earlier snapshot excluded every kept
+  path from its git add walk, the package's declared output roots included.
+  Those roots are usually ignored, and git add (2.34 here) refuses an
+  exclusion that names an ignored path with "The following paths are
+  ignored", so the capture failed and the orchestrator ended the run with a
+  fatal choreography input binding. It was reached by a check beside a
+  running sibling's command when the packages declare build outputs, and is
+  reached by every capture beside a publication command once those read the
+  command's folder as checked.
+
+  An output root now stays in the walk, which skips it as ignored exactly as
+  an ordinary capture does, and its entries are still restored from the
+  baseline tree afterwards; only a folder kept unread is excluded.
+
+- let a contribution pass a failed optional dependency ([1adf4c0](https://github.com/yohimik/dispat/commit/1adf4c01a7c0a56d5c9f939d8fbb9ec10009913b)) (by yohimik, Claude Opus 5.5)
+  The owner ruled on SPEC 19.3 (ruling A): a contribution is no cause of the
+  consumer's own when its source failed or was blocked, or when it reaches
+  the consumer only through failed or blocked packages the consumer depends
+  on over publish.blockingKinds. The engine cut every contribution that
+  passed a dead package, so in vector 79's shape (docs -> ui optional,
+  ui -> core, plan from feat(core)^^) it speculated docs on ui and skipped
+  it when ui failed.
+
+  The plan now records the edges propagation.kinds selects. When no direct
+  provider a package picks up is live, the 19.3 kernel walks those edges back
+  from the package to a live source it is owed, passing dead packages except
+  those in its full blocking closure, the closure taken through every package
+  over publish.blockingKinds. The speculation index asks the same question
+  with only the provider failed, so docs's version frame waits for ui's
+  outcome and docs publishes naming ui's baseline; over a dependencies edge
+  docs is still blocked. The signed package policy carries each package's
+  propagation providers, so a peer decides alike and one that predates the
+  field refuses the graph by its digest.
+
+  Tests: the kernel against the rule on every workspace of up to four
+  packages, speculation soundness there, the closure, the plan index, the
+  peer evaluator, and vector 79 with its blocking-edge counterpart end to
+  end. Docs say which changes survive a failed provider.
+
+- let a recovered node serve the next release beside a run it left ([cd0c281](https://github.com/yohimik/dispat/commit/cd0c28136af52f23a43465ce3f5f3b8005e5cc17)) (by yohimik, Claude Opus 5.5)
+  After the guide's second recovery for a node that kept capacity from a
+  killed run (stop it, remove its node-state folder, start it again), the
+  node never served a new release started from the same checkout and
+  coordination repository. The interrupted release that had waited for
+  the held slot left its notice there, and its roster admitted the node
+  under the capacity authority of the removed folder. Opening that notice
+  failed with "compiled participation notice differs from this node's
+  pinned run", and the first failing notice ended the whole mailbox pass,
+  so the new run's notice was never reached: every poll logged "the
+  mailbox could not be served" and the release waited with no end.
+
+  A run whose roster admitted this node's name with another capacity
+  authority, capacity or platform can never take a task from this process.
+  The node now warns once that the run admitted it as another member,
+  names the run, and sets its notice aside as it does for a run whose plan
+  it cannot reproduce. A notice that cannot be served also no longer stops
+  the pass: the notices after it are served and the errors are reported
+  together.
+
+  The new integration test reproduces the case; before the change the
+  release was killed after 60 s, after it the release is recorded (4 of 4
+  runs). With the run refused on every poll again, the test fails; with
+  the pass ending at the first failing notice, a unit test fails. The
+  guide now says what the recovered node does with a run that admitted it
+  before, and that such a release must be interrupted.
+
+- keep a node's repeated warnings bounded and their causes stable ([75cb80e](https://github.com/yohimik/dispat/commit/75cb80e3191be82b63fd8f8f56ef09a43e450cb7)) (by yohimik, Claude Opus 5.5)
+  The held-capacity warning remembered every lease that ever held a long-
+  lived node's capacity, one entry per lease for the life of the process.
+  It now forgets a lease once a pass finds it no longer held, so the
+  entries never outnumber the leases held at once.
+
+  A warning's cause was compared by its whole text, so a cause naming the
+  object or attempt it failed on changed on every poll and was logged on
+  every poll despite the rate limit. Causes are now compared with object
+  ids and numbers left out; other wording is still a new cause, logged at
+  once. The entries were already keyed by subject, not by cause text, so
+  distinct texts never grew the map.
+
+  With the pruning removed the worker test fails, and with raw texts
+  compared the cause test fails (2 of 2 runs each).
+
+- keep the claim rule's refusals final without an admission floor ([aa24d20](https://github.com/yohimik/dispat/commit/aa24d20be049bd79dec17aef9f9897e97a62027a)) (by yohimik, Claude Opus 5.5)
+  Two independent checks of the dependency-scoped admission rule found that a
+  proposal refused once could be admitted later if its refusal left no ledger
+  event. The engine already writes every refusal of a proposal bound to the
+  current head that is not stale (capacity, budget, busy, not ready,
+  stopping, bindings mismatch): new tests deliver each such proposal again
+  after an unrelated event, as a duplicate or a node's retry would, and it
+  gets the same refusal and fence every time; a stale refusal stays stale.
+  So no claim was admitted after a refusal reply.
+
+  Three things change:
+  - A claim refusal event no longer counts as a dependency of the task it
+    names. It changes no state, and the refused proposal stays refused by
+    its identity (the refused-digest index), so another node's written
+    refusal no longer makes a proposal for the same task stale. With the
+    task mark it could starve a free node behind a busy one's refusals.
+  - The admission floor is removed. The dependency marks are rebuilt by the
+    ledger replay every restarted first node makes before it admits a
+    claim, so every refusal a previous process derived from them is derived
+    again, and written refusals are found by digest; a proposal bound before
+    the restart that nothing it depends on followed is judged on the current
+    state. Within one run the rule never changes between processes.
+  - A pinned-identity refusal that became stale before it could be written
+    no longer marks its node as refused for good: the first node now
+    records the reason the reply carries, which is what a replay of the
+    ledger finds.
+
+  Mutations (claim binding unit tests): a refusal moving the task mark,
+  leaving head-bound refusals unwritten, and admitting an unknown position
+  are each killed.
+
+- say at debug why a publication took its owner lane alone ([fa66561](https://github.com/yohimik/dispat/commit/fa66561a9a7ecda2a84dd2fd962a6805bf21def2)) (by yohimik, Claude Opus 5.5)
+  With overlapping publications on, two publications that both have a
+  preparing write never run their commands at once, and nothing in the
+  log said which write made a publication take the lane exclusively. Each
+  publication now logs, at debug, the mode it enters its owner's lane in
+  and the first preparing write that decided it (a reconciliation to the
+  providers that published, a beforePublish hook, a native step, admitted
+  build outputs to install, a pending space login), or that it writes
+  nothing before its revalidation and shares the lane. A run without lanes
+  logs nothing new.
+
+- count the claim proposals the first node decided in the mode experiments ([d4ed7bb](https://github.com/yohimik/dispat/commit/d4ed7bb22fc8f8f85918da1e9a7818a583579c00)) (by yohimik, Claude Opus 5.5)
+  Proposals per accepted claim was (accepted + recorded refusals +
+  preparation events) / accepted, on the premise that every preparation
+  event stands for a first proposal refused as not ready. Since the first
+  node prepares ready tasks before any node proposes them, most
+  preparation events answer no proposal at all, and a run that claimed
+  every task at its first proposal (six accepted, six frame-ready, no
+  refusal) reported 2.0 instead of 1.0.
+
+  The ledger cannot give the exact count either: a refusal as not ready
+  is never recorded. Every proposal of every mode reaches the first node,
+  from a peer, a pickup or the first node's own local claim, and its
+  broker logs each decision once at debug as claim accepted or claim
+  refused. Those lines now name the proposal, so a proposal sent again
+  after a lost reply counts once, and the harness runs the orchestrator
+  at --log-level debug and counts distinct decided proposals over the
+  ledger's accepted claims. The node's own claim proposed lines are not
+  exact: parked retries and local claims do not log them. Preparation
+  events stay a figure of their own, and evidence recorded without the
+  decision lines now shows no figure instead of a wrong one. The count is
+  of what happened, so it holds whatever rule decides refusals.
+
+  The figure keeps its field name, so the site's table is unchanged. With
+  a resent proposal counted twice, or a count shaped like the old one,
+  the new unit test fails.
+
+- let a task end unclaimed once its only node was refused for good ([6974573](https://github.com/yohimik/dispat/commit/69745734d02f41f0a33a8272445c8d457dc789d5)) (by yohimik, Claude Opus 5.5)
+  A pinned-identity refusal (bindings-mismatch, E227) is final for that
+  node in that run: its inputs are immutable, and the node quarantines the
+  run and proposes nothing more (28.3). The first node's no-claim expiry
+  still counted that node as admitted and compatible, so a task no other
+  node could claim never reached its signed no-claim failure and the run
+  waited with no end.
+
+  The first node now remembers, per run, the nodes it refused for that
+  reason, from the refusal it persists and from the ledger when a
+  restarted first node replays it, and neither the expiry nor the
+  admitted-node check counts them as eligible. No other refusal is final:
+  a node refused for any other reason keeps the task waiting as before.
+
+  Reproduced in a unit test (one worker peer, its pinned claim refused,
+  the admission deadline past): before the change the peer still counted
+  as admitted and the expiry refused with "compatible node remains
+  admitted"; with the change the no-claim event is signed. With the
+  replay of the refusal removed, the restarted first node counts the peer
+  again (2 of 2 runs fail). The existing integration hook for a diverged
+  peer reaches the plan quarantine, not this refusal, and that run already
+  ends (exit 1, 30 s), so no integration reproduction was possible here.
+
+- revalidate overlapping publications against what each command may write ([79f9000](https://github.com/yohimik/dispat/commit/79f9000accc208e2bb5624ba08c6d489da68d383)) (by yohimik, Claude Opus 5.5)
+  With execution.overlapPublications on, the check before a shared-entry
+  publication captured the whole worktree while sibling commands of the
+  repository ran. A sibling in the same version group writing into its own
+  folder made that check withhold the publication with E227, and files a
+  sibling created and removed there could fail the capture itself. A new
+  integration test reproduces the first case deterministically: on the
+  integration head docs is withheld for packages/ui/published-by-ui.txt.
+
+  The check now reads the folder of every command already running as the
+  capture that package's own check accepted right before its command, so
+  changes made there before the command started are still found and what
+  the command writes is neither compared nor read. No command starts while
+  another check reads, so the list of running commands stays true. The
+  folders come from one definition shared with the revalidation after the
+  command, which leaves the same folders out.
+
+  The revalidation after a command could also run after a sibling's record
+  or postPublish hook (the lane let a waiting record in first, 1 of 500 in
+  the verifier's lane test), and then reported that hook's write as E234
+  against a command that had already ended. The lane is now handed over in
+  a fixed order instead of raced for: a revalidation first, so it reads the
+  checkout as the overlapping commands left it, then records, then
+  preparations. A revalidating task lets any other waiting revalidation
+  read before it records. The handover also makes the record-before-
+  preparation test deterministic: with that priority removed it now fails
+  20 of 20 runs (it survived 1 of 4 before).
+
+  Mutations, each reverted: executor names no running command (integration
+  test fails, E227 on docs); record priority removed (20/20 fail); a
+  revalidation queued as a record (10/10); no yield to a waiting
+  revalidation (10/10); a command starting during another check (10/10).
+  With the setting off nothing changes: no lane, the golden graph and the
+  serial tests pass.
+
+- admit a claim at a later head when nothing it depends on changed ([58e9435](https://github.com/yohimik/dispat/commit/58e943528a2a1979014822615f60b093e437c390)) (by yohimik, Claude Opus 5.5)
+  In a run signed with bootstrap protocol 5, the first node no longer refuses
+  every proposal whose expected ledger epoch is not the current head. A claim
+  of task t by node n bound to position e is refused as stale only when e is
+  not a position of this run that the process read or wrote since it last
+  started (the admission floor), or when an event naming t, a membership event
+  naming n, or a run-level event followed e (SPEC 28.3). Per-task, per-node
+  and run marks are kept as events are appended or replayed, so the decision
+  is O(1) and walks no ledger; they are sized by the graph's tasks and
+  admitted nodes and released with the run's persistence.
+
+  Otherwise every current-state check runs as before under the broker lock,
+  capacity and budget are charged from the current counters one admission at
+  a time, and the ledger compare-and-swap lands on the current head after the
+  binding is judged again under the persistence lock. A refusal of such a
+  proposal is written to the ledger, because no later movement fences it; a
+  receipt lookup answers a stale refusal only when the rule does. Every
+  reader (the first node's replay, a node's retained feed, a later
+  reconciliation) accepts a claim bound to an earlier position exactly when
+  no dependency event lies between, and only under protocol 5; a node that
+  restarts with an unsettled proposal releases its lease only on such an
+  event. Runs of protocols 3 and 4 keep the earlier rule unchanged. No signed
+  claim, reply or refusal bytes change.
+
+  BenchmarkClaimBindingProposals (two peers, one feed position, refresh on
+  refusal, 5x): protocol 3 1.5 proposals and 29.5 Git processes per accepted
+  claim, protocol 5 1.0 and 27.5.
+
+- sign bootstrap protocol 5 so older readers refuse dependency-scoped runs ([d8722cf](https://github.com/yohimik/dispat/commit/d8722cf5c70b9e5aca4771fa9c2da8547dc52628)) (by yohimik, Claude Opus 5.5)
+  A first node that admits a claim bound to an earlier ledger position
+  (SPEC 28.3) writes a claim event whose parent is not the position the
+  node-signed proposal names. Every earlier release verifies, whenever it
+  replays a ledger, that the two are equal: the first node's own sync, a
+  choreographer's retained feed when it retires a run, and a later dispat
+  that reconciles a run from its checkout. Such a reader would fail late,
+  after the run, with "accepted claim differs from signed node, lease or
+  complete graph identity".
+
+  Every new run therefore signs bootstrap protocol 5, in all three modes.
+  In interpretation it carries protocol 4's pinned input identity as well.
+  A release that does not implement protocol 5 reads the bootstrap as
+  unreadable before any effect: a choreographer or late joiner never
+  answers the preflight, and the orchestrator's E225 refusal now names the
+  protocol in every mode ("does not implement coordination protocol 5"); a
+  later reconciliation refuses the retained bootstrap. Runs signed with 3
+  or 4 keep their own rules. This commit adds only the signal; the
+  admission rule that reads it follows separately.
+
+- forget a repository's maintenance pace once its interval has passed ([1c3001f](https://github.com/yohimik/dispat/commit/1c3001f4140f5fd87c7ff337b53a42c71b2a2a4c)) (by yohimik, Claude Opus 5.5)
+  The pacer kept one entry per repository folder for the life of the
+  process. A node that fetches into one checkout per task, as an
+  interpretation node does, would have kept an entry per checkout for as
+  long as it ran. An entry whose interval has passed decides nothing, so
+  each run that is due now drops them, and the map holds only the
+  repositories fetched within the last interval.
+
+- answer the first node's feed reads from the events it read back ([e2986ef](https://github.com/yohimik/dispat/commit/e2986ef23832dabe6b961d0056b850d7129dd987)) (by yohimik, Claude Opus 5.5)
+  The first node listed the remote ledger before every feed read: every
+  /events page it served, every observer's wait for its task's next event,
+  every interval read and every receipt lookup. In a 128-package sweep, 34
+  of its 43 ledger listings per task were such reads. ls-remote --heads
+  lists every branch of the remote (one per task, plus the outputs and
+  pending refs of finished tasks), so each listing grew with the run: 1.0
+  ms against one ref, 4.2 ms against 1,087.
+
+  The first node is the ledger's only writer. It appends an event to its
+  index only after it has read its own push back from the remote. Between
+  its pushes, the replayed index therefore is the remote ledger. Its own
+  persistence (IsLedgerWriter, set only where the app builds the first
+  node's live persistence) now answers these reads from the index once it
+  has replayed the remote. A write still reads the remote tip before its
+  compare-and-swap and reads its push back. A push with an unknown outcome,
+  a persistence that has not replayed yet, recovery readers and every node
+  still list the ledger. The signed events and their order are unchanged
+  (SPEC 28.4: the first node writes the one signed event chain; a peer
+  verifies what it reads).
+
+  BenchmarkFirstNodeFeedRead (testreport bench, 50x, count 3; the "before"
+  column builds the same persistence without the option, which does not
+  exist at 62889012): 2.000 -> 0 git invocations per read, 1.8-2.1 ms ->
+  0.4-0.6 us per read. 512-package sweep (two one-slot nodes, root budget
+  3): ls-remote per completed task 66 -> 36; 2.44 tasks/s after the first
+  16, against 1.94 at 17195db1.
+
+- run a repository's automatic maintenance at most once a minute ([bf7d162](https://github.com/yohimik/dispat/commit/bf7d162f0f32eb86dffa381f2b823ec49f9b176f)) (by yohimik, Claude Opus 5.5)
+  Every fetch keeps Git's automatic maintenance attached to it, so that a
+  long-lived node never leaves an orphaned maintenance process behind. An
+  attached gc never writes the gc.log that stops a detached one from
+  retrying. The first node's checkout writes objects that it pushes but
+  never references itself, so they stay loose until they are two weeks
+  old. Once there are more than gc.auto of them, every fetch ran gc, which
+  repacked and pruned without lowering the count. In a 512-package sweep,
+  the first node ran 127 prunes in 30 s, and a task-ref fetch grew from
+  6 ms to 155 ms over the run.
+
+  A repository's fetches in one process now run automatic maintenance on
+  the first fetch and then at most once per 60 seconds. The other fetches
+  turn it off for that invocation with -c options. Repository
+  configuration is not changed, and maintenance stays attached.
+
+  BenchmarkFetchAutomaticMaintenance (testreport bench, 20x, count 3, a
+  repository with 3000 unreachable loose objects and gc.auto 100):
+  integration 62889012: 1.000 gc runs per fetch, 23.9-28.6 ms per fetch;
+  this commit: 0.050 (one per benchmark run), 3.8-4.4 ms per fetch.
+  512-package sweep, 150 s window: mean task-ref fetch on the first node
+  28 -> 12 ms.
+
+- read a task's large documents under the run's signed manifest bound ([97b2a1c](https://github.com/yohimik/dispat/commit/97b2a1c687f659a1b450124b851afefd7c0b12c4)) (by yohimik, Claude Opus 5.5)
+  A distributed sweep of 512 packages built nothing: every proposal was
+  answered HTTP 503 "claim reply is unsettled". Each task's prepared carrier
+  and assignment carry the task environment, which names every workspace
+  package (four DISPAT_WORKSPACE_* entries each), so at 512 packages one
+  carrier is 80,400 bytes. The first node writes it under the run's signed
+  transfer.maxManifestBytes (8 MiB by default, documented as the bound of
+  every coordination document) but read it back for the preparation event,
+  claim admission, cancellation, queue decisions, receipt lookups, input
+  invalidation and ledger replay under the fixed 64 KiB reply ceiling, and
+  refused its own document as oversize.
+
+  These reads now use the larger of the reply ceiling and the
+  maxManifestBytes signed into the task's compiled template, the value the
+  writer used. Nothing accepted before is refused now. Carrier bytes, the
+  graph and every signed identity are unchanged.
+
+  Measured (zero-length tasks, two one-slot nodes, root budget 3, 150 s
+  window, compilation): 512 packages 0 -> 265 tasks completed.
+
+- let a waiting record take the owner lane before a preparation ([f1ab00e](https://github.com/yohimik/dispat/commit/f1ab00e3c80e55f5886894b331b757a9221fd1a2)) (by yohimik, Claude Opus 5.5)
+  With overlapPublications, a package whose command ended waits for the
+  lane exclusively to write its record while a sibling's command still
+  runs. A package that prepares its publication (a beforePublish hook or
+  output installation) waits for the lane exclusively too, and the lane
+  woke both and let whichever came first enter. When the preparation won,
+  it downgraded and started its command, so the record waited for a
+  command that started after it asked: the documentation's promise that a
+  record waiting to be written stops new commands from starting did not
+  hold, and the detached wait after a command was extended by later
+  commands.
+
+  A waiting record now goes first: a preparation enters only while no
+  record waits. The record task, the pending-record path and every write
+  after a command take the lane as records. No wait cycle is added: a
+  record waits only for commands already running and a holder already
+  inside.
+
+  TestOwnerLaneLetsAWaitingRecordGoBeforeTheNextPreparation failed before
+  the change (the preparation won in the first of its 40 rounds) and fails
+  again with the priority condition removed. The lane and executor unit
+  tests pass with -race; the overlap integration tests pass.
+
+- keep the parents of exact commits a coordinating store has read ([8a1faac](https://github.com/yohimik/dispat/commit/8a1faac3a9b6b81a785d2428ba7f434eb16c99e5)) (by yohimik, Claude Opus 5.5)
+  Every ancestry check, first-parent replay and fetched-commit check started
+  its own `git cat-file --batch` process, and a run walks the same ledger and
+  task-ref commits again and again: 763 such starts per 16-task run on the
+  first node. A commit's parents are part of its content and its ID is a
+  digest of that content, so the parents read once for an exact commit ID
+  stay its parents. A mailbox's store now keeps them (gitx
+  RememberImmutableObjects, turned on by NewGitMailbox), at most 32768
+  commits, emptied when full; a walk starts a batch reader only for the
+  first commit it does not hold, and closes it as before. Nothing keyed by a
+  ref name or revision expression is kept, so every ledger head read before
+  a compare-and-swap, every read-back after a push, every lock-ownership
+  check and every task tip read before a refusal stays a fresh read.
+  Protocol trees and documents already had their own bounded cache in the
+  mailbox, so tree listings are left to it.
+
+  BenchmarkJoinVerification (testreport bench, 10x, count 2), git processes
+  per join, previous commit -> this one: 16 tasks 83 -> 63, 64 tasks 276 ->
+  208. BenchmarkAcceptClaimRemoteReads (fresh store per claim) 29 -> 28: one
+  claim alone re-reads little; the gain is across a run.
+
+  Two one-slot nodes, wide 16 x 250 ms, 5 interleaved traced runs, previous
+  commit -> this one, median (range):
+    compilation: git processes per task first node 210 (209..211) -> 179
+    (179..180), per node 90.3 (90.3..90.4) -> 66.6 (66.5..66.7); hop 291
+    (284..298) -> 276 (274..283) ms; wall 5.11 (5.10..5.14) -> 4.97
+    (4.96..4.98) s.
+    interpretation (1 run each): node 138 -> 102, first node 187 -> 156.
+
+- free a busy node's slot when its task's terminal is signed ([c2cfb02](https://github.com/yohimik/dispat/commit/c2cfb0201c04f1c45cb6aae8b3c37595b44b735d)) (by yohimik, Claude Opus 5.5)
+  A node whose only slot waits for its own task's signed terminal read the
+  feed and then slept 250 ms, because a node without a free slot holds no
+  event request; it noticed its terminal 140 to 180 ms after the first node
+  signed it. The wait now holds the existing event request (at most 900 ms,
+  below every contact-loss, cancel-reply, admission and task deadline) from
+  the receipt cursor and reads the next page as soon as it is signed. It is
+  the same signed page, checked by the same code, and the slot is still
+  released only by the exact terminal, retry or settled event whose receipt
+  matches. The request runs in the waiting goroutine under its context, so
+  nothing outlives the wait. A first node that answers 404 is polled as
+  before, for the rest of the run; a probe after a stop always polls; empty
+  answers are paced at the old 250 ms interval, so a first node that answers
+  at once is asked no more often than it was polled.
+
+  With busy nodes freed in step, the first node's ahead preparation limit
+  counted free slots, so it signed a preparation event exactly when a slot
+  freed, the moment that slot's node proposed, refusing the proposal as
+  stale. The limit now counts the admitted nodes' slots (still bounded by
+  the run budget, plus one), so freeing a slot triggers no preparation. The
+  two-node check of the prepared-ahead test now asserts that every task is
+  prepared before its first proposal; proposals per claim with two nodes are
+  dominated by stale-epoch refusals (see below).
+
+  BenchmarkNodeSlotFinality (testreport bench, 10x, count 3; same file on
+  integration@9f70ada0, where "held" polls): notice after the signed
+  terminal 216-217 -> 12-15 ms, feed reads per task 2 -> 1.
+  TestExecutionHandoffBusyNodeLearnsItsTerminalWithoutPolling: median gap
+  197 ms on the integration binary (fails), 6-8 ms with this change.
+
+  Two one-slot nodes, wide 16 x 250 ms, compilation, 5 interleaved traced
+  runs, previous commit -> this one: release lag 140 (139..175) -> 11
+  (9..13) ms, hop 355 (345..390) -> 321 (281..350) ms, wall 5.71 (5.51..5.79)
+  -> 5.54 (5.01..5.87) s (overlap), proposals per claim 1.06 -> 2.38: the
+  nodes now finish in step and every claim, result or preparation event
+  between a node's feed read and its proposal fences it as stale; refusing
+  only when something the claim depends on changed needs SPEC 28.3 text.
+
+- prepare a ready task's inputs before a node first proposes it ([36fe195](https://github.com/yohimik/dispat/commit/36fe195fd128698534e4f71c4eea55fce717574b)) (by yohimik, Claude Opus 5.5)
+  In compilation and hybrid the first node captured a task's inputs and
+  signed its preparation event only when a node first proposed the task, and
+  refused that proposal as not ready, so every task cost two proposals, one
+  capture on the claim path and one more ledger write between them.
+
+  The first node now prepares ready tasks while its picker runs
+  (RunReadyPreparation, started and joined with the picker): after each
+  durable event it takes the first ready, unclaimed, unprepared task, captures
+  its inputs under the native input lane and outside the broker mutex as a
+  claim does, then signs the same preparation event through the same
+  PersistFrameReady, which re-verifies the first node's lock. It prepares at
+  most as many tasks as the admitted nodes' free slots and the run budget let
+  be claimed now, plus one. It prepares nothing before execution starts, while
+  stopping, for a claimed, blocked, skipped or first-only task, for a task
+  with an open predecessor, or while a first-node-only native writer that the
+  task does not precede can still change the checkout. The input digest check
+  against the resolved inputs is the one AcceptClaim uses, moved into a shared
+  helper. A failed ahead preparation leaves the task to its first proposal,
+  exactly as before. A node now proposes a prepared task first, at its share
+  among the prepared ones.
+
+  SPEC 28.3 fills a template's prepared-input holes "from signed terminal and
+  first-node preparation events when ready", and "a peer reads an immutable
+  prepared snapshot identified by the signed preparation event". Neither ties
+  the event to a proposal: the event, its carrier and the claim checks are
+  unchanged, only earlier, so no specification change is needed.
+  Interpretation's pinned-input tasks need no prepared input and are never
+  prepared.
+
+  BenchmarkPreparedClaimProposals (testreport bench, 10x, count 3):
+  proposals per accepted claim 2.000 -> 1.000.
+  Two one-slot nodes, compilation, 5 interleaved traced runs, median (range),
+  previous commit -> this one:
+    wide 16 x 250 ms: proposals per claim 2.5 (2.12..2.62) -> 1.31 (1..2),
+    proposal segment 87 (69..118) -> 35 (29..87) ms, hop 416 (400..491) ->
+    360 (352..479) ms, first start 0.81 (0.78..0.88) -> 0.74 (0.72..0.78) s.
+    chain 12 x 100 ms: 3.67 (3.42..3.92) -> 3.33 (3..3.67): a chain's
+    successor becomes ready with its predecessor's terminal, and the nodes
+    propose it before its preparation event lands.
+
+- start each node's ready selection at its own share of the queue ([3f45f29](https://github.com/yohimik/dispat/commit/3f45f298ebd40b8832992cfc6afa4220009aa597)) (by yohimik, Claude Opus 5.5)
+  Every node of a run builds the same ready queue from the same signed graph
+  and feed, so nodes that select at the same moment all propose the head of
+  it and all but one lose the race at the first node. A node now starts each
+  selection at its own share of the queue: its index in the signed initial
+  membership over the membership's size, or a share from a hash of its name
+  for a late joiner. The first member keeps the head. A task put back to be
+  proposed next after a stale or not-ready refusal keeps the head, so the
+  node never walks to another task. Selection looks at most 64 entries past
+  its share for a task that is still ready, then falls back to the head.
+
+  Only this node's private order among equally ready tasks changes. SPEC
+  28.3: "A peer's private ready-task selection is neither a task-ref
+  transition nor a capacity lease", and a choreographer "picks an eligible
+  ready task" with no prescribed order. Claims stay exact signed proposals
+  the first node validates; readiness stays indexed and incremental.
+
+  BenchmarkFrontierSpreadCollisions (testreport bench, linux/arm64, 20x,
+  count 3), same-task proposals per selection round over 64 ready tasks:
+  2 nodes 1.000 -> 0, 4 nodes 3.000 -> 0.
+
+  Two one-slot nodes, wide 16 x 250 ms, compilation, 5 interleaved traced
+  runs: refusals of a task another node then claimed 7-9 -> 0-2 per run.
+  Four one-slot nodes, 4 runs each: 35-43 -> 9-19 per run. Proposals per
+  accepted claim do not fall (2.5 -> 2.31 with two nodes, 4.38 -> 4.31 with
+  four, ranges overlap): the remaining refusals are the first proposal of
+  each task, refused while the first node signs its prepared inputs, and
+  refusals of a node's own task as stale because any ledger write between
+  its feed read and the first node's check moves the epoch it bound.
+
+- fetch every task ref of a joining node in transport batches ([4e15c9d](https://github.com/yohimik/dispat/commit/4e15c9d511260a35b7a7f4968523c26eca9c66e4)) (by yohimik, Claude Opus 5.5)
+  A node joining a run verified each task ref with its own listing and its
+  own fetch, two round trips per task on top of the one listing of all task
+  refs it had already made. It now fetches the listed task refs in batches
+  of the transport limit (32 refs per fetch) and verifies each root from the
+  tip the listing returned. Every check stays: the root below each tip is
+  this task's exact signed reservation on legal first-parent ancestry from
+  the bootstrap, each tip must equal the ledger's, the ref count must match
+  and an additional ref fails. A ref only advances by descent, so a listed
+  tip is in the fetched history; one that is not fails the join.
+
+  The prototype of this change fetched all refs at once, which the
+  transport refuses above 32 refs: a graph of 33 or more tasks could not be
+  joined. TestGraphCarrierJoinFetchesEveryTaskRefInTransportBatches joins
+  graphs of 3 and 33 tasks and fails both with the per-ref reads and with an
+  unbatched fetch.
+
+  BenchmarkJoinVerification (testreport bench, linux/arm64, 4 CPUs,
+  -benchtime 10x -count 3; the same test file on integration@9f70ada0):
+
+    tasks  git-processes/join  round-trips/join  fetches/join  ms/join
+    16     114 -> 83           39 -> 8           19 -> 4       113-118 -> 70-74
+    64     402 -> 276          135 -> 9          67 -> 5       436-492 -> 146-160
+
+  Two one-slot nodes, 5 interleaved traced runs each, median (range), join
+  from the run assignment to "choreographer joined run":
+  wide 16 x 250 ms: join 191 (141..229) -> 99 (69..126) ms, first task start
+  0.94 (0.83..0.95) -> 0.81 (0.77..0.88) s; chain 12 x 100 ms: join 113
+  (112..218) -> 63 (61..66) ms, first start 0.81 (0.80..0.91) -> 0.75
+  (0.74..0.77) s.
+
+- keep a fetched ref another mailbox of the store still holds ([2dfca96](https://github.com/yohimik/dispat/commit/2dfca96d3ffa0421b9c557fb9e1a5788d6aa02fe)) (by yohimik, Claude Opus 5.5)
+  An interpretation first node holds two mailboxes on one repository: its
+  coordinator's and the run's own. Each remembered the transport refs it had
+  fetched and deleted all of them on close, and dropped them when a poll
+  found the branch gone. The run mailbox closes first, so it deleted refs the
+  coordinator's mailbox had fetched too and could still read, while that
+  mailbox's memo said the branch was already fetched.
+
+  The store's shared state now counts, per fetched ref, the mailboxes that
+  hold it; a mailbox gives its holds back on close, on a vanished branch and
+  when its store is rebuilt, and a ref is deleted only when no mailbox holds
+  it. Deletion stays under the store's one-writer semaphore, as fetching
+  does, so a hold and a deletion never interleave. The new test closes the
+  run mailbox first: it deleted the shared ref before, now only the ref it
+  alone fetched, and the coordinator's close deletes the shared one.
+
+- warn once about a selection failure or held capacity that persists ([aa36ea6](https://github.com/yohimik/dispat/commit/aa36ea661dccdc95565b4674576b9d1db7695dfc)) (by yohimik, Claude Opus 5.5)
+  A retryable selection failure that persists (a pinned object that stays
+  unreadable, a node-slot journal another process keeps locked) warned on
+  every poll, about four lines a second while the node awaits work. The
+  held node capacity warning repeated on every selection pass while the
+  lease stayed held, and a failure to read the node-slot journal for it was
+  dropped without a word.
+
+  Both warnings now go through one small rate limit: the first warning of a
+  task (or held lease) is logged, identical repeats are counted, a changed
+  cause is logged at once, and a cause that persists is logged again after
+  one minute (workerRepeatedWarningInterval), each line carrying
+  suppressedRepeats. The journal read failure is logged at debug. No W code
+  exists for held or unavailable node capacity (codes.go has W244 only, the
+  plan-errors table none for it), so none is added.
+
+  Twelve polls with a persisting pinned-read failure now log one warning per
+  task instead of one per poll; twelve passes with a held lease log one.
+
+- bound the event requests a first node holds and join their holders ([f3e06df](https://github.com/yohimik/dispat/commit/f3e06df4ee74b333217d97994bbcd50add6d37fa)) (by yohimik, Claude Opus 5.5)
+  A first node held every event request it was sent for up to 900 ms, with
+  no bound on how many; a persistence that cannot wake held requests still
+  held each one for the whole wait; and the node's goroutine holding a
+  request was cancelled, not awaited, when its run retired or the node
+  stopped serving.
+
+  The return listener now holds at most 2 requests per node and 64 in all
+  (returnEventWaitPerNodeLimit, returnEventWaitTotalLimit). A request over
+  either limit, or one to a persistence without a wake, is answered at once
+  with the ordinary page, never with an error that would read as lost
+  contact. A node whose request comes back with nothing new in less than
+  half the wait treats the first node as not holding: it stops asking in a
+  loop and polls at its shortest interval, asking again on its next poll.
+  Stopping a held request cancels it and waits for its goroutine, both when
+  its run retires and when the poll loop ends.
+
+  Each guard has a unit test that fails with it removed: a third request of
+  one node held for the full wait, a wake-less persistence held 900 ms, a
+  node that kept asking for 5 s, and the retired run's holder still alive.
+
+- cover the first node picker's wake on an appended event ([697d229](https://github.com/yohimik/dispat/commit/697d2292427843689135b0338ac19332c5f05531)) (by yohimik, Claude Opus 5.5)
+  Replacing the picker's event wake by a nil channel, which leaves only its
+  one-second fallback tick, failed no unit test and no integration test: the
+  first node's own hand-off grew from 155-165 ms to 830-870 ms, inside the
+  hand-off test's one-second bound.
+
+  The picker's wait is now a small value, compiledLocalWakes, built from the
+  broker and run with the selection pass; RunCompiledLocal is unchanged in
+  behaviour. The unit test runs it with an hour-long fallback, appends an
+  event to the persistence and requires the next pass within 200 ms (5 ms
+  measured), and no pass while nothing happens. With the wake wired to a
+  nil channel it fails. The hand-off integration test now also bounds the
+  first node's own claim at 600 ms; with the mutated binary it fails at
+  835 ms, and 12 of 12 loaded runs pass at 172-215 ms.
+
+- read only the run's feed when a held event request wakes a node ([456cf47](https://github.com/yohimik/dispat/commit/456cf479f9c15dbcff5964799906c337bf2b6d2b)) (by yohimik, Claude Opus 5.5)
+  Every wake of a held event request ran a full poll tick, so a node that
+  awaited work listed its mailbox (the worker and slot patterns, two
+  ls-remote) once or twice per signed event of the run, although everything
+  such an event can offer it arrives in the run's HTTPS feed. Against a
+  hosted remote each listing is a network round trip.
+
+  A held request's wake now reads and applies the run's signed feed and
+  selects from it, without listing. The listing keeps the timer's rhythm,
+  unchanged when idle and in the 3 s start-up window (a probe for a run is a
+  mailbox branch, so the window still lists per tick), and is done at once
+  when an event offers an assignment to this node, the one event that names
+  a mailbox branch of it. A node whose held request stops answering goes
+  back to the shortest interval.
+
+  BenchmarkNodeListingsPerHandoff (30 events 100 ms apart, 3 counts): wake
+  per event 2.000 ls-remote/op, feed-only wake 0. Integration cells (fix-b
+  before / after, mailbox-pattern listings per node, all ls-remote in
+  brackets): distributed six release 48 [131] / 38-40 [91-121], main 38-40
+  [119-121]; 16 tasks 54 [201-286] / 36-40 [201-358]; 64 tasks 196-202
+  [500-767] / 142-160 [451-750]; idle 30 s 40 / 40. First pickup 16 tasks
+  0.824-0.832 / 0.818-0.831 s, 64 tasks 1.23-1.25 / 1.26-1.27 s; hand-off
+  155-216 / 158-195 ms. The remaining node ls-remote are task, ledger,
+  pending and output reads around a task and its run's end, not listings.
+
+- prove a distributed sweep settles peer claims outside its budget ([81059dc](https://github.com/yohimik/dispat/commit/81059dc2ea2208e5528d5329060c8574974a4c3b)) (by yohimik, Claude Opus 5.5)
+  TestExecutionRunSweepBeyondTheRootBudgetDrains no longer failed with the
+  budgeted observer window put back (SignedObservers false in run.go): the
+  stall it guarded needed peers to drift out of the window through the tail
+  requeue of refused claims, and the frontier now proposes those tasks first.
+
+  The new integration test makes the disjoint window deterministic. The
+  orchestrator runs a gated a1 and an a2 that weighs the whole root budget
+  of 3; two choreographers may claim only z1..z3, which sort after them. The
+  peers finish z1 and z2 while a1 runs and claim z3 once it ends, so finished
+  peer tasks hold the whole budget before a2 can be claimed. With the window
+  of main the observed set is {a1} then {a2} and nothing ever settles the
+  peer claims: both modes were killed at the 45 s bound (2/2). With every
+  package observed both modes pass in 1.7 to 2.3 s (5/5 each).
+
+  The decision is now one function, newSweepPolicy, which also gates the
+  first node's picker, with a unit test that a sweep over a signed graph
+  observes every package and a local or legacy sweep keeps the window.
+
+- serve from a state folder whose filesystem has no flock ([a8f80b0](https://github.com/yohimik/dispat/commit/a8f80b08fdb0bfe973e8364ec7e3258bb80d18d3)) (by yohimik, Claude Opus 5.5)
+  Since the node state lock was added, any flock failure other than "held"
+  refused the node at start. NFS without a lock daemon answers ENOLCK, and
+  some FUSE and overlay mounts answer EOPNOTSUPP, ENOTSUP or EINVAL; on main
+  the pid file alone owned such folders and the node served.
+
+  Treat those four answers as "no operating-system lock here": no lock file
+  is held, the pid-file claim settles for one second as on a takeover, and
+  the worker logs one warning naming the folder and the reason. Any other
+  flock failure still refuses the node.
+
+  The claim's lock and settle wait are now fields of a small claimer type
+  instead of the package variable nodeStateSettle that tests swapped without
+  synchronisation; tests build their own claimer. The new unit test injects
+  each unsupported errno and an EIO and fails when the four are not
+  recognised.
+
+- keep the node state lock out of task commands in the TinyGo build ([15b84c7](https://github.com/yohimik/dispat/commit/15b84c7525ef6e41ec845a50a6685f041a5c0698)) (by yohimik, Claude Opus 5.5)
+  The node state lock beside worker.lock was opened with a plain os.OpenFile
+  and its comment said the file was close-on-exec. That holds for the gc
+  build only: TinyGo does not add O_CLOEXEC to an ordinary open, which is why
+  fsx.OpenLockFile exists. In the shipped dispat-tiny-linux binary every task
+  command a choreographer starts would inherit the locked descriptor, and a
+  node restarted after a crash would be refused with E225 for as long as one
+  of those commands, or anything it left running, was alive.
+
+  Open the lock through fsx.OpenLockFile, which sets close-on-exec in the
+  open itself, and say so in the comment. The new helper-process test owns a
+  folder, starts a long-lived command that knows nothing about the lock,
+  kills the owner and opens the folder again while the command still runs.
+  Clearing FD_CLOEXEC after the open (what TinyGo's os.OpenFile leaves) makes
+  it fail with "served by process N already"; under gc the old code passes
+  it, so the TinyGo unit-test probe is where it guards the old open.
+
+- measure receipt cleanup pushes and state the timeout bound's refusal ([b229af1](https://github.com/yohimik/dispat/commit/b229af1ae7f12bcd416e591bc717309cf0aa4f28)) (by yohimik, Claude Opus 5.5)
+  The receipt cleanup change claimed fewer pushes with an integration count
+  only. BenchmarkReceiptCleanupPushes now reports pushes/op as the remote
+  sees them (a post-receive hook in a local bare remote counts each push)
+  for one release of 40 receipts, through `testreport bench`, linux/arm64,
+  4 CPUs, -benchtime 10x -count 3, both rows at 358203b3:
+
+    path                                    pushes/op   ns/op
+    RemoveReceipts (one listing, one push)      1.000   7.5-7.8 ms
+    DeleteReceipt per receipt (before)         40.00    79-92 ms
+
+  The per-receipt row is the loop main@5cd90742 ran and the fallback now.
+
+  The configuration page now gives the refusal text of a timeout above one
+  year and says that earlier releases accepted such values, so a
+  configuration that set one stops loading until it is lowered.
+
+  A committed mode-cell verdict carried this machine's scratch path in a
+  failure reason; it now names a neutral /tmp path.
+
+- document that one release compiles, joins and retires a run ([23bc94e](https://github.com/yohimik/dispat/commit/23bc94ed79c7ee58d6316c65b44769cec19a9691)) (by yohimik, Claude Opus 5.5)
+  Speculative version frames change the signed graph digest of every plan
+  with a speculative pair. A choreographer on the previous release refuses
+  such a run ("peer task graph differs from the signed run"), and a newer
+  binary refuses to retire a sealed run the previous one left ("retained
+  release cannot be independently replanned"), because retirement recomputes
+  the plan and the graph and compares digests. The same boundary holds for
+  the signed overlapPublications input and for a new bootstrap protocol.
+
+  The distributed-execution page gains "One release per run": every node on
+  the same release, upgrade between runs, and retire a sealed run with the
+  release that started it (before upgrading, or after reinstalling it with
+  self-update --release). The recovery page and the agent guide's distributed
+  section point to it.
+
+  A unit test shows the digest moves only for a plan with a speculative pair:
+  the previous release's waiting graph, reproduced by nesting a package in
+  the consumer's folder, digests differently, and an own-cause consumer's
+  graph does not. The refusal at the reconcile boundary is the existing
+  recomputePeerReleasePlan test; no retained sealed run was staged.
+
+- keep a consumer in a shared folder waiting for its provider's record ([7cc9289](https://github.com/yohimik/dispat/commit/7cc9289c945181945cf0911dc7e9d0f791f04d1c)) (by yohimik, Claude Opus 5.5)
+  A consumer whose version frame read a provider's planned version is
+  restored, when the provider fails, only where the run owns its folder. The
+  repository root and a folder holding another package's folder are never
+  restored, and a published package's release commit stages its whole folder.
+  So in release-commit mode a blocked consumer nested in a published package
+  had its manifest edit, naming a provider version that never shipped,
+  committed and pushed; at the repository root the edit stayed in the working
+  tree and the retry refused it. Before speculative frames this consumer's
+  version frame waited for the record and wrote nothing.
+
+  The frame now speculates only when the consumer's folder is not its
+  repository's root and neither holds nor lies in another package's folder.
+  The rule reads package folders alone, so every node derives the same graph.
+  Restoring exactly the files a frame wrote was not taken: version, syncLock
+  and build stages of other packages write the same shared folders at the
+  same time, so no record of one frame's writes is exact there.
+
+  An interrupted run cancels a speculative consumer without restoring it, as
+  it does every cancelled package. After this change such a consumer's folder
+  is one no release commit stages, which the new interruption test shows; the
+  retry's refusal of the folder stays documented in recovery.md.
+
+  SPEC 19.2a gains the bound that a speculative stage's writes never reach
+  another package's record. The new integration test fails on the previous
+  binary (pushed manifest carried "^0.1.0"; the root retry was refused).
+
+- propose a pinned sweep task's derived frame again after a stale refusal ([1538e14](https://github.com/yohimik/dispat/commit/1538e1406d7be7c00b89494ef69761f2b27682d0)) (by yohimik, Claude Opus 5.5)
+  The S0 trace lines put interpretation's per-claim node cost in the ready
+  frame's signed feed state read (42 to 58 ms each at 64 tasks: 1 fetch,
+  5 ls-remote, 16.5 ls-tree, 31 object readers), and showed 57 to 78 frames
+  per node for about 32 claims: every stale-epoch refusal made the node
+  derive the same task's frame again.
+
+  A pinned task of a sweep has a frame fully determined by its task,
+  attempt, the digest of its signed predecessor finality and the exact
+  predecessor result identities (a sweep task becomes ready only after its
+  predecessors' package settlement, and its derivation reads nothing else).
+  The node now keeps such frames for the run and proposes the kept frame
+  after a stale refusal. Nothing is skipped: the frame is checked against the
+  selected task before every proposal, the first node still compares its
+  own derivation with the proposal's digest, and a release (whose frames can
+  read provider outcomes) derives each time as before.
+
+  BenchmarkPinnedProposalAfterStaleRefusal (testreport bench, 50x, count 3,
+  same commit, reuse off = previous behaviour): 1.000 -> 0.020 derivations
+  per proposal. End to end (64 tasks, 2 one-slot nodes, trace level, one run
+  each): ready frames per node 71/71 -> 36/33 with 30/28 reused, feed state
+  time per node 3.3 -> 2.4 s. Git processes per task on the nodes and wall
+  time did not change beyond the noise of this VM (322 against 325 per task
+  at 64 tasks; walls overlap), because the events a node reads are read once
+  either way; the reads saved are one ledger listing and fetch per reuse.
+
+- fetch the ledger tip a node reads when it opens a run's feed ([b080fd3](https://github.com/yohimik/dispat/commit/b080fd330636d43eaf4c5f00742b7f05b3016b9d)) (by yohimik, Claude Opus 5.5)
+  ReadRetainedChoreographyIdentity verified the graph's task refs, which
+  fetches the ledger as it was then, and afterwards listed the ledger tip
+  again and walked its first-parent history without fetching it. In a busy
+  run the first node appends events while a node verifies a wide graph
+  (64 task refs take about half a second here), so the listed tip was often
+  newer than the fetched history: the node failed to open the run with "the
+  object store does not hold the object", re-planned on the next poll and
+  failed again, and never claimed anything. Seen as one idle node in 1 of 3
+  interpretation runs of 64 tasks on the integration base and 5 of 6 after
+  claims got faster; reproduced from the node's GIT_TRACE2 log (ls-remote of
+  the ledger, then cat-file of the new tip, no fetch in between).
+
+  The tip that is read is now fetched before its history is walked.
+  TestRetainedFeedOpensWhileTheLedgerAdvances appends a ledger event just
+  before that listing and fails without the fetch with the same error.
+
+- plan a run once on a node whose plan differs from the signed graph ([54f9fae](https://github.com/yohimik/dispat/commit/54f9faee29bf8d87e0454c58df3973b219fa2581)) (by yohimik, Claude Opus 5.5)
+  A node opening an interpretation run whose own plan of the pinned
+  envelope did not reproduce the signed graph (plan digest, semantic graph
+  digest, task policy, coverage, retry policy) returned the error; the tick
+  logged it, and the next poll read the same notice, materialized the
+  pinned inputs and planned them again, every poll until the run ended.
+  The inputs are immutable, so the answer can never change.
+
+  Such a mismatch is now handled like the selection-time mismatch: the
+  planning errors are typed (execution.NewInterpretedMismatch), the node
+  logs one error (code E225, run, signed graph digest, signed and derived
+  semantic digests; the plan and graph errors name both digests), remembers
+  the run and skips its notice on later polls, and forgets it once the
+  notice is gone. The node never joins or claims in that run and holds
+  nothing in it, so nothing of it has to retire here. Transient opening
+  failures are still returned and retried.
+
+  Measured with a peer whose planner reset is answered without running
+  (integration test): before, the peer logged "peer sweep plan differs from
+  the signed run" three times within one second, one materialization per
+  poll; after, one error and one materialization per run.
+
+- derive interpretation input identity from the pinned snapshots ([829488e](https://github.com/yohimik/dispat/commit/829488ea08cd200c55f99d00f7b359360c8db250)) (by yohimik, Claude Opus 5.5)
+  In interpretation every task's first proposal made the first node capture
+  its checkout, write a prepared carrier, sign a FrameReady event and refuse
+  the claim as not ready; the node then proposed again. When the graph has
+  no native writer, nodes now derive each task's source identity from the
+  signed bootstrap's pinned snapshots of its input closure, and the first
+  node signs no preparation event: one proposal per task, which carries the
+  digest of the complete bindings the node derived (frameBindingsDigest).
+  The first node derives its own from the same signed inputs and refuses a
+  differing digest with an exact signed refusal (bindings-mismatch) before
+  any claim is persisted, reporting E227 once; the refused node reports E227
+  and stops selecting in that run (the inputs are immutable).
+
+  Safety premise, verified in this tree before the change:
+  - The pinned snapshot is the capture the planner read:
+    capturePinnedRunSources (app/execution_pinned_sources.go) captures with
+    the declared output roots held at their pre-run baseline, and run.go /
+    release.go refuse the run unless it equals the pre-planning capture.
+  - Coordinator.Start seeds its snapshots from PinnedSources (build.go), and
+    snapshots.capture reuses the pinned commit whenever the working tree is
+    unchanged (snapshot.go reuse), with every declared output root excluded
+    (baseline.roots). So a later prepared capture differs from the pinned
+    snapshot only if something wrote the first node's checkout outside the
+    declared roots, or a preparing stage refreshed a package's own roots
+    (refreshPackageRoots, which only first-only preparation writes).
+  - In a choreographed run nothing in dispat writes that checkout except
+    first-only and local-authority tasks (the "native writers"): the first
+    node's own picker runs assignments in private task folders like a peer
+    (worker_compiled_local.go), and a sweep's outputs are only merged when
+    the sweep ends (sweep.go admitSweepOutputs). Release build outputs land
+    under declared roots, which captures exclude.
+  - Dependent outputs (SPEC 28.5) and sweeps with runOutputs: a consumer's
+    predecessor results are not in the snapshot. They are bound separately,
+    as PredecessorResultOIDs, Inputs (verified output manifests and result
+    OIDs) and Exports (verified carried exports), by the same resolvers on
+    both sides, and the full-bindings digest covers every one of them.
+  - Rule: interpretation, bootstrap protocol 4, and no non-virtual
+    ExecutorOwned task in the fixed graph. Every release with a version,
+    sign, lock-sync, beforeAll, observing or publish task keeps today's
+    prepared path. A user edit outside the roots during a run is no longer
+    carried to a pinned task; it builds the bytes the plan read.
+  - TestPinnedBindingsEqualPreparedBindingsWhenCheckoutUnchanged shows the
+    equality on a checkout with an uncommitted edit and an installed output.
+
+  Protocol gate: interpretation runs sign bootstrap protocol 4; compilation
+  and hybrid keep 3 (golden carrier and digest unchanged), and message
+  headers stay 3 everywhere. Protocol 4 is accepted only with
+  interpretation. An older choreographer reads the bootstrap as unreadable
+  and never answers; the first node's E225 preflight refusal names the node
+  and protocol 4 (checked by hand against main@5cd90742 as the node). A run
+  is read with the protocol its retained bootstrap signs (DistributionPolicy
+  from the bootstrap at peers, reconciliation and the local picker), so an
+  older run keeps prepared inputs; an older orchestrator with this node runs
+  interpretation on the prepared path (checked by hand).
+
+  Measured (16 zero-length tasks, 2 one-slot nodes, one run each, same VM):
+  FrameReady events 16 -> 0, proposals per accepted claim 3.4 -> 1.75.
+
+- trace each step of a node's ready frame and of claim binding ([6f5270e](https://github.com/yohimik/dispat/commit/6f5270efc1acab8f7c7ffabfe4e437e1af181233)) (by yohimik, Claude Opus 5.5)
+  Interpretation costs more per claim than compilation, and nothing in a run
+  log said where. Each step of a node's ready-frame preparation (signed feed
+  state read, stage request, prepared carrier read, snapshot-parent checks,
+  binding import, template bind, and the whole frame) and of the first
+  node's claim binding resolution (feed state read, carrier read, input
+  capture, carrier write, and the whole resolution) is now one trace line
+  with run, task, step and took, as CONTRIBUTING's trace level asks.
+
+  Split measured with this build at trace level (2 one-slot nodes,
+  zero-length tasks, budget = task count):
+  - 64 tasks, interpretation, per node: 57 to 78 ready frames, 43 to 58 ms
+    each; the signed feed state read is 98 % of it (42 to 58 ms), the
+    carrier read 0.5 ms, the snapshot parents 0.4 ms, the binding import
+    under 0.01 ms. One feed state read costs 1 fetch, 5 ls-remote, 16.5
+    ls-tree and 31 object readers on average.
+  - First node, per proposal: binding resolution 7.8 ms (feed state 4.6 ms,
+    capture 2.8 ms, carrier write 2.8 ms on the first proposal of a task).
+
+- let one store's mailboxes fetch into it one at a time ([693d35a](https://github.com/yohimik/dispat/commit/693d35ad35d1edafd4fe6772b8b3dbd6863135aa)) (by yohimik, Claude Opus 5.5)
+  An interpretation first node holds two mailboxes on the repository it
+  releases: the coordinator's and the one its own interpretation run opens.
+  Each had its own transport-ref semaphore, so both could fetch the same
+  moving task branch at once. Git then refused the second ref update
+  ("cannot lock ref ... is at X but expected Y"), the first-only task's
+  finality could not be persisted and the release stalled.
+
+  The semaphore now belongs to the store (one per absolute directory in the
+  process), so every mailbox of one repository orders its fetches and
+  deletions of refs/dispat-transport/. Mailboxes of different stores, such
+  as a choreographer's private cache, are not affected.
+
+  Found by the new vector 8 test in interpretation (assets once on one
+  choreographer, ui and docs on two others from its bytes, app from both):
+  2 of 9 runs failed before, 25 of 25 pass after. The same helper now
+  drives the compiled test, and hybrid passes 6 of 6.
+
+- let a consumer version and build while its provider publishes ([0828031](https://github.com/yohimik/dispat/commit/0828031d311f249ab818322e67c4b679fb6ce749)) (by yohimik, Claude Opus 5.5)
+  Since the configured-stage engine, a version frame that picks up a changed
+  provider's version waited for that provider's record. Every autoVersion or
+  version-script consumer therefore ran with the `publish` relation in
+  duration, although `isBuildWaitingPublish: false` and `{build: build}` are
+  documented, in 1.10 and today, as "version and build after the provider's
+  build". The frame now reads the provider's planned version before its
+  record exactly where SPEC 19.2a allows it: the provider's relation is not
+  `publish`, and either it is blocking for this consumer or the consumer has
+  no cause of its own outside what the provider owes it. A provider that then
+  fails, is skipped or has an incomplete record blocks the consumer with
+  W194 before its publish, so nothing built over the planned version ships
+  and nothing is rebuilt. A consumer with a cause of its own, and every
+  `publish` relation, keeps the wait.
+
+  The decision is one predicate, pickupSpeculation, used by the one graph
+  compiler, so local runs, preflight compilation and interpreting peers
+  derive the same graph. Only edges change, and only for a plan with a
+  speculative pair, whose graph digest therefore changes: a peer on the
+  previous binary, or this binary retiring a sealed run the previous binary
+  started, refuses the mismatch rather than running a different graph.
+  The publication and outcome edges that order the provider's record before
+  the consumer's are untouched. The W194 reason of a blocked speculative
+  consumer now says that it had already versioned or built over the
+  provider's planned version, and the version frame logs at debug whether it
+  started before the provider's record or waited for it, and why.
+
+  A consumer whose provider's publish step is misdeclared as `build` while
+  its preparation resolves the provider from a registry now fails where the
+  wait used to hide it; the remedy is `{build: publish}` on the provider.
+
+  Tests: speculation_test.go covers the predicate, the graph and the run
+  order, the provider's publish and record failures, a failing sibling,
+  cancellation and the `publish` relation; speculative_release_test.go drives
+  the binary through the success order (locally and with the consumer's
+  build on a choreographer), a failed beforePublish in release-commit and
+  tag-only modes with the retry converging, a refused record, an uncertain
+  publication (E228, lock retained, build process stopped), a version group,
+  a hold and a selection, an own-cause consumer and the `publish` relation.
+  Two unit tests that pinned the old wait were changed:
+  TestRunVersionPickupWaitsForProviderRecordWithoutBuildWaitPublish now
+  lives on as TestRunVersionPickupSpeculatesWhenProviderFailureBlocksConsumer
+  with an own-cause twin, and TestRunVersionWaitsForProviderOutcomeBeforePickup
+  became TestRunSpeculativeVersionFrameNeverPublishesPastAFailedProvider.
+
+- list the ledger once per claim admission step ([3d59532](https://github.com/yohimik/dispat/commit/3d5953225eee9905e5c5d2fcf4623772053b0f32)) (by yohimik, Claude Opus 5.5)
+  One claim admission on the first node listed the canonical ledger branch
+  four times within milliseconds, once for each check that synchronized the
+  ledger before reading it. Against a file remote that is a millisecond each;
+  against a hosted remote each listing is a network round trip, and the
+  coordinator of a 16-task run made over a thousand of them.
+
+  AcceptClaim now opens a ledger read step on its context. Inside the step
+  the first listing, or the tip this process has just pushed and read back,
+  stands for the remote ledger tip; nothing is kept across steps, and a read
+  outside a step always lists. The read-back after a ledger CAS push is not
+  coalesced, and the release-lock ownership check that precedes every new
+  assignment reads other refs and is not touched.
+
+  BenchmarkAcceptClaimRemoteReads, 10x, count 3: main@5cd90742 31
+  git-invocations/claim and 4 ledger-listings/claim; this revision 29 and 2.
+
+- retry a refused claim's task at once instead of walking the frontier ([4560a37](https://github.com/yohimik/dispat/commit/4560a37e223cdae62909e7f9072a86c6c1d91f14)) (by yohimik, Claude Opus 5.5)
+  With the event wake in place the frontier walk came back in a faster form.
+  Every task's first proposal makes the first node sign its prepared inputs,
+  which moves the ledger, so the proposal is refused as stale; and two nodes
+  proposing together fence each other's epochs. After a stale refusal the
+  node requeued the task at the tail and proposed the next unprepared one,
+  and after a not-ready refusal it went on selecting in the same pass. A
+  node sent 17 to 19 refused proposals, one per task, before its first claim.
+
+  A stale-epoch refusal now requeues its task as the next candidate, and a
+  not-ready refusal triggers the same one immediate feed refresh and
+  selection pass a stale refusal already had, so the node proposes the
+  refused task again from the refreshed cursor once the signed preparation
+  is applied. The refusal is logged at debug with its reason. Only local
+  selection order changes; claims remain exact signed proposals.
+
+  TestExecutionFirstPickupDoesNotWalkTheFrontier, 16 zero-length tasks on two
+  one-slot workers: first task start 0.78-0.80 s after the sweep, 1-5 claim
+  proposals before a node's first claim (17-19 before), 51-60 proposals for
+  16 tasks.
+
+- trace every return-channel exchange and keep sub-second log times ([1a28974](https://github.com/yohimik/dispat/commit/1a28974585bad7eeef592b24b4a14b031fca7075)) (by yohimik, Claude Opus 5.5)
+  The investigation of the coordination overhead could not count the HTTPS
+  exchanges of a distributed run, because neither side logged them, and could
+  not order its steps, because JSON log timestamps had whole seconds while
+  the steps are milliseconds apart. A frame waiting for a predecessor or a
+  claim said nothing about it.
+
+  JSON log lines now carry RFC 3339 timestamps with the fraction of a second
+  (RFC3339Nano). Nothing in the repository parses the field: the integration
+  harness reads events as maps, and the experiments harness keeps its own
+  clock. The return client writes one trace line per exchange (path, message
+  kind, status, bytes each way, duration) and the first node's handler one
+  per exchange it serves; neither logs a body, a header or a signature. A
+  delegated task's frame writes a debug line each time what it waits for
+  changes (a predecessor's finality, a claim, the signed result), and a node
+  holding an event request says once which run and cursor it waits on.
+
+- propose a task again first once its prepared inputs are signed ([26354e9](https://github.com/yohimik/dispat/commit/26354e9cbf5bd1bb6da1898477158c33297bfc54)) (by yohimik, Claude Opus 5.5)
+  The first proposal of every task makes the first node capture its inputs,
+  sign a FrameReady with the prepared snapshot and refuse the claim as not
+  ready. The node then put the task back at the tail of its ready queue, so
+  it proposed the next unprepared task on its next poll and walked its whole
+  frontier, one refused proposal per poll cycle, before its first claim. The
+  first pickup was bimodal: on main@5cd90742 with 16 zero-length tasks on two
+  one-slot nodes it came at 1.55-1.58 s or 4.09-4.28 s (5 runs).
+
+  The task now becomes the next selection candidate when its own NotReady
+  refusal and its FrameReady have both been applied, so the next proposal is
+  the same task, now claimable. Only the local selection order changes: the
+  claim is still the exact signed proposal the first node validates, the
+  prepared snapshot a peer reads is still the one the signed preparation
+  event names (SPEC 28.3), and nothing is rescanned.
+
+  Same fixture, this revision: first pickup 0.79-1.43 s (5 runs), polls
+  before the first claim 2 per node instead of 9, window 4.02-4.39 s instead
+  of 5.48-7.18 s.
+
+- remove a release's receipts with one listing and at most one push ([deef723](https://github.com/yohimik/dispat/commit/deef7237bdb751458ba5468cc4da470bf1ccf168)) (by yohimik, Claude Opus 5.5)
+  After a release-commit run pushed its branch and tags, the cleanup removed
+  every receipt with a leased push and, when the push did not apply, an
+  ls-remote of its own: O(P) round trips at the end of every release. In the
+  common case all of them were for nothing, because the atomic release push
+  already deletes the receipts together with the tags it records.
+
+  Receipt cleanup now lists the receipts the remote still carries in one
+  ls-remote, deletes those with one atomic push under a lease on each object,
+  and removes the local copies in one update-ref transaction. Receipts still
+  go only after their tags are on the remote, and a refused atomic push
+  removed nothing, so the receipts are then removed one at a time exactly as
+  before, and a failure there still only warns.
+
+  TestWideReleaseRemovesItsReceiptsWithOnePush, six packages: main@5cd90742
+  makes 7 receipt-deletion pushes, this revision 1 (the release push itself).
+
+- let a waiting node's event request be held until the next event ([fa8cb84](https://github.com/yohimik/dispat/commit/fa8cb8404294da75940f2be508c2767037485063)) (by yohimik, Claude Opus 5.5)
+  A choreographer learned that a predecessor had settled only from its next
+  poll of the signed feed. With the shortest interval that is up to 250 ms per
+  hand-off plus three mailbox listings per poll; with the idle back-off of
+  main it was seconds. The feed answered at once and never waited.
+
+  The first node now also serves /dispat/choreography/v1/events/wait. A node
+  that holds a run which can still offer it a task, and has a free slot, asks
+  the first node to hold its event request until the feed head passes its
+  cursor, for at most 900 ms. That is below one second, the shortest
+  contact-loss, cancel-reply, admission or task deadline a configuration can
+  state, so a held request never decides when such a deadline fires. The
+  request is signed with its own message kind, the answer is the ordinary
+  signed page and is verified exactly like a polled one, so the feed stays
+  read-only and cursor-contiguous. The first node waits on the persistence's
+  event wake without a lock, and answers at once when its listener begins to
+  close, so a held request never holds the shutdown.
+
+  On the node a goroutine per run holds the request and only wakes the poll
+  goroutine, which reads and applies the feed as before; it holds no slot,
+  lease or frontier state, and ends with the poll loop. While the first node
+  answers, the poll rhythm backs off as an idle node's does. A first node
+  from an earlier dispat answers 404: the node records that for the run and
+  polls at the shortest interval instead. Both return transports carry the
+  request; the TinyGo transport's tests pass with the tinygo build tag under
+  the gc toolchain.
+
+  TestExecutionHandoffClaimsAReadyTaskWithoutPollBackoff, worker to first
+  node to worker, linux/arm64: main@5cd90742 hand-offs 0.32-0.35 s and
+  2.02-2.10 s (3 runs, fails); this revision 0.17-0.21 s and 0.21-0.22 s.
+
+- keep polling at the shortest interval while a run can offer work ([452c1bd](https://github.com/yohimik/dispat/commit/452c1bd1c055045af2dec0652903abc43d689bc2)) (by yohimik, Claude Opus 5.5)
+  A choreographer backed off from 250 ms to 5 s whenever a poll answered
+  nothing. Its first poll usually comes before the run's probe exists, so the
+  second wait was already 500 ms, and a node waiting for a predecessor that
+  another node was building could pick the ready task up seconds late.
+
+  The poll rhythm is now one small policy with an injected clock. A node
+  keeps the shortest interval for a three second startup window and while it
+  holds an admitted, unsealed run that still has an unfinished task it is
+  eligible for and a free slot to take it. The frontier keeps that count as
+  tasks reach logical finality and recounts only when this node's signed
+  policy changes, so readiness stays incremental. A run whose feed the last
+  poll could not read does not count, and an idle node backs off exactly as
+  before: one ls-remote per five seconds.
+
+- wake the first node's picker on the event that readies a task ([af4d0a4](https://github.com/yohimik/dispat/commit/af4d0a46bd996bbaab0532ef049d307a16e88bcb)) (by yohimik, Claude Opus 5.5)
+  The first node's own compiled picker ran on a fixed 250 ms ticker, although
+  its broker lives in the same process. A task that became ready right after
+  a tick waited for the next one, and every idle tick repeated the settle,
+  withdrawal, feed and selection pass.
+
+  The persistence now closes a channel when a signed event becomes durable,
+  at the same point it wakes per-task waiters, and the broker exposes it. The
+  picker waits on that channel and on its own tasks ending, and keeps a one
+  second ticker only as the fallback for an unknown claim reply. The feed is
+  read the same way as before, from its cursor; nothing scans the graph.
+
+  The coordinator's task-ref watcher needs no wake: AttachChoreography stops
+  it before the first frame of a choreographed run.
+
+- claim a node state folder without the one-second settle ([4e675e7](https://github.com/yohimik/dispat/commit/4e675e78334ccf0d55896127f611b997c9d69234)) (by yohimik, Claude Opus 5.5)
+  A choreographer slept a full second on every start before it trusted its
+  pid-file claim on the state folder. The harness starts nodes inside the
+  measured window, so the wait sat on the critical path of every distributed
+  run: node "worker started" at 1.004 s after the clock started.
+
+  The node now holds an advisory operating-system lock on worker.lock.os for
+  the life of the process on Unix, so processes of this version are ordered
+  by the kernel and a fresh claim is trusted at once. The pid file stays,
+  because it names the owner in the E225 refusal and because an older dispat
+  reads only it. The settle remains where no operating-system lock exists
+  (the Windows stub, where distributed execution is refused anyway) and on a
+  takeover of a stale pid file, which an older dispat that takes no
+  operating-system lock may be taking over at the same moment.
+
+  BenchmarkOpenNodeState, 5x, linux/arm64: main@5cd90742 1.0015 s/op and
+  1 settle per open (derived from elapsed time); this revision 22-25 us/op
+  and 0 settle-sleeps/op.
+
+- warn while recovered node capacity keeps a claim from being proposed ([115bd5f](https://github.com/yohimik/dispat/commit/115bd5fd82f7085e1c1ae3f560c130257085a617)) (by yohimik, Claude Opus 5.5)
+  A choreographer stopped while it held a task keeps that node slot charged
+  after a restart, by design: SPEC 28.2 keeps a possibly active attempt
+  charged until its terminal or acknowledged stop, and a missing process or
+  an unreadable ledger is not that proof. The node said so once at start and
+  then sat idle beside ready work with nothing in its log, which on a shared
+  host looks like a dead fleet (reproduced: a node name whose lease pointed
+  at a deleted mailbox ran zero tasks until killed).
+
+  The charge stays. A selection pass that cannot reserve a slot because a
+  lease of a run this process does not serve holds it now warns once per
+  pass, naming the held run, task and mailbox and what the operator can
+  verify. The distributed execution guide describes the two recoveries:
+  rerun from the checkout that started the held run, which reconciles it
+  and frees the slot (verified: the stale leases of a killed 64-task run
+  were released and the rerun finished), or, when that mailbox is gone,
+  remove the node's slot folder after confirming no task process is alive.
+
+- observe every package of a distributed sweep so held claims settle ([486d918](https://github.com/yohimik/dispat/commit/486d9187121c419f296f22849eae619f7c1965a0)) (by yohimik, Claude Opus 5.5)
+  A distributed `dispat run` with more ready packages than the root
+  `concurrency` budget could stop for good. The sweep driver started at most
+  `concurrency` package observers, and the first node signs a peer task's
+  terminal decision only inside that package's observer. Peers claim any
+  ready task from the signed graph, and a stale-epoch refusal puts the task
+  at the tail of the peer's ready queue, so peers drift past the observed
+  packages. Once every peer slot held a finished task outside the observed
+  set, the observed tasks had nowhere to run and nothing was logged: 1 of 6
+  runs at 16 packages and every run at 64 packages (budget 3, two peers with
+  one slot) sat idle until killed; one run was left for 150 s.
+
+  The broker already charges the root budget, package weights and node
+  capacity from accepted claim to terminal (SPEC 28.2), so the driver's
+  window counted the same budget a second time, on observers that run
+  nothing. A compiled, interpreted or hybrid sweep now observes every package
+  with one unit each, bounded by the graph, as the release executor already
+  does for its signed-graph observers. Root `concurrency` keeps its meaning:
+  how many tasks run at once. Readiness, package settlement and admission
+  are unchanged; a sweep without a signed graph keeps the budgeted window.
+
+  Signing the terminal at result admission was not chosen because it moves
+  the first node's decision out of the admitting observer and its export
+  validation; refusing claims outside the window would need the window in
+  the protocol and would idle peers next to ready work.
+
+  Observing every package made each observer restart its ledger read on
+  every capacity wake (one ls-remote per observer per release): 10175
+  ls-remote at 64 packages. The observer now keeps its read across wakes;
+  the same run takes 3874, and the 64-package hybrid sweep is as fast as an
+  unhung baseline run (26.9 s against 26.9 s).
+
+  A node logs why a claim was refused at debug level, and an observer says
+  once which capacity keeps its ready task unclaimed.
+
+- correct what the docs say about the three distribution modes ([e4e9033](https://github.com/yohimik/dispat/commit/e4e90332fd7dc5b2a5b6fc8b1ecec7e4f9b1740e)) (by yohimik, Claude Opus 5.5)
+  Several current documents still described an earlier build. The E225 row
+  and the example orchestrator configuration said that only compilation
+  exists, although interpretation and hybrid have been implemented since the
+  mode work landed; the E225 row now also gives the wording a node uses when
+  it does not implement a run's mode. The test-plan requirement EXE-79 still
+  said hybrid was unavailable. The guide headed its total-attempt limit as an
+  interpretation rule, while `execution.maxAttempts` applies in every mode.
+  The choreographer page described two modes, named the output branch as a
+  compilation-only ref although hybrid writes it too, and said only
+  compilation binds command templates, although every mode's graph binds
+  their digests. The run page said a hybrid sweep has a first-node effect
+  policy; a sweep has no first-only segment, so it runs as in compilation.
+
+  Each statement was checked against the code before it was changed. The
+  1.10 documentation has no distributed-execution content and is unchanged.
+
+- say which mode a choreographer refused, on both sides ([05fb358](https://github.com/yohimik/dispat/commit/05fb3583f5f20c258fb8bb9ecf3a129eec2c55c8)) (by yohimik, Claude Opus 5.5)
+  A choreographer that does not implement a run's distribution mode already
+  refuses the run before any effect: the signed bootstrap carries the mode
+  and its reader rejects an unknown one, for the preflight probe and for the
+  slot notice alike. The refusal was reported as an unreadable message, and
+  the first node only saw a preflight that timed out, so neither side said
+  that the mode was the reason.
+
+  The bootstrap reader now refuses an unimplemented mode with its own reason
+  and the mode. The choreographer reports it once at error, with E225, as
+  "choreographer <node> (dispat <version>) does not implement distribution
+  mode <mode>", and treats the run as refused instead of as a failed poll.
+  When a probe times out, the first node's E225 preflight refusal names the
+  run's mode and quotes the same sentence, with the version unknown because a
+  refusing node never answers.
+
+  No mode list was added to the probe report. The return channel decodes
+  every signed document strictly (strictJSON rejects unknown fields), so a new
+  report field would make every older first node refuse a newer choreographer
+  in every mode, not only the unsupported one. An older choreographer that
+  reports nothing is therefore neither assumed to be compilation-only nor
+  trusted with any mode: it is unknown, and the signed bootstrap mode check,
+  which every released choreographer applies before effects, is the refusal.
+  Every mode this binary names it also implements, so the refusal path is
+  tested with a doctored bootstrap in unit tests; the existing harness cannot
+  start an older binary that lacks a mode, so there is no integration test.
+
+- name the distribution mode and the mode decisions in the run log ([1e12a31](https://github.com/yohimik/dispat/commit/1e12a31ba717bea8d6500017e6ac4870ac331132)) (by yohimik, Claude Opus 5.5)
+  No log line, summary field or metric named the distribution mode a run
+  executed in, and the broker, frontier and pickup code that decides claims
+  logged nothing. A reader of a CI log could not tell compilation, hybrid and
+  interpretation runs apart or follow why a task waited.
+
+  The mode is now on `plan fixed`, on the new info line "distributed run
+  started" (run, mode, nodes, late-join links, total attempts), on the
+  distributed execution summary and the metrics line, and on a new info line
+  "choreographer joined run" that a choreographer writes for each run it
+  serves. In hybrid every task outcome names its segment. The first node
+  reports "task graph initialized" (tasks, refs, time) and, in hybrid, the
+  partition at debug. Every interpretation node reports "plan independently
+  derived" with the digests, task count, time and whether it materialized a
+  checkout. Claims proposed, accepted and refused (with the reason), the
+  first-only effect decision in hybrid and each packed result (files, bytes,
+  time) are debug lines; a stale refusal that forces a refresh and a pickup
+  whose contact was lost are warnings; a no-claim expiry is an error. A
+  derived graph that differs from the bootstrap now says which run and both
+  digests in the one error that reports it.
+
+  A line about another node names it in `worker`, so `node` stays the
+  writer. Existing messages and fields keep their wording: "worker started",
+  "worker stopped", "worker ready" and the summary's `worker` field are
+  parsed by tests, the experiments harness and users. No secret or command
+  text is logged; hybrid first-only tasks are named by task identity only.
+
+- let the caller interrupt the node-slot lock wait at open ([5b53d69](https://github.com/yohimik/dispat/commit/5b53d6903e98a14cd6a409b691f1971b022d9e11)) (by yohimik, Claude Opus 5.5)
+  Opening the node-slot authority waited for the cross-process journal lock
+  with a background context while holding the process-wide slot mutex. A
+  process stuck holding that lock blocked choreographer start-up, a first
+  node's preflight and every other slot operation of the process, and an
+  interrupt could not end the wait.
+
+  OpenNodeSlotAuthority now takes the caller's context and passes it to the
+  lock wait, so a cancelled or timed-out start returns instead of hanging.
+  The coordinator constructor and the local-slot preparation pass their
+  context through to it.
+
+- bound execution timeouts so their durations cannot overflow ([ca665d4](https://github.com/yohimik/dispat/commit/ca665d462cff484b2f36731052138c09f695d91a)) (by yohimik, Claude Opus 5.5)
+  Only execution.timeouts.admission had a maximum. Every other timeout was
+  checked for a negative value and then multiplied into a time.Duration at a
+  dozen call sites. A task timeout of 10000000000 seconds overflowed to about
+  minus 267 years: every task timed out at once and a negative deadline was
+  signed into the templates.
+
+  Preflight, task and cancel timeouts and execution.transfer.timeout are now
+  refused at load above MaximumExecutionTimeoutSeconds, one year, with the
+  same message shape the admission limit already used and the configuration
+  refusal's E225. Zero and an omitted key still select the default. The
+  conversion from seconds to a duration now lives in one function,
+  config.ResolveExecutionDurations, used by every call site that converted on
+  its own.
+
+- drop per-run worker records once a run is gone ([b6ac7d6](https://github.com/yohimik/dispat/commit/b6ac7d6015578d48795260c46dffe0bf12f984ef)) (by yohimik, Claude Opus 5.5)
+  A choreographer serves until it is stopped, and two of its per-run maps
+  outlived the runs they describe. The record of a run whose signed graph
+  could not be read was removed only when a later read succeeded, so a run
+  the node drained stayed recorded for the life of the process. The parked
+  return entry of a run stayed as an empty map after the run retired.
+
+  Retirement now removes both entries for the run, closing a leftover return
+  channel. A drained run's record is removed when the mailbox poll finds its
+  signed slot notice gone: the mailbox reports vanished branches to the
+  serving node's poll goroutine, the only goroutine that owns these maps. A
+  record whose drain proposal is still unsettled is kept, because that exact
+  proposal still has to be reconciled.
+
+- reuse the first node's pinned plan for its interpretation picker ([50b83a7](https://github.com/yohimik/dispat/commit/50b83a7d60cc83ca490e5b7246f51636d7ea6ad4)) (by yohimik, Claude Opus 5.5)
+  In interpretation, the first node plans the run from a private
+  materialization of the pinned inputs before it signs the bootstrap. Its
+  own picker then materialized the same pinned inputs a second time, replanned
+  and recompiled the graph, only to verify the result against the carrier the
+  same process had just signed.
+
+  SPEC section 28.3 says: "In `interpretation`, every node independently
+  computes the same semantic plan and indexed task graph from the identical
+  pinned envelope. It compares both digests before it proposes work." It also
+  says the planner "MUST read an immutable materialization of those
+  source/config bytes and exact ref map". The first node's plan already is
+  that computation, read from that materialization, so a second pass in the
+  same process from the same bytes adds no independence. Peers still derive
+  the plan from their own private checkout.
+
+  The picker now builds its interpreted run from the plan and compiled graph
+  the first node holds, for releases and command sweeps. It passes the same
+  checks a choreographer does: the logical graph digest against the
+  bootstrap, the semantic graph digest and task policy against the signed
+  carrier, the retry policy, and each derived ready frame against the signed
+  template and the accepted assignment. Materializing pinned inputs now logs
+  a debug line, which the integration test counts.
+
+  Pinned-input materializations per interpretation run on the first node, from
+  TestExecutionInterpretationFirstNodeMaterializesOncePerRun (release and
+  sweep, same VM, one run each). The before column is this commit with the
+  picker switched back to the recomputing planner, because the counted debug
+  line is new here:
+
+    revision                                 release  sweep
+    this commit, recomputing picker (before)       2      2
+    this commit                                    1      1
+
+  The one-package fixture's wall time did not change measurably (1.47 s
+  median over five runs either way); the saving grows with the size of the
+  pinned closure.
+
+- remove interpretation checkouts a stopped node left behind ([4783c33](https://github.com/yohimik/dispat/commit/4783c333706aae77a7a8059a483dcedaf7d3f635)) (by yohimik, Claude Opus 5.5)
+  An interpretation node plans each run again from a private checkout of the
+  pinned inputs, which can be a full copy of every participating repository.
+  The checkout lived in the system temporary folder and was removed only when
+  the run retired, or when the node stopped with no lease of that run still
+  held. A choreographer that stopped with held leases, or a first-node picker
+  that hit its settlement bound, left the checkout behind for good, one per
+  run and restart.
+
+  A choreographer now keeps the checkout under its own state folder, named
+  after a digest of the run. At start, once its held node slots were
+  recovered and read, it removes every checkout whose run holds no slot; a
+  failed recovery removes nothing. Retiring a run also removes what earlier
+  processes left for it. The first node keeps no folder a later start would
+  sweep, and only its stopped picker reads the checkout, so the picker now
+  removes it on every exit path, including the settlement timeout and held
+  leases.
+
+- report interpretation checkout cleanup failures ([9a3837a](https://github.com/yohimik/dispat/commit/9a3837a236801daa293ebef666160f982351eec7)) (by yohimik, Claude Opus 5.5)
+  Closing an interpretation run removes its private pinned checkout, which
+  can be a full copy of every participating repository. Three paths dropped
+  the error: retirement returned it to callers that discarded it, the refresh
+  before a drain ignored every retirement error, and the peer replanning
+  error paths, as well as the first node's prior-run reconciliation, closed
+  the checkout with the result thrown away.
+
+  A retired run's close failure is now a warning that names the run and the
+  folder; the run has already left the node, so it is not a poll failure.
+  The refresh before a drain returns what it could not read, and the node
+  logs it before draining. A failed event poll that also fails to retire
+  reports both causes. The replanning and reconciliation paths join the
+  close error with the error they return.
+
+- return a selected task to the frontier when it cannot be proposed ([25f156a](https://github.com/yohimik/dispat/commit/25f156a7355a00207fa66396cde90d609c0d66b8)) (by yohimik, Claude Opus 5.5)
+  A choreographer moves a ready task to its local pending state when it
+  selects it. Several steps can still fail before the proposal is recorded:
+  the interpretation ready frame reads pinned Git objects, and the node-slot
+  journal takes a cross-process lock. Each of those paths returned the error
+  without undoing the selection, so the task stayed locally pending with no
+  proposal and no lease. Nothing ever readied it again: with one eligible
+  choreographer the run never progressed, and on the first node the error
+  aborted the local picker.
+
+  Selection is now split into preparing the proposal, reserving capacity and
+  submitting it. Every failure between selection and a recorded proposal
+  returns the task to the frontier and gives back the in-process slot. A
+  failed pinned read or node-slot journal operation is reported as a warning
+  naming the run and task and is retried by the next poll. A derived frame
+  that differs from the signed graph cannot change on retry, because every
+  input is pinned, so it quarantines the run on that node: selection stops,
+  signed events still apply so the run retires, and the error is reported
+  once.
+
+  The integration test injects one failing ledger read into the only eligible
+  choreographer's ready-frame preparation; before the fix the release waited
+  until its deadline.
+
+- validate miner work before claims and enforce signed Git deadlines ([f4c1ab3](https://github.com/yohimik/dispat/commit/f4c1ab3d68b4ae4969766825279104c2cd1ed2b7)) (by yohimik, OpenAI GPT-6)
+
+- enforce miner admission, storage and declared output checks ([c56ee76](https://github.com/yohimik/dispat/commit/c56ee76ba5e37f52244e11ff6fd8dadcabdadb36)) (by yohimik, OpenAI GPT-6)
+
+- verify the signed Linux image manifest before miner admission ([7a450ab](https://github.com/yohimik/dispat/commit/7a450ab835e445885f97e59cf0dfda9a6064ff48)) (by yohimik, OpenAI GPT-6)
+
+- keep runtime and unit warnings out of captured exec output ([4b120b5](https://github.com/yohimik/dispat/commit/4b120b5e4de4dadf2aabe30f50e897261f3e0c15)) (by yohimik, OpenAI GPT-6)
+
+- release idle miner capacity when offers retire ([a07cb4e](https://github.com/yohimik/dispat/commit/a07cb4e5f32fc7926280238c807d8ce289baa079)) (by yohimik, OpenAI GPT-6)
+
+### Dependencies
+
+- [models](https://github.com/yohimik/dispat/releases/tag/pkg/models/v1.11.0-rc.10): 1.11.0-rc.9 -> 1.11.0-rc.10
+- [agent-guide](https://github.com/yohimik/dispat/releases/tag/specs/agent-guide/v1.11.0-rc.11): 1.11.0-rc.10 -> 1.11.0-rc.11
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+- OpenAI GPT-6
+
+
 ## services/dispat/v1.11.0-rc.13 (2026-12-15)
 
 ### Fixes
