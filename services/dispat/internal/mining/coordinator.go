@@ -535,7 +535,13 @@ func (r *round) check(ctx context.Context, hash [32]byte) error {
 		r.log.Debug().Msg("bonded payout not sampled")
 		return nil
 	}
-	digest, err := r.reexecute(ctx, r.job)
+	// The sample has until the challenge window closes, not until the job's deadline: it runs on the delivery's
+	// context like awaitFinal, and the re-execution keeps its own bounds.
+	sample := ctx
+	if r.delivery != nil {
+		sample = r.delivery
+	}
+	digest, err := r.reexecute(sample, r.job)
 	if err != nil {
 		r.log.Warn().Err(err).Msg("bonded payout sample could not run; the payout stays unchallenged")
 		return nil

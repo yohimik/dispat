@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -147,4 +148,24 @@ func TestAChallengeOfAnInterruptedRunIsJournaledOnTheDetachedContext(t *testing.
 	require.True(t, chain.journaled, "the differing digest is journaled")
 	require.NoError(t, chain.journalErr, "the challenge is journaled with a context that outlives the interrupt")
 	require.Len(t, inner.challenged, 1)
+}
+
+// TestABondedSampleOutlivesTheJobDeadline pins that the payout sample runs on the delivery's context: a payment
+// that lands near the job's deadline still leaves the sample the challenge window to re-execute and challenge.
+func TestABondedSampleOutlivesTheJobDeadline(t *testing.T) {
+	chain := &bondedChain{}
+	r, _, hash := bondedRound(t, chain)
+	r.delivery = t.Context()
+	deadline, cancel := context.WithDeadline(t.Context(), time.Now())
+	defer cancel()
+	<-deadline.Done()
+	r.sample = func() bool { return true }
+	var sampleErr error
+	r.reexecute = func(ctx context.Context, _ Work) ([32]byte, error) {
+		sampleErr = ctx.Err()
+		return [32]byte{9}, nil
+	}
+	require.ErrorContains(t, r.check(deadline, hash), challengedResultError)
+	require.NoError(t, sampleErr, "the sample does not end at the job's deadline")
+	require.Len(t, chain.challenged, 1)
 }
