@@ -96,7 +96,7 @@ func TestSonicNamedFormRefusals(t *testing.T) {
 		"networks without network": {block: `{"networks":{"mainnet":` + mainnetSonicEntry + `}}`,
 			message: "sonic.networks needs sonic.network to name the entry used without --network"},
 		"uppercase name": {block: `{"network":"Main","networks":{"Main":` + mainnetSonicEntry + `}}`,
-			message: `sonic.networks name "Main" must be lowercase letters, digits and hyphens`},
+			message: `sonic.networks name "Main" must be lowercase letters and digits, in words joined by single hyphens`},
 		"unknown default": {block: `{"network":"testnet","networks":{"mainnet":` + mainnetSonicEntry + `}}`,
 			message: `sonic.network "testnet" is not an entry of sonic.networks (configured: mainnet)`},
 		"one deployment under two names": {block: `{"network":"a","networks":{"a":` + entry("146", market) + `,"b":` + entry("146", "0x"+strings.ToUpper(market[2:])) + `}}`,
@@ -124,6 +124,21 @@ func TestSonicNamedFormRefusals(t *testing.T) {
 	require.NoError(t, err)
 	_, err = loadSonicFile(t, sonicFile(mainnetSonicEntry, `{"network":"mainnet","networks":{"mainnet":`+signed("146", market, "SONIC_KEY")+`,"testnet":`+signed("14601", otherMarket, "SONIC_KEY")+`}}`))
 	require.NoError(t, err, "one key on a testnet and a mainnet is the user's choice")
+}
+
+// A network name is a label in words of lowercase letters and digits joined by single hyphens.
+func TestSonicNetworkNamesAreHyphenatedWords(t *testing.T) {
+	block := func(name string) string {
+		return sonicFile(mainnetSonicEntry, `{"network":"`+name+`","networks":{"`+name+`":`+mainnetSonicEntry+`}}`)
+	}
+	for _, name := range []string{"-", "--x", "a-", "a--b", "-a"} {
+		_, err := loadSonicFile(t, block(name))
+		require.ErrorContains(t, err, `sonic.networks name "`+name+`" must be lowercase letters and digits, in words joined by single hyphens`, name)
+	}
+	for _, name := range []string{"0", "testnet-2", "mainnet"} {
+		_, err := loadSonicFile(t, block(name))
+		require.NoError(t, err, name)
+	}
 }
 
 func TestNetworkFlagRefusesANameNoBlockConfigures(t *testing.T) {

@@ -27,7 +27,7 @@ const (
 	mixedSonicFormsError               = "sonic: chainId, rpcEnv, signerEnv and marketplace cannot be combined with networks; state them in each networks entry"
 	missingSonicNetworksErrorFormat    = "sonic.network %q needs sonic.networks to name it"
 	missingSonicNetworkError           = "sonic.networks needs sonic.network to name the entry used without --network"
-	invalidSonicNetworkNameErrorFormat = "sonic.networks name %q must be lowercase letters, digits and hyphens"
+	invalidSonicNetworkNameErrorFormat = "sonic.networks name %q must be lowercase letters and digits, in words joined by single hyphens"
 	unknownSonicNetworkErrorFormat     = "sonic.network %q is not an entry of sonic.networks (configured: %s)"
 	sharedSonicNetworkErrorFormat      = "sonic.networks %q and %q name the same chainId and marketplace"
 	sharedSonicSignerErrorFormat       = "sonic.networks %q and %q name the same chainId and signerEnv; a key signs for one marketplace per chain"
@@ -39,7 +39,7 @@ const (
 	sonicNetworkIdentityFormat         = "%d/%s"
 )
 
-var sonicNetworkName = regexp.MustCompile(`^[a-z0-9-]+$`)
+var sonicNetworkName = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
 
 // validateSonicForm checks the named form's own rules; each entry is then validated as a flat block is.
 // minerSigner is miner.signerEnv, which would sign on every network and is refused beside named networks.

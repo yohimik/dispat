@@ -357,7 +357,7 @@ Configuration loading checks every entry as it checks a flat block, and refuses:
 | A flat key beside `networks` | `sonic: chainId, rpcEnv, signerEnv and marketplace cannot be combined with networks; state them in each networks entry` |
 | `network` without `networks` | `sonic.network "mainnet" needs sonic.networks to name it` |
 | `networks` without `network` | `sonic.networks needs sonic.network to name the entry used without --network` |
-| A name outside lowercase letters, digits and hyphens | `sonic.networks name "Main" must be lowercase letters, digits and hyphens` |
+| A name other than words of lowercase letters and digits joined by single hyphens, such as `Main`, `-`, `a-` or `a--b` | `sonic.networks name "Main" must be lowercase letters and digits, in words joined by single hyphens` |
 | A `network` that names no entry | `sonic.network "testnet" is not an entry of sonic.networks (configured: mainnet)` |
 | Two entries with one `chainId` and `marketplace` | `sonic.networks "a" and "b" name the same chainId and marketplace` |
 | Two entries with one `chainId` and `signerEnv` | `sonic.networks "a" and "b" name the same chainId and signerEnv; a key signs for one marketplace per chain` |
