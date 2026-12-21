@@ -375,12 +375,17 @@ concurrency: [0, 1]
 # slot count, and waits sized for a machine that has to boot first and for the
 # integration gate. A sweep's test profiles come back through runOutputs, so
 # the coverage gate reads them where a local run leaves them.
+#
+# The task bound also limits how long a task waits for the local slot. The
+# docs package's measurement stages hold the one slot for about two hours in
+# a release, one after another, while its other tasks wait, so the bound is
+# twice that.
 execution:
   secretEnv: DISPAT_EXECUTION_SECRET
   concurrency: 1
   timeouts:
     preflight: 10m
-    task: 2h
+    task: 4h
     cancel: 2m
 runOutputs:
   tests: [coverage]
