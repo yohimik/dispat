@@ -228,7 +228,13 @@ func TestNPMDistributionSeparatesCIBuildFromReleasePackaging(t *testing.T) {
 	require.True(t, ok)
 	config, err := os.ReadFile(filepath.Join(filepath.Dir(source), "..", "..", "packages", "cli", "dispat.yaml"))
 	require.NoError(t, err)
-	r.WriteFile("packages/cli/dispat.yaml", string(config))
+	// TEMPORARY: the release flow is empty while it records the published
+	// 1.11.0-rc.14. Its real entries are put back here, so the scripts stay
+	// covered; reverting the commit that added this restores both.
+	const emptied = "  beforeAll: only-published\n  build: []\n  test: []\n  publish: []\n"
+	require.Contains(t, string(config), emptied)
+	r.WriteFile("packages/cli/dispat.yaml", strings.Replace(string(config), emptied,
+		"  build: release-build\n  test: release-tests\n  publish: publish\n", 1))
 	r.WriteFile("scripts/buildx-cache.sh", "#!/bin/sh\nexit 0\n")
 	builders := t.TempDir()
 	for _, name := range []string{"docker", "pnpm", "node"} {
