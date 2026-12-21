@@ -95,6 +95,9 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	if err := a.checkReturnAddress(opts.ReturnEndpoint, opts.ReturnListen); err != nil {
 		return nil, err
 	}
+	if err := a.checkMarketplaceJournal(ctx, true); err != nil {
+		return nil, err
+	}
 	a.logReleaseStarted(opts)
 	if err := a.checkReleaseEntry(ctx); err != nil {
 		return nil, err
@@ -340,9 +343,6 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	executor := a.newReleaseExecutor(pl, fleet, gh, runner, obs, coordinator)
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true)
 	defer session.Close()
-	if err := session.CheckJournal(ctx); err != nil {
-		return nil, err
-	}
 	if session != nil {
 		executor.MineStage = func(ctx context.Context, rel *plan.Release, stage release.Stage, commands []string) (bool, error) {
 			space := rel.Pkg.Space

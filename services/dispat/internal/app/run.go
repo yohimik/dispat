@@ -86,6 +86,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	if err := a.checkReturnAddress(opts.ReturnEndpoint, opts.ReturnListen); err != nil {
 		return err
 	}
+	if err := a.checkMarketplaceJournal(ctx, false); err != nil {
+		return err
+	}
 	if !a.scriptDefinedAnywhere(name) {
 		msg := fmt.Sprintf("no script %q is defined at the top level, in a space or in a package", name)
 		if note, ok := lookupNote(name); ok {
@@ -178,9 +181,6 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false)
 	defer session.Close()
-	if err := session.CheckJournal(ctx); err != nil {
-		return err
-	}
 	work := &scriptWork{session: session,
 		app: a, pl: pl, name: name, args: opts.Args, onError: opts.OnError,
 		// The workspace listing depends only on the plan, so it is built once
@@ -543,4 +543,11 @@ func (w *scriptWork) placeTask(ctx context.Context, rel *plan.Release, seq relea
 func newSweepPolicy(onError string, coordinator *execution.Coordinator, broker *execution.FirstNodeBroker) sweepOptions {
 	isSignedGraph := coordinator != nil && broker != nil && coordinator.GraphRootOID != choreographyAbsentIdentityText
 	return sweepOptions{OnError: onError, SignedObservers: isSignedGraph}
+}
+
+// checkMarketplaceJournal stops a run or release whose marketplace jobs the signer's Sonic journal would refuse,
+// before it takes a lock, writes a ref, logs that it started or announces anything: a refused command has done
+// nothing. The check only reads the journal.
+func (a *App) checkMarketplaceJournal(ctx context.Context, isRelease bool) error {
+	return mining.NewSession(a.root, a.cfg.Execution, a.log, isRelease).CheckJournal(ctx)
 }
