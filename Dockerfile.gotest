@@ -83,8 +83,10 @@ FROM runner AS src-tools
 COPY --chown=gopher:gopher tools ./tools
 COPY --chown=gopher:gopher pkg/manifest ./pkg/manifest
 COPY --chown=gopher:gopher pkg/scanner ./pkg/scanner
-COPY --chown=gopher:gopher tests/experiments/Dockerfile.llvm tests/experiments/Dockerfile.kernel tests/experiments/dispat.yaml ./tests/experiments/
-COPY --chown=gopher:gopher .github/workflows/release.yml ./.github/workflows/
+COPY --chown=gopher:gopher tests/experiments/Dockerfile.llvm tests/experiments/Dockerfile.kernel tests/experiments/Dockerfile.modes tests/experiments/dispat.yaml ./tests/experiments/
+# The two workflows whose job layout the testreport tests pin: a change to
+# either re-runs this suite, which is what those tests are for.
+COPY --chown=gopher:gopher .github/workflows/release.yml .github/workflows/tests.yml ./.github/workflows/
 # The docs release's stage graph, which the release workflow tests hold to
 # the build experiments' placement.
 COPY --chown=gopher:gopher packages/docs/dispat.yaml ./packages/docs/dispat.yaml
