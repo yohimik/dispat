@@ -1330,6 +1330,19 @@ speculative and rework graphs. Their timing spans, 1.60 to 1.39 s (six) and 4.00
 from the medians of one package's build, 0.59 s, and publication, 0.21 s, measured in the same fixtures, with
 unlimited slots; they are not measurements.
 
+A correction of this date bounds where a frame may speculate. The engine restores a blocked consumer's folder only
+where the run owns it, never at the repository root or where the folder holds another package's, and a published
+package's release commit stages its whole folder; so in release-commit mode a blocked consumer nested in a published
+package had its manifest edit, naming a provider version that never shipped, committed and pushed, and at the
+repository root the edit stayed in the working tree and the retry refused it. Section 19.2a now states the bound:
+what a speculative stage wrote must not reach the record of another package, and an implementation that cannot take
+those writes back when the consumer is blocked or cancelled keeps the consumer's stage waiting for the provider's
+record (vector 80i). The engine speculates only where the consumer's folder is not its repository's root and neither
+holds nor lies in another package's folder, a rule over package folders alone, so every node derives the same graph.
+Restoring exactly the files a frame wrote was not taken: other packages' version, syncLock and build stages write the
+same shared folders at the same time, so no record of one frame's writes is exact there. Later wording of section
+19.2a gives the reason for each direction and calls a folder that holds another package's one that contains it.
+
 ## 2026-12-16: Overlapping publication commands within an owner
 
 The dispat engine serialized one owner's publications in a distributed run as a chain of whole publish tasks in the
@@ -2171,6 +2184,12 @@ for the same task are decided at their own package settlement transactions, so t
 the other is refused, whichever reached the first node first. That costs the later continuation a refusal and never
 a second claim, and the text now says so in one clause instead of promising an order it does not keep.
 
+The same paragraph said a continuation is decided "only after" every ordinary proposal that reached the first node
+before the Result. The first node decides it at the tip of the package settlement transaction, while such proposals
+may still be undecided, as though after them: it never takes the task, node capacity or run budget that they need, and
+the share is computed with their tasks still unclaimed. A later correction of this date says so, and vectors 61 and 62
+say "decided" where a refusal signed as stale writes no event.
+
 The share rule said a continuation "never takes an idle node's share". That holds for the share alternative only:
 the share never gives a continuation a task that it assigns to another node and not to the continuation's node (where
 fewer tasks are ready than nodes, several nodes' shares name one task). The other alternative, the one claimable task
@@ -2214,7 +2233,24 @@ acknowledgements, are decoded by earlier readers without refusing a field they d
 field, which is why a frame's runtime is bound under protocol 5 rather than added to the frame. Section 28.3 now says
 both, so the reason for a new version is stated for the documents it concerns. Protocol 4, the interpretation
 protocol that carries the pinned input identity, is now named once where the text spoke of "a coordination protocol
-version that carries this pinned identity".
+version that carries this pinned identity". A later correction of this date lists the documents completely, as
+the engine decodes them: earlier readers also decode strictly the claim, Result and acknowledgement proposals, the
+decisions and receipts, the join and drain requests and the graph and prepared carriers, and decode leniently the
+bootstrap, the assignments and their frames, the reservations, notices and acknowledgements; a Result, acknowledgement
+or cancel message is decoded strictly where a ledger reader verifies an attempt's finality by it.
+
+The text said a reader checks that a continuation's claim is the last event of its package settlement transaction and
+names its first event. Readers check that the claim names a package settlement, that only preparations lie between
+the two, and that no dependency event of the claim's own lies between its bound position and that settlement; that the
+claim is the transaction's last event and that the transaction was one push are not in the ledger, and no reader
+checks them. A correction of this date says so, and says what that leaves to trust: a faulty first node could attach
+a continuation to another Result's package settlement, or write a transaction's events singly, and readers would
+accept the claim, while the node's own check fails and it reports the attempt as failed before its inputs, within the
+trust a node already places in the first node. The same correction says what a node that reads the ledger for an
+unanswered Result does: where it reaches the head first, the Result stays unsettled and the node submits it again;
+where it reaches the run's seal first, the attempt was decided by an event that does not name the acceptance, and the
+node does not settle the Result from the ledger. A lease granted to a continuation whose identity the node finds wrong
+is released at the finality of the attempt the node reports as failed.
 
 The held feed read was bounded only by "a bounded time the implementation documents". dispat holds only a read that
 asks to wait for new events, for at most 150 ms after the feed holds an event past the read's position, and then
@@ -2223,7 +2259,10 @@ a read is held, the bound counts from the moment the feed has an event for it, a
 events. It does not say that a position is held at most once: dispat holds each read request on its own, and a node
 that reads the answer reads on from a later position, which is what keeps it from being held again at the same one.
 Vector 56's held read now says that its first proposal is judged on the current state only where the preparations
-are written within the bound and no other dependency event follows them.
+are written within the bound and no other dependency event follows them. A later correction of this date counts the
+bound from the moment the first node handling the read finds that the feed holds an event after its position, as
+dispat does, and answers with the events after that position as many as a page holds: the hold still hides none,
+since the node reads on from the end of the page.
 
 Section 19.3 said that the versions given up are taken back "in the same order", after a sentence that names two
 orders: the passes, dependents with a cause of their own first, and within each pass §19.2's order of dependents and,
@@ -2252,6 +2291,32 @@ for `C`'s repository reads as not having shipped it, so a later cancel of `C` fo
 may leave `P` a baseline its window does not explain (`E195`). Recording the revision of every repository a release
 incorporates avoids it. Failing with `E333` instead would refuse every cancel in such a workspace, including the many
 whose units no release shipped.
+
+## 2026-12-20: A continuation that is not valid never costs its Result
+
+Section 28.3 did not say what the first node does with a continuation that is not a valid continuation of the Result
+it accompanies: another node's proposal, one that names the finished task itself, or one that binds its input
+identity. The engine accepts the Result as without a continuation and writes no claim
+(`acceptResultDecliningContinuation`), so a misdirected or malformed continuation never costs a node its finished
+work. Section 28.3 now states that rule: the Result is accepted and decided as without a continuation, the first node
+refuses the continuation through the ledger where the proposal is otherwise the node's valid proposal, and otherwise
+answers it as a first node that does not decide continuations. It also permits what the engine's receipt lookup
+already does: a node MAY settle its continuation as refused where the ledger shows that the claim binding it proposed
+can no longer be admitted, a stale refusal derived from the ledger with no event written; the entry of 2026-12-21, "A
+second review of the hand-off against the engine", restricts that reading to a ledger head. Vector 61 shows both
+cases. The unit tests `TestContinuationEntryAcceptsTheResultAndDeclinesAnInvalidContinuation` and
+`TestContinuationAnsweredAsUndecidedReachesTheNodeAsNotDecided` check them; the pair model has no second sender of a
+continuation and does not.
+
+A correction of the same day narrowed the refusal to what the engine does. The first node refuses through the ledger
+only a continuation that names the finished task and is otherwise this node's valid continuation, as vector 61 said;
+any other one it cannot validate as this node's continuation of the Result, a task the run does not have included,
+it answers as a first node that does not decide continuations. That refusal is signed as stale and derived from the
+ledger, since the Result's acceptance and terminal name the finished task and follow the continuation's bound
+position, so no refusal event is written. A valid continuation that the ordinary claim rule does not admit, such as
+one for a first-only task, is decided and refused at the package settlement transaction's tip, and a continuation is
+considered only with the accepted Result it accompanied: one that accompanies a Result the first node refuses is
+dropped with that Result. Vector 61 gains the unknown task and the refused Result.
 
 ## 2026-12-21: The share leaves out a node held up by a longer task
 
