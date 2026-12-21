@@ -22,6 +22,11 @@ func ServeClientDuty(ctx context.Context, cfg *models.MarketplaceConfig, log zer
 	if err := CheckBondedMode(); err != nil {
 		return err
 	}
+	if cfg != nil && cfg.Sonic != nil {
+		if err := bindJournal(ctx, *cfg.Sonic); err != nil {
+			return err
+		}
+	}
 	chain, err := OpenChain(ctx, cfg, log)
 	if err != nil {
 		return err

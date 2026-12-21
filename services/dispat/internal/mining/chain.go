@@ -89,15 +89,35 @@ func MinerChain(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger
 	if cfg == nil || cfg.Sonic == nil || cfg.Economics == nil {
 		return nil, errors.New(chainPolicyError)
 	}
-	network := *cfg.Sonic
-	if cfg.SignerEnv != "" {
-		network.SignerEnv = cfg.SignerEnv
-	}
-	client, err := connect(ctx, network, cfg.Economics.MaximumGasPerAttempt, log)
+	client, err := connect(ctx, minerNetwork(cfg), cfg.Economics.MaximumGasPerAttempt, log)
 	if err != nil {
 		return nil, err
 	}
 	return &marketplace{client: client, gasBudget: cfg.Economics.MaximumGasPerAttempt, allowShallowPool: cfg.Economics.AllowShallowJuryPool, log: log}, nil
+}
+
+// minerNetwork is the miner's Sonic network, signed with miner.signerEnv when that is set.
+func minerNetwork(cfg *models.MinerConfig) models.SonicConfig {
+	network := *cfg.Sonic
+	if cfg.SignerEnv != "" {
+		network.SignerEnv = cfg.SignerEnv
+	}
+	return network
+}
+
+// bindMinerJournal binds a Sonic miner's journal before it serves; a miner without the marketplace keeps none.
+func bindMinerJournal(ctx context.Context, cfg *models.MinerConfig) error {
+	if cfg.Sonic == nil || cfg.Economics == nil {
+		return nil
+	}
+	return bindJournal(ctx, minerNetwork(cfg))
+}
+
+// bindJournal ties the signer's Sonic journal to the configured marketplace when a command that journals starts,
+// so a journal another marketplace on the chain still holds stops the command with its refusal before anything
+// is signed, rather than failing each job at its first record.
+func bindJournal(ctx context.Context, network models.SonicConfig) error {
+	return sonic.BindJournal(ctx, sonic.Config{ChainID: network.ChainID, Marketplace: network.Marketplace, SignerEnv: network.SignerEnv})
 }
 
 func connect(ctx context.Context, cfg models.SonicConfig, limit string, log zerolog.Logger) (*sonic.Client, error) {

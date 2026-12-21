@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/big"
 	"os"
 	"strings"
 	"syscall"
@@ -55,6 +56,18 @@ type journalHold struct {
 }
 
 func (h journalHold) isHeld() bool { return len(h.records) > 0 || h.cases > 0 }
+
+// BindJournal ties the signer's journal on the configured chain to the configured marketplace, or answers why
+// another marketplace there still holds it. It reads no chain: a command that journals calls it at its start, so
+// the refusal stops the command before anything is signed.
+func BindJournal(ctx context.Context, cfg Config) error {
+	market, err := parseAddress(cfg.Marketplace)
+	if err != nil {
+		return err
+	}
+	client := &Client{cfg: cfg, chainID: new(big.Int).SetUint64(cfg.ChainID), market: market}
+	return client.useSignerJournal(ctx, func(signerJournal) error { return nil })
+}
 
 // useSignerJournal runs use on the signer's journal, bound to this client's marketplace, under the journal's lock.
 // The binding is read again on every use: another process, or another client of this one, may have moved it since,

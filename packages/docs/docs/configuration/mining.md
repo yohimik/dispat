@@ -387,7 +387,8 @@ marketplace still has job records or unfinished jury cases in the journal, anoth
 the same signer is refused with one line such as `the Sonic journal <folder> holds 2 job records (<file>, <file>) and
 0 unfinished jury cases of marketplace <address> for signer <wallet> on chain 14601, and this command uses marketplace
 <address>: let them finish or time out with that marketplace, or sign with another key`. The line names up to three
-of the record files. Only job records (`.opened`, `.reveal`, `.bonded`, `.vote`) hold the journal; the temporary file
+of the record files. `dispat miner`, `dispat marketplace duty`, and a run or release that opens marketplace jobs check
+the journal when they start, so the refusal ends the command with a non-zero exit status before anything is signed. Only job records (`.opened`, `.reveal`, `.bonded`, `.vote`) hold the journal; the temporary file
 of a write that a killed process left behind does not. Every write and every listing reads the binding again under a
 lock file per chain and signer, `<chainId>-<signer>.lock` in the journal folder, so two processes, or a long-running
 miner and a command started later, never write records of two marketplaces into one journal. The lock is held only

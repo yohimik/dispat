@@ -340,6 +340,9 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	executor := a.newReleaseExecutor(pl, fleet, gh, runner, obs, coordinator)
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, true)
 	defer session.Close()
+	if err := session.BindJournal(ctx); err != nil {
+		return nil, err
+	}
 	if session != nil {
 		executor.MineStage = func(ctx context.Context, rel *plan.Release, stage release.Stage, commands []string) (bool, error) {
 			space := rel.Pkg.Space

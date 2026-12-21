@@ -178,6 +178,9 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 
 	session := mining.NewSession(a.root, a.cfg.Execution, a.log, false)
 	defer session.Close()
+	if err := session.BindJournal(ctx); err != nil {
+		return err
+	}
 	work := &scriptWork{session: session,
 		app: a, pl: pl, name: name, args: opts.Args, onError: opts.OnError,
 		// The workspace listing depends only on the plan, so it is built once

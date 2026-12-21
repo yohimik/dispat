@@ -116,6 +116,15 @@ func (s *Session) Close() {
 	s.chain.Close()
 }
 
+// BindJournal binds the signer's Sonic journal when a run or release that opens marketplace jobs starts, so a
+// journal another marketplace on the chain still holds stops the command before its first job.
+func (s *Session) BindJournal(ctx context.Context) error {
+	if s == nil || s.cfg.Sonic == nil {
+		return nil
+	}
+	return bindJournal(ctx, *s.cfg.Sonic)
+}
+
 func (s *Session) IsRequired(rule *models.Mining) bool {
 	if s == nil {
 		return false

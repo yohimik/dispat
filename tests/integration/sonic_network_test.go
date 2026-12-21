@@ -5,6 +5,9 @@ package integration
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -16,6 +19,10 @@ const (
 	networkTestnetChainID = 14601
 	networkTestnetName    = "testnet"
 	networkTestnetRPCEnv  = "SONIC_TESTNET_RPC"
+	// heldJournalMarketplace is another marketplace on the fake mainnet whose job the journal still holds.
+	heldJournalMarketplace = "0x000000000000000000000000000000000000a0a0"
+	heldJournalJob         = "0x0000000000000000000000000000000000000000000000000000000000000077"
+	journalBindingPattern  = "146-*.marketplace"
 )
 
 // namedSonicBlock is a sonic block whose default network is the fake mainnet and whose testnet is the second fake
@@ -68,4 +75,44 @@ func TestNetworkFlagRunsAPinnedJobOnTheSelectedNetworkAlone(t *testing.T) {
 	require.ElementsMatch(t, []string{sonicMilli(715), sonicMilli(585)}, []string{n.funds(wallets[0]).EscrowCredits, n.funds(wallets[1]).EscrowCredits},
 		"the testnet keys, not the mainnet ones, were paid")
 	require.Equal(t, 2, n.reputation(client).ClientScore, "the testnet key opened and paid the job")
+}
+
+// nodeHome is the folder a node's dispat keeps its user configuration in.
+func nodeHome(t *testing.T, node *bondedNode) string {
+	t.Helper()
+	for _, variable := range node.env {
+		if home, ok := strings.CutPrefix(variable, "XDG_CONFIG_HOME="); ok {
+			return home
+		}
+	}
+	t.Fatal("the node has no XDG_CONFIG_HOME")
+	return ""
+}
+
+// A miner whose signer's journal on the chain still holds a job of another marketplace stops at its start with the
+// refusal, exits non-zero and signs nothing, instead of serving and failing each job at its first record.
+func TestMinerStartIsRefusedByAJournalAnotherMarketplaceOnTheChainHolds(t *testing.T) {
+	n := newPinnedNetwork(t, pinnedNetworkOptions{miners: []string{"alpha"}})
+	miner := n.addPinned("alpha")
+	n.serve(miner)
+	n.eventually("the miner binds its journal and starts", func() bool { return strings.Contains(n.output(miner), "miner started") })
+	n.stop(miner)
+	journal := filepath.Join(nodeHome(t, miner), "dispat", "sonic")
+	bindings, err := filepath.Glob(filepath.Join(journal, journalBindingPattern))
+	require.NoError(t, err)
+	require.Len(t, bindings, 1, "the miner's journal is bound to its marketplace")
+	signerPrefix := strings.TrimSuffix(bindings[0], ".marketplace")
+	require.NoError(t, os.WriteFile(bindings[0], []byte(`"`+heldJournalMarketplace+`"`), 0o600))
+	record := signerPrefix + "-" + heldJournalJob + ".reveal"
+	require.NoError(t, os.WriteFile(record, []byte(`{}`), 0o600))
+	applied := n.chain.Methods()
+
+	code, output := n.run(miner, "miner")
+	require.NotEqual(t, 0, code, output)
+	message := "the Sonic journal " + journal + " holds 1 job records (" + filepath.Base(record) + ") and 0 unfinished jury cases of marketplace "
+	require.Equal(t, 1, strings.Count(output, message), output)
+	require.Contains(t, strings.ToLower(output), "of marketplace "+heldJournalMarketplace)
+	require.Contains(t, strings.ToLower(output), "and this command uses marketplace "+bondedMarketAddress+": let them finish or time out with that marketplace, or sign with another key")
+	require.NotContains(t, output, "miner started")
+	require.Equal(t, applied, n.chain.Methods(), "nothing was signed")
 }
