@@ -120,6 +120,8 @@ scripts:
   # stop the publication; github runs after the tag and keeps the default.
   changelog: dispat changelog --ignore-errors=false
   commit: dispat commit --tag --push
+  # The release's gate on its treasury wallet (run.beforeAll below).
+  treasury-check: sh scripts/treasury-ldflags.sh > /dev/null
 
   # The format sweep the lint job runs, as a build like every other gate.
   gofmt-check: dispat:build
@@ -354,6 +356,16 @@ packages:
     path: tests/experiments
   infra:
     path: infra
+
+# The release's one gating hook, before any package builds or publishes: the
+# pkg/* providers publish before the dispat package builds, so the check in
+# services/dispat/dispat.yaml's release-build would come too late for them.
+# The upstream release workflow sets DISPAT_TREASURY_REQUIRED, and then an
+# empty DISPAT_TREASURY fails the release here; anywhere else the check only
+# prints whether a wallet is set. Run hooks belong to `dispat release`, so
+# `dispat run` and the test workflows never fire it.
+run:
+  beforeAll: [treasury-check]
 
 concurrency: [0, 1]
 # No worker link is written here, so every run, the release's test lanes

@@ -303,9 +303,10 @@ variable, which the release workflow fills from the repository secret of the sam
 [`scripts/treasury-ldflags.sh`](scripts/treasury-ldflags.sh) checks the value (`0x` and 40 hexadecimal digits, not the
 zero address), fails the build on a malformed one and prints only `treasury wallet: set` or `treasury wallet: not set`.
 With the variable unset or empty a build stamps nothing, as every local build and every fork does. The upstream
-release also sets `DISPAT_TREASURY_REQUIRED`, and the release build's first step then fails with
-`DISPAT_TREASURY_REQUIRED is set but DISPAT_TREASURY is empty: this release must carry the treasury wallet`, so a
-missing or renamed secret cannot publish unstamped binaries. The TinyGo binaries
+release also sets `DISPAT_TREASURY_REQUIRED`, and the release's `run.beforeAll` hook in the root `dispat.yaml` then
+fails with `DISPAT_TREASURY_REQUIRED is set but DISPAT_TREASURY is empty: this release must carry the treasury wallet`
+before any package builds or publishes, so a missing or renamed secret cannot publish unstamped binaries or the
+packages released beside them. The dispat package's build checks the same again. The TinyGo binaries
 carry no Sonic client and no wallet. `dispat --version --log-level debug` names the wallet a binary carries, and
 `sh scripts/treasury-ldflags-test.sh` tests the stamp.
 

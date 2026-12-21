@@ -1178,3 +1178,31 @@ func TestHooksRunTestsRunsTheScriptNotTheStage(t *testing.T) {
 	r.RunScriptOK("tests", "--since", "all")
 	assert.Equal(t, "script\n", readFile(t, r, "ran.log"))
 }
+
+// TestHooksFailingBeforeAllStopsTheReleaseBeforeAnyPackagePublishes: run.beforeAll gates the whole release, the
+// provider a consumer waits for included: with the gate failing nothing is built, published or tagged, and with it
+// passing the provider and its consumer both release. The repository's own release checks its treasury wallet so.
+func TestHooksFailingBeforeAllStopsTheReleaseBeforeAnyPackagePublishes(t *testing.T) {
+	r := harness.New(t)
+	cfg := libsConfig(markerBuild, 1)
+	cfg.Scripts["publish"] = models.Script{"echo published >> ../../publish.log"}
+	cfg.Scripts["gate"] = models.Script{`[ -z "${RELEASE_GATE_REQUIRED:-}" ]`}
+	cfg.Run = &models.RunConfig{BeforeAll: []string{"gate"}}
+	cfg.Dependencies = models.Dependencies{{Consumer: "consumer", Provider: "provider"}}
+	r.WriteConfigModel(cfg)
+	r.SeedPackage("packages", "provider")
+	r.SeedPackage("packages", "consumer")
+	r.Commit("feat(provider,consumer): first release")
+
+	res := r.CommandEnv([]string{"RELEASE_GATE_REQUIRED=true"}, "release")
+	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	failure := findEvent(t, res.Events, "beforeAll hook failed, refusing to release")
+	assert.Equal(t, "error", failure.Str("level"))
+	assert.Zero(t, buildRuns(r), "nothing is built")
+	assert.NoFileExists(t, r.Path("publish.log"), "nothing is published, the provider included")
+	assert.Empty(t, r.TagList(), "nothing is tagged")
+
+	r.ReleaseOK()
+	assert.Contains(t, r.TagList(), "provider@0.1.0")
+	assert.Contains(t, r.TagList(), "consumer@0.1.0")
+}
