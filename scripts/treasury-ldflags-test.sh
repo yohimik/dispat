@@ -1,14 +1,20 @@
 #!/bin/sh
 # Tests of treasury-ldflags.sh: malformed values fail without being printed,
-# an unset value stamps nothing, and a set value reaches the accessor. The
+# an unset value stamps nothing unless DISPAT_TREASURY_REQUIRED asks for one,
+# and a set value reaches the accessor. The
 # last case builds dispat with the flag the script prints and reads the address
 # back from `dispat --version --log-level debug`, so a renamed variable or
 # package fails here and not after a release shipped an unstamped binary.
 set -eu
+# The cases below set the requirement themselves; an inherited one would fail
+# the cases that build without a treasury.
+unset DISPAT_TREASURY_REQUIRED
 root=${1:-$(git rev-parse --show-toplevel)}
 root=$(cd "$root" && pwd)
 script="$root/scripts/treasury-ldflags.sh"
 fixture=0x00000000000000000000000000000000000b0001
+newline='
+'
 out=$(mktemp "${TMPDIR:-/tmp}/treasury-ldflags.XXXXXX")
 err=$(mktemp "${TMPDIR:-/tmp}/treasury-ldflags.XXXXXX")
 trap 'rm -f "$out" "$err"' EXIT
@@ -23,6 +29,8 @@ for value in \
   0x00000000000000000000000000000000000b000g \
   " $fixture" \
   "$fixture " \
+  "$fixture$newline$fixture" \
+  "$fixture$newline-X main.other=b0001" \
   0x0000000000000000000000000000000000000000; do
   if DISPAT_TREASURY="$value" sh "$script" > "$out" 2> "$err"; then
     fail "accepted the malformed value \"$value\""
@@ -38,6 +46,18 @@ grep -qx "treasury wallet: not set" "$err" || fail "an empty value did not say \
 (unset DISPAT_TREASURY; sh "$script") > "$out" 2> "$err" || fail "an unset value failed"
 [ ! -s "$out" ] || fail "an unset value printed a flag"
 echo "ok: no value stamps nothing"
+
+if DISPAT_TREASURY_REQUIRED=true DISPAT_TREASURY='' sh "$script" > "$out" 2> "$err"; then
+  fail "a required but empty value passed"
+fi
+[ ! -s "$out" ] || fail "a required but empty value printed a flag"
+grep -qx "DISPAT_TREASURY_REQUIRED is set but DISPAT_TREASURY is empty: this release must carry the treasury wallet" "$err" \
+  || fail "a required but empty value did not say why it failed"
+DISPAT_TREASURY_REQUIRED=true DISPAT_TREASURY=$fixture sh "$script" > "$out" 2> "$err" \
+  || fail "a required and set value failed"
+[ "$(cat "$out")" = "-X github.com/yohimik/dispat/services/dispat/internal/sonic.buildTreasury=$fixture" ] \
+  || fail "a required and set value printed another flag"
+echo "ok: a required treasury fails when empty and stamps when set"
 
 DISPAT_TREASURY=$fixture sh "$script" > "$out" 2> "$err" || fail "a valid value failed"
 grep -qx "treasury wallet: set" "$err" || fail "a valid value did not say \"set\""

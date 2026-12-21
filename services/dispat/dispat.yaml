@@ -72,6 +72,8 @@ scripts:
     # a malformed value and prints only whether one is set; the variable is
     # always passed (empty when unset), so the build argument has a value
     # and a build without one stamps nothing (scripts/treasury-ldflags.sh).
+    # The upstream release also sets DISPAT_TREASURY_REQUIRED, which makes
+    # an empty value fail this check; the builder never needs it.
     - sh ../../scripts/treasury-ldflags.sh > /dev/null
     - DISPAT_TREASURY="${DISPAT_TREASURY:-}" DISPAT_VERSION="$DISPAT_NEW_VERSION" DISPAT_EXPORT_BASE="$PWD/dist" dispat exec export-binaries --for pkg:dispat
     # Already this stage's outputs, in $DISPAT_OUTPUT's own format. A
