@@ -431,8 +431,8 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 	if coordinator != nil {
 		a.reportPreparedProviders(coordinator)
 	}
-	if err != nil && isAnyReleasePublished(results) {
-		a.log.Info().Msg(releaseStoppedRecordingLogText)
+	if err != nil && ctx.Err() == nil && isAnyReleasePublished(results) {
+		a.log.Warn().Msg(releaseStoppedRecordingLogText)
 	}
 	return a.completeRelease(ctx, pl, results, hooks, gh, fleet, cleanup.finish, wh, start, err)
 }

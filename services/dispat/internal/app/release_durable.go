@@ -43,9 +43,10 @@ const receiptBatchMinimumCount = 2
 const (
 	receiptLocalTagUnreadableErrorFormat  = "the local tag for receipt %s could not be read: %w"
 	receiptRemoteTagUnreadableErrorFormat = "the remote tag for receipt %s could not be read: %w"
-	receiptTagUnpreparedErrorFormat       = "local tag %s has no prepared finalization matching its receipt; receipt kept"
-	receiptTagRecordedLogText             = "the release tag of an earlier run's receipt is on the remote; removing the receipt"
-	receiptTagRefPrefix                   = "refs/tags/"
+	receiptLocalTagElsewhereErrorFormat   = "the local tag %s names %s, not its publication receipt's commit %s, and no prepared finalization binds it; receipt kept"
+	receiptRemoteTagAbsentErrorFormat     = "the local tag %s names its publication receipt's commit %s, but the remote has no such tag; receipt kept"
+	receiptRemoteTagElsewhereErrorFormat  = "the remote tag %s names %s, not its publication receipt's commit %s; receipt kept"
+	receiptTagRecordedLogText             = "an earlier run's release tag is on the remote, so its receipt is removed; that run may not have written the GitHub release or the changelog entry: check both, and repair a missing GitHub release with `dispat github --since all`"
 )
 
 // receiptLedger is what one run knows about receipts: the ones an earlier run
@@ -216,7 +217,7 @@ func (d *durableRecorder) pushTag(ctx context.Context, rel *plan.Release) error 
 	if !isHeld {
 		return fmt.Errorf("%w: %s has no receipt before its tag push", release.ErrRecordNotPushed, rel.TagName())
 	}
-	target, err := git.ResolveCommit(ctx, "refs/tags/"+rel.TagName())
+	target, err := git.ResolveCommit(ctx, pinnedPlanningTagRefPrefixText+rel.TagName())
 	if err != nil || target != receipt.Commit {
 		return fmt.Errorf("%w: local tag %s differs from its receipt target: %w", release.ErrTagAtOtherCommit,
 			rel.TagName(), err)
@@ -504,7 +505,7 @@ func (a *App) resumePreparedReleases(ctx context.Context, remote, head string, r
 				return false, err
 			}
 		}
-		target, err := a.git.ResolveCommit(ctx, "refs/tags/"+r.Tag)
+		target, err := a.git.ResolveCommit(ctx, pinnedPlanningTagRefPrefixText+r.Tag)
 		if err != nil || target != marker.TagTarget {
 			return false, fmt.Errorf("local tag %s differs from prepared target: %w", r.Tag, err)
 		}
@@ -603,19 +604,15 @@ func (a *App) settleReceiptsOnce(ctx context.Context, pl *plan.Plan, head, remot
 // before its receipt is written, and a run stopped before finalize leaves both.
 func (a *App) settleTaggedReceipt(ctx context.Context, remote string, r gitx.Receipt, log zerolog.Logger) error {
 	if a.cfg.Commit.IsPushEnabled() {
-		isRecorded, err := a.isReceiptTargetTagged(ctx, remote, r)
-		if err != nil {
+		if err := a.verifyReceiptTargetTagged(ctx, remote, r); err != nil {
 			return err
 		}
-		if !isRecorded {
-			return fmt.Errorf(receiptTagUnpreparedErrorFormat, r.Tag)
-		}
-		log.Info().Str("commit", r.Commit).Str("remote", gitx.RedactURL(remote)).
+		log.Warn().Str("commit", r.Commit).Str("remote", gitx.RedactURL(remote)).
 			Msg(receiptTagRecordedLogText)
 		a.removeReceipt(ctx, remote, r)
 		return nil
 	}
-	local, err := a.git.ResolveCommit(ctx, "refs/tags/"+r.Tag)
+	local, err := a.git.ResolveCommit(ctx, pinnedPlanningTagRefPrefixText+r.Tag)
 	if err != nil {
 		return fmt.Errorf("checking the local tag for receipt %s: %w", r.Tag, err)
 	}
@@ -654,21 +651,28 @@ func (a *App) settleTaggedReceipt(ctx context.Context, remote string, r gitx.Rec
 	return nil
 }
 
-// isReceiptTargetTagged reports whether the release tag names the receipt's own
-// tag target both in this checkout and on the remote.
-func (a *App) isReceiptTargetTagged(ctx context.Context, remote string, r gitx.Receipt) (bool, error) {
-	local, err := a.git.ResolveCommit(ctx, receiptTagRefPrefix+r.Tag)
+// verifyReceiptTargetTagged answers nil when the release tag names the
+// receipt's own tag target both in this checkout and on the remote, and the
+// state that keeps the receipt otherwise.
+func (a *App) verifyReceiptTargetTagged(ctx context.Context, remote string, r gitx.Receipt) error {
+	local, err := a.git.ResolveCommit(ctx, pinnedPlanningTagRefPrefixText+r.Tag)
 	if err != nil {
-		return false, fmt.Errorf(receiptLocalTagUnreadableErrorFormat, r.Tag, err)
+		return fmt.Errorf(receiptLocalTagUnreadableErrorFormat, r.Tag, err)
 	}
 	if local != r.Commit {
-		return false, nil
+		return fmt.Errorf(receiptLocalTagElsewhereErrorFormat, r.Tag, local, r.Commit)
 	}
 	stored, err := a.git.RemoteTagCommit(ctx, remote, r.Tag)
 	if err != nil {
-		return false, fmt.Errorf(receiptRemoteTagUnreadableErrorFormat, r.Tag, err)
+		return fmt.Errorf(receiptRemoteTagUnreadableErrorFormat, r.Tag, err)
 	}
-	return stored == r.Commit, nil
+	if stored == "" {
+		return fmt.Errorf(receiptRemoteTagAbsentErrorFormat, r.Tag, r.Commit)
+	}
+	if stored != r.Commit {
+		return fmt.Errorf(receiptRemoteTagElsewhereErrorFormat, r.Tag, stored, r.Commit)
+	}
+	return nil
 }
 
 // isReceiptPlanned reports whether the plan releases the receipt's package at

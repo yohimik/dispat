@@ -283,7 +283,7 @@ func (a *App) verifyPreparedTags(ctx context.Context, rels []*plan.Release) erro
 		if err != nil || !isHeld {
 			return fmt.Errorf("reading prepared target for %s: %w", rel.TagName(), err)
 		}
-		local, err := a.git.ResolveCommit(ctx, "refs/tags/"+rel.TagName())
+		local, err := a.git.ResolveCommit(ctx, pinnedPlanningTagRefPrefixText+rel.TagName())
 		if err != nil || local != prepared.TagTarget {
 			return fmt.Errorf("%s names %s, expected prepared target %s: %w", rel.TagName(), local,
 				prepared.TagTarget, errors.Join(err, release.ErrTagAtOtherCommit))
@@ -366,7 +366,7 @@ func (a *App) verifyPreparedForPush(ctx context.Context, rels []*plan.Release) e
 		if err != nil || !reachable {
 			return fmt.Errorf("prepared release %s is not on the branch being pushed: %w", rel.TagName(), err)
 		}
-		target, err := a.git.ResolveCommit(ctx, "refs/tags/"+rel.TagName())
+		target, err := a.git.ResolveCommit(ctx, pinnedPlanningTagRefPrefixText+rel.TagName())
 		if err != nil || target != original.TagTarget {
 			return fmt.Errorf("tag %s differs from its prepared target: %w", rel.TagName(),
 				errors.Join(err, release.ErrTagAtOtherCommit))
@@ -638,7 +638,7 @@ func (a *App) refuseRepublishing(ctx context.Context, remote string, rels []*pla
 		if existing[tag] {
 			if a.receipts != nil {
 				if _, held := a.receipts.findHeld(tag); held {
-					local, localErr := a.git.ResolveCommit(ctx, "refs/tags/"+tag)
+					local, localErr := a.git.ResolveCommit(ctx, pinnedPlanningTagRefPrefixText+tag)
 					stored, remoteErr := a.git.RemoteTagCommit(ctx, remote, tag)
 					if localErr != nil || remoteErr != nil {
 						return fmt.Errorf("checking %s before finishing its receipt: %w", tag,

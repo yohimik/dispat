@@ -586,7 +586,7 @@ func TestUnpreparedCommitModeReceiptKeepsLocalTag(t *testing.T) {
 
 	res := r.Release()
 	require.NotZero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
-	assert.Contains(t, res.Stdout, "no prepared finalization matching its receipt")
+	assert.Contains(t, res.Stdout, "no prepared finalization binds it")
 	assert.Contains(t, remoteRefs(t, r, remote), "refs/dispat/receipts/core@0.1.0")
 	assert.Equal(t, 1, reg.uploads(t, "core@0.1.0"), "the completed publication is not repeated")
 	assert.Equal(t, 0, reg.uploads(t, "core@0.2.0"), "no new publication starts after ambiguous evidence")
@@ -602,7 +602,7 @@ func TestReceiptRefusesALocalTagAtAnotherCommit(t *testing.T) {
 
 	result := r.Release()
 	require.NotZero(t, result.Code, "stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
-	assert.Contains(t, result.Stdout+result.Stderr, "no prepared finalization matching its receipt")
+	assert.Contains(t, result.Stdout+result.Stderr, "the local tag core@0.1.0 names "+r.Git("rev-parse", "HEAD")+", not its publication receipt's commit "+planned)
 	refs := remoteRefs(t, r, remote)
 	assert.Contains(t, refs, "refs/dispat/receipts/core@0.1.0")
 	assert.NotContains(t, refs, "refs/tags/core@0.1.0")
@@ -625,7 +625,7 @@ func TestReceiptRefusesARemoteTagAtAnotherCommit(t *testing.T) {
 
 	result := r.Release()
 	require.NotZero(t, result.Code, "stdout:\n%s\nstderr:\n%s", result.Stdout, result.Stderr)
-	assert.Contains(t, result.Stdout+result.Stderr, "no prepared finalization matching its receipt")
+	assert.Contains(t, result.Stdout+result.Stderr, "the remote tag core@0.1.0 names "+foreign+", not its publication receipt's commit "+planned)
 	refs := remoteRefs(t, r, remote)
 	assert.Contains(t, refs, "refs/dispat/receipts/core@0.1.0")
 	assert.Equal(t, foreign, r.Git("ls-remote", remote, "refs/tags/core@0.1.0^{}")[:40])

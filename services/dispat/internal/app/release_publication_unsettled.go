@@ -29,12 +29,15 @@ type publicationUnsettledRecording struct {
 // became uncertain, or before a distributed run lost its coordination state.
 // An uncertain package has no publish outcome to record.
 // Run hooks and shared include regeneration could start new operator effects
-// or consume its unverified source, so this path does neither. The caller's
-// release exclusion remains held after these known records finish.
+// or consume its unverified source, so this path does neither. This path
+// decides nothing about the release exclusion: the caller keeps it while a
+// publication is uncertain or an accepted claim is unsettled
+// (requireChoreographyQuiescent), and gives it back otherwise.
 func (a *App) recordKnownPublishedWhileUnsettled(ctx context.Context, recording publicationUnsettledRecording) error {
 	if !isAnyReleasePublished(recording.results) {
 		return nil
 	}
+	a.log.Warn().Msg(releaseUnsettledRecordingLogText)
 	recordCtx, stopRecording := context.WithTimeout(context.WithoutCancel(ctx), release.RecordTimeout)
 	defer stopRecording()
 	crit := &criticals{}

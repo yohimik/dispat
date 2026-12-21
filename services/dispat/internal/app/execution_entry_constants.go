@@ -23,6 +23,7 @@ const (
 	preflightMissingReturnChannelErrorText      = "distributed preflight has no return channel"
 	releaseBeforeEffectsRefusalLogText          = "refusing release before task effects"
 	releaseStoppedRecordingLogText              = "the run stopped early; recording the packages that published"
+	releaseUnsettledRecordingLogText            = "the run stopped with unsettled state; recording the packages known to have published, without run hooks"
 	releaseCleanupRetainedLogText               = "release cleanup retained its lock and evidence"
 	releasePickerUnsettledLogText               = "first-node compiled picker stopped before settlement"
 	releasePlanningBytesChangedErrorText        = "execution: source or configuration bytes changed while the release plan was computed"
