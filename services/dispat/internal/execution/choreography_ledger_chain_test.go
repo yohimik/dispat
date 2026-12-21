@@ -166,6 +166,8 @@ func TestLedgerChainReplaysAsTheSameEventsWrittenSingly(t *testing.T) {
 	chained := f.coldEvents(t, f.persist.opts)
 	written := f.coldEvents(t, singleOpts)
 	require.Len(t, chained, len(written))
+	require.Equal(t, ledgerChainAcceptedSequences(t, single.accepted, written),
+		ledgerChainAcceptedSequences(t, f.persist.accepted, chained))
 	for i := range chained {
 		chained[i].LedgerOID, written[i].LedgerOID = "", ""
 	}
@@ -175,8 +177,27 @@ func TestLedgerChainReplaysAsTheSameEventsWrittenSingly(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, singleTip, remoteChoreographyOID(t, f.fixture, f.specs[task].Branch))
 	}
-	require.Equal(t, single.accepted, f.persist.accepted)
 	require.Equal(t, single.packageState, f.persist.packageState)
+}
+
+// ledgerChainAcceptedSequences checks that every accepted cursor names the
+// ledger commit of the event at its sequence, and answers the sequences. The
+// two ledgers' commits themselves may differ: a transport commit carries the
+// second it was written in, and the two writes need not share one.
+func ledgerChainAcceptedSequences(t *testing.T, accepted map[string]ChoreographyEventCursor,
+	events []ChoreographyEvent) map[string]uint64 {
+	t.Helper()
+	ledgerOIDs := make(map[uint64]string, len(events))
+	for _, event := range events {
+		ledgerOIDs[event.Sequence] = event.LedgerOID
+	}
+	sequences := make(map[string]uint64, len(accepted))
+	for digest, cursor := range accepted {
+		require.Equal(t, ledgerOIDs[cursor.Sequence], cursor.OID,
+			"accepted proposal %s names the ledger commit of its event", digest)
+		sequences[digest] = cursor.Sequence
+	}
+	return sequences
 }
 
 func writeLedgerChainRefusalHook(t *testing.T, endpoint, branch string) {
