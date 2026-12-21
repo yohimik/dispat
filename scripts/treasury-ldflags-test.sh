@@ -32,7 +32,7 @@ for value in \
   echo "ok: refuses \"$value\""
 done
 
-DISPAT_TREASURY= sh "$script" > "$out" 2> "$err" || fail "an empty value failed"
+DISPAT_TREASURY='' sh "$script" > "$out" 2> "$err" || fail "an empty value failed"
 [ ! -s "$out" ] || fail "an empty value printed a flag"
 grep -qx "treasury wallet: not set" "$err" || fail "an empty value did not say \"not set\""
 (unset DISPAT_TREASURY; sh "$script") > "$out" 2> "$err" || fail "an unset value failed"
