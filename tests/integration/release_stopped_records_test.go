@@ -39,7 +39,7 @@ const (
 	stoppedClosingHookSeconds = "30"
 	stoppedRecordingLogText   = "the run stopped early; recording the packages that published"
 	unsettledRecordingLogText = "the run stopped with unsettled state; recording the packages known to have published"
-	receiptRemovedLogText     = "that run may not have written the GitHub release or the changelog entry"
+	receiptRemovedLogText     = "That run may not have written the GitHub release or the changelog entry"
 )
 
 // useFreshMachine gives the following dispat processes a user directory of
@@ -392,6 +392,7 @@ func TestReceiptBesideALocalOnlyTagIsKept(t *testing.T) {
 	res := r.Release()
 	require.NotZero(t, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	assert.Contains(t, res.Stdout, "commit "+planned+", but the remote has no such tag")
+	assert.Contains(t, res.Stdout, "verify the tag and push it")
 	refs := remoteRefs(t, r, remote)
 	assert.Equal(t, []string{"core@0.1.0"}, receiptsOn(refs))
 	assert.NotContains(t, refs, "refs/tags/core@0.1.0")
@@ -422,6 +423,7 @@ func TestReceiptBesideAMovedLocalTagIsKept(t *testing.T) {
 	assert.Equal(t, []string{"core@0.1.0"}, receiptsOn(refs), "stdout:\n%s", res.Stdout)
 	assert.NotZero(t, res.Code)
 	assert.Contains(t, res.Stdout, "the local tag core@0.1.0 names "+moved)
+	assert.Contains(t, res.Stdout, "repair the local tag, or remove refs/dispat/receipts/core@0.1.0")
 	assert.Zero(t, reg.uploads(t, "core@0.1.0"))
 	assert.Zero(t, reg.uploads(t, "ui@0.1.0"))
 }

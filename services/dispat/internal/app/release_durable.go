@@ -43,10 +43,10 @@ const receiptBatchMinimumCount = 2
 const (
 	receiptLocalTagUnreadableErrorFormat  = "the local tag for receipt %s could not be read: %w"
 	receiptRemoteTagUnreadableErrorFormat = "the remote tag for receipt %s could not be read: %w"
-	receiptLocalTagElsewhereErrorFormat   = "the local tag %s names %s, not its publication receipt's commit %s, and no prepared finalization binds it; receipt kept"
-	receiptRemoteTagAbsentErrorFormat     = "the local tag %s names its publication receipt's commit %s, but the remote has no such tag; receipt kept"
-	receiptRemoteTagElsewhereErrorFormat  = "the remote tag %s names %s, not its publication receipt's commit %s; receipt kept"
-	receiptTagRecordedLogText             = "an earlier run's release tag is on the remote, so its receipt is removed; that run may not have written the GitHub release or the changelog entry: check both, and repair a missing GitHub release with `dispat github --since all`"
+	receiptLocalTagElsewhereErrorFormat   = "the local tag %[1]s names %[2]s, not its publication receipt's commit %[3]s, and no prepared finalization binds it; receipt kept: repair the local tag, or remove refs/dispat/receipts/%[1]s once the release record is verified"
+	receiptRemoteTagAbsentErrorFormat     = "the local tag %[1]s names its publication receipt's commit %[2]s, but the remote has no such tag; receipt kept: verify the tag and push it, or release from a fresh clone"
+	receiptRemoteTagElsewhereErrorFormat  = "the remote tag %[1]s names %[2]s, not its publication receipt's commit %[3]s; receipt kept: find out what wrote that tag, and remove refs/dispat/receipts/%[1]s once the release record is verified"
+	receiptTagRecordedLogText             = "an earlier run's release tag is on the remote, so its receipt is no longer needed; removing it. That run may not have written the GitHub release or the changelog entry: check both, and repair a missing GitHub release with `dispat github --since all`"
 )
 
 // receiptLedger is what one run knows about receipts: the ones an earlier run
