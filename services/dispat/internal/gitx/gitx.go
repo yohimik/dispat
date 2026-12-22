@@ -690,6 +690,9 @@ type LocalGitx struct {
 	// batch is the shared batch reader of a store that keeps a memo (see
 	// object_batch.go).
 	batch *objectBatch
+	// looseObjects describes the store for the writer that needs no git
+	// process (see loose_object_store.go).
+	looseObjects looseObjectStoreHolder
 }
 
 var _ Gitx = (*LocalGitx)(nil)

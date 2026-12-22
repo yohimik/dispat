@@ -173,8 +173,33 @@ func (f *GitFault) Env() []string {
 	env := []string{"PATH=" + f.dir + string(os.PathListSeparator) + os.Getenv("PATH")}
 	for fault := f; fault != nil; fault = fault.next {
 		env = append(env, fault.settings()...)
+		if fault.isNamingMessageWrite() {
+			env = append(env, gitMessageWriteEnvironment())
+		}
 	}
 	return env
+}
+
+// gitMessageWriteCommand is the Git command that stores a transport message
+// where dispat leaves its store to Git.
+const gitMessageWriteCommand = "unpack-objects"
+
+// isNamingMessageWrite reports whether the fault waits for Git to store a
+// transport message. A run stores its messages without a Git process, so such
+// a fault would never meet one.
+func (f *GitFault) isNamingMessageWrite() bool {
+	return strings.Contains(f.Pattern, gitMessageWriteCommand) || strings.Contains(f.ArmAfter, gitMessageWriteCommand)
+}
+
+// gitMessageWriteEnvironment has the run store its messages with Git: it
+// states core.looseCompression, one of the settings dispat leaves a store to
+// Git for, at Git's own default, so nothing else about Git changes. The
+// variable is the one Git hands its own `-c` options to a child in: Git reads
+// it beside GIT_CONFIG_COUNT, so the settings a scenario or the machine counts
+// there stay.
+func gitMessageWriteEnvironment() string {
+	const variable, setting = "GIT_CONFIG_PARAMETERS", "'core.looseCompression=1'"
+	return variable + "=" + strings.TrimSpace(os.Getenv(variable)+" "+setting)
 }
 
 // settings is one fault's part of the environment, under its own prefix. The

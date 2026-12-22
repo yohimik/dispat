@@ -361,8 +361,9 @@ func executionDocument(t *testing.T, message map[string]any) []byte {
 // creation; every fault still stops dispatch before a command or tag.
 func TestExecutionMailboxGitFaults(t *testing.T) {
 	for name, pattern := range map[string]string{
-		// A signed message's blobs, trees and commit are written by one
-		// unpack-objects; the input state's commit is still a commit-tree.
+		// The harness leaves the store of this case to git, which writes a
+		// signed message's blobs, trees and commit with one unpack-objects;
+		// the input state's commit is always a commit-tree.
 		"a message write that fails": "*unpack-objects*",
 		"a commit that fails":        "*commit-tree*",
 		"a push that fails":          "*push*dispat-worker-*",

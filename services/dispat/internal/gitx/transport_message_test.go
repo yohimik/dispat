@@ -52,11 +52,12 @@ func commitStamp(t *testing.T, root, commit string) string {
 	return ""
 }
 
-// TestTransportMessageMatchesTheObjectsGitWrites: one pack written by one
-// unpack-objects holds exactly the objects that hash-object, mktree and
-// commit-tree wrote for the same message, in a SHA-1 and a SHA-256
-// repository, with carried entries git sorts specially (a file and a folder
-// whose names share a prefix), an executable and a symlink, and two parents.
+// TestTransportMessageMatchesTheObjectsGitWrites: in a store left to git, one
+// pack written by one unpack-objects holds exactly the objects that
+// hash-object, mktree and commit-tree wrote for the same message, in a SHA-1
+// and a SHA-256 repository, with carried entries git sorts specially (a file
+// and a folder whose names share a prefix), an executable and a symlink, and
+// two parents.
 func TestTransportMessageMatchesTheObjectsGitWrites(t *testing.T) {
 	for _, format := range []string{"sha1", "sha256"} {
 		t.Run(format, func(t *testing.T) {
@@ -106,8 +107,8 @@ func TestTransportMessageRefusesMissingObjects(t *testing.T) {
 }
 
 // BenchmarkTransportMessageWrite reports the git processes one signed
-// message costs: written as one pack, and written one process per object as
-// the transport did before.
+// message costs: written in this process, as a store that keeps a shared
+// object reader does, written as one pack, and written one process per object.
 func BenchmarkTransportMessageWrite(b *testing.B) {
 	root := b.TempDir()
 	out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput()
@@ -123,6 +124,17 @@ func BenchmarkTransportMessageWrite(b *testing.B) {
 		}
 		b.ReportMetric(float64(GitInvocations()-before)/float64(b.N), "git-invocations/message")
 	}
+	b.Run("in-process", func(b *testing.B) {
+		sharing := &LocalGitx{Dir: root}
+		sharing.RememberImmutableObjects()
+		defer sharing.CloseObjectReader()
+		report(b, func(index int) {
+			message.Document = []byte("in process " + strconv.Itoa(index))
+			if _, err := sharing.WriteTransportMessage(b.Context(), message); err != nil {
+				b.Fatal(err)
+			}
+		})
+	})
 	b.Run("one-pack", func(b *testing.B) {
 		report(b, func(index int) {
 			message.Document = []byte(strconv.Itoa(index))

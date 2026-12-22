@@ -843,9 +843,10 @@ func isPathDeclared(path string, declared []string) bool {
 // empty string when it cannot be asked.
 //
 // The failure is deliberately not returned. The version travels in a node's
-// description of itself, where it is a diagnostic a person reads and never a
-// decision anything is made from, so a node whose git could not be asked
-// reports nothing rather than refusing to serve over it.
+// description of itself, where it is a diagnostic a person reads, so a node
+// whose git could not be asked reports nothing rather than refusing to serve
+// over it. The one decision made from it, whether this process may write loose
+// objects, takes the empty answer for a no.
 func (c *LocalGitx) GitVersion(ctx context.Context) string {
 	out, _ := c.run(ctx, "--version")
 	return strings.TrimSpace(out)
@@ -1917,16 +1918,25 @@ func (r *ObjectReader) request(oid, objectType string) (int64, error) {
 // requestAnyType asks for one object and answers its type and the length the
 // header promised.
 func (r *ObjectReader) requestAnyType(oid string) (string, int64, error) {
-	request := oid + "\n"
+	if err := r.send(oid + transportObjectLineSeparatorText); err != nil {
+		r.isBroken = true
+		return "", 0, fmt.Errorf("gitx: asking the object reader for %s: %w", oid, err)
+	}
+	return r.readAnswerHeader(oid)
+}
+
+func (r *ObjectReader) send(request string) error {
 	n, err := io.WriteString(r.stdin, request)
 	if err == nil && n != len(request) {
 		err = io.ErrShortWrite
 	}
-	if err != nil {
-		r.isBroken = true
-		return "", 0, fmt.Errorf("gitx: asking the object reader for %s: %w", oid, err)
-	}
-	header, err := r.stdout.ReadSlice('\n')
+	return err
+}
+
+// readAnswerHeader reads the type and the length the reader answers about an
+// object it was asked for.
+func (r *ObjectReader) readAnswerHeader(oid string) (string, int64, error) {
+	header, err := r.stdout.ReadSlice(transportObjectHeaderLineDelimiterByte)
 	if errors.Is(err, bufio.ErrBufferFull) || len(header) > MaxObjectHeaderBytes {
 		r.isBroken = true
 		return "", 0, fmt.Errorf("gitx: the object header exceeds %d bytes: %w", MaxObjectHeaderBytes, ErrTransportLimit)

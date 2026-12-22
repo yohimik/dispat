@@ -128,6 +128,8 @@ func TestMailboxTreeCacheOnlyMemoizesCompleteImmutableTrees(t *testing.T) {
 	f := newMailboxFixture(t)
 	first := mailboxCacheCommit(t, f, "first")
 	second := mailboxCacheCommit(t, f, "second")
+	// Writing them started the shared reader: end it, so the read pays its own.
+	f.git.CloseObjectReader()
 	before := gitx.GitInvocations()
 	tree, err := f.mailbox.readTree(t.Context(), first)
 	require.NoError(t, err)

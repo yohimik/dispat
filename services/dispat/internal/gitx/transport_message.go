@@ -25,16 +25,19 @@ import (
 // message carries, and the commit over it: five objects. Written one git
 // process per object they cost five process starts per message, and the first
 // node writes several messages for every task of a run. WriteTransportMessage
-// computes all five objects here and hands them to git as one pack, so one
-// `unpack-objects` writes them with git's own object format, permissions,
-// fsync and temporary-file rename. `--strict` refuses an entry or parent that
-// is not in the store, as mktree and commit-tree did.
+// computes all five objects here and hands them to the store's object writer
+// (transport_object_write.go), which writes them as loose objects from this
+// process or, when it cannot, with one `git unpack-objects --strict`. Either
+// way an entry or parent that is not in the store refuses the message, as
+// mktree and commit-tree did.
 //
-// The message kind is on the command line, as `-c dispat.message=dispat
-// transport <kind>`, so a process listing (and the integration suite's Git
-// fault stand-in) can tell which message a write is for, as it could from
-// commit-tree's message argument.
+// Of a git process the message kind is on the command line, as
+// `-c dispat.message=dispat transport <kind>`, so a process listing (and the
+// integration suite's Git fault stand-in) can tell which message a write is
+// for, as it could from commit-tree's message argument.
 const (
+	// transportObjectHeaderFormat begins every object: its kind and its size.
+	transportObjectHeaderFormat  = "%s %d\x00"
 	transportMessageConfigFormat = "dispat.message=" + transportMessagePrefix + "%s"
 	transportPackSignature       = "PACK"
 	transportPackVersion         = 2
@@ -51,6 +54,7 @@ const (
 	transportTreeKind            = "tree"
 	transportBlobKind            = "blob"
 	transportCommitKind          = "commit"
+	transportTreeModePaddingText = "0"
 )
 
 // TransportMessage is one signed message to write: its kind, its document and
@@ -65,9 +69,10 @@ type TransportMessage struct {
 	Carried   []TreeEntry
 }
 
-// transportObject is one object of a message pack.
+// transportObject is one object of a message.
 type transportObject struct {
 	kind    string
+	oid     string
 	content []byte
 }
 
@@ -92,6 +97,10 @@ func (c *LocalGitx) resolveObjectFormat(ctx context.Context) (string, error) {
 	return format, nil
 }
 
+func newTransportObject(format, kind string, content []byte) transportObject {
+	return transportObject{kind: kind, oid: formatObjectID(format, kind, content), content: content}
+}
+
 func newObjectHash(format string) hash.Hash {
 	if format == transportObjectFormatSHA256 {
 		return sha256.New()
@@ -102,9 +111,15 @@ func newObjectHash(format string) hash.Hash {
 // formatObjectID is git's id of an object: the hash of its header and content.
 func formatObjectID(format, kind string, content []byte) string {
 	digest := newObjectHash(format)
-	fmt.Fprintf(digest, "%s %d\x00", kind, len(content))
+	fmt.Fprintf(digest, transportObjectHeaderFormat, kind, len(content))
 	digest.Write(content)
 	return hex.EncodeToString(digest.Sum(nil))
+}
+
+// canonicalizeTreeMode is a mode without leading zeros, as a tree object
+// states it.
+func canonicalizeTreeMode(mode string) string {
+	return strings.TrimLeft(mode, transportTreeModePaddingText)
 }
 
 // formatTreeContent is the content of a tree object with these entries, in
@@ -113,25 +128,28 @@ func formatObjectID(format, kind string, content []byte) string {
 func formatTreeContent(entries []TreeEntry) ([]byte, error) {
 	sorted := slices.Clone(entries)
 	key := func(entry TreeEntry) string {
-		if entry.Mode == TreeModeDir {
+		if canonicalizeTreeMode(entry.Mode) == transportTreeDirectoryMode {
 			return entry.Name + "/"
 		}
 		return entry.Name
 	}
 	slices.SortFunc(sorted, func(left, right TreeEntry) int { return strings.Compare(key(left), key(right)) })
 	var content bytes.Buffer
-	for index, entry := range sorted {
+	seen := make(map[string]bool, len(sorted))
+	for _, entry := range sorted {
 		if entry.Name == "" || strings.ContainsAny(entry.Name, "/\x00") {
 			return nil, fmt.Errorf("gitx: tree entry %q names more than one level", entry.Name)
 		}
-		if index > 0 && sorted[index-1].Name == entry.Name {
+		// A file and a folder of one name need not be neighbours in the order.
+		if seen[entry.Name] {
 			return nil, fmt.Errorf("gitx: tree entry %q appears twice", entry.Name)
 		}
+		seen[entry.Name] = true
 		raw, err := hex.DecodeString(entry.OID)
 		if err != nil || !transportOID(entry.OID) {
 			return nil, fmt.Errorf("gitx: tree entry %q has no valid object id", entry.Name)
 		}
-		mode := strings.TrimLeft(entry.Mode, "0")
+		mode := canonicalizeTreeMode(entry.Mode)
 		if _, err := strconv.ParseUint(mode, 8, 32); err != nil {
 			return nil, fmt.Errorf("gitx: tree entry %q has mode %q", entry.Name, entry.Mode)
 		}
@@ -196,9 +214,11 @@ func formatTransportPack(format string, objects []transportObject) ([]byte, erro
 	return pack.Bytes(), nil
 }
 
-// WriteTransportMessage writes one signed message's objects with one git
-// process and answers the commit's id.
+// WriteTransportMessage writes one signed message's objects into the store and
+// answers the commit's id.
 func (c *LocalGitx) WriteTransportMessage(ctx context.Context, message TransportMessage) (string, error) {
+	// The writer first: describing the store for it answers the format too.
+	writer := c.objectWriter(ctx)
 	format, err := c.resolveObjectFormat(ctx)
 	if err != nil {
 		return "", err
@@ -213,37 +233,33 @@ func (c *LocalGitx) WriteTransportMessage(ctx context.Context, message Transport
 		// the exact parent set, so a duplicate is refused.
 		return "", fmt.Errorf("gitx: duplicate transport parent")
 	}
-	signature := []byte(message.Signature)
-	documentOID := formatObjectID(format, transportBlobKind, message.Document)
-	signatureOID := formatObjectID(format, transportBlobKind, signature)
-	inner, err := formatTreeContent([]TreeEntry{
-		{Mode: TreeModeFile, Type: transportBlobKind, OID: documentOID, Name: message.Kind + ".json"},
-		{Mode: TreeModeFile, Type: transportBlobKind, OID: signatureOID, Name: message.Kind + ".sig"},
-	})
+	document := newTransportObject(format, transportBlobKind, message.Document)
+	signature := newTransportObject(format, transportBlobKind, []byte(message.Signature))
+	innerEntries := []TreeEntry{
+		{Mode: TreeModeFile, Type: transportBlobKind, OID: document.oid, Name: message.Kind + ".json"},
+		{Mode: TreeModeFile, Type: transportBlobKind, OID: signature.oid, Name: message.Kind + ".sig"},
+	}
+	innerContent, err := formatTreeContent(innerEntries)
 	if err != nil {
 		return "", err
 	}
-	innerOID := formatObjectID(format, transportTreeKind, inner)
-	root, err := formatTreeContent(append([]TreeEntry{
-		{Mode: TreeModeDir, Type: transportTreeKind, OID: innerOID, Name: message.Folder},
-	}, message.Carried...))
+	inner := newTransportObject(format, transportTreeKind, innerContent)
+	rootEntries := append([]TreeEntry{
+		{Mode: TreeModeDir, Type: transportTreeKind, OID: inner.oid, Name: message.Folder},
+	}, message.Carried...)
+	rootContent, err := formatTreeContent(rootEntries)
 	if err != nil {
 		return "", err
 	}
-	rootOID := formatObjectID(format, transportTreeKind, root)
-	commit := formatTransportCommitContent(rootOID, message.Parents, message.Kind, time.Now().UTC())
-	commitOID := formatObjectID(format, transportCommitKind, commit)
-	pack, err := formatTransportPack(format, []transportObject{
-		{kind: transportBlobKind, content: message.Document}, {kind: transportBlobKind, content: signature},
-		{kind: transportTreeKind, content: inner}, {kind: transportTreeKind, content: root},
-		{kind: transportCommitKind, content: commit},
-	})
-	if err != nil {
+	root := newTransportObject(format, transportTreeKind, rootContent)
+	commit := newTransportObject(format, transportCommitKind,
+		formatTransportCommitContent(root.oid, message.Parents, message.Kind, time.Now().UTC()))
+	if err := writer.writeObjects(ctx, transportObjectWrite{
+		kind: message.Kind, format: format,
+		objects: []transportObject{document, signature, inner, root, commit},
+		entries: append(innerEntries, rootEntries...), parents: message.Parents,
+	}); err != nil {
 		return "", err
 	}
-	if _, err := c.runStream(ctx, gitStream{stdin: bytes.NewReader(pack), env: []string{transportDisableReplacementEnvironmentValue}},
-		"-c", fmt.Sprintf(transportMessageConfigFormat, message.Kind), "unpack-objects", "-q", "--strict"); err != nil {
-		return "", fmt.Errorf("gitx: writing the transport message %s: %w", message.Kind, err)
-	}
-	return commitOID, nil
+	return commit.oid, nil
 }

@@ -1652,9 +1652,9 @@ func (m *GitMailbox) Withdraw(ctx context.Context, branch, expectedOld string) (
 
 // commitMessage writes one message as a transport commit: the document, its
 // signature, the `dispat` folder holding both, whatever else the message
-// carries beside them, and the commit over all of it, written with one git
-// process (gitx.WriteTransportMessage). An entry name never holds a path
-// separator, so a carried entry cannot reach into the message's own folder.
+// carries beside them, and the commit over all of it
+// (gitx.WriteTransportMessage). An entry name never holds a path separator, so
+// a carried entry cannot reach into the message's own folder.
 //
 // What a message carries beside itself is build output, and it travels in the
 // same commit rather than in one of its own for one reason: a push sends the

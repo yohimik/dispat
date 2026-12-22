@@ -359,3 +359,36 @@ func TestGitFaultConcurrentMatchesReserveDistinctOrdinals(t *testing.T) {
 	assert.Equal(t, 1, selected, "exactly one process claims the requested ordinal")
 	assert.Equal(t, invocations, fault.Matches(), "all concurrent matches reserve one ordinal")
 }
+
+// A fault that names the Git command storing a message has the run store its
+// messages with Git; every other fault leaves the run as it is.
+func TestGitFaultNamingAMessageWriteLeavesTheStoreToGit(t *testing.T) {
+	const setting = "core.loosecompression=1"
+	assert.Contains(t, listGitSettings(t, NewGitFault(t, GitFault{Pattern: "*dispat transport slot unpack-objects*"}).Env()), setting)
+	assert.Contains(t, listGitSettings(t, NewGitFault(t, GitFault{Pattern: "*push*", ArmAfter: "*unpack-objects*"}).Env()), setting)
+	first, _ := NewGitFaultChain(t, GitFault{Pattern: "*push*"}, GitFault{Pattern: "*unpack-objects*"})
+	assert.Contains(t, listGitSettings(t, first.Env()), setting)
+	assert.NotContains(t, listGitSettings(t, NewGitFault(t, GitFault{Pattern: "*push*"}).Env()), setting)
+}
+
+// TestGitFaultNamingAMessageWriteKeepsTheScenariosSettings: what a scenario
+// counts in GIT_CONFIG_COUNT and what the machine passes down are read beside
+// the setting the fault adds.
+func TestGitFaultNamingAMessageWriteKeepsTheScenariosSettings(t *testing.T) {
+	t.Setenv("GIT_CONFIG_PARAMETERS", "'user.name=machine'")
+	scenario := []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=protocol.file.allow", "GIT_CONFIG_VALUE_0=always"}
+
+	settings := listGitSettings(t, append(scenario, NewGitFault(t, GitFault{Pattern: "*unpack-objects*"}).Env()...))
+
+	assert.Subset(t, settings, []string{"protocol.file.allow=always", "user.name=machine", "core.loosecompression=1"})
+}
+
+// listGitSettings is what Git itself reads as its settings in an environment.
+func listGitSettings(t *testing.T, env []string) []string {
+	t.Helper()
+	command := exec.Command("git", "config", "--list")
+	command.Dir, command.Env = t.TempDir(), append(os.Environ(), env...)
+	out, err := command.CombinedOutput()
+	require.NoError(t, err, "%s", out)
+	return strings.Split(strings.TrimSpace(string(out)), "\n")
+}

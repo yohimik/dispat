@@ -14,7 +14,9 @@ package gitx
 // on it, a missing object included, is repeated on a reader of its own, which
 // is exactly what the read would have done without the shared one: an object
 // another process wrote since the shared reader started is found by git's own
-// re-scan of the object store on a miss, and the repeat answers any doubt.
+// re-scan of the object store on a miss, and the repeat answers any doubt. A
+// read refused for a transport limit is not repeated: the object is as large
+// on any reader.
 // One read holds the reader at a time, so two goroutines never interleave on
 // its pipe.
 
@@ -59,14 +61,15 @@ func (c *LocalGitx) objectBatch() *objectBatch {
 }
 
 // UseObjectReader runs read on this store's shared batch reader, or on a
-// reader of its own when the store keeps none or the shared one failed.
+// reader of its own when the store keeps none or the shared one failed for
+// another reason than a transport limit.
 //
 // read must leave the reader at an object boundary or fail; every
 // ObjectReader method does. Its result is used only from its last run.
 func (c *LocalGitx) UseObjectReader(ctx context.Context, read func(*ObjectReader) error) error {
 	if batch := c.objectBatch(); batch != nil {
-		if err := batch.use(ctx, c, read); err == nil {
-			return nil
+		if err := batch.use(ctx, c, read); err == nil || errors.Is(err, ErrTransportLimit) {
+			return err
 		}
 	}
 	reader, err := OpenObjectReader(ctx, c)
