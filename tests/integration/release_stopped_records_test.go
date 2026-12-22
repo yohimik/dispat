@@ -291,7 +291,10 @@ func TestKilledReleaseSettlesSelfRecordedAndPendingReceiptsTogether(t *testing.T
 	require.Subset(t, receiptsOn(before), []string{"cli@0.1.0", "core@0.1.0"}, output)
 
 	useFreshMachine(t)
-	next := harness.Clone(t, s.remote).ReleaseOK()
+	tagPushes := harness.NewGitFault(t, harness.GitFault{Pattern: "*push*refs/tags/core@0.1.0*", Nth: receiptCountingNth})
+	next := harness.Clone(t, s.remote).CommandEnv(tagPushes.Env(), "release")
+	require.Zero(t, next.Code, "stdout:\n%s\nstderr:\n%s", next.Stdout, next.Stderr)
+	assert.Zero(t, tagPushes.Matches(), "a finished release tag is not written again")
 	assert.True(t, harness.IsCodePresentForPackage(next.Events, "W246", "cli"), "stdout:\n%s", next.Stdout)
 	assert.False(t, harness.IsCodePresentForPackage(next.Events, "W246", "core"), "core was recorded already")
 	removals := slices.DeleteFunc(slices.Clone(next.Events), func(event harness.Event) bool {
@@ -392,6 +395,33 @@ func TestReceiptBesideALocalOnlyTagIsKept(t *testing.T) {
 	refs := remoteRefs(t, r, remote)
 	assert.Equal(t, []string{"core@0.1.0"}, receiptsOn(refs))
 	assert.NotContains(t, refs, "refs/tags/core@0.1.0")
+	assert.Zero(t, reg.uploads(t, "core@0.1.0"))
+	assert.Zero(t, reg.uploads(t, "ui@0.1.0"))
+}
+
+// TestReceiptBesideAMovedLocalTagIsKept: the remote tag names the receipt's
+// target and the checkout's own tag does not. With `commit.verify` off nothing
+// earlier compares the two, so the settlement itself has to keep the receipt.
+func TestReceiptBesideAMovedLocalTagIsKept(t *testing.T) {
+	useFreshMachine(t)
+	reg := newFileRegistry(t)
+	r, remote := durabilityRepo(t, reg, &models.CommitConfig{
+		Enabled: models.Bool(true), Push: true, Verify: models.Bool(false),
+	})
+	planned := r.Git("rev-parse", "HEAD")
+	writeReceiptByHand(t, r, "core", "0.1.0", planned)
+	r.Git("tag", "-a", "-m", "the finished record", "core@0.1.0")
+	r.Git("push", "-q", "origin", "refs/tags/core@0.1.0")
+	r.CommitEmpty("chore: a later commit")
+	r.Git("push", "-q", "origin", "HEAD:refs/heads/"+harness.DefaultBranch)
+	r.Git("tag", "-f", "-a", "-m", "moved in this checkout", "core@0.1.0")
+	moved := r.Git("rev-parse", "HEAD")
+
+	res := r.Release()
+	refs := remoteRefs(t, r, remote)
+	assert.Equal(t, []string{"core@0.1.0"}, receiptsOn(refs), "stdout:\n%s", res.Stdout)
+	assert.NotZero(t, res.Code)
+	assert.Contains(t, res.Stdout, "the local tag core@0.1.0 names "+moved)
 	assert.Zero(t, reg.uploads(t, "core@0.1.0"))
 	assert.Zero(t, reg.uploads(t, "ui@0.1.0"))
 }
