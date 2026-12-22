@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"os"
 	"os/exec"
@@ -506,6 +509,59 @@ func TestClaimProposalsCountContinuations(t *testing.T) {
 				t.Fatalf("got %v proposals per claim, want %v", *counts.ProposalsPerClaim, want)
 			}
 		})
+	}
+}
+
+// readProductText is the string constants a product source file declares, by
+// name. The execution package is internal to its module, so the harness
+// cannot import them.
+func readProductText(t *testing.T, name string) map[string]string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "..", "services", "dispat", "internal", "execution", name), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	constants := map[string]string{}
+	ast.Inspect(file, func(node ast.Node) bool {
+		declared, isValue := node.(*ast.ValueSpec)
+		if !isValue || len(declared.Names) != len(declared.Values) {
+			return true
+		}
+		for index, value := range declared.Values {
+			literal, isLiteral := value.(*ast.BasicLit)
+			if !isLiteral || literal.Kind != token.STRING {
+				continue
+			}
+			if text, err := strconv.Unquote(literal.Value); err == nil {
+				constants[declared.Names[index].Name] = text
+			}
+		}
+		return true
+	})
+	return constants
+}
+
+// TestClaimDecisionLinesAreTheProducts holds the log text the harness counts
+// proposals by to the product's own constants: a line reworded in the product
+// alone would leave its proposals uncounted, which shows only as a figure
+// below one proposal per accepted claim.
+func TestClaimDecisionLinesAreTheProducts(t *testing.T) {
+	log, continuation := readProductText(t, "choreography_log.go"), readProductText(t, "choreography_continuation_broker.go")
+	for _, row := range []struct {
+		constants     map[string]string
+		product, want string
+	}{
+		{log, "choreographyClaimAcceptedMessage", claimAcceptedMessage},
+		{log, "choreographyClaimRefusedMessage", claimRefusedMessage},
+		{log, "ChoreographyProposalLogField", proposalLogField},
+		{log, "ChoreographyTaskLogField", taskLogField},
+		{log, "ChoreographyWorkerLogField", workerLogField},
+		{continuation, "choreographyContinuationAdmittedMessage", continuationAdmittedMessage},
+		{continuation, "choreographyContinuationDeclinedMessage", continuationRefusedMessage},
+	} {
+		if got, isDeclared := row.constants[row.product]; !isDeclared || got != row.want {
+			t.Errorf("the harness counts %q, the product's %s is %q (declared: %v)", row.want, row.product, got, isDeclared)
+		}
 	}
 }
 
