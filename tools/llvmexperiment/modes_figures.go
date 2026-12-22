@@ -46,6 +46,16 @@ const (
 	checkChainOrderText       = "every consumer build of the chain started after its provider's build ended"
 	checkFirstOnlyText        = "every first-only sign step ran on the orchestrator"
 	missingCheckReasonText    = "no expectations were recorded"
+
+	// continuationAdmittedMessage and continuationRefusedMessage are the first
+	// node's debug lines for a continuation, the claim proposal a node sends
+	// with its Result. An admitted one is a claim-accepted event of the ledger
+	// like any other, and is not logged as claimAcceptedMessage. The lines
+	// name the claimed task and the node, never the proposal.
+	continuationAdmittedMessage = "continuation admitted at the package settlement transaction's tip"
+	continuationRefusedMessage  = "continuation refused"
+	taskLogField                = "task"
+	workerLogField              = "worker"
 )
 
 // gitValuedOptions are Git's global options that take their value as the
@@ -154,6 +164,7 @@ type modeCounts struct {
 	ClaimsAccepted          *int               `json:"claimsAccepted,omitempty"`
 	ClaimsRefusedRecorded   *int               `json:"claimsRefusedRecorded,omitempty"`
 	ClaimProposals          *int               `json:"claimProposals,omitempty"`
+	ContinuationProposals   *int               `json:"continuationProposals,omitempty"`
 	ProposalsPerClaim       *float64           `json:"proposalsPerAcceptedClaim,omitempty"`
 	EffectCommandBytes      *int               `json:"effectCommandBytes,omitempty"`
 	ExecutorOwnedTasks      *int               `json:"executorOwnedTasks,omitempty"`
@@ -610,16 +621,20 @@ func countLedgerEvents(path string, counts *modeCounts) error {
 }
 
 // countClaimProposals counts the claim proposals the first node decided, from
-// its own lines: every proposal of every mode reaches the first node, whether
-// a peer sent it, the first node claimed locally or a pickup did, and each
-// decided one is logged once as accepted or refused, a not-ready refusal
+// its own lines. An ordinary proposal of every mode reaches the first node,
+// whether a peer sent it, the first node claimed locally or a pickup did, and
+// each decided one is logged once as accepted or refused, a not-ready refusal
 // included, which the ledger does not record. A proposal sent again with the
-// same identity counts once. Proposals per accepted claim divides that by the
-// ledger's accepted claims. A log without these lines (a run below debug, or
-// a binary that predates them) yields neither figure rather than a guess.
+// same identity counts once. A continuation is decided on another path, with
+// lines of its own, and counts as the one proposal it is, so the figure covers
+// every way a claim enters the ledger. Proposals per accepted claim divides
+// the sum by the ledger's accepted claims. A log without these lines (a run
+// below debug, or a binary that predates them) yields no figure rather than a
+// guess.
 func countClaimProposals(lines []stampedLine, counts *modeCounts) {
 	seen := map[string]bool{}
-	proposals := 0
+	continuations := countContinuationProposals(lines)
+	proposals := continuations
 	for _, line := range lines {
 		message := line.Fields["message"]
 		if message != claimAcceptedMessage && message != claimRefusedMessage {
@@ -637,11 +652,35 @@ func countClaimProposals(lines []stampedLine, counts *modeCounts) {
 	if proposals == 0 {
 		return
 	}
-	counts.ClaimProposals = &proposals
+	counts.ClaimProposals, counts.ContinuationProposals = &proposals, &continuations
 	if counts.ClaimsAccepted != nil && *counts.ClaimsAccepted > 0 {
 		perClaim := float64(proposals) / float64(*counts.ClaimsAccepted)
 		counts.ProposalsPerClaim = &perClaim
 	}
+}
+
+// countContinuationProposals counts the continuations the first node decided.
+// It logs an admission before it writes the settlement that carries the claim;
+// where that write is refused, the refusal line of the same task and node
+// follows, and the two are one proposal.
+func countContinuationProposals(lines []stampedLine) int {
+	type claimant struct{ task, worker any }
+	admitted := map[claimant]bool{}
+	continuations := 0
+	for _, line := range lines {
+		key := claimant{task: line.Fields[taskLogField], worker: line.Fields[workerLogField]}
+		switch line.Fields["message"] {
+		case continuationAdmittedMessage:
+			admitted[key] = true
+			continuations++
+		case continuationRefusedMessage:
+			if !admitted[key] {
+				continuations++
+			}
+			delete(admitted, key)
+		}
+	}
+	return continuations
 }
 
 func readJSON(path string, value any) error {

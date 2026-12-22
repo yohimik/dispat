@@ -462,6 +462,53 @@ func TestClaimProposalsCountEveryDecidedProposalOnce(t *testing.T) {
 	}
 }
 
+// continuationLine is one of the first node's continuation decision lines,
+// which name the claimed task and its node and no proposal.
+func continuationLine(message, task string) stampedLine {
+	return stampedLine{Fields: map[string]any{"message": message, taskLogField: task, workerLogField: "node-1"}}
+}
+
+// TestClaimProposalsCountContinuations: a claim the first node granted as a
+// continuation is one decided proposal. A chain whose first task is proposed
+// and whose others are continuations reports 1 (it reported 1/12, which the
+// report refuses), a refused continuation adds its proposal, and an admission
+// whose settlement was not written, refused after it, is still one.
+func TestClaimProposalsCountContinuations(t *testing.T) {
+	chain := []stampedLine{decisionLine(claimAcceptedMessage, "first")}
+	for task := 1; task < 12; task++ {
+		chain = append(chain, continuationLine(continuationAdmittedMessage, fmt.Sprintf("p%d", task)))
+	}
+	refused := []stampedLine{
+		decisionLine(claimAcceptedMessage, "first"), continuationLine(continuationRefusedMessage, "p1"),
+		decisionLine(claimAcceptedMessage, "again"),
+	}
+	fellBack := []stampedLine{
+		decisionLine(claimAcceptedMessage, "first"), continuationLine(continuationAdmittedMessage, "p1"),
+		continuationLine(continuationRefusedMessage, "p1"), decisionLine(claimAcceptedMessage, "again"),
+	}
+	for _, row := range []struct {
+		name                               string
+		lines                              []stampedLine
+		accepted, proposals, continuations int
+	}{
+		{"a chain of continuations", chain, 12, 12, 11},
+		{"a refused continuation", refused, 2, 3, 1},
+		{"an admission that was not written", fellBack, 2, 3, 1},
+	} {
+		t.Run(row.name, func(t *testing.T) {
+			counts := &modeCounts{ClaimsAccepted: &row.accepted}
+			countClaimProposals(row.lines, counts)
+			if *counts.ClaimProposals != row.proposals || *counts.ContinuationProposals != row.continuations {
+				t.Fatalf("got %d proposals, %d continuations; want %d and %d", *counts.ClaimProposals,
+					*counts.ContinuationProposals, row.proposals, row.continuations)
+			}
+			if want := float64(row.proposals) / float64(row.accepted); *counts.ProposalsPerClaim != want {
+				t.Fatalf("got %v proposals per claim, want %v", *counts.ProposalsPerClaim, want)
+			}
+		})
+	}
+}
+
 // TestNewCellsGiveEachToolItsStaticSplits: the skew cell sets dispat's
 // dynamic claiming beside the three splits a user writes without a
 // coordinator, and the ladder beside level-by-level waves and one executor,

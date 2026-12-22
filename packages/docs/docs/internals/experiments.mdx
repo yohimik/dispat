@@ -430,8 +430,9 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
 - **Proposals per accepted claim**: the claim proposals the orchestrator decided, over the claims the ledger accepted.
   Each decision is a `claim accepted` or `claim refused` line in the orchestrator's log, which the harness runs at
   `--log-level debug`; a refusal as not ready, which the ledger does not record, is counted, and a proposal sent again
-  after a lost reply counts once. A run in which every task is claimed at its first proposal reports 1. Evidence
-  recorded without those lines shows no figure.
+  after a lost reply counts once. A continuation, the claim a node sends with its result, is one proposal too, and has
+  its own lines: `continuation admitted at the package settlement transaction's tip` or `continuation refused`. A run in
+  which every task is claimed at its first proposal reports 1. Evidence recorded without those lines shows no figure.
 - **Effect command bytes executors receive**: the command text of the tasks only the first node runs, as the signed
   graph every executor fetches holds it. Hybrid carries none. A sweep has no such task and shows `n/a`.
 - **First-node interpreted tasks**: tasks the graph labels with hybrid's interpreted segment.

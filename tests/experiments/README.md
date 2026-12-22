@@ -376,7 +376,9 @@ signed ledger event) and `git-processes.json` (Git processes per role and subcom
 | `counts.refsCreated`      | origin refs the run added, by kind                                                                 |
 | `counts.plansComputed`    | `release plan ready` lines per role                                                                |
 | `counts.preparationEvents` | `frame-ready` events on the ledger: the orchestrator's signed preparation of a task's inputs      |
-| `counts.proposalsPerAcceptedClaim` | (accepted claims + recorded refusals + preparation events) / accepted claims; a first proposal refused as not ready records no refusal of its own, and each preparation event stands for one |
+| `counts.claimProposals`   | the claim proposals the coordinator's log shows decided: each `claim accepted` or `claim refused` proposal once, and each continuation |
+| `counts.continuationProposals` | the continuations among them: `continuation admitted at the package settlement transaction's tip` or `continuation refused` lines, one proposal where a refusal follows its own admission |
+| `counts.proposalsPerAcceptedClaim` | `claimProposals` / the ledger's accepted claims; at least 1, since every accepted claim was proposed, and the report refuses a record below it |
 | `counts.effectCommandBytes` | the command text of the tasks only the first node runs, as the graph carrier holds it            |
 | `counts.interpretedSegmentTasks` | tasks the carrier labels with hybrid's interpreted segment                                  |
 

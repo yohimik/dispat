@@ -13,6 +13,7 @@ import (
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -114,6 +115,8 @@ type ModeCounts struct {
 	PreparationEvents       *int               `json:"preparationEvents,omitempty"`
 	ClaimsAccepted          *int               `json:"claimsAccepted,omitempty"`
 	ClaimsRefusedRecorded   *int               `json:"claimsRefusedRecorded,omitempty"`
+	ClaimProposals          *int               `json:"claimProposals,omitempty"`
+	ContinuationProposals   *int               `json:"continuationProposals,omitempty"`
 	ProposalsPerClaim       *float64           `json:"proposalsPerAcceptedClaim,omitempty"`
 	EffectCommandBytes      *int               `json:"effectCommandBytes,omitempty"`
 	ExecutorOwnedTasks      *int               `json:"executorOwnedTasks,omitempty"`
@@ -278,15 +281,24 @@ func validateModeCounts(counts *ModeCounts) error {
 		}
 	}
 	if counts.ProposalsPerClaim != nil && (math.IsNaN(*counts.ProposalsPerClaim) || *counts.ProposalsPerClaim < 1) {
-		return errors.New("fewer than one proposal per accepted claim")
+		return fmt.Errorf("fewer than one proposal per accepted claim: %v (%s proposals decided, %s of them continuations, over %s accepted claims)",
+			*counts.ProposalsPerClaim, countText(counts.ClaimProposals), countText(counts.ContinuationProposals), countText(counts.ClaimsAccepted))
 	}
 	for _, value := range []*int{counts.EffectCommandBytes, counts.ExecutorOwnedTasks, counts.InterpretedSegmentTasks,
-		counts.PreparationEvents, counts.ClaimsAccepted, counts.ClaimsRefusedRecorded} {
+		counts.PreparationEvents, counts.ClaimsAccepted, counts.ClaimsRefusedRecorded, counts.ClaimProposals, counts.ContinuationProposals} {
 		if value != nil && *value < 0 {
 			return errors.New("a carrier count is negative")
 		}
 	}
 	return nil
+}
+
+// countText is a count for an error message, which names a missing one.
+func countText(value *int) string {
+	if value == nil {
+		return modesNotMeasuredText
+	}
+	return strconv.Itoa(*value)
 }
 
 // validateModeSummary recomputes the summary's sample counts and its window

@@ -181,6 +181,24 @@ func TestStaticSplitsAreReadAndLabelledAsTheHarnesss(t *testing.T) {
 	}
 }
 
+// A record whose accepted claims were not all proposed names the numbers it
+// compared, so a miscount is told apart from a lost proposal without the
+// evidence folder. The counts are the release run's: one ordinary proposal
+// for the twelve claims of a chain, its eleven continuations left out.
+func TestAMissingProposalNamesTheComparedCounts(t *testing.T) {
+	verdict := readModeVerdict(t, modeReleaseCell)
+	counts := modeRunOf(verdict, 0)["counts"].(map[string]any)
+	counts["claimsAccepted"], counts["claimProposals"], counts["proposalsPerAcceptedClaim"] = 12, 1, 1.0/12
+	dir := t.TempDir()
+	writeModeCell(t, dir, modeReleaseCell, verdict)
+	_, err := readExperiments(dir)
+	want := "(1 proposals decided, not measured of them continuations, over 12 accepted claims)"
+	if err == nil || !strings.Contains(err.Error(), "repetition 1: fewer than one proposal per accepted claim: ") ||
+		!strings.Contains(err.Error(), want) {
+		t.Fatalf("the refusal does not name what it compared: %v", err)
+	}
+}
+
 func writeModeCell(t *testing.T, dir, cell string, verdict map[string]any) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, cell), 0o755); err != nil {
