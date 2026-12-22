@@ -31,9 +31,10 @@ Five verbs:
   defaults to `experiments` under the coverage folder.
 - `testreport render <log>` summarises an existing log file so you can inspect a past run without running the tests
   again.
-- `testreport experiments [-markdown] [dir]` summarises a release experiments campaign, one row per cell: the steps and
-  their exit codes, how many expectations held, and the state the run ended in. `-markdown` renders the table a job
-  summary shows. It reads the same records the report does, so a run's summary and the published page can never say
+- `testreport experiments [-markdown] [-prefix name] [dir]` summarises a release experiments campaign, one row per cell:
+  the steps and their exit codes, how many expectations held, and the state the run ended in. `-markdown` renders the
+  table a job summary shows, and `-prefix` reads only the cells whose folder name starts with it. It reads the same
+  records the report does, by the same rules, so a run's summary and the published page can never say
   different things about one campaign.
 
 The root `dispat.yaml` wires these verbs into your workspace. Package-level `tests` scripts call `testreport test`, and

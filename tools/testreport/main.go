@@ -22,7 +22,7 @@ const usage = `usage:
   testreport coverage [-coverage dir] -commit sha [-minimum-total pct] [-minimum-integration pct]
                     validate provenance and enforce separate coverage gates
   testreport render <log>                                       summarise one go test -json log
-  testreport experiments [-markdown] [dir]                      summarise a release experiments campaign
+  testreport experiments [-markdown] [-prefix name] [dir]       summarise a release experiments campaign
   testreport testplan [-plan file] [-requirements file] [-minimum-mapped pct]
                     [-minimum-critical pct] [root]              check the test plan and the requirement matrix
   testreport fragments -mode collect|merge [-lane unit|integration|race|checks]

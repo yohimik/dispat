@@ -1,6 +1,7 @@
 # syntax=docker/dockerfile:1
-# The mode cells: the experiments image plus the harness that runs them. The
-# workload is a held task, so no toolchain or source is installed.
+# The mode cells: the experiments image plus the harness that runs them and the
+# report tool that reads their records. The workload is a held task, so no
+# toolchain or source is installed.
 ARG GO_VERSION=1.26
 ARG EXPERIMENTS_IMAGE=dispat-experiments
 
@@ -11,7 +12,11 @@ RUN GOWORK=off go mod download gopkg.in/yaml.v3
 COPY tools/llvmexperiment ./llvmexperiment
 COPY tools/internal/executionmeasurement ./internal/executionmeasurement
 RUN CGO_ENABLED=0 GOWORK=off go build -trimpath -o /llvmexperiment ./llvmexperiment
+# The report tool of the same checkout, so the campaign holds its records to
+# the rules the documentation release reads them by, on a host without Go.
+COPY tools/testreport ./testreport
+RUN CGO_ENABLED=0 GOWORK=off go build -trimpath -o /testreport ./testreport
 
 FROM ${EXPERIMENTS_IMAGE} AS runtime
-COPY --from=harness /llvmexperiment /usr/local/bin/llvmexperiment
+COPY --from=harness /llvmexperiment /testreport /usr/local/bin/
 ENTRYPOINT ["llvmexperiment", "modes"]

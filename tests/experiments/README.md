@@ -404,7 +404,9 @@ dispat exec mode-experiments --for pkg:experiments --in pkg:experiments
 MODE_CELL=release TOOL=dispat dispat exec mode-cell --for pkg:experiments --in pkg:experiments
 ```
 
-`mode-image` builds `dispat-experiments-modes`, the experiments image plus the harness (`Dockerfile.modes`).
+`mode-image` builds `dispat-experiments-modes`, the experiments image plus the harness and `testreport`
+(`Dockerfile.modes`). `mode-experiments` ends by reading its records with that `testreport`, by the rules the
+documentation release's report applies, and fails when it refuses one, naming every refused record.
 `mode-cells` prints the campaign, `<cell> <tool>` per line, the only place the mode cells are listed.
 `EXPERIMENTS_MODES_REPETITIONS` (three) and `EXPERIMENTS_MODES_CPUS` (four) set a cell's repetitions and CPU quota.
 The records land as `modes-<cell>-<tool>-<trial>/`, with the console in `modes-<cell>-<tool>.log`. A failed dispat cell
@@ -615,7 +617,7 @@ lib/plan.py        a tool's plan, read from its plan command's output
 lib/timing.py      a timing cell's figures
 lib/failproxy.py   the 502-injecting reverse proxy in front of verdaccio, with gated refusals
 lib/cache.sh       the validation of a persisted campaign
-Dockerfile.modes   the mode cells' image: the experiments image plus tools/llvmexperiment
+Dockerfile.modes   the mode cells' image: the experiments image plus tools/llvmexperiment and tools/testreport
 orphan/<tool>.sh   the orphan protocol per tool
 midrelease/<tool>.sh
 propagation/<tool>.sh

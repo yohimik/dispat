@@ -4,6 +4,9 @@ tools/*
 !tools/go.mod
 !tools/go.sum
 !tools/llvmexperiment
+!tools/testreport
+tools/testreport/testdata
+tools/testreport/*_test.go
 !tools/internal
 tools/internal/*
 !tools/internal/executionmeasurement

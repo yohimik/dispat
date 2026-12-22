@@ -363,6 +363,13 @@ scripts:
   # campaign ends. Every cell runs whatever an earlier one did: a failed
   # dispat cell fails the campaign at the end, after the rest are recorded,
   # and a failed Nx or Lerna cell is a record of that tool.
+  #
+  # The last step reads the records by the rules the documentation release's
+  # report reads them by, with the report tool the mode image carries: a cell
+  # can complete and still leave a record the report refuses, and a lane says
+  # so before publication instead of the report hours after it. It measures
+  # nothing again, reads this campaign's cells alone, and passes where there
+  # is no record.
   mode-experiments: |
     set -eu
     ROOT=$(git rev-parse --show-toplevel)
@@ -393,6 +400,12 @@ scripts:
     done <<EOF
     $cells
     EOF
+    echo "reading the mode records by the test report's rules"
+    if ! docker run --rm -v "$ARTIFACTS:/artifacts:ro" --entrypoint testreport "$image" \
+      experiments -prefix modes- /artifacts > /dev/null; then
+      echo "the test report refuses these mode records, so the documentation release would fail on them" >&2
+      failed=1
+    fi
     exit "$failed"
 runtimes:
   scripts:

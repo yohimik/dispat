@@ -439,7 +439,8 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
 
 A dispat cell fails when a repetition does not complete, a task leaves no record, a distributed build runs off a named
 executor, the distributed modes fix different plan digests, hybrid carries effect command bytes, a chain or release runs out of order, or a
-first-only step runs on an executor. A slower mode is a record, not a failure. Nx and Lerna cells are records of those
+first-only step runs on an executor. After its last cell the campaign reads its records by the rules the test report
+applies, and fails when one is refused. A slower mode is a record, not a failure. Nx and Lerna cells are records of those
 tools, as in the other experiments.
 
 `manual-split` and `serial` are the harness's own fixed assignment. They have no scheduling, transport or

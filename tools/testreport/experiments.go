@@ -83,6 +83,12 @@ type observedPackage struct {
 // cannot be trusted rather than a run that made none, and the error names
 // every record refused rather than the first.
 func readExperiments(dir string) (Experiments, error) {
+	return readExperimentsNamed(dir, "")
+}
+
+// readExperimentsNamed reads only the cells whose folder starts with the
+// prefix, for a campaign that shares its folder with others.
+func readExperimentsNamed(dir, prefix string) (Experiments, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		logf(levelWarn, "no experiments in %s: the experiments section will be empty", dir)
@@ -98,6 +104,10 @@ func readExperiments(dir string) (Experiments, error) {
 			// The campaign leaves a console log per cell and a rendered table
 			// beside the folders; neither is a cell.
 			logf(levelDebug, "experiments: skipping %s, not a cell folder", entry.Name())
+			continue
+		}
+		if !strings.HasPrefix(entry.Name(), prefix) {
+			logf(levelDebug, "experiments: skipping %s, not named %s*", entry.Name(), prefix)
 			continue
 		}
 		cell, err := readCell(dir, entry.Name())
@@ -623,7 +633,7 @@ func escapePipes(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
 
 // experiments is the verb: the campaign's table, from an artifacts folder.
 //
-//	testreport experiments [-markdown] [dir]
+//	testreport experiments [-markdown] [-prefix name] [dir]
 //
 // It exists so the summary a job prints and the page a release publishes are
 // one renderer over one set of records. A second implementation in shell or
@@ -634,6 +644,7 @@ func escapePipes(s string) string { return strings.ReplaceAll(s, "|", `\|`) }
 func experiments(args []string, w io.Writer) error {
 	fs := flag.NewFlagSet("experiments", flag.ContinueOnError)
 	markdown := fs.Bool("markdown", false, "render the table as markdown for a job summary")
+	prefix := fs.String("prefix", "", "read only the cells whose folder name starts with this")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -644,7 +655,7 @@ func experiments(args []string, w io.Writer) error {
 	if fs.NArg() == 1 {
 		dir = fs.Arg(0)
 	}
-	campaign, err := readExperiments(dir)
+	campaign, err := readExperimentsNamed(dir, *prefix)
 	if err != nil {
 		return err
 	}
