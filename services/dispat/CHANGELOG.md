@@ -1,5 +1,51 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.15 (2026-12-22)
+
+### Fixes
+
+- name the remedy when a receipt is kept and warn before removing one ([650380d](https://github.com/yohimik/dispat/commit/650380dbe3334ba65b376c1c48f93c430ab2c293)) (by yohimik, Claude Opus 5.6)
+  The three refusals over a tagged receipt say how to settle it: repair or push
+  the tag, release from a fresh clone, or remove the receipt once the record is
+  verified. The warning about a receipt that is no longer needed announced its
+  removal as done, also when the deletion then failed.
+
+- warn what a removed receipt may leave unwritten and why one is kept ([e5b9abf](https://github.com/yohimik/dispat/commit/e5b9abf7b6adef6d3ac8ac11853192f8a9ca8597)) (by yohimik, Claude Opus 5.6)
+  Removing a receipt whose tag is on the remote drops the last sign that the
+  stopped run wrote neither the GitHub release nor the changelog entry. The
+  removal is now a warning that names both and the repair.
+
+  A kept receipt is reported with its cause: the local tag at another commit,
+  no such tag on the remote, or the remote tag at another commit. A run that
+  stopped by itself warns before it records what published, also when a
+  distributed run does so with unsettled state, and an interrupt no longer
+  repeats that line.
+
+- remove a receipt whose release tag is on the remote at its target ([aba65c9](https://github.com/yohimik/dispat/commit/aba65c998b08c7df40eb6da901434bd912938dff)) (by yohimik, Claude Opus 5.6)
+  A publish stage that runs `dispat commit --tag --push` has its tag on the
+  remote before the run writes its receipt. A run stopped before finalize left
+  both, and with release commits every later release refused to start on it.
+
+  The receipt is now removed when the local and the remote tag both name its
+  own target. A tag at any other commit still keeps it and stops the run. The
+  test of that refusal names the planned commit, which is the ambiguous case.
+
+- record what published when a release stops before its graph ends ([1b4ec5a](https://github.com/yohimik/dispat/commit/1b4ec5ad955c58ede8032825804eb6fbc156a043)) (by yohimik, Claude Opus 5.6)
+  A task graph that ended with a capacity or coordination error returned from
+  the release at once. A wait for the local slot that reached its limit, or an
+  interrupt during it, therefore left every package published before it with a
+  receipt alone: no release commit, tag, GitHub release or summary.
+
+  Such a run now goes through the closing phase and still fails. A distributed
+  run that lost its coordination state records only what it knows published,
+  without hooks, and keeps its lock.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.6
+
+
 ## services/dispat/v1.11.0-rc.14 (2026-12-21)
 
 ### Features
