@@ -7833,11 +7833,18 @@ one against its plan:
 
 1. a receipt whose release tag the input already holds is checked against the remote. In tag-only mode, the peeled
    targets of both local and remote tags MUST equal the receipt's tag-target commit before the receipt is removed; a
-   matching local-only tag is pushed first. In release-commit mode, a release tag whose local and remote peeled targets
-   both equal the receipt's tag-target commit is a finished release record: the receipt MUST be removed and the tag
-   MUST NOT be written again, while a tag at any other target, or one the store does not hold, MUST retain the receipt
-   unless a prepared finalization binds it. A local tag at a later commit without an atomic remote finalization is
-   ambiguous and MUST retain the receipt rather than guess that commit's identity;
+   matching local-only tag is pushed first. In release-commit mode, exactly one of three cases applies. Where neither a
+   local prepared finalization nor the durable finalization evidence above exists for that receipt, and the local and
+   remote peeled targets both equal the receipt's tag-target commit, the tag is the release record the receipt stands in
+   for: the receipt MUST be removed, the tag MUST NOT be written again, and the implementation SHOULD say that later
+   records of the stopped run, such as its release commit, may be missing. Where a local prepared finalization that
+   covers every receipt of the planned head, or that durable evidence, binds that receipt to the exact target the local
+   tag names, and the remote tag is absent or names the same target, the retry of its exact atomic update removes the
+   receipt. In every other case the run MUST retain the receipt and start no further publication: a local or remote tag
+   at any other target, a local tag the store does not hold, or a finalization that names another target, does not cover
+   every receipt of the planned head or cannot be validated. In particular, a local tag at a later commit that no such
+   finalization binds is ambiguous and MUST retain the receipt rather than guess that commit's identity. A removal that
+   fails, or that the run stops before, leaves the receipt for the next run, which settles it the same way;
 2. a receipt on the run's own head, whose package the plan releases at the receipt's version, is a publication with its
    record pending: the run MUST NOT publish that package again. It may finish the record in a new release commit only
    when the retry proves its produced artefact identity matches the receipt. A mismatch or missing identity refuses
@@ -7847,7 +7854,7 @@ one against its plan:
    planned head or its explicitly exported commit: the release tag is pushed create-only, the receipt is removed,
    and the plan is computed again. The tag does not inherit an unrelated later commit, and the implementation
    SHOULD say so;
-4. a receipt whose planned head the current head does not reach cannot affect the plan and is left as it is.
+4. any other receipt whose planned head the current head does not reach cannot affect the plan and is left as it is.
 
 The receipt fetch must discard local receipts the store no longer holds; if the authoritative store cannot be read,
 a mutating recovery run MUST fail closed. Skipping an optional remote comparison of release records does not waive
