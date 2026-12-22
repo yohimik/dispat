@@ -2438,15 +2438,18 @@ The engine read the silence as a refusal of every tagged receipt in release-comm
 commits, tags and pushes itself has its tag in the store before its receipt is written, so a run stopped before
 finalization leaves both, and every later run from a checkout holding the tag then refused to start.
 
-The first case now divides release-commit mode into three cases. With no prepared finalization or equivalent evidence
-for the receipt, a tag whose local and remote peeled targets both equal the receipt's tag target removes the receipt,
-and that tag is not written again. The authority is the verified remote tag, which the section already calls a stable
-precondition; a local tag alone still is none. A finalization that covers every receipt of the planned head and binds
-the receipt to the target the local tag names removes it through its own atomic update, as before. Everything else
-retains the receipt and starts no further publication. That includes a tag at the receipt's target beside a finalization
-that names another target, is incomplete or cannot be validated: the checkout then holds evidence that contradicts the
-tag, and a fresh checkout settles the receipt without it.
+The first case now gives release-commit mode three exclusive alternatives. With no prepared finalization or equivalent
+evidence for the receipt, a tag whose local and remote peeled targets both equal the receipt's tag target removes the
+receipt, and that tag is not written again. The authority is the verified remote tag, which the section already calls a
+stable precondition; a local tag alone still is none. A valid finalization that covers every receipt of its planned head
+and binds the receipt to the target the local tag names removes it through its own retry, provided the store holds no
+such tag or holds it at that target; where the receipt names an exported commit, only that commit can be the target.
+Everything else retains the receipt and starts no further publication. That includes a tag at the receipt's target
+beside a finalization that names another target, is incomplete or cannot be verified: such a finalization is refused
+rather than ignored. Where it is a local prepared one, a fresh checkout does not hold it and settles the receipt from
+the tag.
 
-A removal that fails or is not reached leaves the receipt for the next run. The removal drops the last sign that the
-stopped run may have left other records unwritten, so the implementation should say so. The fourth case now says that it
-covers any other receipt, as the third does, so a tagged receipt matches only the first. No conformance vector changes.
+A removal that fails or is not reached leaves the receipt for the next run, and a finalization whose retry fails also
+stops further publication. The removal drops the last sign that the run which wrote the receipt may have left other
+writes undone, so the implementation should say so. The fourth case now says that it covers any other receipt, as the
+third does, so a tagged receipt matches only the first. No conformance vector changes.
