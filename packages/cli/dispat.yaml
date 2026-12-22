@@ -30,12 +30,6 @@ scripts:
     pnpm compile:test
     node test-build/smoke-artifact.js
   publish: node build/scripts/publish.js
-  # TEMPORARY: see flow below.
-  only-published: |
-    if [ "$DISPAT_NEW_VERSION $DISPAT_WORKSPACE_DISPAT_VERSION" != "1.11.0-rc.14 1.11.0-rc.14" ]; then
-      echo "$DISPAT_PACKAGE@$DISPAT_NEW_VERSION with dispat $DISPAT_WORKSPACE_DISPAT_VERSION was never published, and the release flow is empty; restore it first" >&2
-      exit 1
-    fi
   # What the release did, as step outputs for the job that installs the npm
   # package afterwards. Like the dispat package's `released`, it is the
   # postPublish hook: it runs only after this package's own publish succeeded,
@@ -47,18 +41,10 @@ scripts:
     echo "npm-version=$DISPAT_NEW_VERSION" >> "${GITHUB_OUTPUT:-/dev/null}"
     echo "npm-binary-version=$DISPAT_WORKSPACE_DISPAT_VERSION" >> "${GITHUB_OUTPUT:-/dev/null}"
     echo "published @dispat/bin@$DISPAT_NEW_VERSION"
-# TEMPORARY, by the owner's decision: 1.11.0-rc.14 is on npm, but the run that
-# published it stopped before its release commit, tag and GitHub release. The
-# empty stages let the next release write those records without building or
-# publishing again. only-published refuses any other version, and a run that
-# also moves dispat, because what is on npm installs dispat 1.11.0-rc.14.
-# Revert the commit that added this once the release lands: build is
-# release-build, test is release-tests, publish is publish.
 flow:
-  beforeAll: only-published
-  build: []
-  test: []
-  publish: []
+  build: release-build
+  test: release-tests
+  publish: publish
   postPublish: released
 github:
   footer:

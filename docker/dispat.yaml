@@ -82,12 +82,6 @@ scripts:
   # its hot cache from the build stage; the push is the only new work, and it
   # ships the manifest list with every tag the channel file adds.
   push-image: GITHUB_TOKEN="${GITHUB_TOKEN:-}" docker compose -f docker-compose.yml -f $DISPAT_CHANNEL.yml build --push
-  # TEMPORARY: see flow below.
-  only-published: |
-    if [ "$DISPAT_NEW_VERSION $DISPAT_WORKSPACE_DISPAT_VERSION" != "1.11.0-rc.14 1.11.0-rc.14" ]; then
-      echo "$DISPAT_PACKAGE@$DISPAT_NEW_VERSION with dispat $DISPAT_WORKSPACE_DISPAT_VERSION was never published, and the release flow is empty; restore it first" >&2
-      exit 1
-    fi
   # The Docker Hub repository description, from the README.docker.md beside
   # each image. The Hub does not read it from the pushed image, so it is
   # PATCHed through the API after the publish; jq builds both JSON bodies so
@@ -110,19 +104,10 @@ scripts:
 # are the finalize phase's, at the end of the run. Nothing downstream needs
 # them earlier — the images themselves install the CLI release the dispat
 # leg's publish already created.
-#
-# TEMPORARY, by the owner's decision: the four images are on Docker Hub at
-# 1.11.0-rc.14, but the run that pushed them stopped before their release
-# commit, tags and GitHub releases. The empty stages let the next release write
-# those records without building or pushing again. only-published refuses any
-# other version, and a run that also moves dispat, because the images on the
-# Hub carry dispat 1.11.0-rc.14. Revert the commit that added this once the
-# release lands: build is build, publish is push-image.
 flow:
-  beforeAll: only-published
   login: docker-login
-  build: []
-  publish: []
+  build: build
+  publish: push-image
   # After a successful publish, warn-only: the images are out either way, and
   # a Hub API hiccup must not fail a release that already shipped.
   postPublish: push-readme
