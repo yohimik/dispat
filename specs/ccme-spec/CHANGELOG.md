@@ -1,5 +1,49 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.16 (2026-12-22)
+
+### Fixes
+
+- hold every finalization of a receipt to one condition ([e486ffd](https://github.com/yohimik/dispat/commit/e486ffd9a6950104bbcd04e6ee586959289ede18)) (by yohimik, Claude Opus 5.6)
+  The retry alternative of the receipt settlement in section 19.4 now reads as
+  conditions and a result, and its conditions apply to durable finalization
+  evidence as well as to a prepared finalization. A finalization is verified
+  against the current head, the term the other items use, and an unbound local
+  tag at a later commit is named as such.
+
+- word each settlement alternative so it reads alone ([3e8f6aa](https://github.com/yohimik/dispat/commit/3e8f6aa29db84fa7522a233d82a1c3c7d97192b0)) (by yohimik, Claude Opus 5.6)
+  Item 1 of the receipt settlement in section 19.4 listed retained states that
+  also described a finalization it lets finish. Every listed state is now true
+  only where the receipt is kept, a finalization counts as existing whether or
+  not it is valid, and one that ignores an exported commit binds nothing.
+
+  The text also says that a finalization whose retry fails starts no further
+  publication. No verdict changes.
+
+- give a tagged receipt one verdict in every state ([9b17f74](https://github.com/yohimik/dispat/commit/9b17f743ceb502dcebc57ebd46dd6fb396a96fcf)) (by yohimik, Claude Opus 5.6)
+  The first settlement case of section 19.4 left it open what a prepared
+  finalization binds, and ordered the removal of a receipt also where the
+  checkout holds a finalization that contradicts the tag. Release-commit mode
+  now has three cases that exclude each other: a finished tag, a finalization
+  that binds the tag's target, and everything else, which keeps the receipt and
+  starts no further publication.
+
+  The text also says that a failed removal is settled by the next run, that the
+  stopped run's later records may be missing, and that the fourth case covers
+  any other receipt.
+
+- settle a receipt beside its finished release tag ([2728092](https://github.com/yohimik/dispat/commit/2728092d20e5d4c842c3c5691ff727b9752c7832)) (by yohimik, Claude Opus 5.6)
+  Section 19.4 stated the removal of such a receipt only for tag-only mode and
+  was silent for release-commit mode. Its first case now removes the receipt
+  when the local and remote peeled targets both equal its tag target, and says
+  that any other tag keeps it unless a prepared finalization binds it.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.6
+
+
 ## specs/ccme-spec/v3.1.0-rc.15 (2026-12-22)
 
 ### Fixes
