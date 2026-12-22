@@ -122,6 +122,20 @@ func canonicalizeTreeMode(mode string) string {
 	return strings.TrimLeft(mode, transportTreeModePaddingText)
 }
 
+// transportSHA256IDCharactersCount is the length of a SHA-256 object id, which
+// states each byte of the hash in two digits.
+const transportSHA256IDCharactersCount = 2 * sha256.Size
+
+// IsEmptyTree reports whether a tree id names the tree without entries. Its id
+// differs with the repository's hash, which the length of an id tells.
+func IsEmptyTree(oid string) bool {
+	format := transportObjectFormatSHA1
+	if len(oid) == transportSHA256IDCharactersCount {
+		format = transportObjectFormatSHA256
+	}
+	return oid == formatObjectID(format, transportTreeKind, nil)
+}
+
 // formatTreeContent is the content of a tree object with these entries, in
 // git's order: by name, a sub-tree compared as if its name ended in a slash.
 // The mode is written without leading zeros, as git writes it.

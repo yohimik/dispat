@@ -575,3 +575,21 @@ func (c *countingSink) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// TestCaptureOfEmptyRootsNamesTheEmptyTreeGitWrote: a build that left only
+// empty folders is described by the empty tree, which the store then holds as
+// an object of its own, because the result's commit names it.
+func TestCaptureOfEmptyRootsNamesTheEmptyTreeGitWrote(t *testing.T) {
+	fixture := newOutputFixture(t, "packages/core")
+	require.NoError(t, os.MkdirAll(filepath.Join(fixture.pkgDir, "dist", "nested"), 0o755))
+	before := gitx.GitInvocations()
+
+	manifest, err := fixture.capture(t, []string{"dist"}, testLimits)
+
+	require.NoError(t, err)
+	assert.Empty(t, manifest.Entries)
+	assert.True(t, gitx.IsEmptyTree(manifest.OutputTree))
+	assert.FileExists(t, filepath.Join(fixture.dir, ".git", "objects", manifest.OutputTree[:2], manifest.OutputTree[2:]))
+	assert.Equal(t, uint64(4), gitx.GitInvocations()-before,
+		"the folder's prefix, the index, its tree and the tree's listing")
+}

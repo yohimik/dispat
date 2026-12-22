@@ -337,12 +337,9 @@ func writeOutputTree(ctx context.Context, request CaptureRequest, present []stri
 		filepath.Join(folder, "index"), present, true)
 	// A build whose declared roots are all empty folders stages nothing, and
 	// git has no path to resolve inside a tree with no entries. That is a real
-	// output set, so the empty tree is what describes it, and it is asked for
-	// rather than written down because its name depends on the repository's
-	// hash algorithm.
-	empty := plumbing.MakeTree(ctx, nil)
-	tree := empty
-	if repositoryTree != empty {
+	// output set, and the empty tree git just wrote is what describes it.
+	tree := repositoryTree
+	if !gitx.IsEmptyTree(repositoryTree) {
 		tree = plumbing.ResolveSubtree(ctx, repositoryTree, request.PackagePath)
 	}
 	if err := plumbing.Err(); err != nil {

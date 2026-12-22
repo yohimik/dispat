@@ -930,3 +930,13 @@ func TestMalformedObjectTypeAnswersEndTheReader(t *testing.T) {
 	require.ErrorContains(t, err, "asking the object reader for 1 objects")
 	assert.True(t, reader.isBroken)
 }
+
+// TestIsEmptyTreeKnowsTheIDOfBothHashes: the ids are the ones mktree writes.
+func TestIsEmptyTreeKnowsTheIDOfBothHashes(t *testing.T) {
+	for _, format := range []string{"sha1", "sha256"} {
+		fixture := newLooseObjectFixture(t, format)
+		assert.True(t, IsEmptyTree(strings.TrimSpace(runGitInput(t, fixture.root, "", "mktree"))))
+		assert.False(t, IsEmptyTree(fixture.folder))
+	}
+	assert.False(t, IsEmptyTree(""), "a tree that could not be written is not an empty one")
+}
