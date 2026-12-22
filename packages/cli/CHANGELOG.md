@@ -1,5 +1,12 @@
 # Changelog
 
+## packages/cli/v1.11.0-rc.15 (2026-12-22)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.15): 1.11.0-rc.14 -> 1.11.0-rc.15
+
+
 ## packages/cli/v1.11.0-rc.14 (2026-12-22)
 
 No changes: a version set by Release-As.

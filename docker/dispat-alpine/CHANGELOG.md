@@ -1,5 +1,12 @@
 # Changelog
 
+## docker/dispat-alpine/v1.11.0-rc.15 (2026-12-22)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.15): 1.11.0-rc.14 -> 1.11.0-rc.15
+
+
 ## docker/dispat-alpine/v1.11.0-rc.14 (2026-12-22)
 
 The image ships the dispat release it installs; what changed is in https://github.com/yohimik/dispat/blob/main/services/dispat/CHANGELOG.md
