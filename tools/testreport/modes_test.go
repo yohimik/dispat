@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,6 +197,53 @@ func TestAMissingProposalNamesTheComparedCounts(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "repetition 1: fewer than one proposal per accepted claim: ") ||
 		!strings.Contains(err.Error(), want) {
 		t.Fatalf("the refusal does not name what it compared: %v", err)
+	}
+}
+
+// One reading names every refused record, and every repetition refused in it:
+// a campaign takes hours, so a report that stopped at the first would need
+// another campaign to show the second.
+func TestEveryRefusedRecordIsNamed(t *testing.T) {
+	dir := t.TempDir()
+	first, second := readModeVerdict(t, modeReleaseCell), readModeVerdict(t, modeReleaseCell)
+	delete(modeRunOf(first, 0), "wallSeconds")
+	modeRunOf(first, 2)["counts"].(map[string]any)["proposalsPerAcceptedClaim"] = 0.5
+	second["experiment"] = "llvm"
+	writeModeCell(t, dir, "modes-a-dispat-1", first)
+	writeModeCell(t, dir, "modes-b-dispat-1", second)
+	writeModeCell(t, dir, "modes-c-dispat-1", readModeVerdict(t, modeReleaseCell))
+	writeCell(t, dir, "orphan-dispat", `{"tool": nope}`, "")
+	campaign, err := readExperiments(dir)
+	if err == nil || len(campaign.Cells) != 0 {
+		t.Fatalf("refused records produced a campaign of %d cells", len(campaign.Cells))
+	}
+	text := err.Error()
+	for _, want := range []string{"4 problems in 3 refused records:",
+		"modes-a-dispat-1/verdict.json: mode compilation: repetition 1: a completed repetition has no finite positive window",
+		"modes-a-dispat-1/verdict.json: mode hybrid: repetition 1: fewer than one proposal per accepted claim",
+		"modes-b-dispat-1/verdict.json: a mode experiment requires", "orphan-dispat/verdict.json: "} {
+		if !strings.Contains(filepath.ToSlash(text), want) {
+			t.Errorf("the refusal does not name %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "modes-c-dispat-1") {
+		t.Errorf("the refusal names a sound record:\n%s", text)
+	}
+}
+
+// A rule every record breaks prints a bounded list and how many it left out.
+func TestALongRefusalIsBounded(t *testing.T) {
+	dir := t.TempDir()
+	for index := range refusalListLimit + 3 {
+		writeCell(t, dir, fmt.Sprintf("orphan-%03d", index), `{"tool": nope}`, "")
+	}
+	_, err := readExperiments(dir)
+	if err == nil {
+		t.Fatal("malformed records were accepted")
+	}
+	lines := strings.Split(err.Error(), "\n")
+	if len(lines) != refusalListLimit+2 || lines[len(lines)-1] != "  and 3 more" {
+		t.Fatalf("the refusal has %d lines and ends in %q", len(lines), lines[len(lines)-1])
 	}
 }
 

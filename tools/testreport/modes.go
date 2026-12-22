@@ -205,29 +205,28 @@ func validateModes(result *ModesResult, tool string, isPassed bool) error {
 	if len(result.Modes) == 0 {
 		return errors.New("a measured mode cell recorded no mode")
 	}
+	var problems []error
 	for _, mode := range result.Modes {
 		if !slices.Contains(modesByTool[tool], mode.Mode) {
-			return fmt.Errorf("%s does not run in mode %q", tool, mode.Mode)
+			problems = append(problems, fmt.Errorf("%s does not run in mode %q", tool, mode.Mode))
+			continue
 		}
-		if err := validateModeRecord(result, mode); err != nil {
-			return fmt.Errorf("mode %s: %w", mode.Mode, err)
-		}
+		problems = append(problems, prefixProblems("mode "+mode.Mode, validateModeRecord(result, mode)))
 	}
-	return nil
+	return errors.Join(problems...)
 }
 
 func validateModeRecord(result *ModesResult, mode ModeRecord) error {
 	repetitions := map[int]bool{}
+	var problems []error
 	for _, run := range mode.Runs {
 		if run.Repetition < 1 || run.Repetition > result.RepetitionsPlanned || repetitions[run.Repetition] {
-			return fmt.Errorf("repetition %d is outside 1..%d or repeated", run.Repetition, result.RepetitionsPlanned)
+			problems = append(problems, fmt.Errorf("repetition %d is outside 1..%d or repeated", run.Repetition, result.RepetitionsPlanned))
 		}
 		repetitions[run.Repetition] = true
-		if err := validateModeRun(result.Cell, run); err != nil {
-			return fmt.Errorf("repetition %d: %w", run.Repetition, err)
-		}
+		problems = append(problems, prefixProblems(fmt.Sprintf("repetition %d", run.Repetition), validateModeRun(result.Cell, run)))
 	}
-	return validateModeSummary(mode)
+	return errors.Join(append(problems, validateModeSummary(mode))...)
 }
 
 func validateModeRun(cell ModesCell, run ModeRun) error {
@@ -303,7 +302,8 @@ func countText(value *int) string {
 
 // validateModeSummary recomputes the summary's sample counts and its window
 // spread from the repetitions, so a summary can never describe trials that
-// are not in the record.
+// are not in the record. A completed repetition without a window is refused as
+// itself, and leaves no spread to compare.
 func validateModeSummary(mode ModeRecord) error {
 	samples, excluded := 0, 0
 	walls := []float64{}
@@ -311,6 +311,9 @@ func validateModeSummary(mode ModeRecord) error {
 		if run.Status != modesCompletedStatus {
 			excluded++
 			continue
+		}
+		if run.WallSeconds == nil {
+			return nil
 		}
 		samples++
 		walls = append(walls, *run.WallSeconds)

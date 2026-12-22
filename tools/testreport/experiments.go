@@ -80,7 +80,8 @@ type observedPackage struct {
 // absent benchmark stream is: a run that measured nothing still has coverage
 // and a suite to report, and the docs page renders what it has. A folder that
 // is there and malformed is an error, because that is a run whose records
-// cannot be trusted rather than a run that made none.
+// cannot be trusted rather than a run that made none, and the error names
+// every record refused rather than the first.
 func readExperiments(dir string) (Experiments, error) {
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -91,6 +92,7 @@ func readExperiments(dir string) (Experiments, error) {
 		return Experiments{}, err
 	}
 	var out Experiments
+	var refused recordRefusals
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			// The campaign leaves a console log per cell and a rendered table
@@ -100,7 +102,9 @@ func readExperiments(dir string) (Experiments, error) {
 		}
 		cell, err := readCell(dir, entry.Name())
 		if err != nil {
-			return Experiments{}, err
+			refused.Records++
+			refused.Problems = append(refused.Problems, problemsOf(err)...)
+			continue
 		}
 		if cell == nil {
 			continue
@@ -109,6 +113,9 @@ func readExperiments(dir string) (Experiments, error) {
 			cell.ID, cell.Tool, cell.Dispat, len(cell.Steps), held(cell.Checks), len(cell.Checks),
 			cell.Final.Label)
 		out.Cells = append(out.Cells, *cell)
+	}
+	if refused.Records > 0 {
+		return Experiments{}, refused
 	}
 	if len(out.Cells) == 0 {
 		logf(levelWarn, "no cells with a verdict in %s: the experiments section will be empty", dir)
@@ -122,6 +129,62 @@ func readExperiments(dir string) (Experiments, error) {
 	logf(levelInfo, "experiments: %d cells on dispat %s, %d holding",
 		len(out.Cells), or(out.Version, "(mixed)"), holding(out.Cells))
 	return out, nil
+}
+
+// refusalListLimit bounds how many problems one refusal prints: a rule every
+// record breaks would otherwise bury the log it is read in.
+const refusalListLimit = 50
+
+// recordRefusals is every problem found in a folder of records. A campaign
+// takes hours to run again, so a report that named only the first refused
+// record would cost a campaign for each one after it.
+type recordRefusals struct {
+	Records  int
+	Problems []error
+}
+
+func (refused recordRefusals) Error() string {
+	if len(refused.Problems) == 1 {
+		return refused.Problems[0].Error()
+	}
+	var text strings.Builder
+	fmt.Fprintf(&text, "%d problems in %d refused records:", len(refused.Problems), refused.Records)
+	for index, problem := range refused.Problems {
+		if index == refusalListLimit {
+			fmt.Fprintf(&text, "\n  and %d more", len(refused.Problems)-refusalListLimit)
+			break
+		}
+		fmt.Fprintf(&text, "\n  %v", problem)
+	}
+	return text.String()
+}
+
+// Unwrap keeps the problems visible to errors.Is and errors.As.
+func (refused recordRefusals) Unwrap() []error { return refused.Problems }
+
+// problemsOf is the problems errors.Join put together, or the one there is.
+func problemsOf(err error) []error {
+	joined, isJoined := err.(interface{ Unwrap() []error })
+	if !isJoined {
+		return []error{err}
+	}
+	var problems []error
+	for _, problem := range joined.Unwrap() {
+		problems = append(problems, problemsOf(problem)...)
+	}
+	return problems
+}
+
+// prefixProblems puts what a problem is about before each of them.
+func prefixProblems(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var problems []error
+	for _, problem := range problemsOf(err) {
+		problems = append(problems, fmt.Errorf("%s: %w", prefix, problem))
+	}
+	return errors.Join(problems...)
 }
 
 // readCell reads one cell's folder. A folder without a verdict is skipped
@@ -141,37 +204,34 @@ func readCell(dir, id string) (*Cell, error) {
 	if err := json.Unmarshal(body, &v); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
-	if err := validateRecovery(v.Recovery); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := validateTiming(v.Timing); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	if err := validateLLVM(v.LLVM); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
+	// Every validator is asked, so a problem of one section never hides
+	// another's. The modes one names each repetition it refuses; the others
+	// name their first problem.
+	problems := []error{
+		validateRecovery(v.Recovery),
+		validateTiming(v.Timing),
+		validateLLVM(v.LLVM),
 	}
 	if v.LinuxKernel != nil && (v.LLVM != nil || v.Experiment != kernelExperimentName) || v.Experiment == kernelExperimentName && v.LinuxKernel == nil {
-		return nil, fmt.Errorf("%s: Linux kernel experiment requires its own linuxKernel result and no llvm result", path)
+		problems = append(problems, errors.New("Linux kernel experiment requires its own linuxKernel result and no llvm result"))
 	}
-	if err := validateLinuxKernel(v.LinuxKernel); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
+	problems = append(problems, validateLinuxKernel(v.LinuxKernel))
 	if (v.Modes != nil) != (v.Experiment == modesExperimentName) || v.Modes != nil && (v.LLVM != nil || v.LinuxKernel != nil) {
-		return nil, fmt.Errorf("%s: a mode experiment requires its own modes result and no build result", path)
+		problems = append(problems, errors.New("a mode experiment requires its own modes result and no build result"))
 	}
-	if err := validateModes(v.Modes, v.Tool, v.Passed); err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
+	problems = append(problems, validateModes(v.Modes, v.Tool, v.Passed))
 	if len(v.ExecutionMeasurement) != 0 {
-		if err := executionmeasurement.Validate(v.ExecutionMeasurement); err != nil {
-			return nil, fmt.Errorf("%s: %w", path, err)
-		}
+		problems = append(problems, executionmeasurement.Validate(v.ExecutionMeasurement))
 	}
 	if v.LLVM != nil && v.Passed != (v.LLVM.Status == buildCompletedStatus) {
-		return nil, fmt.Errorf("%s: LLVM completion status contradicts its verdict", path)
+		problems = append(problems, errors.New("LLVM completion status contradicts its verdict"))
 	}
 	if v.LinuxKernel != nil && v.Passed != (v.LinuxKernel.Status == buildCompletedStatus) {
-		return nil, fmt.Errorf("%s: Linux kernel completion status contradicts its verdict", path)
+		problems = append(problems, errors.New("Linux kernel completion status contradicts its verdict"))
+	}
+	last, err := readLastObservation(filepath.Join(dir, id, "observations.jsonl"))
+	if refused := errors.Join(prefixProblems(path, errors.Join(problems...)), err); refused != nil {
+		return nil, refused
 	}
 	version, platform := parseDispatVersion(v.Dispat)
 	cell := &Cell{
@@ -180,10 +240,6 @@ func readCell(dir, id string) (*Cell, error) {
 		Steps: v.Steps, Checks: v.Checks, Passed: v.Passed, Recovery: v.Recovery,
 		Timing: v.Timing, Plan: newPlan(v.Plan), LLVM: v.LLVM, LinuxKernel: v.LinuxKernel, Modes: v.Modes,
 		ExecutionMeasurement: v.ExecutionMeasurement,
-	}
-	last, err := readLastObservation(filepath.Join(dir, id, "observations.jsonl"))
-	if err != nil {
-		return nil, err
 	}
 	if last == nil {
 		logf(levelWarn, "%s recorded no observations: its final state will be empty", id)
