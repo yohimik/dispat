@@ -7839,17 +7839,16 @@ one against its plan:
    receipt stands in for: the receipt MUST be removed, the tag MUST NOT be written again, and the implementation SHOULD
    say that later writes of the run that wrote the receipt, such as its release commit, may be missing. Where a valid
    local prepared finalization that covers every receipt of its planned head, or that durable evidence, binds that
-   receipt to the exact target the local tag names, which is the exported commit if the receipt names one, no other
-   finalization for that receipt fails these conditions, and the remote tag is absent or names the same target, the
-   retry of that exact finalization, for a prepared one its exact atomic update, removes the receipt. Otherwise the run
-   MUST retain the receipt and start no further publication: a remote tag at another commit than the local tag, an
+   receipt to the exact target the local tag names, that target is the exported commit if the receipt names one, no
+   finalization for that receipt fails these conditions, and the remote tag is absent or names the same target, then the
+   retry of that exact finalization (for a prepared one, of its exact atomic update) removes the receipt. Otherwise the
+   run MUST retain the receipt and start no further publication: a remote tag at another commit than the local tag, an
    unbound local tag that names another commit than the receipt's tag-target commit or that the store does not hold, or
-   a finalization that names another target than the local tag or than the exported commit the receipt names, does not
-   cover every receipt of its planned head, or cannot be verified against the exact receipt object and the current
-   branch. In particular, a local tag at a later commit that no such finalization binds is ambiguous and MUST retain the
-   receipt rather than guess that commit's identity. A removal that fails, or that the run stops before, leaves the
-   receipt for the next run, which settles it the same way, and a retry of a finalization that fails starts no further
-   publication;
+   a finalization that names another target than the local tag or than the exported commit the receipt names, that does
+   not cover every receipt of its planned head, or that cannot be verified against the exact receipt object and the
+   current head. In particular, an unbound local tag at a later commit is ambiguous and MUST retain the receipt rather
+   than guess that commit's identity. A removal that fails, or that the run stops before, leaves the receipt for the
+   next run, which settles it the same way, and a failed retry of a finalization starts no further publication;
 2. a receipt on the run's own head, whose package the plan releases at the receipt's version, is a publication with its
    record pending: the run MUST NOT publish that package again. It may finish the record in a new release commit only
    when the retry proves its produced artefact identity matches the receipt. A mismatch or missing identity refuses

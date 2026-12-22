@@ -2444,10 +2444,10 @@ receipt, and that tag is not written again. The authority is the verified remote
 stable precondition; a local tag alone still is none. A valid finalization that covers every receipt of its planned head
 and binds the receipt to the target the local tag names removes it through its own retry, provided the store holds no
 such tag or holds it at that target; where the receipt names an exported commit, only that commit can be the target.
-Everything else retains the receipt and starts no further publication. That includes a tag at the receipt's target
-beside a finalization that names another target, is incomplete or cannot be verified: such a finalization is refused
-rather than ignored. Where it is a local prepared one, a fresh checkout does not hold it and settles the receipt from
-the tag.
+Every finalization for the receipt, durable evidence included, has to meet these conditions. Everything else retains the
+receipt and starts no further publication. That includes a tag at the receipt's target beside a finalization that names
+another target, is incomplete or cannot be verified: such a finalization is refused rather than ignored. Where it is a
+local prepared one, a fresh checkout does not hold it and settles the receipt from the tag.
 
 A removal that fails or is not reached leaves the receipt for the next run, and a finalization whose retry fails also
 stops further publication. The removal drops the last sign that the run which wrote the receipt may have left other
