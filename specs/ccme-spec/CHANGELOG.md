@@ -1,5 +1,37 @@
 # Changelog
 
+## specs/ccme-spec/v3.1.0-rc.15 (2026-12-22)
+
+### Fixes
+
+- state the completion-time objective over histories ([d34702c](https://github.com/yohimik/dispat/commit/d34702cf5db0aebebd5af8f1e542476f2eac6adc)) (by yohimik, Claude Opus 5.5)
+  Section 13.11 now states the expected completion-time objective as one
+  integral of the completion time over complete execution histories. That
+  form holds for discrete, deterministic, continuous and mixed laws, so no
+  joint density is needed. omega means one complete execution throughout.
+
+  The joint law of discovery and execution time stays as an equivalent
+  summary, the image of the measure on histories, and the density form as
+  its special case. The premises, the finite strategy set and the minimum
+  outside the expectation are unchanged.
+
+  The section also says that the objective is a classical expectation and
+  that writing it over histories does not make it a quantum path integral.
+
+  No joint law of different strategies is needed. Where one probability
+  space carries every completion time, the least expectation is at least the
+  expected minimum.
+
+  verify-math.wls gains six checks of example laws and one arithmetic
+  illustration. All seven pass in Mathics 9.0.0, run as a separate block;
+  Wolfram was not run.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## specs/ccme-spec/v3.1.0-rc.14 (2026-12-21)
 
 ### Features
