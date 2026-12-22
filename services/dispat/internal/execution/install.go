@@ -50,7 +50,8 @@ const (
 	// stagingDirName is where a set is assembled before any of it is visible
 	// under the name a consumer reads.
 	stagingDirName = ".dispat-staging"
-	// asidePrefix begins the name a replaced root is moved to. The rename is
+	// asidePrefix begins the name a replaced root is moved to, and the name a
+	// rollback moves an installed one to. The rename is
 	// what makes the replacement atomic, and the old folder is removed
 	// afterwards rather than before, so a failed install can put it back.
 	asidePrefix = ".dispat-old-"
@@ -80,8 +81,21 @@ type InstallRequest struct {
 	// here and removed on every path, and it is never inside Dir, so a build
 	// that looks at its own folder never sees a half-written transfer.
 	Staging string
+	// turn is the turn at the checkout Dir is in, and nil where one task has
+	// that checkout to itself.
+	turn *installTurn
 	// Log is the logger of whoever is installing.
 	Log zerolog.Logger
+	// rename replaces os.Rename in tests, which order two installs with it.
+	rename func(from, to string) error
+}
+
+// move renames one path of the install.
+func (r InstallRequest) move(from, to string) error {
+	if r.rename != nil {
+		return r.rename(from, to)
+	}
+	return os.Rename(from, to)
 }
 
 // InstallOutputs materializes one verified output set and replaces the
@@ -104,7 +118,7 @@ func InstallOutputs(ctx context.Context, request InstallRequest) error {
 	if err := stageOutputs(ctx, request); err != nil {
 		return err
 	}
-	return replaceOutputRoots(request)
+	return replaceOutputRoots(ctx, request)
 }
 
 type selectedOutputEntry struct {
@@ -272,7 +286,7 @@ func installMergedOutputs(ctx context.Context, request InstallRequest, entries [
 	if err := stageSymlinks(request); err != nil {
 		return err
 	}
-	return replaceOutputRoots(request)
+	return replaceOutputRoots(ctx, request)
 }
 
 // stageOutputs writes every entry of the set into the staging folder, files
@@ -489,24 +503,20 @@ func describeReadFailure(err error) error {
 // it first would leave a consumer with nothing at all should the second rename
 // fail; and it is removed after the new one is in place rather than left, so
 // the checkout a build sees holds one copy of its inputs.
-func replaceOutputRoots(request InstallRequest) error {
-	replaced := make([]replacedRoot, 0, len(request.Manifest.Roots))
-	for _, root := range request.Manifest.Roots {
-		moved, err := replaceOneRoot(request, root)
-		if err != nil {
-			restoreReplacedRoots(request, replaced)
-			return err
-		}
-		replaced = append(replaced, moved)
-	}
-	for _, moved := range replaced {
-		if moved.aside == "" {
-			continue
-		}
-		if err := os.RemoveAll(moved.aside); err != nil {
-			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("a replaced build output root was not removed")
-		}
+//
+// The moves and their rollback are one turn at the checkout. Removing what
+// they set aside is not part of it: the names are this install's alone, and a
+// root can hold gigabytes another install would wait for.
+func replaceOutputRoots(ctx context.Context, request InstallRequest) error {
+	var asides []string
+	err := request.turn.run(ctx, request, func() error {
+		var err error
+		asides, err = moveOutputRoots(request)
+		return err
+	})
+	removeAsides(request, asides)
+	if err != nil {
+		return err
 	}
 	request.Log.Debug().Str("package", request.Manifest.Package).
 		Int("files", request.Manifest.Files).Int64("bytes", request.Manifest.Bytes).
@@ -514,31 +524,69 @@ func replaceOutputRoots(request InstallRequest) error {
 	return nil
 }
 
-type replacedRoot struct {
+// removeAsides removes what an install moved aside, after its turn: the
+// output it replaced, or its own output that a rollback took back.
+func removeAsides(request InstallRequest, asides []string) {
+	for _, aside := range asides {
+		if err := os.RemoveAll(aside); err != nil {
+			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
+				Str("category", CategoryTransportCleanup).Msg("an output moved aside by an install was not removed")
+		}
+	}
+}
+
+// moveOutputRoots replaces every declared root, or none of them, and answers
+// what it left aside for the caller to remove, after a failure as well.
+func moveOutputRoots(request InstallRequest) ([]string, error) {
+	replaced := make([]replacedOutput, 0, len(request.Manifest.Roots))
+	for _, root := range request.Manifest.Roots {
+		moved, err := replaceOneRoot(request, root)
+		if err != nil {
+			return restoreReplacedOutputs(request, replaced), err
+		}
+		replaced = append(replaced, moved)
+	}
+	return collectAsides(replaced), nil
+}
+
+// replacedOutput is one root or merged file an install has put in place:
+// where it went, and where what it replaced was set aside, empty when the
+// path held nothing.
+type replacedOutput struct {
 	destination string
 	aside       string
 }
 
+func collectAsides(replaced []replacedOutput) []string {
+	asides := make([]string, 0, len(replaced))
+	for _, moved := range replaced {
+		if moved.aside != "" {
+			asides = append(asides, moved.aside)
+		}
+	}
+	return asides
+}
+
 // replaceOneRoot puts one staged root where the consuming package reads it.
-func replaceOneRoot(request InstallRequest, root string) (replacedRoot, error) {
+func replaceOneRoot(request InstallRequest, root string) (replacedOutput, error) {
 	staged := filepath.Join(request.Staging, filepath.FromSlash(root))
 	destination, err := resolveInstallDestination(request.Dir, root)
 	if err != nil {
-		return replacedRoot{}, err
+		return replacedOutput{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		return replacedRoot{}, fmt.Errorf("execution: preparing the folder of the build output root %s: %w", root, err)
+		return replacedOutput{}, fmt.Errorf("execution: preparing the folder of the build output root %s: %w", root, err)
 	}
-	aside, err := moveRootAside(destination)
+	aside, err := moveRootAside(request, destination)
 	if err != nil {
-		return replacedRoot{}, err
+		return replacedOutput{}, err
 	}
-	if err := os.Rename(staged, destination); err != nil {
+	if err := request.move(staged, destination); err != nil {
 		restoreRootAside(request, destination, aside)
-		return replacedRoot{}, &stagedRenameError{
+		return replacedOutput{}, &stagedRenameError{
 			err: fmt.Errorf("execution: installing the build output root %s: %w", root, err)}
 	}
-	return replacedRoot{destination: destination, aside: aside}, nil
+	return replacedOutput{destination: destination, aside: aside}, nil
 }
 
 // resolveInstallDestination refuses parent links and files before MkdirAll can
@@ -562,30 +610,40 @@ func resolveInstallDestination(dir, root string) (string, error) {
 	return filepath.Join(walked, components[len(components)-1]), nil
 }
 
-// restoreReplacedRoots rolls back all earlier roots when a later move fails.
-func restoreReplacedRoots(request InstallRequest, replaced []replacedRoot) {
+// restoreReplacedOutputs undoes an install that could not finish, newest
+// first, and answers where it moved what the install had put in place. It
+// renames and removes nothing, because it runs inside the install's turn.
+func restoreReplacedOutputs(request InstallRequest, replaced []replacedOutput) []string {
+	takenBack := make([]string, 0, len(replaced))
 	for index := len(replaced) - 1; index >= 0; index-- {
 		moved := replaced[index]
-		if err := os.RemoveAll(moved.destination); err != nil {
+		installed := formatAsidePath(moved.destination)
+		if err := request.move(moved.destination, installed); err != nil {
 			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).
-				Msg("an installed build output root was not taken back")
+				Str("category", CategoryTransportCleanup).Msg("an installed output was not taken back")
 			continue
 		}
+		takenBack = append(takenBack, installed)
 		restoreRootAside(request, moved.destination, moved.aside)
 	}
+	return takenBack
+}
+
+// formatAsidePath is a name beside destination that no other install uses.
+func formatAsidePath(destination string) string {
+	return destination + asidePrefix + formatRandomHex(8)
 }
 
 // moveRootAside renames whatever is at the destination out of the way and
 // answers where it went, or the empty string when there was nothing there.
-func moveRootAside(destination string) (string, error) {
+func moveRootAside(request InstallRequest, destination string) (string, error) {
 	if _, err := os.Lstat(destination); os.IsNotExist(err) {
 		return "", nil
 	} else if err != nil {
 		return "", fmt.Errorf("execution: inspecting the build output root %s: %w", destination, err)
 	}
-	aside := destination + asidePrefix + formatRandomHex(8)
-	if err := os.Rename(destination, aside); err != nil {
+	aside := formatAsidePath(destination)
+	if err := request.move(destination, aside); err != nil {
 		return "", fmt.Errorf("execution: moving the previous build output root aside: %w", err)
 	}
 	return aside, nil
@@ -597,7 +655,7 @@ func restoreRootAside(request InstallRequest, destination, aside string) {
 	if aside == "" {
 		return
 	}
-	if err := os.Rename(aside, destination); err != nil {
+	if err := request.move(aside, destination); err != nil {
 		request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
 			Str("category", CategoryTransportCleanup).
 			Msg("the previous build output root was not put back")
@@ -629,36 +687,21 @@ func MergeInstallOutputs(ctx context.Context, request InstallRequest) error {
 	if err := stageOutputs(ctx, request); err != nil {
 		return err
 	}
-	return mergeStagedEntries(request)
-}
-
-// mergedFile is one file a merge has put in place: where it went, and where
-// the file it replaced was set aside, empty when the path held nothing.
-type mergedFile struct {
-	destination string
-	aside       string
+	return mergeStagedEntries(ctx, request)
 }
 
 // mergeStagedEntries moves every staged entry to its destination, and puts
 // everything back when one of them cannot be moved.
-func mergeStagedEntries(request InstallRequest) error {
-	merged := make([]mergedFile, 0, len(request.Manifest.Entries))
-	for _, entry := range request.Manifest.Entries {
-		moved, err := mergeOneEntry(request, entry)
-		if err != nil {
-			restoreMergedFiles(request, merged)
-			return err
-		}
-		merged = append(merged, moved)
-	}
-	for _, moved := range merged {
-		if moved.aside == "" {
-			continue
-		}
-		if err := os.RemoveAll(moved.aside); err != nil {
-			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("a replaced output file was not removed")
-		}
+func mergeStagedEntries(ctx context.Context, request InstallRequest) error {
+	var asides []string
+	err := request.turn.run(ctx, request, func() error {
+		var err error
+		asides, err = moveStagedEntries(request)
+		return err
+	})
+	removeAsides(request, asides)
+	if err != nil {
+		return err
 	}
 	request.Log.Debug().Str("package", request.Manifest.Package).
 		Int("files", request.Manifest.Files).Int64("bytes", request.Manifest.Bytes).
@@ -666,27 +709,41 @@ func mergeStagedEntries(request InstallRequest) error {
 	return nil
 }
 
+// moveStagedEntries moves every staged entry into place, or none of them, and
+// answers what it left aside, as moveOutputRoots does.
+func moveStagedEntries(request InstallRequest) ([]string, error) {
+	merged := make([]replacedOutput, 0, len(request.Manifest.Entries))
+	for _, entry := range request.Manifest.Entries {
+		moved, err := mergeOneEntry(request, entry)
+		if err != nil {
+			return restoreReplacedOutputs(request, merged), err
+		}
+		merged = append(merged, moved)
+	}
+	return collectAsides(merged), nil
+}
+
 // mergeOneEntry puts one staged file where the manifest says it belongs,
 // setting aside the file it replaces.
-func mergeOneEntry(request InstallRequest, entry ManifestEntry) (mergedFile, error) {
+func mergeOneEntry(request InstallRequest, entry ManifestEntry) (replacedOutput, error) {
 	destination, err := resolveMergeDestination(request.Dir, entry.Path)
 	if err != nil {
-		return mergedFile{}, err
+		return replacedOutput{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
-		return mergedFile{}, fmt.Errorf("execution: preparing the folder of a merged output: %w", err)
+		return replacedOutput{}, fmt.Errorf("execution: preparing the folder of a merged output: %w", err)
 	}
-	aside, err := moveRootAside(destination)
+	aside, err := moveRootAside(request, destination)
 	if err != nil {
-		return mergedFile{}, err
+		return replacedOutput{}, err
 	}
 	staged := filepath.Join(request.Staging, filepath.FromSlash(entry.Path))
-	if err := os.Rename(staged, destination); err != nil {
+	if err := request.move(staged, destination); err != nil {
 		restoreRootAside(request, destination, aside)
-		return mergedFile{}, &stagedRenameError{
+		return replacedOutput{}, &stagedRenameError{
 			err: fmt.Errorf("execution: moving a merged output into place: %w", err)}
 	}
-	return mergedFile{destination: destination, aside: aside}, nil
+	return replacedOutput{destination: destination, aside: aside}, nil
 }
 
 // resolveMergeDestination is where one manifest path lands in the checkout a
@@ -724,18 +781,4 @@ func resolveMergeDestination(dir, carried string) (string, error) {
 		return "", fmt.Errorf("execution: inspecting a merged output: %w", err)
 	}
 	return destination, nil
-}
-
-// restoreMergedFiles undoes a merge that could not finish, newest first: each
-// file this merge moved in is removed and the file it replaced is put back.
-func restoreMergedFiles(request InstallRequest, merged []mergedFile) {
-	for index := len(merged) - 1; index >= 0; index-- {
-		moved := merged[index]
-		if err := os.Remove(moved.destination); err != nil {
-			request.Log.Warn().Err(err).Str("code", CodeTransportRetained).
-				Str("category", CategoryTransportCleanup).Msg("a merged output file was not taken back")
-			continue
-		}
-		restoreRootAside(request, moved.destination, moved.aside)
-	}
 }

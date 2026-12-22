@@ -252,7 +252,7 @@ func (c *Coordinator) prepareLocalPublishInputs(ctx context.Context, request rel
 			return err
 		}
 		sets = append(sets, InstallRequest{Git: admitted.store, Manifest: manifest,
-			Objects: objects, Dir: request.Dir, Log: c.Log})
+			Objects: objects, Dir: request.Dir, turn: &c.installs, Log: c.Log})
 	}
 	if len(sets) == 0 {
 		return nil

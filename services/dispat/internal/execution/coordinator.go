@@ -156,6 +156,9 @@ type Coordinator struct {
 	// guard is the snapshot guard: shared by the frames that write the working
 	// tree, exclusive while one is captured.
 	guard sync.RWMutex
+	// installs is the turn of the output sets installed into this run's own
+	// checkouts: results admitted at once, publishers and sweep merges.
+	installs installTurn
 	// folderWrites is what the trusted writers of this checkout's package
 	// folders did: their registrations and the windows of the publication
 	// commands (see folder_writes.go).

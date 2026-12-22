@@ -265,9 +265,11 @@ func (s *snapshots) cleanPackageRoots(ctx context.Context, request packageRootSt
 	if err != nil {
 		return fmt.Errorf("execution: inspecting pinned roots of %s: %w", packageName, err)
 	}
+	// No turn: the caller holds the guard's exclusive side, and every install
+	// that takes a turn at this checkout holds the shared one.
 	install := InstallRequest{Git: git, Manifest: &OutputManifest{Package: packageName, Roots: packageRoots},
 		Dir: git.Dir, Staging: staging, Log: log}
-	if err := replaceOutputRoots(install); err != nil {
+	if err := replaceOutputRoots(ctx, install); err != nil {
 		return fmt.Errorf("execution: restoring declared roots of %s: %w", packageName, err)
 	}
 	for path := range baseline.files {

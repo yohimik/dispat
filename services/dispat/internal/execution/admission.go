@@ -172,14 +172,14 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 		Roots: roots, Platforms: request.Release.Pkg.Space.BuildPlatforms, Limits: c.Limits,
 	})
 	if err != nil {
-		return c.refuseOutputSet(task, produced.node, OutputFaultReason(err), err)
+		return c.describeFailedAdmission(ctx, task, produced.node, err)
 	}
 	took := time.Now()
 	if !produced.isInstalledHere {
 		if err := c.installLocally(ctx, request, InstallRequest{
 			Git: produced.store, Manifest: produced.manifest, Objects: validated.Objects,
 		}); err != nil {
-			return c.refuseOutputSet(task, produced.node, OutputFaultReason(err), err)
+			return c.describeFailedAdmission(ctx, task, produced.node, err)
 		}
 	}
 	accepted := &admittedOutputs{
@@ -208,6 +208,23 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 	verified.Msg("outputs verified")
 	admitted.Msg("outputs admitted")
 	return nil
+}
+
+// admissionInterruptedErrorFormat names the task, the cancellation or the
+// deadline, and what it interrupted.
+const admissionInterruptedErrorFormat = "execution: the build outputs of %s are not admitted, the admission was interrupted: %w: %w"
+
+// describeFailedAdmission is a rejection of the set, unless the context ended
+// before the admission found a rule the set breaks. Such a set may be valid,
+// so nothing is said against it or against its node. Missing bytes are no
+// such rule here: a Git process that was cancelled answers nothing, which
+// reads the same.
+func (c *Coordinator) describeFailedAdmission(ctx context.Context, task, node string, err error) error {
+	reason := OutputFaultReason(err)
+	if ctx.Err() != nil && (reason == "" || reason == ReasonBytesMissing) {
+		return fmt.Errorf(admissionInterruptedErrorFormat, task, ctx.Err(), err)
+	}
+	return c.refuseOutputSet(task, node, reason, err)
 }
 
 // refuseOutputSet is the one refusal a rejected output set produces: the rule
@@ -250,7 +267,7 @@ func (c *Coordinator) installLocally(ctx context.Context, request release.StageR
 	}
 	c.guard.RLock()
 	defer c.guard.RUnlock()
-	install.Dir, install.Log = request.Dir, c.Log
+	install.Dir, install.turn, install.Log = request.Dir, &c.installs, c.Log
 	return installStaged(ctx, outputStagingSpec{
 		indexPath: index, ownerDir: owner.Dir, run: c.Run, packageName: install.Manifest.Package,
 	}, install, InstallOutputs)

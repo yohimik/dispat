@@ -365,7 +365,9 @@ func (c *Coordinator) MergeSweepOutputs(ctx context.Context) error {
 //
 // Staging follows the same private choice as build outputs, including the
 // second assembly beside the checkout when a linked worktree's Git directory
-// cannot rename into it.
+// cannot rename into it. The merges of one sweep run one after another today,
+// so they never wait for each other's turn; the merge takes it because the
+// checkout is the one an admission installs into.
 func (c *Coordinator) mergeSweepSet(ctx context.Context, set *sweepSet) error {
 	index, err := set.repository.IndexPath(ctx)
 	if err != nil {
@@ -376,7 +378,7 @@ func (c *Coordinator) mergeSweepSet(ctx context.Context, set *sweepSet) error {
 	err = installStaged(ctx, outputStagingSpec{
 		indexPath: index, ownerDir: set.repository.Dir, run: c.Run, packageName: set.task,
 	}, InstallRequest{
-		Git: c.dispatch.Store, Manifest: set.manifest, Dir: set.repository.Dir, Log: c.Log,
+		Git: c.dispatch.Store, Manifest: set.manifest, Dir: set.repository.Dir, turn: &c.installs, Log: c.Log,
 	}, MergeInstallOutputs)
 	c.guard.RUnlock()
 	if err != nil {

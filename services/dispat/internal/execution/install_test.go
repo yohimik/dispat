@@ -331,7 +331,7 @@ func TestInstallRestoresEarlierRootsWhenALaterRootFails(t *testing.T) {
 	request := InstallRequest{Dir: into, Staging: staging,
 		Manifest: &OutputManifest{Roots: []string{"a-dist", "z-assets"}}, Log: zerolog.Nop()}
 
-	err := replaceOutputRoots(request)
+	err := replaceOutputRoots(t.Context(), request)
 
 	require.ErrorContains(t, err, "z-assets")
 	assert.Equal(t, "old\n", readInstalled(t, into, "a-dist/old.txt"))

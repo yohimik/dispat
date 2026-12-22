@@ -733,7 +733,9 @@ func (c *Coordinator) readTaskOutcome(ctx context.Context, task string, attempt 
 	}, request); err != nil {
 		// A build whose outputs cannot be used is a build that did not
 		// satisfy its consumers, so the package fails here rather than
-		// somewhere downstream with a puzzle about missing files.
+		// somewhere downstream with a puzzle about missing files. A cancelled
+		// admission is marked as well: the mark is what the signed settlement
+		// tells consumers, and nobody has verified this set.
 		outcome.FailedPart = release.PartOutputs
 		outcome.OutputAdmissionRejected = buildOutputAdmissionRejected
 		return outcome, err
