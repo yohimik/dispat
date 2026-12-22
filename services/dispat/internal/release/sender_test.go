@@ -16,6 +16,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"runtime"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -145,6 +147,90 @@ func TestALocalRunNamesNoWorker(t *testing.T) {
 	assert.Empty(t, results["a"].Worker)
 	assert.Empty(t, observer.workerOf(t, EventStageSucceeded, "build"))
 	assert.Empty(t, observer.workerOf(t, EventPackagePublished, ""))
+}
+
+// outcomeRemote places every frame on one node, once the package's outcome has
+// settled.
+type outcomeRemote struct {
+	Remotex
+	run  *run
+	node string
+}
+
+func (o *outcomeRemote) Stage(_ context.Context, request StageRequest, _ LocalFrame,
+	_ func(context.Context) error) (StageOutcome, error) {
+	for !o.run.isSettled(request.Release.Pkg.Name) {
+		runtime.Gosched()
+	}
+	return StageOutcome{Node: o.node}, nil
+}
+
+// outcomeObserver holds the package's outcome event back until the sibling
+// stage has finished.
+type outcomeObserver struct {
+	fakeObserver
+	siblingDone chan struct{}
+}
+
+func (o *outcomeObserver) Event(ev Event) {
+	<-o.siblingDone
+	o.fakeObserver.Event(ev)
+}
+
+// TestOutcomeEventReadsThePlacementUnderTheRunLock: a stage placed on a node
+// records its placement while the stage beside it settles the package, so the
+// outcome event reads the package's node under the run's lock. The sibling
+// starts recording when it sees the outcome settled, and the observer holds
+// the settling task until it has, so nothing but the lock orders the two and
+// `-race` reports a read that does not take it.
+func TestOutcomeEventReadsThePlacementUnderTheRunLock(t *testing.T) {
+	const settledNode, siblingNode = "build-a", "build-b"
+	for name, outcome := range map[string]struct {
+		event  string
+		settle func(ctx context.Context, tc *taskCtx, res *Result)
+	}{
+		"a failed stage": {EventPackageFailed, func(ctx context.Context, tc *taskCtx, res *Result) {
+			tc.failTask(ctx, res, errors.New("the node reported a failure"), "build script failed")
+		}},
+		"a published package": {EventPackagePublished, func(ctx context.Context, tc *taskCtx, res *Result) {
+			tc.publishTail(ctx, res)
+		}},
+		"a panic before the publication": {EventPackageFailed, func(ctx context.Context, tc *taskCtx, res *Result) {
+			defer tc.containPanic(ctx, res)
+			panic("the stage broke")
+		}},
+		"a panic after the publication": {EventPackagePublished, func(ctx context.Context, tc *taskCtx, res *Result) {
+			defer tc.containPanic(ctx, res)
+			tc.isPublished = true
+			panic("the record broke")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := mkPlan(planSpec{Names: []string{"a"}})
+			r := newRunFor(p, map[string]bool{"a": true}, &fakeRunner{})
+			observer := &outcomeObserver{siblingDone: make(chan struct{})}
+			r.Observer = observer
+			r.Remote = &outcomeRemote{run: r, node: siblingNode}
+			newTask := func(kind taskKind) *taskCtx {
+				current := task{"a", kind, ""}
+				return &taskCtx{run: r, t: current, rel: r.visibleRelease(current, p.Releases["a"]),
+					stage: r.plans["a"].stage(current), log: r.Log}
+			}
+			settling, sibling := newTask(taskBuild), newTask(taskTest)
+			settling.recordPlacement(settledNode)
+			go func() {
+				defer close(observer.siblingDone)
+				_, err := sibling.placedStage(context.Background(), stage{})
+				assert.NoError(t, err)
+			}()
+
+			outcome.settle(context.Background(), settling, r.results["a"])
+
+			assert.Contains(t, []string{settledNode, siblingNode}, observer.workerOf(t, outcome.event, ""),
+				"the event names a node the package's work was placed on")
+			assert.Equal(t, siblingNode, r.results["a"].Worker, "the package keeps the last placement")
+		})
+	}
 }
 
 // workerOf is the worker field of the first recorded event of one name and

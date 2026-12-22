@@ -1898,6 +1898,15 @@ func (tc *taskCtx) recordPlacement(node string) {
 	tc.results[tc.t.pkg].Worker = node
 }
 
+// readPlacement answers the node a package's outcome event names. It takes mu
+// because a stage of the package that runs beside the settled one may still
+// record its own placement.
+func (tc *taskCtx) readPlacement(res *Result) string {
+	tc.mu.Lock()
+	defer tc.mu.Unlock()
+	return res.Worker
+}
+
 func (tc *taskCtx) finishPublishGuard() {
 	if tc.publishRelease != nil {
 		tc.publishRelease()
@@ -2848,7 +2857,7 @@ func (tc *taskCtx) failTask(ctx context.Context, res *Result, err error, msg str
 	// Where the package's work was placed, which the reader of a failure
 	// needs first: a build that failed on one node of several is a
 	// failure somebody has to go and look at on that node.
-	ev.Worker = res.Worker
+	ev.Worker = tc.readPlacement(res)
 	var diagnostic interface{ DiagnosticCode() string }
 	if errors.As(err, &diagnostic) {
 		ev.Code = diagnostic.DiagnosticCode()
@@ -3140,7 +3149,7 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 	ev.Status, ev.Tag = StatusPublished.String(), rel.TagName()
 	// The node the package's delegated work ran on, so a published version
 	// can be traced back to the machine that produced it.
-	ev.Worker = res.Worker
+	ev.Worker = tc.readPlacement(res)
 	tc.notify(ev)
 	if tc.requiredRecordFailed {
 		tc.finishPublishGuard()

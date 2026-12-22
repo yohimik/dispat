@@ -72,12 +72,12 @@ func (tc *taskCtx) containPanic(ctx context.Context, res *Result) {
 	switch tc.settlePanic(res, err) {
 	case panicPublished:
 		ev := packageEvent(tc.t.pkg, tc.rel, EventPackagePublished)
-		ev.Status, ev.Tag, ev.Worker = StatusPublished.String(), tc.rel.TagName(), res.Worker
+		ev.Status, ev.Tag, ev.Worker = StatusPublished.String(), tc.rel.TagName(), tc.readPlacement(res)
 		tc.notify(ev)
 	case panicFailed:
 		ev := packageEvent(tc.t.pkg, tc.rel, EventPackageFailed)
 		ev.Status, ev.FailedStage, ev.Error = StatusFailed.String(), tc.stage.Name, err.Error()
-		ev.Worker = res.Worker
+		ev.Worker = tc.readPlacement(res)
 		tc.notify(ev)
 		if tc.rel.Pkg.Space.RevertOnFail {
 			revertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), panicRevertTimeout)
