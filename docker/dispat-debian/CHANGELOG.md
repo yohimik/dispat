@@ -1,5 +1,10 @@
 # Changelog
 
+## docker/dispat-debian/v1.11.0-rc.14 (2026-12-22)
+
+The image ships the dispat release it installs; what changed is in https://github.com/yohimik/dispat/blob/main/services/dispat/CHANGELOG.md
+
+
 ## docker/dispat-debian/v1.11.0-rc.12 (2026-12-15)
 
 ### Dependencies
