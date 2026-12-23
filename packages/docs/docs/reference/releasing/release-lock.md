@@ -195,9 +195,11 @@ and the lock is the only thing that stops a second run authorizing the same publ
 ## A lock a distributed run retained
 
 A distributed release has one orchestrator for its compiled plan. Workers cannot run its publish stage or write
-release refs. A retained lock can mark an orchestrator process that stopped before lock cleanup. A publish-script
-error returned by a live process does not by itself retain that lock. Confirm that the owning release process has
-stopped before clearing a retained lock. If the registry may hold a
+release refs. A retained lock can mark an orchestrator process that stopped before lock cleanup. It can also mark a
+publish command that failed: in a distributed run as in a local one, a publish command that exits with an error
+leaves its destination outcome unsettled, so the run reports `E228` and keeps the lock. A failure before the publish
+command starts, such as a `beforePublish` hook, settles nothing at the destination and releases the lock. Confirm that
+the owning release process has stopped before clearing a retained lock. If the registry may hold a
 version whose native record is missing, reconcile the exact package, version and artifact identity as
 [recovery](./recovery.md) describes. A missing release tag alone is not proof that publication failed.
 
