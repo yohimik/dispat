@@ -211,8 +211,9 @@ for; a leading `-`, which git reads as an option; the `transport::address` form,
 run; and user information, except a bare ssh account such as `git@host`, because the configuration file is
 committed. A refused endpoint is redacted in the message.
 
-An absolute path to a bare repository on the same machine is read and written in place, as `git` treats a path remote.
-The leases, the atomic batches and the outcomes are the ones a push reports.
+An absolute path to a bare repository on the same machine is read and written in place, without the
+`receive-pack` and `upload-pack` processes `git push`, `git fetch` and `git ls-remote` start for a path. The leases,
+the atomic batches and the outcomes are the ones a push reports.
 
 - **Listings.** An exact listing reads the repository's ref files and `packed-refs` without starting a process, and
   sees every change another process made since the last read. A repository that keeps its refs in a reftable, or a
@@ -224,8 +225,9 @@ The leases, the atomic batches and the outcomes are the ones a push reports.
   pack sends the write to `git push`.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction.
 
-An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases. A debug line says why,
-and a warning says it once per reason when a hook or a setting someone stated is the reason.
+An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases. A debug line says why.
+A warning says it once per reason when an operator set the reason up: a hook, a setting, linked worktrees or a
+shallow history.
 
 - The repository is not bare, has a working tree or belongs to another user, `GIT_NAMESPACE` is set, or the node runs
   on Windows, where ownership is not checked here.
@@ -240,6 +242,10 @@ and a warning says it once per reason when a hook or a setting someone stated is
   (`receive.unpackLimit` for a write, `fetch.unpackLimit` for a fetch, else `transfer.unpackLimit`), which git would
   keep as a pack. They hold a submodule entry, a symbolic link, a tag, a file mode other than `100644` or `100755`, or
   a name git checks by rules of its own. Or the two sides hash objects differently.
+- The receiving store decides how git writes objects: it sets `core.sharedRepository`, `core.compression`,
+  `core.looseCompression`, `core.fsync`, `core.fsyncMethod`, `core.fsyncObjectFiles` or `core.createObject`, uses an
+  extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
+  syncing of loose objects is not verified, or the node runs on neither Linux nor macOS.
 
 Objects copied in place stay loose until the repository's own maintenance packs them. A write does not run
 `git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs `git maintenance run --auto` in
