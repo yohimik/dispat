@@ -227,16 +227,16 @@ cache, so for a mailbox on NFS, SMB or a cluster file system use a `file://`, `s
   character outside ASCII, and a `packed-refs` file over 32 MiB are read with `git for-each-ref` instead. A pattern
   listing reads the same files. A pattern with a `*` whose matches include a tag object is listed by `git for-each-ref`,
   which peels it.
-- **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not,
-  as loose objects, checks each against its name, and moves the refs in one `git update-ref` transaction. An object the
+- **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not, as
+  loose objects, checks each against its name, and moves the refs in one `git update-ref` transaction. An object the
   repository already holds loose is read back whole and has its time renewed, as git renews an object it is asked to
   write again, so a pruning that expires objects by age keeps it. A loose file that does not hold its object, such as
   the empty file a power loss can leave, and an object held only in a pack send the write to `git push`. A ref value
   counts as a reason to leave objects out only when the repository holds that commit and can read it. The transaction
   also verifies every other ref the copy stopped at; when one of them moved, nothing moves and the write goes to
-  `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held while both
-  sides still hold it, as git prunes no unreferenced object younger than `gc.pruneExpire`. When the repository states `gc.pruneExpire`, only
-  the refs count.
+  `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held while both sides
+  still hold it, as git prunes no unreferenced object younger than `gc.pruneExpire`. When the repository states
+  `gc.pruneExpire`, only the refs count.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction that
   states the value each was read at and verifies every other ref the copy stopped at. When one of them moved, the
   fetch goes to `git fetch`.
@@ -257,11 +257,14 @@ another user, or `GIT_NAMESPACE` set when the process starts.
 - `GIT_ALLOW_PROTOCOL` is set, or the checkout's configuration sets `protocol.allow` or `protocol.file.allow`: git
   then decides whether it may reach a path.
 - The repository hides refs (`uploadpack.hideRefs`, `transfer.hideRefs`), or a pattern uses a glob other than `*`.
-- For a write: the repository has a receive hook, a `receive.*` or `transfer.*` setting that refuses or changes a
-  push, a `core.hooksPath` only git can expand, linked worktrees or a shallow history; the checkout has a `pre-push`
-  hook; the write is atomic and `receive.advertiseAtomic` is false; a delete names the branch the repository's `HEAD`
-  names and `receive.denyDeleteCurrent` does not allow it, or the repository keeps its refs in a reftable, where only
-  git reads which branch `HEAD` names; or git is older than 2.30.
+- For a write:
+  - the repository has a receive hook, a `receive.*` or `transfer.*` setting that refuses or changes a push, a
+    `core.hooksPath` only git can expand, linked worktrees or a shallow history;
+  - the checkout has a `pre-push` hook;
+  - the write is atomic and `receive.advertiseAtomic` is false;
+  - a delete names the branch the repository's `HEAD` names and `receive.denyDeleteCurrent` does not allow it, or the
+    repository keeps its refs in a reftable, where only git reads which branch `HEAD` names;
+  - git is older than 2.30.
 - For a fetch: either side is shallow, the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`, or the
   repository does not hold a requested branch.
 - The objects to copy are more than 1024 or more than 8 MiB, one of them is over 16 MiB, or the copy reads more than
@@ -274,15 +277,15 @@ another user, or `GIT_NAMESPACE` set when the process starts.
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
   syncing of loose objects is not verified.
 
-At `--log-level debug` a process says once how it reaches a mailbox named by its path: `the coordination remote is a
-local repository: its refs and objects are read and written there directly`, or `the coordination remote is reached
-through the git transport` with the `reason`, which a path git cannot open repeats each minute. Each write in place logs
-`a coordination remote was written in place` with its `refs` and `verdict`, and each operation that goes through git
-instead logs `a coordination remote operation goes through the git transport` with its `operation` and `reason`. A
-worker logs `the mailbox is local: idle polls check for a change without a process` when it starts watching the ref
-files and `the mailbox is not stamped: polls keep their own rhythm` when it stops or cannot. A mailbox named by a URL
-always uses the Git transport and gets none of these lines but the last. To rule the in-place path out, name the mailbox
-by its `file://` URL in every link and node configuration of the run.
+At `--log-level debug` a process says once how it reaches a mailbox named by its path:
+`the coordination remote is a local repository: its refs and objects are read and written there directly`, or
+`the coordination remote is reached through the git transport` with the `reason`, which a path git cannot open repeats
+each minute. Each write in place logs `a coordination remote was written in place` with its `refs` and `verdict`, and
+each operation that goes through git instead logs `a coordination remote operation goes through the git transport` with
+its `operation` and `reason`. A worker logs `the mailbox is local: idle polls check for a change without a process` when
+it starts watching the ref files and `the mailbox is not stamped: polls keep their own rhythm` when it stops or cannot.
+A mailbox named by a URL always uses the Git transport and gets none of these lines but the last. To rule the in-place
+path out, name the mailbox by its `file://` URL in every link and node configuration of the run.
 
 Whether the path is a bare repository this process can open is judged once per handle. A path git cannot open yet is
 judged again after a minute, and its operations use the Git transport until then, so create the mailbox before the nodes

@@ -670,26 +670,25 @@ task, the second settles the package and signs the preparation of the tasks that
 the claim of its next task, a continuation, in the headers of the request that carries its result, and the orchestrator
 decides it at the second transaction's tip, after any earlier proposal that competes for the same capacity, with the
 checks of an ordinary proposal. The continuation names the one task the settlement makes ready that a node may claim,
-which the second transaction prepares even when as many tasks as the
-[preparation limit](#preparing-inputs-ahead-in-compilation-and-hybrid) allows are already prepared;
-otherwise it names the node's share of the ready tasks, which the orchestrator computes from signed state as in
-[which ready task a node proposes](#which-ready-task-a-node-proposes): prepared tasks first, then the longest chain
-counted in tasks, then the task put back fewer times (the orchestrator counts no put-backs), then the task name, taken
-among the executors that are not held up at the second transaction's tip. A node
-with a free slot reserves it for the continuation. A node whose slots are all taken, a one-slot node included, hands
-the finished task's slot to the continuation in its slot journal. A build of independent packages in a release carries
-the next ready build the same way; a build that waits for its provider's publication is made ready by that publication
-on the orchestrator and is proposed as usual. The orchestrator holds the answer to a result that carries a continuation
-for up to 150 milliseconds, until the second transaction is written. When the hold expires, or the task is not the
-node's to take, it refuses the continuation with `not-ready`. It also refuses it when an ordinary proposal that
-reached it first needs the same task or capacity, or when a claim decided between the two transactions took the freed
-slot. Such a refusal reads `stale-epoch` when the second transaction prepared the task after the position the
-continuation was bound to. After any refusal the node proposes as usual. A result that arrives while an earlier
-result that carries a continuation is being accepted, or waits for its second transaction, waits too, for up to 25
-milliseconds, so that transaction is written first and the earlier node starts its next task without waiting for the
-later result's transaction as well. It does not wait for a continuation that has waited for its second transaction
-for more than 50 milliseconds, or that an earlier result already waited for until the bound. Interpretation sends no continuation: every task's inputs are pinned to an identity the node
-derives before it proposes.
+which the second transaction prepares even when as many tasks as the [preparation
+limit](#preparing-inputs-ahead-in-compilation-and-hybrid) allows are already prepared; otherwise it names the node's
+share of the ready tasks, which the orchestrator computes from signed state as in [which ready task a node
+proposes](#which-ready-task-a-node-proposes): prepared tasks first, then the longest chain counted in tasks, then the
+task put back fewer times (the orchestrator counts no put-backs), then the task name, taken among the executors that are
+not held up at the second transaction's tip. A node with a free slot reserves it for the continuation. A node whose
+slots are all taken, a one-slot node included, hands the finished task's slot to the continuation in its slot journal. A
+build of independent packages in a release carries the next ready build the same way; a build that waits for its
+provider's publication is made ready by that publication on the orchestrator and is proposed as usual. The orchestrator
+holds the answer to a result that carries a continuation for up to 150 milliseconds, until the second transaction is
+written. When the hold expires, or the task is not the node's to take, it refuses the continuation with `not-ready`. It
+also refuses it when an ordinary proposal that reached it first needs the same task or capacity, or when a claim decided
+between the two transactions took the freed slot. Such a refusal reads `stale-epoch` when the second transaction
+prepared the task after the position the continuation was bound to. After any refusal the node proposes as usual. A
+result can arrive while an earlier result with a continuation is being accepted or waits for its second transaction. It
+then waits too, for up to 25 milliseconds. That transaction is written first, so the earlier node starts its next task
+without waiting for the later result as well. It does not wait for a continuation that has waited for its second
+transaction for more than 50 milliseconds, or that an earlier result already waited for until the bound. Interpretation
+sends no continuation: every task's inputs are pinned to an identity the node derives before it proposes.
 
 At debug level the node logs `continuation attached to the result`, `continuation takes over the finished task's slot`
 when it hands the slot over, `continuation answered` with its `outcome` (`granted`, `refused` or `not decided`), then
@@ -1130,9 +1129,10 @@ routine leftovers.
 
 A machine that lost power, or a git process killed during a write, can leave a file `refs/heads/<branch>.lock` in the
 mailbox. Every later write to that branch then fails with git's error `Unable to create '<path>.lock': File exists.` For
-a mailbox named by its path, dispat logs `a ref transaction session was stopped before it ended; a ref lock it held may
-be left behind` at debug, with the repository in `dir`, when it had to stop its own git process. Check that no dispat or
-git process still uses the mailbox, then delete the `.lock` file.
+a mailbox named by its path, dispat logs
+`a ref transaction session was stopped before it ended; a ref lock it held may be left behind` at debug, with the
+repository in `dir`, when it had to stop its own git process. Check that no dispat or git process still uses the
+mailbox, then delete the `.lock` file.
 
 ## Security: what distributed execution exposes and how to contain it
 
