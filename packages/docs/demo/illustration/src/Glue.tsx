@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {colors, font} from './theme';
-import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, WRN, msg, kv} from './components';
+import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, WRN, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {Edit} from './Polyglot';
 import {useDemoLayout} from './layout';
 
@@ -55,6 +55,7 @@ const rows: TermRow[] = [
     {text: '2 package(s): 1 applied, 0 skipped, 0 missing', color: colors.dim},
   ]),
   cmdRow(586, 'dispat tests'),
+  outRow(610, NO_RUNTIME_WARNING),
   outRow(620, [...INF, msg('run finished'), ...kv('failed', '0'), ...kv('ran', '2'), ...kv('script', 'tests'), ...kv('skipped', '0')]),
   cmdRow(646, 'dispat autowriter --unlink-local --since all --sync-lock=false'),
   outRow(750, [

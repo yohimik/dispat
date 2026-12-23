@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {SceneTerminal, TermRow, cmdRow, outRow, DBG, INF, msg, kv} from './components';
+import {SceneTerminal, TermRow, cmdRow, outRow, DBG, INF, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {useDemoLayout} from './layout';
 
 // The hooks claim, twenty seconds at Root.tsx's twenty frames per second:
@@ -89,6 +89,7 @@ const rows: TermRow[] = [
   outRow(46, [{text: 'packages.api.flow:      ', color: colors.cyan}, {text: '{ beforeVersion: check-migrations, announce: notify-slack }'}]),
   cmdRow(58, 'dispat'),
   outRow(106, [...DBG, msg('hook started'), ...kv('hook', 'beforeVersion'), ...kv('package', 'api'), ...kv('stage', 'version')]),
+  outRow(108, NO_RUNTIME_WARNING),
   outRow(134, [...DBG, msg('hook started'), ...kv('hook', 'beforeBuild'), ...kv('package', 'core'), ...kv('stage', 'build')]),
   outRow(202, [...INF, msg('login started'), ...kv('space', 'libs'), ...kv('stage', 'login')]),
   outRow(214, [...INF, msg('login started'), ...kv('space', 'services'), ...kv('stage', 'login')]),

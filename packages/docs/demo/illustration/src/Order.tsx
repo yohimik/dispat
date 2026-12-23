@@ -1,7 +1,7 @@
 import React from 'react';
 import {interpolate, useCurrentFrame} from 'remotion';
 import {colors} from './theme';
-import {NodeView, SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv} from './components';
+import {NodeView, SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {Pulse, Stage} from './Stage';
 import {releaseGraph} from './graph';
 
@@ -88,6 +88,7 @@ const rows: TermRow[] = [
   outRow(28, [{text: '  unchanged ', color: colors.dim}, ...kv('package', 'docs'), ...kv('version', '1.1.0')]),
   outRow(32, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '7'), ...kv('releasing', '5')]),
   outRow(62, [...INF, msg('build started'), ...kv('package', 'core'), ...kv('stage', 'build'), ...kv('version', '1.5.0')]),
+  outRow(64, NO_RUNTIME_WARNING),
   outRow(68, [...INF, msg('build started'), ...kv('package', 'utils'), ...kv('stage', 'build'), ...kv('version', '2.0.4')]),
   outRow(144, [...INF, msg('build started'), ...kv('package', 'sdk'), ...kv('stage', 'build'), ...kv('version', '0.3.2')]),
   outRow(210, [...INF, msg('published'), ...kv('package', 'core'), ...kv('tag', 'core@1.5.0'), ...kv('version', '1.5.0')]),

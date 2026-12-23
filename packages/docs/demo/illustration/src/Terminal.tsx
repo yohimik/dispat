@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {SceneTerminal, TermRow, CapSeg, cmdRow, outRow, INF, WRN, msg, kv} from './components';
+import {SceneTerminal, TermRow, CapSeg, cmdRow, outRow, INF, WRN, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {useDemoLayout} from './layout';
 
 // The steps-as-commands claim, twenty-two seconds at Root.tsx's twenty
@@ -29,6 +29,8 @@ import {useDemoLayout} from './layout';
 // other stages' start and finish lines, the script output, each nested
 // command's closing "finished" line, the "github release skipped" notices
 // for the packages that export no asset, and the per-package summaries.
+// The configuration names no runtime, so the run warns once as its first
+// script starts.
 //
 // No title: the landing page crops the clip's empty top strip away and
 // shows the feature text under the clip.
@@ -100,6 +102,7 @@ const NESTED: CapSeg[] = [...INF, ...INF];
 const rows: TermRow[] = [
   cmdRow(14, 'dispat'),
   outRow(44, [...INF, msg('build started'), ...kv('package', 'core'), ...kv('stage', 'build'), ...kv('version', '1.5.0')]),
+  outRow(46, NO_RUNTIME_WARNING),
   // api's beforePublish runs the nested `dispat changelog` and `dispat commit --tag`.
   outRow(126, [...NESTED, msg('changelog written'), ...kv('package', 'api'), ...kv('tag', 'api@0.8.3'),
     ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('version', '0.8.3')]),

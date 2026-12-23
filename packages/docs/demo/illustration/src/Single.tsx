@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv} from './components';
+import {SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {useDemoLayout} from './layout';
 
 // The single-package claim, nineteen seconds at Root.tsx's twenty frames per
@@ -19,7 +19,8 @@ import {useDemoLayout} from './layout';
 // The rows are a subset of the run's lines, verbatim, with timestamps and
 // durations normalized. Left out: `release started`, the lock line, the plan
 // lines the run repeats, `build succeeded`, the script output, the GitHub
-// notice and the summary line.
+// notice and the summary line. The configuration names no runtime, so the
+// run warns once as its build starts.
 //
 // No title: the landing page crops the clip's empty top strip away and
 // shows the feature text under the clip.
@@ -34,6 +35,7 @@ const rows: TermRow[] = [
   outRow(127, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '1'), ...kv('releasing', '1')]),
   cmdRow(150, 'dispat'),
   outRow(170, [...INF, msg('build started'), ...kv('package', 'app'), ...kv('stage', 'build'), ...kv('version', '0.1.0')]),
+  outRow(172, NO_RUNTIME_WARNING),
   outRow(192, [...INF, msg('publish started'), ...kv('package', 'app'), ...kv('stage', 'publish'), ...kv('version', '0.1.0')]),
   outRow(230, [...INF, msg('published'), ...kv('package', 'app'), ...kv('stage', 'publish'), ...kv('tag', 'app@0.1.0'), ...kv('version', '0.1.0')]),
   outRow(262, [...INF, msg('done'), ...kv('cancelled', '0'), ...kv('failed', '0'), ...kv('held', '0'), ...kv('published', '1'), ...kv('skipped', '0'), ...kv('took', '1.4s'), ...kv('unchanged', '0')]),

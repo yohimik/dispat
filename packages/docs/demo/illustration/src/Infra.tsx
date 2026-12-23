@@ -3,7 +3,7 @@ import {interpolate, useCurrentFrame} from 'remotion';
 import fixture from '../../fixtures/infra/expected.json';
 import {colors, font} from './theme';
 import {useDemoLayout} from './layout';
-import {NodeView, SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv} from './components';
+import {NodeView, SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {type Edge, type Pkg} from './graph';
 import {Pulse, Stage} from './Stage';
 
@@ -71,6 +71,7 @@ const rows: TermRow[] = [
   outRow(128, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', String(fixture.plan.length)), ...kv('releasing', String(fixture.published.length))]),
   cmdRow(145, 'dispat'),
   outRow(165, [...INF, msg('build started'), ...kv('package', 'infra'), ...kv('stage', 'build')]),
+  outRow(167, NO_RUNTIME_WARNING),
   outRow(230, [...INF, msg('publish started'), ...kv('package', 'infra'), ...kv('stage', 'publish')]),
   outRow(235, [...INF, msg('build started'), ...kv('package', 'backend'), ...kv('stage', 'build')]),
   outRow(240, [...INF, msg('build started'), ...kv('package', 'frontend'), ...kv('stage', 'build')]),

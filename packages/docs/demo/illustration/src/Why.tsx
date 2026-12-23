@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {NodeView, PkgNode, SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, ERR, msg, kv} from './components';
+import {NodeView, PkgNode, SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, ERR, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {Pkg} from './graph';
 import {useDemoLayout} from './layout';
 
@@ -30,6 +30,7 @@ const rows: TermRow[] = [
   outRow(330, [{text: '# a registry answers one ecosystem; recovery becomes a script you write', color: colors.dim}]),
   cmdRow(440, 'dispat'),
   outRow(450, [...INF, msg('build started'), ...kv('package', 'core'), ...kv('stage', 'build'), ...kv('version', '1.5.0')]),
+  outRow(452, NO_RUNTIME_WARNING),
   outRow(530, [...INF, msg('published'), ...kv('package', 'core'), ...kv('tag', 'core@1.5.0'), ...kv('version', '1.5.0')]),
   outRow(532, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '0.8.3')]),
   outRow(600, [...INF, msg('published'), ...kv('package', 'api'), ...kv('tag', 'api@0.8.3'), ...kv('version', '0.8.3')]),

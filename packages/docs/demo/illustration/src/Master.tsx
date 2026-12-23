@@ -1,6 +1,6 @@
 import React from 'react';
 import {interpolate, Sequence, useCurrentFrame} from 'remotion';
-import {NodeView, SceneTerminal, SceneTitle, TermRow, cmdRow, outRow, typingProgress, INF, ERR, WRN, msg, kv} from './components';
+import {NodeView, SceneTerminal, SceneTitle, TermRow, cmdRow, outRow, typingProgress, INF, ERR, WRN, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {Pulse, Stage} from './Stage';
 import {releaseGraph} from './graph';
 import {MASTER_TITLES, MASTER_DURATION, isTitleVisible} from './title-timeline';
@@ -102,7 +102,9 @@ const pulses: Pulse[] = [
 // {build: publish}), with timestamps and durations normalized and the
 // interleaving of the concurrent packages following the graph. Left out:
 // the unchanged lines for docs and mobile, the other stages' start and
-// finish lines, the script output and the per-package summaries. web is
+// finish lines, the script output and the summaries of the packages that
+// published. The configuration names no runtime, so each run warns once as
+// its first script starts. web is
 // skipped with W194 because its build takes api's publish as input, and the
 // re-run names both catch-up releases with W193 before its plan.
 const SPACE = {core: 'go', api: 'docker', web: 'docker', utils: 'npm', sdk: 'npm'} as const;
@@ -119,6 +121,7 @@ const rows: TermRow[] = [
   outRow(334, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '7'), ...kv('releasing', '5')]),
   cmdRow(340, 'dispat'),
   outRow(350, [...INF, msg('build started'), ...kv('package', 'core'), ...kv('stage', 'build'), ...kv('version', '1.5.0')]),
+  outRow(351, NO_RUNTIME_WARNING),
   outRow(352, [...INF, msg('build started'), ...kv('package', 'utils'), ...kv('stage', 'build'), ...kv('version', '2.0.4')]),
   outRow(420, [...INF, msg('build started'), ...kv('package', 'sdk'), ...kv('stage', 'build'), ...kv('version', '0.3.2')]),
   outRow(470, [...INF, msg('published'), ...kv('package', 'utils'), ...kv('stage', 'publish'), ...kv('tag', 'utils@2.0.4'), ...kv('version', '2.0.4')]),
@@ -127,6 +130,8 @@ const rows: TermRow[] = [
   outRow(515, [...INF, msg('published'), ...kv('package', 'sdk'), ...kv('stage', 'publish'), ...kv('tag', 'sdk@0.3.2'), ...kv('version', '0.3.2')]),
   outRow(580, [...ERR, msg('build script failed'), ...kv('error', '"exit status 1"'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '0.8.3')]),
   outRow(584, [...WRN, msg('skipped'), ...kv('code', 'W194'), ...kv('package', 'web'), ...kv('reason', '"provider api failed or was skipped, and this package\'s build takes its publish as input"'), ...kv('stage', 'build'), ...kv('version', '2.1.1')]),
+  outRow(656, [...ERR, msg('summary'), ...kv('error', '"build: exit status 1"'), ...kv('channel', 'stable'), ...kv('failedStage', 'build'), ...kv('package', 'api'), ...kv('status', 'failed'), ...kv('took', '16.2s'), ...kv('version', '"0.8.2 -> 0.8.3"')]),
+  outRow(660, [...WRN, msg('summary'), ...kv('blockedBy', 'api'), ...kv('channel', 'stable'), ...kv('code', 'W194'), ...kv('package', 'web'), ...kv('status', 'skipped'), ...kv('took', '0'), ...kv('version', '"2.1.0 -> 2.1.1"')]),
   outRow(664, [...INF, msg('done'), ...kv('cancelled', '0'), ...kv('failed', '1'), ...kv('held', '0'), ...kv('published', '3'), ...kv('skipped', '1'), ...kv('took', '20.5s'), ...kv('unchanged', '2')]),
   cmdRow(670, 'git commit -am "chore(api): repair failing test"'),
   cmdRow(750, 'dispat'),
@@ -135,6 +140,7 @@ const rows: TermRow[] = [
   outRow(765, [...INF, msg('↻ catch-up'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dependsOn', '["core"]'), ...kv('dueToProviders', '["core"]'), ...kv('ownCommits', '0'), ...kv('package', 'api'), ...kv('reason', '"catch-up from core"'), ...kv('space', SPACE.api), ...kv('version', '"0.8.2 -> 0.8.3"')]),
   outRow(767, [...INF, msg('↻ catch-up'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dependsOn', '["api","sdk"]'), ...kv('dueToProviders', '["core"]'), ...kv('ownCommits', '0'), ...kv('package', 'web'), ...kv('reason', '"catch-up from core"'), ...kv('space', SPACE.web), ...kv('version', '"2.1.0 -> 2.1.1"')]),
   outRow(775, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '0.8.3')]),
+  outRow(776, NO_RUNTIME_WARNING),
   outRow(835, [...INF, msg('published'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('tag', 'api@0.8.3'), ...kv('version', '0.8.3')]),
   outRow(837, [...INF, msg('build started'), ...kv('package', 'web'), ...kv('stage', 'build'), ...kv('version', '2.1.1')]),
   outRow(880, [...INF, msg('published'), ...kv('package', 'web'), ...kv('stage', 'publish'), ...kv('tag', 'web@2.1.1'), ...kv('version', '2.1.1')]),

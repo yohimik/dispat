@@ -1,6 +1,6 @@
 import React from 'react';
 import {interpolate, useCurrentFrame} from 'remotion';
-import {NodeView, SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv} from './components';
+import {NodeView, SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {Pulse, Stage} from './Stage';
 import fixture from '../../fixtures/run/expected.json';
 
@@ -53,6 +53,7 @@ const rows: TermRow[] = [
   outRow(190, [...INF, msg('● changed'), ...kv('package', 'utils'), ...kv('bump', 'patch'), ...kv('reason', 'direct')]),
   outRow(204, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '7'), ...kv('releasing', '1')]),
   outRow(214, [...INF, msg('run script started'), ...kv('package', 'utils'), ...kv('stage', 'run:tests')]),
+  outRow(216, NO_RUNTIME_WARNING),
   outRow(256, [...INF, msg('run script started'), ...kv('package', 'api'), ...kv('stage', 'run:tests')]),
   outRow(260, [...INF, msg('run script started'), ...kv('package', 'sdk'), ...kv('stage', 'run:tests')]),
   outRow(330, [...INF, msg('run script started'), ...kv('package', 'web'), ...kv('stage', 'run:tests')]),

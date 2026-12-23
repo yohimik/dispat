@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {SceneTerminal, Wordmark, TermRow, cmdRow, outRow, INF, msg, kv} from './components';
+import {SceneTerminal, Wordmark, TermRow, cmdRow, outRow, INF, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {useDemoLayout} from './layout';
 import {controlCommands} from './repository-commands';
 
@@ -59,6 +59,7 @@ const rows: TermRow[] = [
   outRow(298, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '3'), ...kv('releasing', '2')]),
   cmdRow(324, controlCommands[3]),
   outRow(344, [...INF, msg('build started'), ...kv('package', 'sdk'), ...kv('stage', 'build'), ...kv('version', '2.4.0')]),
+  outRow(346, NO_RUNTIME_WARNING),
   outRow(436, [...INF, msg('published'), ...kv('package', 'sdk'), ...kv('tag', 'sdk@2.4.0'), ...kv('version', '2.4.0')]),
   outRow(448, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '1.1.3')]),
   outRow(522, [...INF, msg('published'), ...kv('package', 'api'), ...kv('tag', 'api@1.1.3'), ...kv('version', '1.1.3')]),
