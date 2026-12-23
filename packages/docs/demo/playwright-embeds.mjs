@@ -58,10 +58,11 @@ function check(condition, message) {
 }
 
 async function openPage(options) {
-  const {browser, route, width, theme, reducedMotion = 'no-preference'} = options;
+  const {browser, route, width, theme, reducedMotion = 'no-preference', intercept} = options;
   const context = await browser.newContext({viewport: {width, height: VIEWPORT_HEIGHT_PIXELS}, colorScheme: theme, reducedMotion});
   await context.addInitScript((value) => localStorage.setItem('theme', value), theme);
   const page = await context.newPage();
+  if (intercept) await page.route('**/assets/js/**', intercept);
   const errors = [];
   const scripts = [];
   page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
@@ -161,16 +162,23 @@ async function checkReducedMotion(options) {
 
 async function checkFailure(options) {
   const {browser, route, name} = options;
-  const {context, page} = await openPage({browser, route, width: 1280, theme: 'dark'});
+  // Only the player chunk fails, from the first request on: an embed near the top of its page starts loading the
+  // player while the page itself loads, before a block installed after navigation could catch it.
+  let isBlocking = true;
+  const blockPlayer = async (request) => {
+    const response = await request.fetch();
+    const body = await response.text();
+    if (isBlocking && body.includes(PLAYER_MARKER)) return request.abort();
+    return request.fulfill({response, body});
+  };
+  const {context, page} = await openPage({browser, route, width: 1280, theme: 'dark', intercept: blockPlayer});
   const label = `${route} failed chunk`;
-  const blockScripts = (request) => request.abort();
-  await page.route('**/assets/js/**', blockScripts);
   const figure = page.locator(`figure[data-demo-embed="${name}"]`);
   await figure.evaluate((node) => node.scrollIntoView({block: 'center'}));
   await figure.locator('[data-demo-load-status]').waitFor({timeout: READY_TIMEOUT_MILLISECONDS});
   check(await figure.getAttribute('data-demo-load-state') === 'failed', `${label}: state is not failed`);
   check(await figure.locator('details[data-demo-transcript]').count() === 1, `${label}: transcript gone after a failure`);
-  await page.unroute('**/assets/js/**', blockScripts);
+  isBlocking = false;
   await figure.getByRole('button', {name: 'Try again'}).click();
   await waitReady(figure);
   check(await figure.getAttribute('data-demo-load-state') === 'ready', `${label}: retry did not load the scene`);
