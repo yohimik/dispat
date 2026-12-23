@@ -40,7 +40,6 @@ const (
 	checkoutAheadUsedMessage          = "task starts in the checkout materialized while its claim was confirmed"
 	checkoutAheadUnjudgedMessage      = "the programs git could run in a checkout could not be read; the task " +
 		"checkout is materialized once the claim is confirmed"
-	checkoutAheadReasonField = "reason"
 )
 
 // checkoutAhead is one attempt's checkout being materialized ahead of its
@@ -89,7 +88,7 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 			if w.checkoutDeclined.isNew(reason) {
 				event = log.Info()
 			}
-			event.Str(checkoutAheadReasonField, reason).Msg(checkoutAheadDeclinedMessage)
+			event.Str(ChoreographyReasonLogField, reason).Msg(checkoutAheadDeclinedMessage)
 			return
 		}
 		// A materialization that hangs is told by this line without the

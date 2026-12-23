@@ -38,7 +38,6 @@ const (
 	smallOutputExecutableBits     = 0o111
 	smallOutputCapturedMessage    = "outputs captured in process"
 	smallOutputLeftToGitMessage   = "outputs are captured by git processes"
-	smallOutputReasonLogField     = "reason"
 	smallOutputFilesLogField      = "files"
 	smallOutputTreeLogField       = "outputTree"
 	smallOutputNotPlainReason     = "an entry is not a regular file"
@@ -66,7 +65,7 @@ func captureSmallOutputs(ctx context.Context, request CaptureRequest, roots decl
 	}
 	set, reason := readSmallOutputSet(request, roots.present)
 	if reason != "" {
-		request.Git.Log.Trace().Str(smallOutputReasonLogField, reason).Msg(smallOutputLeftToGitMessage)
+		request.Git.Log.Trace().Str(ChoreographyReasonLogField, reason).Msg(smallOutputLeftToGitMessage)
 		return "", nil, OutputTotals{}, false, nil
 	}
 	tree, listing, err := request.Store.WriteFileTree(ctx, set.files)

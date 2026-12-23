@@ -81,7 +81,6 @@ const (
 	localRemoteJudgedTransportMessage = "the coordination remote is reached through the git transport"
 	localRemoteFallbackMessage        = "a coordination remote operation goes through the git transport"
 	localRemoteRemoteField            = "remote"
-	localRemoteRepositoryField        = "dir"
 	localRemoteReasonField            = "reason"
 	localRemoteOperationField         = "operation"
 	localRemoteArgumentsField         = "args"
@@ -286,7 +285,7 @@ func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote, previousReason 
 		return judgement, isKept
 	}
 	c.Log.Debug().Str(localRemoteRemoteField, RedactEndpoint(remote)).
-		Str(localRemoteRepositoryField, local.repository.Dir).Msg(localRemoteJudgedLocalMessage)
+		Str(refTransactionDirField, local.repository.Dir).Msg(localRemoteJudgedLocalMessage)
 	return judgement, isKept
 }
 
