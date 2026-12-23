@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -315,6 +316,30 @@ func TestContinuationAFirstNodeDidNotDecideIsReleased(t *testing.T) {
 	fixture.requireHeld(t, 0)
 	require.Empty(t, fixture.run.pending)
 	require.Equal(t, frontierReady, fixture.run.frontier.tasks[continuationTestApp].state)
+}
+
+// A grant whose claim the node's feed has not applied yet stays unsettled and
+// is settled again at the next poll. Its answer is logged once, not at each
+// poll: the node's log names one answer for each continuation.
+func TestGrantedContinuationWaitingForItsFeedLogsItsAnswerOnce(t *testing.T) {
+	fixture := newContinuationFixture(t)
+	var log bytes.Buffer
+	fixture.worker.Log = zerolog.New(&log).Level(zerolog.DebugLevel)
+	offer := fixture.offer(t, continuationTestLibrary)
+	fixture.answerWith(func(ChoreographyClaimProposal) ChoreographyReceipt {
+		return ChoreographyReceipt{Accepted: true, OID: continuationTestClaimOID,
+			AssignmentOID: continuationTestAssignOID, GraphRootOID: fixture.run.rootOID}
+	})
+	require.NoError(t, fixture.send(t, offer))
+	pending := fixture.run.pending[offer.proposal.Task]
+	require.NotNil(t, pending)
+	for range 3 {
+		settlement, err := fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+		require.NoError(t, err)
+		require.Equal(t, compiledClaimUnsettled, settlement, "the feed has not applied the claim")
+	}
+	require.Equal(t, 1, strings.Count(log.String(), continuationAnsweredMessage), log.String())
+	require.Contains(t, log.String(), `"`+continuationOutcomeLogField+`":"`+continuationGrantedOutcome+`"`)
 }
 
 // An unsettled answer and a lost answer both resubmit the same Result with

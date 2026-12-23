@@ -89,6 +89,10 @@ type workerContinuationOutcome struct {
 type workerContinuationState struct {
 	outcome  chan workerContinuationOutcome
 	answered *workerContinuationOutcome
+	// isAnswerLogged says the answer was logged. An answer is settled again
+	// at each poll until it is settled, as a grant whose claim the feed has
+	// not applied yet is, and is logged at the first.
+	isAnswerLogged bool
 	// finished is the task whose Result the continuation accompanies.
 	finished string
 }
@@ -296,6 +300,10 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 	}
 	receipt := outcome.reply.Receipt
 	log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task)
+	if state.isAnswerLogged {
+		log = log.Discard()
+	}
+	state.isAnswerLogged = true
 	switch {
 	case !outcome.reply.IsAnswered:
 		log.Str(continuationOutcomeLogField, continuationNotDecidedOutcome).Msg(continuationAnsweredMessage)
