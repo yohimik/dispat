@@ -1177,6 +1177,13 @@ func (w *Worker) recoverTask(ctx context.Context, task *claimedTask) {
 	log.Error().Str("panic", fmt.Sprint(recovered)).Str("code", CodeIntegrity).
 		Str("category", CategoryIntegrity).Msg("the task failed unexpectedly")
 	cancel, _, isCommandStarted := task.readProgress()
+	// The checkout goes once the run was told, where nothing of the task
+	// can still run in it: its command never started or its process group
+	// is known stopped. A command the panic interrupted leaves its folder
+	// for the next start of the node to clear.
+	if !isCommandStarted || task.hasEndedProcessGroup() {
+		defer task.releaseCheckout()
+	}
 	if isCommandStarted {
 		return
 	}

@@ -155,6 +155,9 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 			}
 			w.clearTaskDir(dir, log)
 		})
+		// Deferred functions run while a panic unwinds too: the task carries
+		// the release to recoverTask, which answerTask never reaches then.
+		task.release = outcome.release
 	}()
 	// The task branch fetch brought the exact source commits as direct
 	// Assignment parents. Their identities were verified before the claim.

@@ -401,3 +401,44 @@ func TestATaskCheckoutIsRemovedAfterItsResultIsSent(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist, "the task folder is removed after the Result")
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
 }
+
+// panickingCarrierMailbox is the fixture's mailbox whose carried assignment
+// read panics, the way a bug in the task's input installation would.
+type panickingCarrierMailbox struct {
+	*GitMailbox
+}
+
+func (panickingCarrierMailbox) OpenCarriedAssignment(context.Context, string, int64) (*VerifiedCarriers, error) {
+	panic("a bug while installing the task's inputs")
+}
+
+// TestATaskThatPanicsRemovesItsCheckout: a panic after the checkout was made
+// and before the command started is contained to the task, reported, and
+// still removes the checkout, its worktree records and its folder, and
+// returns the node's slot.
+func TestATaskThatPanicsRemovesItsCheckout(t *testing.T) {
+	fixture := newWorkerPickupFixture(t)
+	worker := fixture.worker
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	assignment.Inputs = []AssignmentInput{{Task: "upstream", Branch: "upstream", Commit: fixture.task.claimed}}
+	worker.Mailbox = panickingCarrierMailbox{GitMailbox: fixture.remote.mailbox}
+	worker.Seen = newSeenSetForTest(t)
+	worker.slots = make(chan struct{}, 1)
+	worker.slots <- struct{}{}
+	var logged strings.Builder
+	worker.Log = zerolog.New(zerolog.SyncWriter(&logged)).Level(zerolog.InfoLevel)
+	worktrees := checkoutAheadTestWorktrees(t, worker.Cache)
+
+	started, err := worker.startClaimedTaskWith(claimedTaskStart{Context: t.Context(), Tip: fixture.task.tip,
+		Assignment: assignment, Claimed: fixture.task.claimed})
+	require.NoError(t, err)
+	require.True(t, started)
+	worker.running.Wait()
+
+	require.Contains(t, logged.String(), "the task failed unexpectedly", "the panic is reported")
+	_, err = os.Stat(filepath.Join(worker.StateDir, taskWorkDir,
+		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt)))
+	require.ErrorIs(t, err, os.ErrNotExist, "the task folder is removed")
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, worker.Cache), "no worktree record is left")
+	require.Empty(t, worker.slots, "the slot is returned")
+}

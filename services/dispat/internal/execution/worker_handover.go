@@ -33,6 +33,13 @@ func (t *claimedTask) markProcessGroupEnded() {
 	t.isProcessGroupEnded = true
 }
 
+// hasEndedProcessGroup says whether markProcessGroupEnded was called.
+func (t *claimedTask) hasEndedProcessGroup() bool {
+	t.slotMu.Lock()
+	defer t.slotMu.Unlock()
+	return t.isProcessGroupEnded
+}
+
 // markResultPrepared records that the task's Result is built and its
 // outputs are pushed.
 func (t *claimedTask) markResultPrepared() {

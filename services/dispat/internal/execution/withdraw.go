@@ -88,6 +88,19 @@ type claimedTask struct {
 	isProcessGroupEnded bool
 	isResultPrepared    bool
 	isSlotHandedOver    bool
+
+	// release is the task outcome's release, kept on the task as well so a
+	// panic that unwinds past answerTask still removes the checkout. It is
+	// set and read on the task's own goroutine.
+	release func()
+}
+
+// releaseCheckout removes what the task left on disk, once; nothing when the
+// task made no checkout or its process group was not proved stopped.
+func (t *claimedTask) releaseCheckout() {
+	if t != nil && t.release != nil {
+		t.release()
+	}
 }
 
 type workerClaimIdentity struct {
