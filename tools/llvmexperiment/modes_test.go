@@ -817,3 +817,37 @@ func TestTurboFixtureWritesOnlyWhatTurborepoNeeds(t *testing.T) {
 		t.Error("the nx fixture writes turbo.json")
 	}
 }
+
+// TestModesFixtureNamesItsMailboxByPath: the coordinator's links and every
+// node's configuration name the mailbox by its absolute path, which dispat
+// reads and writes in place, rather than by a file:// URL, which it reaches
+// through the Git transport.
+func TestModesFixtureNamesItsMailboxByPath(t *testing.T) {
+	cell, _ := describeModesCell(wideCellName)
+	fixture := newModesFixture(t.TempDir(), cell)
+	if !filepath.IsAbs(fixture.Origin) {
+		t.Fatalf("the mailbox path %s is not absolute", fixture.Origin)
+	}
+	settings := modesExecutionSettings(fixture)
+	for _, link := range settings["choreographers"].([]map[string]string) {
+		if link["endpoint"] != fixture.Origin {
+			t.Errorf("link %s reaches %s, not %s", link["name"], link["endpoint"], fixture.Origin)
+		}
+	}
+	if err := writeModesNodeConfigurations(fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, node := range fixture.Nodes {
+		var configuration struct {
+			Execution struct {
+				Endpoint string `json:"endpoint"`
+			} `json:"execution"`
+		}
+		if err := readJSON(filepath.Join(node.Root, modesConfigurationFileName), &configuration); err != nil {
+			t.Fatal(err)
+		}
+		if configuration.Execution.Endpoint != fixture.Origin {
+			t.Errorf("node %s reads %s, not %s", node.Name, configuration.Execution.Endpoint, fixture.Origin)
+		}
+	}
+}

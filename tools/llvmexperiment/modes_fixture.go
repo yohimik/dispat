@@ -285,7 +285,7 @@ func localModesConfiguration(configuration map[string]any, cell modesCell) map[s
 func modesExecutionSettings(fixture modesFixture) map[string]any {
 	choreographers := []map[string]string{}
 	for _, node := range fixture.Nodes {
-		choreographers = append(choreographers, map[string]string{"name": node.Name, "endpoint": fixture.OriginURL})
+		choreographers = append(choreographers, map[string]string{"name": node.Name, "endpoint": fixture.Origin})
 	}
 	return map[string]any{"name": modesCoordinatorName, "concurrency": 1, "secretEnv": secretEnvironmentName,
 		"timeouts":       map[string]int{"preflight": modesPreflightTimeoutSeconds, "task": modesTaskTimeoutSeconds},
@@ -373,7 +373,7 @@ func writeModesNodeConfigurations(fixture modesFixture) error {
 			return err
 		}
 		configuration := map[string]any{"concurrency": 1, "logFormat": "json", "updateCheck": false,
-			"execution": map[string]any{"name": node.Name, "endpoint": fixture.OriginURL, "concurrency": slotsPerExecutorCount, "secretEnv": secretEnvironmentName}}
+			"execution": map[string]any{"name": node.Name, "endpoint": fixture.Origin, "concurrency": slotsPerExecutorCount, "secretEnv": secretEnvironmentName}}
 		if err := writeJSON(filepath.Join(node.Root, modesConfigurationFileName), configuration); err != nil {
 			return err
 		}

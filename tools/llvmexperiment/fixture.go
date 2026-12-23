@@ -241,7 +241,7 @@ func writeFixtureConfiguration(data fixture, settings options) error {
 		config.Packages[item.Name] = dispatPackage{Path: "packages/" + item.Name, Scripts: map[string]string{buildScriptName: buildScript}}
 	}
 	for _, node := range data.Nodes {
-		config.Execution.Choreographers = append(config.Execution.Choreographers, nodeConfiguration{Name: node.Name, Endpoint: data.OriginURL})
+		config.Execution.Choreographers = append(config.Execution.Choreographers, nodeConfiguration{Name: node.Name, Endpoint: data.Origin})
 	}
 	return writeYAML(filepath.Join(data.Root, "dispat.yaml"), config)
 }
@@ -252,7 +252,7 @@ func prepareDispatNodes(data fixture) error {
 			return err
 		}
 		config := dispatConfiguration{Concurrency: 1, LogFormat: "json", Execution: executionConfiguration{
-			Name: node.Name, Endpoint: data.OriginURL, Concurrency: 1, SecretEnv: secretEnvironmentName,
+			Name: node.Name, Endpoint: data.Origin, Concurrency: 1, SecretEnv: secretEnvironmentName,
 		}}
 		if err := writeYAML(filepath.Join(node.Root, "dispat.yaml"), config); err != nil {
 			return err

@@ -128,6 +128,11 @@ func TestPreparedFixturePinsColdInputsAndPeerOnlyPlacement(t *testing.T) {
 	if err := yaml.Unmarshal(config, &configuration); err != nil {
 		t.Fatal(err)
 	}
+	for _, node := range configuration.Execution.Choreographers {
+		if node.Endpoint != data.Origin {
+			t.Fatalf("node %s reads %s, not the mailbox's path %s", node.Name, node.Endpoint, data.Origin)
+		}
+	}
 	if configuration.Execution.Timeouts == nil || configuration.Execution.Timeouts.Task != 7201 {
 		t.Fatalf("task timeout must round up the entire campaign timeout: %+v", configuration.Execution.Timeouts)
 	}
