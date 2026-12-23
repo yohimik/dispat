@@ -362,6 +362,36 @@ func TestLocalRemoteWriteSeesARefMovedAfterItsRead(t *testing.T) {
 	git.CloseLocalRemotes()
 }
 
+// TestLocalRemoteLeaseRefusalRereadsPackedRefs: a lost lease is never
+// reported from a kept parse of packed-refs alone. The parse here is made to
+// hold old values while the file's state still matches it, as a file
+// replaced within one tick of its parse can; the write and the delete read
+// the file again and act on the refs where they are.
+func TestLocalRemoteLeaseRefusalRereadsPackedRefs(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-a": f.second, "refs/heads/dispat-b": f.second})
+	runGit(t, f.bare, "pack-refs", "--all", "--prune")
+	git, _ := newLoggedGitx(f.root)
+	local := localRemoteOf(t, git, f.bare)
+	poison := func() {
+		_, err := local.refFiles.readPackedRefs()
+		require.NoError(t, err)
+		local.refFiles.mu.Lock()
+		local.refFiles.packed.refs = map[string]string{"refs/heads/dispat-a": f.first, "refs/heads/dispat-b": f.first}
+		local.refFiles.packed.parsedAt = time.Now().Add(time.Hour)
+		local.refFiles.mu.Unlock()
+	}
+
+	poison()
+	require.NoError(t, git.PushAdvance(t.Context(), f.bare, f.third, "dispat-a", f.second))
+	poison()
+	outcomes, err := git.DeleteRemoteBranchesLease(t.Context(), f.bare, []BranchLease{{Branch: "dispat-b", ExpectedOld: f.second}})
+	require.NoError(t, err)
+	assert.Equal(t, []BranchOutcome{{Branch: "dispat-b", Result: BranchDeleted}}, outcomes)
+	assert.Equal(t, map[string]string{"refs/heads/dispat-a": f.third}, f.refs(t))
+	git.CloseLocalRemotes()
+}
+
 // TestLocalRemoteWriteFollowsAHookInstalledMidRun: the gate is read at every
 // write, so a receive hook installed after the remote was judged local sends
 // the next write to the transport, which runs it, with a warning; removing

@@ -215,8 +215,11 @@ An absolute path to a bare repository on the same machine is read and written in
 `receive-pack` and `upload-pack` processes `git push`, `git fetch` and `git ls-remote` start for a path. The leases,
 the atomic batches and the outcomes are the ones a push reports.
 
-- **Listings.** An exact listing reads the repository's ref files and `packed-refs` without starting a process, and
-  sees every change another process made since the last read. A repository that keeps its refs in a reftable, or a
+- **Listings.** An exact listing reads the repository's ref files and `packed-refs` without starting a process, in
+  git's order: the loose ref files first, then `packed-refs` for the refs not found loose. Each ref is read as it
+  stood at one moment during the listing, as `git for-each-ref` reads it; the listing is not one snapshot of all refs.
+  A `packed-refs` file changed less than two seconds before its last parse is parsed again, and a lost lease is only
+  reported after a fresh parse. A repository that keeps its refs in a reftable, or a
   ref that is a symbolic ref or a symbolic link, is read with `git for-each-ref` instead. A pattern listing is always
   `git for-each-ref`.
 - **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not,

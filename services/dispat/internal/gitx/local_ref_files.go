@@ -9,10 +9,17 @@ package gitx
 // Git's default ref backend keeps a ref in one of two places: a loose file
 // named after the ref, which git replaces by renaming a complete file over it,
 // and the packed-refs file, which git replaces whole the same way. A read here
-// is git's own read of that backend: the loose file first, and the packed file
-// when there is no loose one. So a ref another process moved, created, deleted
-// or packed a moment ago is read as git reads it, and no answer is ever taken
-// from a file half written.
+// is git's own read of that backend, in git's order: the loose files of every
+// ref it answers first, then the packed file, opened after the last of them,
+// for the refs with no loose file. A ref that `git pack-refs` moves into the
+// packed file meanwhile is found in one or the other, and no answer is taken
+// from a file half written. Each ref is read as it was at some moment during
+// the call; refs that other processes move during the call may be read at
+// different moments, as git's own readers read them.
+//
+// The parsed packed file is kept while the file keeps its identity, size and
+// time, and only when it was older than its parse by more than a clock tick
+// of any file system, git's rule for racy timestamps.
 //
 // A name is only ever a full ref name looked up as a path, never a revision:
 // nothing here can find `refs/tags/refs/heads/x` for `refs/heads/x`, an
@@ -34,6 +41,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -55,6 +63,11 @@ const (
 	// refFilesPackedMaximumBytes bounds the packed-refs file read here; a
 	// larger one is read by git.
 	refFilesPackedMaximumBytes = 32 << 20
+	// refFilesRacyTimestampMargin is how much older than its parse the
+	// packed-refs file must be for the parse to be kept: wider than the two
+	// second times of FAT and the one second times of HFS+ and some network
+	// file systems.
+	refFilesRacyTimestampMargin = 2 * time.Second
 
 	refFilesBackendReasonText    = "the repository does not keep its refs in loose and packed files"
 	refFilesNameReasonFormat     = "the ref name %q is not one this reader looks up as a path"
@@ -86,6 +99,30 @@ type refFileReader struct {
 type packedRefsSnapshot struct {
 	info fs.FileInfo
 	refs map[string]string
+	// parsedAt is when the file was opened for this parse.
+	parsedAt time.Time
+}
+
+// isValidFor reports whether the snapshot still answers for the file whose
+// state info is. The file's identity, size and time must be unchanged, and,
+// by git's rule for racy timestamps, the file must have been older than the
+// parse by a margin wider than any file system's clock tick: a file changed
+// within one tick of its parse can be replaced by another of the same
+// identity, size and time, so such a snapshot is parsed again at every read.
+func (s packedRefsSnapshot) isValidFor(info fs.FileInfo) bool {
+	if s.info == nil || !os.SameFile(s.info, info) || s.info.Size() != info.Size() || !s.info.ModTime().Equal(info.ModTime()) {
+		return false
+	}
+	return s.info.ModTime().Before(s.parsedAt.Add(-refFilesRacyTimestampMargin))
+}
+
+// forgetPackedRefs drops the parsed packed-refs file, so the next read parses
+// it again: a definitive answer built on a ref value is read without the
+// cache before it is given.
+func (r *refFileReader) forgetPackedRefs() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.packed = packedRefsSnapshot{}
 }
 
 func newRefFileReader(commonDir string) *refFileReader {
@@ -100,30 +137,12 @@ func (r *refFileReader) readRefs(names []string, isCaseFolding bool) (map[string
 	if err := r.requireFilesBackend(); err != nil {
 		return nil, err
 	}
-	found := make(map[string]string, len(names))
-	var packed map[string]string
 	for _, name := range names {
 		if err := requirePlainRefName(name); err != nil {
 			return nil, err
 		}
-		oid, isLoose, err := r.readLooseRef(name, isCaseFolding)
-		if err != nil {
-			return nil, err
-		}
-		if isLoose {
-			found[name] = oid
-			continue
-		}
-		if packed == nil {
-			if packed, err = r.readPackedRefs(); err != nil {
-				return nil, err
-			}
-		}
-		if oid, isPacked := packed[name]; isPacked {
-			found[name] = oid
-		}
 	}
-	return found, nil
+	return r.readLooseThenPacked(refFilesRead{names: names, isCaseFolding: isCaseFolding, isWanted: isEveryRefWanted})
 }
 
 // listRefs answers every ref below prefix that isWanted selects, with its
@@ -138,33 +157,67 @@ func (r *refFileReader) listRefs(prefix string, isWanted func(name string) bool)
 	if err := r.collectLooseNames(prefix, names); err != nil {
 		return nil, err
 	}
-	packed, err := r.readPackedRefs()
-	if err != nil {
-		return nil, err
-	}
-	found := make(map[string]string)
-	for name, oid := range packed {
-		if strings.HasPrefix(name, prefix) && !names[name] && validRefName(name) == nil && isWanted(name) {
-			found[name] = oid
-		}
-	}
-	for name := range names {
-		if !isWanted(name) {
+	return r.readLooseThenPacked(refFilesRead{names: slices.Sorted(maps.Keys(names)), prefix: prefix, isListing: true,
+		isWanted: isWanted})
+}
+
+func isEveryRefWanted(string) bool { return true }
+
+// refFilesRead is one read of loose refs followed by the packed ones: the
+// names whose loose files are read, and for a listing the prefix of the
+// packed refs it adds.
+type refFilesRead struct {
+	names         []string
+	prefix        string
+	isListing     bool
+	isCaseFolding bool
+	// isWanted selects the names read. It is asked before a name's loose
+	// file is read.
+	isWanted func(name string) bool
+}
+
+// readLooseThenPacked reads in git's order for the files backend: every
+// loose file first, then the packed-refs file, opened after the last loose
+// read. A ref that `git pack-refs --prune` moves from its loose file into
+// packed-refs meanwhile is then either still read loose, or read from the
+// packed file written before the loose one was removed; read the other way
+// round, it would be missed in both.
+func (r *refFileReader) readLooseThenPacked(read refFilesRead) (map[string]string, error) {
+	found := make(map[string]string, len(read.names))
+	isAsked := make(map[string]bool, len(read.names))
+	for _, name := range read.names {
+		if !read.isWanted(name) {
 			continue
 		}
-		oid, isLoose, err := r.readLooseRef(name, false)
+		isAsked[name] = true
+		oid, isLoose, err := r.readLooseRef(name, read.isCaseFolding)
 		if err != nil {
 			return nil, err
 		}
 		if isLoose {
 			found[name] = oid
-			continue
 		}
-		// Removed since the folder was read: the packed value, if any, is
-		// the ref, as git reads it.
-		if oid, isPacked := packed[name]; isPacked {
+	}
+	if !read.isListing && len(found) == len(isAsked) {
+		return found, nil
+	}
+	packed, err := r.readPackedRefs()
+	if err != nil {
+		return nil, err
+	}
+	for name := range isAsked {
+		if oid, isPacked := packed[name]; isPacked && found[name] == "" {
 			found[name] = oid
 		}
+	}
+	if !read.isListing {
+		return found, nil
+	}
+	for name, oid := range packed {
+		if isAsked[name] || !strings.HasPrefix(name, read.prefix) || validRefName(name) != nil || !read.isWanted(name) {
+			continue
+		}
+		found[name] = oid
 	}
 	return found, nil
 }
@@ -314,10 +367,10 @@ func (r *refFileReader) readPackedRefs() (map[string]string, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if previous := r.packed.info; previous != nil && os.SameFile(previous, info) &&
-		previous.Size() == info.Size() && previous.ModTime().Equal(info.ModTime()) {
+	if r.packed.isValidFor(info) {
 		return r.packed.refs, nil
 	}
+	parsedAt := time.Now()
 	if info.Size() > refFilesPackedMaximumBytes {
 		return nil, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, refFilesPackedReasonText)
 	}
@@ -325,7 +378,7 @@ func (r *refFileReader) readPackedRefs() (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.packed = packedRefsSnapshot{info: info, refs: refs}
+	r.packed = packedRefsSnapshot{info: info, refs: refs, parsedAt: parsedAt}
 	return refs, nil
 }
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -159,4 +160,169 @@ func TestLocalRemoteExactReadsAnswerAsLsRemoteWithoutAProcess(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []RemoteHead{{Name: "dispat-b/c", OID: f.first}, {Name: "other", OID: f.second}}, heads)
 	assert.Zero(t, GitInvocations()-before, "an exact listing started a git process:\n%s", log.String())
+}
+
+// TestRefFileReaderFindsARefPackedDuringItsRead: `git pack-refs --all
+// --prune` runs inside one read, after the reader chose the names it reads
+// and before it read their files. Every ref exists, with one value, during
+// the whole read, and is answered at that value, whether it was never packed
+// or packed before at an older value.
+func TestRefFileReaderFindsARefPackedDuringItsRead(t *testing.T) {
+	cases := []struct {
+		name    string
+		prepare func(t *testing.T, f *transportFixture)
+		want    func(f *transportFixture) map[string]string
+	}{
+		{
+			name: "never packed before",
+			prepare: func(t *testing.T, f *transportFixture) {
+				runGit(t, f.root, "push", "-q", f.bare, f.first+":refs/heads/dispat-a", f.second+":refs/heads/dispat-b")
+			},
+			want: func(f *transportFixture) map[string]string {
+				return map[string]string{"refs/heads/dispat-a": f.first, "refs/heads/dispat-b": f.second}
+			},
+		},
+		{
+			name: "packed before at an older value",
+			prepare: func(t *testing.T, f *transportFixture) {
+				runGit(t, f.root, "push", "-q", f.bare, f.first+":refs/heads/dispat-a", f.second+":refs/heads/dispat-b")
+				runGit(t, f.bare, "pack-refs", "--all", "--prune")
+				runGit(t, f.bare, "update-ref", "refs/heads/dispat-a", f.second)
+				runGit(t, f.bare, "update-ref", "refs/heads/dispat-b", f.first)
+			},
+			want: func(f *transportFixture) map[string]string {
+				return map[string]string{"refs/heads/dispat-a": f.second, "refs/heads/dispat-b": f.first}
+			},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			for _, read := range []string{"listing", "exact"} {
+				f := newTransportFixture(t)
+				c.prepare(t, f)
+				reader := newRefFileReader(f.bare)
+				_, err := reader.readPackedRefs()
+				require.NoError(t, err, "the reader holds the packed file of before")
+				isPacked := false
+				packDuringRead := func(string) bool {
+					if !isPacked {
+						isPacked = true
+						runGit(t, f.bare, "pack-refs", "--all", "--prune")
+					}
+					return true
+				}
+				var found map[string]string
+				if read == "listing" {
+					found, err = reader.listRefs("refs/heads/", packDuringRead)
+				} else {
+					found, err = reader.readLooseThenPacked(refFilesRead{
+						names: []string{"refs/heads/dispat-a", "refs/heads/dispat-b"}, isWanted: packDuringRead})
+				}
+				require.NoError(t, err, read)
+				require.True(t, isPacked)
+				assert.Equal(t, c.want(f), found, read)
+			}
+		})
+	}
+}
+
+// TestRefFileReaderUnderConcurrentPackRefs: while another process moves one
+// ref and packs every ref in a loop, every read finds both refs, the still
+// one at its only value and the moving one at one of its values.
+func TestRefFileReaderUnderConcurrentPackRefs(t *testing.T) {
+	f := newTransportFixture(t)
+	runGit(t, f.root, "push", "-q", f.bare, f.first+":refs/heads/still", f.first+":refs/heads/moving",
+		f.second+":refs/heads/held")
+	const roundsCount = 200
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := range roundsCount {
+			oid := f.first
+			if i%2 == 0 {
+				oid = f.second
+			}
+			if out, err := exec.Command("git", "-C", f.bare, "update-ref", "refs/heads/moving", oid).CombinedOutput(); err != nil {
+				t.Errorf("update-ref: %v: %s", err, out)
+				return
+			}
+			if out, err := exec.Command("git", "-C", f.bare, "pack-refs", "--all", "--prune").CombinedOutput(); err != nil {
+				t.Errorf("pack-refs: %v: %s", err, out)
+				return
+			}
+		}
+	}()
+	reader := newRefFileReader(f.bare)
+	names := []string{"refs/heads/still", "refs/heads/moving"}
+	isValid := func(found map[string]string) bool {
+		return found["refs/heads/still"] == f.first && (found["refs/heads/moving"] == f.first || found["refs/heads/moving"] == f.second)
+	}
+	for reads := 0; ; reads++ {
+		select {
+		case <-done:
+			t.Logf("%d reads", reads)
+			return
+		default:
+		}
+		found, err := reader.readRefs(names, false)
+		require.NoError(t, err)
+		require.True(t, isValid(found), "exact read %v", found)
+		listed, err := reader.listRefs("refs/heads/", isEveryRefWanted)
+		require.NoError(t, err)
+		require.Len(t, listed, len(names)+1)
+		require.True(t, isValid(listed) && listed["refs/heads/held"] == f.second, "listing %v", listed)
+	}
+}
+
+// TestRefFileReaderRereadsAPackedFileChangedWithinATick: a packed-refs file
+// rewritten twice within one tick of the file system's clock, the second time
+// onto the first file's inode with its size, has the identity, size and time
+// of the file the reader parsed. A file that young is parsed again; one older
+// than the margin is answered from the parse.
+func TestRefFileReaderRereadsAPackedFileChangedWithinATick(t *testing.T) {
+	f := newTransportFixture(t)
+	packed := filepath.Join(f.bare, "packed-refs")
+	write := func(oid string) os.FileInfo {
+		temporary := packed + ".new"
+		require.NoError(t, os.WriteFile(temporary, []byte("# pack-refs with: peeled fully-peeled sorted \n"+oid+" refs/heads/dispat-a\n"), 0o644))
+		require.NoError(t, os.Rename(temporary, packed))
+		info, err := os.Stat(packed)
+		require.NoError(t, err)
+		return info
+	}
+	runGit(t, f.root, "push", "-q", f.bare, f.second+":refs/heads/keep")
+	first := write(f.first)
+	reader := newRefFileReader(f.bare)
+	found, err := reader.readRefs([]string{"refs/heads/dispat-a"}, false)
+	require.NoError(t, err)
+	require.Equal(t, f.first, found["refs/heads/dispat-a"])
+
+	// Another generation in between frees the first file's inode, which the
+	// third may take, as the file systems tests run on do.
+	const attemptsCount = 64
+	isReused := false
+	for range attemptsCount {
+		write(f.second)
+		if isReused = os.SameFile(first, write(f.second)); isReused {
+			break
+		}
+	}
+	require.NoError(t, os.Chtimes(packed, first.ModTime(), first.ModTime()))
+	t.Logf("inode reused: %v", isReused)
+	found, err = reader.readRefs([]string{"refs/heads/dispat-a"}, false)
+	require.NoError(t, err)
+	assert.Equal(t, f.second, found["refs/heads/dispat-a"])
+
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(packed, old, old))
+	_, err = reader.readRefs([]string{"refs/heads/dispat-a"}, false)
+	require.NoError(t, err)
+	parsedAt := reader.packed.parsedAt
+	_, err = reader.readRefs([]string{"refs/heads/dispat-a"}, false)
+	require.NoError(t, err)
+	assert.Equal(t, parsedAt, reader.packed.parsedAt, "a file older than the margin is answered from its parse")
+	reader.forgetPackedRefs()
+	_, err = reader.readRefs([]string{"refs/heads/dispat-a"}, false)
+	require.NoError(t, err)
+	assert.NotEqual(t, parsedAt, reader.packed.parsedAt, "a forgotten parse is parsed again")
 }

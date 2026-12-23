@@ -249,6 +249,9 @@ func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []lea
 	}
 	refs := updateRefNames(updates)
 	current, err := r.readExactRefs(ctx, refs)
+	if err == nil && slices.ContainsFunc(updates, func(update leasedRefUpdate) bool { return isLeaseLost(update, current[update.ref]) }) {
+		current, err = r.rereadExactRefs(ctx, refs)
+	}
 	if err != nil {
 		return r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteReadErrorReasonFormat, err), err)
 	}
@@ -261,7 +264,7 @@ func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []lea
 		switch {
 		case at == update.oid:
 			commands = append(commands, fmt.Sprintf(localRemoteVerifyCommandFormat, update.ref, update.oid))
-		case at != update.expectedOld:
+		case isLeaseLost(update, at):
 			return localRemotePushResult{verdict: localRemotePushStale}
 		default:
 			commands = append(commands, fmt.Sprintf(localRemoteUpdateCommandFormat, update.ref, update.oid,
@@ -282,6 +285,19 @@ func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []lea
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: result.reason}
 	}
 	return r.settleUnprepared(ctx, expected, result.reason)
+}
+
+// isLeaseLost is a ref neither at its lease nor already at its new object.
+func isLeaseLost(update leasedRefUpdate, at string) bool {
+	return at != update.oid && at != update.expectedOld
+}
+
+// rereadExactRefs reads the refs again with the packed-refs file parsed anew,
+// so that no lost lease is reported on a parse the file's timestamps could not
+// tell from a newer one.
+func (r *localRepositoryRemote) rereadExactRefs(ctx context.Context, refs []string) (map[string]string, error) {
+	r.refFiles.forgetPackedRefs()
+	return r.readExactRefs(ctx, refs)
 }
 
 // copyTips copies what the tips need into the repository, the refs the write
@@ -357,7 +373,7 @@ func (r *localRepositoryRemote) settleUnprepared(ctx context.Context, expected m
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: reason}
 	}
 	refs := slices.Sorted(maps.Keys(expected))
-	current, err := r.readExactRefs(ctx, refs)
+	current, err := r.rereadExactRefs(ctx, refs)
 	if err != nil {
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: errors.Join(reason, err)}
 	}
@@ -392,6 +408,9 @@ func (r *localRepositoryRemote) deleteLeased(ctx context.Context, leases []Branc
 	}
 	started := time.Now()
 	current, err := r.readExactRefs(ctx, refs)
+	if err == nil && isAnyDeleteLeaseLost(leases, refs, current) {
+		current, err = r.rereadExactRefs(ctx, refs)
+	}
 	if err != nil {
 		r.handOver(localRemoteDeleteOperationName, fmt.Sprintf(localRemoteReadErrorReasonFormat, err), false)
 		return r.transport.deleteLeased(ctx, leases, refs)
@@ -415,6 +434,15 @@ func (r *localRepositoryRemote) deleteLeased(ctx context.Context, leases []Branc
 		r.runOwedMaintenance(ctx)
 	}
 	return outcomes, nil
+}
+
+func isAnyDeleteLeaseLost(leases []BranchLease, refs []string, current map[string]string) bool {
+	for i, lease := range leases {
+		if current[refs[i]] != lease.ExpectedOld {
+			return true
+		}
+	}
+	return false
 }
 
 // formatDeleteOutcomes answers an outcome per lease, unset ones as fallback,
@@ -502,7 +530,7 @@ func (r *localRepositoryRemote) setAsideMovedDeletes(ctx context.Context, leases
 	for _, i := range pending {
 		pendingRefs = append(pendingRefs, refs[i])
 	}
-	current, err := r.readExactRefs(ctx, pendingRefs)
+	current, err := r.rereadExactRefs(ctx, pendingRefs)
 	if err != nil {
 		return pending, err
 	}
