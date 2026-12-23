@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	worktreeAdmissionWorktreeCommand = "worktree"
-	worktreeAdmissionAddSubcommand   = "add"
-	worktreeAdmissionPruneSubcommand = "prune"
+	worktreeAdmissionWorktreeCommand  = "worktree"
+	worktreeAdmissionAddSubcommand    = "add"
+	worktreeAdmissionPruneSubcommand  = "prune"
+	worktreeAdmissionRemoveSubcommand = "remove"
 	// worktreeAdmissionLockFileName is the file in a repository's common git
 	// folder whose advisory lock orders the processes that use it.
 	worktreeAdmissionLockFileName = "dispat-worktree-admission.lock"
@@ -64,10 +65,14 @@ const (
 // the run interrupted.
 //
 // A worktree is therefore added while no fetch runs, and fetches still run
-// beside each other. Removing a worktree needs no turn: a HEAD that is
-// already gone is skipped by the walk rather than read as an object. A prune
-// takes the turn a worktree add takes, so it never runs beside an add whose
-// record is still being written.
+// beside each other. A prune takes the turn a worktree add takes, so it never
+// runs beside an add whose record is still being written. A removal takes the
+// turn a fetch takes, which a fetch needs no more than before (a HEAD that is
+// already gone is skipped by the walk rather than read as an object) but an
+// add does: `git worktree remove` deletes the repository's worktrees folder
+// once it is empty, and an add that had just made that folder then fails to
+// make its own record in it. A node removes the checkout of the task it
+// finished while it adds the checkout of the next one.
 //
 // The order holds across processes as well, because another process can use
 // the same repository at the same moment: `dispat preview` adds a history
@@ -79,8 +84,8 @@ const (
 // slow a fetch into another repository is; a waiting add goes before the
 // fetches that arrive after it, and a waiter leaves when its context ends.
 // Across processes an advisory lock on a file in that common folder does the
-// same, shared by a fetch and exclusive for a worktree add, and taken only
-// after the in-process turn, so a process never holds the file lock
+// same, shared by a fetch or a removal and exclusive for a worktree add or a
+// prune, and taken only after the in-process turn, so a process never holds the file lock
 // exclusively while one of its own fetches waits for it. The file lock
 // gives no preference to a waiting worktree add, as the in-process turn
 // does: it is asked for every few milliseconds, so a worktree add in one
@@ -104,8 +109,8 @@ type worktreeAdmission struct {
 var worktreeAdmissions = &worktreeAdmission{repositories: make(map[string]*admissionTurn)}
 
 // enter waits until one git invocation in dir may start and answers how to
-// leave again once it has ended. An invocation that is neither a worktree add
-// nor a fetch never waits, and costs nothing. One whose context ends while it
+// leave again once it has ended. An invocation that is not a worktree add,
+// prune or removal nor a fetch never waits, and costs nothing. One whose context ends while it
 // waits stops waiting and runs into its own cancellation.
 func (a *worktreeAdmission) enter(ctx context.Context, dir string, args []string, log zerolog.Logger) (leave func()) {
 	kind := resolveWorktreeAdmissionKind(args)
@@ -316,13 +321,15 @@ func isBareRepository(folder string) bool {
 }
 
 // resolveWorktreeAdmissionKind answers how an invocation takes its turn: a
-// worktree add or prune alone, a fetch beside other fetches, anything else not at all.
+// worktree add or prune alone, a fetch or a worktree removal beside other
+// fetches and removals, anything else not at all.
 func resolveWorktreeAdmissionKind(args []string) worktreeAdmissionKind {
 	switch {
 	case len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand &&
 		(args[1] == worktreeAdmissionAddSubcommand || args[1] == worktreeAdmissionPruneSubcommand):
 		return worktreeAdmissionExclusive
-	case len(args) > 0 && args[0] == gitFetchCommandName:
+	case len(args) > 0 && args[0] == gitFetchCommandName,
+		len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand && args[1] == worktreeAdmissionRemoveSubcommand:
 		return worktreeAdmissionShared
 	}
 	return worktreeAdmissionNone

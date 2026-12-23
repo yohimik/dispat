@@ -56,9 +56,7 @@ func TestWorktreeAdmissionOrdersAddsAgainstFetches(t *testing.T) {
 
 			leaveFetch := requireEntered(t, enterInBackground(admission, dir, admissionFetch), "a first fetch enters")
 			requireEntered(t, enterInBackground(admission, dir, admissionFetch), "fetches run beside each other")()
-			for _, other := range [][]string{
-				{"worktree", "remove", "--force", "--", "dir"}, {"rev-parse", "HEAD"}, {},
-			} {
+			for _, other := range [][]string{{"rev-parse", "HEAD"}, {}} {
 				requireEntered(t, enterInBackground(admission, dir, other), "%v never waits", other)()
 			}
 			added := enterInBackground(admission, dir, admissionAdd)
@@ -90,6 +88,66 @@ func TestWorktreeAdmissionOrdersPrunesAgainstAdds(t *testing.T) {
 	assertStillWaiting(t, added, "an add waits for the running prune")
 	leavePrune()
 	requireEntered(t, added, "the add starts once the prune ended")()
+}
+
+// TestWorktreeAdmissionOrdersRemovalsAgainstAdds: a worktree removal takes
+// a fetch's turn, so it never runs beside an add, which waits for it and
+// which it waits for, and it runs beside fetches and other removals.
+func TestWorktreeAdmissionOrdersRemovalsAgainstAdds(t *testing.T) {
+	admission := newTestWorktreeAdmission()
+	dir := initRepoDir(t)
+	remove := []string{"worktree", "remove", "--force", "--", "dir"}
+	leaveAdd := requireEntered(t, enterInBackground(admission, dir, admissionAdd), "an add enters")
+	removed := enterInBackground(admission, dir, remove)
+	assertStillWaiting(t, removed, "a removal waits for the running add")
+	leaveAdd()
+	leaveRemove := requireEntered(t, removed, "the removal starts once the add ended")
+	requireEntered(t, enterInBackground(admission, dir, remove), "removals run beside each other")()
+	requireEntered(t, enterInBackground(admission, dir, admissionFetch), "a fetch runs beside a removal")()
+	added := enterInBackground(admission, dir, admissionAdd)
+	assertStillWaiting(t, added, "an add waits for the running removal")
+	leaveRemove()
+	requireEntered(t, added, "the add starts once the removal ended")()
+}
+
+// TestWorktreesAddedBesideRemovalsAreAllAdded: worktrees added to a
+// repository while others are removed from it are all added. A removal
+// deletes the repository's worktrees folder once it is empty, and an add
+// that had just made that folder then failed to make its own record in it
+// ("could not create directory of 'worktrees/checkout'"): a node's next task
+// checkout, made while the last task's was removed, failed its task.
+func TestWorktreesAddedBesideRemovalsAreAllAdded(t *testing.T) {
+	if testing.Short() {
+		t.Skip("races git processes for seconds")
+	}
+	ctx := t.Context()
+	root, git := initRepo(t)
+	commit := revParseHead(t, root)
+	folder := t.TempDir()
+	errs := make(chan error, 2)
+	for _, name := range []string{"one", "two"} {
+		go func() {
+			for range worktreeAdmissionFetches {
+				if err := addWorktreesUntil(ctx, git, commit, filepath.Join(folder, name, "checkout"), onlyOnce()); err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+	assert.NoError(t, <-errs)
+	assert.NoError(t, <-errs)
+}
+
+// onlyOnce answers false once and true after that.
+func onlyOnce() func() bool {
+	isDone := false
+	return func() bool {
+		was := isDone
+		isDone = true
+		return was
+	}
 }
 
 // TestWorktreeAdmissionWaitsOnlyInItsOwnRepository: a worktree add into one
