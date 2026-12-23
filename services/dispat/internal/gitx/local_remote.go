@@ -106,6 +106,7 @@ const (
 	localRemoteEntryLimitErrorFormat   = "gitx: a local ref entry exceeds %d bytes: %w"
 	localRemoteMidEntryErrorText       = "the local ref listing ended mid-entry"
 	localRemoteMalformedEntryText      = "gitx: malformed local ref entry"
+	localRemoteFilesLeftMessage        = "the refs of a local coordination remote are read by git"
 
 	// The scopes `git config --show-scope` names, and who sets a setting in
 	// each, as a reason says it.
@@ -115,6 +116,7 @@ const (
 	localRemoteScopeSubjectFormat  = "the %s git configuration"
 	localRemoteShowScopeFlag       = "--show-scope"
 	localRemoteScopeSeparator      = "\x00"
+	localRemoteIgnoreCaseSetting   = "core.ignorecase"
 	localRemoteInsteadOfPrefix     = "url."
 	localRemoteInsteadOfSuffix     = ".insteadof"
 	localRemotePushInsteadOfSuffix = ".pushinsteadof"
@@ -186,6 +188,8 @@ type localRepositoryRemote struct {
 	settings   repositorySettings
 	// session moves the repository's refs.
 	session *refTransactionSession
+	// refFiles reads the repository's refs without a process.
+	refFiles *refFileReader
 	// ceilings remembers the copies into the repository that were too large.
 	ceilings localCopyCeilingMemo
 	// checkout describes the checkout a fetch writes into, once read.
@@ -275,6 +279,7 @@ func openLocalRemote(ctx context.Context, c *LocalGitx, remote string) (*localRe
 		transport:  gitTransportRemote{git: c, remote: remote},
 		log:        c.Log,
 		session:    newRefTransactionSession(repository, c.Log),
+		refFiles:   newRefFileReader(lines[1]),
 	}
 	if reason, err := local.findAddressRewrite(ctx); err != nil || reason != "" {
 		local.close()
@@ -385,6 +390,11 @@ func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []strin
 	}
 	started := time.Now()
 	defer r.traceOperation(started, append([]string{localRemoteListOperationName}, refs...)...)
+	heads, err := r.listHeadsExactFromFiles(refs, operation)
+	if !errors.Is(err, errRefFilesLeftToGit) {
+		return heads, err
+	}
+	r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
 	scanner := &remoteHeadScanner{maxHeads: len(refs)}
 	listing := &localHeadListing{patterns: refs, scanner: scanner}
 	filters := make([]string, 0, len(refs)*localRemoteFiltersPerPattern)
@@ -394,6 +404,26 @@ func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []strin
 	_, err = r.repository.runStream(ctx, gitStream{stdout: listing},
 		append([]string{localRemoteListingCommandName, localRemoteListingFormat}, filters...)...)
 	return completeLocalHeadListing(listing, err, r.remote, operation)
+}
+
+// listHeadsExactFromFiles is the exact listing read from the repository's
+// ref files: every branch ls-remote's tail rule matches against a requested
+// ref, bounded by the same scanner. Like ls-remote, and unlike for-each-ref,
+// it lists a branch whose object the repository does not hold.
+func (r *localRepositoryRemote) listHeadsExactFromFiles(refs []string, operation string) ([]RemoteHead, error) {
+	found, err := r.refFiles.listRefs(localRemoteHeadsPrefix, func(name string) bool {
+		return slices.ContainsFunc(refs, func(ref string) bool { return isRemoteHeadPatternMatch(ref, name) })
+	})
+	if err != nil {
+		return nil, err
+	}
+	scanner := &remoteHeadScanner{maxHeads: len(refs)}
+	for _, name := range sortedRefNames(found) {
+		if _, err := fmt.Fprintf(scanner, localRemoteHeadLineFormat, found[name], name); err != nil {
+			break
+		}
+	}
+	return completeRemoteHeadListing(scanner, nil, r.remote, operation)
 }
 
 func completeLocalHeadListing(listing *localHeadListing, err error, remote, operation string) ([]RemoteHead, error) {

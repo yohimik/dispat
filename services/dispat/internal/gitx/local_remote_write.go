@@ -296,7 +296,7 @@ func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, cur
 	}
 	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: boundary,
 		widenBoundary: func() []string {
-			return listRefTips(ctx, r.repository, localRemoteHeadsPrefix, r.log)
+			return listRefTips(ctx, refTipsListing{git: r.repository, files: r.refFiles, prefix: localRemoteHeadsPrefix, log: r.log})
 		}, maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))}
 	err = r.ceilings.copyWithMemo(ctx, copier, tips)
 	switch {
@@ -319,13 +319,28 @@ func (r *localRepositoryRemote) handOverOrUnknown(ctx context.Context, operation
 	return localRemotePushResult{verdict: localRemotePushHandedOver}
 }
 
-// listRefTips answers the object of every ref of git below prefix: the
-// boundary a copy widens to when a new commit names a parent outside the
-// refs the operation read. A listing that fails widens nothing.
-func listRefTips(ctx context.Context, git *LocalGitx, prefix string, log zerolog.Logger) []string {
-	out, err := git.run(ctx, localRemoteListingCommandName, localRemoteTipFormat, prefix)
+// refTipsListing is where listRefTips reads: a repository, the reader of its
+// ref files, and the refs to list.
+type refTipsListing struct {
+	git    *LocalGitx
+	files  *refFileReader
+	prefix string
+	log    zerolog.Logger
+}
+
+// listRefTips answers the object of every ref below a prefix: the boundary a
+// copy widens to when a new commit names a parent outside the refs the
+// operation read. It reads the ref files, or runs one for-each-ref when they
+// cannot answer; a listing that fails widens nothing.
+func listRefTips(ctx context.Context, listing refTipsListing) []string {
+	found, err := listing.files.listRefs(listing.prefix, func(string) bool { return true })
+	if err == nil {
+		return slices.Collect(maps.Values(found))
+	}
+	listing.log.Trace().Err(err).Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteFilesLeftMessage)
+	out, err := listing.git.run(ctx, localRemoteListingCommandName, localRemoteTipFormat, listing.prefix)
 	if err != nil {
-		log.Debug().Err(err).Str(refTransactionDirField, git.Dir).Msg(localRemoteTipsFailedText)
+		listing.log.Debug().Err(err).Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteTipsFailedText)
 		return nil
 	}
 	return strings.Fields(out)
@@ -671,8 +686,17 @@ func isRefTransactionGitVersion(version string) bool {
 }
 
 // readExactRefs answers the object of each ref that exists, read by full name
-// so that no ref is found by a shorter spelling of another.
+// so that no ref is found by a shorter spelling of another: from the ref
+// files, or from one for-each-ref when they cannot answer.
 func (r *localRepositoryRemote) readExactRefs(ctx context.Context, refs []string) (map[string]string, error) {
+	values, err := r.settings.resolve(ctx, r.repository)
+	if err == nil {
+		found, err := r.refFiles.readRefs(refs, values.isTrue(localRemoteIgnoreCaseSetting))
+		if err == nil {
+			return found, nil
+		}
+		r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
+	}
 	return readExactRefsWithGit(ctx, r.repository, refs)
 }
 

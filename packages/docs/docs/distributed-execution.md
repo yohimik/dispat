@@ -316,10 +316,10 @@ reduce transport latency. Point each applicable worker link and node configurati
 transfer time with the actual repository and outputs. The mailbox is coordination storage, not a release record.
 
 A coordination repository on the machine the nodes run on can be named by its absolute path. dispat then reads and
-writes it in place, without `git push`, `git fetch` or `git ls-remote`, and with the same leases and outcomes. A hook or
-a setting either side would apply, a large transfer, or a repository of another user sends the operation back to the
-Git transport. Objects written in place stay loose until maintenance packs them. A `file://` URL keeps the Git
-transport. See
+writes it in place, without `git push`, `git fetch` or `git ls-remote`, and with the same leases and outcomes. An
+exact listing reads the ref files without starting a process. A hook or a setting either side would apply, a large
+transfer, or a repository of another user sends the operation back to the Git transport. Objects written in place stay
+loose until maintenance packs them. A `file://` URL keeps the Git transport. See
 [`endpoint`](./configuration/execution.md#endpoint).
 
 A separate mailbox initially has none of the source objects, so its first task transfers the source's reachable

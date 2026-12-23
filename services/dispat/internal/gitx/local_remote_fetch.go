@@ -66,6 +66,7 @@ type localFetchCheckout struct {
 	shallowPath string
 	prePushPath string
 	settings    repositorySettings
+	refFiles    *refFileReader
 }
 
 func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []string) error {
@@ -138,9 +139,11 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 		return err
 	}
 	names := slices.Sorted(maps.Keys(targets))
-	current, err := readExactRefsWithGit(ctx, r.transport.git, names)
+	current, err := checkout.refFiles.readRefs(names, values.isTrue(localRemoteIgnoreCaseSetting))
 	if err != nil {
-		return err
+		if current, err = readExactRefsWithGit(ctx, r.transport.git, names); err != nil {
+			return err
+		}
 	}
 	boundary := make(map[string]bool, len(current))
 	for _, oid := range current {
@@ -149,7 +152,7 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 	objects := slices.Compact(slices.Sorted(maps.Values(targets)))
 	copier := localObjectCopy{source: r.repository, destination: r.transport.git, boundary: boundary,
 		widenBoundary: func() []string {
-			return listRefTips(ctx, r.transport.git, TransportRefPrefix, r.log)
+			return listRefTips(ctx, refTipsListing{git: r.transport.git, files: checkout.refFiles, prefix: TransportRefPrefix, log: r.log})
 		},
 		maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteFetchUnpackLimit))}
 	return r.ceilings.copyWithMemo(ctx, copier, objects)
@@ -209,7 +212,8 @@ func (r *localRepositoryRemote) resolveCheckout(ctx context.Context) (*localFetc
 		return nil, fmt.Errorf(localRemoteCheckoutPathsErrorFormat, git.Dir, fmt.Errorf(localRemoteCheckoutPathsMalformedText, out))
 	}
 	r.checkout = &localFetchCheckout{shallowPath: paths[localRemoteShallowPathIndex], prePushPath: paths[localRemotePrePushPathIndex],
-		settings: repositorySettings{configPath: paths[localRemoteConfigPathIndex]}}
+		settings: repositorySettings{configPath: paths[localRemoteConfigPathIndex]},
+		refFiles: newRefFileReader(paths[localRemoteCommonDirIndex])}
 	return r.checkout, nil
 }
 

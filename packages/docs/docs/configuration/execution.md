@@ -214,7 +214,10 @@ committed. A refused endpoint is redacted in the message.
 An absolute path to a bare repository on the same machine is read and written in place, as `git` treats a path remote.
 The leases, the atomic batches and the outcomes are the ones a push reports.
 
-- **Listings.** A listing is `git for-each-ref` in the repository.
+- **Listings.** An exact listing reads the repository's ref files and `packed-refs` without starting a process, and
+  sees every change another process made since the last read. A repository that keeps its refs in a reftable, or a
+  ref that is a symbolic ref or a symbolic link, is read with `git for-each-ref` instead. A pattern listing is always
+  `git for-each-ref`.
 - **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not,
   as loose objects, checks each against its name, and moves the refs in one `git update-ref` transaction. An object the
   repository already holds loose has its time renewed, so a pending pruning cannot remove it; one it holds only in a
