@@ -278,3 +278,24 @@ func TestAStoreSettingThatSendsWritesToGitWarnsOnce(t *testing.T) {
 			countLogLevels(log.String(), localRemoteFallbackMessage), log.String())
 	})
 }
+
+// TestAPathReadInPlaceAfterAReasonSaysSoAtInfo: a path that held no repository
+// warns that it is reached through the transport; once the repository is
+// there and the path is judged again, it says at info that it is read in
+// place, so the warning is taken back where it was seen. A path read in
+// place at its first judgement says so at debug.
+func TestAPathReadInPlaceAfterAReasonSaysSoAtInfo(t *testing.T) {
+	f := newLocalRemoteFixture(t)
+	late := filepath.Join(t.TempDir(), "late.git")
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	require.True(t, git.IsRemoteReadInPlace(t.Context(), f.bare))
+	require.False(t, git.IsRemoteReadInPlace(t.Context(), late))
+	runGit(t, f.root, "init", "-q", "--bare", late)
+	judged := git.localRemotes.remotes[late]
+	judged.expires = time.Now().Add(-time.Second)
+	git.localRemotes.remotes[late] = judged
+	require.True(t, git.IsRemoteReadInPlace(t.Context(), late))
+	assert.Equal(t, map[string]int{"debug": 1, "info": 1},
+		countLogLevels(log.String(), localRemoteJudgedLocalMessage), log.String())
+}

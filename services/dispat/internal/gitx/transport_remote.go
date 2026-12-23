@@ -130,6 +130,14 @@ func (c *LocalGitx) reportURL(remote string) {
 	}
 }
 
+// IsRemoteReadInPlace reports whether this handle reads and writes remote in
+// place, as a local repository, rather than through the git transport. It
+// judges remote when it was not judged yet.
+func (c *LocalGitx) IsRemoteReadInPlace(ctx context.Context, remote string) bool {
+	_, isLocal := c.resolveRemote(ctx, remote).(*localRepositoryRemote)
+	return isLocal
+}
+
 // resolveRemote answers the strategy for remote. A remote that is no
 // absolute path needs no judgement: it takes no lock, and its debug line
 // says once per handle that it is reached through the transport.

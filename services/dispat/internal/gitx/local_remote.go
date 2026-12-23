@@ -259,7 +259,8 @@ type localRemoteJudgement struct {
 // operator's to remove. The same reason found again is a trace line. A
 // remote named otherwise, a judgement that is not kept because the caller's
 // context ended, and on Windows a repository whose owner is not read, are a
-// debug line.
+// debug line. A path read in place is a debug line, or an info line when the
+// judgement before it found a reason not to.
 //
 // The repository is found the way git's local transport finds it, path/.git
 // before path; a working tree there, or a path git would only reach by adding
@@ -284,7 +285,14 @@ func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote, previousReason 
 			Msg(localRemoteJudgedTransportMessage)
 		return judgement, isKept
 	}
-	c.Log.Debug().Str(localRemoteRemoteField, RedactEndpoint(remote)).
+	// A path judged unreadable before, whose warning and worker started line
+	// said the transport, is read in place from now on: that is said where
+	// the warning was seen.
+	level := zerolog.DebugLevel
+	if previousReason != "" {
+		level = zerolog.InfoLevel
+	}
+	c.Log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(remote)).
 		Str(refTransactionDirField, local.repository.Dir).Msg(localRemoteJudgedLocalMessage)
 	return judgement, isKept
 }

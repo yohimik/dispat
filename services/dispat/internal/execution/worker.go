@@ -297,9 +297,12 @@ func (w *Worker) Serve(ctx context.Context) string {
 	if cleanTaskDirectory {
 		w.clearTaskDir(filepath.Join(w.StateDir, taskWorkDir), w.Log)
 	}
-	w.Log.Info().Str("endpoint", gitx.RedactURL(w.Endpoint)).
-		Int("concurrency", w.Report.Capacity).Str("stateDir", w.StateDir).
-		Msg("worker started")
+	started := w.Log.Info().Str("endpoint", gitx.RedactURL(w.Endpoint)).
+		Int("concurrency", w.Report.Capacity).Str("stateDir", w.StateDir)
+	if access, isKnown := resolveMailboxAccess(ctx, w.Mailbox); isKnown {
+		started = started.Str(workerMailboxAccessLogField, access)
+	}
+	started.Msg("worker started")
 	reason := w.poll(ctx)
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
