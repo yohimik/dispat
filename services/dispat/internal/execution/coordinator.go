@@ -135,8 +135,12 @@ type Coordinator struct {
 	// owned are the refs this run created, with the value it last wrote, and
 	// the mutex that lets several probes record theirs at once. One owner:
 	// nothing else in the process knows what this run put on a mailbox.
-	mu           sync.Mutex
-	probeReplies sync.Mutex
+	mu sync.Mutex
+	// probeReplies serializes the replies of one node, by node name: two
+	// copies of one reply must not interleave their reads and writes of
+	// that node's probe branch, while different nodes write different
+	// branches and are answered at once.
+	probeReplies sync.Map
 	probeWaiters sync.Map
 	owned        map[string][]gitx.BranchLease
 	// ownership is what this run asks before every new assignment, and the

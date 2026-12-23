@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"sync"
 	"time"
 )
 
@@ -38,6 +39,8 @@ const (
 	choreographyProbeClaimDocumentMismatchError    = "execution: preflight claim differs from reply"
 	choreographyProbeAssignmentMismatchError       = "execution: preflight assignment differs from signed run"
 	choreographyProbeNotOfferedError               = "execution: preflight ref is not the offered assignment"
+	choreographyProbeReplyLockedMessage            = "a probe reply holds its node's probe branch; other nodes' replies go on"
+	choreographyProbeNodeLogField                  = "node"
 )
 
 // probeProtocol binds the preflight capability to the run's selected
@@ -88,8 +91,12 @@ func (h *choreographyProbeHandler) ServeHTTP(w http.ResponseWriter, r *http.Requ
 }
 
 func (c *Coordinator) AcceptProbeReply(ctx context.Context, reply ChoreographyProbeReply) (ChoreographyReceipt, error) {
-	c.probeReplies.Lock()
-	defer c.probeReplies.Unlock()
+	m := c.mailboxes[reply.Node]
+	if m == nil {
+		return ChoreographyReceipt{}, fmt.Errorf(choreographyUnknownWorkerPreflightErrorMessage)
+	}
+	unlock := c.lockProbeReplies(reply.Node)
+	defer unlock()
 	if reply.Run != c.Run || reply.Generation != c.Generation || reply.PlanDigest != c.PlanDigest ||
 		reply.GraphDigest != c.GraphDigest || reply.Report.Protocol != c.probeProtocol() {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyProbeWrongRunError)
@@ -99,10 +106,6 @@ func (c *Coordinator) AcceptProbeReply(ctx context.Context, reply ChoreographyPr
 	}
 	if err := c.checkReport(&reply.Report); err != nil {
 		return ChoreographyReceipt{}, err
-	}
-	m := c.mailboxes[reply.Node]
-	if m == nil {
-		return ChoreographyReceipt{}, fmt.Errorf(choreographyUnknownWorkerPreflightErrorMessage)
 	}
 	owner := c.ownerNode(reply.Node, reply.Branch)
 	c.mu.Lock()
@@ -200,6 +203,17 @@ func (c *Coordinator) AcceptProbeReply(ctx context.Context, reply ChoreographyPr
 	c.recordOwnedRef(ctx, ownedRefStep{node: reply.Node, branch: reply.Branch, oid: resultOID, parent: claimed})
 	c.notifyProbeReply(reply.Node, reply.Branch)
 	return c.probeReceipt(reply, resultOID), nil
+}
+
+// lockProbeReplies holds the probe replies of one admitted node and answers
+// the release. The caller has checked that the node is one of this run's, so
+// the locks never outnumber the run's nodes.
+func (c *Coordinator) lockProbeReplies(node string) func() {
+	lock, _ := c.probeReplies.LoadOrStore(node, &sync.Mutex{})
+	mutex := lock.(*sync.Mutex)
+	mutex.Lock()
+	c.Log.Trace().Str(choreographyProbeNodeLogField, node).Msg(choreographyProbeReplyLockedMessage)
+	return mutex.Unlock
 }
 
 func (c *Coordinator) probeHeader(reply ChoreographyProbeReply) Header {
