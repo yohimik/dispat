@@ -224,8 +224,10 @@ the atomic batches and the outcomes are the ones a push reports.
   `git for-each-ref`.
 - **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not,
   as loose objects, checks each against its name, and moves the refs in one `git update-ref` transaction. An object the
-  repository already holds loose has its time renewed, so a pending pruning cannot remove it; one it holds only in a
-  pack sends the write to `git push`.
+  repository already holds loose is read back whole and has its time renewed, as git renews an object it is asked to
+  write again, so a pruning that expires objects by age keeps it. A loose file that does not hold its object, such as
+  the empty file a power loss can leave, and an object held only in a pack send the write to `git push`. A ref value
+  counts as a reason to leave objects out only when the repository holds that commit and can read it.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction.
 
 An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases. A debug line says why.

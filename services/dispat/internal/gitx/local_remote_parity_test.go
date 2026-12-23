@@ -292,7 +292,7 @@ func TestLocalRemoteWriteEdgesAnswerAsTheTransport(t *testing.T) {
 					scenario.restore(t, f)
 				}
 				answers[strategy.name] = answer{verdict: verdict, outcomes: outcomes, refs: labelRefs(f, f.refs(t))}
-				runGit(t, f.bare, "fsck", "--connectivity-only")
+				runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
 			}
 			if scenario.wantTransport != "" {
 				assert.Equal(t, scenario.wantTransport, answers["transport"].verdict)
@@ -662,7 +662,7 @@ func TestLocalRemoteFetchEdgesLeaveWhatAFetchLeaves(t *testing.T) {
 				answers[strategy.name] = answer{refs: labelRefs(f.writeFixture, readRefMap(t, f.checkout, TransportRefPrefix)),
 					isError: err != nil}
 				if err == nil {
-					runGit(t, f.checkout, "fsck", "--connectivity-only")
+					runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
 				}
 			}
 			assert.Equal(t, answers["transport"], answers["local"])

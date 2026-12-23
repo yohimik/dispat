@@ -5,6 +5,7 @@ package gitx
 
 import (
 	"bufio"
+	"bytes"
 	"compress/zlib"
 	"context"
 	"errors"
@@ -64,16 +65,19 @@ const (
 	looseObjectHeaderTerminator = 0
 	looseObjectHeaderSeparator  = " "
 
-	looseObjectFormatErrorFormat    = "%w: the message is in %s and the store in %s"
-	looseObjectSizeErrorFormat      = "%w: the %s object %s is %d bytes, at most %d are written here"
-	looseObjectEntryErrorFormat     = "%w: git checks the tree entry %q with mode %s by rules of its own"
-	looseObjectLookupErrorFormat    = "%w: the objects the message names could not be looked up: %w"
-	looseObjectReferenceErrorFormat = "%w: the store does not hold %s as a %s"
-	looseObjectOwnKindErrorFormat   = "%w: the tree entry %q needs a %s, and the message's own object %s is a %s"
-	looseObjectPackedErrorFormat    = "%w: the store already holds %s outside its loose objects"
-	looseObjectRenewalErrorFormat   = "%w: the time of the loose object %s could not be renewed: %w"
-	looseObjectWriteErrorFormat     = "gitx: writing the %s object %s into %s: %w"
-	looseObjectTemporaryNameError   = "no free temporary name for the object"
+	looseObjectFormatErrorFormat     = "%w: the message is in %s and the store in %s"
+	looseObjectSizeErrorFormat       = "%w: the %s object %s is %d bytes, at most %d are written here"
+	looseObjectEntryErrorFormat      = "%w: git checks the tree entry %q with mode %s by rules of its own"
+	looseObjectLookupErrorFormat     = "%w: the objects the message names could not be looked up: %w"
+	looseObjectReferenceErrorFormat  = "%w: the store does not hold %s as a %s"
+	looseObjectOwnKindErrorFormat    = "%w: the tree entry %q needs a %s, and the message's own object %s is a %s"
+	looseObjectPackedErrorFormat     = "%w: the store already holds %s outside its loose objects"
+	looseObjectRenewalErrorFormat    = "%w: the time of the loose object %s could not be renewed: %w"
+	looseObjectWriteErrorFormat      = "gitx: writing the %s object %s into %s: %w"
+	looseObjectTemporaryNameError    = "no free temporary name for the object"
+	looseObjectUnreadableErrorFormat = "%w: the loose object file %s does not hold the object: %w"
+	looseObjectContentMismatchText   = "its content differs"
+	looseObjectTrailingContentText   = "it holds more than the object"
 )
 
 // objectTypesReadable answers the type of each object a store holds, and
@@ -192,9 +196,12 @@ func isPlainEntryName(name string) bool {
 // already, after it verified that the store holds every object they name.
 //
 // A loose file answers both questions without the reader: a held loose object
-// is renewed in place, and a named one's type is in its own header. The
-// reader is asked only about the rest, so an object is streamed through it
-// only when it is held outside the loose objects.
+// is read back whole, compared with the object and renewed in place, and a
+// named one's type is in its own header. The reader is asked only about the
+// rest, so an object is streamed through it only when it is held outside the
+// loose objects. A loose file that does not hold its object, such as the
+// empty or cut file an unsynced write leaves after a power loss, leaves the
+// write to git, which neither trusts nor replaces it.
 func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transportObjectWrite) ([]bool, error) {
 	references, err := collectObjectReferences(request)
 	if err != nil {
@@ -207,10 +214,17 @@ func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transpo
 	for index, object := range request.objects {
 		// Git renews the time of an object it is asked to write again, so
 		// that a collection does not expire it. A pack is renewed by git.
-		err := fsx.SetModificationTime(w.formatObjectPath(object.oid), time.Now())
+		path := w.formatObjectPath(object.oid)
+		err := verifyLooseObject(path, object)
+		if err == nil {
+			err = fsx.SetModificationTime(path, time.Now())
+		}
 		if err == nil {
 			held[index] = true
 			continue
+		}
+		if errors.Is(err, errObjectWriteLeftToGit) {
+			return nil, err
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			renewalErrors[index] = err
@@ -279,6 +293,54 @@ func (w *looseObjectWriter) readLooseObjectType(oid string) (string, bool) {
 	return objectType, isHeader
 }
 
+// holdsReadableCommit reports whether the store holds oid as a commit it can
+// read: a loose file that inflates whole and hashes to its name, or else an
+// object the store's reader types as a commit. A ref can name an object its
+// store lost, as a power loss after an unsynced write leaves it.
+func (w *looseObjectWriter) holdsReadableCommit(ctx context.Context, oid string) bool {
+	if !transportOID(oid) {
+		return false
+	}
+	file, err := os.Open(w.formatObjectPath(oid))
+	if err == nil {
+		defer func() { _ = file.Close() }()
+		return isLooseObjectWhole(file, oid, w.store.format, transportCommitObjectTypeName)
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	types, err := w.objects.readObjectTypes(ctx, []string{oid})
+	return err == nil && len(types) == 1 && types[0] == transportCommitObjectTypeName
+}
+
+// isLooseObjectWhole reports whether a loose object file inflates whole into
+// an object of the given type that hashes to oid.
+func isLooseObjectWhole(file io.Reader, oid, format, objectType string) bool {
+	inflated, err := zlib.NewReader(bufio.NewReaderSize(file, looseObjectWriteBuffer))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = inflated.Close() }()
+	buffered := bufio.NewReaderSize(inflated, looseObjectWriteBuffer)
+	header, err := buffered.ReadSlice(looseObjectHeaderTerminator)
+	if err != nil {
+		return false
+	}
+	kind, sizeText, isHeader := strings.Cut(string(header[:len(header)-1]), looseObjectHeaderSeparator)
+	size, err := strconv.Atoi(sizeText)
+	if !isHeader || kind != objectType || err != nil || size < 0 || size > looseObjectMaximumBytes {
+		return false
+	}
+	content := make([]byte, size)
+	if _, err := io.ReadFull(buffered, content); err != nil {
+		return false
+	}
+	if extra, err := io.ReadFull(buffered, make([]byte, 1)); extra > 0 || !errors.Is(err, io.EOF) {
+		return false
+	}
+	return formatObjectID(format, kind, content) == oid
+}
+
 // collectObjectReferences is every object the message names and does not
 // bring itself. An entry whose mode names no plain type, or another type than
 // the message's own object has, is declined.
@@ -332,8 +394,62 @@ func (w *looseObjectWriter) formatObjectPath(oid string) string {
 	return filepath.Join(w.store.directory, oid[:looseObjectFolderNameLength], oid[looseObjectFolderNameLength:])
 }
 
+// verifyLooseObject reads a loose object file back whole and answers nil
+// when it holds the object, fs.ErrNotExist when there is no file, and
+// errObjectWriteLeftToGit when the file holds anything else or cannot be
+// inflated. The content is compared byte for byte, which also proves the
+// name, since the name is the hash of the content.
+func verifyLooseObject(path string, object transportObject) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = file.Close() }()
+	unreadable := func(cause error) error {
+		return fmt.Errorf(looseObjectUnreadableErrorFormat, errObjectWriteLeftToGit, path, cause)
+	}
+	inflated, err := zlib.NewReader(bufio.NewReaderSize(file, looseObjectWriteBuffer))
+	if err != nil {
+		return unreadable(err)
+	}
+	defer func() { _ = inflated.Close() }()
+	header := fmt.Appendf(nil, transportObjectHeaderFormat, object.kind, len(object.content))
+	for _, expected := range [][]byte{header, object.content} {
+		if err := readExpected(inflated, expected); err != nil {
+			return unreadable(err)
+		}
+	}
+	// Reading to the end also checks zlib's trailing checksum.
+	extra, err := io.ReadFull(inflated, make([]byte, 1))
+	switch {
+	case extra > 0:
+		return unreadable(errors.New(looseObjectTrailingContentText))
+	case !errors.Is(err, io.EOF):
+		return unreadable(err)
+	}
+	return nil
+}
+
+// readExpected reads as many bytes as expected holds and answers an error
+// when they differ.
+func readExpected(actual io.Reader, expected []byte) error {
+	buffer := make([]byte, min(len(expected), looseObjectWriteBuffer))
+	for len(expected) > 0 {
+		count := min(len(expected), len(buffer))
+		if _, err := io.ReadFull(actual, buffer[:count]); err != nil {
+			return err
+		}
+		if !bytes.Equal(buffer[:count], expected[:count]) {
+			return errors.New(looseObjectContentMismatchText)
+		}
+		expected = expected[count:]
+	}
+	return nil
+}
+
 // writeObject stores one object the store does not hold. Another writer of
-// the same object may finish first: its file has the same content and stays.
+// the same object may finish first: its file stays, and it must hold the
+// object, or the write is left to git.
 func (w *looseObjectWriter) writeObject(object transportObject, compressor *zlib.Writer) error {
 	path := w.formatObjectPath(object.oid)
 	temporary, err := createTemporaryObject(filepath.Dir(path))
@@ -341,8 +457,12 @@ func (w *looseObjectWriter) writeObject(object transportObject, compressor *zlib
 		return err
 	}
 	err = errors.Join(writeObjectContent(temporary, object, compressor), temporary.Close())
+	isExisting := false
 	if err == nil {
-		err = publishObject(temporary.Name(), path)
+		isExisting, err = publishObject(temporary.Name(), path)
+	}
+	if err == nil && isExisting {
+		err = verifyLooseObject(path, object)
 	}
 	// Gone already after a rename; still there after a link or a failure.
 	if removeErr := os.Remove(temporary.Name()); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
@@ -389,13 +509,17 @@ func writeObjectContent(file io.Writer, object transportObject, compressor *zlib
 	return buffered.Flush()
 }
 
-// publishObject gives a complete temporary file its final name. A link never
-// replaces a file that is there. A file system without links gets a rename, as
-// it does from git.
-func publishObject(temporary, path string) error {
+// publishObject gives a complete temporary file its final name, and answers
+// whether a file had that name already, which it keeps. A link never replaces
+// a file that is there. A file system without links gets a rename, as it does
+// from git.
+func publishObject(temporary, path string) (bool, error) {
 	err := os.Link(temporary, path)
-	if err == nil || errors.Is(err, fs.ErrExist) {
-		return nil
+	if err == nil {
+		return false, nil
+	}
+	if errors.Is(err, fs.ErrExist) {
+		return true, nil
 	}
 	return renameNewObject(temporary, path)
 }
@@ -403,9 +527,9 @@ func publishObject(temporary, path string) error {
 // renameNewObject renames a complete temporary file unless the final name is
 // taken. A file that takes the name between the check and the rename is
 // replaced: the name is the hash of the content, so both hold the same object.
-func renameNewObject(temporary, path string) error {
+func renameNewObject(temporary, path string) (bool, error) {
 	if _, err := os.Lstat(path); err == nil {
-		return nil
+		return true, nil
 	}
-	return os.Rename(temporary, path)
+	return false, os.Rename(temporary, path)
 }

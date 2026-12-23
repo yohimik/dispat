@@ -780,8 +780,10 @@ func TestPublishObjectKeepsAFileThatIsThere(t *testing.T) {
 	temporary, taken := filepath.Join(root, "temporary"), filepath.Join(root, "taken")
 	require.NoError(t, os.WriteFile(temporary, []byte("second"), 0o444))
 	require.NoError(t, os.WriteFile(taken, []byte("first"), 0o444))
-	for _, publish := range []func(string, string) error{publishObject, renameNewObject} {
-		require.NoError(t, publish(temporary, taken))
+	for _, publish := range []func(string, string) (bool, error){publishObject, renameNewObject} {
+		isExisting, err := publish(temporary, taken)
+		require.NoError(t, err)
+		assert.True(t, isExisting)
 		content, err := os.ReadFile(taken)
 		require.NoError(t, err)
 		assert.Equal(t, "first", string(content))
@@ -790,10 +792,13 @@ func TestPublishObjectKeepsAFileThatIsThere(t *testing.T) {
 	// No file system links a folder, and every one renames it.
 	unlinkable, renamed := filepath.Join(root, "unlinkable"), filepath.Join(root, "renamed")
 	require.NoError(t, os.Mkdir(unlinkable, 0o755))
-	require.NoError(t, publishObject(unlinkable, renamed))
+	isExisting, err := publishObject(unlinkable, renamed)
+	require.NoError(t, err)
+	assert.False(t, isExisting)
 	assert.DirExists(t, renamed)
 
-	require.Error(t, publishObject(filepath.Join(root, "gone"), filepath.Join(root, "never")))
+	_, err = publishObject(filepath.Join(root, "gone"), filepath.Join(root, "never"))
+	require.Error(t, err)
 	assert.NoFileExists(t, filepath.Join(root, "never"))
 }
 

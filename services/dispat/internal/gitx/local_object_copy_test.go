@@ -4,6 +4,8 @@
 package gitx
 
 import (
+	"bytes"
+	"compress/zlib"
 	"fmt"
 	"os"
 	"os/exec"
@@ -75,10 +77,125 @@ func TestLocalRemoteWriteCopiesWhatAHeldTreeLacks(t *testing.T) {
 			if strategy.isDirect {
 				log.requireNoTransport(t)
 			}
-			runGit(t, f.bare, "fsck", "--connectivity-only")
+			runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
 			assert.Equal(t, map[string]string{"refs/heads/dispat-a": f.third}, f.refs(t))
 		})
 	}
+}
+
+// writeEmptyLooseObject leaves a zero-length file under an object's name, as
+// an unsynced write followed by a power loss leaves it.
+func writeEmptyLooseObject(t *testing.T, objects, oid string) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(filepath.Join(objects, oid[:2]), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(objects, oid[:2], oid[2:]), nil, 0o444))
+}
+
+// requireReadableGraph walks every object a tip reaches and reads it, which
+// `git fsck --connectivity-only` does not: it finds a missing object, not an
+// unreadable one.
+func requireReadableGraph(t *testing.T, dir, tip string) {
+	t.Helper()
+	out, err := exec.Command("git", "-C", dir, "rev-list", "--objects", "--quiet", tip).CombinedOutput()
+	require.NoError(t, err, "the tip %s reaches an object git cannot read:\n%s", tip, out)
+}
+
+// TestLocalRemoteWriteOverAnEmptyLooseObject: a repository holding an empty
+// file under the name of the pushed tree, as a power loss after an unsynced
+// write leaves it, never gets a branch onto that tree. The direct path leaves
+// the write to git, which refuses it as it does over file://, and the file is
+// kept.
+func TestLocalRemoteWriteOverAnEmptyLooseObject(t *testing.T) {
+	for _, strategy := range remoteStrategies {
+		t.Run(strategy.name, func(t *testing.T) {
+			f := newWriteFixture(t)
+			f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
+			writeEmptyLooseObject(t, filepath.Join(f.bare, "objects"), revParse(t, f.root, f.third+"^{tree}"))
+			git, _ := newLoggedGitx(f.root)
+			defer git.CloseLocalRemotes()
+
+			err := git.PushAdvance(t.Context(), strategy.address(f.bare), f.third, "dispat-a", f.first)
+			assert.ErrorIs(t, err, ErrRemoteRefused)
+			assert.Equal(t, map[string]string{"refs/heads/dispat-a": f.first}, f.refs(t))
+		})
+	}
+}
+
+// TestLocalRemoteFetchOverAnEmptyLooseObject is the same state in a checkout
+// a fetch writes into: the fetch fails, as over file://, and sets no ref.
+func TestLocalRemoteFetchOverAnEmptyLooseObject(t *testing.T) {
+	for _, strategy := range remoteStrategies {
+		t.Run(strategy.name, func(t *testing.T) {
+			f := newFetchFixture(t)
+			writeEmptyLooseObject(t, filepath.Join(f.checkout, ".git", "objects"), revParse(t, f.root, f.third+"^{tree}"))
+			git, _ := newFetchingGitx(f.checkout)
+			defer git.CloseObjectReader()
+			defer git.CloseLocalRemotes()
+
+			require.Error(t, git.FetchRefs(t.Context(), strategy.address(f.bare), []string{"dispat-a"}))
+			assert.Empty(t, readRefMap(t, f.checkout, TransportRefPrefix))
+		})
+	}
+}
+
+// TestLocalRemoteFetchOverATransportRefWhoseObjectIsGone: a transport ref
+// that already names the remote's tip in a checkout that lost the commit, as a
+// synced ref file with unsynced objects leaves it, is no boundary. The fetch
+// copies the commit and everything it reaches, as git fetch fetches it again.
+func TestLocalRemoteFetchOverATransportRefWhoseObjectIsGone(t *testing.T) {
+	for _, strategy := range remoteStrategies {
+		t.Run(strategy.name, func(t *testing.T) {
+			f := newFetchFixture(t)
+			ref := filepath.Join(f.checkout, ".git", filepath.FromSlash(TransportRefPrefix), "dispat-a")
+			require.NoError(t, os.MkdirAll(filepath.Dir(ref), 0o755))
+			require.NoError(t, os.WriteFile(ref, []byte(f.third+"\n"), 0o644))
+			git, log := newFetchingGitx(f.checkout)
+			defer git.CloseObjectReader()
+			defer git.CloseLocalRemotes()
+
+			require.NoError(t, git.FetchRefs(t.Context(), strategy.address(f.bare), []string{"dispat-a"}))
+			if strategy.isDirect {
+				log.requireNoTransport(t)
+			}
+			requireReadableGraph(t, f.checkout, f.third)
+		})
+	}
+}
+
+// TestLocalRemoteWriteRenewsOnlyAWholeLooseObject: a held loose file is read
+// back whole before it counts as held. A cut file, one whose content differs,
+// and one with bytes after the object leave the write to git; a whole one is
+// renewed and not written again.
+func TestLocalRemoteWriteRenewsOnlyAWholeLooseObject(t *testing.T) {
+	object := transportObject{kind: transportBlobKind, content: []byte("held\n")}
+	object.oid = formatObjectID(transportObjectFormatSHA1, object.kind, object.content)
+	deflate := func(raw string) []byte {
+		var buffer bytes.Buffer
+		writer := zlib.NewWriter(&buffer)
+		_, _ = writer.Write([]byte(raw))
+		require.NoError(t, writer.Close())
+		return buffer.Bytes()
+	}
+	whole := deflate("blob 5\x00held\n")
+	for name, content := range map[string][]byte{
+		"whole":     whole,
+		"cut":       whole[:len(whole)-3],
+		"different": deflate("blob 5\x00hold\n"),
+		"trailing":  deflate("blob 5\x00held\nmore"),
+		"empty":     nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "object")
+			require.NoError(t, os.WriteFile(path, content, 0o444))
+			err := verifyLooseObject(path, object)
+			if name == "whole" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, errObjectWriteLeftToGit)
+		})
+	}
+	require.ErrorIs(t, verifyLooseObject(filepath.Join(t.TempDir(), "absent"), object), os.ErrNotExist)
 }
 
 // TestLocalRemoteWriteRenewsAReusedObject: a new commit that names an old

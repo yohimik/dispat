@@ -116,6 +116,18 @@ type localObjectCopy struct {
 	// maxCount is the most objects the copy writes: its own ceiling, below
 	// the destination's unpack limit.
 	maxCount int
+	// holdsCommit, when set, reports whether the destination holds a commit
+	// it can read. A boundary value it does not hold is no boundary: the ref
+	// names a commit its store lost, and the commit is copied as a new one.
+	holdsCommit func(oid string) bool
+	// checked is the boundary values holdsCommit answered for.
+	checked map[string]bool
+}
+
+// readableCommitHolder is a destination writer that can tell a commit it
+// holds and can read.
+type readableCommitHolder interface {
+	holdsReadableCommit(ctx context.Context, oid string) bool
 }
 
 // copiedObject is one object read from the source, with what it names.
@@ -143,6 +155,9 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 	if c.maxCount <= 0 {
 		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
 			fmt.Sprintf(localObjectCopyUnpackReasonFormat, c.maxCount+1))
+	}
+	if holder, isHolder := writer.(readableCommitHolder); isHolder {
+		c.holdsCommit = func(oid string) bool { return holder.holdsReadableCommit(ctx, oid) }
 	}
 	collected, err := c.collect(ctx, format, tips)
 	if err != nil || len(collected) == 0 {
@@ -218,12 +233,12 @@ func (c localObjectCopy) declineCeiling() error {
 		fmt.Sprintf(localObjectCopyCeilingReasonFormat, c.maxCount, localObjectCopyMaximumBytes))
 }
 
-// isBoundary reports whether a ref of the destination points at oid. The
-// boundary is widened once, when allowed, the first time a commit is not in
-// it.
+// isBoundary reports whether a ref of the destination points at oid and the
+// destination holds that commit. The boundary is widened once, when allowed,
+// the first time a commit is not in it.
 func (c *localObjectCopy) isBoundary(oid string, isWideningAllowed bool) bool {
 	if c.boundary[oid] {
-		return true
+		return c.isHeldCommit(oid)
 	}
 	if !isWideningAllowed || c.widenBoundary == nil {
 		return false
@@ -238,7 +253,22 @@ func (c *localObjectCopy) isBoundary(oid string, isWideningAllowed bool) bool {
 		widened[tip] = true
 	}
 	c.boundary = widened
-	return c.boundary[oid]
+	return c.boundary[oid] && c.isHeldCommit(oid)
+}
+
+// isHeldCommit asks the destination once per boundary value the walk meets.
+func (c *localObjectCopy) isHeldCommit(oid string) bool {
+	if c.holdsCommit == nil {
+		return true
+	}
+	if isHeld, isChecked := c.checked[oid]; isChecked {
+		return isHeld
+	}
+	if c.checked == nil {
+		c.checked = make(map[string]bool)
+	}
+	c.checked[oid] = c.holdsCommit(oid)
+	return c.checked[oid]
 }
 
 // closureWalk is one walk of a copy on one reader.
