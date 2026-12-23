@@ -42,6 +42,7 @@ const (
 	smallOutputFilesLogField      = "files"
 	smallOutputTreeLogField       = "outputTree"
 	smallOutputNotPlainReason     = "an entry is not a regular file"
+	smallOutputUnreadableReason   = "an entry could not be read: "
 	smallOutputTooLargeReason     = "the set is larger than is read into memory"
 	smallOutputPlaceReason        = "the package folder's place in its repository is not its package path"
 	smallOutputNoPresentRootCount = 0
@@ -107,10 +108,13 @@ func readSmallOutputSet(request CaptureRequest, present []string) (smallOutputSe
 	set := smallOutputSet{}
 	for _, root := range present {
 		if err := set.read(request.Dir, root); err != nil {
-			if errors.Is(err, errSmallOutputTooLarge) {
+			switch {
+			case errors.Is(err, errSmallOutputTooLarge):
 				return smallOutputSet{}, smallOutputTooLargeReason
+			case errors.Is(err, errSmallOutputLeftToGit):
+				return smallOutputSet{}, smallOutputNotPlainReason
 			}
-			return smallOutputSet{}, smallOutputNotPlainReason
+			return smallOutputSet{}, smallOutputUnreadableReason + err.Error()
 		}
 	}
 	return set, ""

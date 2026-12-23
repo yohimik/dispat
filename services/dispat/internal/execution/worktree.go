@@ -30,6 +30,13 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
+const (
+	checkoutNotRemovedMessage = "a task checkout was not removed"
+	// checkoutRecordsNotPrunedMessage is every worktree removed and only the
+	// prune of the records failed: the folders are gone, the records stay.
+	checkoutRecordsNotPrunedMessage = "the worktree records of removed task checkouts were not pruned"
+)
+
 // Checkout is the set of worktrees one task runs in, and the record of what
 // has to be taken away again.
 type Checkout struct {
@@ -143,16 +150,19 @@ func (c *Checkout) Remove(ctx context.Context) error {
 	for _, dir := range c.added {
 		plumbing.WorktreeRemove(ctx, dir)
 	}
-	if plumbing.Err() == nil {
-		if c.prune == nil {
-			plumbing.WorktreePrune(ctx)
-		} else {
-			c.prune.run(ctx, plumbing, c.owned)
-		}
+	if err := plumbing.Err(); err != nil {
+		c.log.Warn().Err(err).Str("code", CodeTransportRetained).
+			Str("category", CategoryTransportCleanup).Msg(checkoutNotRemovedMessage)
+		return err
+	}
+	if c.prune == nil {
+		plumbing.WorktreePrune(ctx)
+	} else {
+		c.prune.run(ctx, plumbing, c.owned)
 	}
 	if err := plumbing.Err(); err != nil {
 		c.log.Warn().Err(err).Str("code", CodeTransportRetained).
-			Str("category", CategoryTransportCleanup).Msg("a task checkout was not removed")
+			Str("category", CategoryTransportCleanup).Msg(checkoutRecordsNotPrunedMessage)
 		return err
 	}
 	c.log.Debug().Int("worktrees", len(c.added)).Msg("worktrees removed")

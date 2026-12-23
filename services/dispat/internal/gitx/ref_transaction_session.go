@@ -342,7 +342,8 @@ var errRefTransactionStepNotSent = errors.New("gitx: the ref transaction step wa
 // exchangeLocked sends lines in one write and waits for the acknowledgement
 // of each step among them, in order, answering how many were acknowledged.
 // A line that is a command and not a step has no answer.
-func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *refTransactionProcess, lines []string) (int, error) {
+func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *refTransactionProcess, lines []string) (
+	answeredCount int, err error) {
 	var steps []string
 	for _, line := range lines {
 		if isRefTransactionStep(line) {
@@ -356,7 +357,7 @@ func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *ref
 	request := strings.Join(lines, refTransactionLineTerminator) + refTransactionLineTerminator
 	started := time.Now()
 	defer func() {
-		s.log.Trace().Str(refTransactionDirField, s.repository.Dir).Strs(refTransactionStepsField, steps).
+		s.log.Trace().Err(err).Str(refTransactionDirField, s.repository.Dir).Strs(refTransactionStepsField, steps).
 			Dur(refTransactionDurationField, time.Since(started)).Msg(refTransactionExchangedMessage)
 	}()
 	if _, err := io.WriteString(process.stdin, request); err != nil {

@@ -140,4 +140,12 @@ func TestRefTransactionSessionSaysItReplacedAProcess(t *testing.T) {
 	require.Len(t, lines, 1, log.String())
 	assert.Contains(t, lines[0], `"level":"debug"`)
 	assert.Contains(t, lines[0], `"error":`)
+	exchanged := findLogLines(log.String(), refTransactionExchangedMessage)
+	failed := 0
+	for _, line := range exchanged {
+		if strings.Contains(line, `"error":`) {
+			failed++
+		}
+	}
+	assert.Equal(t, 1, failed, "the exchange with the dead process, and only it, says it failed:\n%s", log.String())
 }

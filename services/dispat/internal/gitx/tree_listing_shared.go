@@ -35,7 +35,7 @@ const (
 
 	treeListingSharedMessage         = "tree listed on the shared object reader"
 	treeListingSharedFallbackMessage = "tree left to ls-tree: the shared reader did not list it"
-	treeListingSharedSizeLogField    = "blobBytes"
+	treeListingSharedSizeLogField    = "maxBlobBytes"
 	treeListingSharedReaderLogField  = "readerKept"
 )
 
