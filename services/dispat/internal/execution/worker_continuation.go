@@ -43,6 +43,7 @@ const (
 	continuationAnsweredMessage   = "continuation answered"
 	continuationUnsettledMessage  = "continuation outcome unknown; resubmitting the same result and continuation"
 	continuationReleasedMessage   = "continuation released; the node proposes as usual"
+	continuationUnansweredMessage = "continuation left unanswered: the first node holds no receipt and its result's settlement did not carry it"
 	continuationVerifiedMessage   = "continuation claim verified against the signed feed"
 	continuationMismatchMessage   = "continuation claim does not bind the input identity this node derives; the task is not run"
 	continuationReportFailedMsg   = "the continuation that was not run could not be reported"
@@ -81,8 +82,8 @@ type workerContinuationOffer struct {
 type workerContinuationOutcome struct {
 	reply ChoreographyContinuationReply
 	// isUnknown marks a submission that ended without any answer: the
-	// continuation may still have been admitted, so only its receipt
-	// settles it.
+	// continuation may still have been admitted, so only its receipt, or
+	// the finished task's settlement without it, settles it.
 	isUnknown bool
 	// isUnsent marks a continuation whose proposal was never handed to the
 	// return client: its Result was not sent, so nothing was admitted and it
@@ -410,11 +411,26 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 // resolveUnknownContinuation asks the first node for the receipt of a
 // continuation whose submission ended without an answer, and reads the
 // signed ledger when the first node cannot answer.
+//
+// A first node that answers it holds no receipt leaves the continuation
+// unanswered (SPEC §28: a continuation that is "left unanswered" releases
+// its own intent) once the finished task's package settlement, or the run's
+// seal, is in the feed: a continuation is admitted only as the last event of
+// its own Result's package settlement transaction, so one that settlement
+// did not carry is never admitted. The feed is read before the lookup, so
+// the first node answers from a ledger at least as new.
 func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerCompiledRun,
 	pending *workerCompiledClaim, query ChoreographyReceiptQuery) (workerContinuationOutcome, bool, error) {
+	isClosed := run.frontier.sealed || run.frontier.IsTaskPackageSettled(pending.continuation.finished)
+	evidenceOID := run.frontier.Cursor().OID
 	receipt, found, err := run.channel.client.LookupReceipt(ctx, query)
 	if err == nil {
 		if !found {
+			if isClosed && evidenceOID != workerReturnNoIdentity {
+				w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
+					Msg(continuationUnansweredMessage)
+				return workerContinuationOutcome{evidenceOID: evidenceOID}, workerReturnReceiptVerified, nil
+			}
 			return workerContinuationOutcome{}, workerReturnReceiptUnverified, nil
 		}
 		if !isContinuationReceiptOf(receipt, pending.proposal, query) {

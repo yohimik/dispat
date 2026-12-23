@@ -253,3 +253,35 @@ func TestAnUnsentContinuationLogsItsAnswerOnceWhileItsReleaseIsRetried(t *testin
 	require.Equal(t, 1, strings.Count(log.String(), continuationAnsweredMessage), log.String())
 	require.Contains(t, log.String(), `"`+continuationOutcomeLogField+`":"`+continuationNotSentOutcome+`"`)
 }
+
+// A continuation whose submission ended without an answer stays pending
+// while the first node holds no receipt and its Result's settlement is not
+// in the feed; once that settlement is there without it, a first node that
+// still holds no receipt leaves it unanswered and the node releases it,
+// with the feed's head as the evidence.
+func TestAContinuationLeftUnansweredIsReleasedOnceItsResultsSettlementIsInTheFeed(t *testing.T) {
+	fixture := newContinuationFixture(t)
+	finished := fixture.oneSlotNode(t)
+	offer, err := fixture.worker.offerContinuation(t.Context(), finished)
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	offer.outcome <- workerContinuationOutcome{isUnknown: true}
+	lookups := 0
+	fixture.client.lookup = func(ChoreographyReceiptQuery) (ChoreographyReceipt, bool, error) {
+		lookups++
+		return ChoreographyReceipt{}, false, nil
+	}
+	pending := fixture.run.pending[continuationTestApp]
+	settled, err := fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+	require.NoError(t, err)
+	require.Equal(t, compiledClaimUnsettled, settled, "the Result may still be settled with it")
+	require.NotNil(t, fixture.run.pending[continuationTestApp])
+	task := fixture.run.frontier.tasks[continuationTestLibrary]
+	task.state, task.packageSettled = frontierTerminal, true
+	settled, err = fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+	require.NoError(t, err)
+	require.Equal(t, compiledClaimSettled, settled)
+	require.Equal(t, 2, lookups)
+	require.Nil(t, fixture.run.pending[continuationTestApp])
+	require.Empty(t, fixture.worker.slots)
+}
