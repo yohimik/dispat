@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -94,11 +96,80 @@ func TestAClaimThatDoesNotStartRemovesItsCheckoutAhead(t *testing.T) {
 		Held:         []NodeSlotLease{fixture.task.slotLease},
 		VerifiedHead: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
 	require.False(t, started)
+	fixture.worker.running.Wait()
 	require.Contains(t, logged.String(), checkoutAheadDiscardedMessage, "a checkout was materialized ahead")
 	_, err = os.Stat(filepath.Join(fixture.worker.StateDir, taskWorkDir, formatTaskFolder(
 		fixture.assignment.Run, fixture.assignment.Task, fixture.assignment.Attempt)))
 	require.ErrorIs(t, err, os.ErrNotExist, "the task folder is removed")
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "no worktree is left")
+}
+
+// TestAClaimThatDoesNotStartLeavesItsCheckoutsRemovalBehind: a claim that
+// starts no command answers at once while its checkout ahead is still being
+// removed, here held back by a git that waits, so the poll goroutine never
+// waits for a removal that waits for the cache's worktree turn; the checkout
+// is removed once git goes on, and the node waits for it before it stops.
+func TestAClaimThatDoesNotStartLeavesItsCheckoutsRemovalBehind(t *testing.T) {
+	marker := holdWorktreeRemovals(t)
+	fixture := newWorkerPickupFixture(t)
+	moved, err := fixture.remote.mailbox.commitMessage(t.Context(), MessageCancel,
+		[]byte(`{"moved":true}`), []string{fixture.task.claimed}, nil)
+	require.NoError(t, err)
+	require.NoError(t, fixture.remote.git.PushAdvance(t.Context(), fixture.remote.endpoint, moved,
+		fixture.task.tip.Branch, fixture.task.claimed))
+	fixture.worker.Seen = nil
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
+	dir := filepath.Join(fixture.worker.StateDir, taskWorkDir,
+		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	answered := make(chan bool, 1)
+	go func() {
+		started, _, _ := fixture.worker.startReturnedClaim(returnedClaimStart{
+			LookupContext: t.Context(), TaskContext: t.Context(), Tip: fixture.task.tip,
+			Assignment: assignment, ClaimOID: fixture.task.claimed,
+			Held:         []NodeSlotLease{fixture.task.slotLease},
+			VerifiedHead: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
+		answered <- started
+	}()
+	select {
+	case started := <-answered:
+		require.False(t, started)
+	case <-time.After(checkoutAheadRemovalHold / 2):
+		require.FailNow(t, "the claim waited for its checkout's removal")
+	}
+	require.DirExists(t, dir, "the removal is still held back")
+	require.NoError(t, os.WriteFile(marker, nil, 0o600))
+	fixture.worker.waitDiscarded(dir)
+	require.NoDirExists(t, dir, "the task folder is removed")
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "no worktree is left")
+}
+
+// checkoutAheadRemovalHold is how long holdWorktreeRemovals holds a
+// worktree removal back at most.
+const checkoutAheadRemovalHold = 20 * time.Second
+
+// holdWorktreeRemovals puts a git first on PATH whose `worktree remove` waits
+// until the file it answers exists, checkoutAheadRemovalHold at most.
+func holdWorktreeRemovals(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the git that waits is a POSIX script")
+	}
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	directory := t.TempDir()
+	marker := filepath.Join(directory, "go-on")
+	script := fmt.Sprintf(`#!/bin/sh
+case " $* " in
+*" worktree remove "*)
+	tries=0
+	while [ ! -e %q ] && [ $tries -lt %d ]; do sleep 0.01; tries=$((tries+1)); done ;;
+esac
+exec %q "$@"
+`, marker, int(checkoutAheadRemovalHold/(10*time.Millisecond)), realGit)
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return marker
 }
 
 // TestATaskRunsInItsCheckoutAhead: a started task waits for the checkout
@@ -346,6 +417,7 @@ func TestAClaimThatIsLostOrCancelledRemovesItsCheckoutAhead(t *testing.T) {
 				VerifiedHead: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
 			require.Error(t, err)
 			require.False(t, started)
+			fixture.worker.running.Wait()
 			require.Contains(t, logged.String(), checkoutAheadDiscardedMessage, "a checkout was materialized ahead")
 			_, err = os.Stat(filepath.Join(fixture.worker.StateDir, taskWorkDir, formatTaskFolder(
 				assignment.Run, assignment.Task, assignment.Attempt)))

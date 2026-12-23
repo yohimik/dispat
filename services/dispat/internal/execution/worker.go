@@ -186,6 +186,9 @@ type Worker struct {
 	// running is the tasks in flight, so that a node asked to stop stops when
 	// they have reported rather than while they are running.
 	running sync.WaitGroup
+	// discarding are the checkouts ahead being discarded aside, by folder,
+	// each with the channel that closes once it is removed.
+	discarding sync.Map
 	// activity guards the two fields below it: when this node last had
 	// something to do, and how much of it is still going on. Both are written
 	// by the poll goroutine and by every task goroutine as it ends, which is

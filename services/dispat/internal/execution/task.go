@@ -165,6 +165,7 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	}
 	if !isAhead {
 		w.discardAhead(ctx, task.ahead)
+		w.waitDiscarded(dir)
 		checkout = w.newTaskCheckout(dir, log)
 		err = checkout.Materialize(ctx, assignment.Repositories)
 	}

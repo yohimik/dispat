@@ -66,8 +66,12 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 	dir := filepath.Join(w.StateDir, taskWorkDir,
 		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
 	ahead := &checkoutAhead{dir: dir, checkout: w.newTaskCheckout(dir, log), done: make(chan struct{}), log: log}
+	// A checkout of an earlier claim of the attempt discarded aside is
+	// removed first; one discarded after this is this one's own.
+	discarded := w.discardedAside(dir)
 	go func() {
 		defer close(ahead.done)
+		<-discarded
 		reason, err := w.checkoutCode.Judge(ctx, w.Cache)
 		if err != nil {
 			// A configuration git could not read is a failure, not a
@@ -146,6 +150,48 @@ func (w *Worker) discardAhead(ctx context.Context, ahead *checkoutAhead) {
 	w.removeTaskCheckout(context.WithoutCancel(ctx), checkout, ahead.dir, ahead.log)
 	ahead.log.Debug().Msg(checkoutAheadDiscardedMessage)
 }
+
+// discardAheadAside discards a checkout ahead on a goroutine of its own, so
+// that the poll goroutine that gave its claim up does not wait for its
+// materialization to end nor for its removal, which waits for the cache's
+// worktree turn and can wait behind a queue of adds. The node waits for it
+// before it stops, as for a task, and an attempt that materializes into the
+// same folder waits for it first.
+func (w *Worker) discardAheadAside(ctx context.Context, ahead *checkoutAhead) {
+	if ahead == nil {
+		return
+	}
+	done := make(chan struct{})
+	w.discarding.Store(ahead.dir, done)
+	w.running.Add(1)
+	go func() {
+		defer w.running.Done()
+		defer close(done)
+		defer w.discarding.CompareAndDelete(ahead.dir, done)
+		w.discardAhead(ctx, ahead)
+	}()
+}
+
+// waitDiscarded waits until a checkout discarded aside at dir is removed.
+func (w *Worker) waitDiscarded(dir string) {
+	<-w.discardedAside(dir)
+}
+
+// discardedAside answers a channel that closes once the checkout being
+// discarded aside at dir now, if any, is removed.
+func (w *Worker) discardedAside(dir string) <-chan struct{} {
+	if done, isDiscarding := w.discarding.Load(dir); isDiscarding {
+		return done.(chan struct{})
+	}
+	return closedDiscard
+}
+
+// closedDiscard is the answer of discardedAside where nothing is discarded.
+var closedDiscard = func() chan struct{} {
+	done := make(chan struct{})
+	close(done)
+	return done
+}()
 
 // checkoutDeclinedReason is the reason a checkout ahead was last declined for.
 type checkoutDeclinedReason struct {

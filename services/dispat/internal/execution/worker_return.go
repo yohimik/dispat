@@ -473,9 +473,10 @@ func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, err
 	}
 	var ahead *checkoutAhead
 	defer func() {
-		// A checkout materialized for a claim that did not start is removed.
+		// A checkout materialized for a claim that did not start is removed,
+		// off the poll path.
 		if ahead != nil {
-			w.discardAhead(taskCtx, ahead)
+			w.discardAheadAside(taskCtx, ahead)
 		}
 	}()
 	if head.OID == claim {
