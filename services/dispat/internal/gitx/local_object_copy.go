@@ -506,7 +506,16 @@ func (w *closureWalk) readForComparison(oid, objectType string) (*copiedObject, 
 	if object := w.read[oid]; object != nil {
 		return object, w.requireType(object, objectType) == nil, w.requireType(object, objectType)
 	}
-	kind, content, err := w.reader.readWholeObject(oid, localObjectCopyMaximumReadBytes-w.readBytes)
+	// An object this process wrote a moment ago, and whose loose file is still
+	// in the store, is read from memory; it is hashed below as any other.
+	kind, content, isRecent := w.copy.source.recentObjects.load(oid)
+	var err error
+	switch {
+	case !isRecent:
+		kind, content, err = w.reader.readWholeObject(oid, localObjectCopyMaximumReadBytes-w.readBytes)
+	case int64(len(content)) > localObjectCopyMaximumReadBytes-w.readBytes:
+		err = fmt.Errorf(localObjectCopyReaderSizeError, oid, len(content), localObjectCopyMaximumReadBytes-w.readBytes, ErrTransportLimit)
+	}
 	if errors.Is(err, ErrObjectMissing) {
 		return nil, false, nil
 	}

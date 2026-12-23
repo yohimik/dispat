@@ -692,6 +692,9 @@ type LocalGitx struct {
 	// looseObjects describes the store for the writer that needs no git
 	// process (see loose_object_store.go).
 	looseObjects looseObjectStoreHolder
+	// recentObjects keeps the objects of the messages this handle wrote for
+	// the copies that read them next (see recent_objects.go).
+	recentObjects recentObjects
 	// localRemotes is what each remote this handle reached was judged to be
 	// (see transport_remote.go).
 	localRemotes localRemoteRegistry

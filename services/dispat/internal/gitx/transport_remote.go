@@ -154,6 +154,10 @@ func (c *LocalGitx) resolveRemote(ctx context.Context, remote string) remoteRefs
 		return selectRemoteStrategy(judged.local, transport)
 	}
 	judgement, isKept := judgeLocalRemote(ctx, c, remote, judged.reason)
+	if judgement.local != nil {
+		// A copy into this remote reads what this handle wrote last.
+		c.recentObjects.enable()
+	}
 	if isKept {
 		if c.localRemotes.remotes == nil {
 			c.localRemotes.remotes = make(map[string]localRemoteJudgement)

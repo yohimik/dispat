@@ -268,12 +268,19 @@ func (c *LocalGitx) WriteTransportMessage(ctx context.Context, message Transport
 	root := newTransportObject(format, transportTreeKind, rootContent)
 	commit := newTransportObject(format, transportCommitKind,
 		formatTransportCommitContent(root.oid, message.Parents, message.Kind, time.Now().UTC()))
+	objects := []transportObject{document, signature, inner, root, commit}
 	if err := writer.writeObjects(ctx, transportObjectWrite{
-		kind: message.Kind, format: format,
-		objects: []transportObject{document, signature, inner, root, commit},
+		kind: message.Kind, format: format, objects: objects,
 		entries: append(innerEntries, rootEntries...), parents: message.Parents,
 	}); err != nil {
 		return "", err
+	}
+	// The objects are kept for a copy into a local remote, where this
+	// process wrote them as loose files.
+	if fallback, isFallback := writer.(fallbackObjectWriter); isFallback {
+		if loose, isLoose := fallback.preferred.(*looseObjectWriter); isLoose {
+			c.recentObjects.remember(loose.formatObjectPath, objects...)
+		}
 	}
 	return commit.oid, nil
 }

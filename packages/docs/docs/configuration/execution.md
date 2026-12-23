@@ -236,7 +236,12 @@ cache, so for a mailbox on NFS, SMB or a cluster file system use a `file://`, `s
   also verifies every other ref the copy stopped at; when one of them moved, nothing moves and the write goes to
   `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held while both sides
   still hold it, as git prunes no unreferenced object younger than `gc.pruneExpire`. When the repository states
-  `gc.pruneExpire`, only the refs count.
+  `gc.pruneExpire`, only the refs count. A message this process just wrote (a ledger transaction's records, among the
+  last 1024 objects and 4 MiB it wrote) is copied from the bytes it wrote rather than read back from its store, while
+  the object's loose file is still there with the size it was written with: an object the store lost, or whose file
+  was cut short, is read from the store as `git push` reads it, found missing or corrupt, and the write fails. One
+  difference from `git push` remains: a loose file damaged without changing its size is not read, so the copy succeeds
+  where `git push` would refuse; every object copied still has to hash to its own name.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction that
   states the value each was read at and verifies every other ref the copy stopped at. When one of them moved, the
   fetch goes to `git fetch`.
