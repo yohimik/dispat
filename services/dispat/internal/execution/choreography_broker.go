@@ -610,6 +610,8 @@ func (b *FirstNodeBroker) DecideUnclaimedOffer(ctx context.Context,
 type FirstNodeBroker struct {
 	log zerolog.Logger
 	mu  sync.Mutex
+	// readAheadTokens holds one token for each Result being read ahead.
+	readAheadTokens chan struct{}
 	// readiesPreparation names, once execution starts with a preparer to
 	// come or once the preparer has started, the events that can make a
 	// task ready that the preparer prepares ahead. It is fixed by the graph
@@ -706,7 +708,8 @@ func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
 		verifyNodeJoin:     opts.VerifyNodeJoin,
 		outcomePolicy:      opts.OutcomePolicy,
 		packageState:       make(map[string]string), persist: opts.Persist,
-		budgetWake: make(chan struct{})}
+		budgetWake:      make(chan struct{}),
+		readAheadTokens: make(chan struct{}, choreographyReadAheadMaximumCount)}
 	for name, capacity := range opts.Budgets {
 		if name == choreographyBrokerAbsentState || capacity < choreographyBrokerMinimumCapacitySlots {
 			return nil, fmt.Errorf(choreographyBrokerInvalidStageBudgetError)
@@ -1439,6 +1442,8 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	if err := validateChoreographySignedPickupID(b.joinPolicy, b.taskSpec(p.Task), p.PickupID); err != nil {
 		return ChoreographyReceipt{}, err
 	}
+	ctx, endReadAhead := b.startResultReadAhead(ctx, p, payload)
+	defer endReadAhead()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if p.ChoreographyRunBinding != b.binding {

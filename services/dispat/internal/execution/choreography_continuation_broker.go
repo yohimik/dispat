@@ -110,6 +110,8 @@ type ChoreographyContinuationAnswer struct {
 func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p ChoreographyResultProposal,
 	payload *os.File, continuation ChoreographyClaimProposal) (ChoreographyReceipt, ChoreographyContinuationAnswer, error) {
 	ctx = withLedgerReadStep(ctx)
+	ctx, endReadAhead := b.startResultReadAhead(ctx, p, payload)
+	defer endReadAhead()
 	if err := b.validateContinuation(p, continuation); err != nil {
 		return b.acceptResultDecliningContinuation(ctx, p, payload, continuation, err)
 	}

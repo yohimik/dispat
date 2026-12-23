@@ -210,7 +210,11 @@ type GitChoreographyPersist struct {
 	// isLedgerReplayed is set once the index holds the remote ledger read
 	// from Git; until then even the writer's feed reads list the ledger.
 	isLedgerReplayed bool
-	dependencies     *choreographyClaimDependencies
+	// readingAhead marks the pickups whose Result a request reads ahead. Only
+	// an awaited pickup is marked, once, and the request that marked it removes
+	// the mark when it ends.
+	readingAhead map[choreographyResultReadAheadIdentity]bool
+	dependencies *choreographyClaimDependencies
 }
 
 func NewGitChoreographyPersist(opts GitChoreographyOptions) (*GitChoreographyPersist, error) {
@@ -812,7 +816,7 @@ func (g *GitChoreographyPersist) persistResult(ctx context.Context,
 	if _, err := payload.Seek(choreographyGitSeekStartOffset, io.SeekStart); err != nil {
 		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
-	if err := m.plumbing.ImportCommitPack(ctx, p.ResultDigest, payload, g.opts.MaxPackBytes); err != nil {
+	if err := g.importResultPack(ctx, p, payload); err != nil {
 		return ChoreographyReceipt{}, choreographyGitAbsentState, err
 	}
 	carried, err := m.readTree(ctx, p.ResultDigest)
