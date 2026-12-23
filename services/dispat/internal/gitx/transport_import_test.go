@@ -49,3 +49,36 @@ func TestImportCommitFromAnotherRepositoryWithoutCreatingRefs(t *testing.T) {
 	require.ErrorIs(t, store.ImportCommitFrom(t.Context(), sourceDir, strings.Repeat("a", 40)), ErrCommitNotOnRef)
 	require.Error(t, store.ImportCommitFrom(t.Context(), sourceDir, "HEAD"), "a ref name cannot replace an exact commit id")
 }
+
+// A private store's import keeps the one pack the source sent: no object of
+// the commit's closure becomes a loose file, the commit and its history read
+// back by id, and no ref is created.
+func TestImportCommitAsPackFromKeepsOnePackAndNoLooseObject(t *testing.T) {
+	sourceDir, _ := initRepo(t)
+	for _, name := range []string{"a.txt", "b.txt", "c.txt"} {
+		require.NoError(t, os.WriteFile(filepath.Join(sourceDir, name), []byte(name+"\n"), 0o644))
+	}
+	runGit(t, sourceDir, "add", "-A")
+	runGit(t, sourceDir, "commit", "-q", "-m", "history")
+	head := strings.TrimSpace(runGit(t, sourceDir, "rev-parse", "HEAD"))
+	command := exec.Command("git", "-C", sourceDir, "commit-tree", head+"^{tree}", "-p", head)
+	command.Stdin = strings.NewReader("detached planning snapshot\n")
+	detached, err := command.CombinedOutput()
+	require.NoError(t, err, "git commit-tree: %s", detached)
+	snapshot := strings.TrimSpace(string(detached))
+
+	storeDir := filepath.Join(t.TempDir(), "private")
+	out, err := exec.Command("git", "init", "-q", storeDir).CombinedOutput()
+	require.NoError(t, err, "git init: %s", out)
+	store := &LocalGitx{Dir: storeDir, Log: zerolog.Nop()}
+	require.NoError(t, store.ImportCommitAsPackFrom(t.Context(), sourceDir, snapshot))
+
+	counts := runGit(t, storeDir, "count-objects", "-v")
+	require.Contains(t, counts, "count: 0\n", "no object of the closure is a loose file")
+	require.Contains(t, counts, "packs: 1\n")
+	require.Equal(t, head, strings.TrimSpace(runGit(t, storeDir, "rev-parse", snapshot+"^")))
+	require.Equal(t, "b.txt", strings.TrimSpace(runGit(t, storeDir, "show", snapshot+":b.txt")))
+	require.Empty(t, strings.TrimSpace(runGit(t, storeDir, "for-each-ref", "--format=%(refname)")))
+	require.NoError(t, store.ImportCommitAsPackFrom(t.Context(), sourceDir, snapshot), "retry is idempotent")
+	require.Contains(t, runGit(t, storeDir, "count-objects", "-v"), "packs: 1\n", "a held commit is not fetched again")
+}

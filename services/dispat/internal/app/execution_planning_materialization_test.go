@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,12 @@ func TestPinnedPlanningMaterializationKeepsSnapshotBytesAndOriginalHistory(t *te
 	require.NoError(t, err)
 	require.Equal(t, "pinned new\n", string(newInput))
 	require.True(t, strings.Contains(recordGit(t, private, "status", "--porcelain"), "input"))
+	// The snapshot and its history arrived as one pack, not a file per object.
+	snapshot := pinned.Repositories[0].Snapshot
+	for _, oid := range []string{snapshot, head, recordGit(t, private, "rev-parse", snapshot+"^{tree}")} {
+		_, statErr := os.Stat(filepath.Join(private, ".git", "objects", oid[:2], oid[2:]))
+		require.ErrorIs(t, statErr, fs.ErrNotExist, "object %s is a loose file", oid)
+	}
 }
 
 func TestPinnedPlanningMaterializationCarriesNonCommitTags(t *testing.T) {

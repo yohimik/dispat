@@ -108,15 +108,17 @@ func materializePlanningInputs(ctx context.Context, options planningMaterializat
 		if _, initErr := runPlanningGit(ctx, destination, pinnedPlanningInitCommandName, pinnedPlanningQuietFlag); initErr != nil {
 			return nil, initErr
 		}
-		private := &gitx.LocalGitx{Dir: destination}
-		if importErr := private.ImportCommitFrom(ctx, sourceDir, repository.Snapshot); importErr != nil {
+		// The private store lives until planning ends, so its imports keep
+		// the pack they receive instead of a loose file per object.
+		private := &gitx.LocalGitx{Dir: destination, Log: options.log}
+		if importErr := private.ImportCommitAsPackFrom(ctx, sourceDir, repository.Snapshot); importErr != nil {
 			return nil, fmt.Errorf(pinnedPlanningSourceImportErrorFormat, repository.Name, importErr)
 		}
 		if anchor := options.sinceAnchor; anchor != nil && anchor.Repository == repository.Name {
 			if anchor.OID == pinnedPlanningAbsentText {
 				return nil, fmt.Errorf(pinnedPlanningSinceAnchorCommitAbsentErrorText)
 			}
-			if importErr := private.ImportCommitFrom(ctx, sourceDir, anchor.OID); importErr != nil {
+			if importErr := private.ImportCommitAsPackFrom(ctx, sourceDir, anchor.OID); importErr != nil {
 				return nil, fmt.Errorf(pinnedPlanningSinceAnchorImportErrorFormat, importErr)
 			}
 		}
