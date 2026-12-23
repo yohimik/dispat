@@ -153,6 +153,8 @@ const objectBatchTreeMaximumDepth = 32
 const (
 	ObjectBatchTreeWalkMessage  = "tree walked on the shared object reader"
 	objectBatchTreeWalkLogField = "commit"
+
+	objectBatchTreeNameErrorFormat = "gitx: the tree %q is not named by an exact object ID"
 )
 
 var errObjectBatchTreeTooDeep = errors.New("gitx: the tree is deeper than the batch walk reads")
@@ -188,6 +190,18 @@ func (c *LocalGitx) WalkCommitTree(ctx context.Context, commit string, visit fun
 }
 
 var errObjectBatchNotACommit = errors.New("gitx: not an exact commit the shared reader can walk")
+
+// WalkTree visits every entry of an exact tree that `ls-tree -r` lists, in the
+// same order and with the same full names, but without blob sizes (Size is
+// -1). It answers an error for a tree or folder the store lacks, and for one
+// it leaves to `ls-tree` because of its depth, its size or an unusual mode;
+// what it visited before the error is then incomplete.
+func (r *ObjectReader) WalkTree(tree string, visit func(TreeEntry) error) error {
+	if !transportOID(tree) {
+		return fmt.Errorf(objectBatchTreeNameErrorFormat, tree)
+	}
+	return walkTreeEntries(r, tree, "", objectBatchTreeMaximumDepth, visit)
+}
 
 func walkTreeEntries(reader *ObjectReader, tree, prefix string, depth int, visit func(TreeEntry) error) error {
 	if depth == 0 {

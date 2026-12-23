@@ -294,7 +294,7 @@ type stageAdmissions struct {
 	log         *bytes.Buffer
 }
 
-func newStageAdmissions(t *testing.T) *stageAdmissions {
+func newStageAdmissions(t testing.TB) *stageAdmissions {
 	t.Helper()
 	fixture := newOutputFixture(t, "packages/core")
 	signer, err := NewSigner("install-turn-secret")

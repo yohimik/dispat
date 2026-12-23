@@ -50,14 +50,25 @@ func installStaged(ctx context.Context, spec outputStagingSpec, request InstallR
 	if !isStagedRenameFailure(err) {
 		return err
 	}
-	sibling, siblingErr := resolveSiblingStagingPath(spec)
-	if siblingErr != nil {
-		return errors.Join(err, siblingErr)
+	request, err = moveStagingBeside(spec, request, err)
+	if err != nil {
+		return err
 	}
-	request.Log.Debug().Err(err).Str("staging", sibling).
+	return install(ctx, request)
+}
+
+// moveStagingBeside is the request with its staging folder beside the
+// outermost checkout, for the second attempt after failure, the rename that
+// failed. It answers failure too when there is no such place.
+func moveStagingBeside(spec outputStagingSpec, request InstallRequest, failure error) (InstallRequest, error) {
+	sibling, err := resolveSiblingStagingPath(spec)
+	if err != nil {
+		return InstallRequest{}, errors.Join(failure, err)
+	}
+	request.Log.Debug().Err(failure).Str("staging", sibling).
 		Msg("output staging moved beside the checkout: the private Git directory cannot rename into it")
 	request.Staging = sibling
-	return install(ctx, request)
+	return request, nil
 }
 
 // resolvePrivateStagingPath is the first staging folder: a folder of the

@@ -55,6 +55,11 @@ const (
 	// what makes the replacement atomic, and the old folder is removed
 	// afterwards rather than before, so a failed install can put it back.
 	asidePrefix = ".dispat-old-"
+	// stagingFolderMode keeps staged bytes private to this user, also in a
+	// folder beside the checkout that others can read.
+	stagingFolderMode os.FileMode = 0o700
+
+	outputListingCancelledErrorFormat = "execution: the output set is not installed, the run was cancelled while its tree was listed: %w"
 )
 
 // InstallRequest is one output set being put in place: the store its bytes are
@@ -69,9 +74,9 @@ type InstallRequest struct {
 	// one function both readers use.
 	Manifest *OutputManifest
 	// Objects is the object of each manifest entry, aligned with its Entries,
-	// as ValidateOutputs read them off the manifest's tree. It is optional
-	// because a caller that installs without validating first, the sweep
-	// merge, has no such list to give.
+	// as ValidateOutputs read them off the manifest's tree. The sweep merge
+	// gives none: it runs long after admission, so it reads the tree again and
+	// refuses a set whose tree is gone by then.
 	Objects []string
 	// Dir is the folder the declared roots are installed into, absolute. It is
 	// the consuming package's folder in a task checkout, or the orchestrator's
@@ -248,7 +253,7 @@ func installMergedOutputs(ctx context.Context, request InstallRequest, entries [
 		return fmt.Errorf("execution: clearing the staging folder %s: %w", request.Staging, err)
 	}
 	defer func() { _ = os.RemoveAll(request.Staging) }()
-	if err := os.MkdirAll(request.Staging, 0o700); err != nil {
+	if err := os.MkdirAll(request.Staging, stagingFolderMode); err != nil {
 		return err
 	}
 	if err := stageDeclaredRoots(request); err != nil {
@@ -289,19 +294,9 @@ func installMergedOutputs(ctx context.Context, request InstallRequest, entries [
 	return replaceOutputRoots(ctx, request)
 }
 
-// stageOutputs writes every entry of the set into the staging folder, files
-// first and links last.
-//
-// Links last because a link is the one entry that can make a path mean
-// something other than itself: creating them after every file exists means no
-// file was ever written through one.
+// stageOutputs assembles the set in its staging folder through an object
+// reader of its own, which has to end cleanly.
 func stageOutputs(ctx context.Context, request InstallRequest) error {
-	if err := os.MkdirAll(request.Staging, 0o700); err != nil {
-		return fmt.Errorf("execution: preparing the staging folder %s: %w", request.Staging, err)
-	}
-	if err := stageDeclaredRoots(request); err != nil {
-		return err
-	}
 	objects, err := resolveOutputObjects(ctx, request)
 	if err != nil {
 		return err
@@ -311,16 +306,39 @@ func stageOutputs(ctx context.Context, request InstallRequest) error {
 		return fmt.Errorf("execution: reading the build outputs to install: %w", err)
 	}
 	defer func() { _ = reader.Close() }()
+	request.Objects = objects
+	if err := stageOutputsFrom(request, reader); err != nil {
+		return err
+	}
+	if err := reader.Close(); err != nil {
+		return fmt.Errorf("execution: reading the build outputs to install: %w", err)
+	}
+	return nil
+}
+
+// stageOutputsFrom writes every entry of the set, whose Objects are known,
+// into the staging folder, files first and links last.
+//
+// Links last because a link is the one entry that can make a path mean
+// something other than itself: creating them after every file exists means no
+// file was ever written through one.
+//
+// The caller owns the reader and must see it end cleanly before anything
+// staged from it is moved.
+func stageOutputsFrom(request InstallRequest, reader *gitx.ObjectReader) error {
+	if err := os.MkdirAll(request.Staging, stagingFolderMode); err != nil {
+		return fmt.Errorf("execution: preparing the staging folder %s: %w", request.Staging, err)
+	}
+	if err := stageDeclaredRoots(request); err != nil {
+		return err
+	}
 	for index, entry := range request.Manifest.Entries {
 		if entry.Type == EntrySymlink {
 			continue
 		}
-		if err := stageOneFile(request, reader, entry, objects[index]); err != nil {
+		if err := stageOneFile(request, reader, entry, request.Objects[index]); err != nil {
 			return err
 		}
-	}
-	if err := reader.Close(); err != nil {
-		return fmt.Errorf("execution: reading the build outputs to install: %w", err)
 	}
 	return stageSymlinks(request)
 }
@@ -342,7 +360,8 @@ func resolveOutputObjects(ctx context.Context, request InstallRequest) ([]string
 
 // readOutputObjects lists the set's tree for the object of each entry. The
 // listing streams and the map is bounded by the file ceiling the set has
-// already been held to.
+// already been held to. A listing the run's cancellation ended says nothing
+// about the set, so it is not refused as one with missing bytes.
 func readOutputObjects(ctx context.Context, request InstallRequest) ([]string, error) {
 	named := make(map[string]string, len(request.Manifest.Entries))
 	plumbing := gitx.NewPlumbing(request.Git)
@@ -351,13 +370,22 @@ func readOutputObjects(ctx context.Context, request InstallRequest) ([]string, e
 		return nil
 	})
 	if err := plumbing.Err(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf(outputListingCancelledErrorFormat, ctx.Err())
+		}
 		return nil, refuseOutputs(ReasonBytesMissing)
 	}
-	objects := make([]string, len(request.Manifest.Entries))
-	for index, entry := range request.Manifest.Entries {
+	return alignOutputObjects(request.Manifest, named), nil
+}
+
+// alignOutputObjects orders the objects of a tree as the manifest's entries
+// are, with an empty one for an entry the tree does not hold.
+func alignOutputObjects(manifest *OutputManifest, named map[string]string) []string {
+	objects := make([]string, len(manifest.Entries))
+	for index, entry := range manifest.Entries {
 		objects[index] = named[entry.Path]
 	}
-	return objects, nil
+	return objects
 }
 
 // stageDeclaredRoots creates the folder of every declared root the entries do

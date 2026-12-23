@@ -736,9 +736,10 @@ linked worktree's Git storage is on another filesystem, dispat stages again in a
 outermost checkout. This keeps the final operation a rename and keeps temporary files out of Git status and release
 records. If the second rename fails, installation fails with that error.
 
-Normal completion removes the staging folder. A killed process may leave a `dispat-outputs-` folder in Git storage or
-as a hidden sibling of the checkout. Remove that run's folder only after confirming that no release using the
-checkout is active. dispat does not assume another run's staging folder is abandoned.
+Normal completion removes the staging folder. A killed process may leave `dispat-outputs-` folders in Git storage or
+as hidden siblings of the checkout; a sweep can leave several, because it stages small output sets together. Remove
+that run's folders only after confirming that no release or run using the checkout is active. dispat does not assume
+another run's staging folder is abandoned.
 
 ### Rejected outputs
 

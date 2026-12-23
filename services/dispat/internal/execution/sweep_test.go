@@ -24,7 +24,7 @@ import (
 
 // captureSweep is a sweep task's capture: the roots are relative to the
 // repository root and a root the script did not write is admitted as empty.
-func (f *outputFixture) captureSweep(t *testing.T, roots []string) (*OutputManifest, error) {
+func (f *outputFixture) captureSweep(t testing.TB, roots []string) (*OutputManifest, error) {
 	t.Helper()
 	return CaptureOutputs(context.Background(), CaptureRequest{
 		Git: f.git, Dir: f.dir, Roots: roots, Limits: testLimits, IsAbsentRootEmpty: true,
@@ -35,7 +35,7 @@ func (f *outputFixture) captureSweep(t *testing.T, roots []string) (*OutputManif
 }
 
 // writeAtRoot puts one file at a path relative to the repository root.
-func (f *outputFixture) writeAtRoot(t *testing.T, name, body string) {
+func (f *outputFixture) writeAtRoot(t testing.TB, name, body string) {
 	t.Helper()
 	path := filepath.Join(f.dir, filepath.FromSlash(name))
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))

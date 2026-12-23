@@ -352,35 +352,13 @@ func (c *Coordinator) refuseSweepOutputs(task, node string, reason OutputReason,
 // is merged, in task order so that two runs of one sweep write in one order,
 // and a set that fails to merge fails its own task and no other.
 func (c *Coordinator) MergeSweepOutputs(ctx context.Context) error {
-	var failures []error
-	for _, set := range c.sweepOutputs.collectMergeable() {
-		if err := c.mergeSweepSet(ctx, set); err != nil {
-			failures = append(failures, err)
-		}
-	}
-	return errors.Join(failures...)
+	merge := sweepMerge{coordinator: c, indexPaths: make(map[string]string)}
+	return errors.Join(merge.run(ctx, c.sweepOutputs.collectMergeable())...)
 }
 
-// mergeSweepSet merges one admitted set into the repository it belongs to.
-//
-// Staging follows the same private choice as build outputs, including the
-// second assembly beside the checkout when a linked worktree's Git directory
-// cannot rename into it. The merges of one sweep run one after another today,
-// so they never wait for each other's turn; the merge takes it because the
-// checkout is the one an admission installs into.
-func (c *Coordinator) mergeSweepSet(ctx context.Context, set *sweepSet) error {
-	index, err := set.repository.IndexPath(ctx)
-	if err != nil {
-		return c.refuseSweepOutputs(set.task, set.node, "",
-			fmt.Errorf("execution: locating the private folder of %s: %w", set.repository.Dir, err))
-	}
-	c.guard.RLock()
-	err = installStaged(ctx, outputStagingSpec{
-		indexPath: index, ownerDir: set.repository.Dir, run: c.Run, packageName: set.task,
-	}, InstallRequest{
-		Git: c.dispatch.Store, Manifest: set.manifest, Dir: set.repository.Dir, turn: &c.installs, Log: c.Log,
-	}, MergeInstallOutputs)
-	c.guard.RUnlock()
+// reportSweepMerge says what became of one set's merge, and answers the
+// refusal of a set that was not merged.
+func (c *Coordinator) reportSweepMerge(set *sweepSet, err error) error {
 	if err != nil {
 		return c.refuseSweepOutputs(set.task, set.node, OutputFaultReason(err), err)
 	}

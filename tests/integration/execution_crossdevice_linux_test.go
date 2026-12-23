@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/dispat/tests/integration/internal/harness"
 )
 
 func TestExecutionLinkedWorktreeInstallsOutputsAcrossFilesystemBoundary(t *testing.T) {
@@ -33,26 +34,7 @@ func TestExecutionLinkedWorktreeInstallsOutputsAcrossFilesystemBoundary(t *testi
 	})
 	rig.repo.WriteFile(".gitignore", "dist/\n")
 	rig.repo.Commit("chore(core): ignore the transferred build output")
-	parent, err := os.MkdirTemp("/dev/shm", "dispat-it-worktree-")
-	if err != nil {
-		t.Skipf("a second writable Linux filesystem is unavailable: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(parent) })
-	worktree := filepath.Join(parent, "linked")
-	out, err := exec.Command("git", "-C", rig.repo.Root, "worktree", "add", "--detach", worktree, "HEAD").CombinedOutput()
-	require.NoError(t, err, "creating a linked worktree on another filesystem: %s", out)
-	t.Cleanup(func() {
-		out, err := exec.Command("git", "-C", rig.repo.Root, "worktree", "remove", "--force", worktree).CombinedOutput()
-		assert.NoError(t, err, "removing linked worktree: %s", out)
-	})
-	probe := filepath.Join(rig.repo.Root, ".dispat-device-probe")
-	require.NoError(t, os.WriteFile(probe, []byte("probe"), 0o600))
-	err = os.Rename(probe, filepath.Join(worktree, ".dispat-device-probe"))
-	if err == nil {
-		t.Fatal("the fixture did not separate the Git index and linked worktree filesystems")
-	}
-	require.True(t, errors.Is(err, syscall.EXDEV), "the fixture must cross a filesystem: %v", err)
-	require.NoError(t, os.Remove(probe))
+	worktree := addWorktreeOnAnotherFilesystem(t, rig.repo)
 	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
 
 	res := rig.repo.CommandRootEnv(worktree, rig.env(), "release", "--return-endpoint", rig.returnURL)
@@ -67,9 +49,71 @@ func TestExecutionLinkedWorktreeInstallsOutputsAcrossFilesystemBoundary(t *testi
 	assert.NotContains(t, status, ".dispat-old-", "rollback names never enter Git status")
 	files := rig.repo.Git("-C", worktree, "ls-tree", "-r", "--name-only", "core@0.1.0")
 	assert.NotContains(t, files, "dispat-outputs-", "staging never reaches a release record")
-	entries, err := os.ReadDir(parent)
+	requireOnlyLinkedWorktree(t, worktree)
+	stopAll(t, []*executionWorker{worker})
+}
+
+// TestExecutionRunOutputsMergeAcrossFilesystemBoundary: the sets of a sweep
+// are staged together in the checkout's private Git directory. When no file
+// can be renamed from there into a linked worktree, each set is staged again
+// beside the worktree, and every package's file still arrives.
+func TestExecutionRunOutputsMergeAcrossFilesystemBoundary(t *testing.T) {
+	rig := newExecutionSweepRig(t, executionCoverageScript, executionSweepOutputs)
+	worktree := addWorktreeOnAnotherFilesystem(t, rig.repo)
+	workers := rig.startWorkers([]string{executionNode, executionSecondNode}, 2)
+
+	res := rig.repo.CommandRootEnv(worktree, rig.env(), "run", "tests", "--since", "all",
+		"--return-endpoint", rig.returnURL, "--log-format", "json", "--log-level", "debug")
+
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	for _, name := range executionSweepPackages {
+		content, err := os.ReadFile(filepath.Join(worktree, "coverage", name+".out"))
+		require.NoError(t, err)
+		assert.Contains(t, string(content), name+" from ")
+	}
+	_, isStagedBeside := executionLine(res, "output staging moved beside the checkout: the private Git directory cannot rename into it")
+	assert.True(t, isStagedBeside, "stdout:\n%s", res.Stdout)
+	requireOnlyLinkedWorktree(t, worktree)
+	left, err := filepath.Glob(filepath.Join(rig.repo.Root, ".git", "worktrees", "*", "dispat-outputs-*"))
+	require.NoError(t, err)
+	assert.Empty(t, left, "no staging folder stays in the private Git directory")
+	assert.Empty(t, asideLeftoverNames(t, filepath.Join(worktree, "coverage")))
+	stopAll(t, workers)
+}
+
+// addWorktreeOnAnotherFilesystem links a worktree of the repository on
+// /dev/shm, proves that no rename crosses into it, and removes it at the end.
+func addWorktreeOnAnotherFilesystem(t *testing.T, repo *harness.Repo) string {
+	t.Helper()
+	parent, err := os.MkdirTemp("/dev/shm", "dispat-it-worktree-")
+	if err != nil {
+		t.Skipf("a second writable Linux filesystem is unavailable: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(parent) })
+	worktree := filepath.Join(parent, "linked")
+	out, err := exec.Command("git", "-C", repo.Root, "worktree", "add", "--detach", worktree, "HEAD").CombinedOutput()
+	require.NoError(t, err, "creating a linked worktree on another filesystem: %s", out)
+	t.Cleanup(func() {
+		out, err := exec.Command("git", "-C", repo.Root, "worktree", "remove", "--force", worktree).CombinedOutput()
+		assert.NoError(t, err, "removing linked worktree: %s", out)
+	})
+	probe := filepath.Join(repo.Root, ".dispat-device-probe")
+	require.NoError(t, os.WriteFile(probe, []byte("probe"), 0o600))
+	err = os.Rename(probe, filepath.Join(worktree, ".dispat-device-probe"))
+	if err == nil {
+		t.Fatal("the fixture did not separate the Git index and linked worktree filesystems")
+	}
+	require.True(t, errors.Is(err, syscall.EXDEV), "the fixture must cross a filesystem: %v", err)
+	require.NoError(t, os.Remove(probe))
+	return worktree
+}
+
+// requireOnlyLinkedWorktree fails when a staging folder was left beside the
+// worktree addWorktreeOnAnotherFilesystem made.
+func requireOnlyLinkedWorktree(t *testing.T, worktree string) {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Dir(worktree))
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "only the linked checkout remains after installation")
-	assert.Equal(t, "linked", entries[0].Name())
-	stopAll(t, []*executionWorker{worker})
+	assert.Equal(t, filepath.Base(worktree), entries[0].Name())
 }

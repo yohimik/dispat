@@ -39,7 +39,7 @@ type outputFixture struct {
 
 // newOutputFixture seeds a repository with one package folder, an ignore file
 // that ignores exactly what a build writes, and nothing else.
-func newOutputFixture(t *testing.T, pkgPath string) *outputFixture {
+func newOutputFixture(t testing.TB, pkgPath string) *outputFixture {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -59,7 +59,7 @@ func newOutputFixture(t *testing.T, pkgPath string) *outputFixture {
 	return fixture
 }
 
-func (f *outputFixture) run(t *testing.T, args ...string) string {
+func (f *outputFixture) run(t testing.TB, args ...string) string {
 	t.Helper()
 	out, err := exec.Command("git", append([]string{"-C", f.dir}, args...)...).CombinedOutput()
 	require.NoError(t, err, "git %v: %s", args, out)
@@ -67,7 +67,7 @@ func (f *outputFixture) run(t *testing.T, args ...string) string {
 }
 
 // write puts one file inside the package folder, creating its folders.
-func (f *outputFixture) write(t *testing.T, name, body string, mode os.FileMode) {
+func (f *outputFixture) write(t testing.TB, name, body string, mode os.FileMode) {
 	t.Helper()
 	path := filepath.Join(f.pkgDir, filepath.FromSlash(name))
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
