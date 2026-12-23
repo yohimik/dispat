@@ -394,8 +394,9 @@ moves the branches into `packed-refs`, and the watch resumes at the worker's nex
 rhythm alone. While it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold
 its event request for up to 900 milliseconds and answer as soon as the next signed event is durable, so a task that
 becomes ready is claimed without waiting for a poll. The orchestrator holds at most two such requests per worker and 64
-in all for a run. It answers a request beyond that at once, like an ordinary read, and logs `a held event request was
-answered at once: the listener holds as many as it may` at debug. A worker whose request comes back with nothing new in
+in all for a run. It answers a request beyond that at once, like an ordinary read, and logs
+`a held event request was answered at once: the listener holds as many as it may` at debug. A worker whose request
+comes back with nothing new in
 less than half the wait polls every 250 milliseconds and asks again on its next poll. An orchestrator from an earlier
 dispat answers that request with `404`; the worker then polls every 250 milliseconds while the run can still offer it
 work. A worker whose slot waits for its own task's signed outcome holds the same request, so the slot is free for the
@@ -1131,8 +1132,9 @@ A machine that lost power, or a git process killed during a write, can leave a f
 mailbox. Every later write to that branch then fails with git's error `Unable to create '<path>.lock': File exists.` For
 a mailbox named by its path, dispat logs
 `a ref transaction session was stopped before it ended; a ref lock it held may be left behind` at debug, with the
-repository in `dir`, when it had to stop its own git process. Check that no dispat or git process still uses the
-mailbox, then delete the `.lock` file.
+repository in `dir`, when it had to stop its own git process. A delete or a `git pack-refs` stopped the same way can
+leave `packed-refs.lock`, which makes later deletes and packing fail the same way. Check that no dispat or git process
+still uses the mailbox, then delete the `.lock` file.
 
 ## Security: what distributed execution exposes and how to contain it
 

@@ -100,13 +100,13 @@ the worker cannot remove is reported with `W244`. Git's records of removed check
 in each process and again after a removal that failed. During a hand-off a slot holds two checkouts for a moment, the
 finished task's and the next one's, so size the folder for two checkouts per slot.
 
-Where git could run a program of the node while it makes the checkout, the worker makes it after the claim is
-confirmed instead. It logs `task checkout is materialized once the claim is confirmed` at info, with the reason in
-`why`, and at debug while the reason stays the same. The reasons are an executable hook in the cache's hooks folder
-or in `core.hooksPath`, a `hook.*` setting, a `filter.<name>.smudge` or `filter.<name>.process` setting such as the
-ones `git lfs install` writes, `core.fsmonitor`, a relative `core.hooksPath`, and an `includeIf.<condition>.path`
-setting whose condition is not `hasconfig:`, such as one on `gitdir` or `onbranch`. The task runs the same either way;
-only its start waits for the checkout.
+Where git could run a program of the node while it makes the checkout, the worker makes it after the claim is confirmed
+instead. It logs `task checkout is materialized once the claim is confirmed` at info, with the reason in `why`, and at
+debug while the reason stays the same. The reasons are an executable hook in the cache's hooks folder or in
+`core.hooksPath`, a `hook.*` setting, a `filter.<name>.smudge` or `filter.<name>.process` setting such as the ones
+`git lfs install` writes, `core.fsmonitor` set to anything but a false value, a relative `core.hooksPath`, and an
+`includeIf.<condition>.path` setting whose condition is not `hasconfig:`, such as one on `gitdir` or `onbranch`. The
+task runs the same either way; only its start waits for the checkout.
 
 **Cache cleanup.** On startup, the worker removes coordination branches left in the cache by an earlier process.
 Git's automatic maintenance is disabled there. After one idle minute with no claimed or running tasks, the worker
