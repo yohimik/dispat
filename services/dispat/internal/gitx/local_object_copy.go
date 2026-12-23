@@ -78,7 +78,6 @@ const (
 	localObjectCopyRememberedReasonText = "the same objects exceeded the copy's ceilings before"
 	localObjectCopyTypeReasonFormat     = "the object %s is a %s, which is left to the transport"
 	localObjectCopyEntryReasonFormat    = "the tree %s holds an entry of mode %s, which is left to the transport"
-	localObjectCopyNameReasonFormat     = "the tree %s holds the entry %q, which git checks by rules of its own"
 	localObjectCopyParseReasonFormat    = "the %s %s is not one the copy reads: %v"
 	localObjectCopyHashErrorFormat      = "%w: the object %s read from %s does not hash to its name"
 	localObjectCopyReadErrorFormat      = "gitx: reading the objects to copy from %s: %w"
@@ -149,7 +148,7 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 	if err != nil || len(collected) == 0 {
 		return err
 	}
-	request := transportObjectWrite{kind: localObjectCopyMessageKind, format: format}
+	request := transportObjectWrite{kind: localObjectCopyMessageKind, format: format, isCopy: true}
 	for _, layer := range orderCopiedLayers(collected) {
 		for _, object := range layer {
 			request.objects = append(request.objects, object.object)
@@ -386,17 +385,14 @@ func (w *closureWalk) collect(oid, objectType string) (*copiedObject, error) {
 }
 
 // checkCopiedEntries declines a tree whose entries the copy does not write: a
-// gitlink, a link, and a name git checks by rules of its own. It is asked
-// before anything is written, so such a tree costs no write.
+// gitlink and a link. It is asked before anything is written, so such a tree
+// costs no write. Entry names are not judged: the transport writes them
+// without unpack-objects --strict, and a .gitignore is in most trees.
 func checkCopiedEntries(object *copiedObject) error {
 	for _, entry := range object.entries {
 		if _, isPlain := findPlainEntryType(entry.Mode); !isPlain {
 			return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
 				fmt.Sprintf(localObjectCopyEntryReasonFormat, object.object.oid, entry.Mode))
-		}
-		if !isPlainEntryName(entry.Name) {
-			return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
-				fmt.Sprintf(localObjectCopyNameReasonFormat, object.object.oid, entry.Name))
 		}
 	}
 	return nil

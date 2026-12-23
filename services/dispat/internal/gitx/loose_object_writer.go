@@ -146,7 +146,8 @@ func (w *looseObjectWriter) writeObjects(ctx context.Context, request transportO
 }
 
 // checkObjects declines what `unpack-objects --strict` judges by rules that
-// are not repeated here.
+// are not repeated here. A copy is not written with --strict by the
+// transport either, so its entry names are not judged.
 func (w *looseObjectWriter) checkObjects(request transportObjectWrite) error {
 	if request.format != w.store.format {
 		return fmt.Errorf(looseObjectFormatErrorFormat, errObjectWriteLeftToGit, request.format, w.store.format)
@@ -158,7 +159,7 @@ func (w *looseObjectWriter) checkObjects(request transportObjectWrite) error {
 		}
 	}
 	for _, entry := range request.entries {
-		if !isPlainEntryName(entry.Name) {
+		if !request.isCopy && !isPlainEntryName(entry.Name) {
 			return fmt.Errorf(looseObjectEntryErrorFormat, errObjectWriteLeftToGit, entry.Name, entry.Mode)
 		}
 	}

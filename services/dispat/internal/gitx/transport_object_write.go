@@ -44,6 +44,10 @@ type transportObjectWrite struct {
 	// trees are the trees its commits name; a message's own commit names a
 	// tree of the message.
 	trees []string
+	// isCopy is a request of objects another store already holds, which the
+	// transport would write without unpack-objects --strict, so the names of
+	// their tree entries are not judged.
+	isCopy bool
 }
 
 // transportObjectWritable stores the objects of one message, or refuses all

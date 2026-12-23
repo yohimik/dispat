@@ -295,9 +295,6 @@ func TestLocalObjectCopyDeclinesWhatItDoesNotCarry(t *testing.T) {
 		"link": func(t *testing.T, root string) string {
 			return commitTree(t, root, "", fmt.Sprintf("120000 blob %s\tlink", writeLooseBlob(t, root, "target")))
 		},
-		"dot name": func(t *testing.T, root string) string {
-			return commitTree(t, root, "", fmt.Sprintf("100644 blob %s\t.hidden", writeLooseBlob(t, root, "hidden")))
-		},
 	}
 	for name, make := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -309,6 +306,17 @@ func TestLocalObjectCopyDeclinesWhatItDoesNotCarry(t *testing.T) {
 			assert.Equal(t, before, f.countObjects(t), "nothing was written")
 		})
 	}
+}
+
+// TestLocalObjectCopyCarriesNamesGitJudgesOnlyWhenStrict: entry names the
+// transport writes without --strict (a dot file, a .gitignore, a non-ASCII
+// name) are copied, so most real trees are not left to the transport.
+func TestLocalObjectCopyCarriesNamesGitJudgesOnlyWhenStrict(t *testing.T) {
+	f := newCopyFixture(t)
+	tip := commitTree(t, f.root, "", fmt.Sprintf("100644 blob %s\t.gitignore\n100644 blob %s\tcaf\u00e9.txt",
+		writeLooseBlob(t, f.root, "ignored\n"), writeLooseBlob(t, f.root, "named\n")))
+	require.NoError(t, f.copier().copyClosures(t.Context(), []string{tip}))
+	runGit(t, f.bare, "cat-file", "-e", tip+"^{tree}")
 }
 
 // TestLocalObjectCopyCeilingIsTheUnpackLimit: a copy of as many objects as

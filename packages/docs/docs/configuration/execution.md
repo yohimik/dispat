@@ -240,8 +240,8 @@ shallow history.
 - For a fetch: either side is shallow, or the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`.
 - The objects to copy are more than 1024, more than 8 MiB, or as many as the receiving side's unpack limit
   (`receive.unpackLimit` for a write, `fetch.unpackLimit` for a fetch, else `transfer.unpackLimit`), which git would
-  keep as a pack. They hold a submodule entry, a symbolic link, a tag, a file mode other than `100644` or `100755`, or
-  a name git checks by rules of its own. Or the two sides hash objects differently.
+  keep as a pack. They hold a submodule entry, a symbolic link, a tag, or a file mode other than `100644` or `100755`.
+  Or the two sides hash objects differently.
 - The receiving store decides how git writes objects: it sets `core.sharedRepository`, `core.compression`,
   `core.looseCompression`, `core.fsync`, `core.fsyncMethod`, `core.fsyncObjectFiles` or `core.createObject`, uses an
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
