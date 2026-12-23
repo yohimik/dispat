@@ -40,6 +40,8 @@ const (
 	choreographyProbeAssignmentMismatchError       = "execution: preflight assignment differs from signed run"
 	choreographyProbeNotOfferedError               = "execution: preflight ref is not the offered assignment"
 	choreographyProbeReplyLockedMessage            = "a probe reply holds its node's probe branch; other nodes' replies go on"
+	choreographyProbeClaimStep                     = 0
+	choreographyProbeResultStep                    = 1
 )
 
 // probeProtocol binds the preflight capability to the run's selected
@@ -147,7 +149,8 @@ func (c *Coordinator) AcceptProbeReply(ctx context.Context, reply ChoreographyPr
 		return c.probeReceipt(reply, tip.OID), nil
 	}
 	var claimed string
-	if tip.Kind == MessageClaim {
+	switch {
+	case tip.Kind == MessageClaim:
 		if tip.PreviousOID != reply.AssignmentOID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyProbeClaimMismatchError)
 		}
@@ -162,7 +165,7 @@ func (c *Coordinator) AcceptProbeReply(ctx context.Context, reply ChoreographyPr
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyProbeClaimDocumentMismatchError)
 		}
 		claimed = tip.OID
-	} else if tip.Kind == MessageAssignment && tip.OID == reply.AssignmentOID {
+	case tip.Kind == MessageAssignment && tip.OID == reply.AssignmentOID:
 		doc, err := m.Read(ctx, tip, c.Limits.MaxManifestBytes)
 		if err != nil {
 			return ChoreographyReceipt{}, err
@@ -175,23 +178,34 @@ func (c *Coordinator) AcceptProbeReply(ctx context.Context, reply ChoreographyPr
 			assignment.GraphDigest != c.GraphDigest {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyProbeAssignmentMismatchError)
 		}
+		// The claim and the result go in one push: §28.4 asks the first
+		// node to persist both on the owned probe ref, and no reader needs
+		// the ref to hold the claim alone.
 		claim := Claim{Header: c.probeHeader(reply), Assignment: reply.AssignmentOID}
-		data, err := json.Marshal(claim)
+		claimData, err := json.Marshal(claim)
 		if err != nil {
 			return ChoreographyReceipt{}, err
 		}
-		claimed, err = m.Advance(ctx, reply.Branch, reply.AssignmentOID, MessageClaim, data, nil)
+		resultData, err := json.Marshal(c.probeResult(reply))
 		if err != nil {
 			return ChoreographyReceipt{}, err
 		}
+		oids, err := m.AdvanceChain(ctx, reply.Branch, reply.AssignmentOID, []MessageStep{
+			{Kind: MessageClaim, Document: claimData}, {Kind: MessageResult, Document: resultData}})
+		if err != nil {
+			return ChoreographyReceipt{}, err
+		}
+		claimed, resultOID := oids[choreographyProbeClaimStep], oids[choreographyProbeResultStep]
 		c.recordOwnedRef(ctx, ownedRefStep{node: reply.Node, branch: reply.Branch, oid: claimed, parent: reply.AssignmentOID})
-	} else {
+		c.recordOwnedRef(ctx, ownedRefStep{node: reply.Node, branch: reply.Branch, oid: resultOID, parent: claimed})
+		c.notifyProbeReply(reply.Node, reply.Branch)
+		return c.probeReceipt(reply, resultOID), nil
+	default:
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyProbeNotOfferedError)
 	}
-	result := Result{Header: c.probeHeader(reply), Assignment: reply.AssignmentOID,
-		Status: StatusSucceeded, Platform: Platform{OS: reply.Report.OS, Arch: reply.Report.Arch, Dispat: reply.Report.Dispat},
-		Report: &reply.Report}
-	data, err := json.Marshal(result)
+	// A probe ref whose claim landed alone, as the two pushes of an earlier
+	// release left it, still gets its result.
+	data, err := json.Marshal(c.probeResult(reply))
 	if err != nil {
 		return ChoreographyReceipt{}, err
 	}
@@ -213,6 +227,13 @@ func (c *Coordinator) lockProbeReplies(node string) func() {
 	mutex.Lock()
 	c.Log.Trace().Str(ChoreographyWorkerLogField, node).Msg(choreographyProbeReplyLockedMessage)
 	return mutex.Unlock
+}
+
+// probeResult is the result the first node persists for an accepted reply.
+func (c *Coordinator) probeResult(reply ChoreographyProbeReply) Result {
+	return Result{Header: c.probeHeader(reply), Assignment: reply.AssignmentOID,
+		Status: StatusSucceeded, Platform: Platform{OS: reply.Report.OS, Arch: reply.Report.Arch, Dispat: reply.Report.Dispat},
+		Report: &reply.Report}
 }
 
 func (c *Coordinator) probeHeader(reply ChoreographyProbeReply) Header {

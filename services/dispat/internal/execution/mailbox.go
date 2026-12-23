@@ -136,6 +136,8 @@ const (
 	choreographyMailboxSourceParentOrderError     = "execution: probe source parents are out of order"
 	choreographyMailboxBootstrapParentOrderError  = "execution: probe bootstrap parent is out of order"
 	choreographyMailboxUnsignedProbeCarrierError  = "execution: probe carrier is unsigned"
+	mailboxNoStepsCount                           = 0
+	mailboxNoStepsError                           = "execution: a chain of messages needs at least one"
 )
 
 // NewGitMailbox opens a mailbox on one endpoint, with git as both the
@@ -560,10 +562,51 @@ func (m *GitMailbox) Advance(ctx context.Context, branch, expectedOld string, ki
 	if err != nil {
 		return "", err
 	}
+	if err := m.pushAdvance(ctx, branch, expectedOld, oid, kind); err != nil {
+		return "", err
+	}
+	return oid, nil
+}
+
+// MessageStep is one message of a chain AdvanceChain writes.
+type MessageStep struct {
+	Kind     MessageKind
+	Document []byte
+}
+
+// AdvanceChain writes several messages of a branch this party may write,
+// each on top of the one before, and moves the branch to the last of them
+// in one push under a lease over expectedOld. It answers each message's
+// commit. The branch never holds the earlier messages alone; a reader sees
+// the chain whole or not at all, and a push that did not report success is
+// settled as Advance settles one.
+func (m *GitMailbox) AdvanceChain(ctx context.Context, branch, expectedOld string, steps []MessageStep) ([]string, error) {
+	if len(steps) == mailboxNoStepsCount {
+		return nil, fmt.Errorf(mailboxNoStepsError)
+	}
+	oids := make([]string, 0, len(steps))
+	parent := expectedOld
+	for _, step := range steps {
+		oid, err := m.commitMessage(ctx, step.Kind, step.Document, []string{parent}, nil)
+		if err != nil {
+			return nil, err
+		}
+		oids = append(oids, oid)
+		parent = oid
+	}
+	if err := m.pushAdvance(ctx, branch, expectedOld, parent, steps[len(steps)-1].Kind); err != nil {
+		return nil, err
+	}
+	return oids, nil
+}
+
+// pushAdvance moves branch from expectedOld to the message oid this party
+// wrote.
+func (m *GitMailbox) pushAdvance(ctx context.Context, branch, expectedOld, oid string, kind MessageKind) error {
 	if err := m.remote.PushAdvance(ctx, m.endpoint, oid, branch, expectedOld); err != nil {
 		resolution := m.resolveOwnPush(ctx, branch, oid, err)
 		if resolution != pushLanded {
-			return "", &messagePushError{
+			return &messagePushError{
 				cause:      fmt.Errorf("execution: advancing %s to %s: %w", branch, kind, err),
 				resolution: resolution, oid: oid,
 			}
@@ -576,7 +619,7 @@ func (m *GitMailbox) Advance(ctx context.Context, branch, expectedOld string, ki
 	m.rememberObserved(branch, oid)
 	m.log.Debug().Str("branch", branch).Str("commit", oid).Str("message", string(kind)).
 		Msg("coordination branch advanced")
-	return oid, nil
+	return nil
 }
 
 // pushResolution is what a push this party made turned out to be once the

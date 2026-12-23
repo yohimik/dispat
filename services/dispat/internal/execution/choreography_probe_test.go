@@ -4,9 +4,11 @@
 package execution
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -82,4 +84,43 @@ func TestProbeReplyReturnsOverTLSAndOnlyFirstPushesBothSteps(t *testing.T) {
 		t.Fatal("a rejected reply woke the accepted probe's waiter")
 	default:
 	}
+}
+
+// countedPushTransport counts the advance pushes of one mailbox.
+type countedPushTransport struct {
+	transportx
+	mu      sync.Mutex
+	advance []string
+}
+
+func (c *countedPushTransport) PushAdvance(ctx context.Context, remote, oid, branch, expectedOld string) error {
+	c.mu.Lock()
+	c.advance = append(c.advance, oid)
+	c.mu.Unlock()
+	return c.transportx.PushAdvance(ctx, remote, oid, branch, expectedOld)
+}
+
+// TestProbeClaimAndResultLandInOnePush: the first node persists an accepted
+// probe's claim and result with one leased push, so the probe ref goes from
+// the assignment straight to the result, whose parent is the claim.
+func TestProbeClaimAndResultLandInOnePush(t *testing.T) {
+	fixture := newProbeLockFixture(t, "node-a")
+	mailbox := fixture.mailboxes["node-a"].mailbox
+	counted := &countedPushTransport{transportx: mailbox.remote}
+	mailbox.remote = counted
+	reply := fixture.replies["node-a"]
+
+	receipt, err := fixture.coordinator.AcceptProbeReply(t.Context(), reply)
+
+	require.NoError(t, err)
+	require.Equal(t, []string{receipt.OID}, counted.advance, "one push moves the ref to the result")
+	head, err := mailbox.Reread(t.Context(), reply.Branch)
+	require.NoError(t, err)
+	tip, err := mailbox.Inspect(t.Context(), head)
+	require.NoError(t, err)
+	require.Equal(t, MessageResult, tip.Kind)
+	require.Equal(t, MessageClaim, tip.Previous)
+	lease := fixture.coordinator.owned["node-a"][0]
+	require.Equal(t, receipt.OID, lease.ExpectedOld, "the cleanup lease follows the result")
+	require.NoError(t, fixture.coordinator.Close(t.Context()))
 }
