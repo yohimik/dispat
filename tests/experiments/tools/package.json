@@ -2,12 +2,13 @@
   "name": "dispat-experiments-tools",
   "version": "0.0.0",
   "private": true,
-  "description": "The release tools the experiments compare, and the registry they run against, at the versions the recorded results are about.",
+  "description": "The tools the experiments compare, and the registry they run against, at the versions the recorded results are about.",
   "dependencies": {
     "@changesets/cli": "3.2.0",
     "@nx/js": "24.1.1",
     "lerna": "10.1.3",
     "nx": "24.1.1",
+    "turbo": "2.11.17",
     "verdaccio": "6.2.0"
   }
 }

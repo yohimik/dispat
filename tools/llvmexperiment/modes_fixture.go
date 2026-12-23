@@ -42,6 +42,11 @@ const (
 	modesPlacementKey             = "runOnly"
 	modesBudgetKey                = "concurrency"
 	modesPackagesKey              = "packages"
+	turboConfigurationFileName    = "turbo.json"
+	// Turborepo refuses a workspace whose manifest names no package manager.
+	// It reads the name to choose how it runs scripts and does not compare the
+	// version with the npm it finds; this is the npm of the experiments image.
+	turboPackageManager = "npm@10.9.9"
 )
 
 type modesFixture struct {
@@ -157,6 +162,9 @@ type modesPackageManifest struct {
 	// BuildHoldMilliseconds is this package's own build duration, read by
 	// the held task, where the cell gives packages different durations.
 	BuildHoldMilliseconds *int `json:"experimentBuildHoldMilliseconds,omitempty"`
+	// PackageManager is written for Turborepo alone, so the other tools'
+	// fixtures stay byte for byte what they were.
+	PackageManager string `json:"packageManager,omitempty"`
 }
 
 type modesProjectSettings struct {
@@ -169,15 +177,38 @@ type modesTargetSettings struct {
 	Outputs   []string `json:"outputs,omitempty"`
 }
 
-// modesTarget is the build target Nx and Lerna read. In waves the harness
-// orders the levels itself, so the target names no dependency the tool would
-// otherwise build again on the executor that runs the consumer.
-func modesTarget(cell modesCell, mode string) modesTargetSettings {
-	target := modesTargetSettings{Outputs: []string{"{workspaceRoot}/" + artifactsDirectory + "/{projectName}"}}
-	if isDependentShape(cell) && mode != wavesMode {
-		target.DependsOn = []string{"^" + buildScriptName}
+// turboConfiguration is the turbo.json of a Turborepo fixture: the one build
+// task, never cached, with the same dependencies as the Nx target.
+type turboConfiguration struct {
+	Tasks map[string]turboTaskSettings `json:"tasks"`
+}
+
+type turboTaskSettings struct {
+	Cache     bool     `json:"cache"`
+	DependsOn []string `json:"dependsOn,omitempty"`
+}
+
+// buildDependencies is what a comparison tool's build target waits for: the
+// providers' builds in a dependent shape. In waves the harness orders the
+// levels itself, so the target names no dependency the tool would otherwise
+// build again on the executor that runs the consumer.
+func buildDependencies(cell modesCell, mode string) []string {
+	if !isDependentShape(cell) || mode == wavesMode {
+		return nil
 	}
-	return target
+	return []string{"^" + buildScriptName}
+}
+
+// modesTarget is the build target Nx and Lerna read.
+func modesTarget(cell modesCell, mode string) modesTargetSettings {
+	return modesTargetSettings{Outputs: []string{"{workspaceRoot}/" + artifactsDirectory + "/{projectName}"},
+		DependsOn: buildDependencies(cell, mode)}
+}
+
+// isNxConfigured reports whether a tool reads the Nx project settings: Nx,
+// and Lerna, which runs its tasks through Nx.
+func isNxConfigured(tool string) bool {
+	return tool == nxTool || tool == lernaTool
 }
 
 func writeModesPackages(fixture modesFixture, request modesFixtureRequest) error {
@@ -200,6 +231,8 @@ func writeModesPackages(fixture modesFixture, request modesFixtureRequest) error
 		}
 		if tool != dispatTool {
 			manifest.Scripts = map[string]string{buildScriptName: fmt.Sprintf(modesHoldCommandFormat, holdBuildKind)}
+		}
+		if isNxConfigured(tool) {
 			manifest.NX = &modesProjectSettings{Targets: map[string]modesTargetSettings{buildScriptName: modesTarget(cell, request.Mode)}}
 		}
 		if err := writeJSON(filepath.Join(directory, holdManifestFileName), manifest); err != nil {
@@ -218,7 +251,7 @@ func writeModesConfiguration(fixture modesFixture, request modesFixtureRequest) 
 		return err
 	}
 	if request.Tool != dispatTool {
-		return writeComparisonConfiguration(fixture, cell, request.Mode)
+		return writeComparisonConfiguration(fixture, request)
 	}
 	configuration := modesSweepConfiguration(fixture, cell)
 	if cell.IsRelease {
@@ -301,7 +334,11 @@ func modesReleaseConfiguration(fixture modesFixture, cell modesCell) map[string]
 		"packages": packages, "execution": modesExecutionSettings(fixture)}
 }
 
-func writeComparisonConfiguration(fixture modesFixture, cell modesCell, mode string) error {
+func writeComparisonConfiguration(fixture modesFixture, request modesFixtureRequest) error {
+	cell, mode := request.Cell, request.Mode
+	if request.Tool == turboTool {
+		return writeTurboConfiguration(fixture, cell, mode)
+	}
 	if err := writeJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), modesPackageManifest{
 		Name: modesFixtureName, Version: modesPackageVersion, Private: true, Workspaces: []string{modesSpacePath + "/*"},
 	}); err != nil {
@@ -312,6 +349,22 @@ func writeComparisonConfiguration(fixture modesFixture, cell modesCell, mode str
 		return err
 	}
 	return writeJSON(filepath.Join(fixture.Coordinator, "lerna.json"), map[string]any{"version": "independent", "useNx": true})
+}
+
+// writeTurboConfiguration writes what Turborepo needs and nothing of the
+// other tools: the workspace manifest naming its package manager, and a
+// turbo.json whose build task is never cached. No lockfile is written:
+// Turborepo warns that it has none and uses it only to hash dependencies,
+// which an uncached task never needs.
+func writeTurboConfiguration(fixture modesFixture, cell modesCell, mode string) error {
+	if err := writeJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), modesPackageManifest{
+		Name: modesFixtureName, Version: modesPackageVersion, Private: true, Workspaces: []string{modesSpacePath + "/*"},
+		PackageManager: turboPackageManager,
+	}); err != nil {
+		return err
+	}
+	return writeJSON(filepath.Join(fixture.Coordinator, turboConfigurationFileName), turboConfiguration{
+		Tasks: map[string]turboTaskSettings{buildScriptName: {DependsOn: buildDependencies(cell, mode)}}})
 }
 
 func writeModesNodeConfigurations(fixture modesFixture) error {

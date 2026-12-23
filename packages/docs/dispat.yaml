@@ -221,7 +221,7 @@ scripts:
     exit "$rc"
 
   # The mode experiments: held-task fixtures under each of dispat's three
-  # distribution modes, beside Nx and Lerna where they have an equivalent,
+  # distribution modes, beside Nx, Lerna and Turborepo where they have an equivalent,
   # against the same published image as the other experiments. The cells
   # land beside the other records and go out as an output of their own. A
   # failed dispat mode cell fails the docs package once every cell is

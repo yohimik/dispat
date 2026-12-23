@@ -50,7 +50,8 @@ A cell records what a tool left behind in the three places a release writes: the
 registry. After every step of the protocol, those three are read and joined into one state per package.
 
 For dispat, some observations are release requirements: a missed expectation fails the release running the experiment.
-For lerna, nx, and changesets, the harness records the same observations without treating them as requirements. A
+For lerna, nx, and changesets, the harness records the same observations without treating them as requirements.
+Turborepo has no release command, so it takes part only in the [distribution mode cells](#distribution-modes). A
 score such as 3/5 shows how that tool behaved under this particular fault. The expectations come from dispat's contract
 and may not be promises the other tool makes.
 
@@ -385,22 +386,28 @@ than in the other cells.
 
 Every tool also runs each cell locally: the same fixture on one machine, with the tool's own scheduler and the two
 executors' slots together. dispat runs without its `execution` object at a root budget of 2, Nx runs
-`run-many --parallel=2` and Lerna `run --concurrency=2`. The local row is the baseline a distributed run has to beat,
-and the one row in which the three tools schedule the same held tasks themselves. Campaigns recorded before this
-release have no local row.
+`run-many --parallel=2`, Lerna `run --concurrency=2` and Turborepo `run build --concurrency=2`. The local row is the
+baseline a distributed run has to beat, and the one row in which the tools schedule the same held tasks themselves.
+Campaigns recorded before this release have no local row.
+
+Turborepo runs in these cells as Nx and Lerna do: it has no distributed executor, so it runs the harness's static
+splits, one `turbo run build` per executor checkout, with no cache and the same dependencies as the Nx target. Its
+fixture adds only what Turborepo needs, a `turbo.json` and a `packageManager` field in the workspace manifest, so the
+Nx and Lerna fixtures are unchanged. Campaigns recorded before Turborepo joined have no Turborepo rows, and the figures
+quoted above predate it.
 
 <ExperimentsModesTable />
 
 | Cell | Fixture | Tools and modes |
 |---|---|---|
-| `wide` | 16 independent packages, each build held 250 ms; two executors with one slot each; root budget 16 | dispat in all three modes and `local`; Nx and Lerna `manual-split`, eight packages per executor, and `local`; Changesets `unsupported` |
-| `chain` | 12 packages in a chain, each build held 100 ms; root budget 12 | dispat in all three modes and `local`; Nx and Lerna `serial`, the whole chain on one executor in dependency order, and `local`; Changesets `unsupported` |
-| `release` | a 6-package chain release; each build waits for its provider's publication (`isBuildWaitingPublish`); every package has a first-only sign step; builds and publications held 100 ms; the publication writes a file | dispat in all three modes and `local`; Nx, Lerna and Changesets `unsupported`: none has a distributed release executor that gates a consumer's build on its provider's publication |
+| `wide` | 16 independent packages, each build held 250 ms; two executors with one slot each; root budget 16 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split`, eight packages per executor, and `local`; Changesets `unsupported` |
+| `chain` | 12 packages in a chain, each build held 100 ms; root budget 12 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `serial`, the whole chain on one executor in dependency order, and `local`; Changesets `unsupported` |
+| `release` | a 6-package chain release; each build waits for its provider's publication (`isBuildWaitingPublish`); every package has a first-only sign step; builds and publications held 100 ms; the publication writes a file | dispat in all three modes and `local`; Nx, Lerna, Turborepo and Changesets `unsupported`: none has a distributed release executor that gates a consumer's build on its provider's publication |
 | `narrow` | `wide` with a root budget of 3, below its 16 tasks: the shape in which a distributed `dispat run` used to stall | dispat in all three modes and `local`; a stall is a timed-out trial and fails the cell |
-| `skew` | 16 independent packages: the first 2 builds held 4 s, the other 14 held 100 ms; root budget 16 | dispat in all three modes and `local`; Nx and Lerna `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest first onto the less loaded executor, knowing every duration) and `local`; Changesets `unsupported` |
-| `long` | 8 independent packages, each build held 2 s; root budget 8 | dispat in all three modes and `local`; Nx and Lerna `manual-split`, four packages per executor, and `local`; Changesets `unsupported` |
-| `ladder` | 5 levels of 2 packages, each package depending on both packages of the level before it, builds held 1 s; root budget 10 | dispat in all three modes and `local`; Nx and Lerna `waves` (one level at a time, one package per executor, a stop after each level), `serial` and `local`; Changesets `unsupported` |
-| `chains` | chains of 1, 2, 4 and 8 packages, each build held 750 ms, then 4 independent packages held 250 ms: 19 packages; root budget 19 | dispat in all three modes and `local`; Nx and Lerna `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest total first, knowing every duration), each keeping a chain on one executor, `waves` (one depth at a time) and `local`; Changesets `unsupported` |
+| `skew` | 16 independent packages: the first 2 builds held 4 s, the other 14 held 100 ms; root budget 16 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest first onto the less loaded executor, knowing every duration) and `local`; Changesets `unsupported` |
+| `long` | 8 independent packages, each build held 2 s; root budget 8 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split`, four packages per executor, and `local`; Changesets `unsupported` |
+| `ladder` | 5 levels of 2 packages, each package depending on both packages of the level before it, builds held 1 s; root budget 10 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `waves` (one level at a time, one package per executor, a stop after each level), `serial` and `local`; Changesets `unsupported` |
+| `chains` | chains of 1, 2, 4 and 8 packages, each build held 750 ms, then 4 independent packages held 250 ms: 19 packages; root budget 19 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest total first, knowing every duration), each keeping a chain on one executor, `waves` (one depth at a time) and `local`; Changesets `unsupported` |
 
 A dispat cell runs its three modes and `local` in one container, three repetitions each, interleaved and in rotated order. Every
 repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
@@ -440,8 +447,8 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
 A dispat cell fails when a repetition does not complete, a task leaves no record, a distributed build runs off a named
 executor, the distributed modes fix different plan digests, hybrid carries effect command bytes, a chain or release runs out of order, or a
 first-only step runs on an executor. After its last cell the campaign reads its records by the rules the test report
-applies, and fails when one is refused. A slower mode is a record, not a failure. Nx and Lerna cells are records of those
-tools, as in the other experiments.
+applies, and fails when one is refused. A slower mode is a record, not a failure. Nx, Lerna and Turborepo cells are records of
+those tools, as in the other experiments.
 
 `manual-split` and `serial` are the harness's own fixed assignment. They have no scheduling, transport or
 verification, and the harness copies their outputs back. They are a lower bound for this graph, not a competing

@@ -44,6 +44,17 @@ const (
 	modesRunFailedErrorFormat    = "mode cell %s did not hold its expectations"
 	modesRunTimeoutErrorFormat   = "the repetition did not finish within its %s limit: %w"
 	nxSkipCacheFlag              = "--skip-nx-cache"
+	turboFilterFlagPrefix        = "--filter="
+	turboConcurrencyFlagPrefix   = "--concurrency="
+	turboCacheDisabledFlag       = "--cache=local:,remote:"
+	turboStreamInterfaceFlag     = "--ui=stream"
+	turboStreamLogOrderFlag      = "--log-order=stream"
+	turboUpdateNotifierFlag      = "--no-update-notifier"
+	// Turborepo hands a task only the variables turbo.json names unless the
+	// environment mode is loose. The held task reads its record file, its hold
+	// and its executor's name from the environment, which Nx and Lerna pass
+	// whole.
+	turboLooseEnvironmentFlag = "--env-mode=loose"
 )
 
 func runModesCampaign(parent context.Context, args []string) error {
@@ -227,7 +238,8 @@ func modesEnvironment(fixture modesFixture, cell modesCell, secret string) []str
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdBuildKind)) + "=" + strconv.Itoa(cell.BuildHoldMilliseconds),
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdPublishKind)) + "=" + strconv.Itoa(cell.PublishHoldMilliseconds),
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdSignKind)) + "=" + strconv.Itoa(cell.SignHoldMilliseconds),
-		"NX_DAEMON=false", "NX_TUI=false", "NX_NO_CLOUD=true", "NX_SKIP_NX_CACHE=true", "NX_CLOUD_DISTRIBUTED_EXECUTION=false", "CI=true"}
+		"NX_DAEMON=false", "NX_TUI=false", "NX_NO_CLOUD=true", "NX_SKIP_NX_CACHE=true", "NX_CLOUD_DISTRIBUTED_EXECUTION=false",
+		"TURBO_TELEMETRY_DISABLED=1", "CI=true"}
 }
 
 type modesExecution struct {
@@ -319,7 +331,7 @@ func traceEnvironment(fixture modesFixture, role string) string {
 	return "GIT_TRACE2_EVENT=" + filepath.Join(fixture.Root, fmt.Sprintf(traceFileFormat, role))
 }
 
-// executeComparisonRepetition runs Nx or Lerna on the executors the harness
+// executeComparisonRepetition runs Nx, Lerna or Turborepo on the executors the harness
 // assigned, wave after wave: one wave for a split of independent tasks or a
 // chain on one executor, one wave per level in waves, each starting only
 // once every executor of the one before it has exited.
@@ -361,7 +373,7 @@ type comparisonAssignment struct {
 	Slots    int
 }
 
-// comparisonWaves is the harness's static plan for Nx and Lerna, one slot per
+// comparisonWaves is the harness's static plan for Nx, Lerna and Turborepo, one slot per
 // executor unless local. A local run hands every package to one checkout and
 // lets the tool's own scheduler use the executors' slots together; serial runs
 // them all on one executor in dependency order; waves runs a ladder level by
@@ -477,15 +489,30 @@ func dependencyLevels(fixture modesFixture, cell modesCell) [][]string {
 }
 
 func comparisonCommand(tool string, assignment comparisonAssignment) command {
-	if tool == nxTool {
+	switch tool {
+	case nxTool:
 		return command{Dir: assignment.Node.Root, Name: nxTool, Args: []string{"run-many", "-t", buildScriptName,
 			"--projects=" + strings.Join(assignment.Packages, ","), "--parallel=" + strconv.Itoa(assignment.Slots), nxSkipCacheFlag, "--output-style=stream"}}
+	case turboTool:
+		return turboCommand(assignment)
 	}
 	args := []string{"run", buildScriptName, "--concurrency=" + strconv.Itoa(assignment.Slots), "--stream"}
 	for _, name := range assignment.Packages {
 		args = append(args, "--scope", name)
 	}
 	return command{Dir: assignment.Node.Root, Name: lernaTool, Args: args}
+}
+
+// turboCommand runs the assignment's builds with Turborepo's own scheduler:
+// no cache, streamed logs in task order of output, and the environment
+// passed whole as Nx and Lerna pass it.
+func turboCommand(assignment comparisonAssignment) command {
+	args := []string{"run", buildScriptName, turboConcurrencyFlagPrefix + strconv.Itoa(assignment.Slots), turboCacheDisabledFlag,
+		turboLooseEnvironmentFlag, turboStreamInterfaceFlag, turboStreamLogOrderFlag, turboUpdateNotifierFlag}
+	for _, name := range assignment.Packages {
+		args = append(args, turboFilterFlagPrefix+name)
+	}
+	return command{Dir: assignment.Node.Root, Name: turboTool, Args: args}
 }
 
 // collectComparisonOutputs is the comparison tools' transport: a file copy

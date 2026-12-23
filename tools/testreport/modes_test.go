@@ -19,6 +19,7 @@ const (
 	modeReleaseCell      = "modes-release-dispat-43c55555bb9a6508a8cd3534640f2bd5"
 	modeTimedOutCell     = "modes-wide-dispat-950fbb689c632458cb0316e6779f03bb"
 	modeUnsupportedCell  = "modes-release-lerna-fb27487b942fd549ab2cb9020aae391f"
+	modeNxSplitCell      = "modes-wide-nx-47f9fbd2517c03ffdc3869235074509b"
 	modeReleaseEffectRow = "| release | dispat | hybrid | 1 / 1 | 6.067s (n=1) | r1 2.703s | 1.100s (n=1) |"
 )
 
@@ -312,5 +313,30 @@ func TestFirstStartIsListedPerRepetition(t *testing.T) {
 	}}
 	if got := firstStartsOf(mode); got != "r1 1.586s, r2 not measured, r3 4.695s" {
 		t.Fatalf("first starts = %q", got)
+	}
+}
+
+// Turborepo runs the harness's static splits as Nx and Lerna do: its record
+// reads and renders like theirs, and a dispat mode in it is refused.
+func TestTurboRecordsReadAsTheHarnesssSplits(t *testing.T) {
+	verdict := readModeVerdict(t, modeNxSplitCell)
+	verdict["tool"] = "turbo"
+	dir := t.TempDir()
+	writeModeCell(t, dir, "modes-wide-turbo-a", verdict)
+	campaign, err := readExperiments(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var markdown strings.Builder
+	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
+		t.Fatal(err)
+	}
+	if want := "| wide | turbo | manual-split (the harness's fixed assignment"; !strings.Contains(markdown.String(), want) {
+		t.Fatalf("the mode table does not carry %q:\n%s", want, markdown.String())
+	}
+	verdict["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["mode"] = "compilation"
+	writeModeCell(t, dir, "modes-wide-turbo-a", verdict)
+	if _, err := readExperiments(dir); err == nil || !strings.Contains(err.Error(), `turbo does not run in mode "compilation"`) {
+		t.Fatalf("a dispat mode in a turbo record was not refused: %v", err)
 	}
 }

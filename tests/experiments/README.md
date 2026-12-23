@@ -30,7 +30,9 @@ run.sh <experiment> <tool> [scenario]
 | `propagation` | `core` publishes, then `cli` fails; the fault is removed without another source change.           | `build` (`cli`'s build script fails), `publish` (the registry refuses `cli`'s upload), `build-distributed`, `deselected`, `held`, `deferred` and `deferred-build`, described below; every scenario runs under every tool |
 | `timing`      | none: the tool's plan command and its documented release, both timed.                              | `six` (the six-package fixture), `wide` (the wide fixture, `--wide`), both with the pending minor to `core`  |
 
-Tools: `lerna` 10.1.3, `nx` 24.1.1, `changesets` 3.2.0, `dispat` at the version the image was built from.
+Tools: `lerna` 10.1.3, `nx` 24.1.1, `changesets` 3.2.0, `dispat` at the version the image was built from. `turbo`
+2.11.17 runs in the [mode cells](#the-mode-cells) alone: Turborepo has no release command, so these four experiments
+do not run it.
 
 The fixture is six packages: `cli`, `ui` and `api` depend on `core`; `theme` and `docs` depend on `ui`. All start at
 1.0.0, tagged `<name>@1.0.0`, published to a registry that starts inside the container, and pushed to a bare origin
@@ -321,10 +323,11 @@ every node, and hybrid runs as compilation does while withholding the command te
 steps from the executors.
 
 ```
-llvmexperiment modes --cell <wide|chain|release|narrow> --tool <dispat|nx|lerna|changesets> [--repetitions 3]
+llvmexperiment modes --cell <wide|chain|release|narrow|skew|long|ladder|chains> \
+  --tool <dispat|nx|lerna|turbo|changesets> [--repetitions 3]
 ```
 
-| Cell      | Fixture                                                                                              | dispat                    | Nx, Lerna                                   | Changesets    |
+| Cell      | Fixture                                                                                              | dispat                    | Nx, Lerna, Turborepo                        | Changesets    |
 |-----------|------------------------------------------------------------------------------------------------------|---------------------------|---------------------------------------------|---------------|
 | `wide`    | 16 independent packages, builds held 250 ms, root budget 16                                          | all three modes, `local`  | `manual-split`, eight packages per executor; `local` | `unsupported` |
 | `chain`   | 12 packages in a chain, builds held 100 ms, root budget 12                                           | all three modes, `local`  | `serial`, the chain on one executor; `local` | `unsupported` |
@@ -344,11 +347,22 @@ a user writes without one. A package that holds for its own time states it in it
 target no dependency, because the harness orders the levels and a tool told of the dependency would build the
 provider again on the executor that runs the consumer.
 
+Nx, Lerna and Turborepo have no distributed executor of their own, so each runs the same static splits, one
+`nx run-many`, `lerna run` or `turbo run build` per executor checkout with one slot. Their build target is the same:
+uncached, and in a dependent cell waiting for its providers' builds (`dependsOn: ["^build"]`) except in `waves`.
+Turborepo's fixture is the workspace manifest with a `packageManager` field, which Turborepo refuses to run without,
+and a `turbo.json` holding that one task; it writes no `nx.json` or `lerna.json`, and the Nx and Lerna fixtures are
+unchanged. It has no lockfile, which Turborepo reports as a warning and uses only to hash dependencies for its cache.
+`turbo run` takes `--cache=local:,remote:`, `--env-mode=loose`, because Turborepo otherwise hands a task only the
+variables `turbo.json` names and the held task reads its record file and hold from the environment, and
+`--ui=stream --log-order=stream`. The harness sets `TURBO_TELEMETRY_DISABLED=1`, and Turborepo uses no daemon
+for `turbo run`.
+
 `local` is the same fixture on one machine with each tool's own scheduler and the two executors' slots together:
 `dispat run build` or `dispat release` with no `execution` object, no `runOnly` placement and a root budget of 2
-(`concurrency: [2]` in the release), `nx run-many -t build --parallel=2`, and `lerna run build --concurrency=2`, the
-last two in one executor's checkout. It is the baseline a distributed run has to beat to be worth its coordination,
-and it compares the three tools' local schedulers on identical held tasks. Its builds may run on any node, and it
+(`concurrency: [2]` in the release), `nx run-many -t build --parallel=2`, `lerna run build --concurrency=2` and
+`turbo run build --concurrency=2`, the last three in one executor's checkout. It is the baseline a distributed run has
+to beat to be worth its coordination, and it compares the four tools' local schedulers on identical held tasks. Its builds may run on any node, and it
 fixes no distributed plan, so the plan-digest check leaves it out.
 Every repetition rebuilds the fixture at the same path with the same commit dates, so every run starts from the same
 commits and configuration, and each process gets its own `XDG_CONFIG_HOME`, so no node-slot journal outlives a run.
@@ -356,7 +370,7 @@ Each repetition has a limit of its own (`--run-timeout`, two minutes); a repetit
 trial with no duration.
 
 The narrow cell is the shape in which a distributed `dispat run` used to stall: a root budget below the task count.
-The campaign runs it for dispat alone, since Nx's and Lerna's fixed split never meets a root budget. A stall shows as
+The campaign runs it for dispat alone, since the other tools' fixed split never meets a root budget. A stall shows as
 a `timeout` trial and fails the campaign.
 
 Each repetition keeps its evidence in `runs/<mode>-r<n>/`: the coordinator's and executors' logs with the harness's
@@ -411,7 +425,7 @@ documentation release's report applies, and fails when it refuses one, naming ev
 `mode-cells` prints the campaign, `<cell> <tool>` per line, the only place the mode cells are listed.
 `EXPERIMENTS_MODES_REPETITIONS` (three) and `EXPERIMENTS_MODES_CPUS` (four) set a cell's repetitions and CPU quota.
 The records land as `modes-<cell>-<tool>-<trial>/`, with the console in `modes-<cell>-<tool>.log`. A failed dispat cell
-fails the campaign after every cell is recorded; a failed Nx or Lerna cell is a record of that tool. The release
+fails the campaign after every cell is recorded; a failed Nx, Lerna or Turborepo cell is a record of that tool. The release
 experiments' cache ignores the `llvm-`, `linux-kernel-` and `modes-` folders, which every release measures again. The
 release experiments' sweep clears the whole artifacts folder, so run the mode cells after it when both are wanted in one
 folder.

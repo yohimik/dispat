@@ -60,7 +60,7 @@ const (
 	defaultModesReturnEndpoint     = "https://127.0.0.1:18443"
 	modesTrialIdentityPattern      = `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`
 	unknownModesCellErrorFormat    = "mode cell %q is unknown; expected wide, chain, release, narrow, skew, long, ladder or chains"
-	unknownModesToolErrorFormat    = "mode cell tool %q is unknown; expected dispat, nx, lerna or changesets"
+	unknownModesToolErrorFormat    = "mode cell tool %q is unknown; expected dispat, nx, lerna, turbo or changesets"
 	invalidModesModeErrorFormat    = "dispat distribution mode %q is invalid for a mode cell"
 	invalidModesSettingsErrorText  = "mode cell arguments require no positional values, 1..20 repetitions, positive timeouts and a safe trial identity"
 	changesetsModesReason          = "Changesets has no build task executor or distributed build mode"
@@ -193,9 +193,10 @@ func isDependentShape(cell modesCell) bool {
 }
 
 // modesFor is the modes one tool runs in a cell, or the reason it runs none.
-// Nx and Lerna have no distributed executor of their own, so their nearest
-// honest equivalent is the harness's split of independent tasks over the two
-// executors, or one executor in dependency order where the graph is a chain.
+// Nx, Lerna and Turborepo have no distributed executor of their own, so their
+// nearest honest equivalent is the harness's split of independent tasks over
+// the two executors, or one executor in dependency order where the graph is a
+// chain.
 // Every tool that runs a cell also runs it locally: one machine, the tool's
 // own scheduler, as many task slots as the two executors have together. That
 // is the baseline a distributed run has to beat to be worth its coordination.
@@ -251,7 +252,7 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	var cellName string
 	flags := flag.NewFlagSet("llvmexperiment modes", flag.ContinueOnError)
 	flags.StringVar(&cellName, "cell", wideCellName, "wide, chain, release, narrow, skew, long, ladder or chains")
-	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna or changesets")
+	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna, turbo or changesets")
 	flags.StringVar(&settings.Mode, "mode", "", "one dispat distribution mode, or local; all four when omitted")
 	flags.IntVar(&settings.Repetitions, "repetitions", defaultModesRepetitionsCount, "timed repetitions of every mode")
 	flags.StringVar(&settings.Artifacts, "artifacts", defaultArtifactsPath, "campaign artifacts directory")
@@ -275,7 +276,7 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	}
 	settings.Cell = cell
 	switch settings.Tool {
-	case dispatTool, nxTool, lernaTool, changesetsTool:
+	case dispatTool, nxTool, lernaTool, turboTool, changesetsTool:
 	default:
 		return settings, fmt.Errorf(unknownModesToolErrorFormat, settings.Tool)
 	}

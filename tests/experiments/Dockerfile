@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
-# The experiments' runtime: the released dispat binary beside the release
-# tools it is compared with, a local npm registry and the fault-injecting
+# The experiments' runtime: the released dispat binary beside the tools it
+# is compared with, a local npm registry and the fault-injecting
 # proxy in front of it. One container is one experiment run; the registry
 # starts inside it, so no run ever shares a registry with another.
 #

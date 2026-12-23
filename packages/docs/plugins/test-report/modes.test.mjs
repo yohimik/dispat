@@ -148,6 +148,16 @@ test('the static splits of the new cells validate for Nx and are labelled as the
   }
 });
 
+test('a Turborepo record validates as the harness\'s split and refuses a dispat mode', () => {
+  const cells = recordedCells();
+  const turbo = cells.find((cell) => cell.tool === 'nx');
+  turbo.tool = 'turbo';
+  const rows = modeRows({cells: validateReport(report(cells)).experiments.cells});
+  assert.match(rows.find((row) => row.tool === 'turbo').mode, /lower bound for this graph/);
+  turbo.modes.modes[0].mode = 'compilation';
+  assert.throws(() => validateReport(report(cells)), /turbo has no mode "compilation"/);
+});
+
 test('the chains cell validates as a dependent shape and an unknown cell is refused', () => {
   const cells = recordedCells();
   const release = cells.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');

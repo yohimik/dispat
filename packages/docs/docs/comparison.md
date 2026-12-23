@@ -4,7 +4,8 @@ When comparing release tools, look beyond the first successful run. Ask what hap
 the next one fails: how do you find the unfinished work, and what do you run to finish it?
 
 This page describes the behavior observed in dispat's checked-in experiment campaign. It covers Lerna 10.1.3,
-Nx 24.1.1, Changesets 3.2.0, and the dispat binary under test. A separate history replay examines repositories released
+Nx 24.1.1, Changesets 3.2.0, and the dispat binary under test. Turborepo 2.11.17 runs only in the distribution mode
+cells, because it has no release command. A separate history replay examines repositories released
 with release-please and Lerna. These are specific versions and configurations, not claims about every setup or future
 release of those tools.
 
@@ -166,19 +167,21 @@ it has no range; the mode cells ran three repetitions and show the range. The
 | Release, 41 packages | `timing wide` | Each tool's documented release with builds and uploads to a local registry. dispat, Lerna and Nx release the same 41 packages; Changesets releases 38. | dispat 5.23 s, Changesets 9.36 s, Nx 20.26 s, Lerna 28.52 s | dispat faster, one run each. Nx starts consumer builds without waiting for their providers. |
 | Release, six-package fixture | `timing six` | As above. dispat and Changesets release `core` and its three direct consumers; Lerna and Nx also release `theme` and `docs`. | dispat 1.58 s, Changesets 2.43 s, Nx 4.11 s, Lerna 4.76 s | dispat faster, one run each. Not the same release set for Lerna and Nx. |
 | Plan | `timing six`, `timing wide` | `dispat status`, `changeset status`, `lerna version` in a scratch clone, `nx release --dry-run`, which also runs every build. | dispat 0.004 s and 0.007 s; Changesets 0.065 s and 0.063 s; Lerna 0.34 s and 0.80 s; Nx 1.90 s and 10.04 s | Different commands; Nx's includes builds. |
-| Distributed builds, short tasks | `modes wide`, `modes chain` | dispat schedules over two executors with signed claims and Git transport. Nx and Lerna run the harness's fixed split, which has no scheduling, transport or verification. | wide: dispat 5.09–5.12 s, Nx 3.31–3.42 s, Lerna 3.40–3.44 s. chain: dispat 4.70–4.78 s, Nx 2.75–2.81 s, Lerna 2.87–2.95 s | dispat slower by about 1.7 and 2 seconds. |
-| Distributed builds, LLVM `smoke` | `llvm-smoke` | dispat in each mode; Nx and Lerna in the fixed split. | not measured on this candidate | The documentation release measures it on its runner; read the [report](./internals/experiments.mdx#llvm-distributed-build). |
-| Distributed release that holds consumer builds for their provider's publication | `modes release` | dispat in each mode. Nx, Lerna and Changesets have no such executor. | dispat 4.43–5.32 s | Only dispat runs it. |
-| Uneven durations | `modes skew` | dispat claims tasks as executors free up, without knowing durations. Nx and Lerna run three static splits: by package order, by turns, and by known durations. | read from the mode table | The cell shows whether dynamic claiming beats each static split. |
+| Distributed builds, short tasks | `modes wide`, `modes chain` | dispat schedules over two executors with signed claims and Git transport. Nx, Lerna and Turborepo run the harness's fixed split, which has no scheduling, transport or verification. | wide: dispat 5.09–5.12 s, Nx 3.31–3.42 s, Lerna 3.40–3.44 s. chain: dispat 4.70–4.78 s, Nx 2.75–2.81 s, Lerna 2.87–2.95 s. Turborepo was not measured on this candidate. | dispat slower by about 1.7 and 2 seconds. |
+| Distributed builds, LLVM `smoke` | `llvm-smoke` | dispat in each mode; Nx and Lerna in the fixed split. Turborepo has no LLVM cell. | not measured on this candidate | The documentation release measures it on its runner; read the [report](./internals/experiments.mdx#llvm-distributed-build). |
+| Distributed release that holds consumer builds for their provider's publication | `modes release` | dispat in each mode. Nx, Lerna, Turborepo and Changesets have no such executor. | dispat 4.43–5.32 s | Only dispat runs it. |
+| Uneven durations | `modes skew` | dispat claims tasks as executors free up, without knowing durations. Nx, Lerna and Turborepo run three static splits: by package order, by turns, and by known durations. | read from the mode table | The cell shows whether dynamic claiming beats each static split. |
 | Long tasks | `modes long` | As `wide`, with 8 builds of 2 seconds. | read from the mode table | The cell shows how much of the run dispat's coordination takes when tasks are long. |
-| Dependent levels | `modes ladder` | dispat starts each consumer when its providers end. Nx and Lerna run level by level with a stop after each level, or on one executor in order. | read from the mode table | The cell shows whether a coordinator pays where a static split must wait for whole levels. |
-| Chains of different lengths | `modes chains` | dispat's executors start the longest chain first, counted in tasks, without knowing durations. Nx and Lerna keep each chain on one executor in three static splits (by package order, by turns, longest total first) or run one depth at a time. | read from the mode table | The cell shows whether dispat starts the chain the run waits for first, and what that costs against a split that knows every duration. |
+| Dependent levels | `modes ladder` | dispat starts each consumer when its providers end. Nx, Lerna and Turborepo run level by level with a stop after each level, or on one executor in order. | read from the mode table | The cell shows whether a coordinator pays where a static split must wait for whole levels. |
+| Chains of different lengths | `modes chains` | dispat's executors start the longest chain first, counted in tasks, without knowing durations. Nx, Lerna and Turborepo keep each chain on one executor in three static splits (by package order, by turns, longest total first) or run one depth at a time. | read from the mode table | The cell shows whether dispat starts the chain the run waits for first, and what that costs against a split that knows every duration. |
 | Nx's own distributed execution | none | Nx distributes tasks through Nx Cloud, which the harness does not reach. Lerna distributes through the same service. | not measured | No claim. |
+| Turborepo distributed | none | Turborepo runs tasks on one machine and has no distributed executor. | not applicable | Compare its fixed splits in the mode cells. |
 | Changesets distributed | none | Changesets has no build executor. | not applicable | Compare its releases above. |
 
-Other tools are not measured: Turborepo, Rush, moon, Bazel, semantic-release and release-please have no cell, and the
-history replay of release-please and Lerna repositories records plans, not time. Nothing on this page says how dispat
-compares with them.
+Turborepo is measured in the mode cells alone: it has no release command, so the timing, recovery and propagation
+cells do not run it, and nothing on this page compares it with dispat's releases. Other tools are not measured: Rush,
+moon, Bazel, semantic-release and release-please have no cell, and the history replay of release-please and Lerna
+repositories records plans, not time. Nothing on this page says how dispat compares with them.
 
 ### Scale and recovery growth
 

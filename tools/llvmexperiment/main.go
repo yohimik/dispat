@@ -31,6 +31,7 @@ const (
 	dispatTool                = "dispat"
 	nxTool                    = "nx"
 	lernaTool                 = "lerna"
+	turboTool                 = "turbo"
 	changesetsTool            = "changesets"
 	distributedMode           = "distributed"
 	manualSplitMode           = "manual-split"

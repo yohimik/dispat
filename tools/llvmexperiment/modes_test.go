@@ -46,6 +46,9 @@ func TestModesCatalogueRecordsEveryToolsNearestEquivalent(t *testing.T) {
 		{wide, nxTool, []string{manualSplitMode, localMode}, ""},
 		{chain, lernaTool, []string{serialMode, localMode}, ""},
 		{release, nxTool, nil, "nx " + releaseComparisonModesReason},
+		{wide, turboTool, []string{manualSplitMode, localMode}, ""},
+		{chain, turboTool, []string{serialMode, localMode}, ""},
+		{release, turboTool, nil, "turbo " + releaseComparisonModesReason},
 		{wide, changesetsTool, nil, changesetsModesReason},
 	} {
 		modes, reason := modesFor(expected.cell, expected.tool, "")
@@ -76,7 +79,8 @@ func TestRotatedModesStartEachRepetitionOneModeLater(t *testing.T) {
 func TestParseModesOptionsRefusesUnsafeSettings(t *testing.T) {
 	for _, args := range [][]string{
 		{"--repetitions", "0"}, {"--repetitions", "21"}, {"--run-timeout", "0s"}, {"--trial-id", "../escape"},
-		{"--cell", "unknown"}, {"--tool", "make"}, {"--tool", "nx", "--mode", "hybrid"}, {"--mode", "manual-split"}, {"extra"},
+		{"--cell", "unknown"}, {"--tool", "make"}, {"--tool", "nx", "--mode", "hybrid"}, {"--tool", "turbo", "--mode", "local"},
+		{"--mode", "manual-split"}, {"extra"},
 	} {
 		if _, err := parseModesOptions(args); err == nil {
 			t.Errorf("mode cell options %v were accepted", args)
@@ -304,6 +308,9 @@ func TestLocalModeIsTheSameFixtureOnOneMachine(t *testing.T) {
 		if command := comparisonCommand(lernaTool, assignments[0]); !slices.Contains(command.Args, "--concurrency=2") {
 			t.Errorf("%s: lerna runs locally with %v", name, command.Args)
 		}
+		if command := comparisonCommand(turboTool, assignments[0]); !slices.Contains(command.Args, "--concurrency=2") {
+			t.Errorf("%s: turbo runs locally with %v", name, command.Args)
+		}
 	}
 	wide, _ := describeModesCell(wideCellName)
 	onOneMachine := completedRun(1, "", 0)
@@ -416,7 +423,7 @@ func TestModeCampaignEnumeratesTheCatalogue(t *testing.T) {
 		seen[line] = true
 	}
 	for _, cell := range []string{wideCellName, chainCellName, releaseCellName} {
-		for _, tool := range []string{dispatTool, nxTool, lernaTool, changesetsTool} {
+		for _, tool := range []string{dispatTool, nxTool, lernaTool, turboTool, changesetsTool} {
 			if !seen[cell+" "+tool] {
 				t.Errorf("the mode campaign leaves out %s %s", cell, tool)
 			}
@@ -707,5 +714,106 @@ func TestChainsCellKeepsEveryChainOnOneExecutor(t *testing.T) {
 	}
 	if waves := comparisonWaves(fixture, chains, wavesMode); len(waves) != 8 || len(waves[0]) != 2 {
 		t.Errorf("chains ran in %d waves, want one per depth of the 8-build chain", len(waves))
+	}
+}
+
+// TestTurboRunsEveryCellAsNxDoes: Turborepo has no distributed executor, so
+// every cell gives it the static splits and the local run it gives Nx, and the
+// release cell the same unsupported reason under its own name.
+func TestTurboRunsEveryCellAsNxDoes(t *testing.T) {
+	for _, name := range []string{wideCellName, chainCellName, releaseCellName, narrowCellName, skewCellName, longCellName, ladderCellName, chainsCellName} {
+		cell, err := describeModesCell(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nxModes, nxReason := modesFor(cell, nxTool, "")
+		turboModes, turboReason := modesFor(cell, turboTool, "")
+		if !slices.Equal(turboModes, nxModes) || strings.TrimPrefix(turboReason, turboTool) != strings.TrimPrefix(nxReason, nxTool) {
+			t.Errorf("%s: turbo runs %v (%q), nx %v (%q)", name, turboModes, turboReason, nxModes, nxReason)
+		}
+	}
+	if _, err := parseModesOptions([]string{"--cell", ladderCellName, "--tool", turboTool}); err != nil {
+		t.Fatalf("a turbo cell was refused: %v", err)
+	}
+}
+
+// TestTurboCommandRunsTheAssignmentUncached: one turbo run per executor
+// checkout, a filter per assigned package, the executor's slots, no cache, and
+// the environment passed whole so the held task finds its record file.
+func TestTurboCommandRunsTheAssignmentUncached(t *testing.T) {
+	node := nodeFixture{Name: modesNodeNamePrefix + "1", Root: "/work/run/" + modesNodeNamePrefix + "1"}
+	command := comparisonCommand(turboTool, comparisonAssignment{Node: node, Packages: []string{"p01", "p03"}, Slots: slotsPerExecutorCount})
+	want := []string{"run", buildScriptName, "--concurrency=1", "--cache=local:,remote:", "--env-mode=loose", "--ui=stream",
+		"--log-order=stream", "--no-update-notifier", "--filter=p01", "--filter=p03"}
+	if command.Name != turboTool || command.Dir != node.Root || !slices.Equal(command.Args, want) {
+		t.Fatalf("turbo runs %s %v in %s, want turbo %v in %s", command.Name, command.Args, command.Dir, want, node.Root)
+	}
+	if environment := modesEnvironment(modesFixture{}, modesCell{}, "secret"); !slices.Contains(environment, "TURBO_TELEMETRY_DISABLED=1") {
+		t.Fatalf("turbo runs with telemetry: %v", environment)
+	}
+}
+
+// TestTurboFixtureWritesOnlyWhatTurborepoNeeds: the workspace manifest names
+// its package manager and turbo.json holds one uncached build task that waits
+// for its providers' builds, except in waves; no Nx or Lerna file is written,
+// and the Nx fixture gains neither the field nor the file.
+func TestTurboFixtureWritesOnlyWhatTurborepoNeeds(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	chain, _ := describeModesCell(chainCellName)
+	ladder, _ := describeModesCell(ladderCellName)
+	for _, row := range []struct {
+		cell      modesCell
+		mode      string
+		dependsOn []string
+	}{
+		{chain, serialMode, []string{"^" + buildScriptName}},
+		{ladder, wavesMode, nil},
+	} {
+		fixture, err := prepareModesFixture(context.Background(), modesFixtureRequest{Root: filepath.Join(t.TempDir(), modesRunDirectoryName),
+			Cell: row.cell, Tool: turboTool, Mode: row.mode, Tools: t.TempDir(), Output: io.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var root modesPackageManifest
+		if err := readJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), &root); err != nil || root.PackageManager != turboPackageManager {
+			t.Errorf("%s: the workspace manifest names package manager %q: %v", row.cell.Name, root.PackageManager, err)
+		}
+		var configuration turboConfiguration
+		if err := readJSON(filepath.Join(fixture.Coordinator, turboConfigurationFileName), &configuration); err != nil {
+			t.Fatal(err)
+		}
+		task, isDeclared := configuration.Tasks[buildScriptName]
+		if len(configuration.Tasks) != 1 || !isDeclared || task.Cache || !slices.Equal(task.DependsOn, row.dependsOn) {
+			t.Errorf("%s %s: turbo.json tasks %+v, want one uncached build depending on %v", row.cell.Name, row.mode, configuration.Tasks, row.dependsOn)
+		}
+		for _, name := range []string{"nx.json", "lerna.json"} {
+			if _, err := os.Stat(filepath.Join(fixture.Coordinator, name)); err == nil {
+				t.Errorf("%s: the turbo fixture writes %s", row.cell.Name, name)
+			}
+		}
+		var manifest modesPackageManifest
+		if err := readJSON(filepath.Join(fixture.Coordinator, modesSpacePath, fixture.Packages[ladderWidthCount], holdManifestFileName), &manifest); err != nil {
+			t.Fatal(err)
+		}
+		if manifest.NX != nil || manifest.Scripts[buildScriptName] != fmt.Sprintf(modesHoldCommandFormat, holdBuildKind) || len(manifest.Dependencies) == 0 {
+			t.Errorf("%s: a turbo package manifest is %+v", row.cell.Name, manifest)
+		}
+		if _, err := os.Lstat(filepath.Join(fixture.Nodes[0].Root, "node_modules")); err != nil {
+			t.Errorf("%s: the executor checkout has no tools: %v", row.cell.Name, err)
+		}
+	}
+	nx, err := prepareModesFixture(context.Background(), modesFixtureRequest{Root: filepath.Join(t.TempDir(), modesRunDirectoryName),
+		Cell: chain, Tool: nxTool, Mode: serialMode, Tools: t.TempDir(), Output: io.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(filepath.Join(nx.Coordinator, holdManifestFileName))
+	if err != nil || strings.Contains(string(content), "packageManager") {
+		t.Errorf("the nx workspace manifest changed: %s %v", content, err)
+	}
+	if _, err := os.Stat(filepath.Join(nx.Coordinator, turboConfigurationFileName)); err == nil {
+		t.Error("the nx fixture writes turbo.json")
 	}
 }

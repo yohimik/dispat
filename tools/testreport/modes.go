@@ -46,6 +46,7 @@ var modesByTool = map[string][]string{
 	"dispat": {"compilation", "interpretation", "hybrid", "local"},
 	"nx":     {"manual-split", "round-robin", "best-split", "waves", "serial", "local"},
 	"lerna":  {"manual-split", "round-robin", "best-split", "waves", "serial", "local"},
+	"turbo":  {"manual-split", "round-robin", "best-split", "waves", "serial", "local"},
 }
 
 // ModesResult is one mode cell: one fixture, one tool, every mode that tool

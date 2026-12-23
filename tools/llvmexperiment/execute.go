@@ -135,7 +135,7 @@ func captureToolVersions(ctx context.Context, settings options) map[string]strin
 			versions[name] = first
 		}
 	}
-	for _, name := range []string{nxTool, lernaTool, "@changesets/cli"} {
+	for _, name := range []string{nxTool, lernaTool, turboTool, "@changesets/cli"} {
 		content, err := os.ReadFile(filepath.Join(settings.Tools, name, "package.json"))
 		if err != nil {
 			continue

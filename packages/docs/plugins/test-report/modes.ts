@@ -121,6 +121,7 @@ const MODES_BY_TOOL: Record<string, string[]> = {
   dispat: ['compilation', 'interpretation', 'hybrid', 'local'],
   nx: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
   lerna: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
+  turbo: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
 };
 const MODE_CELLS = ['wide', 'chain', 'release', 'narrow', 'skew', 'long', 'ladder', 'chains'];
 const MODE_EXECUTOR_COUNT = 2;

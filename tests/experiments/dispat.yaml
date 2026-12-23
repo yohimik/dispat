@@ -286,23 +286,24 @@ scripts:
       --load --tag dispat-experiments-modes "$ROOT"
   # The mode campaign, `<cell> <tool>` per line: the only place the mode cells
   # are enumerated. Changesets has no build executor and records unsupported;
-  # Nx and Lerna record unsupported for the release cell.
+  # Nx, Lerna and Turborepo record unsupported for the release cell.
   #
   # skew, long and ladder are the shapes in which a coordinator can pay for
   # itself: uneven durations a static split cannot balance, long tasks that
   # dwarf the hand-off, and levels a static split can only run as waves.
   # chains has chains of 1, 2, 4 and 8 builds ready at once beside short
   # builds: the run waits for the longest chain unless an executor starts it
-  # first. Nx and Lerna run the static splits a user would write for each.
+  # first. Nx, Lerna and Turborepo run the static splits a user would write
+  # for each.
   #
   # The narrow cell is the wide fixture with a root budget of three below its
   # sixteen tasks: the shape in which a distributed `dispat run` used to
   # stall. It is listed for dispat alone, because it asks a question of
-  # dispat's scheduler that Nx's and Lerna's fixed split never meets, and a
+  # dispat's scheduler that the other tools' fixed split never meets, and a
   # stall shows as a timed-out trial that fails the campaign.
   mode-cells: |
     for cell in wide chain release skew long ladder chains; do
-      for tool in changesets nx lerna dispat; do
+      for tool in changesets nx lerna turbo dispat; do
         echo "$cell $tool"
       done
     done
@@ -340,8 +341,8 @@ scripts:
   # One mode cell. Its console goes to a log beside the records.
   mode-cell: |
     set -eu
-    : "${MODE_CELL:?MODE_CELL is required (wide, chain, release, narrow)}"
-    : "${TOOL:?TOOL is required (dispat, nx, lerna, changesets)}"
+    : "${MODE_CELL:?MODE_CELL is required (wide, chain, release, narrow, skew, long, ladder, chains)}"
+    : "${TOOL:?TOOL is required (dispat, nx, lerna, turbo, changesets)}"
     ROOT=$(git rev-parse --show-toplevel)
     ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
     mkdir -p "$ARTIFACTS"
@@ -362,7 +363,7 @@ scripts:
   # cells write as root, and handed back to the caller's user however the
   # campaign ends. Every cell runs whatever an earlier one did: a failed
   # dispat cell fails the campaign at the end, after the rest are recorded,
-  # and a failed Nx or Lerna cell is a record of that tool.
+  # and a failed Nx, Lerna or Turborepo cell is a record of that tool.
   #
   # The last step reads the records by the rules the documentation release's
   # report reads them by, with the report tool the mode image carries: a cell
