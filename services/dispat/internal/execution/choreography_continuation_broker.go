@@ -51,7 +51,10 @@ const (
 	choreographyResultWaitedMessage          = "result waited for the package settlement transactions of earlier Results"
 	choreographyResultWaitedLogField         = "waited"
 	choreographyResultSettlementsLogField    = "settlements"
-	choreographyContinuationTaskLogField     = "continuation"
+	// choreographyResultBoundedLogField says the wait ended at its bound
+	// with an earlier settlement still to come.
+	choreographyResultBoundedLogField    = "bounded"
+	choreographyContinuationTaskLogField = "continuation"
 
 	choreographyContinuationNoReason   = ""
 	choreographyContinuationOwnPath    = 1
@@ -788,19 +791,30 @@ func (b *FirstNodeBroker) awaitEarlierSettlements(ctx context.Context, p Choreog
 		case <-waited.entry.abandoned:
 		case <-timer.C:
 			b.settling.markWaitedInVain(waiting[index:])
-			b.logEarlierSettlementsWait(p, len(waiting), started)
+			b.logEarlierSettlementsWait(p, earlierSettlementsWait{settlements: len(waiting), started: started,
+				isBounded: true})
 			return
 		case <-ctx.Done():
 			return
 		}
 	}
-	b.logEarlierSettlementsWait(p, len(waiting), started)
+	b.logEarlierSettlementsWait(p, earlierSettlementsWait{settlements: len(waiting), started: started})
 }
 
-func (b *FirstNodeBroker) logEarlierSettlementsWait(p ChoreographyResultProposal, settlements int, started time.Time) {
+// earlierSettlementsWait is one wait of a Result for earlier settlements:
+// how many, since when, and whether it ended at its bound rather than when
+// every one of them came.
+type earlierSettlementsWait struct {
+	settlements int
+	started     time.Time
+	isBounded   bool
+}
+
+func (b *FirstNodeBroker) logEarlierSettlementsWait(p ChoreographyResultProposal, wait earlierSettlementsWait) {
 	b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
-		Int(choreographyResultSettlementsLogField, settlements).
-		Dur(choreographyResultWaitedLogField, time.Since(started)).Msg(choreographyResultWaitedMessage)
+		Int(choreographyResultSettlementsLogField, wait.settlements).
+		Dur(choreographyResultWaitedLogField, time.Since(wait.started)).
+		Bool(choreographyResultBoundedLogField, wait.isBounded).Msg(choreographyResultWaitedMessage)
 }
 
 // choreographySettlingContinuations are the continuations registered with
