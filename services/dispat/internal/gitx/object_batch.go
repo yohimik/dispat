@@ -39,6 +39,9 @@ import (
 const objectBatchIdleTimeout = 2 * time.Second
 
 type objectBatch struct {
+	// turn is held by the read on the reader, and waited for by the next
+	// ones, each of which stops waiting when its own caller ends.
+	turn        chan struct{}
 	mu          sync.Mutex
 	reader      *ObjectReader
 	idle        *time.Timer
@@ -48,7 +51,7 @@ type objectBatch struct {
 }
 
 func newObjectBatch() *objectBatch {
-	return &objectBatch{idleTimeout: objectBatchIdleTimeout}
+	return &objectBatch{idleTimeout: objectBatchIdleTimeout, turn: make(chan struct{}, 1)}
 }
 
 // IsObjectReaderShared reports whether this store answers reads on a shared
@@ -89,6 +92,12 @@ func (c *LocalGitx) UseObjectReader(ctx context.Context, read func(*ObjectReader
 // use answers read on the shared reader. Any failure ends the reader; the
 // caller then repeats the read on one of its own.
 func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*ObjectReader) error) error {
+	select {
+	case b.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-b.turn }()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -109,9 +118,9 @@ func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*Object
 	// The read cannot see the caller's context, so the context's end kills
 	// the reader's process: a read blocked on its pipe then returns.
 	reader := b.reader
-	isRunning := context.AfterFunc(ctx, reader.kill)
+	stopKill := context.AfterFunc(ctx, reader.kill)
 	err := read(reader)
-	if !isRunning() {
+	if isKilled := !stopKill(); isKilled {
 		// The reader was killed under the read: whatever the read answered,
 		// the reader is gone, and the caller has ended.
 		reader.isBroken = true
