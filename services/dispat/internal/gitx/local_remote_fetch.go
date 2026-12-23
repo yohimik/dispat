@@ -124,7 +124,7 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 	expected, err := r.copyFetched(ctx, targets)
 	if err != nil {
 		if errors.Is(err, errLocalCopyCorrupt) || ctx.Err() != nil {
-			return transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches))
+			return r.endFetch(started, refs, transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches)))
 		}
 		r.handOver(localRemoteFetchOperationName, err.Error(), false)
 		return r.transport.fetchRefs(ctx, branches, refs)
@@ -139,7 +139,8 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 	}
 	if result := r.fetchSession.apply(ctx, commands); result.outcome != refTransactionCommitted {
 		if ctx.Err() != nil {
-			return transportError(result.reason, r.remote, localRemoteFetchErrorFormat, len(branches))
+			return r.endFetch(started, refs, transportError(result.reason, r.remote, localRemoteFetchErrorFormat,
+				len(branches)))
 		}
 		// A ref the copy relied on moved, another fetch set a transport ref
 		// first, or the helper failed: git fetches against the refs as they
@@ -150,6 +151,14 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 	r.traceOperation(started, append([]string{localRemoteFetchOperationName}, refs...)...)
 	r.runFetchMaintenance(ctx)
 	return nil
+}
+
+// endFetch traces a fetch that ends here with err and hands nothing over to
+// the transport, as one whose caller ended does: without the line, the fetch
+// would leave none.
+func (r *localRepositoryRemote) endFetch(started time.Time, refs []string, err error) error {
+	r.traceOperationOutcome(started, err, append([]string{localRemoteFetchOperationName}, refs...)...)
+	return err
 }
 
 // copyFetched copies what the fetched objects need into this checkout. The

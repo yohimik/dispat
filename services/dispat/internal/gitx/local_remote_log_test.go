@@ -6,7 +6,9 @@ package gitx
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -181,4 +183,53 @@ func TestAFailedCheckoutMaintenanceNamesTheCheckout(t *testing.T) {
 	assert.Contains(t, lines[0], `"level":"warn"`)
 	assert.Contains(t, lines[0], `"dir":"`+local.transport.git.Dir+`"`)
 	assert.NotContains(t, log.String(), localRemoteMaintenanceFailedText)
+}
+
+// TestAFetchWhoseCallerEndedLeavesATraceLine: a fetch whose caller ended while
+// its refs were being set hands nothing over to the transport, and its trace
+// line says it ended with the error. The fetch is cancelled once a
+// reference-transaction hook of the checkout says the update is prepared; the
+// hook is installed as the prepare step is sent, since a checkout that has one
+// when the fetch starts is fetched by git.
+func TestAFetchWhoseCallerEndedLeavesATraceLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("hooks")
+	}
+	const markerPeriod = 5 * time.Millisecond
+	f := newFetchFixture(t)
+	git, log := newFetchingGitx(f.checkout)
+	defer git.CloseLocalRemotes()
+	local := localRemoteOf(t, git, f.bare)
+	local.fetchSession.stopTimeout = markerPeriod
+	marker := filepath.Join(t.TempDir(), "prepared")
+	hook := "#!/bin/sh\nif [ \"$1\" = prepared ]; then touch " + marker + "; sleep 30; fi\ncat >/dev/null\n"
+	hookPath := filepath.Join(f.checkout, ".git", "hooks", "reference-transaction")
+	local.fetchSession.onStep = func(step string, _ *os.Process) {
+		if step == refTransactionPrepareStep {
+			require.NoError(t, os.WriteFile(hookPath, []byte(hook), 0o755))
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		for {
+			if _, err := os.Stat(marker); err == nil || ctx.Err() != nil {
+				cancel()
+				return
+			}
+			time.Sleep(markerPeriod)
+		}
+	}()
+	require.Error(t, git.FetchRefs(ctx, f.bare, []string{"dispat-a"}))
+
+	assert.NotContains(t, log.String(), localRemoteFallbackMessage, "nothing was handed over")
+	var ended []string
+	for _, line := range findLogLines(log.String(), localRemoteOperationMessage) {
+		if strings.Contains(line, `"fetch"`) {
+			ended = append(ended, line)
+		}
+	}
+	require.Len(t, ended, 1, log.String())
+	assert.Contains(t, ended[0], `"error":`)
 }
