@@ -238,9 +238,15 @@ the atomic batches and the outcomes are the ones a push reports.
   states the value each was read at and verifies every other ref the copy stopped at. When one of them moved, the
   fetch goes to `git fetch`.
 
-An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases. A debug line says why.
-A warning says it once per reason when an operator set the reason up: a hook, a setting, linked worktrees or a
-shallow repository. A shallow checkout gets the debug line only.
+An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases, and a debug line says why,
+with the operation and the reason. A warning says it the first time a process meets the reason for that mailbox when the
+reason is a hook; a `receive.*`, `transfer.*`, `uploadpack.hideRefs`, `fetch.fsckObjects`, `protocol.allow`,
+`protocol.file.allow`, `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` setting; `GIT_ALLOW_PROTOCOL`; linked
+worktrees; a shallow mailbox; or a mailbox found to belong to another user after it was opened. Every other reason gets
+the debug line only: a store setting such as the `core.sharedRepository` that `git init --shared` writes, `GIT_CONFIG`,
+an unpack limit, a copy over the limits or of objects it leaves to git, a git version outside the ranges below, a
+shallow checkout, and what is found when the path is first opened, such as a repository that is not bare or belongs to
+another user, or `GIT_NAMESPACE` set when the process starts.
 
 - The repository is not bare, has a working tree or belongs to another user, `GIT_NAMESPACE` is set, or the node runs
   on Windows, where ownership is not checked here.
