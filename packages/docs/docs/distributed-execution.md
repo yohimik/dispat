@@ -651,9 +651,10 @@ node's to take, it refuses the continuation with `not-ready`. It also refuses it
 reached it first needs the same task or capacity, or when a claim decided between the two transactions took the freed
 slot. Such a refusal reads `stale-epoch` when the second transaction prepared the task after the position the
 continuation was bound to. After any refusal the node proposes as usual. A result that arrives while an earlier
-accepted result's continuation waits for its second transaction waits too, for up to 25 milliseconds, so that
-transaction is written first and the earlier node starts its next task without waiting for the later result's
-transaction as well. Interpretation sends no continuation: every task's inputs are pinned to an identity the node
+result that carries a continuation is being accepted, or waits for its second transaction, waits too, for up to 25
+milliseconds, so that transaction is written first and the earlier node starts its next task without waiting for the
+later result's transaction as well. It does not wait for a continuation that has waited for its second transaction
+for more than 50 milliseconds, or that an earlier result already waited for until the bound. Interpretation sends no continuation: every task's inputs are pinned to an identity the node
 derives before it proposes.
 
 At debug level the node logs `continuation attached to the result`, `continuation takes over the finished task's slot`

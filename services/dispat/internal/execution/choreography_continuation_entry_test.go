@@ -410,10 +410,15 @@ func TestAResultWaitsForTheSettlementOfAnEarlierAcceptedResult(t *testing.T) {
 		stranger.PendingBranch = pending
 	}
 	require.NoError(t, stranger.validate(stranger.PayloadBytes), "the later Result reaches the judgement")
-	judged := make(chan time.Time, 1)
+	f.broker.mu.Lock()
+	entry := f.broker.continuations[nodeAResultOf(f.build.Task)]
+	f.broker.mu.Unlock()
+	// Whether the earlier continuation was decided when the later Result's
+	// judgement ended: an order, not two clocks.
+	judged := make(chan bool, 1)
 	go func() {
 		_, _ = f.broker.AcceptResult(t.Context(), stranger, f.heldPayload(t))
-		judged <- time.Now()
+		judged <- isContinuationDecided(entry)
 	}()
 	select {
 	case <-judged:
@@ -423,10 +428,9 @@ func TestAResultWaitsForTheSettlementOfAnEarlierAcceptedResult(t *testing.T) {
 	f.noteBuildTerminal()
 	f.awaitPreparation(t)
 	require.NoError(t, f.settle(t))
-	settled := time.Now()
 	answer := <-answered
 	require.True(t, answer.Receipt.Accepted, "%+v", answer.Receipt)
-	require.False(t, (<-judged).Before(settled), "the later Result is judged after the settlement")
+	require.True(t, <-judged, "the later Result is judged after the settlement")
 }
 
 // TestAResultWaitsForAnEarlierSettlementOnlyForABoundedTime: a package
@@ -439,11 +443,7 @@ func TestAResultWaitsForAnEarlierSettlementOnlyForABoundedTime(t *testing.T) {
 	continuation := f.heldContinuation(t)
 	query, err := FormatClaimReceiptQuery(continuation)
 	require.NoError(t, err)
-	entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
-	f.broker.mu.Lock()
-	entry.isResultAccepted = true
-	f.broker.mu.Unlock()
-	f.broker.settling.add(entry)
+	f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
 	stranger, _, _ := f.strangerContinuation(t)
 	started := time.Now()
 	f.broker.awaitEarlierSettlements(t.Context(), stranger)
@@ -482,9 +482,78 @@ func TestADecidedContinuationIsAnsweredWhileTheBrokerIsBusy(t *testing.T) {
 		f.broker.mu.Unlock()
 		t.Fatal("the decided continuation's answer waited for the broker")
 	}
-	require.Eventually(t, func() bool {
-		f.broker.mu.Lock()
-		defer f.broker.mu.Unlock()
-		return f.broker.continuations[entry.result] == nil
-	}, 5*time.Second, time.Millisecond, "the decided continuation is forgotten")
+	// The answer could not take the broker to forget the entry; the next
+	// continuation registered does, and no goroutine waits for the broker.
+	stranger, strangerContinuation, strangerDigest := f.strangerContinuation(t)
+	f.broker.registerContinuation(t.Context(), continuationResultOf(stranger), strangerContinuation, strangerDigest)
+	f.broker.mu.Lock()
+	defer f.broker.mu.Unlock()
+	require.Nil(t, f.broker.continuations[entry.result], "the decided continuation is forgotten")
+}
+
+// A Result that arrives while an earlier Result with a continuation is
+// still in its first transaction waits for that Result's settlement too,
+// and is let go at once when that Result is refused and its continuation
+// abandoned (review E, finding 2).
+func TestAResultArrivingDuringAnEarlierAcceptanceWaitsAndIsReleasedByItsRefusal(t *testing.T) {
+	previous := choreographySettlementPriorityWait
+	choreographySettlementPriorityWait = time.Minute
+	t.Cleanup(func() { choreographySettlementPriorityWait = previous })
+	f := newSettlementEntryFixture(t, "core")
+	continuation := f.heldContinuation(t)
+	query, err := FormatClaimReceiptQuery(continuation)
+	require.NoError(t, err)
+	// Registered, the Result not judged yet: its first transaction is under way.
+	entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
+	stranger, _, _ := f.strangerContinuation(t)
+	waited := make(chan struct{})
+	go func() {
+		f.broker.awaitEarlierSettlements(t.Context(), stranger)
+		close(waited)
+	}()
+	select {
+	case <-waited:
+		t.Fatal("a Result arriving during an earlier Result's acceptance did not wait for its settlement")
+	case <-time.After(50 * time.Millisecond):
+	}
+	f.broker.abandonContinuation(entry)
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("an abandoned continuation kept a later Result waiting")
+	}
+}
+
+// A continuation whose T2 is slow costs later Results nothing: one pending
+// for longer than the slow bound is not waited for, and one a Result waited
+// for in vain is not waited for again (review E, finding 3).
+func TestAResultDoesNotWaitForASlowSettlement(t *testing.T) {
+	previous := choreographySettlementPriorityWait
+	choreographySettlementPriorityWait = 20 * time.Millisecond
+	t.Cleanup(func() { choreographySettlementPriorityWait = previous })
+	f := newSettlementEntryFixture(t, "core")
+	continuation := f.heldContinuation(t)
+	query, err := FormatClaimReceiptQuery(continuation)
+	require.NoError(t, err)
+	f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
+	stranger, _, _ := f.strangerContinuation(t)
+	started := time.Now()
+	f.broker.awaitEarlierSettlements(t.Context(), stranger)
+	require.GreaterOrEqual(t, time.Since(started), choreographySettlementPriorityWait, "the first wait runs to the bound")
+	started = time.Now()
+	f.broker.awaitEarlierSettlements(t.Context(), stranger)
+	require.Less(t, time.Since(started), choreographySettlementPriorityWait, "an entry waited for in vain is not waited for again")
+
+	g := newSettlementEntryFixture(t, "core")
+	continuation = g.heldContinuation(t)
+	query, err = FormatClaimReceiptQuery(continuation)
+	require.NoError(t, err)
+	g.broker.registerContinuation(t.Context(), nodeAResultOf(g.build.Task), continuation, query.ProposalDigest)
+	g.broker.settling.mu.Lock()
+	g.broker.settling.entries[0].since = time.Now().Add(-choreographySettlementSlowFactor*choreographySettlementPriorityWait - time.Millisecond)
+	g.broker.settling.mu.Unlock()
+	stranger, _, _ = g.strangerContinuation(t)
+	started = time.Now()
+	g.broker.awaitEarlierSettlements(t.Context(), stranger)
+	require.Less(t, time.Since(started), choreographySettlementPriorityWait, "a settlement pending past the slow bound is not waited for")
 }
