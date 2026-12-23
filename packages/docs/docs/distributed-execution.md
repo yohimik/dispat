@@ -404,7 +404,8 @@ fractions of a second.
 
 With an explicit `endpoint`, a worker needs no existing source checkout or Git repository in its startup folder.
 The signed compiled task template supplies commands, environment names and exact source states. The worker creates a
-checkout for the work it accepts.
+checkout for the work it accepts, while the claim is confirmed, unless git could run a program of the node during the
+checkout: see [task checkouts](./cli/choreographer.md#--state-dir).
 Without an endpoint, start it in the release repository's checkout. Otherwise, or if that checkout's push URL cannot
 serve as a mailbox, startup fails with `E225`.
 

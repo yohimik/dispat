@@ -84,14 +84,29 @@ dispat choreographer --config dispat.choreographer.yaml
 Set the directory used for the object cache, task checkouts, and completed-task records. The default is
 `dispat/worker` under the user cache directory.
 
-Each node gets `<state-dir>/<node name>/`, containing `cache/`, `seen.json`, `worker.lock` and `worker.lock.os`, and in
-interpretation mode `interpretation/`. The state can be
-recreated, so a container may start with an empty volume; it will need to fetch the objects again.
+Each node gets `<state-dir>/<node name>/`, containing `cache/`, `seen.json`, `worker.lock`, `worker.lock.os`, the
+task checkouts in `tasks/`, one record per accepted pickup in `pickups/`, and in interpretation mode `interpretation/`.
+The state can be recreated, so a container may start with an empty volume; it will need to fetch the objects again.
 
 **Interpretation checkouts.** In `interpretation` mode the node plans each run again from a private checkout of the
 pinned inputs, under `<state-dir>/<node name>/interpretation/`. It removes the checkout when the run retires. On
 startup, after reading its held node slots, it removes every checkout an earlier process left for a run that holds no
 slot. A checkout it cannot remove is reported as a warning.
+
+**Task checkouts.** Each task runs in its own checkout under `<state-dir>/<node name>/tasks/`. The worker makes it
+while the task's claim is confirmed, and removes it after the task's result is sent. A checkout whose command could
+not be proved stopped is kept; the next start that holds no node slot removes the whole `tasks/` folder. A checkout
+the worker cannot remove is reported with `W244`. Git's records of removed checkouts are pruned at the first removal
+in each process and again after a removal that failed. During a hand-off a slot holds two checkouts for a moment, the
+finished task's and the next one's, so size the folder for two checkouts per slot.
+
+Where git could run a program of the node while it makes the checkout, the worker makes it after the claim is
+confirmed instead. It logs `task checkout is materialized once the claim is confirmed` at info, with the reason in
+`why`, and at debug while the reason stays the same. The reasons are an executable hook in the cache's hooks folder
+or in `core.hooksPath`, a `hook.*` setting, a `filter.<name>.smudge` or `filter.<name>.process` setting such as the
+ones `git lfs install` writes, `core.fsmonitor`, a relative `core.hooksPath`, and an `includeIf.<condition>.path`
+setting whose condition is not `hasconfig:`, such as one on `gitdir` or `onbranch`. The task runs the same either way;
+only its start waits for the checkout.
 
 **Cache cleanup.** On startup, the worker removes coordination branches left in the cache by an earlier process.
 Git's automatic maintenance is disabled there. After one idle minute with no claimed or running tasks, the worker
