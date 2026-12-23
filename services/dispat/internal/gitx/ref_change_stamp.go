@@ -19,6 +19,7 @@ package gitx
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"hash"
 	"hash/fnv"
 	"io/fs"
@@ -51,7 +52,18 @@ const (
 	refChangeStampFileBytes      = refChangeStampMarkerBytes + refChangeStampNumberCount*refChangeStampNumberBytes
 	refChangeStampTimeOffset     = refChangeStampMarkerBytes + refChangeStampNumberBytes
 	refChangeStampIdentityOffset = refChangeStampTimeOffset + refChangeStampNumberBytes
+
+	// Why a remote has no stamp. The entries reason counts what is below
+	// refs/heads: the walk counts the folder itself as its first entry.
+	refChangeStampLinkReason          = "refs/heads is or holds a symbolic link, which the stamp does not follow"
+	refChangeStampEntriesReasonFormat = "refs/heads holds %d entries or more; git pack-refs --all in the mailbox " +
+		"moves its branches out of it"
+	refChangeStampWalkReason = "refs/heads could not be read"
 )
+
+// RefChangeStampTransportReason is why a remote reached through the git
+// transport has no stamp: nothing of it is on this machine to stamp.
+const RefChangeStampTransportReason = "the mailbox is reached through the git transport"
 
 // RefChangeStamp tells one state of a repository's branches from another. Two
 // equal stamps mean the branches are very likely unchanged; two different
@@ -59,21 +71,22 @@ const (
 type RefChangeStamp uint64
 
 // ResolveRemoteRefStamp answers the stamp of remote's branches when this
-// handle reads remote in place, and false when the remote is reached through
-// the Git transport or holds too many entries to stamp cheaply. It starts no
-// process once the remote has been judged.
-func (c *LocalGitx) ResolveRemoteRefStamp(ctx context.Context, remote string) (RefChangeStamp, bool) {
+// handle reads remote in place, and otherwise false with why: the remote is
+// reached through the Git transport (RefChangeStampTransportReason), or its
+// branch folder holds a link or too many entries to stamp cheaply. It starts
+// no process once the remote has been judged.
+func (c *LocalGitx) ResolveRemoteRefStamp(ctx context.Context, remote string) (RefChangeStamp, string, bool) {
 	local, isLocal := c.resolveRemote(ctx, remote).(*localRepositoryRemote)
 	if !isLocal {
-		return 0, false
+		return 0, RefChangeStampTransportReason, false
 	}
 	return stampRefStorage(local.repository.Dir)
 }
 
 // stampRefStorage digests the files git keeps a bare repository's branches
 // in: packed-refs, reftable's table listing, and every folder and loose ref
-// under refs/heads.
-func stampRefStorage(gitDir string) (RefChangeStamp, bool) {
+// under refs/heads; or answers why it does not.
+func stampRefStorage(gitDir string) (RefChangeStamp, string, bool) {
 	digest := fnv.New64a()
 	writeRefFileStamp(digest, filepath.Join(gitDir, refChangeStampPackedRefsFile))
 	writeRefFileStamp(digest, filepath.Join(gitDir, filepath.FromSlash(refChangeStampReftableListing)))
@@ -81,7 +94,7 @@ func stampRefStorage(gitDir string) (RefChangeStamp, bool) {
 	// A walk does not follow a symbolic link, so the branches behind one
 	// would never change the stamp: such a repository is not stamped.
 	if info, err := os.Lstat(heads); err == nil && info.Mode()&fs.ModeSymlink != refChangeStampNoFileMode {
-		return 0, false
+		return 0, refChangeStampLinkReason, false
 	}
 	entries := 0
 	isLinked := false
@@ -111,10 +124,15 @@ func stampRefStorage(gitDir string) (RefChangeStamp, bool) {
 			writeRefInfoStamp(digest, info)
 			return nil
 		})
-	if err != nil || isLinked || entries > refChangeStampMaximumEntries {
-		return 0, false
+	switch {
+	case err != nil:
+		return 0, refChangeStampWalkReason, false
+	case isLinked:
+		return 0, refChangeStampLinkReason, false
+	case entries > refChangeStampMaximumEntries:
+		return 0, fmt.Sprintf(refChangeStampEntriesReasonFormat, refChangeStampMaximumEntries), false
 	}
-	return RefChangeStamp(digest.Sum64()), true
+	return RefChangeStamp(digest.Sum64()), "", true
 }
 
 // writeRefFileStamp adds a file's presence, size, modification time and

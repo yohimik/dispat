@@ -22,9 +22,10 @@ func TestRemoteRefStampChangesWithEveryBranchMoveWithoutAProcess(t *testing.T) {
 	require.NoError(t, err, "the first listing judges the remote")
 
 	started := GitInvocations()
-	stamp, isStamped := git.ResolveRemoteRefStamp(t.Context(), f.bare)
+	stamp, reason, isStamped := git.ResolveRemoteRefStamp(t.Context(), f.bare)
 	require.True(t, isStamped, "a bare repository on this machine is stamped")
-	again, _ := git.ResolveRemoteRefStamp(t.Context(), f.bare)
+	require.Empty(t, reason)
+	again, _, _ := git.ResolveRemoteRefStamp(t.Context(), f.bare)
 	require.Equal(t, stamp, again, "nothing moved")
 	require.Equal(t, started, GitInvocations(), "a stamp starts no git process")
 
@@ -40,7 +41,7 @@ func TestRemoteRefStampChangesWithEveryBranchMoveWithoutAProcess(t *testing.T) {
 	}
 	for _, move := range moves {
 		runGit(t, f.bare, move.command...)
-		next, isNextStamped := git.ResolveRemoteRefStamp(t.Context(), f.bare)
+		next, _, isNextStamped := git.ResolveRemoteRefStamp(t.Context(), f.bare)
 		require.True(t, isNextStamped)
 		require.NotEqual(t, stamp, next, "a branch %s changes the stamp", move.name)
 		stamp = next
@@ -52,8 +53,9 @@ func TestRemoteRefStampChangesWithEveryBranchMoveWithoutAProcess(t *testing.T) {
 func TestRemoteRefStampIsNotOfferedForATransportRemote(t *testing.T) {
 	f := newLocalRemoteFixture(t)
 	git, _ := newLoggedGitx(f.root)
-	_, isStamped := git.ResolveRemoteRefStamp(t.Context(), "file://"+f.bare)
+	_, reason, isStamped := git.ResolveRemoteRefStamp(t.Context(), "file://"+f.bare)
 	require.False(t, isStamped)
+	require.Equal(t, RefChangeStampTransportReason, reason)
 }
 
 // TestRefStorageStampGivesUpOnAnOversizedFolder: past the entry bound the
@@ -65,8 +67,13 @@ func TestRefStorageStampGivesUpOnAnOversizedFolder(t *testing.T) {
 		refs["refs/heads/dispat-bulk-"+strconv.Itoa(index)] = f.first
 	}
 	f.setRefs(t, refs)
-	_, isStamped := stampRefStorage(f.bare)
+	_, reason, isStamped := stampRefStorage(f.bare)
 	require.False(t, isStamped)
+	require.Equal(t, "refs/heads holds 1024 entries or more; git pack-refs --all in the mailbox moves its branches "+
+		"out of it", reason)
+	runGit(t, f.bare, "pack-refs", "--all")
+	_, _, isStamped = stampRefStorage(f.bare)
+	require.True(t, isStamped, "packed branches are stamped again")
 }
 
 // A walk does not follow a symbolic link, so branches behind one never move
@@ -83,8 +90,9 @@ func TestRefStorageStampRefusesLinkedBranchFolders(t *testing.T) {
 				target = filepath.Join(target, "heads")
 			}
 			require.NoError(t, os.Symlink(target, path))
-			_, isStamped := stampRefStorage(f.bare)
+			_, reason, isStamped := stampRefStorage(f.bare)
 			require.False(t, isStamped)
+			require.Equal(t, refChangeStampLinkReason, reason)
 		})
 	}
 }

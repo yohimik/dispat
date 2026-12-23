@@ -52,6 +52,7 @@ const (
 	workerChangeBackoffLogField      = "backoffSteps"
 	workerChangeIntervalLogField     = "checkInterval"
 	workerPollIntervalLogField       = "pollInterval"
+	workerChangeReasonLogField       = "reason"
 )
 
 // isAwaitingDiscovery reports whether this node waits to learn of a probe or
@@ -64,16 +65,16 @@ func (w *Worker) isAwaitingDiscovery(now time.Time) bool {
 }
 
 // mailboxChangeStampx is a mailbox that can stamp the state of its branches
-// without starting a process, and answers false when it cannot.
+// without starting a process, and answers false with why when it cannot.
 type mailboxChangeStampx interface {
-	ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, bool)
+	ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, string, bool)
 }
 
 // ResolveChangeStamp stamps the mailbox's branches when the mailbox is a
 // repository this process reads in place.
-func (m *GitMailbox) ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, bool) {
+func (m *GitMailbox) ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, string, bool) {
 	if m.plumbing == nil {
-		return 0, false
+		return 0, gitx.RefChangeStampTransportReason, false
 	}
 	return m.plumbing.ResolveRemoteRefStamp(ctx, m.endpoint)
 }
@@ -86,11 +87,16 @@ type workerChangeWatch struct {
 	interval time.Duration
 	baseline gitx.RefChangeStamp
 	// isStamped is whether the baseline was taken; a mailbox that could not
-	// be stamped is checked again only after the next poll.
-	isStamped bool
-	// isReported keeps the enabled or disabled line to one per change of
-	// state.
-	isReported bool
+	// be stamped is checked again only after the next poll. reason is why it
+	// could not, and isCaptured whether a stamp was asked for yet.
+	isStamped  bool
+	reason     string
+	isCaptured bool
+	// reportedStates are the states, a reason or the empty one of a stamped
+	// mailbox, already logged at their level; a state entered again is
+	// logged at trace. The states are few and fixed, so the set needs no
+	// bound.
+	reportedStates map[string]bool
 	// isWokenByChange is whether the poll under way was started by a change
 	// check, which settle then judges.
 	isWokenByChange bool
@@ -120,16 +126,34 @@ func (w *workerChangeWatch) capture(ctx context.Context) {
 	if w.source == nil {
 		return
 	}
-	stamp, isStamped := w.source.ResolveChangeStamp(ctx)
-	if isStamped != w.isStamped || !w.isReported {
-		message := workerChangeCheckDisabledMessage
-		if isStamped {
-			message = workerChangeCheckEnabledMessage
-		}
-		w.log.Debug().Msg(message)
-		w.isReported = true
+	stamp, reason, isStamped := w.source.ResolveChangeStamp(ctx)
+	if !w.isCaptured || isStamped != w.isStamped || reason != w.reason {
+		w.reportState(reason, isStamped)
 	}
-	w.baseline, w.isStamped = stamp, isStamped
+	w.baseline, w.reason, w.isStamped, w.isCaptured = stamp, reason, isStamped, true
+}
+
+// reportState logs a new state of the watch. A stamped mailbox and a remote
+// one are debug lines; a path mailbox that cannot be stamped, for a reason
+// its operator can remove, is a warning. Each state is logged at its level
+// the first time and at trace when the watch enters it again.
+func (w *workerChangeWatch) reportState(reason string, isStamped bool) {
+	level := zerolog.DebugLevel
+	if !isStamped && reason != gitx.RefChangeStampTransportReason {
+		level = zerolog.WarnLevel
+	}
+	if w.reportedStates[reason] {
+		level = zerolog.TraceLevel
+	}
+	if w.reportedStates == nil {
+		w.reportedStates = make(map[string]bool)
+	}
+	w.reportedStates[reason] = true
+	if isStamped {
+		w.log.WithLevel(level).Msg(workerChangeCheckEnabledMessage)
+		return
+	}
+	w.log.WithLevel(level).Str(workerChangeReasonLogField, reason).Msg(workerChangeCheckDisabledMessage)
 }
 
 // settle judges the poll that just ran: progress resets the backoff, and a
@@ -190,7 +214,7 @@ func (w *workerChangeWatch) rearm() <-chan time.Time {
 // mailbox that can no longer be stamped counts as changed, so the poll that
 // follows decides.
 func (w *workerChangeWatch) isChanged(ctx context.Context) bool {
-	stamp, isStamped := w.source.ResolveChangeStamp(ctx)
+	stamp, _, isStamped := w.source.ResolveChangeStamp(ctx)
 	if isStamped && stamp == w.baseline {
 		return false
 	}
