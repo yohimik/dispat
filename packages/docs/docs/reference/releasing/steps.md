@@ -194,11 +194,11 @@ artifacts during the announce stage:
 ```json title="dispat.json"
 {
   "scripts": {
-    "build": "make dist && echo \"DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz\" >> \"$DISPAT_OUTPUT\"",
+    "build": "make dist",
     "publish": "make upload",
     "write-changelog": "dispat changelog",
     "release-commit": "dispat commit --tag --push",
-    "announce": "dispat github"
+    "announce": "echo \"DISPAT_EXPORT_GITHUB=$PWD/dist/app.tgz\" >> \"$DISPAT_OUTPUT\" && dispat github"
   },
   "spaces": {
     "libs": {
@@ -216,14 +216,16 @@ artifacts during the announce stage:
 
 The flow executes in this sequence:
 
-1. **build** generates `dist/app.tgz` and exports its path, opting the package into GitHub release creation with that
-   asset attached.
+1. **build** generates `dist/app.tgz`.
 2. **beforePublish** writes changelog updates, commits the package files, creates a tag, and pushes upstream.
 3. **publish** uploads packages to your package registry.
-4. **announce** creates the GitHub release and attaches the exported build file.
+4. **announce** exports the path of the build file, which opts the package into a GitHub release, and creates the
+   release with the file attached.
 
-At the end of the run, the recorder finds the existing changelog (`W226`), tag (`W223`), and GitHub release (`W224`)
-and skips those writes.
+Right after the publish, the run's own tagging and changelog recorder find the existing tag (`W223`) and entry
+(`W226`) and skip those writes. Its GitHub recorder skips the package with an info-level notice, because no script has
+exported `DISPAT_EXPORT_GITHUB` yet. An export from the build stage would have the run create the GitHub release right
+after the publish instead, and `dispat github` in announce would then find it and report `W224`.
 
 ## What to do when something fails
 

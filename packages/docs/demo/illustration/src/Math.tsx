@@ -6,7 +6,8 @@ import {useDemoLayout} from './layout';
 
 // The claim that the model is mathematics rather than machinery, twenty-three
 // seconds at Root.tsx's twenty frames per second. Planning is a pure function
-// of the explicit history, graph, and configuration inputs. It needs no
+// of the explicit history, reachable tags, graph, and configuration inputs
+// (internals/architecture.md, Planning). It needs no
 // persistent release cache or database, and version decisions do not consult
 // a clock. Scripts and registry observations can still change those inputs.
 // The final beat draws the commit parser's bounded left-to-right scan.
@@ -17,7 +18,7 @@ import {useDemoLayout} from './layout';
 const bar = (frame: number, a: number, b: number) =>
   interpolate(frame, [a, b], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
 
-const CHANGED = [...INF, msg('● changed'), ...kv('package', 'core'), ...kv('bump', 'minor'), ...kv('version', '"1.4.2 -> 1.5.0"')];
+const CHANGED = [...INF, msg('● changed'), ...kv('bump', 'minor'), ...kv('channel', 'stable'), ...kv('dueToProviders', '[]'), ...kv('ownCommits', '2'), ...kv('package', 'core'), ...kv('reason', 'direct'), ...kv('space', 'libs'), ...kv('version', '"1.4.2 -> 1.5.0"')];
 const PLAN = [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '7'), ...kv('releasing', '3')];
 
 const rows: TermRow[] = [
@@ -29,7 +30,7 @@ const rows: TermRow[] = [
   outRow(106, PLAN),
   outRow(122, [{text: '# same inputs, same plan: the planner is a pure function', color: colors.dim}]),
   outRow(142, [{text: '# qualified idempotence: recorded tags are skipped on a rerun', color: colors.green}]),
-  outRow(158, [{text: '# unknown publish outcome: reconcile the destination before retrying', color: colors.yellow}]),
+  outRow(158, [{text: '# a publish with no tag: adopted only when its identity matches (W196)', color: colors.yellow}]),
   outRow(326, [{text: '# ccme: untrusted commit messages in CI, parsed in one pass', color: colors.dim}]),
 ];
 
@@ -69,6 +70,8 @@ export const Math_: React.FC = () => {
           <span style={{color: colors.fg}}>f(</span>
           <span style={{color: colors.cyan}}>history</span>
           <span style={{color: colors.dim}}>, </span>
+          <span style={{color: colors.cyan}}>reachable tags</span>
+          <span style={{color: colors.dim}}>, </span>
           <span style={{color: colors.cyan}}>graph</span>
           <span style={{color: colors.dim}}>, </span>
           <span style={{color: colors.cyan}}>config</span>
@@ -88,7 +91,7 @@ export const Math_: React.FC = () => {
           <span style={{color: colors.fg}}>release(release(s))</span>
         </>
       ),
-      note: 'Applies to successfully recorded releases with unchanged inputs. External publish outcomes may need checking after an interrupted run.',
+      note: 'Applies to successfully recorded releases with unchanged inputs. An unrecorded publication is adopted only on a verified identity (W196).',
     },
     {
       from: 300,
@@ -147,7 +150,8 @@ export const Math_: React.FC = () => {
                 right: 0,
                 top: mobile ? (beat.chip === 'linear' ? 480 : 380) : beat.chip === 'linear' ? 580 : 500,
                 textAlign: 'center',
-                fontSize: mobile ? 38 : 62,
+                // The plan's four inputs make the widest equation.
+                fontSize: beat.chip === 'deterministic' ? (mobile ? 32 : 52) : mobile ? 38 : 62,
                 fontWeight: 700,
               }}>
               {beat.equation}

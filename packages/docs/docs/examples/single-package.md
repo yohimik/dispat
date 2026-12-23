@@ -111,19 +111,15 @@ after any accepted publication, reconcile its records first as described below.
 
 If your manifest already lives beside the code in a subfolder, commands can run there directly:
 
-```json
-{
-  "scripts": {
-    "build": "npm ci && npm run build",
-    "publish": "npm publish --access public"
-  },
-  "packages": {
-    "app": {
-      "path": "src",
-      "flow": { "build": "build", "publish": "publish" }
-    }
-  }
-}
+```yaml title="dispat.yaml"
+scripts:
+  build: npm ci && npm run build
+  publish: npm publish --access public
+
+packages:
+  app:
+    path: src
+    flow: {build: build, publish: publish}
 ```
 
 Here, scripts run beside the manifest and the changelog is written in the same folder. Keep the dispat configuration
@@ -138,6 +134,10 @@ $ dispat status
 09:31:07 INF ● changed bump=minor channel=stable dueToProviders=[] ownCommits=1 package=app reason=direct space=app version="0.0.0 -> 0.1.0"
 09:31:07 INF release plan ready held=0 packages=1 releasing=1
 ```
+
+A release of this configuration leaves two records: the `app@0.1.0` tag and the entry in `src/CHANGELOG.md`. It
+creates no GitHub release, because a package opts into one by exporting `DISPAT_EXPORT_GITHUB` from a script, or through
+[`github.allPackages`](../configuration/records.md#github).
 
 Channels, changelogs, GitHub releases, hooks and `dispat run` also work with one package. To release a second
 deliverable later, add another entry or a space and declare any dependency between them.

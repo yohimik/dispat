@@ -1,24 +1,37 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO} from './components';
+import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, WRN, msg, kv} from './components';
 import {useDemoLayout} from './layout';
 
-// Publishing crosses a network boundary, so this scene carefully separates
-// confirmed progress from an ambiguous response. A durable tag lets a rerun
-// skip recorded work. If publishing may have succeeded before the tag was
-// written, the destination must be checked or the publisher must be safe to
-// repeat. This is the useful, qualified meaning of idempotence here.
+// Publishing crosses a network boundary, so this scene separates confirmed
+// progress from an unrecorded publication, as recovery.md does. A durable tag
+// lets a rerun skip recorded work. When a run stops after npm accepted the
+// upload and before the tag was written, the next run plans the same version,
+// npm refuses the upload, and dispat asks whether the registry holds this
+// run's artefact: npm's dist.integrity against the INTEGRITY the build
+// exported (release/adoption.go verifyNpmIntegrity), or a
+// publish.adoptPublished verify script for other destinations. A match is
+// adopted as published (W196); another artefact is refused (E198). Without
+// either check, rerunning the npm publish is unsafe: recover forward with a
+// new version.
+//
+// The W196 and published rows are verbatim from a run of the current build
+// against a registry holding the version, with the timestamp normalized; the
+// npm refusal lines in between are npm's own and are left out.
 
 const bar = (frame: number, a: number, b: number) =>
   interpolate(frame, [a, b], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
 
 const rows: TermRow[] = [
   cmdRow(18, 'dispat'),
-  outRow(55, [{text: '# operator note: publish response lost before its tag was recorded', color: colors.yellow}]),
-  cmdRow(204, 'npm view @acme/api@1.5.0 version'),
-  outRow(270, [{text: '1.5.0  # destination confirms the publish landed', color: colors.cyan}]),
-  outRow(298, [{text: '# record/reconcile that result before any retry', color: colors.dim}]),
+  outRow(55, [{text: '# the run stopped after npm accepted @acme/api@1.5.0, before its tag was written', color: colors.yellow}]),
+  cmdRow(130, 'npm view @acme/api@1.5.0 version'),
+  outRow(180, [{text: '1.5.0', color: colors.fg}]),
+  cmdRow(204, 'dispat'),
+  outRow(250, [...WRN, msg("the destination already held this version as this run's artefact; adopted it as published"), ...kv('code', 'W196'),
+    ...kv('evidence', '"the registry\'s integrity of @acme/api@1.5.0 is sha512-Xk2c9Q4dW1Pq="'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('tag', 'api@1.5.0'), ...kv('version', '1.5.0')]),
+  outRow(276, [...INF, msg('published'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('tag', 'api@1.5.0'), ...kv('version', '1.5.0')]),
 ];
 
 export const PROGRESS_DURATION = 380;
@@ -103,18 +116,18 @@ export const Progress: React.FC = () => {
         <Card
           active={bar(f, 118, 140)}
           left={725}
-          label="uncertain"
-          title="The response was lost"
-          body="Publishing may have succeeded before its tag could be written."
+          label="unrecorded"
+          title="Published, no tag"
+          body="The run stopped after npm accepted the upload and before the tag was written."
           color={colors.yellow}
           mobile={mobile} index={1}
         />
         <Card
           active={bar(f, 204, 226)}
           left={1260}
-          label="idempotent retry"
-          title="Check before retrying"
-          body="Confirm destination state, then use a configured publisher that is safe to repeat."
+          label="identity"
+          title="Adopt only a match"
+          body="The next run adopts the version when npm's integrity matches its build (W196) and refuses another artefact (E198)."
           color={colors.cyan}
           mobile={mobile} index={2}
         />
@@ -131,7 +144,7 @@ export const Progress: React.FC = () => {
             opacity: fadeIO(f, 220, 238, 372, 392),
           }}
         >
-          dispat does not infer an ambiguous destination result. Check it before rerunning with an idempotent publisher.
+          Without INTEGRITY or a publish.adoptPublished check, rerunning npm publish is unsafe. Recover forward with a new version.
         </div>
         <SceneTerminal rows={rows} f={f} />
       </div>

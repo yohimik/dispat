@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {colors, font} from './theme';
-import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, msg, kv} from './components';
+import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, WRN, msg, kv} from './components';
 import {Edit} from './Polyglot';
 import {useDemoLayout} from './layout';
 
@@ -14,7 +14,8 @@ import {useDemoLayout} from './layout';
 // Last the local-link bracket: `autowriter --link-local` writes the go.mod
 // `replace` pointing a workspace dependency at its folder, the tests run
 // against the working tree, `--unlink-local` takes the redirect back out,
-// and `scanner --verify-unlinked` proves the bracket closed.
+// and `scanner --root-only --verify-unlinked` proves the bracket closed, as
+// the bracket in reference/pipelines.md runs it.
 //
 // No title: the landing page crops the clip's empty top strip away and
 // shows the feature text under the clip.
@@ -22,20 +23,51 @@ import {useDemoLayout} from './layout';
 const bar = (frame: number, a: number, b: number) =>
   interpolate(frame, [a, b], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
 
+// Each command's output is verbatim from a run of the current build, with the
+// timestamp normalized. The replacer applies every --replace to every file
+// it is given, so each file also reports the pair it does not hold as
+// missing (editing/replacer.md).
+const APPLIED = colors.green;
+const MISSING = colors.dim;
+
 const rows: TermRow[] = [
   cmdRow(10, "dispat if 'ENV=prod' --then 'echo deploying to prod' --else 'echo deploying to stage'"),
   outRow(148, [{text: 'deploying to prod', color: colors.green, weight: 700}]),
   cmdRow(180, "dispat replacer --replace 'com.acme:core:1.4.2=>com.acme:core:1.5.0' --replace '@acme/core@1.4.2=>@acme/core@1.5.0' build.gradle README.md"),
-  outRow(402, [{text: 'build.gradle  applied  com.acme:core:1.4.2 -> com.acme:core:1.5.0', color: colors.green}]),
-  outRow(430, [{text: 'README.md     applied  @acme/core@1.4.2 -> @acme/core@1.5.0', color: colors.green}]),
+  outRow(402, [
+    {text: 'build.gradle\n', color: colors.fg},
+    {text: '  applied  com.acme:core:1.4.2 -> com.acme:core:1.5.0\n', color: APPLIED},
+    {text: '  missing  @acme/core@1.4.2 -> @acme/core@1.5.0\n', color: MISSING},
+    {text: '  1 occurrence(s) replaced', color: colors.dim},
+  ]),
+  outRow(430, [
+    {text: 'README.md\n', color: colors.fg},
+    {text: '  applied  @acme/core@1.4.2 -> @acme/core@1.5.0\n', color: APPLIED},
+    {text: '  missing  com.acme:core:1.4.2 -> com.acme:core:1.5.0\n', color: MISSING},
+    {text: '  1 occurrence(s) replaced', color: colors.dim},
+  ]),
+  outRow(442, [{text: '2 file(s), 2 occurrence(s): 2 applied, 0 skipped, 2 missing', color: colors.dim}]),
   cmdRow(466, 'dispat autowriter --link-local --since all --sync-lock=false'),
-  outRow(568, [{text: 'packages/api/go.mod  applied  link  github.com/acme/core  ../core', color: colors.green}]),
+  outRow(556, [...WRN, msg('local links must be removed before publishing; run autowriter --unlink-local first')]),
+  outRow(568, [
+    {text: 'packages/api/go.mod\n', color: colors.fg},
+    {text: '  applied  link     github.com/acme/core  ../core\n', color: APPLIED},
+    {text: '2 package(s): 1 applied, 0 skipped, 0 missing', color: colors.dim},
+  ]),
   cmdRow(586, 'dispat tests'),
-  outRow(620, [...INF, msg('run finished'), ...kv('failed', '0'), ...kv('ran', '2'), ...kv('script', 'tests')]),
+  outRow(620, [...INF, msg('run finished'), ...kv('failed', '0'), ...kv('ran', '2'), ...kv('script', 'tests'), ...kv('skipped', '0')]),
   cmdRow(646, 'dispat autowriter --unlink-local --since all --sync-lock=false'),
-  outRow(750, [{text: 'packages/api/go.mod  applied  link  github.com/acme/core  (removed)', color: colors.green}]),
-  cmdRow(768, 'dispat scanner --verify-unlinked'),
-  outRow(834, [{text: '3 manifest(s), 1 dependency declaration(s)', color: colors.dim}]),
+  outRow(750, [
+    {text: 'packages/api/go.mod\n', color: colors.fg},
+    {text: '  applied  link     github.com/acme/core  (removed)\n', color: APPLIED},
+    {text: '2 package(s): 1 applied, 0 skipped, 0 missing', color: colors.dim},
+  ]),
+  cmdRow(768, 'dispat scanner --root-only --verify-unlinked'),
+  outRow(850, [
+    {text: 'build.gradle  gradle\n', color: colors.fg},
+    {text: '  dependencies  com.acme:core  1.5.0\n', color: colors.dim},
+    {text: '1 manifest(s), 1 dependency declaration(s)', color: colors.dim},
+  ]),
 ];
 
 /** The two files the replacer touches, drawn like the polyglot editor. */

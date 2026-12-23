@@ -31,8 +31,13 @@ for the failed package. Changesets uses the npm registry to find what remains to
 commit history, and resolved configuration to plan the remaining work.
 
 This does not make upload and tagging atomic. If an upload succeeds and the process stops before recording its tag,
-dispat cannot infer the result from Git alone. Check the destination before retrying that package. Custom publish
-commands must handle their own partial writes, whether they publish npm packages, images, or infrastructure changes.
+Git alone does not show the publication, and the next run plans the same version again. When the destination refuses
+that upload, dispat asks whether it holds this run's artefact: for npm through the registry's `dist.integrity` when the
+build exported `INTEGRITY`, otherwise through a [`publish.adoptPublished`](./configuration/spaces.md#publish) verify
+script. A match is adopted as published (`W196`) and another artefact is refused (`E198`). Without either check,
+rerunning an npm publish is unsafe; see [Recovering from a failed run](./reference/releasing/recovery.md). Custom
+publish commands must handle their own partial writes, whether they publish npm packages, images, or infrastructure
+changes.
 
 ## Blast radius
 

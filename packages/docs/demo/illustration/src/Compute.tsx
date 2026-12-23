@@ -28,20 +28,21 @@ const add = (t: string): {text: string; color?: string; weight?: number}[] => [
 const rows: TermRow[] = [
   outRow(4, [{text: '# preview manifest evidence; write only after review', color: colors.dim}]),
   cmdRow(12, fixture.command),
-  outRow(48, [...add('web -> core (dependencies)  '), {text: 'package.json: "@acme/core": "workspace:*"', color: colors.dim}]),
+  outRow(48, [...add('web -> core (dependencies)  '), {text: fixture.previewContains[1], color: colors.dim}]),
   outRow(76, [
     {text: '+ initial ', color: colors.green, weight: 700},
-    {text: 'core 1.4.2     '},
+    {text: 'core 1.4.2  '},
     {text: 'packages/core/package.json declares 1.4.2; no release tag yet', color: colors.dim},
   ]),
   outRow(96, [
     {text: '+ initial ', color: colors.green, weight: 700},
-    {text: 'web 2.1.0      '},
+    {text: 'web 2.1.0  '},
     {text: 'packages/web/package.json declares 2.1.0; no release tag yet', color: colors.dim},
   ]),
+  outRow(110, [{text: '3 suggestion(s); apply all with --write, choose with --interactive', color: colors.fg}]),
   outRow(122, [{text: '# preview left dispat.yaml unchanged', color: colors.dim}]),
   cmdRow(150, fixture.writeCommand),
-  outRow(202, [{text: fixture.writeContains, color: colors.green}]),
+  outRow(202, [{text: `${fixture.writeContains} to dispat.yaml (previous copies carry the .backup suffix)`, color: colors.green}]),
 ];
 
 // Each edge draws itself the moment its `+ add` line prints.

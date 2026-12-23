@@ -99,14 +99,14 @@ def verify_glue(root: Path) -> None:
     tested = dispat(repo, "tests", "--since", "all"); assert "run finished failed=0 ran=2 script=tests" in tested, tested
     unlinked = dispat(repo, "autowriter", "--unlink-local", "--since", "all", "--sync-lock=false")
     assert "github.com/acme/core  (removed)" in unlinked, unlinked
-    verified = dispat(repo, "scanner", "--verify-unlinked"); assert "3 manifest(s), 1 dependency declaration(s)" in verified, verified
+    verified = dispat(repo, "scanner", "--root-only", "--verify-unlinked"); assert "1 manifest(s), 1 dependency declaration(s)" in verified, verified
     print("GLUE START\n" + git(repo, "log", "-1", "--oneline").strip())
     print("$ dispat if 'ENV=prod' --then 'echo deploying to prod' --else 'echo deploying to stage'\n" + branch.rstrip())
     print("$ dispat replacer ... build.gradle README.md\n" + replaced.rstrip())
     print("$ dispat autowriter --link-local --since all --sync-lock=false\n" + linked.rstrip())
     print("$ dispat tests --since all\n" + tested.rstrip())
     print("$ dispat autowriter --unlink-local --since all --sync-lock=false\n" + unlinked.rstrip())
-    print("$ dispat scanner --verify-unlinked\n" + verified.rstrip())
+    print("$ dispat scanner --root-only --verify-unlinked\n" + verified.rstrip())
 
 def main() -> None:
     if not DISPAT.is_file(): raise SystemExit(f"demo CLI not found: {DISPAT}")

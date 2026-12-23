@@ -1,6 +1,6 @@
 import React from 'react';
 import {interpolate, Sequence, useCurrentFrame} from 'remotion';
-import {NodeView, SceneTerminal, SceneTitle, TermRow, cmdRow, outRow, typingProgress, INF, ERR, msg, kv} from './components';
+import {NodeView, SceneTerminal, SceneTitle, TermRow, cmdRow, outRow, typingProgress, INF, ERR, WRN, msg, kv} from './components';
 import {Pulse, Stage} from './Stage';
 import {releaseGraph} from './graph';
 import {MASTER_TITLES, MASTER_DURATION, isTitleVisible} from './title-timeline';
@@ -97,33 +97,48 @@ const pulses: Pulse[] = [
 // The scene's terminal, in step with the graph: the plan lines print as the
 // cards take their marks, each run opens with the command that starts it,
 // and every log line lands at the moment the diagram shows the state it
-// reports.
+// reports. The lines are verbatim from two runs of the current build over
+// this graph (core's and api's spaces under isBuildWaitingPublish
+// {build: publish}), with timestamps and durations normalized and the
+// interleaving of the concurrent packages following the graph. Left out:
+// the unchanged lines for docs and mobile, the other stages' start and
+// finish lines, the script output and the per-package summaries. web is
+// skipped with W194 because its build takes api's publish as input, and the
+// re-run names both catch-up releases with W193 before its plan.
+const SPACE = {core: 'go', api: 'docker', web: 'docker', utils: 'npm', sdk: 'npm'} as const;
+
 const rows: TermRow[] = [
   cmdRow(142, 'git commit -m "feat(core)^^: add streaming api"'),
   cmdRow(216, 'git commit -m "fix(utils)^: close file handle leak"'),
   cmdRow(300, 'dispat status'),
-  outRow(322, [...INF, msg('● changed'), ...kv('package', 'core'), ...kv('bump', 'minor'), ...kv('version', '"1.4.2 -> 1.5.0"')]),
-  outRow(326, [...INF, msg('● changed'), ...kv('dueToProviders', '["core"]'), ...kv('package', 'api'), ...kv('reason', '"propagated from core"'), ...kv('version', '"0.8.2 -> 0.8.3"')]),
-  outRow(330, [...INF, msg('● changed'), ...kv('package', 'utils'), ...kv('bump', 'patch'), ...kv('version', '"2.0.3 -> 2.0.4"')]),
+  outRow(322, [...INF, msg('● changed'), ...kv('bump', 'minor'), ...kv('channel', 'stable'), ...kv('dueToProviders', '[]'), ...kv('ownCommits', '1'), ...kv('package', 'core'), ...kv('reason', 'direct'), ...kv('space', SPACE.core), ...kv('version', '"1.4.2 -> 1.5.0"')]),
+  outRow(324, [...INF, msg('● changed'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dependsOn', '["core"]'), ...kv('dueToProviders', '["core"]'), ...kv('ownCommits', '0'), ...kv('package', 'api'), ...kv('reason', '"propagated from core"'), ...kv('space', SPACE.api), ...kv('version', '"0.8.2 -> 0.8.3"')]),
+  outRow(326, [...INF, msg('● changed'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dueToProviders', '[]'), ...kv('ownCommits', '1'), ...kv('package', 'utils'), ...kv('reason', 'direct'), ...kv('space', SPACE.utils), ...kv('version', '"2.0.3 -> 2.0.4"')]),
+  outRow(328, [...INF, msg('● changed'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dependsOn', '["utils"]'), ...kv('dueToProviders', '["utils"]'), ...kv('ownCommits', '0'), ...kv('package', 'sdk'), ...kv('reason', '"propagated from utils"'), ...kv('space', SPACE.sdk), ...kv('version', '"0.3.1 -> 0.3.2"')]),
+  outRow(330, [...INF, msg('● changed'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dependsOn', '["api","sdk"]'), ...kv('dueToProviders', '["core"]'), ...kv('ownCommits', '0'), ...kv('package', 'web'), ...kv('reason', '"propagated from core"'), ...kv('space', SPACE.web), ...kv('version', '"2.1.0 -> 2.1.1"')]),
   outRow(334, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '7'), ...kv('releasing', '5')]),
   cmdRow(340, 'dispat'),
-  outRow(350, [...INF, msg('build started'), ...kv('package', 'core'), ...kv('stage', 'build')]),
-  outRow(352, [...INF, msg('build started'), ...kv('package', 'utils'), ...kv('stage', 'build')]),
-  outRow(420, [...INF, msg('build started'), ...kv('package', 'sdk'), ...kv('stage', 'build')]),
-  outRow(470, [...INF, msg('published'), ...kv('package', 'utils'), ...kv('tag', 'utils@2.0.4'), ...kv('version', '2.0.4')]),
-  outRow(478, [...INF, msg('published'), ...kv('package', 'core'), ...kv('tag', 'core@1.5.0'), ...kv('version', '1.5.0')]),
-  outRow(480, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build')]),
-  outRow(515, [...INF, msg('published'), ...kv('package', 'sdk'), ...kv('tag', 'sdk@0.3.2')]),
-  outRow(580, [...ERR, msg('build script failed'), ...kv('error', '"exit status 1"'), ...kv('package', 'api'), ...kv('stage', 'build')]),
-  outRow(664, [...INF, msg('done'), ...kv('cancelled', '0'), ...kv('failed', '1'), ...kv('published', '3'), ...kv('skipped', '1'), ...kv('unchanged', '2')]),
+  outRow(350, [...INF, msg('build started'), ...kv('package', 'core'), ...kv('stage', 'build'), ...kv('version', '1.5.0')]),
+  outRow(352, [...INF, msg('build started'), ...kv('package', 'utils'), ...kv('stage', 'build'), ...kv('version', '2.0.4')]),
+  outRow(420, [...INF, msg('build started'), ...kv('package', 'sdk'), ...kv('stage', 'build'), ...kv('version', '0.3.2')]),
+  outRow(470, [...INF, msg('published'), ...kv('package', 'utils'), ...kv('stage', 'publish'), ...kv('tag', 'utils@2.0.4'), ...kv('version', '2.0.4')]),
+  outRow(478, [...INF, msg('published'), ...kv('package', 'core'), ...kv('stage', 'publish'), ...kv('tag', 'core@1.5.0'), ...kv('version', '1.5.0')]),
+  outRow(480, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '0.8.3')]),
+  outRow(515, [...INF, msg('published'), ...kv('package', 'sdk'), ...kv('stage', 'publish'), ...kv('tag', 'sdk@0.3.2'), ...kv('version', '0.3.2')]),
+  outRow(580, [...ERR, msg('build script failed'), ...kv('error', '"exit status 1"'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '0.8.3')]),
+  outRow(584, [...WRN, msg('skipped'), ...kv('code', 'W194'), ...kv('package', 'web'), ...kv('reason', '"provider api failed or was skipped, and this package\'s build takes its publish as input"'), ...kv('stage', 'build'), ...kv('version', '2.1.1')]),
+  outRow(664, [...INF, msg('done'), ...kv('cancelled', '0'), ...kv('failed', '1'), ...kv('held', '0'), ...kv('published', '3'), ...kv('skipped', '1'), ...kv('took', '20.5s'), ...kv('unchanged', '2')]),
   cmdRow(670, 'git commit -am "chore(api): repair failing test"'),
   cmdRow(750, 'dispat'),
-  outRow(765, [...INF, msg('↻ catch-up'), ...kv('package', 'api'), ...kv('reason', '"catch-up from core"'), ...kv('version', '"0.8.2 -> 0.8.3"')]),
-  outRow(775, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build')]),
-  outRow(835, [...INF, msg('published'), ...kv('package', 'api'), ...kv('tag', 'api@0.8.3'), ...kv('version', '0.8.3')]),
-  outRow(837, [...INF, msg('build started'), ...kv('package', 'web'), ...kv('stage', 'build')]),
-  outRow(880, [...INF, msg('published'), ...kv('package', 'web'), ...kv('tag', 'web@2.1.1'), ...kv('version', '2.1.1')]),
-  outRow(888, [...INF, msg('done'), ...kv('cancelled', '0'), ...kv('failed', '0'), ...kv('published', '2'), ...kv('skipped', '0'), ...kv('unchanged', '5')]),
+  outRow(760, [...WRN, msg('catch-up release at 0.8.3: discharging work already published by core@1.5.0'), ...kv('code', 'W193'), ...kv('package', 'api')]),
+  outRow(762, [...WRN, msg('catch-up release at 2.1.1: discharging work already published by core@1.5.0'), ...kv('code', 'W193'), ...kv('package', 'web')]),
+  outRow(765, [...INF, msg('↻ catch-up'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dependsOn', '["core"]'), ...kv('dueToProviders', '["core"]'), ...kv('ownCommits', '0'), ...kv('package', 'api'), ...kv('reason', '"catch-up from core"'), ...kv('space', SPACE.api), ...kv('version', '"0.8.2 -> 0.8.3"')]),
+  outRow(767, [...INF, msg('↻ catch-up'), ...kv('bump', 'patch'), ...kv('channel', 'stable'), ...kv('dependsOn', '["api","sdk"]'), ...kv('dueToProviders', '["core"]'), ...kv('ownCommits', '0'), ...kv('package', 'web'), ...kv('reason', '"catch-up from core"'), ...kv('space', SPACE.web), ...kv('version', '"2.1.0 -> 2.1.1"')]),
+  outRow(775, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '0.8.3')]),
+  outRow(835, [...INF, msg('published'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('tag', 'api@0.8.3'), ...kv('version', '0.8.3')]),
+  outRow(837, [...INF, msg('build started'), ...kv('package', 'web'), ...kv('stage', 'build'), ...kv('version', '2.1.1')]),
+  outRow(880, [...INF, msg('published'), ...kv('package', 'web'), ...kv('stage', 'publish'), ...kv('tag', 'web@2.1.1'), ...kv('version', '2.1.1')]),
+  outRow(888, [...INF, msg('done'), ...kv('cancelled', '0'), ...kv('failed', '0'), ...kv('held', '0'), ...kv('published', '2'), ...kv('skipped', '0'), ...kv('took', '9.9s'), ...kv('unchanged', '5')]),
 ];
 
 // The fade-in order of the cards in S1, providers before consumers.

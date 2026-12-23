@@ -215,7 +215,7 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         <Link to="/internals/architecture">Planning is deterministic</Link>: the same history, package graph, and
         configuration produce the same plan. It needs no persistent release cache or database, and version decisions
         do not depend on the clock. Repeating a completed release skips its recorded versions; a publish without
-        a recorded tag still needs a destination check or an idempotent publisher. <Link to="/go/ccme">CCME parsing</Link> reads each commit message from left to right
+        a recorded tag is adopted only when its identity is verified. <Link to="/go/ccme">CCME parsing</Link> reads each commit message from left to right
         without backtracking.
       </>
     ),
@@ -224,9 +224,11 @@ const EXTRA_SLIDES: ExtraSlide[] = [
   {
     body: (
       <>
-        Git tags record completed releases so the next run can skip them. If a publish response is lost before its
-        tag is written, check the destination before rerunning, or use an <strong>idempotent publisher</strong> that
-        safely accepts the same request again. <Link to="/reference/releasing/recovery">Read about recovery and retries</Link>.
+        Git tags record completed releases so the next run can skip them. If a run stops after the registry accepted a
+        version and before its tag, the next run <strong>adopts</strong> that version only when it is the artefact the
+        run built (<code>W196</code>), checked for npm against the <code>INTEGRITY</code> the build exported, and
+        refuses another one (<code>E198</code>). Without that check, rerunning the publish is unsafe.{' '}
+        <Link to="/reference/releasing/recovery">Read about recovery and retries</Link>.
       </>
     ),
     scene: 'progress',
@@ -258,7 +260,7 @@ const EXTRA_SLIDES: ExtraSlide[] = [
           <code>autowriter --link-local</code>
         </Link>{' '}
         opens the bracket that points workspace dependencies at their folders for tests, with{' '}
-        <code>--unlink-local</code> and <code>scanner --verify-unlinked</code> closing and proving it.
+        <code>--unlink-local</code> and <code>scanner --root-only --verify-unlinked</code> closing and proving it.
       </>
     ),
     scene: 'glue',

@@ -58,7 +58,7 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
     name: 'Release story',
     title: 'One release from commit to catch-up',
     description:
-      'Seven package cards from web, service, game and native workspaces, with docs and mobile never joining the plan. Two commits decide the blast radius: feat(core)^^ reaches every downstream consumer and fix(utils)^ its direct consumers. dispat status prints the plan. The release builds and publishes in dependency order, in parallel, with api waiting for core@1.5.0. api’s tests fail and web is skipped while core, utils and sdk publish. After the repair is committed, the same dispat command catches up api and then web.',
+      'Seven package cards from web, service, game and native workspaces, with docs and mobile never joining the plan. Two commits decide the blast radius: feat(core)^^ reaches every downstream consumer and fix(utils)^ its direct consumers. dispat status prints the plan. The release builds and publishes in dependency order, in parallel, with api waiting for core@1.5.0. api’s tests fail and web is skipped (W194) while core, utils and sdk publish. After the repair is committed, the same dispat command plans api and web as catch-up releases (W193) and publishes api and then web.',
     commands: [
       'git commit -m "feat(core)^^: add streaming api"',
       'git commit -m "fix(utils)^: close file handle leak"',
@@ -102,7 +102,7 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
     name: 'Fix and rerun',
     title: 'Fix a failed build and run again',
     description:
-      'The API build fails and web is skipped. Independent packages core, utils, and SDK still publish. After repairing the test, the operator commits the change and runs dispat again. Tags preserve completed work; the API and web finish their pending releases.',
+      'The API build fails and web, whose build takes the API’s publish as input, is skipped with W194. Independent packages core, utils, and SDK still publish. After repairing the test, the operator commits the change and runs dispat again: the plan names the API and web as catch-up releases (W193), tags preserve completed work, and the API and web finish their pending releases.',
     commands: 'dispat\n# Repair the failing test, then commit the change.\ngit commit -am "chore(api): repair failing test"\ndispat',
     ...exportCanvas,
     load: () => import('../../../demo/illustration/src/Master').then((m) => ({component: m.Heal, duration: m.HEAL_DURATION})),
@@ -132,8 +132,8 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
     name: 'Steps as commands',
     title: 'Release steps as standalone commands',
     description:
-      'Three package rows, each with its own step set inside the same run: core takes the release’s default with the records written at the end, api nests changelog and commit before its own publish so the commit contains the changelog, and utils publishes its GitHub release from its own announce script. Then run alone, dispat changelog finds the entry already written and answers W226.',
-    commands: 'dispat changelog',
+      'Three package rows, each with its own step set inside the same run: core takes the release’s own records, changelog and tag right after its publish; api nests dispat changelog and dispat commit --tag before its publish, so the tagged commit contains the changelog and the run skips both with W226 and W223; utils runs dispat github from its announce script after the artifact upload. Run alone after the release, dispat changelog -p core finds core outside the window, with nothing to do.',
+    commands: 'dispat\ndispat changelog -p core',
     ...exportCanvas,
     load: () => import('../../../demo/illustration/src/Terminal').then((m) => ({component: m.Terminal, duration: m.TERMINAL_DURATION})),
   },
@@ -224,8 +224,8 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
     name: 'Single package',
     title: 'One package, no monorepo',
     description:
-      'A one-line configuration and a single app card: a scoped commit marks it changed 0.0.0 to 0.1.0, dispat status prints the plan, and the release leaves three records under the card: the app@0.1.0 tag, CHANGELOG.md, and a GitHub release.',
-    commands: 'dispat',
+      'The example’s configuration, two scripts and one app entry with its flow, beside a single app card: a scoped commit marks it changed 0.0.0 to 0.1.0, dispat status prints the plan, and the release builds, publishes and leaves two records under the card: the app@0.1.0 tag and src/CHANGELOG.md. No GitHub release, because no script exports DISPAT_EXPORT_GITHUB.',
+    commands: 'git commit -m "feat(app): first version"\ndispat status\ndispat',
     ...exportCanvas,
     load: () => import('../../../demo/illustration/src/Single').then((m) => ({component: m.Single, duration: m.SINGLE_DURATION})),
   },
@@ -288,7 +288,7 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
     name: 'Math',
     title: 'Deterministic plans and recorded completion',
     description:
-      'Two dispat status runs produce the same plan from the same inputs. The planner needs no persistent release cache or database and does not use the clock for version decisions. The formula release(s) = release(release(s)) describes repeated releases with unchanged inputs and recorded completion. An unrecorded publish needs reconciliation. A cursor then demonstrates the commit parser moving through the input once, without backtracking.',
+      'Two dispat status runs produce the same plan from the same inputs. The planner needs no persistent release cache or database and does not use the clock for version decisions. The plan is a function of history, reachable tags, graph and configuration. The formula release(s) = release(release(s)) describes repeated releases with unchanged inputs and recorded completion; an unrecorded publication is adopted only on a verified identity (W196). A cursor then demonstrates the commit parser moving through the input once, without backtracking.',
     commands: 'dispat status',
     ...exportCanvas,
     load: () => import('../../../demo/illustration/src/Math').then((m) => ({component: m.Math_, duration: m.MATH_DURATION})),
@@ -296,10 +296,10 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
   {
     id: 'progress',
     name: 'Recorded progress',
-    title: 'Recorded progress and safe retries',
+    title: 'Recorded progress and verified adoption',
     description:
-      'Three cards separate confirmed progress from uncertainty: a tag records a completed release, a lost publish response leaves the outcome unclear, and the operator checks the destination or uses an idempotent publisher before retrying. Recorded versions can be skipped; ambiguous outcomes still need care.',
-    commands: 'dispat\n# A publish response was lost. Check the registry before retrying.\nnpm view @acme/api@1.5.0 version',
+      'Three cards separate recorded progress from an unrecorded publication: a tag records a completed release; a run stopped after npm accepted @acme/api@1.5.0 and before its tag; the next run adopts the version because the registry’s integrity matches the INTEGRITY its build exported (W196), and would refuse another artefact (E198). Without INTEGRITY or a publish.adoptPublished check, rerunning npm publish is unsafe; recover forward with a new version.',
+    commands: 'dispat\n# The run stopped after npm accepted @acme/api@1.5.0, before its tag was written.\nnpm view @acme/api@1.5.0 version\ndispat',
     ...exportCanvas,
     load: () => import('../../../demo/illustration/src/Progress').then((m) => ({component: m.Progress, duration: m.PROGRESS_DURATION})),
   },
@@ -317,8 +317,8 @@ export const DEMO_SCENES: readonly DemoSceneDefinition[] = [
     name: 'if & replacer',
     title: 'The glue between the steps',
     description:
-      'Three acts in one terminal: dispat if branches on ENV=prod and only the --then script runs; dispat replacer swaps a Gradle coordinate and a README install line in place; and autowriter --link-local writes a go.mod replace pointing core at its folder, tests pass against the working tree, --unlink-local removes it, and scanner --verify-unlinked exits 0.',
-    commands: 'dispat autowriter --link-local',
+      'Three acts in one terminal: dispat if branches on ENV=prod and only the --then script runs; dispat replacer swaps a Gradle coordinate and a README install line in place, each file reporting the pair it does not hold as missing; and autowriter --link-local writes a go.mod replace pointing core at its folder, tests pass against the working tree, --unlink-local removes it, and scanner --root-only --verify-unlinked exits 0.',
+    commands: "dispat if 'ENV=prod' --then 'echo deploying to prod' --else 'echo deploying to stage'\ndispat replacer --replace 'com.acme:core:1.4.2=>com.acme:core:1.5.0' --replace '@acme/core@1.4.2=>@acme/core@1.5.0' build.gradle README.md\ndispat autowriter --link-local --since all --sync-lock=false\ndispat tests\ndispat autowriter --unlink-local --since all --sync-lock=false\ndispat scanner --root-only --verify-unlinked",
     ...exportCanvas,
     load: () => import('../../../demo/illustration/src/Glue').then((m) => ({component: m.Glue, duration: m.GLUE_DURATION, stillFrame: GLUE_STILL_FRAME})),
   },

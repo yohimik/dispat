@@ -314,10 +314,11 @@ The build, test and publish frames, and the frames of your own stages before the
 [worker nodes](./distributed-execution.md). The orchestrator keeps the preparing stages, the stages after the records
 and release coordination. Without configured workers, all stages run on the machine that started the release.
 
-You can bracket the stages with per-space hooks. `flow.beforeAll`, `flow.beforeSign`, `flow.postSign`,
-`flow.beforeVersion`, `flow.postVersion`, `flow.beforeBuild`, `flow.postBuild`, `flow.beforeTest`, `flow.postTest`
-and `flow.beforePublish` all *gate* the
-release, so their failure fails the package. `flow.postPublish` only warns since the release is already out.
+You can bracket the stages with hooks in a space's `flow`, or in a package's own `flow`, which [merges entry by
+entry](./configuration/packages.md#how-package-overrides-combine) over its space's. `flow.beforeAll`, `flow.beforeSign`,
+`flow.postSign`, `flow.beforeVersion`, `flow.postVersion`, `flow.beforeBuild`, `flow.postBuild`, `flow.beforeTest`,
+`flow.postTest` and `flow.beforePublish` all *gate* the release, so their failure fails the package. `flow.postPublish`
+only warns since the release is already out.
 
 Run-level hooks observe the whole run instead. A gating `run.beforeAll` runs once before the task graph, and its
 failure aborts the run. The warn-only `run.postAll` and commit and push hooks run after, exporting the outcome as
