@@ -6,7 +6,7 @@ import {useDemoLayout} from './layout';
 
 // The hooks claim, twenty seconds at Root.tsx's twenty frames per second:
 // the release flow is the same everywhere, version, build, login, publish,
-// announce, but each package brings its own hook set to it, so the stage
+// with announce only where a flow sets it, but each package brings its own hook set to it, so the stage
 // strip is drawn INSIDE each package's row, three packages across two
 // spaces, with only the hooks that package configured appearing above its
 // stages. core and utils share the libs space, which is what makes the
@@ -38,7 +38,8 @@ type Row = {
   steps: Step[];
 };
 
-// One strip per package: the same five stages, each package's own hooks.
+// One strip per package: the same stages, each package's own hooks. Only a
+// package whose flow sets announce, here api, runs the announce stage.
 const ROWS: Row[] = [
   {
     id: 'core',
@@ -50,7 +51,6 @@ const ROWS: Row[] = [
       {name: 'build', hook: 'beforeBuild: lint', at: 132, dur: 60},
       {name: 'login', at: 198, dur: 40, note: 'once per space'},
       {name: 'publish', hook: 'beforePublish: print-env', at: 258, dur: 44},
-      {name: 'announce', at: 308, dur: 26},
     ],
   },
   {
@@ -63,7 +63,6 @@ const ROWS: Row[] = [
       {name: 'build', at: 136, dur: 66},
       {name: 'login', at: 238, dur: 6, note: 'shared: libs already in'},
       {name: 'publish', hook: 'beforePublish: verify-sbom', at: 262, dur: 46},
-      {name: 'announce', at: 314, dur: 24},
     ],
   },
   {
@@ -98,7 +97,7 @@ const rows: TermRow[] = [
   outRow(306, [...INF, msg('published'), ...kv('package', 'core'), ...kv('tag', 'core@1.5.0')]),
   outRow(314, [...INF, msg('published'), ...kv('package', 'utils'), ...kv('tag', 'utils@2.0.4')]),
   outRow(320, [...INF, msg('published'), ...kv('package', 'api'), ...kv('tag', 'api@0.8.3')]),
-  outRow(342, [...INF, msg('announce'), ...kv('package', 'api'), ...kv('script', 'notify-slack')]),
+  outRow(342, [...INF, msg('announce started'), ...kv('package', 'api'), ...kv('stage', 'announce')]),
 ];
 
 export const HOOKS_DURATION = 410;

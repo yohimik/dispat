@@ -42,7 +42,7 @@ export const Aqua: React.FC = () => {
               <div style={{marginTop: compact ? 14 : 22, fontSize: compact ? 25 : 27, lineHeight: 1.25, color: changed ? colors.green : colors.dim}}>
                 {before}{changed ? ` → ${after}` : ''}
               </div>
-              <div style={{marginTop: compact ? 10 : 16, lineHeight: 1.3, color: colors.dim}}>{changed ? 'applied' : index === 1 && frame >= APPLIED ? 'dynamic version skipped' : 'selected'}</div>
+              <div style={{marginTop: compact ? 10 : 16, lineHeight: 1.3, color: colors.dim}}>{changed ? 'applied' : index === 1 && frame >= APPLIED ? 'preserved' : 'selected'}</div>
             </div>
           );
         })}

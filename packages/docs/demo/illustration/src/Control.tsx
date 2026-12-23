@@ -50,17 +50,17 @@ const BEATS: Beat[] = [
     caption: [...INF, msg('● changed'), ...kv('package', 'core'), ...kv('channel', 'beta'), ...kv('version', '"1.5.0 -> 1.6.0-beta.0"')],
   },
   {
-    cmd: 'git commit -m "fix(core)%beta: tighten retries"',
+    cmd: 'git commit -m "fix(core): tighten retries"',
     from: '1.6.0-beta.0',
     to: '1.6.0-beta.1',
     state: {text: 'beta train', color: colors.yellow},
-    syntax: '%beta  → continue the same train',
+    syntax: 'no directive  → the train continues',
     caption: [...INF, msg('● changed'), ...kv('package', 'core'), ...kv('channel', 'beta'), ...kv('version', '"1.6.0-beta.0 -> 1.6.0-beta.1"')],
   },
   {
     // Mid-train, a breaking change: the next prerelease is computed over the
     // whole train, so the train itself moves to the next major.
-    cmd: 'git commit -m "feat(core)%beta!: drop the v1 wire format"',
+    cmd: 'git commit -m "feat(core)!: drop the v1 wire format"',
     from: '1.6.0-beta.1',
     to: '2.0.0-beta.0',
     state: {text: '! train moved', color: colors.red},

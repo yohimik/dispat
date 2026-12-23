@@ -29,8 +29,8 @@ const rows: TermRow[] = [
   outRow(B_REJECT, [
     ...ERR,
     msg('unable to create the release lock tag'),
-    ...kv('holder', '"host ci-runner-7 pid 4242"'),
-    ...kv('error', '"! [rejected] dispat-release-lock (already exists)"'),
+    ...kv('code', 'E336'),
+    ...kv('error', '"pushing the release lock tag to origin (held for 4s by host ci-runner-7 pid 4242): ! [rejected] dispat-release-lock (already exists)"'),
   ]),
   outRow(B_REJECT + 10, [{text: 'nothing was planned, built, published, or tagged', color: colors.dim}]),
   cmdRow(276, 'dispat release'),

@@ -56,7 +56,7 @@ const rows: TermRow[] = [
   cmdRow(180, 'git commit --amend -m "feat(core)^^: add streaming api"'),
   cmdRow(279, 'dispat status'),
   outRow(306, [...INF, msg('● changed'), ...kv('package', 'api'), ...kv('reason', '"propagated from core"'), ...kv('version', '"0.8.2 -> 0.8.3"')]),
-  outRow(332, [...INF, msg('● changed'), ...kv('package', 'web'), ...kv('reason', '"propagated from api"'), ...kv('version', '"2.1.0 -> 2.1.1"')]),
+  outRow(332, [...INF, msg('● changed'), ...kv('package', 'web'), ...kv('reason', '"propagated from core"'), ...kv('version', '"2.1.0 -> 2.1.1"')]),
   outRow(344, [{text: '  unchanged ', color: colors.dim}, ...kv('package', 'utils'), ...kv('version', '2.0.3')]),
   outRow(356, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '7'), ...kv('releasing', '3')]),
 ];

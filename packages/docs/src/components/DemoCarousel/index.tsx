@@ -30,7 +30,7 @@ const FPS = 20;
 const LivePlayer = React.lazy(() => import('./LivePlayer').then((module) => ({default: module.LivePlayer})));
 const SCENE_COMMANDS: Record<string, string> = {
   'demo-why': 'dispat status', 'demo-order': 'dispat', 'demo-blast': 'dispat status',
-  'demo-heal': 'dispat\n# Repair the failing test, then commit the change.\ngit commit -am "chore(api): repair failing test"\ndispat', 'demo-control': 'dispat status', 'demo-polyglot': 'dispat writer',
+  'demo-heal': 'dispat\n# Repair the failing test, then commit the change.\ngit commit -am "chore(api): repair failing test"\ndispat', 'demo-control': 'dispat status', 'demo-polyglot': 'dispat',
   'demo-terminal': 'dispat changelog', 'demo-compute': `${computeFixture.command}\n${computeFixture.writeCommand}`,
   'demo-run': runFixture.command, 'demo-single': 'dispat',
   'demo-hooks': 'dispat', 'demo-math': 'dispat status',
@@ -353,7 +353,7 @@ const EXTRA_SLIDES: ExtraSlide[] = [
       asset: 'demo-hooks',
       name: 'Hooks',
       label:
-        'Three package rows across two spaces, each walking the same stages, version, build, login, publish, announce, with only its own configured hooks appearing above its strip: core’s lint and print-env, utils’s verify-sbom with the libs login shared, api’s check-migrations and notify-slack, while print-env writes the DISPAT_* environment into the terminal.',
+        'Three package rows across two spaces walk the same stages, version, build, login and publish, with only their own configured hooks appearing above each strip: core’s lint and print-env, utils’s verify-sbom with the libs login shared, api’s check-migrations, and an announce stage for api alone, whose flow sets announce: notify-slack. print-env writes the DISPAT_* environment into the terminal.',
     },
   },
   {
@@ -522,7 +522,7 @@ const EXTRA_SLIDES: ExtraSlide[] = [
       asset: 'demo-lock',
       name: 'Release lock',
       label:
-        'A ci runner claims the dispat-release-lock tag on origin and releases while a laptop\u2019s dispat release is rejected because the tag already exists; when the runner finishes and returns the lock, the laptop\u2019s retry claims it and plans normally.',
+        'A ci runner claims the dispat-release-lock tag on origin and releases while a laptop\u2019s dispat release is rejected with E336 because the tag already exists; when the runner finishes and returns the lock, the laptop\u2019s retry claims it and plans normally.',
     },
   },
 ];
