@@ -242,8 +242,9 @@ func TestTreeListingUnderABranchNamedLikeAnObjectIsNotKept(t *testing.T) {
 				filled := plumbing.MakeTree(t.Context(), []TreeEntry{{Mode: TreeModeFile, Type: "blob", OID: blob, Name: "a.txt"}})
 				require.NoError(t, plumbing.Err())
 				for _, tree := range []string{empty, filled, empty} {
-					objectBatchTestGit(t, git.Dir, "", "update-ref", "refs/heads/"+name,
-						objectBatchTestGit(t, git.Dir, "", "commit-tree", "-m", "moved", tree))
+					commit := plumbing.CommitTree(t.Context(), tree, nil, "moved")
+					require.NoError(t, plumbing.Err())
+					objectBatchTestGit(t, git.Dir, "", "update-ref", "refs/heads/"+name, commit)
 					assert.Equal(t, tree == filled, len(listTestTree(t, git, name)) == 1, "the branch moved")
 				}
 				for range 2 {
