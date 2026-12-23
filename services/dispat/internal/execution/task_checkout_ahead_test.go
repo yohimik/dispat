@@ -118,11 +118,20 @@ func TestATaskRunsInItsCheckoutAhead(t *testing.T) {
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "the checkout is removed when released")
 }
 
-// checkoutAheadTestHook writes an executable hook named name into folder.
-func checkoutAheadTestHook(t *testing.T, folder, name string) {
+// checkoutAheadTestProgram is a shell program that appends its own path to
+// marker when anything runs it.
+func checkoutAheadTestProgram(marker string) []byte {
+	return []byte("#!/bin/sh\necho \"$0\" >>" + marker + "\n")
+}
+
+// checkoutAheadTestHook writes an executable hook named name into folder; it
+// appends its path to marker when it runs.
+func checkoutAheadTestHook(t *testing.T, folder, name, marker string) string {
 	t.Helper()
 	require.NoError(t, os.MkdirAll(folder, 0o755))
-	require.NoError(t, os.WriteFile(filepath.Join(folder, name), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	path := filepath.Join(folder, name)
+	require.NoError(t, os.WriteFile(path, checkoutAheadTestProgram(marker), 0o755))
+	return path
 }
 
 // checkoutAheadTestGitDir is the folder git keeps the cache's own files in.
@@ -133,56 +142,100 @@ func checkoutAheadTestGitDir(t *testing.T, git *gitx.LocalGitx) string {
 	return strings.TrimSpace(string(out))
 }
 
+// checkoutAheadTestNothingRan fails the test when marker records a run.
+func checkoutAheadTestNothingRan(t *testing.T, marker, why string) {
+	t.Helper()
+	ran, err := os.ReadFile(marker)
+	if err != nil {
+		require.ErrorIs(t, err, os.ErrNotExist)
+	}
+	require.Empty(t, string(ran), why)
+}
+
+// checkoutAheadTestDeclined asserts that nothing was materialized ahead and
+// nothing configured ran, and answers the log of the attempt.
+func checkoutAheadTestDeclined(t *testing.T, fixture workerPickupFixture, assignment Assignment, marker string) (*checkoutAhead, string) {
+	t.Helper()
+	worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
+	var logged strings.Builder
+	log := zerolog.New(zerolog.SyncWriter(&logged)).Level(zerolog.DebugLevel)
+	ahead := fixture.worker.materializeAhead(t.Context(), assignment, log)
+	require.NotNil(t, ahead)
+	checkout, isMade, err := ahead.wait(ahead.dir)
+	require.NoError(t, err)
+	require.False(t, isMade)
+	require.Nil(t, checkout)
+	require.Contains(t, logged.String(), checkoutAheadDeclinedMessage)
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "nothing was added ahead")
+	_, err = os.Stat(ahead.dir)
+	require.ErrorIs(t, err, os.ErrNotExist, "no task folder was made ahead")
+	checkoutAheadTestNothingRan(t, marker, "configured code ran before the claim was confirmed")
+	return ahead, logged.String()
+}
+
 // TestACheckoutThatCouldRunConfiguredCodeIsNotMadeAhead: where adding a
 // worktree of the node's cache could run a program its configuration names
-// (a post-checkout or reference-transaction hook, in the hooks folder or
-// core.hooksPath, a smudge or long-running filter driver, a file-system
-// monitor), nothing is materialized before the claim is confirmed: the start
-// materializes the checkout as it always did, and the task still runs.
+// (an executable file of any name in the hooks folder or an absolute
+// core.hooksPath, a configured hook, a smudge or long-running filter driver,
+// a file-system monitor, configuration a new worktree would read and the
+// cache does not), nothing is materialized before the claim is confirmed and
+// nothing configured runs: the start materializes the checkout as it always
+// did, and the task still runs.
 func TestACheckoutThatCouldRunConfiguredCodeIsNotMadeAhead(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the hook fixtures are shell scripts")
 	}
-	for name, configure := range map[string]func(t *testing.T, git *gitx.LocalGitx){
-		"post-checkout hook": func(t *testing.T, git *gitx.LocalGitx) {
-			checkoutAheadTestHook(t, filepath.Join(checkoutAheadTestGitDir(t, git), "hooks"), "post-checkout")
+	for name, configure := range map[string]func(t *testing.T, git *gitx.LocalGitx, marker string){
+		"post-checkout hook": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			checkoutAheadTestHook(t, filepath.Join(checkoutAheadTestGitDir(t, git), "hooks"), "post-checkout", marker)
 		},
-		"reference-transaction hook": func(t *testing.T, git *gitx.LocalGitx) {
-			checkoutAheadTestHook(t, filepath.Join(checkoutAheadTestGitDir(t, git), "hooks"), "reference-transaction")
+		"reference-transaction hook": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			checkoutAheadTestHook(t, filepath.Join(checkoutAheadTestGitDir(t, git), "hooks"), "reference-transaction", marker)
 		},
-		"hook in core.hooksPath": func(t *testing.T, git *gitx.LocalGitx) {
+		"post-index-change hook": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			checkoutAheadTestHook(t, filepath.Join(checkoutAheadTestGitDir(t, git), "hooks"), "post-index-change", marker)
+		},
+		"executable of any other name in the hooks folder": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			checkoutAheadTestHook(t, filepath.Join(checkoutAheadTestGitDir(t, git), "hooks"), "post-checkout.exe", marker)
+		},
+		"hook in an absolute core.hooksPath": func(t *testing.T, git *gitx.LocalGitx, marker string) {
 			hooks := t.TempDir()
-			checkoutAheadTestHook(t, hooks, "post-checkout")
+			checkoutAheadTestHook(t, hooks, "post-checkout", marker)
 			worktreeTestGit(t, git.Dir, "config", "core.hooksPath", hooks)
 		},
-		"long-running filter driver": func(t *testing.T, git *gitx.LocalGitx) {
-			worktreeTestGit(t, git.Dir, "config", "filter.lfs.process", "git-lfs filter-process")
+		"configured hook": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			program := checkoutAheadTestHook(t, t.TempDir(), "audit", marker)
+			worktreeTestGit(t, git.Dir, "config", "hook.audit.command", program)
+			worktreeTestGit(t, git.Dir, "config", "hook.audit.event", "post-checkout")
 		},
-		"smudge filter driver": func(t *testing.T, git *gitx.LocalGitx) {
-			worktreeTestGit(t, git.Dir, "config", "filter.crypt.smudge", "cat")
+		"long-running filter driver": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			program := checkoutAheadTestHook(t, t.TempDir(), "filter", marker)
+			worktreeTestGit(t, git.Dir, "config", "filter.lfs.process", program)
 		},
-		"file-system monitor": func(t *testing.T, git *gitx.LocalGitx) {
-			worktreeTestGit(t, git.Dir, "config", "core.fsmonitor", "true")
+		"smudge filter driver": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			program := checkoutAheadTestHook(t, t.TempDir(), "smudge", marker)
+			worktreeTestGit(t, git.Dir, "config", "filter.crypt.smudge", program+"; cat")
+		},
+		"file-system monitor": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			program := checkoutAheadTestHook(t, t.TempDir(), "fsmonitor", marker)
+			worktreeTestGit(t, git.Dir, "config", "core.fsmonitor", program)
+		},
+		"configuration included for a git directory": func(t *testing.T, git *gitx.LocalGitx, marker string) {
+			program := checkoutAheadTestHook(t, t.TempDir(), "post-checkout", marker)
+			included := filepath.Join(t.TempDir(), "included")
+			require.NoError(t, os.WriteFile(included,
+				[]byte("[core]\n\thooksPath = "+filepath.Dir(program)+"\n"), 0o644))
+			worktreeTestGit(t, git.Dir, "config", "includeIf.gitdir:**/worktrees/**.path", included)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fixture := newWorkerPickupFixture(t)
 			assignment := runnableCheckoutAheadAssignment(t, fixture)
 			assignment.Frame = &AssignmentFrame{Commands: []string{"test -f main.txt"}}
-			configure(t, fixture.worker.Cache)
+			marker := filepath.Join(t.TempDir(), "ran")
+			configure(t, fixture.worker.Cache, marker)
 			worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
-			var logged strings.Builder
-			log := zerolog.New(zerolog.SyncWriter(&logged)).Level(zerolog.DebugLevel)
-			ahead := fixture.worker.materializeAhead(t.Context(), assignment, log)
-			require.NotNil(t, ahead)
-			checkout, isMade, err := ahead.wait(ahead.dir)
-			require.NoError(t, err)
-			require.False(t, isMade)
-			require.Nil(t, checkout)
-			require.Contains(t, logged.String(), checkoutAheadDeclinedMessage)
-			require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "nothing was added ahead")
-			_, err = os.Stat(ahead.dir)
-			require.ErrorIs(t, err, os.ErrNotExist, "no task folder was made ahead")
+			ahead, _ := checkoutAheadTestDeclined(t, fixture, assignment, marker)
 
 			task := &claimedTask{assignment: assignment, tip: fixture.task.tip, claimed: fixture.task.claimed,
 				stop: func() {}, ahead: ahead}
@@ -194,8 +247,56 @@ func TestACheckoutThatCouldRunConfiguredCodeIsNotMadeAhead(t *testing.T) {
 	}
 }
 
+// TestARelativeHooksPathHoldsTheCheckoutBack: git resolves a relative
+// core.hooksPath against the folder each of its processes runs in, and the
+// processes `git worktree add` starts run in the new worktree, so the hooks
+// they would run are files of the task's own snapshot. Nothing is made ahead,
+// and none of them runs before the claim is confirmed.
+func TestARelativeHooksPathHoldsTheCheckoutBack(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook fixtures are shell scripts")
+	}
+	fixture := newWorkerPickupFixture(t)
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	marker := filepath.Join(t.TempDir(), "ran")
+	plumbing := gitx.NewPlumbing(fixture.worker.Cache)
+	hook := plumbing.HashObject(t.Context(), strings.NewReader(string(checkoutAheadTestProgram(marker))))
+	hooks := plumbing.MakeTree(t.Context(), []gitx.TreeEntry{
+		{Mode: "100755", Type: "blob", OID: hook, Name: "post-index-change"},
+		{Mode: "100755", Type: "blob", OID: hook, Name: "reference-transaction"},
+	})
+	tree := plumbing.MakeTree(t.Context(), []gitx.TreeEntry{
+		{Mode: gitx.TreeModeDir, Type: "tree", OID: hooks, Name: ".githooks"},
+	})
+	snapshot := plumbing.CommitTree(t.Context(), tree, nil, KindSnapshot)
+	require.NoError(t, plumbing.Err())
+	assignment.Repositories = []AssignmentRepository{{Name: "root", Path: ".", Snapshot: snapshot}}
+	worktreeTestGit(t, fixture.worker.Cache.Dir, "config", "core.hooksPath", ".githooks")
+	_, logged := checkoutAheadTestDeclined(t, fixture, assignment, marker)
+	require.Contains(t, logged, "core.hooksPath")
+}
+
+// TestACheckoutDeclineIsLoggedOnceAtInfo: the reason a checkout is not made
+// ahead is said at info the first time, and at debug while it stays the same.
+func TestACheckoutDeclineIsLoggedOnceAtInfo(t *testing.T) {
+	fixture := newWorkerPickupFixture(t)
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	worktreeTestGit(t, fixture.worker.Cache.Dir, "config", "filter.crypt.smudge", "cat")
+	var logged strings.Builder
+	log := zerolog.New(zerolog.SyncWriter(&logged)).Level(zerolog.InfoLevel)
+	for range 3 {
+		ahead := fixture.worker.materializeAhead(t.Context(), assignment, log)
+		_, isMade, err := ahead.wait(ahead.dir)
+		require.NoError(t, err)
+		require.False(t, isMade)
+	}
+	require.Equal(t, 1, strings.Count(logged.String(), checkoutAheadDeclinedMessage), "%s", logged.String())
+	require.Contains(t, logged.String(), "filter.crypt.smudge")
+}
+
 // TestAHookGitWouldNotRunDoesNotHoldTheCheckoutBack: a hook file git would
-// not execute is no reason to wait.
+// not execute, and a file-system monitor configured off, are no reason to
+// wait.
 func TestAHookGitWouldNotRunDoesNotHoldTheCheckoutBack(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows has no executable bit")
@@ -205,6 +306,8 @@ func TestAHookGitWouldNotRunDoesNotHoldTheCheckoutBack(t *testing.T) {
 	hooks := filepath.Join(checkoutAheadTestGitDir(t, fixture.worker.Cache), "hooks")
 	require.NoError(t, os.MkdirAll(hooks, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(hooks, "post-checkout"), []byte("#!/bin/sh\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(hooks, "post-checkout.sample"), []byte("#!/bin/sh\n"), 0o755))
+	worktreeTestGit(t, fixture.worker.Cache.Dir, "config", "core.fsmonitor", "false")
 	ahead := fixture.worker.materializeAhead(t.Context(), assignment, zerolog.Nop())
 	_, isMade, err := ahead.wait(ahead.dir)
 	require.NoError(t, err)

@@ -102,7 +102,11 @@ type Worker struct {
 	// worktreePrune forgets the worktree records an earlier process or a
 	// failed removal left behind (see Checkout.Remove).
 	worktreePrune worktreePrune
-	pollWake      chan struct{}
+	// checkoutCode remembers whether a checkout of the cache could run
+	// configured code; checkoutDeclined is the reason last logged.
+	checkoutCode     gitx.CheckoutCodeJudge
+	checkoutDeclined checkoutDeclinedReason
+	pollWake         chan struct{}
 	// feedWake carries the wakes of held event requests: the feed of a run
 	// moved, which the node reads without listing its mailbox.
 	feedWake chan struct{}

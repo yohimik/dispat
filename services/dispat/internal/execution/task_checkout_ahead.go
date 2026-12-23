@@ -16,15 +16,17 @@ package execution
 // by the next start of the node like any other.
 //
 // Adding a worktree runs no program of the task's, but it can run programs
-// the node's configuration names: the post-checkout and reference-transaction
-// hooks, a smudge or long-running filter driver, a file-system monitor. The
-// checkout of a task runs them exactly as before, so where any is configured
-// the checkout is not made ahead: it is made after the pending ref is
-// confirmed, as it always was.
+// the node's configuration names: hooks, configured hooks, a smudge or
+// long-running filter driver, a file-system monitor (gitx.CheckoutCodeJudge
+// lists them). The checkout of a task runs them exactly as before, so where
+// any could run the checkout is not made ahead: it is made after the pending
+// ref is confirmed, as it always was. The node says why once, at info, and
+// again only when the reason changes.
 
 import (
 	"context"
 	"path/filepath"
+	"sync"
 
 	"github.com/rs/zerolog"
 )
@@ -61,13 +63,17 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 	log.Trace().Str("task", assignment.Task).Msg(checkoutAheadStartedMessage)
 	go func() {
 		defer close(ahead.done)
-		reason, err := w.Cache.CheckoutConfiguredCode(ctx)
+		reason, err := w.checkoutCode.Judge(ctx, w.Cache)
 		if err != nil {
 			reason = err.Error()
 		}
 		if reason != "" {
 			ahead.isDeclined = true
-			log.Debug().Str(checkoutAheadReasonField, reason).Msg(checkoutAheadDeclinedMessage)
+			event := log.Debug()
+			if w.checkoutDeclined.isNew(reason) {
+				event = log.Info()
+			}
+			event.Str(checkoutAheadReasonField, reason).Msg(checkoutAheadDeclinedMessage)
 			return
 		}
 		ahead.err = ahead.checkout.Materialize(ctx, assignment.Repositories)
@@ -108,4 +114,21 @@ func (w *Worker) discardAhead(ctx context.Context, ahead *checkoutAhead, log zer
 	checkout.Remove(context.WithoutCancel(ctx))
 	w.clearTaskDir(ahead.dir, log)
 	log.Debug().Msg(checkoutAheadDiscardedMessage)
+}
+
+// checkoutDeclinedReason is the reason a checkout ahead was last declined for.
+type checkoutDeclinedReason struct {
+	mu     sync.Mutex
+	reason string
+}
+
+// isNew records reason and answers whether it differs from the last one.
+func (d *checkoutDeclinedReason) isNew(reason string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.reason == reason {
+		return false
+	}
+	d.reason = reason
+	return true
 }
