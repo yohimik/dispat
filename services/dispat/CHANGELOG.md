@@ -1,5 +1,1217 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.16 (2026-12-23)
+
+### Fixes
+
+- state the ref folder size a local mailbox is watched up to ([e225478](https://github.com/yohimik/dispat/commit/e225478cee64a6dd63c598fe0266a0d28cee7307)) (by yohimik, Claude Opus 5.5)
+  Review E, finding 13, on 74ab8aa7. The walk of a local mailbox's
+  refs/heads counts the folder itself among its 1024 entries, so a
+  mailbox with 1024 entries under it is already not watched; the page
+  said "more than 1024". It now says "1024 entries or more", which is
+  what the code does.
+
+- let a read queued for the shared reader end with its caller ([7a78486](https://github.com/yohimik/dispat/commit/7a784863c33437199b5e8812e78f6b83a2cd9976)) (by yohimik, Claude Opus 5.5)
+  Review E, finding 12, on 3f75c81f. The reads of a store's shared object
+  reader took turns on a mutex, so a read queued behind a stalled one was
+  released only by the holder's context, not by its own: a caller whose
+  deadline passed kept waiting for as long as the holder did.
+
+  The reads now take turns on a one-slot channel and wait for it on their
+  own context, so a queued read answers its caller's end at once; the read
+  that holds the reader still ends it when its own caller ends. The stop
+  function of the kill is named for what it is.
+
+- unlock a relative worktree record of a gone task folder ([f18989f](https://github.com/yohimik/dispat/commit/f18989f0358dc76dcd7c4236e34c4a17a0bebc27)) (by yohimik, Claude Opus 5.5)
+  Review E, finding 11, on a64858dd. A git that writes worktree records
+  with relative paths (worktree.useRelativePaths, git 2.48 and later)
+  states the record's gitdir relative to the record itself. The unlock of
+  a killed add's record resolved it against the process's directory, did
+  not find it under the owned task folders, and left it locked, so git's
+  prune kept it for good, as before a64858dd.
+
+  The path is now resolved against the record when it is relative.
+
+- remove a panicked task's checkout once its command ended ([c1b342f](https://github.com/yohimik/dispat/commit/c1b342f2f6ab7e918089ecc88fe4d676c818910a)) (by yohimik, Claude Opus 5.5)
+  Review E, finding 4, on 15d2f5c5. recoverTask removes the checkout of a
+  panicked task whose command never started or whose process group is
+  known stopped, but the task was marked stopped only in answerTask, after
+  runTask returned. A panic in runTask after the command had ended (the
+  output capture, the stray-write count, the checks after the frame) left
+  the folder and its worktree records until the next start of the node.
+
+  runTask now marks the process group ended as soon as the frame returned
+  without unsettled effects: the runner has then killed and waited for
+  the group, so nothing of the task can still run in the checkout.
+
+- let a Result wait for a settlement only while it can come ([fc45a88](https://github.com/yohimik/dispat/commit/fc45a88651b7955dd3caf03d1a4b1db152f79f84)) (by yohimik, Claude Opus 5.5)
+  Review E, findings 2, 3, 6 and 7, on 83265395.
+
+  A continuation joined the settling list only after its Result's first
+  transaction was written, so a Result arriving during that transaction,
+  the closest form of two nodes finishing together, queued on the broker
+  mutex and was judged before the earlier Result's T2. It now joins when
+  it is registered, in the Result's arrival order; a Result refused with
+  it abandons it and that releases its waiters at once.
+
+  A continuation whose T2 is slow (large output admission, a failed
+  cause, an unresolved push) made every Result arriving meanwhile wait
+  the full 25 ms for nothing. A Result no longer waits for one pending
+  longer than twice the wait, nor for one that an earlier Result already
+  waited for until the bound.
+
+  The answer of a decided continuation no longer starts one goroutine per
+  answer to forget it: it forgets the entry when the broker is free, and
+  otherwise the next registered continuation forgets every decided one.
+
+  The test of the wait asserts the order (the earlier continuation was
+  decided when the later Result's judgement ended) instead of comparing
+  two clocks taken in two goroutines.
+
+- let a stopped read ahead finish its read in flight ([a751ea5](https://github.com/yohimik/dispat/commit/a751ea5d6e8651254eb34a770e0fc382f8d42f98)) (by yohimik, Claude Opus 5.5)
+  Since 3f75c81f a shared read whose caller's context ends kills the
+  shared cat-file reader under it. The turn of a Result read ahead stops
+  the reads ahead once the unpacking is over, which is the moment their
+  first shared read is in flight, so every accepted Result that was read
+  ahead killed the first node's reader and its turn, under the broker
+  mutex, started another: 16 of 16 Results in the review's counter.
+
+  The reads ahead now run on a context of their own, without the turn's
+  cancellation and bounded at 2 s, and look at the turn's context between
+  their reads: a stop ends them after the read in flight, and a read
+  still blocked at the bound is ended as before, so a stalled reader is
+  still killed and its caller released (review D-3). The same counter
+  now starts 0 readers over 16 Results.
+
+- flush the objects of a synced copy at once ([ba248c7](https://github.com/yohimik/dispat/commit/ba248c73d625796a5847b863c8f41faa05230c6c)) (by yohimik, Claude Opus 5.5)
+  A copy of 100 objects or more syncs every object file before its name
+  appears, then the folders and the store. It flushed one file after the
+  other, so graph initialization in the wide cell waited 36 ms for 100
+  flushes of 0.37 ms each, while a copy of 95 objects in the chain cell
+  synced nothing and took 14 ms.
+
+  A synced write now writes and flushes every object to a temporary file
+  on eight workers, then gives the objects their names layer by layer,
+  the objects a name refers to first, then flushes the folders at once
+  and the store last. Every object is still on disk before its name is,
+  and everything before the write returns and the refs move. A write of
+  fewer objects is unchanged. In the wide cell graph initialization went
+  from 56 to 36 ms (median of three, 34 to 44 ms).
+
+- persist a probe's claim and result in one push ([ffe6e40](https://github.com/yohimik/dispat/commit/ffe6e40cefd3ece7448f1a25c3ca56145b786199)) (by yohimik, Claude Opus 5.5)
+  The first node persisted an accepted probe reply with two leased pushes,
+  first the claim and then the result, about 3 ms each, before it answered
+  the node. §28.4 asks the first node to persist the Claim and the Result
+  on its owned probe ref; nothing reads the ref while it holds the claim
+  alone, and every reader accepts a result whose parent is the claim.
+
+  The mailbox can now write a chain of messages and move the branch to
+  the last of them in one push under the same lease. A probe reply uses
+  it, so the ref goes from the assignment straight to the result. A ref
+  an earlier release left at a claim still gets its result.
+
+- write a release's reservation roots while probes are out ([24319ec](https://github.com/yohimik/dispat/commit/24319ecf9240c78ea1b3e5531d0f651cd8470ca5)) (by yohimik, Claude Opus 5.5)
+  A sweep wrote the reservation roots of its command tasks while it
+  waited for the probe replies. A release did not, so its graph
+  initialization wrote every root itself: 115 objects and 20 ms in the
+  release cell, on the path to its first task.
+
+  Release preflight now names the same roots from the inventory it already
+  computes, before it offers the probes. As for a sweep, the first node
+  stands in for the roster, and graph initialization checks each root
+  written ahead against the one the fixed graph needs.
+
+- do not stamp a mailbox whose branch folder is a link ([74ab8aa](https://github.com/yohimik/dispat/commit/74ab8aa704ba563bca19a7cb277b8f6c875862f4)) (by yohimik, Claude Opus 5.5)
+  A local mailbox's change stamp walks the ref files under refs/heads. A
+  walk does not follow a symbolic link, so a linked refs/heads or a
+  linked folder inside it gave a stamp that never changed, while the
+  worker still logged that it watched the mailbox.
+
+  The stamp now answers not stamped when refs/heads or an entry under it
+  is a symbolic link, so the worker keeps its poll rhythm. The page on
+  distributed execution now names that case and the 1024-entry bound.
+
+- see an interrupt while graph init waits for roots ahead ([4ad5ccf](https://github.com/yohimik/dispat/commit/4ad5ccfe50283e6bb09309a1c21a1a81df260a62)) (by yohimik, Claude Opus 5.5)
+  Graph initialization waited for the writer of the reservation roots
+  written ahead without its context. The writer runs detached from the
+  run's cancellation, so an interrupt in that wait was not seen until
+  every root was written.
+
+  The wait now also selects on the context. On an interrupt it stops the
+  writer, waits for it to end, so nothing is left running, and answers
+  the interrupt itself rather than a write error.
+
+- answer a checkout removal's failure as an error ([3e752ac](https://github.com/yohimik/dispat/commit/3e752acfe3307cd27fca173385c68e981636413b)) (by yohimik, Claude Opus 5.5)
+  Checkout.Remove answered a bool, which the naming rules read as a
+  predicate; it answers the removal's error instead, nil when every
+  worktree was removed.
+
+- write an accepted Result's settlement before a later Result ([8326539](https://github.com/yohimik/dispat/commit/83265395f99dec45bc0d51094f7fd7f785addf06)) (by yohimik, Claude Opus 5.5)
+  Two nodes that finish together were answered after four transactions in
+  the order T1a, T1b, T2a, T2b: the later Result took the broker while the
+  earlier one's package settlement (T2a) waited for it, and the earlier
+  node's answer then waited for the broker again after T2a was written.
+
+  A Result now waits, before it is judged and for at most 25 ms, while a
+  continuation that came with an earlier accepted Result waits for its T2,
+  and a decided continuation is answered without taking the broker. The
+  order becomes T1a, T2a, T1b, T2b and the first node is answered at T2a.
+  §28.4: "The first node decides proposals and Result submissions in the
+  order it receives them"; the continuation arrived with the earlier
+  Result, before the later one. "An admitted continuation is the last
+  event of the package settlement transaction" and "The first node answers
+  the Result once its acceptance is durable" are unchanged.
+
+  Long, first turnover pair (ms after the first work end): first node
+  answered at 54 instead of 63, second at 73 (71 before); gaps 67-71 against
+  73-82 (one run each; REPS=3 in the hand-back).
+
+- keep the shared reader when a tree is left to ls-tree ([c76b791](https://github.com/yohimik/dispat/commit/c76b791e3970987de7e3775977d3cbd61aaf9bda)) (by yohimik, Claude Opus 5.5)
+  A tree whose blobs weighed more than the shared listing reads was refused
+  mid-blob, which ended the shared reader; the next read started another.
+
+  Each blob's size is now taken from its header before its contents are
+  read: a blob is read past, and once the total passes the bound the walk
+  stops with an answer that leaves the reader at an object boundary. Only a
+  blob over 8 MiB, which costs more to read past than a new reader, still
+  ends it. The fallback is logged at debug.
+
+- forget the locked record a killed worktree add leaves ([a64858d](https://github.com/yohimik/dispat/commit/a64858dd04b28d66a9e255a28d5e57cd70a15cca)) (by yohimik, Claude Opus 5.5)
+  A `git worktree add` locks the record it writes and unlocks it when done.
+  One that was killed never unlocks, and `git worktree prune` keeps a locked
+  record for good, so the cache kept a record for a task folder the next
+  start of the node had deleted.
+
+  The prune of a task checkout now first unlocks every record whose folder
+  lies under the node's own task folder and is gone, which is what `git
+  worktree unlock` does, and the prune then forgets it. A record of a folder
+  elsewhere, or one whose gitdir was not written yet, is left alone.
+
+- expire the shared prune once a failed checkout's folder is gone ([de199ea](https://github.com/yohimik/dispat/commit/de199ea97588ffe4b394189b8561af7507753f03)) (by yohimik, Claude Opus 5.5)
+  A removal that failed expired the process's prune before its task folder
+  was deleted. Another task's prune that ran in between still saw the folder,
+  kept its record and marked the records current again; the folder was then
+  deleted and its record was never forgotten.
+
+  Remove now answers whether it removed every worktree, and the worker's
+  removeTaskCheckout expires the prune after deleting the folder, so the next
+  prune sees the folder gone.
+
+- give a worktree prune the turn a worktree add takes ([b2d9e17](https://github.com/yohimik/dispat/commit/b2d9e170827261301811a8722bf6026ff5e1183a)) (by yohimik, Claude Opus 5.5)
+  The process's prune ran outside the worktree admission, so on a node with
+  one slot it could run beside the worktree add of a continuation whose
+  record was still being written. A prune now takes the exclusive turn of a
+  worktree add: it waits for a running add, and an add waits for it.
+
+- end a shared object read when its caller ends ([3f75c81](https://github.com/yohimik/dispat/commit/3f75c81f26a0cc5618c3ff00cded34e0ed9ad81b)) (by yohimik, Claude Opus 5.5)
+  A read on the shared cat-file reader ran on a reader started without the
+  caller's context, under the batch's lock, so a reader that stopped
+  answering held its caller and every read queued behind it for good.
+
+  The caller's context now kills the reader's process when it ends during
+  the read (cancelling it only asks, which a stopped process never hears).
+  The read returns the caller's error at once, the reader is ended like
+  after any other failure, and the next read starts a fresh one. Only the
+  read holding the reader is on it, so no other caller's answer is touched.
+  A caller that ended is not repeated on a reader of its own.
+
+- remove a task's checkout when the task panics ([15d2f5c](https://github.com/yohimik/dispat/commit/15d2f5c5eff2ab3985f501abe9097d32fa1dcc89)) (by yohimik, Claude Opus 5.5)
+  The release of a task's checkout was registered by answerTask once runTask
+  returned, so a panic inside runTask unwound past it and left the folder
+  and its worktree records until the next start of the node.
+
+  runTask's deferred function now also puts the release on the task, and
+  recoverTask runs it after reporting the failure when nothing of the task
+  can still run in the folder: its command never started or its process
+  group is known stopped. A command the panic interrupted keeps its folder
+  for the next start to clear, as before. The slot is returned by the
+  goroutine's own deferred release, unchanged.
+
+- decline a checkout ahead on every way git could run code ([7b1bc37](https://github.com/yohimik/dispat/commit/7b1bc37bf793f6847d8a8fec5494b67e8dacfca3)) (by yohimik, Claude Opus 5.5)
+  The probe enumerated two hooks and resolved core.hooksPath against the
+  cache, so a post-index-change hook, a relative core.hooksPath (resolved in
+  the new worktree, running the snapshot's own files), a configured hook and
+  configuration included for the new worktree's git directory all ran
+  before the claim was confirmed.
+
+  What `git worktree add` can execute on git 2.30 to 2.54, and the check:
+  - a hook file of any name in the hooks folder (post-checkout,
+    reference-transaction, post-index-change, any later one): the folder is
+    listed and any executable non-sample file declines; on Windows any
+    file, <name>.exe included;
+  - a hook found through a relative core.hooksPath: declines;
+  - a hook in an absolute core.hooksPath: that folder is listed;
+  - a configured hook (git 2.54 hook.<name>.command/event): any hook.*
+    setting declines;
+  - a smudge or long-running filter driver: filter.*.smudge/process
+    declines;
+  - a file-system monitor: core.fsmonitor declines unless false or empty;
+  - config the new worktree reads and the cache does not: an includeIf on
+    gitdir:, gitdir/i: or onbranch: declines; include and hasconfig: read
+    the same and are covered by the checks above.
+
+  The configuration judgement is remembered per process until the store's
+  config file changes or a minute passes, like the path mailbox settings,
+  so a hand-off starts no git process for it; the hooks folder is listed
+  each time. The reason is logged at info once, then at debug.
+
+- name the probed worker in its own field of a probe lock line ([084e7d5](https://github.com/yohimik/dispat/commit/084e7d5fc6dd448aeeb7dd2eb7970ab7d368c8cc)) (by yohimik, Claude Opus 5.5)
+  The trace line written when a probe reply takes its node's lock put the
+  probed worker under the node field, which names the machine that wrote
+  the line, so the first node's own line named the worker instead of
+  itself. The worker now goes under the worker field the first node's
+  other lines about a worker use. TestExecutionEveryLogLineNamesItsNode
+  failed on every run without this and passes with it.
+
+- remove a task's checkout after its result is sent ([176ea95](https://github.com/yohimik/dispat/commit/176ea957556701d8f5228a8f994f7401bfbb792e)) (by yohimik, Claude Opus 5.5)
+  A finished task removed its worktrees and folder before its Result was
+  built, so every hop waited for a worktree removal, an occasional prune
+  and a recursive delete. Nothing the Result carries is read from the
+  checkout by then: its outputs are objects in the store and its exports
+  are values. The task now hands the removal to its caller, which runs it
+  once the reply is sent, whatever the reply was; a task whose process
+  group was not proved stopped still keeps its folder.
+
+- list a small output tree on the store's shared reader ([b5ddb6e](https://github.com/yohimik/dispat/commit/b5ddb6e58ae3de7fde1f30a62d6d057b6fc76abe)) (by yohimik, Claude Opus 5.5)
+  Every Result's output tree was listed by ls-tree before it was checked
+  against its manifest, on the admission path. A small tree is now read
+  on the store's shared object reader: its tree objects, and each blob's
+  header for the size ls-tree prints, reading past at most 1 MiB of blob
+  contents per listing. The listing is read whole before anything is
+  visited, so any object it leaves to git costs one ls-tree and never a
+  visit twice. A collection now ends the shared reader too, whose process
+  may still hold the packs the collection deleted.
+
+- materialize a claimed task's checkout while its claim settles ([9155d8b](https://github.com/yohimik/dispat/commit/9155d8b3783a5fab6bfc61fe5334ed2c9d8d8111)) (by yohimik, Claude Opus 5.5)
+  Once the first node accepts a claim, the node publishes its pending ref and
+  reads the task branch again before any command of the task may start, and
+  only then began to add the task's worktrees: about six milliseconds of
+  `git worktree add` on every hand-off, after two steps it does not depend
+  on.
+
+  The checkout is now materialized beside those two steps, from the verified
+  assignment's exact snapshots into the attempt's own task folder, and the
+  task waits for it before it installs its inputs. No command runs before the
+  pending ref is confirmed and the branch read again, as before. A claim that
+  does not start (a withdrawal seen after the pending ref, an error, a seen
+  set that cannot be written) removes the checkout and its task folder; the
+  folder of a process that stopped in between is cleared by the node's next
+  start like any other.
+
+  The inputs a granted continuation binds are verified before
+  startReturnedClaim, so before anything is materialized: a mismatch is
+  reported without a checkout.
+
+  Materializing ahead must run no configured code before the pending ref is
+  confirmed. It starts `git config -z --get-regexp` for the filter drivers
+  and file-system monitor, `git rev-parse --git-path` for the post-checkout
+  and reference-transaction hooks, and one `git worktree add --detach` per
+  repository; a checkout that does not start adds `git worktree remove
+  --force` and, when due, `git worktree prune`. Of these only `worktree add`
+  can run configured code: those two hooks, a smudge or long-running filter
+  driver (Git LFS's among them) and a file-system monitor, from the node's or
+  the cache's configuration. The task's own checkout runs them exactly as
+  before, so where any is configured nothing is made ahead: the checkout is
+  materialized after the pending ref is confirmed, with a debug line naming
+  the reason.
+
+  Tests: a checkout materialized ahead holds every repository at its snapshot
+  in the attempt's folder and is removed with no worktree record left; a claim
+  the branch moved past, a claim whose mailbox is gone and a claim whose lookup
+  is cancelled each remove the checkout they materialized and leave no
+  record; a started task runs in the checkout materialized ahead; with either
+  hook (in the hooks folder or core.hooksPath), a smudge or long-running
+  filter or a file-system monitor configured, nothing is added ahead and the
+  task still runs; a hook file git would not execute holds nothing back; a
+  continuation that fails its verification adds no worktree.
+
+- prune task worktrees when records may have been left ([186f2dc](https://github.com/yohimik/dispat/commit/186f2dc6f089e36022016296ff362178dd628f26)) (by yohimik, Claude Opus 5.5)
+  Every task ended with `git worktree remove` and then `git worktree prune`.
+  A successful remove leaves no record behind, and a failed one skips the
+  prune, so a prune forgets only records an interrupted earlier process left,
+  or the record of a removal that failed once its task folder was deleted
+  around it. A serving node now prunes at the first removal of the process
+  and at the first removal after one that failed; every other task removes
+  its worktree alone.
+
+  Tests: three checkouts of one process add and remove their worktrees, the
+  first also pruning the record an interrupted process left, and none leaves
+  a record behind; after a removal that failed and whose folder was then
+  deleted, the next removal prunes the record it left, and the one after it
+  does not prune again.
+
+- capture a small output set without a git process ([c3c33c1](https://github.com/yohimik/dispat/commit/c3c33c16bb43bc2c65cd7b5e3fffb4f9186b78fb)) (by yohimik, Claude Opus 5.5)
+  Capturing a task's outputs staged them through a temporary index
+  (`rev-parse --show-prefix`, `hash-object`, `update-index`, `write-tree`),
+  listed the tree with `ls-tree` and read every blob back through a batch
+  reader to digest it: six git processes for a set that is usually a handful
+  of files.
+
+  A node now captures a set of at most 256 regular files and 8 MiB in process
+  when every name is plain and the package folder sits at its package path in
+  the checkout. The files are read once; their blobs and trees are the ones git
+  writes for them, named by the same hash, and are written into the node's
+  store by the loose object writer, which leaves anything it cannot prove to
+  `git unpack-objects`. The listing comes from what was written and the
+  digests from the same bytes. A link, a nested repository, a hidden name, a
+  name with a character other than a letter, a digit, `-`, `_` or `.`, a
+  larger set and a folder reached through a link are captured by git exactly
+  as before, from nothing.
+
+  Tests: for an empty root, nested folders, the executable bit, names that
+  sort with care (`a.b`, `a/b`, `a-b`, `a0`, `A`), a package at the root and a
+  one-megabyte file, the in-process capture answers the tree, entries and
+  digests git's capture answers, and `git fsck --strict` finds every object it
+  wrote; a link, a hidden name, a space and a set past the bound fall back to
+  git with the same result; a second capture starts no git process.
+
+  The integration rows that fail a capture's git processes build one more,
+  empty output whose name holds a space, which keeps their capture on git.
+
+- read signed messages on the store's shared object reader ([ddc0c56](https://github.com/yohimik/dispat/commit/ddc0c56aca600862179a7c83ff5530fa4d0c4895)) (by yohimik, Claude Opus 5.5)
+  A store that keeps an object memo also keeps one `git cat-file --batch`
+  running, yet the reads a hand-off makes most often each started a reader of
+  their own: every signed document and its signature, every receipt chain's
+  parents and every prefetch of message trees. In a traced twelve-task chain
+  that was fourteen reader processes per task on the node that ran it and nine
+  on the first node.
+
+  These reads now go through the shared reader. Its answers are checked as
+  before, object by object: a header naming the exact id, the length within
+  the read's ceiling and the terminating newline, and a document is accepted
+  only under a valid signature. A read the shared reader cannot answer is
+  repeated on a reader of its own, which must end cleanly; a read past a
+  ceiling is refused without a repeat and ends the shared reader. A cancelled
+  read stops before it asks. The exit status of the shared reader's process,
+  which outlives the read, is no longer part of accepting a document.
+
+  Tests: signed documents read again after the cache is forgotten start no git
+  process once the shared reader runs, and a prefetch starts none either; a
+  reader that does not answer fails the read; the document cache's tests
+  observe a store read by the shared reader starting again.
+
+  No reader process starts on the first node after a Result arrives, so the
+  integration rows about a read that fails there now fail one request of its
+  reader, armed by the pack index of the Result's objects. The stand-in that
+  answers a corrupt message size looks at every request of a reader, not
+  only its first.
+
+  A receipt lookup reading its task branch's history three times starts no
+  reader process; before, each lookup started one (test). The integration
+  row about the ready frame's transient import failure now fails the shared
+  reader's answer about the provider's Result commit, the first such request
+  after the frame reads its pinned snapshot, and then the `rev-parse` it
+  falls back to.
+
+- answer object types and commit trees on the shared reader ([fe1aaf0](https://github.com/yohimik/dispat/commit/fe1aaf062732ab4df666528d93c5a89561c4624c)) (by yohimik, Claude Opus 5.5)
+  Every Result a first node admits asked `git cat-file -t` whether the
+  unpacked commit is a commit, every result a node packs asked the same, and
+  every input capture asked `git rev-parse <commit>^{commit}` twice to import
+  a snapshot from the checkout into the store that is the same repository.
+  The type of an object and the tree a commit names are part of the object's
+  bytes, which its id is a digest of, and a store that keeps the shared batch
+  reader already has a process that answers them.
+
+  ObjectType and CommitTreeOID now ask the store's shared reader first, with
+  replacement objects disabled as before, and ImportCommitFrom asks it whether
+  the source and the store hold the commit, using the store itself as the
+  source when the source is the store's own folder. Nothing is kept between
+  reads. An object the shared reader does not hold, a store without one and a
+  read that fails are asked of git as before, so a miss is answered exactly as
+  it was. Each answer leaves a trace line naming the question and the object.
+
+  Tests: a store with a running shared reader answers object types and commit
+  trees, and imports a commit from its own folder, with no git process; an
+  absent object is still asked of `cat-file`; a tree is still refused as a
+  commit; an import from another repository still fetches.
+
+  Whether a store holds a commit is asked of the shared reader alone. A read
+  it fails is answered by `rev-parse`, not repeated first on a reader of the
+  question's own: such a reader reads the same store the one-shot command
+  reads, so it answers nothing the command does not. A failure on the shared
+  reader during a ready frame's import therefore still reaches `rev-parse`,
+  which is the call whose failure a choreographer's selection retries.
+
+  More tests: a corrupt shared answer about a commit is left to `rev-parse`
+  with no other reader started; on the shared reader, the parents of a commit
+  cost no process, and an answer with another id, short contents, no
+  terminator, another type, an invalid size, a malformed body or a claim of
+  absence is never accepted: the read is repeated on a reader of its own,
+  whose answer rules, and fails when that reader gives the same answer; a
+  commit header past its bound is refused without a repeat and ends the
+  shared reader.
+
+- stop at a remembered closure only while the source holds it ([61beb14](https://github.com/yohimik/dispat/commit/61beb14e8472650abb54c1eb528203d660d625fd)) (by yohimik, Claude Opus 5.5)
+  The closure memo let a path write stop at a commit it copied before
+  without reading this side. git push reads every commit no ref of the
+  destination reaches, so when this side lost such a commit, for example to
+  an idle collection after a failed publication, git push fails while the
+  path write succeeded. The execution test of a result pack kept unresolved
+  across a collection caught it: the refusal it requires became a
+  publication.
+
+  The walk now stops at a remembered commit only when the destination still
+  holds it readable and this side can read it too. For a parent the read is
+  the one the walk makes anyway; for a tip it is one more read.
+
+  The feed read test counted git processes to show that another reader
+  lists the remote on every read. Pattern listings of a path remote now
+  read ref files, so the test states GIT_ALLOW_PROTOCOL to keep the listing
+  a process it can count.
+
+- stop path copies at held closures and list patterns from files ([311034f](https://github.com/yohimik/dispat/commit/311034f511d5c00c8c3f679a70e5375e5a5dc45a)) (by yohimik, Claude Opus 5.5)
+  Three costs remained on a path hop after the copy past the unpack limit.
+
+  A fetch walked past commits the checkout already held, about 50 objects a
+  hop, because no ref points at the coordinator history an earlier hop
+  fetched. A copy now remembers, per handle, the commits it copied whole for
+  an hour. git prunes no unreferenced object younger than gc.pruneExpire,
+  two weeks by default, so such a commit and all it reaches are still there.
+  A remembered commit counts only when the store still holds it readable,
+  and a store that states gc.pruneExpire uses only its refs. The memo keeps
+  at most 4096 commits.
+
+  A fetch started one git update-ref per operation. It now uses a ref
+  transaction session of its own, like a write. Each exchange with a
+  session has a trace line with its steps and time.
+
+  A pattern listing always ran git for-each-ref. It now reads the ref files
+  too. A wildcard pattern whose matches include a tag object still goes to
+  for-each-ref, which peels it.
+
+  Chain compilation, three runs each, quiet host, p22b image:
+  - the previous commit: hop median 69.8 ms, wall 2.43 s
+  - this commit without the memo: 65.0 ms, wall 2.37 s
+  - this commit: 62.7 ms, wall 2.29 s
+  - coordinator for-each-ref 69 to 0, update-ref 29 to 4; git processes
+    443 to 342 (coordinator), 471 to 378 (node-2)
+  - the path share of a worker hop went from about 11 ms to about 5.8 ms
+
+- hold a loose object another path write landed alongside ([b629a2a](https://github.com/yohimik/dispat/commit/b629a2a45f5424b79c9d0b63163ea0fd9d3f3b90)) (by yohimik, Claude Opus 5.5)
+  A path write looks at an object's loose file and then asks the store's
+  object reader about the objects it did not find. When another write to the
+  same store lands the same object in between, the reader answers that it
+  holds it, and the write was judged to meet an object held only in a pack
+  and went to git push.
+
+  That was every "outside its loose objects" hand-over seen in the chain
+  measurements: four of twelve runs, each on an object the coordinator had
+  just written in process. The loose file is now read again before the
+  object is judged to be in a pack; a whole file is held and renewed.
+
+- copy past git's default unpack limit and sync such copies ([5b8d47a](https://github.com/yohimik/dispat/commit/5b8d47a9f7ef65f7ed1c039fd42007a30d2dc385)) (by yohimik, Claude Opus 5.5)
+  A path copy of 100 objects or more was left to git push or git fetch,
+  because git keeps such a transfer as a pack. That cost three git fetches
+  per worker and run. The limit is now obeyed only when a configuration
+  states it (receive.unpackLimit for a write, fetch.unpackLimit for a
+  fetch, else transfer.unpackLimit, as git resolves them). With git's
+  default, a copy goes up to its own ceilings of 1024 objects and 8 MiB,
+  which are found before anything is written.
+
+  git syncs the pack it keeps, and does not sync loose objects. So a copy of
+  100 objects or more now syncs every object file it wrote or found held,
+  then each folder they are in and the object folder, before it returns
+  and before the refs move. A store whose configuration states how git
+  syncs is already left to git, so the default fsync method is the one
+  applied; on macOS Go's Sync is a full flush, as git's is there.
+
+- check path mailbox gates at every operation and close gaps ([212d5e1](https://github.com/yohimik/dispat/commit/212d5e1e5888890aec4203dd1993183786e513f8)) (by yohimik, Claude Opus 5.5)
+  Several reasons to leave an operation to git were missed or judged once:
+  - A url.<base>.insteadOf or pushInsteadOf stated several times was read by
+    its last value only. Every value is now checked.
+  - GIT_ALLOW_PROTOCOL, protocol.allow and protocol.file.allow, by which git
+    may refuse a path, were not looked at. They now leave the operation to
+    git, which decides.
+  - In a reftable mailbox HEAD is a stub file, so a delete of the branch
+    HEAD names was not refused as receive-pack refuses it. Deletes in such a
+    repository now go to git push.
+  - The address rewrites, GIT_NAMESPACE and the owner were judged once per
+    handle, and the checkout's pre-push hook path was resolved once. They
+    are now checked at every operation; the checkout is described again
+    when its configuration file changes and at least once a minute.
+
+  Also:
+  - An exact listing falls back to for-each-ref on any ref file error, not
+    only on the reader's own refusals.
+  - A ref id of the other object format's length is taken for broken.
+  - A failed settings read on a fetch is no longer warned as an operator's
+    reason.
+  - The delete line names its results.
+  - The delete helpers take one batch value.
+
+  The docs state the remaining fallbacks of the reader, a fetch of a
+  branch the repository does not hold, that a shallow checkout gets a debug
+  line, the per-operation checks, the loose objects a refused write leaves
+  until git gc, and that git's SHA-1 collision detection is not repeated.
+
+- answer unknown when a path ref helper cannot start or dies ([5102c42](https://github.com/yohimik/dispat/commit/5102c429c2c88fa0427de7a269f87e1ec5effbc1)) (by yohimik, Claude Opus 5.5)
+  A transaction whose `git update-ref --stdin` could not be started, or was
+  ended by a signal before it prepared, was answered as refused. Nothing had
+  moved, but nothing had answered either: the transport answers unknown
+  when its helper dies, and the ledger drops a pending transaction once its
+  refusal retries are used up. Such a transaction is now unknown. Refused
+  stays for a transaction git itself declined to prepare, which is a
+  process that exited on its own with an error status.
+
+  The start of a transaction, its commands and its prepare step now go to
+  git in one write, and the answers are read in order; the commit step is
+  still sent only after `prepare: ok`. A reused process that does not answer
+  the start is replaced once, as before.
+
+  Tests cover a lock git refuses at prepare, a helper that cannot start, and
+  a caller that stops waiting after the commit step was written.
+
+- verify the refs a path copy stopped at in its transaction ([2f37361](https://github.com/yohimik/dispat/commit/2f37361f6d2e6e805d9329e7658040c31a61d55d)) (by yohimik, Claude Opus 5.5)
+  A copy leaves objects out because a ref of the destination reaches them.
+  Only the leased refs were stated in the write's transaction: a ref the
+  copy widened to, and every ref of a fetch, were read, relied on and never
+  checked again, and a fetch set its transport refs with no old value.
+
+  The walk now records each ref it stopped at with the value it read. A
+  write adds a verify line for each one it does not lease; a fetch states
+  the value each transport ref was read at and verifies the rest. When a
+  verified ref moved, nothing moves and the operation is left to git push
+  or git fetch, which copy against the refs as they are then. A leased ref
+  that moved is still a lost lease.
+
+  A `git gc --prune=now` that removes objects a ref still reaches is
+  outside this, as it is outside git push, whose connectivity check and ref
+  update are not atomic either. The header comment says so.
+
+- read held loose objects back before a path copy trusts them ([5cdcaa0](https://github.com/yohimik/dispat/commit/5cdcaa0e5d3461fa7cafaa40cf3094ced0c3a439)) (by yohimik, Claude Opus 5.5)
+  A loose file under an object's name was taken for the object without being
+  read. An empty or cut file, as a power loss after an unsynced write leaves
+  it, let a direct write move a branch onto a tree git cannot read, and let a
+  direct fetch answer success over it. git push and git fetch over file://
+  refuse the same state.
+
+  The writer now reads a held loose file back whole, inflates it and compares
+  it byte for byte with the object, before it renews the file and counts the
+  object as held, and does the same when a link finds the name taken. A file
+  that does not hold its object leaves the write to git, and is kept.
+
+  A ref value of the destination now counts as boundary only when the
+  destination holds that commit and can read it: a loose file that inflates
+  whole and hashes to its name, or else one the store's reader types as a
+  commit. A transport ref naming a commit the checkout lost no longer lets a
+  fetch answer success without the commit; the commit is copied again.
+
+  The tests that used `git fsck --connectivity-only` as their oracle, which
+  finds missing objects but not unreadable ones, use `git fsck --strict`.
+
+- read path mailbox refs loose first and recheck lease losses ([d1e7592](https://github.com/yohimik/dispat/commit/d1e7592af5f450297bd98bf0e369159a5ed09c24)) (by yohimik, Claude Opus 5.5)
+  The ref file reader read packed-refs before the loose files. A ref packed
+  by `git pack-refs --prune` between the two reads was found in neither, or
+  at an old packed value. It now reads as git's files backend does: every
+  loose file first, then packed-refs, opened after the loose misses, for
+  exact reads and listings alike. A packed-refs parse is kept only when the
+  file was older than the parse by two seconds, git's rule for racy
+  timestamps, and a lost lease is reported only after a fresh parse.
+
+  At-most-once was not broken by the old order. Every mutation of the
+  mailbox is an update-ref transaction that states each ref's old value
+  and is checked under git's lock, so a stale read can only make a write
+  fail, never apply one that should not. Per caller:
+  - worker_pickup.go:304 (pickupRemoteTip): a false absent fails the
+    result return with workerPickupPendingMissingError. The worker logs
+    that the result could not be reported, the same path as a lost report.
+    No ref moves.
+  - mailbox.go:744 (readRemoteTips, ledger exact listing): a false absent
+    or old value becomes the lease of the next write, which git rejects.
+  - mailbox.go:811 (vanished): a false vanished drops the fetched ref and
+    its memo; the next poll fetches it again.
+  - decideUpdates to ActivateReserved: a false ErrLeaseRejected is
+    reported for a write that indeed did not happen, before any
+    transaction ran; pushNotLanded is true.
+  These were liveness faults: spurious stale answers and one failed
+  result return.
+
+- list the ledger once per close decision ([db004c7](https://github.com/yohimik/dispat/commit/db004c729108d33355d1828e67adad5912018ddf)) (by yohimik, Claude Opus 5.5)
+  A run's close fences admission and seals the ledger, two signed ledger
+  transactions. Each listed the ledger branch before its write, again for
+  the write's compare and swap, and again after the write landed: seven
+  listings in a close, six on the path of a finished run, 0.5 to 0.6 ms
+  each after the last result.
+
+  The fence and each seal now run as one ledger read step, as claim
+  admission, Result admission and settlement already do. Within the step
+  the tip read first, or the tip the write was seen to land at, stands for
+  the remote tip. Nothing is kept from one step to the next, so the seal
+  still lists the ledger after the fence. A close lists it 3 times instead
+  of 7.
+
+  Kept: the fence and the seal are still separate signed transactions in
+  the same order, each still a leased compare and swap on the exact prior
+  tip, and a seal still refuses an active or unfinished task. The probe
+  refs are still deleted with their leases after the seal.
+
+- create the graph root with the task refs it enumerates ([7ef821d](https://github.com/yohimik/dispat/commit/7ef821d96ded2a1ae97149fad290f1f84cab9201)) (by yohimik, Claude Opus 5.5)
+  Graph initialization made four atomic changes after preflight: the task,
+  ledger and slot refs, then the graph root, then the signed
+  initialization-complete ledger event, then the slot activations. The
+  graph root's own create cost a push and its reads, 3 to 4 ms.
+
+  The root enumerates the reservation roots of the task refs, which are
+  known before any ref is created, so it is now written first and created
+  in the final atomic push of the initial refs: when they fit, the same
+  push; when the final push is full, one push right after it, as before.
+
+  Section 28.3 says: "A signed initialization-complete ledger event names
+  the root OID; the first node publishes that event only after every
+  bounded task-ref initialization batch settles at exact OIDs." Section
+  28.4 says: "The complete initialization must settle at exact OIDs and
+  publish its signed graph root before execution or late-join acceptance
+  starts." Neither orders the root after the task refs. The event still
+  follows every settled push, and the slot activations still follow the
+  event. A reader can no longer see task refs without their root; it sees
+  no state it could not see before, because the root has always been
+  visible with every task ref and without the event in between. The root
+  is never in a push ahead of a task ref it names.
+
+  Mechanism check in the wide cell: three atomic changes instead of four,
+  and graph initialization took 41 ms instead of 51 to 58 ms with the
+  roots written ahead.
+
+- write the reservation roots while probe replies are awaited ([27ba44e](https://github.com/yohimik/dispat/commit/27ba44ecef4643f1957f4506f8dbf4954f6d077b)) (by yohimik, Claude Opus 5.5)
+  After the last probe is offered the first node waits about 40 ms for the
+  replies and does nothing. Graph initialization then wrote the signed
+  reservation root of every command task, 80 objects and 15 ms in the wide
+  cell, before its first push.
+
+  A root names the run, plan, generation, task, kind, attempt bound and
+  retained bootstrap, and nothing about which nodes answer. Preflight now
+  writes the roots of the sweep's command tasks once every probe has been
+  offered or has failed, and graph initialization uses a root written
+  ahead only when it equals the one the fixed graph needs, apart from its
+  time of issue. Any other root is written there as before.
+
+  Ordering argument. The writer starts after the bootstrap and after every
+  probe was offered, so the probes and the bootstrap they carry come first
+  as before. It writes only unreferenced objects into the first node's own
+  store, where graph initialization writes them anyway. It creates no ref
+  and copies nothing to the canonical mailbox: the roots reach the mailbox
+  only through the first atomic create of graph initialization, after the
+  roster is fixed, in the same push as today. A refused preflight, a
+  failed probe or a closed run stops the writer and waits for it before it
+  returns, so nothing is written afterwards, and what it wrote stays
+  unreferenced. A smaller roster changes no root: the roster only names
+  the nodes a task may run on. A graph whose tasks, kinds or bounds differ
+  from the drafts misses the exact match and gets fresh roots. The time of
+  issue is the writer's clock after the bootstrap, and it bounds replay and
+  nothing else.
+
+  Mechanism check in the wide cell: 16 roots written ahead in 24.5 ms while
+  the replies were awaited, and graph initialization used all 16.
+
+- capture the input state once and keep it after planning ([d2bba86](https://github.com/yohimik/dispat/commit/d2bba8650b7d2a28ba905522c0bc74b510b58cd6)) (by yohimik, Claude Opus 5.5)
+  A distributed run captured the checkout before planning and again after
+  it, with the plan's output roots, and refused when the two trees
+  differed. Each capture hashed the working state twice, once for its
+  baseline and once for its commit, wrote a commit, imported it into the
+  store and read its tree back: 13 git processes, 7 to 8 ms before the
+  probe, twice.
+
+  A capture now commits its baseline's tree: the baseline is the working
+  state hashed under the snapshot guard an instant earlier, so it is a
+  capture of its own. Its tree is known, so it is not read back, and a
+  store that is the checkout itself is not asked to import what was just
+  written there. The capture after planning is handed the one before it:
+  a repository whose baseline still hashes to the planned tree on the
+  planned head keeps the planned commit, and the index locations are not
+  asked for again. That capture runs 3 processes instead of 13.
+
+  The check is unchanged. A checkout that moved during planning hashes to
+  another tree, gets a commit of its own and is refused as before, and
+  the commit a run signs is now the one the planner was handed.
+
+- keep the planning snapshot's import as one pack ([8e1ebc7](https://github.com/yohimik/dispat/commit/8e1ebc70d558f3a478a3a0df6145a39fb66db813)) (by yohimik, Claude Opus 5.5)
+  The first node plans from a private copy of the pinned input state. Its
+  import fetched the snapshot commit and history from the checkout, and a
+  fetch below Git's unpack limit of 100 objects writes every object as a
+  loose file and fan-out folder. That was most of the 24 to 26 ms the
+  materialization took before the first probe.
+
+  The private store now imports with fetch.unpackLimit=1 and automatic
+  maintenance off, so the objects stay the one indexed pack the checkout
+  sent: the same objects under the same ids, read by the planner the same
+  way. The store is removed when planning ends, so no pack piles up. Every
+  long-lived store keeps the old import.
+
+  The copy is still a separate immutable store, as section 28.3 requires:
+  nothing reads the checkout's objects in place.
+
+  Measured in the modes image (git 2.47, one CPU, 16 packages, 49 files,
+  five runs): the import fetch takes a median 6.4 ms instead of 21.2 ms.
+  The private store's git calls are now traced too.
+
+- back off a local mailbox's change checks that bring nothing ([1062d12](https://github.com/yohimik/dispat/commit/1062d12f7beab619437987a87bd9299458eafb38)) (by yohimik, Claude Opus 5.5)
+  A node waiting on a local mailbox polled at every change of its stamp. On a
+  mailbox that other runs keep moving, an idle node with nothing to do polled
+  up to four times a second for as long as it ran, twenty times its 5 s
+  rhythm, each poll a git process.
+
+  The change watch now judges every poll a change check started. From the
+  fifth such poll that brings the node nothing, each one doubles the check
+  period, until the period reaches the poll period and the watch arms no
+  check: the poll rhythm alone decides. Progress for the node (a probe, a run,
+  a task) and a shorter poll period, as a new eager window brings, reset it.
+  The four free wakes cover the burst in which the first node publishes a
+  run, four ref transactions before the one that names the node's work, so
+  the node still polls within one 5 ms check of that write. All state stays
+  in the watch, the poll goroutine's own.
+
+  The distributed execution page states the bound.
+
+  Tests: an idle node on a mailbox whose stamp moves at every look polls
+  exactly as often over a minute as one on an unstamped mailbox; past the
+  free wakes each futile wake doubles the period, a change is still seen at
+  the backed-off period, progress resets it, the period stops at the poll
+  period, and a shorter poll period resets it.
+
+- widen a path mailbox copy's boundary to every ref ([62c14c7](https://github.com/yohimik/dispat/commit/62c14c7e3e2a7923a2af8d5eb41cde180d01822d)) (by yohimik, Claude Opus 5.5)
+  When a fetched commit's parent was outside the transport refs the fetch
+  read, the copy widened its boundary only to the other transport refs,
+  so a checkout holding that parent under a branch of its own copied the
+  whole history again. git's negotiation counts every ref of the
+  receiving side, so the widened boundary is now every ref of the
+  checkout for a fetch and of the mailbox for a write.
+
+- copy path mailbox trees whatever their entry names ([6bf9f94](https://github.com/yohimik/dispat/commit/6bf9f94fcc964b5a388b99b6418f0c4043d6f7af)) (by yohimik, Claude Opus 5.5)
+  Since every new tree goes through the loose writer, a tree holding a
+  .gitignore sent each fetch of a path mailbox to git fetch: the writer
+  declines names unpack-objects --strict judges. git's own transport
+  writes them without --strict unless an fsckObjects setting asks for it,
+  and those settings already send the operation to git, so a copy no
+  longer judges entry names.
+
+- read a path mailbox's exact refs without a process ([820a00e](https://github.com/yohimik/dispat/commit/820a00e02419f043ded2f4308ed29bef2b7cb93d)) (by yohimik, Claude Opus 5.5)
+  Every exact listing, lease read and copy boundary of a mailbox named by
+  its path ran git for-each-ref. They now read the loose ref files and
+  packed-refs directly. packed-refs is parsed again only when its identity,
+  size or time changes, so a create, move, pack or delete by another
+  process is seen at the next read.
+
+  A name is read only as the full ref it spells, never through revision
+  lookup. A symbolic ref, a symbolic link, a malformed file, a reftable
+  or a linked worktree's repository is left to for-each-ref, as are
+  pattern listings. A branch whose object is missing is listed, as
+  ls-remote lists it.
+
+- copy every object a path mailbox write or fetch needs ([2107a43](https://github.com/yohimik/dispat/commit/2107a439dcee4098a0a82ca5df51a3d2d5d1f769)) (by yohimik, Claude Opus 5.5)
+  A write to a mailbox named by its path, and a fetch from one, left out
+  any object the other side already held. A held commit or tree says
+  nothing about what it reaches, so a fetch could set a transport ref on a
+  commit whose tree was missing, and a write could point a branch at a
+  tree whose blob was missing.
+
+  The copy now computes the new objects in the source: the commits from
+  each new tip down to the values the operation read (the leased refs for
+  a write, the transport refs for a fetch, widened once to every branch),
+  and the trees and blobs that differ from their parents'. Every one of
+  them is written through the destination's loose writer, which renews
+  the time of a copy it already holds. A closure over 1024 objects, over
+  8 MiB, at the receiving side's unpack limit, or holding a tag, a
+  submodule, a link, an unusual mode or name goes to git before anything
+  is written.
+
+  The review of the path mailbox also found that a waiting write ignored
+  its context, an atomic write of one ref skipped the receive.advertiseAtomic
+  check, a delete of the branch HEAD names was not refused, the checkout's
+  pre-push hook and url.*.insteadOf were not honoured, another user's
+  repository skipped git's ownership check, a shallow mailbox was fetched
+  from, and fallback warnings repeated. Each is fixed and pinned by a test
+  that compares the answer with git's own transport.
+
+- answer the probe replies of different nodes at once ([e38701a](https://github.com/yohimik/dispat/commit/e38701a8c5bf69ade8e309549d989f1b8ccf46b2)) (by yohimik, Claude Opus 5.5)
+  The first node answered every probe reply under one mutex, so the second
+  node's reply waited for the first node's two probe-branch writes: about
+  10 ms more before the second node, and the run, was ready.
+
+  Replies are now held per node. Two copies of one node's reply still never
+  interleave their reads and writes of that node's probe branch; different
+  nodes write different branches through their own mailbox and are answered
+  together. The lock is taken only for a node the run knows.
+
+  Mode cells, three repetitions each: executors ready 0.16 s to 0.14-0.15 s in
+  wide and 0.13 s in long (0.19 s before both changes), both nodes' probe
+  exchanges finishing within 2 ms of each other.
+
+  Tests: a reply of one node does not wait for another node's, and a second
+  reply of the same node waits for the first.
+
+- wake a node waiting on a local mailbox when a branch moves ([b0a2d03](https://github.com/yohimik/dispat/commit/b0a2d0313393626823b303ddaf73b5d01ba03f96)) (by yohimik, Claude Opus 5.5)
+  A node learned of a probe and of its run only by polling the mailbox, every
+  50 ms in its eager windows and up to every 5 s when idle, one git process per
+  poll. In the mode cells the probe waited 40 ms for the next poll and the
+  run up to 50 ms more, before the node did anything.
+
+  When the mailbox is a bare repository the node reads in place, a node that
+  holds no run, or waits for the notice of a run it was probed for, now stamps
+  the mailbox's ref files (packed-refs, reftable's table list, every folder and
+  loose ref under refs/heads with its size, time and inode) ten times per poll
+  period, every 5 to 250 ms, and polls at once when the stamp moved. A stamp
+  starts no process and reads at most 1024 entries; a larger mailbox, a
+  remote mailbox and a node inside a run keep the poll rhythm alone, which
+  also bounds any change a stamp misses. The poll rhythm itself is unchanged.
+
+  Mode cells, three repetitions each, the change against 4a023d58: wide first
+  task 0.38 s to 0.32 s, executors ready 0.19 s to 0.16 s; the node now polls
+  1 to 6 ms after the probe lands.
+
+  Tests: a local mailbox's stamp differs after a branch is created, moved,
+  moved below a folder, packed and deleted, stays equal while nothing moves,
+  starts no git process, is refused past its entry bound and for a file://
+  remote; an idle node polls within one check period of a change and once per
+  change, a node with an unstamped mailbox keeps its rhythm, and a node inside
+  a run does not wake on mailbox changes.
+
+- fetch from a mailbox that is a local repository without fetch ([fef9944](https://github.com/yohimik/dispat/commit/fef994477a2a33ef44852a7109c1b704eeb329b4)) (by yohimik, Claude Opus 5.5)
+  Every read of a hand-off's inputs ran `git fetch`, which starts
+  `git-upload-pack`, negotiates, packs and indexes, when the mailbox is a bare
+  repository on the same disk. With listings and writes already made in place,
+  fetching was the last transport process a run started against such a
+  mailbox.
+
+  The tips are read with the exact listing, the objects this checkout lacks
+  are copied into its store by the same copier a write uses, each checked
+  against its name, under the same ceilings and through the checkout's own
+  loose object writer, and the transport refs are set in one
+  `git update-ref --stdin`. What is left is what a fetch leaves: the refs at
+  the remote's objects with every object they reach, no FETCH_HEAD, no tag, no
+  alternate and no shared object folder, so ResolveFetchedCommit and every
+  reader after it see the same. The automatic maintenance a fetch runs in the
+  checkout runs at the same pace. A checkout that checks fetched objects
+  (fetch.fsckObjects, transfer.fsckObjects) or is shallow, a store only git may
+  write, a branch the remote lacks, a listing past its bound and a copy the
+  copier declines are fetched by git as before.
+
+  The endpoint reference and the distributed execution page say what a path
+  endpoint is, when it is used in place and when git's transport is, and that
+  a file:// URL keeps the transport.
+
+  Tests: a fetch over the path and over file:// sets the same refs, resolves
+  the same commits and reads the same trees, fails the same for an absent
+  branch, writes no FETCH_HEAD or alternate and starts no fetch; a corrupt
+  object fails the fetch with no ref set; fsck settings and an unshared store
+  fetch with git. Integration: a distributed release and a distributed `dispat
+  run` through a path mailbox end with the same exit, placement, tags, signed
+  ledger events and task history as through its file:// URL, and a stand-in
+  git on both nodes records no push, fetch, ls-remote, receive-pack or
+  upload-pack against the path mailbox, against several through the URL.
+
+- write a mailbox that is a local repository without push ([739db9e](https://github.com/yohimik/dispat/commit/739db9e698fee8ed669b58133d7ae5c54822fe27)) (by yohimik, Claude Opus 5.5)
+  Every claim, hand-off and close of a coordination branch ran `git push`,
+  which starts `git-receive-pack` and, for new objects, `pack-objects`,
+  `index-pack` and a connectivity check, when the mailbox is a bare repository
+  on the same disk. Writes to such a mailbox are now made in place.
+
+  The objects the new tips need are copied into the repository's store by
+  walking from the tips and stopping at every object it already holds. Every
+  object read is hashed and refused unless it hashes to its name, as the
+  receiving side of a push refuses it, and is written through that store's
+  loose object writer under its own gates, referenced objects first, so an
+  object the store holds always has its closure. A tip this checkout does not
+  hold is pushed by git, which fails it, rather than found in a copy an earlier
+  attempt left. A copy past 1024 objects or 8 MiB, or holding a tag, a gitlink
+  or a link, is pushed by git as before.
+
+  The refs then move in one transaction of the repository's own ref backend,
+  through a held-open `git update-ref --stdin`: a lease is the expected old
+  value of an update, a create expects the zero id, a ref already at its new
+  object is verified rather than moved, and a delete carries its lease. The
+  outcome is read from git's acknowledgements, never its wording: without
+  `prepare: ok` nothing moved and one exact read tells a lost lease from a
+  refusal; told to commit without `commit: ok` the outcome is unknown. Nothing
+  is retried inside an operation. A cancelled or idle session loses its
+  standard input and git aborts, releasing its locks; the session, its reader
+  goroutine and the repository's object reader end with their owner.
+
+  receive-pack's own behaviour is kept by a gate read before every write: a
+  receive hook in the hooks folder or core.hooksPath, a receive or transfer
+  setting that refuses or alters a push, linked worktrees, a shallow
+  repository, a git without transaction verbs, or Windows send the write
+  through the transport, with a warning when an operator's hook or setting is
+  the reason. The reference-transaction hook runs as it does for a push.
+  Closing branches runs the automatic maintenance receive-pack would have run,
+  paced as a fetch's.
+
+  Tests: create, create over an existing ref, advance, a lost lease, a ref
+  already at its object, atomic batches with a stale or occupied ref, and
+  leased deletes answer identical sentinels, outcomes and refs over file://
+  and over the path, which starts no push; a corrupt object is refused and not
+  copied; large closures and a tip this checkout lost go through push; a ref moved between read and
+  transaction is a lost lease; a hook installed and removed mid-run, each gate
+  setting, the reference-transaction hook; a session killed before prepare,
+  after prepare and after commit, and cancelled before commit, with no lock or
+  goroutine left behind. The worker result pack tests observed the publishing
+  `git push` against a path mailbox; they now observe its ref transaction too,
+  with sessions the fixture opened closed before the observer is installed.
+
+- list a mailbox that is a local repository without ls-remote ([f035b6b](https://github.com/yohimik/dispat/commit/f035b6bd97c249d19e7c1877082a30f0939e876e)) (by yohimik, Claude Opus 5.5)
+  Every poll and every exact read of a coordination remote ran `git ls-remote`,
+  which starts `git-upload-pack` and speaks the Git protocol to it, about
+  2.7 ms a listing and eight of them on a hand-off's path when the mailbox is a
+  repository on the same disk. Git itself reads a remote written as a path
+  without its transport, and dispat now does the same for its listings.
+
+  A remote that is an absolute path to a bare repository this process can open
+  is listed by one `git for-each-ref` in that repository. The answer is the one
+  ls-remote gives: the patterns match the end of a ref the way ls-remote's do,
+  `*` across slashes, so a ref that merely ends in a requested name is listed
+  and counts against an exact listing's bound as it does there; a branch that
+  holds an annotated tag yields the peeled line that the listing then refuses;
+  absent refs are absent and the order and ceilings are unchanged. The
+  repository is opened in the environment git's local transport gives the
+  remote side, with the variables it clears cleared. A file:// URL, a remote
+  with a working tree, a path git reaches only by adding a suffix, a pattern
+  with other glob characters, a set GIT_NAMESPACE and a repository that hides
+  refs from upload-pack all still go through ls-remote. The choice is made once
+  per remote and logged at debug level; a fallback for a repository setting is
+  a warning once.
+
+  The choice sits behind one small strategy per remote inside gitx, so pushes
+  and fetches can follow it without the callers changing.
+
+  Tests: the same pattern and exact listings, an exact listing past its bound,
+  a branch holding an annotated tag and revision-syntax names give identical
+  answers and errors over file:// and over the path, and the path starts no
+  ls-remote; a listing sees later updates; hidden refs, a working tree, a
+  missing repository and a URL are listed by the transport; the cleared
+  environment.
+
+- unpack a Result while another one is being decided ([fb2dc60](https://github.com/yohimik/dispat/commit/fb2dc60a61ad818a329776954db9ef10c1a7b140)) (by yohimik, Claude Opus 5.6)
+  The first node decides one Result at a time, and it did everything for it in
+  that turn: it unpacked the Result's pack and read the signed Result, its
+  claim, its assignment and its output tree, then checked them and wrote the
+  ledger transaction. When two nodes finished together, the second Result
+  waited for all of that before its own pack was touched, about 29 ms in the
+  traced synchronized hand-offs and at the end of the run.
+
+  A Result is now unpacked and read as soon as its request is complete, while
+  the request waits for its turn, and beside the receipt lookup when there is
+  nothing to wait for. Nothing is decided there, and every check still runs
+  inside the turn in the same order and on the same objects. The turn waits for
+  the unpacking alone and ends the reads that follow it, so with nothing else to
+  wait for it can end a listing under way and start it again. When the unpacking
+  failed, the turn unpacks once itself, so a passing shortage of processes or
+  descriptors costs no Result.
+
+  At most two Results are read ahead at one time, whatever the members send,
+  and each pickup's Result by one request only. Any other request does all of
+  its work in its turn, as before. Two is what the measured hand-offs of two
+  nodes need. Documents above 512 KiB are not read ahead.
+
+  Before it writes anything the read ahead compares the proposal with the first
+  node's own ledger index: the run, the task and its branch, the claim, pickup,
+  node, attempt and inputs, and that nothing ended the wait for that pickup. The
+  received bytes must have the length and digest the proposal signed. This is
+  the state before the turn, not in it. Whether the node still owns the run is
+  asked only in the turn, and a cancellation can land in between, so a Result
+  the turn then refuses can leave one pack that no ref names, as a Result
+  refused after its unpacking always did.
+
+  Tests: a Result is unpacked while the test holds the turn, is not answered
+  before it, and is unpacked once, also when four requests bring it or a
+  continuation comes with it; Results beyond the limit are left to their turn;
+  eleven altered proposals, an accepted Result and a pickup that was cancelled,
+  lost, settled or retried unpack nothing; a cancellation after the unpacking
+  still wins; a failed unpacking is tried once more in the turn; the turn does
+  not wait for the later reads; a panic is reported as an internal error and
+  costs no Result; a request cancelled while git unpacks ends git first; and
+  Results of two tasks are accepted side by side under the race detector.
+
+  BenchmarkResultTurn, git processes inside the turn of a Result that arrived
+  while another decision held it, over 10 Results on one machine: 13 at the
+  commit before, 8 with this change.
+
+- list a Result's output tree once instead of five times ([418e3f3](https://github.com/yohimik/dispat/commit/418e3f309253c961019f179d6daf6b8a5e286295)) (by yohimik, Claude Opus 5.6)
+  The first node holds one Result's outputs to their signed manifest at every
+  point that needs it: before the acceptance, as part of the claim's own proof,
+  for the accepted record, and at admission. Each time it started one `git
+  ls-tree` for the same immutable tree, five for every task with declared
+  outputs, three of them before the acceptance could be pushed and two before
+  the outputs were admitted.
+
+  The validation now keeps small tree listings in the store's object memo, if it
+  has one, under the exact object id only. Every check still runs and still
+  compares every entry's kind, mode, size and name with the manifest it was
+  given; what is saved is asking git for the same bytes again. A listing is
+  kept only when git finished it and no entry was refused. One listing is kept
+  up to 1 MiB and all of them up to 4 MiB, after which the memo starts again. A
+  listing answered from memory has its own trace line.
+
+  A listing describes objects the store holds, so a serving node drops all of
+  them when it collects its cache's garbage: a later run that names a deleted
+  tree is refused for its missing bytes, as before. A name that can move is
+  listed every time. That includes a name as long as the ids of the other hash,
+  which git reads as a branch, so a store whose hash is not known yet is asked
+  for it once.
+
+  Tests: a store with a memo lists an exact tree once and one without lists it
+  each time; a refusing visit stops a kept listing at the same entry; a failed
+  listing is asked for again and a cancelled caller gets no answer; the memo
+  stays within its bounds; a collection, also a failed one, ends every listing;
+  a branch named like an object of the other hash is read again after it moved,
+  in SHA-1 and SHA-256 stores; and a manifest altered after the first
+  validation is refused for the same reason as before. In a traced chain of
+  twelve tasks the first node starts 13 ls-tree processes, 72 before.
+
+  BenchmarkResultOutputListings, listings of the output tree per Result, from
+  its acceptance to one admission check, over 10 Results on one machine:
+  3 at the commit before, 1 with this change.
+
+- stage a sweep's small output sets through one git process ([6cbe196](https://github.com/yohimik/dispat/commit/6cbe196dc79fa824c2628e440c489d28a9911c52)) (by yohimik, Claude Opus 5.6)
+  At the end of a distributed `dispat run` the first node merged the output
+  sets one after another, and each set cost three git processes: one to find
+  the checkout's private folder, one to list the set's tree and one to read
+  the bytes. A sweep of sixteen packages that each write one small file
+  started 48 of them after its last task had finished.
+
+  Sets are now staged together, up to 64 MiB, 20000 files and 128 sets,
+  through one object reader, and then moved into the checkout one by one in
+  task order as before. The same reader reads each set's tree again, so a
+  tree, a folder or a file that is gone since admission still refuses its set
+  as missing bytes. The private folder is located once for each repository.
+  Every byte is still hashed against the manifest while it is written, the
+  reader must end cleanly before the first file is moved, and each set is
+  still merged all or nothing. A set over one of the bounds is merged alone.
+
+  When the sets of a batch cannot all be staged, none of that staging is used
+  and each set is merged alone, exactly as before, which refuses the set at
+  fault for its own reason and merges the others. A set that cannot be renamed
+  out of the private Git directory is staged a second time beside the
+  checkout, as before.
+
+  One refusal reads differently on purpose. A merge cancelled while it listed
+  a tree was reported as a set with missing bytes. It now says that the run
+  was cancelled, with no output reason, because nothing is wrong with the set.
+
+  Tests: one, two or ten sets cost two git processes, 3, 6 and 30 before; the
+  order between a file and a folder of one name, a set with other bytes, a
+  missing object, tree or folder, an unclean reader exit and an interrupted
+  merge leave the checkout as merging one set at a time does; a merge
+  cancelled while staging or before the first move names the cancellation; the
+  bounds hold at their edges; and a sweep in a linked worktree on another
+  filesystem still merges every file, each staged twice.
+
+  BenchmarkSweepMerge, git processes per merged set over 20 merges, cdb75e1d
+  and this change on one machine: 3 -> 2 for one set, 3 -> 0.125 for sixteen.
+
+- know the empty tree by its id when capturing outputs ([cdb75e1](https://github.com/yohimik/dispat/commit/cdb75e1d28d35fca8300382817d657d0c9778676)) (by yohimik, Claude Opus 5.6)
+  After it wrote the tree of a task's outputs, a node asked `git mktree` for
+  the empty tree, only to compare the two ids, once for every task with
+  declared outputs. The id of the empty tree is fixed for each hash, and the
+  length of the captured tree's id tells the hash, so the comparison needs no
+  process. When a build left only empty folders, write-tree has just written
+  the empty tree itself, and that object is what the result names.
+
+  Tests: the ids are compared with what mktree writes in SHA-1 and SHA-256
+  repositories, and a capture of empty folders names the empty tree, finds its
+  object in the store and costs four git processes, five before.
+
+- store signed messages without starting a git process ([84b3e31](https://github.com/yohimik/dispat/commit/84b3e315cb34d3394eddfa200a288e96d7334a42)) (by yohimik, Claude Opus 5.6)
+  Every signed transport message of a distributed run was stored by one `git
+  unpack-objects`. The first node writes about fourteen of them for each task
+  of a chain and a node two, so these processes were a fifth of all the git
+  processes the first node starts.
+
+  A store that keeps a shared object reader now writes a message's five
+  objects itself, as loose objects: a read-only temporary file beside the
+  final name, linked to it when complete. A link never replaces a file that is
+  there. A file system without links gets a rename, after a check that the
+  name is free. The objects a message names are looked up on the shared reader
+  first, with the type git requires of them, and an entry that names one of
+  the message's own objects must have that object's type. An object the store
+  already has gets a new time instead of a second copy. Every object still has
+  its trace line, with its kind, id, message and duration.
+
+  The writer writes only what it can prove right, and otherwise leaves the
+  whole message to `unpack-objects --strict`, which stores or refuses it as
+  before: a missing or wrong object, a symbolic link, an entry name or mode
+  git judges by rules of its own, an object above 16 MiB or already in a pack,
+  any setting of core.fsync, core.fsyncMethod, core.fsyncObjectFiles,
+  core.sharedRepository, core.createObject or the compression, an unknown
+  extension, a GIT_CONFIG variable, which hides those settings from `git
+  config` alone, a git outside 2.31 to 2.56, and Windows. A log line says why,
+  at debug for a single message and for the first one of a store that is left
+  to git, at trace for the later ones there. The description of the store
+  expires after a minute, so a node that runs for days honours a setting made
+  meanwhile.
+
+  Without those settings unpack-objects syncs no loose object in these
+  releases, so none is synced here; a test holds that against the installed
+  git. A file and a folder of one name are now refused before git is asked,
+  also when they are not neighbours in the tree. A read that the shared reader
+  refuses for its size is no longer repeated on a second reader.
+
+  The integration suite's git faults that name unpack-objects would no longer
+  meet one. The fault harness now leaves the store of such a run to git, beside
+  the settings the scenario has of its own, and new tests cover the default
+  path: a traced release stores its messages in process on both nodes with
+  every store passing `git fsck --strict`, the same release under core.fsync
+  leaves them to git, and a store that takes no object stops the run before a
+  stage, fails the decision of a claim, and never has a command run twice for
+  the result it refused. Unit tests compare ids, raw bytes and file modes with
+  git's own commands, and hold each refusal, in SHA-1 and SHA-256
+  repositories.
+
+  BenchmarkTransportMessageWrite, git invocations per message: 1 -> 0.08 over
+  50 messages, the 0.08 being the four processes that describe the store and
+  read its objects.
+
+- install output sets into the source checkout one at a time ([0c2215c](https://github.com/yohimik/dispat/commit/0c2215cb1ac4501340dd355d427868d8cf23fde0)) (by yohimik, Claude Opus 5.6)
+  The first node installs an admitted output set by moving the previous root
+  aside and renaming the staged one into its place. Two stages the flow leaves
+  unordered share a root, and both installs held only the shared side of the
+  snapshot guard, so they could interleave: each saw the same previous root,
+  one moved it aside, and the other failed its package with E227 "moving the
+  previous build output root aside: no such file or directory". The native
+  ARM64 export hit this in TestExecutionLocalParallelStagesHaveIsolatedOutputs.
+  A rollback could also remove the root another install had just put in place.
+
+  The coordinator now owns one turn for its checkouts. Admissions, a local
+  publisher and a sweep's merge take it for their renames and for the rollback
+  of a failed install, never while a set is read from Git or assembled. A
+  rollback renames what the install had put in place and removes it after the
+  turn, as an install does with what it replaced, so a large output never
+  keeps another install waiting while it is deleted.
+
+  An install cancelled before its turn moves nothing. An admission that a
+  cancellation interrupts, there or earlier, now reports the cancellation. It
+  used to log "outputs rejected" with the integrity code and no reason,
+  although the set could be valid. A set that breaks a rule is rejected as
+  before, and the signed settlement still offers no consumer a set that was
+  not admitted.
+
+  TestInstallsIntoOneRootNeverInterleave and
+  TestInstallRollbackNeverTakesBackAnotherInstall order the two installs
+  rename by rename and fail with the turn removed.
+  TestInstallRollbackRemovesNothingInsideItsTurn finds the taken back output
+  still there when the turn's moves are over.
+  TestEveryInstallIntoTheRunsCheckoutTakesItsTurn holds the three callers to
+  the turn. TestCancelledInstallMovesNothing and
+  TestInterruptedAdmissionRejectsNothing cover the cancellation.
+
+- read a package's placement under the run lock for its outcome event ([e51788e](https://github.com/yohimik/dispat/commit/e51788e0f6f83008b54ec9f17c5118d04192aac4)) (by yohimik, Claude Opus 5.6)
+  A package's outcome event names the node its delegated work ran on, and
+  failTask, publishTail and containPanic read Result.Worker for it without
+  r.mu. A stage that runs beside the settling one records its own placement
+  under that lock meanwhile, so the read could return a half-written string.
+  The race lane caught it between failTask and recordPlacement.
+
+  The four reads now go through readPlacement, which takes r.mu as
+  recordPlacement does. None of them is reached with the lock held.
+
+  TestOutcomeEventReadsThePlacementUnderTheRunLock settles a package in each
+  of the four ways while a sibling stage is placed on a node. Under -race it
+  reports each read without the lock and passes with it.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## services/dispat/v1.11.0-rc.15 (2026-12-22)
 
 ### Fixes
