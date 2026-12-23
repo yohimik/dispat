@@ -360,20 +360,22 @@ time instead of compiling, so the few hundred milliseconds of coordination in wh
 under a compiler. They record what each mode does, in counted columns and in time. They gate on no time difference.
 
 In this release, compilation does the least work. Interpretation also re-derives the plan on every node and checks
-each task frame, which costs Git processes on every node. Hybrid runs exactly as compilation does and keeps the
+each task frame, which costs Git processes on every executor. Hybrid runs exactly as compilation does and keeps the
 command text of first-only, publish and record steps out of the graph every executor receives: 306 bytes reached the
-executors in the release cell under compilation and interpretation, and none under hybrid. At commit 48dea18d,
-measured on an arm64 Mac under Docker in three campaigns of three repetitions each, the wide cell's median was 4.43 s
-in compilation, 4.41 s in hybrid and 4.58 s in interpretation, and every repetition of every cell completed.
+executors in the release cell under compilation and interpretation, and none under hybrid. At commit 084e7d5f,
+measured on an arm64 Mac under Docker, the median of three repetitions per mode and tool in one campaign, the wide
+cell's median was 2.87 s in compilation, 2.86 s in hybrid and 3.06 s in interpretation, and every repetition of every
+cell completed.
 
-dispat still loses these short-task cells to the harness's fixed split. At that commit the wide cell took 4.43 s in
-compilation against 3.38 s for Nx and 3.43 s for Lerna, and the chain 3.70 s against 2.90 s for Nx and 2.95 s for
-Lerna: about 1.0 and 0.8 seconds more. Candidate 5077c62b lost by about 1.7 and 2 seconds, and the campaign recorded
-before the interpretation change by about 3 seconds (6.35 s against 3.35 s in the wide cell). The split does no
-scheduling, transport or verification, so the gap is what dispat's coordination costs on tasks this short. Read the
-gap of the revision you run from the table below; the
+At that commit dispat finishes the short-task cells before the harness's fixed split for Nx 24.1.1 and Lerna 10.1.3,
+and after Turborepo 2.11.17's. The wide cell took 2.87 s in compilation against 3.42 s for Nx, 3.54 s for Lerna and
+2.71 s for Turborepo, and the chain 2.09 s against 2.84 s, 2.96 s and 2.07 s. Earlier revisions lost both cells to
+Nx's and Lerna's splits: commit 48dea18d by about 1.0 and 0.8 seconds, candidate 5077c62b by about 1.7 and 2 seconds,
+and the campaign recorded before the interpretation change by about 3 seconds (6.35 s against 3.35 s in the wide
+cell). The split does no scheduling, transport or verification, so the gap to Turborepo's split is what dispat's
+coordination costs on tasks this short. Read the gap of the revision you run from the table below; the
 [distributed execution page](../distributed-execution.md#which-mode-for-which-workload) gives every cell of the
-48dea18d run and where dispat beat the splits.
+084e7d5f run and how dispat compares with each split.
 
 The `skew`, `long`, `ladder` and `chains` cells ask where a coordinator can pay for itself. `skew` has durations a split by
 package order cannot balance, beside the splits by turns and by known durations that can. `long` has tasks long
@@ -393,8 +395,8 @@ Campaigns recorded before this release have no local row.
 Turborepo runs in these cells as Nx and Lerna do: it has no distributed executor, so it runs the harness's static
 splits, one `turbo run build` per executor checkout, with no cache and the same dependencies as the Nx target. Its
 fixture adds only what Turborepo needs, a `turbo.json` and a `packageManager` field in the workspace manifest, so the
-Nx and Lerna fixtures are unchanged. Campaigns recorded before Turborepo joined have no Turborepo rows, and the figures
-quoted above predate it.
+Nx and Lerna fixtures are unchanged. Campaigns recorded before Turborepo joined have no Turborepo rows. The 084e7d5f
+figures quoted above include it; the older ones predate it.
 
 <ExperimentsModesTable />
 
