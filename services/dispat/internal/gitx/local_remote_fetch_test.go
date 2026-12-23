@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -149,4 +150,29 @@ func TestLocalRemoteFetchGate(t *testing.T) {
 			git.CloseObjectReader()
 		})
 	}
+}
+
+// TestLocalRemoteFetchOfABranchThatMovedAfterItsListing: a branch the listing
+// read at one commit and that is at another when its objects are copied is
+// fetched at the commit the listing read, with every object it reaches, as a
+// fetch whose advertisement came before the push. The listing's view is made
+// here by a parse of packed-refs that still holds the old value.
+func TestLocalRemoteFetchOfABranchThatMovedAfterItsListing(t *testing.T) {
+	f := newFetchFixture(t)
+	runGit(t, f.bare, "pack-refs", "--all", "--prune")
+	git, log := newFetchingGitx(f.checkout)
+	defer git.CloseObjectReader()
+	defer git.CloseLocalRemotes()
+	local := localRemoteOf(t, git, f.bare)
+	_, err := local.refFiles.readPackedRefs()
+	require.NoError(t, err)
+	local.refFiles.mu.Lock()
+	local.refFiles.packed.refs["refs/heads/dispat-a"] = f.second
+	local.refFiles.packed.parsedAt = time.Now().Add(time.Hour)
+	local.refFiles.mu.Unlock()
+
+	require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+	log.requireNoTransport(t)
+	assert.Equal(t, f.second, readRefMap(t, f.checkout, TransportRefPrefix)[TransportRefPrefix+"dispat-a"])
+	runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
 }
