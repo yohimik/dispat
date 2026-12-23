@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/rs/zerolog"
@@ -34,19 +35,39 @@ var remoteStrategies = []remoteStrategy{
 }
 
 // localRemoteLog captures a handle's log lines, trace included, so a test can
-// say which git processes an operation ran.
+// say which git processes an operation ran. Idle timers log from their own
+// goroutines, so it is guarded.
 type localRemoteLog struct {
+	mu     sync.Mutex
 	buffer bytes.Buffer
+}
+
+func (l *localRemoteLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buffer.Write(p)
+}
+
+func (l *localRemoteLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buffer.String()
+}
+
+func (l *localRemoteLog) Reset() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.buffer.Reset()
 }
 
 func newLoggedGitx(dir string) (*LocalGitx, *localRemoteLog) {
 	captured := &localRemoteLog{}
-	return &LocalGitx{Dir: dir, Log: zerolog.New(&captured.buffer).Level(zerolog.TraceLevel)}, captured
+	return &LocalGitx{Dir: dir, Log: zerolog.New(captured).Level(zerolog.TraceLevel)}, captured
 }
 
 // countVerb is how many git processes the log shows starting with verb.
 func (l *localRemoteLog) countVerb(verb string) int {
-	return strings.Count(l.buffer.String(), `"args":["`+verb+`"`)
+	return strings.Count(l.String(), `"args":["`+verb+`"`)
 }
 
 // transportVerbs are the git commands that reach a remote through the
@@ -56,7 +77,7 @@ var transportVerbs = []string{"ls-remote", "push", "fetch", "upload-pack", "rece
 func (l *localRemoteLog) requireNoTransport(t *testing.T) {
 	t.Helper()
 	for _, verb := range transportVerbs {
-		require.Zero(t, l.countVerb(verb), "a direct operation started git %s:\n%s", verb, l.buffer.String())
+		require.Zero(t, l.countVerb(verb), "a direct operation started git %s:\n%s", verb, l.String())
 	}
 }
 
@@ -200,7 +221,7 @@ func TestLocalRemoteListingRefusesRevisionSyntaxBeforeReading(t *testing.T) {
 			_, err := git.ListRemoteHeadsExact(t.Context(), strategy.address(f.bare), []string{name})
 			require.Error(t, err, "%s %s", strategy.name, name)
 		}
-		assert.Empty(t, log.buffer.String(), "%s: no git process ran for a refused name", strategy.name)
+		assert.Empty(t, log.String(), "%s: no git process ran for a refused name", strategy.name)
 	}
 }
 
@@ -253,8 +274,8 @@ func TestLocalRemoteHiddenRefsAreListedByTheTransport(t *testing.T) {
 		assert.NotContains(t, heads, RemoteHead{Name: "other", OID: f.second})
 	}
 	assert.Positive(t, log.countVerb("ls-remote"))
-	assert.Equal(t, 1, strings.Count(log.buffer.String(), `"level":"warn"`), log.buffer.String())
-	assert.Contains(t, log.buffer.String(), "uploadpack.hiderefs")
+	assert.Equal(t, 1, strings.Count(log.String(), `"level":"warn"`), log.String())
+	assert.Contains(t, log.String(), "uploadpack.hiderefs")
 }
 
 // TestLocalRemoteJudgement: a remote is read in place only when it is an
@@ -278,17 +299,17 @@ func TestLocalRemoteJudgement(t *testing.T) {
 		for range 2 {
 			_, _ = git.ListRemoteHeads(t.Context(), scenario.remote, "refs/heads/dispat-*")
 		}
-		judged := strings.Count(log.buffer.String(), localRemoteJudgedLocalMessage)
-		reached := strings.Count(log.buffer.String(), localRemoteJudgedTransportMessage)
+		judged := strings.Count(log.String(), localRemoteJudgedLocalMessage)
+		reached := strings.Count(log.String(), localRemoteJudgedTransportMessage)
 		if scenario.isDirect {
-			assert.Equal(t, 1, judged, "%s:\n%s", scenario.remote, log.buffer.String())
+			assert.Equal(t, 1, judged, "%s:\n%s", scenario.remote, log.String())
 			log.requireNoTransport(t)
 			continue
 		}
 		assert.Zero(t, judged, scenario.remote)
 		assert.Equal(t, 2, log.countVerb("ls-remote"), scenario.remote)
 		if isLocalRemotePath(scenario.remote) {
-			assert.Equal(t, 1, reached, "%s:\n%s", scenario.remote, log.buffer.String())
+			assert.Equal(t, 1, reached, "%s:\n%s", scenario.remote, log.String())
 		}
 	}
 }

@@ -72,8 +72,12 @@ func (r *ObjectReader) ReadTreeEntries(oid string) ([]TreeEntry, error) {
 		to: &content, maxBytes: transportTreeReadMaximumBytes}); err != nil {
 		return nil, err
 	}
+	return parseTreeObject(oid, content.Bytes())
+}
+
+// parseTreeObject reads the entries of one tree object's content.
+func parseTreeObject(oid string, data []byte) ([]TreeEntry, error) {
 	idBytes := len(oid) / transportTreeReadObjectIDHexFactor
-	data := content.Bytes()
 	var entries []TreeEntry
 	for len(data) > 0 {
 		space := bytes.IndexByte(data, transportTreeModeSeparator)

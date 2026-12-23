@@ -39,7 +39,7 @@ const (
 printf '%s\n' "$*" >> "$DISPAT_TEST_PACK_COMMANDS"
 case " $* " in
   *" index-pack "*) if [ "$DISPAT_TEST_PACK_FAIL" = index ]; then exit 73; fi ;;
-  *" push "*) if [ "$DISPAT_TEST_PACK_FAIL" = push ]; then exit 74; fi ;;
+  *" push "*|*" update-ref --stdin "*) if [ "$DISPAT_TEST_PACK_FAIL" = push ]; then exit 74; fi ;;
 esac
 exec "$DISPAT_TEST_PACK_GIT" "$@"
 `
@@ -135,6 +135,17 @@ func newResultPackTestFixture(t *testing.T, payloadBytes int) *resultPackTestFix
 	return fixture
 }
 
+// indexResultPackPublication is where the command log first shows the write
+// that publishes a result: a push, or, for a mailbox that is a local
+// repository written in place, its ref transaction.
+func indexResultPackPublication(raw string) int {
+	push, transaction := strings.Index(raw, " push "), strings.Index(raw, " update-ref --stdin")
+	if push < 0 || transaction >= 0 && transaction < push {
+		return transaction
+	}
+	return push
+}
+
 func recordResultPackGit(t *testing.T, failure string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -157,6 +168,9 @@ func TestWorkerResultPackReusesOnlyLargeBoundedExportsBeforePublication(t *testi
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			fixture := newResultPackTestFixture(t, size)
 			log := recordResultPackGit(t, "")
+			// A ref transaction session the fixture opened would outlive the
+			// observer installed now; the next write starts one it sees.
+			fixture.worker.Cache.CloseLocalRemotes()
 			fixture.beforeSubmit = func(proposal ChoreographyResultProposal, payload io.ReadSeeker) {
 				tip, err := fixture.worker.pickupRemoteTip(t.Context(), proposal.OutcomeBranch)
 				require.NoError(t, err)
@@ -164,7 +178,7 @@ func TestWorkerResultPackReusesOnlyLargeBoundedExportsBeforePublication(t *testi
 				raw, err := os.ReadFile(log)
 				require.NoError(t, err)
 				index := strings.Index(string(raw), " index-pack ")
-				push := strings.Index(string(raw), " push ")
+				push := indexResultPackPublication(string(raw))
 				require.GreaterOrEqual(t, push, 0)
 				if size >= resultPackTestLargeBytes {
 					require.GreaterOrEqual(t, index, 0)
@@ -242,6 +256,9 @@ func TestWorkerResultPackPreparationFailureKeepsPickupUnresolvedAcrossGC(t *test
 				injection = "push"
 			}
 			log := recordResultPackGit(t, injection)
+			// A ref transaction session the fixture opened would outlive the
+			// observer installed now; the next write starts one it sees.
+			fixture.worker.Cache.CloseLocalRemotes()
 			if failure == "oversized" {
 				fixture.worker.Report.Limits.MaxPackBytes = 1
 			}
@@ -266,7 +283,7 @@ func TestWorkerResultPackPreparationFailureKeepsPickupUnresolvedAcrossGC(t *test
 			raw, err := os.ReadFile(log)
 			require.NoError(t, err)
 			index := strings.Index(string(raw), " index-pack ")
-			push := strings.Index(string(raw), " push ")
+			push := indexResultPackPublication(string(raw))
 			if size >= resultPackTestLargeBytes {
 				require.GreaterOrEqual(t, index, 0, "the large result reached local indexing")
 			} else {

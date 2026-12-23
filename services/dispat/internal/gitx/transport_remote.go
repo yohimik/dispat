@@ -27,6 +27,11 @@ type remoteRefsx interface {
 	// listHeadsExact lists the full refs asked for the way `ls-remote` does,
 	// which can include refs that merely end in one of them.
 	listHeadsExact(ctx context.Context, refs []string) ([]RemoteHead, error)
+	pushAtomic(ctx context.Context, updates []leasedRefUpdate) error
+	pushLeased(ctx context.Context, update leasedRefUpdate) error
+	// deleteLeased closes the leased refs, refs[i] being the full ref of
+	// leases[i], and answers an outcome for each.
+	deleteLeased(ctx context.Context, leases []BranchLease, refs []string) ([]BranchOutcome, error)
 }
 
 // gitTransportRemote reaches a remote through the Git transport.
@@ -41,6 +46,18 @@ func (t gitTransportRemote) listHeads(ctx context.Context, pattern string) ([]Re
 
 func (t gitTransportRemote) listHeadsExact(ctx context.Context, refs []string) ([]RemoteHead, error) {
 	return t.git.listRemoteHeadsExactOverTransport(ctx, t.remote, refs)
+}
+
+func (t gitTransportRemote) pushAtomic(ctx context.Context, updates []leasedRefUpdate) error {
+	return t.git.pushAtomicOverTransport(ctx, t.remote, updates)
+}
+
+func (t gitTransportRemote) pushLeased(ctx context.Context, update leasedRefUpdate) error {
+	return t.git.pushLeasedOverTransport(ctx, t.remote, update)
+}
+
+func (t gitTransportRemote) deleteLeased(ctx context.Context, leases []BranchLease, refs []string) ([]BranchOutcome, error) {
+	return t.git.deleteLeasedOverTransport(ctx, t.remote, leases, refs), nil
 }
 
 // localRemoteRegistry keeps, per remote, what this handle judged it to be.
@@ -77,4 +94,20 @@ func selectRemoteStrategy(local *localRepositoryRemote, transport gitTransportRe
 		return transport
 	}
 	return local
+}
+
+// CloseLocalRemotes ends the helper processes of every local remote this
+// handle opened. The next operation on one starts them again.
+func (c *LocalGitx) CloseLocalRemotes() {
+	c.localRemotes.mu.Lock()
+	remotes := make([]*localRepositoryRemote, 0, len(c.localRemotes.remotes))
+	for _, local := range c.localRemotes.remotes {
+		if local != nil {
+			remotes = append(remotes, local)
+		}
+	}
+	c.localRemotes.mu.Unlock()
+	for _, local := range remotes {
+		local.close()
+	}
 }

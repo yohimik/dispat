@@ -257,9 +257,7 @@ func (c *LocalGitx) PushAtomicAdvances(ctx context.Context, remote string, refs 
 	if len(refs) > MaxTransportBatch {
 		return fmt.Errorf("gitx: %d refs in one atomic push, at most %d: %w", len(refs), MaxTransportBatch, ErrTransportLimit)
 	}
-	args := []string{"push", "--atomic", "--porcelain", "--no-follow-tags"}
-	refspecs := make([]string, 0, len(refs))
-	refNames := make([]string, 0, len(refs))
+	updates := make([]leasedRefUpdate, 0, len(refs))
 	seen := make(map[string]bool, len(refs))
 	for _, update := range refs {
 		ref, err := transportBranchRef(update.Branch)
@@ -273,9 +271,29 @@ func (c *LocalGitx) PushAtomicAdvances(ctx context.Context, remote string, refs 
 		if !transportOID(update.OID) || (update.ExpectedOld != "" && !transportOID(update.ExpectedOld)) {
 			return fmt.Errorf("gitx: invalid object id for %s", ref)
 		}
-		args = append(args, "--force-with-lease="+ref+":"+update.ExpectedOld)
-		refspecs = append(refspecs, update.OID+":"+ref)
-		refNames = append(refNames, ref)
+		updates = append(updates, leasedRefUpdate{ref: ref, oid: update.OID, expectedOld: update.ExpectedOld})
+	}
+	return c.resolveRemote(ctx, remote).pushAtomic(ctx, updates)
+}
+
+// leasedRefUpdate is one validated ref of a push: the full ref, the object
+// it is to hold, and the object it is leased on, empty for a ref that must
+// not exist.
+type leasedRefUpdate struct {
+	ref         string
+	oid         string
+	expectedOld string
+}
+
+// pushAtomicOverTransport is PushAtomicAdvances through one `git push --atomic`.
+func (c *LocalGitx) pushAtomicOverTransport(ctx context.Context, remote string, updates []leasedRefUpdate) error {
+	args := []string{"push", "--atomic", "--porcelain", "--no-follow-tags"}
+	refspecs := make([]string, 0, len(updates))
+	refNames := make([]string, 0, len(updates))
+	for _, update := range updates {
+		args = append(args, "--force-with-lease="+update.ref+":"+update.expectedOld)
+		refspecs = append(refspecs, update.oid+":"+update.ref)
+		refNames = append(refNames, update.ref)
 	}
 	args = append(args, "--", remote)
 	out, runErr := c.runStream(ctx, gitStream{}, append(args, refspecs...)...)
@@ -309,7 +327,7 @@ func (c *LocalGitx) PushAtomicAdvances(ctx context.Context, remote string, refs 
 	if refused {
 		return fmt.Errorf("gitx: atomic push on %s: %w", RedactURL(remote), ErrRemoteRefused)
 	}
-	return fmt.Errorf("%w: %w", ErrPushUnknown, transportError(runErr, remote, "atomically pushing %d refs", len(refs)))
+	return fmt.Errorf("%w: %w", ErrPushUnknown, transportError(runErr, remote, "atomically pushing %d refs", len(updates)))
 }
 
 func transportOID(oid string) bool {
@@ -453,8 +471,14 @@ func (c *LocalGitx) pushLeased(ctx context.Context, remote, oid, branch, expecte
 	if err != nil {
 		return err
 	}
+	return c.resolveRemote(ctx, remote).pushLeased(ctx, leasedRefUpdate{ref: ref, oid: oid, expectedOld: expectedOld})
+}
+
+// pushLeasedOverTransport is one leased ref update through `git push`.
+func (c *LocalGitx) pushLeasedOverTransport(ctx context.Context, remote string, update leasedRefUpdate) error {
+	ref := update.ref
 	out, runErr := c.runStream(ctx, gitStream{}, "push", "--porcelain", "--no-follow-tags",
-		"--force-with-lease="+ref+":"+expectedOld, "--", remote, oid+":"+ref)
+		"--force-with-lease="+ref+":"+update.expectedOld, "--", remote, update.oid+":"+ref)
 	status, isReported := findPushStatus(out, ref)
 	if !isReported {
 		return fmt.Errorf("%w: %w", ErrPushUnknown, transportError(runErr, remote, "pushing %s", ref))
@@ -492,17 +516,31 @@ func (c *LocalGitx) DeleteRemoteBranchesLease(ctx context.Context, remote string
 		return nil, fmt.Errorf("gitx: %d refs in one delete, at most %d: %w",
 			len(leases), MaxTransportBatch, ErrTransportLimit)
 	}
-	args := []string{"push", "--porcelain", "--no-follow-tags"}
-	refspecs := make([]string, 0, len(leases))
 	refs := make([]string, 0, len(leases))
 	for _, lease := range leases {
 		ref, err := transportBranchRef(lease.Branch)
 		if err != nil {
 			return nil, err
 		}
-		args = append(args, "--force-with-lease="+ref+":"+lease.ExpectedOld)
-		refspecs = append(refspecs, ":"+ref)
 		refs = append(refs, ref)
+	}
+	outcomes, err := c.resolveRemote(ctx, remote).deleteLeased(ctx, leases, refs)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(outcomes, func(i, j int) bool { return outcomes[i].Branch < outcomes[j].Branch })
+	return outcomes, nil
+}
+
+// deleteLeasedOverTransport is DeleteRemoteBranchesLease through one `git
+// push` of delete refspecs; refs[i] is the full ref of leases[i].
+func (c *LocalGitx) deleteLeasedOverTransport(ctx context.Context, remote string, leases []BranchLease,
+	refs []string) []BranchOutcome {
+	args := []string{"push", "--porcelain", "--no-follow-tags"}
+	refspecs := make([]string, 0, len(leases))
+	for i, lease := range leases {
+		args = append(args, "--force-with-lease="+refs[i]+":"+lease.ExpectedOld)
+		refspecs = append(refspecs, ":"+refs[i])
 	}
 	args = append(args, "--", remote)
 	out, runErr := c.runStream(ctx, gitStream{}, append(args, refspecs...)...)
@@ -518,8 +556,7 @@ func (c *LocalGitx) DeleteRemoteBranchesLease(ctx context.Context, remote string
 		}
 		outcomes = append(outcomes, BranchOutcome{Branch: leases[i].Branch, Result: status.resolveDelete()})
 	}
-	sort.Slice(outcomes, func(i, j int) bool { return outcomes[i].Branch < outcomes[j].Branch })
-	return outcomes, nil
+	return outcomes
 }
 
 // ListRemoteHeads is one poll of a mailbox: the branches the remote

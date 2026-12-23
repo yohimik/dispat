@@ -144,6 +144,11 @@ type localRepositoryRemote struct {
 	transport  gitTransportRemote
 	log        zerolog.Logger
 	settings   repositorySettings
+	// session moves the repository's refs.
+	session refTransactionSession
+	// version is the git version the write gate checks, once read.
+	versionMu sync.Mutex
+	version   string
 	// reportedReason is the last fallback reason warned about, so a setting
 	// that sends every operation to the transport is warned about once.
 	reportedMu     sync.Mutex
@@ -191,11 +196,15 @@ func openLocalRemote(ctx context.Context, c *LocalGitx, remote string) (*localRe
 		return nil, localRemoteNotBareReason
 	}
 	repository := &LocalGitx{Dir: lines[1], Log: c.Log, isForeignRepository: true}
+	// The repository's own shared reader answers which objects it holds, and
+	// is what its loose object writer requires.
+	repository.RememberImmutableObjects()
 	return &localRepositoryRemote{
 		remote:     remote,
 		repository: repository,
 		transport:  gitTransportRemote{git: c, remote: remote},
 		log:        c.Log,
+		session:    refTransactionSession{repository: repository, log: c.Log},
 	}, ""
 }
 
@@ -226,12 +235,12 @@ func (r *localRepositoryRemote) traceOperation(started time.Time, arguments ...s
 // findReadRefusal names a setting of the repository that changes what the
 // transport lists, or answers the empty string.
 func (r *localRepositoryRemote) findReadRefusal(ctx context.Context) (string, error) {
-	names, err := r.settings.resolve(ctx, r.repository)
+	values, err := r.settings.resolve(ctx, r.repository)
 	if err != nil {
 		return "", err
 	}
 	for _, setting := range localRemoteReadSettings {
-		if names[setting] {
+		if _, isSet := values[setting]; isSet {
 			return fmt.Sprintf(localRemoteSettingReasonFormat, setting), nil
 		}
 	}
@@ -393,14 +402,14 @@ func isWildcardMatch(pattern, text string) bool {
 	return patternIndex == len(pattern)
 }
 
-// repositorySettings keeps the names of the settings a repository states
-// until its configuration file changes or the description expires. The
-// localRepositoryRemote it belongs to owns it.
+// repositorySettings keeps the settings a repository states, each with its
+// last value, until its configuration file changes or the description
+// expires. The localRepositoryRemote it belongs to owns it.
 type repositorySettings struct {
 	mu          sync.Mutex
 	describedAt time.Time
 	stamp       localFileStamp
-	names       map[string]bool
+	values      map[string]string
 }
 
 // localFileStamp is what tells one state of a file from another without
@@ -419,26 +428,28 @@ func stampLocalFile(path string) localFileStamp {
 	return localFileStamp{isPresent: true, size: info.Size(), modified: info.ModTime()}
 }
 
-// resolve answers the setting names git reads in the repository, lower case
-// as git prints them.
-func (s *repositorySettings) resolve(ctx context.Context, repository *LocalGitx) (map[string]bool, error) {
+// resolve answers the settings git reads in the repository, names lower case
+// as git prints them. A setting stated without a value is true to git, and
+// is answered as the empty string.
+func (s *repositorySettings) resolve(ctx context.Context, repository *LocalGitx) (map[string]string, error) {
 	stamp := stampLocalFile(filepath.Join(repository.Dir, localRemoteConfigurationFileName))
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.names != nil && stamp == s.stamp && time.Since(s.describedAt) < localRemoteSettingsLifetime {
-		return s.names, nil
+	if s.values != nil && stamp == s.stamp && time.Since(s.describedAt) < localRemoteSettingsLifetime {
+		return s.values, nil
 	}
 	out, err := repository.run(ctx, looseObjectStoreConfigurationCommandName, looseObjectStoreNullTerminatedFlag,
-		looseObjectStoreNamesOnlyFlag, looseObjectStoreListFlag)
+		looseObjectStoreListFlag)
 	if err != nil {
 		return nil, fmt.Errorf(localRemoteSettingsErrorFormat, repository.Dir, err)
 	}
-	names := make(map[string]bool)
-	for _, name := range strings.Split(out, looseObjectStoreFieldTerminatorText) {
+	values := make(map[string]string)
+	for _, entry := range strings.Split(out, looseObjectStoreFieldTerminatorText) {
+		name, value, _ := strings.Cut(entry, transportObjectLineSeparatorText)
 		if name != "" {
-			names[name] = true
+			values[name] = value
 		}
 	}
-	s.describedAt, s.stamp, s.names = time.Now(), stamp, names
-	return names, nil
+	s.describedAt, s.stamp, s.values = time.Now(), stamp, values
+	return values, nil
 }
