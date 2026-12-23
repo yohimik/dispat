@@ -9,6 +9,7 @@ package execution
 // refused for exactly one reason.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -470,6 +471,23 @@ func TestWorkerStopsWhenItHasNothingToDo(t *testing.T) {
 
 		assert.Equal(t, StopSignal, worker.Serve(ctx))
 	})
+}
+
+// TestWorkerStartedLineRedactsItsEndpointAsEveryEndpointIs: the line a node
+// starts with renders its mailbox endpoint the way every endpoint is
+// written, so a query or fragment of the scp-like form, which the URL
+// parser does not see, is not logged.
+func TestWorkerStartedLineRedactsItsEndpointAsEveryEndpointIs(t *testing.T) {
+	worker, _ := newWorkerFixture(t, "unused", ChainTip{}, validProbe("unused"))
+	worker.Mailbox = &fakeMailbox{tips: map[string]ChainTip{}, documents: map[string][]byte{}}
+	worker.IdleTimeout = time.Millisecond
+	worker.Endpoint = "git@mailbox.example:dispat.git?token=secret#fragment"
+	var log bytes.Buffer
+	worker.Log = zerolog.New(&log)
+	assert.Equal(t, StopIdle, worker.Serve(t.Context()))
+	require.Contains(t, log.String(), "worker started")
+	require.NotContains(t, log.String(), "secret")
+	require.Contains(t, log.String(), gitx.RedactEndpoint(worker.Endpoint))
 }
 
 // TestWorkerStopsWhenAnotherProcessClaimsItsFolder: before every claim the

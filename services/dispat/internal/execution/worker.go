@@ -323,7 +323,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 	if cleanTaskDirectory {
 		w.clearTaskDir(filepath.Join(w.StateDir, taskWorkDir), w.Log)
 	}
-	started := w.Log.Info().Str("endpoint", gitx.RedactURL(w.Endpoint)).
+	started := w.Log.Info().Str("endpoint", gitx.RedactEndpoint(w.Endpoint)).
 		Int("concurrency", w.Report.Capacity).Str("stateDir", w.StateDir)
 	if access, isKnown := resolveMailboxAccess(ctx, w.Mailbox); isKnown {
 		started = started.Str(workerMailboxAccessLogField, access)
