@@ -6,8 +6,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 DISPAT = Path(os.environ.get("DISPAT_DEMO_BIN") or shutil.which("dispat") or "dispat").resolve()
 
+# dispat colours its log lines on every output; NO_COLOR keeps them plain text to compare.
+PLAIN = {**os.environ, "NO_COLOR": "1"}
+
 def call(cwd: Path, argv: list[str]) -> str:
-    p = subprocess.run(argv, cwd=cwd, text=True, capture_output=True)
+    p = subprocess.run(argv, cwd=cwd, text=True, capture_output=True, env=PLAIN)
     if p.returncode: raise RuntimeError(f"{' '.join(argv)} exited {p.returncode}\n{p.stdout}{p.stderr}")
     return p.stdout
 
@@ -85,12 +88,12 @@ def verify_glue(root: Path) -> None:
     repo = root / "glue"; (repo / "packages/core").mkdir(parents=True); (repo / "packages/api").mkdir(parents=True)
     init(repo)
     (repo / "dispat.yaml").write_text("scripts:\n  tests: echo tests\nspaces:\n  libs:\n    path: packages\n    flow:\n      build: [tests]\n    packages:\n      api:\n        dependencies: [core]\n")
-    (repo / "build.gradle").write_text('dependencies { implementation "com.acme:core:1.4.2" }\n')
+    (repo / "build.gradle").write_text("dependencies {\n  implementation 'com.acme:core:1.4.2'\n}\n")
     (repo / "README.md").write_text("npm install @acme/core@1.4.2\n")
     (repo / "packages/core/go.mod").write_text("module github.com/acme/core\n\ngo 1.26\n")
     (repo / "packages/api/go.mod").write_text("module github.com/acme/api\n\ngo 1.26\n\nrequire github.com/acme/core v0.0.0\n")
     git(repo, "add", "."); git(repo, "commit", "-qm", "feat(core,api): Bootstrap")
-    branch = subprocess.run([str(DISPAT), "if", "ENV=prod", "--then", "echo deploying to prod", "--else", "echo deploying to stage"], cwd=repo, text=True, capture_output=True, env={**os.environ, "ENV": "prod"}, check=True).stdout
+    branch = subprocess.run([str(DISPAT), "if", "ENV=prod", "--then", "echo deploying to prod", "--else", "echo deploying to stage"], cwd=repo, text=True, capture_output=True, env={**PLAIN, "ENV": "prod"}, check=True).stdout
     assert branch.strip() == "deploying to prod", branch
     replaced = dispat(repo, "replacer", "--replace", "com.acme:core:1.4.2=>com.acme:core:1.5.0", "--replace", "@acme/core@1.4.2=>@acme/core@1.5.0", "build.gradle", "README.md")
     assert "2 file(s), 2 occurrence(s): 2 applied" in replaced, replaced
@@ -99,7 +102,7 @@ def verify_glue(root: Path) -> None:
     tested = dispat(repo, "tests", "--since", "all"); assert "run finished failed=0 ran=2 script=tests" in tested, tested
     unlinked = dispat(repo, "autowriter", "--unlink-local", "--since", "all", "--sync-lock=false")
     assert "github.com/acme/core  (removed)" in unlinked, unlinked
-    verified = dispat(repo, "scanner", "--root-only", "--verify-unlinked"); assert "1 manifest(s), 1 dependency declaration(s)" in verified, verified
+    verified = dispat(repo, "scanner", "--root-only", "--verify-unlinked"); assert "dependencies  com.acme:core  1.5.0\n1 manifest(s), 1 dependency declaration(s)" in verified, verified
     print("GLUE START\n" + git(repo, "log", "-1", "--oneline").strip())
     print("$ dispat if 'ENV=prod' --then 'echo deploying to prod' --else 'echo deploying to stage'\n" + branch.rstrip())
     print("$ dispat replacer ... build.gradle README.md\n" + replaced.rstrip())
