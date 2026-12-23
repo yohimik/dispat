@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -153,4 +154,45 @@ func TestClosedRunStopsTheReservationRootsAhead(t *testing.T) {
 
 	require.Nil(t, f.coordinator.reservationsAhead)
 	require.True(t, strings.Contains(f.log.String(), choreographyAheadDiscardedMessage))
+}
+
+// An interrupt while graph initialization waits for the roots written ahead
+// is seen at once: the writer is stopped and joined, and the initialization
+// answers the interrupt.
+func TestInterruptedGraphInitializationStopsTheRootsAhead(t *testing.T) {
+	f := newAheadFixture(t)
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	f.coordinator.reservationsAhead = &choreographyReservationsAhead{done: done,
+		cancel: func() {
+			select {
+			case <-stopped:
+			default:
+				close(stopped)
+				close(done)
+			}
+		}}
+	ctx, cancel := context.WithCancel(t.Context())
+	failed := make(chan error, 1)
+	go func() {
+		_, err := f.coordinator.InitializeChoreographyTasks(ctx,
+			ChoreographyInitialization{BootstrapOID: f.coordinator.BootstrapOID, Tasks: f.tasks,
+				Templates: f.templates, SemanticGraphDigest: "semantic-stage-graph",
+				Budgets: []ChoreographyRuntimeBudget{{Name: ChoreographyBudgetBuild, Capacity: 1}}})
+		failed <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-failed:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("graph initialization did not see the interrupt while the roots were written ahead")
+	}
+	select {
+	case <-stopped:
+	default:
+		t.Fatal("the writer was not stopped")
+	}
+	require.Empty(t, f.mailbox.remoteBranches(t), "nothing was created")
 }

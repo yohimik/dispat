@@ -82,7 +82,11 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		refs: map[string]string{ledger.Branch: ledger.OID}}
 	slots := &reservationState{free: make(map[string][]*dispatchSlot)}
 	seen := map[string]bool{}
-	ahead := &reservationsAheadUse{roots: c.takeReservationsAhead(), log: c.Log}
+	roots, err := c.takeReservationsAhead(ctx)
+	if err != nil {
+		return InitializedChoreography{}, err
+	}
+	ahead := &reservationsAheadUse{roots: roots, log: c.Log}
 	for index := range result.Tasks {
 		task := &result.Tasks[index]
 		if task.Task == choreographyReservationInitMissingIdentity || seen[task.Task] {

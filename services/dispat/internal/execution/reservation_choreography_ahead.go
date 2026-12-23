@@ -103,18 +103,26 @@ func (c *Coordinator) startReservationsAhead(ctx context.Context) {
 }
 
 // takeReservationsAhead waits for the writer and answers its roots by task.
-// Graph initialization takes them once; a later call answers none.
-func (c *Coordinator) takeReservationsAhead() map[string]preparedChoreographyReservation {
+// Graph initialization takes them once; a later call answers none. An
+// interrupt while it waits stops the writer, waits for it to end, and
+// answers the interrupt: nothing is left running.
+func (c *Coordinator) takeReservationsAhead(ctx context.Context) (map[string]preparedChoreographyReservation, error) {
 	c.mu.Lock()
 	ahead := c.reservationsAhead
 	c.reservationsAhead = nil
 	c.mu.Unlock()
 	if ahead == nil || ahead.done == nil {
-		return nil
+		return nil, nil
 	}
-	<-ahead.done
-	ahead.cancel()
-	return ahead.roots
+	select {
+	case <-ahead.done:
+		ahead.cancel()
+		return ahead.roots, nil
+	case <-ctx.Done():
+		ahead.cancel()
+		<-ahead.done
+		return nil, ctx.Err()
+	}
 }
 
 // discardReservationsAhead stops the writer and waits for it, so nothing is
