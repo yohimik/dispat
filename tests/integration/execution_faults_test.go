@@ -119,7 +119,10 @@ type executionGitFault struct {
 	// bytes. For a reader a read opens for itself, a clean exit is part of
 	// accepting what it read; the store's shared reader outlives its reads,
 	// and its answers are accepted on their framing, exact id, size bound and
-	// signature alone.
+	// signature alone. A clean exit of the shared reader is therefore not part
+	// of accepting a shared read, and the spec asks for none: it requires each
+	// object to be verified as read, not that the reader that served it ends
+	// well.
 	isAfter bool
 	// code is the exit status the release must report, which is the whole
 	// difference between the halves of each table.
