@@ -26,20 +26,23 @@ const (
 	objectMemoMaxParentEntries = 1 << 15
 )
 
-// objectMemo holds the parents of exact, content-addressed commits.
+// objectMemo holds the parents of exact, content-addressed commits and the
+// listings of exact trees (tree_listing_memo.go).
 type objectMemo struct {
-	mu      sync.Mutex
-	parents map[string][]string
+	mu           sync.Mutex
+	parents      map[string][]string
+	listings     map[string]treeListing
+	listingBytes int
 }
 
 func newObjectMemo() *objectMemo {
-	return &objectMemo{parents: make(map[string][]string)}
+	return &objectMemo{parents: make(map[string][]string), listings: make(map[string]treeListing)}
 }
 
 // RememberImmutableObjects makes this repository keep the parents it reads of
-// exact commit IDs. It is
-// for the long-lived stores of a coordinating process; a call after the first
-// changes nothing.
+// exact commit IDs and the listings it reads of exact trees. It is for the
+// long-lived stores of a coordinating process; a call after the first changes
+// nothing.
 func (c *LocalGitx) RememberImmutableObjects() {
 	c.memoMu.Lock()
 	defer c.memoMu.Unlock()

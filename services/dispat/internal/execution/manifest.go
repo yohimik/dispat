@@ -779,7 +779,7 @@ func checkOutputTree(ctx context.Context, git *gitx.LocalGitx, manifest *OutputM
 	objects := make([]string, len(manifest.Entries))
 	seen := 0
 	plumbing := gitx.NewPlumbing(git)
-	plumbing.ListTree(ctx, manifest.OutputTree, func(entry gitx.TreeEntry) error {
+	plumbing.ListTreeOnce(ctx, manifest.OutputTree, func(entry gitx.TreeEntry) error {
 		// What the entry is comes before whether it was expected: a submodule
 		// or a device node is refused for being one, whatever a manifest that
 		// named it would have called it.

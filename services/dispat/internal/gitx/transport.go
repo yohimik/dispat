@@ -761,10 +761,14 @@ func (c *LocalGitx) InitBareStore(ctx context.Context) error {
 // writer, the node itself, which calls this only while it runs no task and
 // polls nothing. It is refused anywhere but in a bare repository, for the
 // reason ClearTransportRefs is.
+//
+// The tree listings kept in memory end with it, also when it fails, because
+// it may have deleted objects by then.
 func (c *LocalGitx) CollectGarbage(ctx context.Context) error {
 	if err := c.requireBareStore(ctx, "collecting garbage"); err != nil {
 		return err
 	}
+	defer c.objectMemo().forgetTreeListings()
 	if _, err := c.run(ctx, "gc", "--prune=now", "--quiet"); err != nil {
 		return fmt.Errorf("gitx: collecting the garbage of %s: %w", c.Dir, err)
 	}

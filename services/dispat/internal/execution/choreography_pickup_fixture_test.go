@@ -21,7 +21,7 @@ type choreographyFixturePickupResult struct {
 	Outputs    []gitx.TreeEntry
 }
 
-func prepareChoreographyFixturePickupResult(t *testing.T, fixture *mailboxFixture,
+func prepareChoreographyFixturePickupResult(t testing.TB, fixture *mailboxFixture,
 	opts choreographyFixturePickupResult) (ChoreographyResultProposal, *os.File) {
 	t.Helper()
 	claim, accepted, result := opts.Claim, opts.Accepted, opts.Result
