@@ -116,6 +116,33 @@ func TestWorktreeAdmissionOrdersRemovalsAgainstAddsAndEachOther(t *testing.T) {
 	leaveRemove()
 }
 
+// TestWorktreeAdmissionAdmitsWaitersInTheOrderTheyArrived: a removal that
+// waits for an add goes before an add that arrives after it, so adds that
+// follow each other without a break do not keep a removal out until they
+// stop; and a fetch that arrives behind a waiting add waits for it.
+func TestWorktreeAdmissionAdmitsWaitersInTheOrderTheyArrived(t *testing.T) {
+	for name, dir := range map[string]string{"a repository": initRepoDir(t), "a folder that is none": t.TempDir()} {
+		t.Run(name, func(t *testing.T) {
+			admission := newTestWorktreeAdmission()
+			leaveAdd := requireEntered(t, enterInBackground(admission, dir, admissionAdd), "an add enters")
+			removed := enterInBackground(admission, dir, admissionRemove)
+			assertStillWaiting(t, removed, "a removal waits for the running add")
+			added := enterInBackground(admission, dir, admissionAdd)
+			assertStillWaiting(t, added, "a second add waits for the running add")
+			leaveAdd()
+			leaveRemove := requireEntered(t, removed, "the removal that arrived first goes first")
+			assertStillWaiting(t, added, "the second add waits for the removal before it")
+			fetched := enterInBackground(admission, dir, admissionFetch)
+			assertStillWaiting(t, fetched, "a fetch waits for the add that arrived before it")
+			leaveRemove()
+			leaveAdd = requireEntered(t, added, "the second add starts once the removal ended")
+			assertStillWaiting(t, fetched, "the fetch waits for the running add")
+			leaveAdd()
+			requireEntered(t, fetched, "the fetch starts once the add ended")()
+		})
+	}
+}
+
 // TestWorktreeAdmissionBoundsTheWaitOfARemoval: a removal whose turn does not
 // come within its bound, here behind an add that does not end, stops waiting
 // and answers why, so it is not run, even on a context nothing cancels.

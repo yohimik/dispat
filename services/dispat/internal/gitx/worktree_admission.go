@@ -100,8 +100,10 @@ const (
 // checkout is taken. Within this process a turn per repository orders the
 // invocations, keyed by the repository's common git folder, so a worktree add
 // waits for the fetches into its own repository and for nothing else, however
-// slow a fetch into another repository is; a waiting add goes before the
-// fetches that arrive after it, and a waiter leaves when its context ends.
+// slow a fetch into another repository is; waiters enter in the order they
+// arrived, each passing only earlier ones it may run beside, so a node whose
+// adds follow each other without a break still removes the checkouts of the
+// tasks it finished, and a waiter leaves when its context ends.
 // Across processes an advisory lock on a file in that common folder does the
 // same, shared by a fetch or a removal and exclusive for a worktree add or a
 // prune, and a removal then also takes a second file's lock exclusively, which
@@ -248,16 +250,28 @@ func (a *worktreeAdmission) repository(common string) *admissionTurn {
 }
 
 // admissionTurn is one repository's turn within this process: fetches share
-// it, a removal shares it with fetches alone, a worktree add or prune takes
-// it alone, a waiting add goes before the fetches and removals that arrive
-// after it, and a waiter leaves when its context ends.
+// it, a removal shares it with fetches alone, and a worktree add or prune
+// takes it alone. Waiters are admitted in the order they arrived: one enters
+// once nothing running keeps it out and no earlier waiter that it may not run
+// beside is still waiting, so it only ever passes waiters it may run beside.
+// A waiter therefore waits for what was running or waiting when it arrived,
+// and for nothing that arrives after it: adds, removals and fetches each get
+// their turn however busy the others keep the repository. A waiter leaves
+// when its context ends.
 type admissionTurn struct {
-	mu          sync.Mutex
-	fetches     int
-	isRemoving  bool
-	isAdding    bool
-	waitingAdds int
-	changed     chan struct{}
+	mu         sync.Mutex
+	fetches    int
+	isRemoving bool
+	isAdding   bool
+	// waiting are the kinds of the invocations waiting for the turn, in the
+	// order they arrived.
+	waiting []*admissionWaiter
+	changed chan struct{}
+}
+
+// admissionWaiter is one invocation waiting for its turn.
+type admissionWaiter struct {
+	kind worktreeAdmissionKind
 }
 
 func newAdmissionTurn() *admissionTurn {
@@ -267,24 +281,24 @@ func newAdmissionTurn() *admissionTurn {
 // enter takes the turn as an invocation of kind takes it, and answers
 // whether it had to wait for it.
 func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (isWaited bool, err error) {
-	isExclusive := kind == worktreeAdmissionExclusive
+	waiter := &admissionWaiter{kind: kind}
 	t.mu.Lock()
-	if isExclusive {
-		t.waitingAdds++
-	}
+	t.waiting = append(t.waiting, waiter)
 	for {
-		switch {
-		case isExclusive && !t.isAdding && !t.isRemoving && t.fetches == 0:
-			t.waitingAdds--
-			t.isAdding = true
-			t.mu.Unlock()
-			return isWaited, nil
-		case kind == worktreeAdmissionShared && !t.isAdding && t.waitingAdds == 0:
-			t.fetches++
-			t.mu.Unlock()
-			return isWaited, nil
-		case kind == worktreeAdmissionRemoval && !t.isAdding && !t.isRemoving && t.waitingAdds == 0:
-			t.isRemoving = true
+		if t.mayEnterLocked(waiter) {
+			t.dropLocked(waiter)
+			switch kind {
+			case worktreeAdmissionExclusive:
+				t.isAdding = true
+			case worktreeAdmissionRemoval:
+				t.isRemoving = true
+			default:
+				t.fetches++
+			}
+			if len(t.waiting) > 0 {
+				// A waiter behind this one that may run beside it can enter now.
+				t.announceLocked()
+			}
 			t.mu.Unlock()
 			return isWaited, nil
 		}
@@ -295,15 +309,61 @@ func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (
 		case <-changed:
 		case <-ctx.Done():
 			t.mu.Lock()
-			if isExclusive {
-				t.waitingAdds--
-				t.announceLocked()
-			}
+			t.dropLocked(waiter)
+			t.announceLocked()
 			t.mu.Unlock()
 			return isWaited, ctx.Err()
 		}
 		t.mu.Lock()
 	}
+}
+
+// mayEnterLocked reports whether waiter may enter now: nothing running keeps
+// it out, and every waiter that arrived before it may run beside it.
+func (t *admissionTurn) mayEnterLocked(waiter *admissionWaiter) bool {
+	switch waiter.kind {
+	case worktreeAdmissionExclusive:
+		if t.isAdding || t.isRemoving || t.fetches > 0 {
+			return false
+		}
+	case worktreeAdmissionRemoval:
+		if t.isAdding || t.isRemoving {
+			return false
+		}
+	default:
+		if t.isAdding {
+			return false
+		}
+	}
+	for _, earlier := range t.waiting {
+		if earlier == waiter {
+			return true
+		}
+		if !worktreeAdmissionKindsShare(earlier.kind, waiter.kind) {
+			return false
+		}
+	}
+	return true
+}
+
+// dropLocked takes waiter out of the waiting.
+func (t *admissionTurn) dropLocked(waiter *admissionWaiter) {
+	for index, each := range t.waiting {
+		if each == waiter {
+			t.waiting = append(t.waiting[:index], t.waiting[index+1:]...)
+			return
+		}
+	}
+}
+
+// worktreeAdmissionKindsShare reports whether invocations of the two kinds
+// may run beside each other: fetches beside fetches and removals, nothing
+// beside an add or prune, and no two removals.
+func worktreeAdmissionKindsShare(one, other worktreeAdmissionKind) bool {
+	if one == worktreeAdmissionExclusive || other == worktreeAdmissionExclusive {
+		return false
+	}
+	return one != worktreeAdmissionRemoval || other != worktreeAdmissionRemoval
 }
 
 // leave gives the turn back.
