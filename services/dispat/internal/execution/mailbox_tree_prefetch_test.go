@@ -15,7 +15,8 @@ import (
 
 // TestPrefetchedMessageTreesEqualWhatReadTreeReads: trees read through one
 // batch reader are the trees ls-tree gives readTree, message by message,
-// including a message that carries output beside its folder; once prefetched,
+// including a message that carries output beside its folder, on the store's
+// running shared reader; once prefetched,
 // reading them back starts no git process, and a commit that is not a message
 // is left uncached for readTree.
 func TestPrefetchedMessageTreesEqualWhatReadTreeReads(t *testing.T) {
@@ -43,8 +44,10 @@ func TestPrefetchedMessageTreesEqualWhatReadTreeReads(t *testing.T) {
 		gitx.NewPlumbing(f.git).MakeTree(t.Context(), []gitx.TreeEntry{{Mode: gitx.TreeModeFile, Type: "blob", OID: blob, Name: "x"}}),
 		nil, "snapshot")
 
-	f.mailbox.prefetchMessageTrees(t.Context(), append(oids, plain))
 	before := gitx.GitInvocations()
+	f.mailbox.prefetchMessageTrees(t.Context(), append(oids, plain))
+	assert.Equal(t, before, gitx.GitInvocations(), "the trees are read on the store's running shared reader")
+	before = gitx.GitInvocations()
 	for _, oid := range oids {
 		tree, err := f.mailbox.readTree(t.Context(), oid)
 		require.NoError(t, err)

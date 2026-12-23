@@ -1415,12 +1415,6 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 	candidateOID := choreographyGitAbsentState
 	expectedFound := choreographyGitExpectedTipUnseen
 	var expectedKind MessageKind
-	var parentReader *gitx.ObjectReader
-	defer func() {
-		if parentReader != nil {
-			err = errors.Join(err, parentReader.Close())
-		}
-	}()
 	for steps := choreographyGitHistoryStartStep; oid != choreographyGitAbsentState && steps < spec.EffectiveMaxAttempts()*choreographyGitHistoryStepsPerAttempt+choreographyGitHistoryFixedSteps; steps++ {
 		if err := ctx.Err(); err != nil {
 			return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
@@ -1491,13 +1485,9 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 			carried.kind != MessageAssignment && carried.kind != MessageCancel && carried.kind != MessageResult {
 			return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitTaskRefCarriesUnexpectedStateNamedErrorFormat, carried.kind)
 		}
-		if parentReader == nil {
-			parentReader, err = gitx.OpenObjectReader(ctx, m.plumbing)
-			if err != nil {
-				return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
-			}
-		}
-		parents, err := parentReader.CommitParents(oid)
+		// The parents of an exact commit are part of its bytes: the store's
+		// shared reader and memo answer them without a process of their own.
+		parents, err := m.plumbing.CommitParents(ctx, oid)
 		if err != nil {
 			return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
 		}

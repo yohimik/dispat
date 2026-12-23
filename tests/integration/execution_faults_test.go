@@ -24,6 +24,11 @@ package integration
 // run against.
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -110,7 +115,10 @@ type executionGitFault struct {
 	nth      int
 	isOnward bool
 	// isAfter fails the process only after the real command has supplied its
-	// bytes, so a clean batch exit remains part of message acceptance.
+	// bytes. For a reader a read opens for itself, a clean exit is part of
+	// accepting what it read; the store's shared reader outlives its reads,
+	// and its answers are accepted on their framing, exact id, size bound and
+	// signature alone.
 	isAfter bool
 	// code is the exit status the release must report, which is the whole
 	// difference between the halves of each table.
@@ -136,7 +144,16 @@ type executionGitFault struct {
 	// armAfter names the invocation after which the row's ordinal starts to
 	// count, for a call whose earlier matches vary with timing.
 	armAfter string
+	// isReaderRequest fails one request of the store's object reader, the
+	// first one asked after armAfter, instead of a whole invocation: the
+	// first node keeps one reader open across the run, so a read made after
+	// the Result arrives starts no process a pattern could name.
+	isReaderRequest bool
 }
+
+// executionResultArrivalPattern is the first node's pack index of the objects
+// a worker's Result brings.
+const executionResultArrivalPattern = "*index-pack --stdin*"
 
 // TestExecutionOrchestratorGitFaults: the orchestrator's own git failing
 // around the mailbox, in the three ways that matter.
@@ -186,25 +203,23 @@ func TestExecutionOrchestratorGitFaults(t *testing.T) {
 			code: 1, unknownOutcome: true, newRig: newExecutionFaultPreparation,
 		},
 		"a transport reader after Result creation exits unsuccessfully once": {
-			pattern: "*cat-file --batch", nth: 1, isAfter: true,
-			armAfter: "*dispat transport choreography-result unpack-objects*",
+			isReaderRequest: true, isAfter: true,
+			armAfter: executionResultArrivalPattern,
 			newRig:   newExecutionFaultSinglePackage,
 		},
 		"a transport read after Result creation fails once": {
 			// Other transport objects can be read concurrently with the Result.
-			// Arming here proves a post-creation retry, not a specific blob read.
-			pattern: "*cat-file --batch", nth: 1,
-			armAfter: "*dispat transport choreography-result unpack-objects*",
-			newRig:   newExecutionFaultSinglePackage,
+			// Arming here proves a later retry, not a specific blob read.
+			isReaderRequest: true,
+			armAfter:        executionResultArrivalPattern,
+			newRig:          newExecutionFaultSinglePackage,
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rig := row.rig(t)
 			worker := rig.startWorker(executionWorkerConfig(rig.mailbox,
 				func(settings *models.ExecutionConfig) { settings.Concurrency = models.Int(4) }), 0)
-			fault := harness.NewGitFault(t, harness.GitFault{
-				Pattern: row.pattern, Nth: row.nth, Onward: row.isOnward,
-				ArmAfter: row.armAfter, After: row.isAfter})
+			fault := executionFaultOf(t, row)
 
 			res := rig.repo.StartReleaseEnv(rig.env(fault.Env()...), "release",
 				"--return-endpoint", rig.returnURL).WaitForDiagnostic(90*time.Second, func() {
@@ -358,4 +373,140 @@ func TestExecutionWorkerTransportGitFaults(t *testing.T) {
 				"the failed run retains its signed ledger for recovery")
 		})
 	}
+}
+
+// executionFault is what a row's assertions need of its stand-in: the
+// environment that puts it in front of Git, and whether it was reached.
+type executionFault interface {
+	Env() []string
+	Matches() int
+}
+
+// executionFaultOf is the stand-in a row describes: a whole invocation failed
+// by the harness, or one request of an object reader.
+func executionFaultOf(t *testing.T, row executionGitFault) executionFault {
+	t.Helper()
+	if row.isReaderRequest {
+		return newExecutionReaderRequestFault(t, row.armAfter, row.isAfter)
+	}
+	return harness.NewGitFault(t, harness.GitFault{
+		Pattern: row.pattern, Nth: row.nth, Onward: row.isOnward,
+		ArmAfter: row.armAfter, After: row.isAfter})
+}
+
+// executionReaderRequests selects the object reader request a stand-in fails.
+// Nothing is selected before an invocation matching arm started. When
+// subject is set, only a request for a commit whose subject line is subject is
+// selected, and when afterSubject is set too, only once a request for a commit
+// with that subject was seen after the arm. The first request so selected is
+// failed: with isAfter it is answered first and the reader then exits
+// unsuccessfully, which is a reader that ends badly after supplying its bytes;
+// without it the reader ends before answering. next is the environment of a
+// harness fault the stand-in is put in front of.
+type executionReaderRequests struct {
+	arm          string
+	isAfter      bool
+	subject      string
+	afterSubject string
+	next         []string
+}
+
+// executionReaderRequestFault serves every `cat-file --batch` session request
+// by request. It is how a request of the reader a store keeps open across a
+// run is failed alone, the other requests of that reader answered by git.
+type executionReaderRequestFault struct {
+	env    []string
+	marker string
+}
+
+func newExecutionReaderRequestFault(t *testing.T, arm string, isAfter bool) *executionReaderRequestFault {
+	t.Helper()
+	return newExecutionReaderRequestsFault(t, executionReaderRequests{arm: arm, isAfter: isAfter})
+}
+
+func newExecutionReaderRequestsFault(t *testing.T, requests executionReaderRequests) *executionReaderRequestFault {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the Git protocol fixture uses a POSIX shell")
+	}
+	gitPath, err := exec.LookPath("git")
+	require.NoError(t, err)
+	path, rest := os.Getenv("PATH"), []string(nil)
+	if len(requests.next) > 0 {
+		var isPath bool
+		path, isPath = strings.CutPrefix(requests.next[0], "PATH=")
+		require.True(t, isPath, "the environment starts with its PATH")
+		next, _, _ := strings.Cut(path, string(os.PathListSeparator))
+		gitPath, rest = filepath.Join(next, "git"), requests.next[1:]
+	}
+	shim := t.TempDir()
+	marker := filepath.Join(shim, "matched")
+	script := `#!/bin/sh
+subject_of() {
+  [ "$("$DISPAT_IT_REQUEST_GIT" -C "$repository" cat-file -t "$1" 2>/dev/null)" = commit ] || return 0
+  GIT_NO_REPLACE_OBJECTS=1 "$DISPAT_IT_REQUEST_GIT" -C "$repository" cat-file commit "$1" | sed -n '/^$/{n;p;q;}'
+}
+case "$*" in
+$DISPAT_IT_REQUEST_ARM)
+  : > "$DISPAT_IT_REQUEST_ARMED"
+  exec "$DISPAT_IT_REQUEST_GIT" "$@";;
+*cat-file\ --batch)
+  previous=
+  repository=.
+  for argument do
+    if [ "$previous" = -C ]; then repository=$argument; fi
+    previous=$argument
+  done
+  while IFS= read -r oid; do
+    selected=0
+    if [ -f "$DISPAT_IT_REQUEST_ARMED" ] && [ ! -d "$DISPAT_IT_REQUEST_FAILED" ]; then
+      selected=1
+      if [ -n "$DISPAT_IT_REQUEST_SUBJECT$DISPAT_IT_REQUEST_AFTER_SUBJECT" ]; then
+        subject=$(subject_of "$oid")
+        if [ -n "$DISPAT_IT_REQUEST_AFTER_SUBJECT" ] && [ ! -f "$DISPAT_IT_REQUEST_SEEN" ]; then
+          selected=0
+          [ "$subject" = "$DISPAT_IT_REQUEST_AFTER_SUBJECT" ] && : > "$DISPAT_IT_REQUEST_SEEN"
+        elif [ -n "$DISPAT_IT_REQUEST_SUBJECT" ] && [ "$subject" != "$DISPAT_IT_REQUEST_SUBJECT" ]; then
+          selected=0
+        fi
+      fi
+    fi
+    if [ "$selected" -eq 1 ] && mkdir "$DISPAT_IT_REQUEST_FAILED" 2>/dev/null; then
+      printf hit >> "$DISPAT_IT_REQUEST_MARKER"
+      if [ "$DISPAT_IT_REQUEST_AFTER" = 1 ]; then
+        printf '%s\n' "$oid" | "$DISPAT_IT_REQUEST_GIT" "$@"
+      fi
+      exit 1
+    fi
+    printf '%s\n' "$oid" | "$DISPAT_IT_REQUEST_GIT" "$@" || exit "$?"
+  done
+  exit 0;;
+esac
+exec "$DISPAT_IT_REQUEST_GIT" "$@"
+`
+	require.NoError(t, os.WriteFile(filepath.Join(shim, "git"), []byte(script), 0o755))
+	after := "0"
+	if requests.isAfter {
+		after = "1"
+	}
+	return &executionReaderRequestFault{env: append([]string{
+		"PATH=" + shim + string(os.PathListSeparator) + path,
+		"DISPAT_IT_REQUEST_GIT=" + gitPath, "DISPAT_IT_REQUEST_ARM=" + requests.arm,
+		"DISPAT_IT_REQUEST_ARMED=" + filepath.Join(shim, "armed"),
+		"DISPAT_IT_REQUEST_FAILED=" + filepath.Join(shim, "failed"),
+		"DISPAT_IT_REQUEST_SEEN=" + filepath.Join(shim, "seen"),
+		"DISPAT_IT_REQUEST_MARKER=" + marker, "DISPAT_IT_REQUEST_AFTER=" + after,
+		"DISPAT_IT_REQUEST_SUBJECT=" + requests.subject,
+		"DISPAT_IT_REQUEST_AFTER_SUBJECT=" + requests.afterSubject,
+	}, rest...), marker: marker}
+}
+
+func (f *executionReaderRequestFault) Env() []string { return f.env }
+
+// Matches is one once a request was failed, which happens at most once.
+func (f *executionReaderRequestFault) Matches() int {
+	if _, err := os.Stat(f.marker); err != nil {
+		return 0
+	}
+	return 1
 }

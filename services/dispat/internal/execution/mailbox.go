@@ -1407,18 +1407,25 @@ func (m *GitMailbox) Read(ctx context.Context, tip ChainTip, maxBytes int64) ([]
 		}
 		return bytes.Clone(cached.document), nil
 	}
-	reader, err := gitx.OpenObjectReader(ctx, m.plumbing)
-	if err != nil {
+	// The shared reader outlives this read, so it does not see the caller's
+	// cancellation: a cancelled read stops here.
+	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf(mailboxReadMessageErrorFormat, tip.Kind, tip.Branch, err)
 	}
+	// The store's shared reader checks every answer object by object (its
+	// header naming the exact id, its length and its ending), and the
+	// signature below decides whether the bytes are accepted; a read it cannot
+	// answer is repeated on a reader of its own, which must then end cleanly.
 	var document, signature bytes.Buffer
-	_, err = reader.ReadBlob(tip.document, &document, maxBytes)
-	if err == nil {
-		_, err = reader.ReadBlob(tip.signature, &signature, maxSignatureBytes)
-	}
-	// The pipe belongs only to this read. Reap it even after a size refusal,
-	// and require a clean process exit before accepting its signed bytes.
-	err = errors.Join(err, reader.Close())
+	err = m.plumbing.UseObjectReader(ctx, func(reader *gitx.ObjectReader) error {
+		document.Reset()
+		signature.Reset()
+		if _, err := reader.ReadBlob(tip.document, &document, maxBytes); err != nil {
+			return err
+		}
+		_, err := reader.ReadBlob(tip.signature, &signature, maxSignatureBytes)
+		return err
+	})
 	if err != nil {
 		if errors.Is(err, gitx.ErrTransportLimit) {
 			return nil, &Rejection{Reason: ReasonOversize}

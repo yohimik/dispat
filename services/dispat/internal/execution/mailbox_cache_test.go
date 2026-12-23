@@ -55,6 +55,8 @@ func TestMailboxDocumentCacheKeepsVerificationPerRead(t *testing.T) {
 		mutate(&changed)
 		before = gitx.GitInvocations()
 		for range 2 {
+			// A read of the store then starts the shared reader again.
+			f.git.CloseObjectReader()
 			got, err := f.mailbox.Read(t.Context(), changed, 1024)
 			assert.Nil(t, got)
 			assert.Equal(t, ReasonSignature, RejectionReason(err))
@@ -75,6 +77,7 @@ func TestMailboxDocumentCacheEvictsAndSkipsOversizedEntries(t *testing.T) {
 	}
 	assert.Len(t, f.mailbox.documents.entries, mailboxCacheMaximumEntries)
 	assert.LessOrEqual(t, f.mailbox.documents.bytes+mailboxCacheBaseMetadataBytes, mailboxDocumentCacheMaximumBytes)
+	f.git.CloseObjectReader()
 	before := gitx.GitInvocations()
 	_, err = f.mailbox.Read(t.Context(), tip, 1024)
 	require.NoError(t, err)
@@ -93,6 +96,7 @@ func TestMailboxDocumentCacheEvictsAndSkipsOversizedEntries(t *testing.T) {
 	largeTip := mailboxBlobTip(t, f, large)
 	before = gitx.GitInvocations()
 	for range 2 {
+		f.git.CloseObjectReader()
 		actual, err := f.mailbox.Read(t.Context(), largeTip, int64(len(large)))
 		require.NoError(t, err)
 		assert.Equal(t, large, string(actual))
@@ -118,6 +122,7 @@ func TestMailboxCachesForgetInFlightGenerations(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, f.mailbox.documents.entries, 1)
 	f.mailbox.Forget()
+	f.git.CloseObjectReader()
 	before := gitx.GitInvocations()
 	_, err = f.mailbox.Read(t.Context(), tip, 1024)
 	require.NoError(t, err)

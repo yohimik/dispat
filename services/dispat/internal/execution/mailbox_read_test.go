@@ -7,7 +7,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -20,7 +19,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
-func TestMailboxReadsSignedBlobsThroughOneProcess(t *testing.T) {
+func TestMailboxReadsSignedBlobsOnTheSharedReader(t *testing.T) {
 	fixture := newMailboxFixture(t)
 	document := "{\"text\":\"" + strings.Repeat("payload", 10000) + "\"}\n"
 	tip := mailboxBlobTip(t, fixture, document)
@@ -29,17 +28,26 @@ func TestMailboxReadsSignedBlobsThroughOneProcess(t *testing.T) {
 	actual, err := fixture.mailbox.Read(t.Context(), tip, int64(len(document)))
 	require.NoError(t, err)
 	assert.Equal(t, document, string(actual))
-	assert.Equal(t, before+1, gitx.GitInvocations(),
-		"the document and its signature share one bounded object-reader process")
+	assert.Equal(t, before+1, gitx.GitInvocations(), "the first read starts the store's shared reader")
 
 	actual[0] = '!'
-	again, err := fixture.mailbox.Read(t.Context(), tip, int64(len(document)))
-	require.NoError(t, err)
-	assert.Equal(t, document, string(again), "returned bytes do not become later input")
+	before = gitx.GitInvocations()
+	for range mailboxReadTestRepeatCount {
+		// Forgotten, so every read goes to the object store again.
+		fixture.mailbox.Forget()
+		again, err := fixture.mailbox.Read(t.Context(), tip, int64(len(document)))
+		require.NoError(t, err)
+		assert.Equal(t, document, string(again), "returned bytes do not become later input")
+	}
+	assert.Equal(t, before, gitx.GitInvocations(), "later reads are answered by the running shared reader")
+	fixture.mailbox.Forget()
 	refused, err := fixture.mailbox.Read(t.Context(), tip, int64(len(document)-1))
 	assert.Nil(t, refused)
 	assert.Equal(t, ReasonOversize, RejectionReason(err), "every read applies its own ceiling")
 }
+
+// mailboxReadTestRepeatCount is how many reads a counter test repeats.
+const mailboxReadTestRepeatCount = 5
 
 func TestMailboxBatchReadRefusesInvalidObjects(t *testing.T) {
 	fixture := newMailboxFixture(t)
@@ -84,23 +92,28 @@ func TestMailboxBatchReadRefusesInvalidObjects(t *testing.T) {
 	}
 }
 
-func TestMailboxBatchReadRequiresCleanProcessExit(t *testing.T) {
+// TestMailboxReadAcceptsOnlyCheckedAnswersOfTheSharedReader: the shared
+// reader's process outlives the read, so its exit status is no answer to it;
+// what a read accepts is an answer framed for the exact object, within its
+// ceiling, under a valid signature (TestMailboxBatchReadRefusesInvalidObjects).
+// A reader that does not answer fails the read, and so does the repeat on a
+// reader of its own.
+func TestMailboxReadAcceptsOnlyCheckedAnswersOfTheSharedReader(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the failing Git process fixture uses a POSIX shell")
 	}
 	fixture := newMailboxFixture(t)
 	tip := mailboxBlobTip(t, fixture, "{\"answer\":42}\n")
-	realGit, err := exec.LookPath("git")
-	require.NoError(t, err)
+	fixture.git.CloseObjectReader()
 	bin := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\n\"$DISPAT_TEST_REAL_GIT\" \"$@\"\nexit 73\n"), 0o755))
-	t.Setenv("DISPAT_TEST_REAL_GIT", realGit)
+	// A git that answers nothing and fails: the shared reader and the repeat
+	// both end without an answer.
+	require.NoError(t, os.WriteFile(filepath.Join(bin, "git"), []byte("#!/bin/sh\nexit 73\n"), 0o755))
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	actual, err := fixture.mailbox.Read(t.Context(), tip, 1024)
 	require.Error(t, err)
-	assert.Nil(t, actual, "valid signed bytes are not accepted from a failed process")
-	assert.Contains(t, err.Error(), "exit status 73")
+	assert.Nil(t, actual, "no bytes are accepted from a reader that did not answer")
 }
 
 func TestMailboxBatchReadHonorsCancellation(t *testing.T) {

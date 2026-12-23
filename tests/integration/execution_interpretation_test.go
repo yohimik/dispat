@@ -29,9 +29,11 @@ const interpretationInvalidAboveCeilingAttempts = 65
 const interpretationSecondAttemptLimit = 2
 const interpretationFailedExitCode = 7
 
-// Once the run is open a choreographer resolves a commit by its object id
-// only while it imports a consumer's verified inputs into the ready frame;
-// before that, the pinned planning sources are imported the same way. The
+// Once the run is open a choreographer asks whether its store holds a commit
+// by its object id only while it imports a consumer's verified inputs into
+// the ready frame; before that, the pinned planning sources are imported the
+// same way. The store's shared reader answers first, and `rev-parse` when
+// that reader fails. The
 // fault is armed by the first listing of a signed result's pickup refs,
 // which the run's feed makes only when it verifies a finished task, so only
 // after the run opened. (A result's outputs are read on the store's shared
@@ -41,6 +43,12 @@ const interpretationFailedExitCode = 7
 const interpretationReadyFrameFaultArm = "*ls-remote * refs/heads/dispat-pending-*"
 const interpretationReadyFrameFaultPattern = "*rev-parse [0-9a-f]*^{commit}"
 const interpretationReadyFrameFaultOrdinal = 1
+
+// A ready frame reads its pinned planning snapshot and then imports the
+// provider's Result commit: the first request for such a commit after the
+// snapshot's is the import's own, whichever reads of the feed come before.
+const interpretationReadyFrameSnapshotSubject = "dispat transport snapshot"
+const interpretationImportedCommitSubject = "dispat transport result"
 const interpretationSelectionRetryMessage = "a selected task could not be proposed yet"
 const interpretationMaterializedMessage = `"message":"pinned inputs materialized"`
 
@@ -218,7 +226,13 @@ func TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure(t *test
 	}))
 	fault := harness.NewGitFault(t, harness.GitFault{Pattern: interpretationReadyFrameFaultPattern,
 		ArmAfter: interpretationReadyFrameFaultArm, Nth: interpretationReadyFrameFaultOrdinal, Code: 128})
-	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60, fault.Env()...)
+	// Whether the store holds the provider's Result commit is asked of its
+	// shared reader first; that request fails, so the commit is resolved by
+	// the process above, which fails too.
+	reads := newExecutionReaderRequestsFault(t, executionReaderRequests{arm: interpretationReadyFrameFaultArm,
+		subject: interpretationImportedCommitSubject, afterSubject: interpretationReadyFrameSnapshotSubject,
+		next: fault.Env()})
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 60, reads.Env()...)
 	result := rig.repo.StartReleaseEnv(rig.env(), "release", "--distribution-mode", "interpretation",
 		"--return-endpoint", rig.returnURL).WaitForDiagnostic(interpretationReleaseWait, func() {
 		t.Logf("signed interpretation ledger: %+v", executionLateJoinLedgerEvents(t, rig.mailbox))
@@ -226,6 +240,7 @@ func TestExecutionChoreographerRetriesTaskAfterTransientSelectionFailure(t *test
 	served := worker.stop(t)
 	require.Equal(t, 0, result.Code, "stdout:\n%s\nstderr:\n%s\nchoreographer:\n%s",
 		result.Stdout, result.Stderr, served.Stdout)
+	require.Positive(t, reads.Matches(), "the shared reader's answer about the imported commit failed")
 	require.GreaterOrEqual(t, fault.Matches(), interpretationReadyFrameFaultOrdinal)
 	require.Contains(t, served.Stdout+served.Stderr, interpretationSelectionRetryMessage,
 		"the injected read failed inside ready-frame preparation and was retried")

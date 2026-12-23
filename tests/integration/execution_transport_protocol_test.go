@@ -75,26 +75,27 @@ func executionBatchReply(t *testing.T, pattern, firstObject, reply string) ([]st
 	script := `#!/bin/sh
 case "$*" in
 $DISPAT_IT_BATCH_PATTERN)
-IFS= read -r oid || exit 1
-selected=0
-if [ -n "$DISPAT_IT_BATCH_OBJECT" ]; then
-  [ "$oid" = "$DISPAT_IT_BATCH_OBJECT" ] && selected=1
-else
-  previous=
-  repository=.
-  for argument do
-    if [ "$previous" = -C ]; then repository=$argument; fi
-    previous=$argument
-  done
-  object_type=$(GIT_NO_REPLACE_OBJECTS=1 "$DISPAT_IT_BATCH_GIT" -C "$repository" cat-file -t "$oid") || exit 1
-  [ "$object_type" = blob ] && selected=1
-fi
-if [ "$selected" -eq 0 ]; then
-  { printf '%s\n' "$oid"; cat; } | "$DISPAT_IT_BATCH_GIT" "$@"
-  exit "$?"
-fi
-printf hit >> "$DISPAT_IT_BATCH_MARKER"
-` + reply + `
+previous=
+repository=.
+for argument do
+  if [ "$previous" = -C ]; then repository=$argument; fi
+  previous=$argument
+done
+while IFS= read -r oid; do
+  selected=0
+  if [ -n "$DISPAT_IT_BATCH_OBJECT" ]; then
+    [ "$oid" = "$DISPAT_IT_BATCH_OBJECT" ] && selected=1
+  else
+    object_type=$(GIT_NO_REPLACE_OBJECTS=1 "$DISPAT_IT_BATCH_GIT" -C "$repository" cat-file -t "$oid" 2>/dev/null) || object_type=
+    [ "$object_type" = blob ] && selected=1
+  fi
+  if [ "$selected" -eq 1 ]; then
+    printf hit >> "$DISPAT_IT_BATCH_MARKER"
+    ` + reply + `
+    exit 0
+  fi
+  printf '%s\n' "$oid" | "$DISPAT_IT_BATCH_GIT" "$@" || exit "$?"
+done
 exit 0;;
 esac
 exec "$DISPAT_IT_BATCH_GIT" "$@"

@@ -32,18 +32,18 @@ func (m *GitMailbox) prefetchMessageTrees(ctx context.Context, oids []string) {
 	if len(pending) <= mailboxSingleBranchCount {
 		return
 	}
-	reader, err := gitx.OpenObjectReader(ctx, m.plumbing)
-	if err != nil {
-		return
-	}
-	defer func() { _ = reader.Close() }()
-	for _, oid := range pending {
-		tree, ok := readMessageTreeThrough(reader, oid)
-		if !ok {
-			return
+	// A failed read ends the walk and leaves the rest to readTree; what was
+	// remembered before it stays, as every tree read is of an exact commit.
+	_ = m.plumbing.UseObjectReader(ctx, func(reader *gitx.ObjectReader) error {
+		for _, oid := range pending {
+			tree, ok := readMessageTreeThrough(reader, oid)
+			if !ok {
+				return nil
+			}
+			m.rememberTree(oid, tree, generation)
 		}
-		m.rememberTree(oid, tree, generation)
-	}
+		return nil
+	})
 }
 
 // cachedTree looks one tree up and keeps the cache generation it saw.
