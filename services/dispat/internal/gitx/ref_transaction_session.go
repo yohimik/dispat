@@ -16,6 +16,15 @@ package gitx
 // moved everything: that one is unknown, as a push that lost its connection
 // is. A process that loses its standard input before it was told to commit
 // aborts, releasing its locks; that is how a cancelled or idle session ends.
+//
+// A transaction that moved nothing is git's refusal only when git said so:
+// the process exited on its own with an error status. A process that could
+// not start, or was ended by a signal, answered nothing, and its transaction
+// is unknown, as a push whose helper died is.
+//
+// The start of a transaction, its commands and its prepare step go to git in
+// one write, and their answers are read in order; the commit step is sent
+// only after `prepare: ok`.
 
 import (
 	"bufio"
@@ -164,18 +173,11 @@ func (s *refTransactionSession) apply(ctx context.Context, commands []string) re
 		s.idle.Stop()
 	}
 	defer s.armIdleLocked()
-	process, err := s.beginLocked(ctx)
+	process, err := s.prepareLocked(ctx, commands)
 	if err != nil {
-		return refTransactionResult{outcome: refTransactionNotPrepared, reason: err}
+		return refTransactionResult{outcome: classifyUnprepared(process, err), reason: err}
 	}
-	request := strings.Join(slices.Concat(commands, []string{refTransactionPrepareStep}), refTransactionLineTerminator) +
-		refTransactionLineTerminator
-	if err := s.exchangeLocked(ctx, process, refTransactionPrepareStep, request); err != nil {
-		// Nothing told the process to commit, so it aborts once its input ends.
-		s.endLocked()
-		return refTransactionResult{outcome: refTransactionNotPrepared, reason: err}
-	}
-	if err := s.exchangeLocked(ctx, process, refTransactionCommitStep, refTransactionCommitStep+refTransactionLineTerminator); err != nil {
+	if _, err := s.exchangeLocked(ctx, process, []string{refTransactionCommitStep}); err != nil {
 		s.endLocked()
 		if errors.Is(err, errRefTransactionStepNotSent) {
 			return refTransactionResult{outcome: refTransactionNotPrepared, reason: err}
@@ -186,11 +188,14 @@ func (s *refTransactionSession) apply(ctx context.Context, commands []string) re
 	return refTransactionResult{outcome: refTransactionCommitted}
 }
 
-// beginLocked opens a transaction, on the running process when it still
-// answers and on a new one otherwise. A process that does not answer the
-// start of a transaction was told nothing, so it is ended and replaced once.
-func (s *refTransactionSession) beginLocked(ctx context.Context) (*refTransactionProcess, error) {
+// prepareLocked opens a transaction and prepares it, on the running process
+// when it still answers and on a new one otherwise. A process that does not
+// answer the start of a transaction was told to commit nothing, so it is
+// ended and replaced once. On a failure the process is ended, and answered
+// with the failure for classifyUnprepared; nil is a process that never ran.
+func (s *refTransactionSession) prepareLocked(ctx context.Context, commands []string) (*refTransactionProcess, error) {
 	isFresh := s.process == nil
+	steps := slices.Concat([]string{refTransactionStartStep}, commands, []string{refTransactionPrepareStep})
 	for {
 		if s.process == nil {
 			process, err := s.startLocked(ctx)
@@ -199,16 +204,42 @@ func (s *refTransactionSession) beginLocked(ctx context.Context) (*refTransactio
 			}
 			s.process = process
 		}
-		err := s.exchangeLocked(ctx, s.process, refTransactionStartStep, refTransactionStartStep+refTransactionLineTerminator)
+		process := s.process
+		answered, err := s.exchangeLocked(ctx, process, steps)
 		if err == nil {
-			return s.process, nil
+			return process, nil
 		}
+		// Nothing told the process to commit, so it aborts once its input ends.
 		s.endLocked()
-		if isFresh || ctx.Err() != nil {
-			return nil, err
+		if answered > 0 || isFresh || ctx.Err() != nil {
+			return process, err
 		}
 		isFresh = true
 	}
+}
+
+// classifyUnprepared is the outcome of a transaction that was never
+// acknowledged as prepared. Only git's own refusal, a process that exited
+// with an error status, and a caller that stopped waiting before a step was
+// sent are not prepared; a process that could not start or was ended by a
+// signal is unknown.
+func classifyUnprepared(process *refTransactionProcess, err error) refTransactionOutcome {
+	if errors.Is(err, errRefTransactionStepNotSent) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return refTransactionNotPrepared
+	}
+	if process == nil {
+		return refTransactionUnknown
+	}
+	select {
+	case <-process.exited:
+	default:
+		return refTransactionUnknown
+	}
+	var exitErr *exec.ExitError
+	if errors.As(process.waitErr, &exitErr) && exitErr.Exited() && exitErr.ExitCode() > 0 {
+		return refTransactionNotPrepared
+	}
+	return refTransactionUnknown
 }
 
 func (s *refTransactionSession) startLocked(ctx context.Context) (*refTransactionProcess, error) {
@@ -270,27 +301,46 @@ func (p *refTransactionProcess) readAnswers(stdout io.Reader) {
 // before it was sent: git never saw it.
 var errRefTransactionStepNotSent = errors.New("gitx: the ref transaction step was not sent")
 
-// exchangeLocked sends one step and waits for its acknowledgement.
-func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *refTransactionProcess, step, request string) error {
-	s.notifyLocked(step, process)
+// exchangeLocked sends lines in one write and waits for the acknowledgement
+// of each step among them, in order, answering how many were acknowledged.
+// A line that is a command and not a step has no answer.
+func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *refTransactionProcess, lines []string) (int, error) {
+	var steps []string
+	for _, line := range lines {
+		if isRefTransactionStep(line) {
+			s.notifyLocked(line, process)
+			steps = append(steps, line)
+		}
+	}
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf(refTransactionCauseErrorFormat, errRefTransactionStepNotSent, err)
+		return 0, fmt.Errorf(refTransactionCauseErrorFormat, errRefTransactionStepNotSent, err)
 	}
+	request := strings.Join(lines, refTransactionLineTerminator) + refTransactionLineTerminator
 	if _, err := io.WriteString(process.stdin, request); err != nil {
-		return process.describeEnd(step, err)
+		return 0, process.describeEnd(steps[0], err)
 	}
-	select {
-	case answer, isOpen := <-process.answers:
-		if !isOpen {
-			return process.describeEnd(step, errors.New(refTransactionEndedErrorText))
+	for answered, step := range steps {
+		select {
+		case answer, isOpen := <-process.answers:
+			if !isOpen {
+				return answered, process.describeEnd(step, errors.New(refTransactionEndedErrorText))
+			}
+			if answer != step+refTransactionAnswerSuffix {
+				return answered, fmt.Errorf(refTransactionAnswerErrorFormat, answer, step)
+			}
+		case <-ctx.Done():
+			return answered, ctx.Err()
 		}
-		if answer != step+refTransactionAnswerSuffix {
-			return fmt.Errorf(refTransactionAnswerErrorFormat, answer, step)
-		}
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
 	}
+	return len(steps), nil
+}
+
+func isRefTransactionStep(line string) bool {
+	switch line {
+	case refTransactionStartStep, refTransactionPrepareStep, refTransactionCommitStep:
+		return true
+	}
+	return false
 }
 
 func (s *refTransactionSession) notifyLocked(step string, process *refTransactionProcess) {

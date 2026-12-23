@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -477,7 +478,9 @@ func TestLocalRemoteWriteRunsTheReferenceTransactionHook(t *testing.T) {
 
 // TestLocalRemoteSessionEnds: a session whose process dies or is told to stop
 // at each step answers what git acknowledged, and leaves no process, lock or
-// goroutine behind.
+// goroutine behind. A process killed before it prepared answered nothing, so
+// the write is unknown, as a push whose helper died is; a transaction git
+// itself refused to prepare, here on a lock another writer holds, is refused.
 func TestLocalRemoteSessionEnds(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("signals")
@@ -493,10 +496,12 @@ func TestLocalRemoteSessionEnds(t *testing.T) {
 		name     string
 		step     string
 		cancel   bool
+		locked   bool
 		want     string
 		wantMove bool
 	}{
-		{name: "dies before prepare", step: refTransactionPrepareStep, want: "refused"},
+		{name: "dies before prepare", step: refTransactionPrepareStep, want: "unknown"},
+		{name: "refused at prepare", step: refTransactionPrepareStep, locked: true, want: "refused"},
 		{name: "dies after prepare", step: refTransactionCommitStep, want: "unknown"},
 		{name: "dies after commit", step: refTransactionCommittedStep, want: "applied", wantMove: true},
 		{name: "cancelled before commit", step: refTransactionCommitStep, cancel: true, want: "unknown"},
@@ -513,11 +518,14 @@ func TestLocalRemoteSessionEnds(t *testing.T) {
 				if step != c.step {
 					return
 				}
-				if c.cancel {
+				switch {
+				case c.cancel:
 					cancel()
-					return
+				case c.locked:
+					require.NoError(t, os.WriteFile(filepath.Join(f.bare, "refs", "heads", "dispat-a.lock"), nil, 0o644))
+				default:
+					kill(process)
 				}
-				kill(process)
 			}
 
 			verdict := classifyPushError(git.PushAdvance(ctx, f.bare, f.third, "dispat-a", f.first))
@@ -540,6 +548,58 @@ func TestLocalRemoteSessionEnds(t *testing.T) {
 			assert.Nil(t, local.session.process)
 		})
 	}
+}
+
+// TestLocalRemoteSessionCancelledAfterCommitWasSent: a caller that stops
+// waiting once the commit step was written gets unknown, whatever git then
+// does, and the session ends its process.
+func TestLocalRemoteSessionCancelledAfterCommitWasSent(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("signals")
+	}
+	const settleDelay = 50 * time.Millisecond
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
+	git, _ := newLoggedGitx(f.root)
+	local := localRemoteOf(t, git, f.bare)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	resumed := make(chan struct{})
+	local.session.onStep = func(step string, process *os.Process) {
+		if step != refTransactionCommitStep {
+			return
+		}
+		// The process cannot answer the commit it is sent until it resumes,
+		// which happens only after the caller stopped waiting.
+		require.NoError(t, process.Signal(syscall.SIGSTOP))
+		go func() {
+			defer close(resumed)
+			time.Sleep(settleDelay)
+			cancel()
+			time.Sleep(settleDelay)
+			_ = process.Signal(syscall.SIGCONT)
+		}()
+	}
+
+	err := git.PushAdvance(ctx, f.bare, f.third, "dispat-a", f.first)
+	<-resumed
+	assert.Equal(t, "unknown", classifyPushError(err))
+	assert.Contains(t, []string{f.first, f.third}, f.refs(t)["refs/heads/dispat-a"])
+	git.CloseLocalRemotes()
+	assert.Nil(t, local.session.process)
+}
+
+// TestRefTransactionSessionThatCannotStartIsUnknown: a helper that cannot be
+// started answered nothing, so its transaction is unknown, not refused.
+func TestRefTransactionSessionThatCannotStartIsUnknown(t *testing.T) {
+	f := newWriteFixture(t)
+	session := newRefTransactionSession(&LocalGitx{Dir: f.bare}, zerolog.Nop())
+	t.Setenv("PATH", t.TempDir())
+
+	result := session.apply(t.Context(), []string{"update refs/heads/dispat-a " + f.first + " " + strings.Repeat("0", len(f.first))})
+	assert.Equal(t, refTransactionUnknown, result.outcome)
+	require.Error(t, result.reason)
+	assert.Nil(t, session.process)
 }
 
 // TestLocalRemoteSessionRestartsAfterItsProcessDied: a session whose idle
