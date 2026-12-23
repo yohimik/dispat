@@ -18,7 +18,6 @@ package gitx
 // by git as before.
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -31,18 +30,16 @@ import (
 )
 
 const (
-	localRemoteFetchOperationName       = "fetch"
-	localRemotePathFormatFlag           = "--path-format=absolute"
-	localRemoteGitPathFlag              = "--git-path"
-	localRemoteCommonDirFlag            = "--git-common-dir"
-	localRemoteSetCommandFormat         = "update %s %s %s\n"
-	localRemoteFetchVerifyCommandFormat = "verify %s %s\n"
-	localRemoteCheckoutPathsCount       = 5
-	localRemoteConfigPathIndex          = 0
-	localRemoteShallowPathIndex         = 1
-	localRemotePrePushPathIndex         = 2
-	localRemoteCommonDirIndex           = 3
-	localRemoteObjectFormatIndex        = 4
+	localRemoteFetchOperationName = "fetch"
+	localRemotePathFormatFlag     = "--path-format=absolute"
+	localRemoteGitPathFlag        = "--git-path"
+	localRemoteCommonDirFlag      = "--git-common-dir"
+	localRemoteCheckoutPathsCount = 5
+	localRemoteConfigPathIndex    = 0
+	localRemoteShallowPathIndex   = 1
+	localRemotePrePushPathIndex   = 2
+	localRemoteCommonDirIndex     = 3
+	localRemoteObjectFormatIndex  = 4
 	// localRemotePrePushHookPath is the hook `git push` runs in the pushing
 	// checkout; git's --git-path follows core.hooksPath for it.
 	localRemotePrePushHookPath = "hooks/pre-push"
@@ -122,21 +119,22 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 		r.handOver(localRemoteFetchOperationName, err.Error(), false)
 		return r.transport.fetchRefs(ctx, branches, refs)
 	}
-	var commands bytes.Buffer
+	commands := make([]string, 0, len(expected))
 	for _, ref := range slices.Sorted(maps.Keys(expected)) {
 		if oid, isTarget := targets[ref]; isTarget {
-			fmt.Fprintf(&commands, localRemoteSetCommandFormat, ref, oid, formatExpectedOld(expected[ref], oid))
+			commands = append(commands, fmt.Sprintf(localRemoteUpdateCommandFormat, ref, oid, formatExpectedOld(expected[ref], oid)))
 			continue
 		}
-		fmt.Fprintf(&commands, localRemoteFetchVerifyCommandFormat, ref, expected[ref])
+		commands = append(commands, fmt.Sprintf(localRemoteVerifyCommandFormat, ref, expected[ref]))
 	}
-	if _, err := checkoutGit.runStream(ctx, gitStream{stdin: &commands}, refTransactionCommandName, refTransactionStdinFlag); err != nil {
+	if result := r.fetchSession.apply(ctx, commands); result.outcome != refTransactionCommitted {
 		if ctx.Err() != nil {
-			return transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches))
+			return transportError(result.reason, r.remote, localRemoteFetchErrorFormat, len(branches))
 		}
-		// A ref the copy relied on moved, or another fetch set a transport
-		// ref first: git fetches against the refs as they are now.
-		r.handOver(localRemoteFetchOperationName, fmt.Sprintf(localRemoteFetchMovedReasonFormat, err), false)
+		// A ref the copy relied on moved, another fetch set a transport ref
+		// first, or the helper failed: git fetches against the refs as they
+		// are now, which sets the same refs again at most.
+		r.handOver(localRemoteFetchOperationName, fmt.Sprintf(localRemoteFetchMovedReasonFormat, result.reason), false)
 		return r.transport.fetchRefs(ctx, branches, refs)
 	}
 	r.traceOperation(started, append([]string{localRemoteFetchOperationName}, refs...)...)
@@ -173,7 +171,8 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 		widenBoundary: func() map[string]string {
 			return listRefTips(ctx, refTipsListing{git: r.transport.git, files: checkout.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
 		},
-		maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops}
+		maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops,
+		closures: selectClosureMemo(&r.fetchedClosures, values)}
 	if err := r.ceilings.copyWithMemo(ctx, copier, objects); err != nil {
 		return nil, err
 	}

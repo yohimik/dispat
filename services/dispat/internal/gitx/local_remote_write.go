@@ -336,7 +336,8 @@ func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, cur
 	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: invertRefs(current),
 		widenBoundary: func() map[string]string {
 			return listRefTips(ctx, refTipsListing{git: r.repository, files: r.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
-		}, maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops}
+		}, maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops,
+		closures: selectClosureMemo(&r.writtenClosures, values)}
 	err = r.ceilings.copyWithMemo(ctx, copier, tips)
 	switch {
 	case err == nil:
@@ -870,5 +871,6 @@ func (e *exactRefReader) Write(p []byte) (int, error) {
 // session and its repository's shared object reader.
 func (r *localRepositoryRemote) close() {
 	r.session.close()
+	r.fetchSession.close()
 	r.repository.CloseObjectReader()
 }

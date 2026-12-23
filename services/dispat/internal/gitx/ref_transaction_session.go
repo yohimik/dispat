@@ -76,6 +76,9 @@ const (
 	refTransactionClosedMessage     = "ref transaction session ended"
 	refTransactionStoppedMessage    = "a ref transaction session was stopped before it ended; a ref lock it held may be left behind"
 	refTransactionPIDField          = "pid"
+	refTransactionStepsField        = "steps"
+	refTransactionDurationField     = "took"
+	refTransactionExchangedMessage  = "ref transaction steps exchanged"
 	refTransactionDirField          = "dir"
 	refTransactionEndedErrorText    = "the ref transaction session ended"
 	refTransactionAnswerErrorFormat = "the ref transaction session answered %q to %s"
@@ -316,6 +319,11 @@ func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *ref
 		return 0, fmt.Errorf(refTransactionCauseErrorFormat, errRefTransactionStepNotSent, err)
 	}
 	request := strings.Join(lines, refTransactionLineTerminator) + refTransactionLineTerminator
+	started := time.Now()
+	defer func() {
+		s.log.Trace().Str(refTransactionDirField, s.repository.Dir).Strs(refTransactionStepsField, steps).
+			Dur(refTransactionDurationField, time.Since(started)).Msg(refTransactionExchangedMessage)
+	}()
 	if _, err := io.WriteString(process.stdin, request); err != nil {
 		return 0, process.describeEnd(steps[0], err)
 	}

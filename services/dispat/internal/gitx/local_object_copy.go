@@ -51,6 +51,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -73,6 +74,12 @@ const (
 	// localObjectCopyMessageKind names the copied objects in the writer's
 	// trace lines.
 	localObjectCopyMessageKind = "closure copy"
+	// localClosureMemoLifetime is how long a remembered closure is answered
+	// for: far inside git's default prune expiry of two weeks.
+	localClosureMemoLifetime = time.Hour
+	// localClosureMemoCount bounds the commits remembered per store.
+	localClosureMemoCount             = 4096
+	localObjectCopyPruneExpireSetting = "gc.pruneexpire"
 	// localObjectCopyMemoSeparator joins object ids into one memo key.
 	localObjectCopyMemoSeparator = ","
 
@@ -138,6 +145,9 @@ type localObjectCopy struct {
 	holdsCommit func(oid string) bool
 	// checked is the boundary values holdsCommit answered for.
 	checked map[string]bool
+	// closures, when set, is the commits this process copied whole into the
+	// destination a short while ago; the walk stops at them as at a ref.
+	closures *localClosureMemo
 }
 
 // readableCommitHolder is a destination writer that can tell a commit it
@@ -194,6 +204,9 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 	err = writer.writeObjects(ctx, request)
 	if errors.Is(err, errObjectWriteLeftToGit) {
 		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, err)
+	}
+	if err == nil {
+		c.closures.remember(collected)
 	}
 	return err
 }
@@ -254,6 +267,9 @@ func (c localObjectCopy) declineCeiling() error {
 // destination holds that commit. The boundary is widened once, when allowed,
 // the first time a commit is not in it.
 func (c *localObjectCopy) isBoundary(oid string, isWideningAllowed bool) bool {
+	if c.closures.isWhole(oid) && c.isHeldCommit(oid) {
+		return true
+	}
 	if _, isTip := c.boundary[oid]; !isTip && isWideningAllowed && c.widenBoundary != nil {
 		c.widen()
 	}
@@ -643,6 +659,63 @@ func parseGitInteger(value string) (int, bool) {
 		return 0, false
 	}
 	return number * scale, true
+}
+
+// localClosureMemo remembers the commits whose whole closure this process
+// wrote into one store: every commit a copy collected, once the copy wrote or
+// renewed all of it, the rest of its closure being reachable from the refs
+// the copy stopped at. A later copy stops at such a commit as at a ref, so an
+// object is never left out because the store holds it, only because this
+// process wrote it there.
+//
+// The closure stays whole while nothing removes its objects. git prunes an
+// unreachable object only when it is older than gc.pruneExpire, two weeks by
+// default, and keeps what a younger object reaches; every object of the
+// closure was written or renewed when the commit was remembered. So a commit
+// is answered for an hour after it was remembered, and the owner consults the
+// memo only for a store that states no gc.pruneExpire. A `git gc --prune=now`
+// that removes unreachable objects at once is outside it. It is bounded and
+// safe for concurrent use; its owner is the localRepositoryRemote that copies
+// into the store.
+type localClosureMemo struct {
+	mu         sync.Mutex
+	remembered map[string]time.Time
+}
+
+func (m *localClosureMemo) isWhole(oid string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	at, isRemembered := m.remembered[oid]
+	return isRemembered && time.Since(at) < localClosureMemoLifetime
+}
+
+func (m *localClosureMemo) remember(collected map[string]*copiedObject) {
+	if m == nil {
+		return
+	}
+	now := time.Now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.remembered == nil || len(m.remembered)+len(collected) > localClosureMemoCount {
+		m.remembered = make(map[string]time.Time)
+	}
+	for oid, object := range collected {
+		if object.object.kind == transportCommitObjectTypeName {
+			m.remembered[oid] = now
+		}
+	}
+}
+
+// selectClosureMemo is the memo a copy into a store with these settings
+// consults: none when the store states its own prune expiry.
+func selectClosureMemo(memo *localClosureMemo, values settingValues) *localClosureMemo {
+	if _, isSet := values[localObjectCopyPruneExpireSetting]; isSet {
+		return nil
+	}
+	return memo
 }
 
 // localCopyCeilingMemo remembers the copies that were too large, so an

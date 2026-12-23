@@ -222,7 +222,8 @@ the atomic batches and the outcomes are the ones a push reports.
   reported after a fresh parse. A repository that keeps its refs in a reftable or shares them through a `commondir`
   file, a ref that is a symbolic ref, a symbolic link or a file that holds no plain object id, a ref name with a
   character outside ASCII, and a `packed-refs` file over 32 MiB are read with `git for-each-ref` instead. A pattern
-  listing is always `git for-each-ref`.
+  listing reads the same files. A pattern with a `*` whose matches include a tag object is listed by `git for-each-ref`,
+  which peels it.
 - **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not,
   as loose objects, checks each against its name, and moves the refs in one `git update-ref` transaction. An object the
   repository already holds loose is read back whole and has its time renewed, as git renews an object it is asked to
@@ -230,7 +231,9 @@ the atomic batches and the outcomes are the ones a push reports.
   the empty file a power loss can leave, and an object held only in a pack send the write to `git push`. A ref value
   counts as a reason to leave objects out only when the repository holds that commit and can read it. The transaction
   also verifies every other ref the copy stopped at; when one of them moved, nothing moves and the write goes to
-  `git push`.
+  `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held, as git
+  prunes no unreferenced object younger than `gc.pruneExpire`. When the repository states `gc.pruneExpire`, only
+  the refs count.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction that
   states the value each was read at and verifies every other ref the copy stopped at. When one of them moved, the
   fetch goes to `git fetch`.
@@ -270,12 +273,10 @@ operation. The settings behind them are read again when a configuration file cha
 Objects copied in place stay loose until the repository's own maintenance packs them. With no unpack limit stated,
 git keeps a transfer of 100 objects or more as a pack and syncs it to disk. A copy of that many objects therefore
 syncs every object file it wrote or found, and their folders, before the refs move. A smaller copy is not synced, as
-git does not sync loose objects by default. A write that is refused or
-loses its lease leaves the objects it copied as unreferenced loose objects, which `git gc` removes once they are older
+git does not sync loose objects by default. A write that is refused or loses its lease leaves the objects it copied as unreferenced loose objects, which `git gc` removes once they are older
 than `gc.pruneExpire`, two weeks by default. `receive-pack` drops them at once, from its quarantine. Every copied
 object is hashed again in process with SHA-1 or SHA-256. git's own SHA-1 also detects the known collision attack and
-refuses an object built for it; the copy here does not. A write does not run
-`git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs `git maintenance run --auto` in
+refuses an object built for it; the copy here does not. A write does not run `git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs `git maintenance run --auto` in
 the repository unless `receive.autogc` is false. A `file://` URL of the same repository always uses the Git transport.
 The two spellings are different endpoints: every link and node of one run states the same one.
 

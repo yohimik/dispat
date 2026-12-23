@@ -173,7 +173,7 @@ func TestLocalRemoteListingsAnswerAsLsRemote(t *testing.T) {
 		}
 		if strategy.isDirect {
 			log.requireNoTransport(t)
-			require.Positive(t, log.countVerb("for-each-ref"), "the listing was read in the repository")
+			require.Zero(t, log.countVerb("for-each-ref"), "every listing was read from the ref files")
 		}
 	}
 	require.Equal(t, answers["transport"], answers["local"])
@@ -195,18 +195,25 @@ func TestLocalRemoteListingOfAHeadHoldingATag(t *testing.T) {
 	tag := strings.TrimSpace(runGit(t, f.root, "rev-parse", "refs/tags/annotated"))
 	runGit(t, f.root, "push", "-q", f.bare, "refs/tags/annotated:refs/tags/annotated")
 	runGit(t, f.bare, "symbolic-ref", "refs/heads/tagged", "refs/tags/annotated")
+	// git refuses to point a branch at a tag; another writer of the files
+	// does not.
+	require.NoError(t, os.WriteFile(filepath.Join(f.bare, "refs", "heads", "u-tagged"), []byte(tag+"\n"), 0o644))
 	answers := map[string][]listingAnswer{}
 	for _, strategy := range remoteStrategies {
 		git, _ := newLoggedGitx(f.root)
 		remote := strategy.address(f.bare)
-		heads, err := git.ListRemoteHeads(t.Context(), remote, "refs/heads/t*")
-		answers[strategy.name] = append(answers[strategy.name], newListingAnswer(heads, err, remote))
-		heads, err = git.ListRemoteHeadsExact(t.Context(), remote, []string{"tagged"})
+		for _, pattern := range []string{"refs/heads/t*", "refs/heads/u*", "u-tagged"} {
+			heads, err := git.ListRemoteHeads(t.Context(), remote, pattern)
+			answers[strategy.name] = append(answers[strategy.name], newListingAnswer(heads, err, remote))
+		}
+		heads, err := git.ListRemoteHeadsExact(t.Context(), remote, []string{"tagged"})
 		answers[strategy.name] = append(answers[strategy.name], newListingAnswer(heads, err, remote))
 	}
 	require.Equal(t, answers["transport"], answers["local"])
 	assert.NotEmpty(t, answers["local"][0].err, "the peeled line is refused")
-	assert.Equal(t, []RemoteHead{{Name: "tagged", OID: tag}}, answers["local"][1].heads)
+	assert.NotEmpty(t, answers["local"][1].err, "the peeled line of a plain ref holding a tag is refused")
+	assert.Equal(t, []RemoteHead{{Name: "u-tagged", OID: tag}}, answers["local"][2].heads)
+	assert.Equal(t, []RemoteHead{{Name: "tagged", OID: tag}}, answers["local"][3].heads)
 }
 
 // TestLocalRemoteListingRefusesRevisionSyntaxBeforeReading: a branch name

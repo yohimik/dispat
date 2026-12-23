@@ -278,6 +278,7 @@ func TestLocalRemoteFetchWidensItsBoundaryToEveryRef(t *testing.T) {
 
 	require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
 	log.requireNoTransport(t)
+	assert.Zero(t, log.countVerb("update-ref"), "the transport ref is set through the kept session")
 	// The commit, the root tree, payload/, payload/nested/ and the file.
 	assert.Equal(t, 5, strings.Count(log.String(), looseObjectWrittenMessage), log.String())
 	runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
@@ -337,6 +338,67 @@ func TestLocalRemoteFetchVerifiesTheRefsItsCopyStoppedAt(t *testing.T) {
 	assert.Equal(t, 1, log.countVerb("fetch"), "the fetch was left to git fetch:\n%s", log.String())
 	assert.Equal(t, f.third, readRefMap(t, f.checkout, TransportRefPrefix)[TransportRefPrefix+"dispat-a"])
 	runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
+}
+
+// TestLocalRemoteWriteStopsAtAClosureItCopiedBefore: a commit this process
+// copied whole into the repository, though no ref points at it any more, is
+// where the next copy stops, so its objects are not read back and renewed
+// again. A store that states its own prune expiry, a remembered commit that
+// is gone, and a closure remembered longer than the memo's lifetime, are
+// copied again.
+func TestLocalRemoteWriteStopsAtAClosureItCopiedBefore(t *testing.T) {
+	commitFile := func(t *testing.T, root, name string) string {
+		t.Helper()
+		require.NoError(t, os.WriteFile(filepath.Join(root, name), []byte(name+"\n"), 0o644))
+		runGit(t, root, "add", ".")
+		runGit(t, root, "commit", "-q", "-m", name)
+		return revParse(t, root, "HEAD")
+	}
+	cases := []struct {
+		name        string
+		prepare     func(t *testing.T, f *writeFixture, local *localRepositoryRemote)
+		wantWritten int
+	}{
+		// The new commit, its root tree and its blob.
+		{name: "remembered", wantWritten: 3},
+		{name: "prune expiry stated", wantWritten: 6, prepare: func(t *testing.T, f *writeFixture, _ *localRepositoryRemote) {
+			runGit(t, f.bare, "config", "gc.pruneExpire", "now")
+		}},
+		{name: "remembered commit pruned", wantWritten: 6, prepare: func(t *testing.T, f *writeFixture, local *localRepositoryRemote) {
+			for oid := range local.writtenClosures.remembered {
+				require.NoError(t, os.Remove(filepath.Join(f.bare, "objects", oid[:2], oid[2:])))
+			}
+		}},
+		{name: "lifetime over", wantWritten: 6, prepare: func(t *testing.T, _ *writeFixture, local *localRepositoryRemote) {
+			local.writtenClosures.mu.Lock()
+			defer local.writtenClosures.mu.Unlock()
+			for oid := range local.writtenClosures.remembered {
+				local.writtenClosures.remembered[oid] = time.Now().Add(-localClosureMemoLifetime)
+			}
+		}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newWriteFixture(t)
+			f.seed(t, map[string]string{"refs/heads/base": f.third})
+			first := commitFile(t, f.root, "first.txt")
+			second := commitFile(t, f.root, "second.txt")
+			git, log := newLoggedGitx(f.root)
+			defer git.CloseLocalRemotes()
+			local := localRemoteOf(t, git, f.bare)
+			require.NoError(t, git.PushCreate(t.Context(), f.bare, first, "dispat-a"))
+			runGit(t, f.bare, "update-ref", "-d", "refs/heads/dispat-a")
+			if c.prepare != nil {
+				c.prepare(t, f, local)
+			}
+
+			log.Reset()
+			require.NoError(t, git.PushCreate(t.Context(), f.bare, second, "dispat-b"))
+			log.requireNoTransport(t)
+			assert.Equal(t, c.wantWritten, strings.Count(log.String(), looseObjectWrittenMessage), log.String())
+			runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+		})
+	}
 }
 
 // commitTree writes a commit over a tree given as mktree lines, on parent.

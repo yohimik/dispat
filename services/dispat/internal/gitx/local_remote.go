@@ -58,6 +58,7 @@ const (
 	localRemoteTailNamePrefix               = "/"
 	localRemoteAnyDirectoriesPrefix         = "**/"
 	localRemotePeeledSuffix                 = "^{}"
+	localRemotePeeledPatternReason          = "the listing can name a peeled line, which only git prints"
 	localRemoteTagObjectType                = "tag"
 	localRemoteListingFormat                = "--format=%(objectname) %(objecttype) %(refname)"
 	localRemoteListingFieldsCount           = 3
@@ -201,12 +202,17 @@ type localRepositoryRemote struct {
 	transport  gitTransportRemote
 	log        zerolog.Logger
 	settings   repositorySettings
-	// session moves the repository's refs.
-	session *refTransactionSession
+	// session moves the repository's refs, fetchSession the checkout's.
+	session      *refTransactionSession
+	fetchSession *refTransactionSession
 	// refFiles reads the repository's refs without a process.
 	refFiles *refFileReader
 	// ceilings remembers the copies into the repository that were too large.
 	ceilings localCopyCeilingMemo
+	// writtenClosures and fetchedClosures remember the commits copied whole
+	// into the repository and into the checkout.
+	writtenClosures localClosureMemo
+	fetchedClosures localClosureMemo
 	// checkout describes the checkout a fetch writes into, once read.
 	checkoutMu sync.Mutex
 	checkout   *localFetchCheckout
@@ -296,7 +302,9 @@ func openLocalRemote(ctx context.Context, c *LocalGitx, remote string) (*localRe
 		transport:  gitTransportRemote{git: c, remote: remote},
 		log:        c.Log,
 		session:    newRefTransactionSession(repository, c.Log),
-		refFiles:   newFormatRefFileReader(gitDir, lines[localRemoteDescriptionFormatIndex]),
+		// The checkout's own session sets the transport refs a fetch sets.
+		fetchSession: newRefTransactionSession(c, c.Log),
+		refFiles:     newFormatRefFileReader(gitDir, lines[localRemoteDescriptionFormatIndex]),
 	}
 	return local, "", true
 }
@@ -410,13 +418,54 @@ func (r *localRepositoryRemote) listHeads(ctx context.Context, pattern string) (
 		return r.transport.listHeads(ctx, pattern)
 	}
 	started := time.Now()
+	defer r.traceOperation(started, localRemoteListOperationName, pattern)
+	heads, err := r.listHeadsFromFiles(ctx, pattern)
+	if err == nil || errors.Is(err, ErrTransportLimit) {
+		return heads, err
+	}
+	r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
 	scanner := &remoteHeadScanner{}
 	listing := &localHeadListing{patterns: []string{pattern}, scanner: scanner}
 	_, err = r.repository.runStream(ctx, gitStream{stdout: listing}, append([]string{localRemoteListingCommandName,
 		localRemoteListingFormat}, formatListingFilters(pattern)...)...)
-	heads, err := completeLocalHeadListing(listing, err, r.remote, localRemoteListingOperationText+pattern)
-	r.traceOperation(started, localRemoteListOperationName, pattern)
-	return heads, err
+	return completeLocalHeadListing(listing, err, r.remote, localRemoteListingOperationText+pattern)
+}
+
+// listHeadsFromFiles is a pattern listing read from the repository's ref
+// files, bounded by the scanner an ls-remote answer goes through. ls-remote
+// also prints a peeled line for a branch that holds an annotated tag, which a
+// wildcard can match: the objects a wildcard listing names are typed by the
+// repository's shared reader, and a tag among them, or a pattern that could
+// name a peeled line itself, leaves the listing to for-each-ref.
+func (r *localRepositoryRemote) listHeadsFromFiles(ctx context.Context, pattern string) ([]RemoteHead, error) {
+	if strings.Contains(pattern, localRemotePeeledSuffix[:1]) {
+		return nil, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, localRemotePeeledPatternReason)
+	}
+	found, err := r.refFiles.listRefs(localRemoteHeadsPrefix, func(name string) bool { return isRemoteHeadPatternMatch(pattern, name) })
+	if err != nil {
+		return nil, err
+	}
+	names := sortedRefNames(found)
+	if strings.ContainsRune(pattern, localRemotePatternWildcard) && len(names) > 0 {
+		oids := make([]string, 0, len(names))
+		for _, name := range names {
+			oids = append(oids, found[name])
+		}
+		types, err := r.repository.readObjectTypes(ctx, oids)
+		if err != nil {
+			return nil, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, err.Error())
+		}
+		if slices.Contains(types, localRemoteTagObjectType) {
+			return nil, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, localRemotePeeledPatternReason)
+		}
+	}
+	scanner := &remoteHeadScanner{}
+	for _, name := range names {
+		if _, err := fmt.Fprintf(scanner, localRemoteHeadLineFormat, found[name], name); err != nil {
+			break
+		}
+	}
+	return completeRemoteHeadListing(scanner, nil, r.remote, localRemoteListingOperationText+pattern)
 }
 
 func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []string) ([]RemoteHead, error) {
