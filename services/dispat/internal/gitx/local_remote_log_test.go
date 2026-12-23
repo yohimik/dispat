@@ -143,3 +143,25 @@ func TestLocalRemoteJudgementNotKeptIsADebugLine(t *testing.T) {
 	assert.Equal(t, map[string]int{"debug": 1, "warn": 1},
 		countLogLevels(log.String(), localRemoteJudgedTransportMessage), log.String())
 }
+
+// TestALocalListingThatFailedSaysSoInItsTraceLine: the trace line of a
+// listing answered in place carries the error it answered, here the bound on
+// the branches one listing names.
+func TestALocalListingThatFailedSaysSoInItsTraceLine(t *testing.T) {
+	f := newLocalRemoteFixture(t)
+	refs := make(map[string]string, MaxRemoteHeads+1)
+	for i := 0; i <= MaxRemoteHeads; i++ {
+		refs[fmt.Sprintf("refs/heads/dispat-many-%05d", i)] = f.first
+	}
+	f.setRefs(t, refs)
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	_, err := git.ListRemoteHeads(t.Context(), f.bare, "refs/heads/dispat-many-*")
+	require.ErrorIs(t, err, ErrTransportLimit)
+	_, err = git.ListRemoteHeads(t.Context(), f.bare, "refs/heads/other")
+	require.NoError(t, err)
+	lines := findLogLines(log.String(), localRemoteOperationMessage)
+	require.Len(t, lines, 2, log.String())
+	assert.Contains(t, lines[0], `"error":`)
+	assert.NotContains(t, lines[1], `"error":`)
+}

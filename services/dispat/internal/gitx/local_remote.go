@@ -450,7 +450,13 @@ func (r *localRepositoryRemote) logFilesLeft(err error) {
 // traceOperation is the trace line of one operation answered here, beside
 // the lines of the git processes it ran.
 func (r *localRepositoryRemote) traceOperation(started time.Time, arguments ...string) {
-	r.log.Trace().Strs(localRemoteArgumentsField, append([]string{localRemoteDirectArgument}, arguments...)).
+	r.traceOperationOutcome(started, nil, arguments...)
+}
+
+// traceOperationOutcome is the trace line of one operation answered here,
+// with the error it answered, if any.
+func (r *localRepositoryRemote) traceOperationOutcome(started time.Time, err error, arguments ...string) {
+	r.log.Trace().Err(err).Strs(localRemoteArgumentsField, append([]string{localRemoteDirectArgument}, arguments...)).
 		Dur(localRemoteDurationField, time.Since(started)).Msg(localRemoteOperationMessage)
 }
 
@@ -473,7 +479,7 @@ func (r *localRepositoryRemote) findReadRefusal(ctx context.Context) (string, er
 	return "", nil
 }
 
-func (r *localRepositoryRemote) listHeads(ctx context.Context, pattern string) ([]RemoteHead, error) {
+func (r *localRepositoryRemote) listHeads(ctx context.Context, pattern string) (listed []RemoteHead, err error) {
 	if strings.ContainsAny(pattern, localRemoteUnsupportedPatternCharacters) {
 		r.handOver(localRemoteListOperationName, fmt.Sprintf(localRemotePatternReasonFormat, pattern), false)
 		return r.transport.listHeads(ctx, pattern)
@@ -487,7 +493,7 @@ func (r *localRepositoryRemote) listHeads(ctx context.Context, pattern string) (
 		return r.transport.listHeads(ctx, pattern)
 	}
 	started := time.Now()
-	defer r.traceOperation(started, localRemoteListOperationName, pattern)
+	defer func() { r.traceOperationOutcome(started, err, localRemoteListOperationName, pattern) }()
 	heads, err := r.listHeadsFromFiles(ctx, pattern)
 	if err == nil || errors.Is(err, ErrTransportLimit) {
 		return heads, err
@@ -537,7 +543,7 @@ func (r *localRepositoryRemote) listHeadsFromFiles(ctx context.Context, pattern 
 	return completeRemoteHeadListing(scanner, nil, r.remote, localRemoteListingOperationText+pattern)
 }
 
-func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []string) ([]RemoteHead, error) {
+func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []string) (listed []RemoteHead, err error) {
 	operation := fmt.Sprintf(localRemoteExactOperationFormat, len(refs))
 	refusal, err := r.findReadRefusal(ctx)
 	if err != nil {
@@ -548,7 +554,9 @@ func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []strin
 		return r.transport.listHeadsExact(ctx, refs)
 	}
 	started := time.Now()
-	defer r.traceOperation(started, append([]string{localRemoteListOperationName}, refs...)...)
+	defer func() {
+		r.traceOperationOutcome(started, err, append([]string{localRemoteListOperationName}, refs...)...)
+	}()
 	heads, err := r.listHeadsExactFromFiles(refs, operation)
 	if err == nil || errors.Is(err, ErrTransportLimit) {
 		return heads, err
