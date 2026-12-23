@@ -46,7 +46,7 @@ try {
         const deck = page.locator('[data-demo-id="landing-demos"]');
         await deck.locator('[data-demo-scene-root]').waitFor();
         const ids = await deck.locator('[data-demo-feature]').evaluateAll((nodes) => nodes.map((node) => node.dataset.demoFeature));
-        assert.equal(ids.length, 19);
+        assert.equal(ids.length, 25);
         for (const open of [false, true]) {
           const details = deck.locator('details');
           if (await details.evaluate((node) => node.open) !== open) await details.locator('summary').click();
@@ -73,7 +73,7 @@ try {
     }
   }));
   await fs.writeFile(path.join(output, 'results.json'), JSON.stringify(results, null, 2));
-  console.log('caption geometry passed: 19 scenes, open/closed transcripts, desktop/390/320, both themes; landing order matches');
+  console.log('caption geometry passed: 25 scenes, open/closed transcripts, desktop/390/320, both themes; landing order matches');
 } finally {
   await browser.close();
 }

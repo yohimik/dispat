@@ -10,7 +10,7 @@ const base = process.argv[2] ?? 'http://127.0.0.1:3000/';
 const output = path.resolve(process.argv[3] ?? 'output/playwright/mobile-scenes');
 await fs.mkdir(output, {recursive: true});
 
-const expectedSlides = 19;
+const expectedSlides = 25;
 const selectedScene = process.argv[4];
 const checkpoints = [0.1, 0.45, 0.8];
 const scenarios = [
@@ -119,6 +119,16 @@ async function inspectGeometry(deck, id, checkpoint) {
       }
     }
 
+    // The execution trees and transaction sequences draw their labels in SVG.
+    // The HTML text walker below cannot measure those labels.
+    const labels = [...root.querySelectorAll('svg text')].filter(visible);
+    for (const label of labels) {
+      const bounds = label.getBoundingClientRect();
+      if (!within(bounds, label.ownerSVGElement.getBoundingClientRect()) || !within(bounds, sceneBounds)) {
+        failures.push(`${marker}: clipped SVG label: ${label.textContent}`);
+      }
+    }
+
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       if (!node.textContent?.trim() || !(node.parentElement instanceof HTMLElement) || !visible(node.parentElement)) continue;
@@ -164,6 +174,8 @@ async function runScenario(browser, scenario) {
     await deck.locator('[data-demo-scene-root]').waitFor({timeout: 15000});
     const ids = await deck.locator('[data-demo-feature]').evaluateAll((nodes) => nodes.map((node) => node.dataset.demoFeature));
     assert.equal(ids.length, expectedSlides);
+    const repoStart = ids.indexOf('standalone');
+    assert.deepEqual(ids.slice(repoStart, repoStart + 4), ['standalone', 'polyrepo', 'linked', 'fleet']);
     await deck.getByRole('button', {name: 'Loop the current slide'}).click();
     const speed = deck.getByRole('button', {name: /Playback speed/});
     while ((await speed.textContent())?.trim() !== '2×') await speed.click();
@@ -179,6 +191,24 @@ async function runScenario(browser, scenario) {
         fps: Number(node.dataset.demoFps),
       }));
       failures.push(...await inspectGeometry(deck, id, 'still'));
+      const diagram = deck.locator('[data-demo-scene-root] svg');
+      if (id === 'distribution') {
+        // One compiled graph, a local publish boundary, then three independently derived graphs.
+        const plans = await diagram.locator(':scope > g').evaluateAll((groups) =>
+          groups.map((group) => group.querySelectorAll('[data-demo-plan]').length));
+        assert.deepEqual(plans, [1, 0, 3]);
+        const labels = await diagram.locator('text').allTextContents();
+        for (const role of ['Choreographer A', 'Choreographer B']) {
+          assert.equal(labels.filter((label) => label === role).length, 3);
+        }
+      }
+      if (id === 'pinned' || id === 'bonded') {
+        const labels = await diagram.locator('text').allTextContents();
+        assert.ok(labels.includes('Transaction sender') && labels.includes('Sonic network'));
+        assert.deepEqual(labels.filter((label) => label.startsWith('Miner ')),
+          id === 'pinned' ? ['Miner A', 'Miner B', 'Miner C'] : ['Miner A', 'Miner B']);
+        assert.equal(labels.includes('Jury'), id === 'bonded');
+      }
       await deck.getByRole('button', {name: 'Play the slide'}).click();
       const started = Date.now();
       for (const checkpoint of checkpoints) {

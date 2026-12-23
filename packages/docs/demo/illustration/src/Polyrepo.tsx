@@ -1,8 +1,9 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {SceneTerminal, TermRow, cmdRow, outRow, INF, msg, kv} from './components';
+import {SceneTerminal, Wordmark, TermRow, cmdRow, outRow, INF, msg, kv} from './components';
 import {useDemoLayout} from './layout';
+import {controlCommands} from './repository-commands';
 
 // The control-repository pattern, twenty-nine and a half seconds at Root.tsx's twenty
 // frames per second: many repositories, one release. A small repository
@@ -12,8 +13,6 @@ import {useDemoLayout} from './layout';
 // fleet releases in dependency order while the linked repositories stay
 // untouched.
 //
-// No title: the landing page crops the clip's empty top strip away and
-// shows the feature text under the clip.
 
 const bar = (frame: number, a: number, b: number) =>
   interpolate(frame, [a, b], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
@@ -50,15 +49,15 @@ function view(id: string, f: number): {label: string; color: string; bumped: boo
 }
 
 const rows: TermRow[] = [
-  cmdRow(8, 'git -C libs/sdk/src fetch origin && git -C libs/sdk/src checkout origin/main'),
+  cmdRow(8, controlCommands[0]),
   outRow(125, [{text: 'libs/sdk/src: ', color: colors.dim}, {text: '9f3c2a1', color: colors.yellow}, {text: ' -> ', color: colors.dim}, {text: 'b82d47e', color: colors.yellow}]),
-  cmdRow(145, 'git commit -am "feat(sdk)^: new tokenizer"'),
-  cmdRow(225, 'dispat status'),
+  cmdRow(145, controlCommands[1]),
+  cmdRow(225, controlCommands[2]),
   outRow(252, [...INF, msg('● changed'), ...kv('package', 'sdk'), ...kv('reason', 'direct'), ...kv('version', '"2.3.0 -> 2.4.0"')]),
   outRow(272, [...INF, msg('● changed'), ...kv('dueToProviders', '["sdk"]'), ...kv('package', 'api'), ...kv('version', '"1.1.2 -> 1.1.3"')]),
   outRow(286, [{text: '  unchanged ', color: colors.dim}, ...kv('package', 'web'), ...kv('version', '5.0.1')]),
   outRow(298, [...INF, msg('release plan ready'), ...kv('held', '0'), ...kv('packages', '3'), ...kv('releasing', '2')]),
-  cmdRow(324, 'dispat'),
+  cmdRow(324, controlCommands[3]),
   outRow(344, [...INF, msg('build started'), ...kv('package', 'sdk'), ...kv('stage', 'build'), ...kv('version', '2.4.0')]),
   outRow(436, [...INF, msg('published'), ...kv('package', 'sdk'), ...kv('tag', 'sdk@2.4.0'), ...kv('version', '2.4.0')]),
   outRow(448, [...INF, msg('build started'), ...kv('package', 'api'), ...kv('stage', 'build'), ...kv('version', '1.1.3')]),
@@ -85,8 +84,10 @@ export const Polyrepo: React.FC = () => {
     <AbsoluteFill style={{background: colors.bg, fontFamily: font}}>
       {/* The fade dims the content onto the canvas, never the canvas itself. */}
       <div style={{position: 'absolute', inset: 0, opacity}}>
-      <div style={{position: 'absolute', left: 48, top: 40, fontSize: 28, fontWeight: 700, color: colors.dim}}>dispat</div>
-      {/* The control repository: no product code, one graph. */}
+      <Wordmark />
+      <div style={{position: 'absolute', top: mobile ? 36 : 294, width: '100%', textAlign: 'center', fontSize: 28, color: colors.green}}>
+        {f < 125 ? 'Read submodule pointers' : f < 252 ? 'Move the sdk pointer' : f < 436 ? 'Release sdk before api' : 'Tags stay in platform'}
+      </div>
       <div
         style={{
           position: 'absolute',
@@ -97,8 +98,8 @@ export const Polyrepo: React.FC = () => {
           border: `2px dashed ${colors.faint}`,
           borderRadius: 22,
         }}>
-        <span style={{position: 'absolute', left: 30, top: -16, background: colors.bg, padding: '0 14px', fontSize: 21, color: colors.dim}}>
-          platform: the control repository (dispat.yaml lives here)
+        <span style={{position: 'absolute', left: 30, top: -16, background: colors.bg, padding: '0 14px', fontSize: mobile ? 25 : 24, color: colors.dim}}>
+          platform · control repo · dispat.yaml
         </span>
       </div>
       {!mobile && <svg width="1920" height="1080" style={{position: 'absolute', inset: 0}} viewBox="0 0 1920 1080">
@@ -114,6 +115,18 @@ export const Polyrepo: React.FC = () => {
           strokeWidth={3}
           fill="none"
         />
+        <path d="M520 678 H1400" stroke={colors.panelEdge} strokeWidth={4} />
+        <path d="M520 678 H1400" stroke={colors.green} strokeWidth={4} pathLength={2}
+          strokeDasharray={2} strokeDashoffset={2 - bar(f, 125, 205) - bar(f, 324, 522)} />
+        {['Sync sdk pointer', 'Commit feat(sdk)^', 'Two tags in platform'].map((step, i) => {
+          const color = f >= [125, 205, 522][i] ? colors.green : colors.dim;
+          return (
+            <g key={step} transform={`translate(${REPOS[i].x} 678)`} fill={color}>
+              <circle r={10} />
+              <text y={54} fontSize={24} textAnchor="middle">{step}</text>
+            </g>
+          );
+        })}
       </svg>}
       {REPOS.map((repo) => {
         const v = view(repo.id, f);
@@ -136,17 +149,17 @@ export const Polyrepo: React.FC = () => {
             }}>
             <div style={{display: 'flex', alignItems: 'center', gap: 12}}>
               <span style={{fontSize: mobile ? 32 : 28, fontWeight: 700, color: colors.fg}}>{repo.id}</span>
-              <span style={{marginLeft: 'auto', fontSize: 19, fontWeight: 700, color: v.color, whiteSpace: 'nowrap'}}>{v.label}</span>
+              <span style={{marginLeft: 'auto', fontSize: mobile ? 26 : 20, fontWeight: 700, color: v.color, whiteSpace: 'nowrap'}}>{v.label}</span>
             </div>
-            <div style={{marginTop: 8, fontSize: mobile ? 26 : 16, color: colors.dim}}>
+            <div style={{marginTop: 8, fontSize: mobile ? 26 : 20, color: colors.dim}}>
               src ⟶ {repo.remote}
               {'\n'}
             </div>
-            <div style={{marginTop: 4, fontSize: mobile ? 26 : 16, color: colors.dim}}>
+            <div style={{marginTop: 4, fontSize: mobile ? 26 : 20, color: colors.dim}}>
               submodule @{' '}
               <span style={{color: colors.yellow}}>{repo.id === 'sdk' && synced ? 'b82d47e' : '9f3c2a1'}</span>
             </div>
-            <div style={{marginTop: 8, fontSize: 20}}>
+            <div style={{marginTop: 8, fontSize: mobile ? 26 : 22}}>
               <span style={{color: v.bumped ? colors.dim : colors.fg}}>{repo.base}</span>
               {v.bumped && (
                 <>
@@ -164,9 +177,9 @@ export const Polyrepo: React.FC = () => {
               <div
                 style={{
                   position: 'absolute',
-                  left: 22,
-                  bottom: -21,
-                  fontSize: 17,
+                  right: 22,
+                  bottom: mobile ? 23 : 12,
+                  fontSize: mobile ? 26 : 20,
                   color: colors.green,
                   background: colors.bg,
                   border: `1.5px solid ${alpha(colors.green, 0.4)}`,

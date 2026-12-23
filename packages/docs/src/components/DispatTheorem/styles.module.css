@@ -18,7 +18,10 @@
 
 .sectionNumber { color: var(--ifm-color-primary); }
 
-.statement { padding-block: 2rem 1.5rem; }
+.statement {
+  container-type: inline-size;
+  padding-block: 2rem 1.5rem;
+}
 
 .label {
   display: block;
@@ -27,12 +30,11 @@
 }
 
 .formula {
-  display: block;
-  max-width: 100%;
   margin-block: 1.4rem 1.1rem;
-  overflow: visible;
   color: var(--site-ink);
-  font: 400 clamp(1.25rem, 2.1vw, 1.7rem)/1.4 var(--site-serif);
+  /* Keep the native MathML display and size against the available column. */
+  font-family: "STIX Two Math", "Cambria Math", math;
+  font-size: clamp(1rem, 6.7cqi, 1.7rem);
 }
 
 .translation {
@@ -88,5 +90,4 @@
 @media (max-width: 760px) {
   .theorem { padding: 1.3rem 1.2rem; }
   .statement { padding-block: 1.5rem 1.2rem; }
-  .formula { font-size: clamp(.85rem, 4vw, 1.35rem); }
 }

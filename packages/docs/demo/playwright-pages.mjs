@@ -44,6 +44,17 @@ try {
           throw new Error(`${route} ${width}px ${theme}: ${JSON.stringify(result)}`);
         }
         if (route === '/') {
+          const formula = page.locator('figure[aria-labelledby="dispat-theorem-title"] math');
+          const fits = await formula.evaluate((math) => {
+            const column = math.parentElement.getBoundingClientRect();
+            const expression = math.querySelector('semantics > mrow').getBoundingClientRect();
+            const size = parseFloat(getComputedStyle(math).fontSize);
+            // WebKit can stretch the parentheses around ω to the height of the integral.
+            const parentheses = [...math.querySelectorAll('mo')].filter((op) => ['(', ')'].includes(op.textContent));
+            return expression.width > 0 && expression.left >= column.left - 1 && expression.right <= column.right + 1
+              && size >= 16 && parentheses.length === 4 && parentheses.every((op) => op.getBoundingClientRect().height <= size * 1.6);
+          });
+          if (!fits) throw new Error(`Landing formula clipped, too small or stretched at ${width}px ${theme}`);
           const block = page.getByText('Configure and preview', {exact: true}).locator('xpath=ancestor::*[contains(@class,"theme-code-block")]');
           await block.scrollIntoViewIfNeeded();
           const paragraph = page.getByText(/Start with a single package or a monorepo/);

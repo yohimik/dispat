@@ -13,8 +13,11 @@ import {Math_, MATH_DURATION} from './Math';
 import {Progress, PROGRESS_DURATION} from './Progress';
 import {Order, ORDER_DURATION} from './Order';
 import {Polyglot, POLYGLOT_DURATION} from './Polyglot';
+import {Standalone, STANDALONE_DURATION, LinkedRepos, LINKED_DURATION, Fleet, FLEET_DURATION} from './RepositoryPeers';
 import {Polyrepo, POLYREPO_DURATION} from './Polyrepo';
 import {Run, RUN_DURATION} from './Run';
+import {Distribution, DISTRIBUTION_DURATION} from './Distribution';
+import {Pinned, PINNED_DURATION, Bonded, BONDED_DURATION} from './Marketplace';
 import {Single, SINGLE_DURATION} from './Single';
 import {Terminal, TERMINAL_DURATION} from './Terminal';
 import {Why, WHY_DURATION} from './Why';
@@ -40,9 +43,15 @@ export const Root: React.FC = () => (
     <Composition id="Terminal" component={Terminal} durationInFrames={TERMINAL_DURATION} {...SIZE} />
     <Composition id="Compute" component={Compute} durationInFrames={COMPUTE_DURATION} {...SIZE} />
     <Composition id="Run" component={Run} durationInFrames={RUN_DURATION} {...SIZE} />
+    <Composition id="Distribution" component={Distribution} durationInFrames={DISTRIBUTION_DURATION} {...SIZE} />
+    <Composition id="Pinned" component={Pinned} durationInFrames={PINNED_DURATION} {...SIZE} />
+    <Composition id="Bonded" component={Bonded} durationInFrames={BONDED_DURATION} {...SIZE} />
     <Composition id="Single" component={Single} durationInFrames={SINGLE_DURATION} {...SIZE} />
     <Composition id="Hooks" component={Hooks} durationInFrames={HOOKS_DURATION} {...SIZE} />
+    <Composition id="Standalone" component={Standalone} durationInFrames={STANDALONE_DURATION} {...SIZE} />
     <Composition id="Polyrepo" component={Polyrepo} durationInFrames={POLYREPO_DURATION} {...SIZE} />
+    <Composition id="LinkedRepos" component={LinkedRepos} durationInFrames={LINKED_DURATION} {...SIZE} />
+    <Composition id="Fleet" component={Fleet} durationInFrames={FLEET_DURATION} {...SIZE} />
     <Composition id="Lock" component={Lock} durationInFrames={LOCK_DURATION} {...SIZE} />
     <Composition id="For" component={For} durationInFrames={FOR_DURATION} {...SIZE} />
     <Composition id="Glue" component={Glue} durationInFrames={GLUE_DURATION} {...SIZE} />

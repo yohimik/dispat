@@ -39,16 +39,17 @@ export const DispatTheorem: FC<DispatTheoremProps> = (props) => {
                 <mo>min</mo>
                 <mrow><mi>π</mi><mo>∈</mo><mi>Π</mi></mrow>
               </munder>
-              <munder>
+              <msub>
                 <mo>∫</mo>
                 <msub><mi>Ω</mi><mi>π</mi></msub>
-              </munder>
+              </msub>
+              {/* Limit stretchy parentheses to the argument, excluding the integral and its limits. */}
               <msub><mi>C</mi><mi>π</mi></msub>
-              <mo>(</mo><mi>ω</mi><mo>)</mo>
+              <mrow><mo>(</mo><mi>ω</mi><mo>)</mo></mrow>
               <mspace width={DIFFERENTIAL_SPACING} />
               <mi mathvariant="normal">d</mi>
               <msub><mi>P</mi><mi>π</mi></msub>
-              <mo>(</mo><mi>ω</mi><mo>)</mo>
+              <mrow><mo>(</mo><mi>ω</mi><mo>)</mo></mrow>
             </mrow>
             <annotation encoding="application/x-tex">{FORMULA_TEX}</annotation>
           </semantics>

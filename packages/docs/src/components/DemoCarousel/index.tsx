@@ -8,6 +8,8 @@ import aquaFixture from '../../../demo/fixtures/aqua/expected.json';
 import runFixture from '../../../demo/fixtures/run/expected.json';
 import forFixture from '../../../demo/fixtures/for/expected.json';
 import computeFixture from '../../../demo/fixtures/compute/expected.json';
+import {controlCommands, fleetCommands, linkCommands, localRelease} from '../../../demo/illustration/src/repository-commands';
+import {releaseCommands, verifyCommand} from '../../../demo/illustration/src/execution-commands';
 
 import styles from './styles.module.css';
 
@@ -31,10 +33,17 @@ const SCENE_COMMANDS: Record<string, string> = {
   'demo-heal': 'dispat\n# Repair the failing test, then commit the change.\ngit commit -am "chore(api): repair failing test"\ndispat', 'demo-control': 'dispat status', 'demo-polyglot': 'dispat writer',
   'demo-terminal': 'dispat changelog', 'demo-compute': `${computeFixture.command}\n${computeFixture.writeCommand}`,
   'demo-run': runFixture.command, 'demo-single': 'dispat',
-  'demo-hooks': 'dispat', 'demo-polyrepo': 'dispat', 'demo-math': 'dispat status',
+  'demo-hooks': 'dispat', 'demo-math': 'dispat status',
+  'demo-standalone': localRelease,
+  'demo-polyrepo': controlCommands.join('\n'),
+  'demo-linked': linkCommands.join('\n'),
+  'demo-fleet': fleetCommands.join('\n'),
   'demo-glue': 'dispat autowriter --link-local', 'demo-lock': 'dispat release',
   'demo-aqua': aquaFixture.commands.join('\n'),
   'demo-for': forFixture.command,
+  'demo-distribution': releaseCommands.join('\n'),
+  'demo-pinned': verifyCommand,
+  'demo-bonded': verifyCommand,
   'demo-terraform': 'git commit -m "feat(infra)^^: add application database"\ndispat status\ndispat',
   'demo-progress': 'dispat\n# A publish response was lost. Check the registry before retrying.\nnpm view @acme/api@1.5.0 version',
 };
@@ -55,9 +64,29 @@ const SCENES: Record<string, () => Promise<LoadedScene>> = {
   'demo-why': () => import('../../../demo/illustration/src/Why').then((m) => ({component: m.Why, duration: m.WHY_DURATION, stillFrame: 340})),
   'demo-compute': () => import('../../../demo/illustration/src/Compute').then((m) => ({component: m.Compute, duration: m.COMPUTE_DURATION})),
   'demo-run': () => import('../../../demo/illustration/src/Run').then((m) => ({component: m.Run, duration: m.RUN_DURATION})),
+  'demo-distribution': () => import('../../../demo/illustration/src/Distribution').then((m) => ({
+    component: m.Distribution, duration: m.DISTRIBUTION_DURATION, stillFrame: m.DISTRIBUTION_DURATION - 40,
+  })),
+  'demo-pinned': () => import('../../../demo/illustration/src/Marketplace').then((m) => ({
+    component: m.Pinned, duration: m.PINNED_DURATION, stillFrame: m.PINNED_DURATION - 40,
+  })),
+  'demo-bonded': () => import('../../../demo/illustration/src/Marketplace').then((m) => ({
+    component: m.Bonded, duration: m.BONDED_DURATION, stillFrame: m.BONDED_DURATION - 40,
+  })),
   'demo-single': () => import('../../../demo/illustration/src/Single').then((m) => ({component: m.Single, duration: m.SINGLE_DURATION})),
   'demo-hooks': () => import('../../../demo/illustration/src/Hooks').then((m) => ({component: m.Hooks, duration: m.HOOKS_DURATION})),
-  'demo-polyrepo': () => import('../../../demo/illustration/src/Polyrepo').then((m) => ({component: m.Polyrepo, duration: m.POLYREPO_DURATION})),
+  'demo-standalone': () => import('../../../demo/illustration/src/RepositoryPeers').then((m) => ({
+    component: m.Standalone, duration: m.STANDALONE_DURATION, stillFrame: m.STANDALONE_DURATION - 40,
+  })),
+  'demo-polyrepo': () => import('../../../demo/illustration/src/Polyrepo').then((m) => ({
+    component: m.Polyrepo, duration: m.POLYREPO_DURATION, stillFrame: m.POLYREPO_DURATION - 40,
+  })),
+  'demo-linked': () => import('../../../demo/illustration/src/RepositoryPeers').then((m) => ({
+    component: m.LinkedRepos, duration: m.LINKED_DURATION, stillFrame: m.LINKED_DURATION - 40,
+  })),
+  'demo-fleet': () => import('../../../demo/illustration/src/RepositoryPeers').then((m) => ({
+    component: m.Fleet, duration: m.FLEET_DURATION, stillFrame: m.FLEET_DURATION - 40,
+  })),
   'demo-math': () => import('../../../demo/illustration/src/Math').then((m) => ({component: m.Math_, duration: m.MATH_DURATION})),
   'demo-progress': () => import('../../../demo/illustration/src/Progress').then((m) => ({component: m.Progress, duration: m.PROGRESS_DURATION})),
   'demo-glue': () => import('../../../demo/illustration/src/Glue').then((m) => ({component: m.Glue, duration: m.GLUE_DURATION, stillFrame: 420})),
@@ -243,6 +272,55 @@ const EXTRA_SLIDES: ExtraSlide[] = [
     },
   },
   {
+    title: 'Three modes of distributed execution',
+    name: 'Execution modes',
+    body: (
+      <>
+        With choreographers configured, <Link to="/next/distributed-execution#choosing-a-mode">choose a distribution mode</Link>{' '}
+        for the release. Compilation shares a signed graph. Hybrid keeps publish and record commands on the
+        orchestrator. Interpretation lets every node derive and verify the plan and graph from the same pinned inputs.
+      </>
+    ),
+    media: {
+      asset: 'demo-distribution',
+      name: 'Execution modes',
+      label: 'Three alternative runs use one orchestrator and two choreographers. In compilation, the default, the orchestrator plans once and choreographers verify the signed graph. In hybrid, choreographers run compiled build commands while the orchestrator evaluates publication after prerequisites settle. In interpretation, each node derives the plan and graph and checks their digests before claiming work. In all three modes only the orchestrator publishes and writes release tags.',
+    },
+  },
+  {
+    title: 'Smart contracts with pinned miners',
+    name: 'Pinned miners',
+    body: (
+      <>
+        In <Link to="/next/marketplace#pinned-mode">pinned mode</Link>, the default, the project trusts miners
+        it lists in <code>minerKeys</code>. This Sonic testnet job needs two matching results. When the first two
+        miners disagree, the sender opens a third slot. The matching pair earns the payout without staking or a jury.
+      </>
+    ),
+    media: {
+      asset: 'demo-pinned',
+      name: 'Pinned miners',
+      label: 'The transaction sender funds a 100 S job on Sonic. Miners A and B claim slots, run verify and commit their results. Their private digests differ. The sender records the disagreement and admits C. All three reveal. A and C match, earning 35.75 S and 29.25 S respectively. The treasury receives 35 S. B earns nothing. A and C deliver off-chain and the client installs the first matching output.',
+    },
+  },
+  {
+    title: 'Smart contracts with bonded miners and a jury',
+    name: 'Bonded miners',
+    body: (
+      <>
+        In <Link to="/next/marketplace/bonded-jobs">experimental bonded mode</Link>, miners lock stake.
+        A matching result opens a challenge window. An unchallenged result can be finalized after the window.
+        Here a challenger brings the result to a jury. A conviction would slash the miners’ stake and refund
+        sponsors. Read the <Link to="/next/marketplace/risks">risks and assumptions</Link>.
+      </>
+    ),
+    media: {
+      asset: 'demo-bonded',
+      name: 'Bonded miners',
+      label: 'The sender funds a public 100 S job on Sonic testnet. Miners A and B each run verify twice, lock stake and reveal matching digests. A 25 S challenge stops the client run and puts payment on hold. Jurors rerun the job and all five seats uphold the result. With no appeal, Sonic releases the locks and credits A with 35.75 S, B with 29.25 S and the treasury with 35 S. The miners then deliver off-chain.',
+    },
+  },
+  {
     title: 'One package, no monorepo',
     name: 'Single package',
     body: (
@@ -279,23 +357,71 @@ const EXTRA_SLIDES: ExtraSlide[] = [
     },
   },
   {
-    title: 'Many repositories, one release',
-    name: 'Polyrepos',
+    title: 'Release one repository with polyrepo disabled',
+    name: '--polyrepo=false',
     body: (
       <>
-        A small <Link to="/control-repository">control repository</Link> holds the dispat configuration and a git
-        submodule per linked repository, which is the single checkout the graph needs. In pointer-history mode, moving
-        a pointer is an ordinary commit and the control repository records the release, as the clip shows. Set{' '}
-        <code>polyrepo: true</code> for source-history mode instead, where dispat reads each linked repository&apos;s
-        own commits and tags and each one owns its records. Either way the fleet releases in dependency order while
-        every team keeps its own repository and permissions.
+        A local run reads one Git history. In a linked peer, use{' '}
+        <Link to="/next/choreographed-repositories#releasing-one-peer-alone"><code>--polyrepo=false</code></Link>{' '}
+        to skip the fleet for this run. Here <code>sdk</code> has no outside providers. A peer that needs an
+        absent provider must mark that dependency external. No links are recorded for this release.
+      </>
+    ),
+    media: {
+      asset: 'demo-standalone',
+      name: '--polyrepo=false',
+      label: 'The release starts in sdk with --polyrepo=false. Only sdk is locked, planned, published and tagged. The feature commit raises sdk to 2.4.0. Neither api nor web participates.',
+    },
+  },
+  {
+    title: 'Coordinate releases from a control repository',
+    name: 'Control repo',
+    body: (
+      <>
+        The <Link to="/next/control-repository#pointer-history-mode">control repository</Link> holds the shared
+        configuration. In pointer-history mode its commits describe submodule updates and its tags record releases.
+        With <Link to="/next/control-repository#source-history-mode"><code>polyrepo: true</code></Link>, dispat
+        reads each pinned source’s history and records tags in the source that owns the package.
       </>
     ),
     media: {
       asset: 'demo-polyrepo',
-      name: 'Polyrepos',
-      label:
-        'Inside a dashed frame labelled as the control repository, three cards each carry a git submodule pointer; a sync moves sdk\u2019s pointer, a scoped commit marks sdk and api changed, and the release publishes both in order while web stays unchanged.',
+      name: 'Control repo',
+      label: 'In platform, a commit moves the sdk submodule pointer. The single caret in feat(sdk)^ selects its direct consumer api. The control repository publishes sdk before api, records both tags in platform and leaves web unchanged.',
+    },
+  },
+  {
+    title: 'Link repositories through two-sided submodules',
+    name: 'Linked repos',
+    body: (
+      <>
+        Each peer declares its <code>repository</code> identity and lists the other peers in <code>repositories</code>.
+        From api, <Link to="/next/choreographed-repositories#linking-the-fleet-with-dispat-compute">preview a star</Link>{' '}
+        with <code>dispat compute --topology star</code>. Apply the links with <code>--write</code>, then review
+        and commit the changes in each repository.
+      </>
+    ),
+    media: {
+      asset: 'demo-linked',
+      name: 'Linked repos',
+      label: 'The api roster names sdk and web. The preview proposes two links. Applying the plan checks out sdk and web under .links in api and stages a reverse declaration in each peer. Each team keeps its own configuration. No package has been released.',
+    },
+  },
+  {
+    title: 'Release a choreographed fleet from any peer',
+    name: 'Choreographed fleet',
+    body: (
+      <>
+        Start in <code>web</code> and follow links through <code>api</code> to <code>sdk</code>. A{' '}
+        <Link to="/next/choreographed-repositories#how-a-run-composes-the-fleet">choreographed fleet</Link>{' '}
+        combines the three histories into one plan. Changes propagate back through the dependencies.
+        Each consumer records its provider’s revision before publishing, and each peer owns its tags.
+      </>
+    ),
+    media: {
+      asset: 'demo-fleet',
+      name: 'Choreographed fleet',
+      label: 'A run from web discovers api and then sdk. The sdk feature commit with two carets reaches both consumers. The run locks all three repositories. After sdk publishes, api records its sdk link and publishes. Web records its api link and publishes last. Each repository records its own tag.',
     },
   },
   {
