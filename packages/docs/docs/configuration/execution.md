@@ -248,8 +248,7 @@ an unpack limit, a copy over the limits or of objects it leaves to git, a git ve
 shallow checkout, and what is found when the path is first opened, such as a repository that is not bare or belongs to
 another user, or `GIT_NAMESPACE` set when the process starts.
 
-- The repository is not bare, has a working tree or belongs to another user, `GIT_NAMESPACE` is set, or the node runs
-  on Windows, where ownership is not checked here.
+- The repository is not bare, has a working tree or belongs to another user, or `GIT_NAMESPACE` is set.
 - The checkout rewrites the path with `url.<base>.insteadOf` or `url.<base>.pushInsteadOf`, with any of the values of
   a setting stated more than once.
 - `GIT_ALLOW_PROTOCOL` is set, or the checkout's configuration sets `protocol.allow` or `protocol.file.allow`: git
@@ -270,7 +269,7 @@ another user, or `GIT_NAMESPACE` set when the process starts.
 - The receiving store decides how git writes objects: it sets `core.sharedRepository`, `core.compression`,
   `core.looseCompression`, `core.fsync`, `core.fsyncMethod`, `core.fsyncObjectFiles` or `core.createObject`, uses an
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
-  syncing of loose objects is not verified, or the node runs on neither Linux nor macOS.
+  syncing of loose objects is not verified.
 
 Whether the path is a bare repository this process can open is judged once per handle. Ownership, `GIT_NAMESPACE`,
 the checkout's address rewrites, its protocol policy and where its `pre-push` hook is are checked at every
