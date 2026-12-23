@@ -270,6 +270,7 @@ func (r *localRepositoryRemote) runFetchMaintenance(ctx context.Context) {
 	}
 	if _, err := git.run(ctx, localRemoteMaintenanceCommand, localRemoteMaintenanceRun,
 		localRemoteMaintenanceAuto, localRemoteMaintenanceQuiet); err != nil {
-		r.log.Warn().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteMaintenanceFailedText)
+		r.log.Warn().Err(err).Str(refTransactionDirField, git.Dir).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
+			Msg(localRemoteCheckoutMaintenanceFailedMessage)
 	}
 }

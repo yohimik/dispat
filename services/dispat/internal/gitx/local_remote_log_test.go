@@ -165,3 +165,20 @@ func TestALocalListingThatFailedSaysSoInItsTraceLine(t *testing.T) {
 	assert.Contains(t, lines[0], `"error":`)
 	assert.NotContains(t, lines[1], `"error":`)
 }
+
+// TestAFailedCheckoutMaintenanceNamesTheCheckout: the automatic maintenance a
+// fetch from a local mailbox runs in this checkout says, when it fails, that
+// it was this checkout's, with the checkout's folder, and not the mailbox's.
+func TestAFailedCheckoutMaintenanceNamesTheCheckout(t *testing.T) {
+	f := newLocalRemoteFixture(t)
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	local := localRemoteOf(t, git, f.bare)
+	runGit(t, f.root, "config", "gc.auto", "not-a-number")
+	local.runFetchMaintenance(t.Context())
+	lines := findLogLines(log.String(), localRemoteCheckoutMaintenanceFailedMessage)
+	require.Len(t, lines, 1, log.String())
+	assert.Contains(t, lines[0], `"level":"warn"`)
+	assert.Contains(t, lines[0], `"dir":"`+local.transport.git.Dir+`"`)
+	assert.NotContains(t, log.String(), localRemoteMaintenanceFailedText)
+}

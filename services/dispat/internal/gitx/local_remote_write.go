@@ -109,6 +109,11 @@ const (
 	localRemoteMaintenanceFailedText  = "automatic maintenance of a local coordination remote failed"
 	localRemoteDeleteUnsettledText    = "a leased delete in a local coordination remote did not settle"
 	localRemoteSettingsFailedText     = "the settings of a local coordination remote could not be read for its maintenance"
+
+	// localRemoteCheckoutMaintenanceFailedMessage is the maintenance a fetch
+	// runs in this checkout failing, not the mailbox's.
+	localRemoteCheckoutMaintenanceFailedMessage = "automatic maintenance of this checkout failed after a fetch " +
+		"from a local coordination remote"
 )
 
 // localRemoteUnsetBranchResult is a ref of a delete with no outcome yet.
