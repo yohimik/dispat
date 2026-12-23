@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -510,6 +511,77 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 		Str("head", source.Head).Msg("input state prepared")
 	return commit, nil
 }
+
+// priorCommit is a commit an earlier capture made of one repository, and the
+// tree it holds. The zero value is no earlier capture.
+type priorCommit struct {
+	commit string
+	tree   string
+}
+
+// baselineCommit is one repository whose baseline was just captured, and the
+// commit an earlier capture made of it, if any.
+type baselineCommit struct {
+	git    *gitx.LocalGitx
+	source Source
+	prior  priorCommit
+	log    zerolog.Logger
+}
+
+// commitBaseline answers the commit of one repository's baseline state and
+// the tree it holds.
+//
+// The baseline's tree is the repository's working state hashed under the
+// snapshot guard an instant ago, so it is a capture of its own: hashing the
+// working state again would capture a later instant at the cost of two more
+// processes. A baseline whose tree is the prior capture's keeps the prior
+// commit instead of writing a second commit of the same tree.
+func (s *snapshots) commitBaseline(ctx context.Context, request baselineCommit) (string, string, error) {
+	git, source, prior, log := request.git, request.source, request.prior, request.log
+	baseline, isCaptured := s.baselines[source.Dir]
+	if !isCaptured {
+		return snapshotNoCommit, snapshotNoCommit, fmt.Errorf(snapshotBaselineMissingErrorFormat, source.Dir)
+	}
+	commit := prior.commit
+	if commit == snapshotNoCommit || prior.tree != baseline.tree {
+		plumbing := gitx.NewPlumbing(git)
+		commit = plumbing.CommitTree(ctx, baseline.tree, []string{source.Head}, KindSnapshot)
+		if err := plumbing.Err(); err != nil {
+			return snapshotNoCommit, snapshotNoCommit, fmt.Errorf(snapshotStateWriteErrorFormat, source.Dir, err)
+		}
+		log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, baseline.tree).Str(snapshotCommitLogField, commit).
+			Str(snapshotHeadLogField, source.Head).Msg(snapshotStatePreparedMessage)
+	} else {
+		log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, baseline.tree).Str(snapshotCommitLogField, commit).
+			Msg(snapshotPriorStateKeptMessage)
+	}
+	s.remember(source.Dir, baseline.tree, commit)
+	s.observeCapture(commit)
+	return commit, baseline.tree, nil
+}
+
+// adoptIndexPaths takes the index locations an earlier capture of the same
+// repositories asked Git for: they do not move during a run.
+func (s *snapshots) adoptIndexPaths(earlier *snapshots) {
+	earlier.mu.Lock()
+	paths := maps.Clone(earlier.indexPaths)
+	earlier.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.Copy(s.indexPaths, paths)
+}
+
+const (
+	snapshotBaselineMissingErrorFormat = "execution: %s has no captured baseline"
+	snapshotPriorStateKeptMessage      = "the input state is the one planning read: its commit is kept"
+	snapshotStatePreparedMessage       = "input state prepared"
+	snapshotStateWriteErrorFormat      = "execution: writing the input state of %s: %w"
+	snapshotRepositoryLogField         = "repository"
+	snapshotTreeLogField               = "tree"
+	snapshotCommitLogField             = "commit"
+	snapshotHeadLogField               = "head"
+	snapshotNoCommit                   = ""
+)
 
 func withSnapshotWrite(ctx context.Context, git *gitx.LocalGitx, capture func() error) error {
 	release, err := git.AcquireSnapshotWrite(ctx)

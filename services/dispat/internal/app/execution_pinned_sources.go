@@ -97,7 +97,11 @@ func (a *App) planningSources() ([]execution.Source, string, error) {
 	return sources, rootRepository, nil
 }
 
-func (a *App) capturePinnedRunSources(ctx context.Context, pl *plan.Plan) (*execution.PinnedRunSources, string, error) {
+// capturePinnedRunSources captures the sources again with the plan's output
+// roots. A repository unchanged since prior, the capture planning read, keeps
+// prior's commit.
+func (a *App) capturePinnedRunSources(ctx context.Context, pl *plan.Plan,
+	prior *execution.PinnedRunSources) (*execution.PinnedRunSources, string, error) {
 	if !a.cfg.Execution.IsDistributed() {
 		return nil, pinnedPlanningAbsentText, nil
 	}
@@ -111,7 +115,7 @@ func (a *App) capturePinnedRunSources(ctx context.Context, pl *plan.Plan) (*exec
 	}
 	pinned, err := execution.CapturePinnedRunSources(ctx, execution.PinnedSourceCaptureOptions{
 		Sources: sources, OutputRoots: outputRoots, OpenRepository: a.openRepository,
-		Store: a.git, Log: a.log,
+		Store: a.git, Log: a.log, Prior: prior,
 	})
 	if err != nil {
 		return nil, pinnedPlanningAbsentText, err

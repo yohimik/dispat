@@ -202,7 +202,7 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 			return a.reportSweepRefusal(err)
 		}
 		var rootRepository string
-		pinnedSources, rootRepository, err = a.capturePinnedRunSources(ctx, pl)
+		pinnedSources, rootRepository, err = a.capturePinnedRunSources(ctx, pl, beforePlanning)
 		if err != nil {
 			return a.reportSweepRefusal(err)
 		}

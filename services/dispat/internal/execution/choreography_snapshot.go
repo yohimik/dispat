@@ -33,6 +33,12 @@ type PinnedSourceCaptureOptions struct {
 	OpenRepository func(string) *gitx.LocalGitx
 	Store          *gitx.LocalGitx
 	Log            zerolog.Logger
+	// Prior is the capture planning read, or nil. A repository whose state
+	// still hashes to the prior tree on the prior head keeps the prior
+	// commit: it is already in the store, and it is the commit the planner
+	// was handed. A repository that changed gets a commit of its own, whose
+	// tree then differs from the prior one.
+	Prior *PinnedRunSources
 }
 
 // PinnedRunSources owns temporary baseline indexes until Coordinator.Close.
@@ -67,6 +73,9 @@ func CapturePinnedRunSources(ctx context.Context, opts PinnedSourceCaptureOption
 		normalized[index] = source
 	}
 	s := newSnapshots()
+	if opts.Prior != nil && opts.Prior.snapshots != nil {
+		s.adoptIndexPaths(opts.Prior.snapshots)
+	}
 	if err := s.captureBaselines(ctx, baselineCapture{sources: normalized, roots: normalizedRoots,
 		open: opts.OpenRepository, log: opts.Log}); err != nil {
 		s.closeBaselines()
@@ -80,19 +89,19 @@ func CapturePinnedRunSources(ctx context.Context, opts PinnedSourceCaptureOption
 			return nil, fmt.Errorf(choreographySnapshotRepeatedSourceFormat, source.Name)
 		}
 		seen[source.Name] = choreographySnapshotSourceSeen
-		commit, err := s.capture(ctx, opts.OpenRepository(source.Dir), source, opts.Log)
+		prior := opts.Prior.findCommit(source)
+		commit, tree, err := s.commitBaseline(ctx, baselineCommit{git: opts.OpenRepository(source.Dir),
+			source: source, prior: prior, log: opts.Log})
 		if err != nil {
 			result.Close()
 			return nil, err
 		}
-		if err := opts.Store.ImportCommitFrom(ctx, source.Dir, commit); err != nil {
-			result.Close()
-			return nil, err
-		}
-		tree, err := opts.Store.CommitTreeOID(ctx, commit)
-		if err != nil {
-			result.Close()
-			return nil, err
+		// A kept prior commit was imported by the capture that made it.
+		if commit != prior.commit {
+			if err := importPinnedCommit(ctx, opts.Store, source, commit); err != nil {
+				result.Close()
+				return nil, err
+			}
 		}
 		result.Trees[source.Name] = tree
 		result.Repositories = append(result.Repositories, AssignmentRepository{Name: source.Name, Path: source.Path,
@@ -100,6 +109,30 @@ func CapturePinnedRunSources(ctx context.Context, opts PinnedSourceCaptureOption
 		result.commits = append(result.commits, commit)
 	}
 	return result, nil
+}
+
+// findCommit is the commit an earlier capture made of one source, together
+// with the tree it holds, and empty strings when it made none on that head.
+func (p *PinnedRunSources) findCommit(source Source) priorCommit {
+	if p == nil {
+		return priorCommit{}
+	}
+	for _, repository := range p.Repositories {
+		if repository.Name == source.Name && repository.Path == source.Path && repository.PlannedHead == source.Head {
+			return priorCommit{commit: repository.Snapshot, tree: p.Trees[source.Name]}
+		}
+	}
+	return priorCommit{}
+}
+
+// importPinnedCommit makes the store hold one captured commit. A store that
+// is the source repository holds it already: the commit was written there.
+func importPinnedCommit(ctx context.Context, store *gitx.LocalGitx, source Source, commit string) error {
+	storeDir, err := filepath.Abs(store.Dir)
+	if err == nil && filepath.Clean(storeDir) == filepath.Clean(source.Dir) {
+		return nil
+	}
+	return store.ImportCommitFrom(ctx, source.Dir, commit)
 }
 
 // CommitOIDs returns the probe's exact direct carrier parents.

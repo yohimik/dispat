@@ -214,7 +214,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 			return nil, a.reportPreflightFailure(err)
 		}
 	}
-	pinnedSources, rootRepository, err := a.capturePinnedRunSources(ctx, pl)
+	pinnedSources, rootRepository, err := a.capturePinnedRunSources(ctx, pl, beforePlanning)
 	if err != nil {
 		return nil, a.reportPreflightFailure(err)
 	}
