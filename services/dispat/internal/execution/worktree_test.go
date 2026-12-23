@@ -84,7 +84,7 @@ func TestACheckoutAfterAFailedRemovalPrunesAgain(t *testing.T) {
 			// A locked worktree is not removed by one --force.
 			worktreeTestGit(t, cache, "worktree", "lock", root)
 		}
-		isRemoved := checkout.Remove(t.Context())
+		isRemoved := checkout.Remove(t.Context()) == nil
 		assert.Equal(t, !step.isRemovalFailed, isRemoved, "checkout %d", index)
 		if step.isRemovalFailed {
 			// The task folder is then deleted around the record it left, and
@@ -124,7 +124,7 @@ func TestAPruneBetweenAFailedRemovalAndItsFolderDeletionDoesNotHideTheRecord(t *
 
 	failing, failingDir := materialize("failing")
 	worktreeTestGit(t, cache, "worktree", "lock", failing.root)
-	require.False(t, failing.Remove(t.Context()))
+	require.Error(t, failing.Remove(t.Context()))
 	other, otherDir := materialize("other")
 	worker.removeTaskCheckout(t.Context(), other, otherDir, zerolog.Nop())
 	// The failing task's folder goes now, as removeTaskCheckout deletes it.

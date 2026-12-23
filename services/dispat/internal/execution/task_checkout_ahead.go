@@ -92,7 +92,7 @@ func (w *Worker) newTaskCheckout(dir string, log zerolog.Logger) *Checkout {
 // removal expires the shared prune only once the folder is gone, so the next
 // prune sees the folder missing and forgets its records.
 func (w *Worker) removeTaskCheckout(ctx context.Context, checkout *Checkout, dir string, log zerolog.Logger) {
-	isRemoved := checkout == nil || checkout.Remove(ctx)
+	isRemoved := checkout == nil || checkout.Remove(ctx) == nil
 	w.clearTaskDir(dir, log)
 	if !isRemoved {
 		w.worktreePrune.expire()

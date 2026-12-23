@@ -135,9 +135,10 @@ func (c *Checkout) Dir(parts ...string) string {
 // about, and a folder that could not be removed is disk rather than
 // correctness.
 //
-// It answers whether every worktree was removed. A shared prune is expired
-// by the caller after a failure, once it deleted the folder (see expire).
-func (c *Checkout) Remove(ctx context.Context) bool {
+// It answers why a worktree was not removed, nil when every one was. A
+// shared prune is expired by the caller after a failure, once it deleted the
+// folder (see expire).
+func (c *Checkout) Remove(ctx context.Context) error {
 	plumbing := gitx.NewPlumbing(c.git)
 	for _, dir := range c.added {
 		plumbing.WorktreeRemove(ctx, dir)
@@ -152,10 +153,10 @@ func (c *Checkout) Remove(ctx context.Context) bool {
 	if err := plumbing.Err(); err != nil {
 		c.log.Warn().Err(err).Str("code", CodeTransportRetained).
 			Str("category", CategoryTransportCleanup).Msg("a task checkout was not removed")
-		return false
+		return err
 	}
 	c.log.Debug().Int("worktrees", len(c.added)).Msg("worktrees removed")
-	return true
+	return nil
 }
 
 // CountStrayWrites is how many tracked files the task changed in one
