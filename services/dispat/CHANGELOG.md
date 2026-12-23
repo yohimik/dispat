@@ -1,5 +1,96 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.17 (2026-12-23)
+
+### Fixes
+
+- keep a cut-short copy from sending path fetches to git ([808e0b3](https://github.com/yohimik/dispat/commit/808e0b38a5e7682634ae201e0bf03009dcab4c70)) (by yohimik, Claude Opus 5.5)
+  TestExecutionPathMailboxStartsNoTransport/run failed in the TinyGo lanes
+  of runs 51414731568 and 51429036416: in a `dispat run` over a path
+  mailbox, the worker fetched the ledger branch with `git fetch`.
+
+  The worker's debug line gave the reason: "the objects exceed the copy's
+  ceilings: the same objects exceeded the copy's ceilings before". The
+  ledger copy was not too large. An earlier fetch of the same ledger tip
+  was cut short because its caller stopped waiting. That kills the shared
+  object reader, and a read on a broken reader reports a transport limit.
+  The copy took this for a copy past its ceilings and remembered it, so the
+  next fetch of the same objects went to git. A write could meet the same
+  memo. The fetch that was cut short handed nothing over and logged nothing.
+
+  A copy whose caller has ended now returns the caller's end and is not
+  remembered. The test's failure message now names the transport commands
+  it counted.
+
+  The subtest ran with a coverage-built dispat, four busy loops on two
+  CPUs and four runs at a time. Before the change it failed 3 of 144 runs,
+  each time on the ledger fetch with this reason. A temporary probe showed
+  that the only remembered ceiling was written with the context cancelled.
+  After the change it passed 200 of 200 runs, and no operation went
+  through the transport.
+
+- redact the address of a rewrite in a hand-over reason ([c21ca3b](https://github.com/yohimik/dispat/commit/c21ca3bc0dcb5d955cbbebeb2f99e6fbcdec4198)) (by yohimik, Claude Opus 5.5)
+  A path mailbox that a url.<base>.insteadOf or pushInsteadOf of the
+  checkout rewrites is handed to the git transport, and the reason names
+  the setting. The setting's name holds its base, an address that can
+  carry a credential, and the reason was logged at warn the first time
+  and at debug after it with the credential in it.
+
+  The base is now redacted the way a remote is before the reason is
+  formatted. TestLocalRemoteRewriteReasonHidesACredential states a
+  pushInsteadOf whose base carries a token and reads the log.
+
+- order worktree removals among themselves ([3bfbff2](https://github.com/yohimik/dispat/commit/3bfbff296802211c95f7dcab6d14da2361663234)) (by yohimik, Claude Opus 5.5)
+  A worktree removal took the turn a fetch takes, so removals ran beside
+  each other. `git worktree remove` reads the record of every worktree,
+  and one beside another that is deleting its own record fails with
+  "Invalid path '.git/worktrees/<name>'" or a missing commondir: under
+  load, 1 run in 25 of the test that adds worktrees beside removals did.
+
+  A removal now runs beside fetches, which it never disturbed, but alone
+  among adds, prunes and other removals, in the process and, through a
+  second lock file, across processes. It waits for its turn a minute at
+  most, since its cleanup context is often never cancelled; one that did
+  not get it is not run and fails, as preview's and local isolation's
+  removals then do. The wait trace names removals.
+
+- order a worktree removal against a worktree add ([e73e89b](https://github.com/yohimik/dispat/commit/e73e89b63ad653c323565e69960b0d8b71e5dcb2)) (by yohimik, Claude Opus 5.5)
+  A node removes the checkout of the task it finished while it adds the
+  checkout of the next one, which the checkout made ahead of a claim and
+  the continuation requested while the result's pack is published now
+  make the common case. `git worktree remove` deletes the repository's
+  worktrees folder once it is empty, and an add that had just made that
+  folder then failed to make its own record in it: "could not create
+  directory of 'worktrees/checkout': No such file or directory". The task
+  failed with E227 and the run with it, two runs in three of the chain
+  cell.
+
+  A removal now takes the turn a fetch takes in the repository's worktree
+  admission: it waits for a running worktree add or prune, an add waits
+  for it, and it still runs beside fetches and other removals, which it
+  never disturbed. The file lock across processes is taken the same way.
+
+- log a continuation's answer once ([5d1ff48](https://github.com/yohimik/dispat/commit/5d1ff48bc1b839ef92f55c9f368c61e25e800a72)) (by yohimik, Claude Fable 5.2)
+  A node settles a granted continuation again at each poll until its feed
+  has applied the claim, and it logged "continuation answered" with the
+  outcome every time. A grant the feed was slow to show was therefore
+  logged twice or more, and the node's log named more answers than it had
+  continuations.
+
+  TestExecutionLeaseHandoverRefusedContinuationReturnsTheWeight counts
+  those lines against the hand-overs and failed on it in the tests
+  workflow's TinyGo integration lane (run 51419153750): four hand-overs,
+  four grants and one refusal.
+
+  The answer is now logged at the first settlement only. Nothing else of
+  the settlement changes.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## services/dispat/v1.11.0-rc.16 (2026-12-23)
 
 ### Fixes
