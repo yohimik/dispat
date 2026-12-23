@@ -471,8 +471,19 @@ func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, err
 	if err != nil || head.OID == workerReturnNoIdentity {
 		return workerReturnClaimNotAnswered, workerReturnClaimStateUnknown, err
 	}
+	var ahead *checkoutAhead
+	defer func() {
+		// A checkout materialized for a claim that did not start is removed.
+		if ahead != nil {
+			w.discardAhead(taskCtx, ahead, w.Log)
+		}
+	}()
 	if head.OID == claim {
 		if assignment.GraphRootOID != workerReturnNoIdentity {
+			// The checkout needs nothing the pending ref or the read after it
+			// changes, so it is materialized beside them.
+			ahead = w.materializeAhead(taskCtx, assignment, w.Log.With().Str("run", assignment.Run).
+				Str("task", assignment.Task).Int("attempt", assignment.Attempt).Logger())
 			pickup := &claimedTask{assignment: assignment, tip: tip, claimed: claim}
 			if len(held) != workerReturnNoEntries {
 				pickup.slotLease = held[workerReturnFirstHeldLeaseIndex]
@@ -497,7 +508,11 @@ func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, err
 		// The bounded claim lookup ends when this function returns. The
 		// command must inherit the serving run's context instead, or the
 		// successful claim cancels its own materialization immediately.
-		started, err := w.startClaimedTask(taskCtx, tip, assignment, claim, held...)
+		started, err := w.startClaimedTaskWith(claimedTaskStart{Context: taskCtx, Tip: tip,
+			Assignment: assignment, Claimed: claim, Held: held, Ahead: ahead})
+		if started {
+			ahead = nil
+		}
 		if err != nil {
 			return started, workerReturnClaimStateUnknown, err
 		}

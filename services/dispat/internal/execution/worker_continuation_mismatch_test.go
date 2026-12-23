@@ -142,3 +142,22 @@ func TestGrantedContinuationWithAnotherIdentityIsReportedUnstarted(t *testing.T)
 	assert.Equal(t, failed, reported[0].OutcomeBranch, "the attempt is reported failed")
 	assert.Equal(t, fixture.task.claimed, reported[0].ClaimOID)
 }
+
+// TestAContinuationThatFailsItsVerificationMakesNoCheckout: the inputs a
+// granted continuation binds are verified before its pending ref is
+// confirmed, and so before its checkout is materialized beside that
+// confirmation: a continuation that fails the check never adds a worktree.
+func TestAContinuationThatFailsItsVerificationMakesNoCheckout(t *testing.T) {
+	m := newContinuationMismatch(t)
+	m.fixture.assignment = runnableCheckoutAheadAssignment(t, m.fixture)
+	worktrees := checkoutAheadTestWorktrees(t, m.worker.Cache)
+	var logged strings.Builder
+	m.worker.Log = zerolog.New(zerolog.SyncWriter(&logged)).Level(zerolog.TraceLevel)
+	assert.Equal(t, compiledClaimSettled, m.start(t))
+	assert.NotContains(t, logged.String(), checkoutAheadStartedMessage)
+	assert.NotContains(t, logged.String(), "worktree added")
+	assert.Equal(t, worktrees, checkoutAheadTestWorktrees(t, m.worker.Cache))
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	assert.Len(t, *m.reported, 1, "the attempt is reported failed before its inputs")
+}

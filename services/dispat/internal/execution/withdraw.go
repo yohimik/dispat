@@ -63,6 +63,9 @@ type claimedTask struct {
 	// stop ends the task's context, which kills the process group the runner
 	// started exactly as an interrupt does.
 	stop context.CancelFunc
+	// ahead is the task's checkout when it was materialized while the claim
+	// was confirmed, and nil when runTask materializes it.
+	ahead *checkoutAhead
 
 	// mu guards everything below it: the poll goroutine reads the progress
 	// when a withdrawal arrives, and the task goroutine writes it as it goes.

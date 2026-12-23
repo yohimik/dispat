@@ -1102,6 +1102,24 @@ func (w *Worker) takeTask(ctx context.Context, tip ChainTip, assignment Assignme
 // slot the caller already took.
 func (w *Worker) startClaimedTask(ctx context.Context, tip ChainTip, assignment Assignment,
 	claimed string, held ...NodeSlotLease) (bool, error) {
+	return w.startClaimedTaskWith(claimedTaskStart{Context: ctx, Tip: tip, Assignment: assignment,
+		Claimed: claimed, Held: held})
+}
+
+// claimedTaskStart is a claim this node holds and is about to run, with its
+// checkout when it was materialized while the claim was confirmed. A start
+// that fails leaves that checkout to the caller.
+type claimedTaskStart struct {
+	Context    context.Context
+	Tip        ChainTip
+	Assignment Assignment
+	Claimed    string
+	Held       []NodeSlotLease
+	Ahead      *checkoutAhead
+}
+
+func (w *Worker) startClaimedTaskWith(start claimedTaskStart) (bool, error) {
+	ctx, tip, assignment, claimed, held := start.Context, start.Tip, start.Assignment, start.Claimed, start.Held
 	w.Log.Info().Str("branch", tip.Branch).Str("commit", claimed).
 		Str("run", assignment.Run).Str("task", assignment.Task).Int("attempt", assignment.Attempt).
 		Str("kind", assignment.Kind).Msg("task claimed")
@@ -1117,7 +1135,7 @@ func (w *Worker) startClaimedTask(ctx context.Context, tip ChainTip, assignment 
 	// the poll, and the cancellation has to be reachable from it.
 	bounded, stop := resolveTaskDeadline(ctx, assignment.DeadlineSeconds)
 	task := &claimedTask{assignment: assignment, tip: tip, claimed: claimed,
-		stop: stop, expectedTip: claimed, finalityCtx: ctx}
+		stop: stop, expectedTip: claimed, finalityCtx: ctx, ahead: start.Ahead}
 	if len(held) != workerRuntimeNoActiveWork {
 		task.slotLease = held[workerRuntimeFirstHeldLeaseIndex]
 	}

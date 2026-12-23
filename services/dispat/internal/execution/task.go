@@ -134,14 +134,19 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	}()
 	// The task branch fetch brought the exact source commits as direct
 	// Assignment parents. Their identities were verified before the claim.
-	checkout := NewCheckout(w.Cache, filepath.Join(dir, taskCheckoutDir), log)
-	checkout.prune = &w.worktreePrune
+	// A claim confirmed by its pending ref may have materialized them already.
+	checkout, isAhead, err := task.ahead.wait(dir)
+	if !isAhead {
+		w.discardAhead(ctx, task.ahead, log)
+		checkout = w.newTaskCheckout(dir, log)
+		err = checkout.Materialize(ctx, assignment.Repositories)
+	}
 	defer func() {
 		if !outcome.unsettledEffects {
 			checkout.Remove(context.WithoutCancel(ctx))
 		}
 	}()
-	if err := checkout.Materialize(ctx, assignment.Repositories); err != nil {
+	if err != nil {
 		log.Error().Err(err).Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
 			Msg("the task's checkouts could not be materialized")
 		return taskOutcome{status: StatusFailed}
