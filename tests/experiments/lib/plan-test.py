@@ -41,7 +41,7 @@ class PlanTest(unittest.TestCase):
             plan.read_plan("dispat", lines(json.dumps({"package": "core", "bump": "minor", "version": "1.1.0"})))
 
     def test_lerna(self):
-        output = ("lerna notice cli v10.0.1\nlerna info current version independent\n\nChanges:\n"
+        output = ("lerna notice cli v10.1.3\nlerna info current version independent\n\nChanges:\n"
                   " - api: 1.0.0 => 1.0.1\n - core: 1.0.0 => 1.1.0\n - leaf01: 1.0.0 => 1.0.1\n\n"
                   "lerna info auto-confirmed\n")
         self.assertEqual(plan.read_plan("lerna", lines(output)), {"api": "1.0.1", "core": "1.1.0", "leaf01": "1.0.1"})
@@ -56,12 +56,12 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(plan.read_plan("nx", lines(output)), {"core": "1.1.0", "chain1": "1.0.1"})
 
     def test_changesets(self):
-        output = ("🦋 changeset v3.0.1\n\nPackages to be bumped:\n- minor\n  - core -> 1.1.0\n"
+        output = ("🦋 changeset v3.2.0\n\nPackages to be bumped:\n- minor\n  - core -> 1.1.0\n"
                   "    - .changeset/streaming-reader.md\n- patch\n  - \x1b[36mapi\x1b[39m -> \x1b[32m1.0.1\x1b[39m\n")
         self.assertEqual(plan.read_plan("changesets", lines(output)), {"core": "1.1.0", "api": "1.0.1"})
 
     def test_an_empty_plan(self):
-        self.assertEqual(plan.read_plan("changesets", lines("🦋 changeset v3.0.1\n\nNo packages to be bumped\n")), {})
+        self.assertEqual(plan.read_plan("changesets", lines("🦋 changeset v3.2.0\n\nNo packages to be bumped\n")), {})
 
     def test_an_unknown_tool(self):
         with self.assertRaises(SystemExit):

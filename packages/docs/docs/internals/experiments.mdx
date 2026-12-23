@@ -106,7 +106,7 @@ After the fault is removed, no commit is made and no new release intent is suppl
 documented recovery. dispat runs the same command again. lerna runs `lerna publish from-package`, which publishes
 whatever the registry is missing; it first refuses the working tree its own failed publish left rewritten, so the
 protocol checks the manifests out by hand and runs it again. nx runs `nx release publish` for what its first run
-versioned, or `nx release` again when it versioned nothing, and the release commit nx leaves on the clone is pushed by
+versioned, or `nx release` again when it versioned nothing, and a release commit nx leaves on the clone is pushed by
 hand. changesets runs `changeset publish` again, and the operator pushes what it tagged.
 
 Five more scenarios reach the same catch-up through other ways a consumer comes to be owed its provider, and every
@@ -150,7 +150,7 @@ The colleague's push lands at a point in the tool's own sequence rather than on 
 for the duration of the release command records every git call the tool makes and fires the colleague's commit and push
 once, right before the first `git push` that is neither the release lock's nor a commit. The interleaving is therefore
 the same every time and the same for every tool, and where in the release it falls is part of the record: lerna commits
-and tags and then pushes both, nx pushes before it commits or tags, changesets makes no push of its own so the push is
+and tags and then pushes both, nx commits and tags and then pushes both in one atomic push, changesets makes no push of its own so the push is
 the operator's, and dispat publishes first and pushes last.
 
 The comparison this measures against the documented behaviour of each tool is in
@@ -204,8 +204,8 @@ which was the graph dispat ran then, not overhead. On the owner's runs of both r
 tagged or pushed in a scratch clone (lerna has no dry run), `nx release --dry-run`, and `changeset status --verbose`.
 Each runs as it is. nx's dry run also runs its pre-version command, and the Tasks table counts the builds that ran
 inside each plan command. **Release span** runs from the start of the release's first command to the end of its last:
-`dispat release`; `lerna version` and `lerna publish from-git`; `nx release` and the push of the commit it leaves on
-the clone; `changeset version`, the commit, `changeset publish` and the push. **Idle** is the portion of that span
+`dispat release`; `lerna version` and `lerna publish from-git`; `nx release` and the push of a commit it leaves on
+the clone, if any; `changeset version`, the commit, `changeset publish` and the push. **Idle** is the portion of that span
 with no recorded build or registry upload active. It does not measure CPU idleness or isolate scheduler overhead.
 
 The fixture and registry record task intervals directly, using the same operation boundaries for all four tools;

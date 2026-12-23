@@ -12,9 +12,9 @@
 # The catch-up is nx's documented recovery once the fault is gone: ask
 # `nx release --dry-run`, then publish what an earlier run versioned with
 # `nx release publish` when a version it tagged is missing from the registry,
-# or release again with `nx release --yes` when nothing is. nx 23.1.2 pushes
-# before it commits in this fixture, so a clone its release left ahead of the
-# origin is pushed by hand.
+# or release again with `nx release --yes` when nothing is. A clone its
+# release left ahead of the origin is pushed by hand: nx 23.1.2 left one, and
+# nx 24.1.1 commits, tags and pushes on its own.
 #
 # The other scenarios, through nx's nearest mechanism:
 #

@@ -30,7 +30,7 @@ run.sh <experiment> <tool> [scenario]
 | `propagation` | `core` publishes, then `cli` fails; the fault is removed without another source change.           | `build` (`cli`'s build script fails), `publish` (the registry refuses `cli`'s upload), `build-distributed`, `deselected`, `held`, `deferred` and `deferred-build`, described below; every scenario runs under every tool |
 | `timing`      | none: the tool's plan command and its documented release, both timed.                              | `six` (the six-package fixture), `wide` (the wide fixture, `--wide`), both with the pending minor to `core`  |
 
-Tools: `lerna` 10.0.1, `nx` 23.1.2, `changesets` 3.0.1, `dispat` at the version the image was built from.
+Tools: `lerna` 10.1.3, `nx` 24.1.1, `changesets` 3.2.0, `dispat` at the version the image was built from.
 
 The fixture is six packages: `cli`, `ui` and `api` depend on `core`; `theme` and `docs` depend on `ui`. All start at
 1.0.0, tagged `<name>@1.0.0`, published to a registry that starts inside the container, and pushed to a bare origin
@@ -86,7 +86,8 @@ does not remove the lock. lerna's response is `lerna changed` and then `lerna pu
 publishes whatever the registry is missing; when that refuses the working tree its own failed publish left rewritten,
 the protocol checks the manifests out by hand and runs it again. nx's is `nx release --dry-run`, then
 `nx release publish` for what the first run versioned or `nx release` again when it versioned nothing, and a push by
-hand when the release left its commit on the clone alone, because nx 23.1.2 pushes before it commits in this fixture.
+hand when the release left its commit on the clone alone. nx 23.1.2 left one; nx 24.1.1 commits, tags and pushes on its
+own.
 changesets' is `changeset status`, `changeset publish` again, and the push changesets never makes.
 
 The further scenarios take the same catch-up through the other ways a consumer comes to be owed its provider. Every
@@ -140,7 +141,7 @@ and the figures.
 |--------------|---------------------------------------------------------------------------------------|--------------------------------------------------------------------------------|-----------|
 | `dispat`     | `dispat status --log-format json`                                                     | `dispat release --log-format json`                                             | `build`   |
 | `lerna`      | `lerna version --conventional-commits --yes --no-git-tag-version --no-push` in a scratch clone taken just before it, since lerna has no dry run | `lerna version --conventional-commits --yes`, `lerna publish from-git --yes` | `build` |
-| `nx`         | `nx release --dry-run`, which also runs the pre-version command and so every build   | `nx release --yes`, and the push of the commit it leaves on the clone          | `none`    |
+| `nx`         | `nx release --dry-run`, which also runs the pre-version command and so every build   | `nx release --yes`, and the push of a commit it leaves on the clone, if any    | `none`    |
 | `changesets` | `changeset status --verbose`                                                          | `changeset version`, the commit, `changeset publish`, the push                 | `publish` |
 
 The planning time is the `plan` step's duration, and the makespan runs from the start of the first release step to
@@ -465,7 +466,9 @@ The interleaving is therefore a point in each tool's own sequence rather than a 
 same for every tool. Where in the release that point falls differs by tool, and that difference is part of the record:
 
 - **lerna** commits and tags, then pushes the branch and the tags together, and publishes afterwards.
-- **nx** pushes before it commits or tags, leaving the version bumps staged in the index when the push is refused.
+- **nx** commits and tags, then pushes the branch and the tags in one atomic push, and publishes afterwards with
+  `nx release publish`. nx 23.1.2 pushed before it committed or tagged, and left the version bumps staged in the index
+  when the push was refused.
 - **changesets** makes no push of its own: it versions, commits, publishes and tags, and the push is the operator's,
   so the injection fires on the command the protocol runs rather than on anything the tool does.
 - **dispat** publishes first and pushes the branch last. Each package's publication receipt reaches origin the moment

@@ -3,8 +3,8 @@
 When comparing release tools, look beyond the first successful run. Ask what happens when one package publishes and
 the next one fails: how do you find the unfinished work, and what do you run to finish it?
 
-This page describes the behavior observed in dispat's checked-in experiment campaign. It covers Lerna 10.0.1,
-Nx 23.1.2, Changesets 3.0.1, and the dispat binary under test. A separate history replay examines repositories released
+This page describes the behavior observed in dispat's checked-in experiment campaign. It covers Lerna 10.1.3,
+Nx 24.1.1, Changesets 3.2.0, and the dispat binary under test. A separate history replay examines repositories released
 with release-please and Lerna. These are specific versions and configurations, not claims about every setup or future
 release of those tools.
 
