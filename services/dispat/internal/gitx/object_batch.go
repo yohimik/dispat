@@ -18,7 +18,10 @@ package gitx
 // read refused for a transport limit is not repeated: the object is as large
 // on any reader.
 // One read holds the reader at a time, so two goroutines never interleave on
-// its pipe.
+// its pipe. A read whose caller ends kills the reader under it: the read
+// answers the caller's error at once, the reader is ended like after any
+// other failure, and the next read starts a fresh one. Only the read that
+// holds the reader is ever on it, so no other caller's answer is touched.
 
 import (
 	"bytes"
@@ -71,6 +74,10 @@ func (c *LocalGitx) UseObjectReader(ctx context.Context, read func(*ObjectReader
 		if err := batch.use(ctx, c, read); err == nil || errors.Is(err, ErrTransportLimit) {
 			return err
 		}
+		if err := ctx.Err(); err != nil {
+			// The caller ended: a reader of its own would answer the same.
+			return err
+		}
 	}
 	reader, err := OpenObjectReader(ctx, c)
 	if err != nil {
@@ -84,10 +91,14 @@ func (c *LocalGitx) UseObjectReader(ctx context.Context, read func(*ObjectReader
 func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*ObjectReader) error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if b.reader == nil {
-		// The reader outlives this caller's request by design: it is ended
-		// by the idle timer, by a failure or by CloseObjectReader, never by
-		// the context of whichever read happened to start it.
+		// The reader outlives the read that started it: it is ended by the
+		// idle timer, by a failure, by CloseObjectReader or by the end of
+		// the caller of a read in progress on it, never by the context of
+		// a read that already returned.
 		reader, err := OpenObjectReader(context.WithoutCancel(ctx), git)
 		if err != nil {
 			return err
@@ -95,7 +106,22 @@ func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*Object
 		b.reader = reader
 		b.starts++
 	}
-	if err := read(b.reader); err != nil || b.reader.isBroken {
+	// The read cannot see the caller's context, so the context's end kills
+	// the reader's process: a read blocked on its pipe then returns.
+	reader := b.reader
+	isRunning := context.AfterFunc(ctx, reader.kill)
+	err := read(reader)
+	if !isRunning() {
+		// The reader was killed under the read: whatever the read answered,
+		// the reader is gone, and the caller has ended.
+		reader.isBroken = true
+		b.closeLocked()
+		if err == nil {
+			return nil
+		}
+		return errors.Join(ctx.Err(), err, errObjectBatchBroken)
+	}
+	if err != nil || b.reader.isBroken {
 		// An answer about the object (absent, or not a commit) leaves the
 		// pipe at an object boundary; anything else ends the reader.
 		if b.reader.isBroken || !isObjectBatchAnswer(err) {
@@ -109,6 +135,16 @@ func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*Object
 		b.idle.Reset(b.idleTimeout)
 	}
 	return nil
+}
+
+// kill ends the reader's process at once. Its context's cancellation asks
+// politely, which a process that stopped answering (stopped, or blocked in
+// the kernel) never hears; the kill is what ends a read blocked on its pipe.
+func (r *ObjectReader) kill() {
+	r.stop()
+	if r.cmd.Process != nil {
+		_ = r.cmd.Process.Kill()
+	}
 }
 
 var errObjectBatchBroken = errors.New("gitx: the shared object reader was ended")
