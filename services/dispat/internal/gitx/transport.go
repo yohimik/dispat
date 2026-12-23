@@ -674,13 +674,23 @@ func (c *LocalGitx) FetchRefs(ctx context.Context, remote string, branches []str
 		return fmt.Errorf("gitx: %d refs in one fetch, at most %d: %w",
 			len(branches), MaxTransportBatch, ErrTransportLimit)
 	}
-	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--", remote}
+	refs := make([]string, 0, len(branches))
 	for _, branch := range branches {
 		ref, err := transportBranchRef(branch)
 		if err != nil {
 			return err
 		}
-		args = append(args, "+"+ref+":"+TransportRefPrefix+branch)
+		refs = append(refs, ref)
+	}
+	return c.resolveRemote(ctx, remote).fetchRefs(ctx, branches, refs)
+}
+
+// fetchRefsOverTransport is FetchRefs through one `git fetch`; refs[i] is the
+// full ref of branches[i].
+func (c *LocalGitx) fetchRefsOverTransport(ctx context.Context, remote string, branches, refs []string) error {
+	args := []string{"fetch", "--no-tags", "--no-write-fetch-head", "--", remote}
+	for i, branch := range branches {
+		args = append(args, "+"+refs[i]+":"+TransportRefPrefix+branch)
 	}
 	if _, err := c.run(ctx, args...); err != nil {
 		return transportError(err, remote, "fetching %d refs", len(branches))

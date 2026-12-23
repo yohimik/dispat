@@ -211,6 +211,16 @@ for; a leading `-`, which git reads as an option; the `transport::address` form,
 run; and user information, except a bare ssh account such as `git@host`, because the configuration file is
 committed. A refused endpoint is redacted in the message.
 
+An absolute path to a bare repository on the same machine is read and written in place, as `git` treats a path remote:
+a listing is `git for-each-ref` in that repository, a write copies the objects the repository lacks into it, checks
+each against its name, and moves the refs in one `git update-ref` transaction, and a fetch copies the other way. The
+leases, the atomic batches and the outcomes are the ones a push reports. A write goes through `git push` instead when
+the repository has a receive hook, a `receive.*` or `transfer.*` setting that refuses or changes a push, linked
+worktrees or a shallow history, when the objects to copy exceed 1024 objects or 8 MiB or hold a submodule entry, a
+symbolic link or a tag, and on Windows; a debug line says why, and a warning when a hook or a setting is the reason. A
+`file://` URL of the same repository always uses the Git transport. The two spellings are different endpoints: every
+link and node of one run states the same one.
+
 A worker that states no `endpoint` resolves the coordination repository from the checkout it is started in: the push URL of its release
 remote, `commit.remote` or `origin`, which is what an orchestrator's link with no `endpoint` reaches. The resolution is
 strict. `dispat choreographer` is refused with `E225` when the folder `--root` names is not a Git repository, when the remote

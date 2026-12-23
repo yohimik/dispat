@@ -146,6 +146,9 @@ type localRepositoryRemote struct {
 	settings   repositorySettings
 	// session moves the repository's refs.
 	session refTransactionSession
+	// checkout describes the checkout a fetch writes into, once read.
+	checkoutMu sync.Mutex
+	checkout   *localFetchCheckout
 	// version is the git version the write gate checks, once read.
 	versionMu sync.Mutex
 	version   string
@@ -406,6 +409,9 @@ func isWildcardMatch(pattern, text string) bool {
 // last value, until its configuration file changes or the description
 // expires. The localRepositoryRemote it belongs to owns it.
 type repositorySettings struct {
+	// configPath is the repository's own configuration file, whose changes
+	// end the description; empty is the config file of a bare repository.
+	configPath  string
 	mu          sync.Mutex
 	describedAt time.Time
 	stamp       localFileStamp
@@ -432,7 +438,11 @@ func stampLocalFile(path string) localFileStamp {
 // as git prints them. A setting stated without a value is true to git, and
 // is answered as the empty string.
 func (s *repositorySettings) resolve(ctx context.Context, repository *LocalGitx) (map[string]string, error) {
-	stamp := stampLocalFile(filepath.Join(repository.Dir, localRemoteConfigurationFileName))
+	configPath := s.configPath
+	if configPath == "" {
+		configPath = filepath.Join(repository.Dir, localRemoteConfigurationFileName)
+	}
+	stamp := stampLocalFile(configPath)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.values != nil && stamp == s.stamp && time.Since(s.describedAt) < localRemoteSettingsLifetime {

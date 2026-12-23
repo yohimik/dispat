@@ -32,6 +32,9 @@ type remoteRefsx interface {
 	// deleteLeased closes the leased refs, refs[i] being the full ref of
 	// leases[i], and answers an outcome for each.
 	deleteLeased(ctx context.Context, leases []BranchLease, refs []string) ([]BranchOutcome, error)
+	// fetchRefs sets this checkout's transport ref of each branch, refs[i]
+	// being the full ref of branches[i], to the remote's object.
+	fetchRefs(ctx context.Context, branches, refs []string) error
 }
 
 // gitTransportRemote reaches a remote through the Git transport.
@@ -58,6 +61,10 @@ func (t gitTransportRemote) pushLeased(ctx context.Context, update leasedRefUpda
 
 func (t gitTransportRemote) deleteLeased(ctx context.Context, leases []BranchLease, refs []string) ([]BranchOutcome, error) {
 	return t.git.deleteLeasedOverTransport(ctx, t.remote, leases, refs), nil
+}
+
+func (t gitTransportRemote) fetchRefs(ctx context.Context, branches, refs []string) error {
+	return t.git.fetchRefsOverTransport(ctx, t.remote, branches, refs)
 }
 
 // localRemoteRegistry keeps, per remote, what this handle judged it to be.
