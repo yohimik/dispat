@@ -53,6 +53,10 @@ const (
 	workerChangeIntervalLogField     = "checkInterval"
 	workerPollIntervalLogField       = "interval"
 	workerChangeReasonLogField       = "reason"
+	// workerChangeStampedForgetAfter is how long a mailbox has to stay
+	// stamped before the states reported earlier are forgotten, so a reason
+	// that comes back after it is said at its level again.
+	workerChangeStampedForgetAfter = 10 * time.Minute
 )
 
 // isAwaitingDiscovery reports whether this node waits to learn of a probe or
@@ -95,8 +99,11 @@ type workerChangeWatch struct {
 	// reportedStates are the states, a reason or the empty one of a stamped
 	// mailbox, already logged at their level; a state entered again is
 	// logged at trace. The states are few and fixed, so the set needs no
-	// bound.
+	// bound. They are forgotten once the mailbox stayed stamped from
+	// stampedSince for workerChangeStampedForgetAfter.
 	reportedStates map[string]bool
+	stampedSince   time.Time
+	now            func() time.Time
 	// isWokenByChange is whether the poll under way was started by a change
 	// check, which settle then judges.
 	isWokenByChange bool
@@ -115,11 +122,11 @@ type workerChangeWatch struct {
 func newWorkerChangeWatch(mailbox mailboxx, log zerolog.Logger) *workerChangeWatch {
 	source, isStampable := mailbox.(mailboxChangeStampx)
 	if !isStampable {
-		return &workerChangeWatch{log: log}
+		return &workerChangeWatch{log: log, now: time.Now}
 	}
 	timer := time.NewTimer(workerMaximumChangeCheckInterval)
 	timer.Stop()
-	return &workerChangeWatch{source: source, timer: timer, log: log}
+	return &workerChangeWatch{source: source, timer: timer, log: log, now: time.Now}
 }
 
 // capture takes the baseline a poll is about to read. It is taken before the
@@ -131,9 +138,26 @@ func (w *workerChangeWatch) capture(ctx context.Context) {
 	}
 	stamp, reason, isStamped := w.source.ResolveChangeStamp(ctx)
 	if !w.isCaptured || isStamped != w.isStamped || reason != w.reason {
+		w.forgetLongStamped(isStamped)
 		w.reportState(reason, isStamped)
 	}
 	w.baseline, w.reason, w.isStamped, w.isCaptured = stamp, reason, isStamped, true
+}
+
+// forgetLongStamped notes when the mailbox becomes stamped, and forgets the
+// states reported once it leaves a stamp it kept for
+// workerChangeStampedForgetAfter: a reason that comes back after so long is
+// news again, not the same flapping state.
+func (w *workerChangeWatch) forgetLongStamped(isStamped bool) {
+	now := w.now()
+	if isStamped {
+		w.stampedSince = now
+		return
+	}
+	if !w.stampedSince.IsZero() && now.Sub(w.stampedSince) >= workerChangeStampedForgetAfter {
+		w.reportedStates = nil
+	}
+	w.stampedSince = time.Time{}
 }
 
 // reportState logs a new state of the watch. A stamped mailbox and a remote

@@ -8,6 +8,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
@@ -73,6 +74,37 @@ func TestChangeWatchSaysWhyAMailboxIsNotStamped(t *testing.T) {
 					assert.Contains(t, lines[index], want)
 				}
 			}
+		})
+	}
+}
+
+// TestChangeWatchWarnsAgainAfterALongStamp: a reason that comes back after
+// the mailbox stayed stamped for workerChangeStampedForgetAfter is a warning
+// again; one that comes back sooner is a trace line.
+func TestChangeWatchWarnsAgainAfterALongStamp(t *testing.T) {
+	stamped := gitx.RefChangeStampReason{}
+	cases := []struct {
+		name    string
+		stamped time.Duration
+		want    map[string]int
+	}{
+		{name: "soon", stamped: workerChangeStampedForgetAfter - time.Second, want: map[string]int{"warn": 1, "trace": 1}},
+		{name: "after a long stamp", stamped: workerChangeStampedForgetAfter, want: map[string]int{"warn": 2}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var log bytes.Buffer
+			mailbox := &scriptedStampMailbox{fakeMailbox: &fakeMailbox{},
+				reasons: []gitx.RefChangeStampReason{changeWatchEntriesReason, stamped, changeWatchEntriesReason}}
+			watch := newWorkerChangeWatch(mailbox, zerolog.New(&log).Level(zerolog.TraceLevel))
+			defer watch.stop()
+			now := time.Unix(0, 0)
+			watch.now = func() time.Time { return now }
+			watch.capture(t.Context())
+			watch.capture(t.Context())
+			now = now.Add(c.stamped)
+			watch.capture(t.Context())
+			assert.Equal(t, c.want, countLevels(log.String(), workerChangeCheckDisabledMessage), log.String())
 		})
 	}
 }
