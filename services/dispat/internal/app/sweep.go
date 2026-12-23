@@ -73,6 +73,11 @@ type sweepOptions struct {
 	// by that budget as well would leave a claimed result outside the
 	// observed packages without the terminal that frees its node.
 	SignedObservers bool
+	// IsLongestChainFirst starts the package with the longest chain of
+	// covered consumers first when more are ready than there are slots.
+	// Only `dispat run` asks for it: the step commands print what they wrote
+	// as each package finishes, and that listing keeps the order it had.
+	IsLongestChainFirst bool
 }
 
 // sweepReport is what one sweep did, in counts. Resolved is independent of the
@@ -161,7 +166,6 @@ func (a *App) runSweep(ctx context.Context, pl *plan.Plan, covered []string,
 			}
 		}
 	}
-
 	budget := opts.Budget
 	if budget == 0 {
 		// A work that must not run two packages at once says so itself, so no
@@ -187,6 +191,15 @@ func (a *App) runSweep(ctx context.Context, pl *plan.Plan, covered []string,
 		// alone spends the budget on accepted claims.
 		budget = max(sched.Len(), sweepSignedObserverMinimumBudget)
 		weight = func(string) int { return sweepSignedObserverWeight }
+	}
+	if opts.IsLongestChainFirst && budget > sweepSerialBudget && !opts.SignedObservers {
+		// The package with the longest chain of covered consumers behind it
+		// starts first: started last, that chain would run alone after every
+		// shorter one has finished, while slots stand idle. With one slot no
+		// order is shorter than another, so a serial sweep keeps its order,
+		// and signed observers all start at once.
+		sched.StartLongestPathFirst()
+		a.log.Debug().Str("stage", work.stage()).Int(sweepBudgetLogKey, budget).Msg(sweepLongestChainFirstLogText)
 	}
 	// One class, one budget: a sweep reuses the executor's pump, build weights
 	// included, so a heavyweight package occupies the slots it is worth here

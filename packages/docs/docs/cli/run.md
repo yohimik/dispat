@@ -61,6 +61,14 @@ narrow to the same folders.
 of them in dependency order; `--since all` widens the sweep to every package, changed or not. `dispat exec` ignores
 the dependency graph. It looks up one script by name and runs it.
 
+With a build budget above one, when more packages are ready than there are free slots, the package with the longest
+chain of covered consumers behind it starts first, counted in packages. Packages whose chains are of equal length start
+in the order they became ready, and a package that needs several slots is never overtaken by one that became ready
+after it. A long chain does not wait to run alone at the end while other slots stand idle. With a budget of one,
+packages start in the order they became ready. A run whose tasks go to worker nodes is ordered by the nodes instead.
+The step commands `dispat changelog`, `autoversion`, `autowriter` and `autoreplacer` always start packages in the
+order they became ready, so what they list as each package finishes keeps its order.
+
 [`dispat for`](./for.md) sits between the two. Like `dispat run` it can visit every changed package, but it runs the
 shell text you typed rather than a script each package declares, one item at a time, in the folder you invoked it
 from, with the item described by `DISPAT_*` variables. Use `dispat run` when each package says what the work is; use

@@ -542,7 +542,7 @@ func (w *scriptWork) placeTask(ctx context.Context, rel *plan.Release, seq relea
 // would otherwise never be settled.
 func newSweepPolicy(onError string, coordinator *execution.Coordinator, broker *execution.FirstNodeBroker) sweepOptions {
 	isSignedGraph := coordinator != nil && broker != nil && coordinator.GraphRootOID != choreographyAbsentIdentityText
-	return sweepOptions{OnError: onError, SignedObservers: isSignedGraph}
+	return sweepOptions{OnError: onError, SignedObservers: isSignedGraph, IsLongestChainFirst: !isSignedGraph}
 }
 
 // checkMarketplaceJournal stops a run or release whose marketplace jobs the signer's Sonic journal would refuse,

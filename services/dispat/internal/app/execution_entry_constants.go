@@ -36,6 +36,9 @@ const (
 	sweepPickerUnsettledLogText                 = "first-node compiled sweep picker stopped before settlement"
 	sweepPlanningBytesChangedErrorText          = "execution: source or configuration bytes changed while the run plan was computed"
 	sweepSignedObserverMinimumBudget            = 1
+	sweepSerialBudget                           = 1
+	sweepLongestChainFirstLogText               = "packages ready together start longest chain first"
+	sweepBudgetLogKey                           = "budget"
 	sweepSignedObserverWeight                   = 1
 	sweepTaskFailedState                        = true
 	sweepTaskSettlementErrorFormat              = "execution: signed sweep task %s cannot settle: %w"

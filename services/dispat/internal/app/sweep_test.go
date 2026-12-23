@@ -85,6 +85,62 @@ func TestSweepRunsProvidersFirst(t *testing.T) {
 	assert.Equal(t, sweepReport{Ran: 4, Resolved: 4}, rep)
 }
 
+// TestSweepStartsTheLongestChainFirst: with two slots, d and e come first in
+// the covered order and are ready from the start, as is a, the head of the
+// chain a -> b -> c. In a run the chain starts in one of the two slots:
+// started last, it would run alone after d and e had finished. A step
+// command, which lists what it wrote as packages finish, keeps the covered
+// order.
+func TestSweepStartsTheLongestChainFirst(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		opts  sweepOptions
+		first []string
+	}{
+		{"a run", newSweepPolicy(OnErrorSkip, nil, nil), []string{"a", "d"}},
+		{"a step command", sweepOptions{}, []string{"d", "e"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, report := startTwoOfAChainAndTwoSingles(t, tc.opts)
+			assert.ElementsMatch(t, tc.first, first)
+			assert.Equal(t, sweepReport{Ran: 5, Resolved: 5}, report)
+		})
+	}
+}
+
+// startTwoOfAChainAndTwoSingles sweeps d, e and the chain a -> b -> c on two
+// slots and answers the two packages that started first.
+func startTwoOfAChainAndTwoSingles(t *testing.T, opts sweepOptions) ([]string, sweepReport) {
+	t.Helper()
+	root := t.TempDir()
+	pl := runPlan(root, []string{"a", "b", "c", "d", "e"}, map[string][]string{"b": {"a"}, "c": {"b"}})
+	cfg := &config.File{Spaces: map[string]config.SpaceConfig{"libs": {Path: config.PathList{"libs"}}},
+		BuildConcurrency: 2}
+	a := New(root, cfg, zerolog.Nop())
+	w := &fakeWork{block: make(chan struct{})}
+	type sweepResult struct {
+		report sweepReport
+		err    error
+	}
+	finished := make(chan sweepResult, 1)
+	go func() {
+		rep, err := a.runSweep(context.Background(), pl, []string{"d", "e", "a", "b", "c"}, w, opts)
+		finished <- sweepResult{rep, err}
+	}()
+	require.Eventually(t, func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return len(w.started) == 2
+	}, 5*time.Second, time.Millisecond)
+	w.mu.Lock()
+	first := append([]string(nil), w.started...)
+	w.mu.Unlock()
+	close(w.block)
+	result := <-finished
+	require.NoError(t, result.err)
+	return first, result.report
+}
+
 func TestSweepCoversOnlyWhatItWasGiven(t *testing.T) {
 	// An edge to a package outside the sweep orders nothing: c is handed out
 	// straight away even though b, its provider, was left out.

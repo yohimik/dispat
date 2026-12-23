@@ -7,6 +7,7 @@ package graph
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"testing"
@@ -168,4 +169,200 @@ func TestDrainWeightedRespectsEdges(t *testing.T) {
 		})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"provider", "consumer"}, order)
+}
+
+// drainSerially drains s with one slot and returns the order nodes started in.
+func drainSerially(t *testing.T, s *Scheduler[string]) []string {
+	t.Helper()
+	var order []string
+	var mu sync.Mutex
+	err := Drain(context.Background(), s,
+		func(string) int { return 0 },
+		func(int) int { return 1 },
+		func(string) int { return 1 },
+		func(n string) {
+			mu.Lock()
+			order = append(order, n)
+			mu.Unlock()
+		})
+	require.NoError(t, err)
+	return order
+}
+
+// chainsGraph is an independent x ahead of a chain of four and a chain of
+// two, in that insertion order.
+func chainsGraph() *Scheduler[string] {
+	s := NewScheduler[string]()
+	s.Add("x")
+	s.AddEdge("a1", "a2")
+	s.AddEdge("a2", "a3")
+	s.AddEdge("a3", "a4")
+	s.AddEdge("b1", "b2")
+	return s
+}
+
+func TestDrainWithoutLongestPathFirstKeepsTheReadyOrder(t *testing.T) {
+	assert.Equal(t, []string{"x", "a1", "b1", "a2", "b2", "a3", "a4"}, drainSerially(t, chainsGraph()))
+}
+
+// TestDrainStartsTheLongestPathFirst: the head of the longest chain starts
+// before the shorter chain and the independent node that were ready with it;
+// a2, ready later, still goes ahead of b1, which only waited for the slot
+// every node waits for; and nodes of one length keep the order they became
+// ready in: b1 was ready before a3.
+func TestDrainStartsTheLongestPathFirst(t *testing.T) {
+	s := chainsGraph()
+	s.StartLongestPathFirst()
+	assert.Equal(t, []string{"a1", "a2", "b1", "a3", "x", "b2", "a4"}, drainSerially(t, s))
+}
+
+func TestCloneKeepsLongestPathFirst(t *testing.T) {
+	s := chainsGraph()
+	s.StartLongestPathFirst()
+	assert.Equal(t, []string{"a1", "a2", "b1", "a3", "x", "b2", "a4"}, drainSerially(t, s.Clone()))
+}
+
+// TestPathLengthsCountRunnableNodesOnly: a pass-through node adds nothing to
+// the path through it, and a cycle ends the path where it would close.
+func TestPathLengthsCountRunnableNodesOnly(t *testing.T) {
+	s := NewScheduler[string]()
+	s.AddPassThrough("gate")
+	s.AddEdge("a", "gate")
+	s.AddEdge("gate", "b")
+	s.AddEdge("b", "c")
+	assert.Equal(t, map[string]int{"a": 3, "gate": 2, "b": 2, "c": 1}, s.pathLengths())
+
+	cyclic := NewScheduler[string]()
+	cyclic.AddEdge("p", "q")
+	cyclic.AddEdge("q", "p")
+	assert.Equal(t, map[string]int{"p": 2, "q": 1}, cyclic.pathLengths())
+}
+
+// TestDrainLongestPathFirstNeverOvertakesAWaitingHead: heavy (weight 2) waits
+// at the head while p1 holds one of two slots. l2 becomes ready after it with
+// a longer path and would fit the free slot; it still waits behind heavy.
+func TestDrainLongestPathFirstNeverOvertakesAWaitingHead(t *testing.T) {
+	s := NewScheduler[string]()
+	s.Add("p1")
+	s.Add("q")
+	s.AddEdge("q", "heavy")
+	s.AddEdge("q", "l1")
+	s.AddEdge("l1", "l2")
+	s.AddEdge("l2", "l3")
+	s.StartLongestPathFirst()
+	weights := map[string]int{"heavy": 2}
+	dwell := map[string]time.Duration{"p1": 150 * time.Millisecond, "q": 10 * time.Millisecond, "l1": 10 * time.Millisecond}
+	var order []string
+	var mu sync.Mutex
+	err := Drain(context.Background(), s,
+		func(string) int { return 0 },
+		func(int) int { return 2 },
+		func(n string) int { return max(1, weights[n]) },
+		func(n string) {
+			mu.Lock()
+			order = append(order, n)
+			mu.Unlock()
+			time.Sleep(dwell[n])
+		})
+	require.NoError(t, err)
+	assert.Less(t, slices.Index(order, "l1"), slices.Index(order, "heavy"), "l1 was ready with heavy and is longer")
+	assert.Less(t, slices.Index(order, "heavy"), slices.Index(order, "l2"), "heavy waits at the head; l2 does not overtake it")
+}
+
+// TestDrainLongestPathFirstNeverOvertakesAWaitingHeavyNode: heavy needs both
+// slots and is ready from the start, beside the heads of two chains of 40 and
+// a chain of 2. It waits for the two chains' heads to free their slots, and no
+// node that becomes ready after it, however long its chain, starts before it.
+func TestDrainLongestPathFirstNeverOvertakesAWaitingHeavyNode(t *testing.T) {
+	const chainLength = 40
+	s := NewScheduler[string]()
+	for _, chain := range []string{"a", "b"} {
+		for i := 1; i < chainLength; i++ {
+			s.AddEdge(fmt.Sprintf("%s%02d", chain, i), fmt.Sprintf("%s%02d", chain, i+1))
+		}
+	}
+	s.AddEdge("x1", "x2")
+	s.Add("heavy")
+	s.StartLongestPathFirst()
+	var order []string
+	var mu sync.Mutex
+	err := Drain(context.Background(), s,
+		func(string) int { return 0 },
+		func(int) int { return 2 },
+		func(n string) int {
+			if n == "heavy" {
+				return 2
+			}
+			return 1
+		},
+		func(n string) {
+			mu.Lock()
+			order = append(order, n)
+			mu.Unlock()
+			time.Sleep(time.Millisecond)
+		})
+	require.NoError(t, err)
+	heavy := slices.Index(order, "heavy")
+	for _, later := range []string{"a02", "b02", "x2"} {
+		assert.Less(t, heavy, slices.Index(order, later), "%s became ready after heavy", later)
+	}
+}
+
+// wideFrontier is n roots ready at once, root i ahead of a chain of n - i
+// nodes, so the roots become ready in ascending path length.
+func wideFrontier(n int) *Scheduler[string] {
+	s := NewScheduler[string]()
+	for i := range n {
+		s.Add(fmt.Sprintf("r%06d", i))
+	}
+	for i := 1; i < n; i++ {
+		s.AddEdge(fmt.Sprintf("c%06d", i), fmt.Sprintf("c%06d", i+1))
+	}
+	for i := range n - 1 {
+		s.AddEdge(fmt.Sprintf("r%06d", i), fmt.Sprintf("c%06d", n-i))
+	}
+	return s
+}
+
+// drainEmpty drains s over four slots with nodes that do nothing.
+func drainEmpty(b testing.TB, s *Scheduler[string]) {
+	b.Helper()
+	require.NoError(b, Drain(context.Background(), s, func(string) int { return 0 },
+		func(int) int { return 4 }, func(string) int { return 1 }, func(string) {}))
+}
+
+// TestDrainLongestPathFirstOnAWideFrontierStaysNearFIFO: 32 000 roots ready at
+// once in ascending path length cost the order a sort, not a walk of the
+// queue for every root, which took seconds where the plain queue takes tens
+// of milliseconds.
+func TestDrainLongestPathFirstOnAWideFrontierStaysNearFIFO(t *testing.T) {
+	const roots = 32000
+	const slowdownBound = 10
+	const slack = 500 * time.Millisecond
+	plain := wideFrontier(roots)
+	started := time.Now()
+	drainEmpty(t, plain)
+	fifo := time.Since(started)
+	ordered := wideFrontier(roots)
+	ordered.StartLongestPathFirst()
+	started = time.Now()
+	drainEmpty(t, ordered)
+	assert.Less(t, time.Since(started), slowdownBound*fifo+slack, "plain queue %v", fifo)
+}
+
+func BenchmarkDrainLongestPathFirstWideFrontier(b *testing.B) {
+	const roots = 32000
+	for _, isOrdered := range []bool{false, true} {
+		b.Run(fmt.Sprintf("ordered=%v", isOrdered), func(b *testing.B) {
+			for b.Loop() {
+				b.StopTimer()
+				s := wideFrontier(roots)
+				if isOrdered {
+					s.StartLongestPathFirst()
+				}
+				b.StartTimer()
+				drainEmpty(b, s)
+			}
+		})
+	}
 }

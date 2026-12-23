@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"sort"
 )
 
 // Scheduler is the incremental core of Kahn's algorithm: a dependency graph
@@ -36,6 +37,9 @@ type Scheduler[N comparable] struct {
 	// place of the edge that readied it.
 	edgeSequences map[N][]int
 	edgeCount     int
+	// isLongestPathFirst makes Drain order each class's ready nodes by their
+	// path lengths; see StartLongestPathFirst.
+	isLongestPathFirst bool
 }
 
 // Edge is one stated dependency, including edges through a pass-through
@@ -45,7 +49,24 @@ type Edge[N comparable] struct {
 	After  N
 }
 
-const schedulerInitialEdgeSliceLength = 0
+const (
+	schedulerInitialEdgeSliceLength = 0
+	// A node counts itself on its path; a pass-through node runs nothing and
+	// counts for nothing.
+	schedulerOwnPathLength         = 1
+	schedulerPassThroughPathLength = 0
+	// schedulerNoPathLength is the length of a path that leaves the graph or
+	// closes a cycle, which Drain reports on its own.
+	schedulerNoPathLength = 0
+	// schedulerQueueFront is the position of the node a class launches next.
+	schedulerQueueFront = 0
+	// schedulerNoBarrier is the barrier of a queue that holds no waiting node
+	// needing more than one slot.
+	schedulerNoBarrier = 0
+	// schedulerSingleSlotWeight is the cost of a node that needs one slot,
+	// the least any node costs.
+	schedulerSingleSlotWeight = 1
+)
 
 // Edges returns the compiled edges in a stable node/dependent order. A caller
 // may digest or index them once; repeated calls are not part of scheduling.
@@ -70,6 +91,7 @@ func (s *Scheduler[N]) Clone() *Scheduler[N] {
 		nodes: slices.Clone(s.nodes), indeg: make(map[N]int, len(s.indeg)),
 		dependents: make(map[N][]N, len(s.dependents)), handed: make(map[N]bool, len(s.handed)),
 		passThroughs: slices.Clone(s.passThroughs), edgeCount: s.edgeCount,
+		isLongestPathFirst: s.isLongestPathFirst,
 	}
 	if s.isPassThrough != nil {
 		copy.isPassThrough = make(map[N]bool, len(s.isPassThrough))
@@ -147,6 +169,54 @@ func (s *Scheduler[N]) AddEdge(before, after N) {
 		s.edgeSequences[before] = append(s.edgeSequences[before], s.edgeCount)
 	}
 	s.edgeCount++
+}
+
+// StartLongestPathFirst makes Drain start, among the ready nodes of one class,
+// those with the most nodes on the longest path from them to the end of the
+// graph first, the node itself counted. Every chain's head is ready at once,
+// and a run lasts at least as long as its longest chain: started last, that
+// chain costs its whole length after everything else has finished. Nodes of
+// equal length keep the order they became ready in, so a graph whose ready
+// nodes all have one length drains exactly as without it. A node never goes
+// ahead of a waiting node that needs more than one slot and became ready
+// before it, so a heavy node is never overtaken by lighter ones that became
+// ready after it. It changes the order only: edges, classes and budgets stay
+// as they are.
+func (s *Scheduler[N]) StartLongestPathFirst() { s.isLongestPathFirst = true }
+
+// pathLengths is the number of nodes on the longest path from each node to
+// the end of the graph, the node itself included and pass-through nodes not
+// counted. A path that closes a cycle ends where it would close it.
+func (s *Scheduler[N]) pathLengths() map[N]int {
+	lengths := make(map[N]int, len(s.indeg))
+	isVisiting := make(map[N]bool)
+	var walk func(N) int
+	walk = func(n N) int {
+		if length, isKnown := lengths[n]; isKnown {
+			return length
+		}
+		if isVisiting[n] {
+			return schedulerNoPathLength
+		}
+		isVisiting[n] = true
+		longest := schedulerNoPathLength
+		for _, dep := range s.dependents[n] {
+			longest = max(longest, walk(dep))
+		}
+		own := schedulerOwnPathLength
+		if s.isPassThrough[n] {
+			own = schedulerPassThroughPathLength
+		}
+		lengths[n] = longest + own
+		return lengths[n]
+	}
+	for _, n := range s.passThroughs {
+		walk(n)
+	}
+	for _, n := range s.nodes {
+		walk(n)
+	}
+	return lengths
 }
 
 // Len is the total number of nodes, pass-through nodes not counted.
@@ -376,6 +446,11 @@ func (s *Scheduler[N]) Blocked() []N {
 // validate their graphs first (the planner rejects cycles as E200), so
 // hitting it is a programming error, but a diagnosed one.
 //
+// Within a class, ready nodes launch in the order they became ready, or, on a
+// scheduler told to StartLongestPathFirst, longest path first and in that
+// order among equals. Neither places a node ahead of a waiting node that needs
+// more than one slot and became ready before it.
+//
 // This is the one scheduling pump in the program: the executor drains
 // (package, stage) tasks over two budgets, the run command drains package
 // names over one. run is responsible for its own synchronisation; Drain
@@ -383,19 +458,45 @@ func (s *Scheduler[N]) Blocked() []N {
 // between a node's completion and its dependents' starts that the completion
 // channel provides.
 func Drain[N comparable, C comparable](ctx context.Context, s *Scheduler[N], class func(N) C, budget func(C) int, weight func(N) int, run func(N)) error {
-	ready := make(map[C][]N)
+	cost := func(n N, limit int) int { return min(max(1, weight(n)), limit) }
+	ready := make(map[C]*readyQueue[N])
 	var classes []C // first-seen order, so launch scanning is deterministic
-	push := func(n N) {
-		c := class(n)
+	var lengths map[N]int
+	if s.isLongestPathFirst {
+		lengths = s.pathLengths()
+	}
+	// push queues the nodes that became ready together, each in its class.
+	queueOf := func(c C) *readyQueue[N] {
 		if _, ok := ready[c]; !ok {
 			classes = append(classes, c)
+			ready[c] = &readyQueue[N]{}
 		}
-		ready[c] = append(ready[c], n)
+		return ready[c]
 	}
-	for _, n := range s.Ready() {
-		push(n)
+	push := func(nodes []N) {
+		if lengths == nil {
+			for _, n := range nodes {
+				queue := queueOf(class(n))
+				queue.nodes = append(queue.nodes, queuedNode[N]{node: n})
+			}
+			return
+		}
+		batches := make(map[C][]queuedNode[N])
+		var batchClasses []C
+		for _, n := range nodes {
+			c := class(n)
+			queueOf(c)
+			if _, ok := batches[c]; !ok {
+				batchClasses = append(batchClasses, c)
+			}
+			batches[c] = append(batches[c], queuedNode[N]{node: n, length: lengths[n],
+				isHeavy: cost(n, max(1, budget(c))) > schedulerSingleSlotWeight})
+		}
+		for _, c := range batchClasses {
+			ready[c].push(batches[c])
+		}
 	}
-	cost := func(n N, limit int) int { return min(max(1, weight(n)), limit) }
+	push(s.Ready())
 
 	inFlight := make(map[C]int)
 	inFlightTotal := 0
@@ -406,13 +507,13 @@ func Drain[N comparable, C comparable](ctx context.Context, s *Scheduler[N], cla
 			for _, c := range classes {
 				queue := ready[c]
 				limit := max(1, budget(c))
-				for len(queue) > 0 {
-					n := queue[0]
+				for len(queue.nodes) > 0 {
+					n := queue.nodes[schedulerQueueFront].node
 					w := cost(n, limit)
 					if inFlight[c]+w > limit {
 						break // head of line waits; nothing overtakes it
 					}
-					queue = queue[1:]
+					queue.pop()
 					inFlight[c] += w
 					inFlightTotal++
 					go func(n N) {
@@ -420,7 +521,6 @@ func Drain[N comparable, C comparable](ctx context.Context, s *Scheduler[N], cla
 						done <- n
 					}(n)
 				}
-				ready[c] = queue
 			}
 		}
 		if inFlightTotal == 0 {
@@ -439,9 +539,50 @@ func Drain[N comparable, C comparable](ctx context.Context, s *Scheduler[N], cla
 		inFlight[c] -= cost(n, max(1, budget(c)))
 		inFlightTotal--
 		finished++
-		for _, next := range s.Done(n) {
-			push(next)
-		}
+		push(s.Done(n))
 	}
 	return nil
+}
+
+// queuedNode is a ready node with what its queue orders it by.
+type queuedNode[N comparable] struct {
+	node   N
+	length int
+	// isHeavy is a node that needs more than one slot of its class.
+	isHeavy bool
+}
+
+// readyQueue is one class's ready nodes in launch order. Unordered, Drain
+// appends to it, so it is a queue in the order the nodes became ready. Ordered, the nodes behind the
+// last one that needs more than one slot stand in non-increasing path length,
+// equals in the order they became ready, and a node that becomes ready is
+// placed among those only: never ahead of a heavy node that is waiting.
+type readyQueue[N comparable] struct {
+	nodes []queuedNode[N]
+	// barrier is the number of nodes up to and including the last heavy one.
+	barrier int
+}
+
+// push places nodes that became ready together in an ordered queue. Each is
+// found by a binary search among the nodes behind the barrier, after every
+// node at least as long: a node already waiting became ready earlier, and the
+// batch is placed longest first, in the order it became ready among equals.
+func (q *readyQueue[N]) push(batch []queuedNode[N]) {
+	slices.SortStableFunc(batch, func(a, b queuedNode[N]) int { return cmp.Compare(b.length, a.length) })
+	from := q.barrier
+	for _, entry := range batch {
+		waiting := q.nodes[from:]
+		at := from + sort.Search(len(waiting), func(i int) bool { return waiting[i].length < entry.length })
+		q.nodes = slices.Insert(q.nodes, at, entry)
+		from = at + 1
+		if entry.isHeavy {
+			q.barrier = from
+		}
+	}
+}
+
+// pop removes the node at the front once it has launched.
+func (q *readyQueue[N]) pop() {
+	q.nodes = q.nodes[1:]
+	q.barrier = max(schedulerNoBarrier, q.barrier-1)
 }
