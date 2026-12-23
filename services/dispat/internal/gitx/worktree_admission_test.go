@@ -93,27 +93,31 @@ func TestWorktreeAdmissionOrdersPrunesAgainstAdds(t *testing.T) {
 
 // TestWorktreeAdmissionOrdersRemovalsAgainstAddsAndEachOther: a worktree
 // removal never runs beside an add or another removal, each waiting for the
-// other, and runs beside fetches.
+// other, and runs beside fetches, within this process by its turn alone too,
+// in a folder that has no lock files.
 func TestWorktreeAdmissionOrdersRemovalsAgainstAddsAndEachOther(t *testing.T) {
-	admission := newTestWorktreeAdmission()
-	dir := initRepoDir(t)
-	leaveAdd := requireEntered(t, enterInBackground(admission, dir, admissionRemove), "a removal enters")
-	added := enterInBackground(admission, dir, admissionAdd)
-	assertStillWaiting(t, added, "an add waits for the running removal")
-	leaveAdd()
-	leaveAdd = requireEntered(t, added, "the add starts once the removal ended")
-	removed := enterInBackground(admission, dir, admissionRemove)
-	assertStillWaiting(t, removed, "a removal waits for the running add")
-	leaveAdd()
-	leaveRemove := requireEntered(t, removed, "the removal starts once the add ended")
-	second := enterInBackground(admission, dir, admissionRemove)
-	assertStillWaiting(t, second, "a removal waits for the running removal")
-	requireEntered(t, enterInBackground(admission, dir, admissionFetch), "a fetch runs beside a removal")()
-	leaveRemove()
-	leaveRemove = requireEntered(t, second, "the second removal starts once the first ended")
-	leaveFetch := requireEntered(t, enterInBackground(admission, dir, admissionFetch), "and a fetch beside it")
-	leaveFetch()
-	leaveRemove()
+	for name, dir := range map[string]string{"a repository": initRepoDir(t), "a folder that is none": t.TempDir()} {
+		t.Run(name, func(t *testing.T) {
+			admission := newTestWorktreeAdmission()
+			leaveAdd := requireEntered(t, enterInBackground(admission, dir, admissionRemove), "a removal enters")
+			added := enterInBackground(admission, dir, admissionAdd)
+			assertStillWaiting(t, added, "an add waits for the running removal")
+			leaveAdd()
+			leaveAdd = requireEntered(t, added, "the add starts once the removal ended")
+			removed := enterInBackground(admission, dir, admissionRemove)
+			assertStillWaiting(t, removed, "a removal waits for the running add")
+			leaveAdd()
+			leaveRemove := requireEntered(t, removed, "the removal starts once the add ended")
+			second := enterInBackground(admission, dir, admissionRemove)
+			assertStillWaiting(t, second, "a removal waits for the running removal")
+			requireEntered(t, enterInBackground(admission, dir, admissionFetch), "a fetch runs beside a removal")()
+			leaveRemove()
+			leaveRemove = requireEntered(t, second, "the second removal starts once the first ended")
+			leaveFetch := requireEntered(t, enterInBackground(admission, dir, admissionFetch), "and a fetch beside it")
+			leaveFetch()
+			leaveRemove()
+		})
+	}
 }
 
 // TestWorktreeAdmissionAdmitsWaitersInTheOrderTheyArrived: a removal that
@@ -158,6 +162,36 @@ func TestWorktreeAdmissionBoundsTheWaitOfARemoval(t *testing.T) {
 	leave()
 	leaveAdd()
 	requireEntered(t, enterInBackground(admission, dir, admissionRemove), "the removal that gave up holds nothing")()
+}
+
+// TestARemovalThatDidNotGetItsTurnIsNotRun: a worktree removal whose wait for
+// its turn reached its bound, here behind another process's removal, starts
+// no git process, leaves the worktree as it was, and says that it waited and
+// was not run; once the other removal ended it removes the worktree.
+func TestARemovalThatDidNotGetItsTurnIsNotRun(t *testing.T) {
+	bound := worktreeAdmissionRemovalWaitBound
+	worktreeAdmissionRemovalWaitBound = worktreeAdmissionWait
+	t.Cleanup(func() { worktreeAdmissionRemovalWaitBound = bound })
+	root, git := initRepo(t)
+	dir := filepath.Join(t.TempDir(), "checkout")
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
+	require.NoError(t, plumbing.Err())
+	other, _, err := lockWorktreeAdmissionFile(t.Context(),
+		filepath.Join(root, ".git", worktreeAdmissionRemovalLockFileName), true)
+	require.NoError(t, err)
+	invocations := GitInvocations()
+	plumbing = NewPlumbing(git)
+	plumbing.WorktreeRemove(context.WithoutCancel(t.Context()), dir)
+	require.ErrorIs(t, plumbing.Err(), context.DeadlineExceeded)
+	require.ErrorContains(t, plumbing.Err(), "not run: the worktree removal waited")
+	require.Equal(t, invocations, GitInvocations(), "no git process was started")
+	require.Contains(t, runGit(t, root, "worktree", "list", "--porcelain"), filepath.Base(dir))
+	require.NoError(t, unlockWorktreeAdmissionFile(other))
+	plumbing = NewPlumbing(git)
+	plumbing.WorktreeRemove(t.Context(), dir)
+	require.NoError(t, plumbing.Err())
+	require.NotContains(t, runGit(t, root, "worktree", "list", "--porcelain"), filepath.Base(dir))
 }
 
 // TestWorktreeAdmissionOrdersRemovalsOfOtherProcesses: another process's
@@ -284,7 +318,7 @@ func TestWorktreeAdmissionLeavesAStoppedAdd(t *testing.T) {
 	leaveFetch := requireEntered(t, enterInBackground(admission, dir, admissionFetch), "the fetch enters")
 	ctx, cancel := context.WithCancel(t.Context())
 	added := make(chan func(), 1)
-	go func() { added <- admission.enter(ctx, dir, admissionAdd, zerolog.Nop()) }()
+	go func() { added <- enterAdmission(admission, ctx, dir, admissionAdd, zerolog.Nop()) }()
 	assertStillWaiting(t, added, "the add waits for the fetch")
 	fetched := enterInBackground(admission, dir, admissionFetch)
 	assertStillWaiting(t, fetched, "a later fetch waits behind the waiting add")
@@ -304,10 +338,10 @@ func TestWorktreeAdmissionSaysWhenItWaited(t *testing.T) {
 	dir := t.TempDir()
 	var lines bytes.Buffer
 	log := zerolog.New(&lines).Level(zerolog.TraceLevel)
-	leaveFetch := admission.enter(t.Context(), dir, admissionFetch, log)
+	leaveFetch := enterAdmission(admission, t.Context(), dir, admissionFetch, log)
 	require.Empty(t, lines.String(), "a fetch that did not wait says nothing")
 	added := make(chan func(), 1)
-	go func() { added <- admission.enter(t.Context(), dir, admissionAdd, log) }()
+	go func() { added <- enterAdmission(admission, t.Context(), dir, admissionAdd, log) }()
 	assertStillWaiting(t, added, "the add waits for the fetch")
 
 	leaveFetch()
@@ -359,7 +393,9 @@ func TestWorktreeAdmissionLeavesAStoppedWaiter(t *testing.T) {
 	defer func() { assert.NoError(t, unlockWorktreeAdmissionFile(other)) }()
 	ctx, cancel := context.WithCancel(t.Context())
 	fetched := make(chan func(), 1)
-	go func() { fetched <- newTestWorktreeAdmission().enter(ctx, root, admissionFetch, zerolog.Nop()) }()
+	go func() {
+		fetched <- enterAdmission(newTestWorktreeAdmission(), ctx, root, admissionFetch, zerolog.Nop())
+	}()
 	assertStillWaiting(t, fetched, "the fetch waits for the other process")
 
 	cancel()
@@ -491,11 +527,19 @@ func revParseHead(t *testing.T, dir string) string {
 	return out[:len(out)-1]
 }
 
+// enterAdmission admits one invocation and answers how to leave again, a
+// way that leaves nothing where it was not admitted.
+func enterAdmission(admission *worktreeAdmission, ctx context.Context, dir string, args []string,
+	log zerolog.Logger) func() {
+	leave, _ := admission.admit(ctx, dir, args, log)
+	return leave
+}
+
 // enterInBackground enters the admission on another goroutine and hands over
 // the way out once it got in.
 func enterInBackground(admission *worktreeAdmission, dir string, args []string) <-chan func() {
 	entered := make(chan func(), 1)
-	go func() { entered <- admission.enter(context.Background(), dir, args, zerolog.Nop()) }()
+	go func() { entered <- enterAdmission(admission, context.Background(), dir, args, zerolog.Nop()) }()
 	return entered
 }
 

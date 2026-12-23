@@ -741,6 +741,10 @@ func mutates(args []string) bool {
 // design, and a process-wide limit would couple them.
 var gitInvocations atomic.Uint64
 
+// gitNotRunMessage is logged for an invocation that did not get its turn in
+// its repository and was not run.
+const gitNotRunMessage = "git not run"
+
 // GitInvocations reports how many git subprocesses this process has started.
 // Exported for benchmarks and for the tests that assert a call was not made.
 func GitInvocations() uint64 { return gitInvocations.Load() }
@@ -836,7 +840,6 @@ func (c *LocalGitx) newCommand(ctx context.Context, args ...string) *exec.Cmd {
 // that need that answer come here; run and runEnv keep the contract every
 // other caller was written against and return nothing beside an error.
 func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...string) (string, error) {
-	gitInvocations.Add(1)
 	cmd := c.newCommand(ctx, args...)
 	// git speaks the operator's language unless told otherwise, and one of
 	// these answers is read rather than only shown: a push refused over a
@@ -863,9 +866,12 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 	leave, err := worktreeAdmissions.admit(ctx, c.Dir, args, c.Log)
 	if err != nil {
 		// An invocation that did not get its turn must not run beside what
-		// the turn keeps it from.
-		return "", fmt.Errorf("git %s: %w", strings.Join(redactGitArgs(args), " "), err)
+		// the turn keeps it from: no git process is started, and none counted.
+		safeArgs := redactGitArgs(args)
+		c.Log.Debug().Strs("args", safeArgs).Err(err).Msg(gitNotRunMessage)
+		return "", fmt.Errorf("git %s: %w", strings.Join(safeArgs, " "), err)
 	}
+	gitInvocations.Add(1)
 	started := time.Now()
 	err = cmd.Run()
 	leave()

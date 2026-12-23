@@ -5,6 +5,8 @@ package gitx
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -45,11 +47,14 @@ const (
 	worktreeAdmissionUnlockFailedText = "the lock file of the repository's worktree order could not be given " +
 		"back cleanly"
 	worktreeAdmissionStoppedText = "the git invocation stopped waiting for its turn in the repository"
-	worktreeAdmissionTurnLogKey  = "turn"
-	worktreeAdmissionWaitLogKey  = "waited"
-	worktreeAdmissionRepoLogKey  = "repository"
-	worktreeAdmissionTurnProcess = "process"
-	worktreeAdmissionTurnFile    = "lock file"
+	// worktreeAdmissionRefusedFormat is the answer of a removal whose wait for
+	// its turn reached the bound.
+	worktreeAdmissionRefusedFormat = "not run: the worktree removal waited %s for its turn in the repository: %w"
+	worktreeAdmissionTurnLogKey    = "turn"
+	worktreeAdmissionWaitLogKey    = "waited"
+	worktreeAdmissionRepoLogKey    = "repository"
+	worktreeAdmissionTurnProcess   = "process"
+	worktreeAdmissionTurnFile      = "lock file"
 )
 
 // worktreeAdmissionKind is what one git invocation is to the admission.
@@ -66,8 +71,8 @@ const (
 	worktreeAdmissionExclusive
 )
 
-// worktreeAdmission orders the worktrees added to a repository against the
-// fetches into it.
+// worktreeAdmission orders the worktree adds, prunes and removals of a
+// repository against the fetches into it and against each other.
 //
 // `git worktree add` writes the new worktree's HEAD as the null object id and
 // only then points it at the commit, and every command that walks the refs of
@@ -114,16 +119,15 @@ const (
 // prune, and a removal first takes a second file's lock exclusively, which
 // orders removals among themselves. Both are taken only after the in-process
 // turn, so a process never holds the file lock exclusively while one of its
-// own fetches waits for it. The file lock
-// gives no preference to a waiting worktree add, as the in-process turn
-// does: it is asked for every few milliseconds, so a worktree add in one
-// process waits for as long as fetches in others keep a shared lock on the
-// file without a moment's break. The kernel drops an
-// advisory lock with the process that held it, so a process that died
-// holding one leaves no stale lock, only the empty file. A folder whose
-// filesystem gives no advisory lock, or a repository whose common folder
-// cannot be found, keeps the in-process order alone. An invocation that had to
-// wait says so at trace level, with how long.
+// own fetches waits for it. The file lock gives no preference to the order
+// of arrival, as the in-process turn does: it is asked for every few
+// milliseconds, so a worktree add in one process waits for as long as
+// fetches in others keep a shared lock on the file without a moment's break.
+// The kernel drops an advisory lock with the process that held it, so a
+// process that died holding one leaves no stale lock, only the empty file. A
+// folder whose filesystem gives no advisory lock, or a repository whose
+// common folder cannot be found, keeps the in-process order alone. An
+// invocation that had to wait says so at trace level, with how long.
 type worktreeAdmission struct {
 	mu           sync.Mutex
 	repositories map[string]*admissionTurn
@@ -142,13 +146,6 @@ var worktreeAdmissionRemovalWaitBound = time.Minute
 
 // worktreeAdmissions is the one order every LocalGitx of this process keeps.
 var worktreeAdmissions = &worktreeAdmission{repositories: make(map[string]*admissionTurn)}
-
-// enter is admit for a caller that runs into its own cancellation when it
-// was not admitted.
-func (a *worktreeAdmission) enter(ctx context.Context, dir string, args []string, log zerolog.Logger) (leave func()) {
-	leave, _ = a.admit(ctx, dir, args, log)
-	return leave
-}
 
 // admit waits until one git invocation in dir may start and answers how to
 // leave again once it has ended. An invocation that is not a worktree add,
@@ -174,7 +171,7 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 	if err != nil {
 		log.Trace().Err(err).Str(worktreeAdmissionRepoLogKey, common).Dur(worktreeAdmissionWaitLogKey,
 			time.Since(started)).Msg(worktreeAdmissionStoppedText)
-		return func() {}, err
+		return func() {}, refusedAdmission(ctx, kind, err)
 	}
 	if isWaited {
 		log.Trace().Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnProcess).
@@ -187,12 +184,21 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 	leaveFile, err := a.lockFiles(waitCtx, common, kind, log)
 	if err != nil {
 		leaveTurn()
-		return func() {}, err
+		return func() {}, refusedAdmission(ctx, kind, err)
 	}
 	return func() {
 		leaveFile()
 		leaveTurn()
 	}, nil
+}
+
+// refusedAdmission answers why an invocation of kind was not admitted: a
+// removal whose own wait reached its bound, while ctx goes on, says so.
+func refusedAdmission(ctx context.Context, kind worktreeAdmissionKind, err error) error {
+	if kind == worktreeAdmissionRemoval && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf(worktreeAdmissionRefusedFormat, worktreeAdmissionRemovalWaitBound, err)
+	}
+	return err
 }
 
 // lockFiles takes the lock files of a repository's common folder an

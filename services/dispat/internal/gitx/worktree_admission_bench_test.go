@@ -20,14 +20,14 @@ func BenchmarkWorktreeAdmissionFetchTurn(b *testing.B) {
 	b.Run("repository", func(b *testing.B) {
 		admission := newTestWorktreeAdmission()
 		for b.Loop() {
-			admission.enter(b.Context(), root, admissionFetch, zerolog.Nop())()
+			enterAdmission(admission, b.Context(), root, admissionFetch, zerolog.Nop())()
 		}
 	})
 	b.Run("in-process", func(b *testing.B) {
 		admission := newTestWorktreeAdmission()
 		folder := b.TempDir()
 		for b.Loop() {
-			admission.enter(b.Context(), folder, admissionFetch, zerolog.Nop())()
+			enterAdmission(admission, b.Context(), folder, admissionFetch, zerolog.Nop())()
 		}
 	})
 	b.Run("fetch", func(b *testing.B) {
