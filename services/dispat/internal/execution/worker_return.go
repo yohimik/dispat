@@ -475,7 +475,7 @@ func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, err
 	defer func() {
 		// A checkout materialized for a claim that did not start is removed.
 		if ahead != nil {
-			w.discardAhead(taskCtx, ahead, w.Log)
+			w.discardAhead(taskCtx, ahead)
 		}
 	}()
 	if head.OID == claim {

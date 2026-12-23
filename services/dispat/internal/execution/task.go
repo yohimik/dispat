@@ -160,8 +160,11 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	// Assignment parents. Their identities were verified before the claim.
 	// A claim confirmed by its pending ref may have materialized them already.
 	checkout, isAhead, err := task.ahead.wait(dir)
+	if isAhead && err == nil {
+		log.Debug().Msg(checkoutAheadUsedMessage)
+	}
 	if !isAhead {
-		w.discardAhead(ctx, task.ahead, log)
+		w.discardAhead(ctx, task.ahead)
 		checkout = w.newTaskCheckout(dir, log)
 		err = checkout.Materialize(ctx, assignment.Repositories)
 	}

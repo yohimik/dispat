@@ -67,7 +67,7 @@ func TestCheckoutAheadIsTheAttemptsCheckoutAtItsSnapshots(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "source\n", string(body))
 
-	fixture.worker.discardAhead(t.Context(), ahead, zerolog.Nop())
+	fixture.worker.discardAhead(t.Context(), ahead)
 	_, err = os.Stat(ahead.dir)
 	require.ErrorIs(t, err, os.ErrNotExist)
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
@@ -312,7 +312,7 @@ func TestAHookGitWouldNotRunDoesNotHoldTheCheckoutBack(t *testing.T) {
 	_, isMade, err := ahead.wait(ahead.dir)
 	require.NoError(t, err)
 	require.True(t, isMade)
-	fixture.worker.discardAhead(t.Context(), ahead, zerolog.Nop())
+	fixture.worker.discardAhead(t.Context(), ahead)
 }
 
 // TestAClaimThatIsLostOrCancelledRemovesItsCheckoutAhead: a claim whose
