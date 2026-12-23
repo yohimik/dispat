@@ -817,7 +817,7 @@ func (r *localRepositoryRemote) readExactRefs(ctx context.Context, refs []string
 		if err == nil {
 			return found, nil
 		}
-		r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
+		r.logFilesLeft(err)
 	}
 	return readExactRefsWithGit(ctx, r.repository, refs)
 }

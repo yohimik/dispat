@@ -91,6 +91,9 @@ const (
 	localRemoteVerdictField           = "verdict"
 	localRemoteRefsField              = "refs"
 	localRemoteReportedReasonsCount   = 64
+	// localRemoteReportKeySeparator joins the parts of a key of
+	// reportedOperations; no reason or operation holds it.
+	localRemoteReportKeySeparator = "\x00"
 
 	localRemoteNotPathReason           = "it is not an absolute path"
 	localRemoteNamespaceReason         = "GIT_NAMESPACE is set, which only the transport applies"
@@ -219,11 +222,21 @@ type localRepositoryRemote struct {
 	// version is the git version the write gate checks, once read.
 	versionMu sync.Mutex
 	version   string
-	// reportedReasons are the fallback reasons warned about, so a setting
-	// that sends every operation to the transport is warned about once.
-	reportedMu      sync.Mutex
-	reportedReasons map[string]bool
+	// reportedReasons are the operator reasons warned about, so a setting
+	// that sends every operation to the transport is warned about once and
+	// repeats at trace. reportedOperations are the keys of the debug lines,
+	// an operation with its reason or a cause the ref files gave up on. They
+	// are kept apart so that many distinct operations, such as fetches of
+	// distinct refs, cannot push an operator reason out of its set and warn
+	// about it again.
+	reportedMu         sync.Mutex
+	reportedReasons    localRemoteReportSet
+	reportedOperations localRemoteReportSet
 }
+
+// localRemoteReportSet is a bounded set of the keys a remote reported.
+// Past its bound it is emptied, so its keys are reported once more.
+type localRemoteReportSet map[string]bool
 
 // localRemoteJudgement is what one handle judged a remote to be: a local
 // repository, or nil for the transport, and until when the judgement holds.
@@ -372,22 +385,48 @@ func redactRewriteSetting(name string) string {
 
 // handOver logs why an operation goes through the transport: a warning the
 // first time a setting or a hook of the repository is the reason, because
-// an operator who wrote it may want to know, and a debug line otherwise.
+// an operator who wrote it may want to know, a debug line the first time an
+// operation is handed over for any other reason, and a trace line for every
+// repeat, since a reason that holds hands over every operation and poll.
 func (r *localRepositoryRemote) handOver(operation, reason string, isOperatorReason bool) {
-	level := zerolog.DebugLevel
-	if isOperatorReason {
-		r.reportedMu.Lock()
-		if !r.reportedReasons[reason] {
-			level = zerolog.WarnLevel
-			if r.reportedReasons == nil || len(r.reportedReasons) >= localRemoteReportedReasonsCount {
-				r.reportedReasons = make(map[string]bool)
-			}
-			r.reportedReasons[reason] = true
-		}
-		r.reportedMu.Unlock()
+	level := zerolog.TraceLevel
+	if r.isFirstReport(&r.reportedOperations, operation+localRemoteReportKeySeparator+reason) {
+		level = zerolog.DebugLevel
+	}
+	if isOperatorReason && r.isFirstReport(&r.reportedReasons, reason) {
+		level = zerolog.WarnLevel
 	}
 	r.log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
 		Str(localRemoteOperationField, operation).Str(localRemoteReasonField, reason).Msg(localRemoteFallbackMessage)
+}
+
+// isFirstReport reports whether key is reported for the first time in
+// reported, and remembers it there.
+func (r *localRepositoryRemote) isFirstReport(reported *localRemoteReportSet, key string) bool {
+	r.reportedMu.Lock()
+	defer r.reportedMu.Unlock()
+	if (*reported)[key] {
+		return false
+	}
+	if *reported == nil || len(*reported) >= localRemoteReportedReasonsCount {
+		*reported = make(localRemoteReportSet)
+	}
+	(*reported)[key] = true
+	return true
+}
+
+// logFilesLeft says that the ref files could not answer a listing and git
+// reads the refs instead: a debug line the first time for a cause, a trace
+// line after it, since the cause holds for every later listing.
+func (r *localRepositoryRemote) logFilesLeft(err error) {
+	if r.log.GetLevel() > zerolog.DebugLevel || zerolog.GlobalLevel() > zerolog.DebugLevel {
+		return
+	}
+	level := zerolog.TraceLevel
+	if r.isFirstReport(&r.reportedOperations, localRemoteFilesLeftMessage+localRemoteReportKeySeparator+err.Error()) {
+		level = zerolog.DebugLevel
+	}
+	r.log.WithLevel(level).Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
 }
 
 // traceOperation is the trace line of one operation answered here, beside
@@ -435,7 +474,7 @@ func (r *localRepositoryRemote) listHeads(ctx context.Context, pattern string) (
 	if err == nil || errors.Is(err, ErrTransportLimit) {
 		return heads, err
 	}
-	r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
+	r.logFilesLeft(err)
 	scanner := &remoteHeadScanner{}
 	listing := &localHeadListing{patterns: []string{pattern}, scanner: scanner}
 	_, err = r.repository.runStream(ctx, gitStream{stdout: listing}, append([]string{localRemoteListingCommandName,
@@ -496,7 +535,7 @@ func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []strin
 	if err == nil || errors.Is(err, ErrTransportLimit) {
 		return heads, err
 	}
-	r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
+	r.logFilesLeft(err)
 	scanner := &remoteHeadScanner{maxHeads: len(refs)}
 	listing := &localHeadListing{patterns: refs, scanner: scanner}
 	filters := make([]string, 0, len(refs)*localRemoteFiltersPerPattern)
