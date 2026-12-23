@@ -213,7 +213,10 @@ committed. A refused endpoint is redacted in the message.
 
 An absolute path to a bare repository on the same machine is read and written in place, without the
 `receive-pack` and `upload-pack` processes `git push`, `git fetch` and `git ls-remote` start for a path. The leases,
-the atomic batches and the outcomes are the ones a push reports.
+the atomic batches and the outcomes are the ones a push reports. Put the repository on a local file system of the
+machine every node of the run runs on, and name it by the same path on every node: nodes in containers mount it at the
+same path in each. The reads in place rely on file times, sizes and identities that a network file system client may
+cache, so for a mailbox on NFS, SMB or a cluster file system use a `file://`, `ssh` or `https` endpoint instead.
 
 - **Listings.** An exact listing reads the repository's ref files and `packed-refs` without starting a process, in
   git's order: the loose ref files first, then `packed-refs` for the refs not found loose. Each ref is read as it
@@ -271,9 +274,11 @@ another user, or `GIT_NAMESPACE` set when the process starts.
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
   syncing of loose objects is not verified.
 
-Whether the path is a bare repository this process can open is judged once per handle. Ownership, `GIT_NAMESPACE`,
-the checkout's address rewrites, its protocol policy and where its `pre-push` hook is are checked at every
-operation. The settings behind them are read again when a configuration file changes, and at least once a minute.
+Whether the path is a bare repository this process can open is judged once per handle. A path git cannot open yet is
+judged again after a minute, and its operations use the Git transport until then, so create the mailbox before the nodes
+start. Ownership, `GIT_NAMESPACE`, the checkout's address rewrites, its protocol policy and where its `pre-push` hook is
+are checked at every operation. The settings behind them are read again when a configuration file changes, and at least
+once a minute.
 
 Objects copied in place stay loose until the repository's own maintenance packs them. With no unpack limit stated,
 git keeps a transfer of 100 objects or more as a pack and syncs it to disk. A copy of that many objects therefore
