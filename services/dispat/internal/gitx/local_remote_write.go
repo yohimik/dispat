@@ -346,7 +346,7 @@ func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, cur
 		widenBoundary: func() map[string]string {
 			return listRefTips(ctx, refTipsListing{git: r.repository, files: r.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
 		}, maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops,
-		closures: selectClosureMemo(&r.writtenClosures, values)}
+		unpackSetting: localRemoteReceiveUnpackLimit, closures: selectClosureMemo(&r.writtenClosures, values)}
 	err = r.ceilings.copyWithMemo(ctx, copier, tips)
 	switch {
 	case err == nil:
@@ -377,7 +377,7 @@ func (r *localRepositoryRemote) handOverOrUnknown(ctx context.Context, handOver 
 	if ctx.Err() != nil {
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: handOver.err}
 	}
-	r.handOver(handOver.operation, handOver.reason, false)
+	r.handOver(handOver.operation, handOver.reason, isOperatorStated(handOver.err))
 	return localRemotePushResult{verdict: localRemotePushHandedOver}
 }
 

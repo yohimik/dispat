@@ -233,3 +233,48 @@ func TestAFetchWhoseCallerEndedLeavesATraceLine(t *testing.T) {
 	require.Len(t, ended, 1, log.String())
 	assert.Contains(t, ended[0], `"error":`)
 }
+
+// TestAStoreSettingThatSendsWritesToGitWarnsOnce: a setting an operator
+// stated in a store, here core.sharedRepository as git init --shared writes
+// it, sends every write to that store to the transport. A push to such a
+// mailbox and a fetch into such a checkout each warn once, and repeat at
+// trace; so does a stated unpack limit that keeps every transfer as a pack.
+func TestAStoreSettingThatSendsWritesToGitWarnsOnce(t *testing.T) {
+	const writes = 2
+	t.Run("push", func(t *testing.T) {
+		f := newWriteFixture(t)
+		f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
+		runGit(t, f.bare, "config", "core.sharedRepository", "group")
+		git, log := newLoggedGitx(f.root)
+		defer git.CloseLocalRemotes()
+		old := f.first
+		for _, next := range []string{f.second, f.third}[:writes] {
+			require.NoError(t, git.PushAdvance(t.Context(), f.bare, next, "dispat-a", old))
+			old = next
+		}
+		assert.Equal(t, map[string]int{"warn": 1, "trace": writes - 1},
+			countLogLevels(log.String(), localRemoteFallbackMessage), log.String())
+	})
+	t.Run("push past a stated unpack limit", func(t *testing.T) {
+		f := newWriteFixture(t)
+		f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
+		runGit(t, f.bare, "config", "receive.unpackLimit", "1")
+		git, log := newLoggedGitx(f.root)
+		defer git.CloseLocalRemotes()
+		require.NoError(t, git.PushAdvance(t.Context(), f.bare, f.third, "dispat-a", f.first))
+		assert.Equal(t, map[string]int{"warn": 1},
+			countLogLevels(log.String(), localRemoteFallbackMessage), log.String())
+		assert.Contains(t, log.String(), localRemoteReceiveUnpackLimit, "the warning names the setting")
+	})
+	t.Run("fetch", func(t *testing.T) {
+		f := newFetchFixture(t)
+		runGit(t, f.checkout, "config", "core.sharedRepository", "group")
+		git, log := newFetchingGitx(f.checkout)
+		defer git.CloseLocalRemotes()
+		for range writes {
+			require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+		}
+		assert.Equal(t, map[string]int{"warn": 1, "trace": writes - 1},
+			countLogLevels(log.String(), localRemoteFallbackMessage), log.String())
+	})
+}

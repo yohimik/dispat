@@ -95,7 +95,8 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 	}
 	// A store only git may write is fetched by git, before any listing.
 	if declined, isDeclined := checkoutGit.preferredObjectWriter(ctx).(declinedObjectWriter); isDeclined {
-		r.handOver(localRemoteFetchOperationName, fmt.Sprintf(localRemoteWriterReasonFormat, declined.reason), false)
+		r.handOver(localRemoteFetchOperationName, fmt.Sprintf(localRemoteWriterReasonFormat, declined.reason),
+			isOperatorStated(declined.reason))
 		return r.transport.fetchRefs(ctx, branches, refs)
 	}
 	started := time.Now()
@@ -126,7 +127,7 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 		if errors.Is(err, errLocalCopyCorrupt) || ctx.Err() != nil {
 			return r.endFetch(started, refs, transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches)))
 		}
-		r.handOver(localRemoteFetchOperationName, err.Error(), false)
+		r.handOver(localRemoteFetchOperationName, err.Error(), isOperatorStated(err))
 		return r.transport.fetchRefs(ctx, branches, refs)
 	}
 	commands := make([]string, 0, len(expected))
@@ -191,7 +192,7 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 			return listRefTips(ctx, refTipsListing{git: r.transport.git, files: checkout.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
 		},
 		maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops,
-		closures: selectClosureMemo(&r.fetchedClosures, values)}
+		unpackSetting: localRemoteFetchUnpackLimit, closures: selectClosureMemo(&r.fetchedClosures, values)}
 	if err := r.ceilings.copyWithMemo(ctx, copier, objects); err != nil {
 		return nil, err
 	}

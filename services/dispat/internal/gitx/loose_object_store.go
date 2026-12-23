@@ -200,8 +200,8 @@ func describeLooseObjectStore(ctx context.Context, git *LocalGitx) (store looseO
 		return looseObjectStore{}, fmt.Errorf(looseObjectStorePlatformErrorFormat, errObjectWriteLeftToGit, runtime.GOOS), nil
 	}
 	if _, isSet := os.LookupEnv(looseObjectStoreConfigurationVariable); isSet {
-		return looseObjectStore{}, fmt.Errorf(looseObjectStoreVariableErrorFormat, errObjectWriteLeftToGit,
-			looseObjectStoreConfigurationVariable, git.Dir), nil
+		return looseObjectStore{}, operatorStatedError{err: fmt.Errorf(looseObjectStoreVariableErrorFormat,
+			errObjectWriteLeftToGit, looseObjectStoreConfigurationVariable, git.Dir)}, nil
 	}
 	version := git.GitVersion(ctx)
 	if version == looseObjectStoreNoVersionText {
@@ -221,7 +221,8 @@ func describeLooseObjectStore(ctx context.Context, git *LocalGitx) (store looseO
 	}
 	for _, setting := range strings.Split(settings, looseObjectStoreFieldTerminatorText) {
 		if isLooseObjectStoreSettingLeftToGit(setting) {
-			return looseObjectStore{}, fmt.Errorf(looseObjectStoreSettingErrorFormat, errObjectWriteLeftToGit, setting, git.Dir), nil
+			return looseObjectStore{}, operatorStatedError{err: fmt.Errorf(looseObjectStoreSettingErrorFormat,
+				errObjectWriteLeftToGit, setting, git.Dir)}, nil
 		}
 	}
 	// Git answers both questions itself, so a linked worktree, a bare store
@@ -237,6 +238,25 @@ func describeLooseObjectStore(ctx context.Context, git *LocalGitx) (store looseO
 	}
 	objectFormats.Store(git.Dir, store.format)
 	return store, nil, nil
+}
+
+// operatorStatedError is a reason to leave objects to git that an operator
+// stated: a setting of the store, GIT_CONFIG, or an unpack limit. An
+// operation handed to the transport for it is warned about once, since the
+// operator may not know it sends every write there.
+type operatorStatedError struct {
+	err error
+}
+
+func (e operatorStatedError) Error() string { return e.err.Error() }
+
+func (e operatorStatedError) Unwrap() error { return e.err }
+
+// isOperatorStated reports whether err is, or wraps, a reason an operator
+// stated.
+func isOperatorStated(err error) bool {
+	var stated operatorStatedError
+	return errors.As(err, &stated)
 }
 
 // isLooseObjectPlatform reports whether this process may write object files on

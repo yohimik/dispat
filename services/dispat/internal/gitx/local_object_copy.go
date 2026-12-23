@@ -87,10 +87,11 @@ const (
 	localObjectCopyCommitParentPrefix = "parent "
 	localObjectCopyHeaderEnd          = "\n\n"
 
-	localObjectCopyFormatReasonFormat   = "the stores hash objects with %s and %s"
-	localObjectCopySourceReasonFormat   = "this side does not hold the object %s"
-	localObjectCopyCeilingReasonFormat  = "the objects to copy exceed %d objects or %d bytes"
-	localObjectCopyUnpackReasonFormat   = "the receiving store keeps a transfer of %d objects or more as a pack"
+	localObjectCopyFormatReasonFormat  = "the stores hash objects with %s and %s"
+	localObjectCopySourceReasonFormat  = "this side does not hold the object %s"
+	localObjectCopyCeilingReasonFormat = "the objects to copy exceed %d objects or %d bytes"
+	localObjectCopyUnpackReasonFormat  = "%s or %s of the receiving store keeps a transfer of %d objects " +
+		"or more as a pack (a value git cannot read counts as 0)"
 	localObjectCopyRememberedReasonText = "the same objects exceeded the copy's ceilings before"
 	localObjectCopyTypeReasonFormat     = "the object %s is a %s, which is left to the transport"
 	localObjectCopyEntryReasonFormat    = "the tree %s holds an entry of mode %s, which is left to the transport"
@@ -136,6 +137,9 @@ type localObjectCopy struct {
 	// maxCount is the most objects the copy writes: its own ceiling, below
 	// the destination's unpack limit when one is set.
 	maxCount int
+	// unpackSetting is the receiving side's own unpack limit setting, named
+	// with transfer.unpackLimit when a stated limit leaves every copy to git.
+	unpackSetting string
 	// syncCount, when above zero, is the object count from which the copy
 	// syncs what it wrote before it returns.
 	syncCount int
@@ -176,11 +180,17 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 	}
 	writer := c.destination.preferredObjectWriter(ctx)
 	if declined, isDeclined := writer.(declinedObjectWriter); isDeclined {
-		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, declined.reason)
+		err := fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, declined.reason)
+		if isOperatorStated(declined.reason) {
+			return operatorStatedError{err: err}
+		}
+		return err
 	}
+	// Only a stated unpack limit keeps every transfer as a pack.
 	if c.maxCount <= 0 {
-		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
-			fmt.Sprintf(localObjectCopyUnpackReasonFormat, c.maxCount+1))
+		return operatorStatedError{err: fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+			fmt.Sprintf(localObjectCopyUnpackReasonFormat, c.unpackSetting, localRemoteTransferUnpackLimitSetting,
+				max(c.maxCount+1, 0)))}
 	}
 	if holder, isHolder := writer.(readableCommitHolder); isHolder {
 		c.holdsCommit = func(oid string) bool { return holder.holdsReadableCommit(ctx, oid) }
