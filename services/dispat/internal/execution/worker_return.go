@@ -458,11 +458,23 @@ type returnedClaimStart struct {
 	// a moment before. When set, it is the first read of the branch; the read
 	// after the pending ref is pushed is still made.
 	VerifiedHead gitx.RemoteHead
+	// Ahead is the checkout a continuation started at its reservation. The
+	// start uses it only where it is exactly the checkout the assignment
+	// names, and removes it otherwise.
+	Ahead *checkoutAhead
 }
 
 func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, error) {
 	ctx, taskCtx := request.LookupContext, request.TaskContext
 	tip, assignment, claim, held := request.Tip, request.Assignment, request.ClaimOID, request.Held
+	ahead := request.Ahead
+	defer func() {
+		// A checkout materialized for a claim that did not start is removed,
+		// off the poll path.
+		if ahead != nil {
+			w.discardAheadAside(taskCtx, ahead)
+		}
+	}()
 	head := request.VerifiedHead
 	var err error
 	if head.OID == workerReturnNoIdentity {
@@ -471,20 +483,17 @@ func (w *Worker) startReturnedClaim(request returnedClaimStart) (bool, bool, err
 	if err != nil || head.OID == workerReturnNoIdentity {
 		return workerReturnClaimNotAnswered, workerReturnClaimStateUnknown, err
 	}
-	var ahead *checkoutAhead
-	defer func() {
-		// A checkout materialized for a claim that did not start is removed,
-		// off the poll path.
-		if ahead != nil {
-			w.discardAheadAside(taskCtx, ahead)
-		}
-	}()
 	if head.OID == claim {
+		log := w.Log.With().Str("run", assignment.Run).Str("task", assignment.Task).
+			Int("attempt", assignment.Attempt).Logger()
+		ahead = w.adoptAhead(taskCtx, ahead, assignment, log)
 		if assignment.GraphRootOID != workerReturnNoIdentity {
 			// The checkout needs nothing the pending ref or the read after it
-			// changes, so it is materialized beside them.
-			ahead = w.materializeAhead(taskCtx, assignment, w.Log.With().Str("run", assignment.Run).
-				Str("task", assignment.Task).Int("attempt", assignment.Attempt).Logger())
+			// changes, so it is materialized beside them, unless the
+			// continuation's reservation already started exactly this one.
+			if ahead == nil {
+				ahead = w.materializeAhead(taskCtx, assignment, log)
+			}
 			pickup := &claimedTask{assignment: assignment, tip: tip, claimed: claim}
 			if len(held) != workerReturnNoEntries {
 				pickup.slotLease = held[workerReturnFirstHeldLeaseIndex]

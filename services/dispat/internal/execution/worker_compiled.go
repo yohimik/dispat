@@ -81,6 +81,9 @@ type workerCompiledClaim struct {
 	// isHandedOver marks a continuation whose lease intent took over the
 	// finished task's lease weight.
 	isHandedOver bool
+	// checkout is a continuation's checkout, started at its reservation; its
+	// start takes it, and every other settlement discards it aside.
+	checkout *checkoutAhead
 }
 
 type compiledParkedCapacity struct {

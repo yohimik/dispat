@@ -159,9 +159,14 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	// The task branch fetch brought the exact source commits as direct
 	// Assignment parents. Their identities were verified before the claim.
 	// A claim confirmed by its pending ref may have materialized them already.
+	// One made ahead that failed is made again: it may have been made under a
+	// context that is not the task's, as a continuation's checkout is.
 	checkout, isAhead, err := task.ahead.wait(dir)
 	if isAhead && err == nil {
 		log.Debug().Msg(checkoutAheadUsedMessage)
+	} else if isAhead {
+		log.Debug().Err(err).Msg(checkoutAheadFailedMessage)
+		isAhead = false
 	}
 	if !isAhead {
 		w.discardAhead(ctx, task.ahead)

@@ -681,7 +681,11 @@ share of the ready tasks, which the orchestrator computes from signed state as i
 proposes](#which-ready-task-a-node-proposes): prepared tasks first, then the longest chain counted in tasks, then the
 task put back fewer times (the orchestrator counts no put-backs), then the task name, taken among the executors that are
 not held up at the second transaction's tip. The node reserves the continuation as soon as the result's commit is
-signed, while the result's pack is still being written and published, and sends it only with the result. A result
+signed, while the result's pack is still being written and published, and sends it only with the result. It starts the
+continuation's checkout at that moment too, at the finished task's source snapshots, unless adding it could run a
+program the node's configuration names. The task starts in that checkout only when its claim binds exactly those
+snapshots; otherwise the node logs `task checkout made at the continuation's reservation is made again` at debug with
+`reason` and makes it again. A continuation that does not start removes it. A result
 that is never sent (its pack cannot be written or published, or its report times out first) releases its
 continuation's slot and intent at once, since nothing was proposed. A continuation sent whose answer was lost is
 settled by its receipt, or released as unanswered once the finished task's settlement is in the

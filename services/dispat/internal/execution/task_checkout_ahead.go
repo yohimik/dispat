@@ -22,10 +22,22 @@ package execution
 // any could run the checkout is not made ahead: it is made after the pending
 // ref is confirmed, as it always was. The node says why once, at info, and
 // again only when the reason changes.
+//
+// A continuation's checkout is started earlier still, when the node reserves
+// the continuation, so it is made while the first node decides it. The node
+// cannot know the claim's bindings then: it materializes the finished task's
+// source snapshots, which a claim of the same run binds as long as both tasks
+// read the same sources, and the verified claim's start compares what it
+// binds with what was materialized and makes the checkout again on any
+// difference. A continuation that is refused, not decided, never sent or
+// left unanswered discards its checkout off the poll path, and nothing of the
+// task runs in it before the claim is verified and its pending ref is pushed.
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -40,6 +52,15 @@ const (
 	checkoutAheadUsedMessage          = "task starts in the checkout materialized while its claim was confirmed"
 	checkoutAheadUnjudgedMessage      = "the programs git could run in a checkout could not be read; the task " +
 		"checkout is materialized once the claim is confirmed"
+
+	checkoutAheadRemadeMessage = "task checkout made at the continuation's reservation is made again"
+	// checkoutAheadFailedMessage says a checkout made ahead failed and the
+	// task's start makes it again.
+	checkoutAheadFailedMessage = "task checkout made ahead failed; the start makes it again"
+
+	checkoutAheadOtherFolderReason       = "the claim names another attempt folder"
+	checkoutAheadOtherRepositoriesFormat = "the claim binds repositories %v, the checkout was made at %v"
+	checkoutAheadNoFrameReason           = "the claim describes no frame to run"
 )
 
 // checkoutAhead is one attempt's checkout being materialized ahead of its
@@ -48,8 +69,10 @@ const (
 type checkoutAhead struct {
 	dir      string
 	checkout *Checkout
-	done     chan struct{}
-	err      error
+	// repositories are the snapshots the checkout materializes.
+	repositories []AssignmentRepository
+	done         chan struct{}
+	err          error
 	// isDeclined says nothing was materialized: the checkout could run
 	// configured code, and is left to the start.
 	isDeclined bool
@@ -65,7 +88,8 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 	}
 	dir := filepath.Join(w.StateDir, taskWorkDir,
 		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
-	ahead := &checkoutAhead{dir: dir, checkout: w.newTaskCheckout(dir, log), done: make(chan struct{}), log: log}
+	ahead := &checkoutAhead{dir: dir, checkout: w.newTaskCheckout(dir, log), done: make(chan struct{}), log: log,
+		repositories: slices.Clone(assignment.Repositories)}
 	// A checkout of an earlier claim of the attempt discarded aside is
 	// removed first; one discarded after this is this one's own.
 	discarded := w.discardedAside(dir)
@@ -103,6 +127,56 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 		log.Trace().Err(ahead.err).Dur(ChoreographyTookLogField, time.Since(started)).Msg(checkoutAheadStartedMessage)
 	}()
 	return ahead
+}
+
+// materializeContinuationAhead starts the checkout of a continuation the
+// node just reserved, at the finished task's source snapshots, or answers nil
+// where the target's template describes no frame to run or the finished task
+// named no source.
+func (w *Worker) materializeContinuationAhead(ctx context.Context, run *workerCompiledRun,
+	target ChoreographyReadyTask, finished *claimedTask) *checkoutAhead {
+	template, found := run.templates[target.Spec.Task]
+	if !found || template.Package == nil || template.Frame == nil {
+		return nil
+	}
+	guess := Assignment{Header: Header{Run: run.binding.Run, Task: target.Spec.Task, Attempt: target.Attempt},
+		Repositories: finished.assignment.Repositories, Package: template.Package, Frame: template.Frame}
+	return w.materializeAhead(ctx, guess, w.Log.With().Str("run", guess.Run).Str("task", guess.Task).
+		Int("attempt", guess.Attempt).Logger())
+}
+
+// adoptAhead answers the checkout made ahead when it is exactly the one the
+// verified assignment's start would make, and otherwise discards it aside
+// and answers nil, saying why at debug. A checkout that was declined made
+// nothing and is answered nil.
+func (w *Worker) adoptAhead(ctx context.Context, ahead *checkoutAhead, assignment Assignment,
+	log zerolog.Logger) *checkoutAhead {
+	if ahead == nil {
+		return nil
+	}
+	select {
+	case <-ahead.done:
+		if ahead.isDeclined {
+			return nil
+		}
+	default:
+	}
+	reason := ""
+	dir := filepath.Join(w.StateDir, taskWorkDir,
+		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	switch {
+	case ahead.dir != dir:
+		reason = checkoutAheadOtherFolderReason
+	case assignment.Package == nil || assignment.Frame == nil:
+		reason = checkoutAheadNoFrameReason
+	case !slices.Equal(ahead.repositories, assignment.Repositories):
+		reason = fmt.Sprintf(checkoutAheadOtherRepositoriesFormat, assignment.Repositories, ahead.repositories)
+	default:
+		return ahead
+	}
+	log.Debug().Str(ChoreographyReasonLogField, reason).Msg(checkoutAheadRemadeMessage)
+	w.discardAheadAside(ctx, ahead)
+	return nil
 }
 
 // newTaskCheckout opens the checkout of one attempt's task folder.

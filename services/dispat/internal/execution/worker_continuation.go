@@ -245,6 +245,8 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 	}
 	outcome := make(chan workerContinuationOutcome, 1)
 	claim.continuation = &workerContinuationState{outcome: outcome, finished: finished.assignment.Task}
+	// The checkout is made while the first node decides the continuation.
+	claim.checkout = w.materializeContinuationAhead(ctx, run, selected, finished)
 	run.pending[target] = claim
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, finished.assignment.Task).
 		Str(continuationTargetLogField, target).Str(ChoreographyReasonLogField, why).
@@ -451,6 +453,7 @@ func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerComp
 // lease intent, its in-process slot and its local selection.
 func (w *Worker) releaseContinuation(ctx context.Context, run *workerCompiledRun,
 	pending *workerCompiledClaim, evidenceOID string) (compiledClaimSettlement, error) {
+	w.discardContinuationCheckout(ctx, pending)
 	if err := w.releaseNodeSlot(ctx, pending.lease, evidenceOID); err != nil {
 		return compiledClaimUnsettled, err
 	}
@@ -494,6 +497,15 @@ func (w *Worker) settleGrantedContinuation(ctx context.Context, run *workerCompi
 type grantedAssignment struct {
 	assignment Assignment
 	head       gitx.RemoteHead
+	// ahead is the checkout started at the continuation's reservation.
+	ahead *checkoutAhead
+}
+
+// discardContinuationCheckout removes, off the poll path, the checkout a
+// continuation that does not start made at its reservation.
+func (w *Worker) discardContinuationCheckout(ctx context.Context, pending *workerCompiledClaim) {
+	w.discardAheadAside(ctx, pending.checkout)
+	pending.checkout = nil
 }
 
 // startGrantedAssignment starts a granted continuation's fetched assignment
@@ -503,11 +515,15 @@ func (w *Worker) startGrantedAssignment(ctx context.Context, run *workerCompiled
 	pending *workerCompiledClaim, receipt ChoreographyReceipt, granted grantedAssignment) (compiledClaimSettlement, error) {
 	proposal, assignment := pending.proposal, granted.assignment
 	if err := verifyContinuationAssignment(run, pending, receipt.OID, assignment); err != nil {
+		w.discardContinuationCheckout(ctx, pending)
 		w.reportUnstartedContinuation(ctx, run, pending, receipt, assignment, err)
 		return compiledClaimSettled, nil
 	}
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, proposal.Task).
 		Msg(continuationVerifiedMessage)
+	// The start takes the checkout: one it does not start from is removed by
+	// it, and a later start makes its own.
+	granted.ahead, pending.checkout = pending.checkout, nil
 	started, done, err := w.startContinuation(ctx, pending.lease, receipt, granted)
 	if done {
 		delete(run.pending, proposal.Task)
@@ -551,7 +567,7 @@ func (w *Worker) startContinuation(ctx context.Context, lease NodeSlotLease, rec
 		LookupContext: ctx, TaskContext: ctx,
 		Tip:        ChainTip{OID: receipt.AssignmentOID, Branch: assignment.Branch, Kind: MessageAssignment},
 		Assignment: assignment, ClaimOID: receipt.OID, Held: []NodeSlotLease{lease},
-		VerifiedHead: granted.head,
+		VerifiedHead: granted.head, Ahead: granted.ahead,
 	})
 }
 
