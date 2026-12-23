@@ -53,7 +53,10 @@ func (c *Coordinator) closeChoreography(ctx context.Context) error {
 		c.watching.Wait()
 		c.stopWatching = nil
 	}
-	if _, err := c.choreographyBroker.StopClaims(ctx); err != nil {
+	// The fence and the seal are one decision step each: the ledger tip
+	// read before the write, or the tip the write was seen to land at,
+	// stands for the remote tip within it, as in every other step.
+	if _, err := c.choreographyBroker.StopClaims(withLedgerReadStep(ctx)); err != nil {
 		return fmt.Errorf(choreographyCloseAdmissionFenceErrorFormat, err)
 	}
 	var pendingTask string
@@ -67,8 +70,8 @@ func (c *Coordinator) closeChoreography(ctx context.Context) error {
 	if err := c.awaitTerminalPickupSettlement(ctx); err != nil {
 		return err
 	}
-	if _, err := c.choreographyPersist.SealRun(ctx, choreographyCloseNormalSeal); err != nil {
-		if _, abortErr := c.choreographyPersist.SealRun(ctx, choreographyCloseAbortedSeal); abortErr != nil {
+	if _, err := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseNormalSeal); err != nil {
+		if _, abortErr := c.choreographyPersist.SealRun(withLedgerReadStep(ctx), choreographyCloseAbortedSeal); abortErr != nil {
 			return fmt.Errorf(choreographyCloseUnresolvedErrorFormat, abortErr)
 		}
 	}
