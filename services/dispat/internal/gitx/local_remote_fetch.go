@@ -127,8 +127,8 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 
 // copyFetched copies what the fetched objects need into this checkout. The
 // boundary is the transport refs this fetch sets, as they are now, widened to
-// every transport ref of the checkout when a fetched commit names a parent
-// outside them.
+// every ref of the checkout when a fetched commit names a parent outside
+// them.
 func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[string]string) error {
 	checkout, err := r.resolveCheckout(ctx)
 	if err != nil {
@@ -152,7 +152,7 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 	objects := slices.Compact(slices.Sorted(maps.Values(targets)))
 	copier := localObjectCopy{source: r.repository, destination: r.transport.git, boundary: boundary,
 		widenBoundary: func() []string {
-			return listRefTips(ctx, refTipsListing{git: r.transport.git, files: checkout.refFiles, prefix: TransportRefPrefix, log: r.log})
+			return listRefTips(ctx, refTipsListing{git: r.transport.git, files: checkout.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
 		},
 		maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteFetchUnpackLimit))}
 	return r.ceilings.copyWithMemo(ctx, copier, objects)

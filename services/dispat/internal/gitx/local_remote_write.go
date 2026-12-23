@@ -59,11 +59,14 @@ const (
 	localRemoteDeleteCommandFormat = "delete %s %s"
 	localRemoteRefReadFormat       = "--format=%(objectname) %(refname)"
 	localRemoteTipFormat           = "--format=%(objectname)"
-	localRemoteSymbolicRefPrefix   = "ref:"
-	localRemoteTipsFailedText      = "the refs a copy widens its boundary to could not be listed"
-	localRemoteZeroDigit           = "0"
-	localRemoteHeadFileName        = "HEAD"
-	localRemoteHooksPathPrefixes   = "~%"
+	// localRemoteRefsPrefix is every ref a copy's boundary widens to, as
+	// git's own negotiation counts every ref of the receiving side.
+	localRemoteRefsPrefix        = "refs/"
+	localRemoteSymbolicRefPrefix = "ref:"
+	localRemoteTipsFailedText    = "the refs a copy widens its boundary to could not be listed"
+	localRemoteZeroDigit         = "0"
+	localRemoteHeadFileName      = "HEAD"
+	localRemoteHooksPathPrefixes = "~%"
 
 	localRemoteAdvertiseAtomicSetting     = "receive.advertiseatomic"
 	localRemoteDenyDeleteCurrentSetting   = "receive.denydeletecurrent"
@@ -296,7 +299,7 @@ func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, cur
 	}
 	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: boundary,
 		widenBoundary: func() []string {
-			return listRefTips(ctx, refTipsListing{git: r.repository, files: r.refFiles, prefix: localRemoteHeadsPrefix, log: r.log})
+			return listRefTips(ctx, refTipsListing{git: r.repository, files: r.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
 		}, maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))}
 	err = r.ceilings.copyWithMemo(ctx, copier, tips)
 	switch {

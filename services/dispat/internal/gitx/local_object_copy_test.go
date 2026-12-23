@@ -148,6 +148,24 @@ func TestLocalRemoteWriteWidensItsBoundaryToOtherBranches(t *testing.T) {
 	runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
 }
 
+// TestLocalRemoteFetchWidensItsBoundaryToEveryRef: a checkout holding a
+// fetched commit's parent under a branch of its own, not under a transport
+// ref, copies only the new commit's difference, as git fetch's negotiation
+// counts every ref the checkout has.
+func TestLocalRemoteFetchWidensItsBoundaryToEveryRef(t *testing.T) {
+	f := newFetchFixture(t)
+	runGit(t, f.checkout, "fetch", "-q", f.bare, "refs/heads/dispat-b:refs/heads/main")
+	git, log := newFetchingGitx(f.checkout)
+	defer git.CloseObjectReader()
+	defer git.CloseLocalRemotes()
+
+	require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+	log.requireNoTransport(t)
+	// The commit, the root tree, payload/, payload/nested/ and the file.
+	assert.Equal(t, 5, strings.Count(log.String(), looseObjectWrittenMessage), log.String())
+	runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
+}
+
 // commitTree writes a commit over a tree given as mktree lines, on parent.
 func commitTree(t *testing.T, root, parent string, lines ...string) string {
 	t.Helper()
