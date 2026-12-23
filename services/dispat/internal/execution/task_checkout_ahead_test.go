@@ -442,3 +442,17 @@ func TestATaskThatPanicsRemovesItsCheckout(t *testing.T) {
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, worker.Cache), "no worktree record is left")
 	require.Empty(t, worker.slots, "the slot is returned")
 }
+
+// TestATaskWhoseCommandEndedIsKnownStoppedBeforeItsCapture: the task is
+// marked stopped as soon as its frame returned, before its outputs are
+// captured, so a panic in the capture or the checks after it still removes
+// the checkout (review E, finding 4).
+func TestATaskWhoseCommandEndedIsKnownStoppedBeforeItsCapture(t *testing.T) {
+	fixture := newWorkerPickupFixture(t)
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	task := &claimedTask{assignment: assignment, tip: fixture.task.tip, claimed: fixture.task.claimed, stop: func() {}}
+	outcome := fixture.worker.runTask(t.Context(), task, zerolog.Nop())
+	defer outcome.releaseCheckout()
+	require.Equal(t, StatusSucceeded, outcome.status, "%+v", outcome)
+	require.True(t, task.hasEndedProcessGroup(), "the runner stopped the command's process group")
+}

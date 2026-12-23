@@ -190,6 +190,13 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	}
 	outcome = w.runFrame(ctx, taskFrameOptions{Task: task, Assignment: assignment,
 		CheckoutRoot: checkout.root, Dir: checkout.Dir(owner, assignment.Package.Dir), Log: log})
+	if !outcome.unsettledEffects {
+		// The command returned and its process group is stopped: a panic
+		// from here on, in the capture or the checks after it, leaves
+		// nothing of the task running in the checkout, so recoverTask
+		// removes it too.
+		task.markProcessGroupEnded()
+	}
 	outcome.strayWrites = checkout.CountStrayWrites(ctx, owner, formatDeclaredPaths(assignment))
 	if outcome.status != StatusSucceeded {
 		if assignment.Protocol == ChoreographyProtocolVersion && assignment.Kind == KindRun &&
