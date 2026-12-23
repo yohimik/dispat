@@ -144,7 +144,7 @@ export const Progress: React.FC = () => {
             opacity: fadeIO(f, 220, 238, 372, 392),
           }}
         >
-          Without INTEGRITY or a publish.adoptPublished check, rerunning npm publish is unsafe. Recover forward with a new version.
+          Rerunning npm publish is unsafe without INTEGRITY or publish.adoptPublished. Recover forward with a new version.
         </div>
         <SceneTerminal rows={rows} f={f} />
       </div>
