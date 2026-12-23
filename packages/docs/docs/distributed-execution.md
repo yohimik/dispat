@@ -348,7 +348,12 @@ Git polling does not carry claims or results.
 For its first three seconds a worker polls its mailbox every 250 milliseconds, because a worker started beside its
 run is usually polled before the run's probe exists. In its first two seconds while it holds no run yet, and for two
 seconds after it answers a run's probe while it waits for that run's notice, it polls every 50 milliseconds instead, because noticing what the
-orchestrator just wrote is then the next step of the run. After that, an idle worker polls once every five seconds. While
+orchestrator just wrote is then the next step of the run. After that, an idle worker polls once every five seconds.
+When the mailbox is an absolute path to a bare repository on the worker's machine, a worker that holds no run, or waits
+for the notice of a run it was probed for, also looks at the mailbox's ref files ten times per poll period, every 5 to
+250 milliseconds, and polls at once when a branch moved. These looks start no process, so a probe or a run reaches the
+worker within a few milliseconds, and an idle worker still starts one Git process per poll. A remote mailbox keeps the
+poll rhythm alone. While
 it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
 next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. The orchestrator
 holds at most two such requests per worker and 64 in all for a run. It answers a request beyond that at once, like an

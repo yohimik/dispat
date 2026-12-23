@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package gitx
+
+// A stamp of the branches of a repository this machine reads in place, taken
+// from the file system alone, so that a node waiting for a run can look for a
+// change far more often than it can afford to list the branches.
+//
+// Every way git moves a branch replaces a file: a loose ref is written beside
+// its name and renamed over it, which changes the folder's entries or its
+// modification time and puts a new file under the name; packed-refs and
+// reftable's tables.list are replaced the same way. A stamp therefore differs
+// whenever a branch was created, moved or deleted. Where the platform names no
+// file identity, a move within one tick of the file system's clock can go
+// unseen. The stamp only ever shortens a wait: the caller still lists the
+// branches on its own rhythm, which is what bounds a change the stamp missed.
+
+import (
+	"context"
+	"encoding/binary"
+	"hash"
+	"hash/fnv"
+	"io/fs"
+	"os"
+	"path/filepath"
+)
+
+const (
+	refChangeStampHeadsFolder     = "refs/heads"
+	refChangeStampPackedRefsFile  = "packed-refs"
+	refChangeStampReftableListing = "reftable/tables.list"
+	// refChangeStampMaximumEntries bounds the entries one stamp reads, each
+	// one stat. A mailbox holding more is listed on the caller's rhythm
+	// alone, so a stamp never costs more than about a millisecond.
+	refChangeStampMaximumEntries = 1024
+	refChangeStampAbsentMarker   = byte(0)
+	refChangeStampPresentMarker  = byte(1)
+	refChangeStampEntrySeparator = byte(0)
+	// refChangeStampNoIdentity is the identity of a file on a platform that
+	// names none.
+	refChangeStampNoIdentity = uint64(0)
+	// A file's stamp is a marker byte, then its size, its modification time
+	// in nanoseconds and its identity, eight bytes each.
+	refChangeStampMarkerBytes    = 1
+	refChangeStampNumberBytes    = 8
+	refChangeStampNumberCount    = 3
+	refChangeStampFileBytes      = refChangeStampMarkerBytes + refChangeStampNumberCount*refChangeStampNumberBytes
+	refChangeStampTimeOffset     = refChangeStampMarkerBytes + refChangeStampNumberBytes
+	refChangeStampIdentityOffset = refChangeStampTimeOffset + refChangeStampNumberBytes
+)
+
+// RefChangeStamp tells one state of a repository's branches from another. Two
+// equal stamps mean the branches are very likely unchanged; two different
+// stamps mean something under them was written.
+type RefChangeStamp uint64
+
+// ResolveRemoteRefStamp answers the stamp of remote's branches when this
+// handle reads remote in place, and false when the remote is reached through
+// the Git transport or holds too many entries to stamp cheaply. It starts no
+// process once the remote has been judged.
+func (c *LocalGitx) ResolveRemoteRefStamp(ctx context.Context, remote string) (RefChangeStamp, bool) {
+	local, isLocal := c.resolveRemote(ctx, remote).(*localRepositoryRemote)
+	if !isLocal {
+		return 0, false
+	}
+	return stampRefStorage(local.repository.Dir)
+}
+
+// stampRefStorage digests the files git keeps a bare repository's branches
+// in: packed-refs, reftable's table listing, and every folder and loose ref
+// under refs/heads.
+func stampRefStorage(gitDir string) (RefChangeStamp, bool) {
+	digest := fnv.New64a()
+	writeRefFileStamp(digest, filepath.Join(gitDir, refChangeStampPackedRefsFile))
+	writeRefFileStamp(digest, filepath.Join(gitDir, filepath.FromSlash(refChangeStampReftableListing)))
+	entries := 0
+	err := filepath.WalkDir(filepath.Join(gitDir, filepath.FromSlash(refChangeStampHeadsFolder)),
+		func(path string, entry fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				// A folder removed while it is walked is a change the next
+				// stamp sees; this one records that it could not read it.
+				_, _ = digest.Write([]byte{refChangeStampAbsentMarker})
+				return nil
+			}
+			entries++
+			if entries > refChangeStampMaximumEntries {
+				return fs.SkipAll
+			}
+			_, _ = digest.Write([]byte(path))
+			_, _ = digest.Write([]byte{refChangeStampEntrySeparator})
+			info, err := entry.Info()
+			if err != nil {
+				_, _ = digest.Write([]byte{refChangeStampAbsentMarker})
+				return nil
+			}
+			writeRefInfoStamp(digest, info)
+			return nil
+		})
+	if err != nil || entries > refChangeStampMaximumEntries {
+		return 0, false
+	}
+	return RefChangeStamp(digest.Sum64()), true
+}
+
+// writeRefFileStamp adds a file's presence, size, modification time and
+// identity to the digest.
+func writeRefFileStamp(digest hash.Hash64, path string) {
+	info, err := os.Stat(path)
+	if err != nil {
+		_, _ = digest.Write([]byte{refChangeStampAbsentMarker})
+		return
+	}
+	writeRefInfoStamp(digest, info)
+}
+
+// writeRefInfoStamp adds what tells one version of a file from the next: its
+// size, its modification time and, where the platform has one, the identity
+// of the file itself, which a rename over the name always changes even
+// within one tick of a coarse file system clock.
+func writeRefInfoStamp(digest hash.Hash64, info fs.FileInfo) {
+	var fields [refChangeStampFileBytes]byte
+	fields[0] = refChangeStampPresentMarker
+	binary.LittleEndian.PutUint64(fields[refChangeStampMarkerBytes:refChangeStampTimeOffset], uint64(info.Size()))
+	binary.LittleEndian.PutUint64(fields[refChangeStampTimeOffset:refChangeStampIdentityOffset],
+		uint64(info.ModTime().UnixNano()))
+	binary.LittleEndian.PutUint64(fields[refChangeStampIdentityOffset:], resolveFileIdentity(info))
+	_, _ = digest.Write(fields[:])
+}

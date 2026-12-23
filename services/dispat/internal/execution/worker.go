@@ -386,8 +386,11 @@ func (w *Worker) poll(ctx context.Context) string {
 	rhythm := newWorkerPollRhythm(time.Now())
 	feedWake := w.feedNotifications()
 	defer w.stopFeedWaits()
+	change := newWorkerChangeWatch(w.Mailbox, w.Log)
+	defer change.stop()
 	for {
 		w.isListingDue.Store(false)
+		change.capture(ctx)
 		isProgress := w.tick(ctx)
 		w.reconcileFeedWaits(ctx)
 		now := time.Now()
@@ -399,6 +402,10 @@ func (w *Worker) poll(ctx context.Context) string {
 		}
 		w.maintainIdleCache(ctx, time.Now())
 		next.Reset(interval)
+		var changeCheck <-chan time.Time
+		if w.isAwaitingDiscovery(time.Now()) {
+			changeCheck = change.arm(interval)
+		}
 		for isWaiting := !w.isListingDue.Load(); isWaiting; {
 			select {
 			case <-ctx.Done():
@@ -414,6 +421,11 @@ func (w *Worker) poll(ctx context.Context) string {
 			case <-next.C:
 				w.Log.Trace().Dur("interval", interval).Msg("polling the mailbox")
 				isWaiting = false
+			case <-changeCheck:
+				isWaiting = !change.isChanged(ctx)
+				if isWaiting {
+					changeCheck = change.rearm()
+				}
 			case <-wake:
 				interval = minimumPollInterval
 				isWaiting = false
