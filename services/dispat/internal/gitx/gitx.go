@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -693,6 +692,14 @@ type LocalGitx struct {
 	// looseObjects describes the store for the writer that needs no git
 	// process (see loose_object_store.go).
 	looseObjects looseObjectStoreHolder
+	// localRemotes is what each remote this handle reached was judged to be
+	// (see transport_remote.go).
+	localRemotes localRemoteRegistry
+	// isForeignRepository marks a handle opened on another party's
+	// repository, a mailbox reached as a local path: its git runs in the
+	// environment git's own local transport gives the remote side (see
+	// local_remote.go).
+	isForeignRepository bool
 }
 
 var _ Gitx = (*LocalGitx)(nil)
@@ -833,7 +840,7 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 	// branch that moved is recognised by its wording (see classifyPush). A
 	// localised checkout would defeat that silently, so every invocation asks
 	// for the C locale.
-	cmd.Env = append(append(os.Environ(), "LC_ALL=C", "LANG=C"), stream.env...)
+	cmd.Env = append(append(c.formatEnvironment(), "LC_ALL=C", "LANG=C"), stream.env...)
 	var out, stderr bytes.Buffer
 	stdin, input := newGitCommandInput(stream.stdin)
 	cmd.Stdin = stdin

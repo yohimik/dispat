@@ -530,16 +530,28 @@ func (c *LocalGitx) DeleteRemoteBranchesLease(ctx context.Context, remote string
 // and a reply naming a million refs would otherwise be read into memory
 // before anything had a chance to refuse it.
 func (c *LocalGitx) ListRemoteHeads(ctx context.Context, remote, pattern string) ([]RemoteHead, error) {
+	return c.resolveRemote(ctx, remote).listHeads(ctx, pattern)
+}
+
+// listRemoteHeadsOverTransport is ListRemoteHeads through `git ls-remote`.
+func (c *LocalGitx) listRemoteHeadsOverTransport(ctx context.Context, remote, pattern string) ([]RemoteHead, error) {
 	scanner := &remoteHeadScanner{}
 	_, err := c.runStream(ctx, gitStream{stdout: scanner}, "ls-remote", "--heads", "--", remote, pattern)
+	return completeRemoteHeadListing(scanner, err, remote, "listing "+pattern)
+}
+
+// completeRemoteHeadListing is the end of one listing, whichever strategy
+// read it: the scanner's own refusal first, then the reader's failure, then
+// an entry cut off, and otherwise the heads in name order.
+func completeRemoteHeadListing(scanner *remoteHeadScanner, err error, remote, operation string) ([]RemoteHead, error) {
 	if scanner.err != nil {
-		return nil, transportError(scanner.err, remote, "listing %s", pattern)
+		return nil, transportError(scanner.err, remote, "%s", operation)
 	}
 	if err != nil {
-		return nil, transportError(err, remote, "listing %s", pattern)
+		return nil, transportError(err, remote, "%s", operation)
 	}
 	if scanner.pending.Len() != 0 {
-		return nil, transportError(errors.New("the remote ref listing ended mid-entry"), remote, "listing %s", pattern)
+		return nil, transportError(errors.New("the remote ref listing ended mid-entry"), remote, "%s", operation)
 	}
 	sort.Slice(scanner.heads, func(i, j int) bool { return scanner.heads[i].Name < scanner.heads[j].Name })
 	return scanner.heads, nil
@@ -558,7 +570,7 @@ func (c *LocalGitx) ListRemoteHeadsExact(ctx context.Context, remote string, bra
 		return nil, fmt.Errorf("gitx: %d refs in one exact listing, at most %d: %w",
 			len(branches), MaxTransportBatch, ErrTransportLimit)
 	}
-	args := []string{"ls-remote", "--heads", "--", remote}
+	refs := make([]string, 0, len(branches))
 	wanted := make(map[string]bool, len(branches))
 	for _, branch := range branches {
 		ref, err := transportBranchRef(branch)
@@ -569,23 +581,31 @@ func (c *LocalGitx) ListRemoteHeadsExact(ctx context.Context, remote string, bra
 			return nil, fmt.Errorf("gitx: duplicate exact listing ref %s", ref)
 		}
 		wanted[branch] = true
-		args = append(args, ref)
+		refs = append(refs, ref)
 	}
-	scanner := &remoteHeadScanner{maxHeads: len(branches)}
-	_, err := c.runStream(ctx, gitStream{stdout: scanner}, args...)
-	if scanner.err != nil {
-		return nil, transportError(scanner.err, remote, "listing %d exact refs", len(branches))
-	}
+	scanned, err := c.resolveRemote(ctx, remote).listHeadsExact(ctx, refs)
 	if err != nil {
-		return nil, transportError(err, remote, "listing %d exact refs", len(branches))
+		return nil, err
 	}
-	if scanner.pending.Len() != 0 {
-		return nil, transportError(errors.New("the remote ref listing ended mid-entry"), remote,
-			"listing %d exact refs", len(branches))
-	}
-	seen := make(map[string]string, len(branches))
-	heads := make([]RemoteHead, 0, len(branches))
-	for _, head := range scanner.heads {
+	return selectExactHeads(scanned, wanted, remote)
+}
+
+// listRemoteHeadsExactOverTransport is one `git ls-remote` naming every ref.
+// What it answers is ls-remote's own listing, which can name more refs than
+// were asked for: selectExactHeads keeps the asked ones.
+func (c *LocalGitx) listRemoteHeadsExactOverTransport(ctx context.Context, remote string, refs []string) ([]RemoteHead, error) {
+	args := append([]string{"ls-remote", "--heads", "--", remote}, refs...)
+	scanner := &remoteHeadScanner{maxHeads: len(refs)}
+	_, err := c.runStream(ctx, gitStream{stdout: scanner}, args...)
+	return completeRemoteHeadListing(scanner, err, remote, fmt.Sprintf("listing %d exact refs", len(refs)))
+}
+
+// selectExactHeads keeps the heads that were asked for, once each, in name
+// order, and refuses two different answers about one name.
+func selectExactHeads(scanned []RemoteHead, wanted map[string]bool, remote string) ([]RemoteHead, error) {
+	seen := make(map[string]string, len(wanted))
+	heads := make([]RemoteHead, 0, len(wanted))
+	for _, head := range scanned {
 		if !wanted[head.Name] {
 			continue
 		}
@@ -1834,7 +1854,7 @@ func OpenObjectReader(ctx context.Context, git *LocalGitx) (*ObjectReader, error
 	gitInvocations.Add(1)
 	running, stop := context.WithCancel(ctx)
 	cmd := git.newCommand(running, "cat-file", "--batch")
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "LANG=C", transportDisableReplacementEnvironmentValue)
+	cmd.Env = append(git.formatEnvironment(), "LC_ALL=C", "LANG=C", transportDisableReplacementEnvironmentValue)
 	cmd.WaitDelay = 10 * time.Second
 	script.SetProcessGroup(cmd)
 	stdin, err := cmd.StdinPipe()
