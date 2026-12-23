@@ -26,8 +26,9 @@ func TestChoreographyCompiledSweepRestoresReturnChannelForClaimedPeer(t *testing
 
 // choreographySweepRestoresReturnChannelForClaimedPeer kills the first node
 // of a sweep in one distribution mode after the peer's claim was accepted
-// and runs the sweep again from the same checkout.
-func choreographySweepRestoresReturnChannelForClaimedPeer(t *testing.T, mode string) {
+// and runs the sweep again from the same checkout. Both nodes name the
+// mailbox as spelled, by its file:// URL when no spelling is given.
+func choreographySweepRestoresReturnChannelForClaimedPeer(t *testing.T, mode string, spelled ...pathMailboxSpelling) {
 	t.Helper()
 	const script = `printf 'recovery-start %s\n' "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG";
 sleep 60;
@@ -37,10 +38,10 @@ printf 'recovery-finished %s\n' "$DISPAT_PACKAGE" >> "$DISPAT_IT_EXECUTION_LOG"`
 		cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 10, Task: 120, Cancel: 5}
 		cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker,
 			Publish: models.RunOnlyOrchestrator}
-	})
+	}, spellRigMailbox(spelled...))
 	firstHome, peerHome := t.TempDir(), t.TempDir()
 	peerGit := harness.NewGitFault(t, harness.GitFault{Pattern: "*push*refs/heads/dispat-task-*", Code: 128})
-	peer := rig.startWorker(executionWorkerConfig(rig.mailbox), 90,
+	peer := rig.startWorker(executionWorkerConfig(rig.mailbox, spellNodeMailbox(rig.mailbox, spelled...)), 90,
 		append(peerGit.Env(), "HOME="+peerHome,
 			"XDG_CONFIG_HOME="+filepath.Join(peerHome, "config"))...)
 	defer func() {

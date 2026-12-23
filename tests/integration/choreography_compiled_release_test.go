@@ -140,8 +140,9 @@ func TestChoreographyCompiledReleaseReconcilesCompletedGeneration(t *testing.T) 
 
 // choreographyReleaseReconcilesCompletedGeneration completes a release in one
 // distribution mode, republishes its run locator as if the process had died
-// before retiring it, and releases again from the same checkout.
-func choreographyReleaseReconcilesCompletedGeneration(t *testing.T, mode string) {
+// before retiring it, and releases again from the same checkout. Both nodes
+// name the mailbox as spelled, by its file:// URL when no spelling is given.
+func choreographyReleaseReconcilesCompletedGeneration(t *testing.T, mode string, spelled ...pathMailboxSpelling) {
 	t.Helper()
 	release := func(rig *executionRig, env []string) harness.RunResult {
 		return rig.repo.CommandEnv(rig.env(env...), append(append([]string{"release"}, executionModeArgs(mode)...),
@@ -158,10 +159,10 @@ func choreographyReleaseReconcilesCompletedGeneration(t *testing.T, mode string)
 				cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker,
 					Publish: models.RunOnlyOrchestrator}
 				cfg.Scripts["build"] = models.Script{executionRecordingScript}
-			})
+			}, spellRigMailbox(spelled...))
 			firstHome, peerHome := t.TempDir(), t.TempDir()
 			peerGit := harness.NewGitFault(t, harness.GitFault{Pattern: "*push*refs/heads/dispat-task-*", Code: 128})
-			peer := rig.startWorker(executionWorkerConfig(rig.mailbox), 90,
+			peer := rig.startWorker(executionWorkerConfig(rig.mailbox, spellNodeMailbox(rig.mailbox, spelled...)), 90,
 				append(peerGit.Env(), "HOME="+peerHome,
 					"XDG_CONFIG_HOME="+filepath.Join(peerHome, "config"))...)
 			defer peer.stop(t)

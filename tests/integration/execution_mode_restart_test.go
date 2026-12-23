@@ -100,39 +100,48 @@ func TestExecutionFirstNodeRestartRefusesUnsealedReleaseInEachMode(t *testing.T)
 	skipDistributedModeOnWindows(t)
 	for _, mode := range executionAllModeNames {
 		t.Run(mode, func(t *testing.T) {
-			rig := newExecutionRig(t, func(cfg *models.File) {
-				cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 10, Task: 120, Cancel: 5}
-				cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyOrchestrator}
-				cfg.Scripts["build"] = models.Script{restartScript}
-			})
-			peer := rig.startWorker(executionWorkerConfig(rig.mailbox), 90)
-			// The peer still runs the accepted command and cannot report it to
-			// a first node that is gone; a bounded report wait would only
-			// lengthen the scenario, so it ends the way its first node did.
-			defer func() {
-				peer.proc.Signal(syscall.SIGKILL)
-				peer.proc.Wait()
-			}()
-			env := restartFirstNodeEnv(t)
-			args := append(append([]string{"release"}, executionModeArgs(mode)...), "--return-endpoint", rig.returnURL)
-			restartKillAfterClaim(t, rig, rig.repo.StartReleaseEnv(rig.env(env...), args...), "core:1:")
-
-			second := rig.repo.CommandEnv(rig.env(env...), args...)
-
-			require.NotEqual(t, 0, second.Code, "stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr)
-			require.Contains(t, second.Stdout+second.Stderr, restartUnsealedRunError)
-			started, finished := restartCommandStarts(t, rig)
-			require.Equal(t, restartCommandStartOnce, started, "no command started again")
-			require.Zero(t, finished)
-			for _, tag := range rig.repo.TagList() {
-				require.NotContains(t, tag, "@", "no package version was tagged")
-			}
-			require.True(t, remoteHoldsLock(t, rig.origin), "the release lock stays for the operator")
-			_, err := os.Stat(filepath.Join(restartReturnRuns(rig), restartActiveRunName))
-			require.NoError(t, err, "the run locator stays for the operator")
-			require.Len(t, executionProtocolRefs(t, rig.mailbox, "dispat-ledger-"), 1, "no new run was started")
+			executionFirstNodeRestartRefusesUnsealedRelease(t, mode)
 		})
 	}
+}
+
+// executionFirstNodeRestartRefusesUnsealedRelease kills the first node of a
+// release in one distribution mode after the peer's build claim was accepted
+// and releases again from the same checkout. Both nodes name the mailbox as
+// spelled, by its file:// URL when no spelling is given.
+func executionFirstNodeRestartRefusesUnsealedRelease(t *testing.T, mode string, spelled ...pathMailboxSpelling) {
+	t.Helper()
+	rig := newExecutionRig(t, func(cfg *models.File) {
+		cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 10, Task: 120, Cancel: 5}
+		cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyOrchestrator}
+		cfg.Scripts["build"] = models.Script{restartScript}
+	}, spellRigMailbox(spelled...))
+	peer := rig.startWorker(executionWorkerConfig(rig.mailbox, spellNodeMailbox(rig.mailbox, spelled...)), 90)
+	// The peer still runs the accepted command and cannot report it to
+	// a first node that is gone; a bounded report wait would only
+	// lengthen the scenario, so it ends the way its first node did.
+	defer func() {
+		peer.proc.Signal(syscall.SIGKILL)
+		peer.proc.Wait()
+	}()
+	env := restartFirstNodeEnv(t)
+	args := append(append([]string{"release"}, executionModeArgs(mode)...), "--return-endpoint", rig.returnURL)
+	restartKillAfterClaim(t, rig, rig.repo.StartReleaseEnv(rig.env(env...), args...), "core:1:")
+
+	second := rig.repo.CommandEnv(rig.env(env...), args...)
+
+	require.NotEqual(t, 0, second.Code, "stdout:\n%s\nstderr:\n%s", second.Stdout, second.Stderr)
+	require.Contains(t, second.Stdout+second.Stderr, restartUnsealedRunError)
+	started, finished := restartCommandStarts(t, rig)
+	require.Equal(t, restartCommandStartOnce, started, "no command started again")
+	require.Zero(t, finished)
+	for _, tag := range rig.repo.TagList() {
+		require.NotContains(t, tag, "@", "no package version was tagged")
+	}
+	require.True(t, remoteHoldsLock(t, rig.origin), "the release lock stays for the operator")
+	_, err := os.Stat(filepath.Join(restartReturnRuns(rig), restartActiveRunName))
+	require.NoError(t, err, "the run locator stays for the operator")
+	require.Len(t, executionProtocolRefs(t, rig.mailbox, "dispat-ledger-"), 1, "no new run was started")
 }
 
 // TestExecutionFirstNodeRestartSettlesClaimedSweepInEachMode: in
