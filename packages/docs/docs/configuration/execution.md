@@ -280,15 +280,18 @@ start. Ownership, `GIT_NAMESPACE`, the checkout's address rewrites, its protocol
 are checked at every operation. The settings behind them are read again when a configuration file changes, and at least
 once a minute.
 
-Objects copied in place stay loose until the repository's own maintenance packs them. With no unpack limit stated,
-git keeps a transfer of 100 objects or more as a pack and syncs it to disk. A copy of that many objects therefore
-syncs every object file it wrote or found, and their folders, before the refs move. A smaller copy is not synced, as
-git does not sync loose objects by default. A write that is refused or loses its lease leaves the objects it copied as unreferenced loose objects, which `git gc` removes once they are older
-than `gc.pruneExpire`, two weeks by default. `receive-pack` drops them at once, from its quarantine. Every copied
-object is hashed again in process with SHA-1 or SHA-256. git's own SHA-1 also detects the known collision attack and
-refuses an object built for it; the copy here does not. A write does not run `git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs `git maintenance run --auto` in
-the repository unless `receive.autogc` is false. A `file://` URL of the same repository always uses the Git transport.
-The two spellings are different endpoints: every link and node of one run states the same one.
+Objects copied in place stay loose until the repository's own maintenance packs them. With no unpack limit stated, git
+keeps a transfer of 100 objects or more as a pack and syncs it to disk. A copy of that many objects therefore syncs
+every object file it wrote or found, and their folders, before the refs move. A smaller copy is not synced, as git does
+not sync loose objects by default. A write that is refused or loses its lease leaves the objects it copied as
+unreferenced loose objects, which `git gc` removes once they are older than `gc.pruneExpire`, two weeks by default.
+`receive-pack` drops them at once, from its quarantine. Every copied object is hashed again in process with SHA-1 or
+SHA-256. git's own SHA-1 also detects the known collision attack and refuses an object built for it; the copy here does
+not. A write does not run `git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs
+`git maintenance run --auto` in the repository unless `receive.autogc` is false. After a fetch in place it runs the same
+command in the checkout, as `git fetch` does. Each repository gets it at most once a minute. A `file://` URL of the same
+repository always uses the Git transport. The two spellings are different endpoints: every link and node of one run
+states the same one.
 
 A worker that states no `endpoint` resolves the coordination repository from the checkout it is started in: the push URL of its release
 remote, `commit.remote` or `origin`, which is what an orchestrator's link with no `endpoint` reaches. The resolution is
