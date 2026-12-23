@@ -706,10 +706,11 @@ proposes as usual`. The orchestrator logs `result accepted and decided in one tr
 with its Result`, and `continuation admitted at the package settlement transaction's tip` or `continuation refused` with
 its `reason`, and `result waited for the package settlement transactions of earlier Results` with how long it `waited`
 and, in `bounded`, whether the wait ended at its bound with a settlement still to come. A node whose result is never sent logs
-`result was not sent; its reserved continuation is released`. Once its broker is attached, the orchestrator makes the
-loose object folders that its own store and the coordination remote's store lack, so no settlement creates one, and
-logs `loose object folders made ahead of the run's transactions` with how many it `made`. A remote the object copy
-would not write into (an address rewrite, a namespace, another owner, a hook or setting) gets no folder. A refused
+`result was not sent; its reserved continuation is released`. Once its broker is attached, the orchestrator makes,
+beside the run, the loose object folders that its own store and the coordination remote's store lack, so that most
+settlements find their folders made (one that writes before a folder is made creates it as before), and logs `loose
+object folders made ahead of the run's transactions` with how many it `made`; a node does the same for its cache and
+its mailbox once its first poll has prepared them. A remote the object copy would not write into (an address rewrite, a namespace, another owner, a hook or setting) gets no folder. A refused
 hand-over is a
 warning: `handed-over continuation was not admitted; the finished task keeps its slot until its finality`. A node that
 restarts with a hand-over in its slot journal warns `the node slot journal holds a lease hand-over left by an earlier

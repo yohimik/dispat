@@ -135,7 +135,7 @@ func (a *App) initializeAndBindChoreography(ctx context.Context,
 	if err := a.returnJournal.armChoreographyAdmission(); err != nil {
 		return nil, err
 	}
-	if err := c.AttachChoreography(persist, broker); err != nil {
+	if err := c.AttachChoreography(ctx, persist, broker); err != nil {
 		return nil, err
 	}
 	a.choreographyBound = choreographyBoundRuntimeState

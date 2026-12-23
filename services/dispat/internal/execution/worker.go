@@ -167,6 +167,11 @@ type Worker struct {
 	// false again after any failure, which is what makes the cache
 	// dispensable rather than a prerequisite.
 	isStorePrepared bool
+	// objectFoldersCtx is the context Serve makes the node's loose object
+	// folders under, and objectFolders the folder making started once the
+	// stores are first prepared; both belong to the poll goroutine.
+	objectFoldersCtx context.Context
+	objectFolders    <-chan struct{}
 	// isCacheCleared becomes true once the transport refs an earlier process
 	// left in the cache have been dropped, which happens once, before the
 	// first poll.
@@ -321,10 +326,17 @@ func (w *Worker) Serve(ctx context.Context) string {
 		started = started.Str(workerMailboxAccessLogField, access)
 	}
 	started.Msg("worker started")
+	foldersCtx, stopFolders := context.WithCancel(ctx)
+	w.objectFoldersCtx = foldersCtx
 	reason := w.poll(ctx)
 	if w.InterpretedPlansAhead != nil {
 		w.InterpretedPlansAhead.Stop()
 	}
+	stopFolders()
+	if w.objectFolders != nil {
+		<-w.objectFolders
+	}
+	w.objectFoldersCtx, w.objectFolders = nil, nil
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		if err := w.refreshSealedCompiledRuns(drainCtx); err != nil {
@@ -665,17 +677,29 @@ func (w *Worker) tickFeed(ctx context.Context) {
 	w.Log.Error().Err(err).Msg("the mailbox could not be served")
 }
 
+// prepareStores opens the store behind the mailbox and, the first time it is
+// open while Serve runs, starts making the node's loose object folders.
+func (w *Worker) prepareStores(ctx context.Context) error {
+	if err := w.PrepareStore(ctx); err != nil {
+		return err
+	}
+	// The memo describes objects the previous store held, and a rebuilt
+	// store holds none of them.
+	w.Mailbox.Forget()
+	w.isStorePrepared = true
+	if w.objectFolders == nil && w.objectFoldersCtx != nil {
+		w.objectFolders = w.makeNodeObjectFoldersAhead(w.objectFoldersCtx)
+	}
+	return nil
+}
+
 // inspectMailbox opens the store when it has to, polls once, and handles
 // every branch whose tip moved.
 func (w *Worker) inspectMailbox(ctx context.Context) (bool, error) {
 	if !w.isStorePrepared {
-		if err := w.PrepareStore(ctx); err != nil {
+		if err := w.prepareStores(ctx); err != nil {
 			return false, err
 		}
-		// The memo describes objects the previous store held, and a rebuilt
-		// store holds none of them.
-		w.Mailbox.Forget()
-		w.isStorePrepared = true
 		if !w.isCacheCleared {
 			w.isCacheCleared = true
 			w.clearLeftoverRefs(ctx)
