@@ -285,6 +285,27 @@ func TestLocalRemoteHiddenRefsAreListedByTheTransport(t *testing.T) {
 	assert.Contains(t, log.String(), "uploadpack.hiderefs")
 }
 
+// TestLocalRemoteRewriteReasonHidesACredential: an address rewrite whose base
+// URL carries a credential sends the listing to the transport, and the
+// reason logged for it, a warning the first time, names the setting with the
+// credential redacted. A pushInsteadOf keeps the listing itself on the
+// repository's path, so no network is reached.
+func TestLocalRemoteRewriteReasonHidesACredential(t *testing.T) {
+	const secret = "s3cret-token"
+	f := newLocalRemoteFixture(t)
+	runGit(t, f.root, "config", "url.https://user:"+secret+"@example.invalid/mailbox.git.pushInsteadOf", f.bare)
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	for range 2 {
+		_, err := git.ListRemoteHeadsExact(t.Context(), f.bare, []string{"other"})
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 1, strings.Count(log.String(), `"level":"warn"`), log.String())
+	assert.Contains(t, log.String(), localRemoteFallbackMessage)
+	assert.Contains(t, log.String(), "url.https://REDACTED@example.invalid/mailbox.git.pushinsteadof")
+	assert.NotContains(t, log.String(), secret)
+}
+
 // TestLocalRemoteJudgement: a remote is read in place only when it is an
 // absolute path to a bare repository this process can open. A file:// URL, a
 // checkout with a working tree and a path that holds no repository are each

@@ -352,10 +352,22 @@ func (r *localRepositoryRemote) findAddressRewrite(values settingValues) string 
 		if isRewrite && slices.ContainsFunc(values[name].all, func(value string) bool {
 			return value != "" && strings.HasPrefix(r.remote, value)
 		}) {
-			return fmt.Sprintf(localRemoteRewriteReasonFormat, name)
+			return fmt.Sprintf(localRemoteRewriteReasonFormat, redactRewriteSetting(name))
 		}
 	}
 	return ""
+}
+
+// redactRewriteSetting is the name of a url.<base>.insteadOf or pushInsteadOf
+// setting with its base redacted: the base is an address, which can carry a
+// credential.
+func redactRewriteSetting(name string) string {
+	suffix := localRemoteInsteadOfSuffix
+	if strings.HasSuffix(name, localRemotePushInsteadOfSuffix) {
+		suffix = localRemotePushInsteadOfSuffix
+	}
+	base := strings.TrimSuffix(strings.TrimPrefix(name, localRemoteInsteadOfPrefix), suffix)
+	return localRemoteInsteadOfPrefix + RedactEndpoint(base) + suffix
 }
 
 // handOver logs why an operation goes through the transport: a warning the
