@@ -83,31 +83,32 @@ const (
 	localRemoteMaintenanceAuto     = "--auto"
 	localRemoteMaintenanceQuiet    = "--quiet"
 
-	localRemoteHookReasonFormat      = "the repository has a %s hook"
-	localRemoteHooksPathReasonFormat = "core.hooksPath is %q, which only git expands"
-	localRemoteAtomicReason          = "receive.advertiseAtomic is false, so the transport refuses an atomic push"
-	localRemoteDeleteCurrentReason   = "a delete names the branch the repository's HEAD names"
-	localRemoteCancelledReasonText   = "the caller stopped waiting before anything was sent"
-	localRemoteAtomicErrorFormat     = "gitx: atomic push on %s: %w"
-	localRemoteAtomicRefusedFormat   = "gitx: atomic push on %s: %w: %w"
-	localRemoteLeasedErrorFormat     = "gitx: %s on %s: %w"
-	localRemoteLeasedRefusedFormat   = "gitx: %s on %s was refused (%w): %w"
-	localRemoteUnknownErrorFormat    = "%w: %w"
-	localRemoteAtomicOperationFormat = "atomically pushing %d refs"
-	localRemoteLeasedOperationFormat = "pushing %s"
-	localRemoteWriteMessage          = "a coordination remote was written in place"
-	localRemoteWorktreeReason        = "the repository has linked worktrees"
-	localRemoteShallowReason         = "the repository is shallow"
-	localRemoteWindowsReason         = "writes on Windows are left to the transport"
-	localRemoteVersionReasonFormat   = "git %q has no ref transaction verbs"
-	localRemoteGateErrorReasonFormat = "the repository could not be checked: %v"
-	localRemoteReadErrorReasonFormat = "the refs could not be read: %v"
-	localRemoteCopyReasonFormat      = "%v"
-	localRemoteDeleteLeaseReason     = "a delete expects a ref to be absent"
-	localRemoteRefLineErrorText      = "gitx: malformed local ref line"
-	localRemoteMaintenanceFailedText = "automatic maintenance of a local coordination remote failed"
-	localRemoteDeleteUnsettledText   = "a leased delete in a local coordination remote did not settle"
-	localRemoteSettingsFailedText    = "the settings of a local coordination remote could not be read for its maintenance"
+	localRemoteHookReasonFormat       = "the repository has a %s hook"
+	localRemoteHooksPathReasonFormat  = "core.hooksPath is %q, which only git expands"
+	localRemoteAtomicReason           = "receive.advertiseAtomic is false, so the transport refuses an atomic push"
+	localRemoteDeleteCurrentReason    = "a delete names the branch the repository's HEAD names"
+	localRemoteDeleteHeadUnreadReason = "the repository keeps its refs where only git reads which branch HEAD names"
+	localRemoteCancelledReasonText    = "the caller stopped waiting before anything was sent"
+	localRemoteAtomicErrorFormat      = "gitx: atomic push on %s: %w"
+	localRemoteAtomicRefusedFormat    = "gitx: atomic push on %s: %w: %w"
+	localRemoteLeasedErrorFormat      = "gitx: %s on %s: %w"
+	localRemoteLeasedRefusedFormat    = "gitx: %s on %s was refused (%w): %w"
+	localRemoteUnknownErrorFormat     = "%w: %w"
+	localRemoteAtomicOperationFormat  = "atomically pushing %d refs"
+	localRemoteLeasedOperationFormat  = "pushing %s"
+	localRemoteWriteMessage           = "a coordination remote was written in place"
+	localRemoteWorktreeReason         = "the repository has linked worktrees"
+	localRemoteShallowReason          = "the repository is shallow"
+	localRemoteWindowsReason          = "writes on Windows are left to the transport"
+	localRemoteVersionReasonFormat    = "git %q has no ref transaction verbs"
+	localRemoteGateErrorReasonFormat  = "the repository could not be checked: %v"
+	localRemoteReadErrorReasonFormat  = "the refs could not be read: %v"
+	localRemoteCopyReasonFormat       = "%v"
+	localRemoteDeleteLeaseReason      = "a delete expects a ref to be absent"
+	localRemoteRefLineErrorText       = "gitx: malformed local ref line"
+	localRemoteMaintenanceFailedText  = "automatic maintenance of a local coordination remote failed"
+	localRemoteDeleteUnsettledText    = "a leased delete in a local coordination remote did not settle"
+	localRemoteSettingsFailedText     = "the settings of a local coordination remote could not be read for its maintenance"
 )
 
 // localRemoteUnsetBranchResult is a ref of a delete with no outcome yet.
@@ -152,6 +153,14 @@ var localRemoteWriteSettingPrefixes = []string{"receive.fsck.", "hook."}
 // localRemoteFalseValues are the spellings git reads as false; a numeric
 // limit of zero is no limit.
 var localRemoteFalseValues = []string{"false", "no", "off", "0"}
+
+// localRemoteBranchResultNames name a delete's results in its log line.
+var localRemoteBranchResultNames = map[BranchResult]string{
+	BranchDeleted: "deleted",
+	BranchStale:   "stale",
+	BranchRefused: "refused",
+	BranchUnknown: "unknown",
+}
 
 // localRemotePushVerdict is what became of a push answered here.
 type localRemotePushVerdict int
@@ -255,7 +264,8 @@ func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []lea
 		current, err = r.rereadExactRefs(ctx, refs)
 	}
 	if err != nil {
-		return r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteReadErrorReasonFormat, err), err)
+		return r.handOverOrUnknown(ctx, localRemoteHandOver{operation: localRemotePushOperationName,
+			reason: fmt.Sprintf(localRemoteReadErrorReasonFormat, err), err: err})
 	}
 	commands, tips := make([]string, 0, len(updates)), make([]string, 0, len(updates))
 	// expected is where each ref has to be for the transaction to prepare.
@@ -318,7 +328,8 @@ func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, cur
 	localRemotePushResult, bool) {
 	values, err := r.settings.resolve(ctx, r.repository)
 	if err != nil {
-		return nil, r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteGateErrorReasonFormat, err), err), true
+		return nil, r.handOverOrUnknown(ctx, localRemoteHandOver{operation: localRemotePushOperationName,
+			reason: fmt.Sprintf(localRemoteGateErrorReasonFormat, err), err: err}), true
 	}
 	stops := make(map[string]string)
 	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: invertRefs(current),
@@ -332,7 +343,8 @@ func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, cur
 	case errors.Is(err, errLocalCopyCorrupt):
 		return nil, localRemotePushResult{verdict: localRemotePushRefused, reason: err}, true
 	}
-	return nil, r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteCopyReasonFormat, err), err), true
+	return nil, r.handOverOrUnknown(ctx, localRemoteHandOver{operation: localRemotePushOperationName,
+		reason: fmt.Sprintf(localRemoteCopyReasonFormat, err), err: err}), true
 }
 
 // invertRefs answers each object of refs with one ref that points at it, the
@@ -350,12 +362,28 @@ func invertRefs(refs map[string]string) map[string]string {
 // handOverOrUnknown hands an operation nothing was sent for to the transport,
 // unless the caller stopped waiting: then the transport would not run either,
 // and the outcome is unknown, as a push cut short is.
-func (r *localRepositoryRemote) handOverOrUnknown(ctx context.Context, operation, reason string, err error) localRemotePushResult {
+func (r *localRepositoryRemote) handOverOrUnknown(ctx context.Context, handOver localRemoteHandOver) localRemotePushResult {
 	if ctx.Err() != nil {
-		return localRemotePushResult{verdict: localRemotePushUnknown, reason: err}
+		return localRemotePushResult{verdict: localRemotePushUnknown, reason: handOver.err}
 	}
-	r.handOver(operation, reason, false)
+	r.handOver(handOver.operation, handOver.reason, false)
 	return localRemotePushResult{verdict: localRemotePushHandedOver}
+}
+
+// localRemoteHandOver is an operation nothing was sent for, why it goes to
+// the transport, and the failure behind that.
+type localRemoteHandOver struct {
+	operation string
+	reason    string
+	err       error
+}
+
+// deleteBatch is one delete call: the leases, the full ref name of each, and
+// the result of each, unset until it is known.
+type deleteBatch struct {
+	leases  []BranchLease
+	refs    []string
+	results []BranchResult
 }
 
 // refTipsListing is where listRefTips reads: a repository, the reader of its
@@ -444,7 +472,7 @@ func (r *localRepositoryRemote) deleteLeased(ctx context.Context, leases []Branc
 		return r.transport.deleteLeased(ctx, leases, refs)
 	}
 	if err := ctx.Err(); err != nil {
-		return r.formatDeleteOutcomes(leases, refs, make([]BranchResult, len(leases)), BranchUnknown), nil
+		return r.formatDeleteOutcomes(deleteBatch{leases: leases, refs: refs, results: make([]BranchResult, len(leases))}, BranchUnknown), nil
 	}
 	if reason, isOperator := r.findDeleteRefusal(ctx, refs); reason != "" {
 		r.handOver(localRemoteDeleteOperationName, reason, isOperator)
@@ -468,11 +496,12 @@ func (r *localRepositoryRemote) deleteLeased(ctx context.Context, leases []Branc
 		}
 		pending = append(pending, i)
 	}
-	pending = r.deleteTogether(ctx, leases, refs, pending, results)
+	batch := deleteBatch{leases: leases, refs: refs, results: results}
+	pending = r.deleteTogether(ctx, batch, pending)
 	for _, i := range pending {
-		r.deleteAlone(ctx, leases, refs, i, results)
+		r.deleteAlone(ctx, batch, i)
 	}
-	outcomes := r.formatDeleteOutcomes(leases, refs, results, BranchUnknown)
+	outcomes := r.formatDeleteOutcomes(batch, BranchUnknown)
 	r.traceOperation(started, append([]string{localRemoteDeleteOperationName}, refs...)...)
 	if slices.Contains(results, BranchDeleted) {
 		r.runOwedMaintenance(ctx)
@@ -490,18 +519,19 @@ func isAnyDeleteLeaseLost(leases []BranchLease, refs []string, current map[strin
 }
 
 // formatDeleteOutcomes answers an outcome per lease, unset ones as fallback,
-// and logs them.
-func (r *localRepositoryRemote) formatDeleteOutcomes(leases []BranchLease, refs []string, results []BranchResult,
-	fallback BranchResult) []BranchOutcome {
-	outcomes := make([]BranchOutcome, 0, len(leases))
-	for i, lease := range leases {
-		if results[i] == localRemoteUnsetBranchResult {
-			results[i] = fallback
+// and logs them by name.
+func (r *localRepositoryRemote) formatDeleteOutcomes(batch deleteBatch, fallback BranchResult) []BranchOutcome {
+	outcomes := make([]BranchOutcome, 0, len(batch.leases))
+	names := make([]string, 0, len(batch.leases))
+	for i, lease := range batch.leases {
+		if batch.results[i] == localRemoteUnsetBranchResult {
+			batch.results[i] = fallback
 		}
-		outcomes = append(outcomes, BranchOutcome{Branch: lease.Branch, Result: results[i]})
+		outcomes = append(outcomes, BranchOutcome{Branch: lease.Branch, Result: batch.results[i]})
+		names = append(names, localRemoteBranchResultNames[batch.results[i]])
 	}
 	r.log.Debug().Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Str(localRemoteOperationField, localRemoteDeleteOperationName).
-		Strs(localRemoteRefsField, refs).Interface(localRemoteVerdictField, results).Msg(localRemoteWriteMessage)
+		Strs(localRemoteRefsField, batch.refs).Strs(localRemoteVerdictField, names).Msg(localRemoteWriteMessage)
 	return outcomes
 }
 
@@ -510,28 +540,27 @@ func (r *localRepositoryRemote) formatDeleteOutcomes(leases []BranchLease, refs 
 // and answers the refs left for one transaction each: those of a transaction
 // that failed for another reason than a moved ref, which a push would still
 // have deleted one by one.
-func (r *localRepositoryRemote) deleteTogether(ctx context.Context, leases []BranchLease, refs []string,
-	pending []int, results []BranchResult) []int {
+func (r *localRepositoryRemote) deleteTogether(ctx context.Context, batch deleteBatch, pending []int) []int {
 	for attempt := 0; attempt < localRemoteDeleteAttemptsCount && len(pending) > 0; attempt++ {
 		commands := make([]string, 0, len(pending))
 		for _, i := range pending {
-			commands = append(commands, fmt.Sprintf(localRemoteDeleteCommandFormat, refs[i], leases[i].ExpectedOld))
+			commands = append(commands, fmt.Sprintf(localRemoteDeleteCommandFormat, batch.refs[i], batch.leases[i].ExpectedOld))
 		}
 		result := r.session.apply(ctx, commands)
 		switch {
 		case result.outcome == refTransactionCommitted:
-			markBranchResults(results, pending, BranchDeleted)
+			markBranchResults(batch.results, pending, BranchDeleted)
 			return nil
 		case result.outcome == refTransactionUnknown || ctx.Err() != nil:
 			r.log.Debug().Err(result.reason).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteDeleteUnsettledText)
-			markBranchResults(results, pending, BranchUnknown)
+			markBranchResults(batch.results, pending, BranchUnknown)
 			return nil
 		}
-		remaining, err := r.setAsideMovedDeletes(ctx, leases, refs, pending, results)
+		remaining, err := r.setAsideMovedDeletes(ctx, batch, pending)
 		if err != nil {
 			r.log.Debug().Err(errors.Join(result.reason, err)).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
 				Msg(localRemoteDeleteUnsettledText)
-			markBranchResults(results, pending, BranchUnknown)
+			markBranchResults(batch.results, pending, BranchUnknown)
 			return nil
 		}
 		if len(remaining) == len(pending) {
@@ -543,37 +572,37 @@ func (r *localRepositoryRemote) deleteTogether(ctx context.Context, leases []Bra
 }
 
 // deleteAlone deletes one ref in a transaction of its own.
-func (r *localRepositoryRemote) deleteAlone(ctx context.Context, leases []BranchLease, refs []string, i int, results []BranchResult) {
-	result := r.session.apply(ctx, []string{fmt.Sprintf(localRemoteDeleteCommandFormat, refs[i], leases[i].ExpectedOld)})
+func (r *localRepositoryRemote) deleteAlone(ctx context.Context, batch deleteBatch, i int) {
+	ref, lease := batch.refs[i], batch.leases[i]
+	result := r.session.apply(ctx, []string{fmt.Sprintf(localRemoteDeleteCommandFormat, ref, lease.ExpectedOld)})
 	if result.outcome == refTransactionCommitted {
-		results[i] = BranchDeleted
+		batch.results[i] = BranchDeleted
 		return
 	}
 	if result.outcome == refTransactionUnknown || ctx.Err() != nil {
-		results[i] = BranchUnknown
+		batch.results[i] = BranchUnknown
 		return
 	}
-	settled := r.settleUnprepared(ctx, settledRefs{expected: map[string]string{refs[i]: leases[i].ExpectedOld},
-		leased: []string{refs[i]}}, result.reason)
+	settled := r.settleUnprepared(ctx, settledRefs{expected: map[string]string{ref: lease.ExpectedOld},
+		leased: []string{ref}}, result.reason)
 	switch settled.verdict {
 	case localRemotePushStale:
-		results[i] = BranchStale
+		batch.results[i] = BranchStale
 	case localRemotePushRefused:
 		r.log.Debug().Err(settled.reason).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteDeleteUnsettledText)
-		results[i] = BranchRefused
+		batch.results[i] = BranchRefused
 	default:
-		results[i] = BranchUnknown
+		batch.results[i] = BranchUnknown
 	}
 }
 
 // setAsideMovedDeletes marks stale the pending refs that are no longer at
 // their lease, and answers the rest. A read that fails is answered as an
 // error, so nothing is marked on a guess.
-func (r *localRepositoryRemote) setAsideMovedDeletes(ctx context.Context, leases []BranchLease, refs []string,
-	pending []int, results []BranchResult) ([]int, error) {
+func (r *localRepositoryRemote) setAsideMovedDeletes(ctx context.Context, batch deleteBatch, pending []int) ([]int, error) {
 	pendingRefs := make([]string, 0, len(pending))
 	for _, i := range pending {
-		pendingRefs = append(pendingRefs, refs[i])
+		pendingRefs = append(pendingRefs, batch.refs[i])
 	}
 	current, err := r.rereadExactRefs(ctx, pendingRefs)
 	if err != nil {
@@ -581,8 +610,8 @@ func (r *localRepositoryRemote) setAsideMovedDeletes(ctx context.Context, leases
 	}
 	remaining := make([]int, 0, len(pending))
 	for _, i := range pending {
-		if current[refs[i]] != leases[i].ExpectedOld {
-			results[i] = BranchStale
+		if current[batch.refs[i]] != batch.leases[i].ExpectedOld {
+			batch.results[i] = BranchStale
 			continue
 		}
 		remaining = append(remaining, i)
@@ -624,6 +653,12 @@ func (r *localRepositoryRemote) runOwedMaintenance(ctx context.Context) {
 func (r *localRepositoryRemote) findWriteRefusal(ctx context.Context, isAtomic bool) (string, bool) {
 	if runtime.GOOS == localRemoteWindowsPlatformName {
 		return localRemoteWindowsReason, false
+	}
+	if refusal, err := r.findOperationRefusal(ctx); err != nil || refusal != "" {
+		if err != nil {
+			return fmt.Sprintf(localRemoteGateErrorReasonFormat, err), false
+		}
+		return refusal, true
 	}
 	values, err := r.settings.resolve(ctx, r.repository)
 	if err != nil {
@@ -672,6 +707,11 @@ func (r *localRepositoryRemote) findDeleteRefusal(ctx context.Context, refs []st
 	if setting, isSet := values[localRemoteDenyDeleteCurrentSetting]; isSet &&
 		slices.Contains(localRemoteDeleteCurrentAllowances, strings.ToLower(setting.value)) {
 		return "", false
+	}
+	// A repository whose refs are not files keeps a stub HEAD file; git
+	// alone reads which branch HEAD names there.
+	if err := r.refFiles.requireFilesBackend(); err != nil {
+		return localRemoteDeleteHeadUnreadReason, false
 	}
 	head, err := os.ReadFile(filepath.Join(r.repository.Dir, localRemoteHeadFileName))
 	if err != nil {

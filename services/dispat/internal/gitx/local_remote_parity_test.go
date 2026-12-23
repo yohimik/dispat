@@ -344,16 +344,61 @@ func TestLocalRemoteNamesWhoSetsASetting(t *testing.T) {
 	assert.Equal(t, "the global git configuration", values.describeSetter("transfer.fsckobjects"))
 }
 
-// TestLocalRemoteJudgementOfAnAddressThisCheckoutRewrites: a checkout whose
-// url.*.insteadOf rewrites the remote's path reaches the rewritten address
-// through the transport, as git would.
-func TestLocalRemoteJudgementOfAnAddressThisCheckoutRewrites(t *testing.T) {
-	f := newLocalRemoteFixture(t)
-	runGit(t, f.root, "config", "url.file://"+f.bare+".insteadOf", f.bare)
+// TestLocalRemoteFollowsWhatTheCheckoutStatesMidRun: an address rewrite of
+// the checkout, each value of one stated several times, and a protocol policy
+// only git applies send the next operation to the transport, though the
+// remote was judged local before they were stated.
+func TestLocalRemoteFollowsWhatTheCheckoutStatesMidRun(t *testing.T) {
+	cases := map[string]func(t *testing.T, f *localRemoteFixture){
+		"insteadOf": func(t *testing.T, f *localRemoteFixture) {
+			runGit(t, f.root, "config", "url.file://"+f.bare+".insteadOf", f.bare)
+		},
+		"insteadOf stated several times": func(t *testing.T, f *localRemoteFixture) {
+			name := "url.file://" + f.bare + ".insteadOf"
+			for _, value := range []string{"/elsewhere", f.bare, "/nowhere"} {
+				runGit(t, f.root, "config", "--add", name, value)
+			}
+		},
+		"protocol.file.allow": func(t *testing.T, f *localRemoteFixture) {
+			runGit(t, f.root, "config", "protocol.file.allow", "always")
+		},
+		"GIT_ALLOW_PROTOCOL": func(t *testing.T, _ *localRemoteFixture) { t.Setenv("GIT_ALLOW_PROTOCOL", "file") },
+	}
+	for name, state := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newLocalRemoteFixture(t)
+			git, log := newLoggedGitx(f.root)
+			defer git.CloseLocalRemotes()
+			_, err := git.ListRemoteHeadsExact(t.Context(), f.bare, []string{"other"})
+			require.NoError(t, err)
+			log.requireNoTransport(t)
+
+			state(t, f)
+			_, err = git.ListRemoteHeadsExact(t.Context(), f.bare, []string{"other"})
+			require.NoError(t, err)
+			assert.Equal(t, 1, log.countVerb("ls-remote"), log.String())
+			assert.Contains(t, log.String(), localRemoteFallbackMessage)
+		})
+	}
+}
+
+// TestLocalRemoteWriteFollowsAPrePushHookMovedMidRun: a core.hooksPath the
+// checkout states after its first write moves the pre-push hook; the next
+// write finds it there and goes to git push.
+func TestLocalRemoteWriteFollowsAPrePushHookMovedMidRun(t *testing.T) {
+	f := newWriteFixture(t)
 	git, log := newLoggedGitx(f.root)
-	_, isLocal := git.resolveRemote(t.Context(), f.bare).(*localRepositoryRemote)
-	assert.False(t, isLocal)
-	assert.Contains(t, log.String(), "insteadof")
+	defer git.CloseLocalRemotes()
+	require.NoError(t, git.PushCreate(t.Context(), f.bare, f.first, "dispat-a"))
+	log.requireNoTransport(t)
+
+	folder := filepath.Join(f.root, "moved-hooks")
+	require.NoError(t, os.MkdirAll(folder, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "pre-push"), []byte("#!/bin/sh\nexit 0\n"), 0o755))
+	runGit(t, f.root, "config", "core.hooksPath", folder)
+	require.NoError(t, git.PushCreate(t.Context(), f.bare, f.second, "dispat-b"))
+	assert.Equal(t, 1, log.countVerb("push"), log.String())
+	assert.Contains(t, log.String(), localRemotePrePushReason)
 }
 
 // TestLocalRemoteJudgementOfAnotherUsersRepository: a repository owned by

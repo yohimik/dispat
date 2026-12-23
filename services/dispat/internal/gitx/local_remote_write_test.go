@@ -435,6 +435,13 @@ func TestLocalRemoteWriteGate(t *testing.T) {
 		"shallow": func(t *testing.T, bare string) {
 			require.NoError(t, os.WriteFile(filepath.Join(bare, "shallow"), nil, 0o644))
 		},
+		"hook configuration": func(t *testing.T, bare string) {
+			runGit(t, bare, "config", "hook.audit.command", "true")
+			runGit(t, bare, "config", "hook.audit.event", "pre-receive")
+		},
+		"linked worktrees": func(t *testing.T, bare string) {
+			require.NoError(t, os.MkdirAll(filepath.Join(bare, "worktrees", "linked"), 0o755))
+		},
 	}
 	for name, prepare := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -447,6 +454,24 @@ func TestLocalRemoteWriteGate(t *testing.T) {
 			git.CloseLocalRemotes()
 		})
 	}
+	t.Run("git version", func(t *testing.T) {
+		f := newWriteFixture(t)
+		git, log := newLoggedGitx(f.root)
+		defer git.CloseLocalRemotes()
+		localRemoteOf(t, git, f.bare).version = "git version 2.29.3"
+		require.NoError(t, git.PushCreate(t.Context(), f.bare, f.first, "dispat-a"))
+		assert.Equal(t, 1, log.countVerb("push"), "the write went through the transport")
+	})
+	t.Run("setting stated mid-run", func(t *testing.T) {
+		f := newWriteFixture(t)
+		git, log := newLoggedGitx(f.root)
+		defer git.CloseLocalRemotes()
+		require.NoError(t, git.PushCreate(t.Context(), f.bare, f.first, "dispat-a"))
+		log.requireNoTransport(t)
+		runGit(t, f.bare, "config", "receive.denyNonFastForwards", "true")
+		require.NoError(t, git.PushCreate(t.Context(), f.bare, f.first, "dispat-b"))
+		assert.Equal(t, 1, log.countVerb("push"), "the write went through the transport")
+	})
 	t.Run("false settings", func(t *testing.T) {
 		f := newWriteFixture(t)
 		runGit(t, f.bare, "config", "receive.denyNonFastForwards", "false")
@@ -653,7 +678,8 @@ func TestLocalRemoteHelpersEndWithTheirOwner(t *testing.T) {
 }
 
 // TestLocalRemoteDeleteRunsOwedMaintenance: closing branches in place runs
-// the automatic maintenance receive-pack would have run, paced.
+// the automatic maintenance receive-pack would have run, paced, and logs each
+// branch's result by name.
 func TestLocalRemoteDeleteRunsOwedMaintenance(t *testing.T) {
 	f := newWriteFixture(t)
 	f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
@@ -663,7 +689,28 @@ func TestLocalRemoteDeleteRunsOwedMaintenance(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []BranchOutcome{{Branch: "dispat-a", Result: BranchDeleted}}, outcomes)
 	assert.Equal(t, 1, log.countVerb("maintenance"))
+	assert.Contains(t, log.String(), `"verdict":["deleted"]`, "the delete line names its results")
 	git.CloseLocalRemotes()
+}
+
+// TestLocalRemoteDeleteInAReftableRepositoryIsGits: a repository keeping its
+// refs in a reftable has a stub HEAD file, so which branch HEAD names, which
+// receive-pack refuses to delete, is git's to read: deletes go to git push,
+// for that branch and every other.
+func TestLocalRemoteDeleteInAReftableRepositoryIsGits(t *testing.T) {
+	f := newWriteFixture(t)
+	reftable := filepath.Join(t.TempDir(), "reftable.git")
+	runGit(t, f.root, "init", "-q", "--bare", "--ref-format=reftable", "--initial-branch=dispat-a", reftable)
+	runGit(t, f.root, "push", "-q", reftable, f.first+":refs/heads/dispat-a", f.first+":refs/heads/dispat-b")
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+
+	for _, branch := range []string{"dispat-a", "dispat-b"} {
+		log.Reset()
+		_, err := git.DeleteRemoteBranchesLease(t.Context(), reftable, []BranchLease{{Branch: branch, ExpectedOld: f.first}})
+		require.NoError(t, err)
+		assert.Equal(t, 1, log.countVerb("push"), "the delete of %s went to git push:\n%s", branch, log.String())
+	}
 }
 
 // TestLocalRemoteWriteNeedsItsTipsInThisCheckout: a tip this checkout lost is

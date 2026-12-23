@@ -37,11 +37,12 @@ const (
 	localRemoteCommonDirFlag            = "--git-common-dir"
 	localRemoteSetCommandFormat         = "update %s %s %s\n"
 	localRemoteFetchVerifyCommandFormat = "verify %s %s\n"
-	localRemoteCheckoutPathsCount       = 4
+	localRemoteCheckoutPathsCount       = 5
 	localRemoteConfigPathIndex          = 0
 	localRemoteShallowPathIndex         = 1
 	localRemotePrePushPathIndex         = 2
 	localRemoteCommonDirIndex           = 3
+	localRemoteObjectFormatIndex        = 4
 	// localRemotePrePushHookPath is the hook `git push` runs in the pushing
 	// checkout; git's --git-path follows core.hooksPath for it.
 	localRemotePrePushHookPath = "hooks/pre-push"
@@ -64,12 +65,16 @@ const (
 var localRemoteFetchSettings = []string{"fetch.fsckobjects", "transfer.fsckobjects"}
 
 // localFetchCheckout is where a fetch writes: the checkout's configuration
-// and shallow file, as git names them, its settings, and its ref files.
+// and shallow file, as git names them, its settings, and its ref files. It is
+// described again when its configuration file changes, which is where
+// core.hooksPath moves the pre-push hook, and at least once a minute.
 type localFetchCheckout struct {
 	shallowPath string
 	prePushPath string
 	settings    repositorySettings
 	refFiles    *refFileReader
+	stamp       localFileStamp
+	describedAt time.Time
 }
 
 func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []string) error {
@@ -183,7 +188,8 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 // what it receives or is shallow.
 func (r *localRepositoryRemote) findFetchRefusal(ctx context.Context) (string, bool, error) {
 	if refusal, err := r.findReadRefusal(ctx); err != nil || refusal != "" {
-		return refusal, true, err
+		// A failed read is no operator's doing.
+		return refusal, err == nil, err
 	}
 	if _, err := os.Lstat(filepath.Join(r.repository.Dir, localRemoteShallowFileName)); err == nil {
 		return localRemoteSourceShallowReason, true, nil
@@ -211,19 +217,22 @@ func (r *localRepositoryRemote) findFetchRefusal(ctx context.Context) (string, b
 	return "", false, nil
 }
 
-// resolveCheckout asks git once where this checkout keeps its configuration,
-// its shallow file, its pre-push hook and its shared refs, which a linked
-// worktree keeps in the main one.
+// resolveCheckout asks git where this checkout keeps its configuration, its
+// shallow file, its pre-push hook and its shared refs, which a linked
+// worktree keeps in the main one, and asks again once the description is
+// stale.
 func (r *localRepositoryRemote) resolveCheckout(ctx context.Context) (*localFetchCheckout, error) {
 	r.checkoutMu.Lock()
 	defer r.checkoutMu.Unlock()
-	if r.checkout != nil {
+	if r.checkout != nil && time.Since(r.checkout.describedAt) < localRemoteSettingsLifetime &&
+		stampLocalFile(r.checkout.settings.configPath) == r.checkout.stamp {
 		return r.checkout, nil
 	}
+	describedAt := time.Now()
 	git := r.transport.git
 	out, err := git.run(ctx, transportResolveRevisionCommandName, localRemotePathFormatFlag,
 		localRemoteGitPathFlag, localRemoteConfigurationFileName, localRemoteGitPathFlag, localRemoteShallowFileName,
-		localRemoteGitPathFlag, localRemotePrePushHookPath, localRemoteCommonDirFlag)
+		localRemoteGitPathFlag, localRemotePrePushHookPath, localRemoteCommonDirFlag, looseObjectStoreFormatFlag)
 	if err != nil {
 		return nil, fmt.Errorf(localRemoteCheckoutPathsErrorFormat, git.Dir, err)
 	}
@@ -231,9 +240,10 @@ func (r *localRepositoryRemote) resolveCheckout(ctx context.Context) (*localFetc
 	if len(paths) != localRemoteCheckoutPathsCount || !filepath.IsAbs(paths[localRemoteCommonDirIndex]) {
 		return nil, fmt.Errorf(localRemoteCheckoutPathsErrorFormat, git.Dir, fmt.Errorf(localRemoteCheckoutPathsMalformedText, out))
 	}
+	configPath := paths[localRemoteConfigPathIndex]
 	r.checkout = &localFetchCheckout{shallowPath: paths[localRemoteShallowPathIndex], prePushPath: paths[localRemotePrePushPathIndex],
-		settings: repositorySettings{configPath: paths[localRemoteConfigPathIndex]},
-		refFiles: newRefFileReader(paths[localRemoteCommonDirIndex])}
+		settings: repositorySettings{configPath: configPath}, refFiles: newFormatRefFileReader(paths[localRemoteCommonDirIndex], paths[localRemoteObjectFormatIndex]),
+		stamp: stampLocalFile(configPath), describedAt: describedAt}
 	return r.checkout, nil
 }
 

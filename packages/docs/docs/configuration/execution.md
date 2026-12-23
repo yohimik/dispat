@@ -219,9 +219,10 @@ the atomic batches and the outcomes are the ones a push reports.
   git's order: the loose ref files first, then `packed-refs` for the refs not found loose. Each ref is read as it
   stood at one moment during the listing, as `git for-each-ref` reads it; the listing is not one snapshot of all refs.
   A `packed-refs` file changed less than two seconds before its last parse is parsed again, and a lost lease is only
-  reported after a fresh parse. A repository that keeps its refs in a reftable, or a
-  ref that is a symbolic ref or a symbolic link, is read with `git for-each-ref` instead. A pattern listing is always
-  `git for-each-ref`.
+  reported after a fresh parse. A repository that keeps its refs in a reftable or shares them through a `commondir`
+  file, a ref that is a symbolic ref, a symbolic link or a file that holds no plain object id, a ref name with a
+  character outside ASCII, and a `packed-refs` file over 32 MiB are read with `git for-each-ref` instead. A pattern
+  listing is always `git for-each-ref`.
 - **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not,
   as loose objects, checks each against its name, and moves the refs in one `git update-ref` transaction. An object the
   repository already holds loose is read back whole and has its time renewed, as git renews an object it is asked to
@@ -236,17 +237,22 @@ the atomic batches and the outcomes are the ones a push reports.
 
 An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases. A debug line says why.
 A warning says it once per reason when an operator set the reason up: a hook, a setting, linked worktrees or a
-shallow history.
+shallow repository. A shallow checkout gets the debug line only.
 
 - The repository is not bare, has a working tree or belongs to another user, `GIT_NAMESPACE` is set, or the node runs
   on Windows, where ownership is not checked here.
-- The checkout rewrites the path with `url.<base>.insteadOf` or `url.<base>.pushInsteadOf`.
+- The checkout rewrites the path with `url.<base>.insteadOf` or `url.<base>.pushInsteadOf`, with any of the values of
+  a setting stated more than once.
+- `GIT_ALLOW_PROTOCOL` is set, or the checkout's configuration sets `protocol.allow` or `protocol.file.allow`: git
+  then decides whether it may reach a path.
 - The repository hides refs (`uploadpack.hideRefs`, `transfer.hideRefs`), or a pattern uses a glob other than `*`.
 - For a write: the repository has a receive hook, a `receive.*` or `transfer.*` setting that refuses or changes a
   push, a `core.hooksPath` only git can expand, linked worktrees or a shallow history; the checkout has a `pre-push`
   hook; the write is atomic and `receive.advertiseAtomic` is false; a delete names the branch the repository's `HEAD`
-  names and `receive.denyDeleteCurrent` does not allow it; or git is older than 2.30.
-- For a fetch: either side is shallow, or the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`.
+  names and `receive.denyDeleteCurrent` does not allow it, or the repository keeps its refs in a reftable, where only
+  git reads which branch `HEAD` names; or git is older than 2.30.
+- For a fetch: either side is shallow, the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`, or the
+  repository does not hold a requested branch.
 - The objects to copy are more than 1024, more than 8 MiB, or as many as the receiving side's unpack limit
   (`receive.unpackLimit` for a write, `fetch.unpackLimit` for a fetch, else `transfer.unpackLimit`), which git would
   keep as a pack. They hold a submodule entry, a symbolic link, a tag, or a file mode other than `100644` or `100755`.
@@ -256,7 +262,15 @@ shallow history.
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
   syncing of loose objects is not verified, or the node runs on neither Linux nor macOS.
 
-Objects copied in place stay loose until the repository's own maintenance packs them. A write does not run
+Whether the path is a bare repository this process can open is judged once per handle. Ownership, `GIT_NAMESPACE`,
+the checkout's address rewrites, its protocol policy and where its `pre-push` hook is are checked at every
+operation. The settings behind them are read again when a configuration file changes, and at least once a minute.
+
+Objects copied in place stay loose until the repository's own maintenance packs them. A write that is refused or
+loses its lease leaves the objects it copied as unreferenced loose objects, which `git gc` removes once they are older
+than `gc.pruneExpire`, two weeks by default. `receive-pack` drops them at once, from its quarantine. Every copied
+object is hashed again in process with SHA-1 or SHA-256. git's own SHA-1 also detects the known collision attack and
+refuses an object built for it; the copy here does not. A write does not run
 `git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs `git maintenance run --auto` in
 the repository unless `receive.autogc` is false. A `file://` URL of the same repository always uses the Git transport.
 The two spellings are different endpoints: every link and node of one run states the same one.

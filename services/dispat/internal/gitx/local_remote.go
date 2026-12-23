@@ -31,9 +31,15 @@ import (
 )
 
 const (
-	localRemoteWorkingTreeFolderName = ".git"
-	localRemoteBareAnswerText        = "true"
-	localRemoteDescriptionLineCount  = 2
+	localRemoteWorkingTreeFolderName  = ".git"
+	localRemoteBareAnswerText         = "true"
+	localRemoteDescriptionLineCount   = 3
+	localRemoteDescriptionBareIndex   = 0
+	localRemoteDescriptionDirIndex    = 1
+	localRemoteDescriptionFormatIndex = 2
+	// localRemoteScopedFieldsCount is the NUL separated fields of one
+	// setting `git config --show-scope --null --list` prints.
+	localRemoteScopedFieldsCount = 2
 	// localRemoteAddedVariablesCount is the variables formatEnvironment adds.
 	localRemoteAddedVariablesCount = 2
 	// localRemoteFiltersPerPattern is the for-each-ref patterns one listed
@@ -110,17 +116,26 @@ const (
 
 	// The scopes `git config --show-scope` names, and who sets a setting in
 	// each, as a reason says it.
-	localRemoteLocalScope          = "local"
-	localRemoteWorktreeScope       = "worktree"
-	localRemoteRepositorySubject   = "the repository"
-	localRemoteScopeSubjectFormat  = "the %s git configuration"
-	localRemoteShowScopeFlag       = "--show-scope"
-	localRemoteScopeSeparator      = "\x00"
-	localRemoteIgnoreCaseSetting   = "core.ignorecase"
-	localRemoteInsteadOfPrefix     = "url."
-	localRemoteInsteadOfSuffix     = ".insteadof"
-	localRemotePushInsteadOfSuffix = ".pushinsteadof"
+	localRemoteLocalScope         = "local"
+	localRemoteWorktreeScope      = "worktree"
+	localRemoteRepositorySubject  = "the repository"
+	localRemoteScopeSubjectFormat = "the %s git configuration"
+	localRemoteShowScopeFlag      = "--show-scope"
+	localRemoteScopeSeparator     = "\x00"
+	localRemoteIgnoreCaseSetting  = "core.ignorecase"
+	localRemoteInsteadOfPrefix    = "url."
+	// localRemoteAllowProtocolVariable restricts the protocols git uses; a
+	// path remote is git's `file` protocol.
+	localRemoteAllowProtocolVariable = "GIT_ALLOW_PROTOCOL"
+	localRemoteAllowProtocolReason   = "GIT_ALLOW_PROTOCOL is set, a protocol policy only git applies"
+	localRemoteProtocolReasonFormat  = "%s sets %s, a protocol policy only git applies"
+	localRemoteInsteadOfSuffix       = ".insteadof"
+	localRemotePushInsteadOfSuffix   = ".pushinsteadof"
 )
+
+// localRemoteProtocolSettings are the settings by which git allows or refuses
+// its `file` protocol.
+var localRemoteProtocolSettings = []string{"protocol.allow", "protocol.file.allow"}
 
 // localRemoteTrueValues are the spellings git reads as true.
 var localRemoteTrueValues = []string{"true", "yes", "on", "1", ""}
@@ -251,25 +266,27 @@ func openLocalRemote(ctx context.Context, c *LocalGitx, remote string) (*localRe
 		return nil, localRemoteWorkingTreeReason, true
 	}
 	probe := &LocalGitx{Dir: remote, Log: c.Log, isForeignRepository: true}
-	out, err := probe.run(ctx, transportResolveRevisionCommandName, localRemoteIsBareFlag, localRemoteAbsoluteGitDirFlag)
+	out, err := probe.run(ctx, transportResolveRevisionCommandName, localRemoteIsBareFlag, localRemoteAbsoluteGitDirFlag,
+		looseObjectStoreFormatFlag)
 	if err != nil {
 		return nil, localRemoteUnreadableReasonText + err.Error(), false
 	}
 	lines := strings.Split(strings.TrimSpace(out), transportObjectLineSeparatorText)
-	if len(lines) != localRemoteDescriptionLineCount || !filepath.IsAbs(lines[1]) {
+	if len(lines) != localRemoteDescriptionLineCount || !filepath.IsAbs(lines[localRemoteDescriptionDirIndex]) {
 		return nil, localRemoteDescriptionReasonText + strings.TrimSpace(out), true
 	}
-	if lines[0] != localRemoteBareAnswerText {
+	if lines[localRemoteDescriptionBareIndex] != localRemoteBareAnswerText {
 		return nil, localRemoteNotBareReason, true
 	}
 	// Git's transport refuses a repository another user owns unless
 	// safe.directory names it; a git started with its directory named, as
 	// every command here is, does not check. So such a repository is the
 	// transport's, which applies the rule.
-	if !isOwnedByThisUser(lines[1]) {
+	gitDir := lines[localRemoteDescriptionDirIndex]
+	if !isOwnedByThisUser(gitDir) {
 		return nil, localRemoteOwnerReason, true
 	}
-	repository := &LocalGitx{Dir: lines[1], Log: c.Log, isForeignRepository: true}
+	repository := &LocalGitx{Dir: gitDir, Log: c.Log, isForeignRepository: true}
 	// The repository's own shared reader answers which objects it holds, and
 	// is what its loose object writer requires.
 	repository.RememberImmutableObjects()
@@ -279,38 +296,58 @@ func openLocalRemote(ctx context.Context, c *LocalGitx, remote string) (*localRe
 		transport:  gitTransportRemote{git: c, remote: remote},
 		log:        c.Log,
 		session:    newRefTransactionSession(repository, c.Log),
-		refFiles:   newRefFileReader(lines[1]),
-	}
-	if reason, err := local.findAddressRewrite(ctx); err != nil || reason != "" {
-		local.close()
-		if err != nil {
-			return nil, fmt.Sprintf(localRemoteCheckoutErrorFormat, err), false
-		}
-		return nil, reason, true
+		refFiles:   newFormatRefFileReader(gitDir, lines[localRemoteDescriptionFormatIndex]),
 	}
 	return local, "", true
 }
 
-// findAddressRewrite names a url.<base>.insteadOf or pushInsteadOf of this
-// checkout that rewrites the remote: git would reach the address it rewrites
-// to, which only the transport follows.
-func (r *localRepositoryRemote) findAddressRewrite(ctx context.Context) (string, error) {
+// findOperationRefusal names what sends every operation to the transport and
+// can change while the handle lives: GIT_NAMESPACE, the repository's owner,
+// a protocol policy only git applies, and an address rewrite of this
+// checkout. It is asked at every operation; the settings it reads are read
+// again when the checkout's configuration file changes, and at least once a
+// minute.
+func (r *localRepositoryRemote) findOperationRefusal(ctx context.Context) (string, error) {
+	if _, isSet := os.LookupEnv(localRemoteNamespaceVariable); isSet {
+		return localRemoteNamespaceReason, nil
+	}
+	if !isOwnedByThisUser(r.repository.Dir) {
+		return localRemoteOwnerReason, nil
+	}
+	if _, isSet := os.LookupEnv(localRemoteAllowProtocolVariable); isSet {
+		return localRemoteAllowProtocolReason, nil
+	}
 	checkout, err := r.resolveCheckout(ctx)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf(localRemoteCheckoutErrorFormat, err)
 	}
 	values, err := checkout.settings.resolve(ctx, r.transport.git)
 	if err != nil {
 		return "", err
 	}
+	for _, setting := range localRemoteProtocolSettings {
+		if _, isSet := values[setting]; isSet {
+			return fmt.Sprintf(localRemoteProtocolReasonFormat, values.describeSetter(setting), setting), nil
+		}
+	}
+	return r.findAddressRewrite(values), nil
+}
+
+// findAddressRewrite names a url.<base>.insteadOf or pushInsteadOf of this
+// checkout that rewrites the remote: git would reach the address it rewrites
+// to, which only the transport follows. Each value of a setting stated more
+// than once is a rewrite of its own.
+func (r *localRepositoryRemote) findAddressRewrite(values settingValues) string {
 	for _, name := range sortedSettingNames(values) {
 		isRewrite := strings.HasPrefix(name, localRemoteInsteadOfPrefix) &&
 			(strings.HasSuffix(name, localRemoteInsteadOfSuffix) || strings.HasSuffix(name, localRemotePushInsteadOfSuffix))
-		if isRewrite && values[name].value != "" && strings.HasPrefix(r.remote, values[name].value) {
-			return fmt.Sprintf(localRemoteRewriteReasonFormat, name), nil
+		if isRewrite && slices.ContainsFunc(values[name].all, func(value string) bool {
+			return value != "" && strings.HasPrefix(r.remote, value)
+		}) {
+			return fmt.Sprintf(localRemoteRewriteReasonFormat, name)
 		}
 	}
-	return "", nil
+	return ""
 }
 
 // handOver logs why an operation goes through the transport: a warning the
@@ -341,8 +378,12 @@ func (r *localRepositoryRemote) traceOperation(started time.Time, arguments ...s
 }
 
 // findReadRefusal names a setting of the repository that changes what the
-// transport lists, or answers the empty string.
+// transport lists, or anything findOperationRefusal names, or answers the
+// empty string.
 func (r *localRepositoryRemote) findReadRefusal(ctx context.Context) (string, error) {
+	if refusal, err := r.findOperationRefusal(ctx); err != nil || refusal != "" {
+		return refusal, err
+	}
 	values, err := r.settings.resolve(ctx, r.repository)
 	if err != nil {
 		return "", err
@@ -391,7 +432,7 @@ func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []strin
 	started := time.Now()
 	defer r.traceOperation(started, append([]string{localRemoteListOperationName}, refs...)...)
 	heads, err := r.listHeadsExactFromFiles(refs, operation)
-	if !errors.Is(err, errRefFilesLeftToGit) {
+	if err == nil || errors.Is(err, ErrTransportLimit) {
 		return heads, err
 	}
 	r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteFilesLeftMessage)
@@ -551,11 +592,14 @@ type repositorySettings struct {
 // as git prints them, each with the last value stated and where.
 type settingValues map[string]settingValue
 
-// settingValue is one setting: its value, the empty string for a setting
-// stated without one (which git reads as true), and the scope that stated it.
+// settingValue is one setting: its last value, the empty string for a
+// setting stated without one (which git reads as true), the scope that stated
+// it, and every value stated, in git's order, for a setting git reads as a
+// list.
 type settingValue struct {
 	value string
 	scope string
+	all   []string
 }
 
 // isFalse reports whether name is stated as false.
@@ -630,10 +674,10 @@ func (s *repositorySettings) resolve(ctx context.Context, repository *LocalGitx)
 func parseScopedSettings(out string) settingValues {
 	values := make(settingValues)
 	fields := strings.Split(out, localRemoteScopeSeparator)
-	for index := 0; index+1 < len(fields); index += localRemoteDescriptionLineCount {
+	for index := 0; index+1 < len(fields); index += localRemoteScopedFieldsCount {
 		name, value, _ := strings.Cut(fields[index+1], transportObjectLineSeparatorText)
 		if name != "" {
-			values[name] = settingValue{value: value, scope: fields[index]}
+			values[name] = settingValue{value: value, scope: fields[index], all: append(values[name].all, value)}
 		}
 	}
 	return values

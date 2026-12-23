@@ -104,6 +104,13 @@ func TestRefFileReaderLeavesWhatItDoesNotReadToGit(t *testing.T) {
 	_, err = reader.readRefs([]string{"refs/heads/broken"}, false)
 	require.ErrorIs(t, err, errRefFilesLeftToGit)
 
+	// An id of the other format's length is broken in this repository.
+	require.NoError(t, os.WriteFile(filepath.Join(f.bare, "refs", "heads", "long"), []byte(strings.Repeat("a", 64)+"\n"), 0o644))
+	_, err = newFormatRefFileReader(f.bare, transportObjectFormatSHA1).readRefs([]string{"refs/heads/long"}, false)
+	require.ErrorIs(t, err, errRefFilesLeftToGit)
+	_, err = newFormatRefFileReader(f.bare, transportObjectFormatSHA1).readRefs([]string{"refs/heads/x"}, false)
+	require.NoError(t, err)
+
 	reftable := filepath.Join(t.TempDir(), "reftable.git")
 	if out, err := exec.Command("git", "init", "-q", "--bare", "--ref-format=reftable", reftable).CombinedOutput(); err == nil {
 		_, err := newRefFileReader(reftable).readRefs([]string{"refs/heads/x"}, false)

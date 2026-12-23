@@ -90,6 +90,9 @@ type refFileReader struct {
 	// commonDir is the git directory that holds the repository's shared
 	// refs: a bare repository itself, or the common directory of a checkout.
 	commonDir string
+	// objectIDLength is the length of the repository's object ids; zero
+	// accepts the length of either format git has.
+	objectIDLength int
 
 	mu     sync.Mutex
 	packed packedRefsSnapshot
@@ -127,6 +130,21 @@ func (r *refFileReader) forgetPackedRefs() {
 
 func newRefFileReader(commonDir string) *refFileReader {
 	return &refFileReader{commonDir: commonDir}
+}
+
+// newFormatRefFileReader is a reader that takes for broken a ref whose id has
+// another length than the repository's object format gives.
+func newFormatRefFileReader(commonDir, objectFormat string) *refFileReader {
+	length := len(formatObjectID(transportObjectFormatSHA1, transportBlobKind, nil))
+	if objectFormat == transportObjectFormatSHA256 {
+		length = len(formatObjectID(transportObjectFormatSHA256, transportBlobKind, nil))
+	}
+	return &refFileReader{commonDir: commonDir, objectIDLength: length}
+}
+
+// isObjectID reports whether oid is an object id of this repository.
+func (r *refFileReader) isObjectID(oid string) bool {
+	return transportOID(oid) && (r.objectIDLength == 0 || len(oid) == r.objectIDLength)
 }
 
 // readRefs answers the object of each named ref that exists, by full name.
@@ -289,7 +307,7 @@ func (r *refFileReader) readLooseRef(name string, isCaseFolding bool) (string, b
 	if err != nil {
 		return "", false, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, err.Error())
 	}
-	return parseLooseRef(name, content)
+	return r.parseLooseRef(name, content)
 }
 
 // isNotDirectoryError is the error of a path whose parent is a file, which
@@ -337,13 +355,13 @@ func readBoundedFile(file string, maxBytes int64) ([]byte, error) {
 // parseLooseRef reads a loose ref file as git does: an object id, then the
 // end of the file or white space. A symbolic ref, and anything git would call
 // broken, is left to git.
-func parseLooseRef(name string, content []byte) (string, bool, error) {
+func (r *refFileReader) parseLooseRef(name string, content []byte) (string, bool, error) {
 	text := string(content)
 	if strings.HasPrefix(text, refFilesSymbolicPrefix) {
 		return "", false, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, fmt.Sprintf(refFilesSymbolicReasonFormat, name))
 	}
 	fields := strings.Fields(text)
-	if len(fields) == 0 || !transportOID(fields[0]) || !strings.HasPrefix(text, fields[0]) {
+	if len(fields) == 0 || !r.isObjectID(fields[0]) || !strings.HasPrefix(text, fields[0]) {
 		return "", false, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, fmt.Sprintf(refFilesBrokenReasonFormat, name))
 	}
 	return fields[0], true, nil
@@ -374,7 +392,7 @@ func (r *refFileReader) readPackedRefs() (map[string]string, error) {
 	if info.Size() > refFilesPackedMaximumBytes {
 		return nil, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, refFilesPackedReasonText)
 	}
-	refs, err := parsePackedRefs(opened)
+	refs, err := r.parsePackedRefs(opened)
 	if err != nil {
 		return nil, err
 	}
@@ -385,7 +403,7 @@ func (r *refFileReader) readPackedRefs() (map[string]string, error) {
 // parsePackedRefs reads the packed-refs format: an optional header naming
 // its traits, a line of an object id and a ref name per ref, and a peeled line
 // after a tag, which a ref's own object does not need.
-func parsePackedRefs(content io.Reader) (map[string]string, error) {
+func (r *refFileReader) parsePackedRefs(content io.Reader) (map[string]string, error) {
 	refs := make(map[string]string)
 	scanner := bufio.NewScanner(content)
 	scanner.Buffer(nil, MaxTreeEntryBytes)
@@ -398,7 +416,7 @@ func parsePackedRefs(content io.Reader) (map[string]string, error) {
 			continue
 		}
 		oid, name, isEntry := strings.Cut(line, refFilesPackedSeparator)
-		if !isEntry || !transportOID(oid) || name == "" {
+		if !isEntry || !r.isObjectID(oid) || name == "" {
 			return nil, fmt.Errorf(refFilesReadErrorFormat, errRefFilesLeftToGit, refFilesPackedReasonText)
 		}
 		refs[name] = oid
