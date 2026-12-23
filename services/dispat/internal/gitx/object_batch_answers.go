@@ -47,6 +47,7 @@ func (c *LocalGitx) sharedObjectType(ctx context.Context, oid string) (string, b
 		return err
 	})
 	if err != nil || len(types) != 1 || types[0] == transportAbsentObjectText {
+		c.logLeftRead(ctx, err)
 		return transportAbsentObjectText, false
 	}
 	c.Log.Trace().Str(objectBatchAnswerQuestionLogField, objectBatchTypeQuestion).
@@ -76,10 +77,21 @@ func (c *LocalGitx) sharedCommitTree(ctx context.Context, commit string) (string
 		return nil
 	})
 	if err != nil {
+		c.logLeftRead(ctx, err)
 		return transportAbsentObjectText, false
 	}
 	c.Log.Trace().Str(objectBatchAnswerQuestionLogField, objectBatchCommitTreeQuestion).
 		Str(objectBatchAnswerObjectLogField, commit).Str(objectBatchAnswerLogField, tree).
 		Msg(ObjectBatchAnswerMessage)
 	return tree, true
+}
+
+// logLeftRead logs a read the shared reader failed, which the one-shot
+// command then answers. An answer about the object is no failure, and a
+// caller that ended is answered by nobody.
+func (c *LocalGitx) logLeftRead(ctx context.Context, err error) {
+	if err == nil || isObjectBatchAnswer(err) || ctx.Err() != nil {
+		return
+	}
+	c.Log.Debug().Err(err).Str(objectBatchDirLogField, c.Dir).Msg(objectBatchLeftMessage)
 }

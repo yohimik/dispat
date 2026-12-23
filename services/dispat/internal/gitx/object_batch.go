@@ -10,13 +10,16 @@ package gitx
 // keeps one `git cat-file --batch` running and answers those reads on it.
 //
 // The reader is started by the first read, ended after a short idle time and
-// at the first failure, and started again by the next read. A read that fails
-// on it, a missing object included, is repeated on a reader of its own, which
-// is exactly what the read would have done without the shared one: an object
-// another process wrote since the shared reader started is found by git's own
-// re-scan of the object store on a miss, and the repeat answers any doubt. A
-// read refused for a transport limit is not repeated: the object is as large
-// on any reader.
+// at the first failure, and started again by the next read. Each end is
+// logged once with its cause, and a read the shared reader failed is logged
+// with that failure before git answers it in a process of its own.
+//
+// A read that fails on it, a missing object included, is repeated on a
+// reader of its own, which is exactly what the read would have done without
+// the shared one: an object another process wrote since the shared reader
+// started is found by git's own re-scan of the object store on a miss, and
+// the repeat answers any doubt. A read refused for a transport limit is not
+// repeated: the object is as large on any reader.
 // One read holds the reader at a time, so two goroutines never interleave on
 // its pipe. A read whose caller ends kills the reader under it: the read
 // answers the caller's error at once, the reader is ended like after any
@@ -32,18 +35,46 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 // objectBatchIdleTimeout ends a shared reader nobody used for this long, so
 // a store that goes quiet holds no process.
 const objectBatchIdleTimeout = 2 * time.Second
 
+const (
+	// objectBatchEndedMessage is the one line of each end of a shared
+	// reader, whose cause says why it ended.
+	objectBatchEndedMessage       = "shared object reader ended"
+	objectBatchEndedCauseLogField = "cause"
+	objectBatchDirLogField        = "dir"
+	objectBatchEndedExitLogField  = "exit"
+	objectBatchIdleCause          = "idle"
+	objectBatchFailedCause        = "failed"
+	objectBatchCallerEndedCause   = "caller ended"
+	objectBatchClosedCause        = "closed"
+
+	// objectBatchLeftMessage is the line of a read the shared reader
+	// failed, which git then answers in a process of its own.
+	objectBatchLeftMessage = "a read left the shared object reader: git answers it in a process of its own"
+)
+
+// objectBatchEnd is why a shared reader ends.
+type objectBatchEnd struct {
+	cause string
+	// err is the failure of the read the reader ended under, or nil.
+	err error
+}
+
 type objectBatch struct {
 	// turn is held by the read on the reader, and waited for by the next
 	// ones, each of which stops waiting when its own caller ends.
-	turn        chan struct{}
-	mu          sync.Mutex
-	reader      *ObjectReader
+	turn   chan struct{}
+	mu     sync.Mutex
+	reader *ObjectReader
+	// log is the logger of the store whose read started the reader.
+	log         zerolog.Logger
 	idle        *time.Timer
 	idleTimeout time.Duration
 	// starts counts the readers started, for tests.
@@ -74,13 +105,15 @@ func (c *LocalGitx) objectBatch() *objectBatch {
 // ObjectReader method does. Its result is used only from its last run.
 func (c *LocalGitx) UseObjectReader(ctx context.Context, read func(*ObjectReader) error) error {
 	if batch := c.objectBatch(); batch != nil {
-		if err := batch.use(ctx, c, read); err == nil || errors.Is(err, ErrTransportLimit) {
+		err := batch.use(ctx, c, read)
+		if err == nil || errors.Is(err, ErrTransportLimit) {
 			return err
 		}
 		if err := ctx.Err(); err != nil {
 			// The caller ended: a reader of its own would answer the same.
 			return err
 		}
+		c.Log.Debug().Err(err).Str(objectBatchDirLogField, c.Dir).Msg(objectBatchLeftMessage)
 	}
 	reader, err := OpenObjectReader(ctx, c)
 	if err != nil {
@@ -112,7 +145,7 @@ func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*Object
 		if err != nil {
 			return err
 		}
-		b.reader = reader
+		b.reader, b.log = reader, git.Log
 		b.starts++
 	}
 	// The read cannot see the caller's context, so the context's end kills
@@ -124,7 +157,7 @@ func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*Object
 		// The reader was killed under the read: whatever the read answered,
 		// the reader is gone, and the caller has ended.
 		reader.isBroken = true
-		b.closeLocked()
+		b.closeLocked(objectBatchEnd{cause: objectBatchCallerEndedCause, err: err})
 		if err == nil {
 			return nil
 		}
@@ -134,7 +167,7 @@ func (b *objectBatch) use(ctx context.Context, git *LocalGitx, read func(*Object
 		// An answer about the object (absent, or not a commit) leaves the
 		// pipe at an object boundary; anything else ends the reader.
 		if b.reader.isBroken || !isObjectBatchAnswer(err) {
-			b.closeLocked()
+			b.closeLocked(objectBatchEnd{cause: objectBatchFailedCause, err: err})
 		}
 		return errors.Join(err, errObjectBatchBroken)
 	}
@@ -161,17 +194,21 @@ var errObjectBatchBroken = errors.New("gitx: the shared object reader was ended"
 func (b *objectBatch) closeIdle() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.closeLocked()
+	b.closeLocked(objectBatchEnd{cause: objectBatchIdleCause})
 }
 
-func (b *objectBatch) closeLocked() {
+// closeLocked ends the running reader, if any, and logs why once.
+func (b *objectBatch) closeLocked(end objectBatchEnd) {
 	if b.reader == nil {
 		return
 	}
 	// The reader's exit status is not an answer to any read: every read it
-	// served was checked object by object, and a failed one is repeated.
-	_ = b.reader.Close()
+	// served was checked object by object, and a failed one is repeated. It
+	// is logged beside the cause.
+	exit := b.reader.Close()
 	b.reader = nil
+	b.log.Trace().Str(objectBatchEndedCauseLogField, end.cause).Err(end.err).
+		AnErr(objectBatchEndedExitLogField, exit).Msg(objectBatchEndedMessage)
 }
 
 // CloseObjectReader ends the store's shared batch reader, if one runs. The
@@ -186,7 +223,7 @@ func (c *LocalGitx) CloseObjectReader() {
 	if batch.idle != nil {
 		batch.idle.Stop()
 	}
-	batch.closeLocked()
+	batch.closeLocked(objectBatchEnd{cause: objectBatchClosedCause})
 }
 
 // objectBatchTreeMaximumDepth bounds the walk below. A deeper tree is listed

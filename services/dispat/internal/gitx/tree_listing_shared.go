@@ -34,7 +34,7 @@ const (
 	treeListingSharedMaximumSkipBytes = 8 << 20
 
 	treeListingSharedMessage         = "tree listed on the shared object reader"
-	treeListingSharedFallbackMessage = "tree left to ls-tree: its blobs weigh more than the shared reader reads past"
+	treeListingSharedFallbackMessage = "tree left to ls-tree: the shared reader did not list it"
 	treeListingSharedSizeLogField    = "blobBytes"
 	treeListingSharedReaderLogField  = "readerKept"
 )
@@ -73,9 +73,9 @@ func (c *LocalGitx) listTreeOnSharedReader(ctx context.Context, tree string) (tr
 			return record(entry)
 		})
 	})
-	if errors.Is(err, errTreeListingOverBound) || errors.Is(err, ErrTransportLimit) {
-		c.Log.Debug().Str(treeListingLogField, tree).Bool(treeListingSharedReaderLogField,
-			errors.Is(err, errTreeListingOverBound)).Int64(treeListingSharedSizeLogField,
+	if err != nil && ctx.Err() == nil {
+		c.Log.Debug().Err(err).Str(treeListingLogField, tree).Bool(treeListingSharedReaderLogField,
+			isObjectBatchAnswer(err)).Int64(treeListingSharedSizeLogField,
 			treeListingSharedMaximumBlobBytes).Msg(treeListingSharedFallbackMessage)
 	}
 	if err != nil || listing.isLarge {
