@@ -204,6 +204,23 @@ var writeParityScenarios = []writeParityScenario{
 		want: "applied",
 	},
 	{
+		name: "write whose objects the repository cannot store",
+		prepare: func(t *testing.T, f *writeFixture) {
+			blob := strings.TrimSpace(runGit(t, f.root, "rev-parse", f.third+":payload/nested/file.txt"))
+			fanout := filepath.Join(f.bare, "objects", blob[:2])
+			require.NoError(t, os.RemoveAll(fanout))
+			require.NoError(t, os.WriteFile(fanout, nil, 0o644))
+		},
+		write: func(ctx context.Context, git *LocalGitx, remote string, f *writeFixture) (string, []BranchOutcome) {
+			return parityPushAnswer(git.PushCreate(ctx, remote, f.third, "dispat-a"))
+		},
+		restore: func(t *testing.T, f *writeFixture) {
+			blob := strings.TrimSpace(runGit(t, f.root, "rev-parse", f.third+":payload/nested/file.txt"))
+			require.NoError(t, os.Remove(filepath.Join(f.bare, "objects", blob[:2])))
+		},
+		want: "refused",
+	},
+	{
 		name: "write from a checkout whose pre-push hook refuses it",
 		prepare: func(t *testing.T, f *writeFixture) {
 			writeHook(t, filepath.Join(f.root, ".git"), "pre-push", "#!/bin/sh\nexit 1\n")
@@ -581,10 +598,11 @@ type fetchParityScenario struct {
 	name     string
 	prepare  func(t *testing.T, f *fetchFixture)
 	branches []string
+	isError  bool
 }
 
 var fetchParityScenarios = []fetchParityScenario{
-	{name: "hidden ref", branches: []string{"dispat-a", "dispat-b"}, prepare: func(t *testing.T, f *fetchFixture) {
+	{name: "hidden ref", branches: []string{"dispat-a", "dispat-b"}, isError: true, prepare: func(t *testing.T, f *fetchFixture) {
 		runGit(t, f.bare, "config", "uploadpack.hideRefs", "refs/heads/dispat-b")
 	}},
 	{name: "closure over the unpack limit", branches: []string{"dispat-a"}, prepare: func(t *testing.T, f *fetchFixture) {
@@ -593,7 +611,20 @@ var fetchParityScenarios = []fetchParityScenario{
 	{name: "packed source objects", branches: []string{"dispat-a", "dispat-b"}, prepare: func(t *testing.T, f *fetchFixture) {
 		runGit(t, f.bare, "repack", "-adq")
 	}},
-	{name: "object format mismatch", branches: []string{"dispat-a"}, prepare: func(t *testing.T, f *fetchFixture) {
+	{name: "corrupt packed source object", branches: []string{"dispat-a"}, isError: true, prepare: func(t *testing.T, f *fetchFixture) {
+		runGit(t, f.bare, "repack", "-adq")
+		packs, err := filepath.Glob(filepath.Join(f.bare, "objects", "pack", "*.pack"))
+		require.NoError(t, err)
+		require.Len(t, packs, 1)
+		require.NoError(t, os.Chmod(packs[0], 0o644))
+		content, err := os.ReadFile(packs[0])
+		require.NoError(t, err)
+		for i := len(content) / 3; i < len(content)*2/3; i++ {
+			content[i] ^= 0xff
+		}
+		require.NoError(t, os.WriteFile(packs[0], content, 0o644))
+	}},
+	{name: "object format mismatch", branches: []string{"dispat-a"}, isError: true, prepare: func(t *testing.T, f *fetchFixture) {
 		require.NoError(t, os.RemoveAll(f.checkout))
 		out, err := exec.Command("git", "init", "-q", "--object-format=sha256", f.checkout).CombinedOutput()
 		require.NoError(t, err, "git init: %s", out)
@@ -633,6 +664,7 @@ func TestLocalRemoteFetchEdgesLeaveWhatAFetchLeaves(t *testing.T) {
 				}
 			}
 			assert.Equal(t, answers["transport"], answers["local"])
+			assert.Equal(t, scenario.isError, answers["local"].isError)
 		})
 	}
 }
