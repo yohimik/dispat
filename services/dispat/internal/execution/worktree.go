@@ -23,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync"
 
 	"github.com/rs/zerolog"
 
@@ -38,6 +39,38 @@ type Checkout struct {
 	// added are the folders worktrees were actually created at, newest first,
 	// so that removal takes a nested checkout away before the one it sits in.
 	added []string
+	// prune, when set, is shared by every checkout of one process. A checkout
+	// without one prunes after every removal.
+	prune *worktreePrune
+}
+
+// worktreePrune says whether the worktree records of one process's cache are
+// known to be forgotten. A successful `worktree remove` leaves no record, so
+// a record outlives its folder only when an earlier process was interrupted
+// or when a removal failed and the task folder was then deleted around it:
+// the cache is pruned at the first removal of a process and again at the
+// first removal after one that failed.
+type worktreePrune struct {
+	mu        sync.Mutex
+	isCurrent bool
+}
+
+// run prunes the cache unless it is known to hold no stale record.
+func (p *worktreePrune) run(ctx context.Context, plumbing *gitx.Plumbing) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.isCurrent {
+		return
+	}
+	plumbing.WorktreePrune(ctx)
+	p.isCurrent = plumbing.Err() == nil
+}
+
+// expire records that a removal failed: its record may outlive the folder.
+func (p *worktreePrune) expire() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.isCurrent = false
 }
 
 // NewCheckout opens an empty checkout rooted at one folder.
@@ -86,16 +119,29 @@ func (c *Checkout) Dir(parts ...string) string {
 // records left behind.
 //
 // Forced, because the folders being removed are folders a build wrote into,
-// and pruned afterwards, because a worktree whose folder is gone is a record
-// the cache would otherwise keep for ever. A failure is reported and never
-// fatal: the task's result is what the run is about, and a folder that could
-// not be removed is disk rather than correctness.
+// and pruned, because a worktree whose folder is gone is a record the cache
+// would otherwise keep for ever. A successful `worktree remove` leaves no
+// record, and a failed one skips the prune, so records are left only by an
+// interrupted earlier process or by a failed removal whose folder was then
+// deleted: the first removal of a process, and the first one after a failure,
+// forget them (see worktreePrune). A
+// failure is reported and never fatal: the task's result is what the run is
+// about, and a folder that could not be removed is disk rather than
+// correctness.
 func (c *Checkout) Remove(ctx context.Context) {
 	plumbing := gitx.NewPlumbing(c.git)
 	for _, dir := range c.added {
 		plumbing.WorktreeRemove(ctx, dir)
 	}
-	plumbing.WorktreePrune(ctx)
+	if plumbing.Err() == nil {
+		if c.prune == nil {
+			plumbing.WorktreePrune(ctx)
+		} else {
+			c.prune.run(ctx, plumbing)
+		}
+	} else if c.prune != nil {
+		c.prune.expire()
+	}
 	if err := plumbing.Err(); err != nil {
 		c.log.Warn().Err(err).Str("code", CodeTransportRetained).
 			Str("category", CategoryTransportCleanup).Msg("a task checkout was not removed")

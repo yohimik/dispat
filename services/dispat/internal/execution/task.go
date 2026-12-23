@@ -135,6 +135,7 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	// The task branch fetch brought the exact source commits as direct
 	// Assignment parents. Their identities were verified before the claim.
 	checkout := NewCheckout(w.Cache, filepath.Join(dir, taskCheckoutDir), log)
+	checkout.prune = &w.worktreePrune
 	defer func() {
 		if !outcome.unsettledEffects {
 			checkout.Remove(context.WithoutCancel(ctx))

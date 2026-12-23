@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package execution
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/rs/zerolog"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+)
+
+func worktreeTestGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+	require.NoError(t, err, "git %v: %s", args, out)
+	return strings.TrimSpace(string(out))
+}
+
+// TestCheckoutsOfOneProcessPruneOnce: the first removal of a process forgets
+// the worktree an interrupted earlier process left behind; every later one
+// removes its own worktree, which leaves no record, without a prune.
+func TestCheckoutsOfOneProcessPruneOnce(t *testing.T) {
+	cache := t.TempDir()
+	worktreeTestGit(t, cache, "init", "-q")
+	worktreeTestGit(t, cache, "-c", "user.name=unit", "-c", "user.email=unit@dispat.test",
+		"commit", "-q", "--allow-empty", "-m", "seed")
+	commit := worktreeTestGit(t, cache, "rev-parse", "HEAD")
+	// What an interrupted process leaves: a record whose folder is gone.
+	stale := filepath.Join(t.TempDir(), "stale")
+	worktreeTestGit(t, cache, "worktree", "add", "--detach", stale, commit)
+	require.NoError(t, os.RemoveAll(stale))
+	git := &gitx.LocalGitx{Dir: cache, Log: zerolog.Nop()}
+	var prune worktreePrune
+	repositories := []AssignmentRepository{{Name: "root", Path: ".", Snapshot: commit}}
+	for index, want := range []uint64{3, 2, 2} {
+		checkout := NewCheckout(git, filepath.Join(t.TempDir(), "checkout"), zerolog.Nop())
+		checkout.prune = &prune
+		before := gitx.GitInvocations()
+		require.NoError(t, checkout.Materialize(t.Context(), repositories))
+		checkout.Remove(t.Context())
+		assert.Equal(t, want, gitx.GitInvocations()-before,
+			"checkout %d: add and remove, and a prune only the first time", index)
+		assert.NotContains(t, worktreeTestGit(t, cache, "worktree", "list", "--porcelain"), "prunable",
+			"no record is left behind")
+	}
+}
+
+// TestACheckoutAfterAFailedRemovalPrunesAgain: a removal that fails leaves its
+// record, and once the task folder is deleted around it that record is
+// stale; the next removal of the same process prunes it.
+func TestACheckoutAfterAFailedRemovalPrunesAgain(t *testing.T) {
+	cache := t.TempDir()
+	worktreeTestGit(t, cache, "init", "-q")
+	worktreeTestGit(t, cache, "-c", "user.name=unit", "-c", "user.email=unit@dispat.test",
+		"commit", "-q", "--allow-empty", "-m", "seed")
+	commit := worktreeTestGit(t, cache, "rev-parse", "HEAD")
+	git := &gitx.LocalGitx{Dir: cache, Log: zerolog.Nop()}
+	var prune worktreePrune
+	repositories := []AssignmentRepository{{Name: "root", Path: ".", Snapshot: commit}}
+	for index, step := range []struct {
+		isRemovalFailed bool
+		processes       uint64
+		isRecordLeft    bool
+	}{
+		{processes: 3},
+		{isRemovalFailed: true, processes: 2, isRecordLeft: true},
+		{processes: 3},
+		{processes: 2},
+	} {
+		root := filepath.Join(t.TempDir(), "checkout")
+		checkout := NewCheckout(git, root, zerolog.Nop())
+		checkout.prune = &prune
+		before := gitx.GitInvocations()
+		require.NoError(t, checkout.Materialize(t.Context(), repositories))
+		if step.isRemovalFailed {
+			// A locked worktree is not removed by one --force.
+			worktreeTestGit(t, cache, "worktree", "lock", root)
+		}
+		checkout.Remove(t.Context())
+		if step.isRemovalFailed {
+			// The task folder is then deleted around the record it left.
+			worktreeTestGit(t, cache, "worktree", "unlock", root)
+			require.NoError(t, os.RemoveAll(root))
+		}
+		assert.Equal(t, step.processes, gitx.GitInvocations()-before, "checkout %d", index)
+		listed := worktreeTestGit(t, cache, "worktree", "list", "--porcelain")
+		assert.Equal(t, step.isRecordLeft, strings.Contains(listed, "prunable"), "checkout %d: %s", index, listed)
+	}
+}

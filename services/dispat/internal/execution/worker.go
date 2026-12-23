@@ -99,7 +99,10 @@ const (
 // mailbox it reads its work from.
 type Worker struct {
 	pollWakeOnce sync.Once
-	pollWake     chan struct{}
+	// worktreePrune forgets the worktree records an earlier process or a
+	// failed removal left behind (see Checkout.Remove).
+	worktreePrune worktreePrune
+	pollWake      chan struct{}
 	// feedWake carries the wakes of held event requests: the feed of a run
 	// moved, which the node reads without listing its mailbox.
 	feedWake chan struct{}
