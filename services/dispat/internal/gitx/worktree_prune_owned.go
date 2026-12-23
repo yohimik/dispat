@@ -20,13 +20,15 @@ import (
 // left: its folder cannot be told, and it may be another process's add.
 
 const (
-	worktreePruneRecordsDir      = "worktrees"
-	worktreePruneLockedFile      = "locked"
-	worktreePruneGitDirFile      = "gitdir"
-	worktreePruneUnlockedMessage = "the locked record of a worktree whose folder is gone was unlocked for the prune"
-	worktreePruneRecordLogField  = "record"
-	worktreePrunePathLogField    = "path"
-	worktreePruneParentDir       = ".."
+	worktreePruneRecordsDir         = "worktrees"
+	worktreePruneLockedFile         = "locked"
+	worktreePruneGitDirFile         = "gitdir"
+	worktreePruneUnlockedMessage    = "the locked record of a worktree whose folder is gone was unlocked for the prune"
+	worktreePruneStillLockedMessage = "the locked record of a worktree whose folder is gone could not be unlocked; " +
+		"the prune keeps it"
+	worktreePruneRecordLogField = "record"
+	worktreePrunePathLogField   = "path"
+	worktreePruneParentDir      = ".."
 )
 
 // WorktreePruneOwned is WorktreePrune that also forgets the locked records an
@@ -75,10 +77,13 @@ func (c *LocalGitx) unlockAbandonedWorktrees(owned string) {
 		if _, err := os.Lstat(folder); !errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		if err := os.Remove(locked); err == nil {
-			c.Log.Debug().Str(worktreePruneRecordLogField, entry.Name()).Str(worktreePrunePathLogField, folder).
-				Msg(worktreePruneUnlockedMessage)
+		if err := os.Remove(locked); err != nil {
+			c.Log.Debug().Err(err).Str(worktreePruneRecordLogField, entry.Name()).
+				Str(worktreePrunePathLogField, folder).Msg(worktreePruneStillLockedMessage)
+			continue
 		}
+		c.Log.Debug().Str(worktreePruneRecordLogField, entry.Name()).Str(worktreePrunePathLogField, folder).
+			Msg(worktreePruneUnlockedMessage)
 	}
 }
 

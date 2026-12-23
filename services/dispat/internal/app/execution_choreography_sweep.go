@@ -8,6 +8,10 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
+// sweepReservationsSkippedMessage is the first node writing no reservation
+// root ahead: graph initialization writes every one of them instead.
+const sweepReservationsSkippedMessage = "reservation roots are not written ahead: the sweep's tasks could not be listed"
+
 type sweepChoreographySpecOptions struct {
 	Plan          *plan.Plan
 	Covered       []string
@@ -99,6 +103,7 @@ func (a *App) sweepReservationDrafts(coordinator *execution.Coordinator, work *s
 		BuildCapacity: a.cfg.BuildConcurrency,
 	})
 	if err != nil {
+		a.log.Debug().Err(err).Msg(sweepReservationsSkippedMessage)
 		return nil
 	}
 	applyChoreographyRetrySafety(specs, coordinator.JoinPolicy.RetryAfterUncertainAttempt)

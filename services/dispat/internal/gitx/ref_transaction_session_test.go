@@ -116,3 +116,28 @@ func findLogLines(log, message string) []string {
 	}
 	return found
 }
+
+// TestRefTransactionSessionSaysItReplacedAProcess: a process that died
+// between transactions is replaced before the next one is told anything, and
+// the replacement is a debug line with why.
+func TestRefTransactionSessionSaysItReplacedAProcess(t *testing.T) {
+	f := newWriteFixture(t)
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	local := localRemoteOf(t, git, f.bare)
+	// The idle timer must not end the process before the test kills it.
+	local.session.idleTimeout = time.Hour
+	require.NoError(t, git.PushCreate(t.Context(), f.bare, f.first, "dispat-a"))
+	local.session.gate <- struct{}{}
+	process := local.session.process
+	<-local.session.gate
+	require.NotNil(t, process)
+	require.NoError(t, process.cmd.Process.Kill())
+	<-process.exited
+
+	require.NoError(t, git.PushCreate(t.Context(), f.bare, f.second, "dispat-b"))
+	lines := findLogLines(log.String(), refTransactionReplacedMessage)
+	require.Len(t, lines, 1, log.String())
+	assert.Contains(t, lines[0], `"level":"debug"`)
+	assert.Contains(t, lines[0], `"error":`)
+}

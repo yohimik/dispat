@@ -76,6 +76,9 @@ const (
 	refTransactionOpenedMessage  = "ref transaction session opened"
 	refTransactionClosedMessage  = "ref transaction session ended"
 	refTransactionStoppedMessage = "a ref transaction session was stopped before it ended"
+	// refTransactionReplacedMessage is a running process that did not answer
+	// the start of a transaction; it was told nothing to commit.
+	refTransactionReplacedMessage = "a ref transaction session did not answer; the transaction starts on a new one"
 	// refTransactionLockLeftMessage is the stop of a session with a
 	// transaction open: git removes its lock files on SIGTERM, but one killed
 	// after ignoring it leaves them, and each fails every later write of its
@@ -237,6 +240,7 @@ func (s *refTransactionSession) prepareLocked(ctx context.Context, commands []st
 		if answered > 0 || isFresh || ctx.Err() != nil {
 			return process, err
 		}
+		s.log.Debug().Err(err).Str(refTransactionDirField, s.repository.Dir).Msg(refTransactionReplacedMessage)
 		isFresh = true
 	}
 }
