@@ -306,11 +306,6 @@ func (m *GitMailbox) ReadChoreographyGraphCarrier(ctx context.Context,
 		if err := m.fetchRefBatches(ctx, branches); err != nil {
 			return ChoreographyGraphCarrier{}, graphCarrierMissingIdentity, err
 		}
-		tips := make([]string, 0, len(heads))
-		for _, head := range heads {
-			tips = append(tips, head.OID)
-		}
-		m.prefetchMessageTrees(ctx, tips)
 		coherent := graphCarrierReadCoherent
 		for _, head := range heads {
 			task := expected[head.Name]

@@ -19,6 +19,10 @@ import (
 
 const (
 	joinTestCarrierBytes = 1 << 22
+	// joinTestFewTasks and joinTestManyTasks are two graph widths whose task
+	// refs fit one transport batch, so their joins fetch alike.
+	joinTestFewTasks  = 3
+	joinTestManyTasks = 16
 	// choreographyRejectedMessageFragment is what a reservation that is not
 	// the expected task's says when it is verified.
 	choreographyRejectedMessageFragment = "rejected"
@@ -151,6 +155,64 @@ func TestGraphCarrierJoinFetchesEveryTaskRefInTransportBatches(t *testing.T) {
 		listings[count] = counter.listings.Load()
 	}
 	require.Equal(t, listings[3], listings[gitx.MaxTransportBatch+1], "the listings of a join do not grow with its tasks")
+}
+
+// TestGraphCarrierJoinStartsNoGitProcessPerTask: the message tree of every
+// task root is read on the store's shared object reader, so a join of many
+// tasks starts as many git processes as a join of a few. A late join, where
+// every task has moved past its reservation and the join verifies the
+// reservations below the tips, is held to the same.
+func TestGraphCarrierJoinStartsNoGitProcessPerTask(t *testing.T) {
+	for _, isLate := range []bool{false, true} {
+		t.Run(fmt.Sprintf("late=%v", isLate), func(t *testing.T) {
+			processes := map[int]uint64{}
+			for _, count := range []int{joinTestFewTasks, joinTestManyTasks} {
+				f := newJoinGraphFixture(t, count)
+				if isLate {
+					advanceJoinGraphTasks(t, f)
+				}
+				before := gitx.GitInvocations()
+				_, err := joinGraph(t, f)
+				require.NoError(t, err)
+				processes[count] = gitx.GitInvocations() - before
+			}
+			require.Equal(t, processes[joinTestFewTasks], processes[joinTestManyTasks],
+				"a join's git processes do not grow with its tasks")
+		})
+	}
+}
+
+// joinTestFirstAdvanceSequence is the ledger sequence of the first event after
+// the graph's own.
+const joinTestFirstAdvanceSequence = 2
+
+// advanceJoinGraphTasks moves every task of f past its reservation with a
+// signed, ledgered blocked outcome, as a run a node joins late has done.
+func advanceJoinGraphTasks(t *testing.T, f graphCarrierFixture) {
+	t.Helper()
+	advances := make([]gitx.BranchAdvance, 0, len(f.carrier.Tasks)+1)
+	ledger := f.complete
+	for index, spec := range f.carrier.Tasks {
+		document, err := json.Marshal(ChoreographyBlockedOutcome{ChoreographyRunBinding: f.binding, Task: spec.Task,
+			Attempt: 1, ExpectedOID: spec.ReservationOID, Package: "core", BlockedBy: "core"})
+		require.NoError(t, err)
+		tip, err := f.endpoint.mailbox.commitMessage(t.Context(), choreographyBlockedKind,
+			document, []string{spec.ReservationOID}, nil)
+		require.NoError(t, err)
+		sequence := uint64(index) + joinTestFirstAdvanceSequence
+		event := ChoreographyEvent{Sequence: sequence, Kind: ChoreographyBlocked, Task: spec.Task,
+			TaskOID: tip, PriorTaskOID: spec.ReservationOID, BlockedBy: "core"}
+		document, err = json.Marshal(choreographyLedgerRecord{ChoreographyRunBinding: f.binding,
+			Sequence: sequence, Event: &event})
+		require.NoError(t, err)
+		ledger, err = f.endpoint.mailbox.commitMessage(t.Context(), choreographyLedgerKind,
+			document, []string{ledger, tip}, nil)
+		require.NoError(t, err)
+		advances = append(advances, gitx.BranchAdvance{Branch: spec.Branch, ExpectedOld: spec.ReservationOID, OID: tip})
+	}
+	advances = append(advances, gitx.BranchAdvance{Branch: FormatChoreographyLedgerBranch(f.binding.Run),
+		ExpectedOld: f.complete, OID: ledger})
+	require.NoError(t, f.endpoint.git.PushAtomicAdvances(t.Context(), f.endpoint.endpoint, advances))
 }
 
 func TestGraphCarrierJoinStillVerifiesEveryTaskRoot(t *testing.T) {
