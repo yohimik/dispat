@@ -375,28 +375,33 @@ dispat choreographer --config dispat.worker.yaml --state-dir /var/lib/dispat/wor
 Workers need read access to exact pinned Git inputs and an authenticated return channel to the orchestrator.
 Git polling does not carry claims or results.
 
-For its first three seconds a worker polls its mailbox every 250 milliseconds, because a worker started beside its
-run is usually polled before the run's probe exists. In its first two seconds while it holds no run yet, and for two
-seconds after it answers a run's probe while it waits for that run's notice, it polls every 50 milliseconds instead, because noticing what the
-orchestrator just wrote is then the next step of the run. After that, an idle worker polls once every five seconds.
-When the mailbox is an absolute path to a bare repository on the worker's machine, a worker that holds no run, or waits
-for the notice of a run it was probed for, also looks at the mailbox's ref files ten times per poll period, every 5 to
-250 milliseconds, and polls at once when a branch moved. These looks start no process, so a probe or a run reaches the
-worker within a few milliseconds. From the fifth poll started this way that finds nothing for the worker, each one
-doubles the time between looks, until it reaches the poll period and the poll rhythm alone decides; the worker's next
-probe, task or shorter poll period resets it. A worker on a mailbox that other runs keep moving therefore polls a few times more and then no
-more often than its rhythm. A local mailbox with 1024 entries or more under `refs/heads`, or with a symbolic link
-there, is not watched this way and keeps the poll rhythm alone. A remote mailbox keeps the poll rhythm alone. While
-it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
-next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. The orchestrator
-holds at most two such requests per worker and 64 in all for a run. It answers a request beyond that at once, like an
-ordinary read, and logs `a held event request was answered at once: the listener holds as many as it may` at debug. A
-worker whose request comes back with nothing new in less than half the wait polls every 250 milliseconds and asks
-again on its next poll. An orchestrator from an earlier dispat answers that request with `404`; the worker then polls
-every 250 milliseconds while the run can still offer it work. A worker whose slot waits for its own task's signed outcome holds the same request, so the
-slot is free for the next task when the orchestrator signs that outcome rather than on the next poll. On one machine,
-a task waiting for one of the node's `execution.concurrency` slots takes it as soon as another task of the same
-process gives it back; a slot another process on the machine gives back is found within 100 milliseconds.
+For its first three seconds a worker polls its mailbox every 250 milliseconds, because a worker started beside its run
+is usually polled before the run's probe exists. In its first two seconds while it holds no run yet, and for two seconds
+after it answers a run's probe while it waits for that run's notice, it polls every 50 milliseconds instead, because
+noticing what the orchestrator just wrote is then the next step of the run. After that, an idle worker polls once every
+five seconds. When the mailbox is an absolute path to a bare repository on the worker's machine, a worker that holds no
+run, or waits for the notice of a run it was probed for, also looks at the mailbox's ref files between polls, a tenth of
+the poll period apart and never less than 5 or more than 250 milliseconds, and polls at once when a branch moved. These
+looks start no process. An idle worker therefore sees a probe or a run within 250 milliseconds instead of five seconds,
+and a worker in its 50-millisecond rhythm within 5. The first four polls started this way that find nothing for the
+worker change nothing. Each one after them doubles the time between looks, until it reaches the poll period and the poll
+rhythm alone decides. The worker's next probe, task or shorter poll period resets it. A worker on a mailbox that other
+runs keep moving therefore polls a few times more and then no more often than its rhythm. A local mailbox with 1024
+entries or more under `refs/heads`, or with a symbolic link there, is not watched this way and keeps the poll rhythm
+alone. A mailbox kept across runs gains branches with every task, because a run's task, ledger and slot branches stay
+after it ends, so a pool that reuses one reaches that bound. Run `git pack-refs --all` in the mailbox between runs: it
+moves the branches into `packed-refs`, and the watch resumes at the worker's next poll. A remote mailbox keeps the poll
+rhythm alone. While it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold
+its event request for up to 900 milliseconds and answer as soon as the next signed event is durable, so a task that
+becomes ready is claimed without waiting for a poll. The orchestrator holds at most two such requests per worker and 64
+in all for a run. It answers a request beyond that at once, like an ordinary read, and logs `a held event request was
+answered at once: the listener holds as many as it may` at debug. A worker whose request comes back with nothing new in
+less than half the wait polls every 250 milliseconds and asks again on its next poll. An orchestrator from an earlier
+dispat answers that request with `404`; the worker then polls every 250 milliseconds while the run can still offer it
+work. A worker whose slot waits for its own task's signed outcome holds the same request, so the slot is free for the
+next task when the orchestrator signs that outcome rather than on the next poll. On one machine, a task waiting for one
+of the node's `execution.concurrency` slots takes it as soon as another task of the same process gives it back; a slot
+another process on the machine gives back is found within 100 milliseconds.
 
 At `--log-level trace`, every exchange on that channel is one line on the worker (`return exchange`) and one on the
 orchestrator (`return exchange served`), with its path, status, bytes and duration. JSON log timestamps carry
@@ -1273,10 +1278,11 @@ inputs, at its outputs or at its deadline keeps `E227`.
 ## What to watch for
 
 - **A mailbox elsewhere pays for the repository's history.** A prepared input state descends from the planned head, so
-  the repository being released, which already holds that history, receives only what a task changed. An `endpoint`
-  that names another repository shares no objects with the source. Its first input-bearing task can send
-  everything reachable from the planned head: for a very large repository, gigabytes and minutes. Signed task and
-  ledger refs remain after a sealed run for receipt recovery until the documented retention cleanup.
+  the repository being released, which already holds that history, receives only what a task changed. An `endpoint` that
+  names another repository shares no objects with the source. Its first input-bearing task can send everything reachable
+  from the planned head: for a very large repository, gigabytes and minutes. Signed task, ledger and slot refs remain
+  after a sealed run for receipt recovery, and dispat does not remove them. In a mailbox named by its path they also
+  count against the bound of its [change watch](#starting-a-worker).
 - **A heterogeneous pool can wait for a slow claimant.** Once a compatible node claims work, its capacity stays
   occupied until signed finality. Prefer a homogeneous pool, or separate machine classes with `runOnly` and
   `buildPlatforms`.
