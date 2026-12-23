@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"sync"
 	"time"
 )
 
@@ -46,6 +47,9 @@ const (
 	choreographyContinuationUndecidedMessage = "continuation is not one of its Result's node for another task; the Result is accepted without it"
 	choreographyContinuationHoldMessage      = "continuation hold expired before the package settlement transaction"
 	choreographyContinuationReasonLogField   = "reason"
+	choreographyResultWaitedMessage          = "result waited for the package settlement transactions of earlier Results"
+	choreographyResultWaitedLogField         = "waited"
+	choreographyResultSettlementsLogField    = "settlements"
 	choreographyContinuationTaskLogField     = "continuation"
 
 	choreographyContinuationNoReason   = ""
@@ -80,9 +84,12 @@ type choreographyPendingContinuation struct {
 	// so a retry of an unresolved T2 pushes the same claim again.
 	admitted *ChoreographyClaimProposal
 	decided  bool
-	done     chan struct{}
-	receipt  ChoreographyReceipt
-	err      error
+	// isResultAccepted says the Result is accepted and the continuation
+	// waits for its T2, which a later Result lets go first.
+	isResultAccepted bool
+	done             chan struct{}
+	receipt          ChoreographyReceipt
+	err              error
 }
 
 // choreographyContinuationCapture is a continuation's bindings resolved with
@@ -142,6 +149,9 @@ func (b *FirstNodeBroker) AcceptResultWithContinuation(ctx context.Context, p Ch
 		// or the Result is an earlier attempt's: no T2 will carry the
 		// claim (§28.4).
 		b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
+	} else {
+		entry.isResultAccepted = true
+		b.settling.add(entry)
 	}
 	b.mu.Unlock()
 	answer := b.awaitContinuation(ctx, entry)
@@ -274,6 +284,11 @@ func (b *FirstNodeBroker) awaitContinuation(ctx context.Context,
 	defer timer.Stop()
 	select {
 	case <-entry.done:
+		// Decided, and its receipt set, before done was closed: the answer
+		// does not wait for the broker, which a later Result's transaction
+		// may hold by now. The entry is forgotten once the broker is free.
+		go b.forgetDecidedContinuation(entry)
+		return ChoreographyContinuationAnswer{Receipt: entry.receipt}
 	case <-timer.C:
 	case <-ctx.Done():
 	}
@@ -291,6 +306,16 @@ func (b *FirstNodeBroker) awaitContinuation(ctx context.Context,
 		return ChoreographyContinuationAnswer{IsUnsettled: true}
 	}
 	return ChoreographyContinuationAnswer{Receipt: entry.receipt}
+}
+
+// forgetDecidedContinuation removes a decided continuation from the
+// pending ones.
+func (b *FirstNodeBroker) forgetDecidedContinuation(entry *choreographyPendingContinuation) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.continuations[entry.result] == entry {
+		delete(b.continuations, entry.result)
+	}
 }
 
 // refuseContinuationLocked decides a continuation as refused: a durable
@@ -702,4 +727,79 @@ func (b *FirstNodeBroker) answerFoundContinuationLocked(ctx context.Context, ent
 		}
 	}
 	b.refuseContinuationLocked(ctx, entry, ChoreographyRefusalNotReady)
+}
+
+// choreographySettlementPriorityWait bounds how long a Result waits for the
+// package settlement transactions of Results accepted before it. A variable
+// so tests can widen it.
+var choreographySettlementPriorityWait = 25 * time.Millisecond
+
+// awaitEarlierSettlements holds a Result, before it is judged, while a
+// continuation that came with an earlier accepted Result waits for its
+// package settlement transaction (T2), for at most
+// choreographySettlementPriorityWait. The first node decides proposals and
+// Result submissions in the order it receives them (§28.4): such a
+// continuation reached it before this Result, so its T2 goes first, and its
+// node is answered without waiting for this Result's transaction as well.
+// The bound keeps a settlement that does not come from holding the Result
+// up for longer.
+func (b *FirstNodeBroker) awaitEarlierSettlements(ctx context.Context, p ChoreographyResultProposal) {
+	waiting := b.settling.waiting(continuationResultOf(p))
+	if len(waiting) == 0 {
+		return
+	}
+	started := time.Now()
+	timer := time.NewTimer(choreographySettlementPriorityWait)
+	defer timer.Stop()
+	for _, done := range waiting {
+		select {
+		case <-done:
+		case <-timer.C:
+			b.logEarlierSettlementsWait(p, len(waiting), started)
+			return
+		case <-ctx.Done():
+			return
+		}
+	}
+	b.logEarlierSettlementsWait(p, len(waiting), started)
+}
+
+func (b *FirstNodeBroker) logEarlierSettlementsWait(p ChoreographyResultProposal, settlements int, started time.Time) {
+	b.log.Debug().Str(ChoreographyRunLogField, p.Run).Str(ChoreographyTaskLogField, p.Task).
+		Int(choreographyResultSettlementsLogField, settlements).
+		Dur(choreographyResultWaitedLogField, time.Since(started)).Msg(choreographyResultWaitedMessage)
+}
+
+// choreographySettlingContinuations are the continuations of accepted
+// Results that wait for their T2. An entry leaves once it is decided.
+type choreographySettlingContinuations struct {
+	mu      sync.Mutex
+	entries []*choreographyPendingContinuation
+}
+
+func (s *choreographySettlingContinuations) add(entry *choreographyPendingContinuation) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.entries = append(s.entries, entry)
+}
+
+// waiting answers the done channels of the undecided entries of Results
+// other than own, and forgets the decided ones. A resubmission of a Result
+// never waits for its own T2.
+func (s *choreographySettlingContinuations) waiting(own choreographyContinuationResult) []chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var waiting []chan struct{}
+	s.entries = slices.DeleteFunc(s.entries, func(entry *choreographyPendingContinuation) bool {
+		select {
+		case <-entry.done:
+			return true
+		default:
+		}
+		if entry.result != own {
+			waiting = append(waiting, entry.done)
+		}
+		return false
+	})
+	return waiting
 }

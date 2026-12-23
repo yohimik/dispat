@@ -6,6 +6,7 @@ package execution
 import (
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -374,4 +375,116 @@ func TestFailedResultOfAGrantedContinuationIsAccepted(t *testing.T) {
 	require.NoError(t, err, "the failed Result answers the continuation's claim")
 	require.True(t, receipt.Accepted, "%+v", receipt)
 	assert.Len(t, f.eventsOf(ChoreographyResultAccepted, f.consumer.Task), 1)
+}
+
+// TestAResultWaitsForTheSettlementOfAnEarlierAcceptedResult: a Result that
+// arrives while an earlier accepted Result's continuation waits for its
+// package settlement transaction is judged only after that transaction, so
+// the earlier Result's node is answered without waiting for the later
+// Result's transaction as well (§28.4: proposals and Results are decided in
+// the order they arrive, and the continuation arrived first).
+func TestAResultWaitsForTheSettlementOfAnEarlierAcceptedResult(t *testing.T) {
+	previous := choreographySettlementPriorityWait
+	choreographySettlementPriorityWait = time.Minute
+	t.Cleanup(func() { choreographySettlementPriorityWait = previous })
+	f := newSettlementEntryFixture(t, "core")
+	continuation := f.heldContinuation(t)
+	answered := make(chan ChoreographyContinuationAnswer, 1)
+	go func() {
+		_, answer, _ := f.broker.AcceptResultWithContinuation(t.Context(), f.heldResult, f.heldPayload(t), continuation)
+		answered <- answer
+	}()
+	require.Eventually(t, func() bool {
+		f.broker.mu.Lock()
+		defer f.broker.mu.Unlock()
+		entry := f.broker.continuations[nodeAResultOf(f.build.Task)]
+		return entry != nil && entry.isResultAccepted
+	}, 5*time.Second, time.Millisecond, "the build's Result is accepted and its continuation waits for T2")
+
+	stranger, _, _ := f.strangerContinuation(t)
+	if stranger.PendingBranch != "" {
+		// Another member's Result names that member's pending branch.
+		pending, err := FormatChoreographyPendingBranch(ChoreographyPickupIdentity{
+			Run: stranger.Run, Task: stranger.Task, Node: stranger.Node, PickupID: stranger.PickupID})
+		require.NoError(t, err)
+		stranger.PendingBranch = pending
+	}
+	require.NoError(t, stranger.validate(stranger.PayloadBytes), "the later Result reaches the judgement")
+	judged := make(chan time.Time, 1)
+	go func() {
+		_, _ = f.broker.AcceptResult(t.Context(), stranger, f.heldPayload(t))
+		judged <- time.Now()
+	}()
+	select {
+	case <-judged:
+		t.Fatal("a later Result was judged before the earlier Result's package settlement")
+	case <-time.After(50 * time.Millisecond):
+	}
+	f.noteBuildTerminal()
+	f.awaitPreparation(t)
+	require.NoError(t, f.settle(t))
+	settled := time.Now()
+	answer := <-answered
+	require.True(t, answer.Receipt.Accepted, "%+v", answer.Receipt)
+	require.False(t, (<-judged).Before(settled), "the later Result is judged after the settlement")
+}
+
+// TestAResultWaitsForAnEarlierSettlementOnlyForABoundedTime: a package
+// settlement that does not come holds a later Result for at most the bound.
+func TestAResultWaitsForAnEarlierSettlementOnlyForABoundedTime(t *testing.T) {
+	previous := choreographySettlementPriorityWait
+	choreographySettlementPriorityWait = 30 * time.Millisecond
+	t.Cleanup(func() { choreographySettlementPriorityWait = previous })
+	f := newSettlementEntryFixture(t, "core")
+	continuation := f.heldContinuation(t)
+	query, err := FormatClaimReceiptQuery(continuation)
+	require.NoError(t, err)
+	entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
+	f.broker.mu.Lock()
+	entry.isResultAccepted = true
+	f.broker.mu.Unlock()
+	f.broker.settling.add(entry)
+	stranger, _, _ := f.strangerContinuation(t)
+	started := time.Now()
+	f.broker.awaitEarlierSettlements(t.Context(), stranger)
+	waited := time.Since(started)
+	require.GreaterOrEqual(t, waited, choreographySettlementPriorityWait)
+	require.Less(t, waited, time.Second)
+	started = time.Now()
+	f.broker.awaitEarlierSettlements(t.Context(), f.heldResult)
+	require.Less(t, time.Since(started), choreographySettlementPriorityWait, "a Result never waits for its own T2")
+}
+
+// TestADecidedContinuationIsAnsweredWhileTheBrokerIsBusy: once the package
+// settlement transaction decided a continuation, its Result's answer goes
+// out at once, not after whatever the broker does next (a later Result's
+// transaction holds it then).
+func TestADecidedContinuationIsAnsweredWhileTheBrokerIsBusy(t *testing.T) {
+	f := newSettlementEntryFixture(t, "core")
+	continuation := f.heldContinuation(t)
+	query, err := FormatClaimReceiptQuery(continuation)
+	require.NoError(t, err)
+	entry := f.broker.registerContinuation(t.Context(), nodeAResultOf(f.build.Task), continuation, query.ProposalDigest)
+	_, err = f.broker.AcceptResult(t.Context(), f.heldResult, f.heldPayload(t))
+	require.NoError(t, err)
+	f.noteBuildTerminal()
+	f.awaitPreparation(t)
+	require.NoError(t, f.settle(t))
+
+	f.broker.mu.Lock()
+	answered := make(chan ChoreographyContinuationAnswer, 1)
+	go func() { answered <- f.broker.awaitContinuation(t.Context(), entry) }()
+	select {
+	case answer := <-answered:
+		f.broker.mu.Unlock()
+		require.True(t, answer.Receipt.Accepted, "%+v", answer.Receipt)
+	case <-time.After(time.Second):
+		f.broker.mu.Unlock()
+		t.Fatal("the decided continuation's answer waited for the broker")
+	}
+	require.Eventually(t, func() bool {
+		f.broker.mu.Lock()
+		defer f.broker.mu.Unlock()
+		return f.broker.continuations[entry.result] == nil
+	}, 5*time.Second, time.Millisecond, "the decided continuation is forgotten")
 }

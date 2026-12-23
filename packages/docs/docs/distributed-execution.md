@@ -649,15 +649,19 @@ for up to 150 milliseconds, until the second transaction is written. When the ho
 node's to take, it refuses the continuation with `not-ready`. It also refuses it when an ordinary proposal that
 reached it first needs the same task or capacity, or when a claim decided between the two transactions took the freed
 slot. Such a refusal reads `stale-epoch` when the second transaction prepared the task after the position the
-continuation was bound to. After any refusal the node proposes as usual. Interpretation sends no
-continuation: every task's inputs are pinned to an identity the node derives before it proposes.
+continuation was bound to. After any refusal the node proposes as usual. A result that arrives while an earlier
+accepted result's continuation waits for its second transaction waits too, for up to 25 milliseconds, so that
+transaction is written first and the earlier node starts its next task without waiting for the later result's
+transaction as well. Interpretation sends no continuation: every task's inputs are pinned to an identity the node
+derives before it proposes.
 
 At debug level the node logs `continuation attached to the result`, `continuation takes over the finished task's slot`
 when it hands the slot over, `continuation answered` with its `outcome` (`granted`, `refused` or `not decided`), then
 `continuation claim verified against the signed feed` before it runs the task, or `continuation released; the node
 proposes as usual`. The orchestrator logs `result accepted and decided in one transaction`, `continuation registered
 with its Result`, and `continuation admitted at the package settlement transaction's tip` or `continuation refused`
-with its `reason`. A refused hand-over is a warning: `handed-over continuation was not admitted; the finished task keeps
+with its `reason`, and `result waited for the package settlement transactions of earlier Results` with how long it
+`waited`. A refused hand-over is a warning: `handed-over continuation was not admitted; the finished task keeps
 its slot until its finality`. A node that restarts with a hand-over in its slot journal warns `the node slot journal
 holds a lease hand-over left by an earlier process; its shared weight is counted once until both leases settle`. A node
 whose result is not answered, because the orchestrator stopped, settles it from the signed ledger once the acceptance

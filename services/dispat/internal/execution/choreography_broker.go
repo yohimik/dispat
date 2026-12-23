@@ -671,7 +671,12 @@ type FirstNodeBroker struct {
 	// submissions, by the Result they came with, until they are answered; claim
 	// arrivals are the ordinary proposals being decided, by task and in the
 	// order they took the broker mutex (choreography_continuation_broker.go).
-	continuations  map[choreographyContinuationResult]*choreographyPendingContinuation
+	continuations map[choreographyContinuationResult]*choreographyPendingContinuation
+	// settling are the continuations of accepted Results that wait for
+	// their T2; a later Result waits for them (awaitEarlierSettlements). It
+	// has a lock of its own, so a Result that waits for none never takes
+	// the broker's before its turn.
+	settling       choreographySettlingContinuations
 	claimArrivals  map[uint64]choreographyClaimArrival
 	arrivalCounter uint64
 	pathLengths    map[string]int
@@ -1444,6 +1449,7 @@ func (b *FirstNodeBroker) AcceptResult(ctx context.Context, p ChoreographyResult
 	}
 	ctx, endReadAhead := b.startResultReadAhead(ctx, p, payload)
 	defer endReadAhead()
+	b.awaitEarlierSettlements(ctx, p)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if p.ChoreographyRunBinding != b.binding {
