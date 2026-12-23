@@ -40,6 +40,9 @@ type settlementTransactionFixture struct {
 	// remote is the mailbox's remote, which a test replaces through it while
 	// the fixture's preparer may be reading the mailbox.
 	remote *swappableRemote
+	// stopPreparation ends the fixture's preparer and waits for it, for a
+	// test whose outcome depends on no preparation being written.
+	stopPreparation func()
 }
 
 // swappableRemote is a remote a test replaces while another goroutine uses
@@ -217,14 +220,14 @@ func newSettlementTransactionFixtureFrom(t *testing.T, settings settlementFixtur
 					Task: build.Task, Attempt: 1, Node: "node-a", Branch: build.Branch},
 					Assignment: claim.OID, Status: StatusSucceeded},
 				ProposalID: "settlement-transaction-result"})
-		startReadyPreparation(t, broker)
+		f.stopPreparation = startReadyPreparation(t, broker)
 		return f
 	}
 	acceptPackageFixtureResult(t, fixture, broker, binding, build, claim, proposal,
 		"settlement-transaction-result", StatusSucceeded)
 	require.True(t, broker.tasks[build.Task].pendingPackageSettlement)
 	f.noteBuildTerminal()
-	startReadyPreparation(t, broker)
+	f.stopPreparation = startReadyPreparation(t, broker)
 	f.awaitPreparation(t)
 	return f
 }

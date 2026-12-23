@@ -174,8 +174,14 @@ func newSettlementEntryFixture(t *testing.T, buildPackage string) settlementTran
 // package settlement transaction follows to carry a claim. The first node
 // accepts the Result and refuses the continuation through the ledger; no
 // claim is written, and the refusal answers the node.
+//
+// The build's terminal readies the consumer, and a preparation of it written
+// before the refusal would name the consumer after the continuation's bound
+// position: the refusal would then be derived as stale and not written. The
+// preparer is stopped first, so the refusal is the written one.
 func TestContinuationEntryRefusesWhereNoPackageSettlementFollows(t *testing.T) {
 	f := newSettlementEntryFixture(t, "")
+	f.stopPreparation()
 	continuation := f.heldContinuation(t)
 	_, answer := f.submitHeldResult(t, continuation)
 	f.broker.mu.Lock()
