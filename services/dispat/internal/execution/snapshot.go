@@ -497,8 +497,8 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 	plumbing := gitx.NewPlumbing(git)
 	if commit, isUnchanged := s.reuse(source.Dir, tree); isUnchanged {
 		s.observeCapture(commit)
-		log.Debug().Str("repository", source.Name).Str("tree", tree).Str("commit", commit).
-			Msg("the prepared input state is unchanged and is reused")
+		log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, tree).
+			Str(snapshotCommitLogField, commit).Msg(snapshotStateReusedMessage)
 		return commit, nil
 	}
 	commit := plumbing.CommitTree(ctx, tree, []string{source.Head}, KindSnapshot)
@@ -507,8 +507,8 @@ func (s *snapshots) captureState(ctx context.Context, request stateRequest) (str
 	}
 	s.remember(source.Dir, tree, commit)
 	s.observeCapture(commit)
-	log.Debug().Str("repository", source.Name).Str("tree", tree).Str("commit", commit).
-		Str("head", source.Head).Msg("input state prepared")
+	log.Debug().Str(snapshotRepositoryLogField, source.Name).Str(snapshotTreeLogField, tree).
+		Str(snapshotCommitLogField, commit).Str(snapshotHeadLogField, source.Head).Msg(snapshotStatePreparedMessage)
 	return commit, nil
 }
 
@@ -575,6 +575,7 @@ const (
 	snapshotBaselineMissingErrorFormat = "execution: %s has no captured baseline"
 	snapshotPriorStateKeptMessage      = "the input state is the one planning read: its commit is kept"
 	snapshotStatePreparedMessage       = "input state prepared"
+	snapshotStateReusedMessage         = "the prepared input state is unchanged and is reused"
 	snapshotStateWriteErrorFormat      = "execution: writing the input state of %s: %w"
 	snapshotRepositoryLogField         = "repository"
 	snapshotTreeLogField               = "tree"

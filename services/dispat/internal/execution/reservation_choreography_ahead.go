@@ -23,8 +23,6 @@ import (
 // or has with another kind or bound, gets its root written there as before.
 const (
 	choreographyAheadLogField          = "roots"
-	choreographyAheadTookLogField      = "took"
-	choreographyAheadTaskLogField      = "task"
 	choreographyAheadWrittenMessage    = "reservation roots written while the probe replies are awaited"
 	choreographyAheadStoppedMessage    = "writing reservation roots ahead stopped: graph initialization writes them"
 	choreographyAheadUsedMessage       = "graph initialization uses the reservation roots written ahead"
@@ -92,13 +90,13 @@ func (c *Coordinator) startReservationsAhead(ctx context.Context) {
 			reservation := c.newChoreographyReservation(draft, bootstrapOID)
 			oid, err := mailbox.PrepareChoreographyReservation(writeCtx, reservation)
 			if err != nil {
-				c.Log.Debug().Err(err).Str(choreographyAheadTaskLogField, draft.Task).Msg(choreographyAheadStoppedMessage)
+				c.Log.Debug().Err(err).Str(ChoreographyTaskLogField, draft.Task).Msg(choreographyAheadStoppedMessage)
 				return
 			}
 			ahead.roots[draft.Task] = preparedChoreographyReservation{reservation: *reservation, oid: oid}
 		}
 		c.Log.Trace().Int(choreographyAheadLogField, len(ahead.roots)).
-			Dur(choreographyAheadTookLogField, time.Since(started)).Msg(choreographyAheadWrittenMessage)
+			Dur(ChoreographyTookLogField, time.Since(started)).Msg(choreographyAheadWrittenMessage)
 	}()
 }
 
@@ -172,7 +170,7 @@ func (u *reservationsAheadUse) find(reservation *Reservation) (string, bool) {
 	candidate := *reservation
 	candidate.IssuedAt = prepared.reservation.IssuedAt
 	if candidate != prepared.reservation {
-		u.log.Debug().Str(choreographyAheadTaskLogField, reservation.Task).Msg(choreographyAheadMissedMessage)
+		u.log.Debug().Str(ChoreographyTaskLogField, reservation.Task).Msg(choreographyAheadMissedMessage)
 		return choreographyAheadMissingIdentity, false
 	}
 	u.used++
