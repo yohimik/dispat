@@ -193,6 +193,10 @@ type Coordinator struct {
 	watchers     map[string]*watcher
 	stopWatching context.CancelFunc
 	watching     sync.WaitGroup
+	// stopObjectFolders and objectFolders stop and wait for the making of
+	// the stores' loose object folders (see choreography_object_folders.go).
+	stopObjectFolders context.CancelFunc
+	objectFolders     sync.WaitGroup
 }
 
 // Timeouts are the bounded waits a distributed run makes, in the shape this
@@ -746,6 +750,7 @@ func (c *Coordinator) isFirstParentSuccessor(ctx context.Context, node, earlier,
 
 // Close deletes settled refs this run created and reports any ref still present.
 func (c *Coordinator) Close(ctx context.Context) error {
+	c.stopObjectFoldersAhead()
 	c.discardReservationsAhead()
 	c.discardSweepStagingAhead()
 	if c.snapshots != nil {

@@ -59,5 +59,6 @@ func (c *Coordinator) AttachChoreography(persist *GitChoreographyPersist, broker
 		c.watching.Wait()
 		c.stopWatching = nil
 	}
+	c.makeObjectFoldersAhead(c.canonicalMailbox)
 	return nil
 }
