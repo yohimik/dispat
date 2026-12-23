@@ -80,23 +80,28 @@ holds is the artefact this run built, through the space's
 `dist.integrity` when the build exported `INTEGRITY`:
 
 ```console
-12:04:05 WRN the destination already held this version as this run's artefact; adopted it as published code=W196 package=ui tag=ui@0.1.0
+12:04:05 WRN the destination already held this version as this run's artefact; adopted it as published code=W196 evidence="the registry's integrity of @acme/api@1.5.0 is sha512-Xk2c9Q4dW1Pq=" package=api stage=publish tag=api@1.5.0 version=1.5.0
 ```
 
 The package is recorded as published and nothing is uploaded again. When the destination holds a different artefact,
-or its identity cannot be established, the package fails instead:
+or its identity cannot be established, dispat refuses to adopt it with `E198`. The refused upload's outcome is still
+not settled, so the refusal is reported inside `E228`, and the run keeps its release lock:
 
 ```console
-12:04:05 ERR publish refused: the destination holds this version as another artefact code=E198 package=core
+12:04:05 ERR local task capacity or authority failed error="E228: publication of api@1.5.0 may still be in flight; its exact destination outcome must be settled before release exclusion ends: E198: the destination already holds api@1.5.0 and its integrity is sha512-Qm9vT0hlckJ5dGVz=, this run's artefact is sha512-Xk2c9Q4dW1Pq=" code=E228
+12:04:05 ERR release cleanup retained its lock and evidence error="E228: publication of api@1.5.0 may still be in flight; its exact destination outcome must be settled before release exclusion ends: E198: the destination already holds api@1.5.0 and its integrity is sha512-Qm9vT0hlckJ5dGVz=, this run's artefact is sha512-Xk2c9Q4dW1Pq=" code=E228
 ```
 
-The run starts no further publication after `E198`, and packages waiting to publish are reported as cancelled. A
-mismatch means something other than this repository's release published that version: a hand publish, another branch,
-or a credential somebody else holds. Find out which before anything else. Do not tag the version by hand. Recover
-forward with a new version through the reviewed workflow, as the npm section below describes.
+The run stops there. No further publication starts, stages still running are interrupted, and nothing records the
+package. Every later release stops at the retained lock with `E336`. A mismatch means something other than this
+repository's release published that version: a hand publish, another branch, or a credential somebody else holds.
+Find out which before anything else. Do not tag the version by hand. Once you know what the destination holds,
+[clear the lock](./release-lock.md#clearing-a-lock-that-was-left-behind) and recover forward with a new version
+through the reviewed workflow, as the npm section below describes.
 
-A destination that does not hold the version, or that could not be asked, leaves the publish failure as it was. With
-`adoptPublished: false`, every refused upload is an ordinary publish failure.
+A destination that does not hold the version, or that could not be asked, leaves the publish failure unexplained. It
+is reported the same way, as `E228` wrapping the publish command's own error, and the lock stays held until you have
+checked the destination. With `adoptPublished: false` dispat never asks, so every refused upload ends like that.
 
 Removing a release page or Git tag does not recall artifacts already downloaded or cached by package proxies.
 After an authorized withdrawal, verify each publication destination separately and account for consumers that may
@@ -389,12 +394,13 @@ version, the workflow revision, and the tarball integrity outside the publish sc
 
 If a workflow is interrupted after npm reports success and before Git records are written, and the build exported the
 tarball's `INTEGRITY`, the next run adopts the version when npm's `dist.integrity` matches the tarball it built
-(`W196`), and refuses it with `E198` when it does not. A build is reproducible only when the tarball's bytes are, so a
-rebuilt tarball whose integrity differs is refused. A project whose publisher runs only `npm publish` and exports no
-integrity leaves the decision to the workflow operator; rerunning the same publish command is unsafe. npm does not permit a name and version combination to be reused after
-publication, including after an unpublish. Recover forward with a new patch version through the reviewed workflow, while keeping any independent
-binary or provider pin unchanged when its bytes did not change. For example, reserve `1.10.0` and release `1.10.1`
-rather than trying to recreate `1.10.0`.
+(`W196`), and refuses it with `E198` inside `E228` when it does not, keeping the release lock ([as
+above](#when-the-destination-already-holds-the-version)). A build is reproducible only when the tarball's bytes are, so
+a rebuilt tarball whose integrity differs is refused. A project whose publisher runs only `npm publish` and exports no
+integrity leaves the decision to the workflow operator; rerunning the same publish command is unsafe. npm does not
+permit a name and version combination to be reused after publication, including after an unpublish. Recover forward with
+a new patch version through the reviewed workflow, while keeping any independent binary or provider pin unchanged when
+its bytes did not change. For example, reserve `1.10.0` and release `1.10.1` rather than trying to recreate `1.10.0`.
 
 The animation below follows a run stopped after npm accepted a version, and the next run adopting it with `W196`.
 

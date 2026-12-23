@@ -353,13 +353,16 @@ whether what it holds is the artefact this run would have published:
   writes its tag. Nothing is uploaded again.
 - **It is another artefact, or its identity cannot be established.** The package fails with `E198`, its tag is not
   written, and the run starts no further publication. Tagging it would enrol an artefact this repository may not have
-  produced. Packages already published keep their records.
-- **The destination does not hold the version, or cannot be asked.** The publish failure stands as it is.
+  produced. Packages already published keep their records. The refused upload's outcome is not settled, so the run
+  reports `E198` inside `E228` and keeps its release lock, as
+  [recovery](../reference/releasing/recovery.md#when-the-destination-already-holds-the-version) shows.
+- **The destination does not hold the version, or cannot be asked.** The publish failure is reported inside `E228`
+  the same way, and the lock stays held until you have checked the destination.
 
 | Value | Effect |
 |-------|--------|
 | absent or `true` | Adoption is on. With no verify script, only the built-in npm check below can establish identity. |
-| `false` | Adoption is off: a refused publish is an ordinary publish failure. Use it for a destination that cannot answer the question. |
+| `false` | Adoption is off: dispat never asks, and a refused publish is reported inside `E228` like any other publish failure. Use it for a destination that cannot answer the question. |
 | `{verify: <script> or [<script>, ...]}` | The named scripts answer the question. |
 | `{enabled: false, verify: ...}` | Off, with the scripts named. |
 

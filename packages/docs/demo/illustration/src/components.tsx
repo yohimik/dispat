@@ -413,3 +413,10 @@ export const kv = (k: string, v: string): CapSeg[] => [
   {text: ` ${k}=`, color: colors.cyan},
   {text: v, color: colors.fg},
 ];
+
+// What a run prints when it starts its first script and dispat.yaml configures no runtime
+// (services/dispat/internal/app/runtime.go). The scenes' configurations configure none, as on their pages.
+export const NO_RUNTIME_WARNING: CapSeg[] = [
+  ...WRN,
+  msg('No runtime configured. Using the host OS for 1.11 compatibility. Configure a pinned Docker image or select runtime.type os before the next major release.'),
+];

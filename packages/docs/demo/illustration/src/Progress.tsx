@@ -1,7 +1,7 @@
 import React from 'react';
 import {AbsoluteFill, interpolate, useCurrentFrame} from 'remotion';
 import {alpha, colors, font} from './theme';
-import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, WRN, msg, kv} from './components';
+import {SceneTerminal, TermRow, cmdRow, outRow, fadeIO, INF, WRN, msg, kv, NO_RUNTIME_WARNING} from './components';
 import {useDemoLayout} from './layout';
 
 // Publishing crosses a network boundary, so this scene separates confirmed
@@ -12,13 +12,16 @@ import {useDemoLayout} from './layout';
 // run's artefact: npm's dist.integrity against the INTEGRITY the build
 // exported (release/adoption.go verifyNpmIntegrity), or a
 // publish.adoptPublished verify script for other destinations. A match is
-// adopted as published (W196); another artefact is refused (E198). Without
-// either check, rerunning the npm publish is unsafe: recover forward with a
-// new version.
+// adopted as published (W196); another artefact is refused with E198, which
+// the run reports inside E228 and keeps its release lock. Without either
+// check, rerunning the npm publish is unsafe: recover forward with a new
+// version.
 //
-// The W196 and published rows are verbatim from a run of the current build
-// against a registry holding the version, with the timestamp normalized; the
-// npm refusal lines in between are npm's own and are left out.
+// The second run's rows are verbatim from a run of the current build against
+// a registry holding the version, with the timestamp normalized: the runtime
+// warning (the configuration names no runtime), npm's refusal as the publish
+// stage forwards it, W196 and published. Left out: the plan and the stage
+// start and finish lines.
 
 const bar = (frame: number, a: number, b: number) =>
   interpolate(frame, [a, b], [0, 1], {extrapolateLeft: 'clamp', extrapolateRight: 'clamp'});
@@ -29,6 +32,9 @@ const rows: TermRow[] = [
   cmdRow(130, 'npm view @acme/api@1.5.0 version'),
   outRow(180, [{text: '1.5.0', color: colors.fg}]),
   cmdRow(204, 'dispat'),
+  outRow(222, NO_RUNTIME_WARNING),
+  outRow(234, [...WRN, msg('npm error code E403'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('version', '1.5.0')]),
+  outRow(238, [...WRN, msg('npm error 403 Forbidden - You cannot publish over the previously published versions: 1.5.0.'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('version', '1.5.0')]),
   outRow(250, [...WRN, msg("the destination already held this version as this run's artefact; adopted it as published"), ...kv('code', 'W196'),
     ...kv('evidence', '"the registry\'s integrity of @acme/api@1.5.0 is sha512-Xk2c9Q4dW1Pq="'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('tag', 'api@1.5.0'), ...kv('version', '1.5.0')]),
   outRow(276, [...INF, msg('published'), ...kv('package', 'api'), ...kv('stage', 'publish'), ...kv('tag', 'api@1.5.0'), ...kv('version', '1.5.0')]),
