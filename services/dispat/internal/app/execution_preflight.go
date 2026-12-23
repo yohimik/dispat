@@ -83,7 +83,7 @@ func (a *App) preflightWorkers(ctx context.Context, request releasePreflightRequ
 	if request.pinnedInputs != nil && len(pins.images) > 0 {
 		request.pinnedInputs.DockerImages = pins.images
 	}
-	_, _, _, graphDigest, err := a.releaseChoreographyInventory(coordinator, pl, compiled)
+	specs, _, _, graphDigest, err := a.releaseChoreographyInventory(coordinator, pl, compiled)
 	if err != nil {
 		return coordinator, a.reportPreflightFailure(err)
 	}
@@ -102,6 +102,10 @@ func (a *App) preflightWorkers(ctx context.Context, request releasePreflightRequ
 	if err := a.bindProbeReturnHandler(coordinator, returnChannel); err != nil {
 		return coordinator, a.reportPreflightFailure(err)
 	}
+	// The first node alone stands in for the roster here, as it does for a
+	// sweep: graph initialization checks every root written ahead against
+	// the one the fixed graph needs, and writes any that differs.
+	coordinator.ReserveChoreographyTasksAhead(choreographyReservationDrafts(specs))
 	if err := coordinator.Preflight(ctx, planPlatforms(pl)); err != nil {
 		// The refs this run offered are closed by the caller's own deferred
 		// cleanup, so a refusal here leaves nothing behind even though it

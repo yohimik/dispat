@@ -442,6 +442,35 @@ func TestChoreographyCompiledReleaseDelegatesBuildButPublishesOnFirstNode(t *tes
 	require.False(t, remoteHoldsLock(t, rig.origin), "the release lock was not cleaned")
 }
 
+// A release writes the reservation roots of its command tasks while it waits
+// for the probe replies, as a sweep does, and graph initialization uses them.
+func TestChoreographyCompiledReleaseWritesReservationRootsAhead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the distributed durable node-slot backend is not available on Windows")
+	}
+	rig := newExecutionRig(t, func(cfg *models.File) {
+		cfg.Execution.Timeouts = &models.ExecutionTimeoutsConfig{Preflight: 10, Task: 30}
+		cfg.RunOnly = &models.RunOnly{Build: models.RunOnlyWorker, Publish: models.RunOnlyOrchestrator}
+		cfg.Scripts["build"] = models.Script{executionRecordingScript}
+	})
+	firstHome := t.TempDir()
+	peerHome := t.TempDir()
+	peer := rig.startWorker(executionWorkerConfig(rig.mailbox), 60, "HOME="+peerHome,
+		"XDG_CONFIG_HOME="+filepath.Join(peerHome, "config"))
+	defer func() {
+		stopped := peer.stop(t)
+		t.Logf("peer stdout:\n%s\npeer stderr:\n%s", stopped.Stdout, stopped.Stderr)
+	}()
+
+	res := rig.repo.CommandEnv(rig.env("HOME="+firstHome, "XDG_CONFIG_HOME="+filepath.Join(firstHome, "config")),
+		"release", "--return-endpoint", rig.returnURL, "--log-level", "debug")
+	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	require.Contains(t, res.Stdout+res.Stderr, "graph initialization uses the reservation roots written ahead",
+		"the release wrote no reservation root ahead")
+	require.Equal(t, executionNode, rig.nodesByPackage()["core"], "the peer did not build core: %v", rig.runs())
+	require.False(t, remoteHoldsLock(t, rig.origin), "the release lock was not cleaned")
+}
+
 // The package's beforeAll vertex executes only on the first node, settles a
 // signed native ticket, and releases the peer build only afterward. The peer
 // has no canonical task push capability even while the native prelude is active.

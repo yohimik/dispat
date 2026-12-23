@@ -103,6 +103,12 @@ func (a *App) sweepReservationDrafts(coordinator *execution.Coordinator, work *s
 	}
 	applyChoreographyRetrySafety(specs, coordinator.JoinPolicy.RetryAfterUncertainAttempt)
 	applyChoreographyAttemptLimit(specs, coordinator.JoinPolicy)
+	return choreographyReservationDrafts(specs)
+}
+
+// choreographyReservationDrafts names the reservation root of every task of
+// specs that gets a branch: the command tasks, and no virtual gate.
+func choreographyReservationDrafts(specs []execution.ChoreographyTaskSpec) []execution.ChoreographyReservationDraft {
 	drafts := make([]execution.ChoreographyReservationDraft, choreographyNoEntriesCount, len(specs))
 	for _, spec := range specs {
 		if spec.Virtual {
