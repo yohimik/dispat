@@ -83,6 +83,37 @@ func sweepChoreographySpecs(options sweepChoreographySpecOptions) ([]execution.C
 	}}, nil
 }
 
+// sweepReservationDrafts names the command tasks whose reservation roots the
+// first node can write while it waits for the probe replies. The roster only
+// decides which nodes may run a task, never a root, so the first node alone
+// stands in for it here; graph initialization checks every root written
+// ahead against the one the fixed graph needs, and writes any that differs.
+func (a *App) sweepReservationDrafts(coordinator *execution.Coordinator, work *scriptWork,
+	covered []string) []execution.ChoreographyReservationDraft {
+	if len(covered) == choreographyNoEntriesCount {
+		return nil
+	}
+	specs, _, err := sweepChoreographySpecs(sweepChoreographySpecOptions{
+		Plan: work.pl, Covered: covered, Tasks: work.tasks,
+		Roster:        []execution.ChoreographyRuntimeNode{{Name: coordinator.Local.Name, First: true}},
+		BuildCapacity: a.cfg.BuildConcurrency,
+	})
+	if err != nil {
+		return nil
+	}
+	applyChoreographyRetrySafety(specs, coordinator.JoinPolicy.RetryAfterUncertainAttempt)
+	applyChoreographyAttemptLimit(specs, coordinator.JoinPolicy)
+	drafts := make([]execution.ChoreographyReservationDraft, choreographyNoEntriesCount, len(specs))
+	for _, spec := range specs {
+		if spec.Virtual {
+			continue
+		}
+		drafts = append(drafts, execution.ChoreographyReservationDraft{Task: spec.Task, Kind: spec.Kind,
+			MaxAttempts: spec.EffectiveMaxAttempts()})
+	}
+	return drafts
+}
+
 func (p *peerSweepPlan) interpretedSweepSpecs(
 	roster execution.ChoreographyRuntimeRoster) ([]execution.ChoreographyTaskSpec, error) {
 	if p == nil || p.app == nil || p.app.cfg == nil {

@@ -6,7 +6,6 @@ package execution
 import (
 	"context"
 	"fmt"
-	"time"
 )
 
 const (
@@ -83,6 +82,7 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		refs: map[string]string{ledger.Branch: ledger.OID}}
 	slots := &reservationState{free: make(map[string][]*dispatchSlot)}
 	seen := map[string]bool{}
+	ahead := &reservationsAheadUse{roots: c.takeReservationsAhead(), log: c.Log}
 	for index := range result.Tasks {
 		task := &result.Tasks[index]
 		if task.Task == choreographyReservationInitMissingIdentity || seen[task.Task] {
@@ -101,19 +101,19 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 			return InitializedChoreography{}, fmt.Errorf(choreographyInitInvalidTaskErrorFormat, task.Task)
 		}
 		task.Branch = branch
-		reservation := &Reservation{Header: Header{
-			Protocol: ChoreographyProtocolVersion, Kind: task.Kind, Run: c.Run,
-			PlanDigest: c.PlanDigest, Task: task.Task, Attempt: choreographyInitFirstAttempt,
-			Generation: c.Generation, Branch: branch,
-			IssuedAt: time.Now().UTC().Format(time.RFC3339),
-		}, BootstrapOID: opts.BootstrapOID, MaxAttempts: task.EffectiveMaxAttempts()}
-		oid, err := mailbox.PrepareChoreographyReservation(ctx, reservation)
-		if err != nil {
-			return InitializedChoreography{}, err
+		reservation := c.newChoreographyReservation(ChoreographyReservationDraft{Task: task.Task,
+			Kind: task.Kind, MaxAttempts: task.EffectiveMaxAttempts()}, opts.BootstrapOID)
+		oid, isWrittenAhead := ahead.find(reservation)
+		if !isWrittenAhead {
+			oid, err = mailbox.PrepareChoreographyReservation(ctx, reservation)
+			if err != nil {
+				return InitializedChoreography{}, err
+			}
 		}
 		task.ReservationOID = oid
 		batch.refs[branch] = oid
 	}
+	ahead.report()
 	// Compiled pickup no longer needs an orchestrator-written offer slot.
 	for _, authorized := range c.JoinPolicy.Authorized {
 		slot, err := PrepareChoreographySlotRoot(ctx, ChoreographySlotRootOptions{

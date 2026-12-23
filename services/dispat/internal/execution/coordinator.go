@@ -117,6 +117,9 @@ type Coordinator struct {
 	// partial or ambiguous create. Close settles any refs the run owns.
 	choreographyInitialized bool
 	choreographySlots       *reservationState
+	// reservationsAhead writes the reservation roots of the graph's command
+	// tasks while Preflight waits for the probe replies.
+	reservationsAhead       *choreographyReservationsAhead
 	choreographyBroker      *FirstNodeBroker
 	choreographyPersist     *GitChoreographyPersist
 	choreographyRequests    sync.Map // task name -> choreographyResultExpectation
@@ -255,7 +258,13 @@ func (c *Coordinator) SetCanonicalChoreographyMailbox(endpoint string, mailbox *
 // (§28.3): a probe is the first thing of this run that exists on another
 // machine, and a run that lost its lock while it planned must not reach one.
 // A sweep holds no lock and no gate, so for it the question is no question.
-func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms) error {
+func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms) (err error) {
+	// Roots written ahead are for the graph of a run that passes preflight.
+	defer func() {
+		if err != nil {
+			c.discardReservationsAhead()
+		}
+	}()
 	if err := c.checkOwnership(ctx); err != nil {
 		return err
 	}
@@ -267,11 +276,15 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 	}
 	reports := make([]*NodeReport, len(activeLinks))
 	failures := make([]error, len(activeLinks))
-	var waiting sync.WaitGroup
+	var waiting, offering sync.WaitGroup
+	offering.Add(len(activeLinks))
 	for index, link := range activeLinks {
 		waiting.Add(1)
 		go func() {
 			defer waiting.Done()
+			var once sync.Once
+			offered := func() { once.Do(offering.Done) }
+			defer offered()
 			// A panic reading what a node wrote is that node failing
 			// preflight, and never the process: the mailbox is written to by
 			// other machines.
@@ -284,11 +297,20 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 			}()
 			probeCtx, done := context.WithTimeout(ctx, c.Timeouts.Preflight)
 			defer done()
-			report, err := c.probe(probeCtx, link)
+			report, err := c.probe(probeCtx, probeRequest{link: link, offered: offered})
 			reports[index], failures[index] = report, err
 		}()
 	}
+	// The probes go first: the roots written ahead start once each probe
+	// is offered or failed, while the replies are awaited.
+	started := make(chan struct{})
+	go func() {
+		defer close(started)
+		offering.Wait()
+		c.startReservationsAhead(ctx)
+	}()
 	waiting.Wait()
+	<-started
 	for index, link := range activeLinks {
 		if failures[index] != nil {
 			return c.refuse(link.Name, c.explainUnansweredProbe(link.Name, failures[index]))
@@ -310,8 +332,15 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 	return nil
 }
 
+// probeRequest is one node's probe, and what to call once it is offered.
+type probeRequest struct {
+	link    Link
+	offered func()
+}
+
 // probe offers one node a probe and waits for its report.
-func (c *Coordinator) probe(ctx context.Context, link Link) (*NodeReport, error) {
+func (c *Coordinator) probe(ctx context.Context, request probeRequest) (*NodeReport, error) {
+	link := request.link
 	mailbox := c.mailboxes[link.Name]
 	branch := FormatBranch(link.Name, KindProbe, time.Now())
 	assignment := &Assignment{
@@ -346,6 +375,7 @@ func (c *Coordinator) probe(ctx context.Context, link Link) (*NodeReport, error)
 	// still leaves a branch this run closes.
 	c.recordOwnedRef(ctx, ownedRefStep{node: link.Name, branch: branch, oid: offered})
 	resolution, err := mailbox.Offer(ctx, branch, offered)
+	request.offered()
 	if resolution == pushNotLanded {
 		c.forgetOwnedRef(link.Name, branch)
 		return nil, err
@@ -714,6 +744,7 @@ func (c *Coordinator) isFirstParentSuccessor(ctx context.Context, node, earlier,
 
 // Close deletes settled refs this run created and reports any ref still present.
 func (c *Coordinator) Close(ctx context.Context) error {
+	c.discardReservationsAhead()
 	if c.snapshots != nil {
 		defer c.snapshots.closeBaselines()
 	}

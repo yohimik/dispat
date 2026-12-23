@@ -159,6 +159,7 @@ func (a *App) openSweepDispatch(ctx context.Context, request sweepDispatchReques
 	if err := a.bindProbeReturnHandler(coordinator, returnChannel); err != nil {
 		return coordinator, a.reportSweepRefusal(err)
 	}
+	coordinator.ReserveChoreographyTasksAhead(a.sweepReservationDrafts(coordinator, work, covered))
 	if err := coordinator.Preflight(ctx, work.resolvePlatforms(covered)); err != nil {
 		return coordinator, a.reportSweepRefusal(err)
 	}
