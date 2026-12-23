@@ -423,6 +423,25 @@ and after table with the same benchmark, the same machine and the same iteration
 column was taken at. A benchmark that ran in a test pass rather than through `testreport bench` is not a measurement.
 An improvement nobody can reproduce from the table is a claim, not evidence.
 
+### Raising the verified git range
+
+dispat writes loose objects into a local mailbox itself only for git 2.31 to 2.56
+(`looseObjectStoreGitMaximumMinorVersion` in `services/dispat/internal/gitx/loose_object_store.go`). A newer git leaves
+every write to git processes, and each store says so once in a warning. Raise the ceiling only after checking the new
+release against what that code copies from git:
+
+- Loose objects are still not synced by default on Linux and macOS: the default `core.fsync` components and
+  `core.fsyncObjectFiles`.
+- A loose object is still written the same way: default compression, mode `0444`, `tmp_obj_` names, and link or rename
+  as `core.createObject` says.
+- `git cat-file --batch` still scans the pack folder again on a miss.
+- A setting or repository extension the release adds that changes how objects are written joins
+  `looseObjectStoreWriteSettings` or `looseObjectStoreKnownExtensions`, or is declined.
+
+Then run the gitx tests and the path mailbox integration tests with that git first on the `PATH`:
+`go test ./internal/gitx -run 'LooseObject|LocalRemote|SharedObjectReader'` in `services/dispat`, and
+`go test . -run PathMailbox` in `tests/integration`. Raise the constant and the range the docs state in the same commit.
+
 ## Logging
 
 Use trace for detailed event flow, debug for decisions and diagnostic context, info for meaningful user-visible progress and outcomes, warn for recoverable conditions, and error for failures. Avoid duplicate reports of the same error. Include safe repository/package identifiers and stage names so concurrent work can be followed. Redact credentials in remotes, commands, headers, and errors. Never log an entire environment or token-bearing script.

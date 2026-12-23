@@ -514,6 +514,52 @@ func TestOnlyAVerifiedGitIsReplaced(t *testing.T) {
 	}
 }
 
+// standInGitVersion puts a git first on the path that states version and
+// runs the real git for everything else.
+func standInGitVersion(t *testing.T, version string) {
+	t.Helper()
+	realGit, err := exec.LookPath("git")
+	require.NoError(t, err)
+	folder := t.TempDir()
+	script := "#!/bin/sh\ncase \"$*\" in *--version) echo '" + version + "' ;; *) exec '" + realGit + "' \"$@\" ;; esac\n"
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "git"), []byte(script), 0o755))
+	t.Setenv("PATH", folder+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// TestANewerGitIsWarnedAboutOncePerStore: a git newer than the releases
+// verified leaves every write to git processes, which a store warns about
+// once, naming the git and the range verified, however often it is
+// described again. The writes still land. An older git is no such news.
+func TestANewerGitIsWarnedAboutOncePerStore(t *testing.T) {
+	const newer = "git version 2.57.0"
+	countWarnings := func(fixture looseObjectFixture) int {
+		return strings.Count(fixture.log.String(), looseObjectStoreNewerGitMessage)
+	}
+	fixture := newLooseObjectFixture(t, "sha1")
+	standInGitVersion(t, newer)
+	for range 3 {
+		commit, _ := fixture.write(t, fixture.message())
+		types, err := fixture.git.readObjectTypes(t.Context(), []string{commit})
+		require.NoError(t, err)
+		require.Equal(t, []string{transportCommitKind}, types, "the write landed")
+		fixture.git.looseObjects.mu.Lock()
+		fixture.git.looseObjects.describedAt = time.Time{}
+		fixture.git.looseObjects.mu.Unlock()
+	}
+	assert.Equal(t, 1, countWarnings(fixture), fixture.log.String())
+	assert.Contains(t, fixture.log.String(), `"level":"warn","git":"`+newer+`","verified":"2.31-2.56"`)
+	assert.NotContains(t, fixture.log.String(), looseObjectWrittenMessage)
+
+	other := newLooseObjectFixture(t, "sha1")
+	other.write(t, other.message())
+	assert.Equal(t, 1, countWarnings(other), "each store warns once")
+
+	older := newLooseObjectFixture(t, "sha1")
+	standInGitVersion(t, "git version 2.30.9")
+	older.write(t, older.message())
+	assert.Zero(t, countWarnings(older))
+}
+
 // TestFirstMessageDescribesTheStoreOnce: the version, the settings and the
 // place of the objects, whose answer holds the format as well, and the reader.
 func TestFirstMessageDescribesTheStoreOnce(t *testing.T) {

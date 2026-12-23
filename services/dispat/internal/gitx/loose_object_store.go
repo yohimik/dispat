@@ -63,6 +63,18 @@ const (
 	looseObjectStoreVariableErrorFormat    = "%w: %s names the one configuration file git config reads, so the settings of %s are unknown"
 	looseObjectStoreVersionErrorFormat     = "%w: what %q syncs by default is not verified, only git 2.%d to 2.%d is"
 	looseObjectStoreNoVersionErrorText     = "git did not state its version"
+	looseObjectStoreVerifiedRangeFormat    = "2.%d-2.%d"
+)
+
+const (
+	// looseObjectStoreNewerGitMessage is the warning of a store whose git is
+	// newer than the releases verified: it is a lasting choice an operator
+	// does not make, and costs every message and copy a git process.
+	looseObjectStoreNewerGitMessage = "git is newer than the releases dispat writes objects for in place: " +
+		"messages and copied objects are written by git processes, which is slower"
+	looseObjectStoreGitLogField      = "git"
+	looseObjectStoreVerifiedLogField = "verified"
+	looseObjectStoreDirLogField      = "dir"
 )
 
 // looseObjectStoreWriteSettings are the settings that change how git stores an
@@ -98,6 +110,24 @@ type looseObjectStoreHolder struct {
 	declined    error
 	// reportedReason is the last reason given for leaving the store to git.
 	reportedReason string
+	// warnedVersion is the newer git last warned about, so a store warns
+	// once and its later descriptions do not.
+	warnedVersion string
+}
+
+// looseObjectStoreNewerGitError declines a store whose git is newer than the
+// releases whose default syncing is verified.
+type looseObjectStoreNewerGitError struct {
+	version string
+}
+
+func (e looseObjectStoreNewerGitError) Error() string {
+	return fmt.Errorf(looseObjectStoreVersionErrorFormat, errObjectWriteLeftToGit, e.version,
+		looseObjectStoreGitMinimumMinorVersion, looseObjectStoreGitMaximumMinorVersion).Error()
+}
+
+func (e looseObjectStoreNewerGitError) Unwrap() error {
+	return errObjectWriteLeftToGit
 }
 
 // looseObjectStore is where a repository keeps its loose objects and the hash
@@ -133,7 +163,23 @@ func (h *looseObjectStoreHolder) resolve(ctx context.Context, git *LocalGitx) (l
 		return looseObjectStore{}, fmt.Errorf(looseObjectStoreUnreadableErrorFormat, errObjectWriteLeftToGit, git.Dir, err)
 	}
 	h.describedAt, h.store, h.declined = time.Now(), store, declined
+	h.warnNewerGit(git, declined)
 	return store, declined
+}
+
+// warnNewerGit warns, once per store and git, that a git newer than the
+// releases verified leaves every object write to git processes. Each write
+// then still logs its reason at debug the first time and trace after.
+func (h *looseObjectStoreHolder) warnNewerGit(git *LocalGitx, declined error) {
+	var newer looseObjectStoreNewerGitError
+	if !errors.As(declined, &newer) || h.warnedVersion == newer.version {
+		return
+	}
+	h.warnedVersion = newer.version
+	git.Log.Warn().Str(looseObjectStoreGitLogField, newer.version).
+		Str(looseObjectStoreVerifiedLogField, fmt.Sprintf(looseObjectStoreVerifiedRangeFormat,
+			looseObjectStoreGitMinimumMinorVersion, looseObjectStoreGitMaximumMinorVersion)).
+		Str(looseObjectStoreDirLogField, git.Dir).Msg(looseObjectStoreNewerGitMessage)
 }
 
 // resolveDeclineLevel is the level a store's reason is logged at: every message
@@ -160,6 +206,9 @@ func describeLooseObjectStore(ctx context.Context, git *LocalGitx) (store looseO
 	version := git.GitVersion(ctx)
 	if version == looseObjectStoreNoVersionText {
 		return looseObjectStore{}, nil, errors.New(looseObjectStoreNoVersionErrorText)
+	}
+	if isLooseObjectGitNewer(version) {
+		return looseObjectStore{}, looseObjectStoreNewerGitError{version: version}, nil
 	}
 	if !isLooseObjectGitVersion(version) {
 		return looseObjectStore{}, fmt.Errorf(looseObjectStoreVersionErrorFormat, errObjectWriteLeftToGit, version,
@@ -204,6 +253,18 @@ func isLooseObjectGitVersion(version string) bool {
 	read, _ := fmt.Sscanf(version, looseObjectStoreGitVersionFormat, &major, &minor)
 	return read == looseObjectStoreGitVersionNumbersCount && major == looseObjectStoreGitMajorVersion &&
 		minor >= looseObjectStoreGitMinimumMinorVersion && minor <= looseObjectStoreGitMaximumMinorVersion
+}
+
+// isLooseObjectGitNewer reports whether a git is newer than the releases
+// verified: a release after them may change what it syncs by default.
+func isLooseObjectGitNewer(version string) bool {
+	var major, minor int
+	read, _ := fmt.Sscanf(version, looseObjectStoreGitVersionFormat, &major, &minor)
+	if read != looseObjectStoreGitVersionNumbersCount {
+		return false
+	}
+	return major > looseObjectStoreGitMajorVersion ||
+		major == looseObjectStoreGitMajorVersion && minor > looseObjectStoreGitMaximumMinorVersion
 }
 
 func isLooseObjectStoreSettingLeftToGit(setting string) bool {

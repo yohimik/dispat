@@ -278,7 +278,8 @@ repository that is not bare or belongs to another user, or `GIT_NAMESPACE` set w
 - The receiving store decides how git writes objects: it sets `core.sharedRepository`, `core.compression`,
   `core.looseCompression`, `core.fsync`, `core.fsyncMethod`, `core.fsyncObjectFiles` or `core.createObject`, uses an
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
-  syncing of loose objects is not verified.
+  syncing of loose objects is not verified. A git newer than 2.56 is named in a warning, once per store, because
+  every write then costs a git process.
 
 At `--log-level debug` a process says once how it reaches a mailbox named by its path:
 `the coordination remote is a local repository: its refs and objects are read and written there directly`, or
