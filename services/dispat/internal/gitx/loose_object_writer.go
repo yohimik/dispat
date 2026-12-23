@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -51,6 +52,13 @@ const (
 	// is left to git, and is also more than the batch reader reads back.
 	looseObjectMaximumBytes = transportTreeReadMaximumBytes
 	looseObjectWriteBuffer  = 32 << 10
+	// looseObjectSyncedWriteWorkers bounds the objects and folders a synced
+	// write writes and flushes at once: each waits for the disk, so they
+	// overlap. An unsynced write costs no wait and writes one at a time.
+	looseObjectSyncedWriteWorkers = 8
+	// looseObjectNoTemporaryName is a temporary file there is not, or not
+	// any more.
+	looseObjectNoTemporaryName = ""
 	// The modes git creates an object file and a fan-out folder with; the
 	// process umask applies to both, as it does to git's.
 	looseObjectFileMode   os.FileMode = 0o444
@@ -109,10 +117,12 @@ type looseObjectWriter struct {
 	store   looseObjectStore
 	objects objectTypesReadable
 	log     zerolog.Logger
+	// flush syncs one open file or folder to disk.
+	flush func(*os.File) error
 }
 
 func newLooseObjectWriter(options looseObjectWriterOptions) *looseObjectWriter {
-	return &looseObjectWriter{store: options.store, objects: options.objects, log: options.log}
+	return &looseObjectWriter{store: options.store, objects: options.objects, log: options.log, flush: (*os.File).Sync}
 }
 
 // objectReference is an object a message names and the type it must have.
@@ -130,54 +140,183 @@ func (w *looseObjectWriter) writeObjects(ctx context.Context, request transportO
 	if err != nil {
 		return err
 	}
+	if request.isSynced {
+		return w.writeSyncedObjects(ctx, request, held)
+	}
 	compressor, err := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
 	if err != nil {
 		return err
 	}
-	folders := make(map[string]bool)
 	for index, object := range request.objects {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
 		}
 		started := time.Now()
-		path := w.formatObjectPath(object.oid)
-		var err error
-		switch {
-		case !held[index]:
-			err = w.writeObject(object, compressor, request.isSynced)
-		case request.isSynced:
-			// A held file may be one an earlier copy wrote and never synced.
-			err = syncPath(path)
+		if !held[index] {
+			if err := w.writeObject(object, compressor, request.isSynced); err != nil {
+				return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
+			}
 		}
-		if err != nil {
-			return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
-		}
-		folders[filepath.Dir(path)] = true
-		w.log.Trace().
-			Strs(looseObjectLogArgumentsField, []string{looseObjectLogOperationName, object.kind, object.oid, transportMessagePrefix + request.kind}).
-			Dur(looseObjectLogDurationField, time.Since(started)).Int(looseObjectLogBytesField, len(object.content)).
-			Bool(looseObjectLogExistingField, held[index]).Bool(looseObjectLogSyncedField, request.isSynced).Msg(looseObjectWrittenMessage)
-	}
-	if !request.isSynced {
-		return nil
-	}
-	// The folders hold the new names; the store holds any new folder.
-	for _, folder := range append(slices.Sorted(maps.Keys(folders)), w.store.directory) {
-		if err := syncPath(folder); err != nil {
-			return fmt.Errorf(looseObjectSyncErrorFormat, folder, err)
-		}
+		w.logObjectWritten(request, index, held[index], time.Since(started))
 	}
 	return nil
 }
 
+// writeSyncedObjects writes a synced write in three passes. Each object goes
+// to a temporary file of its own, which is flushed to disk; the files are
+// written at once, as none of them is seen by anybody. Then every object
+// gets its name, layer by layer, so that no name appears before the objects
+// it names. Then the folders that hold the names are flushed, and the store
+// last. So every object is on disk before its name is, as when each one is
+// written and flushed in turn, while the write waits for the disk a few
+// times rather than once for each object.
+func (w *looseObjectWriter) writeSyncedObjects(ctx context.Context, request transportObjectWrite, held []bool) error {
+	compressors := make([]*zlib.Writer, looseObjectSyncedWriteWorkers)
+	for index := range compressors {
+		compressor, err := zlib.NewWriterLevel(io.Discard, zlib.BestSpeed)
+		if err != nil {
+			return err
+		}
+		compressors[index] = compressor
+	}
+	temporaries := make([]string, len(request.objects))
+	tooks := make([]time.Duration, len(request.objects))
+	errs := make([]error, len(request.objects))
+	defer func() {
+		for _, temporary := range temporaries {
+			if temporary != looseObjectNoTemporaryName {
+				w.removeTemporary(temporary)
+			}
+		}
+	}()
+	runLooseObjectWorkers(len(request.objects), looseObjectSyncedWriteWorkers, func(worker, index int) {
+		started := time.Now()
+		object := request.objects[index]
+		if err := ctx.Err(); err != nil {
+			errs[index] = err
+			return
+		}
+		if held[index] {
+			// A held file may be one an earlier copy wrote and never synced.
+			errs[index] = w.syncPath(w.formatObjectPath(object.oid))
+		} else {
+			temporaries[index], errs[index] = w.prepareObject(object, compressors[worker], request.isSynced)
+		}
+		tooks[index] = time.Since(started)
+	})
+	for index, object := range request.objects {
+		if errs[index] != nil {
+			return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, errs[index])
+		}
+	}
+	folders := make(map[string]bool)
+	for _, layer := range request.formatLayers() {
+		runLooseObjectWorkers(layer.end-layer.start, looseObjectSyncedWriteWorkers, func(_, offset int) {
+			index := layer.start + offset
+			if held[index] {
+				return
+			}
+			started := time.Now()
+			errs[index] = w.publishPrepared(request.objects[index], temporaries[index])
+			temporaries[index] = looseObjectNoTemporaryName
+			tooks[index] += time.Since(started)
+		})
+		for index := layer.start; index < layer.end; index++ {
+			object := request.objects[index]
+			if errs[index] != nil {
+				return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, errs[index])
+			}
+			folders[filepath.Dir(w.formatObjectPath(object.oid))] = true
+			w.logObjectWritten(request, index, held[index], tooks[index])
+		}
+	}
+	// The folders hold the new names; the store holds any new folder, so it
+	// is synced after them.
+	synced := slices.Sorted(maps.Keys(folders))
+	folderErrs := make([]error, len(synced))
+	runLooseObjectWorkers(len(synced), looseObjectSyncedWriteWorkers, func(_, index int) {
+		folderErrs[index] = w.syncPath(synced[index])
+	})
+	for index, folder := range synced {
+		if folderErrs[index] != nil {
+			return fmt.Errorf(looseObjectSyncErrorFormat, folder, folderErrs[index])
+		}
+	}
+	if err := w.syncPath(w.store.directory); err != nil {
+		return fmt.Errorf(looseObjectSyncErrorFormat, w.store.directory, err)
+	}
+	return nil
+}
+
+// logObjectWritten is the trace line of one object of a write.
+func (w *looseObjectWriter) logObjectWritten(request transportObjectWrite, index int, isHeld bool, took time.Duration) {
+	object := request.objects[index]
+	w.log.Trace().
+		Strs(looseObjectLogArgumentsField, []string{looseObjectLogOperationName, object.kind, object.oid, transportMessagePrefix + request.kind}).
+		Dur(looseObjectLogDurationField, took).Int(looseObjectLogBytesField, len(object.content)).
+		Bool(looseObjectLogExistingField, isHeld).Bool(looseObjectLogSyncedField, request.isSynced).Msg(looseObjectWrittenMessage)
+}
+
+// looseObjectLayer is the objects of one layer of a write: [start, end).
+type looseObjectLayer struct {
+	start int
+	end   int
+}
+
+// formatLayers answers the request's layers, and one layer per object when
+// it states none.
+func (r transportObjectWrite) formatLayers() []looseObjectLayer {
+	var layers []looseObjectLayer
+	if len(r.layerEnds) == 0 {
+		for index := range r.objects {
+			layers = append(layers, looseObjectLayer{start: index, end: index + 1})
+		}
+		return layers
+	}
+	start := 0
+	for _, end := range r.layerEnds {
+		if end > start {
+			layers = append(layers, looseObjectLayer{start: start, end: end})
+		}
+		start = end
+	}
+	return layers
+}
+
+// runLooseObjectWorkers calls do for every index below count on at most
+// workers goroutines, each with its own worker number, and returns when all
+// calls have.
+func runLooseObjectWorkers(count, workers int, do func(worker, index int)) {
+	if workers <= 1 || count <= 1 {
+		for index := range count {
+			do(0, index)
+		}
+		return
+	}
+	indexes := make(chan int)
+	var group sync.WaitGroup
+	for worker := range min(workers, count) {
+		group.Go(func() {
+			for index := range indexes {
+				do(worker, index)
+			}
+		})
+	}
+	for index := range count {
+		indexes <- index
+	}
+	close(indexes)
+	group.Wait()
+}
+
 // syncPath syncs a file or a folder to disk, as git's fsync method does: on
 // macOS Go's Sync is a full flush, as git's is there.
-func syncPath(path string) error {
+func (w *looseObjectWriter) syncPath(path string) error {
 	file, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	return errors.Join(file.Sync(), file.Close())
+	return errors.Join(w.flush(file), file.Close())
 }
 
 // checkObjects declines what `unpack-objects --strict` judges by rules that
@@ -512,28 +651,51 @@ func readExpected(actual io.Reader, expected []byte) error {
 // the same object may finish first: its file stays, and it must hold the
 // object, or the write is left to git.
 func (w *looseObjectWriter) writeObject(object transportObject, compressor *zlib.Writer, isSynced bool) error {
-	path := w.formatObjectPath(object.oid)
-	temporary, err := createTemporaryObject(filepath.Dir(path))
+	temporary, err := w.prepareObject(object, compressor, isSynced)
 	if err != nil {
 		return err
 	}
+	return w.publishPrepared(object, temporary)
+}
+
+// prepareObject writes one object to a new temporary file beside its final
+// name, flushed to disk when isSynced, and answers the file's name. A file
+// it could not complete is removed.
+func (w *looseObjectWriter) prepareObject(object transportObject, compressor *zlib.Writer, isSynced bool) (string, error) {
+	temporary, err := createTemporaryObject(filepath.Dir(w.formatObjectPath(object.oid)))
+	if err != nil {
+		return looseObjectNoTemporaryName, err
+	}
 	err = writeObjectContent(temporary, object, compressor)
 	if err == nil && isSynced {
-		err = temporary.Sync()
+		err = w.flush(temporary)
 	}
-	err = errors.Join(err, temporary.Close())
-	isExisting := false
-	if err == nil {
-		isExisting, err = publishObject(temporary.Name(), path)
+	if err = errors.Join(err, temporary.Close()); err != nil {
+		w.removeTemporary(temporary.Name())
+		return looseObjectNoTemporaryName, err
 	}
+	return temporary.Name(), nil
+}
+
+// publishPrepared gives a prepared temporary file the object's name. Another
+// writer of the same object may finish first: its file stays, and it must
+// hold the object, or the write is left to git.
+func (w *looseObjectWriter) publishPrepared(object transportObject, temporary string) error {
+	path := w.formatObjectPath(object.oid)
+	isExisting, err := publishObject(temporary, path)
 	if err == nil && isExisting {
 		err = verifyLooseObject(path, object)
 	}
 	// Gone already after a rename; still there after a link or a failure.
-	if removeErr := os.Remove(temporary.Name()); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-		w.log.Warn().Err(removeErr).Str(looseObjectLogFileField, temporary.Name()).Msg(looseObjectStrayFileLogText)
-	}
+	w.removeTemporary(temporary)
 	return err
+}
+
+// removeTemporary removes a temporary object file that is still there.
+func (w *looseObjectWriter) removeTemporary(temporary string) {
+	if err := os.Remove(temporary); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.log.Warn().Err(err).Str(looseObjectLogFileField, temporary).Msg(looseObjectStrayFileLogText)
+	}
 }
 
 // createTemporaryObject opens a new read-only file beside the object's final

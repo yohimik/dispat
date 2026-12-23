@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"compress/zlib"
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"os"
@@ -977,4 +978,81 @@ func TestIsEmptyTreeKnowsTheIDOfBothHashes(t *testing.T) {
 		assert.False(t, IsEmptyTree(fixture.folder))
 	}
 	assert.False(t, IsEmptyTree(""), "a tree that could not be written is not an empty one")
+}
+
+// TestASyncedWriteFlushesItsObjectsAtOnce: the objects of a synced copy are
+// flushed at once, every one of them before the first gets its name, and
+// the write still syncs every file, every folder and the store before it
+// returns.
+func TestASyncedWriteFlushesItsObjectsAtOnce(t *testing.T) {
+	fixture := newLooseObjectFixture(t, "sha1")
+	request := transportObjectWrite{kind: "closure copy", format: transportObjectFormatSHA1, isCopy: true, isSynced: true}
+	for index := range 3 {
+		request.objects = append(request.objects, oneBlobWrite("layer " + strconv.Itoa(index)).objects[0])
+	}
+	blob := request.objects[0]
+	rawBlobID, err := hex.DecodeString(blob.oid)
+	require.NoError(t, err)
+	folder := newTransportObject(transportObjectFormatSHA1, transportTreeKind,
+		[]byte("100644 a\x00"+string(rawBlobID)))
+	request.objects = append(request.objects, folder)
+	request.entries = []TreeEntry{{Mode: TreeModeFile, Type: "blob", OID: blob.oid, Name: "a"}}
+	request.layerEnds = []int{3, 4}
+	writer := fixture.writer(t)
+	var mu sync.Mutex
+	inFlight, mostInFlight := 0, 0
+	together := make(chan struct{})
+	var meeting sync.Once
+	var flushed []string
+	var namedEarly []string
+	writer.flush = func(file *os.File) error {
+		mu.Lock()
+		inFlight++
+		mostInFlight = max(mostInFlight, inFlight)
+		flushed = append(flushed, file.Name())
+		if strings.HasPrefix(filepath.Base(file.Name()), looseObjectTemporaryPrefix) {
+			for _, object := range request.objects {
+				if _, err := os.Stat(writer.formatObjectPath(object.oid)); err == nil {
+					namedEarly = append(namedEarly, object.oid)
+				}
+			}
+		}
+		if inFlight == 2 {
+			meeting.Do(func() { close(together) })
+		}
+		mu.Unlock()
+		select {
+		case <-together:
+		case <-time.After(time.Second):
+		}
+		mu.Lock()
+		inFlight--
+		mu.Unlock()
+		return nil
+	}
+
+	require.NoError(t, writer.writeObjects(t.Context(), request))
+
+	assert.GreaterOrEqual(t, mostInFlight, 2, "the files are flushed at once")
+	assert.Empty(t, namedEarly, "no object gets its name before every object is on disk")
+	folders := map[string]bool{}
+	for _, object := range request.objects {
+		assert.FileExists(t, writer.formatObjectPath(object.oid))
+		folders[filepath.Dir(writer.formatObjectPath(object.oid))] = true
+	}
+	assert.Len(t, flushed, len(request.objects)+len(folders)+1, "every file, every folder and the store")
+	assert.Equal(t, writer.store.directory, flushed[len(flushed)-1], "the store is synced last")
+	for name := range fixture.objects(t) {
+		assert.NotContains(t, name, looseObjectTemporaryPrefix)
+	}
+	runGit(t, fixture.root, "fsck", "--strict", "--no-dangling")
+}
+
+// TestWriteLayersFollowTheirEnds: a request without layer ends is one layer
+// per object, and an empty layer is skipped.
+func TestWriteLayersFollowTheirEnds(t *testing.T) {
+	request := transportObjectWrite{objects: make([]transportObject, 3)}
+	assert.Equal(t, []looseObjectLayer{{0, 1}, {1, 2}, {2, 3}}, request.formatLayers())
+	request.layerEnds = []int{2, 2, 3}
+	assert.Equal(t, []looseObjectLayer{{0, 2}, {2, 3}}, request.formatLayers())
 }

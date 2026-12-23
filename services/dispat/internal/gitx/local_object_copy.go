@@ -200,6 +200,7 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 				request.trees = append(request.trees, object.tree)
 			}
 		}
+		request.layerEnds = append(request.layerEnds, len(request.objects))
 	}
 	err = writer.writeObjects(ctx, request)
 	if errors.Is(err, errObjectWriteLeftToGit) {

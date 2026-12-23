@@ -52,6 +52,11 @@ type transportObjectWrite struct {
 	// disk with their folders before the write returns, as the pack git
 	// would have kept for as many objects is.
 	isSynced bool
+	// layerEnds, when set, splits objects into layers that name only objects
+	// of earlier layers or objects the store holds: the index after the last
+	// object of each layer, in order. The objects of one layer may then be
+	// written at once. Without it every object is a layer of its own.
+	layerEnds []int
 }
 
 // transportObjectWritable stores the objects of one message, or refuses all
