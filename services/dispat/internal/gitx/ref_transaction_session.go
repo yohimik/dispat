@@ -34,6 +34,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -72,9 +73,26 @@ const (
 	// standard error, which is only ever shown, never read.
 	refTransactionErrorMaximumBytes = 4 << 10
 
-	refTransactionOpenedMessage     = "ref transaction session opened"
-	refTransactionClosedMessage     = "ref transaction session ended"
-	refTransactionStoppedMessage    = "a ref transaction session was stopped before it ended; a ref lock it held may be left behind"
+	refTransactionOpenedMessage  = "ref transaction session opened"
+	refTransactionClosedMessage  = "ref transaction session ended"
+	refTransactionStoppedMessage = "a ref transaction session was stopped before it ended"
+	// refTransactionLockLeftMessage is the stop of a session with a
+	// transaction open: git removes its lock files on SIGTERM, but one killed
+	// after ignoring it leaves them, and each fails every later write of its
+	// ref until it is deleted. A file found may also be another writer's of
+	// that instant, so the line says what may be left, never that it is.
+	refTransactionLockLeftMessage = "a ref transaction session was stopped with a transaction open; a lock file " +
+		"it held may be left behind, which fails every write of its ref until it is deleted: once no dispat or " +
+		"git process uses the repository, delete a <ref>.lock or packed-refs.lock of these refs that is still there"
+	refTransactionLocksField     = "locks"
+	refTransactionLockSuffix     = ".lock"
+	refTransactionPackedRefsLock = "packed-refs.lock"
+	// refTransactionGitFolderName is a checkout's git directory, where the
+	// lock files of a session in a checkout are.
+	refTransactionGitFolderName = ".git"
+	// refTransactionRefFieldIndex is the field of a command line that names
+	// its ref: `update <ref> ...`, `verify <ref> ...`, `delete <ref> ...`.
+	refTransactionRefFieldIndex     = 1
 	refTransactionPIDField          = "pid"
 	refTransactionStepsField        = "steps"
 	refTransactionDurationField     = "took"
@@ -115,6 +133,8 @@ type refTransactionSession struct {
 	repository  *LocalGitx
 	log         zerolog.Logger
 	idleTimeout time.Duration
+	// stopTimeout, when set, replaces refTransactionStopTimeout.
+	stopTimeout time.Duration
 	// onStep, when set, runs before a step is sent and after a commit was
 	// acknowledged, with the session's process: the one way a test reaches
 	// a step of a real git process, which no other seam can stop at.
@@ -181,7 +201,7 @@ func (s *refTransactionSession) apply(ctx context.Context, commands []string) re
 		return refTransactionResult{outcome: classifyUnprepared(process, err), reason: err}
 	}
 	if _, err := s.exchangeLocked(ctx, process, []string{refTransactionCommitStep}); err != nil {
-		s.endLocked()
+		s.endLocked(commands)
 		if errors.Is(err, errRefTransactionStepNotSent) {
 			return refTransactionResult{outcome: refTransactionNotPrepared, reason: err}
 		}
@@ -213,12 +233,23 @@ func (s *refTransactionSession) prepareLocked(ctx context.Context, commands []st
 			return process, nil
 		}
 		// Nothing told the process to commit, so it aborts once its input ends.
-		s.endLocked()
+		s.endLocked(commands)
 		if answered > 0 || isFresh || ctx.Err() != nil {
 			return process, err
 		}
 		isFresh = true
 	}
+}
+
+// commandRefs are the refs the command lines of one transaction name.
+func commandRefs(commands []string) []string {
+	refs := make([]string, 0, len(commands))
+	for _, command := range commands {
+		if fields := strings.Fields(command); len(fields) > refTransactionRefFieldIndex {
+			refs = append(refs, fields[refTransactionRefFieldIndex])
+		}
+	}
+	return refs
 }
 
 // classifyUnprepared is the outcome of a transaction that was never
@@ -381,26 +412,71 @@ func (p *refTransactionProcess) describeEnd(step string, err error) error {
 // transaction it has open, remove its lock files and exit. One that does not
 // within the stop timeout is sent SIGTERM with its process group, on which
 // git still removes its lock files; only a process that ignores that is
-// killed, after the wait delay, and may leave a lock behind.
-func (s *refTransactionSession) endLocked() {
+// killed, after the wait delay, and may leave a lock behind. open are the
+// command lines of the transaction the caller has open, nil between
+// transactions; they are passed rather than kept, so a write's commands stay
+// the caller's.
+func (s *refTransactionSession) endLocked(open []string) {
 	process := s.process
 	if process == nil {
 		return
 	}
 	s.process = nil
 	_ = process.stdin.Close()
-	timer := time.NewTimer(refTransactionStopTimeout)
+	timeout := s.stopTimeout
+	if timeout <= 0 {
+		timeout = refTransactionStopTimeout
+	}
+	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 	select {
 	case <-process.exited:
 	case <-timer.C:
 		process.stop()
 		<-process.exited
-		s.log.Debug().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
-			Msg(refTransactionStoppedMessage)
+		s.logStopped(process, open)
 	}
 	s.log.Trace().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
 		Msg(refTransactionClosedMessage)
+}
+
+// logStopped says that a process was stopped: a warning when a transaction
+// was open, with its refs and the lock files of them found still there,
+// since only the operator can delete one git left; a debug line otherwise,
+// as no lock is held between transactions. Not every lock is looked for (a
+// linked worktree's, a reftable's), so a warning names the refs either way.
+func (s *refTransactionSession) logStopped(process *refTransactionProcess, open []string) {
+	if len(open) == 0 {
+		s.log.Debug().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
+			Msg(refTransactionStoppedMessage)
+		return
+	}
+	refs := commandRefs(open)
+	event := s.log.Warn().Str(refTransactionDirField, s.repository.Dir).
+		Int(refTransactionPIDField, process.cmd.Process.Pid).Strs(localRemoteRefsField, refs)
+	if locks := findLeftLocks(s.repository.Dir, refs); len(locks) > 0 {
+		event = event.Strs(refTransactionLocksField, locks)
+	}
+	event.Msg(refTransactionLockLeftMessage)
+}
+
+// findLeftLocks answers the lock files of refs, and packed-refs.lock, that
+// exist in the repository at dir: a bare repository's own, or those in a
+// checkout's git directory.
+func findLeftLocks(dir string, refs []string) []string {
+	var locks []string
+	for _, gitDir := range []string{dir, filepath.Join(dir, refTransactionGitFolderName)} {
+		candidates := []string{filepath.Join(gitDir, refTransactionPackedRefsLock)}
+		for _, ref := range refs {
+			candidates = append(candidates, filepath.Join(gitDir, filepath.FromSlash(ref))+refTransactionLockSuffix)
+		}
+		for _, lock := range candidates {
+			if _, err := os.Lstat(lock); err == nil {
+				locks = append(locks, lock)
+			}
+		}
+	}
+	return locks
 }
 
 func (s *refTransactionSession) armIdleLocked() {
@@ -426,7 +502,7 @@ func (s *refTransactionSession) close() {
 	if s.idle != nil {
 		s.idle.Stop()
 	}
-	s.endLocked()
+	s.endLocked(nil)
 }
 
 // boundedErrorText keeps the last bytes a process writes to its standard
