@@ -176,6 +176,49 @@ func TestWorktreeAdmissionOrdersRemovalsOfOtherProcesses(t *testing.T) {
 	requireEntered(t, removed, "the removal starts once the other process's ended")()
 }
 
+// TestWorktreeAdmissionRemovalWaitingForAnotherProcessKeepsNoAddOut: a
+// removal waiting for another process's removal holds nothing that keeps a
+// third process's add out, since it takes the removal file first.
+func TestWorktreeAdmissionRemovalWaitingForAnotherProcessKeepsNoAddOut(t *testing.T) {
+	root := initRepoDir(t)
+	other, _, err := lockWorktreeAdmissionFile(t.Context(),
+		filepath.Join(root, ".git", worktreeAdmissionRemovalLockFileName), true)
+	require.NoError(t, err)
+	removed := enterInBackground(newTestWorktreeAdmission(), root, admissionRemove)
+	assertStillWaiting(t, removed, "a removal waits for another process's removal")
+	ctx, stop := context.WithTimeout(t.Context(), worktreeAdmissionWait)
+	defer stop()
+	add, _, err := lockWorktreeAdmissionFile(ctx, filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
+	require.NoError(t, err, "a third process's add is not kept out by the waiting removal")
+	require.NoError(t, unlockWorktreeAdmissionFile(add))
+	require.NoError(t, unlockWorktreeAdmissionFile(other))
+	requireEntered(t, removed, "the removal starts once the other process's ended")()
+}
+
+// TestWorktreeAdmissionKeepsTheLockFileItCanTake: a removal whose removal
+// file cannot be locked (a folder stands at its path) still takes the
+// admission file, so other processes' adds wait for it, and says once which
+// file failed and what it orders.
+func TestWorktreeAdmissionKeepsTheLockFileItCanTake(t *testing.T) {
+	root := initRepoDir(t)
+	require.NoError(t, os.Mkdir(filepath.Join(root, ".git", worktreeAdmissionRemovalLockFileName), 0o755))
+	admission := newTestWorktreeAdmission()
+	var log bytes.Buffer
+	for range 2 {
+		leave, err := admission.admit(t.Context(), root, admissionRemove, zerolog.New(&log))
+		require.NoError(t, err)
+		ctx, stop := context.WithTimeout(t.Context(), worktreeAdmissionWait)
+		_, _, err = lockWorktreeAdmissionFile(ctx, filepath.Join(root, ".git", worktreeAdmissionLockFileName), true)
+		stop()
+		require.ErrorIs(t, err, context.DeadlineExceeded, "another process's add waits for the removal")
+		leave()
+	}
+	require.Equal(t, 1, bytes.Count(log.Bytes(), []byte(worktreeAdmissionUnlockedText)), log.String())
+	require.Contains(t, log.String(), `"`+worktreeAdmissionFileLogKey+`":"`+worktreeAdmissionRemovalLockFileName+`"`)
+	require.Contains(t, log.String(), worktreeAdmissionOrdersRemovals)
+	require.Contains(t, log.String(), `"level":"info"`)
+}
+
 // TestWorktreesAddedBesideRemovalsAreAllAdded: worktrees added to a
 // repository while others are removed from it are all added. A removal
 // deletes the repository's worktrees folder once it is empty, and an add

@@ -32,9 +32,14 @@ const (
 	worktreeAdmissionCommonDir    = "commondir"
 	worktreeAdmissionHeadFile     = "HEAD"
 	worktreeAdmissionObjectsDir   = "objects"
-	worktreeAdmissionUnlockedText = "worktree adds and fetches of this repository are ordered within this " +
-		"process only: its admission lock file could not be locked"
-	worktreeAdmissionWaitedText = "the git invocation waited for its turn in the repository: a worktree add " +
+	worktreeAdmissionUnlockedText = "a lock file of the repository's worktree order could not be locked: what " +
+		"it orders against other processes is ordered within this process only"
+	worktreeAdmissionFileLogKey   = "file"
+	worktreeAdmissionOrdersLogKey = "orders"
+	// What each lock file orders against other processes.
+	worktreeAdmissionOrdersAll      = "worktree adds, prunes and removals against fetches and each other"
+	worktreeAdmissionOrdersRemovals = "worktree removals among themselves"
+	worktreeAdmissionWaitedText     = "the git invocation waited for its turn in the repository: a worktree add " +
 		"or prune waits for the fetches and removals in it, a removal for an add, prune or other removal, and a " +
 		"fetch for an add or prune"
 	worktreeAdmissionUnlockFailedText = "the lock file of the repository's worktree order could not be given " +
@@ -106,7 +111,7 @@ const (
 // tasks it finished, and a waiter leaves when its context ends.
 // Across processes an advisory lock on a file in that common folder does the
 // same, shared by a fetch or a removal and exclusive for a worktree add or a
-// prune, and a removal then also takes a second file's lock exclusively, which
+// prune, and a removal first takes a second file's lock exclusively, which
 // orders removals among themselves. Both are taken only after the in-process
 // turn, so a process never holds the file lock exclusively while one of its
 // own fetches waits for it. The file lock
@@ -123,8 +128,8 @@ type worktreeAdmission struct {
 	mu           sync.Mutex
 	repositories map[string]*admissionTurn
 	commons      sync.Map
-	// unlocked are the repositories whose lock file could not be locked,
-	// remembered so that this is said once per repository.
+	// unlocked are the lock files that could not be locked, remembered so
+	// that this is said once per file.
 	unlocked sync.Map
 }
 
@@ -191,18 +196,24 @@ func (a *worktreeAdmission) admit(ctx context.Context, dir string, args []string
 }
 
 // lockFiles takes the lock files of a repository's common folder an
-// invocation of kind takes, and answers how to give them back. A file that
-// cannot be locked keeps the in-process order alone; a wait that ctx ended
-// answers why.
+// invocation of kind takes, and answers how to give them back. A removal
+// takes the removal file before the admission file, so that while it waits
+// for another process's removal it holds nothing that keeps other processes'
+// adds out; only removals take the removal file, so the order of the two is
+// the same for every invocation. A file that cannot be locked keeps the
+// in-process order alone for what it orders, and the other file is still
+// taken; a wait that ctx ended answers why.
 func (a *worktreeAdmission) lockFiles(ctx context.Context, common string, kind worktreeAdmissionKind,
 	log zerolog.Logger) (func(), error) {
 	type lock struct {
 		name        string
+		orders      string
 		isExclusive bool
 	}
-	locks := []lock{{worktreeAdmissionLockFileName, kind == worktreeAdmissionExclusive}}
+	admission := lock{worktreeAdmissionLockFileName, worktreeAdmissionOrdersAll, kind == worktreeAdmissionExclusive}
+	locks := []lock{admission}
 	if kind == worktreeAdmissionRemoval {
-		locks = append(locks, lock{worktreeAdmissionRemovalLockFileName, true})
+		locks = []lock{{worktreeAdmissionRemovalLockFileName, worktreeAdmissionOrdersRemovals, true}, admission}
 	}
 	var files []*os.File
 	unlock := func() {
@@ -217,21 +228,27 @@ func (a *worktreeAdmission) lockFiles(ctx context.Context, common string, kind w
 	}
 	for _, each := range locks {
 		locked := time.Now()
-		file, isWaited, err := lockWorktreeAdmissionFile(ctx, filepath.Join(common, each.name), each.isExclusive)
+		path := filepath.Join(common, each.name)
+		file, isWaited, err := lockWorktreeAdmissionFile(ctx, path, each.isExclusive)
 		if err != nil {
 			if ctx.Err() != nil {
+				log.Trace().Err(ctx.Err()).Str(worktreeAdmissionRepoLogKey, common).
+					Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).Str(worktreeAdmissionFileLogKey, each.name).
+					Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionStoppedText)
 				unlock()
 				return func() {}, ctx.Err()
 			}
-			if _, isSaid := a.unlocked.LoadOrStore(common, true); !isSaid {
-				log.Debug().Err(err).Str(worktreeAdmissionRepoLogKey, common).Msg(worktreeAdmissionUnlockedText)
+			if _, isSaid := a.unlocked.LoadOrStore(path, true); !isSaid {
+				log.Info().Err(err).Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionFileLogKey, each.name).
+					Str(worktreeAdmissionOrdersLogKey, each.orders).Msg(worktreeAdmissionUnlockedText)
 			}
-			return unlock, nil
+			continue
 		}
 		files = append(files, file)
 		if isWaited {
 			log.Trace().Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionTurnLogKey, worktreeAdmissionTurnFile).
-				Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).Msg(worktreeAdmissionWaitedText)
+				Str(worktreeAdmissionFileLogKey, each.name).Dur(worktreeAdmissionWaitLogKey, time.Since(locked)).
+				Msg(worktreeAdmissionWaitedText)
 		}
 	}
 	return unlock, nil
