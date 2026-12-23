@@ -1288,11 +1288,14 @@ inputs, at its outputs or at its deadline keeps `E227`.
   pickups of one delegated logical task, including the first. A larger value permits sequential retry after a
   settled failed Result and required hooks; it does not assert that an uncertain external effect is safe to repeat.
   A first-node publication or native record is never repeated by this setting.
-- **A run's coordination cost grows slowly with its task count.** Measured with zero-length tasks on two
-  one-slot workers, a root `concurrency` of 3 and a local `file://` mailbox: after the first 16 tasks, about 4.8
-  tasks per second at 64 packages, 3.0 at 256, 2.3 at 512 and 2.2 at 1,024. The orchestrator starts 143 to 180 Git
-  processes per task across those sizes. Each `git push` and `git ls-remote` gets slower as the mailbox gains branches,
-  because the mailbox keeps one branch per task and two more per finished task. Each task's environment names every
+- **A run's coordination cost grows slowly with its task count.** Measured on 2026-12-16, before this release's
+  changes to how a mailbox is read and written, with zero-length tasks on two one-slot workers, a root `concurrency`
+  of 3 and a local `file://` mailbox: after the first 16 tasks, about 4.8 tasks per second at 64 packages, 3.0 at
+  256, 2.3 at 512 and 2.2 at 1,024. The orchestrator then started 143 to 180 Git processes per task across those
+  sizes. The [mode cells](#which-mode-for-which-workload) at commit 084e7d5f, with 16 tasks and a mailbox read in
+  place, count 5.5 to 8.1 Git processes per task on each role in `wide`. Over the Git transport, each `git push` and
+  `git ls-remote` gets slower as the mailbox gains branches, because the mailbox keeps one branch per task and two
+  more per finished task. Each task's environment names every
   workspace package, so the orchestrator's memory grows faster than its task count: about 30 MB at 64 packages,
   150 MB at 512 and 400 MB at 1,024. Stopping a run signs an outcome for each task that never started, so the
   stop takes longer the more tasks are left: more than 30 s with about 250 of 512 left.
