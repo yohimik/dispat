@@ -10,8 +10,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -667,4 +669,81 @@ func TestLocalRemoteFetchEdgesLeaveWhatAFetchLeaves(t *testing.T) {
 			assert.Equal(t, scenario.isError, answers["local"].isError)
 		})
 	}
+}
+
+// TestLocalRemoteRacingWritersOfOneRef: two handles advancing one ref from
+// the same lease at once: exactly one is applied and the other loses its
+// lease.
+func TestLocalRemoteRacingWritersOfOneRef(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
+	targets := []string{f.second, f.third}
+	verdicts := make([]string, len(targets))
+	var wait sync.WaitGroup
+	for i, target := range targets {
+		git, _ := newLoggedGitx(f.root)
+		wait.Go(func() {
+			verdicts[i] = classifyPushError(git.PushAdvance(t.Context(), f.bare, target, "dispat-a", f.first))
+			git.CloseLocalRemotes()
+		})
+	}
+	wait.Wait()
+	assert.ElementsMatch(t, []string{"applied", "lease"}, verdicts)
+	winner := targets[slices.Index(verdicts, "applied")]
+	assert.Equal(t, map[string]string{"refs/heads/dispat-a": winner}, f.refs(t))
+}
+
+// TestLocalRemoteDeleteSetsAsideARefMovedAtPrepare: a ref another writer
+// moves while a batch delete is prepared is answered stale, and the others
+// are deleted by the retried batch.
+func TestLocalRemoteDeleteSetsAsideARefMovedAtPrepare(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-a": f.first, "refs/heads/dispat-b": f.first, "refs/heads/dispat-c": f.first,
+		"refs/heads/dispat-keep": f.second})
+	git, _ := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	local := localRemoteOf(t, git, f.bare)
+	isMoved := false
+	local.session.onStep = func(step string, _ *os.Process) {
+		if step == refTransactionPrepareStep && !isMoved {
+			isMoved = true
+			runGit(t, f.bare, "update-ref", "refs/heads/dispat-b", f.second)
+		}
+	}
+	outcomes, err := git.DeleteRemoteBranchesLease(t.Context(), f.bare, []BranchLease{
+		{Branch: "dispat-a", ExpectedOld: f.first}, {Branch: "dispat-b", ExpectedOld: f.first},
+		{Branch: "dispat-c", ExpectedOld: f.first},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []BranchOutcome{{Branch: "dispat-a", Result: BranchDeleted}, {Branch: "dispat-b", Result: BranchStale},
+		{Branch: "dispat-c", Result: BranchDeleted}}, outcomes)
+	assert.Equal(t, map[string]string{"refs/heads/dispat-b": f.second, "refs/heads/dispat-keep": f.second}, f.refs(t))
+}
+
+// TestLocalRemoteDeleteWhoseSessionDiesAfterPrepareIsUnknown: a batch delete
+// whose process dies once the transaction was prepared answers every ref
+// unknown, never deleted or refused.
+func TestLocalRemoteDeleteWhoseSessionDiesAfterPrepareIsUnknown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("signals")
+	}
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-a": f.first, "refs/heads/dispat-b": f.first})
+	git, _ := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	local := localRemoteOf(t, git, f.bare)
+	local.session.onStep = func(step string, process *os.Process) {
+		if step == refTransactionCommitStep {
+			_ = process.Signal(syscall.SIGKILL)
+			for process.Signal(syscall.Signal(0)) == nil {
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}
+	outcomes, err := git.DeleteRemoteBranchesLease(t.Context(), f.bare, []BranchLease{
+		{Branch: "dispat-a", ExpectedOld: f.first}, {Branch: "dispat-b", ExpectedOld: f.first},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []BranchOutcome{{Branch: "dispat-a", Result: BranchUnknown}, {Branch: "dispat-b", Result: BranchUnknown}},
+		outcomes)
 }
