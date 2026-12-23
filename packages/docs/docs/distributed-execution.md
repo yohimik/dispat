@@ -89,11 +89,11 @@ one-slot executors: the median of three repetitions per mode and tool, one campa
 absolute path on that host, so dispat read and wrote it [in place](./configuration/execution.md#endpoint), without
 `git push`, `git fetch` or `git ls-remote`. A mailbox reached over `https`, `ssh` or `file://` starts a Git process for
 each coordination read and write, and a hosted one adds a network round trip to each; the table does not include that
-cost. The dispat columns depend on it, and so do the Git process counts, hand-off times and times to the first build
-quoted from these cells. The Nx, Lerna and Turborepo columns use no mailbox. It ran Nx 24.1.1, Lerna 10.1.3 and
-Turborepo 2.11.17. The later commits of this release were not measured on the Mac. The Nx and Lerna column gives their
-runs of the fixed splits the harness writes for each cell. The Turborepo column gives its fixed splits too, and its run
-on one machine where that was its fastest.
+cost. The dispat columns hold for a mailbox read in place only, and so do the Git process counts, hand-off times and
+times to the first build quoted from these cells. The Nx, Lerna and Turborepo columns use no mailbox. It ran Nx 24.1.1,
+Lerna 10.1.3 and Turborepo 2.11.17. The later commits of this release were not measured on the Mac. The Nx and Lerna
+column gives their runs of the fixed splits the harness writes for each cell. The Turborepo column gives its fixed
+splits too, and its run on one machine where that was its fastest.
 
 | Workload | compilation | hybrid | interpretation | Nx, Lerna split | Turborepo | Choose |
 |---|---|---|---|---|---|---|
@@ -150,10 +150,10 @@ first node admits each result and each claim one at a time, so when several exec
 the others' admissions. A static split by Nx, Lerna or Turborepo pays its tool's start and a smaller cost per task,
 and nothing else. These consequences follow, and the mode cells measure each:
 
-- **Even durations, independent tasks.** A split written evenly by hand pays nothing per task. dispat's extra cost
-  is a fixed amount per task on each executor, whatever the task's duration, so it does not catch up with a tool that
-  starts as quickly; it only becomes a smaller share of a longer run. In `wide` and `long` (8 builds of 2 seconds),
-  Turborepo's split finished 0.16 s and 0.17 s before compilation, and Nx's and Lerna's splits after it.
+- **Even durations, independent tasks.** A split written evenly by hand pays no coordination per task. dispat's
+  extra cost is a fixed amount per task on each executor, whatever the task's duration, so it does not catch up with a
+  tool that starts as quickly; it only becomes a smaller share of a longer run. In `wide` and `long` (8 builds of 2
+  seconds), Turborepo's split finished 0.16 s and 0.17 s before compilation, and Nx's and Lerna's splits after it.
 - **Uneven durations.** A split by package order can put the long tasks on one executor while the other idles.
   dispat's executors claim tasks as they free up, so the long tasks spread out, but dispat does not know task
   durations: where the long tasks fall in its claim order decides how evenly they spread. The `skew` cell (2 builds of

@@ -461,8 +461,8 @@ window. Every node names the mailbox, the fixture's origin, by its absolute path
 writes it [in place](../configuration/execution.md#endpoint), without `git push`, `git fetch` or `git ls-remote`, and an
 idle worker watches its ref files between polls. Only the release remote is the origin's `file://` URL. A mailbox
 reached over `https`, `ssh` or `file://` starts a Git process for every coordination read and write, a hosted one adds a
-network round trip to each, and its workers find new work on their poll rhythm alone. These cells measure none of that.
-Campaigns before commit 4a023d58 named the mailbox by its `file://` URL.
+network round trip to each, and its idle workers learn of a probe or a new run on their poll rhythm alone. These cells
+measure none of that. Campaigns before commit 4a023d58 named the mailbox by its `file://` URL.
 
 ## LLVM distributed build
 
@@ -500,9 +500,11 @@ Clang, other LLVM subprojects, runtimes, tests, benchmarks, examples, and docume
 
 Each cell is one container with a four-CPU limit, two executors, one outer task slot per executor and Ninja `-j2`
 with one concurrent link. Two inner jobs per task are not two extra outer task slots. As in the mode cells, every node
-names the mailbox by its absolute path in the container, so it is read and written in place. The cells run one at a
-time, and after the release and mode experiments rather than beside them, because a timed run sharing the runner is part of what
-another timed run measures. Other packages of the same release can still run on the runner at the same time, so the
+names the mailbox by its absolute path in the container, so its coordination reads and writes happen in place; an output
+set over the [`endpoint`](../configuration/execution.md#endpoint) copy limits still goes through `git push` and
+`git fetch`. The cells run one at a time, and after the release and mode experiments rather than beside them, because
+a timed run sharing the runner is part of what another timed run measures. Other packages of the same release can
+still run on the runner at the same time, so the
 figures carry that noise. Source acquisition and toolchain installation finish in the image before timing, and the
 campaign reads the source once before the first cell so that every cell starts from the same page cache. The clock
 starts before executor startup and coordination, and stops after the coordinator verifies returned executable
