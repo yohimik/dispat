@@ -18,6 +18,7 @@ const (
 	choreographySettlementPreparationSkippedMessage   = "settlement transaction leaves a task's preparation to the preparer"
 	choreographySettlementFallbackMessage             = "settlement transaction refused; settlement written alone"
 	choreographySettlementNativeWriteMessage          = "settlement transaction carries no preparation while a native input write runs"
+	choreographySettlementContinuationReusedMessage   = "continuation binds the preparation its settlement transaction resolved"
 	choreographySettlementTransactionEventCountLogKey = "preparations"
 	choreographyContinuationRefusedMessage            = "continuation claim refused"
 )
@@ -274,6 +275,7 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 	}
 	captureCtx := withChoreographyPendingSettlement(ctx, pending)
 	prepared := make([]ChoreographyFrameReadyRequest, choreographyLedgerNoItems, len(requests))
+	resolutions := make(map[string]ChoreographyTaskBindings, len(requests))
 	for _, request := range requests {
 		resolved, err := b.resolveBindings(captureCtx, request.TaskID, b.firstNode)
 		if err != nil || resolved.PreparedInputOID == choreographyBrokerAbsentState {
@@ -283,15 +285,36 @@ func (b *FirstNodeBroker) prepareSettlementPreparations(ctx context.Context,
 		}
 		request.PreparedInputOID = resolved.PreparedInputOID
 		prepared = append(prepared, request)
+		resolutions[request.TaskID] = resolved
 		b.log.Debug().Str(choreographyPreparationLogTaskField, request.TaskID).
 			Msg(choreographySettlementPreparedMessage)
 	}
 	result := choreographySettlementPreparations{requests: prepared, release: b.nativeInputLane.RUnlock}
 	if entry != nil {
-		resolved, err := b.resolveBindings(captureCtx, entry.proposal.Task, entry.proposal.Node)
-		result.continuation = &choreographyContinuationCapture{entry: entry, resolved: resolved, err: err}
+		result.continuation = b.captureSettlementContinuation(captureCtx, entry, resolutions)
 	}
 	return result
+}
+
+// captureSettlementContinuation resolves the continuation's bindings. Where
+// the transaction prepares the continuation's task, the continuation binds
+// that preparation (§28.3), so it takes the bindings the preparation was
+// resolved with instead of capturing the checkout a second time: a second
+// capture costs as much as the first, and one that read a changed checkout,
+// or wrote its prepared carrier in another second, would name another
+// prepared input and the continuation would be refused. Only a task the
+// preparer may prepare ahead is in resolutions, and such a task is never one
+// the first node runs itself, whose bindings depend on the node.
+func (b *FirstNodeBroker) captureSettlementContinuation(ctx context.Context,
+	entry *choreographyPendingContinuation,
+	resolutions map[string]ChoreographyTaskBindings) *choreographyContinuationCapture {
+	if resolved, isPrepared := resolutions[entry.proposal.Task]; isPrepared {
+		b.log.Debug().Str(choreographyPreparationLogTaskField, entry.proposal.Task).
+			Msg(choreographySettlementContinuationReusedMessage)
+		return &choreographyContinuationCapture{entry: entry, resolved: resolved}
+	}
+	resolved, err := b.resolveBindings(ctx, entry.proposal.Task, entry.proposal.Node)
+	return &choreographyContinuationCapture{entry: entry, resolved: resolved, err: err}
 }
 
 // collectSettlementReadiesLocked names, in the fixed task order, the tasks

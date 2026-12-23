@@ -563,3 +563,75 @@ func (f settlementTransactionFixture) changeWhileTheSettlementIsPrepared(change 
 		return resolve(ctx, task, node)
 	}
 }
+
+// TestContinuationBindsItsSettlementsPreparationWithoutASecondCapture: the
+// package settlement transaction prepares the continuation's task, so the
+// continuation binds that preparation's resolved bindings; the checkout is
+// captured once for both.
+func TestContinuationBindsItsSettlementsPreparationWithoutASecondCapture(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	entry := f.continuationEntry(t)
+	require.NoError(t, f.settle(t))
+	receipt := f.answer(t, entry)
+	require.True(t, receipt.Accepted, "%+v", receipt)
+	assert.Equal(t, int32(1), f.captures.Load(), "one capture of the checkout for the preparation and its continuation")
+}
+
+// TestContinuationIsAdmittedWhereASecondCaptureWouldNameAnotherInput: a
+// second capture of the checkout can name another prepared input than the
+// one the transaction carries (a changed checkout, or a carrier written in
+// another second). The continuation binds the transaction's preparation and
+// is admitted.
+func TestContinuationIsAdmittedWhereASecondCaptureWouldNameAnotherInput(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	f.broker.mu.Lock()
+	resolve, calls := f.broker.resolveBindings, &sync.Map{}
+	f.broker.resolveBindings = func(ctx context.Context, task, node string) (ChoreographyTaskBindings, error) {
+		resolved, err := resolve(ctx, task, node)
+		if _, isRepeated := calls.LoadOrStore(task, true); isRepeated {
+			resolved.PreparedInputOID = f.build.ReservationOID
+		}
+		return resolved, err
+	}
+	f.broker.mu.Unlock()
+	entry := f.continuationEntry(t)
+	require.NoError(t, f.settle(t))
+	receipt := f.answer(t, entry)
+	require.True(t, receipt.Accepted, "%+v", receipt)
+	events := f.lastEvents(2)
+	require.Equal(t, ChoreographyFrameReady, events[0].Kind)
+	require.Equal(t, ChoreographyClaimAccepted, events[1].Kind)
+	assert.Equal(t, f.carrierOID, events[0].PreparedInputOID)
+}
+
+// TestContinuationIsRefusedWhereItsTaskWasPreparedWithAnotherInput: while
+// the settlement captured the consumer's inputs, its task was prepared with
+// another prepared input (as the preparer would sign one), so the
+// transaction drops its own preparation and the continuation, which carries
+// the settlement's capture, names an input that is not the task's signed
+// one. The broker refuses it as not ready and writes no claim.
+func TestContinuationIsRefusedWhereItsTaskWasPreparedWithAnotherInput(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	f.stopPreparation()
+	f.broker.mu.Lock()
+	resolve, calls := f.broker.resolveBindings, &sync.Map{}
+	f.broker.resolveBindings = func(ctx context.Context, task, node string) (ChoreographyTaskBindings, error) {
+		resolved, err := resolve(ctx, task, node)
+		if _, isRepeated := calls.LoadOrStore(task, true); !isRepeated && task == f.consumer.Task {
+			f.broker.mu.Lock()
+			consumer := f.broker.tasks[task]
+			consumer.frameReady, consumer.preparedInputOID = choreographyBrokerTaskFrameReady, f.build.ReservationOID
+			f.broker.mu.Unlock()
+		}
+		return resolved, err
+	}
+	f.broker.mu.Unlock()
+	entry := f.continuationEntry(t)
+	require.NoError(t, f.settle(t))
+	receipt := f.answer(t, entry)
+	require.True(t, receipt.Refused, "%+v", receipt)
+	assert.Equal(t, ChoreographyRefusalNotReady, receipt.RefusalReason)
+	assert.Empty(t, f.eventsOf(ChoreographyClaimAccepted, f.consumer.Task))
+	assert.Empty(t, f.eventsOf(ChoreographyFrameReady, f.consumer.Task),
+		"the transaction drops its preparation of a task prepared meanwhile")
+}
