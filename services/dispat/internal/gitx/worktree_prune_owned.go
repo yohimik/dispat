@@ -63,7 +63,12 @@ func (c *LocalGitx) unlockAbandonedWorktrees(owned string) {
 		if err != nil {
 			continue
 		}
-		folder := filepath.Dir(strings.TrimSpace(string(pointer)))
+		// worktree.useRelativePaths records the path relative to the record.
+		gitDir := strings.TrimSpace(string(pointer))
+		if !filepath.IsAbs(gitDir) {
+			gitDir = filepath.Join(record, gitDir)
+		}
+		folder := filepath.Dir(gitDir)
 		if !isWorktreePathUnder(canonicalWorktreePath(folder), owned) {
 			continue
 		}
