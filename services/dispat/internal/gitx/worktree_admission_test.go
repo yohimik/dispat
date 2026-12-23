@@ -57,7 +57,7 @@ func TestWorktreeAdmissionOrdersAddsAgainstFetches(t *testing.T) {
 			leaveFetch := requireEntered(t, enterInBackground(admission, dir, admissionFetch), "a first fetch enters")
 			requireEntered(t, enterInBackground(admission, dir, admissionFetch), "fetches run beside each other")()
 			for _, other := range [][]string{
-				{"worktree", "remove", "--force", "--", "dir"}, {"worktree", "prune"}, {"rev-parse", "HEAD"}, {},
+				{"worktree", "remove", "--force", "--", "dir"}, {"rev-parse", "HEAD"}, {},
 			} {
 				requireEntered(t, enterInBackground(admission, dir, other), "%v never waits", other)()
 			}
@@ -72,6 +72,24 @@ func TestWorktreeAdmissionOrdersAddsAgainstFetches(t *testing.T) {
 			requireEntered(t, fetched, "the fetch starts once the worktree add ended")()
 		})
 	}
+}
+
+// TestWorktreeAdmissionOrdersPrunesAgainstAdds: a prune takes the turn a
+// worktree add takes, so it never runs beside an add whose record is still
+// being written: each waits for the other.
+func TestWorktreeAdmissionOrdersPrunesAgainstAdds(t *testing.T) {
+	admission := newTestWorktreeAdmission()
+	dir := initRepoDir(t)
+	prune := []string{"worktree", "prune"}
+	leaveAdd := requireEntered(t, enterInBackground(admission, dir, admissionAdd), "an add enters")
+	pruned := enterInBackground(admission, dir, prune)
+	assertStillWaiting(t, pruned, "a prune waits for the running add")
+	leaveAdd()
+	leavePrune := requireEntered(t, pruned, "the prune starts once the add ended")
+	added := enterInBackground(admission, dir, admissionAdd)
+	assertStillWaiting(t, added, "an add waits for the running prune")
+	leavePrune()
+	requireEntered(t, added, "the add starts once the prune ended")()
 }
 
 // TestWorktreeAdmissionWaitsOnlyInItsOwnRepository: a worktree add into one

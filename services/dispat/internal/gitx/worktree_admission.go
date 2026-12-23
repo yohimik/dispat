@@ -17,6 +17,7 @@ import (
 const (
 	worktreeAdmissionWorktreeCommand = "worktree"
 	worktreeAdmissionAddSubcommand   = "add"
+	worktreeAdmissionPruneSubcommand = "prune"
 	// worktreeAdmissionLockFileName is the file in a repository's common git
 	// folder whose advisory lock orders the processes that use it.
 	worktreeAdmissionLockFileName = "dispat-worktree-admission.lock"
@@ -63,8 +64,10 @@ const (
 // the run interrupted.
 //
 // A worktree is therefore added while no fetch runs, and fetches still run
-// beside each other. Removing or pruning a worktree needs no turn: a HEAD
-// that is already gone is skipped by the walk rather than read as an object.
+// beside each other. Removing a worktree needs no turn: a HEAD that is
+// already gone is skipped by the walk rather than read as an object. A prune
+// takes the turn a worktree add takes, so it never runs beside an add whose
+// record is still being written.
 //
 // The order holds across processes as well, because another process can use
 // the same repository at the same moment: `dispat preview` adds a history
@@ -313,10 +316,11 @@ func isBareRepository(folder string) bool {
 }
 
 // resolveWorktreeAdmissionKind answers how an invocation takes its turn: a
-// worktree add alone, a fetch beside other fetches, anything else not at all.
+// worktree add or prune alone, a fetch beside other fetches, anything else not at all.
 func resolveWorktreeAdmissionKind(args []string) worktreeAdmissionKind {
 	switch {
-	case len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand && args[1] == worktreeAdmissionAddSubcommand:
+	case len(args) > 1 && args[0] == worktreeAdmissionWorktreeCommand &&
+		(args[1] == worktreeAdmissionAddSubcommand || args[1] == worktreeAdmissionPruneSubcommand):
 		return worktreeAdmissionExclusive
 	case len(args) > 0 && args[0] == gitFetchCommandName:
 		return worktreeAdmissionShared
