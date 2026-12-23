@@ -1258,7 +1258,7 @@ authority, data integrity and cleanup problems.
 | `E227` | `io-integrity`              | input or output data that is missing, changed, incomplete, incompatible or escaping its declared roots, or two tasks of one sweep writing one path with different bytes; it fails one prerequisite and blocks that prerequisite's consumers. In interpretation it also names a claim whose derived task inputs differ from the orchestrator's (`claim refused: derived task bindings differ`) |
 | `E234` | `io-integrity`              | with `overlapPublications`, a build input of a published package changed while its publish command ran beside another, or afterwards while that one still ran; the package is published and recorded, and the run fails |
 | `E229` | `transport-cleanup`         | transport state the run could not leave in a safe place: an attempt that had to be fenced, or owned refs whose survival leaves an effect unresolved |
-| `W244` | `transport-cleanup`         | the harmless half of the same subject: refs a completed run could not safely delete, and writes a build made outside what it declared. A run that is otherwise clean still exits `0`; inspect a retained ref before deleting it |
+| `W244` | `transport-cleanup`         | the harmless half of the same subject: refs a completed run could not safely delete, writes a build made outside what it declared, and folders and files a node could not clean up, such as a task checkout. A run that is otherwise clean still exits `0`; inspect a retained ref before deleting it |
 
 Existing record and lock diagnostics keep their codes and use the `native-recording-or-lock` category:
 `E220`, `E221` and `E222` for a tag or a record, and `E335` and `E336` for a lock.
