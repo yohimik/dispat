@@ -511,8 +511,9 @@ func TestLocalObjectCopyCarriesNamesGitJudgesOnlyWhenStrict(t *testing.T) {
 }
 
 // TestLocalObjectCopyCeilingIsTheUnpackLimit: a copy of as many objects as
-// the receiving store keeps as a pack is left to the transport, as git keeps
-// it as a pack, and the same copy is not read again.
+// an unpack limit an operator stated is left to the transport, as git keeps
+// it as a pack, and the same copy is not read again. git's default limit is
+// no ceiling: it is where the copy starts syncing.
 func TestLocalObjectCopyCeilingIsTheUnpackLimit(t *testing.T) {
 	f := newCopyFixture(t)
 	tip := revParse(t, f.root, "HEAD")
@@ -520,7 +521,7 @@ func TestLocalObjectCopyCeilingIsTheUnpackLimit(t *testing.T) {
 	require.NoError(t, err)
 	values := settingValues{localRemoteReceiveUnpackLimit: {value: fmt.Sprint(len(collected))}}
 	copier := f.copier()
-	copier.maxCount = resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))
+	copier.maxCount = resolveCopyLimits(values, localRemoteReceiveUnpackLimit).maxCount
 	memo := &localCopyCeilingMemo{}
 	require.ErrorIs(t, memo.copyWithMemo(t.Context(), copier, []string{tip}), errLocalCopyOverCeiling)
 	err = memo.copyWithMemo(t.Context(), copier, []string{tip})
@@ -528,14 +529,110 @@ func TestLocalObjectCopyCeilingIsTheUnpackLimit(t *testing.T) {
 	assert.Contains(t, err.Error(), localObjectCopyRememberedReasonText)
 
 	values[localRemoteReceiveUnpackLimit] = settingValue{value: fmt.Sprint(len(collected) + 1)}
-	copier.maxCount = resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))
+	copier.maxCount = resolveCopyLimits(values, localRemoteReceiveUnpackLimit).maxCount
 	require.NoError(t, memo.copyWithMemo(t.Context(), copier, []string{tip}))
 
-	assert.Equal(t, localObjectCopyDefaultUnpackLimit, resolveUnpackLimit(settingValues{}, localRemoteReceiveUnpackLimit))
-	assert.Equal(t, 7, resolveUnpackLimit(settingValues{localRemoteReceiveUnpackLimit: {value: "-1"},
+	assert.Equal(t, localCopyLimits{maxCount: localObjectCopyMaximumCount, syncCount: localObjectCopyDefaultUnpackLimit},
+		resolveCopyLimits(settingValues{}, localRemoteReceiveUnpackLimit))
+	assert.Equal(t, localCopyLimits{maxCount: localObjectCopyMaximumCount, syncCount: localObjectCopyDefaultUnpackLimit},
+		resolveCopyLimits(settingValues{localRemoteReceiveUnpackLimit: {value: "-1"}}, localRemoteReceiveUnpackLimit),
+		"a negative limit is no limit stated")
+	assert.Equal(t, localCopyLimits{maxCount: 6}, resolveCopyLimits(settingValues{localRemoteReceiveUnpackLimit: {value: "-1"},
 		localRemoteTransferUnpackLimitSetting: {value: "7"}}, localRemoteReceiveUnpackLimit))
-	assert.Equal(t, 2048, resolveUnpackLimit(settingValues{localRemoteFetchUnpackLimit: {value: "2k"}}, localRemoteFetchUnpackLimit))
-	assert.Zero(t, resolveUnpackLimit(settingValues{localRemoteFetchUnpackLimit: {value: "many"}}, localRemoteFetchUnpackLimit))
+	assert.Equal(t, localCopyLimits{maxCount: localObjectCopyMaximumCount},
+		resolveCopyLimits(settingValues{localRemoteFetchUnpackLimit: {value: "2k"}}, localRemoteFetchUnpackLimit))
+	assert.Equal(t, localCopyLimits{maxCount: -1},
+		resolveCopyLimits(settingValues{localRemoteFetchUnpackLimit: {value: "many"}}, localRemoteFetchUnpackLimit))
+}
+
+// manyFilesCommit commits count new files in the checkout and answers the
+// commit: count blobs, one tree for them, the root tree and the commit.
+func manyFilesCommit(t *testing.T, root string, count int) string {
+	t.Helper()
+	folder := filepath.Join(root, "many")
+	require.NoError(t, os.MkdirAll(folder, 0o755))
+	for i := range count {
+		require.NoError(t, os.WriteFile(filepath.Join(folder, fmt.Sprintf("f%d", i)), []byte(fmt.Sprintf("%d\n", i)), 0o644))
+	}
+	runGit(t, root, "add", ".")
+	runGit(t, root, "commit", "-q", "-m", "many")
+	return revParse(t, root, "HEAD")
+}
+
+// TestLocalRemoteCopyFollowsTheUnpackLimitStated: with no unpack limit
+// stated, a copy of more objects than git's default limit is made in place
+// and synced, file by file and folder by folder, before the ref moves, as
+// git syncs the pack it would have kept; a smaller one is not synced, as git
+// does not sync loose objects. A limit an operator stated is obeyed: a copy
+// of that many objects goes to the transport, and one below it is not
+// synced.
+func TestLocalRemoteCopyFollowsTheUnpackLimitStated(t *testing.T) {
+	const manyCount = 150
+	cases := []struct {
+		name       string
+		count      int
+		setting    string
+		value      string
+		isHanded   bool
+		wantSynced bool
+	}{
+		{name: "no limit, many objects", count: manyCount, wantSynced: true},
+		{name: "no limit, few objects", count: 3},
+		{name: "receive.unpackLimit at the default", count: manyCount, setting: "receive.unpackLimit", value: "100", isHanded: true},
+		{name: "transfer.unpackLimit at the default", count: manyCount, setting: "transfer.unpackLimit", value: "100", isHanded: true},
+		{name: "receive.unpackLimit above the copy", count: manyCount, setting: "receive.unpackLimit", value: "500"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newWriteFixture(t)
+			f.seed(t, map[string]string{"refs/heads/base": f.third})
+			if c.setting != "" {
+				runGit(t, f.bare, "config", c.setting, c.value)
+			}
+			tip := manyFilesCommit(t, f.root, c.count)
+			git, log := newLoggedGitx(f.root)
+			defer git.CloseLocalRemotes()
+
+			require.NoError(t, git.PushCreate(t.Context(), f.bare, tip, "dispat-a"))
+			runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+			if c.isHanded {
+				assert.Equal(t, 1, log.countVerb("push"), log.String())
+				assert.Zero(t, strings.Count(log.String(), looseObjectWrittenMessage), "nothing was written before the hand-over")
+				return
+			}
+			log.requireNoTransport(t)
+			assert.Equal(t, c.count+3, strings.Count(log.String(), looseObjectWrittenMessage))
+			assert.Equal(t, c.wantSynced, strings.Contains(log.String(), `"synced":true`))
+			assert.Equal(t, !c.wantSynced, strings.Contains(log.String(), `"synced":false`))
+		})
+	}
+}
+
+// TestLocalRemoteFetchFollowsTheUnpackLimitStated is the same for a fetch,
+// whose limit is the checkout's fetch.unpackLimit.
+func TestLocalRemoteFetchFollowsTheUnpackLimitStated(t *testing.T) {
+	for _, isStated := range []bool{false, true} {
+		t.Run(fmt.Sprint("stated ", isStated), func(t *testing.T) {
+			f := newFetchFixture(t)
+			tip := manyFilesCommit(t, f.root, 150)
+			f.seed(t, map[string]string{"refs/heads/dispat-a": tip})
+			if isStated {
+				runGit(t, f.checkout, "config", "fetch.unpackLimit", "100")
+			}
+			git, log := newFetchingGitx(f.checkout)
+			defer git.CloseObjectReader()
+			defer git.CloseLocalRemotes()
+
+			require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+			runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
+			if isStated {
+				assert.Equal(t, 1, log.countVerb("fetch"), log.String())
+				return
+			}
+			log.requireNoTransport(t)
+			assert.Contains(t, log.String(), `"synced":true`)
+		})
+	}
 }
 
 // TestParseCopiedCommit: the tree and every parent of a merge, and nothing of

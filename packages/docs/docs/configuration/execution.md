@@ -253,10 +253,11 @@ shallow repository. A shallow checkout gets the debug line only.
   git reads which branch `HEAD` names; or git is older than 2.30.
 - For a fetch: either side is shallow, the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`, or the
   repository does not hold a requested branch.
-- The objects to copy are more than 1024, more than 8 MiB, or as many as the receiving side's unpack limit
-  (`receive.unpackLimit` for a write, `fetch.unpackLimit` for a fetch, else `transfer.unpackLimit`), which git would
-  keep as a pack. They hold a submodule entry, a symbolic link, a tag, or a file mode other than `100644` or `100755`.
-  Or the two sides hash objects differently.
+- The objects to copy are more than 1024 or more than 8 MiB, one of them is over 16 MiB, or the copy reads more than
+  32 MiB with the parents' trees it compares against. Or a configuration states an unpack limit for the receiving
+  side (`receive.unpackLimit` for a write, `fetch.unpackLimit` for a fetch, else `transfer.unpackLimit`) and the
+  objects are as many as that limit, which git would keep as a pack. They hold a submodule entry, a symbolic link, a
+  tag, or a file mode other than `100644` or `100755`. Or the two sides hash objects differently.
 - The receiving store decides how git writes objects: it sets `core.sharedRepository`, `core.compression`,
   `core.looseCompression`, `core.fsync`, `core.fsyncMethod`, `core.fsyncObjectFiles` or `core.createObject`, uses an
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
@@ -266,7 +267,10 @@ Whether the path is a bare repository this process can open is judged once per h
 the checkout's address rewrites, its protocol policy and where its `pre-push` hook is are checked at every
 operation. The settings behind them are read again when a configuration file changes, and at least once a minute.
 
-Objects copied in place stay loose until the repository's own maintenance packs them. A write that is refused or
+Objects copied in place stay loose until the repository's own maintenance packs them. With no unpack limit stated,
+git keeps a transfer of 100 objects or more as a pack and syncs it to disk. A copy of that many objects therefore
+syncs every object file it wrote or found, and their folders, before the refs move. A smaller copy is not synced, as
+git does not sync loose objects by default. A write that is refused or
 loses its lease leaves the objects it copied as unreferenced loose objects, which `git gc` removes once they are older
 than `gc.pruneExpire`, two weeks by default. `receive-pack` drops them at once, from its quarantine. Every copied
 object is hashed again in process with SHA-1 or SHA-256. git's own SHA-1 also detects the known collision attack and

@@ -167,12 +167,13 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 		}
 	}
 	stops := make(map[string]string)
+	limits := resolveCopyLimits(values, localRemoteFetchUnpackLimit)
 	objects := slices.Compact(slices.Sorted(maps.Values(targets)))
 	copier := localObjectCopy{source: r.repository, destination: r.transport.git, boundary: invertRefs(current),
 		widenBoundary: func() map[string]string {
 			return listRefTips(ctx, refTipsListing{git: r.transport.git, files: checkout.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
 		},
-		maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteFetchUnpackLimit)), stops: stops}
+		maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops}
 	if err := r.ceilings.copyWithMemo(ctx, copier, objects); err != nil {
 		return nil, err
 	}

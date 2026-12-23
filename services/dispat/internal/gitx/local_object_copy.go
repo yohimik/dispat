@@ -127,8 +127,11 @@ type localObjectCopy struct {
 	// it was read at; the caller verifies them where it moves the refs.
 	stops map[string]string
 	// maxCount is the most objects the copy writes: its own ceiling, below
-	// the destination's unpack limit.
+	// the destination's unpack limit when one is set.
 	maxCount int
+	// syncCount, when above zero, is the object count from which the copy
+	// syncs what it wrote before it returns.
+	syncCount int
 	// holdsCommit, when set, reports whether the destination holds a commit
 	// it can read. A boundary value it does not hold is no boundary: the ref
 	// names a commit its store lost, and the commit is copied as a new one.
@@ -176,7 +179,8 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 	if err != nil || len(collected) == 0 {
 		return err
 	}
-	request := transportObjectWrite{kind: localObjectCopyMessageKind, format: format, isCopy: true}
+	request := transportObjectWrite{kind: localObjectCopyMessageKind, format: format, isCopy: true,
+		isSynced: c.syncCount > 0 && len(collected) >= c.syncCount}
 	for _, layer := range orderCopiedLayers(collected) {
 		for _, object := range layer {
 			request.objects = append(request.objects, object.object)
@@ -583,10 +587,10 @@ func orderCopiedLayers(collected map[string]*copiedObject) [][]*copiedObject {
 
 // resolveUnpackLimit is the object count from which a store keeps a transfer
 // as a pack, as git reads it: the side's own setting when it is not negative,
-// else transfer.unpackLimit when that is not negative, else git's default. A
-// value this file does not read as git does is answered as zero, which
-// declines every copy.
-func resolveUnpackLimit(values settingValues, name string) int {
+// else transfer.unpackLimit when that is not negative, else git's default,
+// and whether a setting stated it. A value this file does not read as git
+// does is answered as a stated zero, which declines every copy.
+func resolveUnpackLimit(values settingValues, name string) (int, bool) {
 	for _, setting := range []string{name, localRemoteTransferUnpackLimitSetting} {
 		value, isSet := values[setting]
 		if !isSet {
@@ -594,13 +598,33 @@ func resolveUnpackLimit(values settingValues, name string) int {
 		}
 		limit, isRead := parseGitInteger(value.value)
 		if !isRead {
-			return 0
+			return 0, true
 		}
 		if limit >= 0 {
-			return limit
+			return limit, true
 		}
 	}
-	return localObjectCopyDefaultUnpackLimit
+	return localObjectCopyDefaultUnpackLimit, false
+}
+
+// localCopyLimits are the most objects a copy writes and the count from
+// which it syncs them.
+type localCopyLimits struct {
+	maxCount  int
+	syncCount int
+}
+
+// resolveCopyLimits applies a store's unpack limit to a copy. A limit an
+// operator stated is obeyed: a copy of that many objects or more is left to
+// the transport, which keeps it as a pack. With git's default, the copy goes
+// up to its own ceilings, and one of as many objects as the default syncs
+// what it wrote, as git syncs the pack it would have kept.
+func resolveCopyLimits(values settingValues, name string) localCopyLimits {
+	limit, isStated := resolveUnpackLimit(values, name)
+	if isStated {
+		return localCopyLimits{maxCount: min(localObjectCopyMaximumCount, limit-1)}
+	}
+	return localCopyLimits{maxCount: localObjectCopyMaximumCount, syncCount: limit}
 }
 
 // parseGitInteger reads an integer setting as git does, with its k, m and g
@@ -619,13 +643,6 @@ func parseGitInteger(value string) (int, bool) {
 		return 0, false
 	}
 	return number * scale, true
-}
-
-// resolveCopyCount is the most objects a copy into a store with this unpack
-// limit writes: fewer than the limit, as git unpacks only fewer than it, and
-// never more than the copy's own ceiling.
-func resolveCopyCount(unpackLimit int) int {
-	return min(localObjectCopyMaximumCount, unpackLimit-1)
 }
 
 // localCopyCeilingMemo remembers the copies that were too large, so an

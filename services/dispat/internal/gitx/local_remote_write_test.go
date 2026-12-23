@@ -306,8 +306,9 @@ func writeLooseBlob(t *testing.T, dir, content string) string {
 }
 
 // TestLocalRemoteWriteLeavesALargeClosureToTheTransport: a closure past the
-// copy's ceilings, in objects or in bytes, is pushed by git, which streams a
-// pack, and the outcome is the same.
+// copy's ceilings, 1024 objects or 8 MiB, with no unpack limit stated, is
+// pushed by git, which streams a pack, and the outcome is the same. The
+// ceilings are found before anything is written.
 func TestLocalRemoteWriteLeavesALargeClosureToTheTransport(t *testing.T) {
 	cases := map[string]func(t *testing.T, root string){
 		"objects": func(t *testing.T, root string) {
@@ -335,6 +336,7 @@ func TestLocalRemoteWriteLeavesALargeClosureToTheTransport(t *testing.T) {
 			assert.Equal(t, map[string]string{"refs/heads/dispat-a": tip}, f.refs(t))
 			assert.Equal(t, 1, log.countVerb("push"), "the large closure is pushed by git")
 			assert.Contains(t, log.String(), localRemoteFallbackMessage)
+			assert.Zero(t, strings.Count(log.String(), looseObjectWrittenMessage), "nothing was written before the hand-over")
 			git.CloseLocalRemotes()
 		})
 	}

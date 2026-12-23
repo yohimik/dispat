@@ -48,6 +48,10 @@ type transportObjectWrite struct {
 	// transport would write without unpack-objects --strict, so the names of
 	// their tree entries are not judged.
 	isCopy bool
+	// isSynced is a request whose objects, written or held, are synced to
+	// disk with their folders before the write returns, as the pack git
+	// would have kept for as many objects is.
+	isSynced bool
 }
 
 // transportObjectWritable stores the objects of one message, or refuses all

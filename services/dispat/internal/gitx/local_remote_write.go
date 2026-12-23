@@ -332,10 +332,11 @@ func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, cur
 			reason: fmt.Sprintf(localRemoteGateErrorReasonFormat, err), err: err}), true
 	}
 	stops := make(map[string]string)
+	limits := resolveCopyLimits(values, localRemoteReceiveUnpackLimit)
 	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: invertRefs(current),
 		widenBoundary: func() map[string]string {
 			return listRefTips(ctx, refTipsListing{git: r.repository, files: r.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
-		}, maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit)), stops: stops}
+		}, maxCount: limits.maxCount, syncCount: limits.syncCount, stops: stops}
 	err = r.ceilings.copyWithMemo(ctx, copier, tips)
 	switch {
 	case err == nil:

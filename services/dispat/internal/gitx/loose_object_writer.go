@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ const (
 	looseObjectLogDurationField   = "took"
 	looseObjectLogBytesField      = "inBytes"
 	looseObjectLogExistingField   = "existing"
+	looseObjectLogSyncedField     = "synced"
 	looseObjectLogFileField       = "file"
 	looseObjectLogOperationName   = "write-object"
 	looseObjectStrayFileLogText   = "a temporary object file was not removed"
@@ -75,6 +77,7 @@ const (
 	looseObjectRenewalErrorFormat    = "%w: the time of the loose object %s could not be renewed: %w"
 	looseObjectWriteErrorFormat      = "gitx: writing the %s object %s into %s: %w"
 	looseObjectTemporaryNameError    = "no free temporary name for the object"
+	looseObjectSyncErrorFormat       = "gitx: syncing %s: %w"
 	looseObjectUnreadableErrorFormat = "%w: the loose object file %s does not hold the object: %w"
 	looseObjectContentMismatchText   = "its content differs"
 	looseObjectTrailingContentText   = "it holds more than the object"
@@ -131,22 +134,50 @@ func (w *looseObjectWriter) writeObjects(ctx context.Context, request transportO
 	if err != nil {
 		return err
 	}
+	folders := make(map[string]bool)
 	for index, object := range request.objects {
 		if err := ctx.Err(); err != nil {
 			return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
 		}
 		started := time.Now()
-		if !held[index] {
-			if err := w.writeObject(object, compressor); err != nil {
-				return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
-			}
+		path := w.formatObjectPath(object.oid)
+		var err error
+		switch {
+		case !held[index]:
+			err = w.writeObject(object, compressor, request.isSynced)
+		case request.isSynced:
+			// A held file may be one an earlier copy wrote and never synced.
+			err = syncPath(path)
 		}
+		if err != nil {
+			return fmt.Errorf(looseObjectWriteErrorFormat, object.kind, object.oid, w.store.directory, err)
+		}
+		folders[filepath.Dir(path)] = true
 		w.log.Trace().
 			Strs(looseObjectLogArgumentsField, []string{looseObjectLogOperationName, object.kind, object.oid, transportMessagePrefix + request.kind}).
 			Dur(looseObjectLogDurationField, time.Since(started)).Int(looseObjectLogBytesField, len(object.content)).
-			Bool(looseObjectLogExistingField, held[index]).Msg(looseObjectWrittenMessage)
+			Bool(looseObjectLogExistingField, held[index]).Bool(looseObjectLogSyncedField, request.isSynced).Msg(looseObjectWrittenMessage)
+	}
+	if !request.isSynced {
+		return nil
+	}
+	// The folders hold the new names; the store holds any new folder.
+	for _, folder := range append(slices.Sorted(maps.Keys(folders)), w.store.directory) {
+		if err := syncPath(folder); err != nil {
+			return fmt.Errorf(looseObjectSyncErrorFormat, folder, err)
+		}
 	}
 	return nil
+}
+
+// syncPath syncs a file or a folder to disk, as git's fsync method does: on
+// macOS Go's Sync is a full flush, as git's is there.
+func syncPath(path string) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	return errors.Join(file.Sync(), file.Close())
 }
 
 // checkObjects declines what `unpack-objects --strict` judges by rules that
@@ -450,13 +481,17 @@ func readExpected(actual io.Reader, expected []byte) error {
 // writeObject stores one object the store does not hold. Another writer of
 // the same object may finish first: its file stays, and it must hold the
 // object, or the write is left to git.
-func (w *looseObjectWriter) writeObject(object transportObject, compressor *zlib.Writer) error {
+func (w *looseObjectWriter) writeObject(object transportObject, compressor *zlib.Writer, isSynced bool) error {
 	path := w.formatObjectPath(object.oid)
 	temporary, err := createTemporaryObject(filepath.Dir(path))
 	if err != nil {
 		return err
 	}
-	err = errors.Join(writeObjectContent(temporary, object, compressor), temporary.Close())
+	err = writeObjectContent(temporary, object, compressor)
+	if err == nil && isSynced {
+		err = temporary.Sync()
+	}
+	err = errors.Join(err, temporary.Close())
 	isExisting := false
 	if err == nil {
 		isExisting, err = publishObject(temporary.Name(), path)
