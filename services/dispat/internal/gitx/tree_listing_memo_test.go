@@ -285,6 +285,8 @@ func TestASmallTreeIsListedOnTheSharedReader(t *testing.T) {
 	require.NoError(t, plumbing.Err())
 	_, isListed := git.listTreeOnSharedReader(t.Context(), largeTree)
 	assert.False(t, isListed, "the blobs weigh more than the bound")
+	assert.Equal(t, 1, git.objectBatch().starts, "the shared reader is kept: the blob was read past")
+	assert.NotNil(t, git.objectBatch().reader)
 	before = GitInvocations()
 	entries := listTestTree(t, git, largeTree)
 	assert.Equal(t, []TreeEntry{{Mode: TreeModeFile, Type: "blob", OID: large, Size: treeListingSharedMaximumBlobBytes + 1,

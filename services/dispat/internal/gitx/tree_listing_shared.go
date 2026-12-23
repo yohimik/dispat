@@ -12,10 +12,15 @@ package gitx
 //
 // The listing is read whole before anything is visited, so a reader that
 // fails part-way, or an object it leaves to git, costs a listing by `ls-tree`
-// and never a visit twice.
+// and never a visit twice. Each blob's header says its size before its
+// contents are read: a blob over the bound is read past, so the reader stays
+// at an object boundary and serves the next read, unless it is so large that
+// starting a new reader costs less than reading past it.
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 )
 
@@ -24,8 +29,19 @@ const (
 	// reads past on the shared reader, over all its blobs.
 	treeListingSharedMaximumBlobBytes = 1 << 20
 
-	treeListingSharedMessage = "tree listed on the shared object reader"
+	// treeListingSharedMaximumSkipBytes is the largest blob read past to keep
+	// the reader once the listing is left to `ls-tree`; a larger one ends it.
+	treeListingSharedMaximumSkipBytes = 8 << 20
+
+	treeListingSharedMessage         = "tree listed on the shared object reader"
+	treeListingSharedFallbackMessage = "tree left to ls-tree: its blobs weigh more than the shared reader reads past"
+	treeListingSharedSizeLogField    = "blobBytes"
+	treeListingSharedReaderLogField  = "readerKept"
 )
+
+// errTreeListingOverBound is the answer that a listing's blobs weigh more
+// than the bound; it leaves the reader at an object boundary.
+var errTreeListingOverBound = errors.New("gitx: the tree's blobs weigh more than the shared listing reads")
 
 // listTreeOnSharedReader answers the listing `ls-tree -r -l` gives of an exact
 // tree, read on the store's shared reader, or false when it leaves the tree
@@ -44,19 +60,54 @@ func (c *LocalGitx) listTreeOnSharedReader(ctx context.Context, tree string) (tr
 		remaining := int64(treeListingSharedMaximumBlobBytes)
 		return walkTreeEntries(reader, tree, "", objectBatchTreeMaximumDepth, func(entry TreeEntry) error {
 			if entry.Type == transportBlobObjectTypeName {
-				size, err := reader.ReadBlob(entry.OID, io.Discard, remaining)
+				size, err := reader.readBlobPast(entry.OID, treeListingSharedMaximumSkipBytes)
 				if err != nil {
 					return err
 				}
 				remaining -= size
+				if remaining < 0 {
+					return errTreeListingOverBound
+				}
 				entry.Size = size
 			}
 			return record(entry)
 		})
 	})
+	if errors.Is(err, errTreeListingOverBound) || errors.Is(err, ErrTransportLimit) {
+		c.Log.Debug().Str(treeListingLogField, tree).Bool(treeListingSharedReaderLogField,
+			errors.Is(err, errTreeListingOverBound)).Int64(treeListingSharedSizeLogField,
+			treeListingSharedMaximumBlobBytes).Msg(treeListingSharedFallbackMessage)
+	}
 	if err != nil || listing.isLarge {
 		return treeListing{}, false
 	}
 	c.Log.Trace().Str(treeListingLogField, tree).Msg(treeListingSharedMessage)
 	return listing, true
+}
+
+// readBlobPast reads one blob's contents past and answers its size, read from
+// its header first. A blob over maxBytes is not read: the reader is broken
+// then, as by any refusal.
+func (r *ObjectReader) readBlobPast(oid string, maxBytes int64) (int64, error) {
+	if r.isBroken {
+		return 0, fmt.Errorf("gitx: the object reader stopped at an earlier object: %w", ErrTransportLimit)
+	}
+	size, err := r.request(oid, transportBlobObjectTypeName)
+	if err != nil {
+		return 0, err
+	}
+	if size > maxBytes {
+		r.isBroken = true
+		return 0, fmt.Errorf("gitx: the object %s is %d bytes, at most %d: %w", oid, size, maxBytes, ErrTransportLimit)
+	}
+	if _, err := io.CopyN(io.Discard, r.stdout, size); err != nil {
+		r.isBroken = true
+		return 0, fmt.Errorf("gitx: reading past the %d bytes of %s: %w", size, oid, err)
+	}
+	// Every answer ends with one newline; the next header follows it.
+	if ending, err := r.stdout.ReadByte(); err != nil || ending != '\n' {
+		r.isBroken = true
+		return 0, fmt.Errorf("gitx: the object %s has no terminating newline", oid)
+	}
+	return size, nil
 }

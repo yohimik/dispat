@@ -306,7 +306,8 @@ func isTopTreeName(name string) bool {
 }
 
 func isObjectBatchAnswer(err error) bool {
-	return errors.Is(err, ErrObjectMissing) || errors.Is(err, errObjectBatchNotACommit)
+	return errors.Is(err, ErrObjectMissing) || errors.Is(err, errObjectBatchNotACommit) ||
+		errors.Is(err, errTreeListingOverBound)
 }
 
 // commitTreeIfCommit answers the tree of a commit, or that the object is no
