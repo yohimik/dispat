@@ -4,6 +4,8 @@
 package gitx
 
 import (
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 
@@ -65,4 +67,24 @@ func TestRefStorageStampGivesUpOnAnOversizedFolder(t *testing.T) {
 	f.setRefs(t, refs)
 	_, isStamped := stampRefStorage(f.bare)
 	require.False(t, isStamped)
+}
+
+// A walk does not follow a symbolic link, so branches behind one never move
+// the stamp: a repository whose refs/heads, or a folder below it, is a link
+// is not stamped, and its watch is not offered.
+func TestRefStorageStampRefusesLinkedBranchFolders(t *testing.T) {
+	for _, linked := range []string{"refs/heads", "refs/heads/dispat-linked"} {
+		t.Run(linked, func(t *testing.T) {
+			f := newLocalRemoteFixture(t)
+			target := t.TempDir()
+			path := filepath.Join(f.bare, filepath.FromSlash(linked))
+			if linked == "refs/heads" {
+				require.NoError(t, os.Rename(path, filepath.Join(target, "heads")))
+				target = filepath.Join(target, "heads")
+			}
+			require.NoError(t, os.Symlink(target, path))
+			_, isStamped := stampRefStorage(f.bare)
+			require.False(t, isStamped)
+		})
+	}
 }

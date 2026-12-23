@@ -37,6 +37,9 @@ const (
 	refChangeStampAbsentMarker   = byte(0)
 	refChangeStampPresentMarker  = byte(1)
 	refChangeStampEntrySeparator = byte(0)
+	// refChangeStampNoFileMode is a file mode with none of the bits asked
+	// about set.
+	refChangeStampNoFileMode = fs.FileMode(0)
 	// refChangeStampNoIdentity is the identity of a file on a platform that
 	// names none.
 	refChangeStampNoIdentity = uint64(0)
@@ -74,8 +77,15 @@ func stampRefStorage(gitDir string) (RefChangeStamp, bool) {
 	digest := fnv.New64a()
 	writeRefFileStamp(digest, filepath.Join(gitDir, refChangeStampPackedRefsFile))
 	writeRefFileStamp(digest, filepath.Join(gitDir, filepath.FromSlash(refChangeStampReftableListing)))
+	heads := filepath.Join(gitDir, filepath.FromSlash(refChangeStampHeadsFolder))
+	// A walk does not follow a symbolic link, so the branches behind one
+	// would never change the stamp: such a repository is not stamped.
+	if info, err := os.Lstat(heads); err == nil && info.Mode()&fs.ModeSymlink != refChangeStampNoFileMode {
+		return 0, false
+	}
 	entries := 0
-	err := filepath.WalkDir(filepath.Join(gitDir, filepath.FromSlash(refChangeStampHeadsFolder)),
+	isLinked := false
+	err := filepath.WalkDir(heads,
 		func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				// A folder removed while it is walked is a change the next
@@ -85,6 +95,10 @@ func stampRefStorage(gitDir string) (RefChangeStamp, bool) {
 			}
 			entries++
 			if entries > refChangeStampMaximumEntries {
+				return fs.SkipAll
+			}
+			if entry.Type()&fs.ModeSymlink != refChangeStampNoFileMode {
+				isLinked = true
 				return fs.SkipAll
 			}
 			_, _ = digest.Write([]byte(path))
@@ -97,7 +111,7 @@ func stampRefStorage(gitDir string) (RefChangeStamp, bool) {
 			writeRefInfoStamp(digest, info)
 			return nil
 		})
-	if err != nil || entries > refChangeStampMaximumEntries {
+	if err != nil || isLinked || entries > refChangeStampMaximumEntries {
 		return 0, false
 	}
 	return RefChangeStamp(digest.Sum64()), true
