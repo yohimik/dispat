@@ -71,6 +71,7 @@ func BuildGoInstalled(t testing.TB, version string) string {
 	binDir := t.TempDir()
 	proxyURL := formatFileProxyURL(proxy, runtime.GOOS)
 	cacheCmd := exec.Command(goBin, "env", "GOMODCACHE")
+	cacheCmd.Env = inheritedEnv()
 	cacheOut, err := cacheCmd.Output()
 	if err != nil {
 		t.Fatalf("locating Go module cache: %v", err)
@@ -100,7 +101,7 @@ func BuildGoInstalled(t testing.TB, version string) string {
 	}
 	cmd := exec.Command(goBin, args...)
 	cmd.Dir = installDir
-	cmd.Env = append(os.Environ(),
+	cmd.Env = append(inheritedEnv(),
 		"GOBIN="+binDir,
 		"GOMODCACHE="+t.TempDir(),
 		"GOFLAGS=-modcacherw -mod=mod",
@@ -122,7 +123,7 @@ func readWorkspaceExternalModuleRequirements(t testing.TB, goBin, root string) [
 	t.Helper()
 	list := exec.Command(goBin, "list", "-deps", "-f", "{{with .Module}}{{.Path}} {{.Version}}{{end}}", dispatModule)
 	list.Dir = root
-	list.Env = append(os.Environ(), "GOFLAGS=", "GOWORK="+filepath.Join(root, "go.work"), "GOPROXY=off")
+	list.Env = append(inheritedEnv(), "GOFLAGS=", "GOWORK="+filepath.Join(root, "go.work"), "GOPROXY=off")
 	out, err := list.CombinedOutput()
 	if err != nil {
 		t.Fatalf("resolving workspace module versions: %v\n%s", err, out)
@@ -155,7 +156,7 @@ func editModuleFileRequirements(t testing.TB, goBin, dir string, requirements []
 	}
 	edit := exec.Command(goBin, args...)
 	edit.Dir = dir
-	edit.Env = append(os.Environ(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off")
+	edit.Env = append(inheritedEnv(), "GOFLAGS=", "GOWORK=off", "GOPROXY=off")
 	if output, editErr := edit.CombinedOutput(); editErr != nil {
 		t.Fatalf("pinning workspace module versions: %v\n%s", editErr, output)
 	}
@@ -214,7 +215,7 @@ func unlinkProxyModule(t testing.TB, goBin string, source []byte) []byte {
 	}
 	cmd := exec.Command(goBin, args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GOWORK=off", "GOFLAGS=", "GOPROXY=off")
+	cmd.Env = append(inheritedEnv(), "GOWORK=off", "GOFLAGS=", "GOPROXY=off")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("preparing proxy module: %v\n%s", err, out)
 	}

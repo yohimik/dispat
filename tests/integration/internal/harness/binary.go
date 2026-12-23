@@ -340,8 +340,9 @@ func goBuild(compilerBin, out, dir string, extraArgs ...string) error {
 	args := append(append([]string{"build"}, extraArgs...), "-o", out, ".")
 	cmd := exec.Command(compilerBin, args...)
 	cmd.Dir = dir
+	cmd.Env = inheritedEnv()
 	if filepath.Base(compilerBin) == "tinygo" {
-		cmd.Env = append(os.Environ(), tinyGoBuildEnv...)
+		cmd.Env = append(cmd.Env, tinyGoBuildEnv...)
 	}
 	if b, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s build in %s: %w\n%s", compilerBin, dir, err, b)

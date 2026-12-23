@@ -139,7 +139,7 @@ func startFakeSonic(t testing.TB, args ...string) *FakeSonic {
 		t.Fatalf("building the fake Sonic node: %s", fakeSonicBuild.err)
 	}
 	cmd := exec.Command(fakeSonicBuild.path, args...)
-	cmd.Env = append(os.Environ(), fakeSonicEnv()...)
+	cmd.Env = append(inheritedEnv(), fakeSonicEnv()...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)

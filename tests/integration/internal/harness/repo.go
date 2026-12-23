@@ -75,7 +75,7 @@ func Clone(t testing.TB, url string) *Repo {
 	}
 	dispatBin, tsmarkBin := Build(t)
 	root := filepath.Join(t.TempDir(), "clone")
-	out, err := exec.Command("git", "clone", "-q", url, root).CombinedOutput()
+	out, err := gitCommand("clone", "-q", url, root).CombinedOutput()
 	require.NoError(t, err, "git clone %s: %s", url, out)
 	r := &Repo{T: t, Root: root, dispatBin: dispatBin, tsmarkBin: tsmarkBin}
 	r.Git("config", "user.email", "integration@dispat.test")
@@ -96,7 +96,7 @@ func CloneWithoutTags(t testing.TB, url string) *Repo {
 	}
 	dispatBin, tsmarkBin := Build(t)
 	root := filepath.Join(t.TempDir(), "clone")
-	out, err := exec.Command("git", "clone", "-q", "--no-tags", url, root).CombinedOutput()
+	out, err := gitCommand("clone", "-q", "--no-tags", url, root).CombinedOutput()
 	require.NoError(t, err, "git clone --no-tags %s: %s", url, out)
 	r := &Repo{T: t, Root: root, dispatBin: dispatBin, tsmarkBin: tsmarkBin}
 	r.Git("config", "user.email", "integration@dispat.test")
@@ -118,7 +118,7 @@ func CloneShallow(t testing.TB, url string) *Repo {
 	}
 	dispatBin, tsmarkBin := Build(t)
 	root := filepath.Join(t.TempDir(), "clone")
-	out, err := exec.Command("git", "clone", "-q", "--depth", "1", "file://"+url, root).CombinedOutput()
+	out, err := gitCommand("clone", "-q", "--depth", "1", "file://"+url, root).CombinedOutput()
 	require.NoError(t, err, "git clone --depth 1 %s: %s", url, out)
 	r := &Repo{T: t, Root: root, dispatBin: dispatBin, tsmarkBin: tsmarkBin}
 	r.Git("config", "user.email", "integration@dispat.test")
@@ -143,7 +143,7 @@ func (r *Repo) Path(parts ...string) string {
 // trimmed combined output.
 func (r *Repo) Git(args ...string) string {
 	r.T.Helper()
-	out, err := exec.Command("git", append([]string{"-C", r.Root}, args...)...).CombinedOutput()
+	out, err := gitCommand(append([]string{"-C", r.Root}, args...)...).CombinedOutput()
 	require.NoError(r.T, err, "git %v: %s", args, out)
 	return strings.TrimSpace(string(out))
 }
@@ -188,13 +188,13 @@ func (r *Repo) AddBareRemote() string {
 		{bareRemoteAutoGCConfig, bareRemoteAutoGCDisabled},
 		{bareRemoteReceiveAutoGCConfig, bareRemoteReceiveAutoGCDisabled},
 	} {
-		out, err := exec.Command("git", "-C", bare, "config", setting[0], setting[1]).CombinedOutput()
+		out, err := gitCommand("-C", bare, "config", setting[0], setting[1]).CombinedOutput()
 		require.NoError(r.T, err, "git config %s: %s", setting[0], out)
 	}
 	// Same reason as New: a bare repository's HEAD decides what a later clone
 	// checks out, and a clone landing on an unborn branch pushes somewhere the
 	// original never tracks.
-	out, err := exec.Command("git", "-C", bare, "symbolic-ref", "HEAD", "refs/heads/"+DefaultBranch).CombinedOutput()
+	out, err := gitCommand("-C", bare, "symbolic-ref", "HEAD", "refs/heads/"+DefaultBranch).CombinedOutput()
 	require.NoError(r.T, err, "git symbolic-ref: %s", out)
 	r.Git("remote", "add", "origin", bare)
 	return bare
@@ -557,7 +557,7 @@ const itEnvPrefix = "DISPAT_IT_"
 // what let the binary run at all. defaultEnv is appended afterwards, so the
 // two kill switches survive being stripped here.
 func baseEnv() []string {
-	all := os.Environ()
+	all := inheritedEnv()
 	out := make([]string, 0, len(all))
 	for _, kv := range all {
 		if strings.HasPrefix(kv, "DISPAT_") && !strings.HasPrefix(kv, itEnvPrefix) {
@@ -566,6 +566,83 @@ func baseEnv() []string {
 		out = append(out, kv)
 	}
 	return out
+}
+
+// gitRepositoryEnv are the variables that point Git at a repository other
+// than the one it finds from its working directory: what
+// `git rev-parse --local-env-vars` lists, less the ones that carry
+// configuration (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT), which Git itself
+// keeps when it enters a submodule. Git before 2.40 also lists
+// GIT_INTERNAL_SUPER_PREFIX.
+//
+// A caller that runs this suite from a Git hook or under `git rebase --exec`
+// has GIT_DIR set, and every fixture would then init, commit and tag in the
+// caller's repository instead of its own temporary one.
+var gitRepositoryEnv = []string{
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+	"GIT_CONFIG",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_IMPLICIT_WORK_TREE",
+	"GIT_GRAFT_FILE",
+	"GIT_INDEX_FILE",
+	"GIT_NO_REPLACE_OBJECTS",
+	"GIT_REPLACE_REF_BASE",
+	"GIT_PREFIX",
+	"GIT_SHALLOW_FILE",
+	"GIT_COMMON_DIR",
+	"GIT_INTERNAL_SUPER_PREFIX",
+}
+
+// init clears gitRepositoryEnv from the test process itself: every test binary
+// that starts git imports this package, and many of its tests start git with
+// exec.Command directly rather than through the harness.
+func init() {
+	if err := scrubGitRepositoryEnv(); err != nil {
+		panic(err)
+	}
+}
+
+func scrubGitRepositoryEnv() error {
+	for _, name := range gitRepositoryEnv {
+		if err := os.Unsetenv(name); err != nil {
+			return fmt.Errorf("clear %s from the test process: %w", name, err)
+		}
+	}
+	return nil
+}
+
+// inheritedEnv is the parent environment without gitRepositoryEnv, the base of
+// every process the harness starts.
+func inheritedEnv() []string {
+	all := os.Environ()
+	out := make([]string, 0, len(all))
+	for _, kv := range all {
+		if isGitRepositoryEnv(kv) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
+func isGitRepositoryEnv(kv string) bool {
+	name, _, _ := strings.Cut(kv, "=")
+	for _, repositoryName := range gitRepositoryEnv {
+		if name == repositoryName {
+			return true
+		}
+	}
+	return false
+}
+
+// gitCommand is `git <args...>` in the inherited environment, so a fixture's
+// Git works on the repository its arguments name.
+func gitCommand(args ...string) *exec.Cmd {
+	cmd := exec.Command("git", args...)
+	cmd.Env = inheritedEnv()
+	return cmd
 }
 
 // LockEnabled is what a lock scenario appends to bring the release lock back
