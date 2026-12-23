@@ -231,8 +231,8 @@ the atomic batches and the outcomes are the ones a push reports.
   the empty file a power loss can leave, and an object held only in a pack send the write to `git push`. A ref value
   counts as a reason to leave objects out only when the repository holds that commit and can read it. The transaction
   also verifies every other ref the copy stopped at; when one of them moved, nothing moves and the write goes to
-  `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held, as git
-  prunes no unreferenced object younger than `gc.pruneExpire`. When the repository states `gc.pruneExpire`, only
+  `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held while both
+  sides still hold it, as git prunes no unreferenced object younger than `gc.pruneExpire`. When the repository states `gc.pruneExpire`, only
   the refs count.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction that
   states the value each was read at and verifies every other ref the copy stopped at. When one of them moved, the

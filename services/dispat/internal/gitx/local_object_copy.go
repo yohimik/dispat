@@ -267,9 +267,6 @@ func (c localObjectCopy) declineCeiling() error {
 // destination holds that commit. The boundary is widened once, when allowed,
 // the first time a commit is not in it.
 func (c *localObjectCopy) isBoundary(oid string, isWideningAllowed bool) bool {
-	if c.closures.isWhole(oid) && c.isHeldCommit(oid) {
-		return true
-	}
 	if _, isTip := c.boundary[oid]; !isTip && isWideningAllowed && c.widenBoundary != nil {
 		c.widen()
 	}
@@ -340,7 +337,7 @@ func (w *closureWalk) run(tips []string) error {
 	for _, tip := range tips {
 		// A tip is never asked to widen the boundary: every new tip would
 		// pay the listing.
-		if !queued[tip] && !w.copy.isBoundary(tip, false) {
+		if !queued[tip] && !w.isRemembered(tip) && !w.copy.isBoundary(tip, false) {
 			queued[tip] = true
 			queue = append(queue, tip)
 		}
@@ -354,7 +351,7 @@ func (w *closureWalk) run(tips []string) error {
 		}
 		var bases []string
 		for _, parent := range commit.parents {
-			if !queued[parent] && !w.copy.isBoundary(parent, true) {
+			if !queued[parent] && !w.isRemembered(parent) && !w.copy.isBoundary(parent, true) {
 				queued[parent] = true
 				queue = append(queue, parent)
 			}
@@ -371,6 +368,18 @@ func (w *closureWalk) run(tips []string) error {
 		}
 	}
 	return nil
+}
+
+// isRemembered reports whether the walk stops at a commit this process
+// copied whole a short while ago. The destination must still hold it, and
+// the source too: git push reads every commit no ref of the destination
+// reaches, so a source that lost one makes the push fail, and so the copy.
+func (w *closureWalk) isRemembered(oid string) bool {
+	if !w.copy.closures.isWhole(oid) || !w.copy.isHeldCommit(oid) {
+		return false
+	}
+	_, isRead, err := w.readForComparison(oid, transportCommitObjectTypeName)
+	return err == nil && isRead
 }
 
 // collectTree adds a tree and the parts of it that differ from bases, the

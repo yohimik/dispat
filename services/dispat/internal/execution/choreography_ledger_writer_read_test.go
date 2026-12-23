@@ -44,6 +44,9 @@ func TestChoreographyLedgerWriterAnswersFeedReadsFromItsReadBackEvents(t *testin
 	require.NoError(t, err)
 	_, err = broker.StartExecution(t.Context())
 	require.NoError(t, err)
+	// A path remote is listed from its ref files, without a process; with
+	// the protocol policy git decides, so a listing is a git process again.
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 
 	for _, reads := range []int{4, 32} {
 		require.Zero(t, countFeedReadGitInvocations(t, writer, reads), "%d reads by the writer", reads)

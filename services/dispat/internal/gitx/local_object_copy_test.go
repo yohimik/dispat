@@ -401,6 +401,27 @@ func TestLocalRemoteWriteStopsAtAClosureItCopiedBefore(t *testing.T) {
 	}
 }
 
+// TestLocalRemoteWriteOfARememberedClosureTheSourceLostFails: a remembered
+// commit is no reason to leave objects out when this side no longer holds
+// it, since git push would read it here and fail, and so does the write.
+func TestLocalRemoteWriteOfARememberedClosureTheSourceLostFails(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/base": f.third})
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "lost.txt"), []byte("lost\n"), 0o644))
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-q", "-m", "lost")
+	lost := revParse(t, f.root, "HEAD")
+	git, _ := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	require.NoError(t, git.PushCreate(t.Context(), f.bare, lost, "dispat-a"))
+	runGit(t, f.bare, "update-ref", "-d", "refs/heads/dispat-a")
+	runGit(t, f.root, "reset", "-q", "--hard", f.third)
+	require.NoError(t, os.Remove(filepath.Join(f.root, ".git", "objects", lost[:2], lost[2:])))
+
+	require.Error(t, git.PushCreate(t.Context(), f.bare, lost, "dispat-b"))
+	assert.NotContains(t, runGit(t, f.bare, "for-each-ref"), "dispat-b")
+}
+
 // commitTree writes a commit over a tree given as mktree lines, on parent.
 func commitTree(t *testing.T, root, parent string, lines ...string) string {
 	t.Helper()
