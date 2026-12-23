@@ -51,11 +51,12 @@ sends outputs back. That setup can take longer than the build itself.
 | Extra failure to read                    | none                                            | a claim, return-channel or Git coordination failure        |
 
 Measure your own graph, machines and transfer time before assuming that a larger pool will shorten the release. On
-tasks of a few hundred milliseconds, the [mode cells](./internals/experiments.mdx#distribution-modes) show a
-distributed dispat run about a second slower than a fixed hand-made split of the same tasks over the same two
-executors, and the split has no scheduling, transport or verification. How much depends on the machines and the dispat
-version, so read the figures the cells record for the revision you run. A pool can pay off only where the builds are
-long enough to outweigh that coordination.
+tasks of a few hundred milliseconds, the [mode cells](./internals/experiments.mdx#distribution-modes) at commit
+084e7d5f show a distributed dispat run about 0.4 to 0.9 seconds ahead of Nx's and Lerna's runs of a fixed hand-made
+split of the same tasks over the same two executors, and 0.02 to 0.35 seconds behind Turborepo's run of that split. The
+split has no scheduling, transport or verification. How much depends on the machines and the dispat version, so read
+the figures the cells record for the revision you run. A pool can pay off only where the builds are long enough to
+outweigh that coordination.
 
 ### Choosing a mode
 
@@ -109,9 +110,9 @@ slower than compilation in every cell, by 0.09 s in `chains` to 0.33 s in `relea
 hand-off in `chain` took 0.059 s against 0.052 s. In compilation the first build started 0.17 to 0.24 seconds after the
 run began, and 0.34 seconds in `release`; in interpretation 0.19 to 0.27 seconds, and 0.40 seconds in `release`.
 
-All three modes finished before Nx's and Lerna's best run in every cell, whether that run was a split or on one
-machine. Turborepo's best run was still ahead in every cell: by 0.02 s in `chain` to 0.38 s in `chains` for
-compilation, and 0.32 s there for hybrid, and by 0.12 s to 0.46 s for interpretation. The splits are the harness's own
+All three modes finished before Nx's and Lerna's best run in every cell they ran, whether that run was a split or on
+one machine. Turborepo's best run was still ahead in every cell it ran: by 0.02 s in `chain` to 0.37 s in `chains` for
+compilation, and 0.31 s there for hybrid, and by 0.12 s to 0.46 s for interpretation. The splits are the harness's own
 fixed assignment, as the [experiments page](./internals/experiments.mdx#distribution-modes) describes: they do no
 scheduling, transport or verification. The harness orders dependent levels across executors for them, nothing moves
 a task off an executor that is held up, and the best splits need every task's duration in advance.
@@ -142,9 +143,10 @@ first node admits each result and each claim one at a time, so when several exec
 the others' admissions. A static split by Nx, Lerna or Turborepo pays its tool's start and a smaller cost per task,
 and nothing else. These consequences follow, and the mode cells measure each:
 
-- **Even durations, independent tasks.** Split evenly by hand, the static split finishes first. dispat's extra cost
-  is a fixed amount per task on each executor, whatever the task's duration, so it never catches up in seconds; it
-  only becomes a smaller share of a longer run. The `long` cell (8 builds of 2 seconds) shows how small.
+- **Even durations, independent tasks.** A split written evenly by hand pays nothing per task. dispat's extra cost
+  is a fixed amount per task on each executor, whatever the task's duration, so it does not catch up with a tool that
+  starts as quickly; it only becomes a smaller share of a longer run. In `wide` and `long` (8 builds of 2 seconds),
+  Turborepo's split finished 0.16 s and 0.17 s before compilation, and Nx's and Lerna's splits after it.
 - **Uneven durations.** A split by package order can put the long tasks on one executor while the other idles.
   dispat's executors claim tasks as they free up, so the long tasks spread out, but dispat does not know task
   durations: where the long tasks fall in its claim order decides how evenly they spread. The `skew` cell (2 builds of
@@ -160,7 +162,7 @@ and nothing else. These consequences follow, and the mode cells measure each:
   builds of 250 ms) sets dispat beside the splits by package order, by turns and by known durations.
 
 In the run [above](#which-mode-for-which-workload), dispat's distributed run finished before every run of Nx and Lerna,
-and after Turborepo's fastest run in every cell:
+and after Turborepo's fastest run in every cell Turborepo ran:
 
 - **Against Nx and Lerna.** `wide`: 2.87 s in compilation against 3.42 s and 3.54 s for their splits, and 3.36 s and
   3.50 s on one machine. `ladder`: 5.62 s against 6.73 s and 7.37 s level by level, and 5.93 s and 6.14 s on one
