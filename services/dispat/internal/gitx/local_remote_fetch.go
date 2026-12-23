@@ -7,7 +7,8 @@ package gitx
 // the exact listing (local_remote.go), the objects they need beyond this
 // checkout's transport refs are copied into its store by the same verifying
 // copier a write uses (local_object_copy.go), and the transport refs are set
-// in one `git update-ref --stdin`. What is left behind is what `git fetch`
+// in one `git update-ref --stdin`, which states the value each was read at and
+// every other ref the copy stopped at. What is left behind is what `git fetch`
 // leaves: the refs at the remote's objects with every object they reach, and
 // no FETCH_HEAD, no tag, no alternate and no shared object folder.
 //
@@ -30,16 +31,17 @@ import (
 )
 
 const (
-	localRemoteFetchOperationName = "fetch"
-	localRemotePathFormatFlag     = "--path-format=absolute"
-	localRemoteGitPathFlag        = "--git-path"
-	localRemoteCommonDirFlag      = "--git-common-dir"
-	localRemoteSetCommandFormat   = "update %s %s\n"
-	localRemoteCheckoutPathsCount = 4
-	localRemoteConfigPathIndex    = 0
-	localRemoteShallowPathIndex   = 1
-	localRemotePrePushPathIndex   = 2
-	localRemoteCommonDirIndex     = 3
+	localRemoteFetchOperationName       = "fetch"
+	localRemotePathFormatFlag           = "--path-format=absolute"
+	localRemoteGitPathFlag              = "--git-path"
+	localRemoteCommonDirFlag            = "--git-common-dir"
+	localRemoteSetCommandFormat         = "update %s %s %s\n"
+	localRemoteFetchVerifyCommandFormat = "verify %s %s\n"
+	localRemoteCheckoutPathsCount       = 4
+	localRemoteConfigPathIndex          = 0
+	localRemoteShallowPathIndex         = 1
+	localRemotePrePushPathIndex         = 2
+	localRemoteCommonDirIndex           = 3
 	// localRemotePrePushHookPath is the hook `git push` runs in the pushing
 	// checkout; git's --git-path follows core.hooksPath for it.
 	localRemotePrePushHookPath = "hooks/pre-push"
@@ -54,6 +56,7 @@ const (
 	localRemoteCheckoutPathsErrorFormat    = "gitx: describing the checkout %s: %w"
 	localRemoteCheckoutPathsMalformedText  = "git described the checkout as %q"
 	localRemoteFetchErrorFormat            = "fetching %d refs"
+	localRemoteFetchMovedReasonFormat      = "setting the transport refs failed: %v"
 )
 
 // localRemoteFetchSettings are the settings with which `git fetch` checks the
@@ -106,7 +109,8 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 		}
 		targets[TransportRefPrefix+branches[i]] = oid
 	}
-	if err := r.copyFetched(ctx, targets); err != nil {
+	expected, err := r.copyFetched(ctx, targets)
+	if err != nil {
 		if errors.Is(err, errLocalCopyCorrupt) || ctx.Err() != nil {
 			return transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches))
 		}
@@ -114,11 +118,21 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 		return r.transport.fetchRefs(ctx, branches, refs)
 	}
 	var commands bytes.Buffer
-	for _, target := range slices.Sorted(maps.Keys(targets)) {
-		fmt.Fprintf(&commands, localRemoteSetCommandFormat, target, targets[target])
+	for _, ref := range slices.Sorted(maps.Keys(expected)) {
+		if oid, isTarget := targets[ref]; isTarget {
+			fmt.Fprintf(&commands, localRemoteSetCommandFormat, ref, oid, formatExpectedOld(expected[ref], oid))
+			continue
+		}
+		fmt.Fprintf(&commands, localRemoteFetchVerifyCommandFormat, ref, expected[ref])
 	}
 	if _, err := checkoutGit.runStream(ctx, gitStream{stdin: &commands}, refTransactionCommandName, refTransactionStdinFlag); err != nil {
-		return transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches))
+		if ctx.Err() != nil {
+			return transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches))
+		}
+		// A ref the copy relied on moved, or another fetch set a transport
+		// ref first: git fetches against the refs as they are now.
+		r.handOver(localRemoteFetchOperationName, fmt.Sprintf(localRemoteFetchMovedReasonFormat, err), false)
+		return r.transport.fetchRefs(ctx, branches, refs)
 	}
 	r.traceOperation(started, append([]string{localRemoteFetchOperationName}, refs...)...)
 	r.runFetchMaintenance(ctx)
@@ -128,34 +142,40 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 // copyFetched copies what the fetched objects need into this checkout. The
 // boundary is the transport refs this fetch sets, as they are now, widened to
 // every ref of the checkout when a fetched commit names a parent outside
-// them.
-func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[string]string) error {
+// them. It answers the value each target was read at, absent for none, and
+// each other ref the copy stopped at: the transaction that sets the targets
+// states them all.
+func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[string]string) (map[string]string, error) {
 	checkout, err := r.resolveCheckout(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	values, err := checkout.settings.resolve(ctx, r.transport.git)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	names := slices.Sorted(maps.Keys(targets))
 	current, err := checkout.refFiles.readRefs(names, values.isTrue(localRemoteIgnoreCaseSetting))
 	if err != nil {
 		if current, err = readExactRefsWithGit(ctx, r.transport.git, names); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	boundary := make(map[string]bool, len(current))
-	for _, oid := range current {
-		boundary[oid] = true
-	}
+	stops := make(map[string]string)
 	objects := slices.Compact(slices.Sorted(maps.Values(targets)))
-	copier := localObjectCopy{source: r.repository, destination: r.transport.git, boundary: boundary,
-		widenBoundary: func() []string {
+	copier := localObjectCopy{source: r.repository, destination: r.transport.git, boundary: invertRefs(current),
+		widenBoundary: func() map[string]string {
 			return listRefTips(ctx, refTipsListing{git: r.transport.git, files: checkout.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
 		},
-		maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteFetchUnpackLimit))}
-	return r.ceilings.copyWithMemo(ctx, copier, objects)
+		maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteFetchUnpackLimit)), stops: stops}
+	if err := r.ceilings.copyWithMemo(ctx, copier, objects); err != nil {
+		return nil, err
+	}
+	expected := maps.Clone(stops)
+	for _, name := range names {
+		expected[name] = current[name]
+	}
+	return expected, nil
 }
 
 // findFetchRefusal names what makes git's fetch differ from this file's:

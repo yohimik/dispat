@@ -8,15 +8,24 @@ package gitx
 // index-pack.
 //
 // The copy leaves an object out only because it is reachable from a commit
-// that a ref of the destination points at, as the operation read that ref:
-// the trust git's own connectivity check places in `--not --all`. It never
-// leaves one out because the destination holds it, because a store can hold an
-// object without what that object names (an interrupted transfer, a killed
-// collection, a concurrent prune). So the objects to write are found in the
-// source alone: a walk from each new commit back to the destination's ref
-// tips, taking of each new commit the parts of its tree that differ from its
-// parents' trees. An entry the same as a parent's entry at the same path is
-// reachable from that parent, which is a ref tip or itself written.
+// that a ref of the destination points at, as the operation read that ref,
+// and that the destination holds and can read: the trust git's own
+// connectivity check places in `--not --all`. It never leaves one out because
+// the destination holds it, because a store can hold an object without what
+// that object names (an interrupted transfer, a killed collection, a
+// concurrent prune). So the objects to write are found in the source alone: a
+// walk from each new commit back to the destination's ref tips, taking of
+// each new commit the parts of its tree that differ from its parents' trees.
+// An entry the same as a parent's entry at the same path is reachable from
+// that parent, which is a ref tip or itself written.
+//
+// The walk records each ref it stopped at, with the value it read. The
+// caller states every one of them in the transaction that moves the refs:
+// the leased refs by their old values, the others by a `verify` line. So a
+// ref the walk relied on that moved before the commit fails the transaction,
+// and nothing moves. A concurrent `git gc --prune=now` that removes objects
+// still reachable from a ref is outside this, as it is outside `git push`,
+// whose connectivity check and ref update are not atomic either.
 //
 // Every object read is hashed and refused unless it hashes to its own name,
 // because the receiving side of a push or a fetch recomputes every hash and a
@@ -105,14 +114,18 @@ var errLocalCopyOverCeiling = errors.New("gitx: the objects exceed the copy's ce
 type localObjectCopy struct {
 	source      *LocalGitx
 	destination *LocalGitx
-	// boundary is the commits a ref of the destination points at, as this
-	// operation read them: the only reason an object is left out.
-	boundary map[string]bool
-	// widenBoundary, when set, answers every commit a ref of the destination
-	// points at. It is asked at most once, the first time the walk meets a
+	// boundary is the commits refs of the destination point at, as this
+	// operation read them, each with one ref that points at it: the only
+	// reason an object is left out.
+	boundary map[string]string
+	// widenBoundary, when set, answers every ref of the destination with its
+	// commit. It is asked at most once, the first time the walk meets a
 	// parent outside boundary, so a chain that extends a leased tip costs no
 	// listing.
-	widenBoundary func() []string
+	widenBoundary func() map[string]string
+	// stops, when set, receives each ref the walk stopped at with the value
+	// it was read at; the caller verifies them where it moves the refs.
+	stops map[string]string
 	// maxCount is the most objects the copy writes: its own ceiling, below
 	// the destination's unpack limit.
 	maxCount int
@@ -237,23 +250,34 @@ func (c localObjectCopy) declineCeiling() error {
 // destination holds that commit. The boundary is widened once, when allowed,
 // the first time a commit is not in it.
 func (c *localObjectCopy) isBoundary(oid string, isWideningAllowed bool) bool {
-	if c.boundary[oid] {
-		return c.isHeldCommit(oid)
+	if _, isTip := c.boundary[oid]; !isTip && isWideningAllowed && c.widenBoundary != nil {
+		c.widen()
 	}
-	if !isWideningAllowed || c.widenBoundary == nil {
+	ref, isTip := c.boundary[oid]
+	if !isTip || !c.isHeldCommit(oid) {
 		return false
 	}
-	widen := c.widenBoundary
-	c.widenBoundary = nil
-	widened := make(map[string]bool, len(c.boundary))
-	for tip := range c.boundary {
-		widened[tip] = true
+	if c.stops != nil {
+		c.stops[ref] = oid
 	}
-	for _, tip := range widen() {
-		widened[tip] = true
+	return true
+}
+
+// widen adds every ref of the destination to the boundary, once. A value the
+// operation read already keeps the ref it was read from.
+func (c *localObjectCopy) widen() {
+	listed := c.widenBoundary()
+	c.widenBoundary = nil
+	widened := maps.Clone(c.boundary)
+	if widened == nil {
+		widened = make(map[string]string, len(listed))
+	}
+	for _, ref := range slices.Sorted(maps.Keys(listed)) {
+		if _, isKnown := widened[listed[ref]]; !isKnown {
+			widened[listed[ref]] = ref
+		}
 	}
 	c.boundary = widened
-	return c.boundary[oid] && c.isHeldCommit(oid)
 }
 
 // isHeldCommit asks the destination once per boundary value the walk meets.
@@ -613,7 +637,7 @@ type localCopyCeilingMemo struct {
 	keys map[string]bool
 }
 
-func formatCopyMemoKey(tips []string, boundary map[string]bool, maxCount int) string {
+func formatCopyMemoKey(tips []string, boundary map[string]string, maxCount int) string {
 	return strings.Join(slices.Sorted(slices.Values(tips)), localObjectCopyMemoSeparator) +
 		localObjectCopyMemoSeparator + strconv.Itoa(maxCount) + localObjectCopyMemoSeparator +
 		strings.Join(slices.Sorted(maps.Keys(boundary)), localObjectCopyMemoSeparator)

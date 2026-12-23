@@ -227,8 +227,12 @@ the atomic batches and the outcomes are the ones a push reports.
   repository already holds loose is read back whole and has its time renewed, as git renews an object it is asked to
   write again, so a pruning that expires objects by age keeps it. A loose file that does not hold its object, such as
   the empty file a power loss can leave, and an object held only in a pack send the write to `git push`. A ref value
-  counts as a reason to leave objects out only when the repository holds that commit and can read it.
-- **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction.
+  counts as a reason to leave objects out only when the repository holds that commit and can read it. The transaction
+  also verifies every other ref the copy stopped at; when one of them moved, nothing moves and the write goes to
+  `git push`.
+- **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction that
+  states the value each was read at and verifies every other ref the copy stopped at. When one of them moved, the
+  fetch goes to `git fetch`.
 
 An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases. A debug line says why.
 A warning says it once per reason when an operator set the reason up: a hook, a setting, linked worktrees or a

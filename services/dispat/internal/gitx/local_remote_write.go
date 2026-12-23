@@ -58,7 +58,9 @@ const (
 	localRemoteVerifyCommandFormat = "verify %s %s"
 	localRemoteDeleteCommandFormat = "delete %s %s"
 	localRemoteRefReadFormat       = "--format=%(objectname) %(refname)"
-	localRemoteTipFormat           = "--format=%(objectname)"
+	// localRemoteStopMovedReasonFormat is a write whose copy relied on a ref
+	// that moved before the transaction.
+	localRemoteStopMovedReasonFormat = "the ref %s the copy stopped at moved during the write"
 	// localRemoteRefsPrefix is every ref a copy's boundary widens to, as
 	// git's own negotiation counts every ref of the receiving side.
 	localRemoteRefsPrefix        = "refs/"
@@ -273,8 +275,15 @@ func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []lea
 		}
 	}
 	if len(tips) > 0 {
-		if result, isDecided := r.copyTips(ctx, tips, current); isDecided {
+		stops, result, isDecided := r.copyTips(ctx, tips, current)
+		if isDecided {
 			return result
+		}
+		for _, ref := range slices.Sorted(maps.Keys(stops)) {
+			if _, isLeased := expected[ref]; !isLeased {
+				commands = append(commands, fmt.Sprintf(localRemoteVerifyCommandFormat, ref, stops[ref]))
+				expected[ref] = stops[ref]
+			}
 		}
 	}
 	result := r.session.apply(ctx, commands)
@@ -284,7 +293,7 @@ func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []lea
 	case refTransactionUnknown:
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: result.reason}
 	}
-	return r.settleUnprepared(ctx, expected, result.reason)
+	return r.settleUnprepared(ctx, settledRefs{expected: expected, leased: refs}, result.reason)
 }
 
 // isLeaseLost is a ref neither at its lease nor already at its new object.
@@ -301,30 +310,41 @@ func (r *localRepositoryRemote) rereadExactRefs(ctx context.Context, refs []stri
 }
 
 // copyTips copies what the tips need into the repository, the refs the write
-// read being the boundary, and answers a verdict when the write ends here.
-// Nothing was sent to any ref yet, so a copy that failed for anything but a
-// corrupt object or a cancelled caller is the transport's to make.
-func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, current map[string]string) (localRemotePushResult, bool) {
+// read being the boundary, and answers the refs the copy stopped at, or a
+// verdict when the write ends here. Nothing was sent to any ref yet, so a
+// copy that failed for anything but a corrupt object or a cancelled caller is
+// the transport's to make.
+func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, current map[string]string) (map[string]string,
+	localRemotePushResult, bool) {
 	values, err := r.settings.resolve(ctx, r.repository)
 	if err != nil {
-		return r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteGateErrorReasonFormat, err), err), true
+		return nil, r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteGateErrorReasonFormat, err), err), true
 	}
-	boundary := make(map[string]bool, len(current))
-	for _, oid := range current {
-		boundary[oid] = true
-	}
-	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: boundary,
-		widenBoundary: func() []string {
+	stops := make(map[string]string)
+	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: invertRefs(current),
+		widenBoundary: func() map[string]string {
 			return listRefTips(ctx, refTipsListing{git: r.repository, files: r.refFiles, prefix: localRemoteRefsPrefix, log: r.log})
-		}, maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))}
+		}, maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit)), stops: stops}
 	err = r.ceilings.copyWithMemo(ctx, copier, tips)
 	switch {
 	case err == nil:
-		return localRemotePushResult{}, false
+		return stops, localRemotePushResult{}, false
 	case errors.Is(err, errLocalCopyCorrupt):
-		return localRemotePushResult{verdict: localRemotePushRefused, reason: err}, true
+		return nil, localRemotePushResult{verdict: localRemotePushRefused, reason: err}, true
 	}
-	return r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteCopyReasonFormat, err), err), true
+	return nil, r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteCopyReasonFormat, err), err), true
+}
+
+// invertRefs answers each object of refs with one ref that points at it, the
+// first by name.
+func invertRefs(refs map[string]string) map[string]string {
+	inverted := make(map[string]string, len(refs))
+	for _, ref := range slices.Sorted(maps.Keys(refs)) {
+		if _, isKnown := inverted[refs[ref]]; !isKnown {
+			inverted[refs[ref]] = ref
+		}
+	}
+	return inverted
 }
 
 // handOverOrUnknown hands an operation nothing was sent for to the transport,
@@ -347,39 +367,63 @@ type refTipsListing struct {
 	log    zerolog.Logger
 }
 
-// listRefTips answers the object of every ref below a prefix: the boundary a
-// copy widens to when a new commit names a parent outside the refs the
+// listRefTips answers every ref below a prefix with its object: the boundary
+// a copy widens to when a new commit names a parent outside the refs the
 // operation read. It reads the ref files, or runs one for-each-ref when they
 // cannot answer; a listing that fails widens nothing.
-func listRefTips(ctx context.Context, listing refTipsListing) []string {
-	found, err := listing.files.listRefs(listing.prefix, func(string) bool { return true })
+func listRefTips(ctx context.Context, listing refTipsListing) map[string]string {
+	found, err := listing.files.listRefs(listing.prefix, isEveryRefWanted)
 	if err == nil {
-		return slices.Collect(maps.Values(found))
+		return found
 	}
 	listing.log.Trace().Err(err).Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteFilesLeftMessage)
-	out, err := listing.git.run(ctx, localRemoteListingCommandName, localRemoteTipFormat, listing.prefix)
+	out, err := listing.git.run(ctx, localRemoteListingCommandName, localRemoteRefReadFormat, listing.prefix)
 	if err != nil {
 		listing.log.Debug().Err(err).Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteTipsFailedText)
 		return nil
 	}
-	return strings.Fields(out)
+	found = make(map[string]string)
+	for line := range strings.Lines(out) {
+		oid, ref, isLine := strings.Cut(strings.TrimSuffix(line, transportObjectLineSeparatorText), localRemoteListingFieldSeparator)
+		if !isLine || !transportOID(oid) {
+			listing.log.Debug().Str(refTransactionDirField, listing.git.Dir).Msg(localRemoteTipsFailedText)
+			return nil
+		}
+		found[ref] = oid
+	}
+	return found
+}
+
+// settledRefs is what a transaction that moved nothing stated: every ref
+// with the value it expected, and which of them it leased; the others are the
+// refs a copy stopped at.
+type settledRefs struct {
+	expected map[string]string
+	leased   []string
 }
 
 // settleUnprepared tells a lost lease from a refusal once a transaction moved
-// nothing, by one exact read: a ref no longer where the transaction expected
-// it lost its lease.
-func (r *localRepositoryRemote) settleUnprepared(ctx context.Context, expected map[string]string, reason error) localRemotePushResult {
+// nothing, by one exact read: a leased ref no longer where the transaction
+// expected it lost its lease. A ref the copy stopped at that moved leaves the
+// write to the transport, which copies against the refs as they are now.
+func (r *localRepositoryRemote) settleUnprepared(ctx context.Context, settled settledRefs, reason error) localRemotePushResult {
 	if ctx.Err() != nil {
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: reason}
 	}
-	refs := slices.Sorted(maps.Keys(expected))
+	refs := slices.Sorted(maps.Keys(settled.expected))
 	current, err := r.rereadExactRefs(ctx, refs)
 	if err != nil {
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: errors.Join(reason, err)}
 	}
-	for ref, at := range expected {
-		if current[ref] != at {
+	for _, ref := range settled.leased {
+		if current[ref] != settled.expected[ref] {
 			return localRemotePushResult{verdict: localRemotePushStale}
+		}
+	}
+	for _, ref := range refs {
+		if current[ref] != settled.expected[ref] {
+			r.handOver(localRemotePushOperationName, fmt.Sprintf(localRemoteStopMovedReasonFormat, ref), false)
+			return localRemotePushResult{verdict: localRemotePushHandedOver}
 		}
 	}
 	return localRemotePushResult{verdict: localRemotePushRefused, reason: reason}
@@ -509,7 +553,8 @@ func (r *localRepositoryRemote) deleteAlone(ctx context.Context, leases []Branch
 		results[i] = BranchUnknown
 		return
 	}
-	settled := r.settleUnprepared(ctx, map[string]string{refs[i]: leases[i].ExpectedOld}, result.reason)
+	settled := r.settleUnprepared(ctx, settledRefs{expected: map[string]string{refs[i]: leases[i].ExpectedOld},
+		leased: []string{refs[i]}}, result.reason)
 	switch settled.verdict {
 	case localRemotePushStale:
 		results[i] = BranchStale

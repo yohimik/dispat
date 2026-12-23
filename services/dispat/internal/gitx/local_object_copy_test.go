@@ -283,6 +283,62 @@ func TestLocalRemoteFetchWidensItsBoundaryToEveryRef(t *testing.T) {
 	runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
 }
 
+// TestLocalRemoteWriteVerifiesTheRefsItsCopyStoppedAt: a branch outside the
+// write's leases that the copy stopped at, moved before the transaction, fails
+// the transaction through its verify line; nothing moves, and the write is
+// left to git push, which copies against the refs as they are then.
+func TestLocalRemoteWriteVerifiesTheRefsItsCopyStoppedAt(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-other": f.third})
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "added.txt"), []byte("added\n"), 0o644))
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-q", "-m", "fourth")
+	tip := revParse(t, f.root, "HEAD")
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+	local := localRemoteOf(t, git, f.bare)
+	isMoved := false
+	local.session.onStep = func(step string, _ *os.Process) {
+		if step == refTransactionPrepareStep && !isMoved {
+			isMoved = true
+			runGit(t, f.bare, "update-ref", "refs/heads/dispat-other", f.second)
+		}
+	}
+
+	require.NoError(t, git.PushCreate(t.Context(), f.bare, tip, "dispat-a"))
+	assert.Equal(t, 1, log.countVerb("push"), "the write was left to git push:\n%s", log.String())
+	assert.Equal(t, map[string]string{"refs/heads/dispat-a": tip, "refs/heads/dispat-other": f.second}, f.refs(t))
+	runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+}
+
+// TestLocalRemoteFetchVerifiesTheRefsItsCopyStoppedAt: a fetch states the
+// value each transport ref was read at and every other ref its copy stopped
+// at. A checkout branch read at a value it no longer has, here through a
+// parse of packed-refs made to hold the old value, fails the transaction, and
+// git fetch fetches against the refs as they are.
+func TestLocalRemoteFetchVerifiesTheRefsItsCopyStoppedAt(t *testing.T) {
+	f := newFetchFixture(t)
+	runGit(t, f.checkout, "fetch", "-q", f.bare, "refs/heads/dispat-b:refs/heads/main")
+	runGit(t, f.checkout, "update-ref", "refs/heads/main", f.first)
+	runGit(t, f.checkout, "pack-refs", "--all", "--prune")
+	git, log := newFetchingGitx(f.checkout)
+	defer git.CloseObjectReader()
+	defer git.CloseLocalRemotes()
+	checkout, err := localRemoteOf(t, git, f.bare).resolveCheckout(t.Context())
+	require.NoError(t, err)
+	_, err = checkout.refFiles.readPackedRefs()
+	require.NoError(t, err)
+	checkout.refFiles.mu.Lock()
+	checkout.refFiles.packed.refs["refs/heads/main"] = f.second
+	checkout.refFiles.packed.parsedAt = time.Now().Add(time.Hour)
+	checkout.refFiles.mu.Unlock()
+
+	require.NoError(t, git.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+	assert.Equal(t, 1, log.countVerb("fetch"), "the fetch was left to git fetch:\n%s", log.String())
+	assert.Equal(t, f.third, readRefMap(t, f.checkout, TransportRefPrefix)[TransportRefPrefix+"dispat-a"])
+	runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
+}
+
 // commitTree writes a commit over a tree given as mktree lines, on parent.
 func commitTree(t *testing.T, root, parent string, lines ...string) string {
 	t.Helper()
