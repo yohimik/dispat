@@ -10,6 +10,7 @@ import (
 	"io"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
@@ -34,6 +35,10 @@ const (
 	continuationReasonShare   = "this node's share of the ready tasks"
 
 	continuationAttachedMessage   = "continuation attached to the result"
+	continuationJoinedMessage     = "result joined its continuation request"
+	continuationUnsentMessage     = "result was not sent; its reserved continuation is released"
+	continuationReserveLogField   = "reserve"
+	continuationWaitedLogField    = "waited"
 	continuationNotAttachedReason = "continuation not attached"
 	continuationAnsweredMessage   = "continuation answered"
 	continuationUnsettledMessage  = "continuation outcome unknown; resubmitting the same result and continuation"
@@ -46,6 +51,7 @@ const (
 	continuationGrantedOutcome    = "granted"
 	continuationRefusedOutcome    = "refused"
 	continuationNotDecidedOutcome = "not decided"
+	continuationNotSentOutcome    = "not sent"
 
 	continuationClaimWaitErrorFormat = "execution: continuation claim of task %s is not in the signed feed at its receipt's position"
 )
@@ -78,6 +84,11 @@ type workerContinuationOutcome struct {
 	// continuation may still have been admitted, so only its receipt
 	// settles it.
 	isUnknown bool
+	// isUnsent marks a continuation whose proposal was never handed to the
+	// return client: its Result was not sent, so nothing was admitted and it
+	// is released at once. evidenceOID is then the signed ledger head the
+	// proposal was built against, which the slot journal records.
+	isUnsent bool
 	// evidenceOID is the signed object that shows the continuation was not
 	// admitted when the first node did not decide it: the Result receipt,
 	// or the Cancel that withdrew the Result.
@@ -90,7 +101,8 @@ type workerContinuationState struct {
 	answered *workerContinuationOutcome
 	// isAnswerLogged says the answer was logged. An answer is settled again
 	// at each poll until it is settled, as a grant whose claim the feed has
-	// not applied yet is, and is logged at the first.
+	// not applied yet is, or a continuation not sent whose release failed,
+	// and is logged at the first.
 	isAnswerLogged bool
 	// finished is the task whose Result the continuation accompanies.
 	finished string
@@ -118,6 +130,68 @@ func (w *Worker) requestContinuation(ctx context.Context, task *claimedTask, sta
 		return nil
 	}
 	return <-request.reply
+}
+
+// workerContinuationAhead is a continuation request made while the Result's
+// pack is still being written and published.
+type workerContinuationAhead struct {
+	reply   chan *workerContinuationOffer
+	offer   *workerContinuationOffer
+	isTaken bool
+}
+
+// requestContinuationAhead asks for the continuation of a task whose Result
+// commit is signed, on its own goroutine, so the lease intent is reserved
+// while the Result's pack is written and published. Its Result is prepared
+// at that point (SPEC §28.3: a hand-over needs only that the command has
+// ended and "its Result is prepared"), and the proposal is sent only with
+// the Result, after the reservation is durable.
+func (w *Worker) requestContinuationAhead(ctx context.Context, task *claimedTask, status string,
+	channel *workerReturnChannel) *workerContinuationAhead {
+	task.markResultPrepared()
+	ahead := &workerContinuationAhead{reply: make(chan *workerContinuationOffer, 1)}
+	go func() { ahead.reply <- w.requestContinuation(ctx, task, status, channel) }()
+	return ahead
+}
+
+// take waits for the continuation request; the offer it answers must be
+// handed to the return client (handOver) or settled by abandon.
+func (a *workerContinuationAhead) take(w *Worker, task *claimedTask) *workerContinuationOffer {
+	if !a.isTaken {
+		started := time.Now()
+		a.offer, a.isTaken = <-a.reply, true
+		if a.offer != nil {
+			w.Log.Debug().Str(ChoreographyRunLogField, task.assignment.Run).
+				Str(ChoreographyTaskLogField, task.assignment.Task).Str(continuationTargetLogField, a.offer.proposal.Task).
+				Dur(continuationWaitedLogField, time.Since(started)).Msg(continuationJoinedMessage)
+		}
+	}
+	return a.offer
+}
+
+// handOver answers the offer to send with the Result, or nil, and leaves
+// nothing for abandon to settle: from here the submission settles it.
+func (a *workerContinuationAhead) handOver(w *Worker, task *claimedTask) *workerContinuationOffer {
+	offer := a.take(w, task)
+	a.offer = nil
+	return offer
+}
+
+// abandon settles a reserved continuation whose Result was never sent, and
+// so whose proposal never left this node, as not sent: the poll goroutine
+// releases its lease intent, its in-process slot and its pending entry at
+// once. A continuation handed to the return client is settled by its
+// submission instead.
+func (a *workerContinuationAhead) abandon(w *Worker, task *claimedTask) {
+	offer := a.take(w, task)
+	if offer == nil {
+		return
+	}
+	a.offer = nil
+	w.Log.Debug().Str(ChoreographyRunLogField, task.assignment.Run).Str(ChoreographyTaskLogField, task.assignment.Task).
+		Str(continuationTargetLogField, offer.proposal.Task).Msg(continuationUnsentMessage)
+	offer.outcome <- workerContinuationOutcome{isUnsent: true, evidenceOID: offer.proposal.ExpectedLedgerOID}
+	w.notifyFeed()
 }
 
 // serveContinuationRequest runs on the poll goroutine.
@@ -162,6 +236,7 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 		run.frontier.ReturnContinuation(target)
 		return nil, err
 	}
+	reserveStarted := time.Now()
 	reservation, err := w.reserveContinuationLease(ctx, run, selected, claim, finished)
 	if err != nil || reservation != compiledReservationHeld {
 		run.frontier.ReturnContinuation(target)
@@ -172,7 +247,8 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 	run.pending[target] = claim
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, finished.assignment.Task).
 		Str(continuationTargetLogField, target).Str(ChoreographyReasonLogField, why).
-		Str(ChoreographyPickupLogField, claim.proposal.PickupID).Msg(continuationAttachedMessage)
+		Str(ChoreographyPickupLogField, claim.proposal.PickupID).
+		Dur(continuationReserveLogField, time.Since(reserveStarted)).Msg(continuationAttachedMessage)
 	return &workerContinuationOffer{proposal: claim.proposal, outcome: outcome}, nil
 }
 
@@ -285,6 +361,22 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 		}
 	}
 	outcome := *state.answered
+	answerLog := func() *zerolog.Event {
+		log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task)
+		if state.isAnswerLogged {
+			log = log.Discard()
+		}
+		state.isAnswerLogged = true
+		return log
+	}
+	if outcome.isUnsent {
+		answerLog().Str(continuationOutcomeLogField, continuationNotSentOutcome).Msg(continuationAnsweredMessage)
+		evidenceOID := outcome.evidenceOID
+		if evidenceOID == workerReturnNoIdentity {
+			evidenceOID = run.frontier.Cursor().OID
+		}
+		return w.releaseContinuation(ctx, run, pending, evidenceOID)
+	}
 	if outcome.isUnknown {
 		query, err := FormatClaimReceiptQuery(pending.proposal)
 		if err != nil {
@@ -298,11 +390,7 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 		state.answered = &outcome
 	}
 	receipt := outcome.reply.Receipt
-	log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task)
-	if state.isAnswerLogged {
-		log = log.Discard()
-	}
-	state.isAnswerLogged = true
+	log := answerLog()
 	switch {
 	case !outcome.reply.IsAnswered:
 		log.Str(continuationOutcomeLogField, continuationNotDecidedOutcome).Msg(continuationAnsweredMessage)

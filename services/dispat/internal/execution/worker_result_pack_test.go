@@ -35,7 +35,18 @@ const (
 	resultPackTestTask          = "package:build"
 	resultPackTestRoot          = "dist"
 	resultPackTestFile          = "artifact.bin"
+	// resultPackTestCommandScript records every git command. A pack-objects
+	// waits, before it is recorded, for the file DISPAT_TEST_PACK_WAIT_FOR
+	// names where one is named (ten seconds at most), so a test orders
+	// something before the Result's pack without racing the process start.
 	resultPackTestCommandScript = `#!/bin/sh
+case " $* " in
+  *" pack-objects "*)
+    if [ -n "$DISPAT_TEST_PACK_WAIT_FOR" ]; then
+      waited=0
+      while [ ! -e "$DISPAT_TEST_PACK_WAIT_FOR" ] && [ "$waited" -lt 1000 ]; do sleep 0.01; waited=$((waited + 1)); done
+    fi ;;
+esac
 printf '%s\n' "$*" >> "$DISPAT_TEST_PACK_COMMANDS"
 case " $* " in
   *" index-pack "*) if [ "$DISPAT_TEST_PACK_FAIL" = index ]; then exit 73; fi ;;
@@ -170,6 +181,7 @@ func recordResultPackGit(t *testing.T, failure, mailbox string) string {
 	t.Setenv("DISPAT_TEST_PACK_COMMANDS", log)
 	t.Setenv("DISPAT_TEST_PACK_FAIL", failure)
 	t.Setenv("DISPAT_TEST_PACK_MAILBOX", mailbox)
+	t.Setenv("DISPAT_TEST_PACK_WAIT_FOR", "")
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
 }

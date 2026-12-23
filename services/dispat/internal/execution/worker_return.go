@@ -578,6 +578,10 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 	if err != nil {
 		return workerReturnNoIdentity, err
 	}
+	// The continuation's lease intent is reserved while the pack is written
+	// and published; a Result that is never sent releases it as not sent.
+	continuation := w.requestContinuationAhead(ctx, task, report.Status, channel)
+	defer continuation.abandon(w, task)
 	payload, err := os.CreateTemp(w.StateDir, workerReturnResultPackFilePattern)
 	if err != nil {
 		return workerReturnNoIdentity, fmt.Errorf(workerReturnOpenPackErrorFormat, err)
@@ -623,10 +627,7 @@ func (w *Worker) returnTaskResult(ctx context.Context, task *claimedTask, report
 	if err != nil {
 		return workerReturnNoIdentity, err
 	}
-	// The continuation is asked for once the Result is prepared and its
-	// outputs pushed, so its lease intent is taken only by finished work.
-	task.markResultPrepared()
-	offer := w.requestContinuation(ctx, task, report.Status, channel)
+	offer := continuation.handOver(w, task)
 	var receipt ChoreographyReceipt
 	if offer == nil {
 		receipt, err = w.submitResult(ctx, task, channel, prepared, payload)

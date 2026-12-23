@@ -16,6 +16,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +50,20 @@ const (
 	leaseHandoverVersion           = 2
 	leaseHandoverOrdinaryKind      = 1
 	leaseHandoverReleasedMessage   = "handed-over continuation was not admitted"
+	// leaseHandoverUnsentMessage and leaseHandoverNotSentOutcome are what a
+	// node logs when a Result it could not send leaves its continuation
+	// unsent, and when its poll then releases that continuation.
+	leaseHandoverUnsentMessage  = "result was not sent; its reserved continuation is released"
+	leaseHandoverNotSentOutcome = `"outcome":"not sent"`
+	// leaseHandoverResultPackPattern is the node's export of a Result's pack;
+	// the chain's second one fails, after its continuation was reserved.
+	leaseHandoverResultPackPattern = "*pack-objects --stdout --revs*"
+	leaseHandoverFailedResultPack  = 2
+	leaseHandoverRetryAttempts     = 2
+	leaseHandoverUnsentSlots       = 2
+	// leaseHandoverReconciliationText is what the first node says when it
+	// leaves a run whose lost Result keeps a pickup unsettled.
+	leaseHandoverReconciliationText = "remains active for exact reconciliation"
 	// leaseHandoverAnswerHoldPast is longer than the first node holds a
 	// Result's answer for its T2.
 	leaseHandoverAnswerHoldPast   = time.Second
@@ -296,6 +311,72 @@ func TestExecutionLeaseHandoverRunsAChainOnAOneSlotNodeThroughContinuations(t *t
 	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
 	require.Equal(t, leaseHandoverChainLength, counts[pickupFailoverClaimKind])
 	requireLeaseHandoverCommandsApart(t, rig)
+}
+
+// TestExecutionLeaseHandoverReleasesTheContinuationOfAResultNeverSent: a
+// node of two slots runs a chain whose second Result's pack cannot be
+// exported, after that Result's continuation was reserved on the node's
+// other slot. The Result is never sent, so the continuation never left the
+// node: the node releases its intent and its slot at its next poll. The
+// finished task's attempt ends without its Result, its contact is lost and
+// it is retried, and the node claims the retry on the slot the continuation
+// gave back and runs the rest of the chain: every task runs. Before, the
+// unsent continuation kept that slot and its task for as long as the first
+// node answered, and with the failed attempt's own lease on the other slot
+// the node could claim nothing, and the run stalled. That lease stays held
+// while the node serves (a lease whose Result could not be returned is
+// settled by the node's recovery when it starts again), its share of the
+// run's budget too, so the run has a budget of two, and its pickup stays
+// unsettled, so the first node leaves the run for exact reconciliation as
+// for any lost Result.
+func TestExecutionLeaseHandoverReleasesTheContinuationOfAResultNeverSent(t *testing.T) {
+	rig := newLeaseHandoverRig(t, leaseHandoverTaskScript, func(cfg *models.File) {
+		cfg.Execution.MaxAttempts = models.Int(leaseHandoverRetryAttempts)
+		cfg.Execution.RetryAfterUncertainAttempt = true
+		// The failed attempt, whose contact is lost, holds its share of the
+		// run's budget until its signed release, as it holds its node slot:
+		// the retry needs a second one of each.
+		cfg.Concurrency = []int{leaseHandoverUnsentSlots}
+	})
+	fault := harness.NewGitFault(t, harness.GitFault{Pattern: leaseHandoverResultPackPattern,
+		Nth: leaseHandoverFailedResultPack})
+	cfg := executionWorkerConfig(rig.mailbox, func(settings *models.ExecutionConfig) {
+		settings.Concurrency = models.Int(leaseHandoverUnsentSlots)
+	})
+	node := rig.startWorker(cfg, 0, fault.Env()...)
+	journal := newLeaseHandoverJournal(node, executionNode)
+	sampler := startLeaseHandoverSampler(t, journal)
+	res := rig.sweep(nil, "--distribution-mode", "compilation")
+	samples := sampler.finish()
+	reply := stopAll(t, []*executionWorker{node})[0]
+	log := reply.Stdout + reply.Stderr
+	diagnostic := fmt.Sprintf("stdout:\n%s\nstderr:\n%s\nnode:\n%s\nfault:\n%s", res.Stdout, res.Stderr, log, fault.Record())
+	require.GreaterOrEqual(t, fault.Matches(), leaseHandoverFailedResultPack, "the second Result's pack export was failed")
+	for _, sample := range samples {
+		sample.requireConsistent(t)
+		require.LessOrEqual(t, sample.Used, leaseHandoverUnsentSlots, "%+v", sample)
+	}
+	unsent := strings.Count(log, leaseHandoverUnsentMessage)
+	released := strings.Count(log, leaseHandoverNotSentOutcome)
+	t.Logf("%d continuations left unsent, %d released as not sent", unsent, released)
+	require.Equal(t, unsent, released, "every unsent continuation is released:\n%s", diagnostic)
+	// Whether the failed Result carried a continuation is the node's choice
+	// (its feed must show the next task); it does where the machine answers
+	// promptly.
+	require.Equal(harness.TimingBounds(t), 1, unsent, diagnostic)
+	counts, _ := pinnedLedgerCounts(t, rig.mailbox)
+	require.Equal(t, leaseHandoverChainLength+1, counts[pickupFailoverClaimKind],
+		"every task is claimed, the failed one twice:\n%s", diagnostic)
+	content, err := os.ReadFile(rig.builds)
+	require.NoError(t, err)
+	require.Equal(t, leaseHandoverChainLength+1, strings.Count(string(content), leaseHandoverSpanEnd+" "),
+		"every task ran, the failed one twice:\n%s", content)
+	// The attempt whose Result was lost keeps its pickup unsettled, so the
+	// first node leaves the run for exact reconciliation, as for any lost
+	// Result, and nothing else fails it.
+	if res.Code != 0 {
+		require.Contains(t, res.Stdout+res.Stderr, leaseHandoverReconciliationText, diagnostic)
+	}
 }
 
 // requireLeaseHandoverCommandsApart reads the commands' start and end lines,

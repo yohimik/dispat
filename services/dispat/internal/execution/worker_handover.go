@@ -40,8 +40,8 @@ func (t *claimedTask) hasEndedProcessGroup() bool {
 	return t.isProcessGroupEnded
 }
 
-// markResultPrepared records that the task's Result is built and its
-// outputs are pushed.
+// markResultPrepared records that the task's Result commit is built and
+// signed; its pack may still be being written and published.
 func (t *claimedTask) markResultPrepared() {
 	t.slotMu.Lock()
 	defer t.slotMu.Unlock()
@@ -88,9 +88,10 @@ func (w *Worker) releaseTaskSlot(task *claimedTask) {
 }
 
 // reserveHandedOverProposal reserves a continuation's lease intent on the
-// finished task's lease weight. It runs on the poll goroutine while the
-// finished task's goroutine waits for the answer, so nothing else settles
-// or hands over the finished task's slot meanwhile.
+// finished task's lease weight. It runs on the poll goroutine before the
+// finished task's goroutine sends the Result, which it does only once it has
+// the answer, so nothing else settles or hands over the finished task's slot
+// meanwhile.
 func (w *Worker) reserveHandedOverProposal(ctx context.Context, run *workerCompiledRun,
 	selected ChoreographyReadyTask, claim *workerCompiledClaim, finished *claimedTask) (compiledReservation, error) {
 	log := w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).

@@ -6,10 +6,14 @@
 package execution
 
 import (
+	"bytes"
+	"os"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
 )
 
@@ -152,4 +156,100 @@ func TestContinuationGivesTheSlotBackWhenTheJournalHandsNothingOver(t *testing.T
 	fixture.worker.releaseTaskSlot(finished)
 	require.Len(t, fixture.worker.slots, 1)
 	require.NoError(t, fixture.worker.NodeSlots.ReleaseSettled(t.Context(), other.ID, continuationTestSettleOID))
+}
+
+// oneSlotNode reopens the continuation fixture's node with one slot, held by
+// the finished task, whose command has ended and whose Result is prepared.
+func (fixture *continuationFixture) oneSlotNode(t *testing.T) *claimedTask {
+	t.Helper()
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, resultPackTestDirectoryMode))
+	authority, err := OpenNodeSlotAuthority(t.Context(), root, fixture.worker.Node, 1)
+	require.NoError(t, err)
+	fixture.worker.NodeSlots, fixture.worker.Report.AuthorityID = authority, authority.AuthorityID()
+	fixture.worker.Report.Capacity = 1
+	fixture.worker.slots = make(chan struct{}, 1)
+	finished := fixture.finished(continuationTestLibrary)
+	lease, ok, err := authority.TryReserve(t.Context(),
+		handoverTestIntentFor(fixture.run.binding, fixture.worker.Node, continuationTestLibrary, 1))
+	require.NoError(t, err)
+	require.True(t, ok)
+	finished.slotLease = lease
+	fixture.worker.slots <- struct{}{}
+	finished.markProcessGroupEnded()
+	finished.markResultPrepared()
+	return finished
+}
+
+// On a one-slot node a continuation that took over the finished task's slot
+// and whose Result was never sent is released at the next poll, without
+// asking the first node: its pending entry, its lease intent and the
+// in-process slot go, the target is ready to propose again, and once the
+// finished task's own lease reaches its finality the node can reserve the
+// target, or the finished task's retry, on its one slot.
+func TestAnUnsentContinuationGivesTheOneSlotBackAtOnce(t *testing.T) {
+	fixture := newContinuationFixture(t)
+	finished := fixture.oneSlotNode(t)
+	offer, err := fixture.worker.offerContinuation(t.Context(), finished)
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	require.True(t, finished.hasHandedOverSlot())
+	ahead := &workerContinuationAhead{reply: make(chan *workerContinuationOffer, 1)}
+	ahead.reply <- offer
+	ahead.abandon(fixture.worker, finished)
+	fixture.worker.releaseTaskSlot(finished)
+	lookups := 0
+	fixture.client.lookup = func(ChoreographyReceiptQuery) (ChoreographyReceipt, bool, error) {
+		lookups++
+		return ChoreographyReceipt{}, false, nil
+	}
+	settled, err := fixture.worker.settleContinuationClaim(t.Context(), fixture.run, fixture.run.pending[continuationTestApp])
+	require.NoError(t, err)
+	require.Equal(t, compiledClaimSettled, settled)
+	require.Zero(t, lookups, "nothing was proposed, so nothing is asked")
+	require.Nil(t, fixture.run.pending[continuationTestApp])
+	require.Empty(t, fixture.worker.slots, "the in-process slot is free")
+	require.Equal(t, frontierReady, fixture.run.frontier.tasks[continuationTestApp].state)
+	held, err := fixture.worker.NodeSlots.Held(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, []NodeSlotLease{finished.slotLease}, held, "the finished task's lease alone, until its finality")
+	require.NoError(t, fixture.worker.settleClaimedNodeSlot(t.Context(), finished, continuationTestSettleOID))
+	for _, task := range []string{continuationTestApp, continuationTestLibrary} {
+		lease, ok, err := fixture.worker.NodeSlots.TryReserve(t.Context(),
+			handoverTestIntentFor(fixture.run.binding, fixture.worker.Node, task, 1))
+		require.NoError(t, err)
+		require.True(t, ok, "the one slot takes %s", task)
+		require.NoError(t, fixture.worker.NodeSlots.ReleaseSettled(t.Context(), lease.ID, continuationTestSettleOID))
+	}
+}
+
+// A continuation not sent whose release fails is settled again at each poll
+// until its release succeeds, and its answer is logged once.
+func TestAnUnsentContinuationLogsItsAnswerOnceWhileItsReleaseIsRetried(t *testing.T) {
+	fixture := newContinuationFixture(t)
+	var log bytes.Buffer
+	fixture.worker.Log = zerolog.New(&log).Level(zerolog.DebugLevel)
+	finished := fixture.oneSlotNode(t)
+	offer, err := fixture.worker.offerContinuation(t.Context(), finished)
+	require.NoError(t, err)
+	require.NotNil(t, offer)
+	ahead := &workerContinuationAhead{reply: make(chan *workerContinuationOffer, 1)}
+	ahead.reply <- offer
+	ahead.abandon(fixture.worker, finished)
+	fixture.worker.releaseTaskSlot(finished)
+	pending := fixture.run.pending[continuationTestApp]
+	require.NotNil(t, pending)
+	slots := fixture.worker.NodeSlots
+	fixture.worker.NodeSlots = nil
+	for range 3 {
+		settled, err := fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+		require.Error(t, err, "the slot journal cannot be reached")
+		require.Equal(t, compiledClaimUnsettled, settled)
+	}
+	fixture.worker.NodeSlots = slots
+	settled, err := fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+	require.NoError(t, err)
+	require.Equal(t, compiledClaimSettled, settled)
+	require.Equal(t, 1, strings.Count(log.String(), continuationAnsweredMessage), log.String())
+	require.Contains(t, log.String(), `"`+continuationOutcomeLogField+`":"`+continuationNotSentOutcome+`"`)
 }
