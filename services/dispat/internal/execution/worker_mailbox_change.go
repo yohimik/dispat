@@ -67,12 +67,12 @@ func (w *Worker) isAwaitingDiscovery(now time.Time) bool {
 // mailboxChangeStampx is a mailbox that can stamp the state of its branches
 // without starting a process, and answers false with why when it cannot.
 type mailboxChangeStampx interface {
-	ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, string, bool)
+	ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, gitx.RefChangeStampReason, bool)
 }
 
 // ResolveChangeStamp stamps the mailbox's branches when the mailbox is a
 // repository this process reads in place.
-func (m *GitMailbox) ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, string, bool) {
+func (m *GitMailbox) ResolveChangeStamp(ctx context.Context) (gitx.RefChangeStamp, gitx.RefChangeStampReason, bool) {
 	if m.plumbing == nil {
 		return 0, gitx.RefChangeStampTransportReason, false
 	}
@@ -90,7 +90,7 @@ type workerChangeWatch struct {
 	// be stamped is checked again only after the next poll. reason is why it
 	// could not, and isCaptured whether a stamp was asked for yet.
 	isStamped  bool
-	reason     string
+	reason     gitx.RefChangeStampReason
 	isCaptured bool
 	// reportedStates are the states, a reason or the empty one of a stamped
 	// mailbox, already logged at their level; a state entered again is
@@ -137,26 +137,26 @@ func (w *workerChangeWatch) capture(ctx context.Context) {
 }
 
 // reportState logs a new state of the watch. A stamped mailbox and a remote
-// one are debug lines; a path mailbox that cannot be stamped, for a reason
-// its operator can remove, is a warning. Each state is logged at its level
-// the first time and at trace when the watch enters it again.
-func (w *workerChangeWatch) reportState(reason string, isStamped bool) {
+// one are debug lines; a mailbox read in place that cannot be stamped, for
+// a reason its operator can remove, is a warning. Each state is logged at
+// its level the first time and at trace when the watch enters it again.
+func (w *workerChangeWatch) reportState(reason gitx.RefChangeStampReason, isStamped bool) {
 	level := zerolog.DebugLevel
-	if !isStamped && reason != gitx.RefChangeStampTransportReason {
+	if !isStamped && reason.IsInPlace {
 		level = zerolog.WarnLevel
 	}
-	if w.reportedStates[reason] {
+	if w.reportedStates[reason.Text] {
 		level = zerolog.TraceLevel
 	}
 	if w.reportedStates == nil {
 		w.reportedStates = make(map[string]bool)
 	}
-	w.reportedStates[reason] = true
+	w.reportedStates[reason.Text] = true
 	if isStamped {
 		w.log.WithLevel(level).Msg(workerChangeCheckEnabledMessage)
 		return
 	}
-	w.log.WithLevel(level).Str(workerChangeReasonLogField, reason).Msg(workerChangeCheckDisabledMessage)
+	w.log.WithLevel(level).Str(ChoreographyReasonLogField, reason.Text).Msg(workerChangeCheckDisabledMessage)
 }
 
 // settle judges the poll that just ran: progress resets the backoff, and a

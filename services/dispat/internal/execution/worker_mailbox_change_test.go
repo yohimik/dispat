@@ -32,7 +32,7 @@ type stampedMailbox struct {
 	mu       sync.Mutex
 }
 
-func (m *stampedMailbox) ResolveChangeStamp(context.Context) (gitx.RefChangeStamp, string, bool) {
+func (m *stampedMailbox) ResolveChangeStamp(context.Context) (gitx.RefChangeStamp, gitx.RefChangeStampReason, bool) {
 	m.stamps.Add(1)
 	if m.isMoving {
 		m.stamp.Add(1)
@@ -40,7 +40,7 @@ func (m *stampedMailbox) ResolveChangeStamp(context.Context) (gitx.RefChangeStam
 	if m.isUnstamped {
 		return 0, gitx.RefChangeStampTransportReason, false
 	}
-	return gitx.RefChangeStamp(m.stamp.Load()), "", true
+	return gitx.RefChangeStamp(m.stamp.Load()), gitx.RefChangeStampReason{}, true
 }
 
 func (m *stampedMailbox) Observe(ctx context.Context, pattern string, isWanted func(string) bool) ([]gitx.RemoteHead, error) {

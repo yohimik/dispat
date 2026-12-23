@@ -55,15 +55,29 @@ const (
 
 	// Why a remote has no stamp. The entries reason counts what is below
 	// refs/heads: the walk counts the folder itself as its first entry.
-	refChangeStampLinkReason          = "refs/heads is or holds a symbolic link, which the stamp does not follow"
+	refChangeStampTransportReasonText = "the mailbox is reached through the git transport"
+	refChangeStampLinkReasonText      = "refs/heads is or holds a symbolic link, which the stamp does not follow"
 	refChangeStampEntriesReasonFormat = "refs/heads holds %d entries or more; git pack-refs --all in the mailbox " +
 		"moves its branches out of it"
-	refChangeStampWalkReason = "refs/heads could not be read"
 )
 
-// RefChangeStampTransportReason is why a remote reached through the git
-// transport has no stamp: nothing of it is on this machine to stamp.
-const RefChangeStampTransportReason = "the mailbox is reached through the git transport"
+// RefChangeStampReason is why a remote has no stamp. IsInPlace is whether
+// the remote is read in place, so that the reason is one of its branch
+// folder, which its operator can remove; a remote reached through the git
+// transport has nothing on this machine to stamp.
+type RefChangeStampReason struct {
+	Text      string
+	IsInPlace bool
+}
+
+var (
+	// RefChangeStampTransportReason is why a remote reached through the git
+	// transport has no stamp.
+	RefChangeStampTransportReason = RefChangeStampReason{Text: refChangeStampTransportReasonText}
+	refChangeStampLinkReason      = RefChangeStampReason{Text: refChangeStampLinkReasonText, IsInPlace: true}
+	refChangeStampEntriesReason   = RefChangeStampReason{
+		Text: fmt.Sprintf(refChangeStampEntriesReasonFormat, refChangeStampMaximumEntries), IsInPlace: true}
+)
 
 // RefChangeStamp tells one state of a repository's branches from another. Two
 // equal stamps mean the branches are very likely unchanged; two different
@@ -75,7 +89,7 @@ type RefChangeStamp uint64
 // reached through the Git transport (RefChangeStampTransportReason), or its
 // branch folder holds a link or too many entries to stamp cheaply. It starts
 // no process once the remote has been judged.
-func (c *LocalGitx) ResolveRemoteRefStamp(ctx context.Context, remote string) (RefChangeStamp, string, bool) {
+func (c *LocalGitx) ResolveRemoteRefStamp(ctx context.Context, remote string) (RefChangeStamp, RefChangeStampReason, bool) {
 	local, isLocal := c.resolveRemote(ctx, remote).(*localRepositoryRemote)
 	if !isLocal {
 		return 0, RefChangeStampTransportReason, false
@@ -86,7 +100,7 @@ func (c *LocalGitx) ResolveRemoteRefStamp(ctx context.Context, remote string) (R
 // stampRefStorage digests the files git keeps a bare repository's branches
 // in: packed-refs, reftable's table listing, and every folder and loose ref
 // under refs/heads; or answers why it does not.
-func stampRefStorage(gitDir string) (RefChangeStamp, string, bool) {
+func stampRefStorage(gitDir string) (RefChangeStamp, RefChangeStampReason, bool) {
 	digest := fnv.New64a()
 	writeRefFileStamp(digest, filepath.Join(gitDir, refChangeStampPackedRefsFile))
 	writeRefFileStamp(digest, filepath.Join(gitDir, filepath.FromSlash(refChangeStampReftableListing)))
@@ -98,7 +112,9 @@ func stampRefStorage(gitDir string) (RefChangeStamp, string, bool) {
 	}
 	entries := 0
 	isLinked := false
-	err := filepath.WalkDir(heads,
+	// The walk function answers no error: one the walk meets is written into
+	// the digest instead, so the walk ends with none.
+	_ = filepath.WalkDir(heads,
 		func(path string, entry fs.DirEntry, walkErr error) error {
 			if walkErr != nil {
 				// A folder removed while it is walked is a change the next
@@ -125,14 +141,12 @@ func stampRefStorage(gitDir string) (RefChangeStamp, string, bool) {
 			return nil
 		})
 	switch {
-	case err != nil:
-		return 0, refChangeStampWalkReason, false
 	case isLinked:
 		return 0, refChangeStampLinkReason, false
 	case entries > refChangeStampMaximumEntries:
-		return 0, fmt.Sprintf(refChangeStampEntriesReasonFormat, refChangeStampMaximumEntries), false
+		return 0, refChangeStampEntriesReason, false
 	}
-	return RefChangeStamp(digest.Sum64()), "", true
+	return RefChangeStamp(digest.Sum64()), RefChangeStampReason{}, true
 }
 
 // writeRefFileStamp adds a file's presence, size, modification time and

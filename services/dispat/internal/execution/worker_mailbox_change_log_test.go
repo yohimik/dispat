@@ -16,34 +16,40 @@ import (
 )
 
 // scriptedStampMailbox answers the stamp states of its script in turn, the
-// last one for good.
+// last one for good; the zero reason is a stamped mailbox.
 type scriptedStampMailbox struct {
 	*fakeMailbox
-	reasons []string
+	reasons []gitx.RefChangeStampReason
 }
 
-func (m *scriptedStampMailbox) ResolveChangeStamp(context.Context) (gitx.RefChangeStamp, string, bool) {
+func (m *scriptedStampMailbox) ResolveChangeStamp(context.Context) (gitx.RefChangeStamp, gitx.RefChangeStampReason, bool) {
 	reason := m.reasons[0]
 	if len(m.reasons) > 1 {
 		m.reasons = m.reasons[1:]
 	}
-	return 0, reason, reason == ""
+	return 0, reason, reason == gitx.RefChangeStampReason{}
 }
+
+// changeWatchEntriesReason is a reason of a mailbox read in place, as the
+// entry bound gives it.
+var changeWatchEntriesReason = gitx.RefChangeStampReason{Text: "refs/heads holds 1024 entries or more", IsInPlace: true}
 
 // TestChangeWatchSaysWhyAMailboxIsNotStamped: the line of an unstamped
 // mailbox carries the reason; a remote mailbox is a debug line, a path
 // mailbox past the entry bound a warning, and a state entered again after
 // another is a trace line.
 func TestChangeWatchSaysWhyAMailboxIsNotStamped(t *testing.T) {
-	const entriesReason = "refs/heads holds 1024 entries or more"
+	entriesReason := changeWatchEntriesReason.Text
+	stamped := gitx.RefChangeStampReason{}
 	cases := []struct {
 		name    string
-		reasons []string
+		reasons []gitx.RefChangeStampReason
 		want    []string
 	}{
-		{name: "remote", reasons: []string{gitx.RefChangeStampTransportReason},
-			want: []string{`"level":"debug","reason":"` + gitx.RefChangeStampTransportReason + `"`}},
-		{name: "path past the entry bound", reasons: []string{"", entriesReason, "", entriesReason, entriesReason},
+		{name: "remote", reasons: []gitx.RefChangeStampReason{gitx.RefChangeStampTransportReason},
+			want: []string{`"level":"debug","reason":"` + gitx.RefChangeStampTransportReason.Text + `"`}},
+		{name: "path past the entry bound", reasons: []gitx.RefChangeStampReason{stamped, changeWatchEntriesReason,
+			stamped, changeWatchEntriesReason, changeWatchEntriesReason},
 			want: []string{
 				`"level":"debug","message":"` + workerChangeCheckEnabledMessage + `"`,
 				`"level":"warn","reason":"` + entriesReason + `"`,

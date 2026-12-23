@@ -24,7 +24,7 @@ func TestRemoteRefStampChangesWithEveryBranchMoveWithoutAProcess(t *testing.T) {
 	started := GitInvocations()
 	stamp, reason, isStamped := git.ResolveRemoteRefStamp(t.Context(), f.bare)
 	require.True(t, isStamped, "a bare repository on this machine is stamped")
-	require.Empty(t, reason)
+	require.Zero(t, reason)
 	again, _, _ := git.ResolveRemoteRefStamp(t.Context(), f.bare)
 	require.Equal(t, stamp, again, "nothing moved")
 	require.Equal(t, started, GitInvocations(), "a stamp starts no git process")
@@ -69,8 +69,8 @@ func TestRefStorageStampGivesUpOnAnOversizedFolder(t *testing.T) {
 	f.setRefs(t, refs)
 	_, reason, isStamped := stampRefStorage(f.bare)
 	require.False(t, isStamped)
-	require.Equal(t, "refs/heads holds 1024 entries or more; git pack-refs --all in the mailbox moves its branches "+
-		"out of it", reason)
+	require.Equal(t, RefChangeStampReason{Text: "refs/heads holds 1024 entries or more; git pack-refs --all in the " +
+		"mailbox moves its branches out of it", IsInPlace: true}, reason)
 	runGit(t, f.bare, "pack-refs", "--all")
 	_, _, isStamped = stampRefStorage(f.bare)
 	require.True(t, isStamped, "packed branches are stamped again")
