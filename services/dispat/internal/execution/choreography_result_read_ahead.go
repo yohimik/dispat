@@ -32,6 +32,7 @@ import (
 	"os"
 	"runtime/debug"
 	"sync"
+	"time"
 )
 
 const (
@@ -41,6 +42,12 @@ const (
 	// members send. It is two because the measured hand-offs have two nodes
 	// finishing together; a larger pool is unmeasured.
 	choreographyReadAheadMaximumCount = 2
+	// choreographyReadAheadWarmBound bounds the reads ahead of a Result's
+	// verification once its turn has stopped them: a read in flight then
+	// finishes instead of being cut inside the shared reader, which would
+	// end that reader's process and make the turn start another, and a read
+	// that is still blocked at the bound is ended as before.
+	choreographyReadAheadWarmBound = 2 * time.Second
 	// choreographyReadAheadDocumentMaximumBytes is the largest document read
 	// ahead: a larger one is not kept in memory, so its turn would read it
 	// again.
@@ -253,22 +260,27 @@ func openPayload(p ChoreographyResultProposal, payload *os.File) io.Reader {
 
 // warmResultReads decides nothing: a Result that fails here fails the same
 // check in its turn.
+//
+// A stop ends it between its reads, never inside one: the reads run on a
+// context of their own, bounded by choreographyReadAheadWarmBound.
 func (g *GitChoreographyPersist) warmResultReads(ctx context.Context, p ChoreographyResultProposal) {
+	reads, done := context.WithTimeout(context.WithoutCancel(ctx), choreographyReadAheadWarmBound)
+	defer done()
 	m := g.opts.Mailbox
 	maximumBytes := min(g.opts.MaxPackBytes, choreographyReadAheadDocumentMaximumBytes)
-	carried, err := m.readTree(ctx, p.ResultDigest)
-	if err != nil || carried.kind != MessageResult {
+	carried, err := m.readTree(reads, p.ResultDigest)
+	if err != nil || carried.kind != MessageResult || ctx.Err() != nil {
 		return
 	}
-	document, err := m.Read(ctx, ChainTip{Kind: carried.kind, document: carried.document,
+	document, err := m.Read(reads, ChainTip{Kind: carried.kind, document: carried.document,
 		signature: carried.signature}, maximumBytes)
-	if err != nil {
+	if err != nil || ctx.Err() != nil {
 		return
 	}
 	var result Result
 	if strictJSON(document, &result) != nil {
 		return
 	}
-	_ = m.VerifyChoreographyResultFromClaim(ctx, ChoreographyResultClaimProof{
+	_ = m.VerifyChoreographyResultFromClaim(reads, ChoreographyResultClaimProof{
 		Proposal: p, Result: result, Store: m.plumbing, MaxDocumentBytes: maximumBytes})
 }

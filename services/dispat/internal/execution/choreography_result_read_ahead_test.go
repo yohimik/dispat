@@ -527,3 +527,18 @@ func TestResultsAreReadAheadBesideAnotherResultsTurn(t *testing.T) {
 	assert.Equal(t, 2, f.unpacks())
 	f.requireNoReadAheadLeft(t)
 }
+
+// A Result read ahead does not cost the first node its shared object
+// reader: the turn stops the reads ahead between two reads, never inside
+// one, so the reader that was warm before the Result is the one the turn
+// reads on (review E, finding 1).
+func TestAResultReadAheadKeepsTheSharedReader(t *testing.T) {
+	const readerOpened = "object reader opened"
+	for range 4 {
+		f := newReadAheadFixture(t)
+		_, _ = f.persist.opts.Mailbox.readTree(t.Context(), f.heldResult.ClaimOID)
+		before := f.commands.count(readerOpened)
+		requireAccepted(t, f.submit(t.Context(), f.heldResult, f.heldPayload(t)))
+		require.Equal(t, before, f.commands.count(readerOpened), "no shared reader was started again")
+	}
+}
