@@ -1128,6 +1128,12 @@ For other branches from a crashed run, confirm that no process uses them and tha
 authenticated chain before deleting them. Investigate unexpected or unauthenticated tips instead of treating them as
 routine leftovers.
 
+A machine that lost power, or a git process killed during a write, can leave a file `refs/heads/<branch>.lock` in the
+mailbox. Every later write to that branch then fails with git's error `Unable to create '<path>.lock': File exists.` For
+a mailbox named by its path, dispat logs `a ref transaction session was stopped before it ended; a ref lock it held may
+be left behind` at debug, with the repository in `dir`, when it had to stop its own git process. Check that no dispat or
+git process still uses the mailbox, then delete the `.lock` file.
+
 ## Security: what distributed execution exposes and how to contain it
 
 Workers add machines and repositories that can affect a release. Source and commands pass through the mailbox,
