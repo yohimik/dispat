@@ -17,6 +17,7 @@ package gitx
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,13 +76,67 @@ type localRemoteRegistry struct {
 	// remotes holds, per remote, a local repository or nil for a remote
 	// judged to be reached through the transport, and until when.
 	remotes map[string]localRemoteJudgement
+	// The remotes named otherwise than by a path are never judged, so they
+	// wait for no judgement of a path: their transport is logged once.
+	// lastURL is a digest of the one met last, so a repeat costs a hash and
+	// no lock. reportedURLs are the ones logged, by their redacted form, so
+	// no credential is kept and a rotated token is the same remote; the set
+	// is bounded and forgotten when full.
+	lastURL      atomic.Uint64
+	urlMu        sync.Mutex
+	reportedURLs map[string]bool
+}
+
+// localRemoteReportedURLsCount bounds the URLs a handle remembers as logged.
+const localRemoteReportedURLsCount = 64
+
+// FNV-1a, 64 bits, written out so the digest of a URL allocates nothing.
+const (
+	localRemoteDigestOffset = 14695981039346656037
+	localRemoteDigestPrime  = 1099511628211
+)
+
+func digestRemote(remote string) uint64 {
+	digest := uint64(localRemoteDigestOffset)
+	for i := 0; i < len(remote); i++ {
+		digest ^= uint64(remote[i])
+		digest *= localRemoteDigestPrime
+	}
+	return digest
+}
+
+// reportURL logs once that a remote named by a URL is reached through the
+// transport.
+func (c *LocalGitx) reportURL(remote string) {
+	digest := digestRemote(remote)
+	if c.localRemotes.lastURL.Load() == digest {
+		return
+	}
+	redacted := RedactEndpoint(remote)
+	r := &c.localRemotes
+	r.urlMu.Lock()
+	isReported := r.reportedURLs[redacted]
+	if !isReported {
+		if r.reportedURLs == nil || len(r.reportedURLs) >= localRemoteReportedURLsCount {
+			r.reportedURLs = make(map[string]bool)
+		}
+		r.reportedURLs[redacted] = true
+	}
+	r.urlMu.Unlock()
+	r.lastURL.Store(digest)
+	if !isReported {
+		c.Log.Debug().Str(localRemoteRemoteField, redacted).Str(localRemoteReasonField, localRemoteNotPathReason).
+			Msg(localRemoteJudgedTransportMessage)
+	}
 }
 
 // resolveRemote answers the strategy for remote. A remote that is no
-// absolute path is never judged: nothing about it could be local.
+// absolute path needs no judgement: it takes no lock, and its debug line
+// says once per handle that it is reached through the transport.
 func (c *LocalGitx) resolveRemote(ctx context.Context, remote string) remoteRefsx {
 	transport := gitTransportRemote{git: c, remote: remote}
 	if !isLocalRemotePath(remote) {
+		c.reportURL(remote)
 		return transport
 	}
 	c.localRemotes.mu.Lock()

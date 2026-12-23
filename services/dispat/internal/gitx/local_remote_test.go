@@ -5,6 +5,7 @@ package gitx
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -309,7 +310,8 @@ func TestLocalRemoteRewriteReasonHidesACredential(t *testing.T) {
 // TestLocalRemoteJudgement: a remote is read in place only when it is an
 // absolute path to a bare repository this process can open. A file:// URL, a
 // checkout with a working tree and a path that holds no repository are each
-// reached through the transport, and each judgement is one debug line.
+// reached through the transport, and each judgement is one debug line, the
+// URL's included.
 func TestLocalRemoteJudgement(t *testing.T) {
 	f := newLocalRemoteFixture(t)
 	missing := filepath.Join(t.TempDir(), "absent.git")
@@ -336,10 +338,77 @@ func TestLocalRemoteJudgement(t *testing.T) {
 		}
 		assert.Zero(t, judged, scenario.remote)
 		assert.Equal(t, 2, log.countVerb("ls-remote"), scenario.remote)
-		if isLocalRemotePath(scenario.remote) {
-			assert.Equal(t, 1, reached, "%s:\n%s", scenario.remote, log.String())
+		assert.Equal(t, 1, reached, "%s:\n%s", scenario.remote, log.String())
+	}
+}
+
+// TestLocalRemoteURLsAreRememberedBoundedAndRedacted: the URLs a handle
+// remembers as logged are kept by their redacted form, so a remote whose
+// token rotated is the same remote, and bounded: past the bound they are
+// forgotten and said once more. A repeat of the last URL allocates nothing
+// beyond the strategy it answers.
+func TestLocalRemoteURLsAreRememberedBoundedAndRedacted(t *testing.T) {
+	const urlFormat = "https://example.invalid/mailbox-%d.git"
+	f := newLocalRemoteFixture(t)
+	git, log := newLoggedGitx(f.root)
+	for _, remote := range []string{"https://user:one@example.invalid/a.git", "https://example.invalid/b.git",
+		"https://user:two@example.invalid/a.git"} {
+		git.resolveRemote(t.Context(), remote)
+	}
+	assert.Equal(t, 2, strings.Count(log.String(), localRemoteJudgedTransportMessage), log.String())
+	assert.Len(t, git.localRemotes.reportedURLs, 2)
+	for key := range git.localRemotes.reportedURLs {
+		assert.NotContains(t, key, "one")
+	}
+
+	log.Reset()
+	for i := range localRemoteReportedURLsCount + 1 {
+		git.resolveRemote(t.Context(), fmt.Sprintf(urlFormat, i))
+	}
+	assert.LessOrEqual(t, len(git.localRemotes.reportedURLs), localRemoteReportedURLsCount)
+	git.resolveRemote(t.Context(), fmt.Sprintf(urlFormat, 0))
+	assert.Equal(t, localRemoteReportedURLsCount+2, strings.Count(log.String(), localRemoteJudgedTransportMessage),
+		"a URL forgotten past the bound is said once more")
+
+	repeated := fmt.Sprintf(urlFormat, 0)
+	allocations := testing.AllocsPerRun(100, func() { git.resolveRemote(t.Context(), repeated) })
+	assert.LessOrEqual(t, allocations, 1.0, "only the strategy answered is allocated")
+}
+
+// TestLocalRemoteJudgementOfAURLSaysWhy: a mailbox named by a URL is judged
+// once per handle without a process, and its one debug line names the
+// transport and why, with the URL's credential redacted.
+func TestLocalRemoteJudgementOfAURLSaysWhy(t *testing.T) {
+	f := newLocalRemoteFixture(t)
+	git, log := newLoggedGitx(f.root)
+	for range 2 {
+		_, err := git.ListRemoteHeads(t.Context(), "file://"+f.bare, "refs/heads/dispat-*")
+		require.NoError(t, err)
+	}
+	git.ResolveRemoteRefStamp(t.Context(), "https://user:s3cret@example.invalid/mailbox.git")
+	lines := strings.Split(strings.TrimSpace(log.String()), "\n")
+	var judged []string
+	for _, line := range lines {
+		if strings.Contains(line, localRemoteJudgedTransportMessage) {
+			judged = append(judged, line)
 		}
 	}
+	require.Len(t, judged, 2, log.String())
+	assert.Contains(t, judged[0], `"level":"debug"`)
+	assert.Contains(t, judged[0], `"reason":"`+localRemoteNotPathReason+`"`)
+	assert.Contains(t, judged[0], `"remote":"file://`+f.bare+`"`)
+	assert.Contains(t, judged[1], `"remote":"https://REDACTED@example.invalid/mailbox.git"`)
+	assert.NotContains(t, log.String(), "s3cret")
+	assert.Zero(t, log.countVerb("rev-parse"), "judging a URL starts no process")
+
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	log.Reset()
+	for range 3 {
+		git.ResolveRemoteRefStamp(ended, "https://example.invalid/other.git")
+	}
+	assert.Equal(t, 1, strings.Count(log.String(), localRemoteJudgedTransportMessage),
+		"a URL is said once, also under an ended context:\n%s", log.String())
 }
 
 // TestLocalRemoteEnvironmentIsTheRemoteSide: the repository's git runs
