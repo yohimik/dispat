@@ -6,6 +6,7 @@ package gitx
 import (
 	"bytes"
 	"compress/zlib"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -552,6 +553,33 @@ func TestLocalObjectCopyOrdersReferencedObjectsFirst(t *testing.T) {
 	require.NoError(t, copier.copyClosures(t.Context(), []string{tip}))
 	runGit(t, f.bare, "update-ref", "refs/heads/copied", tip)
 	runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+}
+
+// TestLocalObjectCopyCutShortIsNotPastItsCeilings: a copy whose caller ends
+// while it reads answers the caller's end. The end kills the reader, and a
+// read on a killed reader reports a transport limit; taken for a copy past
+// the ceilings, it was remembered, and the next fetch or write of the same
+// objects went to the git transport.
+func TestLocalObjectCopyCutShortIsNotPastItsCeilings(t *testing.T) {
+	f := newCopyFixture(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	tip, parent := revParse(t, f.root, "HEAD"), revParse(t, f.root, "HEAD^")
+	copier := f.copier()
+	copier.boundary = map[string]string{parent: "refs/heads/dispat-a"}
+	// The walk asks whether the destination holds the parent, then reads it
+	// for comparison: the caller ends between the two, and the reader is
+	// broken as the kill that follows the end breaks it.
+	copier.holdsCommit = func(string) bool {
+		cancel()
+		f.source.objectBatch().reader.isBroken = true
+		return true
+	}
+
+	_, err := copier.collect(ctx, transportObjectFormatSHA1, []string{tip})
+
+	require.ErrorIs(t, err, context.Canceled)
+	require.NotErrorIs(t, err, errLocalCopyOverCeiling, "a copy cut short is not one past the ceilings")
 }
 
 // TestLocalObjectCopyDeclinesWhatItDoesNotCarry: a tag, a gitlink, a link and

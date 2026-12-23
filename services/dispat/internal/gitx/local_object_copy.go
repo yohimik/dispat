@@ -244,6 +244,12 @@ func (c localObjectCopy) collect(ctx context.Context, format string, tips []stri
 		collected = walk.collected
 		return nil
 	})
+	if ctxErr := ctx.Err(); ctxErr != nil && (err != nil || walkErr != nil) {
+		// The caller's end kills the reader, and a read on a broken reader
+		// reports a transport limit: the copy was cut short, not too large,
+		// and must not be remembered as a copy past the ceilings.
+		return nil, fmt.Errorf(localObjectCopyReadErrorFormat, c.source.Dir, errors.Join(ctxErr, err, walkErr))
+	}
 	if errors.Is(err, ErrTransportLimit) {
 		return nil, c.declineCeiling()
 	}

@@ -169,6 +169,7 @@ func TestExecutionPathMailboxStartsNoTransport(t *testing.T) {
 	for _, run := range pathMailboxRuns {
 		t.Run(run.name, func(t *testing.T) {
 			counts := map[string]int{}
+			transported := map[string][]string{}
 			for _, spelling := range pathMailboxSpellings {
 				_, recorder := runPathMailbox(t, run, spelling, true)
 				record := recorder.Record()
@@ -178,13 +179,15 @@ func TestExecutionPathMailboxStartsNoTransport(t *testing.T) {
 						return slices.Contains(pathMailboxTransportVerbs, field)
 					}) {
 						counts[spelling.name]++
+						transported[spelling.name] = append(transported[spelling.name], line)
 					}
 				}
 				t.Logf("%s over %s: %d git processes named the mailbox, %d through the transport",
 					run.name, spelling.name, recorder.Matches(), counts[spelling.name])
 			}
 			assert.Positive(t, counts["file URL"], "the count sees the transport when it is used")
-			assert.Zero(t, counts["path"], "a path mailbox is reached without the transport")
+			assert.Zero(t, counts["path"], "a path mailbox is reached without the transport:\n%s",
+				strings.Join(transported["path"], ""))
 		})
 	}
 }
