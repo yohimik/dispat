@@ -44,12 +44,10 @@ const (
 	leaseHandoverSpanEnd           = "ran"
 	leaseHandoverSampleInterval    = 15 * time.Millisecond
 	leaseHandoverTakenMessage      = "continuation takes over the finished task's slot"
-	leaseHandoverGrantedOutcome    = `"outcome":"granted"`
 	leaseHandoverAttachedText      = "continuation attached to the result"
 	leaseHandoverContinuationField = "continuation"
 	leaseHandoverVersion           = 2
 	leaseHandoverOrdinaryKind      = 1
-	leaseHandoverRefusedOutcome    = `"outcome":"refused"`
 	leaseHandoverReleasedMessage   = "handed-over continuation was not admitted"
 	// leaseHandoverAnswerHoldPast is longer than the first node holds a
 	// Result's answer for its T2.

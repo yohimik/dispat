@@ -62,6 +62,14 @@ const (
 	executionChainsHoldScript = "sleep 1"
 )
 
+// The lease hand-over's outcomes in a node's log. They are read here and in
+// execution_prepared_ahead_test.go, which also build on Windows, where
+// execution_lease_handover_test.go does not.
+const (
+	leaseHandoverGrantedOutcome = `"outcome":"granted"`
+	leaseHandoverRefusedOutcome = `"outcome":"refused"`
+)
+
 // The skew sweep: two long tasks whose names sort first and short tasks
 // after them, on two one-slot workers. Every task records its start and end
 // with nanoseconds, which the scenario reads back.
