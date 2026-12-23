@@ -857,9 +857,14 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 	// escapes it.
 	script.SetProcessGroup(cmd)
 	cmd.WaitDelay = 10 * time.Second
-	leave := worktreeAdmissions.enter(ctx, c.Dir, args, c.Log)
+	leave, err := worktreeAdmissions.admit(ctx, c.Dir, args, c.Log)
+	if err != nil {
+		// An invocation that did not get its turn must not run beside what
+		// the turn keeps it from.
+		return "", fmt.Errorf("git %s: %w", strings.Join(redactGitArgs(args), " "), err)
+	}
 	started := time.Now()
-	err := cmd.Run()
+	err = cmd.Run()
 	leave()
 	if input != nil && input.err != nil && !errors.Is(err, input.err) {
 		err = errors.Join(err, input.err)
