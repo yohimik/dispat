@@ -392,6 +392,7 @@ func (w *Worker) poll(ctx context.Context) string {
 		w.isListingDue.Store(false)
 		change.capture(ctx)
 		isProgress := w.tick(ctx)
+		change.settle(isProgress)
 		w.reconcileFeedWaits(ctx)
 		now := time.Now()
 		interval = rhythm.resolveInterval(workerPollObservation{now: now, current: interval,

@@ -354,8 +354,10 @@ orchestrator just wrote is then the next step of the run. After that, an idle wo
 When the mailbox is an absolute path to a bare repository on the worker's machine, a worker that holds no run, or waits
 for the notice of a run it was probed for, also looks at the mailbox's ref files ten times per poll period, every 5 to
 250 milliseconds, and polls at once when a branch moved. These looks start no process, so a probe or a run reaches the
-worker within a few milliseconds, and an idle worker still starts one Git process per poll. A remote mailbox keeps the
-poll rhythm alone. While
+worker within a few milliseconds. From the fifth poll started this way that finds nothing for the worker, each one
+doubles the time between looks, until it reaches the poll period and the poll rhythm alone decides; the worker's next
+probe, task or shorter poll period resets it. A worker on a mailbox that other runs keep moving therefore polls a few times more and then no
+more often than its rhythm. A remote mailbox keeps the poll rhythm alone. While
 it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
 next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. The orchestrator
 holds at most two such requests per worker and 64 in all for a run. It answers a request beyond that at once, like an

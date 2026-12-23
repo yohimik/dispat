@@ -29,11 +29,27 @@ const (
 	// cost of four stat passes per second and no process.
 	workerMinimumChangeCheckInterval = 5 * time.Millisecond
 	workerMaximumChangeCheckInterval = 250 * time.Millisecond
+	// A wake that found nothing for this node doubles the check period,
+	// so a node on a mailbox that other runs keep moving converges to its
+	// poll rhythm after a handful of futile polls. The first few futile
+	// wakes are free: the first node publishes a run in a burst of four
+	// ref transactions before the one that names the node's work, and
+	// backing off inside that burst would delay the run. The count is
+	// bounded well past the point where the period reaches any poll
+	// interval.
+	workerChangeBackoffFactor       = 2
+	workerFreeFutileChangeWakes     = 4
+	workerMaximumChangeBackoffSteps = workerFreeFutileChangeWakes + 16
+	workerNoChangeBackoffSteps      = 0
 
 	workerChangeCheckEnabledMessage  = "the mailbox is local: idle polls check for a change without a process"
 	workerChangeCheckDisabledMessage = "the mailbox is not stamped: polls keep their own rhythm"
 	workerChangeSeenMessage          = "the mailbox changed: polling it now"
 	workerChangeWaitMessage          = "waiting for the mailbox to change or the next poll"
+	workerChangeBackoffMessage       = "a mailbox change brought nothing for this node: past the free wakes the check period doubles"
+	workerChangeResetMessage         = "the node had something to do or a shorter poll period began: the check period resets"
+	workerChangeRhythmMessage        = "the check period reached the poll period: the poll rhythm alone decides"
+	workerChangeBackoffLogField      = "backoffSteps"
 	workerChangeIntervalLogField     = "checkInterval"
 	workerPollIntervalLogField       = "pollInterval"
 )
@@ -75,7 +91,16 @@ type workerChangeWatch struct {
 	// isReported keeps the enabled or disabled line to one per change of
 	// state.
 	isReported bool
-	log        zerolog.Logger
+	// isWokenByChange is whether the poll under way was started by a change
+	// check, which settle then judges.
+	isWokenByChange bool
+	// backoffSteps is how many futile wakes this node had since it last had
+	// something to do; past the free ones each doubles the check period.
+	// lastPollInterval tells a new, shorter poll period, which also resets
+	// it.
+	backoffSteps     int
+	lastPollInterval time.Duration
+	log              zerolog.Logger
 }
 
 func newWorkerChangeWatch(mailbox mailboxx, log zerolog.Logger) *workerChangeWatch {
@@ -107,13 +132,49 @@ func (w *workerChangeWatch) capture(ctx context.Context) {
 	w.baseline, w.isStamped = stamp, isStamped
 }
 
+// settle judges the poll that just ran: progress resets the backoff, and a
+// poll a change check started that brought this node nothing doubles the
+// check period.
+func (w *workerChangeWatch) settle(isProgress bool) {
+	isWokenByChange := w.isWokenByChange
+	w.isWokenByChange = false
+	switch {
+	case isProgress:
+		w.resetBackoff()
+	case isWokenByChange && w.backoffSteps < workerMaximumChangeBackoffSteps:
+		w.backoffSteps++
+		w.log.Trace().Int(workerChangeBackoffLogField, w.backoffSteps).Msg(workerChangeBackoffMessage)
+	}
+}
+
+func (w *workerChangeWatch) resetBackoff() {
+	if w.backoffSteps == workerNoChangeBackoffSteps {
+		return
+	}
+	w.backoffSteps = workerNoChangeBackoffSteps
+	w.log.Trace().Msg(workerChangeResetMessage)
+}
+
 // arm starts the checks of one poll period and answers their channel, or nil
-// when the mailbox is not stamped, which a select never receives from.
+// when the mailbox is not stamped or the backed-off check period has reached
+// the poll period; a select never receives from nil.
 func (w *workerChangeWatch) arm(pollInterval time.Duration) <-chan time.Time {
+	if pollInterval < w.lastPollInterval {
+		w.resetBackoff()
+	}
+	w.lastPollInterval = pollInterval
 	if w.source == nil || !w.isStamped {
 		return nil
 	}
 	w.interval = resolveChangeCheckInterval(pollInterval)
+	for step := workerFreeFutileChangeWakes; step < w.backoffSteps && w.interval < pollInterval; step++ {
+		w.interval *= workerChangeBackoffFactor
+	}
+	if w.interval >= pollInterval {
+		w.log.Trace().Dur(workerPollIntervalLogField, pollInterval).Int(workerChangeBackoffLogField, w.backoffSteps).
+			Msg(workerChangeRhythmMessage)
+		return nil
+	}
 	w.log.Trace().Dur(workerChangeIntervalLogField, w.interval).Dur(workerPollIntervalLogField, pollInterval).
 		Msg(workerChangeWaitMessage)
 	return w.rearm()
@@ -134,6 +195,7 @@ func (w *workerChangeWatch) isChanged(ctx context.Context) bool {
 		return false
 	}
 	w.log.Trace().Msg(workerChangeSeenMessage)
+	w.isWokenByChange = true
 	return true
 }
 
