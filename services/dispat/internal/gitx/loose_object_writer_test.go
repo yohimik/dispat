@@ -824,6 +824,33 @@ func (oneBlobType) readObjectTypes(context.Context, []string) ([]string, error) 
 	return []string{transportBlobObjectTypeName}, nil
 }
 
+// landingStore is a store where another write lands the loose file while it
+// is asked, and then answers it holds the object.
+type landingStore struct {
+	t      *testing.T
+	writer *looseObjectWriter
+	object transportObject
+}
+
+func (l landingStore) readObjectTypes(context.Context, []string) ([]string, error) {
+	other := newLooseObjectWriter(looseObjectWriterOptions{store: l.writer.store, objects: heldTypes{}})
+	require.NoError(l.t, other.writeObjects(l.t.Context(), transportObjectWrite{kind: "slot", format: transportObjectFormatSHA1, objects: []transportObject{l.object}}))
+	return []string{transportBlobObjectTypeName}, nil
+}
+
+// TestALooseObjectWrittenAlongsideIsHeld: when another write lands the same
+// object between the look at its file and the lookup, the object is held,
+// not judged to be in a pack.
+func TestALooseObjectWrittenAlongsideIsHeld(t *testing.T) {
+	store := looseObjectStore{directory: t.TempDir(), format: transportObjectFormatSHA1}
+	request := oneBlobWrite("landing")
+	writer := newLooseObjectWriter(looseObjectWriterOptions{store: store})
+	writer.objects = landingStore{t: t, writer: writer, object: request.objects[0]}
+
+	require.NoError(t, writer.writeObjects(t.Context(), request))
+	assert.FileExists(t, writer.formatObjectPath(request.objects[0].oid))
+}
+
 // TestAHeldObjectThatCannotBeRenewedNamesTheCause: a held object without a
 // loose file is in a pack, and any other failure is reported as what it is.
 func TestAHeldObjectThatCannotBeRenewedNamesTheCause(t *testing.T) {

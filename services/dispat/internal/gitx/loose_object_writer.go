@@ -290,13 +290,43 @@ func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transpo
 		if objectType == transportAbsentObjectText {
 			continue
 		}
-		oid := request.objects[askedOwn[index]].oid
+		object := request.objects[askedOwn[index]]
 		if err := renewalErrors[askedOwn[index]]; err != nil {
-			return nil, fmt.Errorf(looseObjectRenewalErrorFormat, errObjectWriteLeftToGit, oid, err)
+			return nil, fmt.Errorf(looseObjectRenewalErrorFormat, errObjectWriteLeftToGit, object.oid, err)
 		}
-		return nil, fmt.Errorf(looseObjectPackedErrorFormat, errObjectWriteLeftToGit, oid)
+		// Another write to the same store can land the loose file between
+		// the look at the file and the lookup, so the file is read again
+		// before the object is judged to be in a pack.
+		isLoose, err := w.isLooseNow(object)
+		if err != nil {
+			return nil, err
+		}
+		if !isLoose {
+			return nil, fmt.Errorf(looseObjectPackedErrorFormat, errObjectWriteLeftToGit, object.oid)
+		}
+		held[askedOwn[index]] = true
 	}
 	return held, nil
+}
+
+// isLooseNow reads an object's loose file again once the store said it holds
+// the object: true when the file is whole, false when there is none.
+func (w *looseObjectWriter) isLooseNow(object transportObject) (bool, error) {
+	path := w.formatObjectPath(object.oid)
+	err := verifyLooseObject(path, object)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err == nil {
+		err = fsx.SetModificationTime(path, time.Now())
+	}
+	if errors.Is(err, errObjectWriteLeftToGit) {
+		return false, err
+	}
+	if err != nil {
+		return false, fmt.Errorf(looseObjectRenewalErrorFormat, errObjectWriteLeftToGit, object.oid, err)
+	}
+	return true, nil
 }
 
 // readLooseObjectType answers the type a loose object file states in its
