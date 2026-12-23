@@ -54,6 +54,12 @@ func TestCheckoutSettingsDeclineEveryWayToRunConfiguredCode(t *testing.T) {
 		reason, _ := judgeCheckoutSettings(listed, "/default/hooks")
 		require.Equal(t, isDeclined, reason != "", "%q: %q", listed, reason)
 	}
+	reason, _ := judgeCheckoutSettings("filter.lfs.process\ngit-lfs filter-process\x00", "/default/hooks")
+	require.Equal(t, "filter.lfs.process is configured, a filter driver git could run while it checks files out "+
+		"(git lfs install states it)", reason, "the lfs filter's reason says what states it")
+	reason, _ = judgeCheckoutSettings("filter.crypt.smudge\ncat\x00", "/default/hooks")
+	require.Equal(t, "filter.crypt.smudge is configured, a filter driver git could run while it checks files out",
+		reason, "another filter's reason names no lfs")
 	_, hooks := judgeCheckoutSettings("core.hookspath\n~/hooks\x00", "/default/hooks")
 	require.Equal(t, absolute, hooks, "a hooks path under the home folder is the folder listed")
 	_, hooks = judgeCheckoutSettings("", "/default/hooks")

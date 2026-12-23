@@ -46,21 +46,28 @@ import (
 const checkoutConfiguredCodePattern = `^(filter\..+\.(smudge|process)|core\.fsmonitor|core\.hookspath|hook\..+|includeif\..+\.path)$`
 
 const (
-	checkoutSettingFsmonitor        = "core.fsmonitor"
-	checkoutSettingHooksPath        = "core.hookspath"
-	checkoutSettingHookPrefix       = "hook."
-	checkoutSettingFilterPrefix     = "filter."
-	checkoutSettingIncludeIfPrefix  = "includeif."
-	checkoutIncludeIfHasConfig      = "hasconfig:"
-	checkoutHookSampleSuffix        = ".sample"
-	checkoutHomePrefix              = "~/"
-	checkoutConfigFileName          = "config"
-	checkoutConfiguredCodeLifetime  = time.Minute
-	checkoutConfigEntrySeparator    = "\x00"
-	checkoutConfigValueSeparator    = "\n"
-	checkoutConfigNoKeyExitStatus   = 1
-	checkoutHookReasonFormat        = "the hook %s is present"
-	checkoutConfigReasonFormat      = "%s is configured"
+	checkoutSettingFsmonitor       = "core.fsmonitor"
+	checkoutSettingHooksPath       = "core.hookspath"
+	checkoutSettingHookPrefix      = "hook."
+	checkoutSettingFilterPrefix    = "filter."
+	checkoutSettingIncludeIfPrefix = "includeif."
+	checkoutIncludeIfHasConfig     = "hasconfig:"
+	checkoutHookSampleSuffix       = ".sample"
+	checkoutHomePrefix             = "~/"
+	checkoutConfigFileName         = "config"
+	checkoutConfiguredCodeLifetime = time.Minute
+	checkoutConfigEntrySeparator   = "\x00"
+	checkoutConfigValueSeparator   = "\n"
+	checkoutConfigNoKeyExitStatus  = 1
+	checkoutHookReasonFormat       = "the hook %s is present"
+	checkoutConfigReasonFormat     = "%s is configured"
+	// checkoutFilterReasonFormat names a filter driver, which git runs for
+	// every file whose attributes name it. The lfs one is most often stated
+	// by git lfs install for every repository of the user, which its reason
+	// adds.
+	checkoutFilterReasonFormat      = "%s is configured, a filter driver git could run while it checks files out"
+	checkoutLFSFilterPrefix         = "filter.lfs."
+	checkoutLFSFilterReasonSuffix   = " (git lfs install states it)"
 	checkoutHooksPathReasonFormat   = "core.hooksPath %q is relative, so git resolves it inside the new worktree"
 	checkoutIncludeIfReasonFormat   = "%s depends on the repository's git directory or branch, which a new worktree changes"
 	checkoutConfigErrorFormat       = "gitx: reading the checkout's configured programs: %w"
@@ -155,8 +162,14 @@ func judgeCheckoutSettings(listed, defaultHooks string) (string, string) {
 			fsmonitor, isFsmonitorSet = value, true
 		case key == checkoutSettingHooksPath:
 			hooksPath, isHooksPathSet = value, true
-		case strings.HasPrefix(key, checkoutSettingHookPrefix), strings.HasPrefix(key, checkoutSettingFilterPrefix):
+		case strings.HasPrefix(key, checkoutSettingHookPrefix):
 			reasons = append(reasons, fmt.Sprintf(checkoutConfigReasonFormat, key))
+		case strings.HasPrefix(key, checkoutSettingFilterPrefix):
+			reason := fmt.Sprintf(checkoutFilterReasonFormat, key)
+			if strings.HasPrefix(key, checkoutLFSFilterPrefix) {
+				reason += checkoutLFSFilterReasonSuffix
+			}
+			reasons = append(reasons, reason)
 		case strings.HasPrefix(key, checkoutSettingIncludeIfPrefix):
 			condition := strings.TrimPrefix(key, checkoutSettingIncludeIfPrefix)
 			if !strings.HasPrefix(condition, checkoutIncludeIfHasConfig) {
