@@ -38,7 +38,7 @@ const (
 	smallOutputExecutableBits     = 0o111
 	smallOutputCapturedMessage    = "outputs captured in process"
 	smallOutputLeftToGitMessage   = "outputs are captured by git processes"
-	smallOutputReasonLogField     = "why"
+	smallOutputReasonLogField     = "reason"
 	smallOutputFilesLogField      = "files"
 	smallOutputTreeLogField       = "outputTree"
 	smallOutputNotPlainReason     = "an entry is not a regular file"

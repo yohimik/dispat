@@ -51,7 +51,7 @@ const (
 	workerChangeRhythmMessage        = "the check period reached the poll period: the poll rhythm alone decides"
 	workerChangeBackoffLogField      = "backoffSteps"
 	workerChangeIntervalLogField     = "checkInterval"
-	workerPollIntervalLogField       = "pollInterval"
+	workerPollIntervalLogField       = "interval"
 	workerChangeReasonLogField       = "reason"
 )
 

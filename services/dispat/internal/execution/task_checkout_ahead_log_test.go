@@ -13,6 +13,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 // checkoutAheadTestLog is a logger that names an attempt the way the claim's
@@ -143,4 +145,35 @@ func findTestLogLines(log, message string) []string {
 		}
 	}
 	return found
+}
+
+// TestACheckoutDeclineNamesItsReason: the reason a checkout is not made ahead
+// is in `reason`, as every other reason of the node is.
+func TestACheckoutDeclineNamesItsReason(t *testing.T) {
+	fixture := newWorkerPickupFixture(t)
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	worktreeTestGit(t, fixture.worker.Cache.Dir, "config", "filter.crypt.smudge", "cat")
+	log, logged := checkoutAheadTestLog(assignment)
+	ahead := fixture.worker.materializeAhead(t.Context(), assignment, log)
+	_, isMade, _ := ahead.wait(ahead.dir)
+	require.False(t, isMade)
+	lines := findTestLogLines(logged.String(), checkoutAheadDeclinedMessage)
+	require.Len(t, lines, 1, logged.String())
+	assert.Contains(t, lines[0], `"reason":"filter.crypt.smudge is configured`)
+}
+
+// TestAnOutputSetLeftToGitNamesItsReason: an output set left to git says why
+// in `reason`.
+func TestAnOutputSetLeftToGitNamesItsReason(t *testing.T) {
+	fixture := newOutputFixture(t, "packages/core")
+	fixture.write(t, "dist/app.js", "console.log(1)\n", 0o644)
+	var logged strings.Builder
+	git := &gitx.LocalGitx{Dir: fixture.git.Dir, Log: zerolog.New(&logged).Level(zerolog.TraceLevel)}
+	request := CaptureRequest{Git: git, Dir: fixture.pkgDir, PackagePath: "packages/other", Store: git}
+	_, _, _, isCaptured, err := captureSmallOutputs(t.Context(), request, declaredRoots{present: []string{"dist"}})
+	require.NoError(t, err)
+	require.False(t, isCaptured)
+	lines := findTestLogLines(logged.String(), smallOutputLeftToGitMessage)
+	require.Len(t, lines, 1, logged.String())
+	assert.Contains(t, lines[0], `"reason":"`+smallOutputPlaceReason+`"`)
 }

@@ -95,6 +95,7 @@ func TestChangeWatchSaysOnceThatItReachedThePollRhythm(t *testing.T) {
 	assert.Equal(t, map[string]int{"debug": 1, "trace": periods - 1},
 		countLevels(log.String(), workerChangeRhythmMessage), log.String())
 	assert.Equal(t, map[string]int{"debug": 1}, countLevels(log.String(), workerChangeResetMessage), log.String())
+	assert.Contains(t, log.String(), `"interval":`, "the poll period is named as the poll line names it")
 }
 
 // countLevels counts, per level, the log lines that carry message.

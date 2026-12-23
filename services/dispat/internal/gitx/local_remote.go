@@ -81,7 +81,7 @@ const (
 	localRemoteJudgedTransportMessage = "the coordination remote is reached through the git transport"
 	localRemoteFallbackMessage        = "a coordination remote operation goes through the git transport"
 	localRemoteRemoteField            = "remote"
-	localRemoteRepositoryField        = "repository"
+	localRemoteRepositoryField        = "dir"
 	localRemoteReasonField            = "reason"
 	localRemoteOperationField         = "operation"
 	localRemoteArgumentsField         = "args"

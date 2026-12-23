@@ -40,7 +40,7 @@ const (
 	checkoutAheadUsedMessage          = "task starts in the checkout materialized while its claim was confirmed"
 	checkoutAheadUnjudgedMessage      = "the programs git could run in a checkout could not be read; the task " +
 		"checkout is materialized once the claim is confirmed"
-	checkoutAheadReasonField = "why"
+	checkoutAheadReasonField = "reason"
 )
 
 // checkoutAhead is one attempt's checkout being materialized ahead of its
