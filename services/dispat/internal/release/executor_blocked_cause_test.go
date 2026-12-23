@@ -16,6 +16,11 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
+// TestBlockedTaskKeepsItsOwnAdmissionCause: the failed provider blocks the
+// consumer's first denied task, and the consumer's own package blocks every
+// later one. The first denied task is the consumer's build, or its version
+// task when the provider failed before that one was admitted: the two
+// packages' first tasks start together, so either order is a valid run.
 func TestBlockedTaskKeepsItsOwnAdmissionCause(t *testing.T) {
 	p := mkPlan(planSpec{WaitPublish: true, Deps: map[string][]string{"docs": {"assets"}}, Names: []string{"assets", "docs"}})
 	space := p.Releases["assets"].Pkg.Space
@@ -56,11 +61,15 @@ func TestBlockedTaskKeepsItsOwnAdmissionCause(t *testing.T) {
 		finish(taskID)
 		return nil
 	}
+	docsTask := func(kind taskKind) string { return taskGraphID(task{pkg: "docs", kind: kind}) }
+	docsKinds := []taskKind{taskVersion, taskBuild, taskTest, taskPublish}
 	block := func(_ context.Context, taskID, blocker string, outcome PackageOutcome) error {
 		mu.Lock()
 		defer mu.Unlock()
-		causal := taskID == taskGraphID(task{pkg: "docs", kind: taskBuild})
-		if causal && (blocker != "assets" || outcome != OutcomeSkipped) || !causal && (blocker != "docs" || outcome != "") {
+		isDocsTask := slices.ContainsFunc(docsKinds, func(kind taskKind) bool { return taskID == docsTask(kind) })
+		isByProvider := blocker == "assets" && outcome == OutcomeSkipped
+		isByPackage := blocker == "docs" && outcome == ""
+		if !isDocsTask || !isByProvider && !isByPackage {
 			return fmt.Errorf("blocked task %s has blocker %q and package outcome %q", taskID, blocker, outcome)
 		}
 		if !physical[taskID] || runner.countPrefix("on-skip") != 1 {
@@ -84,13 +93,19 @@ func TestBlockedTaskKeepsItsOwnAdmissionCause(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Empty(t, physical, "all physical slots release only after their own finality")
-	for _, kind := range []taskKind{taskBuild, taskTest, taskPublish} {
-		taskID := taskGraphID(task{pkg: "docs", kind: kind})
+	causal := taskBuild
+	if _, isDenied := blocked[docsTask(taskVersion)]; isDenied {
+		causal = taskVersion
+	}
+	for _, kind := range docsKinds {
+		if kind == taskVersion && causal != taskVersion {
+			continue
+		}
 		want := "docs"
-		if kind == taskBuild {
+		if kind == causal {
 			want = "assets"
 		}
-		require.Equal(t, want, blocked[taskID])
+		require.Equal(t, want, blocked[docsTask(kind)], "task kind %d", kind)
 	}
 	for _, event := range runner.events {
 		if strings.HasSuffix(event, " docs") {
