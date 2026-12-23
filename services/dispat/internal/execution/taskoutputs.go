@@ -158,6 +158,7 @@ func (w *Worker) captureTaskOutputs(ctx context.Context, assignment Assignment, 
 	packagePath := resolveCapturePath(assignment)
 	manifest, err := CaptureOutputs(ctx, CaptureRequest{
 		Git:               &gitx.LocalGitx{Dir: checkout.Dir(owner), Log: log},
+		Store:             w.Cache,
 		Dir:               checkout.Dir(owner, packagePath),
 		PackagePath:       packagePath,
 		Roots:             assignment.Outputs,

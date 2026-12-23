@@ -63,6 +63,21 @@ esac &&
 printf '%s %s %s\n' probe-inputs "$DISPAT_PACKAGE" \
   "$(cat dist/* | tr ' ' '_' | tr '\n' '+')" >> "$DISPAT_IT_EXECUTION_LOG"`
 
+// executionGitCapturedOutputBuild is the same build with one more, empty
+// output whose name holds a space. A worker captures a small set of plainly
+// named files in its own process; a name outside that set leaves the whole
+// capture to Git's processes, which are what the fault rows name.
+const executionGitCapturedOutputBuild = executionOutputBuild + ` &&
+: > 'dist/captured by git'`
+
+// newExecutionGitCapturedOutputs is the §28.7 fixture with that build, for the
+// scenarios about the Git processes an output capture starts.
+func newExecutionGitCapturedOutputs(t *testing.T, adjust ...func(*models.File)) *executionRig {
+	t.Helper()
+	return newExecutionOutputWorkspaceWith(t,
+		func(*harness.Repo) string { return executionGitCapturedOutputBuild }, adjust...)
+}
+
 // executionOutputPublish is the publish script, which runs on the
 // orchestrator: it asserts that the bytes a worker produced are here, because
 // every stage that stays at home reads the working tree.
@@ -901,7 +916,7 @@ func TestExecutionOutputGitFaults(t *testing.T) {
 		"the outputs cannot be installed here": {pattern: executionOutputBatchPattern, onWorker: false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			rig := newExecutionOutputWorkspace(t, executionOneWorker)
+			rig := newExecutionGitCapturedOutputs(t, executionOneWorker)
 			selected := harness.GitFault{Pattern: tc.pattern, Onward: true, Nth: 1}
 			if tc.pattern == executionOutputBatchPattern {
 				// The first producer's exact output distinguishes its reader
@@ -999,7 +1014,7 @@ else printf 'ordinary\n' > dist/file; fi`}
 // output. If Git answers fewer object IDs than the worker sent paths, no
 // incomplete tree may be offered to the release orchestrator.
 func TestExecutionIncompleteHashReplyCannotPublish(t *testing.T) {
-	rig := newExecutionOutputWorkspace(t, executionOneWorker)
+	rig := newExecutionGitCapturedOutputs(t, executionOneWorker)
 	fault := harness.NewGitFault(t, harness.GitFault{
 		Pattern: "*hash-object -w --no-filters --stdin-paths*", Output: "\n",
 	})

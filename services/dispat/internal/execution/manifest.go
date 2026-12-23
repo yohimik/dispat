@@ -212,6 +212,11 @@ type CaptureRequest struct {
 	// task, the package, the states consumed and the platform. Everything but
 	// the entries, the totals, the tree and the digest is the caller's.
 	Manifest OutputManifest
+	// Store, when set, is the object store Git's working tree shares, with a
+	// shared object reader. A small set of plain files is then written into it
+	// without a git process (see captureSmallOutputs); any other set, and
+	// every set without it, is staged through git.
+	Store *gitx.LocalGitx
 	// IsAbsentRootEmpty admits a declared root the task did not write as an
 	// empty one instead of refusing it. It is a sweep's rule and never a
 	// build's (§28.10): a build that did not produce what its consumers were
@@ -247,17 +252,24 @@ func CaptureOutputs(ctx context.Context, request CaptureRequest) (*OutputManifes
 	if err != nil {
 		return nil, err
 	}
-	tree, err := writeOutputTree(ctx, request, roots.present)
+	tree, entries, totals, isCaptured, err := captureSmallOutputs(ctx, request, roots)
 	if err != nil {
 		return nil, err
 	}
-	captured, totals, err := readOutputTree(ctx, request.Git, tree, roots.declared, request.Limits)
-	if err != nil {
-		return nil, err
-	}
-	entries, err := digestCapturedEntries(ctx, request.Git, captured, request.Limits)
-	if err != nil {
-		return nil, err
+	if !isCaptured {
+		tree, err = writeOutputTree(ctx, request, roots.present)
+		if err != nil {
+			return nil, err
+		}
+		var captured []capturedEntry
+		captured, totals, err = readOutputTree(ctx, request.Git, tree, roots.declared, request.Limits)
+		if err != nil {
+			return nil, err
+		}
+		entries, err = digestCapturedEntries(ctx, request.Git, captured, request.Limits)
+		if err != nil {
+			return nil, err
+		}
 	}
 	manifest := request.Manifest
 	manifest.Protocol = ProtocolVersion
@@ -357,38 +369,57 @@ func writeOutputTree(ctx context.Context, request CaptureRequest, present []stri
 // rather than after the millionth.
 func readOutputTree(ctx context.Context, git *gitx.LocalGitx, tree string, roots []string,
 	limits TransferLimits) ([]capturedEntry, OutputTotals, error) {
-	var entries []capturedEntry
-	var totals OutputTotals
-	folded := map[string]bool{}
+	collector := newCapturedEntryCollector(roots, limits)
 	plumbing := gitx.NewPlumbing(git)
-	plumbing.ListTree(ctx, tree, func(entry gitx.TreeEntry) error {
-		described, err := describeTreeEntry(entry)
-		if err != nil {
-			return err
-		}
-		if err := checkManifestPath(described.Path, roots); err != nil {
-			return err
-		}
-		if folded[lib.Fold(described.Path)] {
-			return refuseOutputs(ReasonDuplicatePath)
-		}
-		folded[lib.Fold(described.Path)] = true
-		totals.Files++
-		totals.Bytes += described.Size
-		if err := checkOutputTotals(totals, limits); err != nil {
-			return err
-		}
-		entries = append(entries, capturedEntry{entry: described, oid: entry.OID})
-		return nil
-	})
+	plumbing.ListTree(ctx, tree, collector.visit)
 	if err := plumbing.Err(); err != nil {
 		if OutputFaultReason(err) != "" {
 			return nil, OutputTotals{}, err
 		}
 		return nil, OutputTotals{}, fmt.Errorf("execution: reading the captured build outputs: %w", err)
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].entry.Path < entries[j].entry.Path })
-	return entries, totals, nil
+	return collector.finish(), collector.totals, nil
+}
+
+// capturedEntryCollector holds a captured tree's entries to the rules of an
+// output set, one entry at a time and in the order `ls-tree -r` lists them.
+type capturedEntryCollector struct {
+	roots   []string
+	limits  TransferLimits
+	entries []capturedEntry
+	totals  OutputTotals
+	folded  map[string]bool
+}
+
+func newCapturedEntryCollector(roots []string, limits TransferLimits) *capturedEntryCollector {
+	return &capturedEntryCollector{roots: roots, limits: limits, folded: map[string]bool{}}
+}
+
+func (c *capturedEntryCollector) visit(entry gitx.TreeEntry) error {
+	described, err := describeTreeEntry(entry)
+	if err != nil {
+		return err
+	}
+	if err := checkManifestPath(described.Path, c.roots); err != nil {
+		return err
+	}
+	if c.folded[lib.Fold(described.Path)] {
+		return refuseOutputs(ReasonDuplicatePath)
+	}
+	c.folded[lib.Fold(described.Path)] = true
+	c.totals.Files++
+	c.totals.Bytes += described.Size
+	if err := checkOutputTotals(c.totals, c.limits); err != nil {
+		return err
+	}
+	c.entries = append(c.entries, capturedEntry{entry: described, oid: entry.OID})
+	return nil
+}
+
+// finish answers the entries in manifest order.
+func (c *capturedEntryCollector) finish() []capturedEntry {
+	sort.Slice(c.entries, func(i, j int) bool { return c.entries[i].entry.Path < c.entries[j].entry.Path })
+	return c.entries
 }
 
 // capturedEntry is one entry on its way into a manifest: what it will be

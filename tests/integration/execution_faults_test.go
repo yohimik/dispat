@@ -95,10 +95,11 @@ func newExecutionFaultPreparation(t *testing.T) *executionRig {
 }
 
 // newExecutionFaultOutputs is the fixture whose packages declare build
-// outputs, for the rows about the calls only a capture makes.
+// outputs, for the rows about the calls only a capture makes. Its outputs are
+// captured by Git's processes, so those calls are made.
 func newExecutionFaultOutputs(t *testing.T) *executionRig {
 	t.Helper()
-	return newExecutionOutputWorkspace(t, executionOneWorker, func(cfg *models.File) {
+	return newExecutionGitCapturedOutputs(t, executionOneWorker, func(cfg *models.File) {
 		cfg.Execution.Timeouts.Task = executionFaultTaskTimeout
 		cfg.Execution.Timeouts.Cancel = 20
 	})
