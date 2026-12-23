@@ -16,6 +16,9 @@ func (c *LocalGitx) CommitTreeOID(ctx context.Context, commitOID string) (string
 	if !transportOID(commitOID) {
 		return transportAbsentObjectText, fmt.Errorf(invalidSnapshotCommitIDErrorText)
 	}
+	if tree, isAnswered := c.sharedCommitTree(ctx, commitOID); isAnswered {
+		return tree, nil
+	}
 	kind, err := c.ObjectType(ctx, commitOID)
 	if err != nil {
 		return transportAbsentObjectText, fmt.Errorf(snapshotObjectUnavailableErrorFormat, commitOID, err)

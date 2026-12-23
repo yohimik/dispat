@@ -62,20 +62,41 @@ func (c *LocalGitx) importCommit(ctx context.Context, request commitImport) erro
 	if !filepath.IsAbs(sourceRepoPath) {
 		return fmt.Errorf("gitx: source repository path must be absolute")
 	}
-	source := &LocalGitx{Dir: sourceRepoPath, Log: c.Log}
-	resolved, err := source.ResolveCommit(ctx, oid)
-	if err != nil || resolved != oid {
+	// A source at this store's own folder is this store: its shared reader
+	// answers for both, without a process for either question.
+	source := c
+	if !c.isAtFolder(sourceRepoPath) {
+		source = &LocalGitx{Dir: sourceRepoPath, Log: c.Log}
+	}
+	if !source.holdsCommit(ctx, oid) {
 		return fmt.Errorf("gitx: source repository does not hold commit %s: %w", oid, ErrCommitNotOnRef)
 	}
-	if existing, err := c.ResolveCommit(ctx, oid); err == nil && existing == oid {
+	if c.holdsCommit(ctx, oid) {
 		return nil
 	}
 	fetch := append(slices.Clone(request.options), "fetch", "--no-tags", "--no-write-fetch-head", "--", sourceRepoPath, oid)
 	if _, err := c.run(ctx, fetch...); err != nil {
 		return fmt.Errorf("gitx: importing commit %s from %s: %w", oid, sourceRepoPath, err)
 	}
-	if imported, err := c.ResolveCommit(ctx, oid); err != nil || imported != oid {
+	if !c.holdsCommit(ctx, oid) {
 		return fmt.Errorf("gitx: imported commit %s is unavailable: %w", oid, ErrCommitNotOnRef)
 	}
 	return nil
+}
+
+// holdsCommit reports whether the store holds the exact commit oid: on the
+// shared reader when it answers, through `rev-parse <oid>^{commit}` otherwise.
+func (c *LocalGitx) holdsCommit(ctx context.Context, oid string) bool {
+	if kind, isAnswered := c.sharedObjectType(ctx, oid); isAnswered {
+		return kind == transportCommitObjectTypeName
+	}
+	resolved, err := c.ResolveCommit(ctx, oid)
+	return err == nil && resolved == oid
+}
+
+// isAtFolder reports whether this store's folder is the absolute folder dir,
+// spelled the same way once both are cleaned.
+func (c *LocalGitx) isAtFolder(dir string) bool {
+	own, err := filepath.Abs(c.Dir)
+	return err == nil && own == filepath.Clean(dir)
 }

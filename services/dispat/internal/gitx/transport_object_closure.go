@@ -18,6 +18,9 @@ func (c *LocalGitx) ObjectType(ctx context.Context, oid string) (string, error) 
 	if !transportOID(oid) {
 		return transportAbsentObjectText, fmt.Errorf(invalidTransportObjectIDErrorText)
 	}
+	if kind, isAnswered := c.sharedObjectType(ctx, oid); isAnswered {
+		return kind, nil
+	}
 	out, err := c.runEnv(ctx, []string{transportDisableReplacementEnvironmentValue}, transportReadObjectCommandName, transportObjectTypeFlag, oid)
 	if err != nil {
 		return transportAbsentObjectText, fmt.Errorf(transportObjectTypeReadErrorFormat, oid, err)
