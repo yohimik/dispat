@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Concepts
 
 A release starts with three inputs: your configuration, Git commits, and release tags. dispat uses them to decide

@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Terraform before application deployment
 
 This repository treats its Google Cloud infrastructure as the `infra` package. The build stage imports a known set of

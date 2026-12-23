@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # autoVersion
 
 Use `autoVersion` to update manifest versions and dependency ranges during a release. It runs before any

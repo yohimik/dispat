@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Pipeline patterns
 
 Use these patterns to test changed packages, test against local workspace dependencies, and separate release planning

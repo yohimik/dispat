@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # The release lock
 
 Two simultaneous releases can read the same tags and choose the same next versions. The release lock prevents that:

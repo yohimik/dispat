@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # A single package, no monorepo
 
 You need one entry under `packages` to release a single project. There is no need to define a space.
@@ -137,7 +139,9 @@ $ dispat status
 
 A release of this configuration leaves two records: the `app@0.1.0` tag and the entry in `src/CHANGELOG.md`. It
 creates no GitHub release, because a package opts into one by exporting `DISPAT_EXPORT_GITHUB` from a script, or through
-[`github.allPackages`](../configuration/records.md#github).
+[`github.allPackages`](../configuration/records.md#github). The animation below runs this configuration.
+
+<DemoScene name="single" />
 
 Channels, changelogs, GitHub releases, hooks and `dispat run` also work with one package. To release a second
 deliverable later, add another entry or a space and declare any dependency between them.

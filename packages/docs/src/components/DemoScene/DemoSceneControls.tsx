@@ -1,7 +1,6 @@
 import type {FC} from 'react';
 import {useDemoSceneContext} from './DemoSceneContext';
-
-import styles from './styles.module.css';
+import {DEMO_SCENE_CLASS} from './styles';
 
 export interface BaseDemoSceneControlsProps {}
 
@@ -25,14 +24,14 @@ export const DemoSceneControls: FC<DemoSceneControlsProps> = () => {
   const toggleLabel = isPausedByReader ? PLAY_LABEL : PAUSE_LABEL;
 
   return (
-    <div className={styles.controls} role="group" aria-label={CONTROLS_LABEL}>
-      <button type="button" className={styles.iconButton} aria-label={toggleLabel} title={toggleLabel}
+    <div className={DEMO_SCENE_CLASS.controls} role="group" aria-label={CONTROLS_LABEL}>
+      <button type="button" className={DEMO_SCENE_CLASS.iconButton} aria-label={toggleLabel} title={toggleLabel}
         disabled={isDisabled} onClick={togglePlayback}>
         <svg viewBox={ICON_VIEW_BOX} aria-hidden="true">
           <path fill="currentColor" d={isPausedByReader ? PLAY_ICON_PATH : PAUSE_ICON_PATH} />
         </svg>
       </button>
-      <button type="button" className={styles.iconButton} aria-label={REPLAY_LABEL} title={REPLAY_LABEL}
+      <button type="button" className={DEMO_SCENE_CLASS.iconButton} aria-label={REPLAY_LABEL} title={REPLAY_LABEL}
         disabled={isDisabled} onClick={replay}>
         <svg viewBox={ICON_VIEW_BOX} aria-hidden="true">
           <path fill="currentColor" d={REPLAY_ICON_PATH} />

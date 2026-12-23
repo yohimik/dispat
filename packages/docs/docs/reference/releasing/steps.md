@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Release steps
 
 A normal release plans versions, runs the configured stages, and writes the enabled release records. Use step commands
@@ -226,6 +228,10 @@ Right after the publish, the run's own tagging and changelog recorder find the e
 (`W226`) and skip those writes. Its GitHub recorder skips the package with an info-level notice, because no script has
 exported `DISPAT_EXPORT_GITHUB` yet. An export from the build stage would have the run create the GitHub release right
 after the publish instead, and `dispat github` in announce would then find it and report `W224`.
+
+The animation below runs three packages with different step sets in one release, then a step command alone.
+
+<DemoScene name="terminal" />
 
 ## What to do when something fails
 

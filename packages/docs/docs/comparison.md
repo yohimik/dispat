@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # dispat beside other release tools
 
 When comparing release tools, look beyond the first successful run. Ask what happens when one package publishes and

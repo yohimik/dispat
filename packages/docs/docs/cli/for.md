@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # The for command
 
 Use `dispat for` to run a shell command once per item. Supply the items yourself,

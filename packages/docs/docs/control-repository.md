@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # A control repository for many repositories
 
 Use a control repository when one team coordinates releases across several Git repositories. It links the source

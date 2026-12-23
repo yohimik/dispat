@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # The compute command
 
 Run `dispat compute` when you are setting up dispat or checking whether the configuration still matches your files.

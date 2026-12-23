@@ -35,3 +35,21 @@ test('every documentation embed names a registered scene, and each scene is embe
   const names = embeds.map(({name}) => name);
   assert.deepEqual(names.filter((name, index) => names.indexOf(name) !== index), []);
 });
+
+// The component is imported by the pages that use it rather than registered
+// with MDXComponents, so pages without an embed never load the registry.
+const DEMO_SCENE_IMPORT = "import {DemoScene} from '@site/src/components/DemoScene';";
+
+test('a page imports DemoScene exactly when it embeds a scene', () => {
+  for (const page of readPages(path.join(site, 'docs'))) {
+    const source = fs.readFileSync(page, 'utf8');
+    const isEmbedding = /<DemoScene name="[^"]+" \/>/.test(source);
+    const isImporting = source.split('\n').includes(DEMO_SCENE_IMPORT);
+    assert.equal(isImporting, isEmbedding, `${path.relative(site, page)}: import and embed disagree`);
+  }
+});
+
+test('DemoScene is not registered as a global MDX component', () => {
+  const components = fs.readFileSync(path.join(site, 'src/theme/MDXComponents.tsx'), 'utf8');
+  assert.doesNotMatch(components, /DemoScene/);
+});

@@ -19,6 +19,8 @@ const site = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const docs = path.join(site, 'docs');
 // Only lazy chunks carry Remotion Player itself; this prop name is read inside it.
 const PLAYER_MARKER = 'numberOfSharedAudioTags';
+// A phrase from the scene registry's text, which only an embedding page loads.
+const REGISTRY_MARKER = 'Seven package cards from web';
 const PRELOAD_MARGIN_PIXELS = 600;
 const VIEWPORT_HEIGHT_PIXELS = 900;
 const PLAYBACK_SAMPLE_MILLISECONDS = 1500;
@@ -67,7 +69,7 @@ async function openPage(options) {
   page.on('response', async (response) => {
     if (response.request().resourceType() !== 'script') return;
     const body = await response.text().catch(() => '');
-    scripts.push({url: response.url(), isPlayer: body.includes(PLAYER_MARKER)});
+    scripts.push({url: response.url(), isPlayer: body.includes(PLAYER_MARKER), isRegistry: body.includes(REGISTRY_MARKER)});
   });
   await page.goto(new URL(route, base).href, {waitUntil: 'networkidle'});
   return {context, page, errors, scripts};
@@ -214,6 +216,7 @@ try {
   await plain.page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
   await plain.page.waitForLoadState('networkidle');
   check(!plain.scripts.some((script) => script.isPlayer), '/next/getting-started/: a page without an embed loaded the player');
+  check(!plain.scripts.some((script) => script.isRegistry), '/next/getting-started/: a page without an embed loaded the scene registry');
   await plain.context.close();
 } finally {
   await browser.close();

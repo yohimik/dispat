@@ -18,6 +18,9 @@ const GITHUB = 'https://github.com/yohimik/dispat';
 const LICENSE_URL = `${GITHUB}/blob/main/LICENSE`;
 const DISCORD = 'https://discord.gg/83PwVSCCmk';
 const SITE = 'https://dispat.dev';
+// The scene embed, its registry, and the fixture text the registry quotes.
+const DEMO_SCENE_MODULES =
+  /[\\/](src[\\/](components[\\/]DemoScene|models[\\/]demo-scenes)[\\/]|demo[\\/]fixtures[\\/]|demo[\\/]illustration[\\/]src[\\/](execution|repository)-commands\.ts$)/;
 
 // What a reader types into a search engine when they are looking for this tool,
 // in the three shapes it is looked for under: the monorepo one, the
@@ -166,6 +169,33 @@ const config: Config = {
           },
         },
       }),
+    }),
+    () => ({
+      name: 'demo-scene-chunk',
+      // The scene embed and its registry are imported by the pages that embed a
+      // scene and by the landing page. Left to the defaults, webpack copies them
+      // into each of those pages' chunks, so every page that links to one
+      // prefetches another copy. One shared chunk is fetched once and cached.
+      // The test is narrow on purpose: nothing a page without an embed loads
+      // is moved.
+      configureWebpack: (_config, isServer) =>
+        isServer
+          ? {}
+          : {
+              optimization: {
+                splitChunks: {
+                  cacheGroups: {
+                    demoScene: {
+                      test: DEMO_SCENE_MODULES,
+                      name: 'demo-scene',
+                      chunks: 'async' as const,
+                      enforce: true,
+                      priority: 50,
+                    },
+                  },
+                },
+              },
+            },
     }),
     // The two places this site states something measured rather than written.
     // Both are imported as functions rather than named by path: the config is

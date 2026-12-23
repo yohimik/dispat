@@ -1,8 +1,7 @@
 import {DEMO_SCENE_FPS} from '@site/src/models/demo-scenes/scenes';
 import type {FC} from 'react';
 import {useDemoSceneContext} from './DemoSceneContext';
-
-import styles from './styles.module.css';
+import {DEMO_SCENE_CLASS} from './styles';
 
 export interface BaseDemoSceneCanvasProps {}
 
@@ -22,8 +21,8 @@ export const DemoSceneCanvas: FC<DemoSceneCanvasProps> = () => {
   const {scene, canvasRef, loadState, chunks, isMobile, initialFrame, attachPlayer, retryLoad} = useDemoSceneContext();
 
   return (
-    <div ref={canvasRef} className={styles.canvas}>
-      <div className={styles.viewport} data-demo-layout={isMobile ? 'portrait' : 'landscape'} aria-hidden="true">
+    <div ref={canvasRef} className={DEMO_SCENE_CLASS.canvas}>
+      <div className={DEMO_SCENE_CLASS.viewport} data-demo-layout={isMobile ? 'portrait' : 'landscape'} aria-hidden="true">
         {chunks && (
           <chunks.LivePlayer
             ref={attachPlayer}
@@ -41,7 +40,7 @@ export const DemoSceneCanvas: FC<DemoSceneCanvasProps> = () => {
         )}
       </div>
       {loadState === 'failed' && (
-        <div className={styles.failure} role="status" data-demo-load-status>
+        <div className={DEMO_SCENE_CLASS.failure} role="status" data-demo-load-status>
           {LOAD_FAILURE_MESSAGE}{' '}
           <button type="button" onClick={retryLoad}>{RETRY_LABEL}</button>
         </div>

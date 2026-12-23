@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Aqua tool pins
 
 Use dispat to inspect and update the tool versions pinned in `aqua.yaml` and its imports. Aqua still chooses release

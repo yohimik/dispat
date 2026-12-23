@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # The run command
 
 Run `dispat run <script>` to execute a declared [script](../configuration/spaces.md#scripts-and-dispat-run) in each

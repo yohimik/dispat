@@ -1,6 +1,7 @@
 ---
 description: Recover a stopped release safely by using recorded tags and checking any publish whose outcome is ambiguous.
 ---
+import {DemoScene} from '@site/src/components/DemoScene';
 
 # Recovering from a failed run
 
@@ -394,6 +395,10 @@ integrity leaves the decision to the workflow operator; rerunning the same publi
 publication, including after an unpublish. Recover forward with a new patch version through the reviewed workflow, while keeping any independent
 binary or provider pin unchanged when its bytes did not change. For example, reserve `1.10.0` and release `1.10.1`
 rather than trying to recreate `1.10.0`.
+
+The animation below follows a run stopped after npm accepted a version, and the next run adopting it with `W196`.
+
+<DemoScene name="progress" />
 
 Keep artifact validation before publication: build and inspect one tarball, verify its package name, version, and digest,
 exercise that exact file, then give the same path to npm. The publish stage can then remain one upload operation. If the

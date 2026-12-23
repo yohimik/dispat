@@ -1,4 +1,5 @@
 import BondedStatus from './_status.mdx';
+import {DemoScene} from '@site/src/components/DemoScene';
 
 # How a bonded job runs
 

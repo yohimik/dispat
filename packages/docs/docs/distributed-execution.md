@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Distributed execution
 
 Use workers to run parts of a release on other machines. The first node is the **orchestrator**. It also

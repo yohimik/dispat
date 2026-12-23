@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Spaces
 
 A space groups packages that share build and publish settings. Set `path` to one folder or a list of folders. Each

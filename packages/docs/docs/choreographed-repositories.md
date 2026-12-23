@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Linked repositories
 
 Link repositories when each team should keep its own release configuration, but packages need to release in one

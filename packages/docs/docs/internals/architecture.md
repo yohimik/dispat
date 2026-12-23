@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Architecture
 
 Start here when you are working on dispat's source or tracing a release decision. The page follows a run from command

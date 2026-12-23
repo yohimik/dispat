@@ -2,9 +2,9 @@ import type {FC} from 'react';
 import {DemoSceneCanvas} from './DemoSceneCanvas';
 import {useDemoSceneContext} from './DemoSceneContext';
 import {DemoSceneControls} from './DemoSceneControls';
+import {DemoSceneStyle} from './DemoSceneStyle';
 import {DemoSceneTranscript} from './DemoSceneTranscript';
-
-import styles from './styles.module.css';
+import {DEMO_SCENE_CLASS} from './styles';
 
 export interface BaseDemoSceneFigureProps {}
 
@@ -19,14 +19,15 @@ export const DemoSceneFigure: FC<DemoSceneFigureProps> = () => {
   return (
     <figure
       ref={figureRef}
-      className={styles.figure}
+      className={DEMO_SCENE_CLASS.figure}
       aria-labelledby={captionId}
       data-demo-embed={scene.id}
       data-demo-load-state={loadState}>
+      <DemoSceneStyle />
       <DemoSceneCanvas />
       <DemoSceneControls />
-      <figcaption className={styles.caption}>
-        <span id={captionId} className={styles.title}>{scene.title}</span>
+      <figcaption className={DEMO_SCENE_CLASS.caption}>
+        <span id={captionId} className={DEMO_SCENE_CLASS.title}>{scene.title}</span>
         <DemoSceneTranscript />
       </figcaption>
     </figure>

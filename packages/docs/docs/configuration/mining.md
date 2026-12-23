@@ -1,4 +1,5 @@
 import BondedStatus from '../marketplace/_status.mdx';
+import {DemoScene} from '@site/src/components/DemoScene';
 
 # Running tasks on miners
 

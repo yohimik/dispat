@@ -1,3 +1,5 @@
+import {DemoScene} from '@site/src/components/DemoScene';
+
 # Commit message reference
 
 :::note Specification and implementation versions
