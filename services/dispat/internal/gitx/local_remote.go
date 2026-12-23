@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,8 +34,16 @@ const (
 	localRemoteWorkingTreeFolderName = ".git"
 	localRemoteBareAnswerText        = "true"
 	localRemoteDescriptionLineCount  = 2
-	localRemoteHeadsPrefix           = "refs/heads/"
-	localRemotePatternWildcard       = '*'
+	// localRemoteAddedVariablesCount is the variables formatEnvironment adds.
+	localRemoteAddedVariablesCount = 2
+	// localRemoteFiltersPerPattern is the for-each-ref patterns one listed
+	// name needs (formatListingFilters).
+	localRemoteFiltersPerPattern  = 2
+	localRemoteListingCommandName = "for-each-ref"
+	localRemoteLocaleVariables    = "LC_ALL=C"
+	localRemoteLanguageVariable   = "LANG=C"
+	localRemoteHeadsPrefix        = "refs/heads/"
+	localRemotePatternWildcard    = '*'
 	// localRemoteUnsupportedPatternCharacters are the glob characters of
 	// ls-remote's matching this file does not repeat; a pattern holding one
 	// is listed by the transport.
@@ -48,6 +57,7 @@ const (
 	localRemoteListingFieldsCount           = 3
 	localRemoteListingFieldSeparator        = " "
 	localRemoteHeadLineFormat               = "%s\t%s\n"
+	localRemoteLineTerminator               = '\n'
 	localRemoteGitDirectoryVariable         = "GIT_DIR"
 	localRemoteNamespaceVariable            = "GIT_NAMESPACE"
 	localRemoteNoLazyFetchVariable          = "GIT_NO_LAZY_FETCH=1"
@@ -71,17 +81,47 @@ const (
 	localRemoteDurationField          = "took"
 	localRemoteDirectArgument         = "direct"
 	localRemoteListOperationName      = "ls-remote"
+	localRemoteVerdictField           = "verdict"
+	localRemoteRefsField              = "refs"
+	localRemoteReportedReasonsCount   = 64
 
-	localRemoteNotPathReason         = "it is not an absolute path"
-	localRemoteNamespaceReason       = "GIT_NAMESPACE is set, which only the transport applies"
-	localRemoteWorkingTreeReason     = "the repository has a working tree"
-	localRemoteUnreadableReasonText  = "it is not a repository this process can open: "
-	localRemoteNotBareReason         = "the repository is not bare"
-	localRemoteDescriptionReasonText = "git described the repository as "
-	localRemotePatternReasonFormat   = "the pattern %q uses glob characters only the transport matches"
-	localRemoteSettingReasonFormat   = "the repository sets %s, which changes what the transport answers"
-	localRemoteSettingsErrorFormat   = "gitx: reading the settings of %s: %w"
+	localRemoteNotPathReason           = "it is not an absolute path"
+	localRemoteNamespaceReason         = "GIT_NAMESPACE is set, which only the transport applies"
+	localRemoteWorkingTreeReason       = "the repository has a working tree"
+	localRemoteUnreadableReasonText    = "it is not a repository this process can open: "
+	localRemoteNotBareReason           = "the repository is not bare"
+	localRemoteDescriptionReasonText   = "git described the repository as "
+	localRemotePatternReasonFormat     = "the pattern %q uses glob characters only the transport matches"
+	localRemoteSettingReasonFormat     = "%s sets %s, which changes what the transport answers"
+	localRemoteSettingsErrorFormat     = "gitx: reading the settings of %s: %w"
+	localRemoteOwnerReason             = "the repository belongs to another user, whose ownership only the transport checks"
+	localRemoteRewriteReasonFormat     = "this checkout's %s rewrites the remote's address"
+	localRemoteCheckoutErrorFormat     = "this checkout could not be described: %v"
+	localRemoteListingOperationText    = "listing "
+	localRemoteExactOperationFormat    = "listing %d exact refs"
+	localRemoteListingOperationFormat  = "listing %s"
+	localRemoteVerbatimOperationFormat = "%s"
+	localRemoteIsBareFlag              = "--is-bare-repository"
+	localRemoteAbsoluteGitDirFlag      = "--absolute-git-dir"
+	localRemoteEntryLimitErrorFormat   = "gitx: a local ref entry exceeds %d bytes: %w"
+	localRemoteMidEntryErrorText       = "the local ref listing ended mid-entry"
+	localRemoteMalformedEntryText      = "gitx: malformed local ref entry"
+
+	// The scopes `git config --show-scope` names, and who sets a setting in
+	// each, as a reason says it.
+	localRemoteLocalScope          = "local"
+	localRemoteWorktreeScope       = "worktree"
+	localRemoteRepositorySubject   = "the repository"
+	localRemoteScopeSubjectFormat  = "the %s git configuration"
+	localRemoteShowScopeFlag       = "--show-scope"
+	localRemoteScopeSeparator      = "\x00"
+	localRemoteInsteadOfPrefix     = "url."
+	localRemoteInsteadOfSuffix     = ".insteadof"
+	localRemotePushInsteadOfSuffix = ".pushinsteadof"
 )
+
+// localRemoteTrueValues are the spellings git reads as true.
+var localRemoteTrueValues = []string{"true", "yes", "on", "1", ""}
 
 // localRemoteClearedVariables are the variables git clears for the remote
 // side of a local transport (git's local_repo_env), so that the other
@@ -123,7 +163,7 @@ func (c *LocalGitx) formatEnvironment() []string {
 	if !c.isForeignRepository {
 		return os.Environ()
 	}
-	environment := make([]string, 0, len(os.Environ())+localRemoteDescriptionLineCount)
+	environment := make([]string, 0, len(os.Environ())+localRemoteAddedVariablesCount)
 	for _, variable := range os.Environ() {
 		name, _, _ := strings.Cut(variable, localRemoteEnvironmentSeparator)
 		if slices.Contains(localRemoteClearedVariables, name) {
@@ -145,70 +185,127 @@ type localRepositoryRemote struct {
 	log        zerolog.Logger
 	settings   repositorySettings
 	// session moves the repository's refs.
-	session refTransactionSession
+	session *refTransactionSession
+	// ceilings remembers the copies into the repository that were too large.
+	ceilings localCopyCeilingMemo
 	// checkout describes the checkout a fetch writes into, once read.
 	checkoutMu sync.Mutex
 	checkout   *localFetchCheckout
 	// version is the git version the write gate checks, once read.
 	versionMu sync.Mutex
 	version   string
-	// reportedReason is the last fallback reason warned about, so a setting
+	// reportedReasons are the fallback reasons warned about, so a setting
 	// that sends every operation to the transport is warned about once.
-	reportedMu     sync.Mutex
-	reportedReason string
+	reportedMu      sync.Mutex
+	reportedReasons map[string]bool
+}
+
+// localRemoteJudgement is what one handle judged a remote to be: a local
+// repository, or nil for the transport, and until when the judgement holds.
+type localRemoteJudgement struct {
+	local *localRepositoryRemote
+	// expires is when a judgement that may change is made again; zero for
+	// one that holds for the life of the handle.
+	expires time.Time
 }
 
 // judgeLocalRemote opens remote as a local repository, or answers nil when
-// the transport has to reach it, and says which in one debug line.
+// the transport has to reach it, and says which in one debug line. A
+// judgement made while the caller's context ended is not kept, and one that
+// found no repository to open is made again after a while.
 //
 // The repository is found the way git's local transport finds it, path/.git
 // before path; a working tree there, or a path git would only reach by adding
 // a suffix, is left to the transport.
-func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote string) *localRepositoryRemote {
-	local, reason := openLocalRemote(ctx, c, remote)
+func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote string) (localRemoteJudgement, bool) {
+	local, reason, isLasting := openLocalRemote(ctx, c, remote)
+	isKept := ctx.Err() == nil
+	judgement := localRemoteJudgement{local: local}
+	if !isLasting {
+		judgement.expires = time.Now().Add(localRemoteSettingsLifetime)
+	}
 	if local == nil {
 		c.Log.Debug().Str(localRemoteRemoteField, RedactEndpoint(remote)).Str(localRemoteReasonField, reason).
 			Msg(localRemoteJudgedTransportMessage)
-		return nil
+		return judgement, isKept
 	}
 	c.Log.Debug().Str(localRemoteRemoteField, RedactEndpoint(remote)).
 		Str(localRemoteRepositoryField, local.repository.Dir).Msg(localRemoteJudgedLocalMessage)
-	return local
+	return judgement, isKept
 }
 
-func openLocalRemote(ctx context.Context, c *LocalGitx, remote string) (*localRepositoryRemote, string) {
+// openLocalRemote answers the local repository, or why there is none and
+// whether that reason lasts.
+func openLocalRemote(ctx context.Context, c *LocalGitx, remote string) (*localRepositoryRemote, string, bool) {
 	if !isLocalRemotePath(remote) {
-		return nil, localRemoteNotPathReason
+		return nil, localRemoteNotPathReason, true
 	}
 	if _, isSet := os.LookupEnv(localRemoteNamespaceVariable); isSet {
-		return nil, localRemoteNamespaceReason
+		return nil, localRemoteNamespaceReason, true
 	}
 	if _, err := os.Lstat(filepath.Join(remote, localRemoteWorkingTreeFolderName)); err == nil {
-		return nil, localRemoteWorkingTreeReason
+		return nil, localRemoteWorkingTreeReason, true
 	}
 	probe := &LocalGitx{Dir: remote, Log: c.Log, isForeignRepository: true}
-	out, err := probe.run(ctx, transportResolveRevisionCommandName, "--is-bare-repository", "--absolute-git-dir")
+	out, err := probe.run(ctx, transportResolveRevisionCommandName, localRemoteIsBareFlag, localRemoteAbsoluteGitDirFlag)
 	if err != nil {
-		return nil, localRemoteUnreadableReasonText + err.Error()
+		return nil, localRemoteUnreadableReasonText + err.Error(), false
 	}
 	lines := strings.Split(strings.TrimSpace(out), transportObjectLineSeparatorText)
 	if len(lines) != localRemoteDescriptionLineCount || !filepath.IsAbs(lines[1]) {
-		return nil, localRemoteDescriptionReasonText + strings.TrimSpace(out)
+		return nil, localRemoteDescriptionReasonText + strings.TrimSpace(out), true
 	}
 	if lines[0] != localRemoteBareAnswerText {
-		return nil, localRemoteNotBareReason
+		return nil, localRemoteNotBareReason, true
+	}
+	// Git's transport refuses a repository another user owns unless
+	// safe.directory names it; a git started with its directory named, as
+	// every command here is, does not check. So such a repository is the
+	// transport's, which applies the rule.
+	if !isOwnedByThisUser(lines[1]) {
+		return nil, localRemoteOwnerReason, true
 	}
 	repository := &LocalGitx{Dir: lines[1], Log: c.Log, isForeignRepository: true}
 	// The repository's own shared reader answers which objects it holds, and
 	// is what its loose object writer requires.
 	repository.RememberImmutableObjects()
-	return &localRepositoryRemote{
+	local := &localRepositoryRemote{
 		remote:     remote,
 		repository: repository,
 		transport:  gitTransportRemote{git: c, remote: remote},
 		log:        c.Log,
-		session:    refTransactionSession{repository: repository, log: c.Log},
-	}, ""
+		session:    newRefTransactionSession(repository, c.Log),
+	}
+	if reason, err := local.findAddressRewrite(ctx); err != nil || reason != "" {
+		local.close()
+		if err != nil {
+			return nil, fmt.Sprintf(localRemoteCheckoutErrorFormat, err), false
+		}
+		return nil, reason, true
+	}
+	return local, "", true
+}
+
+// findAddressRewrite names a url.<base>.insteadOf or pushInsteadOf of this
+// checkout that rewrites the remote: git would reach the address it rewrites
+// to, which only the transport follows.
+func (r *localRepositoryRemote) findAddressRewrite(ctx context.Context) (string, error) {
+	checkout, err := r.resolveCheckout(ctx)
+	if err != nil {
+		return "", err
+	}
+	values, err := checkout.settings.resolve(ctx, r.transport.git)
+	if err != nil {
+		return "", err
+	}
+	for _, name := range sortedSettingNames(values) {
+		isRewrite := strings.HasPrefix(name, localRemoteInsteadOfPrefix) &&
+			(strings.HasSuffix(name, localRemoteInsteadOfSuffix) || strings.HasSuffix(name, localRemotePushInsteadOfSuffix))
+		if isRewrite && values[name].value != "" && strings.HasPrefix(r.remote, values[name].value) {
+			return fmt.Sprintf(localRemoteRewriteReasonFormat, name), nil
+		}
+	}
+	return "", nil
 }
 
 // handOver logs why an operation goes through the transport: a warning the
@@ -218,10 +315,13 @@ func (r *localRepositoryRemote) handOver(operation, reason string, isOperatorRea
 	level := zerolog.DebugLevel
 	if isOperatorReason {
 		r.reportedMu.Lock()
-		if r.reportedReason != reason {
+		if !r.reportedReasons[reason] {
 			level = zerolog.WarnLevel
+			if r.reportedReasons == nil || len(r.reportedReasons) >= localRemoteReportedReasonsCount {
+				r.reportedReasons = make(map[string]bool)
+			}
+			r.reportedReasons[reason] = true
 		}
-		r.reportedReason = reason
 		r.reportedMu.Unlock()
 	}
 	r.log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
@@ -244,7 +344,7 @@ func (r *localRepositoryRemote) findReadRefusal(ctx context.Context) (string, er
 	}
 	for _, setting := range localRemoteReadSettings {
 		if _, isSet := values[setting]; isSet {
-			return fmt.Sprintf(localRemoteSettingReasonFormat, setting), nil
+			return fmt.Sprintf(localRemoteSettingReasonFormat, values.describeSetter(setting), setting), nil
 		}
 	}
 	return "", nil
@@ -257,7 +357,7 @@ func (r *localRepositoryRemote) listHeads(ctx context.Context, pattern string) (
 	}
 	refusal, err := r.findReadRefusal(ctx)
 	if err != nil {
-		return nil, transportError(err, r.remote, "listing %s", pattern)
+		return nil, transportError(err, r.remote, localRemoteListingOperationFormat, pattern)
 	}
 	if refusal != "" {
 		r.handOver(localRemoteListOperationName, refusal, true)
@@ -266,40 +366,39 @@ func (r *localRepositoryRemote) listHeads(ctx context.Context, pattern string) (
 	started := time.Now()
 	scanner := &remoteHeadScanner{}
 	listing := &localHeadListing{patterns: []string{pattern}, scanner: scanner}
-	_, err = r.repository.runStream(ctx, gitStream{stdout: listing}, append([]string{"for-each-ref", localRemoteListingFormat},
-		formatListingFilters(pattern)...)...)
-	heads, err := completeLocalHeadListing(listing, err, r.remote, "listing "+pattern)
+	_, err = r.repository.runStream(ctx, gitStream{stdout: listing}, append([]string{localRemoteListingCommandName,
+		localRemoteListingFormat}, formatListingFilters(pattern)...)...)
+	heads, err := completeLocalHeadListing(listing, err, r.remote, localRemoteListingOperationText+pattern)
 	r.traceOperation(started, localRemoteListOperationName, pattern)
 	return heads, err
 }
 
 func (r *localRepositoryRemote) listHeadsExact(ctx context.Context, refs []string) ([]RemoteHead, error) {
-	operation := fmt.Sprintf("listing %d exact refs", len(refs))
+	operation := fmt.Sprintf(localRemoteExactOperationFormat, len(refs))
 	refusal, err := r.findReadRefusal(ctx)
 	if err != nil {
-		return nil, transportError(err, r.remote, "%s", operation)
+		return nil, transportError(err, r.remote, localRemoteVerbatimOperationFormat, operation)
 	}
 	if refusal != "" {
 		r.handOver(localRemoteListOperationName, refusal, true)
 		return r.transport.listHeadsExact(ctx, refs)
 	}
 	started := time.Now()
+	defer r.traceOperation(started, append([]string{localRemoteListOperationName}, refs...)...)
 	scanner := &remoteHeadScanner{maxHeads: len(refs)}
 	listing := &localHeadListing{patterns: refs, scanner: scanner}
-	filters := make([]string, 0, len(refs)*localRemoteDescriptionLineCount)
+	filters := make([]string, 0, len(refs)*localRemoteFiltersPerPattern)
 	for _, ref := range refs {
 		filters = append(filters, formatListingFilters(ref)...)
 	}
 	_, err = r.repository.runStream(ctx, gitStream{stdout: listing},
-		append([]string{"for-each-ref", localRemoteListingFormat}, filters...)...)
-	heads, err := completeLocalHeadListing(listing, err, r.remote, operation)
-	r.traceOperation(started, append([]string{localRemoteListOperationName}, refs...)...)
-	return heads, err
+		append([]string{localRemoteListingCommandName, localRemoteListingFormat}, filters...)...)
+	return completeLocalHeadListing(listing, err, r.remote, operation)
 }
 
 func completeLocalHeadListing(listing *localHeadListing, err error, remote, operation string) ([]RemoteHead, error) {
 	if listing.pending.Len() != 0 && listing.scanner.err == nil && err == nil {
-		err = errors.New("the local ref listing ended mid-entry")
+		err = errors.New(localRemoteMidEntryErrorText)
 	}
 	return completeRemoteHeadListing(listing.scanner, err, remote, operation)
 }
@@ -329,11 +428,11 @@ type localHeadListing struct {
 func (l *localHeadListing) Write(p []byte) (int, error) {
 	consumed := len(p)
 	for len(p) > 0 && l.scanner.err == nil {
-		end := bytes.IndexByte(p, '\n')
+		end := bytes.IndexByte(p, localRemoteLineTerminator)
 		if end < 0 {
 			l.pending.Write(p)
 			if l.pending.Len() > MaxTreeEntryBytes {
-				l.scanner.err = fmt.Errorf("gitx: a local ref entry exceeds %d bytes: %w", MaxTreeEntryBytes, ErrTransportLimit)
+				l.scanner.err = fmt.Errorf(localRemoteEntryLimitErrorFormat, MaxTreeEntryBytes, ErrTransportLimit)
 			}
 			break
 		}
@@ -352,7 +451,7 @@ func (l *localHeadListing) Write(p []byte) (int, error) {
 func (l *localHeadListing) acceptLine(line string) {
 	fields := strings.SplitN(line, localRemoteListingFieldSeparator, localRemoteListingFieldsCount)
 	if len(fields) != localRemoteListingFieldsCount {
-		l.scanner.err = errors.New("gitx: malformed local ref entry")
+		l.scanner.err = errors.New(localRemoteMalformedEntryText)
 		return
 	}
 	oid, objectType, ref := fields[0], fields[1], fields[2]
@@ -415,7 +514,47 @@ type repositorySettings struct {
 	mu          sync.Mutex
 	describedAt time.Time
 	stamp       localFileStamp
-	values      map[string]string
+	values      settingValues
+}
+
+// settingValues are the settings git reads in a repository, names lower case
+// as git prints them, each with the last value stated and where.
+type settingValues map[string]settingValue
+
+// settingValue is one setting: its value, the empty string for a setting
+// stated without one (which git reads as true), and the scope that stated it.
+type settingValue struct {
+	value string
+	scope string
+}
+
+// isFalse reports whether name is stated as false.
+func (v settingValues) isFalse(name string) bool {
+	setting, isSet := v[name]
+	return isSet && slices.Contains(localRemoteFalseValues, strings.ToLower(setting.value))
+}
+
+// isTrue reports whether name is stated as true.
+func (v settingValues) isTrue(name string) bool {
+	setting, isSet := v[name]
+	return isSet && slices.Contains(localRemoteTrueValues, strings.ToLower(setting.value))
+}
+
+// describeSetter is who stated a setting, as a reason says it: the
+// repository for its own configuration, the scope otherwise.
+func (v settingValues) describeSetter(name string) string {
+	switch scope := v[name].scope; scope {
+	case localRemoteLocalScope, localRemoteWorktreeScope:
+		return localRemoteRepositorySubject
+	default:
+		return fmt.Sprintf(localRemoteScopeSubjectFormat, scope)
+	}
+}
+
+// sortedSettingNames is the names of the settings in byte order, so a reason
+// chosen among several is the same at every call.
+func sortedSettingNames(values settingValues) []string {
+	return slices.Sorted(maps.Keys(values))
 }
 
 // localFileStamp is what tells one state of a file from another without
@@ -434,10 +573,8 @@ func stampLocalFile(path string) localFileStamp {
 	return localFileStamp{isPresent: true, size: info.Size(), modified: info.ModTime()}
 }
 
-// resolve answers the settings git reads in the repository, names lower case
-// as git prints them. A setting stated without a value is true to git, and
-// is answered as the empty string.
-func (s *repositorySettings) resolve(ctx context.Context, repository *LocalGitx) (map[string]string, error) {
+// resolve answers the settings git reads in the repository.
+func (s *repositorySettings) resolve(ctx context.Context, repository *LocalGitx) (settingValues, error) {
 	configPath := s.configPath
 	if configPath == "" {
 		configPath = filepath.Join(repository.Dir, localRemoteConfigurationFileName)
@@ -449,17 +586,25 @@ func (s *repositorySettings) resolve(ctx context.Context, repository *LocalGitx)
 		return s.values, nil
 	}
 	out, err := repository.run(ctx, looseObjectStoreConfigurationCommandName, looseObjectStoreNullTerminatedFlag,
-		looseObjectStoreListFlag)
+		localRemoteShowScopeFlag, looseObjectStoreListFlag)
 	if err != nil {
 		return nil, fmt.Errorf(localRemoteSettingsErrorFormat, repository.Dir, err)
 	}
-	values := make(map[string]string)
-	for _, entry := range strings.Split(out, looseObjectStoreFieldTerminatorText) {
-		name, value, _ := strings.Cut(entry, transportObjectLineSeparatorText)
+	s.describedAt, s.stamp, s.values = time.Now(), stamp, parseScopedSettings(out)
+	return s.values, nil
+}
+
+// parseScopedSettings reads `git config --null --show-scope --list`: a scope
+// and an entry per setting, each ended by a NUL, the entry a name and, after
+// a newline, its value.
+func parseScopedSettings(out string) settingValues {
+	values := make(settingValues)
+	fields := strings.Split(out, localRemoteScopeSeparator)
+	for index := 0; index+1 < len(fields); index += localRemoteDescriptionLineCount {
+		name, value, _ := strings.Cut(fields[index+1], transportObjectLineSeparatorText)
 		if name != "" {
-			values[name] = value
+			values[name] = settingValue{value: value, scope: fields[index]}
 		}
 	}
-	s.describedAt, s.stamp, s.values = time.Now(), stamp, values
-	return values, nil
+	return values
 }

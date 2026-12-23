@@ -133,6 +133,9 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 		return a.refuseToServe(err)
 	}
 	git := &gitx.LocalGitx{Dir: state.Cache, Log: a.log}
+	// The node is the owner of its cache handle: the helpers it keeps on a
+	// mailbox that is a local repository end with it.
+	defer git.CloseLocalRemotes()
 	report := execution.FormatNodeReport(opts.Version, git.GitVersion(ctx),
 		settings.ResolveConcurrency(), formatTransferLimits(settings))
 	report.AuthorityID = nodeSlots.AuthorityID()

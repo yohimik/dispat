@@ -22,12 +22,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -40,8 +43,10 @@ const (
 	localRemoteWindowsPlatformName = "windows"
 	localRemoteExecutableModeBits  = 0o111
 	// localRemoteTransactionMinimumMinorVersion is the first git 2 release
-	// whose `update-ref --stdin` has the start, prepare and commit verbs.
-	localRemoteTransactionMinimumMinorVersion = 27
+	// whose `update-ref --stdin` runs a second transaction after a first one
+	// was committed, which the held-open session relies on; 2.27 brought the
+	// start, prepare and commit verbs, and 2.30 a session of many.
+	localRemoteTransactionMinimumMinorVersion = 30
 	localRemoteGitMajorVersion                = 2
 	localRemoteGitVersionNumbersCount         = 2
 	// localRemoteDeleteAttemptsCount bounds the transactions of one delete:
@@ -53,7 +58,18 @@ const (
 	localRemoteVerifyCommandFormat = "verify %s %s"
 	localRemoteDeleteCommandFormat = "delete %s %s"
 	localRemoteRefReadFormat       = "--format=%(objectname) %(refname)"
+	localRemoteTipFormat           = "--format=%(objectname)"
+	localRemoteSymbolicRefPrefix   = "ref:"
+	localRemoteTipsFailedText      = "the refs a copy widens its boundary to could not be listed"
 	localRemoteZeroDigit           = "0"
+	localRemoteHeadFileName        = "HEAD"
+	localRemoteHooksPathPrefixes   = "~%"
+
+	localRemoteAdvertiseAtomicSetting     = "receive.advertiseatomic"
+	localRemoteDenyDeleteCurrentSetting   = "receive.denydeletecurrent"
+	localRemoteReceiveUnpackLimit         = "receive.unpacklimit"
+	localRemoteFetchUnpackLimit           = "fetch.unpacklimit"
+	localRemoteTransferUnpackLimitSetting = "transfer.unpacklimit"
 
 	localRemotePushOperationName   = "push"
 	localRemoteDeleteOperationName = "delete"
@@ -63,6 +79,18 @@ const (
 	localRemoteMaintenanceQuiet    = "--quiet"
 
 	localRemoteHookReasonFormat      = "the repository has a %s hook"
+	localRemoteHooksPathReasonFormat = "core.hooksPath is %q, which only git expands"
+	localRemoteAtomicReason          = "receive.advertiseAtomic is false, so the transport refuses an atomic push"
+	localRemoteDeleteCurrentReason   = "a delete names the branch the repository's HEAD names"
+	localRemoteCancelledReasonText   = "the caller stopped waiting before anything was sent"
+	localRemoteAtomicErrorFormat     = "gitx: atomic push on %s: %w"
+	localRemoteAtomicRefusedFormat   = "gitx: atomic push on %s: %w: %w"
+	localRemoteLeasedErrorFormat     = "gitx: %s on %s: %w"
+	localRemoteLeasedRefusedFormat   = "gitx: %s on %s was refused (%w): %w"
+	localRemoteUnknownErrorFormat    = "%w: %w"
+	localRemoteAtomicOperationFormat = "atomically pushing %d refs"
+	localRemoteLeasedOperationFormat = "pushing %s"
+	localRemoteWriteMessage          = "a coordination remote was written in place"
 	localRemoteWorktreeReason        = "the repository has linked worktrees"
 	localRemoteShallowReason         = "the repository is shallow"
 	localRemoteWindowsReason         = "writes on Windows are left to the transport"
@@ -74,7 +102,21 @@ const (
 	localRemoteRefLineErrorText      = "gitx: malformed local ref line"
 	localRemoteMaintenanceFailedText = "automatic maintenance of a local coordination remote failed"
 	localRemoteDeleteUnsettledText   = "a leased delete in a local coordination remote did not settle"
+	localRemoteSettingsFailedText    = "the settings of a local coordination remote could not be read for its maintenance"
 )
+
+// localRemoteUnsetBranchResult is a ref of a delete with no outcome yet.
+const localRemoteUnsetBranchResult BranchResult = 0
+
+// localRemoteVerdictNames name a push verdict in the debug line of a write.
+var localRemoteVerdictNames = map[localRemotePushVerdict]string{
+	localRemotePushApplied: "applied", localRemotePushStale: "stale", localRemotePushRefused: "refused",
+	localRemotePushUnknown: "unknown", localRemotePushHandedOver: "handed over",
+}
+
+// localRemoteDeleteCurrentAllowances are the values of receive.denyDeleteCurrent
+// with which receive-pack deletes the branch HEAD names.
+var localRemoteDeleteCurrentAllowances = []string{"false", "no", "off", "0", "ignore", "warn"}
 
 // localRemoteReceiveHooks are the hooks receive-pack runs, any of which can
 // refuse a push or act on it.
@@ -86,9 +128,7 @@ var localRemoteReceiveHooks = []string{
 // or alters a push. A repository stating one, other than as false, is
 // written by the transport.
 var localRemoteWriteSettings = []string{
-	"receive.advertiseatomic",
 	"receive.denydeletes",
-	"receive.denydeletecurrent",
 	"receive.denynonfastforwards",
 	"receive.fsckobjects",
 	"receive.hiderefs",
@@ -131,50 +171,83 @@ type localRemotePushResult struct {
 var errLocalCopyCorrupt = errors.New("gitx: an object to send is corrupt")
 
 func (r *localRepositoryRemote) pushAtomic(ctx context.Context, updates []leasedRefUpdate) error {
-	result := r.writeUpdates(ctx, updates)
+	result := r.writeUpdates(ctx, updates, true)
 	switch result.verdict {
 	case localRemotePushHandedOver:
 		return r.transport.pushAtomic(ctx, updates)
 	case localRemotePushApplied:
 		return nil
 	case localRemotePushStale:
-		return fmt.Errorf("gitx: atomic push on %s: %w", RedactURL(r.remote), ErrLeaseRejected)
+		return fmt.Errorf(localRemoteAtomicErrorFormat, RedactURL(r.remote), ErrLeaseRejected)
 	case localRemotePushRefused:
-		return fmt.Errorf("gitx: atomic push on %s: %w: %w", RedactURL(r.remote), ErrRemoteRefused, result.reason)
+		return fmt.Errorf(localRemoteAtomicRefusedFormat, RedactURL(r.remote), ErrRemoteRefused, result.reason)
 	}
-	return fmt.Errorf("%w: %w", ErrPushUnknown, transportError(result.reason, r.remote, "atomically pushing %d refs", len(updates)))
+	return fmt.Errorf(localRemoteUnknownErrorFormat, ErrPushUnknown,
+		transportError(result.reason, r.remote, localRemoteAtomicOperationFormat, len(updates)))
 }
 
 func (r *localRepositoryRemote) pushLeased(ctx context.Context, update leasedRefUpdate) error {
-	result := r.writeUpdates(ctx, []leasedRefUpdate{update})
+	result := r.writeUpdates(ctx, []leasedRefUpdate{update}, false)
 	switch result.verdict {
 	case localRemotePushHandedOver:
 		return r.transport.pushLeased(ctx, update)
 	case localRemotePushApplied:
 		return nil
 	case localRemotePushStale:
-		return fmt.Errorf("gitx: %s on %s: %w", update.ref, RedactURL(r.remote), ErrLeaseRejected)
+		return fmt.Errorf(localRemoteLeasedErrorFormat, update.ref, RedactURL(r.remote), ErrLeaseRejected)
 	case localRemotePushRefused:
-		return fmt.Errorf("gitx: %s on %s was refused (%w): %w", update.ref, RedactURL(r.remote), result.reason, ErrRemoteRefused)
+		return fmt.Errorf(localRemoteLeasedRefusedFormat, update.ref, RedactURL(r.remote), result.reason, ErrRemoteRefused)
 	}
-	return fmt.Errorf("%w: %w", ErrPushUnknown, transportError(result.reason, r.remote, "pushing %s", update.ref))
+	return fmt.Errorf(localRemoteUnknownErrorFormat, ErrPushUnknown,
+		transportError(result.reason, r.remote, localRemoteLeasedOperationFormat, update.ref))
 }
 
-// writeUpdates moves every ref to its new object under its lease, or none.
-func (r *localRepositoryRemote) writeUpdates(ctx context.Context, updates []leasedRefUpdate) localRemotePushResult {
-	if reason, isOperator := r.findWriteRefusal(ctx); reason != "" {
-		r.handOver(localRemotePushOperationName, reason, isOperator)
-		return localRemotePushResult{verdict: localRemotePushHandedOver}
-	}
+// writeUpdates moves every ref to its new object under its lease, or none,
+// and logs what became of it. isAtomic is a write the transport would make
+// as an atomic push, whatever its number of refs.
+func (r *localRepositoryRemote) writeUpdates(ctx context.Context, updates []leasedRefUpdate, isAtomic bool) localRemotePushResult {
+	refs := updateRefNames(updates)
 	started := time.Now()
+	result := r.decideUpdates(ctx, updates, isAtomic)
+	if result.verdict != localRemotePushHandedOver {
+		r.logWrite(localRemotePushOperationName, refs, result)
+		r.traceOperation(started, append([]string{localRemotePushOperationName}, refs...)...)
+	}
+	return result
+}
+
+func updateRefNames(updates []leasedRefUpdate) []string {
 	refs := make([]string, 0, len(updates))
 	for _, update := range updates {
 		refs = append(refs, update.ref)
 	}
+	return refs
+}
+
+// logWrite is the debug line of a write answered here: its refs, its verdict,
+// and for a refusal or an unknown outcome why.
+func (r *localRepositoryRemote) logWrite(operation string, refs []string, result localRemotePushResult) {
+	event := r.log.Debug().Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Str(localRemoteOperationField, operation).
+		Strs(localRemoteRefsField, refs).Str(localRemoteVerdictField, localRemoteVerdictNames[result.verdict])
+	if result.reason != nil {
+		event = event.Err(result.reason)
+	}
+	event.Msg(localRemoteWriteMessage)
+}
+
+func (r *localRepositoryRemote) decideUpdates(ctx context.Context, updates []leasedRefUpdate, isAtomic bool) localRemotePushResult {
+	if err := ctx.Err(); err != nil {
+		return localRemotePushResult{verdict: localRemotePushUnknown, reason: fmt.Errorf(localRemoteUnknownErrorFormat,
+			errors.New(localRemoteCancelledReasonText), err)}
+	}
+	if reason, isOperator := r.findWriteRefusal(ctx, isAtomic); reason != "" {
+		r.handOver(localRemotePushOperationName, reason, isOperator)
+		return localRemotePushResult{verdict: localRemotePushHandedOver}
+	}
+	refs := updateRefNames(updates)
 	current, err := r.readExactRefs(ctx, refs)
 	if err != nil {
-		r.handOver(localRemotePushOperationName, fmt.Sprintf(localRemoteReadErrorReasonFormat, err), false)
-		return localRemotePushResult{verdict: localRemotePushHandedOver}
+		return r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteReadErrorReasonFormat, err), err)
 	}
 	commands, tips := make([]string, 0, len(updates)), make([]string, 0, len(updates))
 	// expected is where each ref has to be for the transaction to prepare.
@@ -193,23 +266,12 @@ func (r *localRepositoryRemote) writeUpdates(ctx context.Context, updates []leas
 			tips = append(tips, update.oid)
 		}
 	}
-	if len(tips) == 0 {
-		r.traceOperation(started, append([]string{localRemotePushOperationName}, refs...)...)
-		return localRemotePushResult{verdict: localRemotePushApplied}
-	}
-	copier := localObjectCopy{source: r.transport.git, destination: r.repository}
-	if err := copier.copyClosures(ctx, tips); err != nil {
-		switch {
-		case errors.Is(err, errLocalCopyDeclined):
-			r.handOver(localRemotePushOperationName, fmt.Sprintf(localRemoteCopyReasonFormat, err), false)
-			return localRemotePushResult{verdict: localRemotePushHandedOver}
-		case errors.Is(err, errLocalCopyCorrupt):
-			return localRemotePushResult{verdict: localRemotePushRefused, reason: err}
+	if len(tips) > 0 {
+		if result, isDecided := r.copyTips(ctx, tips, current); isDecided {
+			return result
 		}
-		return localRemotePushResult{verdict: localRemotePushUnknown, reason: err}
 	}
 	result := r.session.apply(ctx, commands)
-	defer r.traceOperation(started, append([]string{localRemotePushOperationName}, refs...)...)
 	switch result.outcome {
 	case refTransactionCommitted:
 		return localRemotePushResult{verdict: localRemotePushApplied}
@@ -219,6 +281,56 @@ func (r *localRepositoryRemote) writeUpdates(ctx context.Context, updates []leas
 	return r.settleUnprepared(ctx, expected, result.reason)
 }
 
+// copyTips copies what the tips need into the repository, the refs the write
+// read being the boundary, and answers a verdict when the write ends here.
+// Nothing was sent to any ref yet, so a copy that failed for anything but a
+// corrupt object or a cancelled caller is the transport's to make.
+func (r *localRepositoryRemote) copyTips(ctx context.Context, tips []string, current map[string]string) (localRemotePushResult, bool) {
+	values, err := r.settings.resolve(ctx, r.repository)
+	if err != nil {
+		return r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteGateErrorReasonFormat, err), err), true
+	}
+	boundary := make(map[string]bool, len(current))
+	for _, oid := range current {
+		boundary[oid] = true
+	}
+	copier := localObjectCopy{source: r.transport.git, destination: r.repository, boundary: boundary,
+		widenBoundary: func() []string {
+			return listRefTips(ctx, r.repository, localRemoteHeadsPrefix, r.log)
+		}, maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))}
+	err = r.ceilings.copyWithMemo(ctx, copier, tips)
+	switch {
+	case err == nil:
+		return localRemotePushResult{}, false
+	case errors.Is(err, errLocalCopyCorrupt):
+		return localRemotePushResult{verdict: localRemotePushRefused, reason: err}, true
+	}
+	return r.handOverOrUnknown(ctx, localRemotePushOperationName, fmt.Sprintf(localRemoteCopyReasonFormat, err), err), true
+}
+
+// handOverOrUnknown hands an operation nothing was sent for to the transport,
+// unless the caller stopped waiting: then the transport would not run either,
+// and the outcome is unknown, as a push cut short is.
+func (r *localRepositoryRemote) handOverOrUnknown(ctx context.Context, operation, reason string, err error) localRemotePushResult {
+	if ctx.Err() != nil {
+		return localRemotePushResult{verdict: localRemotePushUnknown, reason: err}
+	}
+	r.handOver(operation, reason, false)
+	return localRemotePushResult{verdict: localRemotePushHandedOver}
+}
+
+// listRefTips answers the object of every ref of git below prefix: the
+// boundary a copy widens to when a new commit names a parent outside the
+// refs the operation read. A listing that fails widens nothing.
+func listRefTips(ctx context.Context, git *LocalGitx, prefix string, log zerolog.Logger) []string {
+	out, err := git.run(ctx, localRemoteListingCommandName, localRemoteTipFormat, prefix)
+	if err != nil {
+		log.Debug().Err(err).Str(refTransactionDirField, git.Dir).Msg(localRemoteTipsFailedText)
+		return nil
+	}
+	return strings.Fields(out)
+}
+
 // settleUnprepared tells a lost lease from a refusal once a transaction moved
 // nothing, by one exact read: a ref no longer where the transaction expected
 // it lost its lease.
@@ -226,10 +338,7 @@ func (r *localRepositoryRemote) settleUnprepared(ctx context.Context, expected m
 	if ctx.Err() != nil {
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: reason}
 	}
-	refs := make([]string, 0, len(expected))
-	for ref := range expected {
-		refs = append(refs, ref)
-	}
+	refs := slices.Sorted(maps.Keys(expected))
 	current, err := r.readExactRefs(ctx, refs)
 	if err != nil {
 		return localRemotePushResult{verdict: localRemotePushUnknown, reason: errors.Join(reason, err)}
@@ -256,7 +365,10 @@ func (r *localRepositoryRemote) deleteLeased(ctx context.Context, leases []Branc
 		r.handOver(localRemoteDeleteOperationName, localRemoteDeleteLeaseReason, false)
 		return r.transport.deleteLeased(ctx, leases, refs)
 	}
-	if reason, isOperator := r.findWriteRefusal(ctx); reason != "" {
+	if err := ctx.Err(); err != nil {
+		return r.formatDeleteOutcomes(leases, refs, make([]BranchResult, len(leases)), BranchUnknown), nil
+	}
+	if reason, isOperator := r.findDeleteRefusal(ctx, refs); reason != "" {
 		r.handOver(localRemoteDeleteOperationName, reason, isOperator)
 		return r.transport.deleteLeased(ctx, leases, refs)
 	}
@@ -275,49 +387,97 @@ func (r *localRepositoryRemote) deleteLeased(ctx context.Context, leases []Branc
 		}
 		pending = append(pending, i)
 	}
-	isDeleted := false
+	pending = r.deleteTogether(ctx, leases, refs, pending, results)
+	for _, i := range pending {
+		r.deleteAlone(ctx, leases, refs, i, results)
+	}
+	outcomes := r.formatDeleteOutcomes(leases, refs, results, BranchUnknown)
+	r.traceOperation(started, append([]string{localRemoteDeleteOperationName}, refs...)...)
+	if slices.Contains(results, BranchDeleted) {
+		r.runOwedMaintenance(ctx)
+	}
+	return outcomes, nil
+}
+
+// formatDeleteOutcomes answers an outcome per lease, unset ones as fallback,
+// and logs them.
+func (r *localRepositoryRemote) formatDeleteOutcomes(leases []BranchLease, refs []string, results []BranchResult,
+	fallback BranchResult) []BranchOutcome {
+	outcomes := make([]BranchOutcome, 0, len(leases))
+	for i, lease := range leases {
+		if results[i] == localRemoteUnsetBranchResult {
+			results[i] = fallback
+		}
+		outcomes = append(outcomes, BranchOutcome{Branch: lease.Branch, Result: results[i]})
+	}
+	r.log.Debug().Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Str(localRemoteOperationField, localRemoteDeleteOperationName).
+		Strs(localRemoteRefsField, refs).Interface(localRemoteVerdictField, results).Msg(localRemoteWriteMessage)
+	return outcomes
+}
+
+// deleteTogether deletes the pending refs in one transaction, setting aside
+// the ones another writer moved, as a non-atomic push does with a stale ref,
+// and answers the refs left for one transaction each: those of a transaction
+// that failed for another reason than a moved ref, which a push would still
+// have deleted one by one.
+func (r *localRepositoryRemote) deleteTogether(ctx context.Context, leases []BranchLease, refs []string,
+	pending []int, results []BranchResult) []int {
 	for attempt := 0; attempt < localRemoteDeleteAttemptsCount && len(pending) > 0; attempt++ {
 		commands := make([]string, 0, len(pending))
 		for _, i := range pending {
 			commands = append(commands, fmt.Sprintf(localRemoteDeleteCommandFormat, refs[i], leases[i].ExpectedOld))
 		}
 		result := r.session.apply(ctx, commands)
-		if result.outcome == refTransactionCommitted {
+		switch {
+		case result.outcome == refTransactionCommitted:
 			markBranchResults(results, pending, BranchDeleted)
-			pending, isDeleted = nil, true
-			break
-		}
-		if result.outcome == refTransactionUnknown || ctx.Err() != nil {
+			return nil
+		case result.outcome == refTransactionUnknown || ctx.Err() != nil:
 			r.log.Debug().Err(result.reason).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteDeleteUnsettledText)
 			markBranchResults(results, pending, BranchUnknown)
-			pending = nil
-			break
+			return nil
 		}
 		remaining, err := r.setAsideMovedDeletes(ctx, leases, refs, pending, results)
-		if err != nil || len(remaining) == len(pending) {
+		if err != nil {
 			r.log.Debug().Err(errors.Join(result.reason, err)).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).
 				Msg(localRemoteDeleteUnsettledText)
-			markBranchResults(results, remaining, BranchRefused)
-			pending = nil
-			break
+			markBranchResults(results, pending, BranchUnknown)
+			return nil
+		}
+		if len(remaining) == len(pending) {
+			return remaining
 		}
 		pending = remaining
 	}
-	markBranchResults(results, pending, BranchUnknown)
-	outcomes := make([]BranchOutcome, 0, len(leases))
-	for i, lease := range leases {
-		outcomes = append(outcomes, BranchOutcome{Branch: lease.Branch, Result: results[i]})
+	return pending
+}
+
+// deleteAlone deletes one ref in a transaction of its own.
+func (r *localRepositoryRemote) deleteAlone(ctx context.Context, leases []BranchLease, refs []string, i int, results []BranchResult) {
+	result := r.session.apply(ctx, []string{fmt.Sprintf(localRemoteDeleteCommandFormat, refs[i], leases[i].ExpectedOld)})
+	if result.outcome == refTransactionCommitted {
+		results[i] = BranchDeleted
+		return
 	}
-	r.traceOperation(started, append([]string{localRemoteDeleteOperationName}, refs...)...)
-	if isDeleted {
-		r.runOwedMaintenance(ctx)
+	if result.outcome == refTransactionUnknown || ctx.Err() != nil {
+		results[i] = BranchUnknown
+		return
 	}
-	return outcomes, nil
+	settled := r.settleUnprepared(ctx, map[string]string{refs[i]: leases[i].ExpectedOld}, result.reason)
+	switch settled.verdict {
+	case localRemotePushStale:
+		results[i] = BranchStale
+	case localRemotePushRefused:
+		r.log.Debug().Err(settled.reason).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteDeleteUnsettledText)
+		results[i] = BranchRefused
+	default:
+		results[i] = BranchUnknown
+	}
 }
 
 // setAsideMovedDeletes marks stale the pending refs that are no longer at
-// their lease, and answers the rest. A read that fails answers every pending
-// ref, so nothing is marked on a guess.
+// their lease, and answers the rest. A read that fails is answered as an
+// error, so nothing is marked on a guess.
 func (r *localRepositoryRemote) setAsideMovedDeletes(ctx context.Context, leases []BranchLease, refs []string,
 	pending []int, results []BranchResult) ([]int, error) {
 	pendingRefs := make([]string, 0, len(pending))
@@ -348,18 +508,18 @@ func markBranchResults(results []BranchResult, indexes []int, result BranchResul
 // runOwedMaintenance is the automatic maintenance receive-pack would have run
 // after the push (receive.autogc), paced as a fetch's is. It runs once a run
 // closed branches, after their outcome is known, so it is never between a
-// write and the next hand-off.
+// write and the next hand-off. The repository's reader is ended after it, so
+// no answer about a pack the maintenance removed outlives it.
 func (r *localRepositoryRemote) runOwedMaintenance(ctx context.Context) {
 	values, err := r.settings.resolve(ctx, r.repository)
 	if err != nil {
+		r.log.Debug().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteSettingsFailedText)
 		return
 	}
-	if value, isSet := values[localRemoteAutoGCSetting]; isSet && slices.Contains(localRemoteFalseValues, strings.ToLower(value)) {
+	if values.isFalse(localRemoteAutoGCSetting) || !automaticMaintenance.isDue(r.repository.Dir) {
 		return
 	}
-	if !automaticMaintenance.isDue(r.repository.Dir) {
-		return
-	}
+	defer r.repository.CloseObjectReader()
 	if _, err := r.repository.run(ctx, localRemoteMaintenanceCommand, localRemoteMaintenanceRun,
 		localRemoteMaintenanceAuto, localRemoteMaintenanceQuiet); err != nil {
 		r.log.Warn().Err(err).Str(localRemoteRemoteField, RedactEndpoint(r.remote)).Msg(localRemoteMaintenanceFailedText)
@@ -368,9 +528,9 @@ func (r *localRepositoryRemote) runOwedMaintenance(ctx context.Context) {
 
 // findWriteRefusal names what makes the transport's write differ from this
 // file's, and whether an operator stated it: a hook, a setting, a linked
-// worktree, a shallow repository, a git without transaction verbs. It
-// answers the empty string when there is nothing.
-func (r *localRepositoryRemote) findWriteRefusal(ctx context.Context) (string, bool) {
+// worktree, a shallow repository, a git without the transaction verbs this
+// file needs. It answers the empty string when there is nothing.
+func (r *localRepositoryRemote) findWriteRefusal(ctx context.Context, isAtomic bool) (string, bool) {
 	if runtime.GOOS == localRemoteWindowsPlatformName {
 		return localRemoteWindowsReason, false
 	}
@@ -379,10 +539,22 @@ func (r *localRepositoryRemote) findWriteRefusal(ctx context.Context) (string, b
 		return fmt.Sprintf(localRemoteGateErrorReasonFormat, err), false
 	}
 	if setting := findWriteSetting(values); setting != "" {
-		return fmt.Sprintf(localRemoteSettingReasonFormat, setting), true
+		return fmt.Sprintf(localRemoteSettingReasonFormat, values.describeSetter(setting), setting), true
 	}
-	if hook := r.findReceiveHook(values); hook != "" {
-		return fmt.Sprintf(localRemoteHookReasonFormat, hook), true
+	// Every write here is atomic; the transport's atomic push needs the
+	// receiving side to offer it.
+	if isAtomic && values.isFalse(localRemoteAdvertiseAtomicSetting) {
+		return localRemoteAtomicReason, true
+	}
+	if reason := r.findReceiveHook(values); reason != "" {
+		return reason, true
+	}
+	checkout, err := r.resolveCheckout(ctx)
+	if err != nil {
+		return fmt.Sprintf(localRemoteGateErrorReasonFormat, err), false
+	}
+	if isExecutableFile(checkout.prePushPath) {
+		return localRemotePrePushReason, true
 	}
 	if entries, err := os.ReadDir(filepath.Join(r.repository.Dir, localRemoteWorktreesFolderName)); err == nil && len(entries) > 0 {
 		return localRemoteWorktreeReason, true
@@ -396,28 +568,69 @@ func (r *localRepositoryRemote) findWriteRefusal(ctx context.Context) (string, b
 	return "", false
 }
 
-func findWriteSetting(values map[string]string) string {
-	for name, value := range values {
-		isWriteSetting := slices.Contains(localRemoteWriteSettings, name) ||
-			slices.ContainsFunc(localRemoteWriteSettingPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
-		if isWriteSetting && !slices.Contains(localRemoteFalseValues, strings.ToLower(value)) {
+// findDeleteRefusal is findWriteRefusal for a delete, which receive-pack also
+// refuses for the branch HEAD names unless receive.denyDeleteCurrent allows it.
+func (r *localRepositoryRemote) findDeleteRefusal(ctx context.Context, refs []string) (string, bool) {
+	if reason, isOperator := r.findWriteRefusal(ctx, false); reason != "" {
+		return reason, isOperator
+	}
+	values, err := r.settings.resolve(ctx, r.repository)
+	if err != nil {
+		return fmt.Sprintf(localRemoteGateErrorReasonFormat, err), false
+	}
+	if setting, isSet := values[localRemoteDenyDeleteCurrentSetting]; isSet &&
+		slices.Contains(localRemoteDeleteCurrentAllowances, strings.ToLower(setting.value)) {
+		return "", false
+	}
+	head, err := os.ReadFile(filepath.Join(r.repository.Dir, localRemoteHeadFileName))
+	if err != nil {
+		return fmt.Sprintf(localRemoteGateErrorReasonFormat, err), false
+	}
+	target, isSymbolic := strings.CutPrefix(strings.TrimSpace(string(head)), localRemoteSymbolicRefPrefix)
+	if isSymbolic && slices.Contains(refs, strings.TrimSpace(target)) {
+		return localRemoteDeleteCurrentReason, false
+	}
+	return "", false
+}
+
+// findWriteSetting names the first write setting the repository states other
+// than as false, in a fixed order so the reason is the same at every call.
+func findWriteSetting(values settingValues) string {
+	for _, name := range localRemoteWriteSettings {
+		if _, isSet := values[name]; isSet && !values.isFalse(name) {
+			return name
+		}
+	}
+	for _, name := range sortedSettingNames(values) {
+		isFamily := slices.ContainsFunc(localRemoteWriteSettingPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+		if isFamily && !values.isFalse(name) {
 			return name
 		}
 	}
 	return ""
 }
 
+// isExecutableFile is a file git would run as a hook.
+func isExecutableFile(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&localRemoteExecutableModeBits != 0
+}
+
 // findReceiveHook names a receive hook git would run in the repository: an
-// executable file of that name in core.hooksPath, or in its hooks folder.
-func (r *localRepositoryRemote) findReceiveHook(values map[string]string) string {
+// executable file of that name in core.hooksPath, or in its hooks folder. A
+// core.hooksPath only git can expand is a reason too.
+func (r *localRepositoryRemote) findReceiveHook(values settingValues) string {
 	folder := filepath.Join(r.repository.Dir, localRemoteHookFolderName)
-	if path, isSet := values[localRemoteHooksPathSetting]; isSet && path != "" {
-		folder = resolveHooksPath(path, r.repository.Dir)
+	if setting, isSet := values[localRemoteHooksPathSetting]; isSet && setting.value != "" {
+		resolved, isResolved := resolveHooksPath(setting.value, r.repository.Dir)
+		if !isResolved {
+			return fmt.Sprintf(localRemoteHooksPathReasonFormat, setting.value)
+		}
+		folder = resolved
 	}
 	for _, hook := range localRemoteReceiveHooks {
-		info, err := os.Stat(filepath.Join(folder, hook))
-		if err == nil && info.Mode().IsRegular() && info.Mode().Perm()&localRemoteExecutableModeBits != 0 {
-			return hook
+		if isExecutableFile(filepath.Join(folder, hook)) {
+			return fmt.Sprintf(localRemoteHookReasonFormat, hook)
 		}
 	}
 	return ""
@@ -425,17 +638,20 @@ func (r *localRepositoryRemote) findReceiveHook(values map[string]string) string
 
 // resolveHooksPath reads core.hooksPath as git does: `~/` is the home folder
 // and a relative path is relative to where the hooks run, the git directory
-// of a bare repository.
-func resolveHooksPath(path, gitDir string) string {
+// of a bare repository. Any other form git expands (`~user/`, `%(prefix)/`)
+// is not resolved here.
+func resolveHooksPath(path, gitDir string) (string, bool) {
 	if rest, isHome := strings.CutPrefix(path, localRemoteHomePrefix); isHome {
-		if home, err := os.UserHomeDir(); err == nil {
-			return filepath.Join(home, rest)
-		}
+		home, err := os.UserHomeDir()
+		return filepath.Join(home, rest), err == nil
+	}
+	if strings.ContainsAny(path[:1], localRemoteHooksPathPrefixes) {
+		return "", false
 	}
 	if filepath.IsAbs(path) {
-		return path
+		return path, true
 	}
-	return filepath.Join(gitDir, path)
+	return filepath.Join(gitDir, path), true
 }
 
 func (r *localRepositoryRemote) resolveVersion(ctx context.Context) string {
@@ -457,9 +673,14 @@ func isRefTransactionGitVersion(version string) bool {
 // readExactRefs answers the object of each ref that exists, read by full name
 // so that no ref is found by a shorter spelling of another.
 func (r *localRepositoryRemote) readExactRefs(ctx context.Context, refs []string) (map[string]string, error) {
+	return readExactRefsWithGit(ctx, r.repository, refs)
+}
+
+// readExactRefsWithGit is one for-each-ref naming every ref.
+func readExactRefsWithGit(ctx context.Context, git *LocalGitx, refs []string) (map[string]string, error) {
 	reader := &exactRefReader{wanted: refs, found: make(map[string]string, len(refs))}
-	_, err := r.repository.runStream(ctx, gitStream{stdout: reader},
-		append([]string{"for-each-ref", localRemoteRefReadFormat}, refs...)...)
+	_, err := git.runStream(ctx, gitStream{stdout: reader},
+		append([]string{localRemoteListingCommandName, localRemoteRefReadFormat}, refs...)...)
 	if err == nil && reader.err == nil && reader.pending.Len() != 0 {
 		reader.err = errors.New(localRemoteRefLineErrorText)
 	}
@@ -481,11 +702,11 @@ type exactRefReader struct {
 func (e *exactRefReader) Write(p []byte) (int, error) {
 	consumed := len(p)
 	for len(p) > 0 && e.err == nil {
-		end := bytes.IndexByte(p, '\n')
+		end := bytes.IndexByte(p, localRemoteLineTerminator)
 		if end < 0 {
 			e.pending.Write(p)
 			if e.pending.Len() > MaxTreeEntryBytes {
-				e.err = fmt.Errorf("gitx: a local ref entry exceeds %d bytes: %w", MaxTreeEntryBytes, ErrTransportLimit)
+				e.err = fmt.Errorf(localRemoteEntryLimitErrorFormat, MaxTreeEntryBytes, ErrTransportLimit)
 			}
 			break
 		}

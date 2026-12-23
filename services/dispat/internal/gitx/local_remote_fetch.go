@@ -4,23 +4,26 @@
 package gitx
 
 // Fetching from a mailbox that is a local repository: the tips are read by
-// the exact listing (local_remote.go), the objects this checkout lacks are
-// copied into its store by the same verifying copier a write uses
-// (local_object_copy.go), and the transport refs are set in one
-// `git update-ref --stdin`. What is left behind is what `git fetch` leaves:
-// the refs at the remote's objects with every object they reach, and no
-// FETCH_HEAD, no tag, no alternate and no shared object folder.
+// the exact listing (local_remote.go), the objects they need beyond this
+// checkout's transport refs are copied into its store by the same verifying
+// copier a write uses (local_object_copy.go), and the transport refs are set
+// in one `git update-ref --stdin`. What is left behind is what `git fetch`
+// leaves: the refs at the remote's objects with every object they reach, and
+// no FETCH_HEAD, no tag, no alternate and no shared object folder.
 //
 // A fetch whose checkout checks incoming objects (fetch.fsckObjects,
-// transfer.fsckObjects) or is shallow, a requested branch the remote does not
-// hold, and a copy the copier declines are fetched by git as before.
+// transfer.fsckObjects) or is shallow, a shallow repository, a requested
+// branch the remote does not hold, and a copy the copier declines are fetched
+// by git as before.
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -30,14 +33,27 @@ const (
 	localRemoteFetchOperationName = "fetch"
 	localRemotePathFormatFlag     = "--path-format=absolute"
 	localRemoteGitPathFlag        = "--git-path"
+	localRemoteCommonDirFlag      = "--git-common-dir"
 	localRemoteSetCommandFormat   = "update %s %s\n"
-	localRemoteCheckoutPathsCount = 2
+	localRemoteCheckoutPathsCount = 4
+	localRemoteConfigPathIndex    = 0
+	localRemoteShallowPathIndex   = 1
+	localRemotePrePushPathIndex   = 2
+	localRemoteCommonDirIndex     = 3
+	// localRemotePrePushHookPath is the hook `git push` runs in the pushing
+	// checkout; git's --git-path follows core.hooksPath for it.
+	localRemotePrePushHookPath = "hooks/pre-push"
+	localRemotePrePushReason   = "this checkout has a pre-push hook, which only git push runs"
 
-	localRemoteCheckoutSettingReasonFormat = "this checkout sets %s, which git applies to fetched objects"
+	localRemoteCheckoutSettingReasonFormat = "%s sets %s, which git applies to fetched objects"
+	localRemoteCheckoutSubject             = "this checkout"
 	localRemoteCheckoutShallowReason       = "this checkout is shallow"
+	localRemoteSourceShallowReason         = "the repository is shallow"
 	localRemoteAbsentBranchReasonFormat    = "the remote does not hold %s"
+	localRemoteWriterReasonFormat          = "%v"
 	localRemoteCheckoutPathsErrorFormat    = "gitx: describing the checkout %s: %w"
 	localRemoteCheckoutPathsMalformedText  = "git described the checkout as %q"
+	localRemoteFetchErrorFormat            = "fetching %d refs"
 )
 
 // localRemoteFetchSettings are the settings with which `git fetch` checks the
@@ -45,9 +61,10 @@ const (
 var localRemoteFetchSettings = []string{"fetch.fsckobjects", "transfer.fsckobjects"}
 
 // localFetchCheckout is where a fetch writes: the checkout's configuration
-// and shallow file, as git names them, and its settings.
+// and shallow file, as git names them, its settings, and its ref files.
 type localFetchCheckout struct {
 	shallowPath string
+	prePushPath string
 	settings    repositorySettings
 }
 
@@ -60,8 +77,13 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 		r.handOver(localRemoteFetchOperationName, reason, isOperator)
 		return r.transport.fetchRefs(ctx, branches, refs)
 	}
+	// A store only git may write is fetched by git, before any listing.
+	if declined, isDeclined := checkoutGit.preferredObjectWriter(ctx).(declinedObjectWriter); isDeclined {
+		r.handOver(localRemoteFetchOperationName, fmt.Sprintf(localRemoteWriterReasonFormat, declined.reason), false)
+		return r.transport.fetchRefs(ctx, branches, refs)
+	}
 	started := time.Now()
-	heads, err := r.listHeadsExact(ctx, refs)
+	heads, err := r.listHeadsExact(ctx, slices.Compact(slices.Sorted(slices.Values(refs))))
 	if err != nil {
 		// A listing bounded the way ls-remote's is can refuse what a fetch,
 		// which names its refs exactly, does not.
@@ -72,41 +94,76 @@ func (r *localRepositoryRemote) fetchRefs(ctx context.Context, branches, refs []
 	for _, head := range heads {
 		tips[head.Name] = head.OID
 	}
-	var commands bytes.Buffer
-	objects := make([]string, 0, len(refs))
+	// targets is each transport ref to set and the object it is set to; a
+	// branch asked for twice is one update, as git fetch makes it.
+	targets := make(map[string]string, len(branches))
 	for i, ref := range refs {
 		oid, isHeld := tips[branches[i]]
 		if !isHeld {
 			r.handOver(localRemoteFetchOperationName, fmt.Sprintf(localRemoteAbsentBranchReasonFormat, ref), false)
 			return r.transport.fetchRefs(ctx, branches, refs)
 		}
-		fmt.Fprintf(&commands, localRemoteSetCommandFormat, TransportRefPrefix+branches[i], oid)
-		if !slices.Contains(objects, oid) {
-			objects = append(objects, oid)
-		}
+		targets[TransportRefPrefix+branches[i]] = oid
 	}
-	copier := localObjectCopy{source: r.repository, destination: checkoutGit}
-	if err := copier.copyClosures(ctx, objects); err != nil {
-		if errors.Is(err, errLocalCopyDeclined) {
-			r.handOver(localRemoteFetchOperationName, err.Error(), false)
-			return r.transport.fetchRefs(ctx, branches, refs)
+	if err := r.copyFetched(ctx, targets); err != nil {
+		if errors.Is(err, errLocalCopyCorrupt) || ctx.Err() != nil {
+			return transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches))
 		}
-		return transportError(err, r.remote, "fetching %d refs", len(branches))
+		r.handOver(localRemoteFetchOperationName, err.Error(), false)
+		return r.transport.fetchRefs(ctx, branches, refs)
+	}
+	var commands bytes.Buffer
+	for _, target := range slices.Sorted(maps.Keys(targets)) {
+		fmt.Fprintf(&commands, localRemoteSetCommandFormat, target, targets[target])
 	}
 	if _, err := checkoutGit.runStream(ctx, gitStream{stdin: &commands}, refTransactionCommandName, refTransactionStdinFlag); err != nil {
-		return transportError(err, r.remote, "fetching %d refs", len(branches))
+		return transportError(err, r.remote, localRemoteFetchErrorFormat, len(branches))
 	}
 	r.traceOperation(started, append([]string{localRemoteFetchOperationName}, refs...)...)
 	r.runFetchMaintenance(ctx)
 	return nil
 }
 
+// copyFetched copies what the fetched objects need into this checkout. The
+// boundary is the transport refs this fetch sets, as they are now, widened to
+// every transport ref of the checkout when a fetched commit names a parent
+// outside them.
+func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[string]string) error {
+	checkout, err := r.resolveCheckout(ctx)
+	if err != nil {
+		return err
+	}
+	values, err := checkout.settings.resolve(ctx, r.transport.git)
+	if err != nil {
+		return err
+	}
+	names := slices.Sorted(maps.Keys(targets))
+	current, err := readExactRefsWithGit(ctx, r.transport.git, names)
+	if err != nil {
+		return err
+	}
+	boundary := make(map[string]bool, len(current))
+	for _, oid := range current {
+		boundary[oid] = true
+	}
+	objects := slices.Compact(slices.Sorted(maps.Values(targets)))
+	copier := localObjectCopy{source: r.repository, destination: r.transport.git, boundary: boundary,
+		widenBoundary: func() []string {
+			return listRefTips(ctx, r.transport.git, TransportRefPrefix, r.log)
+		},
+		maxCount: resolveCopyCount(resolveUnpackLimit(values, localRemoteFetchUnpackLimit))}
+	return r.ceilings.copyWithMemo(ctx, copier, objects)
+}
+
 // findFetchRefusal names what makes git's fetch differ from this file's:
-// hidden refs in the remote, and a checkout that checks what it receives or
-// is shallow.
+// hidden refs in the remote, a shallow remote, and a checkout that checks
+// what it receives or is shallow.
 func (r *localRepositoryRemote) findFetchRefusal(ctx context.Context) (string, bool, error) {
 	if refusal, err := r.findReadRefusal(ctx); err != nil || refusal != "" {
 		return refusal, true, err
+	}
+	if _, err := os.Lstat(filepath.Join(r.repository.Dir, localRemoteShallowFileName)); err == nil {
+		return localRemoteSourceShallowReason, true, nil
 	}
 	checkout, err := r.resolveCheckout(ctx)
 	if err != nil {
@@ -117,8 +174,12 @@ func (r *localRepositoryRemote) findFetchRefusal(ctx context.Context) (string, b
 		return "", false, err
 	}
 	for _, setting := range localRemoteFetchSettings {
-		if value, isSet := values[setting]; isSet && !slices.Contains(localRemoteFalseValues, strings.ToLower(value)) {
-			return fmt.Sprintf(localRemoteCheckoutSettingReasonFormat, setting), true, nil
+		if _, isSet := values[setting]; isSet && !values.isFalse(setting) {
+			subject := values.describeSetter(setting)
+			if subject == localRemoteRepositorySubject {
+				subject = localRemoteCheckoutSubject
+			}
+			return fmt.Sprintf(localRemoteCheckoutSettingReasonFormat, subject, setting), true, nil
 		}
 	}
 	if _, err := os.Lstat(checkout.shallowPath); err == nil {
@@ -127,8 +188,9 @@ func (r *localRepositoryRemote) findFetchRefusal(ctx context.Context) (string, b
 	return "", false, nil
 }
 
-// resolveCheckout asks git once where this checkout keeps its configuration
-// and its shallow file, which a linked worktree keeps in the main one.
+// resolveCheckout asks git once where this checkout keeps its configuration,
+// its shallow file, its pre-push hook and its shared refs, which a linked
+// worktree keeps in the main one.
 func (r *localRepositoryRemote) resolveCheckout(ctx context.Context) (*localFetchCheckout, error) {
 	r.checkoutMu.Lock()
 	defer r.checkoutMu.Unlock()
@@ -137,15 +199,17 @@ func (r *localRepositoryRemote) resolveCheckout(ctx context.Context) (*localFetc
 	}
 	git := r.transport.git
 	out, err := git.run(ctx, transportResolveRevisionCommandName, localRemotePathFormatFlag,
-		localRemoteGitPathFlag, localRemoteConfigurationFileName, localRemoteGitPathFlag, localRemoteShallowFileName)
+		localRemoteGitPathFlag, localRemoteConfigurationFileName, localRemoteGitPathFlag, localRemoteShallowFileName,
+		localRemoteGitPathFlag, localRemotePrePushHookPath, localRemoteCommonDirFlag)
 	if err != nil {
 		return nil, fmt.Errorf(localRemoteCheckoutPathsErrorFormat, git.Dir, err)
 	}
 	paths := strings.Split(strings.TrimSpace(out), transportObjectLineSeparatorText)
-	if len(paths) != localRemoteCheckoutPathsCount {
+	if len(paths) != localRemoteCheckoutPathsCount || !filepath.IsAbs(paths[localRemoteCommonDirIndex]) {
 		return nil, fmt.Errorf(localRemoteCheckoutPathsErrorFormat, git.Dir, fmt.Errorf(localRemoteCheckoutPathsMalformedText, out))
 	}
-	r.checkout = &localFetchCheckout{shallowPath: paths[1], settings: repositorySettings{configPath: paths[0]}}
+	r.checkout = &localFetchCheckout{shallowPath: paths[localRemoteShallowPathIndex], prePushPath: paths[localRemotePrePushPathIndex],
+		settings: repositorySettings{configPath: paths[localRemoteConfigPathIndex]}}
 	return r.checkout, nil
 }
 

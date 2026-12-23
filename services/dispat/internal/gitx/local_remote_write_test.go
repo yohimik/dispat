@@ -520,9 +520,9 @@ func TestLocalRemoteSessionRestartsAfterItsProcessDied(t *testing.T) {
 	git, _ := newLoggedGitx(f.root)
 	require.NoError(t, git.PushCreate(t.Context(), f.bare, f.first, "dispat-a"))
 	local := localRemoteOf(t, git, f.bare)
-	local.session.mu.Lock()
+	local.session.gate <- struct{}{}
 	process := local.session.process
-	local.session.mu.Unlock()
+	<-local.session.gate
 	require.NotNil(t, process)
 	require.NoError(t, process.cmd.Process.Kill())
 	<-process.exited
@@ -542,9 +542,9 @@ func TestLocalRemoteHelpersEndWithTheirOwner(t *testing.T) {
 	local.session.idleTimeout = 20 * time.Millisecond
 
 	require.NoError(t, git.PushCreate(t.Context(), f.bare, f.third, "dispat-a"))
-	local.session.mu.Lock()
+	local.session.gate <- struct{}{}
 	process := local.session.process
-	local.session.mu.Unlock()
+	<-local.session.gate
 	require.NotNil(t, process)
 	select {
 	case <-process.exited:

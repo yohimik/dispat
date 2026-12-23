@@ -58,6 +58,11 @@ const (
 	looseObjectPlainNameCharacters   = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_."
 	looseObjectPlainNameRestText     = ""
 	looseObjectUnknownTypeName       = ""
+	// looseObjectHeaderReadBytes is more than a loose object's header can
+	// take: a type, a size and their separators.
+	looseObjectHeaderReadBytes  = 64
+	looseObjectHeaderTerminator = 0
+	looseObjectHeaderSeparator  = " "
 
 	looseObjectFormatErrorFormat    = "%w: the message is in %s and the store in %s"
 	looseObjectSizeErrorFormat      = "%w: the %s object %s is %d bytes, at most %d are written here"
@@ -184,45 +189,93 @@ func isPlainEntryName(name string) bool {
 
 // findHeldObjects answers which of the message's objects the store holds
 // already, after it verified that the store holds every object they name.
+//
+// A loose file answers both questions without the reader: a held loose object
+// is renewed in place, and a named one's type is in its own header. The
+// reader is asked only about the rest, so an object is streamed through it
+// only when it is held outside the loose objects.
 func (w *looseObjectWriter) findHeldObjects(ctx context.Context, request transportObjectWrite) ([]bool, error) {
 	references, err := collectObjectReferences(request)
 	if err != nil {
 		return nil, err
 	}
-	oids := make([]string, 0, len(request.objects)+len(references))
-	for _, object := range request.objects {
-		oids = append(oids, object.oid)
+	held := make([]bool, len(request.objects))
+	var asked []string
+	var askedOwn []int
+	renewalErrors := make(map[int]error)
+	for index, object := range request.objects {
+		// Git renews the time of an object it is asked to write again, so
+		// that a collection does not expire it. A pack is renewed by git.
+		err := fsx.SetModificationTime(w.formatObjectPath(object.oid), time.Now())
+		if err == nil {
+			held[index] = true
+			continue
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			renewalErrors[index] = err
+		}
+		asked, askedOwn = append(asked, object.oid), append(askedOwn, index)
 	}
+	var askedReferences []objectReference
 	for _, reference := range references {
-		oids = append(oids, reference.oid)
+		objectType, isLoose := w.readLooseObjectType(reference.oid)
+		if !isLoose {
+			asked, askedReferences = append(asked, reference.oid), append(askedReferences, reference)
+			continue
+		}
+		if objectType != reference.objectType {
+			return nil, fmt.Errorf(looseObjectReferenceErrorFormat, errObjectWriteLeftToGit, reference.oid, reference.objectType)
+		}
 	}
-	types, err := w.objects.readObjectTypes(ctx, oids)
+	if len(asked) == 0 {
+		return held, nil
+	}
+	types, err := w.objects.readObjectTypes(ctx, asked)
 	if err != nil {
 		return nil, fmt.Errorf(looseObjectLookupErrorFormat, errObjectWriteLeftToGit, err)
 	}
-	own, named := types[:len(request.objects)], types[len(request.objects):]
-	for index, reference := range references {
+	own, named := types[:len(askedOwn)], types[len(askedOwn):]
+	for index, reference := range askedReferences {
 		if named[index] != reference.objectType {
 			return nil, fmt.Errorf(looseObjectReferenceErrorFormat, errObjectWriteLeftToGit, reference.oid, reference.objectType)
 		}
 	}
-	held := make([]bool, len(own))
 	for index, objectType := range own {
 		if objectType == transportAbsentObjectText {
 			continue
 		}
-		// Git renews the time of an object it is asked to write again, so
-		// that a collection does not expire it. A pack is renewed by git.
-		err := fsx.SetModificationTime(w.formatObjectPath(request.objects[index].oid), time.Now())
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf(looseObjectPackedErrorFormat, errObjectWriteLeftToGit, request.objects[index].oid)
+		oid := request.objects[askedOwn[index]].oid
+		if err := renewalErrors[askedOwn[index]]; err != nil {
+			return nil, fmt.Errorf(looseObjectRenewalErrorFormat, errObjectWriteLeftToGit, oid, err)
 		}
-		if err != nil {
-			return nil, fmt.Errorf(looseObjectRenewalErrorFormat, errObjectWriteLeftToGit, request.objects[index].oid, err)
-		}
-		held[index] = true
+		return nil, fmt.Errorf(looseObjectPackedErrorFormat, errObjectWriteLeftToGit, oid)
 	}
 	return held, nil
+}
+
+// readLooseObjectType answers the type a loose object file states in its
+// header, as git reads it, or isLoose false when there is no such file or it
+// cannot be read, which the reader then answers.
+func (w *looseObjectWriter) readLooseObjectType(oid string) (string, bool) {
+	if !transportOID(oid) {
+		return looseObjectUnknownTypeName, false
+	}
+	file, err := os.Open(w.formatObjectPath(oid))
+	if err != nil {
+		return looseObjectUnknownTypeName, false
+	}
+	defer func() { _ = file.Close() }()
+	inflated, err := zlib.NewReader(file)
+	if err != nil {
+		return looseObjectUnknownTypeName, false
+	}
+	defer func() { _ = inflated.Close() }()
+	header, err := bufio.NewReaderSize(inflated, looseObjectHeaderReadBytes).ReadSlice(looseObjectHeaderTerminator)
+	if err != nil {
+		return looseObjectUnknownTypeName, false
+	}
+	objectType, _, isHeader := strings.Cut(string(header), looseObjectHeaderSeparator)
+	return objectType, isHeader
 }
 
 // collectObjectReferences is every object the message names and does not
@@ -244,10 +297,34 @@ func collectObjectReferences(request transportObjectWrite) ([]objectReference, e
 			return nil, fmt.Errorf(looseObjectOwnKindErrorFormat, errObjectWriteLeftToGit, entry.Name, objectType, entry.OID, kind)
 		}
 	}
+	for _, tree := range request.trees {
+		reference, err := findOwnOrReference(request, tree, tree, transportTreeObjectTypeName)
+		if err != nil {
+			return nil, err
+		}
+		references = append(references, reference...)
+	}
 	for _, parent := range request.parents {
-		references = append(references, objectReference{oid: parent, objectType: transportCommitObjectTypeName})
+		reference, err := findOwnOrReference(request, parent, parent, transportCommitObjectTypeName)
+		if err != nil {
+			return nil, err
+		}
+		references = append(references, reference...)
 	}
 	return references, nil
+}
+
+// findOwnOrReference checks a commit's tree or parent the message brings
+// itself, or answers it as a reference the store has to hold.
+func findOwnOrReference(request transportObjectWrite, name, oid, objectType string) ([]objectReference, error) {
+	own := slices.IndexFunc(request.objects, func(object transportObject) bool { return object.oid == oid })
+	if own < 0 {
+		return []objectReference{{oid: oid, objectType: objectType}}, nil
+	}
+	if kind := request.objects[own].kind; kind != objectType {
+		return nil, fmt.Errorf(looseObjectOwnKindErrorFormat, errObjectWriteLeftToGit, name, objectType, oid, kind)
+	}
+	return nil, nil
 }
 
 func (w *looseObjectWriter) formatObjectPath(oid string) string {

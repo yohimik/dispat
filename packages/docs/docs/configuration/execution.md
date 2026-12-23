@@ -211,15 +211,37 @@ for; a leading `-`, which git reads as an option; the `transport::address` form,
 run; and user information, except a bare ssh account such as `git@host`, because the configuration file is
 committed. A refused endpoint is redacted in the message.
 
-An absolute path to a bare repository on the same machine is read and written in place, as `git` treats a path remote:
-a listing is `git for-each-ref` in that repository, a write copies the objects the repository lacks into it, checks
-each against its name, and moves the refs in one `git update-ref` transaction, and a fetch copies the other way. The
-leases, the atomic batches and the outcomes are the ones a push reports. A write goes through `git push` instead when
-the repository has a receive hook, a `receive.*` or `transfer.*` setting that refuses or changes a push, linked
-worktrees or a shallow history, when the objects to copy exceed 1024 objects or 8 MiB or hold a submodule entry, a
-symbolic link or a tag, and on Windows; a debug line says why, and a warning when a hook or a setting is the reason. A
-`file://` URL of the same repository always uses the Git transport. The two spellings are different endpoints: every
-link and node of one run states the same one.
+An absolute path to a bare repository on the same machine is read and written in place, as `git` treats a path remote.
+The leases, the atomic batches and the outcomes are the ones a push reports.
+
+- **Listings.** A listing is `git for-each-ref` in the repository.
+- **Writes.** A write copies into the repository every object the new branch tips reach that the refs it read do not,
+  as loose objects, checks each against its name, and moves the refs in one `git update-ref` transaction. An object the
+  repository already holds loose has its time renewed, so a pending pruning cannot remove it; one it holds only in a
+  pack sends the write to `git push`.
+- **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction.
+
+An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases. A debug line says why,
+and a warning says it once per reason when a hook or a setting someone stated is the reason.
+
+- The repository is not bare, has a working tree or belongs to another user, `GIT_NAMESPACE` is set, or the node runs
+  on Windows, where ownership is not checked here.
+- The checkout rewrites the path with `url.<base>.insteadOf` or `url.<base>.pushInsteadOf`.
+- The repository hides refs (`uploadpack.hideRefs`, `transfer.hideRefs`), or a pattern uses a glob other than `*`.
+- For a write: the repository has a receive hook, a `receive.*` or `transfer.*` setting that refuses or changes a
+  push, a `core.hooksPath` only git can expand, linked worktrees or a shallow history; the checkout has a `pre-push`
+  hook; the write is atomic and `receive.advertiseAtomic` is false; a delete names the branch the repository's `HEAD`
+  names and `receive.denyDeleteCurrent` does not allow it; or git is older than 2.30.
+- For a fetch: either side is shallow, or the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`.
+- The objects to copy are more than 1024, more than 8 MiB, or as many as the receiving side's unpack limit
+  (`receive.unpackLimit` for a write, `fetch.unpackLimit` for a fetch, else `transfer.unpackLimit`), which git would
+  keep as a pack. They hold a submodule entry, a symbolic link, a tag, a file mode other than `100644` or `100755`, or
+  a name git checks by rules of its own. Or the two sides hash objects differently.
+
+Objects copied in place stay loose until the repository's own maintenance packs them. A write does not run
+`git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs `git maintenance run --auto` in
+the repository unless `receive.autogc` is false. A `file://` URL of the same repository always uses the Git transport.
+The two spellings are different endpoints: every link and node of one run states the same one.
 
 A worker that states no `endpoint` resolves the coordination repository from the checkout it is started in: the push URL of its release
 remote, `commit.remote` or `origin`, which is what an orchestrator's link with no `endpoint` reaches. The resolution is

@@ -39,7 +39,7 @@ const (
 printf '%s\n' "$*" >> "$DISPAT_TEST_PACK_COMMANDS"
 case " $* " in
   *" index-pack "*) if [ "$DISPAT_TEST_PACK_FAIL" = index ]; then exit 73; fi ;;
-  *" push "*|*" update-ref --stdin "*) if [ "$DISPAT_TEST_PACK_FAIL" = push ]; then exit 74; fi ;;
+  *" push "*|*" -C $DISPAT_TEST_PACK_MAILBOX update-ref --stdin "*) if [ "$DISPAT_TEST_PACK_FAIL" = push ]; then exit 74; fi ;;
 esac
 exec "$DISPAT_TEST_PACK_GIT" "$@"
 `
@@ -137,16 +137,26 @@ func newResultPackTestFixture(t *testing.T, payloadBytes int) *resultPackTestFix
 
 // indexResultPackPublication is where the command log first shows the write
 // that publishes a result: a push, or, for a mailbox that is a local
-// repository written in place, its ref transaction.
-func indexResultPackPublication(raw string) int {
-	push, transaction := strings.Index(raw, " push "), strings.Index(raw, " update-ref --stdin")
+// repository written in place, the ref transaction of that repository, never
+// one of the checkout's own.
+func indexResultPackPublication(raw, mailbox string) int {
+	push, transaction := strings.Index(raw, " push "), strings.Index(raw, " -C "+mailbox+" update-ref --stdin")
 	if push < 0 || transaction >= 0 && transaction < push {
 		return transaction
 	}
 	return push
 }
 
-func recordResultPackGit(t *testing.T, failure string) string {
+// resolveResultPackMailbox is the mailbox repository as its git processes
+// name it.
+func resolveResultPackMailbox(t *testing.T, fixture *resultPackTestFixture) string {
+	t.Helper()
+	mailbox, err := filepath.EvalSymlinks(fixture.worker.Endpoint)
+	require.NoError(t, err)
+	return mailbox
+}
+
+func recordResultPackGit(t *testing.T, failure, mailbox string) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("Git command observer uses a POSIX executable")
@@ -159,6 +169,7 @@ func recordResultPackGit(t *testing.T, failure string) string {
 	t.Setenv("DISPAT_TEST_PACK_GIT", realGit)
 	t.Setenv("DISPAT_TEST_PACK_COMMANDS", log)
 	t.Setenv("DISPAT_TEST_PACK_FAIL", failure)
+	t.Setenv("DISPAT_TEST_PACK_MAILBOX", mailbox)
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return log
 }
@@ -167,7 +178,8 @@ func TestWorkerResultPackReusesOnlyLargeBoundedExportsBeforePublication(t *testi
 	for _, size := range []int{32, resultPackTestLargeBytes} {
 		t.Run(fmt.Sprint(size), func(t *testing.T) {
 			fixture := newResultPackTestFixture(t, size)
-			log := recordResultPackGit(t, "")
+			mailbox := resolveResultPackMailbox(t, fixture)
+			log := recordResultPackGit(t, "", mailbox)
 			// A ref transaction session the fixture opened would outlive the
 			// observer installed now; the next write starts one it sees.
 			fixture.worker.Cache.CloseLocalRemotes()
@@ -178,7 +190,7 @@ func TestWorkerResultPackReusesOnlyLargeBoundedExportsBeforePublication(t *testi
 				raw, err := os.ReadFile(log)
 				require.NoError(t, err)
 				index := strings.Index(string(raw), " index-pack ")
-				push := indexResultPackPublication(string(raw))
+				push := indexResultPackPublication(string(raw), mailbox)
 				require.GreaterOrEqual(t, push, 0)
 				if size >= resultPackTestLargeBytes {
 					require.GreaterOrEqual(t, index, 0)
@@ -255,7 +267,8 @@ func TestWorkerResultPackPreparationFailureKeepsPickupUnresolvedAcrossGC(t *test
 			if failure == "push after index" {
 				injection = "push"
 			}
-			log := recordResultPackGit(t, injection)
+			mailbox := resolveResultPackMailbox(t, fixture)
+			log := recordResultPackGit(t, injection, mailbox)
 			// A ref transaction session the fixture opened would outlive the
 			// observer installed now; the next write starts one it sees.
 			fixture.worker.Cache.CloseLocalRemotes()
@@ -283,7 +296,7 @@ func TestWorkerResultPackPreparationFailureKeepsPickupUnresolvedAcrossGC(t *test
 			raw, err := os.ReadFile(log)
 			require.NoError(t, err)
 			index := strings.Index(string(raw), " index-pack ")
-			push := indexResultPackPublication(string(raw))
+			push := indexResultPackPublication(string(raw), mailbox)
 			if size >= resultPackTestLargeBytes {
 				require.GreaterOrEqual(t, index, 0, "the large result reached local indexing")
 			} else {

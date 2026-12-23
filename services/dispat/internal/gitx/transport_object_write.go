@@ -33,13 +33,17 @@ const (
 var errObjectWriteLeftToGit = errors.New("gitx: the write is left to git")
 
 // transportObjectWrite is the objects of one message: every object after the
-// ones it names, the entries of its trees, and the parents of its commit.
+// ones it names, the entries of its trees, and the parents and trees of its
+// commits.
 type transportObjectWrite struct {
 	kind    string
 	format  string
 	objects []transportObject
 	entries []TreeEntry
 	parents []string
+	// trees are the trees its commits name; a message's own commit names a
+	// tree of the message.
+	trees []string
 }
 
 // transportObjectWritable stores the objects of one message, or refuses all

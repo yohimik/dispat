@@ -7,19 +7,29 @@ package gitx
 // another on the same machine, without pack-objects, unpack-objects or
 // index-pack.
 //
-// The copy is a walk from the tips that stops at every object the
-// destination already holds, as a push stops at what the receiving side
-// advertises. Every object read is hashed and refused unless it hashes to
-// its own name, because the receiving side of a push or a fetch recomputes
-// every hash and a store another node writes into is not trusted to be
-// intact. The objects are written through the destination's loose object
-// writer, under that store's own gates, referenced objects first: a blob
-// before its tree, a tree before its commit, a parent before its child. So
-// an object the destination holds always has its closure there too, which is
-// what lets the next walk stop at it. A copy that grows past its ceilings,
-// meets an object it does not carry (a tag, a gitlink, a link) or that the
-// writer declines is left to the git transport before or between writes;
-// everything written by then is a complete closure nothing names yet.
+// The copy leaves an object out only because it is reachable from a commit
+// that a ref of the destination points at, as the operation read that ref:
+// the trust git's own connectivity check places in `--not --all`. It never
+// leaves one out because the destination holds it, because a store can hold an
+// object without what that object names (an interrupted transfer, a killed
+// collection, a concurrent prune). So the objects to write are found in the
+// source alone: a walk from each new commit back to the destination's ref
+// tips, taking of each new commit the parts of its tree that differ from its
+// parents' trees. An entry the same as a parent's entry at the same path is
+// reachable from that parent, which is a ref tip or itself written.
+//
+// Every object read is hashed and refused unless it hashes to its own name,
+// because the receiving side of a push or a fetch recomputes every hash and a
+// store another node writes into is not trusted to be intact. Every object of
+// the copy is written through the destination's loose object writer, under
+// that store's own gates, whether or not the store holds it already (the
+// writer then renews it, as git does, so that a concurrent prune does not take
+// it), and referenced objects first: a blob before its tree, a tree before its
+// commit, a parent before its child. A copy past its ceilings, one that meets
+// an object it does not carry (a tag, a gitlink, a link, a name git checks by
+// rules of its own) or cannot read, and one the writer declines, is left to
+// the git transport; everything written by then is a complete closure nothing
+// names yet.
 
 import (
 	"bytes"
@@ -27,8 +37,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
 )
 
 const (
@@ -38,47 +51,81 @@ const (
 	// transport, which streams a pack instead of holding objects in memory.
 	localObjectCopyMaximumCount = 1024
 	localObjectCopyMaximumBytes = 8 << 20
-	// localObjectCopyBatchCount is how many objects one presence check asks
-	// the destination about in one exchange with its reader.
-	localObjectCopyBatchCount = 32
+	// localObjectCopyMaximumReadBytes bounds everything one copy reads, the
+	// parents' trees it compares against included.
+	localObjectCopyMaximumReadBytes = 4 * localObjectCopyMaximumBytes
+	// localObjectCopyDefaultUnpackLimit is git's own default for
+	// transfer.unpackLimit: a transfer of this many objects or more is kept
+	// as a pack, which the copy does not write.
+	localObjectCopyDefaultUnpackLimit = 100
+	// localObjectCopyCeilingMemoCount bounds the copies remembered as too
+	// large, so a tip past the ceilings is not read again at every attempt.
+	localObjectCopyCeilingMemoCount = 64
 	// localObjectCopyMessageKind names the copied objects in the writer's
 	// trace lines.
 	localObjectCopyMessageKind = "closure copy"
+	// localObjectCopyMemoSeparator joins object ids into one memo key.
+	localObjectCopyMemoSeparator = ","
 
 	localObjectCopyCommitTreePrefix   = "tree "
 	localObjectCopyCommitParentPrefix = "parent "
 	localObjectCopyHeaderEnd          = "\n\n"
 
 	localObjectCopyFormatReasonFormat   = "the stores hash objects with %s and %s"
-	localObjectCopySourceReasonFormat   = "this checkout does not hold the object %s"
+	localObjectCopySourceReasonFormat   = "this side does not hold the object %s"
 	localObjectCopyCeilingReasonFormat  = "the objects to copy exceed %d objects or %d bytes"
+	localObjectCopyUnpackReasonFormat   = "the receiving store keeps a transfer of %d objects or more as a pack"
+	localObjectCopyRememberedReasonText = "the same objects exceeded the copy's ceilings before"
 	localObjectCopyTypeReasonFormat     = "the object %s is a %s, which is left to the transport"
 	localObjectCopyEntryReasonFormat    = "the tree %s holds an entry of mode %s, which is left to the transport"
+	localObjectCopyNameReasonFormat     = "the tree %s holds the entry %q, which git checks by rules of its own"
+	localObjectCopyParseReasonFormat    = "the %s %s is not one the copy reads: %v"
 	localObjectCopyHashErrorFormat      = "%w: the object %s read from %s does not hash to its name"
-	localObjectCopyCommitErrorFormat    = "gitx: the commit %s read from %s is malformed"
 	localObjectCopyReadErrorFormat      = "gitx: reading the objects to copy from %s: %w"
-	localObjectCopyPresenceErrorFormat  = "gitx: asking %s which objects it holds: %w"
 	localObjectCopyDeclinedErrorFormat  = "%w: %s"
+	localObjectCopyCeilingErrorFormat   = "%w: %w: %s"
+	localObjectCopyCommitHeaderError    = "the commit header names no tree, or an id that is not one"
 	localObjectCopyReaderSizeError      = "gitx: the object %s is %d bytes, at most %d are copied: %w"
 	localObjectCopyReaderContentError   = "gitx: reading the %d bytes of %s: %w"
 	localObjectCopyReaderTerminatorText = "gitx: the object %s has no terminating newline"
+	localObjectCopyReaderBrokenText     = "gitx: the object reader stopped at an earlier object: %w"
 )
+
+// localObjectCopyIntegerSuffixes are the units git reads after an integer
+// setting.
+var localObjectCopyIntegerSuffixes = map[string]int{"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}
 
 // errLocalCopyDeclined is a copy this file does not make: nothing the
 // operation depends on was written, and the transport takes over.
 var errLocalCopyDeclined = errors.New("gitx: the objects are left to the git transport")
 
+// errLocalCopyOverCeiling is a declined copy that was too large.
+var errLocalCopyOverCeiling = errors.New("gitx: the objects exceed the copy's ceilings")
+
 // localObjectCopy copies object closures from source into destination.
 type localObjectCopy struct {
 	source      *LocalGitx
 	destination *LocalGitx
+	// boundary is the commits a ref of the destination points at, as this
+	// operation read them: the only reason an object is left out.
+	boundary map[string]bool
+	// widenBoundary, when set, answers every commit a ref of the destination
+	// points at. It is asked at most once, the first time the walk meets a
+	// parent outside boundary, so a chain that extends a leased tip costs no
+	// listing.
+	widenBoundary func() []string
+	// maxCount is the most objects the copy writes: its own ceiling, below
+	// the destination's unpack limit.
+	maxCount int
 }
 
-// copiedObject is one object to write, with what it names.
+// copiedObject is one object read from the source, with what it names.
 type copiedObject struct {
 	object  transportObject
 	entries []TreeEntry
 	parents []string
+	// tree is a commit's tree.
+	tree string
 	// references are the objects this one names: a commit's tree and
 	// parents, a tree's entries.
 	references []string
@@ -94,47 +141,30 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 	if declined, isDeclined := writer.(declinedObjectWriter); isDeclined {
 		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, declined.reason)
 	}
-	if err := c.requireSourceTips(ctx, tips); err != nil {
-		return err
+	if c.maxCount <= 0 {
+		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+			fmt.Sprintf(localObjectCopyUnpackReasonFormat, c.maxCount+1))
 	}
 	collected, err := c.collect(ctx, format, tips)
-	if err != nil {
+	if err != nil || len(collected) == 0 {
 		return err
 	}
+	request := transportObjectWrite{kind: localObjectCopyMessageKind, format: format}
 	for _, layer := range orderCopiedLayers(collected) {
-		request := transportObjectWrite{kind: localObjectCopyMessageKind, format: format}
 		for _, object := range layer {
 			request.objects = append(request.objects, object.object)
 			request.entries = append(request.entries, object.entries...)
 			request.parents = append(request.parents, object.parents...)
-		}
-		err := writer.writeObjects(ctx, request)
-		if errors.Is(err, errObjectWriteLeftToGit) {
-			return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, err)
-		}
-		if err != nil {
-			return err
+			if object.tree != "" {
+				request.trees = append(request.trees, object.tree)
+			}
 		}
 	}
-	return nil
-}
-
-// requireSourceTips declines a copy whose tips this checkout does not hold,
-// even when the destination does: git pushes only what it holds, and a push
-// of an object this checkout lost fails rather than finding a copy another
-// attempt left in the destination.
-func (c localObjectCopy) requireSourceTips(ctx context.Context, tips []string) error {
-	types, err := c.source.readObjectTypes(ctx, tips)
-	if err != nil {
+	err = writer.writeObjects(ctx, request)
+	if errors.Is(err, errObjectWriteLeftToGit) {
 		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, err)
 	}
-	for index, objectType := range types {
-		if objectType == transportAbsentObjectText {
-			return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
-				fmt.Sprintf(localObjectCopySourceReasonFormat, tips[index]))
-		}
-	}
-	return nil
+	return err
 }
 
 func (c localObjectCopy) resolveFormat(ctx context.Context) (string, error) {
@@ -153,89 +183,20 @@ func (c localObjectCopy) resolveFormat(ctx context.Context) (string, error) {
 	return sourceFormat, nil
 }
 
-// collect walks from the tips and answers every object the destination
-// lacks, each read from the source and checked against its name.
+// collect answers the objects the tips need beyond the boundary, each read
+// from the source and checked against its name. The walk runs on the source's
+// reader; a reader that broke is the reader's failure, which UseObjectReader
+// repeats on a reader of its own, and anything else is the walk's answer.
 func (c localObjectCopy) collect(ctx context.Context, format string, tips []string) (map[string]*copiedObject, error) {
-	collected := make(map[string]*copiedObject)
-	seen := make(map[string]bool, len(tips))
-	var frontier []string
-	for _, tip := range tips {
-		if !seen[tip] {
-			seen[tip] = true
-			frontier = append(frontier, tip)
-		}
-	}
-	totalBytes := 0
-	for len(frontier) > 0 {
-		batch := frontier[:min(len(frontier), localObjectCopyBatchCount)]
-		frontier = frontier[len(batch):]
-		missing, err := c.findMissing(ctx, batch)
-		if err != nil {
-			return nil, err
-		}
-		if len(collected)+len(missing) > localObjectCopyMaximumCount {
-			return nil, c.declineCeiling()
-		}
-		objects, err := c.read(ctx, format, missing, localObjectCopyMaximumBytes-totalBytes)
-		if err != nil {
-			return nil, err
-		}
-		for _, object := range objects {
-			totalBytes += len(object.object.content)
-			collected[object.object.oid] = object
-			for _, reference := range object.references {
-				if !seen[reference] {
-					seen[reference] = true
-					frontier = append(frontier, reference)
-				}
-			}
-		}
-	}
-	return collected, nil
-}
-
-func (c localObjectCopy) declineCeiling() error {
-	return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
-		fmt.Sprintf(localObjectCopyCeilingReasonFormat, localObjectCopyMaximumCount, localObjectCopyMaximumBytes))
-}
-
-// findMissing answers the objects of batch the destination does not hold.
-func (c localObjectCopy) findMissing(ctx context.Context, batch []string) ([]string, error) {
-	types, err := c.destination.readObjectTypes(ctx, batch)
-	if errors.Is(err, ErrTransportLimit) {
-		return nil, fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, err)
-	}
-	if err != nil {
-		return nil, fmt.Errorf(localObjectCopyPresenceErrorFormat, c.destination.Dir, err)
-	}
-	var missing []string
-	for index, objectType := range types {
-		if objectType == transportAbsentObjectText {
-			missing = append(missing, batch[index])
-		}
-	}
-	return missing, nil
-}
-
-// read reads the objects whole from the source, within the bytes the copy
-// has left, refuses one that does not hash to its name, and parses what each
-// one names.
-func (c localObjectCopy) read(ctx context.Context, format string, oids []string, remainingBytes int) ([]*copiedObject, error) {
-	if len(oids) == 0 {
-		return nil, nil
-	}
-	var read []transportObject
+	var collected map[string]*copiedObject
+	var walkErr error
 	err := c.source.UseObjectReader(ctx, func(reader *ObjectReader) error {
-		read = read[:0]
-		remaining := int64(remainingBytes)
-		for _, oid := range oids {
-			kind, content, err := reader.readWholeObject(oid, remaining)
-			if err != nil {
-				return err
-			}
-			remaining -= int64(len(content))
-			read = append(read, transportObject{kind: kind, oid: oid, content: content})
+		walk := newClosureWalk(&c, reader, format)
+		walkErr = walk.run(tips)
+		if walkErr != nil && reader.isBroken {
+			return walkErr
 		}
+		collected = walk.collected
 		return nil
 	})
 	if errors.Is(err, ErrTransportLimit) {
@@ -244,23 +205,245 @@ func (c localObjectCopy) read(ctx context.Context, format string, oids []string,
 	if err != nil {
 		return nil, fmt.Errorf(localObjectCopyReadErrorFormat, c.source.Dir, err)
 	}
-	objects := make([]*copiedObject, 0, len(read))
-	for _, object := range read {
-		if formatObjectID(format, object.kind, object.content) != object.oid {
-			return nil, fmt.Errorf(localObjectCopyHashErrorFormat, errLocalCopyCorrupt, object.oid, c.source.Dir)
-		}
-		parsed, err := c.parse(object.oid, object.kind, object.content)
-		if err != nil {
-			return nil, err
-		}
-		objects = append(objects, parsed)
+	if errors.Is(walkErr, ErrTransportLimit) {
+		return nil, c.declineCeiling()
 	}
-	return objects, nil
+	if walkErr != nil {
+		return nil, walkErr
+	}
+	return collected, nil
 }
 
-// parse answers what one object names, and declines a kind of object the
-// copy does not carry.
-func (c localObjectCopy) parse(oid, kind string, content []byte) (*copiedObject, error) {
+func (c localObjectCopy) declineCeiling() error {
+	return fmt.Errorf(localObjectCopyCeilingErrorFormat, errLocalCopyDeclined, errLocalCopyOverCeiling,
+		fmt.Sprintf(localObjectCopyCeilingReasonFormat, c.maxCount, localObjectCopyMaximumBytes))
+}
+
+// isBoundary reports whether a ref of the destination points at oid. The
+// boundary is widened once, when allowed, the first time a commit is not in
+// it.
+func (c *localObjectCopy) isBoundary(oid string, isWideningAllowed bool) bool {
+	if c.boundary[oid] {
+		return true
+	}
+	if !isWideningAllowed || c.widenBoundary == nil {
+		return false
+	}
+	widen := c.widenBoundary
+	c.widenBoundary = nil
+	widened := make(map[string]bool, len(c.boundary))
+	for tip := range c.boundary {
+		widened[tip] = true
+	}
+	for _, tip := range widen() {
+		widened[tip] = true
+	}
+	c.boundary = widened
+	return c.boundary[oid]
+}
+
+// closureWalk is one walk of a copy on one reader.
+type closureWalk struct {
+	copy   *localObjectCopy
+	reader *ObjectReader
+	format string
+	// collected is the objects to write; read is every object read, for
+	// comparison or to write, by id.
+	collected map[string]*copiedObject
+	read      map[string]*copiedObject
+	newBytes  int64
+	readBytes int64
+}
+
+func newClosureWalk(c *localObjectCopy, reader *ObjectReader, format string) *closureWalk {
+	return &closureWalk{copy: c, reader: reader, format: format,
+		collected: make(map[string]*copiedObject), read: make(map[string]*copiedObject)}
+}
+
+// run walks the commits from the tips back to the boundary.
+func (w *closureWalk) run(tips []string) error {
+	queued := make(map[string]bool, len(tips))
+	var queue []string
+	for _, tip := range tips {
+		// A tip is never asked to widen the boundary: every new tip would
+		// pay the listing.
+		if !queued[tip] && !w.copy.isBoundary(tip, false) {
+			queued[tip] = true
+			queue = append(queue, tip)
+		}
+	}
+	for len(queue) > 0 {
+		oid := queue[0]
+		queue = queue[1:]
+		commit, err := w.collect(oid, transportCommitObjectTypeName)
+		if err != nil {
+			return err
+		}
+		var bases []string
+		for _, parent := range commit.parents {
+			if !queued[parent] && !w.copy.isBoundary(parent, true) {
+				queued[parent] = true
+				queue = append(queue, parent)
+			}
+			base, isRead, err := w.readForComparison(parent, transportCommitObjectTypeName)
+			if err != nil {
+				return err
+			}
+			if isRead {
+				bases = append(bases, base.tree)
+			}
+		}
+		if err := w.collectTree(commit.tree, bases); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// collectTree adds a tree and the parts of it that differ from bases, the
+// trees at the same path in the parents of the commit it belongs to.
+func (w *closureWalk) collectTree(tree string, bases []string) error {
+	if slices.Contains(bases, tree) || w.collected[tree] != nil {
+		return nil
+	}
+	object, err := w.collect(tree, transportTreeObjectTypeName)
+	if err != nil {
+		return err
+	}
+	var baseEntries []TreeEntry
+	for _, base := range bases {
+		read, isRead, err := w.readForComparison(base, transportTreeObjectTypeName)
+		if err != nil {
+			return err
+		}
+		if isRead {
+			baseEntries = append(baseEntries, read.entries...)
+		}
+	}
+	for _, entry := range object.entries {
+		if isEntryInBases(entry, baseEntries) {
+			continue
+		}
+		objectType, _ := findPlainEntryType(entry.Mode)
+		if objectType == transportTreeObjectTypeName {
+			if err := w.collectTree(entry.OID, findSubtrees(entry.Name, baseEntries)); err != nil {
+				return err
+			}
+			continue
+		}
+		if w.collected[entry.OID] == nil {
+			if _, err := w.collect(entry.OID, transportBlobObjectTypeName); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// isEntryInBases reports whether a parent holds the same object at the same
+// path, so the object is reachable from that parent.
+func isEntryInBases(entry TreeEntry, bases []TreeEntry) bool {
+	return slices.ContainsFunc(bases, func(base TreeEntry) bool {
+		_, isPlain := findPlainEntryType(base.Mode)
+		return isPlain && base.Name == entry.Name && base.OID == entry.OID
+	})
+}
+
+func findSubtrees(name string, bases []TreeEntry) []string {
+	var subtrees []string
+	for _, base := range bases {
+		if objectType, _ := findPlainEntryType(base.Mode); objectType == transportTreeObjectTypeName && base.Name == name {
+			subtrees = append(subtrees, base.OID)
+		}
+	}
+	return subtrees
+}
+
+// collect adds one object the copy writes, of the type its referrer says it
+// has. An object this side does not hold, or one of another type, is left to
+// the transport, which judges it.
+func (w *closureWalk) collect(oid, objectType string) (*copiedObject, error) {
+	if object := w.collected[oid]; object != nil {
+		return object, nil
+	}
+	object, isRead, err := w.readForComparison(oid, objectType)
+	if err != nil {
+		return nil, err
+	}
+	if !isRead {
+		return nil, fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+			fmt.Sprintf(localObjectCopySourceReasonFormat, oid))
+	}
+	if err := checkCopiedEntries(object); err != nil {
+		return nil, err
+	}
+	w.newBytes += int64(len(object.object.content))
+	if len(w.collected) >= w.copy.maxCount || w.newBytes > localObjectCopyMaximumBytes {
+		return nil, w.copy.declineCeiling()
+	}
+	w.collected[oid] = object
+	return object, nil
+}
+
+// checkCopiedEntries declines a tree whose entries the copy does not write: a
+// gitlink, a link, and a name git checks by rules of its own. It is asked
+// before anything is written, so such a tree costs no write.
+func checkCopiedEntries(object *copiedObject) error {
+	for _, entry := range object.entries {
+		if _, isPlain := findPlainEntryType(entry.Mode); !isPlain {
+			return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+				fmt.Sprintf(localObjectCopyEntryReasonFormat, object.object.oid, entry.Mode))
+		}
+		if !isPlainEntryName(entry.Name) {
+			return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+				fmt.Sprintf(localObjectCopyNameReasonFormat, object.object.oid, entry.Name))
+		}
+	}
+	return nil
+}
+
+// readForComparison reads one object of the given type from the source and
+// checks it against its name. isRead is false for an object the source does
+// not hold. Anything the copy cannot read or parse is left to the transport;
+// an object that does not hash to its name is corrupt.
+func (w *closureWalk) readForComparison(oid, objectType string) (*copiedObject, bool, error) {
+	if object := w.read[oid]; object != nil {
+		return object, w.requireType(object, objectType) == nil, w.requireType(object, objectType)
+	}
+	kind, content, err := w.reader.readWholeObject(oid, localObjectCopyMaximumReadBytes-w.readBytes)
+	if errors.Is(err, ErrObjectMissing) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	w.readBytes += int64(len(content))
+	if formatObjectID(w.format, kind, content) != oid {
+		return nil, false, fmt.Errorf(localObjectCopyHashErrorFormat, errLocalCopyCorrupt, oid, w.copy.source.Dir)
+	}
+	object, err := parseCopiedObject(oid, kind, content)
+	if err != nil {
+		return nil, false, err
+	}
+	w.read[oid] = object
+	if err := w.requireType(object, objectType); err != nil {
+		return nil, false, err
+	}
+	return object, true, nil
+}
+
+func (w *closureWalk) requireType(object *copiedObject, objectType string) error {
+	if object.object.kind == objectType {
+		return nil
+	}
+	return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+		fmt.Sprintf(localObjectCopyTypeReasonFormat, object.object.oid, object.object.kind))
+}
+
+// parseCopiedObject answers what one object names. A kind the copy does not
+// carry, and an object it cannot parse, is left to the transport: the object
+// hashed to its name, so it is git's to judge.
+func parseCopiedObject(oid, kind string, content []byte) (*copiedObject, error) {
 	object := &copiedObject{object: transportObject{kind: kind, oid: oid, content: content}}
 	switch kind {
 	case transportBlobObjectTypeName:
@@ -268,21 +451,19 @@ func (c localObjectCopy) parse(oid, kind string, content []byte) (*copiedObject,
 	case transportCommitObjectTypeName:
 		tree, parents, err := parseCopiedCommit(content)
 		if err != nil {
-			return nil, fmt.Errorf(localObjectCopyCommitErrorFormat, oid, c.source.Dir)
+			return nil, fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+				fmt.Sprintf(localObjectCopyParseReasonFormat, kind, oid, err))
 		}
-		object.parents = parents
+		object.tree, object.parents = tree, parents
 		object.references = append([]string{tree}, parents...)
 		return object, nil
 	case transportTreeObjectTypeName:
 		entries, err := parseTreeObject(oid, content)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
+				fmt.Sprintf(localObjectCopyParseReasonFormat, kind, oid, err))
 		}
 		for _, entry := range entries {
-			if _, isPlain := findPlainEntryType(entry.Mode); !isPlain {
-				return nil, fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined,
-					fmt.Sprintf(localObjectCopyEntryReasonFormat, oid, entry.Mode))
-			}
 			object.references = append(object.references, entry.OID)
 		}
 		object.entries = entries
@@ -292,7 +473,9 @@ func (c localObjectCopy) parse(oid, kind string, content []byte) (*copiedObject,
 		fmt.Sprintf(localObjectCopyTypeReasonFormat, oid, kind))
 }
 
-// parseCopiedCommit reads a commit's tree and parents from its header.
+// parseCopiedCommit reads a commit's tree and parents from its header. A
+// continuation line of a multi-line header, such as a signature, starts with
+// a space and is never taken for a tree or a parent.
 func parseCopiedCommit(content []byte) (string, []string, error) {
 	header, _, _ := bytes.Cut(content, []byte(localObjectCopyHeaderEnd))
 	tree := ""
@@ -308,13 +491,13 @@ func parseCopiedCommit(content []byte) (string, []string, error) {
 		}
 	}
 	if !transportOID(tree) || slices.ContainsFunc(parents, func(parent string) bool { return !transportOID(parent) }) {
-		return "", nil, errors.New("malformed commit header")
+		return "", nil, errors.New(localObjectCopyCommitHeaderError)
 	}
 	return tree, parents, nil
 }
 
 // orderCopiedLayers groups the collected objects so that each layer names
-// only objects of earlier layers or objects the destination already holds:
+// only objects of earlier layers or objects reachable from the boundary:
 // writing the layers in order never leaves an object without its closure.
 func orderCopiedLayers(collected map[string]*copiedObject) [][]*copiedObject {
 	depths := make(map[string]int, len(collected))
@@ -348,12 +531,104 @@ func orderCopiedLayers(collected map[string]*copiedObject) [][]*copiedObject {
 	return layers
 }
 
+// resolveUnpackLimit is the object count from which a store keeps a transfer
+// as a pack, as git reads it: the side's own setting when it is not negative,
+// else transfer.unpackLimit when that is not negative, else git's default. A
+// value this file does not read as git does is answered as zero, which
+// declines every copy.
+func resolveUnpackLimit(values settingValues, name string) int {
+	for _, setting := range []string{name, localRemoteTransferUnpackLimitSetting} {
+		value, isSet := values[setting]
+		if !isSet {
+			continue
+		}
+		limit, isRead := parseGitInteger(value.value)
+		if !isRead {
+			return 0
+		}
+		if limit >= 0 {
+			return limit
+		}
+	}
+	return localObjectCopyDefaultUnpackLimit
+}
+
+// parseGitInteger reads an integer setting as git does, with its k, m and g
+// suffixes.
+func parseGitInteger(value string) (int, bool) {
+	text := strings.ToLower(strings.TrimSpace(value))
+	scale := 1
+	for suffix, factor := range localObjectCopyIntegerSuffixes {
+		if trimmed, isScaled := strings.CutSuffix(text, suffix); isScaled {
+			text, scale = trimmed, factor
+			break
+		}
+	}
+	number, err := strconv.Atoi(text)
+	if err != nil {
+		return 0, false
+	}
+	return number * scale, true
+}
+
+// resolveCopyCount is the most objects a copy into a store with this unpack
+// limit writes: fewer than the limit, as git unpacks only fewer than it, and
+// never more than the copy's own ceiling.
+func resolveCopyCount(unpackLimit int) int {
+	return min(localObjectCopyMaximumCount, unpackLimit-1)
+}
+
+// localCopyCeilingMemo remembers the copies that were too large, so an
+// operation that repeats one goes to the transport without reading it again.
+// Its owner is the localRepositoryRemote; it is bounded and safe for
+// concurrent use.
+type localCopyCeilingMemo struct {
+	mu   sync.Mutex
+	keys map[string]bool
+}
+
+func formatCopyMemoKey(tips []string, boundary map[string]bool, maxCount int) string {
+	return strings.Join(slices.Sorted(slices.Values(tips)), localObjectCopyMemoSeparator) +
+		localObjectCopyMemoSeparator + strconv.Itoa(maxCount) + localObjectCopyMemoSeparator +
+		strings.Join(slices.Sorted(maps.Keys(boundary)), localObjectCopyMemoSeparator)
+}
+
+func (m *localCopyCeilingMemo) isRemembered(key string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.keys[key]
+}
+
+func (m *localCopyCeilingMemo) remember(key string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.keys == nil || len(m.keys) >= localObjectCopyCeilingMemoCount {
+		m.keys = make(map[string]bool)
+	}
+	m.keys[key] = true
+}
+
+// copyWithMemo runs a copy unless the same copy was too large before, and
+// remembers one that is.
+func (m *localCopyCeilingMemo) copyWithMemo(ctx context.Context, copier localObjectCopy, tips []string) error {
+	key := formatCopyMemoKey(tips, copier.boundary, copier.maxCount)
+	if m.isRemembered(key) {
+		return fmt.Errorf(localObjectCopyCeilingErrorFormat, errLocalCopyDeclined, errLocalCopyOverCeiling,
+			localObjectCopyRememberedReasonText)
+	}
+	err := copier.copyClosures(ctx, tips)
+	if errors.Is(err, errLocalCopyOverCeiling) {
+		m.remember(key)
+	}
+	return err
+}
+
 // readWholeObject reads one object of any type, refusing one larger than
 // maxBytes before a byte of it is read. A missing object is ErrObjectMissing
 // and leaves the reader at an object boundary.
 func (r *ObjectReader) readWholeObject(oid string, maxBytes int64) (string, []byte, error) {
 	if r.isBroken {
-		return "", nil, fmt.Errorf("gitx: the object reader stopped at an earlier object: %w", ErrTransportLimit)
+		return "", nil, fmt.Errorf(localObjectCopyReaderBrokenText, ErrTransportLimit)
 	}
 	kind, size, err := r.requestAnyType(oid)
 	if err != nil {

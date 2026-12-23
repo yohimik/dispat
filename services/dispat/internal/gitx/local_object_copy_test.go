@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (c) 2026 yohimik
+
+package gitx
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// copyLooseObject puts one loose object of a store into another, as an
+// interrupted transfer or a partly pruned store leaves it: the object without
+// what it names.
+func copyLooseObject(t *testing.T, fromObjects, toObjects, oid string) {
+	t.Helper()
+	content, err := os.ReadFile(filepath.Join(fromObjects, oid[:2], oid[2:]))
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(filepath.Join(toObjects, oid[:2]), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(toObjects, oid[:2], oid[2:]), content, 0o444))
+}
+
+func revParse(t *testing.T, dir, revision string) string {
+	t.Helper()
+	return strings.TrimSpace(runGit(t, dir, "rev-parse", revision))
+}
+
+// TestLocalRemoteFetchCopiesWhatAHeldCommitLacks: a checkout that holds the
+// fetched tip as a loose commit without its tree, as a killed fetch leaves
+// it, ends with the tree and everything below it, as a fetch over file://
+// ends: the copy never takes a held object for a held closure.
+func TestLocalRemoteFetchCopiesWhatAHeldCommitLacks(t *testing.T) {
+	for _, strategy := range remoteStrategies {
+		t.Run(strategy.name, func(t *testing.T) {
+			f := newFetchFixture(t)
+			copyLooseObject(t, filepath.Join(f.root, ".git", "objects"), filepath.Join(f.checkout, ".git", "objects"), f.third)
+			git, log := newFetchingGitx(f.checkout)
+			defer git.CloseObjectReader()
+			defer git.CloseLocalRemotes()
+
+			require.NoError(t, git.FetchRefs(t.Context(), strategy.address(f.bare), []string{"dispat-a"}))
+			if strategy.isDirect {
+				log.requireNoTransport(t)
+			}
+			runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
+			tree := revParse(t, f.root, f.third+"^{tree}")
+			assert.Equal(t, runGit(t, f.root, "ls-tree", "-r", tree), runGit(t, f.checkout, "ls-tree", "-r", tree))
+		})
+	}
+}
+
+// TestLocalRemoteWriteCopiesWhatAHeldTreeLacks: a repository that holds the
+// pushed commit's trees, unreferenced and without the blob below them, ends
+// connected after a write named by its path, as after a push over file://.
+func TestLocalRemoteWriteCopiesWhatAHeldTreeLacks(t *testing.T) {
+	for _, strategy := range remoteStrategies {
+		t.Run(strategy.name, func(t *testing.T) {
+			f := newWriteFixture(t)
+			f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
+			for _, revision := range []string{"^{tree}", ":payload", ":payload/nested"} {
+				copyLooseObject(t, filepath.Join(f.root, ".git", "objects"), filepath.Join(f.bare, "objects"),
+					revParse(t, f.root, f.third+revision))
+			}
+			git, log := newLoggedGitx(f.root)
+			defer git.CloseLocalRemotes()
+
+			require.NoError(t, git.PushAdvance(t.Context(), strategy.address(f.bare), f.third, "dispat-a", f.first))
+			if strategy.isDirect {
+				log.requireNoTransport(t)
+			}
+			runGit(t, f.bare, "fsck", "--connectivity-only")
+			assert.Equal(t, map[string]string{"refs/heads/dispat-a": f.third}, f.refs(t))
+		})
+	}
+}
+
+// TestLocalRemoteWriteRenewsAReusedObject: a new commit that names an old
+// object the repository holds unreferenced renews it, as git renews an object
+// it is asked to write again, so a prune that runs next does not take it.
+func TestLocalRemoteWriteRenewsAReusedObject(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-a": f.third})
+	reused := writeLooseBlob(t, f.bare, "reused\n")
+	reusedFile := filepath.Join(f.bare, "objects", reused[:2], reused[2:])
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	require.NoError(t, os.Chtimes(reusedFile, old, old))
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "reused.txt"), []byte("reused\n"), 0o644))
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-q", "-m", "reuse")
+	tip := revParse(t, f.root, "HEAD")
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+
+	require.NoError(t, git.PushAdvance(t.Context(), f.bare, tip, "dispat-a", f.third))
+	log.requireNoTransport(t)
+	info, err := os.Stat(reusedFile)
+	require.NoError(t, err)
+	assert.WithinDuration(t, time.Now(), info.ModTime(), time.Hour, "the reused object was renewed")
+	runGit(t, f.bare, "prune", "--expire=1.day.ago")
+	runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+}
+
+// TestLocalRemoteWriteExtendingALeasedTipCopiesOnlyTheDifference: a commit on
+// top of the leased tip copies the commit and the parts of its tree that
+// differ from the tip's, and nothing the tip reaches.
+func TestLocalRemoteWriteExtendingALeasedTipCopiesOnlyTheDifference(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-a": f.third})
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "payload", "added.txt"), []byte("added\n"), 0o644))
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-q", "-m", "fourth")
+	tip := revParse(t, f.root, "HEAD")
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+
+	require.NoError(t, git.PushAdvance(t.Context(), f.bare, tip, "dispat-a", f.third))
+	log.requireNoTransport(t)
+	// The commit, the root tree, the payload tree and the added blob; the
+	// nested tree and its blob are the leased tip's.
+	assert.Equal(t, 4, strings.Count(log.String(), looseObjectWrittenMessage), log.String())
+	runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+}
+
+// TestLocalRemoteWriteWidensItsBoundaryToOtherBranches: a new branch whose
+// commit's parent is another branch of the repository copies only the new
+// commit's difference: every branch tip is a boundary once a parent outside
+// the leased refs is met.
+func TestLocalRemoteWriteWidensItsBoundaryToOtherBranches(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-other": f.third})
+	require.NoError(t, os.WriteFile(filepath.Join(f.root, "added.txt"), []byte("added\n"), 0o644))
+	runGit(t, f.root, "add", ".")
+	runGit(t, f.root, "commit", "-q", "-m", "fourth")
+	tip := revParse(t, f.root, "HEAD")
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+
+	require.NoError(t, git.PushCreate(t.Context(), f.bare, tip, "dispat-a"))
+	log.requireNoTransport(t)
+	assert.Equal(t, 3, strings.Count(log.String(), looseObjectWrittenMessage), log.String())
+	runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+}
+
+// commitTree writes a commit over a tree given as mktree lines, on parent.
+func commitTree(t *testing.T, root, parent string, lines ...string) string {
+	t.Helper()
+	tree := strings.TrimSpace(runGitInput(t, root, strings.Join(lines, "\n")+"\n", "mktree"))
+	args := []string{"commit-tree", tree, "-m", "shape"}
+	if parent != "" {
+		args = append(args, "-p", parent)
+	}
+	return revParse(t, root, strings.TrimSpace(runGit(t, root, args...)))
+}
+
+// TestLocalRemoteLeavesWhatTheCopyCannotReadToTheTransport: a tree holding an
+// entry mode git accepts and does not write itself (100664) is pushed and
+// fetched by git, which carries it, with the transport's answer, and never
+// fails for being unreadable here.
+func TestLocalRemoteLeavesWhatTheCopyCannotReadToTheTransport(t *testing.T) {
+	f := newFetchFixture(t)
+	blob := writeLooseBlob(t, f.root, "group writable\n")
+	tip := commitTree(t, f.root, f.third, fmt.Sprintf("100664 blob %s\tgroup.txt", blob))
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+
+	require.NoError(t, git.PushAdvance(t.Context(), f.bare, tip, "dispat-a", f.third))
+	assert.Equal(t, 1, log.countVerb("push"), "the write went to git")
+	assert.Equal(t, tip, f.refs(t)["refs/heads/dispat-a"])
+
+	fetching, fetchLog := newFetchingGitx(f.checkout)
+	defer fetching.CloseObjectReader()
+	defer fetching.CloseLocalRemotes()
+	require.NoError(t, fetching.FetchRefs(t.Context(), f.bare, []string{"dispat-a"}))
+	assert.Equal(t, 1, fetchLog.countVerb("fetch"), "the fetch went to git")
+	require.NoError(t, fetching.ResolveFetchedCommit(t.Context(), TransportRefPrefix+"dispat-a", tip, 1))
+}
+
+// TestLocalRemoteWriteOfAClosureThisCheckoutLacksGoesToGit: an object below
+// the tip this checkout does not hold is the transport's to answer, not a
+// failure of unknown outcome.
+func TestLocalRemoteWriteOfAClosureThisCheckoutLacksGoesToGit(t *testing.T) {
+	f := newWriteFixture(t)
+	blob := revParse(t, f.root, f.third+":payload/nested/file.txt")
+	require.NoError(t, os.Remove(filepath.Join(f.root, ".git", "objects", blob[:2], blob[2:])))
+	git, log := newLoggedGitx(f.root)
+	defer git.CloseLocalRemotes()
+
+	err := git.PushCreate(t.Context(), f.bare, f.third, "dispat-a")
+	require.Error(t, err)
+	assert.Equal(t, 1, log.countVerb("push"), "the write went to git")
+	assert.Empty(t, f.refs(t))
+}
+
+// TestLocalRemoteFetchFromAShallowRepository: a shallow repository is fetched
+// from by git, and both namings of it answer the same.
+func TestLocalRemoteFetchFromAShallowRepository(t *testing.T) {
+	type answer struct {
+		err  bool
+		refs string
+	}
+	answers := map[string]answer{}
+	for _, strategy := range remoteStrategies {
+		f := newFetchFixture(t)
+		shallow := filepath.Join(t.TempDir(), "shallow.git")
+		out, err := exec.Command("git", "clone", "-q", "--bare", "--depth", "1", "--branch", "dispat-a", "file://"+f.bare, shallow).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+		require.FileExists(t, filepath.Join(shallow, "shallow"))
+		git, log := newFetchingGitx(f.checkout)
+		err = git.FetchRefs(t.Context(), strategy.address(shallow), []string{"dispat-a"})
+		if strategy.isDirect {
+			assert.Equal(t, 1, log.countVerb("fetch"), "the fetch went to git")
+		}
+		answers[strategy.name] = answer{err: err != nil, refs: runGit(t, f.checkout, "for-each-ref", "--format=%(refname) %(objectname)")}
+		git.CloseLocalRemotes()
+		git.CloseObjectReader()
+	}
+	assert.Equal(t, answers["transport"], answers["local"])
+}
+
+// copyFixture is a checkout and an empty bare store a copy writes into.
+type copyFixture struct {
+	root, bare string
+	source     *LocalGitx
+	target     *LocalGitx
+}
+
+func newCopyFixture(t *testing.T) *copyFixture {
+	t.Helper()
+	f := newWriteFixture(t)
+	source, target := &LocalGitx{Dir: f.root}, &LocalGitx{Dir: f.bare}
+	source.RememberImmutableObjects()
+	target.RememberImmutableObjects()
+	t.Cleanup(source.CloseObjectReader)
+	t.Cleanup(target.CloseObjectReader)
+	return &copyFixture{root: f.root, bare: f.bare, source: source, target: target}
+}
+
+func (f *copyFixture) copier() localObjectCopy {
+	return localObjectCopy{source: f.source, destination: f.target, maxCount: localObjectCopyMaximumCount}
+}
+
+func (f *copyFixture) countObjects(t *testing.T) string {
+	t.Helper()
+	return runGit(t, f.bare, "count-objects")
+}
+
+// TestLocalObjectCopyOrdersReferencedObjectsFirst: every object is written
+// after everything of the copy it names, so a copy stopped after any object
+// leaves only complete closures.
+func TestLocalObjectCopyOrdersReferencedObjectsFirst(t *testing.T) {
+	f := newCopyFixture(t)
+	tip := revParse(t, f.root, "HEAD")
+	copier := f.copier()
+	collected, err := copier.collect(t.Context(), transportObjectFormatSHA1, []string{tip})
+	require.NoError(t, err)
+	require.Greater(t, len(collected), 3)
+	written := map[string]bool{}
+	for _, layer := range orderCopiedLayers(collected) {
+		for _, object := range layer {
+			for _, reference := range object.references {
+				if _, isCollected := collected[reference]; isCollected {
+					assert.True(t, written[reference], "%s is written before %s", reference, object.object.oid)
+				}
+			}
+		}
+		for _, object := range layer {
+			written[object.object.oid] = true
+		}
+	}
+	assert.Len(t, written, len(collected))
+	require.NoError(t, copier.copyClosures(t.Context(), []string{tip}))
+	runGit(t, f.bare, "update-ref", "refs/heads/copied", tip)
+	runGit(t, f.bare, "fsck", "--strict", "--no-dangling")
+}
+
+// TestLocalObjectCopyDeclinesWhatItDoesNotCarry: a tag, a gitlink, a link and
+// a name git checks by rules of its own are each left to the transport before
+// anything is written.
+func TestLocalObjectCopyDeclinesWhatItDoesNotCarry(t *testing.T) {
+	cases := map[string]func(t *testing.T, root string) string{
+		"tag": func(t *testing.T, root string) string {
+			runGit(t, root, "tag", "-a", "annotated", "-m", "annotated")
+			return revParse(t, root, "refs/tags/annotated")
+		},
+		"gitlink": func(t *testing.T, root string) string {
+			return commitTree(t, root, "", fmt.Sprintf("160000 commit %s\tmodule", revParse(t, root, "HEAD")))
+		},
+		"link": func(t *testing.T, root string) string {
+			return commitTree(t, root, "", fmt.Sprintf("120000 blob %s\tlink", writeLooseBlob(t, root, "target")))
+		},
+		"dot name": func(t *testing.T, root string) string {
+			return commitTree(t, root, "", fmt.Sprintf("100644 blob %s\t.hidden", writeLooseBlob(t, root, "hidden")))
+		},
+	}
+	for name, make := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newCopyFixture(t)
+			tip := make(t, f.root)
+			before := f.countObjects(t)
+			err := f.copier().copyClosures(t.Context(), []string{tip})
+			require.ErrorIs(t, err, errLocalCopyDeclined)
+			assert.Equal(t, before, f.countObjects(t), "nothing was written")
+		})
+	}
+}
+
+// TestLocalObjectCopyCeilingIsTheUnpackLimit: a copy of as many objects as
+// the receiving store keeps as a pack is left to the transport, as git keeps
+// it as a pack, and the same copy is not read again.
+func TestLocalObjectCopyCeilingIsTheUnpackLimit(t *testing.T) {
+	f := newCopyFixture(t)
+	tip := revParse(t, f.root, "HEAD")
+	collected, err := f.copier().collect(t.Context(), transportObjectFormatSHA1, []string{tip})
+	require.NoError(t, err)
+	values := settingValues{localRemoteReceiveUnpackLimit: {value: fmt.Sprint(len(collected))}}
+	copier := f.copier()
+	copier.maxCount = resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))
+	memo := &localCopyCeilingMemo{}
+	require.ErrorIs(t, memo.copyWithMemo(t.Context(), copier, []string{tip}), errLocalCopyOverCeiling)
+	err = memo.copyWithMemo(t.Context(), copier, []string{tip})
+	require.ErrorIs(t, err, errLocalCopyOverCeiling)
+	assert.Contains(t, err.Error(), localObjectCopyRememberedReasonText)
+
+	values[localRemoteReceiveUnpackLimit] = settingValue{value: fmt.Sprint(len(collected) + 1)}
+	copier.maxCount = resolveCopyCount(resolveUnpackLimit(values, localRemoteReceiveUnpackLimit))
+	require.NoError(t, memo.copyWithMemo(t.Context(), copier, []string{tip}))
+
+	assert.Equal(t, localObjectCopyDefaultUnpackLimit, resolveUnpackLimit(settingValues{}, localRemoteReceiveUnpackLimit))
+	assert.Equal(t, 7, resolveUnpackLimit(settingValues{localRemoteReceiveUnpackLimit: {value: "-1"},
+		localRemoteTransferUnpackLimitSetting: {value: "7"}}, localRemoteReceiveUnpackLimit))
+	assert.Equal(t, 2048, resolveUnpackLimit(settingValues{localRemoteFetchUnpackLimit: {value: "2k"}}, localRemoteFetchUnpackLimit))
+	assert.Zero(t, resolveUnpackLimit(settingValues{localRemoteFetchUnpackLimit: {value: "many"}}, localRemoteFetchUnpackLimit))
+}
+
+// TestParseCopiedCommit: the tree and every parent of a merge, and nothing of
+// a signature or a merged tag's continuation lines.
+func TestParseCopiedCommit(t *testing.T) {
+	tree, first, second := strings.Repeat("a", 40), strings.Repeat("b", 40), strings.Repeat("c", 40)
+	signed := "tree " + tree + "\nparent " + first + "\nparent " + second + "\nauthor a <a> 1 +0000\ncommitter a <a> 1 +0000\n" +
+		"mergetag object " + second + "\n type commit\n tag v1\n tree " + strings.Repeat("d", 40) + "\n parent " +
+		strings.Repeat("e", 40) + "\ngpgsig -----BEGIN PGP SIGNATURE-----\n parent " + strings.Repeat("f", 40) +
+		"\n -----END PGP SIGNATURE-----\n\nmessage\nparent " + strings.Repeat("9", 40) + "\n"
+	parsedTree, parents, err := parseCopiedCommit([]byte(signed))
+	require.NoError(t, err)
+	assert.Equal(t, tree, parsedTree)
+	assert.Equal(t, []string{first, second}, parents)
+
+	_, _, err = parseCopiedCommit([]byte("author a <a> 1 +0000\n\nno tree\n"))
+	require.Error(t, err)
+	_, _, err = parseCopiedCommit([]byte("tree " + tree + "\nparent HEAD\n\n"))
+	require.Error(t, err)
+}

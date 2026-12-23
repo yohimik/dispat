@@ -25,6 +25,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,8 +47,12 @@ const (
 	// repository is not held open between the bursts of a run.
 	refTransactionIdleTimeout = 2 * time.Second
 	// refTransactionStopTimeout is how long a session that lost its standard
-	// input is given to abort and release its locks before it is killed.
+	// input is given to abort and release its locks before it is stopped.
 	refTransactionStopTimeout = 10 * time.Second
+	// refTransactionDescribeTimeout is how long a process that stopped
+	// answering is given to exit before its failure is described without
+	// its exit status.
+	refTransactionDescribeTimeout = time.Second
 	// refTransactionWaitDelay bounds Wait once the process is gone and only a
 	// descendant holds its output open.
 	refTransactionWaitDelay = 10 * time.Second
@@ -60,10 +65,16 @@ const (
 
 	refTransactionOpenedMessage     = "ref transaction session opened"
 	refTransactionClosedMessage     = "ref transaction session ended"
+	refTransactionStoppedMessage    = "a ref transaction session was stopped before it ended; a ref lock it held may be left behind"
 	refTransactionPIDField          = "pid"
+	refTransactionDirField          = "dir"
 	refTransactionEndedErrorText    = "the ref transaction session ended"
 	refTransactionAnswerErrorFormat = "the ref transaction session answered %q to %s"
 	refTransactionStartErrorFormat  = "gitx: starting a ref transaction session in %s: %w"
+	refTransactionGateErrorFormat   = "%w: waiting for the ref transaction session: %w"
+	refTransactionCauseErrorFormat  = "%w: %w"
+	refTransactionStepErrorFormat   = "%s: %w"
+	refTransactionWordsErrorFormat  = "%s: %w: %s"
 )
 
 // refTransactionOutcome is what became of one transaction.
@@ -93,12 +104,37 @@ type refTransactionSession struct {
 	log         zerolog.Logger
 	idleTimeout time.Duration
 	// onStep, when set, runs before a step is sent and after a commit was
-	// acknowledged, with the session's process: a test's way in.
+	// acknowledged, with the session's process: the one way a test reaches
+	// a step of a real git process, which no other seam can stop at.
 	onStep func(step string, process *os.Process)
 
-	mu      sync.Mutex
+	// gate is held by the one caller that uses the process. It is a
+	// channel rather than a mutex so that a caller waiting behind a slow
+	// transaction stops waiting when its own context ends.
+	gate    chan struct{}
 	process *refTransactionProcess
 	idle    *time.Timer
+}
+
+func newRefTransactionSession(repository *LocalGitx, log zerolog.Logger) *refTransactionSession {
+	return &refTransactionSession{repository: repository, log: log, gate: make(chan struct{}, 1)}
+}
+
+// enter takes the gate, or answers why the caller stopped waiting for it.
+func (s *refTransactionSession) enter(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case s.gate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (s *refTransactionSession) leave() {
+	<-s.gate
 }
 
 // refTransactionProcess is one running `git update-ref --stdin`.
@@ -119,8 +155,11 @@ type refTransactionProcess struct {
 // apply runs commands as one transaction. Each command is one line of the
 // stdin protocol without its terminator.
 func (s *refTransactionSession) apply(ctx context.Context, commands []string) refTransactionResult {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	if err := s.enter(ctx); err != nil {
+		return refTransactionResult{outcome: refTransactionNotPrepared,
+			reason: fmt.Errorf(refTransactionGateErrorFormat, errRefTransactionStepNotSent, err)}
+	}
+	defer s.leave()
 	if s.idle != nil {
 		s.idle.Stop()
 	}
@@ -129,7 +168,8 @@ func (s *refTransactionSession) apply(ctx context.Context, commands []string) re
 	if err != nil {
 		return refTransactionResult{outcome: refTransactionNotPrepared, reason: err}
 	}
-	request := strings.Join(append(commands, refTransactionPrepareStep), refTransactionLineTerminator) + refTransactionLineTerminator
+	request := strings.Join(slices.Concat(commands, []string{refTransactionPrepareStep}), refTransactionLineTerminator) +
+		refTransactionLineTerminator
 	if err := s.exchangeLocked(ctx, process, refTransactionPrepareStep, request); err != nil {
 		// Nothing told the process to commit, so it aborts once its input ends.
 		s.endLocked()
@@ -177,7 +217,7 @@ func (s *refTransactionSession) startLocked(ctx context.Context) (*refTransactio
 	// idle timer, by a failure or by close, never by one caller's context.
 	running, stop := context.WithCancel(context.WithoutCancel(ctx))
 	cmd := s.repository.newCommand(running, refTransactionCommandName, refTransactionStdinFlag)
-	cmd.Env = append(s.repository.formatEnvironment(), "LC_ALL=C", "LANG=C")
+	cmd.Env = append(s.repository.formatEnvironment(), localRemoteLocaleVariables, localRemoteLanguageVariable)
 	cmd.WaitDelay = refTransactionWaitDelay
 	script.SetProcessGroup(cmd)
 	stderr := &boundedErrorText{maxBytes: refTransactionErrorMaximumBytes}
@@ -202,7 +242,8 @@ func (s *refTransactionSession) startLocked(ctx context.Context) (*refTransactio
 		exited:  make(chan struct{}),
 	}
 	go process.readAnswers(stdout)
-	s.log.Trace().Str("dir", s.repository.Dir).Int(refTransactionPIDField, cmd.Process.Pid).Msg(refTransactionOpenedMessage)
+	s.log.Trace().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, cmd.Process.Pid).
+		Msg(refTransactionOpenedMessage)
 	return process, nil
 }
 
@@ -233,7 +274,7 @@ var errRefTransactionStepNotSent = errors.New("gitx: the ref transaction step wa
 func (s *refTransactionSession) exchangeLocked(ctx context.Context, process *refTransactionProcess, step, request string) error {
 	s.notifyLocked(step, process)
 	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("%w: %w", errRefTransactionStepNotSent, err)
+		return fmt.Errorf(refTransactionCauseErrorFormat, errRefTransactionStepNotSent, err)
 	}
 	if _, err := io.WriteString(process.stdin, request); err != nil {
 		return process.describeEnd(step, err)
@@ -259,26 +300,30 @@ func (s *refTransactionSession) notifyLocked(step string, process *refTransactio
 }
 
 // describeEnd is why a process stopped answering: how it exited, once it
-// has, and its own redacted words.
+// has, and its own redacted words. The process is waited for no longer than
+// its words take to arrive: a process that wrote nothing it could not write
+// has exited or is about to.
 func (p *refTransactionProcess) describeEnd(step string, err error) error {
-	timer := time.NewTimer(refTransactionStopTimeout)
+	timer := time.NewTimer(refTransactionDescribeTimeout)
 	defer timer.Stop()
 	select {
 	case <-p.exited:
 		if p.waitErr != nil {
-			err = fmt.Errorf("%w: %w", err, p.waitErr)
+			err = fmt.Errorf(refTransactionCauseErrorFormat, err, p.waitErr)
 		}
 	case <-timer.C:
 	}
 	if text := strings.TrimSpace(redactGitOutput(p.stderr.String(), nil)); text != "" {
-		return fmt.Errorf("%s: %w: %s", step, err, text)
+		return fmt.Errorf(refTransactionWordsErrorFormat, step, err, text)
 	}
-	return fmt.Errorf("%s: %w", step, err)
+	return fmt.Errorf(refTransactionStepErrorFormat, step, err)
 }
 
 // endLocked ends the running process. Closing its input makes git abort any
-// transaction it has open and exit; one that does not within the stop
-// timeout is killed with its process group.
+// transaction it has open, remove its lock files and exit. One that does not
+// within the stop timeout is sent SIGTERM with its process group, on which
+// git still removes its lock files; only a process that ignores that is
+// killed, after the wait delay, and may leave a lock behind.
 func (s *refTransactionSession) endLocked() {
 	process := s.process
 	if process == nil {
@@ -293,8 +338,10 @@ func (s *refTransactionSession) endLocked() {
 	case <-timer.C:
 		process.stop()
 		<-process.exited
+		s.log.Debug().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
+			Msg(refTransactionStoppedMessage)
 	}
-	s.log.Trace().Str("dir", s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
+	s.log.Trace().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).
 		Msg(refTransactionClosedMessage)
 }
 
@@ -316,28 +363,30 @@ func (s *refTransactionSession) armIdleLocked() {
 // close ends the session's process, if one runs. The next transaction starts
 // another.
 func (s *refTransactionSession) close() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.gate <- struct{}{}
+	defer s.leave()
 	if s.idle != nil {
 		s.idle.Stop()
 	}
 	s.endLocked()
 }
 
-// boundedErrorText keeps the first bytes a process writes to its standard
-// error and drops the rest, so a process that writes without end costs a
-// bounded amount of memory.
+// boundedErrorText keeps the last bytes a process writes to its standard
+// error, where git's reason for a failure is, and drops what came before, so
+// a process that writes without end (a trace, say) costs a bounded amount of
+// memory and its reason is still kept.
 type boundedErrorText struct {
 	mu       sync.Mutex
 	maxBytes int
-	text     strings.Builder
+	text     []byte
 }
 
 func (b *boundedErrorText) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if room := b.maxBytes - b.text.Len(); room > 0 {
-		b.text.Write(p[:min(len(p), room)])
+	b.text = append(b.text, p[max(0, len(p)-b.maxBytes):]...)
+	if excess := len(b.text) - b.maxBytes; excess > 0 {
+		b.text = append(b.text[:0], b.text[excess:]...)
 	}
 	return len(p), nil
 }
@@ -345,5 +394,5 @@ func (b *boundedErrorText) Write(p []byte) (int, error) {
 func (b *boundedErrorText) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.text.String()
+	return string(b.text)
 }

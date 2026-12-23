@@ -297,7 +297,6 @@ func testWriterRefusals(t *testing.T, format string) {
 		"a name with a space":       {carry("100644", fixture.blob, "a b"), "rules of its own", true},
 		"a very long name":          {carry("100644", fixture.blob, strings.Repeat("n", 256)), "rules of its own", true},
 		"an object above the bound": {func(m *TransportMessage) { m.Document = make([]byte, looseObjectMaximumBytes+1) }, "are written here", true},
-		"a carried blob too large":  {carry("100644", writeLargeBlob(t, fixture.root), "x"), "could not be looked up", true},
 	}
 	if format == "sha1" {
 		refusals["a 64-digit id in a SHA-1 store"] = writerRefusal{carry("100644", strings.Repeat("a", 64), "x"), "as a blob", false}
@@ -553,9 +552,11 @@ func TestAStoreLeftToGitSaysWhyOnce(t *testing.T) {
 	assert.Equal(t, []string{"debug", "debug"}, collectLevels(mixed))
 }
 
-// TestAnObjectTooLargeToReadPastIsAskedForOnce: the size is the same on any
-// reader, so the message costs the git process that writes it and no second
-// reader.
+// TestAnObjectTooLargeToReadPastIsAskedForOnce: a loose object the message
+// names is known by its own header, so one too large for the reader to read
+// past costs no process; a packed one is asked for once, and the size is the
+// same on any reader, so the message costs the git process that writes it
+// and no second reader.
 func TestAnObjectTooLargeToReadPastIsAskedForOnce(t *testing.T) {
 	fixture := newLooseObjectFixture(t, "sha1")
 	fixture.write(t, fixture.message())
@@ -563,7 +564,12 @@ func TestAnObjectTooLargeToReadPastIsAskedForOnce(t *testing.T) {
 	message.Carried[0].OID = writeLargeBlob(t, fixture.root)
 
 	_, processes := fixture.write(t, message)
+	assert.Zero(t, processes, "the loose blob was named by its header")
 
+	runGit(t, fixture.root, "update-ref", "refs/keep-large", message.Carried[0].OID)
+	runGit(t, fixture.root, "repack", "-adq")
+	message.Document = []byte("another document")
+	_, processes = fixture.write(t, message)
 	assert.Equal(t, uint64(1), processes)
 }
 

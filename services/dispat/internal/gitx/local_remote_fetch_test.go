@@ -46,7 +46,7 @@ func newFetchingGitx(dir string) (*LocalGitx, *localRemoteLog) {
 // fetch or upload-pack.
 func TestLocalRemoteFetchLeavesWhatAFetchLeaves(t *testing.T) {
 	type answer struct {
-		refs    string
+		refs    map[string]string
 		entries []TreeEntry
 		absent  bool
 	}
@@ -75,7 +75,7 @@ func TestLocalRemoteFetchLeavesWhatAFetchLeaves(t *testing.T) {
 		absentErr := git.FetchRefs(ctx, remote, []string{"dispat-a", "dispat-absent"})
 		runGit(t, f.checkout, "fsck", "--strict", "--no-dangling")
 		answers[strategy.name] = answer{
-			refs:    runGit(t, f.checkout, "for-each-ref", "--format=%(refname) %(objectname)"),
+			refs:    labelRefs(f.writeFixture, readRefMap(t, f.checkout, TransportRefPrefix)),
 			entries: entries,
 			absent:  absentErr != nil,
 		}
@@ -86,6 +86,17 @@ func TestLocalRemoteFetchLeavesWhatAFetchLeaves(t *testing.T) {
 	}
 	assert.True(t, answers["local"].absent, "a branch the repository lacks fails the fetch")
 	assert.Equal(t, answers["transport"], answers["local"])
+}
+
+// readRefMap is every ref of a repository below prefix with its object.
+func readRefMap(t *testing.T, dir, prefix string) map[string]string {
+	t.Helper()
+	refs := map[string]string{}
+	for line := range strings.Lines(runGit(t, dir, "for-each-ref", "--format=%(refname) %(objectname)", prefix)) {
+		ref, oid, _ := strings.Cut(strings.TrimSpace(line), " ")
+		refs[ref] = oid
+	}
+	return refs
 }
 
 // TestLocalRemoteFetchRefusesACorruptObject: an object of the repository

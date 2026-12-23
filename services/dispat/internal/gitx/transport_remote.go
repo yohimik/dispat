@@ -17,6 +17,7 @@ package gitx
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 // remoteRefsx is one remote's mailbox operations, with the remote fixed. The
@@ -71,9 +72,9 @@ func (t gitTransportRemote) fetchRefs(ctx context.Context, branches, refs []stri
 // The LocalGitx it belongs to owns it.
 type localRemoteRegistry struct {
 	mu sync.Mutex
-	// remotes holds a local repository, or nil for a remote judged to be
-	// reached through the transport.
-	remotes map[string]*localRepositoryRemote
+	// remotes holds, per remote, a local repository or nil for a remote
+	// judged to be reached through the transport, and until when.
+	remotes map[string]localRemoteJudgement
 }
 
 // resolveRemote answers the strategy for remote. A remote that is no
@@ -85,15 +86,18 @@ func (c *LocalGitx) resolveRemote(ctx context.Context, remote string) remoteRefs
 	}
 	c.localRemotes.mu.Lock()
 	defer c.localRemotes.mu.Unlock()
-	if local, isJudged := c.localRemotes.remotes[remote]; isJudged {
-		return selectRemoteStrategy(local, transport)
+	judged, isJudged := c.localRemotes.remotes[remote]
+	if isJudged && (judged.expires.IsZero() || time.Now().Before(judged.expires)) {
+		return selectRemoteStrategy(judged.local, transport)
 	}
-	local := judgeLocalRemote(ctx, c, remote)
-	if c.localRemotes.remotes == nil {
-		c.localRemotes.remotes = make(map[string]*localRepositoryRemote)
+	judgement, isKept := judgeLocalRemote(ctx, c, remote)
+	if isKept {
+		if c.localRemotes.remotes == nil {
+			c.localRemotes.remotes = make(map[string]localRemoteJudgement)
+		}
+		c.localRemotes.remotes[remote] = judgement
 	}
-	c.localRemotes.remotes[remote] = local
-	return selectRemoteStrategy(local, transport)
+	return selectRemoteStrategy(judgement.local, transport)
 }
 
 func selectRemoteStrategy(local *localRepositoryRemote, transport gitTransportRemote) remoteRefsx {
@@ -104,13 +108,15 @@ func selectRemoteStrategy(local *localRepositoryRemote, transport gitTransportRe
 }
 
 // CloseLocalRemotes ends the helper processes of every local remote this
-// handle opened. The next operation on one starts them again.
+// handle opened. The next operation on one starts them again. The owner of a
+// long-lived handle calls it when it is done with the handle; the helpers
+// also end on their own after a short idle time.
 func (c *LocalGitx) CloseLocalRemotes() {
 	c.localRemotes.mu.Lock()
 	remotes := make([]*localRepositoryRemote, 0, len(c.localRemotes.remotes))
-	for _, local := range c.localRemotes.remotes {
-		if local != nil {
-			remotes = append(remotes, local)
+	for _, judged := range c.localRemotes.remotes {
+		if judged.local != nil {
+			remotes = append(remotes, judged.local)
 		}
 	}
 	c.localRemotes.mu.Unlock()
