@@ -1150,6 +1150,7 @@ These cases exercise compiled execution and interpretation through real CLI proc
 | Test | Claim proven |
 |------|--------------|
 | `TestChoreographyCompiledReleaseDelegatesBuildButPublishesOnFirstNode` | A peer whose canonical task pushes would be rejected builds through the signed return channel and writes only worker-owned pickup refs. Only the first node publishes the tag, and the release lock is removed. |
+| `TestChoreographyCompiledReleaseWritesReservationRootsAhead` | A compiled release writes its reservation roots while the probes are out, and graph initialization uses them. The peer still builds the package, and the release lock is removed. |
 | `TestChoreographyCompiledReleaseSettlesFirstOnlyPreludeBeforePeerBuild` | The first node's signed native prelude settles before the peer build; the peer cannot push canonical task refs. |
 | `TestChoreographyCompiledReleaseCapacityOneParallelFailureSettles` | Two parallel stages share one physical peer slot. Failure runs `onFail` once, publishes nothing, and closes the lock without waiting on a sibling that has not acquired capacity. |
 | `TestChoreographyCompiledReleaseSplitFirstPeerFailureReusesStoppedSlot` | Parallel stages actually start on distinct first and peer nodes at capacity one; the failed package runs its first-node `onFail` once without reacquiring its stopped local slot. |
