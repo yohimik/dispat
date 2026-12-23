@@ -115,7 +115,7 @@ func TestAPruneBetweenAFailedRemovalAndItsFolderDeletionDoesNotHideTheRecord(t *
 	materialize := func(name string) (*Checkout, string) {
 		dir := filepath.Join(worker.StateDir, taskWorkDir, name)
 		checkout := NewCheckout(git, filepath.Join(dir, taskCheckoutDir), zerolog.Nop())
-		checkout.prune = &worker.worktreePrune
+		checkout.prune, checkout.owned = &worker.worktreePrune, filepath.Join(worker.StateDir, taskWorkDir)
 		require.NoError(t, checkout.Materialize(t.Context(), repositories))
 		return checkout, dir
 	}
@@ -136,4 +136,41 @@ func TestAPruneBetweenAFailedRemovalAndItsFolderDeletionDoesNotHideTheRecord(t *
 	worker.removeTaskCheckout(t.Context(), last, lastDir, zerolog.Nop())
 	listed := worktreeTestGit(t, cache, "worktree", "list", "--porcelain")
 	assert.NotContains(t, listed, "prunable", "the failed removal's record is forgotten")
+}
+
+// TestAnAddKilledMidwayLeavesNoRecordBehind: a `git worktree add` killed
+// while it wrote its record leaves it locked, which `git worktree prune`
+// keeps for good. The prune of a task checkout forgets such a record when its
+// folder is one of the node's own task folders and is gone; a locked record
+// of a folder elsewhere is left alone.
+func TestAnAddKilledMidwayLeavesNoRecordBehind(t *testing.T) {
+	cache := t.TempDir()
+	worktreeTestGit(t, cache, "init", "-q")
+	worktreeTestGit(t, cache, "-c", "user.name=unit", "-c", "user.email=unit@dispat.test",
+		"commit", "-q", "--allow-empty", "-m", "seed")
+	commit := worktreeTestGit(t, cache, "rev-parse", "HEAD")
+	git := &gitx.LocalGitx{Dir: cache, Log: zerolog.Nop()}
+	worker := &Worker{StateDir: t.TempDir()}
+	owned := filepath.Join(worker.StateDir, taskWorkDir)
+	// What a killed add leaves: a record locked "initializing" whose folder
+	// the next start of the node deleted with the task folders.
+	killed := filepath.Join(owned, "killed", taskCheckoutDir)
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	for _, folder := range []string{killed, elsewhere} {
+		worktreeTestGit(t, cache, "worktree", "add", "--detach", folder, commit)
+		worktreeTestGit(t, cache, "worktree", "lock", "--reason", "initializing", folder)
+		require.NoError(t, os.RemoveAll(folder))
+	}
+	worktreeTestGit(t, cache, "worktree", "prune")
+	require.Equal(t, 3, checkoutAheadTestWorktrees(t, git), "git's own prune keeps a locked record")
+
+	dir := filepath.Join(owned, "task")
+	checkout := NewCheckout(git, filepath.Join(dir, taskCheckoutDir), zerolog.Nop())
+	checkout.prune, checkout.owned = &worker.worktreePrune, owned
+	require.NoError(t, checkout.Materialize(t.Context(), []AssignmentRepository{{Name: "root", Path: ".", Snapshot: commit}}))
+	worker.removeTaskCheckout(t.Context(), checkout, dir, zerolog.Nop())
+
+	listed := worktreeTestGit(t, cache, "worktree", "list", "--porcelain")
+	assert.NotContains(t, listed, killed, "the killed add's record in a task folder is forgotten")
+	assert.Contains(t, listed, elsewhere, "a locked record of a folder elsewhere is left alone")
 }

@@ -40,8 +40,10 @@ type Checkout struct {
 	// so that removal takes a nested checkout away before the one it sits in.
 	added []string
 	// prune, when set, is shared by every checkout of one process. A checkout
-	// without one prunes after every removal.
+	// without one prunes after every removal. owned is the folder the
+	// process's task folders sit in.
 	prune *worktreePrune
+	owned string
 }
 
 // worktreePrune says whether the worktree records of one process's cache are
@@ -55,14 +57,16 @@ type worktreePrune struct {
 	isCurrent bool
 }
 
-// run prunes the cache unless it is known to hold no stale record.
-func (p *worktreePrune) run(ctx context.Context, plumbing *gitx.Plumbing) {
+// run prunes the cache unless it is known to hold no stale record. The
+// records of folders under owned that an interrupted add left locked are
+// forgotten too.
+func (p *worktreePrune) run(ctx context.Context, plumbing *gitx.Plumbing, owned string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.isCurrent {
 		return
 	}
-	plumbing.WorktreePrune(ctx)
+	plumbing.WorktreePruneOwned(ctx, owned)
 	p.isCurrent = plumbing.Err() == nil
 }
 
@@ -142,7 +146,7 @@ func (c *Checkout) Remove(ctx context.Context) bool {
 		if c.prune == nil {
 			plumbing.WorktreePrune(ctx)
 		} else {
-			c.prune.run(ctx, plumbing)
+			c.prune.run(ctx, plumbing, c.owned)
 		}
 	}
 	if err := plumbing.Err(); err != nil {

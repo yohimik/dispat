@@ -84,7 +84,7 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 // newTaskCheckout opens the checkout of one attempt's task folder.
 func (w *Worker) newTaskCheckout(dir string, log zerolog.Logger) *Checkout {
 	checkout := NewCheckout(w.Cache, filepath.Join(dir, taskCheckoutDir), log)
-	checkout.prune = &w.worktreePrune
+	checkout.prune, checkout.owned = &w.worktreePrune, filepath.Join(w.StateDir, taskWorkDir)
 	return checkout
 }
 
