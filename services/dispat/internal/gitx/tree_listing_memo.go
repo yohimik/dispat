@@ -121,7 +121,8 @@ func visitTreeEntries(entries []TreeEntry, visit func(TreeEntry) error) error {
 
 // ListTreeOnce is ListTree for a caller that compares one immutable tree more
 // than once: a store that keeps an object memo asks git for a small tree the
-// first time only. Every call still visits every entry.
+// first time only, on its shared reader when the tree is small. Every call
+// still visits every entry.
 func (p *Plumbing) ListTreeOnce(ctx context.Context, tree string, visit func(TreeEntry) error) {
 	if p.err != nil {
 		return
@@ -131,6 +132,15 @@ func (p *Plumbing) ListTreeOnce(ctx context.Context, tree string, visit func(Tre
 		p.git.Log.Trace().Str(treeListingLogField, tree).Msg(treeListingRememberedMessage)
 		p.fail(visitTreeEntries(entries, visit))
 		return
+	}
+	if memo != nil && p.git.isOwnObjectID(ctx, tree) {
+		if listing, isListed := p.git.listTreeOnSharedReader(ctx, tree); isListed {
+			p.fail(visitTreeEntries(listing.entries, visit))
+			if p.err == nil {
+				memo.rememberTreeListing(tree, listing)
+			}
+			return
+		}
 	}
 	listing := &treeListing{}
 	p.ListTree(ctx, tree, listing.record(visit))

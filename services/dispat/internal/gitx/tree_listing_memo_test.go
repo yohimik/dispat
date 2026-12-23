@@ -100,14 +100,17 @@ func TestTreeListingVisitStillDecides(t *testing.T) {
 	visited, err := refuseSecond()
 	require.ErrorIs(t, err, refusal)
 	require.Equal(t, 2, visited)
-	before := GitInvocations()
+	_, isKept := git.objectMemo().treeListing(tree)
+	require.False(t, isKept, "a refused listing was not kept")
 	listTestTree(t, git, tree)
-	require.Equal(t, before+1, GitInvocations(), "a refused listing was not kept")
+	_, isKept = git.objectMemo().treeListing(tree)
+	require.True(t, isKept)
 
+	before := GitInvocations()
 	visited, err = refuseSecond()
 	require.ErrorIs(t, err, refusal)
 	assert.Equal(t, 2, visited)
-	assert.Equal(t, before+1, GitInvocations(), "the kept listing was refused without git")
+	assert.Equal(t, before, GitInvocations(), "the kept listing was refused without git")
 }
 
 // TestTreeListingFailuresAreNotKept: a tree the store lacks is asked for
@@ -115,14 +118,16 @@ func TestTreeListingVisitStillDecides(t *testing.T) {
 func TestTreeListingFailuresAreNotKept(t *testing.T) {
 	git, tree := newTreeListingFixture(t)
 	git.RememberImmutableObjects()
+	listTestTree(t, git, tree)
 	for range 2 {
 		before := GitInvocations()
 		plumbing := NewPlumbing(git)
 		plumbing.ListTreeOnce(t.Context(), objectBatchTestMissingCommitID, func(TreeEntry) error { return nil })
 		require.Error(t, plumbing.Err())
-		assert.Equal(t, before+1, GitInvocations())
+		assert.Equal(t, before+1, GitInvocations(), "git is asked, and the shared reader is kept")
+		_, isKept := git.objectMemo().treeListing(objectBatchTestMissingCommitID)
+		assert.False(t, isKept)
 	}
-	listTestTree(t, git, tree)
 	cancelled, cancel := context.WithCancel(t.Context())
 	cancel()
 	plumbing := NewPlumbing(git)
@@ -212,7 +217,9 @@ func TestTreeListingsEndWithACollection(t *testing.T) {
 			before := GitInvocations()
 			plumbing = NewPlumbing(git)
 			plumbing.ListTreeOnce(t.Context(), tree, func(TreeEntry) error { return nil })
-			assert.Equal(t, before+1, GitInvocations(), "the store is asked what it holds now")
+			// The shared reader ended with the collection, so the store is asked
+			// by a reader started after it, and by ls-tree for a tree it lacks.
+			assert.Greater(t, GitInvocations(), before, "the store is asked what it holds now")
 			if !isRefused {
 				require.Error(t, plumbing.Err(), "the unreferenced tree is gone")
 			}
@@ -257,4 +264,30 @@ func TestTreeListingUnderABranchNamedLikeAnObjectIsNotKept(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestASmallTreeIsListedOnTheSharedReader: a small tree is listed on the
+// store's shared reader, with the entries, order and blob sizes ls-tree
+// answers, and starts no git process once the reader runs; a tree whose blobs
+// weigh more than the bound is listed by ls-tree, with the same answer.
+func TestASmallTreeIsListedOnTheSharedReader(t *testing.T) {
+	git, tree := newTreeListingFixture(t)
+	reference := listTestTree(t, git, tree)
+	git.RememberImmutableObjects()
+	require.NoError(t, git.UseObjectReader(t.Context(), func(*ObjectReader) error { return nil }))
+	before := GitInvocations()
+	assert.Equal(t, reference, listTestTree(t, git, tree))
+	assert.Equal(t, before, GitInvocations(), "no process beside the shared reader")
+
+	plumbing := NewPlumbing(git)
+	large := plumbing.HashObject(t.Context(), strings.NewReader(strings.Repeat("x", treeListingSharedMaximumBlobBytes+1)))
+	largeTree := plumbing.MakeTree(t.Context(), []TreeEntry{{Mode: TreeModeFile, Type: "blob", OID: large, Name: "large"}})
+	require.NoError(t, plumbing.Err())
+	_, isListed := git.listTreeOnSharedReader(t.Context(), largeTree)
+	assert.False(t, isListed, "the blobs weigh more than the bound")
+	before = GitInvocations()
+	entries := listTestTree(t, git, largeTree)
+	assert.Equal(t, []TreeEntry{{Mode: TreeModeFile, Type: "blob", OID: large, Size: treeListingSharedMaximumBlobBytes + 1,
+		Name: "large"}}, entries)
+	assert.Positive(t, GitInvocations()-before, "listed by ls-tree")
 }

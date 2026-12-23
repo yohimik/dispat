@@ -830,12 +830,15 @@ func (c *LocalGitx) InitBareStore(ctx context.Context) error {
 // reason ClearTransportRefs is.
 //
 // The tree listings kept in memory end with it, also when it fails, because
-// it may have deleted objects by then.
+// it may have deleted objects by then; so does the shared object reader, whose
+// process may still hold the packs the collection deleted and answer from
+// them.
 func (c *LocalGitx) CollectGarbage(ctx context.Context) error {
 	if err := c.requireBareStore(ctx, "collecting garbage"); err != nil {
 		return err
 	}
 	defer c.objectMemo().forgetTreeListings()
+	defer c.CloseObjectReader()
 	if _, err := c.run(ctx, "gc", "--prune=now", "--quiet"); err != nil {
 		return fmt.Errorf("gitx: collecting the garbage of %s: %w", c.Dir, err)
 	}
