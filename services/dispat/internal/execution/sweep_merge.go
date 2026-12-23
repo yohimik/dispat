@@ -114,7 +114,7 @@ func (m *sweepMerge) mergeBatch(ctx context.Context, sets []*sweepSet) []error {
 		} else {
 			err = m.mergeAlone(ctx, set)
 		}
-		if err := m.coordinator.reportSweepMerge(set, err); err != nil {
+		if err := m.coordinator.reportSweepMerge(ctx, set, err); err != nil {
 			failures = append(failures, err)
 		}
 	}

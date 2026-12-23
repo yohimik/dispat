@@ -967,6 +967,10 @@ build outputs. The orchestrator verifies the sets and merges them into its check
   about disagreeing paths is checked between the sets that travelled.
 - **An interrupted sweep merges nothing.** Already accepted sets stay where they are, and the run reports that no
   merge occurred. It does not assemble a partial folder from only the tasks that answered.
+- **A `task outcome` line says `outputs=rejected` for a set that was refused or never checked.** A set the run's end
+  stopped while it was being checked is not admitted, and is reported `rejected`, as the task's record says. The log
+  tells the two apart: a refusal is a warning with `E227`, an interruption a debug line `output admission
+  interrupted`. A set accepted before the run ended stays `admitted`, even when its merge was cut short.
 
 If the merge fails, for example because the checkout cannot accept a file, `dispat run` fails and logs
 `run outputs could not be merged` at error level with the underlying cause. The task summary still follows, so the

@@ -94,7 +94,7 @@ func (c *Coordinator) admitLocalOutputs(ctx context.Context, task string,
 	}
 	manifest, err := c.captureLocalOutputs(ctx, task, request)
 	if err != nil {
-		return c.refuseOutputSet(task, "", OutputFaultReason(err), err)
+		return c.describeFailedAdmission(ctx, task, "", err)
 	}
 	owner, err := c.resolveOwnerRepository(request)
 	if err != nil {
@@ -102,7 +102,7 @@ func (c *Coordinator) admitLocalOutputs(ctx context.Context, task string,
 	}
 	commit, err := c.reportLocalResult(ctx, owner, manifest)
 	if err != nil {
-		return c.refuseOutputSet(task, "", "", err)
+		return c.describeFailedAdmission(ctx, task, "", err)
 	}
 	return c.admitOutputs(ctx, task, producedOutputs{
 		node: c.Local.Name, store: owner, commit: commit,

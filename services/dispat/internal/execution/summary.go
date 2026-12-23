@@ -45,8 +45,11 @@ const (
 )
 
 // The words an output set is reported with: verified and installed where its
-// consumers need it, refused for breaking one of the rules of §28.5, or never
-// declared at all.
+// consumers need it; refused for breaking one of the rules of §28.5, or not
+// admitted because the run ended while it was being checked, as the task's
+// settlement records both; or never declared at all. The log tells the two
+// kinds of rejected apart: a refusal is a warning, an interruption a debug
+// line.
 const (
 	OutputsAdmitted = "admitted"
 	OutputsRejected = "rejected"

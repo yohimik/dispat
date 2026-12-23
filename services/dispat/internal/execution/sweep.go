@@ -273,7 +273,7 @@ func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attemp
 		Roots: roots, Limits: c.Limits,
 	})
 	if err != nil {
-		return c.refuseSweepOutputs(task, result.Node, OutputFaultReason(err), err)
+		return c.describeFailedSweepAdmission(ctx, task, result.Node, err)
 	}
 	owner, err := c.resolveOwnerRepository(sweep.Request)
 	if err != nil {
@@ -342,6 +342,19 @@ func (c *Coordinator) refuseSweepOutputs(task, node string, reason OutputReason,
 		CodeIntegrity, CategoryIntegrity, "the outputs %s reported cannot be merged (%s): %w", task, reason, err)
 }
 
+// describeFailedSweepAdmission is the refusal of a sweep's set, unless the
+// run ended before the admission found a rule the set breaks. Such a set is
+// still recorded as rejected, as the task's settlement records it, but nothing
+// is said against it or its node: the log has a debug line, not the warning.
+func (c *Coordinator) describeFailedSweepAdmission(ctx context.Context, task, node string, err error) error {
+	if isAdmissionInterrupted(ctx, err) {
+		c.sweepOutputs.reject(task)
+		return c.describeInterruptedAdmission(ctx, interruptedAdmission{
+			task: task, node: node, errorFormat: sweepAdmissionInterruptedErrorFormat, err: err})
+	}
+	return c.refuseSweepOutputs(task, node, OutputFaultReason(err), err)
+}
+
 // MergeSweepOutputs merges every admitted set of this sweep into the
 // checkout, once every task has answered, and answers what could not be
 // merged.
@@ -358,7 +371,13 @@ func (c *Coordinator) MergeSweepOutputs(ctx context.Context) error {
 
 // reportSweepMerge says what became of one set's merge, and answers the
 // refusal of a set that was not merged.
-func (c *Coordinator) reportSweepMerge(set *sweepSet, err error) error {
+func (c *Coordinator) reportSweepMerge(ctx context.Context, set *sweepSet, err error) error {
+	if err != nil && isAdmissionInterrupted(ctx, err) {
+		// The set was admitted, and stays so: an interrupted merge moved none
+		// of it, which is what the run's end leaves of every set not merged.
+		return c.describeInterruptedAdmission(ctx, interruptedAdmission{
+			task: set.task, node: set.node, errorFormat: sweepMergeInterruptedErrorFormat, err: err})
+	}
 	if err != nil {
 		return c.refuseSweepOutputs(set.task, set.node, OutputFaultReason(err), err)
 	}

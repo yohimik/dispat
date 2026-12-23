@@ -148,8 +148,7 @@ func (c *Coordinator) runIsolatedHere(ctx context.Context, frame localIsolatedFr
 			Inputs: inputs},
 	})
 	if err != nil {
-		return release.StageOutcome{FailedPart: release.PartOutputs},
-			c.refuseOutputSet(task, "", OutputFaultReason(err), err)
+		return release.StageOutcome{FailedPart: release.PartOutputs}, c.describeFailedAdmission(ctx, task, "", err)
 	}
 	if err := checkManifestSize(manifest, c.Limits); err != nil {
 		return release.StageOutcome{FailedPart: release.PartOutputs},
@@ -157,7 +156,7 @@ func (c *Coordinator) runIsolatedHere(ctx context.Context, frame localIsolatedFr
 	}
 	commit, err := c.reportLocalResult(ctx, owner, manifest)
 	if err != nil {
-		return release.StageOutcome{FailedPart: release.PartOutputs}, c.refuseOutputSet(task, "", "", err)
+		return release.StageOutcome{FailedPart: release.PartOutputs}, c.describeFailedAdmission(ctx, task, "", err)
 	}
 	if err := c.admitOutputs(ctx, task, producedOutputs{node: c.Local.Name,
 		store: owner, commit: commit, manifest: manifest, attempt: manifest.Attempt}, request); err != nil {

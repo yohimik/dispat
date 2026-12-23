@@ -210,21 +210,56 @@ func (c *Coordinator) admitOutputs(ctx context.Context, task string, produced pr
 	return nil
 }
 
-// admissionInterruptedErrorFormat names the task, the cancellation or the
-// deadline, and what it interrupted.
-const admissionInterruptedErrorFormat = "execution: the build outputs of %s are not admitted, the admission was interrupted: %w: %w"
+// The interrupted errors name the task, the cancellation or the deadline, and
+// what it interrupted: the admission of a frame's outputs, of a sweep task's
+// outputs, or the merge of a sweep set that was already admitted.
+const (
+	admissionInterruptedErrorFormat      = "execution: the build outputs of %s are not admitted, the admission was interrupted: %w: %w"
+	sweepAdmissionInterruptedErrorFormat = "execution: the outputs %s reported are not admitted, the admission was interrupted: %w: %w"
+	sweepMergeInterruptedErrorFormat     = "execution: the outputs of %s were admitted and not merged, the merge was interrupted: %w: %w"
+)
+
+// admissionInterruptedMessage is the debug line of an admission, a capture or
+// a sweep's merge that a cancellation or a deadline stopped.
+const admissionInterruptedMessage = "output admission interrupted"
 
 // describeFailedAdmission is a rejection of the set, unless the context ended
 // before the admission found a rule the set breaks. Such a set may be valid,
-// so nothing is said against it or against its node. Missing bytes are no
-// such rule here: a Git process that was cancelled answers nothing, which
-// reads the same.
+// so nothing is said against it or against its node.
 func (c *Coordinator) describeFailedAdmission(ctx context.Context, task, node string, err error) error {
-	reason := OutputFaultReason(err)
-	if ctx.Err() != nil && (reason == "" || reason == ReasonBytesMissing) {
-		return fmt.Errorf(admissionInterruptedErrorFormat, task, ctx.Err(), err)
+	if isAdmissionInterrupted(ctx, err) {
+		return c.describeInterruptedAdmission(ctx, interruptedAdmission{
+			task: task, node: node, errorFormat: admissionInterruptedErrorFormat, err: err})
 	}
-	return c.refuseOutputSet(task, node, reason, err)
+	return c.refuseOutputSet(task, node, OutputFaultReason(err), err)
+}
+
+// isAdmissionInterrupted reports whether the context ended before the
+// admission found a rule the set breaks. Missing bytes are no such rule here:
+// a Git process that was cancelled answers nothing, which reads the same.
+func isAdmissionInterrupted(ctx context.Context, err error) bool {
+	reason := OutputFaultReason(err)
+	return ctx.Err() != nil && (reason == "" || reason == ReasonBytesMissing)
+}
+
+// interruptedAdmission is an admission or a merge the run's end stopped.
+type interruptedAdmission struct {
+	task, node string
+	// errorFormat words the error for what was interrupted.
+	errorFormat string
+	err         error
+}
+
+// describeInterruptedAdmission answers an admission the run's end stopped. It
+// is a decision about the run, not about the set, so it is a debug line and
+// never the integrity warning a refused set gets.
+func (c *Coordinator) describeInterruptedAdmission(ctx context.Context, interrupted interruptedAdmission) error {
+	event := c.Log.Debug().Str("run", c.Run).Str("task", interrupted.task)
+	if interrupted.node != "" {
+		event = event.Str("worker", interrupted.node)
+	}
+	event.Err(ctx.Err()).Msg(admissionInterruptedMessage)
+	return fmt.Errorf(interrupted.errorFormat, interrupted.task, ctx.Err(), interrupted.err)
 }
 
 // refuseOutputSet is the one refusal a rejected output set produces: the rule
