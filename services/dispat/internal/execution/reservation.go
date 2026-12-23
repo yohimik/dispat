@@ -8,6 +8,8 @@ package execution
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -118,6 +120,10 @@ type endpointBatch struct {
 	mailbox *GitMailbox
 	nodes   []string
 	refs    map[string]string
+	// last are refs created with the final batch of refs, so none of them
+	// is ever seen before every ref of refs: a graph root that enumerates
+	// the task refs is never ahead of one of them.
+	last map[string]string
 }
 
 // InitializeStageTasks walks the compiled release DAG and the unreleasing
@@ -295,17 +301,7 @@ func (c *Coordinator) InitializeTasks(ctx context.Context, stated []ReservationT
 
 func (c *Coordinator) createInitialRefs(ctx context.Context, endpoint string,
 	batch *endpointBatch) error {
-	names := make([]string, 0, len(batch.refs))
-	for branch := range batch.refs {
-		names = append(names, branch)
-	}
-	sort.Strings(names)
-	for start := 0; start < len(names); start += gitx.MaxTransportBatch {
-		stop := min(start+gitx.MaxTransportBatch, len(names))
-		refs := make([]gitx.CreateRef, 0, stop-start)
-		for _, branch := range names[start:stop] {
-			refs = append(refs, gitx.CreateRef{Branch: branch, OID: batch.refs[branch]})
-		}
+	for _, refs := range batch.split() {
 		for _, ref := range refs {
 			c.recordOwnedRef(ctx, ownedRefStep{node: batch.nodes[0], branch: ref.Branch, oid: ref.OID})
 		}
@@ -317,6 +313,25 @@ func (c *Coordinator) createInitialRefs(ctx context.Context, endpoint string,
 		}
 	}
 	return nil
+}
+
+// split orders the batch's refs by name into atomic pushes of at most
+// gitx.MaxTransportBatch refs, and puts its last refs into the final push
+// when they fit there, or into one push of their own after it.
+func (b *endpointBatch) split() [][]gitx.CreateRef {
+	var pushes [][]gitx.CreateRef
+	for _, refs := range []map[string]string{b.refs, b.last} {
+		names := slices.Sorted(maps.Keys(refs))
+		for _, branch := range names {
+			final := len(pushes) - 1
+			if final < 0 || len(pushes[final]) == gitx.MaxTransportBatch {
+				pushes = append(pushes, nil)
+				final++
+			}
+			pushes[final] = append(pushes[final], gitx.CreateRef{Branch: branch, OID: refs[branch]})
+		}
+	}
+	return pushes
 }
 
 // verifyInitialRefs accepts an ambiguous or aliased create only when every

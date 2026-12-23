@@ -161,6 +161,22 @@ type ChoreographyGraphRootPublication struct {
 
 func (c *Coordinator) PublishChoreographyGraphRoot(ctx context.Context,
 	publication ChoreographyGraphRootPublication) (string, error) {
+	oid, err := c.prepareChoreographyGraphRoot(ctx, publication)
+	if err != nil {
+		return graphCarrierMissingIdentity, err
+	}
+	batch := &endpointBatch{mailbox: c.canonicalMailbox, nodes: []string{c.Local.Name},
+		refs: map[string]string{FormatChoreographyGraphRootBranch(c.Run): oid}}
+	if err := c.createInitialRefs(ctx, c.CanonicalEndpoint, batch); err != nil {
+		return graphCarrierMissingIdentity, err
+	}
+	return oid, nil
+}
+
+// prepareChoreographyGraphRoot writes the signed graph-carrier root as an
+// object of the first node's own store, and creates no ref.
+func (c *Coordinator) prepareChoreographyGraphRoot(ctx context.Context,
+	publication ChoreographyGraphRootPublication) (string, error) {
 	if c == nil || c.canonicalMailbox == nil || c.CanonicalEndpoint == graphCarrierMissingIdentity || c.GraphRootOID != graphCarrierMissingIdentity {
 		return graphCarrierMissingIdentity, fmt.Errorf(graphRootPublishStateErrorMessage)
 	}
@@ -191,18 +207,8 @@ func (c *Coordinator) PublishChoreographyGraphRoot(ctx context.Context,
 	if int64(len(document)) > c.Limits.MaxManifestBytes {
 		return graphCarrierMissingIdentity, fmt.Errorf(graphRootManifestBytesErrorMessage)
 	}
-	oid, err := c.canonicalMailbox.commitMessage(ctx, choreographyGraphRootKind,
+	return c.canonicalMailbox.commitMessage(ctx, choreographyGraphRootKind,
 		document, []string{c.BootstrapOID}, nil)
-	if err != nil {
-		return graphCarrierMissingIdentity, err
-	}
-	branch := FormatChoreographyGraphRootBranch(c.Run)
-	batch := &endpointBatch{mailbox: c.canonicalMailbox, nodes: []string{c.Local.Name},
-		refs: map[string]string{branch: oid}}
-	if err := c.createInitialRefs(ctx, c.CanonicalEndpoint, batch); err != nil {
-		return graphCarrierMissingIdentity, err
-	}
-	return oid, nil
 }
 
 // ReadChoreographyGraphCarrier performs one cold verification of the complete

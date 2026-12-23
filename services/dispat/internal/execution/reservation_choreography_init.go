@@ -129,17 +129,22 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		batch.refs[slot.branch] = slot.oid
 		slots.free[authorized.Name] = []*dispatchSlot{&slot}
 	}
+	// The graph root enumerates the task refs' exact reservation roots, so
+	// it is written before they are created and lands with the final push
+	// of them: no reader sees it ahead of a task ref it names. The
+	// initialization-complete event still follows every settled push.
+	root, err := c.prepareChoreographyGraphRoot(ctx, ChoreographyGraphRootPublication{
+		Tasks: result.Tasks, Templates: result.Templates,
+		PackagePolicies: result.PackagePolicies, SemanticGraphDigest: opts.SemanticGraphDigest})
+	if err != nil {
+		return InitializedChoreography{}, err
+	}
+	batch.last = map[string]string{FormatChoreographyGraphRootBranch(c.Run): root}
 	// Mark this before the first network mutation so a failed or ambiguous
 	// batch cannot be started a second time under a new root identity.
 	c.choreographyInitialized = choreographyInitStarted
 	c.choreographySlots = slots
 	if err := c.createInitialRefs(ctx, c.CanonicalEndpoint, batch); err != nil {
-		return InitializedChoreography{}, err
-	}
-	root, err := c.PublishChoreographyGraphRoot(ctx, ChoreographyGraphRootPublication{
-		Tasks: result.Tasks, Templates: result.Templates,
-		PackagePolicies: result.PackagePolicies, SemanticGraphDigest: opts.SemanticGraphDigest})
-	if err != nil {
 		return InitializedChoreography{}, err
 	}
 	c.GraphRootOID = root
