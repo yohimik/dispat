@@ -4,9 +4,12 @@
 package gitx
 
 import (
+	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -97,4 +100,46 @@ func TestLocalRemoteFilesLeftRepeatsAtTrace(t *testing.T) {
 	}
 	assert.Equal(t, map[string]int{"debug": 1, "trace": listings - 1},
 		countLogLevels(log.String(), localRemoteFilesLeftMessage), log.String())
+}
+
+// TestLocalRemoteUnusablePathWarnsOnce: a mailbox named by its path that
+// cannot be read in place is a warning with the reason, once per handle. A
+// path judged again after a while for the same reason is a trace line.
+func TestLocalRemoteUnusablePathWarnsOnce(t *testing.T) {
+	f := newLocalRemoteFixture(t)
+	missing := filepath.Join(t.TempDir(), "absent.git")
+	for _, remote := range []string{f.root, missing} {
+		git, log := newLoggedGitx(f.root)
+		for range 2 {
+			_, _ = git.ListRemoteHeads(t.Context(), remote, "refs/heads/dispat-*")
+		}
+		lines := findLogLines(log.String(), localRemoteJudgedTransportMessage)
+		require.Len(t, lines, 1, log.String())
+		assert.Contains(t, lines[0], `"level":"warn"`)
+		assert.Contains(t, lines[0], `"reason":`)
+	}
+
+	git, log := newLoggedGitx(f.root)
+	_, _ = git.ListRemoteHeads(t.Context(), missing, "refs/heads/dispat-*")
+	judged := git.localRemotes.remotes[missing]
+	require.False(t, judged.expires.IsZero(), "a path that is no repository is judged again")
+	judged.expires = time.Now().Add(-time.Second)
+	git.localRemotes.remotes[missing] = judged
+	_, _ = git.ListRemoteHeads(t.Context(), missing, "refs/heads/dispat-*")
+	assert.Equal(t, map[string]int{"warn": 1, "trace": 1},
+		countLogLevels(log.String(), localRemoteJudgedTransportMessage), log.String())
+}
+
+// TestLocalRemoteJudgementNotKeptIsADebugLine: a judgement made while the
+// caller's context ended is not kept, so it is a debug line; the warning is
+// left to the judgement that is kept.
+func TestLocalRemoteJudgementNotKeptIsADebugLine(t *testing.T) {
+	f := newLocalRemoteFixture(t)
+	git, log := newLoggedGitx(f.root)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _ = git.ListRemoteHeads(ended, f.root, "refs/heads/dispat-*")
+	_, _ = git.ListRemoteHeads(t.Context(), f.root, "refs/heads/dispat-*")
+	assert.Equal(t, map[string]int{"debug": 1, "warn": 1},
+		countLogLevels(log.String(), localRemoteJudgedTransportMessage), log.String())
 }

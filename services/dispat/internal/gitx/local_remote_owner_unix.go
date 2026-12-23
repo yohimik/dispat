@@ -10,6 +10,10 @@ import (
 	"syscall"
 )
 
+// isRepositoryOwnerRead is true where isOwnedByThisUser reads the owner,
+// so a repository found to belong to another user is the operator's to fix.
+const isRepositoryOwnerRead = true
+
 // isOwnedByThisUser reports whether this process's user owns the directory,
 // the ownership git's transport checks before it serves a repository. A
 // directory whose owner cannot be read is answered as another user's.

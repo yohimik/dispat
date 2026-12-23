@@ -245,25 +245,43 @@ type localRemoteJudgement struct {
 	// expires is when a judgement that may change is made again; zero for
 	// one that holds for the life of the handle.
 	expires time.Time
+	// reason is why the transport reaches the remote, empty for a local one.
+	reason string
 }
 
 // judgeLocalRemote opens remote as a local repository, or answers nil when
-// the transport has to reach it, and says which in one debug line. A
-// judgement made while the caller's context ended is not kept, and one that
-// found no repository to open is made again after a while.
+// the transport has to reach it, and says which in one line. A judgement made
+// while the caller's context ended is not kept, and one that found no
+// repository to open is made again after a while; previousReason is why the
+// last judgement of remote found none.
+//
+// A remote named by its path that cannot be read in place is a warning: the
+// path was chosen to be read in place, and what prevents it is the
+// operator's to remove. The same reason found again is a trace line. A
+// remote named otherwise, a judgement that is not kept because the caller's
+// context ended, and on Windows a repository whose owner is not read, are a
+// debug line.
 //
 // The repository is found the way git's local transport finds it, path/.git
 // before path; a working tree there, or a path git would only reach by adding
 // a suffix, is left to the transport.
-func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote string) (localRemoteJudgement, bool) {
+func judgeLocalRemote(ctx context.Context, c *LocalGitx, remote, previousReason string) (localRemoteJudgement, bool) {
 	local, reason, isLasting := openLocalRemote(ctx, c, remote)
 	isKept := ctx.Err() == nil
-	judgement := localRemoteJudgement{local: local}
+	judgement := localRemoteJudgement{local: local, reason: reason}
 	if !isLasting {
 		judgement.expires = time.Now().Add(localRemoteSettingsLifetime)
 	}
 	if local == nil {
-		c.Log.Debug().Str(localRemoteRemoteField, RedactEndpoint(remote)).Str(localRemoteReasonField, reason).
+		level := zerolog.DebugLevel
+		switch {
+		case reason == previousReason:
+			level = zerolog.TraceLevel
+		case !isKept, reason == localRemoteOwnerReason && !isRepositoryOwnerRead:
+		case isLocalRemotePath(remote):
+			level = zerolog.WarnLevel
+		}
+		c.Log.WithLevel(level).Str(localRemoteRemoteField, RedactEndpoint(remote)).Str(localRemoteReasonField, reason).
 			Msg(localRemoteJudgedTransportMessage)
 		return judgement, isKept
 	}

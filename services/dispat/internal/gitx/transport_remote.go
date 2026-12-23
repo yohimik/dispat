@@ -145,7 +145,7 @@ func (c *LocalGitx) resolveRemote(ctx context.Context, remote string) remoteRefs
 	if isJudged && (judged.expires.IsZero() || time.Now().Before(judged.expires)) {
 		return selectRemoteStrategy(judged.local, transport)
 	}
-	judgement, isKept := judgeLocalRemote(ctx, c, remote)
+	judgement, isKept := judgeLocalRemote(ctx, c, remote, judged.reason)
 	if isKept {
 		if c.localRemotes.remotes == nil {
 			c.localRemotes.remotes = make(map[string]localRemoteJudgement)
