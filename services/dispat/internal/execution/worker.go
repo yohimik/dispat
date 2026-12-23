@@ -1205,6 +1205,7 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		Str("task", assignment.Task).Int("attempt", assignment.Attempt).
 		Str("branch", tip.Branch).Logger()
 	outcome := w.runTask(bounded, task, log)
+	defer outcome.releaseCheckout()
 	if outcome.unsettledEffects {
 		w.rememberTaskReturnFailure(script.ErrProcessGroupUnsettled)
 		log.Error().Err(script.ErrProcessGroupUnsettled).

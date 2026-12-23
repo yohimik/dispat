@@ -5,6 +5,7 @@ package execution
 
 import (
 	"context"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,7 +113,9 @@ func TestATaskRunsInItsCheckoutAhead(t *testing.T) {
 		stop: func() {}, ahead: fixture.worker.materializeAhead(t.Context(), assignment, zerolog.Nop())}
 	outcome := fixture.worker.runTask(t.Context(), task, zerolog.Nop())
 	require.Equal(t, StatusSucceeded, outcome.status, "%+v", outcome)
-	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "the checkout is removed after the task")
+	require.NotEqual(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "the checkout outlives the frame")
+	outcome.releaseCheckout()
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "the checkout is removed when released")
 }
 
 // checkoutAheadTestHook writes an executable hook named name into folder.
@@ -185,6 +188,7 @@ func TestACheckoutThatCouldRunConfiguredCodeIsNotMadeAhead(t *testing.T) {
 				stop: func() {}, ahead: ahead}
 			outcome := fixture.worker.runTask(t.Context(), task, zerolog.Nop())
 			require.Equal(t, StatusSucceeded, outcome.status, "%+v", outcome)
+			outcome.releaseCheckout()
 			require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
 		})
 	}
@@ -249,4 +253,48 @@ func TestAClaimThatIsLostOrCancelledRemovesItsCheckoutAhead(t *testing.T) {
 			require.NotContains(t, string(out), "prunable", "no record is left")
 		})
 	}
+}
+
+// TestATaskCheckoutIsRemovedAfterItsResultIsSent: the checkout and folder of a
+// finished task are still on disk while its Result is submitted, nothing of
+// the Result being read from them, and are gone once the task is answered.
+func TestATaskCheckoutIsRemovedAfterItsResultIsSent(t *testing.T) {
+	fixture := newWorkerPickupFixture(t)
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
+	dir := filepath.Join(fixture.worker.StateDir, taskWorkDir,
+		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	binding := fixture.claim.ChoreographyRunBinding
+	submitted := 0
+	fake := &fakeWorkerReturn{result: func(p ChoreographyResultProposal, _ io.ReadSeeker) (ChoreographyReceipt, error) {
+		submitted++
+		_, err := os.Stat(dir)
+		require.NoError(t, err, "the task folder is still there while the Result is sent")
+		require.NotEqual(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
+		query, err := FormatResultReceiptQuery(p)
+		require.NoError(t, err)
+		return testReturnReceipt(choreographyResultKind, binding, p.Task, p.Attempt,
+			p.Node, p.Branch, p.ProposalID, query.ProposalDigest, "result-oid"), nil
+	}}
+	bootstrap, err := fixture.remote.mailbox.ReadChoreographyBootstrap(t.Context(), assignment.BootstrapOID,
+		workerPickupTestDocumentLimit, workerPickupTestDocumentLimit)
+	require.NoError(t, err)
+	// The receipt below settles nothing, so the report ends in an error after
+	// the Result was sent; the checkout goes whatever the reply was.
+	fixture.worker.Log = zerolog.Nop()
+	fixture.worker.Report.Limits.MaxPackBytes = workerPickupTestDocumentLimit
+	assignment.Limits.MaxPackBytes = workerPickupTestDocumentLimit
+	fixture.worker.returnChannels = map[string]*workerReturnChannel{binding.Run: {binding: binding,
+		bootstrapOID: assignment.BootstrapOID, bootstrap: &bootstrap, client: fake}}
+	task := &claimedTask{assignment: assignment, tip: fixture.task.tip, claimed: fixture.task.claimed,
+		slotLease: fixture.task.slotLease, stop: func() {}}
+	_, err = fixture.worker.ensurePickupPending(t.Context(), task)
+	require.NoError(t, err)
+
+	fixture.worker.answerTask(t.Context(), t.Context(), task)
+
+	require.Equal(t, 1, submitted, "the Result was sent")
+	_, err = os.Stat(dir)
+	require.ErrorIs(t, err, os.ErrNotExist, "the task folder is removed after the Result")
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
 }

@@ -25,6 +25,7 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -92,6 +93,18 @@ type taskOutcome struct {
 	// for, so a result pushed after it would be a second terminal message on a
 	// chain that allows one.
 	isAnswered bool
+	// release removes the task's checkout and folder, nil when there is
+	// nothing to remove or the process group was not proved stopped. The
+	// caller runs it after the reply is sent, whatever the reply was.
+	release func()
+}
+
+// releaseCheckout removes what the task left on disk; it is safe to call
+// more than once.
+func (o taskOutcome) releaseCheckout() {
+	if o.release != nil {
+		o.release()
+	}
 }
 
 // resolveTaskDeadline bounds one attempt by the wait its assignment states.
@@ -127,10 +140,21 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	}
 	dir := filepath.Join(w.StateDir, taskWorkDir,
 		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	var checkout *Checkout
 	defer func() {
-		if !outcome.unsettledEffects {
-			w.clearTaskDir(dir, log)
+		if outcome.unsettledEffects {
+			return
 		}
+		// The checkout and its folder are removed once the caller has sent
+		// what became of the task: nothing the reply carries is read from
+		// them, and the removal no longer waits in front of it.
+		removing := context.WithoutCancel(ctx)
+		outcome.release = sync.OnceFunc(func() {
+			if checkout != nil {
+				checkout.Remove(removing)
+			}
+			w.clearTaskDir(dir, log)
+		})
 	}()
 	// The task branch fetch brought the exact source commits as direct
 	// Assignment parents. Their identities were verified before the claim.
@@ -141,11 +165,6 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 		checkout = w.newTaskCheckout(dir, log)
 		err = checkout.Materialize(ctx, assignment.Repositories)
 	}
-	defer func() {
-		if !outcome.unsettledEffects {
-			checkout.Remove(context.WithoutCancel(ctx))
-		}
-	}()
 	if err != nil {
 		log.Error().Err(err).Str("code", CodeIntegrity).Str("category", CategoryIntegrity).
 			Msg("the task's checkouts could not be materialized")

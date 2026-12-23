@@ -112,6 +112,7 @@ func TestTaskKeepsRegisteredAssignmentImmutableWhileRunningRehomedExports(t *tes
 			go func() {
 				defer close(done)
 				outcome = worker.runTask(ctx, task, log)
+				outcome.releaseCheckout()
 			}()
 			t.Cleanup(func() { stop(); <-done })
 			select {
