@@ -30,7 +30,7 @@ func (c *LocalGitx) AddHistoryWorktree(ctx context.Context, dir, commit string) 
 // because a worktree with nothing checked out reads to git as one whose every
 // file was deleted.
 func (c *LocalGitx) RemoveWorktree(ctx context.Context, dir string) error {
-	if _, err := c.run(ctx, "worktree", "remove", "--force", "--", dir); err != nil {
+	if err := c.removeWorktree(ctx, dir); err != nil {
 		return fmt.Errorf("gitx: removing the worktree %s: %w", dir, err)
 	}
 	return nil

@@ -2162,7 +2162,7 @@ func (p *Plumbing) WorktreeRemove(ctx context.Context, dir string) {
 	if p.err != nil {
 		return
 	}
-	if _, err := p.git.run(ctx, "worktree", "remove", "--force", "--", dir); err != nil {
+	if err := p.git.removeWorktree(ctx, dir); err != nil {
 		p.fail(fmt.Errorf("gitx: removing the transport worktree: %w", err))
 	}
 }
