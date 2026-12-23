@@ -357,7 +357,7 @@ for the notice of a run it was probed for, also looks at the mailbox's ref files
 worker within a few milliseconds. From the fifth poll started this way that finds nothing for the worker, each one
 doubles the time between looks, until it reaches the poll period and the poll rhythm alone decides; the worker's next
 probe, task or shorter poll period resets it. A worker on a mailbox that other runs keep moving therefore polls a few times more and then no
-more often than its rhythm. A local mailbox with more than 1024 entries under `refs/heads`, or with a symbolic link
+more often than its rhythm. A local mailbox with 1024 entries or more under `refs/heads`, or with a symbolic link
 there, is not watched this way and keeps the poll rhythm alone. A remote mailbox keeps the poll rhythm alone. While
 it holds a run that can still offer it a task and has a free slot, it asks the orchestrator to hold its event request for up to 900 milliseconds and answer as soon as the
 next signed event is durable, so a task that becomes ready is claimed without waiting for a poll. The orchestrator
