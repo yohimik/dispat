@@ -274,6 +274,16 @@ another user, or `GIT_NAMESPACE` set when the process starts.
   extension dispat does not know, or `GIT_CONFIG` is set. git is older than 2.31 or newer than 2.56, whose default
   syncing of loose objects is not verified.
 
+At `--log-level debug` a process says once how it reaches a mailbox named by its path: `the coordination remote is a
+local repository: its refs and objects are read and written there directly`, or `the coordination remote is reached
+through the git transport` with the `reason`, which a path git cannot open repeats each minute. Each write in place logs
+`a coordination remote was written in place` with its `refs` and `verdict`, and each operation that goes through git
+instead logs `a coordination remote operation goes through the git transport` with its `operation` and `reason`. A
+worker logs `the mailbox is local: idle polls check for a change without a process` when it starts watching the ref
+files and `the mailbox is not stamped: polls keep their own rhythm` when it stops or cannot. A mailbox named by a URL
+always uses the Git transport and gets none of these lines but the last. To rule the in-place path out, name the mailbox
+by its `file://` URL in every link and node configuration of the run.
+
 Whether the path is a bare repository this process can open is judged once per handle. A path git cannot open yet is
 judged again after a minute, and its operations use the Git transport until then, so create the mailbox before the nodes
 start. Ownership, `GIT_NAMESPACE`, the checkout's address rewrites, its protocol policy and where its `pre-push` hook is

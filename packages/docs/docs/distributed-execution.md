@@ -1283,6 +1283,11 @@ inputs, at its outputs or at its deadline keeps `E227`.
   from the planned head: for a very large repository, gigabytes and minutes. Signed task, ledger and slot refs remain
   after a sealed run for receipt recovery, and dispat does not remove them. In a mailbox named by its path they also
   count against the bound of its [change watch](#starting-a-worker).
+- **The debug log says how a mailbox is reached.** Run a node with `--log-level debug` to see whether a mailbox named
+  by its path is read and written in place, and why an operation went through `git push`, `git fetch` or
+  `git ls-remote` instead; [`endpoint`](./configuration/execution.md#endpoint) lists the lines. A `pre-push` hook in
+  the orchestrator's checkout, such as one husky or lefthook installs, sends every write of a path mailbox to
+  `git push` with one warning, and `git push` runs the hook for every coordination push, whatever the mailbox.
 - **A heterogeneous pool can wait for a slow claimant.** Once a compatible node claims work, its capacity stays
   occupied until signed finality. Prefer a homogeneous pool, or separate machine classes with `runOnly` and
   `buildPlatforms`.
