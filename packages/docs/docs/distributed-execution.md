@@ -50,13 +50,13 @@ sends outputs back. That setup can take longer than the build itself.
 | What a lost machine costs                | the run                                         | the packages that node was working on                     |
 | Extra failure to read                    | none                                            | a claim, return-channel or Git coordination failure        |
 
-Measure your own graph, machines and transfer time before assuming that a larger pool will shorten the release. On
-tasks of a few hundred milliseconds, the [mode cells](./internals/experiments.mdx#distribution-modes) at commit
-084e7d5f show a distributed dispat run about 0.4 to 0.9 seconds ahead of Nx's and Lerna's runs of a fixed hand-made
-split of the same tasks over the same two executors, and 0.02 to 0.35 seconds behind Turborepo's run of that split. The
-split has no scheduling, transport or verification. How much depends on the machines and the dispat version, so read
-the figures the cells record for the revision you run. A pool can pay off only where the builds are long enough to
-outweigh that coordination.
+Measure your own graph, machines and transfer time before assuming that a larger pool will shorten the release. On tasks
+of a few hundred milliseconds, the [mode cells](./internals/experiments.mdx#distribution-modes) at commit 084e7d5f show
+a distributed dispat run about 0.4 to 0.9 seconds ahead of Nx's and Lerna's runs of a fixed hand-made split of the same
+tasks over the same two executors, and 0.02 to 0.35 seconds behind Turborepo's run of that split. The split has no
+scheduling, transport or verification, and the cells' mailbox is on the same host as the nodes, read and written in
+place. How much depends on the machines and the dispat version, so read the figures the cells record for the revision
+you run. A pool can pay off only where the builds are long enough to outweigh that coordination.
 
 ### Choosing a mode
 
@@ -85,7 +85,12 @@ The animation below runs one release in each mode with an orchestrator and two c
 
 The mode cells hold every task for a fixed time, so they show what each mode adds and what a distributed run costs
 beside a static split of the same tasks. The table is the run of commit 084e7d5f on an arm64 Mac under Docker, with two
-one-slot executors: the median of three repetitions per mode and tool, one campaign. It ran Nx 24.1.1, Lerna 10.1.3 and
+one-slot executors: the median of three repetitions per mode and tool, one campaign. Every node named the mailbox by its
+absolute path on that host, so dispat read and wrote it [in place](./configuration/execution.md#endpoint), without
+`git push`, `git fetch` or `git ls-remote`. A mailbox reached over `https`, `ssh` or `file://` starts a Git process for
+each coordination read and write, and a hosted one adds a network round trip to each; the table does not include that
+cost. The dispat columns depend on it, and so do the Git process counts, hand-off times and times to the first build
+quoted from these cells. The Nx, Lerna and Turborepo columns use no mailbox. It ran Nx 24.1.1, Lerna 10.1.3 and
 Turborepo 2.11.17. The later commits of this release were not measured on the Mac. The Nx and Lerna column gives their
 runs of the fixed splits the harness writes for each cell. The Turborepo column gives its fixed splits too, and its run
 on one machine where that was its fastest.
@@ -102,8 +107,9 @@ on one machine where that was its fastest.
 | chains of 1, 2, 4 and 8 builds of 750 ms beside 4 builds of 250 ms (`chains`) | 7.31 s | 7.25 s | 7.40 s | knowing durations 7.74 s, 7.90 s; by turns 9.99 s, 10.17 s; level by level 11.27 s, 12.62 s; by package order 13.69 s, 13.89 s | knowing durations 6.94 s; by turns 9.04 s; level by level 9.20 s; by package order 12.54 s | compilation or hybrid |
 
 The [LLVM build](./internals/experiments.mdx#llvm-distributed-build) was not measured again at this commit. At commit
-48dea18d, `smoke` profile, one run each, it took 211.5 s in compilation, 207.8 s in hybrid and 207.1 s in
-interpretation, against 231.2 s for Nx's split and 236.4 s for Lerna's, one backend build per executor.
+48dea18d, `smoke` profile, one run each, with the mailbox named by its `file://` URL, it took 211.5 s in compilation,
+207.8 s in hybrid and 207.1 s in interpretation, against 231.2 s for Nx's split and 236.4 s for Lerna's, one backend
+build per executor.
 
 Compilation and hybrid are about equal: their medians are within 0.06 s of each other in every cell. Interpretation was
 slower than compilation in every cell, by 0.09 s in `chains` to 0.33 s in `release`: every executor plans again, and a
@@ -118,12 +124,13 @@ scheduling, transport or verification. The harness orders dependent levels acros
 a task off an executor that is held up, and the best splits need every task's duration in advance.
 
 This table replaces one measured at commit 48dea18d, the median of nine repetitions from three campaigns, where `wide`
-took 4.43 s in compilation and lost to Nx's and Lerna's splits by about a second. Several changes between 48dea18d and
-084e7d5f were timed one by one on the test VM, a 4-vCPU arm64 Linux VM. The figures below are VM differences, not Mac
-times: for each change, the median difference between interleaved pairs of runs of the build without it and the build
-with it, in compilation, and in how many pairs the build with it was faster. Each change was paired against its own
-baseline, so the rows do not add up exactly, and the other commits between the two were not timed on the VM. The table
-above includes all of them.
+took 4.43 s in compilation and lost to Nx's and Lerna's splits by about a second. That run named the mailbox by its
+`file://` URL, so the change from it includes the move to a mailbox read in place as well as the engine's changes.
+Several changes between 48dea18d and 084e7d5f were timed one by one on the test VM, a 4-vCPU arm64 Linux VM. The figures
+below are VM differences, not Mac times: for each change, the median difference between interleaved pairs of runs of the
+build without it and the build with it, in compilation, and in how many pairs the build with it was faster. Each change
+was paired against its own baseline, so the rows do not add up exactly, and the other commits between the two were not
+timed on the VM. The table above includes all of them.
 
 | Change, VM pairs | `wide` | `chain` | `narrow` | `release` | `skew` | `long` | `ladder` | `chains` |
 |---|---|---|---|---|---|---|---|---|
