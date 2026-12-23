@@ -106,7 +106,10 @@ type workerChangeWatch struct {
 	// it.
 	backoffSteps     int
 	lastPollInterval time.Duration
-	log              zerolog.Logger
+	// isAtRhythm is whether the check period reached the poll period and
+	// the watch says so, once, until the period resets.
+	isAtRhythm bool
+	log        zerolog.Logger
 }
 
 func newWorkerChangeWatch(mailbox mailboxx, log zerolog.Logger) *workerChangeWatch {
@@ -171,12 +174,20 @@ func (w *workerChangeWatch) settle(isProgress bool) {
 	}
 }
 
+// resetBackoff resets the check period: a debug line when the watch leaves
+// the poll rhythm, which is why the node had noticed changes late, and a
+// trace line otherwise.
 func (w *workerChangeWatch) resetBackoff() {
 	if w.backoffSteps == workerNoChangeBackoffSteps {
 		return
 	}
 	w.backoffSteps = workerNoChangeBackoffSteps
-	w.log.Trace().Msg(workerChangeResetMessage)
+	level := zerolog.TraceLevel
+	if w.isAtRhythm {
+		level = zerolog.DebugLevel
+	}
+	w.isAtRhythm = false
+	w.log.WithLevel(level).Msg(workerChangeResetMessage)
 }
 
 // arm starts the checks of one poll period and answers their channel, or nil
@@ -195,8 +206,15 @@ func (w *workerChangeWatch) arm(pollInterval time.Duration) <-chan time.Time {
 		w.interval *= workerChangeBackoffFactor
 	}
 	if w.interval >= pollInterval {
-		w.log.Trace().Dur(workerPollIntervalLogField, pollInterval).Int(workerChangeBackoffLogField, w.backoffSteps).
-			Msg(workerChangeRhythmMessage)
+		// Reaching the rhythm is a decision, said once; every poll period
+		// spent there after it is a trace line.
+		level := zerolog.TraceLevel
+		if !w.isAtRhythm {
+			level = zerolog.DebugLevel
+		}
+		w.isAtRhythm = true
+		w.log.WithLevel(level).Dur(workerPollIntervalLogField, pollInterval).
+			Int(workerChangeBackoffLogField, w.backoffSteps).Msg(workerChangeRhythmMessage)
 		return nil
 	}
 	w.log.Trace().Dur(workerChangeIntervalLogField, w.interval).Dur(workerPollIntervalLogField, pollInterval).

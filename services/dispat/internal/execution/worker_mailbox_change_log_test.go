@@ -70,3 +70,45 @@ func TestChangeWatchSaysWhyAMailboxIsNotStamped(t *testing.T) {
 		})
 	}
 }
+
+// TestChangeWatchSaysOnceThatItReachedThePollRhythm: a watch backed off to the
+// poll period says so at debug once and at trace for every later poll period,
+// and says at debug that it left that rhythm when the node had work.
+func TestChangeWatchSaysOnceThatItReachedThePollRhythm(t *testing.T) {
+	const periods = 3
+	var log bytes.Buffer
+	mailbox := &stampedMailbox{fakeMailbox: &fakeMailbox{}}
+	watch := newWorkerChangeWatch(mailbox, zerolog.New(&log).Level(zerolog.TraceLevel))
+	defer watch.stop()
+	watch.capture(t.Context())
+	for range workerMaximumChangeBackoffSteps {
+		mailbox.stamp.Add(1)
+		watch.isChanged(t.Context())
+		watch.settle(false)
+	}
+	for range periods {
+		watch.capture(t.Context())
+		assert.Nil(t, watch.arm(maximumPollInterval))
+	}
+	watch.settle(true)
+
+	assert.Equal(t, map[string]int{"debug": 1, "trace": periods - 1},
+		countLevels(log.String(), workerChangeRhythmMessage), log.String())
+	assert.Equal(t, map[string]int{"debug": 1}, countLevels(log.String(), workerChangeResetMessage), log.String())
+}
+
+// countLevels counts, per level, the log lines that carry message.
+func countLevels(log, message string) map[string]int {
+	counts := make(map[string]int)
+	for line := range strings.SplitSeq(log, "\n") {
+		if !strings.Contains(line, `"message":"`+message+`"`) {
+			continue
+		}
+		for _, level := range []string{"trace", "debug", "info", "warn", "error"} {
+			if strings.Contains(line, `"level":"`+level+`"`) {
+				counts[level]++
+			}
+		}
+	}
+	return counts
+}
