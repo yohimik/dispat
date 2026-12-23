@@ -226,6 +226,10 @@ with something pending. Pass `--since all` to select every package. The
 `--consumers` flag expands the window downstream, so a provider's consumers
 join the list.
 
+The animation below runs one command for each package a game engine change selects, in dependency order.
+
+<DemoScene name="for" />
+
 The `--unchanged` source is the exact complement. Every package is in one of
 the two loops and never in both, whatever narrowing you apply, so the pair
 covers the repository between them.

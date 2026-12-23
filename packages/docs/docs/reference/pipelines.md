@@ -45,6 +45,10 @@ dispat autowriter --unlink-local --since all --sync-lock=false  # close it, even
 dispat scanner --root-only --verify-unlinked                    # prove it closed
 ```
 
+The animation below runs this bracket after two other steps from this page, `dispat if` and `dispat replacer`.
+
+<DemoScene name="glue" />
+
 Keep the link and unlink steps together:
 
 - **Close it unconditionally.** Put `if: always()` on the unlink step in GitHub Actions. Unlinking is idempotent, so a

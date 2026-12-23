@@ -39,6 +39,10 @@ Selection happens in three steps, in this order:
    asking for packages you did not name. The added packages run whether or not they changed, executing after their
    selected providers with the ordinary `--on-error` cascade.
 
+The animation below runs `dispat run tests --since HEAD~1 --consumers` after a fix to `utils`.
+
+<DemoScene name="run" />
+
 Run `dispat <script>` as a shorthand whenever `<script>` is not a command name. Both spellings take the same flags and
 narrow to the same folders.
 

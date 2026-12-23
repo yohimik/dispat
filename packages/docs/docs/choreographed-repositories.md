@@ -161,6 +161,10 @@ declared api inside web at .links/api
 created 2 fleet link operation(s); review and commit them in each repository
 ```
 
+The animation below previews a star from `api` and applies it.
+
+<DemoScene name="linked" />
+
 The forward link is a checkout created by `git submodule add`. For the reverse link, dispat writes `.gitmodules`,
 creates an empty folder and stages a gitlink without cloning again. The pin must name a revision already available
 from the linking repository's remote. If that repository has no remote, dispat warns and leaves out the reverse
@@ -244,6 +248,10 @@ what a release incorporated; the source commit in the other repository supplies 
 
 A release must record which revisions of other repositories it included. With no control repository to hold a
 checkpoint, peers record that evidence in their links **before** publication. This is called settling the links.
+
+The animation below starts a release in `web`, composes the fleet, and settles each link before its consumer publishes.
+
+<DemoScene name="fleet" />
 
 For a package whose plan used another repository's history, dispat follows the route to that repository. Starting
 at the deepest hop, each repository commits the revision of its next hop. The consumer then records its first hop.
@@ -353,6 +361,10 @@ $ dispat --polyrepo=false release
 ```
 
 No fleet is composed, so nothing outside this repository is planned, locked, settled or recorded.
+
+The animation below releases `sdk` this way.
+
+<DemoScene name="standalone" />
 
 Check cross-repository dependencies before using this flag. Their providers are absent from a standalone run, so
 discovery fails unless the edges are marked `external: true`.

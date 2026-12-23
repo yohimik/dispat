@@ -9,6 +9,10 @@ two miners and the default stake multiple of 9.
 
 <BondedStatus />
 
+The animation below follows one such job through a challenge that the jury rejects.
+
+<DemoScene name="bonded" />
+
 ## Posting
 
 The first node offers a paid task as a bonded job when the project sets `openMarket: true` with

@@ -62,11 +62,15 @@ lock back and exits. To check for pending work without taking the lock or writin
 
 ```console
 $ dispat release
-ERR unable to create the release lock tag code=E336 error="pushing the release lock tag to origin: ... ! [rejected] dispat-release-lock -> dispat-release-lock (already exists)" remedy="another release may hold it; if you are sure nothing else is releasing, delete the tag on the remote (git push <remote> --delete dispat-release-lock) and run again" remote=origin tag=dispat-release-lock
+ERR unable to create the release lock tag code=E336 error="pushing the release lock tag to origin (held for 4s by host ci-runner-7 pid 4242): ... ! [rejected] dispat-release-lock -> dispat-release-lock (already exists)" remedy="another release may hold it; if you are sure nothing else is releasing, delete the tag on the remote (git push <remote> --delete dispat-release-lock) and run again" remote=origin tag=dispat-release-lock
 ```
 
 Nothing was planned, built, published, or tagged. Wait for the other run to finish and run your command again. The
 second run gets the repository, sees the versions the first run released, and picks up from there.
+
+The animation below shows a second run refused while another holds the lock, and its retry once the lock is free.
+
+<DemoScene name="lock" />
 
 ## A push or a delete whose answer was lost
 

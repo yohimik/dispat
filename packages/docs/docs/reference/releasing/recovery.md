@@ -132,6 +132,11 @@ Choose the section that matches the last completed operation:
 In this example, `core` and its consumer `app` release together. The tests for `app` break its build after `core`
 already published.
 
+The animation below shows the same recovery in a larger graph: independent packages publish, the failed one and its
+consumer finish on the rerun.
+
+<DemoScene name="heal" />
+
 ```console
 $ git commit -m "feat(core)^: new API, reaching the app"
 $ dispat

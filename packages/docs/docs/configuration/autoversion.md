@@ -25,12 +25,17 @@ Configure both strategies to reconcile manifests first and replace text second. 
 schedules a version task. This lets a space ask for [`syncLock`](#the-options) and nothing else.
 
 The rewrite is byte-precise, meaning only the version text changes while your formatting, key order, and comments
-survive. The parsing strategy covers all formats the scanner reads, including `package.json`, `go.mod`, `Cargo.toml`,
+survive. `go.mod` is the exception: it is written back through Go's standard formatter. The parsing strategy covers
+all formats the scanner reads, including `package.json`, `go.mod`, `Cargo.toml`,
 `pyproject.toml`, `requirements*.txt`, `composer.json`, `pom.xml`, the .NET project and package files, `pubspec.yaml`,
 the Ruby, CocoaPods, Xcode, Android, Gradle and Docker files, and the Unity, Godot, Unreal, Defold and O3DE project
 files. A game engine needs no `replace` rule for its own version because files like `project.godot` and
 `ProjectSettings/ProjectSettings.asset` are manifests, and you can find the full list in
 [Manifest tools](../editing/manifests.md#supported-formats).
+
+The animation below shows a release writing the version into one manifest after another.
+
+<DemoScene name="polyglot" />
 
 A writer never replaces an indirection with a literal. dispat skips a Maven `${property}`, a Cargo
 `{ workspace = true }`, an MSBuild `$(Version)`, or an Xcode `$(MARKETING_VERSION)` and leaves them exactly as they are

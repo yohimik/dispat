@@ -56,6 +56,11 @@ The writer retains the existing `v` prefix, comments, quotes and key order. It u
 separate `version` field. It reports `version_expr` and `go_version_file` entries as skipped because evaluating those
 values belongs to Aqua.
 
+The animation below runs the scanner and the writer over the checked Aqua fixture, whose imported file holds one
+literal and one dynamic version.
+
+<DemoScene name="aqua" />
+
 ## Connect a local tool provider
 
 If this repository also releases the pinned tool, give its dispat package the Aqua identity.

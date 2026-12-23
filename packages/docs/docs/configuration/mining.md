@@ -268,6 +268,10 @@ before committing, so a restarted miner still reveals, and its duty loop, which 
 `miner.economics` are set, delivers the outcome once the contract has paid its digest. A confirmed miner that
 publishes no outcome before its deadline is timed out and replaced while admission is still open.
 
+The animation below shows a pinned job of 100 S whose first two miners disagree, so the first node admits a third.
+
+<DemoScene name="pinned" />
+
 A failing command reported on time keeps the miner's slot until the first node checks the signed outcome
 against the reported evidence and excuses it: then it earns nothing and costs nothing. A report the first
 node does not excuse costs the same two points as a missed deadline. After a failure, an unclaimed offer

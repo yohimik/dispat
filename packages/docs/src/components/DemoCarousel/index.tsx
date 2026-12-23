@@ -4,167 +4,41 @@ import type {PlayerRef} from '@remotion/player';
 import type {Feature} from '@site/plugins/readme/types';
 import {Inlines} from '@site/src/components/Inline';
 import React, {type FC} from 'react';
-import aquaFixture from '../../../demo/fixtures/aqua/expected.json';
-import runFixture from '../../../demo/fixtures/run/expected.json';
-import forFixture from '../../../demo/fixtures/for/expected.json';
-import computeFixture from '../../../demo/fixtures/compute/expected.json';
-import {controlCommands, fleetCommands, linkCommands, localRelease} from '../../../demo/illustration/src/repository-commands';
-import {releaseCommands, verifyCommand} from '../../../demo/illustration/src/execution-commands';
+import {calculateStillFrame} from '@site/src/models/demo-scenes/playback';
+import {
+  DEMO_EXPORT_SOURCE_HEIGHT_PIXELS,
+  DEMO_EXPORT_TITLE_CROP_PIXELS,
+  DEMO_SCENE_FPS,
+  getDemoScene,
+  loadDemoScene,
+  type DemoSceneDefinition,
+  type LoadedDemoScene,
+} from '@site/src/models/demo-scenes/scenes';
 
 import styles from './styles.module.css';
 
-// README features use stable IDs to select shared Remotion compositions.
-// Load only the selected scene. Playback follows the user's transport choice,
-// document visibility, and viewport intersection; scene timing stays in its source.
+// README features use stable IDs to select shared Remotion compositions. The
+// scenes, their canvases and transcripts live in the shared registry, which the
+// documentation embed reads too. Load only the selected scene. Playback follows
+// the user's transport choice, document visibility, and viewport intersection;
+// scene timing stays in its source.
 
-type Media = {
-  /** Base name retained as the stable scene key and recording file name. */
-  asset: string;
-  /** The nav button's word or two. */
-  name: string;
-  /** What the animation shows, for a reader who cannot see it. */
-  label: string;
-};
-
-const FPS = 20;
 const LivePlayer = React.lazy(() => import('./LivePlayer').then((module) => ({default: module.LivePlayer})));
-const SCENE_COMMANDS: Record<string, string> = {
-  'demo-why': 'dispat status', 'demo-order': 'dispat', 'demo-blast': 'dispat status',
-  'demo-heal': 'dispat\n# Repair the failing test, then commit the change.\ngit commit -am "chore(api): repair failing test"\ndispat', 'demo-control': 'dispat status', 'demo-polyglot': 'dispat',
-  'demo-terminal': 'dispat changelog', 'demo-compute': `${computeFixture.command}\n${computeFixture.writeCommand}`,
-  'demo-run': runFixture.command, 'demo-single': 'dispat',
-  'demo-hooks': 'dispat', 'demo-math': 'dispat status',
-  'demo-standalone': localRelease,
-  'demo-polyrepo': controlCommands.join('\n'),
-  'demo-linked': linkCommands.join('\n'),
-  'demo-fleet': fleetCommands.join('\n'),
-  'demo-glue': 'dispat autowriter --link-local', 'demo-lock': 'dispat release',
-  'demo-aqua': aquaFixture.commands.join('\n'),
-  'demo-for': forFixture.command,
-  'demo-distribution': releaseCommands.join('\n'),
-  'demo-pinned': verifyCommand,
-  'demo-bonded': verifyCommand,
-  'demo-terraform': 'git commit -m "feat(infra)^^: add application database"\ndispat status\ndispat',
-  'demo-progress': 'dispat\n# A publish response was lost. Check the registry before retrying.\nnpm view @acme/api@1.5.0 version',
-};
 
 class SceneBoundary extends React.Component<{children: React.ReactNode; fallback: React.ReactNode}, {failed: boolean}> {
   state = {failed: false};
   static getDerivedStateFromError() { return {failed: true}; }
   render() { return this.state.failed ? this.props.fallback : this.props.children; }
 }
-type LoadedScene = {component: React.ComponentType; duration: number; stillFrame?: number};
-const SCENES: Record<string, () => Promise<LoadedScene>> = {
-  'demo-order': () => import('../../../demo/illustration/src/Order').then((m) => ({component: m.Order, duration: m.ORDER_DURATION})),
-  'demo-blast': () => import('../../../demo/illustration/src/Blast').then((m) => ({component: m.Blast, duration: m.BLAST_DURATION})),
-  'demo-heal': () => import('../../../demo/illustration/src/Master').then((m) => ({component: m.Heal, duration: m.HEAL_DURATION})),
-  'demo-control': () => import('../../../demo/illustration/src/Control').then((m) => ({component: m.Control, duration: m.CONTROL_DURATION})),
-  'demo-polyglot': () => import('../../../demo/illustration/src/Polyglot').then((m) => ({component: m.Polyglot, duration: m.POLYGLOT_DURATION})),
-  'demo-terminal': () => import('../../../demo/illustration/src/Terminal').then((m) => ({component: m.Terminal, duration: m.TERMINAL_DURATION})),
-  'demo-why': () => import('../../../demo/illustration/src/Why').then((m) => ({component: m.Why, duration: m.WHY_DURATION, stillFrame: 340})),
-  'demo-compute': () => import('../../../demo/illustration/src/Compute').then((m) => ({component: m.Compute, duration: m.COMPUTE_DURATION})),
-  'demo-run': () => import('../../../demo/illustration/src/Run').then((m) => ({component: m.Run, duration: m.RUN_DURATION})),
-  'demo-distribution': () => import('../../../demo/illustration/src/Distribution').then((m) => ({
-    component: m.Distribution, duration: m.DISTRIBUTION_DURATION, stillFrame: m.DISTRIBUTION_DURATION - 40,
-  })),
-  'demo-pinned': () => import('../../../demo/illustration/src/Marketplace').then((m) => ({
-    component: m.Pinned, duration: m.PINNED_DURATION, stillFrame: m.PINNED_DURATION - 40,
-  })),
-  'demo-bonded': () => import('../../../demo/illustration/src/Marketplace').then((m) => ({
-    component: m.Bonded, duration: m.BONDED_DURATION, stillFrame: m.BONDED_DURATION - 40,
-  })),
-  'demo-single': () => import('../../../demo/illustration/src/Single').then((m) => ({component: m.Single, duration: m.SINGLE_DURATION})),
-  'demo-hooks': () => import('../../../demo/illustration/src/Hooks').then((m) => ({component: m.Hooks, duration: m.HOOKS_DURATION})),
-  'demo-standalone': () => import('../../../demo/illustration/src/RepositoryPeers').then((m) => ({
-    component: m.Standalone, duration: m.STANDALONE_DURATION, stillFrame: m.STANDALONE_DURATION - 40,
-  })),
-  'demo-polyrepo': () => import('../../../demo/illustration/src/Polyrepo').then((m) => ({
-    component: m.Polyrepo, duration: m.POLYREPO_DURATION, stillFrame: m.POLYREPO_DURATION - 40,
-  })),
-  'demo-linked': () => import('../../../demo/illustration/src/RepositoryPeers').then((m) => ({
-    component: m.LinkedRepos, duration: m.LINKED_DURATION, stillFrame: m.LINKED_DURATION - 40,
-  })),
-  'demo-fleet': () => import('../../../demo/illustration/src/RepositoryPeers').then((m) => ({
-    component: m.Fleet, duration: m.FLEET_DURATION, stillFrame: m.FLEET_DURATION - 40,
-  })),
-  'demo-math': () => import('../../../demo/illustration/src/Math').then((m) => ({component: m.Math_, duration: m.MATH_DURATION})),
-  'demo-progress': () => import('../../../demo/illustration/src/Progress').then((m) => ({component: m.Progress, duration: m.PROGRESS_DURATION})),
-  'demo-glue': () => import('../../../demo/illustration/src/Glue').then((m) => ({component: m.Glue, duration: m.GLUE_DURATION, stillFrame: 420})),
-  'demo-lock': () => import('../../../demo/illustration/src/Lock').then((m) => ({component: m.Lock, duration: m.LOCK_DURATION})),
-  'demo-for': () => import('../../../demo/illustration/src/For').then((m) => ({component: m.For, duration: m.FOR_DURATION})),
-  'demo-terraform': () => import('../../../demo/illustration/src/Infra').then((m) => ({component: m.Infra, duration: m.INFRA_DURATION})),
-  'demo-aqua': () => import('../../../demo/illustration/src/Aqua').then((m) => ({component: m.Aqua, duration: m.AQUA_DURATION})),
-};
 
-// A selected scene stays mounted while the next chunk loads. Cache only scenes
-// the reader requests, and evict failed requests so selecting again can retry.
-const sceneRequests = new Map<string, Promise<LoadedScene>>();
-function loadScene(asset: string): Promise<LoadedScene> {
-  const existing = sceneRequests.get(asset);
-  if (existing) return existing;
-  const request = SCENES[asset]().catch((error) => {
-    sceneRequests.delete(asset);
-    throw error;
-  });
-  sceneRequests.set(asset, request);
-  return request;
-}
-
-const FEATURE_MEDIA = new Map<string, Media>([
-  [
-    'release-graph',
-    {
-      asset: 'demo-order',
-      name: 'Releases the graph',
-      label:
-        'The Go module core and npm package utils build and publish independently. The API Docker build imports core’s published Go module. Its derived web image uses FROM acme/api and waits for that image to publish. The providers core and api set isBuildWaitingPublish: true. The npm SDK builds against its local workspace as soon as utils finishes building, while utils is still publishing. The web image also bundles the built SDK assets, so it waits for the SDK build and the published API image. Five packages publish; docs and mobile remain unchanged.',
-    },
-  ],
-  [
-    'blast-radius',
-    {
-      asset: 'demo-blast',
-      name: 'Blast radius',
-      label:
-        'The same commit planned twice, with a terminal running dispat status after each version: as feat(core) only core releases, and amended to feat(core)^^ the whole consumer closure joins the plan while utils, a provider, stays unchanged.',
-    },
-  ],
-  [
-    'self-healing',
-    {
-      asset: 'demo-heal',
-      name: 'Fix and rerun',
-      label:
-        'The API build fails and web is skipped. Independent packages core, utils, and SDK still publish. After repairing the test, the operator commits the change and runs dispat again. Tags preserve completed work; the API and web finish their pending releases.',
-    },
-  ],
-  [
-    'release-control',
-    {
-      asset: 'demo-control',
-      name: 'Release control',
-      label:
-        'One package card answers commits typed into a terminal: a feat bumps it, %beta starts a prerelease train, a breaking change arriving mid-train moves the whole train to 2.0.0-beta.0, %beta>stable graduates it there, Release-As: none holds it, and Release-As: auto resumes it, with the pretty log confirming each decision.',
-    },
-  ],
-  [
-    'polyglot',
-    {
-      asset: 'demo-polyglot',
-      name: 'Polyglot',
-      label:
-        'One manifest after another opens in the same editor, package.json to go.mod to Cargo.toml to pom.xml to pubspec.yaml to Info.plist to a Dockerfile, and in each one the version value is rewritten in place while the surrounding manifest structure stays recognizable. Go manifests use the standard formatter.',
-    },
-  ],
-  [
-    'step-commands',
-    {
-      asset: 'demo-terminal',
-      name: 'Steps as commands',
-      label:
-        'Three package rows, each with its own step set inside the same run: core takes the release’s default with the records written at the end, api nests changelog and commit before its own publish so the commit contains the changelog, and utils publishes its GitHub release from its own announce script. Then run alone, dispat changelog finds the entry already written and answers W226.',
-    },
-  ],
+/** README key-feature IDs and the registry scene each one plays. */
+const FEATURE_SCENES = new Map<string, string>([
+  ['release-graph', 'order'],
+  ['blast-radius', 'blast'],
+  ['self-healing', 'heal'],
+  ['release-control', 'control'],
+  ['polyglot', 'polyglot'],
+  ['step-commands', 'terminal'],
 ]);
 
 
@@ -175,15 +49,13 @@ const FEATURE_MEDIA = new Map<string, Media>([
  * (compute, run, the single-package example, spaces flow, the control
  * repository, and the release lock).
  */
-type ExtraSlide = {title: string; name: string; body: React.ReactNode; media: Media};
+type ExtraSlide = {body: React.ReactNode; scene: string};
 
 /**
  * The deck's opening argument, replacing the landing page's "why one more
  * monorepo tool?" section: the repository README's two situations, drawn.
  */
 const WHY_SLIDE: ExtraSlide = {
-  title: 'Build and publish one dependency graph',
-  name: 'How it works',
   body: (
     <>
       dispat reads package relationships, plans the affected releases, then builds and publishes each dependency
@@ -191,18 +63,11 @@ const WHY_SLIDE: ExtraSlide = {
       <Link to="/concepts"> Concepts</Link> follows that workflow end to end.
     </>
   ),
-  media: {
-    asset: 'demo-why',
-    name: 'Why dispat',
-    label:
-      'Three beats: under build-all-then-publish-all a Docker consumer fails to build because its base image was never published; a mid-run error leaves core and utils published, api failed, and web unknown, with a registry unable to say what is owed; then dispat runs build and publish as legs of one graph, api waiting for core@1.5.0 and both publishing with their tags.',
-  },
+  scene: 'how-it-works',
 };
 
 const EXTRA_SLIDES: ExtraSlide[] = [
   {
-    title: 'Apply infrastructure before deploying its consumers',
-    name: 'Terraform',
     body: (
       <>
         Treat infrastructure as a versioned package. Backend and frontend builds can run while Terraform applies its plan;
@@ -212,27 +77,15 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         {' '}for the import mapping and deployment configuration.
       </>
     ),
-    media: {
-      asset: 'demo-terraform',
-      name: 'Terraform',
-      label: 'A commit versions infrastructure from 1.2.0 to 1.3.0 and selects backend 0.8.3 and frontend 2.1.1. The infrastructure build reconstructs temporary state and saves a Terraform plan. Its publish stage applies that plan and records a Git tag. After the plan is saved, backend and frontend build independently while Terraform applies it. Their deployments wait for infrastructure publish to succeed. Known resource imports replace a persistent state bucket for this specific setup.',
-    },
+    scene: 'terraform',
   },
   {
-    title: 'Aqua manifests, read and rewritten directly',
-    name: 'Aqua',
     body: (
       <>The scanner follows Aqua package imports, preserves registry-qualified names, and the writer updates literal versions while reporting dynamic entries it cannot safely rewrite. The scene reads the same deterministic fixture the real CLI integration test drives.</>
     ),
-    media: {
-      asset: 'demo-aqua',
-      name: 'Aqua',
-      label: 'The real Aqua fixture is scanned into cli/cli and corp:private/tool. The writer updates cli/cli from v2.0.0 to v2.1.0, preserves the private tool at 1.4.0, and reports one applied change with one dynamic version skipped.',
-    },
+    scene: 'aqua',
   },
   {
-    title: 'Discover dependencies from your package manifests',
-    name: 'Compute',
     body: (
       <>
         <Link to="/cli/compute">
@@ -243,16 +96,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         them with <code>--write</code>. Use <code>--interactive</code> when you want to review each suggestion separately.
       </>
     ),
-    media: {
-      asset: 'demo-compute',
-      name: 'Compute',
-      label:
-        'A small npm workspace has a web app that depends on core. dispat compute previews that relationship and the two initial versions from package.json files. The preview leaves configuration unchanged; a separate --write command applies the reviewed changes.',
-    },
+    scene: 'compute',
   },
   {
-    title: 'Scripts for what changed',
-    name: 'dispat run',
     body: (
       <>
         <Link to="/cli/run">
@@ -264,16 +110,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         does not publish packages or create release tags. See <Link to="/reference/pipelines">CI examples</Link>.
       </>
     ),
-    media: {
-      asset: 'demo-run',
-      name: 'dispat run',
-      label:
-        'A fix lands in utils and dispat run tests --since HEAD~1 --consumers runs utils first, then api and sdk side by side, then the transitive web consumer; core, docs, and mobile stay unselected and the log ends with ran=4 and failed=0.',
-    },
+    scene: 'run',
   },
   {
-    title: 'Three modes of distributed execution',
-    name: 'Execution modes',
     body: (
       <>
         With choreographers configured, <Link to="/next/distributed-execution#choosing-a-mode">choose a distribution mode</Link>{' '}
@@ -281,15 +120,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         orchestrator. Interpretation lets every node derive and verify the plan and graph from the same pinned inputs.
       </>
     ),
-    media: {
-      asset: 'demo-distribution',
-      name: 'Execution modes',
-      label: 'Three alternative runs use one orchestrator and two choreographers. In compilation, the default, the orchestrator plans once and choreographers verify the signed graph. In hybrid, choreographers run compiled build commands while the orchestrator evaluates publication after prerequisites settle. In interpretation, each node derives the plan and graph and checks their digests before claiming work. In all three modes only the orchestrator publishes and writes release tags.',
-    },
+    scene: 'distribution',
   },
   {
-    title: 'Smart contracts with pinned miners',
-    name: 'Pinned miners',
     body: (
       <>
         In <Link to="/next/marketplace#pinned-mode">pinned mode</Link>, the default, the project trusts miners
@@ -297,15 +130,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         miners disagree, the sender opens a third slot. The matching pair earns the payout without staking or a jury.
       </>
     ),
-    media: {
-      asset: 'demo-pinned',
-      name: 'Pinned miners',
-      label: 'The transaction sender funds a 100 S job on Sonic. Miners A and B claim slots, run verify and commit their results. Their private digests differ. The sender records the disagreement and admits C. All three reveal. A and C match, earning 35.75 S and 29.25 S respectively. The treasury receives 35 S. B earns nothing. A and C deliver off-chain and the client installs the first matching output.',
-    },
+    scene: 'pinned',
   },
   {
-    title: 'Smart contracts with bonded miners and a jury',
-    name: 'Bonded miners',
     body: (
       <>
         In <Link to="/next/marketplace/bonded-jobs">experimental bonded mode</Link>, miners lock stake.
@@ -314,15 +141,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         sponsors. Read the <Link to="/next/marketplace/risks">risks and assumptions</Link>.
       </>
     ),
-    media: {
-      asset: 'demo-bonded',
-      name: 'Bonded miners',
-      label: 'The sender funds a public 100 S job on Sonic testnet. Miners A and B each run verify twice, lock stake and reveal matching digests. A 25 S challenge stops the client run and puts payment on hold. Jurors rerun the job and all five seats uphold the result. With no appeal, Sonic releases the locks and credits A with 35.75 S, B with 29.25 S and the treasury with 35 S. The miners then deliver off-chain.',
-    },
+    scene: 'bonded',
   },
   {
-    title: 'One package, no monorepo',
-    name: 'Single package',
     body: (
       <>
         One standalone <Link to="/configuration/packages">packages entry</Link> pointing at a folder is{' '}
@@ -331,16 +152,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         when the repository grows.
       </>
     ),
-    media: {
-      asset: 'demo-single',
-      name: 'Single package',
-      label:
-        'A one-line configuration and a single app card: a scoped commit marks it changed 0.0.0 to 0.1.0, dispat status prints the plan, and the release leaves three records under the card: the app@0.1.0 tag, CHANGELOG.md, and a GitHub release.',
-    },
+    scene: 'single',
   },
   {
-    title: 'Stages, hooks, and one environment',
-    name: 'Hooks',
     body: (
       <>
         A release walks <Link to="/configuration/spaces">named stages</Link>, version, build, a per-space login,
@@ -349,16 +163,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         both versions, the channel, and the tag about to be created.
       </>
     ),
-    media: {
-      asset: 'demo-hooks',
-      name: 'Hooks',
-      label:
-        'Three package rows across two spaces walk the same stages, version, build, login and publish, with only their own configured hooks appearing above each strip: core’s lint and print-env, utils’s verify-sbom with the libs login shared, api’s check-migrations, and an announce stage for api alone, whose flow sets announce: notify-slack. print-env writes the DISPAT_* environment into the terminal.',
-    },
+    scene: 'hooks',
   },
   {
-    title: 'Release one repository with polyrepo disabled',
-    name: '--polyrepo=false',
     body: (
       <>
         A local run reads one Git history. In a linked peer, use{' '}
@@ -367,15 +174,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         absent provider must mark that dependency external. No links are recorded for this release.
       </>
     ),
-    media: {
-      asset: 'demo-standalone',
-      name: '--polyrepo=false',
-      label: 'The release starts in sdk with --polyrepo=false. Only sdk is locked, planned, published and tagged. The feature commit raises sdk to 2.4.0. Neither api nor web participates.',
-    },
+    scene: 'standalone',
   },
   {
-    title: 'Coordinate releases from a control repository',
-    name: 'Control repo',
     body: (
       <>
         The <Link to="/next/control-repository#pointer-history-mode">control repository</Link> holds the shared
@@ -384,15 +185,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         reads each pinned source’s history and records tags in the source that owns the package.
       </>
     ),
-    media: {
-      asset: 'demo-polyrepo',
-      name: 'Control repo',
-      label: 'In platform, a commit moves the sdk submodule pointer. The single caret in feat(sdk)^ selects its direct consumer api. The control repository publishes sdk before api, records both tags in platform and leaves web unchanged.',
-    },
+    scene: 'polyrepo',
   },
   {
-    title: 'Link repositories through two-sided submodules',
-    name: 'Linked repos',
     body: (
       <>
         Each peer declares its <code>repository</code> identity and lists the other peers in <code>repositories</code>.
@@ -401,15 +196,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         and commit the changes in each repository.
       </>
     ),
-    media: {
-      asset: 'demo-linked',
-      name: 'Linked repos',
-      label: 'The api roster names sdk and web. The preview proposes two links. Applying the plan checks out sdk and web under .links in api and stages a reverse declaration in each peer. Each team keeps its own configuration. No package has been released.',
-    },
+    scene: 'linked',
   },
   {
-    title: 'Release a choreographed fleet from any peer',
-    name: 'Choreographed fleet',
     body: (
       <>
         Start in <code>web</code> and follow links through <code>api</code> to <code>sdk</code>. A{' '}
@@ -418,15 +207,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         Each consumer records its provider’s revision before publishing, and each peer owns its tags.
       </>
     ),
-    media: {
-      asset: 'demo-fleet',
-      name: 'Choreographed fleet',
-      label: 'A run from web discovers api and then sdk. The sdk feature commit with two carets reaches both consumers. The run locks all three repositories. After sdk publishes, api records its sdk link and publishes. Web records its api link and publishes last. Each repository records its own tag.',
-    },
+    scene: 'fleet',
   },
   {
-    title: 'Deterministic plans and recorded completion',
-    name: 'Math',
     body: (
       <>
         <Link to="/internals/architecture">Planning is deterministic</Link>: the same history, package graph, and
@@ -436,16 +219,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         without backtracking.
       </>
     ),
-    media: {
-      asset: 'demo-math',
-      name: 'Math',
-      label:
-        'Two dispat status runs produce the same plan from the same inputs. The planner needs no persistent release cache or database and does not use the clock for version decisions. The formula release(s) = release(release(s)) describes repeated releases with unchanged inputs and recorded completion. An unrecorded publish needs reconciliation. A cursor then demonstrates the commit parser moving through the input once, without backtracking.',
-    },
+    scene: 'math',
   },
   {
-    title: 'Recorded progress and safe retries',
-    name: 'Recorded progress',
     body: (
       <>
         Git tags record completed releases so the next run can skip them. If a publish response is lost before its
@@ -453,16 +229,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         safely accepts the same request again. <Link to="/reference/releasing/recovery">Read about recovery and retries</Link>.
       </>
     ),
-    media: {
-      asset: 'demo-progress',
-      name: 'Recorded progress',
-      label:
-        'Three cards separate confirmed progress from uncertainty: a tag records a completed release, a lost publish response leaves the outcome unclear, and the operator checks the destination or uses an idempotent publisher before retrying. Recorded versions can be skipped; ambiguous outcomes still need care.',
-    },
+    scene: 'progress',
   },
   {
-    title: 'Run a command for each selected package',
-    name: 'dispat for',
     body: (
       <>
         <Link to="/cli/for"><code>dispat for</code></Link> runs a command once per item. With <code>--changed</code>,
@@ -471,14 +240,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         when packages already declare the script you want to run.
       </>
     ),
-    media: {
-      asset: 'demo-for', name: 'dispat for',
-      label: 'An engine change selects the engine, game, and native packages. The same shell command runs for each selected package, in dependency order, printing its name through DISPAT_ITEM.',
-    },
+    scene: 'for',
   },
   {
-    title: 'The glue between the steps',
-    name: 'if & replacer',
     body: (
       <>
         <Link to="/cli/if">
@@ -497,16 +261,9 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         <code>--unlink-local</code> and <code>scanner --verify-unlinked</code> closing and proving it.
       </>
     ),
-    media: {
-      asset: 'demo-glue',
-      name: 'if & replacer',
-      label:
-        'Three acts in one terminal: dispat if branches on ENV=prod and only the --then script runs; dispat replacer swaps a Gradle coordinate and a README install line in place; and autowriter --link-local writes a go.mod replace pointing core at its folder, tests pass against the working tree, --unlink-local removes it, and scanner --verify-unlinked exits 0.',
-    },
+    scene: 'glue',
   },
   {
-    title: 'One release at a time',
-    name: 'Release lock',
     body: (
       <>
         <code>dispat release</code> claims the repository before planning anything by pushing a{' '}
@@ -518,12 +275,7 @@ const EXTRA_SLIDES: ExtraSlide[] = [
         before planning, and cleanup lets the retry claim it cleanly.
       </>
     ),
-    media: {
-      asset: 'demo-lock',
-      name: 'Release lock',
-      label:
-        'A ci runner claims the dispat-release-lock tag on origin and releases while a laptop\u2019s dispat release is rejected with E336 because the tag already exists; when the runner finishes and returns the lock, the laptop\u2019s retry claims it and plans normally.',
-    },
+    scene: 'lock',
   },
 ];
 
@@ -642,35 +394,26 @@ export const DemoCarousel: FC<DemoCarouselProps> = (props) => {
   const slides = React.useMemo(
     () => [
       ...features.map((feature) => {
-        const media = FEATURE_MEDIA.get(feature.id);
+        const sceneId = FEATURE_SCENES.get(feature.id);
+        const scene = sceneId === undefined ? undefined : getDemoScene(sceneId);
         return {
           id: feature.id,
           title: feature.title,
-          name: media?.name ?? shortName(feature.title),
-          media,
+          name: scene?.name ?? shortName(feature.title),
+          scene,
           body: <Inlines tokens={feature.body} />,
         };
       }),
-      {
-        id: 'how-it-works',
-        title: WHY_SLIDE.title,
-        name: WHY_SLIDE.name,
-        media: WHY_SLIDE.media,
-        body: WHY_SLIDE.body,
-      },
-      ...EXTRA_SLIDES.map((extra) => ({
-        id: extra.media.asset.replace(/^demo-/, ''),
-        title: extra.title,
-        name: extra.name,
-        media: extra.media,
-        body: extra.body,
-      })),
+      ...[WHY_SLIDE, ...EXTRA_SLIDES].map((extra) => {
+        const scene = getDemoScene(extra.scene);
+        return {id: scene.id, title: scene.title, name: scene.name, scene, body: extra.body};
+      }),
     ],
     [features],
   );
   const requestGeneration = React.useRef(0);
   const [pending, setPending] = React.useState<{index: number; revision: number} | null>({index: 0, revision: 0});
-  const [displayed, setDisplayed] = React.useState<{index: number; scene?: LoadedScene}>({index: 0});
+  const [displayed, setDisplayed] = React.useState<{index: number; scene?: LoadedDemoScene}>({index: 0});
   const active = displayed.index;
   const scene = displayed.scene;
   const selectSlide = React.useCallback((index: number) => {
@@ -692,7 +435,7 @@ export const DemoCarousel: FC<DemoCarouselProps> = (props) => {
   const frame = React.useRef<HTMLDivElement>(null);
   const [player, setPlayer] = React.useState<PlayerRef | null>(null);
   const current = slides[active];
-  const requestedAsset = pending ? slides[pending.index]?.media?.asset : undefined;
+  const requestedScene: DemoSceneDefinition | undefined = pending ? slides[pending.index]?.scene : undefined;
   const [failedRequest, setFailedRequest] = React.useState<number | null>(null);
   const sceneFailed = failedRequest !== null;
   React.useEffect(() => {
@@ -700,8 +443,8 @@ export const DemoCarousel: FC<DemoCarouselProps> = (props) => {
     const lifetime = new AbortController();
     const {index, revision} = pending;
     setFailedRequest(null);
-    if (requestedAsset && SCENES[requestedAsset]) {
-      void loadScene(requestedAsset)
+    if (requestedScene) {
+      void loadDemoScene(requestedScene)
         .then((loaded) => {
           if (lifetime.signal.aborted || requestGeneration.current !== revision) return;
           setDisplayed({index, scene: loaded});
@@ -719,7 +462,7 @@ export const DemoCarousel: FC<DemoCarouselProps> = (props) => {
       }
     }
     return () => lifetime.abort();
-  }, [pending, requestedAsset]);
+  }, [pending, requestedScene]);
 
   React.useEffect(() => {
     const node = frame.current;
@@ -790,7 +533,7 @@ export const DemoCarousel: FC<DemoCarouselProps> = (props) => {
                 aria-labelledby="landing-demo-title"
                 aria-describedby="landing-demo-description"
                 tabIndex={0}>
-                <div className={styles.sceneViewport} data-demo-layout={mobile ? 'portrait' : 'landscape'} data-demo-duration={scene?.duration} data-demo-fps={FPS} aria-hidden="true">
+                <div className={styles.sceneViewport} data-demo-layout={mobile ? 'portrait' : 'landscape'} data-demo-duration={scene?.duration} data-demo-fps={DEMO_SCENE_FPS} aria-hidden="true">
                   {scene ? (
                     <BrowserOnly fallback={null}>
                       {() => (
@@ -801,12 +544,12 @@ export const DemoCarousel: FC<DemoCarouselProps> = (props) => {
                               component={scene.component}
                               durationInFrames={scene.duration}
                               mobile={mobile}
-                              sourceHeight={current.media?.asset === 'demo-aqua' ? 800 : 1080}
-                              cropTop={current.media?.asset === 'demo-aqua' ? 0 : 280}
-                              fps={FPS}
+                              sourceHeight={current.scene?.sourceHeightPixels ?? DEMO_EXPORT_SOURCE_HEIGHT_PIXELS}
+                              cropTop={current.scene?.cropTopPixels ?? DEMO_EXPORT_TITLE_CROP_PIXELS}
+                              fps={DEMO_SCENE_FPS}
                               loop={loop}
                               playbackRate={speed}
-                              initialFrame={paused ? Math.min(scene.stillFrame ?? Math.round(scene.duration / 3), scene.duration - 1) : 0}
+                              initialFrame={paused ? calculateStillFrame({durationInFrames: scene.duration, stillFrame: scene.stillFrame}) : 0}
                               controls={false}
                               acknowledgeRemotionLicense
                               style={{width: '100%', height: '100%'}}
@@ -855,9 +598,9 @@ export const DemoCarousel: FC<DemoCarouselProps> = (props) => {
                   {slides.map((slide, index) => {
                     const selected = index === active;
                     return <div key={slide.id} data-demo-transcript-layer className={selected ? styles.activeLayer : styles.inactiveLayer} aria-hidden={!selected} inert={!selected ? true : undefined}>
-                      {slide.media && <>
-                        <pre className={styles.command}><code>{SCENE_COMMANDS[slide.media.asset]}</code></pre>
-                        <p>{slide.media.label}</p>
+                      {slide.scene && <>
+                        <pre className={styles.command}><code>{slide.scene.commands}</code></pre>
+                        <p>{slide.scene.description}</p>
                       </>}
                     </div>;
                   })}

@@ -3,6 +3,11 @@
 When comparing release tools, look beyond the first successful run. Ask what happens when one package publishes and
 the next one fails: how do you find the unfinished work, and what do you run to finish it?
 
+The animation below shows that situation with build-all-then-publish-all, then the same packages built and published
+as one graph.
+
+<DemoScene name="how-it-works" />
+
 This page describes the behavior observed in dispat's checked-in experiment campaign. It covers Lerna 10.1.3,
 Nx 24.1.1, Changesets 3.2.0, and the dispat binary under test. Turborepo 2.11.17 runs only in the distribution mode
 cells, because it has no release command. A separate history replay examines repositories released

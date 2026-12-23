@@ -71,7 +71,9 @@ redundant, and contradicting them causes an error.
 Version-bump propagation and channel propagation have separate depths. Both default to `0`, so neither reaches
 dependent packages unless requested.
 
-![The same commit planned twice: as feat(core) only core releases, and amended to feat(core)^^ the whole consumer closure joins the plan while utils, a provider, stays unchanged.](/demo-blast.gif)
+The animation below plans the same commit twice, first as `feat(core)` and then as `feat(core)^^`.
+
+<DemoScene name="blast" />
 
 ## Footers
 
@@ -123,6 +125,10 @@ not published by it, so it stays cancelled on every later run of the train and a
 Convergence happens quietly. The tag contains the directive that started the train, so dispat does not re-report it as
 "already on beta" (`W199`) on later runs. That warning is reserved for a *fresh* directive pointing where the package
 already is, and a spent cancel is not re-reported either.
+
+The animation below takes one package through a train and the release controls that follow it, one commit at a time.
+
+<DemoScene name="control" />
 
 ## Release control
 

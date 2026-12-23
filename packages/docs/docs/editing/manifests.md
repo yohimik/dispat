@@ -96,7 +96,8 @@ Use this flag in a CI job to catch a malformed manifest before it reaches a rele
 ## Changing a manifest
 
 The writer edits the requested values in place. It preserves indentation, key order, comments, and blank lines, so
-the diff shows the changes you asked for.
+the diff shows the changes you asked for. `go.mod` is the exception: it is written back through Go's standard
+formatter.
 
 ```console
 $ dispat writer packages/web/package.json --set-version 1.3.0 --set @acme/core=^1.3.0

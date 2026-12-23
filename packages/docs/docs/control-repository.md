@@ -457,6 +457,11 @@ The changed path, `services/api/src`, is inside the `api` package. dispat theref
 change to `api`, just as it would a file edit. The commit supplies the version bump and changelog text, and normal
 propagation and build ordering apply.
 
+The animation below moves the `sdk` pointer, and `feat(sdk)^` releases `sdk` and its consumer `api` from the control
+repository.
+
+<DemoScene name="polyrepo" />
+
 Scopes work the way they do everywhere else. The commit above did not need its `(api)` scope at all. A commit with no
 scope is attributed to the packages whose folders it touched, so a bare `fix: pick up the latest api` reaches the same
 package. Writing the scope is still worth it because it makes the log readable.

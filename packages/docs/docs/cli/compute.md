@@ -13,6 +13,11 @@ By default, dispat only prints the suggestions. Pass `--write` to apply them, `-
 `--check` to gate CI. The edges need no git history, but the baselines read each package's release tags and only those
 tags.
 
+The animation below previews one dependency and two starting versions in an npm workspace, then applies them with
+`--write`.
+
+<DemoScene name="compute" />
+
 Pass [`--package` / `--space` / `--group`](./run.md#choosing-the-packages) to scope the report to the selected
 packages' own declarations. Detection still reads every package's manifests whichever way you narrow. The workspace
 name index resolves a declared dependency onto a provider, so an edge onto a package outside the selection stays

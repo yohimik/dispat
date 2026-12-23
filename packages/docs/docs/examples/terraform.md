@@ -76,6 +76,10 @@ dispat
 
 The verified fixture plans `infra` from `1.2.0` to `1.3.0`, applies its saved plan, and records `infra/v1.3.0`. With the default `isBuildWaitingPublish: false`, both application builds wait for the infrastructure plan and then overlap the apply. Backend and frontend are independent consumers, so their builds may run in parallel. Their deploys wait until the infrastructure apply succeeds, releasing `0.8.3` and `2.1.1` respectively. An unchanged rerun executes no stages and leaves the three tags unchanged.
 
+The animation below follows that fixture through one release.
+
+<DemoScene name="terraform" />
+
 ### Building the applications beside the infrastructure
 
 If neither application build reads the Terraform plan, the builds do not need to wait for it. They only need the

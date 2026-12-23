@@ -74,6 +74,10 @@ publish on the orchestrator.
   4.21 s, 18.88 s against 19.72 s, ranges overlapping). Before that revision it was slower at every size. Choose it
   when each node must verify the run independently, not for speed.
 
+The animation below runs one release in each mode with an orchestrator and two choreographers.
+
+<DemoScene name="distribution" />
+
 ### Which mode for which workload
 
 The mode cells hold every task for a fixed time, so they show what each mode adds and what a distributed run costs

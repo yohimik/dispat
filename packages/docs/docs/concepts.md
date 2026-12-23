@@ -18,6 +18,11 @@ For a first read, follow [versions](#versions-live-in-tags), [commits](#commits-
 [the pipeline](#the-pipeline). If you are dealing with a stopped release, go to
 [failure and recovery](#failure-and-recovery). The reference pages cover the individual settings and commands.
 
+The animation below follows one release through all of these: the package graph, two commits choosing what releases,
+the ordered build and publish, a failure, and the rerun that finishes it.
+
+<DemoScene name="release" />
+
 ## Versions live in tags
 
 Annotated Git tags record published package versions. The default name is `package@MAJOR.MINOR.PATCH`; change it with

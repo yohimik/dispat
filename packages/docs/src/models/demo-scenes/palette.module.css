@@ -1,0 +1,39 @@
+/* The scene palette. The scenes read these variables, so the carousel and the
+   documentation embed follow the site's light or dark theme the same way. */
+.palette {
+  --demo-bg: var(--site-paper);
+  --demo-panel: var(--site-wash);
+  --demo-panel-edge: var(--site-rule);
+  --demo-fg: var(--site-ink);
+  --demo-dim: var(--site-muted);
+  --demo-faint: #65766b;
+  --demo-green: #4cd98a;
+  --demo-yellow: #f5c542;
+  --demo-red: #ff6b6b;
+  --demo-cyan: #5fc9b8;
+  --demo-blue: #6ea8fe;
+  --demo-control: #26372c;
+  --demo-hover: #354c3e;
+  --demo-active: #8bc7a5;
+  --demo-active-text: #101713;
+  --demo-terminal: #0b100d;
+}
+
+:global([data-theme='light']) .palette {
+  --demo-bg: var(--site-paper);
+  --demo-panel: var(--site-wash);
+  --demo-panel-edge: var(--site-rule);
+  --demo-fg: var(--site-ink);
+  --demo-dim: var(--site-muted);
+  --demo-faint: #8a9e91;
+  --demo-green: #187743;
+  --demo-yellow: #8a6200;
+  --demo-red: #b83038;
+  --demo-cyan: #08796b;
+  --demo-blue: #225fac;
+  --demo-control: #e7efe9;
+  --demo-hover: #d6e5db;
+  --demo-active: #246c43;
+  --demo-active-text: #fff;
+  --demo-terminal: #edf3ef;
+}

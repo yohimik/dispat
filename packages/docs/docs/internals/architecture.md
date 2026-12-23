@@ -173,6 +173,10 @@ If the newest reachable matching tag has an unparseable version, that tag suppli
 configured initial version supplies the version. With the same repository state and resolved configuration, the
 planner makes the same decisions.
 
+The animation below runs the same plan twice and then follows the commit parser through one message.
+
+<DemoScene name="math" />
+
 In source-history mode, the planner passes repository input closures to release validation as immutable, interned
 bitsets in a shared repository order. Validation reuses those words and copies a set only when it must add an optional
 control checkpoint. Planning drops its temporary repository-name lists before returning the plan, so those lists do

@@ -66,6 +66,11 @@ under `script` and gives the stage a `label` and a place in the order (see [the 
 stages](#the-order-of-the-stages)), and a key that is neither a built-in stage nor a hook defines a
 [stage of your own](#stages-of-your-own).
 
+In the animation below, three packages in two spaces walk the same stages, each with only the hooks its own `flow`
+sets and one login per space.
+
+<DemoScene name="hooks" />
+
 A releasing package follows the order below by default. The table includes built-in writes alongside scripts so you
 can see exactly when files, tags, and records change. Every package has a version stage and a build; the other stages
 are in its graph where the flow gives them something to do, a script or a hook, and have no task, hook or event
@@ -455,6 +460,11 @@ Choose the relation by what the consumer's build actually reads:
 - `none` when the consumer's build reads nothing the provider's build or publication produces, and only the
   deployments must follow one another: infrastructure before the application deployed onto it, a schema migration
   before the service that reads it.
+
+The animation below shows all three: an image built `FROM` a published one, a Go module resolved from its published
+version, and an npm SDK built from its provider's workspace.
+
+<DemoScene name="order" />
 
 `none` is a declaration dispat cannot check. It is never inferred and is never a default: a consumer whose build in
 fact reads the provider and says otherwise will build against whatever was there before.
