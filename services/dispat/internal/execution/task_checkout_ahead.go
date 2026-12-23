@@ -88,6 +88,17 @@ func (w *Worker) newTaskCheckout(dir string, log zerolog.Logger) *Checkout {
 	return checkout
 }
 
+// removeTaskCheckout removes a task's checkout and then its folder. A failed
+// removal expires the shared prune only once the folder is gone, so the next
+// prune sees the folder missing and forgets its records.
+func (w *Worker) removeTaskCheckout(ctx context.Context, checkout *Checkout, dir string, log zerolog.Logger) {
+	isRemoved := checkout == nil || checkout.Remove(ctx)
+	w.clearTaskDir(dir, log)
+	if !isRemoved {
+		w.worktreePrune.expire()
+	}
+}
+
 // wait answers the checkout once it is materialized, and whether it is the
 // attempt's checkout at dir: a declined one is not.
 func (a *checkoutAhead) wait(dir string) (*Checkout, bool, error) {
@@ -111,8 +122,7 @@ func (w *Worker) discardAhead(ctx context.Context, ahead *checkoutAhead, log zer
 	if !isMade {
 		return
 	}
-	checkout.Remove(context.WithoutCancel(ctx))
-	w.clearTaskDir(ahead.dir, log)
+	w.removeTaskCheckout(context.WithoutCancel(ctx), checkout, ahead.dir, log)
 	log.Debug().Msg(checkoutAheadDiscardedMessage)
 }
 

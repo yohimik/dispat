@@ -84,14 +84,56 @@ func TestACheckoutAfterAFailedRemovalPrunesAgain(t *testing.T) {
 			// A locked worktree is not removed by one --force.
 			worktreeTestGit(t, cache, "worktree", "lock", root)
 		}
-		checkout.Remove(t.Context())
+		isRemoved := checkout.Remove(t.Context())
+		assert.Equal(t, !step.isRemovalFailed, isRemoved, "checkout %d", index)
 		if step.isRemovalFailed {
-			// The task folder is then deleted around the record it left.
+			// The task folder is then deleted around the record it left, and
+			// only then is the prune expired.
 			worktreeTestGit(t, cache, "worktree", "unlock", root)
 			require.NoError(t, os.RemoveAll(root))
+			prune.expire()
 		}
 		assert.Equal(t, step.processes, gitx.GitInvocations()-before, "checkout %d", index)
 		listed := worktreeTestGit(t, cache, "worktree", "list", "--porcelain")
 		assert.Equal(t, step.isRecordLeft, strings.Contains(listed, "prunable"), "checkout %d: %s", index, listed)
 	}
+}
+
+// TestAPruneBetweenAFailedRemovalAndItsFolderDeletionDoesNotHideTheRecord:
+// another task's prune that runs after a removal failed and before that
+// task's folder is deleted still sees the folder and keeps its record; the
+// prune is expired only after the deletion, so the next removal forgets it.
+func TestAPruneBetweenAFailedRemovalAndItsFolderDeletionDoesNotHideTheRecord(t *testing.T) {
+	cache := t.TempDir()
+	worktreeTestGit(t, cache, "init", "-q")
+	worktreeTestGit(t, cache, "-c", "user.name=unit", "-c", "user.email=unit@dispat.test",
+		"commit", "-q", "--allow-empty", "-m", "seed")
+	commit := worktreeTestGit(t, cache, "rev-parse", "HEAD")
+	git := &gitx.LocalGitx{Dir: cache, Log: zerolog.Nop()}
+	worker := &Worker{StateDir: t.TempDir()}
+	repositories := []AssignmentRepository{{Name: "root", Path: ".", Snapshot: commit}}
+	materialize := func(name string) (*Checkout, string) {
+		dir := filepath.Join(worker.StateDir, taskWorkDir, name)
+		checkout := NewCheckout(git, filepath.Join(dir, taskCheckoutDir), zerolog.Nop())
+		checkout.prune = &worker.worktreePrune
+		require.NoError(t, checkout.Materialize(t.Context(), repositories))
+		return checkout, dir
+	}
+	first, firstDir := materialize("first")
+	worker.removeTaskCheckout(t.Context(), first, firstDir, zerolog.Nop())
+
+	failing, failingDir := materialize("failing")
+	worktreeTestGit(t, cache, "worktree", "lock", failing.root)
+	require.False(t, failing.Remove(t.Context()))
+	other, otherDir := materialize("other")
+	worker.removeTaskCheckout(t.Context(), other, otherDir, zerolog.Nop())
+	// The failing task's folder goes now, as removeTaskCheckout deletes it.
+	worktreeTestGit(t, cache, "worktree", "unlock", failing.root)
+	worker.clearTaskDir(failingDir, zerolog.Nop())
+	worker.worktreePrune.expire()
+
+	last, lastDir := materialize("last")
+	worker.removeTaskCheckout(t.Context(), last, lastDir, zerolog.Nop())
+	listed := worktreeTestGit(t, cache, "worktree", "list", "--porcelain")
+	assert.NotContains(t, listed, "prunable", "the failed removal's record is forgotten")
 }

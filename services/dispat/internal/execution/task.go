@@ -150,10 +150,7 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 		// them, and the removal no longer waits in front of it.
 		removing := context.WithoutCancel(ctx)
 		outcome.release = sync.OnceFunc(func() {
-			if checkout != nil {
-				checkout.Remove(removing)
-			}
-			w.clearTaskDir(dir, log)
+			w.removeTaskCheckout(removing, checkout, dir, log)
 		})
 		// Deferred functions run while a panic unwinds too: the task carries
 		// the release to recoverTask, which answerTask never reaches then.
