@@ -12,10 +12,32 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
-// countFeedReadGitInvocations reads the feed reads times and answers how many
-// git processes the reads started.
-func countFeedReadGitInvocations(t *testing.T, persist *GitChoreographyPersist, reads int) uint64 {
+// listingCountingTransport counts the listings of the remote a mailbox makes,
+// whether a git process or the remote's ref files answered them.
+type listingCountingTransport struct {
+	transportx
+	listings int
+}
+
+func (c *listingCountingTransport) ListRemoteHeads(ctx context.Context, remote, pattern string) ([]gitx.RemoteHead, error) {
+	c.listings++
+	return c.transportx.ListRemoteHeads(ctx, remote, pattern)
+}
+
+func (c *listingCountingTransport) ListRemoteHeadsExact(ctx context.Context, remote string,
+	branches []string) ([]gitx.RemoteHead, error) {
+	c.listings++
+	return c.transportx.ListRemoteHeadsExact(ctx, remote, branches)
+}
+
+// countFeedReads reads the feed reads times and answers how many git
+// processes the reads started and how many listings of the remote they made.
+func countFeedReads(t *testing.T, persist *GitChoreographyPersist, reads int) (uint64, int) {
 	t.Helper()
+	mailbox := persist.opts.Mailbox
+	counting := &listingCountingTransport{transportx: mailbox.remote}
+	mailbox.remote = counting
+	defer func() { mailbox.remote = counting.transportx }()
 	before := gitx.GitInvocations()
 	for range reads {
 		page, err := persist.ReadEvents(t.Context(), ChoreographyEventCursor{}, choreographyLedgerPageMaxEvents)
@@ -25,14 +47,16 @@ func countFeedReadGitInvocations(t *testing.T, persist *GitChoreographyPersist, 
 			ChoreographyEventCursor{OID: persist.opts.Ledger.OID}, page.Head)
 		require.NoError(t, err)
 	}
-	return gitx.GitInvocations() - before
+	return gitx.GitInvocations() - before, counting.listings
 }
 
 // TestChoreographyLedgerWriterAnswersFeedReadsFromItsReadBackEvents: the
 // first node's own persistence answers feed reads from the events it read
-// back after its pushes, so the Git processes of a feed read do not grow with
-// the number of reads (or of tasks and events behind them). Any other reader
-// still lists the remote ledger on every read.
+// back after its pushes, so a feed read starts no Git process and lists
+// nothing, however many reads (or tasks and events behind them) there are.
+// Any other reader still lists the remote ledger on every read. Listings are
+// counted at the mailbox's transport, whether git or the ref files answer
+// them.
 func TestChoreographyLedgerWriterAnswersFeedReadsFromItsReadBackEvents(t *testing.T) {
 	_, reader, opts := newExecutionStartFixture(t)
 	writerOptions := reader.opts
@@ -44,21 +68,23 @@ func TestChoreographyLedgerWriterAnswersFeedReadsFromItsReadBackEvents(t *testin
 	require.NoError(t, err)
 	_, err = broker.StartExecution(t.Context())
 	require.NoError(t, err)
-	// A path remote is listed from its ref files, without a process; with
-	// the protocol policy git decides, so a listing is a git process again.
-	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 
 	for _, reads := range []int{4, 32} {
-		require.Zero(t, countFeedReadGitInvocations(t, writer, reads), "%d reads by the writer", reads)
-		require.GreaterOrEqual(t, countFeedReadGitInvocations(t, reader, reads), uint64(2*reads),
-			"%d reads by another reader", reads)
+		processes, listings := countFeedReads(t, writer, reads)
+		require.Zero(t, processes, "%d reads by the writer", reads)
+		require.Zero(t, listings, "%d reads by the writer", reads)
+		_, listings = countFeedReads(t, reader, reads)
+		require.GreaterOrEqual(t, listings, 2*reads, "%d reads by another reader", reads)
 	}
 
 	// A fresh writer has not replayed the remote yet: its first read lists it.
 	restarted, err := NewGitChoreographyPersist(writerOptions)
 	require.NoError(t, err)
-	require.Positive(t, countFeedReadGitInvocations(t, restarted, 1))
-	require.Zero(t, countFeedReadGitInvocations(t, restarted, 1))
+	_, listings := countFeedReads(t, restarted, 1)
+	require.Positive(t, listings)
+	processes, listings := countFeedReads(t, restarted, 1)
+	require.Zero(t, processes)
+	require.Zero(t, listings)
 }
 
 // choreographyUnreadPushTransport applies an atomic push but reports its
