@@ -41,7 +41,6 @@ const (
 	continuationVerifiedMessage   = "continuation claim verified against the signed feed"
 	continuationMismatchMessage   = "continuation claim does not bind the input identity this node derives; the task is not run"
 	continuationReportFailedMsg   = "the continuation that was not run could not be reported"
-	continuationWhyLogField       = "why"
 	continuationOutcomeLogField   = "outcome"
 	continuationTargetLogField    = "continuation"
 	continuationGrantedOutcome    = "granted"
@@ -172,7 +171,7 @@ func (w *Worker) offerContinuation(ctx context.Context, finished *claimedTask) (
 	claim.continuation = &workerContinuationState{outcome: outcome, finished: finished.assignment.Task}
 	run.pending[target] = claim
 	w.Log.Debug().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, finished.assignment.Task).
-		Str(continuationTargetLogField, target).Str(continuationWhyLogField, why).
+		Str(continuationTargetLogField, target).Str(ChoreographyReasonLogField, why).
 		Str(ChoreographyPickupLogField, claim.proposal.PickupID).Msg(continuationAttachedMessage)
 	return &workerContinuationOffer{proposal: claim.proposal, outcome: outcome}, nil
 }

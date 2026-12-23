@@ -318,6 +318,18 @@ func TestContinuationAFirstNodeDidNotDecideIsReleased(t *testing.T) {
 	require.Equal(t, frontierReady, fixture.run.frontier.tasks[continuationTestApp].state)
 }
 
+// The line of an attached continuation says why it was attached under the
+// field every other choreography line gives a reason in.
+func TestContinuationAttachedLineNamesItsReason(t *testing.T) {
+	fixture := newContinuationFixture(t)
+	var log bytes.Buffer
+	fixture.worker.Log = zerolog.New(&log).Level(zerolog.DebugLevel)
+	fixture.offer(t, continuationTestLibrary)
+	lines := findTestLogLines(log.String(), continuationAttachedMessage)
+	require.Len(t, lines, 1, log.String())
+	require.Contains(t, lines[0], `"`+ChoreographyReasonLogField+`":"`)
+}
+
 // A grant whose claim the node's feed has not applied yet stays unsettled and
 // is settled again at the next poll. Its answer is logged once, not at each
 // poll: the node's log names one answer for each continuation.
