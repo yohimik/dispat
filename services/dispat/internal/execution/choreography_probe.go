@@ -40,7 +40,6 @@ const (
 	choreographyProbeAssignmentMismatchError       = "execution: preflight assignment differs from signed run"
 	choreographyProbeNotOfferedError               = "execution: preflight ref is not the offered assignment"
 	choreographyProbeReplyLockedMessage            = "a probe reply holds its node's probe branch; other nodes' replies go on"
-	choreographyProbeNodeLogField                  = "node"
 )
 
 // probeProtocol binds the preflight capability to the run's selected
@@ -212,7 +211,7 @@ func (c *Coordinator) lockProbeReplies(node string) func() {
 	lock, _ := c.probeReplies.LoadOrStore(node, &sync.Mutex{})
 	mutex := lock.(*sync.Mutex)
 	mutex.Lock()
-	c.Log.Trace().Str(choreographyProbeNodeLogField, node).Msg(choreographyProbeReplyLockedMessage)
+	c.Log.Trace().Str(ChoreographyWorkerLogField, node).Msg(choreographyProbeReplyLockedMessage)
 	return mutex.Unlock
 }
 
