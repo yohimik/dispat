@@ -871,6 +871,10 @@ func (c *LocalGitx) runStream(ctx context.Context, stream gitStream, args ...str
 		c.Log.Debug().Strs("args", safeArgs).Err(err).Msg(gitNotRunMessage)
 		return "", fmt.Errorf("git %s: %w", strings.Join(safeArgs, " "), err)
 	}
+	// Deferred as well, so that a panic does not keep the turn and its lock
+	// files for the life of the process; given back as soon as git ended.
+	leave = sync.OnceFunc(leave)
+	defer leave()
 	gitInvocations.Add(1)
 	started := time.Now()
 	err = cmd.Run()

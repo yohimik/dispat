@@ -245,7 +245,7 @@ func (a *worktreeAdmission) lockFiles(ctx context.Context, common string, kind w
 				return func() {}, ctx.Err()
 			}
 			if _, isSaid := a.unlocked.LoadOrStore(path, true); !isSaid {
-				log.Info().Err(err).Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionFileLogKey, each.name).
+				log.Warn().Err(err).Str(worktreeAdmissionRepoLogKey, common).Str(worktreeAdmissionFileLogKey, each.name).
 					Str(worktreeAdmissionOrdersLogKey, each.orders).Msg(worktreeAdmissionUnlockedText)
 			}
 			continue
@@ -280,31 +280,35 @@ func (a *worktreeAdmission) repository(common string) *admissionTurn {
 // A waiter therefore waits for what was running or waiting when it arrived,
 // and for nothing that arrives after it: adds, removals and fetches each get
 // their turn however busy the others keep the repository. A waiter leaves
-// when its context ends.
+// when its context ends. A change of the turn wakes only the waiters that may
+// enter after it, so a waiter is woken about once for its entry rather than
+// at every entry and leave.
 type admissionTurn struct {
 	mu         sync.Mutex
 	fetches    int
 	isRemoving bool
 	isAdding   bool
-	// waiting are the kinds of the invocations waiting for the turn, in the
-	// order they arrived.
+	// waiting are the invocations waiting for the turn, in the order they
+	// arrived.
 	waiting []*admissionWaiter
-	changed chan struct{}
 }
 
-// admissionWaiter is one invocation waiting for its turn.
+// admissionWaiter is one invocation waiting for its turn. ready is closed,
+// and isReady set, once it may enter; it looks again then.
 type admissionWaiter struct {
-	kind worktreeAdmissionKind
+	kind    worktreeAdmissionKind
+	ready   chan struct{}
+	isReady bool
 }
 
 func newAdmissionTurn() *admissionTurn {
-	return &admissionTurn{changed: make(chan struct{})}
+	return &admissionTurn{}
 }
 
 // enter takes the turn as an invocation of kind takes it, and answers
 // whether it had to wait for it.
 func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (isWaited bool, err error) {
-	waiter := &admissionWaiter{kind: kind}
+	waiter := &admissionWaiter{kind: kind, ready: make(chan struct{})}
 	t.mu.Lock()
 	t.waiting = append(t.waiting, waiter)
 	for {
@@ -325,11 +329,15 @@ func (t *admissionTurn) enter(ctx context.Context, kind worktreeAdmissionKind) (
 			t.mu.Unlock()
 			return isWaited, nil
 		}
-		changed := t.changed
+		if waiter.isReady {
+			// Woken, but something entered first that keeps it out.
+			waiter.ready, waiter.isReady = make(chan struct{}), false
+		}
+		ready := waiter.ready
 		t.mu.Unlock()
 		isWaited = true
 		select {
-		case <-changed:
+		case <-ready:
 		case <-ctx.Done():
 			t.mu.Lock()
 			t.dropLocked(waiter)
@@ -404,10 +412,14 @@ func (t *admissionTurn) leave(kind worktreeAdmissionKind) {
 	t.announceLocked()
 }
 
-// announceLocked wakes every waiter to look at the turn again.
+// announceLocked wakes the waiters that may enter now, each once.
 func (t *admissionTurn) announceLocked() {
-	close(t.changed)
-	t.changed = make(chan struct{})
+	for _, each := range t.waiting {
+		if !each.isReady && t.mayEnterLocked(each) {
+			close(each.ready)
+			each.isReady = true
+		}
+	}
 }
 
 // resolveCommonDir answers the common git folder of the repository dir is the

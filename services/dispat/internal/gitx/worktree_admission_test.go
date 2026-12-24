@@ -130,13 +130,16 @@ func TestWorktreeAdmissionAdmitsWaitersInTheOrderTheyArrived(t *testing.T) {
 			admission := newTestWorktreeAdmission()
 			leaveAdd := requireEntered(t, enterInBackground(admission, dir, admissionAdd), "an add enters")
 			removed := enterInBackground(admission, dir, admissionRemove)
+			requireWaiting(t, admission, dir, 1)
 			assertStillWaiting(t, removed, "a removal waits for the running add")
 			added := enterInBackground(admission, dir, admissionAdd)
+			requireWaiting(t, admission, dir, 2)
 			assertStillWaiting(t, added, "a second add waits for the running add")
 			leaveAdd()
 			leaveRemove := requireEntered(t, removed, "the removal that arrived first goes first")
 			assertStillWaiting(t, added, "the second add waits for the removal before it")
 			fetched := enterInBackground(admission, dir, admissionFetch)
+			requireWaiting(t, admission, dir, 2)
 			assertStillWaiting(t, fetched, "a fetch waits for the add that arrived before it")
 			leaveRemove()
 			leaveAdd = requireEntered(t, added, "the second add starts once the removal ended")
@@ -250,7 +253,7 @@ func TestWorktreeAdmissionKeepsTheLockFileItCanTake(t *testing.T) {
 	require.Equal(t, 1, bytes.Count(log.Bytes(), []byte(worktreeAdmissionUnlockedText)), log.String())
 	require.Contains(t, log.String(), `"`+worktreeAdmissionFileLogKey+`":"`+worktreeAdmissionRemovalLockFileName+`"`)
 	require.Contains(t, log.String(), worktreeAdmissionOrdersRemovals)
-	require.Contains(t, log.String(), `"level":"info"`)
+	require.Contains(t, log.String(), `"level":"warn"`)
 }
 
 // TestWorktreesAddedBesideRemovalsAreAllAdded: worktrees added to a
@@ -543,6 +546,20 @@ func enterInBackground(admission *worktreeAdmission, dir string, args []string) 
 	return entered
 }
 
+// requireWaiting waits until count invocations wait for the turn of the
+// repository at dir, so that the order they arrived in is the order the test
+// started them in, however late a goroutine is scheduled.
+func requireWaiting(t *testing.T, admission *worktreeAdmission, dir string, count int) {
+	t.Helper()
+	common, _ := admission.resolveCommonDir(dir)
+	turn := admission.repository(common)
+	require.Eventually(t, func() bool {
+		turn.mu.Lock()
+		defer turn.mu.Unlock()
+		return len(turn.waiting) == count
+	}, 10*worktreeAdmissionWait, time.Millisecond, "%d invocations wait for the turn", count)
+}
+
 func assertStillWaiting(t *testing.T, entered <-chan func(), msg string) {
 	t.Helper()
 	select {
@@ -592,4 +609,43 @@ func TestWorktreeAdmissionUnlockAnswersItsFailure(t *testing.T) {
 	require.NoError(t, unlockWorktreeAdmissionFile(file))
 
 	assert.Error(t, unlockWorktreeAdmissionFile(file), "a handle already given back")
+}
+
+// TestWorktreeAdmissionWakesOnlyTheWaitersThatMayEnter: a change of the turn
+// wakes the waiters it lets in and leaves the others asleep: of two adds
+// waiting behind a running one, its leave wakes the first only.
+func TestWorktreeAdmissionWakesOnlyTheWaitersThatMayEnter(t *testing.T) {
+	turn := newAdmissionTurn()
+	_, err := turn.enter(t.Context(), worktreeAdmissionExclusive)
+	require.NoError(t, err)
+	waiters := func() []admissionWaiter {
+		turn.mu.Lock()
+		defer turn.mu.Unlock()
+		var copied []admissionWaiter
+		for _, each := range turn.waiting {
+			copied = append(copied, admissionWaiter{kind: each.kind, isReady: each.isReady})
+		}
+		return copied
+	}
+	entered := make(chan struct{}, 2)
+	for count := 1; count <= 2; count++ {
+		go func() {
+			_, err := turn.enter(t.Context(), worktreeAdmissionExclusive)
+			assert.NoError(t, err)
+			entered <- struct{}{}
+		}()
+		require.Eventually(t, func() bool { return len(waiters()) == count },
+			10*worktreeAdmissionWait, time.Millisecond)
+	}
+	for _, each := range waiters() {
+		require.False(t, each.isReady, "nothing may enter beside the running add")
+	}
+	turn.leave(worktreeAdmissionExclusive)
+	<-entered
+	require.Len(t, waiters(), 1)
+	require.False(t, waiters()[0].isReady, "the second add is not woken by the first one's entry")
+	turn.leave(worktreeAdmissionExclusive)
+	<-entered
+	require.Empty(t, waiters())
+	turn.leave(worktreeAdmissionExclusive)
 }
