@@ -55,7 +55,8 @@ func (b *FirstNodeBroker) WaitClaimBudget(ctx context.Context, taskID, node stri
 }
 
 // EligibilityWake closes after a signed membership, capacity, readiness, or
-// stop transition. Observers reread task readiness and membership after waking.
+// stop transition, and, during the close, as each binding resolution ends.
+// Observers reread task readiness and membership after waking.
 func (b *FirstNodeBroker) EligibilityWake() <-chan struct{} {
 	if b == nil {
 		return nil
@@ -65,7 +66,8 @@ func (b *FirstNodeBroker) EligibilityWake() <-chan struct{} {
 	return b.budgetWake
 }
 
-// Call while b.mu is held after a signed release, drain or stop transition.
+// Call while b.mu is held after a signed release, drain or stop transition,
+// or when a binding resolution ends once the close stopped them.
 func (b *FirstNodeBroker) wakeBudgetWaiters() {
 	if b.budgetWake != nil {
 		close(b.budgetWake)

@@ -56,8 +56,15 @@ func (c *Coordinator) closeChoreography(ctx context.Context) error {
 	// The fence and the seal are one decision step each: the ledger tip
 	// read before the write, or the tip the write was seen to land at,
 	// stands for the remote tip within it, as in every other step.
-	if _, err := c.choreographyBroker.StopClaims(withLedgerReadStep(ctx)); err != nil {
-		return fmt.Errorf(choreographyCloseAdmissionFenceErrorFormat, err)
+	_, stopErr := c.choreographyBroker.StopClaims(withLedgerReadStep(ctx))
+	// A claim that passed the fence's check may still be resolving its
+	// bindings on a listener that outlives this close. It is given the time
+	// a decision takes to be refused before the seal; one that takes longer
+	// is refused as sealed. When the fence failed nothing is sealed, and a
+	// claim decided after this point is not decided at all (AcceptClaim).
+	c.choreographyBroker.stopBindingResolutions(ctx)
+	if stopErr != nil {
+		return fmt.Errorf(choreographyCloseAdmissionFenceErrorFormat, stopErr)
 	}
 	var pendingTask string
 	c.choreographyPending.Range(func(key, _ any) bool {

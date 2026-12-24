@@ -680,6 +680,16 @@ type FirstNodeBroker struct {
 	claimArrivals  map[uint64]choreographyClaimArrival
 	arrivalCounter uint64
 	pathLengths    map[string]int
+	// bindingResolutions counts the claims from the start of their binding
+	// resolution to their decision. Once resolutionsStopped is set none
+	// starts, and each end wakes budgetWake, so the close can wait for them
+	// before it seals (choreography_close_resolutions.go).
+	bindingResolutions int
+	resolutionsStopped bool
+	// onResolutionsStopped is called, when set, once the close has stopped
+	// binding resolutions and before it waits for them: a test's seam to
+	// hold a resolution exactly until then.
+	onResolutionsStopped func()
 }
 
 func NewFirstNodeBroker(opts FirstNodeBrokerOptions) (*FirstNodeBroker, error) {
@@ -964,21 +974,41 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	}
 	needsBindings := precheckTask != nil && precheckTask.spec.TemplateDigest != choreographyBrokerAbsentState
 	resolver := b.resolveBindings
+	isResolving := needsBindings && resolver != nil && b.startBindingResolutionLocked()
 	b.mu.Unlock()
+	// Given back here only if the resolver panicked, which net/http recovers:
+	// otherwise the decision below gives it back, under its lock.
+	isCounted := isResolving
+	defer func() {
+		if isCounted {
+			b.endBindingResolution()
+		}
+	}()
 	var resolved ChoreographyTaskBindings
 	var resolveErr error
-	if needsBindings && resolver != nil {
+	if isResolving {
 		started := time.Now()
 		resolved, resolveErr = resolver(ctx, p.Task, p.Node)
 		NewClaimBindingStepTrace(b.log, p.Run, p.Task).Finish(claimBindingStepTotal, started)
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if isResolving {
+		isCounted = false
+		defer b.endBindingResolutionLocked()
+	}
 	// Forgotten before the mutex is released: a continuation judged in
 	// between must not count a proposal already decided as undecided.
 	defer delete(b.claimArrivals, arrival)
 	if b.fault != nil {
 		return ChoreographyReceipt{}, b.fault
+	}
+	// Once the close stopped resolutions, a claim without a stop fence is
+	// not decided: unresolved, it would be decided on bindings nobody
+	// resolved, and resolved, its answer may be the close's own teardown
+	// of the baselines, not a fault of the task's inputs.
+	if needsBindings && resolver != nil && b.resolutionsStopped && !b.stopping {
+		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerClaimArrivedWhileClosingError)
 	}
 	if p.ChoreographyRunBinding != b.binding {
 		return ChoreographyReceipt{}, fmt.Errorf(choreographyBrokerClaimBelongsToAnotherPinnedRunError)
