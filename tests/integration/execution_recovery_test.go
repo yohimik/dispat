@@ -143,7 +143,8 @@ func TestExecutionQueuedWorkIsNotATimeout(t *testing.T) {
 	res := started.Wait()
 
 	require.NoError(t, gateErr)
-	require.True(t, isSecondReady, "the second run had an admitted worker while it waited in the queue")
+	require.True(t, isSecondReady, "the second run had an admitted worker while it waited in the queue\nstdout:\n%s\nstderr:\n%s",
+		other.Stdout, other.Stderr)
 	require.Equal(t, 0, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
 	require.Equal(t, 0, other.Code, "stdout:\n%s\nstderr:\n%s", other.Stdout, other.Stderr)
 	executionQueueAssertSingleSignedAttempt(t, mailbox, secondRun)

@@ -22,7 +22,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -128,13 +127,11 @@ func newExecutionRigOver(t *testing.T, repo *harness.Repo, mailbox string) *exec
 }
 
 // Each rig advertises a distinct loopback return address for its orchestrator.
+// The release binds it seconds later, so the port is one no parallel test's
+// socket can be handed in between.
 func executionLoopbackReturnURL(t *testing.T) string {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	address := listener.Addr().String()
-	require.NoError(t, listener.Close())
-	return "https://" + address
+	return "https://" + harness.ReserveLoopbackAddress(t)
 }
 
 // executionNodeHomeEnv keeps a fixture node's durable physical-slot state
