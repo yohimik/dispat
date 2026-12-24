@@ -14,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const journalRaceRoundCount = 500
@@ -284,7 +285,7 @@ func holdSignerJournalLock(t *testing.T, dir string, sender common.Address) stri
 	holder, err := fsx.OpenLockFile(path, 0o600)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = holder.Close() })
-	require.NoError(t, fsx.LockExclusive(t.Context(), holder))
+	require.NoError(t, fsx.LockExclusive(t.Context(), clock.System{}, holder))
 	return path
 }
 

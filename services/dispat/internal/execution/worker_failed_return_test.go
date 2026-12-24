@@ -15,6 +15,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
@@ -350,7 +351,7 @@ func TestAHungLedgerPassOfTheWatchDoesNotHoldTheNext(t *testing.T) {
 	lock, err := fsx.OpenLockFile(filepath.Join(authority.dir, nodeSlotLockFileName), nodeSlotPrivateFileMode)
 	require.NoError(t, err)
 	defer lock.Close()
-	require.NoError(t, fsx.LockExclusive(t.Context(), lock))
+	require.NoError(t, fsx.LockExclusive(t.Context(), clock.System{}, lock))
 	logged := &lockedBuffer{}
 	w := &Worker{Node: "node-a", NodeSlots: authority, TransferTimeout: failedReturnTestPassBound,
 		Log: zerolog.New(logged).Level(zerolog.DebugLevel)}

@@ -11,6 +11,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const exclusiveLockRetryInterval = 10 * time.Millisecond
@@ -19,7 +21,12 @@ const exclusiveLockRetryInterval = 10 * time.Millisecond
 // opened with OpenLockFile. The kernel drops it when the file is closed or the
 // process ends. Each open file is its own holder, so two goroutines of one
 // process that open the file separately exclude each other as two processes do.
-func LockExclusive(ctx context.Context, file *os.File) error {
+// The waits between two attempts are measured on scheduler; a nil one is
+// refused with errLockExclusiveWithoutClock.
+func LockExclusive(ctx context.Context, scheduler clock.Schedulerx, file *os.File) error {
+	if scheduler == nil {
+		return errLockExclusiveWithoutClock
+	}
 	for {
 		err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
@@ -28,10 +35,8 @@ func LockExclusive(ctx context.Context, file *os.File) error {
 		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
 			return err
 		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(exclusiveLockRetryInterval):
+		if err := scheduler.Sleep(ctx, exclusiveLockRetryInterval); err != nil {
+			return err
 		}
 	}
 }

@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/yohimik/kit/pkg/clock"
+
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 )
 
@@ -402,7 +404,7 @@ func (a *NodeSlotAuthority) withLock(ctx context.Context, action func() error) e
 		return err
 	}
 	defer file.Close()
-	if err := fsx.LockExclusive(ctx, file); err != nil {
+	if err := fsx.LockExclusive(ctx, clock.System{}, file); err != nil {
 		return err
 	}
 	defer fsx.UnlockExclusive(file)

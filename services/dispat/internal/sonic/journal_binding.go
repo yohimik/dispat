@@ -18,6 +18,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -173,7 +174,7 @@ func (j signerJournal) lockPath() string { return j.file(j.sender.Hex() + signer
 func (j signerJournal) lock(ctx context.Context, file *os.File) (func(), error) {
 	ctx, cancel := context.WithTimeout(ctx, signerJournalLockWait)
 	defer cancel()
-	if err := fsx.LockExclusive(ctx, file); err != nil {
+	if err := fsx.LockExclusive(ctx, clock.System{}, file); err != nil {
 		return nil, errors.Join(fmt.Errorf(signerJournalLockErrorFormat, j.lockPath(), err), file.Close())
 	}
 	return func() {

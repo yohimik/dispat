@@ -18,6 +18,10 @@ import (
 // its same-directory temporary file. A snapshot must not capture that file.
 var ErrAtomicTempRetained = errors.New("atomic write temporary file retained")
 
+// errLockExclusiveWithoutClock is LockExclusive's refusal of a nil clock,
+// before it takes or waits for anything.
+var errLockExclusiveWithoutClock = errors.New("fsx: LockExclusive has no clock: pass the composition root's")
+
 func removeAtomicTemp(path string, writeErr error, remove func(string) error) error {
 	if cleanupErr := remove(path); cleanupErr != nil && !errors.Is(cleanupErr, os.ErrNotExist) {
 		return errors.Join(writeErr, fmt.Errorf("%w at %s: %w", ErrAtomicTempRetained, path, cleanupErr))
