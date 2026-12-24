@@ -295,8 +295,9 @@ A worker logs `the mailbox is local: idle polls check for a change without a pro
 the ref files and `the mailbox is not stamped: polls keep their own rhythm` with the `reason` when it stops or cannot.
 That line is a warning only when the mailbox is read in place and its branches cannot be watched: `refs/heads` is or
 holds a symbolic link, or holds 1024 entries or more. For a mailbox reached through the Git transport it is a debug
-line. Each of these lines comes once at its level, and at trace when the watch enters the same state again. A mailbox
-named by a URL always uses the Git transport. A process says so once, with `the coordination remote is reached through
+line. Each of these lines comes once at its level, and at trace when the watch enters the same state again, unless the
+mailbox was watched for ten minutes or more in between. A mailbox named by a URL always uses the Git transport.
+A process says so once, with `the coordination remote is reached through
 the git transport` and the reason `it is not an absolute path`, and of the other lines here the mailbox gets only the
 last. To rule the in-place path out, name the mailbox by its `file://` URL in every link and node configuration of the
 run.
