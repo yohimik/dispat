@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yohimik/kit/pkg/clock"
+
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -700,7 +702,7 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 		return err
 	}
 	var failures []error
-	if err := (&changelog.Dispatcher{Log: r.git.Log}).Record(ctx, rel); err != nil {
+	if err := (&changelog.Dispatcher{Log: r.git.Log, Now: clock.System{}.Now}).Record(ctx, rel); err != nil {
 		r.git.Log.Warn().Err(err).Str("package", rel.Pkg.Name).
 			Msg("source changelog record failed; the release tag decides the run outcome")
 		failures = append(failures, err)

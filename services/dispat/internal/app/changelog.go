@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/yohimik/kit/pkg/clock"
+
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -132,6 +134,7 @@ func (w *changelogWork) resolve(_ context.Context, rel *plan.Release) (task, err
 		// of its own.
 		Format: changelog.SpecFormat(w.opts.Authors.apply(spec.Format)).WithRepoEnv(),
 		Log:    w.app.log,
+		Now:    clock.System{}.Now,
 	}
 	// A flag states the whole title, the same way a nearer configuration layer
 	// does: one line, no filters, replacing whatever was configured.

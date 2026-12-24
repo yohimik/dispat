@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
@@ -1213,7 +1214,7 @@ func (a *App) checkNotBehind(ctx context.Context, remote string) error {
 // mode, where GitHub recording moves to the finalize phase so the releases
 // reference the end-of-run commit.
 func (a *App) recorders(gh *ghDispatch, commitMode bool) []release.ReleaseRecorderx {
-	recs := []release.ReleaseRecorderx{&changelog.Dispatcher{Log: a.log}}
+	recs := []release.ReleaseRecorderx{&changelog.Dispatcher{Log: a.log, Now: clock.System{}.Now}}
 	if !gh.empty() && !commitMode {
 		recs = append(recs, gh)
 	}

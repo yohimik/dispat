@@ -462,9 +462,13 @@ type FileWriter struct {
 	// from the one below it. 0 means the default, so a writer assembled by
 	// hand needs no more configuration than it ever did.
 	EntrySpacing int
-	Now          func() time.Time // injectable clock; defaults to time.Now
+	Now          func() time.Time // the clock's Now; required, a writer without one records nothing
 	Log          zerolog.Logger   // carries the entry-exists skip notice; zero value discards
 }
+
+// errWriterWithoutClock refuses a FileWriter that was given no Now: an
+// entry's date comes from the clock the caller passes, never from a default.
+var errWriterWithoutClock = errors.New("changelog: the file writer has no clock: set its Now")
 
 // spacing is the writer's blank-line count with the default applied.
 func (w *FileWriter) spacing() int {
@@ -513,10 +517,10 @@ func (w *FileWriter) Record(ctx context.Context, rel *plan.Release) error {
 // tells a fresh write from a skip asks here rather than reading the file a
 // second time.
 func (w *FileWriter) RecordEntry(ctx context.Context, rel *plan.Release) (bool, error) {
-	now := time.Now
-	if w.Now != nil {
-		now = w.Now
+	if w.Now == nil {
+		return false, errWriterWithoutClock
 	}
+	now := w.Now
 	header := w.title(rel)
 	log := logbridge.FromZerolog(w.Log)
 

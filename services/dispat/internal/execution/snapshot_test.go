@@ -24,6 +24,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
@@ -389,11 +390,11 @@ func TestSnapshotWaitsForChangelogAtomicWrite(t *testing.T) {
 		Space: &model.Space{Name: "libs"}}, Next: ccme.Version{Major: 1}, Channel: ccme.ChannelStable}
 	ctx, cancel = context.WithTimeout(t.Context(), 50*time.Millisecond)
 	defer cancel()
-	_, err = (&changelog.FileWriter{}).RecordEntry(ctx, entry)
+	_, err = (&changelog.FileWriter{Now: clock.System{}.Now}).RecordEntry(ctx, entry)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.NoFileExists(t, filepath.Join(fixture.dir, "CHANGELOG.md"))
 	require.NoError(t, release())
-	_, err = (&changelog.FileWriter{}).RecordEntry(t.Context(), entry)
+	_, err = (&changelog.FileWriter{Now: clock.System{}.Now}).RecordEntry(t.Context(), entry)
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(fixture.dir, "CHANGELOG.md"))
 }

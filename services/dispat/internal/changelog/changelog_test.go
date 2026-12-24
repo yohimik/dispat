@@ -837,3 +837,12 @@ func TestNoteEntryAnnotatesTheEntryWithoutMovingItsHeader(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, noted, "nor is an entry this release never wrote annotated")
 }
+
+// TestRecordWithoutAClockWritesNothing: a writer given no Now has no date to
+// put on the entry, and refuses before it touches the file.
+func TestRecordWithoutAClockWritesNothing(t *testing.T) {
+	dir := t.TempDir()
+	err := (&FileWriter{}).Record(context.Background(), testRelease(dir, ccme.Version{Major: 2}))
+	require.ErrorIs(t, err, errWriterWithoutClock)
+	assert.NoFileExists(t, filepath.Join(dir, "CHANGELOG.md"))
+}
