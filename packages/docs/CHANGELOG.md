@@ -1,5 +1,431 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.12 (2026-12-24)
+
+### Fixes
+
+- say in place, not in process, for the path mailbox's Git work ([a6506c3](https://github.com/yohimik/dispat/commit/a6506c3322ad84a2bfe652685ece5bde1270e7db)) (by yohimik, Claude Opus 5.5)
+  The architecture table said a path mailbox is read and written in
+  process, but its refs move through a held-open git update-ref --stdin
+  and its settings are read with git config: what it skips is the
+  transport. It also said a larger output set goes through git, where a
+  set with a link, a nested repository or a name git judges by its own
+  rules does too. The rows now say in place and any other set.
+
+- complete the path mailbox warning and checkout ahead details ([a2696c7](https://github.com/yohimik/dispat/commit/a2696c79793550f87a697444b8c7ae8ad0b7b257)) (by yohimik, Claude Opus 5.5)
+  A core.hooksPath that only git can expand gets the same warning as a
+  receive hook, but the endpoint section's warning list left it out. The
+  task checkout paragraph named core.fsmonitor where only a value git
+  reads as true moves the checkout after the claim. The quoted held event
+  request line had been split over two source lines. The stale lock
+  paragraph now also names packed-refs.lock, which a delete or a
+  git pack-refs stopped mid-way can leave, since the page advises running
+  git pack-refs --all in the mailbox.
+
+- narrow what the benchmark pages say a mailbox read in place covers ([3d90f7e](https://github.com/yohimik/dispat/commit/3d90f7e2d7d1b1b3960da80148a3386e16be5998)) (by yohimik, Claude Opus 5.5)
+  Four sentences said more than the code does. A remote mailbox slows only
+  how an idle worker learns of a probe or a new run: inside a run, tasks
+  come through the held event request whatever the mailbox. The LLVM
+  fixture's coordination reads and writes happen in place, but an output
+  set over the endpoint copy limits still goes through git push and git
+  fetch. A hand-made split pays its tool's cost per task, only no
+  coordination. And the mode table's dispat columns hold for a mailbox
+  read in place only, which "depend on it" left ambiguous.
+
+- wrap and split the path mailbox and settlement sentences ([6bd8162](https://github.com/yohimik/dispat/commit/6bd816255d68abfee033350e972b45d536e8c0b1)) (by yohimik, Claude Opus 5.5)
+  The Writes item of the endpoint section ran past the file's 120
+  columns, its For a write case joined six clauses with semicolons, and
+  the settlement wait was one sentence of more than 45 words. The Writes
+  item is wrapped again, the write case is a nested list with one reason
+  per item, and the settlement sentence is three. Two paragraphs added
+  earlier in this series keep each quoted log line on one line.
+
+- say which Git work the architecture runs in process ([2efba0c](https://github.com/yohimik/dispat/commit/2efba0ca94448a668c0e5613b29ccf7fd4e2994b)) (by yohimik, Claude Opus 5.5)
+  The package table still said gitx shells out to git for everything. A
+  mailbox named by its path is read and written in process, each store a
+  distributed run coordinates through keeps one git cat-file --batch for
+  its small objects and ends it after two idle seconds, and a task's
+  output set of at most 256 regular files and 8 MiB with plain names is
+  captured without git. The gitx and execution rows now say so.
+
+- say how to clear a ref lock a killed write left in a mailbox ([edab941](https://github.com/yohimik/dispat/commit/edab9413cd7a6f03c636d2a86e001e6b2bbe9e90)) (by yohimik, Claude Opus 5.5)
+  A git process killed during a write, or a machine that lost power, can
+  leave refs/heads/<branch>.lock in the mailbox, and every later write to
+  that branch fails until someone removes it. No page said so. The cleanup
+  section now describes git's error, the debug line dispat logs when it
+  had to stop its own ref transaction on a path mailbox, and the remedy:
+  check that nothing uses the mailbox, then delete the file.
+
+- name the log lines that tell how a mailbox is reached ([244604a](https://github.com/yohimik/dispat/commit/244604a9d1ef4a2ab0e741a47224cd975fc86859)) (by yohimik, Claude Opus 5.5)
+  No page quoted a line an operator could search for to learn whether a
+  path mailbox was read in place or went through git, and none said how
+  to rule the in-place path out. The endpoint section now quotes the debug
+  lines of the judgement, of a write in place, of an operation handed to
+  git and of the worker's watch, says that a URL mailbox gets only the
+  last of them, and says to name the mailbox by its file:// URL to rule
+  the in-place path out. What to watch for points there, and says that a
+  pre-push hook in the orchestrator's checkout sends every path mailbox
+  write to git push and runs for every coordination push.
+
+- say that a fetch in place runs the checkout's maintenance ([6760935](https://github.com/yohimik/dispat/commit/67609354d02b942285f273b5aa5dcb4cdbac6a74)) (by yohimik, Claude Opus 5.5)
+  A fetch from a path mailbox runs git maintenance run --auto in the
+  checkout afterwards, as git fetch does, paced to once a minute per
+  repository like the mailbox's own maintenance. The endpoint section
+  covered only the maintenance after a write. It now names both and the
+  pace, and the paragraph is wrapped at the file's width again.
+
+- say where a path mailbox has to live and when it is judged ([38bc58b](https://github.com/yohimik/dispat/commit/38bc58b210467f610156dcbd19fcb14fe5a271e0)) (by yohimik, Claude Opus 5.5)
+  The endpoint section did not say that a path mailbox belongs on a local
+  file system, that every node must name it by the same path, or that a
+  path git cannot open yet is judged again only after a minute. The reads
+  in place rely on file times, sizes and identities a network file system
+  client may cache, and the run refuses links that name the mailbox by
+  different strings. The section now says to keep the mailbox on a local
+  file system, to mount it at one path in every container, to use a URL
+  for a mailbox on a network file system, and to create the mailbox before
+  the nodes start.
+
+- drop the Windows cases from the path mailbox exceptions ([9085e7c](https://github.com/yohimik/dispat/commit/9085e7c073e5ec2c9f79788e7ccd2ff7e6aa697a)) (by yohimik, Claude Opus 5.5)
+  The endpoint section listed a node on Windows, and one on neither Linux
+  nor macOS, among the cases that send a path mailbox operation to git.
+  The same page says distributed execution is refused on Windows before
+  any task effect, and distributed nodes run on Linux and macOS only, so
+  no node reaches those cases.
+
+- give the path mailbox watch's real pace and its bound's remedy ([752e6b2](https://github.com/yohimik/dispat/commit/752e6b2ef3011367151993ea9627f236ef5a46f3)) (by yohimik, Claude Opus 5.5)
+  The worker section said a worker looks at a local mailbox's ref files
+  ten times per poll period and sees a run within a few milliseconds. The
+  look period is a tenth of the poll period, bounded to 5 and 250 ms, so
+  an idle worker on its five-second rhythm looks every 250 ms and sees a
+  probe within that. The section now says so and splits the backoff
+  sentence in three.
+
+  The watch stops at 1024 entries under refs/heads, which a reused mailbox
+  reaches, because a run's task, ledger and slot branches stay after it.
+  The page now says that git pack-refs --all between runs brings the watch
+  back, and the What to watch for bullet no longer points at a retention
+  cleanup no page describes: dispat does not remove those branches.
+
+- name the path mailbox reasons that get a warning ([b17c23b](https://github.com/yohimik/dispat/commit/b17c23b7db7f38085ed9b0e56a4f5b68414e9469)) (by yohimik, Claude Opus 5.5)
+  The endpoint section promised a warning once per reason for a hook, a
+  setting, linked worktrees or a shallow repository. A store setting such
+  as the core.sharedRepository that git init --shared writes, GIT_CONFIG,
+  an unpack limit and what is found when the path is first opened get the
+  debug line only, and the warning is once per mailbox handle, not per
+  process. The section now lists which reasons warn the first time and
+  which are logged at debug only.
+
+- say what else a worker warns about with W244 ([1edefcb](https://github.com/yohimik/dispat/commit/1edefcbbf1a3e3693e4735c8771eb2f46416e879)) (by yohimik, Claude Opus 5.5)
+  W244 also marks a task checkout, task folder, staging folder or
+  temporary index a node could not remove, and an output an install could
+  not move back. The diagnostic code rows named only retained refs and
+  stray writes. Both rows now name the cleanup a node could not finish.
+
+- say where a worker makes its task checkouts and when ([fbaeba3](https://github.com/yohimik/dispat/commit/fbaeba3a5e6a240538c578e1fb3058251e013441)) (by yohimik, Claude Opus 5.5)
+  No page said that a worker makes a task's checkout while the claim is
+  confirmed, when it declines to, or what the info line it then logs
+  means, and the state folder list left out tasks/ and pickups/. A node
+  with git-lfs installed prints that line on its first task.
+
+  The choreographer page now lists both folders and has a paragraph on
+  task checkouts: made while the claim is confirmed, removed after the
+  result is sent, kept when the command could not be proved stopped,
+  W244 when a removal fails, worktree records pruned at the first removal
+  and after a failed one, two checkouts per slot during a hand-off, and
+  the settings and hooks that move the checkout after the claim with
+  the line task checkout is materialized once the claim is confirmed.
+
+- date the Git process count per task of a growing run ([a72e7e7](https://github.com/yohimik/dispat/commit/a72e7e75e53198cdc1d23a3800e173a36e739949)) (by yohimik, Claude Opus 5.5)
+  The page gave 143 to 180 Git processes per task with no date, beside the
+  5.5 to 8.1 the mode cells count at commit 084e7d5f. The first figure was
+  measured on 2026-12-16 over a file:// mailbox, before the shared object
+  reader, the mailbox read in place and the in-process output capture. The
+  bullet now says so and names the 084e7d5f figure beside it. The figures
+  were not measured again.
+
+- say the mode cells read their mailbox in place ([4e176d5](https://github.com/yohimik/dispat/commit/4e176d53bf9b64be76cc5cb45ee7cd36f7f39ffe)) (by yohimik, Claude Opus 5.5)
+  Since commit 4a023d58, an ancestor of the measured 084e7d5f, every node of
+  the mode cells and of the LLVM build names the mailbox by its absolute
+  path, so dispat reads and writes it in place, without git push, git fetch
+  or git ls-remote. The experiments page still said every origin is a
+  file:// repository, and neither the distributed execution page nor the
+  comparison table said where the mailbox was. A reader whose mailbox is
+  hosted could take the table for theirs.
+
+  The pages now say that the dispat columns, Git process counts, hand-off
+  times and times to the first build of the 084e7d5f cells depend on the
+  in-place path, that a mailbox over https, ssh or file:// starts a Git
+  process for each coordination read and write and a hosted one adds a
+  round trip to each, and that the 48dea18d figures and earlier campaigns,
+  the LLVM build included, used the file:// URL.
+
+- make the distribution prose agree with the mode table ([de27a5f](https://github.com/yohimik/dispat/commit/de27a5fafb09a461cd3503d25ef8ab6840f8f080)) (by yohimik, Claude Opus 5.5)
+  The opening of the distributed execution page still said a distributed
+  run was about a second slower than a fixed hand-made split, and the
+  even-durations bullet said the static split finishes first. The table of
+  commit 084e7d5f has dispat ahead of Nx's and Lerna's splits in every cell
+  they ran and Turborepo ahead in every cell it ran. The opening now gives
+  about 0.4 to 0.9 seconds ahead of Nx and Lerna and 0.02 to 0.35 seconds
+  behind Turborepo in wide and chain, the bullet names Turborepo's 0.16 s
+  and 0.17 s lead in wide and long, and the differences in chains follow
+  the rounded table: 0.37 s and 0.31 s.
+
+- give the distribution modes' cost as measured at commit 084e7d5f ([7c759d4](https://github.com/yohimik/dispat/commit/7c759d40dbe4c325fd0de60eed41271e000743e5)) (by yohimik, Claude Opus 5.5)
+  The distributed execution page quoted the mode cells of commit 48dea18d
+  and an interpretation sweep of a16684af. The engine commits since then
+  changed those figures a lot, and the cells now run Nx 24.1.1, Lerna
+  10.1.3 and Turborepo 2.11.17. The page now gives the campaign recorded
+  at 084e7d5f on the same arm64 Mac under Docker: the median of three
+  repetitions per mode and tool, one campaign. Turborepo has a column,
+  which names its one-machine figures where those were its fastest. The
+  LLVM figures, which were not measured again, are dated to 48dea18d in
+  a sentence.
+
+  The prose follows the data. Hybrid is within 0.06 s of compilation in
+  every cell. Interpretation is 0.09 s to 0.33 s slower, starts its first
+  task 0.01 s to 0.06 s later, and starts 1.2 to 1.5 times as many Git
+  processes per task on the executors and fewer on the first node. All
+  three modes finish before Nx's and Lerna's best run in every cell, and
+  after Turborepo's best run in every cell, by 0.02 s in chain to 0.38 s
+  in chains in compilation. The page also says what the harness's static
+  splits do not do. The VM table of the changes between the two commits
+  stays, as the history of how the figures moved. The experiments page
+  and the comparison table no longer say that dispat loses the short-task
+  cells to every split, and they quote the 084e7d5f figures.
+
+- say which publish failures keep the release lock ([748e713](https://github.com/yohimik/dispat/commit/748e713411837f3aaecc11188565ff1e0a8c1d01)) (by yohimik, Claude Opus 5.5)
+  The release lock page said a publish-script error from a live process
+  does not by itself retain the lock. It does, in a distributed run as in
+  a local one: a publish command that exits with an error leaves its
+  destination outcome unsettled, so the run reports E228 and keeps the
+  lock. TestExecutionOrchestratorPublishFailureKeepsLocalSemantics asserts
+  this for a distributed run, and a local run reproduced against a
+  registry shows the same. A failure before the publish command starts,
+  such as a beforePublish hook, releases the lock. The page now says so.
+
+  The E198 entry in the diagnostic codes now says that a refused adoption
+  is reported inside E228 and keeps the release lock, and links to the
+  recovery section that shows the output.
+
+- fail only the player chunk in the embed retry check ([a5ad341](https://github.com/yohimik/dispat/commit/a5ad3417e3d71e78b8fe36da0e7248e05ce556f2)) (by yohimik, Claude Opus 5.5)
+  The retry check blocked every script after the page had loaded. An
+  embed near the top of its page starts loading the player while the
+  page loads, so the block came too late and the check timed out waiting
+  for a failure. It now fails the player chunk alone, from the first
+  request, and lets it through for the retry.
+
+- keep the runtime warning in the scene transcripts ([b5efa9b](https://github.com/yohimik/dispat/commit/b5efa9b88da1635f6f2f71a5f5fb504d452fdae4)) (by yohimik, Claude Opus 5.5)
+  A run whose configuration names no runtime warns once, when its first
+  script starts, that it uses the host OS for 1.11 compatibility. No
+  scene's configuration names a runtime, and neither do the examples on
+  their pages, yet the transcripts left the warning out. The scenes that
+  show a run executing scripts now print it where a run of the current
+  build does: release and heal (once per run), order, steps, how it
+  works, terraform, run, single package, hooks, polyrepo, recorded
+  progress and glue. Lock stops before a script starts, and for prints
+  its commands' own output only, so both stay as they are.
+
+  The heal run also leaves out no warning or error any more: its failed
+  and skipped packages' summaries are shown before its done line.
+
+- run the demo fixture check against plain log lines ([d10fddd](https://github.com/yohimik/dispat/commit/d10fddd3e9934ee29bd1b0a68f5296cc6f76ab41)) (by yohimik, Claude Opus 5.5)
+  dispat colours its pretty log lines even when the output is not a
+  terminal, so verify.py's substring checks failed on the escape codes
+  before they reached the glue scene. The CLI has no colour switch, but
+  its console writer honours NO_COLOR, so the script now sets it for
+  every command it runs.
+
+  The glue check then showed that the fixture's one-line build.gradle
+  declares no dependency the scanner reads. The file now has the block
+  form the scene shows, and the check asserts the line the scene prints.
+
+  verify.py now passes. It checks the compute preview and write output,
+  the for ordering, the run selection and its provider order, and the
+  glue chain: if, replacer, link-local, tests, unlink-local, and the
+  scanner's unlinked check.
+
+- show what a run prints when it refuses to adopt a publication ([998a763](https://github.com/yohimik/dispat/commit/998a7638583efe89fdecfac5f316458381264f74)) (by yohimik, Claude Opus 5.5)
+  The recovery page showed a refused adoption as one line, "publish
+  refused: ... code=E198". A run of the current build against a registry
+  holding another artefact prints E198 inside E228 instead, on two lines,
+  and keeps its release lock until the destination is checked. The page
+  now quotes those lines verbatim from that run and the W196 line with
+  its evidence. It also says that the run stops, that later releases stop
+  at the lock with E336, and how to clear the lock once the version is
+  understood.
+
+  A destination that does not hold the version, or that cannot be asked,
+  does not leave an ordinary publish failure either: it is reported
+  inside E228 and keeps the lock as well, also with adoptPublished: false.
+  The recovery page and the publish section of the spaces page now say
+  so.
+
+  The recorded-progress scene's notes name the same outcome. Its second
+  run now shows npm's forwarded refusal before W196, together with the
+  runtime warning the run prints.
+
+- keep the recorded-progress caption above the terminal on phones ([ebf07d2](https://github.com/yohimik/dispat/commit/ebf07d2362035fb490ddb1943f234b9477e3e7fa)) (by yohimik, Claude Opus 5.5)
+  In the portrait layout the closing caption of the recorded-progress
+  scene wrapped to four lines and ran into the terminal, which starts
+  at y=960 of the 720x1280 canvas. The shorter wording keeps the same
+  facts and fits in three lines.
+
+- load the scene embed only on the pages that embed a scene ([7760a45](https://github.com/yohimik/dispat/commit/7760a454abfb32a4daf66c65bcae5c6aeaddac84)) (by yohimik, Claude Opus 5.5)
+  DemoScene was registered with MDXComponents, which every page loads,
+  so each documentation page paid for the component and the registry.
+  Pages now import it where they embed a scene, and the embed's styles
+  travel with it as a string React writes once per page, since
+  Docusaurus puts every CSS module into the stylesheet all pages load.
+  The component, the registry and the fixture text it quotes share one
+  chunk, fetched once, instead of a copy in each embedding page.
+
+  The Terminal, Single and Progress scenes join the release steps, the
+  single-package example and the recovery page, so every scene is
+  embedded once. The registry test checks that a page imports the
+  component exactly when it embeds a scene, and the embed check now
+  also asserts that a page without an embed loads no registry chunk.
+
+- make the demo scenes print what the CLI prints ([aba2633](https://github.com/yohimik/dispat/commit/aba263360da0f0a8363edec24f1c0be00cafccc1)) (by yohimik, Claude Opus 5.5)
+  The scene terminals now show lines a run of the current build prints,
+  verbatim apart from timestamps and durations, with every field in its
+  place. The Terminal scene runs api's changelog and commit --tag steps
+  before its publish and utils' dispat github from announce, then shows
+  the run skipping both records with W223 and W226, and a step command
+  alone finding core outside the window. The Single scene shows the
+  example's own configuration and the two records it leaves: the tag and
+  src/CHANGELOG.md, with no GitHub release because nothing opts in.
+  Progress ends on the next run adopting the published version with
+  W196, and names E198 for another artefact. The release story shows
+  web skipped with W194 and both catch-up releases named with W193.
+  Glue prints the replacer and link output in full and closes the
+  bracket with scanner --root-only. Compute quotes the fixture's
+  evidence. The Math formula names reachable tags.
+
+  The pages these scenes restate say the same now: the steps worked
+  example opts into the GitHub release from announce, the
+  single-package example is the YAML the scene shows, the comparison
+  describes adoption instead of a manual check, and concepts says hooks
+  can be set per package.
+
+- show the demo animations on their documentation pages ([a2340a5](https://github.com/yohimik/dispat/commit/a2340a58b03a6469ab4815ca6e7a4e6506b5ed95)) (by yohimik, Claude Opus 5.5)
+  Twenty-three of the twenty-six live scenes now play on the unreleased
+  documentation page whose text they restate, each under its section
+  with one sentence saying what it shows: <DemoScene name="..." />.
+  Blast replaces the GIF on the commit-messages page; the released
+  copies keep it. Terminal, Single and Progress are left out because
+  they still contradict their pages.
+
+  The scene registry moved out of the carousel into
+  src/models/demo-scenes: component loaders, durations, stills,
+  canvases, titles, descriptions and transcript commands, plus the
+  --demo-* palette as a shared CSS module. The carousel reads it and
+  renders the same markup. The embed reserves its canvas, downloads
+  Remotion Player and the scene only near the viewport, plays only
+  while visible in a foreground tab, starts on a still under reduced
+  motion, keeps the text and a retry when a chunk fails, and narrows
+  the portrait layout to fit one screen. An unknown scene name fails
+  the build.
+
+  autoversion and manifests now say go.mod is written through Go's
+  formatter, and the release-lock example shows the holder.
+
+  Checks: npm run typecheck, npm test (new playback and registry
+  tests), docusaurus build with the same warnings as before, and the
+  Playwright carousel checks plus the new playwright-embeds.mjs
+  against the production build.
+
+- correct demo scenes that disagree with the documentation ([2217c95](https://github.com/yohimik/dispat/commit/2217c9522b0b8218e4aa639f7a4457e17438d36b)) (by yohimik, Claude Opus 5.5)
+  Five live scenes showed output the CLI does not produce or the pages
+  contradict, found while placing them on their documentation pages:
+
+  - Blast: under feat(core)^^ web's reason is "propagated from core",
+    the owed source of the unit, not "propagated from api".
+  - Control: the mid-train fix and breaking change no longer repeat
+    %beta, which on a package already on beta warns W199; the train
+    continues without a directive, as the commit-message page says.
+  - Hooks: only api, whose flow sets announce, runs the announce
+    stage, and its log line is "announce started".
+  - Lock: the refused run logs code=E336 with the holder inside the
+    error text, as release/lock.go formats it.
+  - Aqua: the literal private tool is "preserved"; the dynamic entry
+    is a different package.
+
+  The carousel transcripts follow: Polyglot types "dispat", not
+  "dispat writer", and the Hooks and Lock descriptions match.
+
+- show distribution modes, miners and linked repositories on the home page ([1d3f2bb](https://github.com/yohimik/dispat/commit/1d3f2bbdf0f6ade2bce676b4c17166dce7e98577)) (by yohimik, Claude Fable 5.2)
+  The landing carousel gains six scenes and reworks the control-repository
+  one. Distribution compares compilation, hybrid and interpretation with
+  one orchestrator and two choreographers. Pinned and Bonded follow a
+  100 S Sonic job: a third pinned miner admitted after a disagreement, and
+  a challenged bonded payout that a five-seat jury upholds. Standalone,
+  LinkedRepos and Fleet show a peer released alone with --polyrepo=false,
+  a star of two-sided links staged by dispat compute, and a release that
+  starts in web and records each provider link before its consumer
+  publishes.
+
+  The commands, amounts and steps of each scene follow the current pages:
+  the 35 % commission and the 55 % and 45 % rank shares, the stake lock of
+  nine shares, the challenge bond of five juror fees, and accept and
+  resolve as the contract names them. The standalone slide is named after
+  the flag, because polyrepo: false in a linked peer's configuration does
+  not release that peer alone.
+
+  The theorem's formula keeps its parentheses at the height of their
+  argument and sizes against its column. The Playwright checks count 25
+  scenes, measure SVG labels and assert the nodes each new scene draws.
+
+- say what a path mailbox skips and which stores go to git ([7f71a04](https://github.com/yohimik/dispat/commit/7f71a04ec2125933b37bf61d0fb62a126b7eacbc)) (by yohimik, Claude Opus 5.5)
+  The page said a path is treated as git treats one; git still starts
+  receive-pack and upload-pack for it. It also left out the stores whose
+  settings, extensions or git version send a write to git, and which
+  reasons are warned about.
+
+- measure Turborepo in the distribution mode cells ([9d032c0](https://github.com/yohimik/dispat/commit/9d032c0373f03ac9b54eaeeba3512ef5143f08a6)) (by yohimik, Claude Opus 5.5)
+  Run turbo 2.11.17 as a fourth tool in the mode cells, on the same
+  static splits, fairness rules and held command as Nx and Lerna. A
+  dependent shape's build waits on ^build; waves names no dependency.
+
+  Turborepo needs a packageManager field in the root manifest, a
+  turbo.json with the build task uncached, --env-mode=loose so the held
+  task sees the harness's variables, and --cache=local:,remote: with
+  telemetry off. It needs no lockfile and runs without a daemon. It has
+  no release command, so release reports it unsupported as for Nx, and
+  it joins neither the timing nor the propagation experiments.
+
+  The Nx and Lerna fixtures are byte-identical to the previous ones.
+  testreport and the docs plugin accept Turborepo records as the
+  harness's splits. No figure is quoted for Turborepo until a campaign
+  records one.
+
+- run the release experiments on Nx 24, Lerna 10.1 and Changesets 3.2 ([4dc04fc](https://github.com/yohimik/dispat/commit/4dc04fcae30f1486ec11d387f9bfd25f47846abd)) (by yohimik, Claude Opus 5.5)
+  The experiments now pin nx and @nx/js 24.1.1, lerna 10.1.3 and
+  @changesets/cli 3.2.0, the latest on npm. Verdaccio stays at 6.2.0:
+  7.2.0 needs Node 24 and the image runs Node 22.
+
+  Nx 24 keeps every flag and variable the harness passes, and changes one
+  thing it does in a release: it commits and tags, then pushes the branch
+  and the tags in one atomic push. The timing and propagation protocols
+  push by hand only when a release leaves a commit on the clone alone, so
+  under Nx 24 that step no longer runs. The push-race protocol was written
+  for Nx 23, which pushed before it committed; it dropped the staged bumps
+  and released again, which now stops on the tags the first run made. It
+  now takes the recovery Lerna's protocol takes: publish what the run
+  versioned, rebase, push. The experiments' README, the experiments page
+  and the plan parser's tests follow. Lerna 10.1 and Changesets 3.2 need
+  no change.
+
+### Dependencies
+
+- [cli](https://github.com/yohimik/dispat/releases/tag/packages/cli/v1.11.0-rc.16): 1.11.0-rc.15 -> 1.11.0-rc.16
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.16): 1.11.0-rc.15 -> 1.11.0-rc.16
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## packages/docs/v1.11.0-rc.11 (2026-12-22)
 
 ### Features

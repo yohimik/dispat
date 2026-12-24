@@ -1,5 +1,26 @@
 # Changelog
 
+## packages/cli/v1.11.0-rc.16 (2026-12-24)
+
+### Fixes
+
+- ship dispat 1.11.0-rc.17 ([bcd450c](https://github.com/yohimik/dispat/commit/bcd450c9c71232d76da2db2382b33e9e0a2d42d4)) (by yohimik, Claude Fable 5.2)
+  dispat 1.11.0-rc.16 and 1.11.0-rc.17 were released alone: none of their
+  commits reached the packages that distribute the binary, so @dispat/bin
+  and the four images still install 1.11.0-rc.15. The documentation's
+  release experiments run on the dispat-alpine image, so they measured that
+  older binary too.
+
+  This commit changes no file. It releases the npm package and the images
+  over the published 1.11.0-rc.17, ahead of the documentation that depends
+  on them.
+
+### Authors
+
+- yohimik
+- Claude Fable 5.2
+
+
 ## packages/cli/v1.11.0-rc.15 (2026-12-22)
 
 ### Dependencies
