@@ -695,27 +695,27 @@ At debug level the node logs `continuation attached to the result`, `continuatio
 when it hands the slot over, `continuation answered` with its `outcome` (`granted`, `refused` or `not decided`), then
 `continuation claim verified against the signed feed` before it runs the task, or `continuation released; the node
 proposes as usual`. The orchestrator logs `result accepted and decided in one transaction`, `continuation registered
-with its Result`, and `continuation admitted at the package settlement transaction's tip` or `continuation refused`
-with its `reason`, and `result waited for the package settlement transactions of earlier Results` with how long it
-`waited`. A refused hand-over is a warning: `handed-over continuation was not admitted; the finished task keeps
-its slot until its finality`. A node that restarts with a hand-over in its slot journal warns `the node slot journal
-holds a lease hand-over left by an earlier process; its shared weight is counted once until both leases settle`. A node
-whose result is not answered, because the orchestrator stopped, settles it from the signed ledger once the acceptance
-and the decision of its attempt that names it are there, and logs `result settled by its signed acceptance in the
-ledger; the first node did not answer` and, for its continuation, `continuation settled from the signed ledger; the
-first node did not answer`. Until then it submits the result again for as long as it reports it. When the ledger
-holds no acceptance of the result because the orchestrator decided the attempt by another of the node's receipts, the
-node stops, releases the task's slot and warns `the signed ledger decided this task's attempt without this node's
-result, so the node stopped submitting it and released the task's slot; the result's outputs are not used`; a node
-that restarts releases that slot the same way. If the ledger accepted one receipt of the attempt and decided it by
-another, the node keeps the slot and its error says how to free it, as for
-[a node that keeps capacity after a killed run](#a-node-keeps-capacity-after-a-killed-run). Without an event
-that refuses its continuation, it settles the continuation as refused only where a ledger head shows that the claim
-can no longer be admitted. A node of an earlier dispat,
-the previous release candidate included, does not implement coordination protocol 5, so the run is refused with
-`E225` as described in [input identity in interpretation](#input-identity-in-interpretation). An earlier dispat started
-on a slot journal that holds a hand-over refuses it with `invalid node slot summary` and leaves the journal unchanged;
-it serves again once both tasks are settled.
+with its Result`, and `continuation admitted at the package settlement transaction's tip` or `continuation refused` with
+its `reason`, and `result waited for the package settlement transactions of earlier Results` with how long it `waited`
+and, in `bounded`, whether the wait ended at its bound with a settlement still to come. A refused hand-over is a
+warning: `handed-over continuation was not admitted; the finished task keeps its slot until its finality`. A node that
+restarts with a hand-over in its slot journal warns `the node slot journal holds a lease hand-over left by an earlier
+process; its shared weight is counted once until both leases settle`. A node whose result is not answered, because the
+orchestrator stopped, settles it from the signed ledger once the acceptance and the decision of its attempt that names
+it are there, and logs `result settled by its signed acceptance in the ledger; the first node did not answer` and, for
+its continuation, `continuation settled from the signed ledger; the first node did not answer`. Until then it submits
+the result again for as long as it reports it. When the ledger holds no acceptance of the result because the
+orchestrator decided the attempt by another of the node's receipts, the node stops, releases the task's slot and warns
+`the signed ledger decided this task's attempt without this node's result, so the node stopped submitting it and
+released the task's slot; the result's outputs are not used`; a node that restarts releases that slot the same way. If
+the ledger accepted one receipt of the attempt and decided it by another, the node keeps the slot and its error says how
+to free it, as for [a node that keeps capacity after a killed run](#a-node-keeps-capacity-after-a-killed-run). Without
+an event that refuses its continuation, it settles the continuation as refused only where a ledger head shows that the
+claim can no longer be admitted. A node of an earlier dispat, the previous release candidate included, does not
+implement coordination protocol 5, so the run is refused with `E225` as described in [input identity in
+interpretation](#input-identity-in-interpretation). An earlier dispat started on a slot journal that holds a hand-over
+refuses it with `invalid node slot summary` and leaves the journal unchanged; it serves again once both tasks are
+settled.
 
 ### Input identity in interpretation
 
