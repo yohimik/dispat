@@ -21,6 +21,10 @@
 //	t, err := l.ReadTree(ctx, "config.yaml")
 //	var cfg Config
 //	err = config.DecodeObject(t.Settings(l, nil), "", configFields(&cfg))
+//
+// Deprecated: use github.com/yohimik/kit/pkg/config instead. It continues
+// this package, and dispat reads its own configuration with it. This module
+// keeps building for the programs that import it.
 package config
 
 import (

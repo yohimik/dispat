@@ -1,12 +1,16 @@
 # config
 
+> **Deprecated.** Use [`github.com/yohimik/kit/pkg/config`](https://github.com/yohimik/kit/tree/main/pkg/config)
+> instead. It continues this package, and dispat reads its own configuration with it. This module keeps building
+> for the programs that import it.
+
 The `config` package loads JSON, YAML, and TOML, combines files through `$ref`, and decodes the result into Go structs.
 Callers can use its directory resolver to discover a configuration file and its editing API to update the file that
 owns a value.
 
 Decoding uses explicit field setters instead of reflection. The field table makes accepted keys visible in code and
-supports TinyGo builds. dispat uses this package for file composition, case-preserving map keys, unknown-key errors,
-and edits that follow references.
+supports TinyGo builds. dispat used this package for file composition, case-preserving map keys, unknown-key errors,
+and edits that follow references, and now uses the kit module for the same work.
 
 ## Install
 

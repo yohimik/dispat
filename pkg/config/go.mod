@@ -1,3 +1,4 @@
+// Deprecated: use github.com/yohimik/kit/pkg/config instead.
 module github.com/yohimik/dispat/pkg/config
 
 go 1.25.0

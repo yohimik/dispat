@@ -16,6 +16,8 @@
 // The watch set is derived from the files each load reports, so a
 // configuration composed through `$ref` watches every fragment, and a reload
 // that changes which fragments are involved changes what is watched.
+//
+// Deprecated: use github.com/yohimik/kit/pkg/config/watch instead.
 package watch
 
 import (
