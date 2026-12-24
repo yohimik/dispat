@@ -89,8 +89,8 @@ func (r *recentObjects) remember(formatPath func(oid string) string, objects ...
 }
 
 // load answers a kept object's type and content while its loose file is
-// still in the store with the size it had once written; isKept is false
-// otherwise.
+// still in the store, a regular file with the size it had once written;
+// isKept is false otherwise.
 func (r *recentObjects) load(oid string) (string, []byte, bool) {
 	r.mu.Lock()
 	object, isKept := r.objects[oid]
@@ -98,7 +98,7 @@ func (r *recentObjects) load(oid string) (string, []byte, bool) {
 	if !isKept {
 		return "", nil, false
 	}
-	if info, err := os.Lstat(object.path); err != nil || info.Size() != object.size {
+	if info, err := os.Lstat(object.path); err != nil || !info.Mode().IsRegular() || info.Size() != object.size {
 		return "", nil, false
 	}
 	return object.kind, object.content, true

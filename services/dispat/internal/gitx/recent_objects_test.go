@@ -109,6 +109,28 @@ func TestACopyDoesNotCopyFromMemoryAnObjectWhoseFileWasCutShort(t *testing.T) {
 	assert.NotContains(t, f.refs(t), "refs/heads/dispat-a")
 }
 
+// An object whose loose file was replaced by something other than a regular
+// file is not answered from memory, even when its size is the one written: a
+// symbolic link whose target is as long as the object was.
+func TestAnObjectWhoseFileIsNoLongerARegularFileIsNotAnsweredFromMemory(t *testing.T) {
+	f := newWriteFixture(t)
+	f.seed(t, map[string]string{"refs/heads/dispat-base": f.third})
+	git, _, written := writeRecentMessage(t, f)
+	_, _, isKept := git.recentObjects.load(written[0])
+	require.True(t, isKept)
+	path := filepath.Join(f.root, ".git", "objects", written[0][:2], written[0][2:])
+	info, err := os.Lstat(path)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(path, 0o600))
+	require.NoError(t, os.Remove(path))
+	require.NoError(t, os.Symlink(strings.Repeat("x", int(info.Size())), path))
+	linked, err := os.Lstat(path)
+	require.NoError(t, err)
+	require.Equal(t, info.Size(), linked.Size())
+	_, _, isKept = git.recentObjects.load(written[0])
+	assert.False(t, isKept)
+}
+
 // What a handle keeps of a message is its own copy: a caller that reuses
 // its document's buffer once the message is written changes nothing a later
 // copy reads.
