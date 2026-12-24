@@ -315,11 +315,12 @@ not sync loose objects by default. A write that is refused or loses its lease le
 unreferenced loose objects, which `git gc` removes once they are older than `gc.pruneExpire`, two weeks by default.
 `receive-pack` drops them at once, from its quarantine. Every copied object is hashed again in process with SHA-1 or
 SHA-256. git's own SHA-1 also detects the known collision attack and refuses an object built for it; the copy here does
-not. A write does not run `git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs
-`git maintenance run --auto` in the repository unless `receive.autogc` is false. After a fetch in place it runs the same
-command in the checkout, as `git fetch` does. Each repository gets it at most once a minute. A `file://` URL of the same
-repository always uses the Git transport. The two spellings are different endpoints: every link and node of one run
-states the same one.
+not. A write does not run `git gc --auto` the way `receive-pack` does; once a run closed branches, dispat runs `git
+maintenance run --auto` in the repository unless `receive.autogc` is false. After a fetch in place it runs the same
+command in the checkout, as `git fetch` does, and warns `automatic maintenance of this checkout failed after a fetch
+from a local coordination remote` with the checkout in `dir` when it fails. Each repository gets it at most once a
+minute. A `file://` URL of the same repository always uses the Git transport. The two spellings are different endpoints:
+every link and node of one run states the same one.
 
 A worker that states no `endpoint` resolves the coordination repository from the checkout it is started in: the push URL of its release
 remote, `commit.remote` or `origin`, which is what an orchestrator's link with no `endpoint` reaches. The resolution is
