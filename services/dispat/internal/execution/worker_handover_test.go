@@ -184,10 +184,11 @@ func (fixture *continuationFixture) oneSlotNode(t *testing.T) *claimedTask {
 // On a one-slot node a continuation that took over the finished task's slot
 // and whose Result was never sent is released at the next poll, without
 // asking the first node: its pending entry, its lease intent and the
-// in-process slot go, the target is ready to propose again, and once the
-// finished task's own lease reaches its finality the node can reserve the
-// target, or the finished task's retry, on its one slot.
-func TestAnUnsentContinuationGivesTheOneSlotBackAtOnce(t *testing.T) {
+// in-process slot go, and the target is ready to propose again. The one
+// slot itself is not back at once: the finished task's own lease is held
+// until its finality, which this test settles by hand, and only then can
+// the node reserve the target, or the finished task's retry, on it.
+func TestAnUnsentContinuationIsReleasedButTheSlotWaitsForTheFinishedLease(t *testing.T) {
 	fixture := newContinuationFixture(t)
 	finished := fixture.oneSlotNode(t)
 	offer, err := fixture.worker.offerContinuation(t.Context(), finished)
