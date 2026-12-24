@@ -9,9 +9,9 @@ identified candidate; comparison tools use pinned versions.
 A fourth experiment injects no fault: it times each tool's plan and release against the lower bound of the dispat
 theorem, and sets each tool's plan beside dispat's.
 
-The runs are records first and verdicts second. For dispat the expectations decide the exit code; for lerna, nx and
-changesets they are recorded either way, so a row that reads "3/5" is a description of that tool, not a failure of the
-run.
+The runs are records first and verdicts second. For dispat the expectations decide the exit code; for lerna, nx,
+changesets and Turborepo they are recorded either way, so a row that reads "3/5" is a description of that tool, not a
+failure of the run.
 
 The measured results are published with the documentation site at
 [dispat.dev/internals/experiments/](https://dispat.dev/internals/experiments/), rerun by every release against the
@@ -30,9 +30,17 @@ run.sh <experiment> <tool> [scenario]
 | `propagation` | `core` publishes, then `cli` fails; the fault is removed without another source change.           | `build` (`cli`'s build script fails), `publish` (the registry refuses `cli`'s upload), `build-distributed`, `deselected`, `held`, `deferred` and `deferred-build`, described below; every scenario runs under every tool |
 | `timing`      | none: the tool's plan command and its documented release, both timed.                              | `six` (the six-package fixture), `wide` (the wide fixture, `--wide`), both with the pending minor to `core`  |
 
-Tools: `lerna` 10.1.3, `nx` 24.2.1, `changesets` 3.2.0, `dispat` at the version the image was built from. `turbo`
-2.11.17 runs in the [mode cells](#the-mode-cells) alone: Turborepo has no release command, so these four experiments
-do not run it.
+Tools: `lerna` 10.1.3, `nx` 24.2.1, `changesets` 3.2.0, `turbo` 2.11.17, `dispat` at the version the image was built
+from. Turborepo has no version or publish command. Its
+[Publishing libraries](https://turborepo.dev/docs/guides/publishing-libraries) guide publishes with Changesets after
+building through turbo, from one root script, `turbo run build lint test && changeset version && changeset publish`,
+and recommends that Changesets commit what `changeset version` writes. The `turbo` cells run that flow: the fixture is
+the changesets one plus a `turbo.json` whose `build` task depends on `^build` and outputs `dist/**`, as in the guide,
+a `publish-packages` script with the three commands (the fixture has no lint or test task), `"commit": true` in the
+Changesets configuration, and no `prepack`. The protocols run the script's commands as three steps and stop where
+`&&` would. Turborepo's strict environment mode hands a task only the variables `turbo.json` names, so the build task
+passes through the three variables the timing build writes its record with; they enter no hash. The cache stays on, as
+the guide has it, under the ignored `.turbo`.
 
 The fixture is six packages: `cli`, `ui` and `api` depend on `core`; `theme` and `docs` depend on `ui`. All start at
 1.0.0, tagged `<name>@1.0.0`, published to a registry that starts inside the container, and pushed to a bare origin
@@ -48,11 +56,12 @@ release, assumes every package changed, and the fixture rather than the tool dec
 
 Every package carries one `build` script, which writes its `dist` output from its source. The propagation fixtures run
 it where each tool documents a build: dispat's build stage through the fixture's `dispat.yaml`, nx's
-`release.version.preVersionCommand` (`npx nx run-many -t build`), and the `prepack` script that `lerna publish` and
-`changeset publish` run for every package they pack. A build failure there is therefore one fault observed through four
-tools rather than four faults that happen to share a name. The orphan and midrelease fixtures run no build under
-lerna, nx or changesets. The nx fixture ignores `.nx`, where nx keeps its cache and workspace data, as `nx init` sets
-a workspace up.
+`release.version.preVersionCommand` (`npx nx run-many -t build`), the `prepack` script that `lerna publish` and
+`changeset publish` run for every package they pack, and the `turbo run build` that opens Turborepo's script. A build
+failure there is therefore one fault observed through five tools rather than five faults that happen to share a name.
+The orphan and midrelease fixtures run no build under lerna, nx or changesets; Turborepo's script builds in every
+experiment, because the build is its first command. The nx fixture ignores `.nx`, where nx keeps its cache and workspace
+data, as `nx init` sets a workspace up.
 
 ### The propagation cells
 
@@ -60,11 +69,13 @@ The `build` and `publish` cells use a patch to `core` that remains inside the co
 alone asks for no consumer release at all. dispat receives `fix(core)^: correct reader`, whose caret is explicit
 propagation intent; lerna and nx receive the plain `fix(core): correct reader` and decide for themselves. Nothing is
 forced on their side. changesets receives explicit patch entries for `core`, `cli`, `ui` and `api`, which request the
-same direct-consumer release set without pretending it reads the caret syntax.
+same direct-consumer release set without pretending it reads the caret syntax. Turborepo's flow receives the same
+entries, because Changesets versions for it.
 
 The fault is armed before the first run, and the first run is each tool's own documented release: `dispat release`;
 `lerna version --conventional-commits` and then `lerna publish from-git`; `nx release`; `changeset version`, a commit
-of what it wrote and then `changeset publish`. Nothing is published by hand and no tool is handed an order: every
+of what it wrote and then `changeset publish`; Turborepo's script, `turbo run build`, `changeset version`, which
+commits, and `changeset publish`. Nothing is published by hand and no tool is handed an order: every
 package a tool planned is attempted by that tool. The `build` scenario fails `cli`'s build script, which leaves
 `/fault-fired` behind when it runs; the `publish` scenario lets the build pass and has the registry refuse `cli`'s
 upload. A cell whose fault never fired is not a record, and the harness fails it rather than writing a verdict.
@@ -74,23 +85,27 @@ Where each tool builds decides what its first run publishes, and the records sho
 protocol reads that order back out of the run's log. lerna runs every package's `prepack` before it publishes any, so
 one failed build publishes nothing. nx runs its pre-version command before it versions, so one failed build versions
 and publishes nothing. changesets publishes the packages it finds missing side by side, so the provider and the other
-consumers publish while `cli` fails. Under a refused upload, every tool's first run publishes the provider.
+consumers publish while `cli` fails. Turborepo's script builds every package before `changeset version`, so one failed
+build versions and publishes nothing. Under a refused upload, every tool's first run publishes the provider.
 
 The release sets differ as well. dispat releases `core` and its three declared consumers, and writes each consumer's
 range up to the provider it was released with. lerna and nx release all six: they bump every transitive dependent of a
 changed package, `theme` and `docs` included, although `~1.0.0` already accepted `core@1.0.1`.
 
-The fault is then removed with no commit and no new release intent, and the catch-up is each tool's documented
-response. For a failed build, dispat can run the release again. After an external publish request receives an error,
-dispat retains its release lock because the request might still be in flight; a fresh release is fenced until an
-operator proves and reconciles that exact destination outcome. The experiment records that safe non-convergence and
-does not remove the lock. lerna's response is `lerna changed` and then `lerna publish from-package`, which
-publishes whatever the registry is missing; when that refuses the working tree its own failed publish left rewritten,
-the protocol checks the manifests out by hand and runs it again. nx's is `nx release --dry-run`, then
-`nx release publish` for what the first run versioned or `nx release` again when it versioned nothing, and a push by
-hand when the release left its commit on the clone alone. nx 23.1.2 left one; nx 24.2.1 commits, tags and pushes on its
-own.
-changesets' is `changeset status`, `changeset publish` again, and the push changesets never makes.
+The fault is then removed with no commit and no new release intent, and the catch-up is each tool's documented response.
+For a failed build, dispat can run the release again. After an external publish request receives an error, dispat
+retains its release lock because the request might still be in flight; a fresh release is fenced until an operator
+proves and reconciles that exact destination outcome. The experiment records that safe non-convergence and does not
+remove the lock. lerna's response is `lerna changed` and then `lerna publish from-package`, which publishes whatever the
+registry is missing; when that refuses the working tree its own failed publish left rewritten, the protocol checks the
+manifests out by hand and runs it again. nx's is `nx release --dry-run`, then `nx release publish` for what the first
+run versioned or `nx release` again when it versioned nothing, and a push by hand when the release left its commit on
+the clone alone. nx 23.1.2 left one; nx 24.2.1 commits, tags and pushes on its own. changesets' is `changeset status`,
+`changeset publish` again, and the push changesets never makes. Turborepo's guide documents no recovery, so its row asks
+`changeset status` and runs the same script again, then pushes. Changesets 3.2.0's `changeset version` exits 1 when no
+changeset is pending, so a script whose first run already versioned stops there; the protocol then runs
+`changeset publish` alone, the command the script did not reach and Changesets' own recovery, which `lib/recovery.jq`
+counts as a second run.
 
 The further scenarios take the same catch-up through the other ways a consumer comes to be owed its provider. Every
 tool runs each of them. dispat's protocol is described first; the other tools follow under the same intent, each
@@ -112,16 +127,16 @@ through its own nearest mechanism:
   The proxy answers the refused upload immediately; a gate waiting for `cli/dist/index.js`, which the other tools'
   protocols use, would be impossible under this graph.
 
-lerna, nx and changesets run the same scenarios this way. Where a tool has no mechanism for the operator's intent, the
-protocol runs its ordinary documented release and says so in the transcript.
+lerna, nx, changesets and Turborepo's flow run the same scenarios this way. Where a tool has no mechanism for the
+operator's intent, the protocol runs its ordinary documented release and says so in the transcript.
 
-| Scenario            | lerna                                                                                 | nx                                                                         | changesets                                                                          |
-|---------------------|---------------------------------------------------------------------------------------|----------------------------------------------------------------------------|-------------------------------------------------------------------------------------|
-| `build-distributed` | the `build` protocol: lerna has no worker of its own                                  | the `build` protocol: nx distributes tasks only through Nx Cloud, which the image disables | the `build` protocol: changesets has no worker                                      |
-| `deselected`        | `lerna version` takes no package selection, so the first run is unselected            | `nx release --projects core,ui,api`                                        | `changeset version --ignore cli`, with `cli`'s entry in a changeset of its own      |
-| `held`              | `cli` is marked `"private": true` and every version step passes `--no-private`        | `release.projects` is `["*", "!cli"]`                                      | the configuration's `ignore` is `["cli"]`, with `cli`'s entry in a changeset of its own |
-| `deferred`          | the provider's run is `lerna publish from-package`, which takes no selection          | the provider's run selects `--projects core,ui,api`                        | the provider's run is `changeset publish`, which takes no selection                 |
-| `deferred-build`    | as `deferred`, with `cli`'s build                                                     | as `deferred`, with `cli`'s build                                          | as `deferred`, with `cli`'s build                                                   |
+| Scenario            | lerna                                                                                 | nx                                                                         | changesets                                                                          | Turborepo's flow                                                                     |
+|---------------------|---------------------------------------------------------------------------------------|----------------------------------------------------------------------------|-------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------|
+| `build-distributed` | the `build` protocol: lerna has no worker of its own                                  | the `build` protocol: nx distributes tasks only through Nx Cloud, which the image disables | the `build` protocol: changesets has no worker                                      | the `build` protocol: Turborepo has no distributed executor                          |
+| `deselected`        | `lerna version` takes no package selection, so the first run is unselected            | `nx release --projects core,ui,api`                                        | `changeset version --ignore cli`, with `cli`'s entry in a changeset of its own      | the script's `changeset version` takes `--ignore cli`, as under changesets           |
+| `held`              | `cli` is marked `"private": true` and every version step passes `--no-private`        | `release.projects` is `["*", "!cli"]`                                      | the configuration's `ignore` is `["cli"]`, with `cli`'s entry in a changeset of its own | as changesets                                                                        |
+| `deferred`          | the provider's run is `lerna publish from-package`, which takes no selection          | the provider's run selects `--projects core,ui,api`                        | the provider's run is `changeset publish`, which takes no selection                 | the provider's run is the script again, which takes no selection                     |
+| `deferred-build`    | as `deferred`, with `cli`'s build                                                     | as `deferred`, with `cli`'s build                                          | as `deferred`, with `cli`'s build                                                   | as `deferred`, with `cli`'s build                                                    |
 
 A hold is a committed edit, `chore(release): hold cli`, and the resume is a manual step of the first phase that
 reverses it as `chore(release): resume cli`. A changeset that names an ignored package beside others is refused, so in
@@ -145,12 +160,14 @@ and the figures.
 | `lerna`      | `lerna version --conventional-commits --yes --no-git-tag-version --no-push` in a scratch clone taken just before it, since lerna has no dry run | `lerna version --conventional-commits --yes`, `lerna publish from-git --yes` | `build` |
 | `nx`         | `nx release --dry-run`, which also runs the pre-version command and so every build   | `nx release --yes`, and the push of a commit it leaves on the clone, if any    | `none`    |
 | `changesets` | `changeset status --verbose`                                                          | `changeset version`, the commit, `changeset publish`, the push                 | `publish` |
+| `turbo`      | `changeset status --verbose`: Turborepo plans no versions, and `turbo run build --dry=json` lists tasks, not the packages a release ships | `turbo run build`, `changeset version`, which commits, `changeset publish`, the push | `build` |
 
-The planning time is the `plan` step's duration, and the makespan runs from the start of the first release step to
-the end of the last. `lib/plan.py` reads the plan step's output into `plan.json` as `{packages: {package: next
-version}, told}`, where `told` is what the tool read of the pending change: the pending changesets' front matter for
-changesets, the subject of the commit at the clone's head for the others. dispat's own `releasing` count on its
-`release plan ready` line is held against the packages read, and a mismatch is refused.
+The planning time is the `plan` step's duration, and the makespan runs from the start of the first release step to the
+end of the last. `lib/plan.py` reads the plan step's output into `plan.json` as
+`{packages: {package: next version}, told}`, where `told` is what the tool read of the pending change: the pending
+changesets' front matter for changesets and Turborepo's flow, the subject of the commit at the clone's head for the
+others. dispat's own `releasing` count on its `release plan ready` line is held against the packages read, and a
+mismatch is refused.
 
 The tasks are builds and publications, the same two kinds under every tool, and none of them is read from a tool's
 log. Every package's build script holds for `BUILD_HOLD_MS` and then appends `{package, task: "build", start, end}` in
@@ -193,7 +210,8 @@ providers through. The relation is declared per tool in its protocol, from that 
 leaves `isBuildWaitingPublish` at its default, `false`; `lerna publish` packs every package, running `prepack`, in
 dependency order before it publishes any; the nx fixture declares no `dependsOn` for the build target its
 pre-version command runs; `changeset publish` publishes in chunks of the dependency graph and npm runs `prepack`
-inside each `npm publish`. The records are held to it edge by edge, within the 50 ms the step and record clocks may
+inside each `npm publish`; Turborepo's build task depends on `^build`, and every build ends before Changesets versions
+anything. The records are held to it edge by edge, within the 50 ms the step and record clocks may
 differ by.
 
 Before the 1.11 speculative version frames, dispat's `observedRelation` read `publish`, because a consumer's version
@@ -485,6 +503,8 @@ same for every tool. Where in the release that point falls differs by tool, and 
   when the push was refused.
 - **changesets** makes no push of its own: it versions, commits, publishes and tags, and the push is the operator's,
   so the injection fires on the command the protocol runs rather than on anything the tool does.
+- **Turborepo's flow** builds, then Changesets versions and commits, publishes and tags; the push is the operator's, as
+  under changesets.
 - **dispat** publishes first and pushes the branch last. Each package's publication receipt reaches origin the moment
   the package publishes, so when the branch refuses the push the release exists on the registry, in this clone, and as
   one receipt per package on origin. The dispat cell asserts that order from the recorded git calls, and that no receipt
@@ -635,7 +655,7 @@ lib/timing.py      a timing cell's figures
 lib/failproxy.py   the 502-injecting reverse proxy in front of verdaccio, with gated refusals
 lib/cache.sh       the validation of a persisted campaign
 Dockerfile.modes   the mode cells' image: the experiments image plus tools/llvmexperiment and tools/testreport
-orphan/<tool>.sh   the orphan protocol per tool
+orphan/<tool>.sh   the orphan protocol per tool: dispat, lerna, nx, changesets and turbo
 midrelease/<tool>.sh
 propagation/<tool>.sh
 timing/<tool>.sh

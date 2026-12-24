@@ -1,6 +1,8 @@
 import type {FC} from 'react';
 import type {TaskList, TaskRow} from '@site/plugins/test-report/timing';
 
+import {releaseToolLabel} from '@site/plugins/test-report/tool';
+
 import styles from './styles.module.css';
 
 export interface BaseTasksTableProps {
@@ -40,7 +42,7 @@ export const TasksTable: FC<TasksTableProps> = (props) => {
               <tr key={row.id}>
                 <td>{row.scenario}</td>
                 <td>
-                  <code className={styles.whole}>{row.tool}</code>
+                  <code className={styles.whole}>{releaseToolLabel({tool: row.tool})}</code>
                 </td>
                 <td>{row.build}</td>
                 <td>{row.publish}</td>
@@ -54,7 +56,7 @@ export const TasksTable: FC<TasksTableProps> = (props) => {
       {lists.map((list) => (
         <details key={list.id}>
           <summary>
-            Every task of {list.scenario} under <code>{list.tool}</code>, {list.tasks.length} in all
+            Every task of {list.scenario} under <code>{releaseToolLabel({tool: list.tool})}</code>, {list.tasks.length} in all
           </summary>
           <div className={styles.scroll}>
             <table>

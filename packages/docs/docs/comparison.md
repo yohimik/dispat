@@ -11,10 +11,11 @@ as one graph.
 <DemoScene name="how-it-works" />
 
 This page describes the behavior observed in dispat's checked-in experiment campaign. It covers Lerna 10.1.3,
-Nx 24.2.1, Changesets 3.2.0, and the dispat binary under test. Turborepo 2.11.17 runs only in the distribution mode
-cells, because it has no release command. A separate history replay examines repositories released
-with release-please and Lerna. These are specific versions and configurations, not claims about every setup or future
-release of those tools.
+Nx 24.2.1, Changesets 3.2.0, and the dispat binary under test. Turborepo 2.11.17 has no release command; the
+experiments run the publishing flow its guide documents, `turbo run build` and then Changesets, and its fixed split in
+the distribution mode cells. The figures below predate those Turborepo rows. A separate history replay examines
+repositories released with release-please and Lerna. These are specific versions and configurations, not claims about
+every setup or future release of those tools.
 
 The [experiment report](./internals/experiments.mdx) links the commands, fixtures, and recorded results. Use it when you
 want to reproduce a finding or check whether it applies to your project.
@@ -192,8 +193,9 @@ of its three modes' medians. The
 | Turborepo distributed | none | Turborepo runs tasks on one machine and has no distributed executor. | not applicable | Compare its fixed splits in the mode cells. |
 | Changesets distributed | none | Changesets has no build executor. | not applicable | Compare its releases above. |
 
-Turborepo is measured in the mode cells alone: it has no release command, so the timing, recovery and propagation
-cells do not run it, and nothing on this page compares it with dispat's releases. Other tools are not measured: Rush,
+Turborepo has no release command. Its rows in the release experiments run the flow its guide documents, which
+versions and publishes with Changesets, and the [experiment report](./internals/experiments.mdx) holds them; nothing on
+this page quotes them yet. Other tools are not measured: Rush,
 moon, Bazel, semantic-release and release-please have no cell, and the history replay of release-please and Lerna
 repositories records plans, not time. Nothing on this page says how dispat compares with them.
 

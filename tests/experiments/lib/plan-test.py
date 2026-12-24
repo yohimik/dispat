@@ -60,6 +60,11 @@ class PlanTest(unittest.TestCase):
                   "    - .changeset/streaming-reader.md\n- patch\n  - \x1b[36mapi\x1b[39m -> \x1b[32m1.0.1\x1b[39m\n")
         self.assertEqual(plan.read_plan("changesets", lines(output)), {"core": "1.1.0", "api": "1.0.1"})
 
+    def test_turbo_reads_the_changesets_plan_its_flow_versions_by(self):
+        output = ("🦋 changeset v3.2.0\n\nPackages to be bumped:\n- minor\n  - core -> 1.1.0\n"
+                  "- patch\n  - cli -> 1.0.1\n")
+        self.assertEqual(plan.read_plan("turbo", lines(output)), {"core": "1.1.0", "cli": "1.0.1"})
+
     def test_an_empty_plan(self):
         self.assertEqual(plan.read_plan("changesets", lines("🦋 changeset v3.2.0\n\nNo packages to be bumped\n")), {})
 
@@ -80,6 +85,7 @@ class ToldTest(unittest.TestCase):
             (root / ".changeset" / "streaming-reader.md").write_text('---\n"core": minor\n---\n\nstreaming reader\n')
             self.assertEqual(plan.told("dispat", str(root)), "feat(core)^: streaming reader")
             self.assertEqual(plan.told("changesets", str(root)), '"core": minor')
+            self.assertEqual(plan.told("turbo", str(root)), '"core": minor')
 
 
 if __name__ == "__main__":

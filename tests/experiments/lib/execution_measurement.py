@@ -20,8 +20,9 @@ POOL_REASON = "Build commands and registry uploads are different resource classe
 CLOCK_REASON = "The build, proxy and coordinator clock origins have no established mapping."
 RATE_REASON = "No quantitative whole-trial relative clock-rate error bound was established."
 OMITTED_WORK = ["tool startup, planning and version edits", "packing outside the recorded registry upload", "signing, release records, Git commits, tags and pushes", "transport, scheduling and verification outside the named operations"]
-TOOL_COMMANDS = {"dispat": "dispat", "nx": "nx", "lerna": "lerna", "changesets": "changeset"}
-CONFIG_NAMES = ("package.json", "package-lock.json", "dispat.yaml", "nx.json", "lerna.json", ".changeset/config.json")
+TOOL_COMMANDS = {"dispat": "dispat", "nx": "nx", "lerna": "lerna", "changesets": "changeset", "turbo": "turbo"}
+CONFIG_NAMES = ("package.json", "package-lock.json", "dispat.yaml", "nx.json", "lerna.json", ".changeset/config.json", "turbo.json")
+TURBO_BUILD_RELATIONS = {("^build",): "build", (): "none"}
 MODELED_TASKS = {"build": "build", "upload": "publish"}
 INSTALLED_TOOL_LOCK = pathlib.Path("/opt/tools/package-lock.json")
 
@@ -148,11 +149,20 @@ def capture_inputs(directory, output, repo, tool, protocol_directory):
         for name, value in files.items():
             if name.endswith("/project.json") and json.loads(value["text"]).get("targets", {}).get("build", {}).get("dependsOn"):
                 raise ValueError("Nx project build dependsOn differs from the declared fixture projection")
+    if tool == "turbo":
+        # `turbo run build` runs every package's build before Changesets
+        # versions anything, and turbo.json's dependsOn is the relation.
+        build_selected = set(manifests)
+        depends_on = tuple(json.loads(files["turbo.json"]["text"])["tasks"]["build"].get("dependsOn", []))
+        if TURBO_BUILD_RELATIONS.get(depends_on) != relation:
+            raise ValueError("Turborepo build dependsOn differs from the declared fixture projection")
     for package in build_selected:
         if not manifests[package].get("scripts", {}).get("build"):
             raise ValueError("a selected modeled build has no configured script: " + package)
         if tool in ("lerna", "changesets") and manifests[package]["scripts"].get("prepack") != "npm run --silent build":
             raise ValueError("the captured prepack policy differs from the declared build projection: " + package)
+        if tool == "turbo" and "prepack" in manifests[package]["scripts"]:
+            raise ValueError("a Turborepo package builds again while it is packed: " + package)
     vertices = []
     for package in sorted(manifests):
         for operation, selection in (("build", build_selected), ("publish", selected)):

@@ -1,6 +1,8 @@
 import type {FC} from 'react';
 import type {TimingRow} from '@site/plugins/test-report/timing';
 
+import {releaseToolLabel} from '@site/plugins/test-report/tool';
+
 import styles from './styles.module.css';
 
 export interface BaseTimingTableProps {
@@ -41,7 +43,7 @@ export const TimingTable: FC<TimingTableProps> = (props) => {
             <tr key={row.id}>
               <td>{row.scenario}</td>
               <td>
-                <code className={styles.whole}>{row.tool}</code>
+                <code className={styles.whole}>{releaseToolLabel({tool: row.tool})}</code>
               </td>
               <td>
                 <code>{row.relation}</code>

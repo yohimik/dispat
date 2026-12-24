@@ -62,6 +62,7 @@ func TestReadExperimentsReadsTheTimingAndComparesThePlans(t *testing.T) {
 	writeTimingCell(t, dir, "dispat", map[string]string{"ui": "1.0.1", "core": "1.1.0", "cli": "1.0.1"})
 	writeTimingCell(t, dir, "changesets", map[string]string{"core": "1.1.0", "cli": "1.0.1", "ui": "1.0.1"})
 	writeTimingCell(t, dir, "lerna", map[string]string{"core": "1.1.0", "cli": "1.0.1", "docs": "1.0.1"})
+	writeTimingCell(t, dir, "turbo", map[string]string{"core": "1.1.0", "cli": "1.0.1", "ui": "1.0.1"})
 	campaign, err := readExperiments(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -85,6 +86,9 @@ func TestReadExperimentsReadsTheTimingAndComparesThePlans(t *testing.T) {
 	}
 	if plan := cells["changesets"].Plan; plan.Reference != "timing-six-dispat" || plan.Agrees == nil || !*plan.Agrees {
 		t.Errorf("changesets' plan = %+v, want agreement with timing-six-dispat", plan)
+	}
+	if plan := cells["turbo"].Plan; plan.Reference != "timing-six-dispat" || plan.Agrees == nil || !*plan.Agrees {
+		t.Errorf("Turborepo's plan = %+v, want agreement with timing-six-dispat", plan)
 	}
 	want := []PlanDifference{{"docs", "1.0.1", ""}, {"ui", "", "1.0.1"}}
 	if plan := cells["lerna"].Plan; plan.Agrees == nil || *plan.Agrees || len(plan.Differences) != 2 ||

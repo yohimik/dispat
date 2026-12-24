@@ -18,6 +18,7 @@ import {catchUpText, isSingleCommandCatchUp} from '@site/plugins/test-report/cat
 import {finalStateEntries, planRows, taskLists, taskRows, timingRows} from '@site/plugins/test-report/timing';
 import {llvmStatus} from '@site/plugins/test-report/llvm';
 import {buildStatus} from '@site/plugins/test-report/build';
+import {releaseToolLabel} from '@site/plugins/test-report/tool';
 export {ExperimentsLLVMTable} from './ExperimentsLLVMTable';
 export type {BaseExperimentsLLVMTableProps, ExperimentsLLVMTableProps} from './ExperimentsLLVMTable';
 export {ExperimentsKernelTable} from './ExperimentsKernelTable';
@@ -649,7 +650,7 @@ export function ExperimentsTable(): React.ReactElement | null {
                 {group.cells.map((cell) => (
                   <tr key={cell.id}>
                     <td>
-                      <code className={styles.whole}>{cell.tool}</code>
+                      <code className={styles.whole}>{releaseToolLabel({tool: cell.tool})}</code>
                     </td>
                     <td>
                       <code>{keptWhole({entries: cell.steps.map((step) => `${step.step}=${step.exit}`)})}</code>

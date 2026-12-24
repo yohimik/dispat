@@ -43,7 +43,7 @@ scripts:
   cell: |
     set -eu
     : "${EXPERIMENT:?EXPERIMENT is required (orphan, midrelease, propagation, timing)}"
-    : "${TOOL:?TOOL is required (lerna, nx, changesets, dispat)}"
+    : "${TOOL:?TOOL is required (lerna, nx, changesets, turbo, dispat)}"
     ROOT=$(git rev-parse --show-toplevel)
     ARTIFACTS=${EXPERIMENTS_ARTIFACTS:-$ROOT/coverage/experiments}
     cell=$EXPERIMENT${SCENARIO:+-$SCENARIO}-$TOOL
@@ -68,23 +68,28 @@ scripts:
   # it into xargs and the cache manifest stores it, so a cell added here is
   # a cell the next campaign runs, and a reused campaign can never be one
   # that measured a different list.
+  #
+  # turbo is Turborepo's documented publishing flow: it has no version or
+  # publish command, and its guide builds through `turbo run build` and then
+  # versions and publishes with Changesets.
   cells: |
     set -eu
-    for tool in dispat lerna nx changesets; do
+    tools="dispat lerna nx changesets turbo"
+    for tool in $tools; do
       echo "orphan $tool"
     done
     for scenario in clean conflict; do
-      for tool in dispat lerna nx changesets; do
+      for tool in $tools; do
         echo "midrelease $tool $scenario"
       done
     done
     for scenario in build publish build-distributed deselected held deferred deferred-build; do
-      for tool in dispat lerna nx changesets; do
+      for tool in $tools; do
         echo "propagation $tool $scenario"
       done
     done
     for scenario in six wide; do
-      for tool in dispat lerna nx changesets; do
+      for tool in $tools; do
         echo "timing $tool $scenario"
       done
     done

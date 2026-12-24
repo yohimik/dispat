@@ -16,12 +16,15 @@ Every package carries one `build` script, and the propagation experiment runs
 it where each tool documents a build: dispat's build stage through the
 flavour's `dispat.yaml`, nx's `release.version.preVersionCommand`, and the
 `prepack` lifecycle script that `lerna publish` and `changeset publish` run
-for every package they publish. A build failure is therefore one fault seen
-through four tools rather than four faults sharing a name. The orphan and
-midrelease fixtures run no build under lerna, nx or changesets. The timing
-experiment builds where propagation does, and its build records when it ran.
+for every package they publish, and the `turbo run build` that opens
+Turborepo's documented publishing script. A build failure is therefore one
+fault seen through five tools rather than five faults sharing a name. The
+orphan and midrelease fixtures run no build under lerna, nx or changesets;
+Turborepo's script builds in every experiment, because the build is part of
+the one script it documents. The timing experiment builds where propagation
+does, and its build records when it ran.
 
-    fixture.py <root> lerna|nx|changesets|dispat
+    fixture.py <root> lerna|nx|changesets|turbo|dispat
     fixture.py <root> <flavour> --feature      also commit the minor to core
     fixture.py <root> <flavour> --held        also hold cli's release first
     fixture.py <root> <flavour> --propagation  also commit the patch to core
@@ -147,6 +150,31 @@ PREPACK = "npm run --silent build"
 
 # Where nx documents a build: a command nx release runs before it versions.
 PRE_VERSION = "npx nx run-many -t build"
+
+# Turborepo has no version or publish command. Its "Publishing libraries"
+# guide (https://turborepo.dev/docs/guides/publishing-libraries) publishes
+# with Changesets, after building through turbo, from one root script:
+#
+#   "publish-packages": "turbo run build lint test && changeset version && changeset publish"
+#
+# The fixture has no lint or test task, so the script is the build and the
+# two Changesets commands. The protocols run its three commands as three
+# steps, stopping where `&&` would.
+TURBO_PUBLISH_SCRIPT = "turbo run build && changeset version && changeset publish"
+
+# The guide's build task: a package builds after its dependencies' builds,
+# and its output is dist. The pass-through variables are the harness's: the
+# timing build writes its record to the file EXPERIMENT_TIMING names, and
+# Turborepo's strict environment mode hands a task only the variables
+# turbo.json names. Passed through, they reach the task without entering its
+# hash.
+TURBO_TASKS = {"build": {"dependsOn": ["^build"], "outputs": ["dist/**"],
+                         "passThroughEnv": ["EXPERIMENT_TIMING", "EXPERIMENT_MEASUREMENT_TRIAL_ID",
+                                            "EXPERIMENT_MEASUREMENT_STEP"]}}
+
+# The flavours whose versions and publications are Changesets': changesets
+# itself, and Turborepo's documented flow, which publishes through it.
+CHANGESETS_FLAVOURS = ("changesets", "turbo")
 
 
 def experiment():
@@ -301,8 +329,9 @@ def base(root, flavour):
         # would be a release safety check firing on the harness rather than on
         # anything the experiment is about. .nx is where nx keeps its cache
         # and workspace data, which an nx workspace ignores the way `nx init`
-        # sets one up; without it every nx run leaves the clone dirty.
-        f.write("node_modules\ndist\n" + (".nx\n" if flavour == "nx" else ""))
+        # sets one up; without it every nx run leaves the clone dirty. .turbo
+        # is Turborepo's cache and task logs, at the root and in each package.
+        f.write("node_modules\ndist\n" + {"nx": ".nx\n", "turbo": ".turbo\n"}.get(flavour, ""))
     for p in PKGS:
         d = os.path.join(root, "packages", p)
         os.makedirs(d, exist_ok=True)
@@ -344,22 +373,31 @@ def base(root, flavour):
                                       "projectChangelogs": False},
                         "git": {"commit": True, "tag": True, "push": True}},
                     "defaultBase": "main"})
-    elif flavour == "changesets":
-        write_json(os.path.join(root, "package.json"),
-                   {"name": "fixture", "private": True,
+    elif flavour in CHANGESETS_FLAVOURS:
+        manifest = {"name": "fixture", "private": True,
                     "workspaces": ["packages/*"],
-                    "packageManager": "npm@10.9.2"})
+                    "packageManager": "npm@10.9.2"}
+        if flavour == "turbo":
+            # The guide names the script publish-packages, so that it does
+            # not collide with npm's own publish lifecycle.
+            manifest["scripts"] = {"publish-packages": TURBO_PUBLISH_SCRIPT}
+        write_json(os.path.join(root, "package.json"), manifest)
         # manypkg, changesets' workspace discovery, recognises an npm
         # workspace only when a package-lock.json exists at the root.
         with open(os.path.join(root, "package-lock.json"), "w") as f:
             f.write("{}\n")
         cs = os.path.join(root, ".changeset")
         os.makedirs(cs, exist_ok=True)
+        # The guide recommends that `changeset version` commit its own
+        # changes; plain Changesets leaves the commit to the operator.
         write_json(os.path.join(cs, "config.json"),
-                   {"changelog": False, "commit": False,
+                   {"changelog": False, "commit": flavour == "turbo",
                     "fixed": [], "linked": [], "ignore": [],
                     "access": "public", "baseBranch": "main",
                     "updateInternalDependencies": "patch"})
+        if flavour == "turbo":
+            write_json(os.path.join(root, "turbo.json"),
+                       {"$schema": "https://turborepo.com/schema.json", "tasks": TURBO_TASKS})
     elif flavour == "dispat":
         with open(os.path.join(root, "dispat.yaml"), "w") as f:
             f.write(f"""\
@@ -416,7 +454,7 @@ def feature(root, flavour):
     ranges then require."""
     with open(os.path.join(root, "packages", "core", "index.js"), "a") as f:
         f.write("// streaming\n")
-    if flavour == "changesets":
+    if flavour in CHANGESETS_FLAVOURS:
         with open(os.path.join(root, ".changeset", "streaming-reader.md"), "w") as f:
             f.write('---\n"core": minor\n---\n\nstreaming reader\n')
     sh(["git", "add", "-A"], root)
@@ -436,6 +474,7 @@ HOLDS = {
     "nx": ("nx.json", lambda data: {**data, "release": {**data["release"], "projects": ["*", "!cli"]}}),
     "changesets": (".changeset/config.json", lambda data: {**data, "ignore": ["cli"]}),
 }
+HOLDS["turbo"] = HOLDS["changesets"]
 
 
 def held(root, flavour):
@@ -467,7 +506,7 @@ def propagation(root, flavour):
     """
     with open(os.path.join(root, "packages", "core", "index.js"), "a") as f:
         f.write("// corrected reader\n")
-    if flavour == "changesets":
+    if flavour in CHANGESETS_FLAVOURS:
         # Changesets has no CCME caret. Give it the same requested direct
         # consumer releases as explicit changeset entries.
         if scenario() in CLI_SITS_OUT:
@@ -495,13 +534,13 @@ def deferred(root, flavour):
     """
     with open(os.path.join(root, "packages", "cli", "index.js"), "a") as f:
         f.write("// own fix\n")
-    if flavour == "changesets":
+    if flavour in CHANGESETS_FLAVOURS:
         write_changeset(root, "repair-command", ("cli",), "repair command")
     sh(["git", "add", "-A"], root)
     commit(root, "fix(cli): repair command")
     with open(os.path.join(root, "packages", "core", "index.js"), "a") as f:
         f.write("// corrected reader\n")
-    if flavour == "changesets":
+    if flavour in CHANGESETS_FLAVOURS:
         write_changeset(root, "correct-reader", ("core", "cli", "ui", "api"),
                         "correct reader and rebuild direct consumers")
     sh(["git", "add", "-A"], root)

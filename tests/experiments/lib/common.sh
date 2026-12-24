@@ -60,7 +60,8 @@ PHASE=initial
 #
 #   release  one of the tool's own release commands (`dispat release`,
 #            `lerna version`, `lerna publish ...`, `nx release ...`,
-#            `changeset version`, `changeset publish`)
+#            `changeset version`, `changeset publish`, and the `turbo run
+#            build` that opens Turborepo's documented publishing script)
 #   manual   anything an operator does by hand: a commit, a push, a checkout,
 #            a reset, a file removed, a publish or a build run outside the tool
 #   query    a read-only question (`dispat status`, `lerna changed`,
@@ -199,6 +200,12 @@ dispat_version() { dispat --version 2>/dev/null | grep '^dispat '; }
 # the package's own manifest is the fallback when the block's wording moves.
 lerna_version() { lerna --version 2>/dev/null || echo unknown; }
 changesets_version() { changeset --version 2>/dev/null | tail -n 1 || echo unknown; }
+turbo_version() { turbo --version 2>/dev/null | tail -n 1 || echo unknown; }
+
+# is_changesets_flow: whether the tool under test versions and publishes
+# through Changesets: changesets itself, and Turborepo's documented publishing
+# flow, which builds through turbo and then runs Changesets.
+is_changesets_flow() { [ "$TOOL" = changesets ] || [ "$TOOL" = turbo ]; }
 nx_version() {
   local v
   v=$(nx --version 2>/dev/null | sed -n 's/.*Local:[[:space:]]*v\{0,1\}\([0-9][^[:space:]]*\).*/\1/p' | head -n 1)
@@ -379,12 +386,12 @@ colleague_action() {
         echo "json.dump(d, open(p, 'w'), indent=1); open(p, 'a').write('\n')"
         echo "EOF"
         echo 'msg="fix(core): describe the package"'
-        [ "$TOOL" = changesets ] && echo "printf -- '---\\n\"core\": patch\\n---\\n\\ndescribe the package\\n' > .changeset/describe-the-package.md"
+        is_changesets_flow && echo "printf -- '---\\n\"core\": patch\\n---\\n\\ndescribe the package\\n' > .changeset/describe-the-package.md"
         ;;
       *)
         echo 'echo "// concurrent fix" >> packages/api/index.js'
         echo 'msg="fix(api): concurrent change"'
-        [ "$TOOL" = changesets ] && echo "printf -- '---\\n\"api\": patch\\n---\\n\\nconcurrent change\\n' > .changeset/concurrent-change.md"
+        is_changesets_flow && echo "printf -- '---\\n\"api\": patch\\n---\\n\\nconcurrent change\\n' > .changeset/concurrent-change.md"
         ;;
     esac
     echo 'git add -A && git commit -q -m "$msg" && git push -q origin HEAD:refs/heads/main'
@@ -509,6 +516,50 @@ recover_by_rebase() {
   fi
 }
 
+# ---- Turborepo's documented publishing script --------------------------------
+
+# Turborepo has no version or publish command. Its "Publishing libraries"
+# guide publishes from one root script, `turbo run build && changeset version
+# && changeset publish` (lint and test left out, which this fixture has none
+# of), with Changesets set to commit what `changeset version` writes. The
+# push stays the operator's, as it is under Changesets alone.
+
+# turbo_script <suffix> [<version flag>...]: the script's three commands as
+# three steps, stopping where `&&` would. The suffix keeps the step names of a
+# later run apart from the first's. Returns non-zero when a command failed.
+turbo_script() {
+  local suffix=$1
+  shift
+  step "release:build$suffix" turbo run build
+  if [ "${STEP_RC[build$suffix]}" != 0 ]; then
+    echo "   turbo run build failed, so the script stops before changeset version"
+    return 1
+  fi
+  step "release:version$suffix" changeset version "$@"
+  if [ "${STEP_RC[version$suffix]}" != 0 ]; then
+    echo "   changeset version failed, so the script stops before changeset publish"
+    return 1
+  fi
+  step "release:publish$suffix" changeset publish
+  [ "${STEP_RC[publish$suffix]}" = 0 ]
+}
+
+# turbo_rerun <suffix>: the script run again once the fault is gone, the one
+# publishing command Turborepo documents. Changesets' `changeset version`
+# exits 1 when no changeset is pending, so a script whose earlier run already
+# versioned stops there and publishes nothing. What the stopped script did not
+# reach is then run on its own: `changeset publish`, which publishes whatever
+# the registry is missing and is Changesets' documented recovery. The push,
+# which neither tool makes, is the caller's.
+turbo_rerun() {
+  local suffix=$1
+  if ! turbo_script "$suffix" && [ "${STEP_RC[version$suffix]:-}" = 1 ] &&
+    grep -q 'No unreleased changesets found' "$OUT/step-version$suffix.log"; then
+    echo "   the script stopped at changeset version with nothing to version; changeset publish runs alone"
+    step "release:publish-alone$suffix" changeset publish
+  fi
+}
+
 # ---- what a tool plans next -----------------------------------------------
 
 # The JSON objects of a dispat log, one per line. A line that is not one is
@@ -536,14 +587,14 @@ nx_listed() { sed -nE 's/^([a-z][a-z0-9-]*) .*New version [0-9]+\.[0-9]+\.[0-9]+
 # that it would release nothing next. Each tool says it its own way: dispat
 # exits 3 from `status --require-release`, `lerna changed` exits 1 and lists
 # no package, nx writes no new version, and changesets lists no package to
-# bump.
+# bump. Turborepo's flow plans through Changesets and answers the same way.
 plan_is_empty() {
   local log=$OUT/step-$1.log
   case "$TOOL" in
     dispat) [ "${STEP_RC[$1]:-}" = 3 ] ;;
     lerna) [ "${STEP_RC[$1]:-}" = 1 ] && [ -z "$(lerna_listed "$log")" ] ;;
     nx) ! grep -q 'New version' "$log" ;;
-    changesets) [ -z "$(changesets_listed "$log")" ] ;;
+    changesets|turbo) [ -z "$(changesets_listed "$log")" ] ;;
     *) return 1 ;;
   esac
 }
@@ -556,7 +607,7 @@ plan_names() {
     dispat) json_lines "$log" | jq -se --arg p "$package" 'any(.[]; has("bump") and .package == $p)' > /dev/null ;;
     lerna) lerna_listed "$log" | grep -qx "$package" ;;
     nx) nx_listed "$log" | grep -qx "$package" ;;
-    changesets) changesets_listed "$log" | grep -qx "$package" ;;
+    changesets|turbo) changesets_listed "$log" | grep -qx "$package" ;;
     *) return 1 ;;
   esac
 }

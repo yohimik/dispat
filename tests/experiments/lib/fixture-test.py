@@ -5,6 +5,7 @@ is told, where each tool runs the build, and where the fault lives.
 Every fixture is built in a temporary folder with EXPERIMENT and SCENARIO
 passed explicitly, so a test never reads the scenario of whatever shell ran
 it."""
+import itertools
 import json
 import os
 import pathlib
@@ -48,6 +49,7 @@ class PropagationIntentTest(FixtureTest):
             ("lerna", "fix(core): correct reader"),
             ("nx", "fix(core): correct reader"),
             ("changesets", "fix(core): correct reader"),
+            ("turbo", "fix(core): correct reader"),
         ):
             with self.subTest(flavour=flavour):
                 root = self.build(flavour)
@@ -58,9 +60,10 @@ class PropagationIntentTest(FixtureTest):
         """A changeset naming an ignored package beside others is refused, so
         where cli sits the release out its entry is a file of its own. The
         four entries are the ones every other scenario asks for."""
-        for scenario, flags in (("deselected", ("--propagation",)), ("held", ("--held", "--propagation"))):
-            with self.subTest(scenario=scenario):
-                folder = self.build("changesets", scenario=scenario, flags=flags) / ".changeset"
+        for (scenario, flags), flavour in itertools.product(
+                (("deselected", ("--propagation",)), ("held", ("--held", "--propagation"))), ("changesets", "turbo")):
+            with self.subTest(scenario=scenario, flavour=flavour):
+                folder = self.build(flavour, scenario=scenario, flags=flags) / ".changeset"
                 self.assertEqual((folder / "correct-reader.md").read_text(),
                                  '---\n"core": patch\n"ui": patch\n"api": patch\n---\n\n'
                                  'correct reader and rebuild direct consumers\n')
@@ -68,12 +71,13 @@ class PropagationIntentTest(FixtureTest):
                                  '---\n"cli": patch\n---\n\nrebuild against the corrected reader\n')
 
     def test_changesets_explicitly_selects_direct_consumers(self):
-        root = self.build("changesets")
-        changeset = (root / ".changeset" / "correct-reader.md").read_text()
-        for package in ("core", "cli", "ui", "api"):
-            self.assertIn(f'"{package}": patch', changeset)
-        for package in ("theme", "docs"):
-            self.assertNotIn(f'"{package}": patch', changeset)
+        for flavour in ("changesets", "turbo"):
+            with self.subTest(flavour=flavour):
+                changeset = (self.build(flavour) / ".changeset" / "correct-reader.md").read_text()
+                for package in ("core", "cli", "ui", "api"):
+                    self.assertIn(f'"{package}": patch', changeset)
+                for package in ("theme", "docs"):
+                    self.assertNotIn(f'"{package}": patch', changeset)
 
 
 class BuildPlacementTest(FixtureTest):
@@ -95,6 +99,41 @@ class BuildPlacementTest(FixtureTest):
         self.assertEqual(version["preVersionCommand"], "npx nx run-many -t build")
         for package in PACKAGES:
             self.assertNotIn("prepack", self.manifest(root, package)["scripts"])
+
+    def test_turbo_builds_through_its_documented_publishing_script(self):
+        """Turborepo's guide builds every package through `turbo run build`
+        before Changesets versions and publishes, and a package's build waits
+        for its dependencies' builds. Nothing builds again while it is
+        packed."""
+        for experiment, scenario, flags in (("propagation", "build", ("--propagation",)),
+                                            ("orphan", None, ("--feature",)),
+                                            ("timing", "six", ("--feature",))):
+            with self.subTest(experiment=experiment):
+                root = self.build("turbo", experiment=experiment, scenario=scenario, flags=flags)
+                manifest = json.loads((root / "package.json").read_text())
+                self.assertEqual(manifest["scripts"]["publish-packages"],
+                                 "turbo run build && changeset version && changeset publish")
+                self.assertTrue(manifest["packageManager"].startswith("npm@"))
+                build = json.loads((root / "turbo.json").read_text())["tasks"]["build"]
+                self.assertEqual(build["dependsOn"], ["^build"])
+                self.assertEqual(build["outputs"], ["dist/**"])
+                self.assertIn("EXPERIMENT_TIMING", build["passThroughEnv"])
+                for package in PACKAGES:
+                    self.assertEqual(["build"], list(self.manifest(root, package)["scripts"]))
+
+    def test_turbo_lets_changesets_commit_its_versions(self):
+        """The guide recommends that `changeset version` commit what it
+        writes; plain Changesets leaves the commit to the operator."""
+        commits = {flavour: json.loads((self.build(flavour) / ".changeset" / "config.json").read_text())["commit"]
+                   for flavour in ("changesets", "turbo")}
+        self.assertEqual(commits, {"changesets": False, "turbo": True})
+
+    def test_turbo_ignores_its_cache_and_logs(self):
+        root = self.build("turbo")
+        self.assertIn(".turbo", (root / ".gitignore").read_text().split())
+        for flavour in ("lerna", "changesets", "dispat"):
+            self.assertNotIn(".turbo", (self.build(flavour) / ".gitignore").read_text().split())
+            self.assertFalse((self.build(flavour) / "turbo.json").exists())
 
     def test_nx_ignores_its_own_workspace_data(self):
         for experiment, flags in (("propagation", ("--propagation",)), ("orphan", ("--feature",))):
@@ -140,7 +179,7 @@ class FaultTest(FixtureTest):
     and only in the scenarios whose fault is a build."""
 
     def test_the_fault_is_in_the_consumer_build_script(self):
-        for flavour in ("dispat", "lerna", "nx", "changesets"):
+        for flavour in ("dispat", "lerna", "nx", "changesets", "turbo"):
             for scenario in ("build", "build-distributed"):
                 with self.subTest(flavour=flavour, scenario=scenario):
                     root = self.build(flavour, scenario=scenario)
@@ -155,6 +194,7 @@ class FaultTest(FixtureTest):
             ("dispat", "publish"), ("lerna", "publish"), ("nx", "publish"), ("changesets", "publish"),
             ("dispat", "deselected"), ("dispat", "held"),
             ("lerna", "deselected"), ("nx", "held"), ("changesets", "deferred-build"),
+            ("turbo", "publish"), ("turbo", "held"),
         ):
             with self.subTest(flavour=flavour, scenario=scenario):
                 root = self.build(flavour, scenario=scenario)
@@ -233,18 +273,19 @@ class DispatScenarioTest(FixtureTest):
 
 
 class CompetitorScenarioTest(FixtureTest):
-    """lerna, nx and changesets run every propagation scenario, each told in
-    the way it reads."""
+    """lerna, nx, changesets and Turborepo's flow run every propagation
+    scenario, each told in the way it reads."""
 
     HOLDS = {
         "lerna": lambda root: json.loads((root / "packages" / "cli" / "package.json").read_text())["private"],
         "nx": lambda root: json.loads((root / "nx.json").read_text())["release"]["projects"],
         "changesets": lambda root: json.loads((root / ".changeset" / "config.json").read_text())["ignore"],
+        "turbo": lambda root: json.loads((root / ".changeset" / "config.json").read_text())["ignore"],
     }
-    HELD = {"lerna": True, "nx": ["*", "!cli"], "changesets": ["cli"]}
+    HELD = {"lerna": True, "nx": ["*", "!cli"], "changesets": ["cli"], "turbo": ["cli"]}
 
     def test_held_commits_the_tools_own_hold_before_the_fix(self):
-        for flavour in ("lerna", "nx", "changesets"):
+        for flavour in ("lerna", "nx", "changesets", "turbo"):
             with self.subTest(flavour=flavour):
                 root = self.build(flavour, scenario="held", flags=("--held", "--propagation"))
                 subjects = self.git(root, "log", "--format=%s").splitlines()
@@ -280,7 +321,7 @@ class CompetitorScenarioTest(FixtureTest):
         self.assertEqual(config["ignore"], [])
 
     def test_deferred_commits_the_consumers_fix_then_the_providers(self):
-        for flavour in ("lerna", "nx", "changesets"):
+        for flavour in ("lerna", "nx", "changesets", "turbo"):
             for scenario in ("deferred", "deferred-build"):
                 with self.subTest(flavour=flavour, scenario=scenario):
                     root = self.build(flavour, scenario=scenario, flags=("--deferred",))
@@ -289,7 +330,12 @@ class CompetitorScenarioTest(FixtureTest):
                     self.assertEqual(self.manifest(root, "cli")["dependencies"]["core"], "~1.0.0")
 
     def test_deferred_changesets_ask_for_each_fix(self):
-        folder = self.build("changesets", scenario="deferred", flags=("--deferred",)) / ".changeset"
+        for flavour in ("changesets", "turbo"):
+            with self.subTest(flavour=flavour):
+                self.assert_deferred_changesets(flavour)
+
+    def assert_deferred_changesets(self, flavour):
+        folder = self.build(flavour, scenario="deferred", flags=("--deferred",)) / ".changeset"
         self.assertEqual((folder / "repair-command.md").read_text(), '---\n"cli": patch\n---\n\nrepair command\n')
         self.assertEqual((folder / "correct-reader.md").read_text(),
                          '---\n"core": patch\n"cli": patch\n"ui": patch\n"api": patch\n---\n\n'
@@ -298,7 +344,7 @@ class CompetitorScenarioTest(FixtureTest):
     def test_deferred_consumer_has_no_build_and_deferred_build_keeps_it(self):
         """dispat's deferred cli opts out of its build stage; a tool that runs
         every build script it finds is given a cli without one."""
-        for flavour in ("lerna", "nx", "changesets"):
+        for flavour in ("lerna", "nx", "changesets", "turbo"):
             with self.subTest(flavour=flavour):
                 deferred = self.build(flavour, scenario="deferred", flags=("--deferred",))
                 self.assertEqual({}, self.manifest(deferred, "cli")["scripts"])
@@ -357,7 +403,7 @@ class TimingTest(FixtureTest):
                        env={"EXPERIMENT_PACKAGES": "core cli ui api theme docs"})
 
     def test_the_build_records_itself(self):
-        for flavour in ("dispat", "lerna", "nx", "changesets"):
+        for flavour in ("dispat", "lerna", "nx", "changesets", "turbo"):
             with self.subTest(flavour=flavour):
                 build = self.manifest(self.build_timing(flavour), "core")["scripts"]["build"]
                 self.assertIn("EXPERIMENT_TIMING", build)

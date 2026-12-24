@@ -96,6 +96,37 @@ class MeasurementTest(unittest.TestCase):
         self.assertEqual(virtual, ["bridge:publish"])
         self.assertFalse(any(edge["kind"] == "provider-build-before-build" for edge in inputs["graph"]["edges"]))
 
+    def write_turbo_fixture(self, depends_on):
+        self.write_fixture("turbo")
+        (self.repo / "turbo.json").write_text(json.dumps({"tasks": {"build": {"dependsOn": depends_on}}}))
+        for package in ("core", "bridge", "leaf"):
+            manifest = self.repo / "packages" / package / "package.json"
+            data = json.loads(manifest.read_text())
+            data["scripts"].pop("prepack")
+            manifest.write_text(json.dumps(data))
+
+    def test_turbo_builds_every_package_after_its_providers_builds(self):
+        self.write_turbo_fixture(["^build"])
+        inputs = self.capture("turbo")
+        virtual = [vertex["id"] for vertex in inputs["graph"]["vertices"] if vertex["isVirtual"]]
+        self.assertEqual(virtual, ["bridge:publish"])
+        self.assertIn({"from": "bridge:build", "to": "leaf:build", "kind": "provider-build-before-build"}, inputs["graph"]["edges"])
+        self.assertIn("turbo.json", inputs["configuration"])
+
+    def test_turbo_dependency_must_match_the_declared_relation(self):
+        self.write_turbo_fixture([])
+        with self.assertRaises(ValueError):
+            self.capture("turbo")
+
+    def test_turbo_package_must_not_build_again_while_packed(self):
+        self.write_turbo_fixture(["^build"])
+        manifest = self.repo / "packages" / "core" / "package.json"
+        data = json.loads(manifest.read_text())
+        data["scripts"]["prepack"] = "npm run --silent build"
+        manifest.write_text(json.dumps(data))
+        with self.assertRaises(ValueError):
+            self.capture("turbo")
+
     def test_required_missing_operation_remains_real_and_capacity_is_never_peak_overlap(self):
         self.capture()
         self.records(omit=("leaf:publish",))

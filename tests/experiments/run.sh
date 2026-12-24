@@ -33,8 +33,8 @@ case "$EXPERIMENT" in
   *) echo "no such experiment: $EXPERIMENT (orphan, midrelease, propagation, timing)" >&2; exit 2 ;;
 esac
 case "$TOOL" in
-  lerna|nx|changesets|dispat) ;;
-  *) echo "no such tool: $TOOL (lerna, nx, changesets, dispat)" >&2; exit 2 ;;
+  lerna|nx|changesets|turbo|dispat) ;;
+  *) echo "no such tool: $TOOL (lerna, nx, changesets, turbo, dispat)" >&2; exit 2 ;;
 esac
 if [ "$EXPERIMENT" = orphan ]; then
   # One scenario, so it has no name. The verdict records the empty string
@@ -87,7 +87,7 @@ export EXPERIMENT TOOL SCENARIO OUT
 # however the run ends.
 protocol() {
   echo "experiment=$EXPERIMENT tool=$TOOL scenario=${SCENARIO:-none}"
-  echo "$(dispat_version)  lerna $(lerna_version)  nx $(nx_version)  changesets $(changesets_version)  node $(node --version)  git $(git --version | cut -d' ' -f3)"
+  echo "$(dispat_version)  lerna $(lerna_version)  nx $(nx_version)  changesets $(changesets_version)  turbo $(turbo_version)  node $(node --version)  git $(git --version | cut -d' ' -f3)"
   start_registry
   run_experiment
   verdict

@@ -3,7 +3,7 @@ tool was told, as one JSON object:
 
     {"packages": {package: next version}, "told": ...}
 
-    plan.py dispat|lerna|nx|changesets <log> <clone>
+    plan.py dispat|lerna|nx|changesets|turbo <log> <clone>
 
 Each tool states its plan its own way:
 
@@ -12,6 +12,8 @@ Each tool states its plan its own way:
   lerna       `lerna version` with nothing written back: ` - core: 1.0.0 => 1.1.0`
   nx          `nx release --dry-run`: `core ... New version 1.1.0 ...`
   changesets  `changeset status --verbose`: `  - core -> 1.1.0`
+  turbo       the same: Turborepo plans no versions of its own, and its
+              documented publishing flow versions through Changesets
 
 Colour codes are stripped first: a tool that colours its output when it
 believes a terminal is attached would otherwise hide every line from the
@@ -20,8 +22,9 @@ patterns below. dispat's own count of the packages it is releasing, on its
 that missed one is refused rather than recorded as a difference.
 
 What the tool was told is what it reads of the pending change: the pending
-changesets' front matter for changesets, which reads no commit messages, and
-the subject of the commit at the clone's head for the others.
+changesets' front matter for changesets and for Turborepo's flow, which read
+no commit messages, and the subject of the commit at the clone's head for the
+others.
 """
 import glob
 import json
@@ -37,6 +40,10 @@ PATTERNS = {
     "nx": re.compile(r"^(\S+) .*New version " + VERSION),
     "changesets": re.compile(r"- (\S+) -> " + VERSION + r"\s*$"),
 }
+PATTERNS["turbo"] = PATTERNS["changesets"]
+
+# The tools that read what they are told from pending changesets.
+CHANGESET_READERS = ("changesets", "turbo")
 
 
 def dispat_plan(lines):
@@ -75,7 +82,7 @@ def read_plan(tool, lines):
 
 
 def told(tool, repo):
-    if tool == "changesets":
+    if tool in CHANGESET_READERS:
         lines = []
         for path in sorted(glob.glob(os.path.join(repo, ".changeset", "*.md"))):
             if os.path.basename(path) == "README.md":
