@@ -119,9 +119,10 @@ func (p *interpretedPlansAhead) Start(ctx context.Context, options execution.Int
 	p.app.log.Debug().Str(interpretedAheadRunLogField, run).Msg(interpretedAheadStartedMessage)
 	p.running.Go(func() {
 		// The derivation's own context ends with it, whether a join takes
-		// the plan or the derivation is discarded.
-		defer cancel()
+		// the plan or the derivation is discarded, and before done is
+		// closed: whoever waited for done finds the context ended.
 		defer close(ahead.done)
+		defer cancel()
 		started := time.Now()
 		planning := interpretedPlanningOptions(options)
 		planning.Log, planning.MaxPackBytes = p.app.log, formatTransferLimits(p.app.cfg.Execution).MaxPackBytes
