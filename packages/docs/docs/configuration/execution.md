@@ -245,13 +245,14 @@ An operation goes through `git push`, `git fetch` or `git ls-remote` instead in 
 with the operation and the reason, the first time for each operation and reason. Later operations for the same reason
 log it at trace. A warning says it the first time a process meets the reason for that mailbox when the reason is a hook
 or a `core.hooksPath` only git can expand; a `receive.*`, `transfer.*`, `uploadpack.hideRefs`, `fetch.fsckObjects`,
-`protocol.allow`, `protocol.file.allow`, `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` setting;
-`GIT_ALLOW_PROTOCOL`; linked worktrees; a shallow mailbox; or a mailbox found to belong to another user after it was
-opened. What is found when the path is first opened, such as a repository that is not bare or belongs to another user,
-or `GIT_NAMESPACE` set when the process starts, is a warning too, given by the line below that says how the mailbox is
-reached. Every other reason gets the debug line only: a store setting such as the `core.sharedRepository` that `git init
---shared` writes, `GIT_CONFIG`, an unpack limit, a copy over the limits or of objects it leaves to git, a git version
-outside the ranges below, and a shallow checkout.
+`protocol.allow`, `protocol.file.allow`, `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` setting; a store setting
+such as the `core.sharedRepository` that `git init --shared` writes, or `GIT_CONFIG`; an unpack limit stated low enough
+that git keeps every transfer as a pack; `GIT_ALLOW_PROTOCOL`; linked worktrees; a shallow mailbox; or a mailbox found
+to belong to another user after it was opened. What is found when the path is first opened, such as a repository that is
+not bare or belongs to another user, or `GIT_NAMESPACE` set when the process starts, is a warning too, given by the line
+below that says how the mailbox is reached. Every other reason gets the debug line only: a copy over the limits or of
+objects it leaves to git, a git version outside the ranges below, and a shallow checkout. A git newer than 2.56 is also
+named in a warning, once per store, as the list says.
 
 - The repository is not bare, has a working tree or belongs to another user, or `GIT_NAMESPACE` is set.
 - The checkout rewrites the path with `url.<base>.insteadOf` or `url.<base>.pushInsteadOf`, with any of the values of
