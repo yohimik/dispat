@@ -27,8 +27,8 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/yohimik/dispat/pkg/ccme"
-	lib "github.com/yohimik/dispat/pkg/config"
 	public "github.com/yohimik/dispat/pkg/models"
+	lib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/cond"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -461,7 +461,7 @@ func (e noConfigError) Unwrap() error { return lib.ErrNoConfig }
 
 // schemaHint is what an unknown key is told besides its own name.
 //
-// A key the loader has no field for is usually a typo, and pkg/config says so
+// A key the loader has no field for is usually a typo, and kit/pkg/config says so
 // on its own. The other cause it cannot know about is a config written for a
 // newer dispat than the one reading it: the key exists, in a schema this
 // binary predates, and the file is right while the binary is behind. The hint

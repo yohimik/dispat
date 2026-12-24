@@ -70,7 +70,9 @@ func TestValidateEnvRefusals(t *testing.T) {
 		"equals in key":   {map[string]string{"A=B": "v"}, "must not contain '='"},
 		"reserved prefix": {map[string]string{"DISPAT_VERSION": "v"}, "reserved DISPAT_ prefix"},
 		"reserved lower":  {map[string]string{"dispat_version": "v"}, "reserved DISPAT_ prefix"},
-		"case collision":  {map[string]string{"Path": "a", "PATH": "b"}, "collide case-insensitively"},
+		// strings.ToUpper turns the dotless i into I; case folding does not.
+		"reserved dotless i": {map[string]string{"dıspat_x": "v"}, `key "dıspat_x" uses the reserved DISPAT_ prefix`},
+		"case collision":     {map[string]string{"Path": "a", "PATH": "b"}, "collide case-insensitively"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -28,8 +28,8 @@ import (
 
 	"github.com/spf13/pflag"
 
-	lib "github.com/yohimik/dispat/pkg/config"
 	public "github.com/yohimik/dispat/pkg/models"
+	lib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/envname"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"

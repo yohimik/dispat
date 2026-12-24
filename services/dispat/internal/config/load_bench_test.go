@@ -10,7 +10,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	lib "github.com/yohimik/dispat/pkg/config"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // fileReadCounter counts the loader's file-read events, which is how a test

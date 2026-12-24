@@ -5,7 +5,7 @@ package config
 //
 // The generic half — the object rules, the weak typing, the scalar-stands-for-
 // a-one-element-container shorthand, and the setters for a string, a number, a
-// flag, a list, a map and a sub-object — is pkg/config's. What is here is
+// flag, a list, a map and a sub-object — is kit/pkg/config's. What is here is
 // every key whose reading is a decision about dispat rather than about
 // configuration: a script, whose scalar form must never split on commas
 // because shell text holds them; a space's `path`, for the same reason; and
@@ -18,7 +18,7 @@ package config
 import (
 	"fmt"
 
-	lib "github.com/yohimik/dispat/pkg/config"
+	lib "github.com/yohimik/kit/pkg/config"
 
 	public "github.com/yohimik/dispat/pkg/models"
 )

@@ -119,9 +119,11 @@ func TestLoadExecutionPackCeilingKeepsExactIntegerBoundary(t *testing.T) {
 		{"unprobeable quoted integer", strconv.FormatInt(math.MaxInt64, 10), 0,
 			"execution.transfer.maxPackBytes must be <= 9223372036854775806"},
 		// JSON numeric scalars reach the weak decoder as float64, so values at
-		// this boundary cannot retain their exact integer representation.
+		// this boundary cannot retain their exact integer representation, and
+		// the decoder refuses one beyond the platform int range before dispat
+		// checks the ceiling.
 		{"unprobeable numeric scalar", int64(math.MaxInt64), 0,
-			"execution.transfer.maxPackBytes must be"},
+			"execution.transfer.maxPackBytes: wants an integer in the platform int range"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			root := writeModelRepo(t, executionConfig(&ExecutionConfig{

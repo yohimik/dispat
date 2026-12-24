@@ -2,7 +2,7 @@ package config
 
 // The loader's own events, on dispat's logger.
 //
-// pkg/config emits which directories the ascent tried and what it made of
+// kit/pkg/config emits which directories the ascent tried and what it made of
 // each, which files a `$ref` pulled in, and which key an edit was written to.
 // Those are the answer to "it ran with the wrong config", which otherwise
 // looks exactly like a configuration bug until you can see the ascent.
@@ -17,7 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 
-	lib "github.com/yohimik/dispat/pkg/config"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // bootLog is where the loader's events go. Nil until the CLI hands over its
@@ -29,7 +29,7 @@ var bootLog atomic.Pointer[zerolog.Logger]
 // configured logger is built from the file this is about to load.
 func UseLogger(l zerolog.Logger) { bootLog.Store(&l) }
 
-// bootLogger is the pkg/config Loggerx over whatever UseLogger last stored.
+// bootLogger is the kit/pkg/config Loggerx over whatever UseLogger last stored.
 type bootLogger struct{}
 
 func (bootLogger) Enabled(level lib.Level) bool {

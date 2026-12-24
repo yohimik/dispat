@@ -399,10 +399,14 @@ RUN --mount=type=cache,target=/home/gopher/.cache/go-build,uid=1001,gid=1001 <<'
 set -eu
 cd services/dispat
 export DISPAT_COVERDIR=/src/coverage/covdata
-export DISPAT_COVERPKG='github.com/yohimik/dispat/services/dispat/...,github.com/yohimik/dispat/pkg/ccme/...,github.com/yohimik/dispat/pkg/config/...,github.com/yohimik/dispat/pkg/manifest/...,github.com/yohimik/dispat/pkg/models/...,github.com/yohimik/dispat/pkg/scanner/...,github.com/yohimik/dispat/pkg/writer/...'
+# The binaries the harness builds cover the modules dispat is made from, so
+# they no longer warn about pkg/config. The test process covers pkg/config
+# too, which only the public-API tests import, and still prints that warning
+# for the black-box package, as before.
+export DISPAT_COVERPKG='github.com/yohimik/dispat/services/dispat/...,github.com/yohimik/dispat/pkg/ccme/...,github.com/yohimik/dispat/pkg/manifest/...,github.com/yohimik/dispat/pkg/models/...,github.com/yohimik/dispat/pkg/scanner/...,github.com/yohimik/dispat/pkg/writer/...'
 rm -rf "$DISPAT_COVERDIR" && mkdir -p "$DISPAT_COVERDIR"
 go run github.com/yohimik/dispat/tools/testreport test integration --shards 6 -- -C ../../tests/integration ./... \
-  -count=1 -timeout 60m -covermode=atomic -coverpkg="$DISPAT_COVERPKG" \
+  -count=1 -timeout 60m -covermode=atomic -coverpkg="$DISPAT_COVERPKG,github.com/yohimik/dispat/pkg/config/..." \
   -coverprofile=/src/coverage/publicapi.out
 go tool covdata textfmt -i="$DISPAT_COVERDIR" -o=/src/coverage/cli-integration.out
 { head -n 1 /src/coverage/cli-integration.out; tail -q -n +2 /src/coverage/cli-integration.out /src/coverage/publicapi.out; } \

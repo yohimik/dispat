@@ -33,7 +33,7 @@ import (
 	"sync"
 	"time"
 
-	lib "github.com/yohimik/dispat/pkg/config"
+	lib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"

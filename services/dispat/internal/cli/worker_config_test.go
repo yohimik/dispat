@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	configlib "github.com/yohimik/dispat/pkg/config"
+	configlib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 )

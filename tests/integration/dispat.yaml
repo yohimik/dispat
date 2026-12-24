@@ -1,6 +1,6 @@
 # The black-box suite follows CLI changes and is never released itself.
 versioning: none
-dependencies: [models, dispat]
+dependencies: [models, config, dispat]
 scripts:
   vet: dispat:build
   build: dispat:build

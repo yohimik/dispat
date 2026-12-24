@@ -18,8 +18,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	lib "github.com/yohimik/dispat/pkg/config"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // buildLadderConfig is the fixture the ladder claims are made on: a

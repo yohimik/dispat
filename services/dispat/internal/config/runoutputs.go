@@ -23,7 +23,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	lib "github.com/yohimik/dispat/pkg/config"
+	lib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )

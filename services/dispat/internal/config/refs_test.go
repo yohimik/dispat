@@ -9,14 +9,17 @@ package config
 // would produce.
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // writeFile writes one file into dir and returns its path.
@@ -664,6 +667,20 @@ func TestRefListFailures(t *testing.T) {
 			"env: $ref[1] must name another config file"},
 		{"neither a file nor a list", `{"env": {"$ref": 7}}`,
 			"env: $ref must name another config file, or a list of them"},
+		{"an object", `{"env": {"$ref": {"if": "true", "then": "./env.yaml"}}}`,
+			"env: $ref must name another config file, or a list of them"},
+		{"an object in the list", `{"env": {"$ref": ["./env.yaml", {"if": "true", "then": "./env.yaml"}]}}`,
+			"env: $ref[1] must name another config file"},
+		{"in a referenced file", `{"env": {"$ref": "./bad.json"}}`,
+			"env: $ref[0] must name another config file"},
+		{"an object in a mapping with a number key", `{"env": {"$ref": "./numbered.yaml"}}`,
+			"env: $ref must name another config file, or a list of them"},
+		{"an object in the list of a mapping with a number key", `{"env": {"$ref": "./numbered-list.yaml"}}`,
+			"env: $ref[1] must name another config file"},
+		{"an object inside a list", `{"env": {"x": [1, {"$ref": {"if": "true", "then": "./env.yaml"}}]}}`,
+			"env.x[1]: $ref must name another config file, or a list of them"},
+		{"an object below a mapping with a number key", `{"env": {"$ref": "./numbered-child.yaml"}}`,
+			"env.inner: $ref must name another config file, or a list of them"},
 		{"a file that is missing", `{"env": {"$ref": ["./env.yaml", "./absent.json"]}}`,
 			`env: $ref "./absent.json": cannot read`},
 		{"a file that is empty", `{"env": {"$ref": ["./env.yaml", "./empty.yaml"]}}`,
@@ -672,13 +689,116 @@ func TestRefListFailures(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writeFile(t, dir, "env.yaml", "MiXed: v\n")
 			writeFile(t, dir, "empty.yaml", "")
+			writeFile(t, dir, "bad.json", `{"env": {"$ref": [{"else": "./env.yaml"}]}}`)
+			writeFile(t, dir, "numbered.yaml", "env:\n  1: one\n  $ref: {if: \"true\", then: ./env.yaml}\n")
+			writeFile(t, dir, "numbered-list.yaml", "env:\n  1: one\n  $ref: [./env.yaml, {if: \"true\", then: ./env.yaml}]\n")
+			writeFile(t, dir, "numbered-child.yaml", "env:\n  1: one\n  inner: {$ref: {if: \"true\", then: ./env.yaml}}\n")
 			path := writeFile(t, dir, "dispat.json", tc.body)
 
 			_, err := Load(path, nil)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
+			assert.NotContains(t, err.Error(), "condition", "dispat has no script conditions to name")
 		})
 	}
+}
+
+// TestRefWordingOnTheEditPaths: `compute --write` reads the file it edits
+// through StringMapAt and finds the file to write through ResolveEdit, and a
+// refused `$ref` reads in dispat's sentence on both, as it does on a load. A
+// change to the loader's own sentence fails here rather than reaching users.
+func TestRefWordingOnTheEditPaths(t *testing.T) {
+	const object = `{"if": "true", "then": "./env.yaml"}`
+	for _, tc := range []struct {
+		name, body, want string
+		isOnKeyPath      bool
+	}{
+		{"neither a file nor a list", `{"env": {"$ref": 7}}`,
+			"env: $ref must name another config file, or a list of them", true},
+		{"no files at all", `{"env": {"$ref": []}}`,
+			"env: $ref names no files: the list must hold at least one path", true},
+		{"a file that is not named", `{"env": {"$ref": ["./env.yaml", 7]}}`,
+			"env: $ref[1] must name another config file", true},
+		{"an object", `{"env": {"$ref": ` + object + `}}`,
+			"env: $ref must name another config file, or a list of them", true},
+		{"an object in the list", `{"env": {"$ref": ["./env.yaml", ` + object + `]}}`,
+			"env: $ref[1] must name another config file", true},
+		{"the document itself", `{"$ref": ` + object + `}`,
+			"the document: $ref must name another config file, or a list of them", true},
+		{"an object inside a list", `{"env": {"x": [1, {"$ref": ` + object + `}]}}`,
+			"env.x[1]: $ref must name another config file, or a list of them", false},
+		{"an object below a mapping with a number key", `{"env": {"$ref": "./numbered-child.yaml"}}`,
+			"env.inner: $ref must name another config file, or a list of them", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "env.yaml", "MiXed: v\n")
+			writeFile(t, dir, "numbered-child.yaml", "env:\n  1: one\n  inner: {$ref: "+object+"}\n")
+			path := writeFile(t, dir, "dispat.json", tc.body)
+
+			_, err := StringMapAt(path, []string{"env"})
+			assertDispatRefWording(t, err, tc.want)
+
+			_, _, err = ResolveEdit(path, []string{"env", "MiXed"})
+			if !tc.isOnKeyPath {
+				require.NoError(t, err, "the edit never crosses the refused $ref")
+				return
+			}
+			assertDispatRefWording(t, err, tc.want)
+		})
+	}
+}
+
+// assertDispatRefWording checks a refused `$ref` reads in dispat's sentence
+// and still carries the loader's sentinel and key underneath.
+func assertDispatRefWording(t *testing.T, err error, want string) {
+	t.Helper()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), want)
+	assert.NotContains(t, err.Error(), "condition", "dispat has no script conditions to name")
+	assert.True(t, errors.Is(err, lib.ErrRefTarget), "the loader's sentinel survives the rewording")
+	var keyErr *lib.KeyError
+	require.True(t, errors.As(err, &keyErr), "the key that held the value survives the rewording")
+	assert.ErrorIs(t, keyErr, lib.ErrRefTarget)
+}
+
+// TestRefWordingRewritesOnlyTheRefusal: the loader's sentence is replaced
+// where the refusal names it, at the end of the message. The same text in a
+// folder name or a key is the user's own and stays as written.
+func TestRefWordingRewritesOnlyTheRefusal(t *testing.T) {
+	kitSentence := lib.ErrRefTarget.Error()
+	t.Run("a folder", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), kitSentence)
+		path := writeFile(t, dir, "dispat.json", `{"env": {"$ref": 7}}`)
+
+		_, err := Load(path, nil)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), filepath.Join(dir, "dispat.json"))
+		assert.True(t, strings.HasSuffix(err.Error(), "env: "+refTargetErrorMessage), err.Error())
+		assert.Equal(t, 1, strings.Count(err.Error(), kitSentence), err.Error())
+	})
+	t.Run("a key", func(t *testing.T) {
+		dir := t.TempDir()
+		path := writeFile(t, dir, "dispat.json", fmt.Sprintf(`{"env": {%q: {"$ref": 7}}}`, kitSentence))
+
+		_, err := StringMapAt(path, []string{"env"})
+		require.Error(t, err)
+		assert.True(t, strings.HasSuffix(err.Error(), ": "+refTargetErrorMessage), err.Error())
+		assert.Equal(t, 1, strings.Count(err.Error(), kitSentence), err.Error())
+	})
+}
+
+// TestRefWordingLeavesAnUnknownSentence: a loader sentence that only begins
+// like a known one, as a reworded kit release might write it, is left as the
+// loader wrote it rather than cut down to dispat's sentence.
+func TestRefWordingLeavesAnUnknownSentence(t *testing.T) {
+	entry := fmt.Sprintf(fmt.Sprintf(kitRefEntryFormat, lib.ErrRefTarget, refKey), 1)
+	got, ok := dispatRefWording(entry)
+	require.True(t, ok)
+	assert.Equal(t, "$ref[1] must name another config file", got)
+
+	_, ok = dispatRefWording(entry + ": and more")
+	assert.False(t, ok, "text after the index is not the sentence dispat knows")
 }
 
 // TestRefListCycleNamesThePathThatClosedIt: every file a reference names is

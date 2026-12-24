@@ -14,8 +14,8 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/pflag"
-	configlib "github.com/yohimik/dispat/pkg/config"
 	public "github.com/yohimik/dispat/pkg/models"
+	configlib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/pkg/manifest"
 	"github.com/yohimik/dispat/pkg/writer"

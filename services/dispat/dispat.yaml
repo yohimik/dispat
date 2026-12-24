@@ -4,7 +4,6 @@
 # configuration; dispat resolves the exact names dispat.{json,yaml,yml,toml}.
 versionGroup: cli
 dependencies:
-  - config
   - manifest
   - models
   - scanner

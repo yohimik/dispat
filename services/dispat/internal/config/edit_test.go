@@ -3,6 +3,7 @@ package config
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,8 +12,8 @@ import (
 	"github.com/pelletier/go-toml/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	lib "github.com/yohimik/dispat/pkg/config"
 	public "github.com/yohimik/dispat/pkg/models"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // The write-back contract: only the top-level dependencies key changes, every
@@ -119,11 +120,18 @@ func TestApplyStringListJSONNestedPath(t *testing.T) {
 	entry := cfg["packages"].(map[string]any)["core"].(map[string]any)
 	assert.Equal(t, []any{"util"}, entry["dependencies"])
 
-	// Emptying the list keeps the key as [] rather than null.
-	require.NoError(t, applyConfigEdit(path, []string{"packages", "core", "dependencies"}, nil))
+	// Emptying the list with a typed nil slice keeps the key as [] rather than
+	// null; an untyped nil is a null.
+	require.NoError(t, applyConfigEdit(path, []string{"packages", "core", "dependencies"}, []string(nil)))
 	require.NoError(t, json.Unmarshal([]byte(readFile(t, path)), &cfg))
 	entry = cfg["packages"].(map[string]any)["core"].(map[string]any)
 	assert.Equal(t, []any{}, entry["dependencies"])
+
+	require.NoError(t, applyConfigEdit(path, []string{"packages", "core", "dependencies"}, nil))
+	require.NoError(t, json.Unmarshal([]byte(readFile(t, path)), &cfg))
+	entry = cfg["packages"].(map[string]any)["core"].(map[string]any)
+	assert.Contains(t, entry, "dependencies")
+	assert.Nil(t, entry["dependencies"])
 }
 
 func TestApplyStringListJSONMissingNestedKeyErrors(t *testing.T) {
@@ -649,5 +657,107 @@ func TestApplyKeysWritesAWholeDocument(t *testing.T) {
 		err := applyConfigEdits(fragment, []Edit{{Value: Dependencies{{Consumer: "web", Provider: "core"}}}})
 		assert.ErrorIs(t, err, ErrTOMLEdit)
 		assert.Equal(t, "web = ['old']\n", readFile(t, fragment), "nothing written")
+	})
+}
+
+// TestResolveEditBesideARootRef: a document that is itself a `$ref`. A key
+// the one referenced file holds is written there, as the refs page documents;
+// a key no referenced file holds is created beside the reference, in the file
+// the user named, as dispat always did. A key one file of a list holds is
+// written beside the list, and only a key several of them hold is refused as
+// merged.
+func TestResolveEditBesideARootRef(t *testing.T) {
+	for _, tc := range []struct {
+		name, root string
+		keyPath    []string
+		wantFile   string
+		wantPath   []string
+	}{
+		{"a key the referenced file holds", `{"$ref": "./base.json"}`,
+			[]string{"initials"}, "base.json", []string{"initials"}},
+		{"a nested key the referenced file holds", `{"$ref": "./base.json"}`,
+			[]string{"packages", "core", "dependencies"}, "base.json", []string{"packages", "core", "dependencies"}},
+		{"a key held nowhere, beside another key", `{"$ref": "./base.json", "scripts": {"build": "b"}}`,
+			[]string{"dependencies"}, "dispat.json", []string{"dependencies"}},
+		{"a key held nowhere, the reference alone", `{"$ref": "./base.json"}`,
+			[]string{"dependencies"}, "dispat.json", []string{"dependencies"}},
+		{"a key one file of a list holds", `{"$ref": ["./base.json", "./extra.json"]}`,
+			[]string{"initials"}, "dispat.json", []string{"initials"}},
+		{"a key no file of a list holds", `{"$ref": ["./base.json", "./extra.json"]}`,
+			[]string{"dependencies"}, "dispat.json", []string{"dependencies"}},
+		{"a key written beside the reference", `{"$ref": "./base.json", "initials": {"web": "1.0.0"}}`,
+			[]string{"initials"}, "dispat.json", []string{"initials"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, dir, "base.json",
+				`{"initials": {"core": "1.0.0"}, "packages": {"core": {"dependencies": ["util"]}}}`)
+			writeFile(t, dir, "extra.json", `{"packages": {"web": {"path": "web"}}}`)
+			path := writeFile(t, dir, "dispat.json", tc.root)
+
+			file, keyPath, err := ResolveEdit(path, tc.keyPath)
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(dir, tc.wantFile), file)
+			assert.Equal(t, tc.wantPath, keyPath)
+		})
+	}
+}
+
+// TestResolveEditRefusesAKeyARootRefListMerges: a key several files of the
+// document's own `$ref` list hold is merged from them, so no one file can
+// take the write and the edit is refused with the ways out.
+func TestResolveEditRefusesAKeyARootRefListMerges(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "base.json", `{"initials": {"core": "1.0.0"}}`)
+	writeFile(t, dir, "extra.json", `{"initials": {"web": "1.0.0"}}`)
+	path := writeFile(t, dir, "dispat.json", `{"$ref": ["./base.json", "./extra.json"]}`)
+
+	_, _, err := ResolveEdit(path, []string{"initials"})
+	require.ErrorIs(t, err, ErrMultiRefEdit)
+	assert.Contains(t, err.Error(), "write initials beside the $ref, or point the $ref at a single file")
+}
+
+// TestResolveEditBesideARootRefEdges: the reference is read the way the loader
+// reads it. An absolute path is taken as written, a key is found whatever case
+// the referenced file spells it in, and a reference that cannot be read is
+// left to the loader to report rather than written beside. A list of one
+// file names that file, so a key it holds is written there.
+func TestResolveEditBesideARootRefEdges(t *testing.T) {
+	t.Run("an absolute reference, a key held nowhere", func(t *testing.T) {
+		dir := t.TempDir()
+		base := writeFile(t, dir, "shared/base.json", `{"initials": {"core": "1.0.0"}}`)
+		path := writeFile(t, dir, "dispat.json", fmt.Sprintf(`{"$ref": %q}`, base))
+
+		file, keyPath, err := ResolveEdit(path, []string{"dependencies"})
+		require.NoError(t, err)
+		assert.Equal(t, path, file)
+		assert.Equal(t, []string{"dependencies"}, keyPath)
+	})
+	t.Run("a key the referenced file spells in another case", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, dir, "base.json", `{"Initials": {"core": "1.0.0"}}`)
+		path := writeFile(t, dir, "dispat.json", `{"$ref": "./base.json"}`)
+
+		file, _, err := ResolveEdit(path, []string{"initials"})
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "base.json"), file)
+	})
+	t.Run("a reference that cannot be read", func(t *testing.T) {
+		dir := t.TempDir()
+		path := writeFile(t, dir, "dispat.json", `{"$ref": "./absent.json"}`)
+
+		_, _, err := ResolveEdit(path, []string{"dependencies"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "absent.json")
+	})
+	t.Run("a list of one file holding the key", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, dir, "base.json", `{"initials": {"core": "1.0.0"}}`)
+		path := writeFile(t, dir, "dispat.json", `{"$ref": ["./base.json"]}`)
+
+		file, keyPath, err := ResolveEdit(path, []string{"initials"})
+		require.NoError(t, err)
+		assert.Equal(t, filepath.Join(dir, "base.json"), file)
+		assert.Equal(t, []string{"initials"}, keyPath)
 	})
 }

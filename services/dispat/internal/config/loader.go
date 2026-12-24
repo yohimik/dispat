@@ -5,7 +5,7 @@ package config
 //
 // Parsing a file, following its `$ref`s, rendering the tree as the decoder's
 // input, folding a name at the lookup, and the whole decode table are
-// pkg/config's now. What is left here is the domain: which keys dispat's model
+// kit/pkg/config's now. What is left here is the domain: which keys dispat's model
 // holds, what a package folder's file may declare, and the wording dispat's
 // errors have always used.
 //
@@ -17,7 +17,7 @@ import (
 	"context"
 	"errors"
 
-	lib "github.com/yohimik/dispat/pkg/config"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // errUnsupportedFormat is what a file dispat has no parser for returns. The
@@ -38,16 +38,20 @@ const maxRefDepth = lib.DefaultMaxRefDepth
 // nested key with.
 const keyDelim = lib.DefaultKeyDelim
 
-// loader is the one pkg/config Loader every read in this package goes through.
+// loader is the one kit config Loader every read in this package goes through.
 // One loader rather than one per call is what keeps the format table, the
 // reference key and the depth cap the same for the root config, a folder's own
 // file, the ascent's probes and the writers alike.
-var loader = lib.NewLoader(lib.Options{Formats: dispatFormats(), Logger: bootLogger{}})
+var loader = lib.NewLoader(lib.Options{Dependencies: lib.Dependencies{Formats: dispatFormats(), Logger: bootLogger{}}})
 
 // dispatFormats is the library's table with dispat's own refusal in it, under
-// the empty extension the library reserves for exactly this.
+// the empty extension the library reserves for exactly this. Every parser
+// refuses an object-shaped `$ref` target (see maskObjectRefs).
 func dispatFormats() map[string]lib.Unmarshal {
 	formats := lib.DefaultFormats()
+	for extension, parse := range formats {
+		formats[extension] = maskObjectRefs(parse)
+	}
 	formats[""] = func([]byte) (any, error) { return nil, errUnsupportedFormat }
 	return formats
 }
@@ -59,7 +63,8 @@ type tree = lib.Tree
 // readTree parses a config file into a tree whose keys are spelled as written,
 // with every `$ref` it holds resolved.
 func readTree(path string) (*tree, error) {
-	return loader.ReadTree(context.Background(), path)
+	parsed, err := loader.ReadTree(context.Background(), path)
+	return parsed, restoreRefWording(err)
 }
 
 // settings renders a parsed tree as the map the decoder reads: the tree with

@@ -149,7 +149,11 @@ func raceBuild() bool { return os.Getenv("DISPAT_TEST_RACE") == "1" }
 // productionCoverpkg is every first-party production module the CLI is made
 // from. Keep this explicit: ./... from services/dispat only instruments the
 // CLI module and silently leaves the public libraries out of the integration
-// denominator.
+// denominator. pkg/config is not one: the CLI reads its configuration through
+// kit, and a pattern no built package depends on makes the build warn. Leaving
+// it out silences that warning for the binaries built here only; the test
+// process, which covers pkg/config for the public-API tests, still prints it
+// for the black-box package, as before.
 func productionCoverpkg() string {
 	if configured := os.Getenv("DISPAT_COVERPKG"); configured != "" {
 		return configured
@@ -157,7 +161,6 @@ func productionCoverpkg() string {
 	return strings.Join([]string{
 		"github.com/yohimik/dispat/services/dispat/...",
 		"github.com/yohimik/dispat/pkg/ccme/...",
-		"github.com/yohimik/dispat/pkg/config/...",
 		"github.com/yohimik/dispat/pkg/manifest/...",
 		"github.com/yohimik/dispat/pkg/models/...",
 		"github.com/yohimik/dispat/pkg/scanner/...",

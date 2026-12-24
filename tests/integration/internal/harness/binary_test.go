@@ -18,7 +18,6 @@ func TestProductionCoverpkgIncludesEveryProductionModule(t *testing.T) {
 	want := []string{
 		"github.com/yohimik/dispat/services/dispat/...",
 		"github.com/yohimik/dispat/pkg/ccme/...",
-		"github.com/yohimik/dispat/pkg/config/...",
 		"github.com/yohimik/dispat/pkg/manifest/...",
 		"github.com/yohimik/dispat/pkg/models/...",
 		"github.com/yohimik/dispat/pkg/scanner/...",

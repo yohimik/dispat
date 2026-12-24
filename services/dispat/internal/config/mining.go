@@ -6,8 +6,8 @@ import (
 	"maps"
 	"strings"
 
-	lib "github.com/yohimik/dispat/pkg/config"
 	public "github.com/yohimik/dispat/pkg/models"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // sonicConfigFields reads a sonic block: the flat fields of one network, or the named networks and the name of

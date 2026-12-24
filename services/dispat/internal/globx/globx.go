@@ -8,7 +8,7 @@ package globx
 import (
 	"strings"
 
-	config "github.com/yohimik/dispat/pkg/config"
+	config "github.com/yohimik/kit/pkg/config"
 )
 
 // Fold uses the canonical representative of each Unicode SimpleFold cycle.

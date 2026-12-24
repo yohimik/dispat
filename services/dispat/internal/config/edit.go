@@ -1,7 +1,7 @@
 package config
 
 // Preparing edits to the config file that holds each key. The rendering and
-// format-preserving round trips are pkg/config's; the caller owns the later
+// format-preserving round trips are kit/pkg/config's; the caller owns the later
 // atomic write and backup.
 
 import (
@@ -9,7 +9,7 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 
-	lib "github.com/yohimik/dispat/pkg/config"
+	lib "github.com/yohimik/kit/pkg/config"
 )
 
 // The refusals a caller has to tell apart, under this package's names.
@@ -40,7 +40,7 @@ type PreparedEdit = lib.PreparedEdit
 // PrepareKeys renders every edit against the file's current bytes without
 // writing anything. The caller owns the later atomic write and backup.
 func PrepareKeys(path string, edits []Edit) (*PreparedEdit, error) {
-	return lib.PrepareEdits(context.Background(), path, edits)
+	return lib.PrepareEdits(context.Background(), lib.PrepareOptions{Path: path, Edits: edits})
 }
 
 // RenderDependenciesTOML renders the dependencies as a `dependencies` table
@@ -94,9 +94,15 @@ func RenderKeyTOML(keyPath []string, value any) (string, error) {
 // The returned key path is empty when the key *is* the reference: the whole
 // referenced document is the value, so that file is rewritten rather than
 // spliced. A key no file holds comes back unchanged, for the writers to create
-// or refuse as they already do.
+// or refuse as they already do. When the document itself is a `$ref`, a key
+// no referenced file holds, or one a single file of a `$ref` list holds, stays
+// in this file beside the reference (see isEditBesideRootRef).
 func ResolveEdit(path string, keyPath []string) (string, []string, error) {
-	return loader.ResolveEdit(context.Background(), path, keyPath)
+	if isEditBesideRootRef(path, keyPath) {
+		return path, keyPath, nil
+	}
+	file, rest, err := loader.ResolveEdit(context.Background(), path, keyPath)
+	return file, rest, restoreRefWording(err)
 }
 
 // StringMapAt reads the string map at keyPath of the config file at path,
@@ -109,5 +115,6 @@ func ResolveEdit(path string, keyPath []string) (string, []string, error) {
 // Unlike the writers this reads TOML too: a TOML config still needs its
 // current entries to render the paste-ready block.
 func StringMapAt(path string, keyPath []string) (map[string]string, error) {
-	return loader.StringMapAt(context.Background(), path, keyPath)
+	entries, err := loader.StringMapAt(context.Background(), path, keyPath)
+	return entries, restoreRefWording(err)
 }

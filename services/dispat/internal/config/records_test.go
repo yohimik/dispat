@@ -14,8 +14,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/ccme"
-	lib "github.com/yohimik/dispat/pkg/config"
 	"github.com/yohimik/dispat/pkg/models"
+	lib "github.com/yohimik/kit/pkg/config"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )

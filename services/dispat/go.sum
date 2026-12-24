@@ -193,8 +193,6 @@ github.com/xrash/smetrics v0.0.0-20240521201337-686a1a2994c1 h1:gEOO8jv9F4OT7lGC
 github.com/xrash/smetrics v0.0.0-20240521201337-686a1a2994c1/go.mod h1:Ohn+xnUBiLI6FVj/9LpzZWtj1/D6lUovWYBkxHVV3aM=
 github.com/yohimik/dispat/pkg/ccme v1.0.0 h1:1W9Jn33m4YY4NvHs5PLQNP6U8vje5nPhIoRSu0GaRVo=
 github.com/yohimik/dispat/pkg/ccme v1.0.0/go.mod h1:8UxO6Pk3eSjs5g99B0At74CfvZpI+6yVCiHMsENuyPE=
-github.com/yohimik/dispat/pkg/config v1.1.0-rc.0 h1:myU82UgvSL4W/fNqSVufmL10KIwJBzjmsqb+WxiOuLs=
-github.com/yohimik/dispat/pkg/config v1.1.0-rc.0/go.mod h1:4w8sekc42s1RxWGmWULbfD8Gm33pYh2zwOfa3dNk4a8=
 github.com/yohimik/dispat/pkg/manifest v1.2.2-rc.2 h1:GCjdsk0S5TlfJ3QI4zAJuQ7Rowy7Iu3tLSViMqyzWD8=
 github.com/yohimik/dispat/pkg/manifest v1.2.2-rc.2/go.mod h1:DFkXSrUuECVXTNJPPF0GClKTBdWOpl5/sGjANqR49KU=
 github.com/yohimik/dispat/pkg/models v1.11.0-rc.10 h1:ngDbR9eWP6pV8OS1qZYoJiI9AR1TKLGk/gIQqaX7HEk=
@@ -203,6 +201,12 @@ github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.2 h1:3vF5AqaYJ3O0hwUrkRa/UE+yOQO
 github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.2/go.mod h1:7engpqT89kQrqxL/l6B5uy6PLf2N6Q0hmnIEKkZxQvY=
 github.com/yohimik/dispat/pkg/writer v1.2.2-rc.2 h1:ZS5mxleIv2HYGyb1DPlNsBvhn/DZqkBfMGw8UTB59Rk=
 github.com/yohimik/dispat/pkg/writer v1.2.2-rc.2/go.mod h1:7dsN+99oJdvi1lLg2R5LaMrcUcRFbgSfuu+yykytGRc=
+github.com/yohimik/kit/pkg/clock v1.0.0-rc.0 h1:qDr0m3DmsbD8Jvj6jNP2of35DmGsIloMXWmOFMl18Dk=
+github.com/yohimik/kit/pkg/clock v1.0.0-rc.0/go.mod h1:Rh/xcNM5AILaljCIhOdr+mnG+rkE+BSeirV2XFgjr4M=
+github.com/yohimik/kit/pkg/config v1.0.0-rc.0 h1:UK71xnlnDbu3pPG/7rSydxhKLeKqHHrnAvILaqQbQu8=
+github.com/yohimik/kit/pkg/config v1.0.0-rc.0/go.mod h1:IcDRG+562uqEdbMX3ddSUtbVTGyXJjxcxobwlvkVxow=
+github.com/yohimik/kit/pkg/flags v1.0.0-rc.0 h1:27+MEQQUIRPk9vvtA899V/CW8Zp/4AzhlGvkLO7qEQY=
+github.com/yohimik/kit/pkg/flags v1.0.0-rc.0/go.mod h1:eMN9Kiwi8P1/IpXtv/GpfOFiXxSS4dygnkeuYe7YFt4=
 github.com/yohimik/kit/pkg/graceful v1.0.0-rc.0 h1:CY76VBb541BOMRJ7kwBC2uXzKNTd8F1CVki3FhitLYI=
 github.com/yohimik/kit/pkg/graceful v1.0.0-rc.0/go.mod h1:whbx9EPixKOHsEQ4kEqr3KYPc224+lw+Iq2Dhxt9IOI=
 github.com/yohimik/kit/pkg/pubsub v1.0.0-rc.1 h1:lHP+0xzG4UVOrtlfVqeEOE1xBm+7qOYkqAbYcsB6suc=
