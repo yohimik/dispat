@@ -54,6 +54,20 @@ func newLooseObjectFixture(t *testing.T, format string) looseObjectFixture {
 	return fixture
 }
 
+// listFanOutFolders is the loose object folders an objects directory has.
+func listFanOutFolders(t *testing.T, objects string) map[string]bool {
+	t.Helper()
+	entries, err := os.ReadDir(objects)
+	require.NoError(t, err)
+	folders := map[string]bool{}
+	for _, entry := range entries {
+		if _, err := hex.DecodeString(entry.Name()); err == nil && len(entry.Name()) == looseObjectFolderNameLength {
+			folders[entry.Name()] = true
+		}
+	}
+	return folders
+}
+
 func (f looseObjectFixture) message() TransportMessage {
 	return TransportMessage{Kind: "choreography-claim", Folder: "dispat", Document: []byte(`{"a":1}`),
 		Signature: "signature", Parents: []string{f.second, f.first}, Carried: []TreeEntry{
@@ -390,15 +404,27 @@ func TestStoreSettingsDecideWhoWritesItsObjects(t *testing.T) {
 				runGit(t, fixture.root, "config", "core.repositoryFormatVersion", "1")
 			}
 			runGit(t, fixture.root, "config", setting, value)
+			objects := filepath.Join(fixture.root, ".git", "objects")
+			before := listFanOutFolders(t, objects)
 			oid, processes := fixture.write(t, fixture.message())
 			assert.Positive(t, processes)
 			assert.Contains(t, fixture.log.String(), "the setting "+strings.ToLower(setting))
 			assert.Contains(t, fixture.log.String(), `"unpack-objects"`)
 			assert.NotContains(t, fixture.log.String(), looseObjectWrittenMessage)
 			if setting == "core.sharedRepository" {
-				info, err := os.Stat(filepath.Join(fixture.root, ".git", "objects", oid[:2]))
-				require.NoError(t, err)
-				assert.NotZero(t, info.Mode().Perm()&0o020, "the group may write the folder")
+				// The fixture's own objects were written before the setting,
+				// so only a folder this write made shows what git made of it.
+				made := 0
+				for name := range listFanOutFolders(t, objects) {
+					if before[name] {
+						continue
+					}
+					made++
+					info, err := os.Stat(filepath.Join(objects, name))
+					require.NoError(t, err)
+					assert.NotZero(t, info.Mode().Perm()&0o020, "the group may write the folder %s", name)
+				}
+				assert.Positive(t, made, "the write of %s made a folder", oid)
 			}
 		})
 	}
