@@ -4,6 +4,7 @@
 package gitx
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -89,4 +90,74 @@ func TestAFolderThatIsNoWorktreeOfTheRepositoryIsNotEmptied(t *testing.T) {
 	plumbing.WorktreeRemove(t.Context(), locked)
 	require.Error(t, plumbing.Err(), "git refuses a locked worktree")
 	require.DirExists(t, filepath.Join(locked, "target"))
+}
+
+// TestAFolderWhoseRecordIsOutsideTheWorktreesFolderIsNotEmptied: a folder
+// whose .git file names a record made by hand outside the repository's
+// worktrees folder, naming the repository as its common folder and the
+// folder back, keeps its files: git has no record of it and refuses it.
+func TestAFolderWhoseRecordIsOutsideTheWorktreesFolderIsNotEmptied(t *testing.T) {
+	root, git := initRepo(t)
+	folder := filepath.Join(t.TempDir(), "folder")
+	record := filepath.Join(t.TempDir(), "record")
+	require.NoError(t, os.MkdirAll(filepath.Join(folder, "data"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, "data", "keep"), []byte("kept"), 0o644))
+	require.NoError(t, os.MkdirAll(record, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(folder, worktreeAdmissionGitEntry), []byte("gitdir: "+record+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(record, "commondir"), []byte(filepath.Join(root, ".git")+"\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(record, worktreeRemovalGitDirFile),
+		[]byte(filepath.Join(folder, worktreeAdmissionGitEntry)+"\n"), 0o644))
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeRemove(t.Context(), folder)
+	require.Error(t, plumbing.Err(), "git refuses a folder it has no record of")
+	require.FileExists(t, filepath.Join(folder, "data", "keep"))
+}
+
+// TestAWorktreeWhoseLockCannotBeReadIsNotEmptied: only a lock file that is
+// not there makes a worktree unlocked; one that cannot be read leaves the
+// files to git.
+func TestAWorktreeWhoseLockCannotBeReadIsNotEmptied(t *testing.T) {
+	root, git := initRepo(t)
+	dir := filepath.Join(t.TempDir(), "checkout")
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
+	require.NoError(t, plumbing.Err())
+	writeBuildOutput(t, dir)
+	original := lstatWorktreeLock
+	t.Cleanup(func() { lstatWorktreeLock = original })
+	lstatWorktreeLock = func(string) (os.FileInfo, error) { return nil, fs.ErrPermission }
+	emptyAddedWorktree(root, dir)
+	require.DirExists(t, filepath.Join(dir, "target"), "a lock that cannot be read is no proof of none")
+	lstatWorktreeLock = original
+	emptyAddedWorktree(root, dir)
+	require.NoDirExists(t, filepath.Join(dir, "target"))
+}
+
+// TestAWorktreeWithARelativeRecordIsEmptied: git 2.48 and later can record a
+// worktree's .git file relative to its record (worktree.useRelativePaths);
+// such a worktree is emptied as one recorded with an absolute path. (The git
+// these tests run, 2.47, cannot remove it then, so the test stops there.)
+func TestAWorktreeWithARelativeRecordIsEmptied(t *testing.T) {
+	root, git := initRepo(t)
+	dir := filepath.Join(t.TempDir(), "checkout")
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
+	require.NoError(t, plumbing.Err())
+	writeBuildOutput(t, dir)
+	records, err := os.ReadDir(filepath.Join(root, ".git", worktreeRemovalRecordsDir))
+	require.NoError(t, err)
+	require.Len(t, records, 1)
+	record, err := filepath.EvalSymlinks(filepath.Join(root, ".git", worktreeRemovalRecordsDir, records[0].Name()))
+	require.NoError(t, err)
+	real, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	relative, err := filepath.Rel(record, filepath.Join(real, worktreeAdmissionGitEntry))
+	require.NoError(t, err)
+	require.False(t, filepath.IsAbs(relative))
+	require.NoError(t, os.WriteFile(filepath.Join(record, worktreeRemovalGitDirFile), []byte(relative+"\n"), 0o644))
+	emptyAddedWorktree(root, dir)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "only the .git file is left")
+	require.Equal(t, worktreeAdmissionGitEntry, entries[0].Name())
 }
