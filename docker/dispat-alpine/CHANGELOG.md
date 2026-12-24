@@ -1,5 +1,12 @@
 # Changelog
 
+## docker/dispat-alpine/v1.11.0-rc.17 (2026-12-24)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.18): 1.11.0-rc.17 -> 1.11.0-rc.18
+
+
 ## docker/dispat-alpine/v1.11.0-rc.16 (2026-12-24)
 
 ### Fixes
