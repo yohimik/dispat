@@ -258,15 +258,18 @@ repository that is not bare or belongs to another user, or `GIT_NAMESPACE` set w
   then decides whether it may reach a path.
 - The repository hides refs (`uploadpack.hideRefs`, `transfer.hideRefs`), or a pattern uses a glob other than `*`.
 - For a write:
-  - the repository has a receive hook, a `receive.*` or `transfer.*` setting that refuses or changes a push, a
-    `core.hooksPath` only git can expand, linked worktrees or a shallow history;
+  - the repository has a receive hook, a `reference-transaction` hook, a `receive.*` or `transfer.*` setting that
+    refuses or changes a push, a `core.hooksPath` only git can expand, linked worktrees or a shallow history. A
+    transaction in place states a `verify` line for each ref it relies on, and git hands the `reference-transaction`
+    hook each such line as `<old> <zero> <ref>`, which the hook cannot tell from a delete and which a push never sends;
   - the checkout has a `pre-push` hook;
   - the write is atomic and `receive.advertiseAtomic` is false;
   - a delete names the branch the repository's `HEAD` names and `receive.denyDeleteCurrent` does not allow it, or the
     repository keeps its refs in a reftable, where only git reads which branch `HEAD` names;
   - git is older than 2.30.
-- For a fetch: either side is shallow, the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`, or the
-  repository does not hold a requested branch.
+- For a fetch: either side is shallow, the checkout sets `fetch.fsckObjects` or `transfer.fsckObjects`, the checkout
+  has a `reference-transaction` hook (in its hooks folder or its `core.hooksPath`, a global one included), for the same
+  reason as a write, or the repository does not hold a requested branch.
 - The objects to copy are more than 1024 or more than 8 MiB, one of them is over 16 MiB, or the copy reads more than
   32 MiB with the parents' trees it compares against. Or a configuration states an unpack limit for the receiving
   side (`receive.unpackLimit` for a write, `fetch.unpackLimit` for a fetch, else `transfer.unpackLimit`) and the
