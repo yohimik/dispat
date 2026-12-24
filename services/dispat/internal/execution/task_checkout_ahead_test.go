@@ -134,7 +134,7 @@ func TestAClaimThatDoesNotStartLeavesItsCheckoutsRemovalBehind(t *testing.T) {
 	select {
 	case started := <-answered:
 		require.False(t, started)
-	case <-time.After(checkoutAheadRemovalHold / 2):
+	case <-time.After(checkoutAheadAnswerBound):
 		require.FailNow(t, "the claim waited for its checkout's removal")
 	}
 	require.DirExists(t, dir, "the removal is still held back")
@@ -218,7 +218,7 @@ func TestACheckoutWhoseContextEndsWhileItWaitsForARemovalAsideMakesNothing(t *te
 	cancel()
 	select {
 	case <-later.done:
-	case <-time.After(2 * time.Second):
+	case <-time.After(checkoutAheadAnswerBound):
 		require.FailNow(t, "the later checkout waited for the removal aside past its context")
 	}
 	_, isMade, err := later.wait(dir)
@@ -249,6 +249,11 @@ func TestAWaitWithNothingDiscardedGoesOnUnderAnEndedContext(t *testing.T) {
 // awaitDiscardTestRounds is how many times the closed-channel order is tried:
 // a select that picked at random would fail one of them.
 const awaitDiscardTestRounds = 200
+
+// checkoutAheadAnswerBound is how long a test waits for an answer that does
+// not depend on what it holds back: well within the hold, so that a change
+// that makes the answer wait for it fails in seconds.
+const checkoutAheadAnswerBound = 3 * time.Second
 
 // checkoutAheadRemovalHold is how long holdWorktreeRemovals holds a
 // worktree removal back at most.

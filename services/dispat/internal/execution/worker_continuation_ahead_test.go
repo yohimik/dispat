@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -71,8 +72,20 @@ func TestContinuationIsRequestedWhileTheResultPackIsPublished(t *testing.T) {
 	requests := takeContinuationRequests(t, fixture)
 	fixture.task.markProcessGroupEnded()
 	seen := make(chan string, 1)
+	// The request is asked for before the pack-objects even starts; one that
+	// has not come within the bound waits for the pack, which is let go so
+	// that the test fails in seconds rather than the pack's ten.
+	requested := make(chan struct{})
+	go func() {
+		select {
+		case <-requested:
+		case <-time.After(checkoutAheadAnswerBound):
+			_ = os.WriteFile(marker, nil, resultPackTestFileMode)
+		}
+	}()
 	go func() {
 		request := <-requests
+		close(requested)
 		raw, err := os.ReadFile(log)
 		if errors.Is(err, fs.ErrNotExist) {
 			raw, err = nil, nil
