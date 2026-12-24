@@ -235,22 +235,36 @@ func TestAWorkerCacheStaysFlatAcrossTasks(t *testing.T) {
 
 // TestAnIdleCompactionLeavesTheNodesObjectFoldersMade: pruning every
 // unreachable object removes each loose object folder it empties, so the
-// folders a node made ahead at its first poll are gone after its first idle
-// compaction. The node makes them again once the compaction succeeded, so its
-// next transactions still find all 256.
+// folders a node made ahead at its first task command are gone after its
+// first idle compaction. The node makes them again once the compaction
+// succeeded, so its next transactions still find all 256. A node that ran no
+// command yet makes them after its compaction too.
 func TestAnIdleCompactionLeavesTheNodesObjectFoldersMade(t *testing.T) {
 	fixture := newCacheFixture(t)
-	fixture.worker.objectFoldersCtx = t.Context()
+	fixture.worker.setObjectFoldersCtx(t.Context())
 	branch, snapshot := fixture.offerTask(t, 1)
 	require.True(t, fixture.worker.tick(t.Context()))
+	require.Nil(t, fixture.worker.objectFolders, "a probe runs no command")
+	fixture.worker.makeObjectFoldersAtFirstCommand()
 	require.NotNil(t, fixture.worker.objectFolders)
 	<-fixture.worker.objectFolders
-	require.Equal(t, 256, countObjectFolders(t, fixture.node.store), "made ahead at the first poll")
+	require.Equal(t, 256, countObjectFolders(t, fixture.node.store), "made ahead at the first command")
 	fixture.closeTask(t, branch, snapshot)
 	fixture.worker.tick(t.Context())
 	compactIdle(t, fixture.worker)
 	<-fixture.worker.objectFolders
 	require.Equal(t, 256, countObjectFolders(t, fixture.node.store), "made again after the compaction")
+
+	idle := newCacheFixture(t)
+	idle.worker.setObjectFoldersCtx(t.Context())
+	branch, snapshot = idle.offerTask(t, 1)
+	require.True(t, idle.worker.tick(t.Context()))
+	idle.closeTask(t, branch, snapshot)
+	idle.worker.tick(t.Context())
+	compactIdle(t, idle.worker)
+	require.NotNil(t, idle.worker.objectFolders)
+	<-idle.worker.objectFolders
+	require.Equal(t, 256, countObjectFolders(t, idle.node.store), "made after a compaction before any command")
 }
 
 // countObjectFolders counts the two-hex-digit loose object folders of a store.

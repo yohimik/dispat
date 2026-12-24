@@ -610,6 +610,11 @@ func (b *FirstNodeBroker) DecideUnclaimedOffer(ctx context.Context,
 type FirstNodeBroker struct {
 	log zerolog.Logger
 	mu  sync.Mutex
+	// afterClaimAccepted, when set before frames start, is called after each
+	// claim AcceptClaim answers as accepted, a replayed receipt included,
+	// once it has released mu. A continuation's claim, accepted with its
+	// Result's settlement, does not pass through it.
+	afterClaimAccepted func()
 	// readAheadTokens holds one token for each Result being read ahead.
 	readAheadTokens chan struct{}
 	// readiesPreparation names, once execution starts with a preparer to
@@ -882,6 +887,9 @@ func (b *FirstNodeBroker) AcceptClaim(ctx context.Context, p ChoreographyClaimPr
 	defer func() {
 		if claimErr == nil {
 			b.logClaimDecision(p, claimReceipt)
+		}
+		if claimErr == nil && claimReceipt.Accepted && b.afterClaimAccepted != nil {
+			b.afterClaimAccepted()
 		}
 	}()
 	ctx = withLedgerReadStep(ctx)

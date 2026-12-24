@@ -7,6 +7,8 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -95,4 +97,40 @@ func TestObjectFoldersAreNotMadeInARemoteTheCopyWouldNotWrite(t *testing.T) {
 	require.Equal(t, before, countFanOutFolders(t, remote))
 	require.Equal(t, looseObjectFanOutFolders, countFanOutFolders(t, filepath.Join(f.root, ".git", "objects")),
 		"the handle's own store still gets its folders")
+}
+
+// A node makes its folders when its first task command starts, and a command
+// may end before they are all made: the Result it writes then creates each
+// folder it lacks while the making goes on beside it. Every object is
+// written whole, and the store ends with its 256 folders.
+func TestObjectWritesBesideTheFolderMakingCreateTheFoldersTheyLack(t *testing.T) {
+	fixture := newLooseObjectFixture(t, "sha1")
+	objects := filepath.Join(fixture.root, ".git", "objects")
+	for index := range looseObjectFanOutFolders {
+		require.NoError(t, os.RemoveAll(filepath.Join(objects, formatFanOutFolder(index))))
+	}
+	var group sync.WaitGroup
+	failures := make(chan error, 1+4*16)
+	group.Go(func() {
+		_, err := fixture.git.MakeObjectFolders(t.Context())
+		failures <- err
+	})
+	for writer := range 4 {
+		group.Go(func() {
+			for index := range 16 {
+				write := oneBlobWrite(strconv.Itoa(writer) + " beside the folders " + strconv.Itoa(index))
+				failures <- fixture.git.objectWriter(t.Context()).writeObjects(t.Context(), write)
+			}
+		})
+	}
+	group.Wait()
+	close(failures)
+	for err := range failures {
+		require.NoError(t, err)
+	}
+	require.Equal(t, looseObjectFanOutFolders, countFanOutFolders(t, objects))
+	for name := range fixture.objects(t) {
+		require.NotContains(t, name, looseObjectTemporaryPrefix)
+	}
+	runGit(t, fixture.root, "fsck", "--strict", "--no-dangling")
 }

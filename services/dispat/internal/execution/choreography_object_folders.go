@@ -19,6 +19,12 @@ const (
 	objectFoldersNotMadeMessage = "loose object folders were not all made ahead; each is made by its first object"
 	objectFoldersStoppedMessage = "making loose object folders ahead stopped with the run; each left is made by its first object"
 	objectFoldersMadeLogField   = "made"
+	// objectFoldersStartedByLogField names, on every line that says what a
+	// making came to, what started it.
+	objectFoldersStartedByLogField = "startedBy"
+	objectFoldersByFirstCommand    = "first task command"
+	objectFoldersByFirstClaim      = "first accepted claim"
+	objectFoldersByCompaction      = "idle compaction"
 )
 
 // makeObjectFoldersAhead creates, beside the run, the loose object folders
@@ -28,9 +34,16 @@ const (
 // each pays for creating its folder inside a transaction (about 0.2 ms each
 // in a container, up to 512 of them in a run). An object written into a
 // folder made here is synced with the store directory as any new folder is.
-// It ends with ctx, and Close stops it and waits for it.
-func (c *Coordinator) makeObjectFoldersAhead(ctx context.Context, mailbox *GitMailbox) {
+// It runs once per run: a second call, or one after Close stopped it, starts
+// nothing. It ends with ctx, and Close stops it and waits for it. startedBy
+// names what started it in the line that says what it came to.
+func (c *Coordinator) makeObjectFoldersAhead(ctx context.Context, mailbox *GitMailbox, startedBy string) {
 	if mailbox == nil || mailbox.plumbing == nil {
+		return
+	}
+	c.objectFoldersMu.Lock()
+	defer c.objectFoldersMu.Unlock()
+	if c.stopObjectFolders != nil || c.isObjectFoldersStopped {
 		return
 	}
 	ctx, stop := context.WithCancel(ctx)
@@ -40,17 +53,43 @@ func (c *Coordinator) makeObjectFoldersAhead(ctx context.Context, mailbox *GitMa
 		defer c.objectFolders.Done()
 		started := time.Now()
 		made, err := mailbox.plumbing.MakeObjectFolders(ctx, mailbox.endpoint)
-		logObjectFolders(ctx, c.Log, made, err, started)
+		logObjectFolders(ctx, c.Log, made, err, started, startedBy)
 	}()
+}
+
+// armObjectFoldersAtFirstClaim has broker start makeObjectFoldersAhead for
+// the canonical mailbox, under ctx, once it accepts its first claim.
+func (c *Coordinator) armObjectFoldersAtFirstClaim(ctx context.Context, broker *FirstNodeBroker) {
+	c.objectFoldersMu.Lock()
+	c.objectFoldersCtx = ctx
+	c.objectFoldersMu.Unlock()
+	broker.afterClaimAccepted = c.makeObjectFoldersAtFirstClaim
+}
+
+// makeObjectFoldersAtFirstClaim is what the attached broker calls for each
+// claim AcceptClaim answers as accepted: the first one starts
+// makeObjectFoldersAhead under the context AttachChoreography was given.
+// The run's start, up to the first task's build, then has the processor to
+// itself. The writes before most folders are needed, the claim's own and a
+// node's pickup, are a few objects that make their own folders, as any write
+// does, and so does a settlement written before they are all made.
+func (c *Coordinator) makeObjectFoldersAtFirstClaim() {
+	c.objectFoldersMu.Lock()
+	ctx := c.objectFoldersCtx
+	c.objectFoldersMu.Unlock()
+	if ctx != nil && ctx.Err() == nil {
+		c.makeObjectFoldersAhead(ctx, c.canonicalMailbox, objectFoldersByFirstClaim)
+	}
 }
 
 // makeNodeObjectFoldersAhead is makeObjectFoldersAhead for a node: its
 // cache, the store of its mailbox, and the mailbox's own store when it is a
 // repository on this machine, into which a node's fetches, pending refs and
-// Results write. It runs once the node prepared its stores, at its first
-// poll: a fresh node's cache is no repository before. The returned channel
-// is closed once it has ended.
-func (w *Worker) makeNodeObjectFoldersAhead(ctx context.Context) <-chan struct{} {
+// Results write. It runs once the node prepared its stores, when its first
+// task command starts (a fresh node's cache is no repository before its
+// first poll), and after each idle compaction; startedBy names which. The
+// returned channel is closed once it has ended.
+func (w *Worker) makeNodeObjectFoldersAhead(ctx context.Context, startedBy string) <-chan struct{} {
 	done := make(chan struct{})
 	var stores []*gitx.LocalGitx
 	var remotes []string
@@ -74,15 +113,16 @@ func (w *Worker) makeNodeObjectFoldersAhead(ctx context.Context) <-chan struct{}
 				break
 			}
 		}
-		logObjectFolders(ctx, w.Log, made, err, started)
+		logObjectFolders(ctx, w.Log, made, err, started, startedBy)
 	}()
 	return done
 }
 
 // logObjectFolders says what making the folders ahead came to: how many it
 // made, that there were none to make, that it failed, or that it stopped
-// with the run, with how many it had made by then.
-func logObjectFolders(ctx context.Context, log zerolog.Logger, made int, err error, started time.Time) {
+// with the run, with how many it had made by then, and what started it.
+func logObjectFolders(ctx context.Context, log zerolog.Logger, made int, err error, started time.Time, startedBy string) {
+	log = log.With().Str(objectFoldersStartedByLogField, startedBy).Logger()
 	switch {
 	case ctx.Err() != nil:
 		log.Debug().Int(objectFoldersMadeLogField, made).Msg(objectFoldersStoppedMessage)
@@ -97,11 +137,16 @@ func logObjectFolders(ctx context.Context, log zerolog.Logger, made int, err err
 }
 
 // stopObjectFoldersAhead ends makeObjectFoldersAhead and waits for it.
+// A claim accepted after it starts no making.
 func (c *Coordinator) stopObjectFoldersAhead() {
-	if c.stopObjectFolders == nil {
+	c.objectFoldersMu.Lock()
+	stop := c.stopObjectFolders
+	c.stopObjectFolders, c.isObjectFoldersStopped = nil, true
+	c.objectFoldersCtx = nil
+	c.objectFoldersMu.Unlock()
+	if stop == nil {
 		return
 	}
-	c.stopObjectFolders()
+	stop()
 	c.objectFolders.Wait()
-	c.stopObjectFolders = nil
 }

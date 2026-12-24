@@ -429,6 +429,8 @@ func (w *Worker) runFrame(ctx context.Context, opts taskFrameOptions) taskOutcom
 			FailFast: true,
 		}
 		log.Info().Str("stage", part.stage).Int("commands", len(part.commands)).Msg("stage started")
+		// The node waits on this command, so its folders are made now.
+		w.makeObjectFoldersAtFirstCommand()
 		exported, err := sequence.RunCollectingOutputs(ctx, assignment.Package.Name+":"+part.stage)
 		release.RemapCapturedOutputs(exported, mappings)
 		release.MergeOutputs(carried, exported)

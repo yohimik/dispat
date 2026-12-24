@@ -194,9 +194,16 @@ type Coordinator struct {
 	stopWatching context.CancelFunc
 	watching     sync.WaitGroup
 	// stopObjectFolders and objectFolders stop and wait for the making of
-	// the stores' loose object folders (see choreography_object_folders.go).
-	stopObjectFolders context.CancelFunc
-	objectFolders     sync.WaitGroup
+	// the stores' loose object folders (see choreography_object_folders.go),
+	// which the first accepted claim starts under objectFoldersCtx for the
+	// canonical mailbox. isObjectFoldersStopped is set once Close stopped
+	// it. objectFoldersMu guards all but objectFolders: claims are accepted
+	// on the broker's callers' goroutines.
+	objectFoldersMu        sync.Mutex
+	objectFoldersCtx       context.Context
+	isObjectFoldersStopped bool
+	stopObjectFolders      context.CancelFunc
+	objectFolders          sync.WaitGroup
 }
 
 // Timeouts are the bounded waits a distributed run makes, in the shape this

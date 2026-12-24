@@ -41,7 +41,8 @@ func (c *Coordinator) ChoreographyRefAdvanced(ctx context.Context, ref Choreogra
 
 // AttachChoreography installs the exact broker and persistence pair before
 // frames start. It never grants a second endpoint Git write authority.
-// The loose object folders it makes ahead are made while ctx lasts.
+// The loose object folders it makes ahead, from the first claim the broker
+// accepts, are made while ctx lasts.
 func (c *Coordinator) AttachChoreography(ctx context.Context, persist *GitChoreographyPersist, broker *FirstNodeBroker) error {
 	if _, err := c.ChoreographyMailbox(); err != nil {
 		return err
@@ -60,6 +61,6 @@ func (c *Coordinator) AttachChoreography(ctx context.Context, persist *GitChoreo
 		c.watching.Wait()
 		c.stopWatching = nil
 	}
-	c.makeObjectFoldersAhead(ctx, c.canonicalMailbox)
+	c.armObjectFoldersAtFirstClaim(ctx, broker)
 	return nil
 }

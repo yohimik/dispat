@@ -168,8 +168,11 @@ type Worker struct {
 	// dispensable rather than a prerequisite.
 	isStorePrepared bool
 	// objectFoldersCtx is the context Serve makes the node's loose object
-	// folders under, and objectFolders the folder making started once the
-	// stores are first prepared; both belong to the poll goroutine.
+	// folders under, and objectFolders the folder making started when the
+	// node's first task command starts, or by an idle compaction before that.
+	// objectFoldersMu guards both: a task goroutine starts the making, the
+	// poll goroutine remakes, waits for and ends it.
+	objectFoldersMu  sync.Mutex
 	objectFoldersCtx context.Context
 	objectFolders    <-chan struct{}
 	// servingCtx ends once the poll loop has returned, whatever ended it: the
@@ -348,16 +351,16 @@ func (w *Worker) Serve(ctx context.Context) string {
 	}
 	started.Msg("worker started")
 	foldersCtx, stopFolders := context.WithCancel(ctx)
-	w.objectFoldersCtx, w.servingCtx = foldersCtx, foldersCtx
+	w.setObjectFoldersCtx(foldersCtx)
+	w.servingCtx = foldersCtx
 	reason := w.poll(ctx)
 	if w.InterpretedPlansAhead != nil {
 		w.InterpretedPlansAhead.Stop()
 	}
 	stopFolders()
-	if w.objectFolders != nil {
-		<-w.objectFolders
-	}
-	w.objectFoldersCtx, w.objectFolders, w.servingCtx, w.recoveredLeases = nil, nil, nil, nil
+	w.waitObjectFolders()
+	w.setObjectFoldersCtx(nil)
+	w.servingCtx, w.recoveredLeases = nil, nil
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		if err := w.refreshSealedCompiledRuns(drainCtx); err != nil {
@@ -585,8 +588,11 @@ const (
 	cacheMaintenanceTimeout = 10 * time.Minute
 
 	workerIdleCacheNotSweptMessage = "the idle node's cache was not swept for abandoned ref locks"
-	workerCacheNotClaimedMessage   = "the node's cache was not claimed"
-	workerLeftoverRefsRetryMessage = "the coordination refs an earlier process fetched are removed once more"
+	// workerIdleCacheWaitedForFoldersMessage is the compaction waiting for
+	// the making of loose object folders that was still running.
+	workerIdleCacheWaitedForFoldersMessage = "the idle compaction waited for the loose object folders still being made"
+	workerCacheNotClaimedMessage           = "the node's cache was not claimed"
+	workerLeftoverRefsRetryMessage         = "the coordination refs an earlier process fetched are removed once more"
 )
 
 // maintainIdleCache compacts the cache when the node has been idle long
@@ -611,6 +617,10 @@ func (w *Worker) maintainIdleCache(ctx context.Context, now time.Time) {
 	w.lastMaintained = now
 	bounded, done := context.WithTimeout(ctx, cacheMaintenanceTimeout)
 	defer done()
+	// Folders still being made would be pruned again as they are made.
+	if w.waitObjectFolders() {
+		w.Log.Debug().Msg(workerIdleCacheWaitedForFoldersMessage)
+	}
 	if mailbox, ok := w.Mailbox.(*GitMailbox); ok {
 		if _, err := mailbox.sweepAbandonedRefLocks(bounded); err != nil {
 			w.Log.Debug().Err(err).Msg(workerIdleCacheNotSweptMessage)
@@ -629,15 +639,59 @@ func (w *Worker) maintainIdleCache(ctx context.Context, now time.Time) {
 // a compaction: pruning every unreachable object also removes each folder it
 // leaves empty, which the next transactions would otherwise pay for creating.
 // It starts only while Serve makes folders at all, and only once the making
-// started before has ended, so two never run over the same stores.
+// started before has ended, so two never run over the same stores. The
+// compaction runs only while no task is in flight, so no first command can
+// start a making between that wait and this one.
 func (w *Worker) remakeObjectFoldersAhead() {
+	w.waitObjectFolders()
+	w.objectFoldersMu.Lock()
+	defer w.objectFoldersMu.Unlock()
 	if w.objectFoldersCtx == nil || w.objectFoldersCtx.Err() != nil {
 		return
 	}
-	if w.objectFolders != nil {
-		<-w.objectFolders
+	w.objectFolders = w.makeNodeObjectFoldersAhead(w.objectFoldersCtx, objectFoldersByCompaction)
+}
+
+// makeObjectFoldersAtFirstCommand starts making the node's loose object
+// folders when its first task command starts, unless they are being made or
+// were made already while Serve runs. Making them at start-up would take the
+// processor from the run's own start, up to its first build. The writes
+// before most folders are needed, the node's pickup and claim, are a few
+// objects that make their own folders, as any write does, and so does a
+// Result written before they are all made.
+func (w *Worker) makeObjectFoldersAtFirstCommand() {
+	w.objectFoldersMu.Lock()
+	defer w.objectFoldersMu.Unlock()
+	if w.objectFolders != nil || w.objectFoldersCtx == nil || w.objectFoldersCtx.Err() != nil {
+		return
 	}
-	w.objectFolders = w.makeNodeObjectFoldersAhead(w.objectFoldersCtx)
+	w.objectFolders = w.makeNodeObjectFoldersAhead(w.objectFoldersCtx, objectFoldersByFirstCommand)
+}
+
+// setObjectFoldersCtx sets the context folders are made under while Serve
+// runs, and forgets the making of the Serve before.
+func (w *Worker) setObjectFoldersCtx(ctx context.Context) {
+	w.objectFoldersMu.Lock()
+	defer w.objectFoldersMu.Unlock()
+	w.objectFoldersCtx, w.objectFolders = ctx, nil
+}
+
+// waitObjectFolders waits for the folder making started last, if any, to
+// end, and reports whether it was still running.
+func (w *Worker) waitObjectFolders() bool {
+	w.objectFoldersMu.Lock()
+	making := w.objectFolders
+	w.objectFoldersMu.Unlock()
+	if making == nil {
+		return false
+	}
+	select {
+	case <-making:
+		return false
+	default:
+	}
+	<-making
+	return true
 }
 
 // isCacheMaintenanceDue reports whether the cache is open, no task is in
@@ -715,8 +769,8 @@ func (w *Worker) tickFeed(ctx context.Context) {
 	w.Log.Error().Err(err).Msg("the mailbox could not be served")
 }
 
-// prepareStores opens the store behind the mailbox and, the first time it is
-// open while Serve runs, starts making the node's loose object folders.
+// prepareStores opens the store behind the mailbox. Its loose object folders
+// are made later, when the node's first task command starts.
 func (w *Worker) prepareStores(ctx context.Context) error {
 	if err := w.PrepareStore(ctx); err != nil {
 		return err
@@ -725,9 +779,6 @@ func (w *Worker) prepareStores(ctx context.Context) error {
 	// store holds none of them.
 	w.Mailbox.Forget()
 	w.isStorePrepared = true
-	if w.objectFolders == nil && w.objectFoldersCtx != nil {
-		w.objectFolders = w.makeNodeObjectFoldersAhead(w.objectFoldersCtx)
-	}
 	return nil
 }
 
