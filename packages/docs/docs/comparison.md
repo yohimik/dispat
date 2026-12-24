@@ -11,7 +11,7 @@ as one graph.
 <DemoScene name="how-it-works" />
 
 This page describes the behavior observed in dispat's checked-in experiment campaign. It covers Lerna 10.1.3,
-Nx 24.1.1, Changesets 3.2.0, and the dispat binary under test. Turborepo 2.11.17 runs only in the distribution mode
+Nx 24.2.1, Changesets 3.2.0, and the dispat binary under test. Turborepo 2.11.17 runs only in the distribution mode
 cells, because it has no release command. A separate history replay examines repositories released
 with release-please and Lerna. These are specific versions and configurations, not claims about every setup or future
 release of those tools.
