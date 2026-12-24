@@ -412,7 +412,9 @@ The worker and release jobs need to agree on these settings:
   `execution.timeouts.preflight`, so raise that timeout to cover a runner starting up and pulling its image. A node
   that has not answered by then fails the release with `E225`, before anything is dispatched.
 - **`--idle-timeout` ends the worker jobs.** They exit `0` once the release is over, so the workflow finishes without
-  a step that cancels them.
+  a step that cancels them. A worker whose result could not be reported, as when the release job is cancelled during
+  its build, still stops by itself, but exits `1`: the unreported result is a failure of the node, so its job is
+  marked failed.
 
 The workers need whatever their build commands call, and the secrets those commands read from the environment: a
 value written as `$NPM_TOKEN` in `env` travels as that reference and is expanded on the node. Keep publishing

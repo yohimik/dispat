@@ -172,10 +172,13 @@ type Worker struct {
 	// stores are first prepared; both belong to the poll goroutine.
 	objectFoldersCtx context.Context
 	objectFolders    <-chan struct{}
-	// servingCtx ends once the poll loop has returned, whatever ended it: a
-	// task waiting for nothing but signed finality stops waiting then, so
-	// Serve's wait for its tasks never outlasts its polling.
+	// servingCtx ends once the poll loop has returned, whatever ended it: the
+	// watch of failedReturns stops then, so Serve's wait for its tasks never
+	// outlasts its polling.
 	servingCtx context.Context
+	// failedReturns watches the leases of tasks whose Result could not be
+	// reported until their finality is signed or the poll loop returns.
+	failedReturns failedReturnWatch
 	// isCacheCleared becomes true once the transport refs an earlier process
 	// left in the cache have been dropped, which happens once, before the
 	// first poll.
@@ -1401,7 +1404,9 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		w.rememberTaskReturnFailure(err)
 		log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
 			Msg("the task result could not be reported")
-		w.awaitFailedReturnFinality(task, log)
+		// The deferred removal of the checkout runs as this returns: the
+		// watch holds only the lease.
+		w.watchFailedReturn(task, log)
 		return
 	}
 	log.Info().Str("commit", reported).Str("status", outcome.status).

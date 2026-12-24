@@ -153,7 +153,9 @@ The worker checks its own state lock before every claim and stops if another pro
 
 Stop the process after this many seconds with nothing claimed and nothing in flight, counted from the node's last
 activity. `0`, the default, serves until the process is signalled. A task that outlives the window does not count as
-idleness, so a long build never ends its own node.
+idleness, so a long build never ends its own node. A task whose result could not be reported does not keep the node
+busy: its slot stays held for the next start and the node still stops, then exits with code `1` (see
+[exit behaviour](#exit-behaviour-and-signals)).
 
 This is how a node started for one release ends by itself: a CI job or a Kubernetes Job runs
 `dispat choreographer --idle-timeout 900` and finishes some minutes after the release does.
@@ -170,6 +172,7 @@ tick and every ref inspected.
 |----------------------------------------------------|--------------------------------------------------------------------------|
 | `SIGINT` or `SIGTERM`                              | `0`, after the tasks already claimed have finished                        |
 | `--idle-timeout` elapsed                           | `0`                                                                       |
+| a task's result could not be reported while serving | `1`, once the node stops on `--idle-timeout` or a signal                 |
 | a required setting is missing, or the secret is unset or empty | non-zero, reported as `E225`                                   |
 | no `execution.endpoint`, and no release remote a mailbox can be found in `--root` | non-zero, reported as `E225`                |
 | the state folder is already held by another process | non-zero, reported as `E225`                                             |

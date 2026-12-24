@@ -207,10 +207,10 @@ func (w *Worker) recoverHeldNodeSlots(ctx context.Context, onlyRun string) error
 }
 
 // nodeSlotRecoveryScope narrows a recovery: to the leases of one run, or to
-// one lease of a node already serving, whose store is prepared already.
+// some leases of a node already serving, whose store is prepared already.
 type nodeSlotRecoveryScope struct {
 	run       string
-	lease     string
+	leases    map[string]struct{}
 	isServing bool
 }
 
@@ -227,7 +227,7 @@ func (w *Worker) recoverHeldNodeSlotsIn(ctx context.Context, scope nodeSlotRecov
 		if scope.run != nodeSlotAbsentIdentityText && lease.Intent.Run != scope.run {
 			continue
 		}
-		if scope.lease != nodeSlotAbsentIdentityText && lease.ID != scope.lease {
+		if _, isScoped := scope.leases[lease.ID]; scope.leases != nil && !isScoped {
 			continue
 		}
 		r := lease.Intent.Recovery

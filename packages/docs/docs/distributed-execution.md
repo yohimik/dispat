@@ -420,7 +420,9 @@ Without an endpoint, start it in the release repository's checkout. Otherwise, o
 serve as a mailbox, startup fails with `E225`.
 
 `--idle-timeout` exits with code `0` after the configured seconds with no claimed or in-flight work, measured from
-the last activity. Use it for workers started for one release. `SIGINT` and `SIGTERM` wait for claimed work to finish,
+the last activity. A task whose result could not be reported is not in flight: its slot stays held for the next start
+and the worker still stops, but then exits with code `1`, because the unreported result is a failure of the node. Use
+it for workers started for one release. `SIGINT` and `SIGTERM` wait for claimed work to finish,
 then also exit with code `0`.
 
 ## Where a stage runs
@@ -1066,10 +1068,18 @@ A node that was stopped while it held a task keeps that slot charged after it re
 under the user configuration folder, by node name: `$XDG_CONFIG_HOME/dispat/node-state` or
 `~/.config/dispat/node-state` on Linux, and `~/Library/Application Support/dispat/node-state` on macOS. A slot is
 released only when the node reads the task's signed outcome. A missing process, a timeout or a deleted branch does not
-prove that the task's script stopped, so none of them frees it. A node still serving whose task's result could not be
-reported does not wait for a restart: it reads the run's signed ledger for that task again on each of its outcome events
-in the feed and at least every 15 seconds, releases the slot once the task's signed outcome is there, and logs `the
-lease of a task whose result could not be reported was settled by its signed finality`.
+prove that the task's script stopped, so none of them frees it. A node still serving whose task ended and whose result could
+then not be reported does not wait for a restart. It removes the task's checkout, warns `the node keeps the lease of a task whose
+result could not be reported until the first node signs the task's end, or until the node stops`, and reads the run's
+signed ledger for the task's outcome on each of its outcome events in the feed and at least every 15 seconds, once
+for all such tasks and only when the ledger moved. It releases the slot once the signed outcome is there and logs
+`the lease of a task whose result could not be reported was settled by its signed finality`. The task does not keep
+the node busy: a node with `--idle-timeout` still stops when it has nothing else to do, logs `the node stopped
+serving; the lease of a task whose result could not be reported stays held for its next start`, and its next start
+reads the ledger again. Without an idle timeout the node keeps the slot until the outcome is signed or it is stopped.
+Only that case is watched: a result left unreported after the node's handling of the task panicked, the unreported outcome of a
+granted continuation that was not started, a cancellation that could not be acknowledged, and a slot an earlier
+process left whose outcome is signed after the start, all wait for the node's next start.
 
 At start the node warns `unsettled node slots retain capacity until signed Git finality is readable`. The first pass
 that finds ready work it cannot take warns `claim not proposed: recovered node capacity is still held by an unsettled

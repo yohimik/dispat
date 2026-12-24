@@ -29,6 +29,7 @@ func (w *Worker) notifyClaimedFinality(binding ChoreographyRunBinding, events []
 			event.PickupID == workerFinalityNoIdentity || event.GraphRootOID == workerFinalityNoIdentity {
 			continue
 		}
+		w.notifyFailedReturnFinality(event)
 		for identity, task := range w.claimed {
 			intent := task.slotLease.Intent
 			recovery := intent.Recovery

@@ -16,7 +16,10 @@ Its process lifecycle fits a batch job:
 
 - `--idle-timeout` makes it exit with code `0` after that many seconds with nothing claimed and nothing in flight,
   counted from its last activity, so a pod started for one release ends by itself and a long build never ends its own
-  pod.
+  pod. A task whose result could not be reported does not keep the pod running, but the worker then exits with
+  code `1`, so a Job with `restartPolicy: OnFailure` starts the pod again, counted against its `backoffLimit`. The new
+  pod finds the task's slot held until its outcome is signed and, with nothing else to do, ends at its idle timeout
+  with code `0`.
 - A `SIGTERM` stops it as soon as the tasks it has claimed are finished, and that exit is also code `0`.
 - Everything under `--state-dir` can be lost. The object cache is rebuilt, and an assignment is bound to the branch it
   arrived on, so an `emptyDir` volume is a correct state folder.
