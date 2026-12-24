@@ -692,7 +692,11 @@ func (c *LocalGitx) fetchRefsOverTransport(ctx context.Context, remote string, b
 	for i, branch := range branches {
 		args = append(args, "+"+refs[i]+":"+TransportRefPrefix+branch)
 	}
+	started := time.Now()
 	if _, err := c.run(ctx, args...); err != nil {
+		if isEndedFetch(ctx, err) {
+			c.removeEndedFetchLocks(ctx, branches, started)
+		}
 		return transportError(err, remote, "fetching %d refs", len(branches))
 	}
 	return nil

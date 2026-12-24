@@ -56,7 +56,6 @@ const (
 	refFilesPackedPeeledPrefix  = "^"
 	refFilesPackedSeparator     = " "
 	refFilesNameSeparator       = "/"
-	refFilesLockSuffix          = ".lock"
 	// refFilesLooseMaximumBytes bounds one loose ref file: an object id, a
 	// newline and room for what git tolerates after it.
 	refFilesLooseMaximumBytes = 256
@@ -448,7 +447,7 @@ func (r *refFileReader) collectLooseNames(prefix string, names map[string]bool) 
 			if err := r.collectLooseNames(name+refFilesNameSeparator, names); err != nil {
 				return err
 			}
-		case !strings.HasSuffix(name, refFilesLockSuffix) && validRefName(name) == nil:
+		case !strings.HasSuffix(name, refLockSuffix) && validRefName(name) == nil:
 			names[name] = true
 		}
 	}

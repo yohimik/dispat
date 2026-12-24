@@ -87,9 +87,7 @@ const (
 	refTransactionLockLeftMessage = "a ref transaction session was stopped with a transaction open; a lock file " +
 		"it held may be left behind, which fails every write of its ref until it is deleted: once no dispat or " +
 		"git process uses the repository, delete a <ref>.lock or packed-refs.lock of these refs that is still there"
-	refTransactionLocksField     = "locks"
-	refTransactionLockSuffix     = ".lock"
-	refTransactionPackedRefsLock = "packed-refs.lock"
+	refTransactionLocksField = "locks"
 	// refTransactionGitFolderName is a checkout's git directory, where the
 	// lock files of a session in a checkout are.
 	refTransactionGitFolderName = ".git"
@@ -471,9 +469,9 @@ func (s *refTransactionSession) logStopped(process *refTransactionProcess, open 
 func findLeftLocks(dir string, refs []string) []string {
 	var locks []string
 	for _, gitDir := range []string{dir, filepath.Join(dir, refTransactionGitFolderName)} {
-		candidates := []string{filepath.Join(gitDir, refTransactionPackedRefsLock)}
+		candidates := []string{filepath.Join(gitDir, packedRefsLockName)}
 		for _, ref := range refs {
-			candidates = append(candidates, filepath.Join(gitDir, filepath.FromSlash(ref))+refTransactionLockSuffix)
+			candidates = append(candidates, joinRefLockPath(gitDir, ref))
 		}
 		for _, lock := range candidates {
 			if _, err := os.Lstat(lock); err == nil {
