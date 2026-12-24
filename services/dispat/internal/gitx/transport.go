@@ -38,6 +38,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,6 +122,14 @@ var ErrCommitNotOnRef = errors.New("gitx: the commit is not on the fetched ref")
 // never be read back as a release tag, and is never pushed anywhere by the
 // ordinary release paths.
 const TransportRefPrefix = "refs/dispat-transport/"
+
+// bareStoreRefFormatVariable makes git init create a store whose refs are
+// loose and packed files; it outranks init.defaultRefFormat.
+const bareStoreRefFormatVariable = "GIT_DEFAULT_REF_FORMAT=files"
+
+// bareStoreHeadFileName is the file every repository has, whatever its ref
+// format; a store folder without it is not a repository yet.
+const bareStoreHeadFileName = "HEAD"
 
 // The ceilings ErrTransportLimit reports. They bound what a hostile or broken
 // mailbox can make this process allocate, and they are constants rather than
@@ -811,8 +820,20 @@ func (c *LocalGitx) ResolveFetchedCommitTip(ctx context.Context, localRef, wantO
 // in the foreground (see newCommand), and a poll would stall on a repack at
 // whatever moment the cache crossed git's threshold. The node compacts the
 // cache itself, with CollectGarbage, when it has nothing else to do.
+//
+// A new store keeps its refs as files whatever format the operator's git
+// would choose: the ref locks an ended git leaves are found and removed only
+// in that format (see RemoveAbandonedRefLocks). A git too old to know the
+// variable knows no other format. A store already there is reopened without
+// the variable and keeps its format: a git from 2.45 until re-init learned to
+// keep the existing format resets a reftable store's repository version when
+// it is given one, which leaves a store no git opens again.
 func (c *LocalGitx) InitBareStore(ctx context.Context) error {
-	if _, err := c.run(ctx, "init", "--bare", "--quiet"); err != nil {
+	var env []string
+	if _, err := os.Lstat(filepath.Join(c.Dir, bareStoreHeadFileName)); errors.Is(err, fs.ErrNotExist) {
+		env = append(env, bareStoreRefFormatVariable)
+	}
+	if _, err := c.runEnv(ctx, env, "init", "--bare", "--quiet"); err != nil {
 		return fmt.Errorf("gitx: opening the bare object store at %s: %w", c.Dir, err)
 	}
 	for _, setting := range [][2]string{{"gc.auto", "0"}, {"maintenance.auto", "false"}} {

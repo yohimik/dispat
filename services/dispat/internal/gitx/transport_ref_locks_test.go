@@ -5,7 +5,9 @@ package gitx
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -120,6 +122,40 @@ func TestAbandonedRefLocksAreTheOnesMadeBeforeTheLimit(t *testing.T) {
 	again, err := store.git.RemoveAbandonedRefLocks(t.Context(), []string{"old"}, limit)
 	require.NoError(t, err)
 	assert.Empty(t, again.Removed, "a lock already gone is not counted")
+}
+
+// TestANewBareStoreKeepsItsRefsAsFiles: a new node cache keeps its refs as
+// loose and packed files, the format whose abandoned locks a node can find,
+// also where the operator's git configuration asks for reftable.
+func TestANewBareStoreKeepsItsRefsAsFiles(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	require.NoError(t, os.WriteFile(config, []byte("[init]\n\tdefaultRefFormat = reftable\n"), 0o644))
+	t.Setenv("GIT_CONFIG_GLOBAL", config)
+	git := &LocalGitx{Dir: t.TempDir(), Log: zerolog.Nop()}
+
+	require.NoError(t, git.InitBareStore(t.Context()))
+
+	assert.NoDirExists(t, filepath.Join(git.Dir, "reftable"))
+	assert.DirExists(t, filepath.Join(git.Dir, "refs", "heads"))
+}
+
+// TestAReftableBareStoreStaysUsable: a node cache made in the reftable
+// format before new stores were pinned to files is reopened at every start,
+// and stays a reftable repository git still opens, rather than one whose
+// repository version a re-init reset under its reftable extension.
+func TestAReftableBareStoreStaysUsable(t *testing.T) {
+	dir := t.TempDir()
+	if out, err := exec.Command("git", "init", "--bare", "--quiet", "--ref-format=reftable", dir).CombinedOutput(); err != nil {
+		t.Skipf("this git makes no reftable repository: %v: %s", err, out)
+	}
+	git := &LocalGitx{Dir: dir, Log: zerolog.Nop()}
+
+	require.NoError(t, git.InitBareStore(t.Context()))
+	require.NoError(t, git.InitBareStore(t.Context()), "the store is reopened at the next start")
+
+	assert.Equal(t, "reftable", strings.TrimSpace(runGit(t, dir, "rev-parse", "--show-ref-format")))
+	_, err := git.ClearTransportRefs(t.Context())
+	require.NoError(t, err, "git still opens the store")
 }
 
 // TestAKilledPackedRefsRewriteIsRemovedWithItsLock: a git killed while it

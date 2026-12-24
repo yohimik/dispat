@@ -86,7 +86,8 @@ const (
 	// that instant, so the line says what may be left, never that it is.
 	refTransactionLockLeftMessage = "a ref transaction session was stopped with a transaction open; a lock file " +
 		"it held may be left behind, which fails every write of its ref until it is deleted: once no dispat or " +
-		"git process uses the repository, delete a <ref>.lock or packed-refs.lock of these refs that is still there"
+		"git process uses the repository, delete a <ref>.lock or packed-refs.lock of these refs that is still there; " +
+		"a serving node removes those of its own cache itself once no git can still hold them"
 	refTransactionLocksField = "locks"
 	// refTransactionGitFolderName is a checkout's git directory, where the
 	// lock files of a session in a checkout are.
@@ -445,9 +446,10 @@ func (s *refTransactionSession) endLocked(open []string) {
 
 // logStopped says that a process was stopped: a warning when a transaction
 // was open, with its refs and the lock files of them found still there,
-// since only the operator can delete one git left; a debug line otherwise,
-// as no lock is held between transactions. Not every lock is looked for (a
-// linked worktree's, a reftable's), so a warning names the refs either way.
+// since outside a serving node's cache only the operator can delete one git
+// left; a debug line otherwise, as no lock is held between transactions. Not
+// every lock is looked for (a linked worktree's, a reftable's), so a warning
+// names the refs either way.
 func (s *refTransactionSession) logStopped(process *refTransactionProcess, open []string) {
 	if len(open) == 0 {
 		s.log.Debug().Str(refTransactionDirField, s.repository.Dir).Int(refTransactionPIDField, process.cmd.Process.Pid).

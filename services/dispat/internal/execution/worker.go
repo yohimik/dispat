@@ -527,6 +527,10 @@ func (w *Worker) resolveIdleRemainder() time.Duration {
 const (
 	cacheMaintenanceIdle    = time.Minute
 	cacheMaintenanceTimeout = 10 * time.Minute
+
+	workerIdleCacheNotSweptMessage = "the idle node's cache was not swept for abandoned ref locks"
+	workerCacheNotClaimedMessage   = "the node's cache was not claimed"
+	workerLeftoverRefsRetryMessage = "the coordination refs an earlier process fetched are removed once more"
 )
 
 // maintainIdleCache compacts the cache when the node has been idle long
@@ -537,8 +541,12 @@ const (
 // own maintenance is turned off there, because it would otherwise start inside
 // a poll's fetch. So the node collects the garbage itself, on the poll
 // goroutine and with no task in flight: nothing else writes the cache then,
-// which is what makes deleting every unreachable object at once safe. A
-// failure costs disk and nothing else, so it is a debug line, and the next
+// which is what makes deleting every unreachable object at once safe.
+//
+// The ref locks an ended process left are swept first, because a stale
+// packed-refs.lock fails every compaction, and a compaction this bound ended
+// can leave one. A compaction that fails anyway costs disk until one
+// succeeds, which is worth a warning unless the node is stopping; the next
 // idle stretch tries again.
 func (w *Worker) maintainIdleCache(ctx context.Context, now time.Time) {
 	if !w.isCacheMaintenanceDue(now) {
@@ -547,9 +555,14 @@ func (w *Worker) maintainIdleCache(ctx context.Context, now time.Time) {
 	w.lastMaintained = now
 	bounded, done := context.WithTimeout(ctx, cacheMaintenanceTimeout)
 	defer done()
+	if mailbox, ok := w.Mailbox.(*GitMailbox); ok {
+		if _, err := mailbox.sweepAbandonedRefLocks(bounded); err != nil {
+			w.Log.Debug().Err(err).Msg(workerIdleCacheNotSweptMessage)
+		}
+	}
 	started := time.Now()
 	if err := w.Cache.CollectGarbage(bounded); err != nil {
-		w.Log.Debug().Err(err).Msg("the idle node's cache was not compacted")
+		w.warnUnlessStopping(ctx).Err(err).Msg("the idle node's cache was not compacted")
 		return
 	}
 	w.Log.Debug().Dur("took", time.Since(started)).Msg("the idle node's cache was compacted")
@@ -882,17 +895,49 @@ func (w *Worker) resolvePollTimeout() time.Duration {
 // in it, so the whole namespace goes. It happens here rather than when Serve
 // starts because the store may not be open yet, and it happens only once
 // because a store reopened later may already hold the inputs of a task in
-// flight. A failure costs disk and nothing else, so it is a debug line.
+// flight.
+//
+// The node claims the cache first, which removes the ref locks an ended
+// process left there: one lock fails the whole removal, and keeps its ref
+// from being fetched again for as long as the file stays. A lock too young to
+// call abandoned is one a node restarted within abandonedRefLockAge of a kill
+// can meet; the removal then waits for it to age, once and for at most
+// abandonedRefLockAge, and is made again unless the node is stopping, also
+// when the git that held the lock removed it itself meanwhile.
+// A failure after that costs disk for as long as this process runs, which is
+// worth a warning, unless the node is stopping.
 func (w *Worker) clearLeftoverRefs(ctx context.Context) {
 	if w.Cache == nil {
 		return
 	}
+	mailbox, isGitMailbox := w.Mailbox.(*GitMailbox)
+	var lastKept time.Time
+	if isGitMailbox {
+		var err error
+		if lastKept, err = mailbox.claimStore(ctx); err != nil {
+			w.Log.Debug().Err(err).Msg(workerCacheNotClaimedMessage)
+		}
+	}
 	cleared, err := w.Cache.ClearTransportRefs(ctx)
+	if err != nil && !lastKept.IsZero() && mailbox.awaitAbandonedRefLocks(ctx, lastKept) == nil {
+		w.Log.Debug().Err(err).Msg(workerLeftoverRefsRetryMessage)
+		cleared, err = w.Cache.ClearTransportRefs(ctx)
+	}
 	if err != nil {
-		w.Log.Debug().Err(err).Msg("the coordination refs an earlier process fetched were not removed")
+		w.warnUnlessStopping(ctx).Err(err).Msg("the coordination refs an earlier process fetched were not removed")
 		return
 	}
 	w.Log.Debug().Int("refs", cleared).Msg("the coordination refs an earlier process fetched were removed")
+}
+
+// warnUnlessStopping is the event a failure that costs the node disk until a
+// later attempt succeeds is logged on: a warning, or a debug line once the
+// node is stopping, when the failure is the stop's doing.
+func (w *Worker) warnUnlessStopping(ctx context.Context) *zerolog.Event {
+	if ctx.Err() != nil {
+		return w.Log.Debug()
+	}
+	return w.Log.Warn()
 }
 
 // handle decides what one moved branch is, and answers it when it is work

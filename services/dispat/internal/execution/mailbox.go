@@ -140,6 +140,21 @@ const (
 	mailboxNoStepsError                           = "execution: a chain of messages needs at least one"
 )
 
+const (
+	// abandonedRefLockAge is how old a ref lock in a node's own cache has to
+	// be before the node calls it abandoned: git holds a ref's lock for as
+	// long as writing that one ref takes, and a git this process ended is gone
+	// within gitx's wait delay of being told to stop.
+	abandonedRefLockAge = 10 * time.Second
+
+	mailboxBranchesLogField                = "branches"
+	mailboxRefsLogField                    = "refs"
+	mailboxAbandonedRefLocksRemovedMessage = "ref locks an ended process left in this node's cache were removed"
+	mailboxAbandonedRefLocksFailedMessage  = "the ref locks an ended process left in this node's cache could " +
+		"not all be removed"
+	mailboxAbandonedRefLocksRetryMessage = "the fetch met ref locks an ended process left; it is made once more"
+)
+
 // NewGitMailbox opens a mailbox on one endpoint, with git as both the
 // transport and the local object store.
 //
@@ -1114,6 +1129,10 @@ func (m *GitMailbox) fetchRefsFromRemote(ctx context.Context, branches []string)
 	}
 	defer m.releaseRefs()
 	err := m.remote.FetchRefs(ctx, m.endpoint, branches)
+	if err != nil && len(m.removeAbandonedRefLocks(ctx, branches).Removed) > 0 {
+		m.log.Debug().Err(err).Strs(mailboxBranchesLogField, branches).Msg(mailboxAbandonedRefLocksRetryMessage)
+		err = m.remote.FetchRefs(ctx, m.endpoint, branches)
+	}
 	m.memo.Lock()
 	held := make([]string, 0, len(branches))
 	for _, branch := range branches {
@@ -1189,6 +1208,73 @@ func (m *GitMailbox) holdRefs(ctx context.Context) error {
 }
 
 func (m *GitMailbox) releaseRefs() { <-m.store.writers }
+
+// removeAbandonedRefLocks removes the ref locks an ended process left in the
+// store of a serving node, those of branches' transport refs or, with none
+// named, every one (see gitx's RemoveAbandonedRefLocks), and answers what it
+// did. The caller holds the store's refs. Nothing is removed from a store the
+// node did not claim, or once the caller's context ended.
+//
+// A lock is abandoned once it is older than abandonedRefLockAge: no git of
+// this process is writing the refs while the caller holds them, no other
+// process uses the node's cache (worker.lock), and a git an earlier process
+// left running holds a ref's lock for no longer than writing that ref takes.
+// A removal is an info line naming the refs: it happens only after a process
+// died while it updated them, and an operator tracing a failed ref update
+// needs to know the file went.
+func (m *GitMailbox) removeAbandonedRefLocks(ctx context.Context, branches []string) gitx.RefLockSweep {
+	if m.plumbing == nil || !m.store.isOwnedStore() || ctx.Err() != nil {
+		return gitx.RefLockSweep{}
+	}
+	sweep, err := m.plumbing.RemoveAbandonedRefLocks(ctx, branches, time.Now().Add(-abandonedRefLockAge))
+	if err != nil {
+		m.log.Debug().Err(err).Msg(mailboxAbandonedRefLocksFailedMessage)
+	}
+	if len(sweep.Removed) > 0 {
+		m.log.Info().Strs(mailboxRefsLogField, sweep.Removed).Msg(mailboxAbandonedRefLocksRemovedMessage)
+	}
+	return sweep
+}
+
+// claimStore records that a serving node owns the mailbox's store, removes
+// every ref lock an ended process left in it, and answers when the youngest
+// lock it left as too young was made, zero when it left none. It is how a
+// node that took its state folder over starts.
+func (m *GitMailbox) claimStore(ctx context.Context) (time.Time, error) {
+	m.store.own()
+	return m.sweepAbandonedRefLocks(ctx)
+}
+
+// sweepAbandonedRefLocks removes every ref lock an ended process left in the
+// node's claimed store, and answers when the youngest lock it left as too
+// young was made, zero when it left none.
+func (m *GitMailbox) sweepAbandonedRefLocks(ctx context.Context) (time.Time, error) {
+	if err := m.holdRefs(ctx); err != nil {
+		return time.Time{}, err
+	}
+	defer m.releaseRefs()
+	return m.removeAbandonedRefLocks(ctx, nil).LastKept, nil
+}
+
+// awaitAbandonedRefLocks waits until a lock made at lastKept is abandoned,
+// for at most abandonedRefLockAge also when the lock is dated ahead, then
+// sweeps the store again. It answers the context's error when the context
+// ended first, nil otherwise, whether or not the sweep found a lock: the
+// git that held one may have removed it itself meanwhile.
+func (m *GitMailbox) awaitAbandonedRefLocks(ctx context.Context, lastKept time.Time) error {
+	wait := min(max(time.Until(lastKept.Add(abandonedRefLockAge)), 0), abandonedRefLockAge)
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+	}
+	if _, err := m.sweepAbandonedRefLocks(ctx); err != nil {
+		return err
+	}
+	return ctx.Err()
+}
 
 // Forget drops what the memo remembers, which is what a node does when the
 // object store behind it has been rebuilt: the tips are still where they

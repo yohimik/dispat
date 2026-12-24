@@ -41,6 +41,10 @@ type mailboxStoreState struct {
 	// holders counts, per branch, the mailboxes that fetched its ref and have
 	// not given it back. A ref is deleted only when no mailbox holds it.
 	holders map[string]int
+	// isOwned marks a store a serving node claimed as its own; any other may
+	// be used by other processes, and only a node's own cache has ref locks
+	// this process may call abandoned.
+	isOwned bool
 }
 
 func newMailboxStoreState() *mailboxStoreState {
@@ -89,4 +93,18 @@ func (s *mailboxStoreState) release(branches []string, isHeld func(string) bool)
 		deletable = append(deletable, branch)
 	}
 	return deletable
+}
+
+// own records that a serving node owns the store.
+func (s *mailboxStoreState) own() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.isOwned = true
+}
+
+// isOwnedStore reports whether a serving node claimed the store.
+func (s *mailboxStoreState) isOwnedStore() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.isOwned
 }
