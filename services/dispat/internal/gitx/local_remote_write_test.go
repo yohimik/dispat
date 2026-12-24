@@ -444,6 +444,16 @@ func TestLocalRemoteWriteGate(t *testing.T) {
 		"linked worktrees": func(t *testing.T, bare string) {
 			require.NoError(t, os.MkdirAll(filepath.Join(bare, "worktrees", "linked"), 0o755))
 		},
+		"reference-transaction hook": func(t *testing.T, bare string) {
+			writeHook(t, bare, "reference-transaction", "#!/bin/sh\ncat >/dev/null\nexit 0\n")
+		},
+		"reference-transaction hook in hooksPath": func(t *testing.T, bare string) {
+			folder := filepath.Join(bare, "elsewhere")
+			require.NoError(t, os.MkdirAll(folder, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(folder, "reference-transaction"),
+				[]byte("#!/bin/sh\ncat >/dev/null\nexit 0\n"), 0o755))
+			runGit(t, bare, "config", "core.hooksPath", "elsewhere")
+		},
 	}
 	for name, prepare := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -485,9 +495,9 @@ func TestLocalRemoteWriteGate(t *testing.T) {
 	})
 }
 
-// TestLocalRemoteWriteRunsTheReferenceTransactionHook: the transaction is the
-// repository's own, so the hook git runs for every ref transaction, which
-// receive-pack also runs, sees this one.
+// TestLocalRemoteWriteRunsTheReferenceTransactionHook: a repository with a
+// reference-transaction hook is written by the transport, so the hook sees
+// the transaction receive-pack makes, and no verify line of a write in place.
 func TestLocalRemoteWriteRunsTheReferenceTransactionHook(t *testing.T) {
 	f := newWriteFixture(t)
 	record := filepath.Join(t.TempDir(), "transactions")
@@ -496,7 +506,7 @@ func TestLocalRemoteWriteRunsTheReferenceTransactionHook(t *testing.T) {
 	git, log := newLoggedGitx(f.root)
 
 	require.NoError(t, git.PushCreate(t.Context(), f.bare, f.third, "dispat-a"))
-	log.requireNoTransport(t)
+	assert.Equal(t, 1, log.countVerb("push"), "the write went through the transport")
 	recorded, err := os.ReadFile(record)
 	require.NoError(t, err)
 	assert.Contains(t, string(recorded), "committed "+strings.Repeat("0", len(f.third))+" "+f.third+" refs/heads/dispat-a")

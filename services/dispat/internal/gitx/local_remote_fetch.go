@@ -34,16 +34,23 @@ const (
 	localRemotePathFormatFlag     = "--path-format=absolute"
 	localRemoteGitPathFlag        = "--git-path"
 	localRemoteCommonDirFlag      = "--git-common-dir"
-	localRemoteCheckoutPathsCount = 5
+	localRemoteCheckoutPathsCount = 6
 	localRemoteConfigPathIndex    = 0
 	localRemoteShallowPathIndex   = 1
 	localRemotePrePushPathIndex   = 2
 	localRemoteCommonDirIndex     = 3
 	localRemoteObjectFormatIndex  = 4
+	localRemoteRefHookIndex       = 5
 	// localRemotePrePushHookPath is the hook `git push` runs in the pushing
 	// checkout; git's --git-path follows core.hooksPath for it.
 	localRemotePrePushHookPath = "hooks/pre-push"
 	localRemotePrePushReason   = "this checkout has a pre-push hook, which only git push runs"
+	// localRemoteTransactionHookPath is the hook git runs for every ref
+	// transaction of the checkout. A fetch in place would hand it the
+	// transaction's verify lines, each as `<old> <zero> <ref>`, which it
+	// cannot tell from a delete and which git fetch never sends.
+	localRemoteTransactionHookPath   = "hooks/reference-transaction"
+	localRemoteTransactionHookReason = "this checkout has a reference-transaction hook"
 
 	localRemoteCheckoutSettingReasonFormat = "%s sets %s, which git applies to fetched objects"
 	localRemoteCheckoutSubject             = "this checkout"
@@ -68,6 +75,9 @@ var localRemoteFetchSettings = []string{"fetch.fsckobjects", "transfer.fsckobjec
 type localFetchCheckout struct {
 	shallowPath string
 	prePushPath string
+	// refHookPath is where git looks for the checkout's
+	// reference-transaction hook.
+	refHookPath string
 	settings    repositorySettings
 	refFiles    *refFileReader
 	stamp       localFileStamp
@@ -185,7 +195,7 @@ func (r *localRepositoryRemote) copyFetched(ctx context.Context, targets map[str
 
 // findFetchRefusal names what makes git's fetch differ from this file's:
 // hidden refs in the remote, a shallow remote, and a checkout that checks
-// what it receives or is shallow.
+// what it receives, is shallow or has a reference-transaction hook.
 func (r *localRepositoryRemote) findFetchRefusal(ctx context.Context) (string, bool, error) {
 	if refusal, err := r.findReadRefusal(ctx); err != nil || refusal != "" {
 		// A failed read is no operator's doing.
@@ -214,6 +224,9 @@ func (r *localRepositoryRemote) findFetchRefusal(ctx context.Context) (string, b
 	if _, err := os.Lstat(checkout.shallowPath); err == nil {
 		return localRemoteCheckoutShallowReason, false, nil
 	}
+	if isExecutableFile(checkout.refHookPath) {
+		return localRemoteTransactionHookReason, true, nil
+	}
 	return "", false, nil
 }
 
@@ -232,7 +245,8 @@ func (r *localRepositoryRemote) resolveCheckout(ctx context.Context) (*localFetc
 	git := r.transport.git
 	out, err := git.run(ctx, transportResolveRevisionCommandName, localRemotePathFormatFlag,
 		localRemoteGitPathFlag, localRemoteConfigurationFileName, localRemoteGitPathFlag, localRemoteShallowFileName,
-		localRemoteGitPathFlag, localRemotePrePushHookPath, localRemoteCommonDirFlag, looseObjectStoreFormatFlag)
+		localRemoteGitPathFlag, localRemotePrePushHookPath, localRemoteCommonDirFlag, looseObjectStoreFormatFlag,
+		localRemoteGitPathFlag, localRemoteTransactionHookPath)
 	if err != nil {
 		return nil, fmt.Errorf(localRemoteCheckoutPathsErrorFormat, git.Dir, err)
 	}
@@ -242,7 +256,7 @@ func (r *localRepositoryRemote) resolveCheckout(ctx context.Context) (*localFetc
 	}
 	configPath := paths[localRemoteConfigPathIndex]
 	r.checkout = &localFetchCheckout{shallowPath: paths[localRemoteShallowPathIndex], prePushPath: paths[localRemotePrePushPathIndex],
-		settings: repositorySettings{configPath: configPath}, refFiles: newFormatRefFileReader(paths[localRemoteCommonDirIndex], paths[localRemoteObjectFormatIndex]),
+		refHookPath: paths[localRemoteRefHookIndex], settings: repositorySettings{configPath: configPath}, refFiles: newFormatRefFileReader(paths[localRemoteCommonDirIndex], paths[localRemoteObjectFormatIndex]),
 		stamp: stampLocalFile(configPath), describedAt: describedAt}
 	return r.checkout, nil
 }

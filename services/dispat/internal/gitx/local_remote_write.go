@@ -125,9 +125,13 @@ var localRemoteVerdictNames = map[localRemotePushVerdict]string{
 var localRemoteDeleteCurrentAllowances = []string{"false", "no", "off", "0", "ignore", "warn"}
 
 // localRemoteReceiveHooks are the hooks receive-pack runs, any of which can
-// refuse a push or act on it.
+// refuse a push or act on it. The reference-transaction hook would run for a
+// write in place too, but it would be handed the transaction's verify lines,
+// each as `<old> <zero> <ref>`, which it cannot tell from a delete and which
+// a push never sends.
 var localRemoteReceiveHooks = []string{
 	"pre-receive", "update", "post-receive", "post-update", "proc-receive", "push-to-checkout",
+	"reference-transaction",
 }
 
 // localRemoteWriteSettings are the settings with which receive-pack refuses

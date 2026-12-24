@@ -159,11 +159,9 @@ var writeParityScenarios = []writeParityScenario{
 		write: func(ctx context.Context, git *LocalGitx, remote string, f *writeFixture) (string, []BranchOutcome) {
 			return parityPushAnswer(git.PushAdvance(ctx, remote, f.third, "dispat-a", f.first))
 		},
-		// receive-pack dies when the hook aborts, so the transport cannot
-		// tell whether the ref moved; the direct path saw git abort the
-		// transaction before it was prepared, so nothing moved.
-		want:          "refused",
-		wantTransport: "unknown",
+		// The hook sends the write to the transport, and receive-pack dies
+		// when the hook aborts, so neither can tell whether the ref moved.
+		want: "unknown",
 	},
 	{
 		name: "advance of a packed ref",
@@ -467,20 +465,27 @@ func TestLocalRemoteWritesFromAnotherProcessesGitDir(t *testing.T) {
 
 // TestLocalRemoteWriteWhoseAcknowledgementIsLostIsUnknown: a transaction git
 // committed but whose acknowledgement never arrived answers unknown, never
-// applied or refused, and the ref it moved stays moved.
+// applied or refused, and the ref it moved stays moved. The hook that kills
+// the session is installed once the write was let in place, since a
+// repository with such a hook is otherwise written by the transport.
 func TestLocalRemoteWriteWhoseAcknowledgementIsLostIsUnknown(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("signals")
 	}
 	f := newWriteFixture(t)
 	f.seed(t, map[string]string{"refs/heads/dispat-a": f.first})
-	writeHook(t, f.bare, "reference-transaction",
-		"#!/bin/sh\ncat >/dev/null\n[ \"$1\" = committed ] && kill -9 $PPID\nexit 0\n")
-	git, _ := newLoggedGitx(f.root)
+	git, log := newLoggedGitx(f.root)
+	localRemoteOf(t, git, f.bare).session.onStep = func(step string, _ *os.Process) {
+		if step == refTransactionStartStep {
+			writeHook(t, f.bare, "reference-transaction",
+				"#!/bin/sh\ncat >/dev/null\n[ \"$1\" = committed ] && kill -9 $PPID\nexit 0\n")
+		}
+	}
 
 	err := git.PushAdvance(t.Context(), f.bare, f.third, "dispat-a", f.first)
 	assert.Equal(t, "unknown", classifyPushError(err), "%v", err)
 	assert.Equal(t, map[string]string{"refs/heads/dispat-a": f.third}, f.refs(t))
+	log.requireNoTransport(t)
 	git.CloseLocalRemotes()
 }
 

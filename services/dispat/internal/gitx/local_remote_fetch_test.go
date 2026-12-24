@@ -136,6 +136,20 @@ func TestLocalRemoteFetchGate(t *testing.T) {
 			git, _ := newLoggedGitx(f.checkout)
 			return git
 		},
+		"reference-transaction hook": func(t *testing.T, f *fetchFixture) *LocalGitx {
+			writeHook(t, filepath.Join(f.checkout, ".git"), "reference-transaction", "#!/bin/sh\ncat >/dev/null\nexit 0\n")
+			git, _ := newFetchingGitx(f.checkout)
+			return git
+		},
+		"reference-transaction hook in hooksPath": func(t *testing.T, f *fetchFixture) *LocalGitx {
+			folder := filepath.Join(t.TempDir(), "hooks")
+			require.NoError(t, os.MkdirAll(folder, 0o755))
+			require.NoError(t, os.WriteFile(filepath.Join(folder, "reference-transaction"),
+				[]byte("#!/bin/sh\ncat >/dev/null\nexit 0\n"), 0o755))
+			runGit(t, f.checkout, "config", "core.hooksPath", folder)
+			git, _ := newFetchingGitx(f.checkout)
+			return git
+		},
 	}
 	for name, open := range cases {
 		t.Run(name, func(t *testing.T) {
