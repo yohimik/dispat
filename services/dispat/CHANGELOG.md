@@ -1,5 +1,513 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.18 (2026-12-24)
+
+### Fixes
+
+- refuse to clean declared roots against a missing baseline index ([fe3e46e](https://github.com/yohimik/dispat/commit/fe3e46e9d53d90a818a5fad87a26a7a1ef975d3c)) (by yohimik, Claude Opus 5.5)
+  Cleaning a package's declared roots hands the baseline index to git,
+  which reads a missing index as an empty one: the roots were then restored
+  to nothing and the call succeeded. It now refuses a baseline index it
+  cannot read before anything is removed, as a capture already does, and
+  leaves the roots as they are.
+
+- let the close wait for claims still resolving their bindings ([9de03b3](https://github.com/yohimik/dispat/commit/9de03b3604afac6fcc85c73f4d0305ed99fb1539)) (by yohimik, Claude Opus 5.5)
+  A claim resolves its bindings outside the broker's lock, and the
+  resolution captures the first node's checkout against the run's snapshot
+  baselines. The run's return listener outlives the coordinator's close,
+  which still settles Results and Acks through it, so a claim that passed
+  the check before the stop fence could still be capturing when the close
+  sealed and removed the baselines: the data race CI's race lane reported.
+
+  The close now writes the fence, starts no new resolution and gives the
+  ones under way a wait of their own, at most a claim's 30 second control
+  timeout and a quarter of what the close has left, so each is refused for
+  the stop before the seal. A claim after the fence is refused without
+  resolving. A resolution that outlives the wait no longer fails the
+  close: it warns, seals, and the late claim is refused as sealed. A
+  resolver that panics gives its count back. When the close could not
+  write the fence, any claim decided after it, resolved or not, gets an
+  unsettled answer and asks again, rather than a fatal binding error
+  caused by the close's own teardown.
+
+- refuse a claim decided after the seal without a ledger write ([c1d4e0c](https://github.com/yohimik/dispat/commit/c1d4e0c484726effce14cf307e60ee082db29d9b)) (by yohimik, Claude Opus 5.5)
+  A claim refused for the stop after the run's seal tried to write its
+  refusal event, which a sealed ledger rejects, so the node got an
+  unsettled answer and asked again. The refusal now names the seal as its
+  fence and reads sealed, as one found by the receipt lookup already does,
+  and nothing is written after the seal.
+
+- close the snapshot baselines under their own lock ([f7cc6b5](https://github.com/yohimik/dispat/commit/f7cc6b59046657a8732c354b4804c6e62c2c9dde)) (by yohimik, Claude Opus 5.5)
+  The run's snapshot baselines are read by a claim's capture on the return
+  listener and removed by the coordinator's close, and again by the pinned
+  sources' close, which share them. The removal took no lock, so a capture
+  still running at either close raced it. Every read and write of the
+  baselines now takes the snapshots' own lock; the close swaps the map out
+  under it and marks the baselines closed. A capture that already copied
+  its index completes on that copy; a later lookup or record fails with an
+  error and nothing is created again. A second close removes nothing twice.
+
+- recover the ref locks an ended process left in a node cache ([2f2a3ad](https://github.com/yohimik/dispat/commit/2f2a3addeebd32ec8c98190a5db870419c632f48)) (by yohimik, Claude Opus 5.5)
+  A ref lock left in a node's cache, by a worker killed mid-fetch for
+  example, made every later fetch of that branch fail for as long as the
+  file stayed, and made the start-up removal of leftover coordination refs
+  fail as a whole, since one update-ref batch removes them all. A stale
+  packed-refs.lock made every ref removal and every compaction fail, at
+  debug only, so the cache grew and nobody was told.
+
+  The node now claims its cache when it opens it and removes the transport
+  ref locks and the packed-refs lock older than ten seconds there, and the
+  packed-refs.new a killed rewrite leaves unless a younger
+  packed-refs.lock shows a running git writing it, before it removes the
+  leftover refs. It sweeps them again before each idle compaction. A fetch
+  into a claimed cache that fails removes such locks of its own branches
+  and, if it removed any, is made once more. A younger lock may still be
+  held by a running git and stays. When one makes the start-up removal
+  fail, the node waits until it is ten seconds old, once and for at most
+  ten seconds, and tries again unless it is stopping, also when the lock's
+  holder removed it meanwhile. A store no node claimed, such as a checkout
+  other processes use, is never touched. Each removal is an info line
+  naming the refs. A start-up removal or a compaction that still fails is
+  a warning unless the node is stopping.
+
+  The removal knows the files ref format only, so a new cache is made in
+  it whatever git's default. A cache already there is reopened without the
+  pin: a git from 2.45 until re-init kept the existing format resets a
+  reftable store's repository version when given one, and no git opens the
+  store after that. The stop warning of a ref transaction session no
+  longer says only the operator can delete a lock it left.
+
+- remove the ref lock a fetch this process ended left behind ([cb85169](https://github.com/yohimik/dispat/commit/cb85169366f5631e11494ba2f03065b7600378bd)) (by yohimik, Claude Opus 5.5)
+  TestExecutionHybridProviderPublicationGatesLaterCompiledConsumerBuild
+  failed in the Build lane of bebfc613: a worker asked to stop exited 1.
+  The signal ended its poll while a fetch of the run's task branches was
+  updating them. git, ended there, left the lock of the ref it was on, and
+  the drain's fetch of the same branches then failed with "cannot lock ref
+  ... File exists", so the drain could not settle.
+
+  git usually removes its locks when it is terminated, but not always: in
+  a probe that cancelled 2400 fetches at random points, 2 left a lock. A
+  git killed while it holds a lock always leaves it, as on Windows, where
+  a stopped process is terminated. A fetch ended by a signal (on Windows:
+  whose caller's context ended) now removes the locks of the refs it was
+  asked to update, if they are regular files made no earlier than one
+  second before it started; the second is for file systems that keep
+  whole-second times. The transport refs of one store have one writer at a
+  time in this process, so such a lock is the ended fetch's own. A git
+  that exited by itself removed its own locks, so after one nothing is
+  removed. Each removal is logged at debug.
+
+  Every lock path is built from a name validRefName accepts, so no name
+  climbs out of the transport namespace, and the folder the lock is in
+  must resolve, symbolic links and all, inside that namespace. A name or a
+  link that fails either check refuses the whole removal.
+
+- read a receipt branch held here without fetching it ([68ed8dd](https://github.com/yohimik/dispat/commit/68ed8ddc93af5063bce0d57b254bfc23932dcc06)) (by yohimik, Claude Opus 5.5)
+  A Result that comes with a continuation is looked up on two task branches
+  before it is accepted: the continuation's, for an earlier decision of the
+  same claim, and the Result's own. The step listed both branches on the
+  mailbox and then fetched them into this checkout's store, and the fetch was
+  almost all of the lookup: in the probe traces it took 1.8 ms of a 2.0 ms
+  lookup in chain and 3.8 ms of 6.1 ms in long, where it also waited behind
+  the transport refs of other Results' transactions. It copied nothing: every
+  object it walked was already in the store, because the first node wrote it.
+
+  The listing stays, so the tip a lookup reads is still the durable one the
+  mailbox holds. Only the fetch of a tip already held here is skipped: a task
+  commit of a settled ledger event this process indexed (every ledger commit
+  names that commit as a parent, and this process holds a ledger commit only
+  with every object it reaches), or the task's reservation when the objects
+  its verification reads are present. Any other tip is fetched as before. If
+  the walk of a tip read without a fetch fails, for an object removed from
+  the store after the check, the lookup fetches the branch once and walks it
+  again. Only the walk is tried again: a failed read of the ledger after it
+  fails the lookup as before, so an admission step that cannot read the
+  ledger before its CAS decides nothing. A trace line names each decision (branch, tip, reason). The same
+  rule applies to a lookup outside the step.
+
+  Measured interleaved inside quiet on origin/main 2452f5ee, compilation,
+  2 rounds of 3 runs each (66 chain and 36 long hand-offs per binary),
+  against the fix before it, medians:
+
+  | measure (ms)                      | chain base | chain head | long base | long head |
+  | --------------------------------- | ---------- | ---------- | --------- | --------- |
+  | mailbox fetches per Result        | 1.00       | 0.00       | 1.60      | 0.00      |
+  | Result sent -> answered (node)    | 25.60      | 24.55      | 29.62     | 29.17     |
+  | /result served (first node)       | 24.87      | 24.07      | 26.34     | 27.47     |
+  | task end -> next start (node)     | 50.5       | 49.6       | 68.4      | 69.6      |
+  | wall (s)                          | 2.103      | 2.111      | 8.513     | 8.527     |
+
+  The long difference is within its run-to-run spread.
+
+  TestResultWithContinuationReadsBothReceiptBranchesTogether asserts that
+  no receipt branch is fetched between the Result's arrival and its answer;
+  it fails before the change (both branches fetched).
+  TestReceiptLookupFetchesAHeldTipWhoseWalkFails fails without the fetch
+  after a failed walk, and
+  TestReceiptLookupFailsWhereItsLedgerReadFailsAfterAHeldWalk fails where
+  the fetch also follows a failed ledger read. TestReceiptLookupFetchesATipNotHeldHere covers a tip
+  that is not held, and TestReceiptTipIsFetchedUnlessItsObjectsAreHeldHere
+  and TestReceiptTipWithAnAbsentObjectIsFetched pin which tips are fetched.
+
+- bind a continuation to its settlement's own preparation ([ee6e5ea](https://github.com/yohimik/dispat/commit/ee6e5ea324dad2bb2edf664663f48d7c55c74222)) (by yohimik, Claude Opus 5.5)
+  When a package settlement transaction prepared the task a continuation
+  named, the first node resolved that task's bindings twice: once for the
+  preparation and once more for the continuation. Each resolution captured
+  the coordinator checkout again (git rev-parse, git add of the whole
+  checkout into a temporary index, git write-tree) and wrote a prepared
+  carrier. The continuation must bind exactly the transaction's
+  preparation, so the second capture could only cost time or lose the
+  continuation: where it read a changed checkout, or wrote its carrier in
+  another second (the commit time has whole seconds), it named another
+  prepared input and the continuation was refused as not ready, about one
+  chain hand-off in 200. The node then proposed again.
+
+  The continuation now takes the bindings its transaction's preparation was
+  resolved with. Nothing signed changes, and the broker still refuses a
+  continuation whose task was prepared with another input.
+
+  Measured interleaved inside quiet on origin/main 2452f5ee, compilation,
+  2 rounds of 3 runs each (66 chain and 36 long hand-offs per binary),
+  medians:
+
+  | measure (ms)                      | chain base | chain head | long base | long head |
+  | --------------------------------- | ---------- | ---------- | --------- | --------- |
+  | Result sent -> answered (node)    | 28.03      | 25.60      | 31.35     | 29.62     |
+  | /result served (first node)       | 27.51      | 24.87      | 28.73     | 26.34     |
+  | task end -> next start (node)     | 53.7       | 50.5       | 68.6      | 68.4      |
+  | wall (s)                          | 2.153      | 2.103      | 8.502     | 8.513     |
+
+  Long does not prepare at the settlement; its wall is unchanged.
+
+  Tests that fail before the change:
+  TestContinuationBindsItsSettlementsPreparationWithoutASecondCapture
+  (two captures), and
+  TestContinuationIsAdmittedWhereASecondCaptureWouldNameAnotherInput
+  (the continuation is refused).
+  TestContinuationIsRefusedWhereItsTaskWasPreparedWithAnotherInput pins
+  that the broker still refuses a continuation whose task's prepared input
+  really changed.
+
+- stop logging an interrupted output admission as rejected ([44f5f3a](https://github.com/yohimik/dispat/commit/44f5f3a0460f52bdcf766da58b29cc94fb667224)) (by yohimik, Claude Opus 5.5)
+  A run cancelled while this machine captured its own frame's outputs, while
+  a sweep's set was checked, or while a sweep's sets were merged logged
+  "outputs rejected" at warn, with the integrity code and an empty reason,
+  although nothing was found against the set. The plain admission stopped
+  doing this earlier; these paths did not go through its check.
+
+  They now share it. When the context ended before a rule the set breaks was
+  found, the coordinator writes a debug line "output admission interrupted"
+  with the context error, and answers an error that wraps the cancellation
+  and says what was interrupted: a frame's admission, a sweep task's
+  admission, or the merge of a set that was already admitted. These three
+  paths no longer answer E227 in the io-integrity category, so a cancelled
+  run's error line carries no code or category for them. A set that breaks a
+  rule is refused with the warning and E227 as before.
+
+  The summary of a sweep set whose merge was interrupted changes from
+  rejected to admitted, as the ledger records it and as the sets of a sweep
+  interrupted before its merge already were. A sweep task whose admission
+  was interrupted is still summarized as rejected, as its settlement
+  records; the summary's definition of rejected and the distributed
+  execution page now say the word also covers a set the run's end stopped.
+  Nothing else in the summary or the settlement changes.
+
+  TestInterruptedLocalCaptureRejectsNothing,
+  TestInterruptedSweepAdmissionRejectsNothing and
+  TestInterruptedSweepMergeRejectsNothing found the warning before.
+
+- start the longest chain first in a local run ([289b5d0](https://github.com/yohimik/dispat/commit/289b5d0f62a32ec760040f072c3a4648eb1772d9)) (by yohimik, Claude Opus 5.5)
+  On one machine `dispat run` started ready packages in the order they
+  became ready. In the chains mode cell (chains of 1, 2, 4 and 8 builds of
+  750 ms beside 4 builds of 250 ms, two slots) the head of the 8-build chain
+  started second to last among the heads, and the chain ran alone for
+  several seconds at the end: 7.34 to 8.12 s, against Turborepo's 6.94 s.
+
+  A `dispat run` sweep whose budget is above one now asks the scheduler to
+  order each class's ready nodes by the number of nodes on the longest path
+  from them to the end of the graph, the node itself counted, as the
+  distributed nodes already order their proposals. It writes one debug line
+  when it does. Ties keep the order nodes became ready in. A node that needs
+  more than one slot is never overtaken by a node that became ready after
+  it, wherever it waits in the queue, so the wait that keeps a heavy package
+  from starving holds as before. A node is placed by a binary search over
+  the part of the queue it may enter. The insert still moves the queue's
+  tail: a frontier of 32 000 roots appended in one batch drains in 79 ms,
+  against 43 ms in ready order (BenchmarkDrainLongestPathFirstWideFrontier),
+  but 32 000 nodes that each go to the front of the queue take about 560 ms,
+  against 57 ms.
+
+  A sweep with a budget of one, a sweep that signs for observers, the step
+  commands (changelog, autoversion, autowriter, autoreplacer, whose listing
+  follows the order packages finish in) and the release executor keep the
+  order nodes became ready in. Edges, classes, budgets and weights are
+  unchanged.
+
+  Measured on the final code, local mode, five runs each, base and change
+  interleaved under the quiet lock: chains 7.36 s to 6.34 s (6.34 to 6.36);
+  wide, chain, narrow, skew, long, ladder and release within 0.02 s of their
+  base medians.
+
+- name how a worker reaches its mailbox on its started line ([92c2856](https://github.com/yohimik/dispat/commit/92c28560d6a32009780f96f826772dd3c4ed4ffd)) (by yohimik, Claude Opus 5.5)
+  At info nothing said whether a worker read its mailbox in place or went
+  through the git transport; only debug lines did. The `worker started` line
+  now carries mailboxAccess, `in place` or `git transport`, judged as the
+  first poll would judge it. A path that is found readable in place after
+  an earlier judgement gave a reason, such as a mailbox made after the
+  process started, now says so at info rather than debug.
+
+- warn once when a stated store setting sends writes to git ([3bdcd17](https://github.com/yohimik/dispat/commit/3bdcd17421d2c88b1e4d41314c6ff4ec1032e90b)) (by yohimik, Claude Opus 5.5)
+  The docs promise a warning, once per reason, when an operator set up the
+  reason an operation goes through the git transport. A store setting such
+  as core.sharedRepository, which git init --shared writes, GIT_CONFIG, and
+  an unpack limit that keeps every transfer as a pack were handed over with
+  a debug line only, so a shared mailbox sent every write to git without a
+  warning. Such a reason now carries that an operator stated it, and the
+  push and fetch hand-overs warn once for it and repeat at trace. The
+  unpack limit reason names the setting it was read from. A copy over its
+  limits and a store git cannot describe stay debug lines.
+
+- trace a local fetch that ends with its caller ([78a3cc3](https://github.com/yohimik/dispat/commit/78a3cc3198f322409de3500c8ac8d42cee77b971)) (by yohimik, Claude Opus 5.5)
+  A fetch from a mailbox read in place whose caller ended while it copied
+  objects or set its refs returned the error and logged nothing: it hands
+  nothing over to the transport, so no fallback line names it, and its
+  operation line was only written on success. It now writes the operation's
+  trace line with the error, as a failed listing does, so a trace log shows
+  where the fetch stopped.
+
+- say that a failed maintenance after a fetch was this checkout's ([3eae2db](https://github.com/yohimik/dispat/commit/3eae2dbfb60723999270e1845bc637a9c8fa1470)) (by yohimik, Claude Opus 5.5)
+  The automatic maintenance a fetch from a local mailbox runs in this
+  checkout logged `automatic maintenance of a local coordination remote
+  failed` with the mailbox as its remote, the same line a failed maintenance
+  of the mailbox gives. An operator then looked in the wrong repository. The
+  warning now says `automatic maintenance of this checkout failed after a
+  fetch from a local coordination remote`, with the checkout's folder in dir
+  beside the remote.
+
+- give an attached continuation's reason in the reason field ([be0b2dd](https://github.com/yohimik/dispat/commit/be0b2dd2a582d80a12130d96acb697e8768be49e)) (by yohimik, Claude Opus 5.5)
+  The debug line `continuation attached to the result` gave its reason in a
+  field named why. Every other choreography line, and the checkout lines this
+  branch renamed, use reason, so a search for one field missed this line. It
+  now uses ChoreographyReasonLogField. No test or document read the old
+  name.
+
+- warn again when a watch reason returns after a long stamp ([0576b2d](https://github.com/yohimik/dispat/commit/0576b2de2c79e50006b5f3a268310980c9c7e2ed)) (by yohimik, Claude Opus 5.5)
+  A mailbox watch logged each state at its level once and at trace when it
+  came back, however long the mailbox had been stamped in between. A
+  mailbox that was stamped for ten minutes or more and then fell past the
+  entry bound again only got a trace line, which an operator does not see.
+  The watch now forgets the states it reported once the mailbox stayed
+  stamped that long, so the reason is a warning again. A mailbox that flaps
+  sooner still repeats at trace.
+
+- carry a failed listing's error on its in-place trace line ([a0841cf](https://github.com/yohimik/dispat/commit/a0841cf1017ee93bd902d1f4516dd8e00a889c70)) (by yohimik, Claude Opus 5.5)
+  A listing of a path mailbox answered in place logs one trace line with
+  its arguments and how long it took. A listing that failed, as one past
+  the bound on the branches it names, logged the same line with no word
+  of the failure. The line of a listing now carries its error.
+
+- name the same log field the same way in the mailbox path ([0787f2b](https://github.com/yohimik/dispat/commit/0787f2be6c40aa830d09667ff669be2c4998a74c)) (by yohimik, Claude Opus 5.5)
+  Four new lines named a field differently from the lines beside them:
+  the repository a path mailbox is read in was `repository` where the
+  package says `dir`, the reason a task checkout is not made ahead and the
+  reason outputs are left to git were `why` where the new code says
+  `reason`, and the worker's poll period was `pollInterval` where the poll
+  line says `interval`. They now use the common names.
+
+  `outputTree` stays: the older "outputs captured" line and the manifest
+  name the output tree so.
+
+- make four log lines say what happened ([8f7d6f0](https://github.com/yohimik/dispat/commit/8f7d6f02ce59c70366cbf4f74b186507dbeed8b5)) (by yohimik, Claude Opus 5.5)
+  - A task checkout whose worktrees were all removed, and whose records
+    only failed to be pruned, warned "a task checkout was not removed". It
+    now warns that the records of removed task checkouts were not pruned,
+    with the same code and category.
+  - A ref transaction exchange that failed logged its trace line with no
+    error; the line now carries it.
+  - An output entry that could not be read was reported as "an entry is
+    not a regular file"; the reason now gives the error.
+  - The tree listing left to ls-tree named its bound `blobBytes`, read as
+    the tree's weight; the field is now `maxBlobBytes`.
+
+- log three decisions that dropped their error ([11b98b3](https://github.com/yohimik/dispat/commit/11b98b3607fd099ad05d85a03c057bafa181b530)) (by yohimik, Claude Opus 5.5)
+  Three fallbacks of the coordination path were taken with no line:
+
+  - the first node writes no reservation root ahead when the sweep's
+    tasks cannot be listed, and dropped the error;
+  - a worktree record left locked by a killed `git worktree add` whose
+    lock could not be removed stays locked for good, silently;
+  - a ref transaction process that did not answer the start of a
+    transaction is replaced once, with no word of why.
+
+  Each is now a debug line with the error.
+
+- say whether a result's settlement wait ended at its bound ([8651702](https://github.com/yohimik/dispat/commit/86517026a41387456ab1c9cf885935de50d96aaf)) (by yohimik, Claude Opus 5.5)
+  A Result that arrives while an earlier Result's package settlement is
+  under way waits for it, for up to 25 milliseconds. The wait that ran to
+  its bound and the one that ended when every earlier settlement came
+  logged the same line, so which happened could only be guessed from
+  `waited`.
+
+  The line now carries `bounded`, true when the wait ended at its bound.
+  The message and its other fields do not change.
+
+- say that a filter driver declines a task's checkout made ahead ([d33437f](https://github.com/yohimik/dispat/commit/d33437faa3650a5dc6a7e18afecd08183f1e6026)) (by yohimik, Claude Opus 5.5)
+  A worker does not make a task's checkout while the claim is confirmed
+  when git could run a program of the node during it. Any filter.*.smudge
+  or filter.*.process setting is such a case, and git lfs install writes
+  one for every repository of the user, as on GitHub-hosted runners. The
+  info line said only "filter.lfs.process is configured".
+
+  The reason for a filter now says that it is a filter driver git could
+  run while it checks files out. For a filter.lfs.* setting it adds that
+  git lfs install states it; other filters do not get that text. What is
+  declined does not change.
+
+- log what became of a task's checkout made ahead ([c0601ab](https://github.com/yohimik/dispat/commit/c0601ab4dbf651cb17b65a10c08c27160d42d534)) (by yohimik, Claude Opus 5.5)
+  The checkout a worker makes while a claim is confirmed logged wrongly in
+  four places. Its trace line came before the check of what git could run,
+  so a checkout declined ahead was logged as materialized, and it named
+  the task twice in one JSON line. Removing a checkout whose claim did not
+  start logged no run, task or attempt when the returned-claim path removed
+  it. A task that ran in the checkout made ahead said nothing of it. And a
+  configuration git could not read was printed at info as if it were a
+  reason, where it is a failure.
+
+  The trace line now follows the materialization, with how long it took
+  and the error, and a trace line before it says the materialization
+  began, so one that hangs shows as a line without its end. Removal lines
+  go to the logger the checkout was made with. A task that starts in its
+  checkout made ahead says so at debug. A configuration that cannot be
+  read is a warning with the error, once while it lasts; the checkout is
+  declined ahead as before.
+
+- say once that a worker's mailbox watch fell to the poll rhythm ([05173e0](https://github.com/yohimik/dispat/commit/05173e010a2aafaafcd7b6c2d63b473f0eec9d4d)) (by yohimik, Claude Opus 5.5)
+  A worker whose looks at the mailbox kept waking it for nothing doubles
+  the time between looks until it reaches the poll period, and from then
+  on finds new work on its poll rhythm only. That state, which is why such
+  a node notices a run late, was a trace line at every poll period, and
+  leaving it a trace line too.
+
+  Reaching the poll rhythm is now a debug line once, and a trace line for
+  each poll period after it; the reset that leaves it is a debug line.
+
+- say why a worker's mailbox watch is off ([fd602c9](https://github.com/yohimik/dispat/commit/fd602c93a187894bca0465a17f4b3c44eebc829f)) (by yohimik, Claude Opus 5.5)
+  A worker on a mailbox read in place looks at the mailbox's ref files
+  between polls. The look is off for a mailbox reached through the git
+  transport, for a refs/heads that is or holds a symbolic link, and for one
+  that holds 1024 entries or more, which a mailbox kept across runs
+  reaches. The worker logged "the mailbox is not stamped" at debug for all
+  of them alike, so a pool past the bound, which finds new runs on its poll
+  rhythm only, could not be told from one on a remote mailbox.
+
+  The line now carries the reason, and for the entry bound what moves the
+  branches out of the folder (git pack-refs --all). A remote mailbox stays
+  a debug line; a path mailbox the watch cannot read is a warning, since
+  its operator can change it. A state the watch enters again is logged at
+  trace.
+
+- warn once when a mailbox path cannot be read in place ([9fd6e88](https://github.com/yohimik/dispat/commit/9fd6e884f1e13b9089e4787e5d0f94ad842d0a68)) (by yohimik, Claude Opus 5.5)
+  A mailbox named by its absolute path is named so to be read in place.
+  When the path is not a bare repository this process can open (it has a
+  working tree, belongs to another user, holds no repository yet, or
+  GIT_NAMESPACE is set), every operation went through the git transport
+  with one debug line, while the same owner reason found later at an
+  operation was a warning. A path that holds no repository is judged again
+  every minute and repeated that debug line each time.
+
+  The judgement is now a warning with the reason the first time, and a
+  trace line when a later judgement finds the same reason. Two cases stay
+  debug lines, since no operator can remove their reason: a judgement made
+  while the caller's context ended, which is not kept, and the owner
+  reason on Windows, where the owner is not read and every path would
+  give it. A mailbox named by a URL keeps its debug line.
+
+- log a path mailbox's repeated fallbacks at trace ([3c289ec](https://github.com/yohimik/dispat/commit/3c289ec56e888b9e2518bc106a3b81056a0b54ff)) (by yohimik, Claude Opus 5.5)
+  A reason that hands operations of a path mailbox to the git transport
+  holds for every later operation, and a serving node lists its mailbox
+  every 50 ms to 5 s. After the first warning, such a reason was logged at
+  debug for every operation, and a reason no operator set was debug every
+  time from the start. Ref files that could not answer a listing or a
+  read of exact refs, as in a mailbox with a symbolic branch, were a debug
+  line every time too.
+
+  Each is now logged at its level the first time, per operation and
+  reason or per cause, and at trace after it, as the loose object store
+  already logs a declined write. The operator reasons warned about and
+  the operation keys are kept in two sets of 64 per handle, so many
+  distinct operations cannot make an operator reason warn again. Past 64,
+  a set is emptied and its keys are said once more. A reason that names a
+  ref or an error is new for each ref or error, and each is a debug line.
+
+- warn with its path when a stopped write leaves a ref lock ([7c3d7f9](https://github.com/yohimik/dispat/commit/7c3d7f9ad7f12e798f3999155b3b83d967e522a4)) (by yohimik, Claude Opus 5.5)
+  A ref transaction process that does not end within ten seconds of its
+  input closing is sent SIGTERM, and killed if it ignores that. The stop
+  was one debug line saying a lock "may be left behind", for a stop between
+  transactions too, and without the file. A lock file that is left fails
+  every later write of its ref as refused until someone deletes it.
+
+  A stop while a transaction was open is now a warning with the refs of
+  that transaction, and with the paths of their lock files, and of
+  packed-refs.lock, that are still there; git removes its lock files on
+  SIGTERM, so most such warnings name no lock. A stop between transactions
+  stays a debug line, with the repository and the process id only. The
+  stop takes the open commands as a parameter, so the session keeps no
+  copy of the caller's slice.
+
+- say once that a mailbox named by a URL uses the transport ([30d3545](https://github.com/yohimik/dispat/commit/30d3545a0c90532c3f26579a3645701b591f52f3)) (by yohimik, Claude Opus 5.5)
+  A mailbox named by an https, ssh or file:// URL was never judged, so no
+  line said how it is reached, and the reason "it is not an absolute path"
+  could not be printed. From a log, the transport was only the absence of
+  the line a path mailbox gets.
+
+  The handle now logs once at debug that such a remote is reached through
+  the git transport, with the reason and the URL redacted. It compares a
+  digest of each URL with the last one it reported, so a repeat costs no
+  allocation, no lock and no map lookup. A new URL is remembered by its
+  redacted form only, so no credential is kept and a rotated token counts
+  as the same remote, in a set of at most 64 that starts over when full.
+  It does not wait for the judgement of a path.
+  TestLocalRemoteJudgementOfAURLSaysWhy reads that line, also under a
+  caller whose context ended, and
+  TestLocalRemoteURLsAreRememberedBoundedAndRedacted checks the bound, the
+  redaction and the allocations of a repeat.
+
+- say why the shared object reader ends and when a read leaves it ([118504f](https://github.com/yohimik/dispat/commit/118504f83270e5d2924fa0b4b81f57a78836f7eb)) (by yohimik, Claude Opus 5.5)
+  Each end of the shared reader logs one line with its cause: idle, failed,
+  caller ended or closed. A read the shared reader failed logs that failure
+  at debug before git answers it in a process of its own, so a store whose
+  reader keeps dying shows in the log.
+
+- warn once when a newer git leaves object writes to git ([08933ad](https://github.com/yohimik/dispat/commit/08933ad12007cdaeeb418a23018436b6e39383a3)) (by yohimik, Claude Opus 5.5)
+  A git newer than 2.56 turned every in-place object write off with one
+  debug line per store. A store now warns once, naming the git found and the
+  range verified; each write still logs its reason at debug, then trace.
+  CONTRIBUTING.md says what to check before the range is raised.
+
+- send a mailbox with a reference-transaction hook to git push ([2c6c6eb](https://github.com/yohimik/dispat/commit/2c6c6ebce27ebba5b923717f4383075864c6c2af)) (by yohimik, Claude Opus 5.5)
+  A write in place to a mailbox named by its path states a verify line for
+  each ref it relies on, and git handed the mailbox's reference-transaction
+  hook each of them as "<old> <zero> <ref>", the line a delete makes. A
+  hook that refuses deletes of coordination branches therefore refused
+  writes that delete nothing, and a sweep that ends with exit 0 through the
+  mailbox's file:// URL failed through its path; a push never sends such
+  lines. A mailbox with a reference-transaction hook, in its hooks folder
+  or its core.hooksPath, now has its writes and deletes made by git push,
+  warned once as the other hooks are. A fetch in place into a checkout
+  with such a hook, its global core.hooksPath included, goes to git fetch
+  for the same reason.
+
+  The gitx tests that relied on the hook running in place change with the
+  rule: the write and fetch gates gain the hook, the veto parity case and
+  the hook-recording test now expect the transport, and the lost
+  acknowledgement test installs its hook once the write was let in place.
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## services/dispat/v1.11.0-rc.17 (2026-12-23)
 
 ### Fixes
