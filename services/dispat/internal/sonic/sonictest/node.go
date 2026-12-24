@@ -9,6 +9,7 @@
 package sonictest
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/big"
@@ -23,7 +24,6 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
 	"github.com/ethereum/go-ethereum/core/types"
-	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/rpc"
 	"github.com/yohimik/dispat/services/dispat/internal/sonic/bindings"
 )
@@ -101,6 +101,8 @@ type Node struct {
 	// that mined a transaction whose sender was killed before it read the receipt; withheld holds those receipts.
 	withholding string
 	withheld    map[common.Hash]*types.Receipt
+	// controls hold, break and record single signed transactions, for the settlement races.
+	controls settlementControls
 }
 
 // Sent is one applied transaction.
@@ -117,7 +119,7 @@ func New() *Node { return NewOnChain(ChainID) }
 func NewOnChain(chainID uint64) *Node {
 	n := &Node{chainID: chainID, contract: map[common.Address]*abi.ABI{}, head: 100, balances: map[common.Address]*big.Int{}, nonces: map[common.Address]uint64{},
 		receipts: map[common.Hash]*types.Receipt{}, txs: map[common.Hash]*types.Transaction{}, jobs: map[common.Hash]*Job{}, lastAttempt: map[common.Hash]common.Hash{}, commissionRemainder: map[common.Hash]*big.Int{}, cases: map[common.Hash]*juryCase{}, reservations: newReservationBook(), vault: newVault(), reputation: newReputation(),
-		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}, reads: map[string]int{}}
+		times: map[uint64]uint64{}, escrowCredits: map[common.Address]*big.Int{}, wiring: deployedWiring(), codes: deployedCodes(), answers: map[string][]any{}, reads: map[string]int{}, controls: newSettlementControls()}
 	for block := range n.head + 1 {
 		n.times[block] = n.now() - (n.head - block)
 	}
@@ -155,7 +157,7 @@ func (n *Node) Serve() (*httptest.Server, error) {
 	return httptest.NewServer(handler), nil
 }
 
-func (n *Node) now() uint64 { return uint64(time.Now().Unix()) }
+func (n *Node) now() uint64 { return uint64(time.Now().Unix()) - n.controls.clockBehind }
 
 // Head is the latest block.
 func (n *Node) Head() uint64 {
@@ -416,7 +418,7 @@ func (n *Node) apply(c call, isCommitted bool) error {
 		return errors.New("insufficient funds for transfer")
 	}
 	n.balance(c.from).Sub(n.balance(c.from), c.value)
-	n.advance()
+	n.openBlock()
 	commit()
 	n.sent = append(n.sent, Sent{Method: name, From: c.from, Value: c.value})
 	return nil
@@ -499,11 +501,14 @@ func (s *ethService) Call(args callArgs, _ any) (hexutil.Bytes, error) {
 	return s.n.view(c)
 }
 
-func (s *ethService) EstimateGas(args callArgs, _ *string) (hexutil.Uint64, error) {
+func (s *ethService) EstimateGas(ctx context.Context, args callArgs, _ *string) (hexutil.Uint64, error) {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
 	c, err := args.decoded(s.n)
 	if err != nil {
+		return 0, err
+	}
+	if err := s.n.awaitEstimate(ctx, c); err != nil {
 		return 0, err
 	}
 	return estimatedGas, s.n.apply(c, false)
@@ -524,27 +529,7 @@ func (s *ethService) SendRawTransaction(raw hexutil.Bytes) (common.Hash, error) 
 	if err != nil {
 		return common.Hash{}, err
 	}
-	status := types.ReceiptStatusSuccessful
-	if err := s.n.apply(c, true); err != nil {
-		// A chain mines a transaction whose execution reverts, as one another sender's transaction overtook since
-		// its estimate: its nonce is used and its receipt failed.
-		if !strings.HasPrefix(err.Error(), revertedPrefix) {
-			return common.Hash{}, err
-		}
-		status = types.ReceiptStatusFailed
-		s.n.advance()
-	}
-	s.n.nonces[from]++
-	hash := tx.Hash()
-	s.n.txs[hash] = tx
-	block := new(big.Int).SetUint64(s.n.head)
-	receipt := &types.Receipt{TxHash: hash, Status: status, BlockNumber: block, BlockHash: crypto.Keccak256Hash(block.Bytes()), Logs: []*types.Log{}, Type: tx.Type()}
-	if s.n.withholding != "" && status == types.ReceiptStatusSuccessful && s.n.sent[len(s.n.sent)-1].Method == s.n.withholding {
-		s.n.withheld[hash] = receipt
-		return hash, nil
-	}
-	s.n.receipts[hash] = receipt
-	return hash, nil
+	return s.n.submit(tx, c)
 }
 
 func (s *ethService) GetTransactionReceipt(hash common.Hash) *types.Receipt {
@@ -569,6 +554,7 @@ type filterArgs struct {
 func (s *ethService) GetLogs(filter filterArgs) ([]types.Log, error) {
 	s.n.mu.Lock()
 	defer s.n.mu.Unlock()
+	s.n.controls.logQueries++
 	from, err := parseBlock(filter.FromBlock, s.n.head)
 	if err != nil {
 		return nil, err
