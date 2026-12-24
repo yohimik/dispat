@@ -12,14 +12,20 @@ const manualArtifactsMissingErrorFormat = "manual split executor %s has no artif
 
 // manualNodeCommand runs one backend on one executor through the tool's own
 // task runner. The split is the harness's assignment, not the tool's
-// scheduling: neither Nx nor Lerna distributes tasks without Nx Cloud.
+// scheduling: neither Nx nor Lerna distributes tasks without Nx Cloud, and
+// Turborepo has no distributed executor.
 func manualNodeCommand(settings options, node nodeFixture, item task, environment []string, output io.Writer) command {
 	request := command{Dir: node.Root, Name: settings.Tool, Env: peerEnvironment(node, environment), Output: output}
 	request.Env = append(request.Env, "NX_AGENT_NAME="+node.Name)
 	request.Env = append(request.Env, "NX_NO_CLOUD=true", "NX_SKIP_NX_CACHE=true", "NX_CLOUD_DISTRIBUTED_EXECUTION=false")
-	if settings.Tool == nxTool {
+	switch settings.Tool {
+	case nxTool:
 		request.Args = []string{"run", item.Name + ":" + buildScriptName, "--parallel=1", "--skip-nx-cache", "--output-style=stream"}
-	} else {
+	case turboTool:
+		request.Env = append(request.Env, turboTelemetryDisabledEnvironment)
+		request.Args = []string{"run", buildScriptName, turboFilterFlagPrefix + item.Name, turboConcurrencyFlagPrefix + "1",
+			turboCacheDisabledFlag, turboLooseEnvironmentFlag, turboStreamInterfaceFlag, turboStreamLogOrderFlag, turboUpdateNotifierFlag}
+	default:
 		request.Args = []string{"run", buildScriptName, "--scope", item.Name, "--concurrency=1", "--stream"}
 	}
 	return request

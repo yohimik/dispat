@@ -13,9 +13,9 @@ as one graph.
 This page describes the behavior observed in dispat's checked-in experiment campaign. It covers Lerna 10.1.3,
 Nx 24.2.1, Changesets 3.2.0, and the dispat binary under test. Turborepo 2.11.17 has no release command; the
 experiments run the publishing flow its guide documents, `turbo run build` and then Changesets, and its fixed split in
-the distribution mode cells. The figures below predate those Turborepo rows. A separate history replay examines
-repositories released with release-please and Lerna. These are specific versions and configurations, not claims about
-every setup or future release of those tools.
+the distribution mode and LLVM cells. The figures below predate those Turborepo rows. A separate history replay
+examines repositories released with release-please and Lerna. These are specific versions and configurations, not
+claims about every setup or future release of those tools.
 
 The [experiment report](./internals/experiments.mdx) links the commands, fixtures, and recorded results. Use it when you
 want to reproduce a finding or check whether it applies to your project.
@@ -183,7 +183,7 @@ of its three modes' medians. The
 | Release, six-package fixture | `timing six` | As above. dispat and Changesets release `core` and its three direct consumers; Lerna and Nx also release `theme` and `docs`. | dispat 1.58 s, Changesets 2.43 s, Nx 4.11 s, Lerna 4.76 s | dispat faster, one run each. Not the same release set for Lerna and Nx. |
 | Plan | `timing six`, `timing wide` | `dispat status`, `changeset status`, `lerna version` in a scratch clone, `nx release --dry-run`, which also runs every build. | dispat 0.004 s and 0.007 s; Changesets 0.065 s and 0.063 s; Lerna 0.34 s and 0.80 s; Nx 1.90 s and 10.04 s | Different commands; Nx's includes builds. |
 | Distributed builds, short tasks | `modes wide`, `modes chain` | dispat schedules over two executors with signed claims, through a mailbox on the same host that it reads and writes in place. Nx, Lerna and Turborepo run the harness's fixed split, which has no scheduling, transport or verification. | wide: dispat 2.86–3.06 s, Nx 3.42 s, Lerna 3.54 s, Turborepo 2.71 s. chain: dispat 2.09–2.19 s, Nx 2.84 s, Lerna 2.96 s, Turborepo 2.07 s. | dispat faster than Nx's and Lerna's splits by about 0.4 to 0.9 seconds, and slower than Turborepo's by 0.15 to 0.35 seconds in wide and 0.02 to 0.12 seconds in chain. |
-| Distributed builds, LLVM `smoke` | `llvm-smoke` | dispat in each mode; Nx and Lerna in the fixed split. Turborepo has no LLVM cell. | not measured on this candidate | The documentation release measures it on its runner; read the [report](./internals/experiments.mdx#llvm-distributed-build). |
+| Distributed builds, LLVM `smoke` | `llvm-smoke` | dispat in each mode; Nx, Lerna and Turborepo in the fixed split. | not measured on this candidate | The documentation release measures it on its runner; read the [report](./internals/experiments.mdx#llvm-distributed-build). |
 | Distributed release that holds consumer builds for their provider's publication | `modes release` | dispat in each mode. Nx, Lerna, Turborepo and Changesets have no such executor. | dispat 2.24–2.60 s | Only dispat runs it. |
 | Uneven durations | `modes skew` | dispat claims tasks as executors free up, without knowing durations. Nx, Lerna and Turborepo run three static splits: by package order, by turns, and by known durations. | read from the mode table | The cell shows whether dynamic claiming beats each static split. |
 | Long tasks | `modes long` | As `wide`, with 8 builds of 2 seconds. | read from the mode table | The cell shows how much of the run dispat's coordination takes when tasks are long. |

@@ -55,6 +55,9 @@ const (
 	// and its executor's name from the environment, which Nx and Lerna pass
 	// whole.
 	turboLooseEnvironmentFlag = "--env-mode=loose"
+	// turboTelemetryDisabledEnvironment keeps Turborepo from reporting usage
+	// while it is measured.
+	turboTelemetryDisabledEnvironment = "TURBO_TELEMETRY_DISABLED=1"
 )
 
 func runModesCampaign(parent context.Context, args []string) error {
@@ -239,7 +242,7 @@ func modesEnvironment(fixture modesFixture, cell modesCell, secret string) []str
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdPublishKind)) + "=" + strconv.Itoa(cell.PublishHoldMilliseconds),
 		fmt.Sprintf(holdMillisecondsEnvironmentFormat, strings.ToUpper(holdSignKind)) + "=" + strconv.Itoa(cell.SignHoldMilliseconds),
 		"NX_DAEMON=false", "NX_TUI=false", "NX_NO_CLOUD=true", "NX_SKIP_NX_CACHE=true", "NX_CLOUD_DISTRIBUTED_EXECUTION=false",
-		"TURBO_TELEMETRY_DISABLED=1", "CI=true"}
+		turboTelemetryDisabledEnvironment, "CI=true"}
 }
 
 type modesExecution struct {

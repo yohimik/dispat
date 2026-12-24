@@ -250,10 +250,13 @@ executor processes each work in a checkout of their own.
 | `dispat`     | `compilation`, `interpretation`, `hybrid` | `dispat run build` on the coordinator with both executors as choreographers, in that distribution mode |
 | `nx`         | `manual-split`   | the harness gives each executor one backend and runs `nx run <package>:build` there                  |
 | `lerna`      | `manual-split`   | the harness gives each executor one backend and runs `lerna run build --scope <package>` there       |
+| `turbo`      | `manual-split`   | the harness gives each executor one backend and runs `turbo run build --filter=<package>` there, uncached, with `--env-mode=loose` and telemetry off, as in the mode cells |
 | `changesets` | `distributed`    | nothing: Changesets has no build executor, so the record is `unsupported` with no duration           |
 
 `manual-split` is the harness's assignment, not the tool's scheduling. Nx and Lerna distribute tasks only through Nx
-Cloud. Their native `distributed` mode remains available by hand: it needs `NX_CLOUD_ACCESS_TOKEN` and
+Cloud, and Turborepo has no distributed executor, so `manual-split` is its one mode. Its fixture adds a
+`packageManager` field to the workspace manifest and a `turbo.json` with one uncached `build` task; the Nx and Lerna
+fixtures are unchanged. Their native `distributed` mode remains available by hand: it needs `NX_CLOUD_ACCESS_TOKEN` and
 `EXPERIMENTS_NX_CLOUD_ID` in the caller's environment, with `NX_CLOUD_API` and `NX_CLOUD_ENCRYPTION_KEY` for a custom
 endpoint, and records `blocked` with no duration without them. No release passes those credentials.
 
@@ -274,7 +277,7 @@ Actions the cache needs that daemon's containerd image store, which the release 
 campaign, `<tool> <mode>` per line, and `build-experiments` runs it: it removes the workload's previous records, reads
 the image's source once so that no cell is the one that pays for a cold page cache, runs each cell alone, and hands
 the records back to the caller's user however it ends. A failed dispat cell stops the campaign and fails it. A failed
-Nx, Lerna or Changesets cell is a record of that tool and the campaign continues.
+Nx, Lerna, Turborepo or Changesets cell is a record of that tool and the campaign continues.
 
 | Variable                     | Default | Meaning                                              |
 |------------------------------|---------|------------------------------------------------------|

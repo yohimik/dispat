@@ -29,15 +29,17 @@ dependencies:
 # release, under the six-hour job limit. One LLVM smoke configuration built
 # in 499 s with two Ninja jobs on a two-vCPU host, so a smoke cell, both
 # configurations at once on four vCPUs, takes about ten to fifteen minutes
-# and the five timed cells about an hour. A full LLVM configuration has 2510
-# build steps against the smoke profile's 572, and full LLVM and kernel cells
-# were given four and five hours each on two dedicated four-vCPU machines, so
-# neither full profile fits, and the kernel smoke profile, which builds two
-# defconfig kernels per cell, does not fit beside the LLVM one. The timeout
-# bounds one cell at about three times its expected length, so a stalled
-# cell fails the stage long before the job limit.
+# and the six timed cells about an hour and a quarter. A full LLVM
+# configuration has 2510 build steps against the smoke profile's 572, and
+# full LLVM and kernel cells were given four and five hours each on two
+# dedicated four-vCPU machines, so neither full profile fits, and the kernel
+# smoke profile, which builds two defconfig kernels per cell, does not fit
+# beside the LLVM one. The timeout bounds one cell at about three times its
+# expected length, so a stalled cell fails the stage long before the job
+# limit.
 #
-# One repetition of each build cell: a second round would add another hour.
+# One repetition of each build cell: a second round would add another hour
+# and a quarter.
 # The page states that count beside every LLVM figure, and a difference of a
 # few seconds between two four-minute builds is within one repetition's
 # noise, so it reads as a record rather than a ranking.

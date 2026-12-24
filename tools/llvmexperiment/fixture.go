@@ -48,6 +48,10 @@ type packageManifest struct {
 	Workspaces []string              `json:"workspaces,omitempty"`
 	Scripts    map[string]string     `json:"scripts,omitempty"`
 	NX         *projectConfiguration `json:"nx,omitempty"`
+	// PackageManager is written for Turborepo alone, which refuses a
+	// workspace without one, so the other tools' fixtures stay byte for byte
+	// what they were.
+	PackageManager string `json:"packageManager,omitempty"`
 }
 
 type projectConfiguration struct {
@@ -212,10 +216,20 @@ func writeFixtureConfiguration(data fixture, settings options) error {
 	if err := os.WriteFile(filepath.Join(data.Root, ".gitignore"), []byte("node_modules/\n.nx/\nartifacts/\n**/build/\n"), fileMode); err != nil {
 		return err
 	}
-	if err := writeJSON(filepath.Join(data.Root, "package.json"), packageManifest{
-		Name: fixtureName, Version: packageVersion, Private: true, Workspaces: []string{"packages/*"},
-	}); err != nil {
+	root := packageManifest{Name: fixtureName, Version: packageVersion, Private: true, Workspaces: []string{"packages/*"}}
+	if settings.Tool == turboTool {
+		root.PackageManager = turboPackageManager
+	}
+	if err := writeJSON(filepath.Join(data.Root, "package.json"), root); err != nil {
 		return err
+	}
+	if settings.Tool == turboTool {
+		// The build task is never cached, as Nx's and Lerna's runs skip their
+		// cache: a measurement must compile.
+		if err := writeJSON(filepath.Join(data.Root, turboConfigurationFileName), turboConfiguration{
+			Tasks: map[string]turboTaskSettings{buildScriptName: {}}}); err != nil {
+			return err
+		}
 	}
 	if err := writeJSON(filepath.Join(data.Root, "nx.json"), nxConfiguration{
 		CloudID: os.Getenv(cloudIDEnvironmentName), Parallel: 1,

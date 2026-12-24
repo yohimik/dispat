@@ -101,7 +101,11 @@ func initializeMeasurement(settings options, result *buildResult) (*measurement.
 func retainFixture(settings options, data fixture, record *measurement.Measurement) error {
 	descriptor := describeWorkload(settings.Workload)
 	files := map[string]string{}
-	for _, name := range []string{"dispat.yaml", "nx.json", "lerna.json", "package.json"} {
+	names := []string{"dispat.yaml", "nx.json", "lerna.json", "package.json"}
+	if settings.Tool == turboTool {
+		names = append(names, turboConfigurationFileName)
+	}
+	for _, name := range names {
 		content, err := os.ReadFile(filepath.Join(data.Root, name))
 		if err != nil {
 			return err

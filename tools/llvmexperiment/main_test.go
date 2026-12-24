@@ -83,6 +83,7 @@ func TestConfiguredExecutorFailuresFailTheCampaignAndRetainEvidence(t *testing.T
 	t.Setenv(cloudIDEnvironmentName, "test-cloud-not-used")
 	for _, cell := range []struct{ tool, mode string }{
 		{dispatTool, hybridMode}, {nxTool, distributedMode}, {lernaTool, distributedMode}, {nxTool, manualSplitMode}, {lernaTool, manualSplitMode},
+		{turboTool, manualSplitMode},
 	} {
 		tool, mode := cell.tool, cell.mode
 		settings, err := parseOptions([]string{"--tool", tool, "--mode", mode, "--source", t.TempDir(), "--artifacts", t.TempDir(), "--trial-id", "failure"})

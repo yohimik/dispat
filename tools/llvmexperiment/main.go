@@ -198,7 +198,7 @@ func parseOptions(args []string) (options, error) {
 	var settings options
 	flags := flag.NewFlagSet("llvmexperiment run", flag.ContinueOnError)
 	flags.StringVar(&settings.Workload, "workload", llvmWorkload, "llvm or linux-kernel workload")
-	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna, or changesets")
+	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna, turbo, or changesets")
 	flags.StringVar(&settings.Mode, "mode", compilationMode, "compilation, interpretation, hybrid, distributed, or manual-split")
 	flags.StringVar(&settings.Profile, "profile", fullProfile, "full LLVM build, or explicitly partial smoke build")
 	flags.StringVar(&settings.Source, "source", defaultSourcePath, "prepared immutable LLVM source checkout")
@@ -235,6 +235,10 @@ func parseOptions(args []string) (options, error) {
 	case nxTool, lernaTool:
 		if settings.Mode != distributedMode && settings.Mode != manualSplitMode {
 			return settings, fmt.Errorf("%s requires distributed or manual-split mode, got %q", settings.Tool, settings.Mode)
+		}
+	case turboTool:
+		if settings.Mode != manualSplitMode {
+			return settings, fmt.Errorf("Turborepo has no distributed executor and runs only manual-split, got %q", settings.Mode)
 		}
 	case changesetsTool:
 		if settings.Mode != distributedMode {

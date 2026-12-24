@@ -120,6 +120,25 @@ func TestBuildSummaryCountsRepetitionsAndNeverTimesAFailure(t *testing.T) {
 	}
 }
 
+// Turborepo's split is a tool and mode of its own in the summary, beside Nx's
+// and Lerna's, and never folded into either.
+func TestBuildSummaryKeepsTurborepoSplitApart(t *testing.T) {
+	turbo, nx := 241.5, 233.5
+	tools := []string{"nx", "turbo"}
+	results := []*DistributedBuild{
+		{Status: buildCompletedStatus, Mode: "manual-split", Profile: buildSmokeProfile, Seconds: &nx},
+		{Status: buildCompletedStatus, Mode: "manual-split", Profile: buildSmokeProfile, Seconds: &turbo},
+	}
+	var markdown strings.Builder
+	out := bufio.NewWriter(&markdown)
+	writeBuildSummaryMarkdown(out, "LLVM", tools, results)
+	out.Flush()
+	want := "| turbo | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | smoke | 1 / 1 | 241.500s (n=1) |"
+	if !strings.Contains(markdown.String(), want) {
+		t.Fatalf("the summary does not carry %q:\n%s", want, markdown.String())
+	}
+}
+
 func TestBuildStartupOutsideItsWindowIsRefused(t *testing.T) {
 	inside, outside, negative := 1.0, 300.0, -1.0
 	for name, startup := range map[string]*BuildStartup{

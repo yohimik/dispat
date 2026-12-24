@@ -506,15 +506,19 @@ noise. Each row names the Dispat binary it measured, which is the one in the ima
 first build's configuration began, both after the clock started. They separate executor startup and scheduling from
 the build itself. Records written before they were measured show `not recorded`.
 
-Dispat runs its `compilation`, `interpretation`, and `hybrid` modes with both executors as choreographers. Nx and
-Lerna use the explicitly labelled `manual-split` mode: the harness assigns one backend build to each executor and
-invokes that tool there. This is the harness's fixed assignment with no scheduling, transport or verification, a
-lower bound for this graph rather than a competing scheduler, and it does not claim Nx Cloud scheduling. Changesets has no
-distributed build executor, so its entry is `unsupported` with no completion duration. The harness also supports
+Dispat runs its `compilation`, `interpretation`, and `hybrid` modes with both executors as choreographers. Nx,
+Lerna and Turborepo use the explicitly labelled `manual-split` mode: the harness assigns one backend build to each
+executor and invokes that tool there. Turborepo runs as in the mode cells, `turbo run build` filtered to the
+executor's backend, with no cache, `--env-mode=loose` and telemetry off. This is the harness's fixed assignment with no
+scheduling, transport or verification, a lower bound for this graph rather than a competing scheduler, and it does not
+claim Nx Cloud scheduling. Turborepo has no distributed executor, so `manual-split` is its only entry. Changesets has
+no distributed build executor, so its entry is `unsupported` with no completion duration. The harness also supports
 native Nx Cloud agents by hand; those entries remain `blocked` without a connected workspace and credentials, and the
-release does not run them. Each record identifies the mode that actually ran. See the
+release does not run them. Each record identifies the mode that actually ran. Campaigns recorded before Turborepo
+joined have no Turborepo row. See the
 [Nx Cloud commands](https://nx.dev/docs/reference/nx-cloud-cli),
-[Lerna distribution documentation](https://lerna.js.org/docs/features/distribute-tasks), and
+[Lerna distribution documentation](https://lerna.js.org/docs/features/distribute-tasks),
+[Turborepo `run` reference](https://turborepo.dev/docs/reference/run), and
 [Changesets CLI reference](https://changesets.dev/guide/cli).
 
 The release runs the `smoke` profile, which builds `llvm-cxxfilt` and `llvm-size` twice, with X86 and AArch64
@@ -553,7 +557,8 @@ for `x86_64` and `arm64` in separate fresh output trees, both cross-compiled on 
 uses `allmodconfig` and builds `vmlinux`, the architecture's boot image, and all configured modules. The `smoke`
 profile uses `defconfig`, builds the kernel and boot image, and explicitly omits modules. The release does not run
 the kernel workload: even its `smoke` profile does not fit beside the LLVM campaign in one release job, so this table
-stays empty. The harness runs either profile by hand.
+stays empty. The harness runs either profile by hand, with the same tools and modes as the LLVM cells: dispat's three
+modes, Nx, Lerna and Turborepo in `manual-split`, and Changesets `unsupported`.
 
 Each record retains its compiler versions, exact resolved configuration digests, declared configuration omissions,
 module counts, target list, source identity and verified artifact digests. Fresh output trees prevent reuse of prior

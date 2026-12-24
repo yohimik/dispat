@@ -184,11 +184,11 @@ scripts:
       $(sh "$ROOT/scripts/buildx-cache.sh" "experiments-$EXPERIMENTS_BUILD_WORKLOAD") \
       --load --tag "dispat-experiments-$EXPERIMENTS_BUILD_WORKLOAD" "$ROOT"
   # The cells, `<tool> <mode>` per line: Changesets first, whose entry is a
-  # record of having no build executor and takes no time, then the two tools
+  # record of having no build executor and takes no time, then the three tools
   # whose builds the harness splits by hand, then dispat's three modes.
   build-cells: |
     echo "changesets distributed"
-    for tool in nx lerna; do
+    for tool in nx lerna turbo; do
       echo "$tool manual-split"
     done
     for mode in compilation interpretation hybrid; do
@@ -199,7 +199,7 @@ scripts:
   build-cell: |
     set -eu
     : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required (llvm, linux-kernel)}"
-    : "${TOOL:?TOOL is required (dispat, nx, lerna, changesets)}"
+    : "${TOOL:?TOOL is required (dispat, nx, lerna, turbo, changesets)}"
     : "${DISTRIBUTION_MODE:?DISTRIBUTION_MODE is required (compilation, interpretation, hybrid, manual-split, distributed)}"
     profile=${EXPERIMENTS_BUILD_PROFILE:-full}
     timeout=${EXPERIMENTS_BUILD_TIMEOUT:-4h}
@@ -232,9 +232,9 @@ scripts:
   # the report's build context and a workflow artifact can read them.
   #
   # A dispat cell that fails stops the campaign and fails it: nothing that
-  # follows can be compared with it. A failed nx, lerna or changesets cell is a
-  # record of that tool and the campaign continues, as in the release
-  # experiments above.
+  # follows can be compared with it. A failed nx, lerna, turbo or changesets
+  # cell is a record of that tool and the campaign continues, as in the
+  # release experiments above.
   build-experiments: |
     set -eu
     : "${EXPERIMENTS_BUILD_WORKLOAD:?EXPERIMENTS_BUILD_WORKLOAD is required (llvm, linux-kernel)}"
