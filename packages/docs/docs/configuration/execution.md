@@ -291,12 +291,15 @@ asked for it ended is a debug line. At `--log-level debug`, each write in place 
 in place` with its `refs` and `verdict`. An operation that goes through git instead logs `a coordination remote
 operation goes through the git transport` with its `operation` and `reason`, at the level the paragraph before the list
 gives: its warnings show at the default level, and its debug and trace lines only at theirs.
-A worker logs `the mailbox is local: idle polls check for a change without a process` when
-it starts watching the ref files and `the mailbox is not stamped: polls keep their own rhythm` when it stops or cannot.
-A mailbox named by a URL always uses the Git transport. A process says so once, with `the coordination remote is reached
-through the git transport` and the reason `it is not an absolute path`, and of the other lines here the mailbox gets
-only the last. To rule the in-place path out, name the mailbox by its `file://` URL in every link and node configuration
-of the run.
+A worker logs `the mailbox is local: idle polls check for a change without a process` at debug when it starts watching
+the ref files and `the mailbox is not stamped: polls keep their own rhythm` with the `reason` when it stops or cannot.
+That line is a warning only when the mailbox is read in place and its branches cannot be watched: `refs/heads` is or
+holds a symbolic link, or holds 1024 entries or more. For a mailbox reached through the Git transport it is a debug
+line. Each of these lines comes once at its level, and at trace when the watch enters the same state again. A mailbox
+named by a URL always uses the Git transport. A process says so once, with `the coordination remote is reached through
+the git transport` and the reason `it is not an absolute path`, and of the other lines here the mailbox gets only the
+last. To rule the in-place path out, name the mailbox by its `file://` URL in every link and node configuration of the
+run.
 
 Whether the path is a bare repository this process can open is judged once per handle. A path git cannot open yet is
 judged again after a minute, and its operations use the Git transport until then, so create the mailbox before the nodes
