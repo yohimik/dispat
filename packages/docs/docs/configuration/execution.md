@@ -285,7 +285,8 @@ named in a warning, once per store, as the list says.
   every write then costs a git process.
 
 A process says once how it reaches a mailbox named by its path. At `--log-level debug` it logs `the coordination remote
-is a local repository: its refs and objects are read and written there directly`. When it cannot read the path in place,
+is a local repository: its refs and objects are read and written there directly`. That line is at info when an earlier
+judgement gave a reason, such as for a mailbox created after the process started. When it cannot read the path in place,
 it warns `the coordination remote is reached through the git transport` with the `reason`. A path git cannot open is
 judged again each minute, and the same reason then gives a trace line. A judgement cut short because the operation that
 asked for it ended is a debug line. At `--log-level debug`, each write in place logs `a coordination remote was written
@@ -300,8 +301,9 @@ line. Each of these lines comes once at its level, and at trace when the watch e
 mailbox was watched for ten minutes or more in between. A mailbox named by a URL always uses the Git transport.
 A process says so once, with `the coordination remote is reached through
 the git transport` and the reason `it is not an absolute path`, and of the other lines here the mailbox gets only the
-last. To rule the in-place path out, name the mailbox by its `file://` URL in every link and node configuration of the
-run.
+last. At info, the `worker started` line names how the worker reaches its mailbox in `mailboxAccess`: `in place` or
+`git transport`. To rule the in-place path out, name the mailbox by its `file://` URL in every link and node
+configuration of the run.
 
 Whether the path is a bare repository this process can open is judged once per handle. A path git cannot open yet is
 judged again after a minute, and its operations use the Git transport until then, so create the mailbox before the nodes
