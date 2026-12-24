@@ -20,7 +20,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 )
 
-func runCommitMessageValidator(args []string, stderr io.Writer) int {
+func runCommitMessageValidator(args []string, stderr io.Writer, interrupts *processInterrupts) int {
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "dispat: internal commit validator requires one message file")
 		return 1
@@ -36,7 +36,10 @@ func runCommitMessageValidator(args []string, stderr io.Writer) int {
 		return 1
 	}
 
-	message, err := cleanCommitMessage(args[0], os.Getenv("DISPAT_COMMIT_CLEANUP"))
+	message, err := cleanCommitMessage(interrupts, args[0], os.Getenv("DISPAT_COMMIT_CLEANUP"))
+	// Only the cleanup is interruptible: a Ctrl-C during validation or the
+	// rewrite ends the hook the default way.
+	interrupts.close()
 	if err != nil {
 		fmt.Fprintf(stderr, "dispat: clean commit message: %v\n", err)
 		return 1
@@ -83,7 +86,7 @@ func readCommitInput(path string, limit int) ([]byte, error) {
 	return data, nil
 }
 
-func cleanCommitMessage(path, mode string) ([]byte, error) {
+func cleanCommitMessage(interrupts *processInterrupts, path, mode string) ([]byte, error) {
 	message, err := readCommitInput(path, 16<<20)
 	if err != nil {
 		return nil, err
@@ -111,7 +114,7 @@ func cleanCommitMessage(path, mode string) ([]byte, error) {
 	// a hung `git config` is derived from it rather than from a detached
 	// context, and Ctrl-C at a commit prompt ends the hook instead of waiting
 	// out the half minute.
-	base, stop := signalCtx()
+	base, stop := interrupts.interruptibleContext()
 	defer stop()
 	ctx, cancel := context.WithTimeout(base, 30*time.Second)
 	defer cancel()

@@ -151,8 +151,9 @@ func isVerboseVersion(level string) bool {
 // line's phases are runner's, in dispatch.go, each one running only once
 // everything before it has agreed there is a command to run.
 func Run(args []string, stdout, stderr io.Writer) int {
+	interrupts := &processInterrupts{}
 	if os.Getenv("DISPAT_INTERNAL_COMMIT_VALIDATE") != "" {
-		return runCommitMessageValidator(args, stderr)
+		return runCommitMessageValidator(args, stderr, interrupts)
 	}
 	args, gitCommitArgs, gitAuthoring, err := splitGitCommitArgs(args)
 	if err != nil {
@@ -195,10 +196,13 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	defer endCheck()
 	var update notice
 	defer func() { update.print(stdout) }()
+	// Deferred after the notice so it runs first: a Ctrl-C while the notice
+	// waits for the check ends the process the default way.
+	defer interrupts.close()
 
 	r := &runner{
 		fs: fs, o: o, stdout: stdout, stderr: stderr,
-		checkCtx: checkCtx, update: &update,
+		checkCtx: checkCtx, update: &update, interrupts: interrupts,
 		// Pre-config refusals are reported with a bootstrap logger. The config
 		// file's own log settings are not known yet, but the flags are parsed,
 		// so --log-format and --log-level already speak: a CI pipeline reading

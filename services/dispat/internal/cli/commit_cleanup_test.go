@@ -23,21 +23,21 @@ func TestCommitCleanupUsesActualEditorAndPreservesExplicitModes(t *testing.T) {
 	t.Setenv("DISPAT_COMMIT_EDITED", marker)
 	text := "feat(core): add\n\n# retained only without stripping\n"
 	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
-	got, err := cleanCommitMessage(path, "default")
+	got, err := cleanCommitMessage(newTestInterrupts(t), path, "default")
 	require.NoError(t, err)
 	assert.Equal(t, text, string(got))
 	require.NoError(t, os.WriteFile(marker, nil, 0600))
-	got, err = cleanCommitMessage(path, "default")
+	got, err = cleanCommitMessage(newTestInterrupts(t), path, "default")
 	require.NoError(t, err)
 	assert.Equal(t, "feat(core): add\n", string(got))
 	for _, mode := range []string{"whitespace", "verbatim"} {
-		got, err = cleanCommitMessage(path, mode)
+		got, err = cleanCommitMessage(newTestInterrupts(t), path, mode)
 		require.NoError(t, err)
 		assert.Equal(t, text, string(got))
 	}
 	require.NoError(t, exec.Command("git", "config", "core.commentChar", ";").Run())
 	require.NoError(t, os.WriteFile(path, []byte("; comment\nfeat(core): add\n"), 0600))
-	got, err = cleanCommitMessage(path, "strip")
+	got, err = cleanCommitMessage(newTestInterrupts(t), path, "strip")
 	require.NoError(t, err)
 	assert.Equal(t, "feat(core): add\n", string(got))
 }
@@ -51,11 +51,11 @@ func TestCommitScissorsOnlyTruncatesWhenEdited(t *testing.T) {
 	path := filepath.Join(root, "message")
 	text := "feat(core): add\n\n# ------------------------ >8 ------------------------\nnot part of the commit\n"
 	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
-	got, err := cleanCommitMessage(path, "scissors")
+	got, err := cleanCommitMessage(newTestInterrupts(t), path, "scissors")
 	require.NoError(t, err)
 	assert.Equal(t, text, string(got))
 	require.NoError(t, os.WriteFile(marker, nil, 0600))
-	got, err = cleanCommitMessage(path, "scissors")
+	got, err = cleanCommitMessage(newTestInterrupts(t), path, "scissors")
 	require.NoError(t, err)
 	assert.Equal(t, "feat(core): add\n", string(got))
 }
@@ -81,28 +81,28 @@ func TestCommitInputBoundsAndAtomicReplacement(t *testing.T) {
 	_, err = readCommitInput(link, 20)
 	require.ErrorContains(t, err, "regular file")
 	require.ErrorContains(t, replaceCommitMessage(link, nil), "regular file")
-	_, err = cleanCommitMessage(filepath.Join(root, "missing"), "strip")
+	_, err = cleanCommitMessage(newTestInterrupts(t), filepath.Join(root, "missing"), "strip")
 	require.Error(t, err)
 	require.Error(t, replaceCommitMessage(filepath.Join(root, "missing"), nil))
 }
 
 func TestCommitValidatorRejectsInvalidInternalInputs(t *testing.T) {
 	var out bytes.Buffer
-	assert.Equal(t, 1, runCommitMessageValidator(nil, &out))
+	assert.Equal(t, 1, runCommitMessageValidator(nil, &out, newTestInterrupts(t)))
 	assert.Contains(t, out.String(), "requires one message file")
 	root := t.TempDir()
 	config := filepath.Join(root, "parser.json")
 	t.Setenv("DISPAT_COMMIT_PARSER", config)
 	out.Reset()
-	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out))
+	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out, newTestInterrupts(t)))
 	assert.Contains(t, out.String(), "read parser")
 	require.NoError(t, os.WriteFile(config, []byte("invalid JSON"), 0600))
 	out.Reset()
-	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out))
+	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out, newTestInterrupts(t)))
 	assert.Contains(t, out.String(), "decode parser")
 	require.NoError(t, os.WriteFile(config, []byte("{}"), 0600))
 	out.Reset()
-	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out))
+	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out, newTestInterrupts(t)))
 	assert.Contains(t, out.String(), "clean commit")
 }
 
@@ -117,7 +117,7 @@ func TestCommitScissorsUsesConfiguredCommentPrefix(t *testing.T) {
 	for _, tc := range []struct{ key, prefix string }{{"core.commentChar", ";"}, {"core.commentString", "//"}} {
 		require.NoError(t, exec.Command("git", "config", tc.key, tc.prefix).Run())
 		require.NoError(t, os.WriteFile(path, []byte("feat(core): add\n\n"+tc.prefix+" ------------------------ >8 ------------------------\nremoved\n"), 0600))
-		got, err := cleanCommitMessage(path, "scissors")
+		got, err := cleanCommitMessage(newTestInterrupts(t), path, "scissors")
 		require.NoError(t, err)
 		assert.Equal(t, "feat(core): add\n", string(got))
 	}
@@ -137,7 +137,7 @@ func TestCommitMessageWriteFailureIsReportedWithoutTruncation(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0500))
 	defer os.Chmod(dir, 0700)
 	var out bytes.Buffer
-	assert.Equal(t, 1, runCommitMessageValidator([]string{message}, &out))
+	assert.Equal(t, 1, runCommitMessageValidator([]string{message}, &out, newTestInterrupts(t)))
 	assert.Contains(t, out.String(), "write commit message")
 	got, err := os.ReadFile(message)
 	require.NoError(t, err)

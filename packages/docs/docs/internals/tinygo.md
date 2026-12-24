@@ -248,8 +248,8 @@ for, which was enough to suppress the default disposition, and then delivered no
 dispat neither shut down gracefully nor died, and only `SIGKILL` ended it. The receiving goroutine parked itself and
 the only thing that resumed it was the cooperative scheduler's idle hook, which a hosted target running under
 `-scheduler=threads` never calls. net.4 gives the receiver a futex of its own, woken by the handler on the protocol the
-handler already ran, and gives `signal.Stop` a futex rather than a spin. `SIGINT` and `SIGTERM` now reach
-`signal.NotifyContext`, which is the one signal call dispat makes.
+handler already ran, and gives `signal.Stop` a futex rather than a spin. `SIGINT` and `SIGTERM` now reach the
+channel dispat's interrupt handling registers with `signal.Notify`.
 
 Against a fork-built `darwin/arm64` binary the black-box suite reports 543 tests, 694 counting subtests, all passing,
 none failing, in 173 seconds, with one skip: the darwin trust row described above, which the platform verifier decides
@@ -281,7 +281,8 @@ The following limitations remain even when the matrix and integration suite pass
   TLS row refusing the same certificate. dispat only ever reaches TLS through `net/http`, so nothing in dispat sees
   this.
 - **`signal.Ignored` does not link.** The runtime has never implemented `os/signal.signal_ignored`, so a program
-  calling it fails at link time. dispat's only signal call is `signal.NotifyContext`, so nothing in dispat reaches it.
+  calling it fails at link time. dispat calls only `signal.Notify` and `signal.Stop`: for `SIGINT` and `SIGTERM`
+  through kit's `graceful` package, and for `SIGPIPE` on Linux. Nothing in dispat reaches `signal.Ignored`.
 - **`os.Chtimes` is unimplemented.** The TinyGo build uses the supported timestamp syscall when self-update
   promotes or retains a rollback copy. Its retention period starts at that update, even when the file itself is old.
   A distributed run's capture keeps the index's time on its copy of the index through the same syscall, so Git

@@ -203,6 +203,10 @@ github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.2 h1:3vF5AqaYJ3O0hwUrkRa/UE+yOQO
 github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.2/go.mod h1:7engpqT89kQrqxL/l6B5uy6PLf2N6Q0hmnIEKkZxQvY=
 github.com/yohimik/dispat/pkg/writer v1.2.2-rc.2 h1:ZS5mxleIv2HYGyb1DPlNsBvhn/DZqkBfMGw8UTB59Rk=
 github.com/yohimik/dispat/pkg/writer v1.2.2-rc.2/go.mod h1:7dsN+99oJdvi1lLg2R5LaMrcUcRFbgSfuu+yykytGRc=
+github.com/yohimik/kit/pkg/graceful v1.0.0-rc.0 h1:CY76VBb541BOMRJ7kwBC2uXzKNTd8F1CVki3FhitLYI=
+github.com/yohimik/kit/pkg/graceful v1.0.0-rc.0/go.mod h1:whbx9EPixKOHsEQ4kEqr3KYPc224+lw+Iq2Dhxt9IOI=
+github.com/yohimik/kit/pkg/pubsub v1.0.0-rc.1 h1:lHP+0xzG4UVOrtlfVqeEOE1xBm+7qOYkqAbYcsB6suc=
+github.com/yohimik/kit/pkg/pubsub v1.0.0-rc.1/go.mod h1:cggCQU22SdJqgJeZsxHO8RJFmjWxzcgkwmqIs4XkXOA=
 golang.org/x/crypto v0.36.0 h1:AnAEvhDddvBdpY+uR+MyHmuZzzNqXSe/GvuDeob5L34=
 golang.org/x/crypto v0.36.0/go.mod h1:Y4J0ReaxCR1IMaabaSMugxJES1EpwhBHhv2bDHklZvc=
 golang.org/x/exp v0.0.0-20230626212559-97b1e661b5df h1:UA2aFVmmsIlefxMk29Dp2juaUSth8Pyn3Tq5Y5mJGME=

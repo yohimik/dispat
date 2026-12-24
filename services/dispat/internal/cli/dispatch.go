@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -52,6 +50,9 @@ type runner struct {
 	stderr    io.Writer
 	boot      zerolog.Logger
 	workspace *config.Workspace
+	// interrupts gives every command that does real work its interruptible
+	// context.
+	interrupts *processInterrupts
 
 	// checkCtx bounds the background update check; update is Run's, so a
 	// phase that starts the check writes through the pointer and Run's
@@ -85,12 +86,6 @@ type fileTest struct {
 
 // usage prints one command's help on the error stream.
 func (r *runner) usage(cmd string) { printCommandUsage(r.stderr, r.fs, cmd) }
-
-// signalCtx is the interruptible context every command that does real work
-// runs under. The caller defers the returned stop.
-func signalCtx() (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-}
 
 // logger builds the run logger from the flags alone, for the commands that
 // never reach a config file to take a level or a format from.
@@ -497,7 +492,7 @@ func (r *runner) runIfIn(dir string) int {
 		log.Debug().Str("condition", cond.Spec).Str("dir", dir).
 			Bool("held", cond.IsMatch(os.Getenv)).Msg("file condition evaluated")
 	}
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 	code, err := app.RunIf(ctx, app.IfOptions{
 		Branches: r.ifBranches, Else: *r.o.ifElse, OnFailure: *r.o.onFailure,
@@ -547,7 +542,7 @@ func (r *runner) runFor() (int, bool) {
 			return 1, true
 		}
 	}
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 	return r.runForItems(ctx, dir, literalItems(r.inv.items), nil, r.logger()), true
 }
@@ -783,7 +778,7 @@ func (r *runner) runWorker(found config.ResolvedFile) int {
 	if code, isRefused := r.refuseWorkerAuthority(log); isRefused {
 		return code
 	}
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 	if err := app.New(found.Root, cfg, log).ServeTasks(ctx, app.WorkerOptions{
 		StateDir:    *r.o.workerStateDir,
@@ -808,7 +803,7 @@ func (r *runner) runInit() int {
 func (r *runner) runSelfUpdate() int {
 	format := orDefault(*r.o.logFormat, "pretty")
 	log := newLogger(orDefault(*r.o.logLevel, "info"), format, r.stdout)
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 	src := updateSource(r.o, r.fs)
 	src.Prerelease = *r.o.suPrerelease
@@ -899,7 +894,7 @@ func (r *runner) validateInstall() (int, bool) {
 func (r *runner) runInstall() int {
 	format := orDefault(*r.o.logFormat, "pretty")
 	log := newLogger(orDefault(*r.o.logLevel, "info"), format, r.stdout)
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 
 	src := updateSource(r.o, r.fs)
@@ -952,7 +947,7 @@ func (r *runner) runInstall() int {
 // comes from the flags alone, since there is no config file behind them.
 func (r *runner) runManifests() int {
 	log := r.logger()
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 	switch r.inv.cmd {
 	case cmdScanner:
@@ -1041,7 +1036,7 @@ func (r *runner) runConfigured() int {
 			return 1
 		}
 		logSonicNetwork(log, cfg, r.inv.cmd)
-		ctx, stop := signalCtx()
+		ctx, stop := r.interrupts.interruptibleContext()
 		defer stop()
 		if r.inv.cmd == cmdMiner && len(r.inv.args) == 1 {
 			err = mining.Serve(ctx, cfg.Miner, log)
@@ -1094,7 +1089,7 @@ func (r *runner) runConfigured() int {
 	// pin reads again, for a few seconds, while the enclosing release is
 	// between committing a source revision and publishing it, and that wait
 	// has to stop when the operator does.
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 	compose := config.ComposeWorkspaceWithPinResolver
 	if r.inv.cmd == cmdCompute {
@@ -1196,7 +1191,7 @@ func (r *runner) authorCommitWithoutConfig() int {
 		r.boot.Error().Err(rootErr).Msg("cannot resolve repository root")
 		return 1
 	}
-	ctx, stop := signalCtx()
+	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 	log := newLogger(orDefault(*r.o.logLevel, "info"), orDefault(*r.o.logFormat, "pretty"), r.stdout)
 	defaults := &config.File{LogLevel: orDefault(*r.o.logLevel, "info"), LogFormat: orDefault(*r.o.logFormat, "pretty")}
