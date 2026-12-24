@@ -241,20 +241,18 @@ func (w *Worker) settleContinuationByLedger(ctx context.Context, run *workerComp
 	if err != nil {
 		return workerContinuationOutcome{}, workerReturnReceiptUnverified, err
 	}
-	log := w.Log.With().Str(ChoreographyRunLogField, run.binding.Run).
-		Str(ChoreographyTaskLogField, pending.proposal.Task).Logger()
+	// The caller says how it was settled, granted or released: the first
+	// node did not answer, or answered that it holds no receipt.
 	if found {
 		if !isContinuationReceiptOf(receipt, pending.proposal, query) {
 			return workerContinuationOutcome{}, workerReturnReceiptUnverified,
 				fmt.Errorf(returnContinuationReceiptInvalidError)
 		}
-		log.Info().Msg(workerLedgerContinuationMessage)
 		return workerContinuationOutcome{reply: ChoreographyContinuationReply{Receipt: receipt, IsAnswered: true}},
 			workerReturnReceiptVerified, nil
 	}
 	if !isClosed || evidenceOID == workerReturnNoIdentity {
 		return workerContinuationOutcome{}, workerReturnReceiptUnverified, nil
 	}
-	log.Info().Msg(workerLedgerContinuationMessage)
 	return workerContinuationOutcome{evidenceOID: evidenceOID}, workerReturnReceiptVerified, nil
 }

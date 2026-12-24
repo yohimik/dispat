@@ -719,7 +719,9 @@ its `reason`, and `result waited for the package settlement transactions of earl
 and, in `bounded`, whether the wait ended at its bound with a settlement still to come. A node whose result is never sent logs
 `result was not sent; its reserved continuation is released`, and one whose continuation the
 orchestrator holds no receipt for once the result's settlement is in the ledger without it logs `continuation left
-unanswered: the first node holds no receipt and the signed ledger shows its result's settlement did not carry it`. Once its broker is attached, the orchestrator makes,
+unanswered: the first node holds no receipt and the signed ledger shows its result's settlement did not carry it`, or, where the
+ledger holds its claim, `continuation granted by its claim in the signed ledger; the first node holds no receipt`.
+Once its broker is attached, the orchestrator makes,
 beside the run, the loose object folders that its own store and the coordination remote's store lack, so that most
 settlements find their folders made (one that writes before a folder is made creates it as before), and logs `loose
 object folders made ahead of the run's transactions` with how many it `made`; a node does the same for its cache and

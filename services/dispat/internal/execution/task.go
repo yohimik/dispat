@@ -138,8 +138,7 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 			Msg("the assignment describes no frame to run")
 		return taskOutcome{status: StatusFailed}
 	}
-	dir := filepath.Join(w.StateDir, taskWorkDir,
-		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	dir := w.resolveTaskFolder(assignment)
 	var checkout *Checkout
 	defer func() {
 		if outcome.unsettledEffects {

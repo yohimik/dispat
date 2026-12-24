@@ -35,7 +35,6 @@ package execution
 
 import (
 	"context"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -52,6 +51,9 @@ const (
 	checkoutAheadUsedMessage          = "task starts in the checkout materialized while its claim was confirmed"
 	checkoutAheadUnjudgedMessage      = "the programs git could run in a checkout could not be read; the task " +
 		"checkout is materialized once the claim is confirmed"
+	// checkoutAheadReservedMessage is the trace of a continuation's checkout,
+	// started at its reservation, before any claim exists.
+	checkoutAheadReservedMessage = "task checkout started at the continuation's reservation"
 
 	checkoutAheadRemadeMessage = "task checkout made at the continuation's reservation is made again"
 	// checkoutAheadFailedMessage says a checkout made ahead failed and the
@@ -59,7 +61,10 @@ const (
 	checkoutAheadFailedMessage = "task checkout made ahead failed; the start makes it again"
 
 	checkoutAheadOtherFolderReason       = "the claim names another attempt folder"
-	checkoutAheadOtherRepositoriesFormat = "the claim binds repositories %v, the checkout was made at %v"
+	checkoutAheadOtherRepositoriesReason = "the claim binds other repositories than the checkout was made at"
+	checkoutAheadClaimedField            = "claimed"
+	checkoutAheadMadeField               = "made"
+	checkoutAheadRepositorySeparator     = "@"
 	checkoutAheadNoFrameReason           = "the claim describes no frame to run"
 )
 
@@ -84,11 +89,17 @@ type checkoutAhead struct {
 // materializeAhead starts materializing an attempt's checkout, or answers nil
 // for an assignment runTask would refuse before materializing anything.
 func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, log zerolog.Logger) *checkoutAhead {
+	return w.materializeAheadAs(ctx, assignment, log, checkoutAheadMaterializingMessage)
+}
+
+// materializeAheadAs is materializeAhead, whose materialization is traced
+// with message before it begins.
+func (w *Worker) materializeAheadAs(ctx context.Context, assignment Assignment, log zerolog.Logger,
+	message string) *checkoutAhead {
 	if w.Cache == nil || assignment.Package == nil || assignment.Frame == nil || len(assignment.Repositories) == 0 {
 		return nil
 	}
-	dir := filepath.Join(w.StateDir, taskWorkDir,
-		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	dir := w.resolveTaskFolder(assignment)
 	ahead := &checkoutAhead{dir: dir, checkout: w.newTaskCheckout(dir, log), done: make(chan struct{}), log: log,
 		repositories: slices.Clone(assignment.Repositories)}
 	// A checkout of an earlier claim of the attempt discarded aside is
@@ -128,7 +139,7 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 		}
 		// A materialization that hangs is told by this line without the
 		// one that follows it.
-		log.Trace().Msg(checkoutAheadMaterializingMessage)
+		log.Trace().Msg(message)
 		started := time.Now()
 		ahead.err = ahead.checkout.Materialize(ctx, assignment.Repositories)
 		log.Trace().Err(ahead.err).Dur(ChoreographyTookLogField, time.Since(started)).Msg(checkoutAheadStartedMessage)
@@ -148,8 +159,7 @@ func (w *Worker) materializeContinuationAhead(ctx context.Context, run *workerCo
 	}
 	guess := Assignment{Header: Header{Run: run.binding.Run, Task: target.Spec.Task, Attempt: target.Attempt},
 		Repositories: finished.assignment.Repositories, Package: template.Package, Frame: template.Frame}
-	return w.materializeAhead(ctx, guess, w.Log.With().Str("run", guess.Run).Str("task", guess.Task).
-		Int("attempt", guess.Attempt).Logger())
+	return w.materializeAheadAs(ctx, guess, w.newAttemptLog(guess.Header), checkoutAheadReservedMessage)
 }
 
 // adoptAhead answers the checkout made ahead when it is exactly the one the
@@ -168,22 +178,44 @@ func (w *Worker) adoptAhead(ctx context.Context, ahead *checkoutAhead, assignmen
 		}
 	default:
 	}
-	reason := ""
-	dir := filepath.Join(w.StateDir, taskWorkDir,
-		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	event := log.Debug()
 	switch {
-	case ahead.dir != dir:
-		reason = checkoutAheadOtherFolderReason
+	case ahead.dir != w.resolveTaskFolder(assignment):
+		event = event.Str(ChoreographyReasonLogField, checkoutAheadOtherFolderReason)
 	case assignment.Package == nil || assignment.Frame == nil:
-		reason = checkoutAheadNoFrameReason
+		event = event.Str(ChoreographyReasonLogField, checkoutAheadNoFrameReason)
 	case !slices.Equal(ahead.repositories, assignment.Repositories):
-		reason = fmt.Sprintf(checkoutAheadOtherRepositoriesFormat, assignment.Repositories, ahead.repositories)
+		event = event.Str(ChoreographyReasonLogField, checkoutAheadOtherRepositoriesReason).
+			Strs(checkoutAheadClaimedField, formatAheadRepositories(assignment.Repositories)).
+			Strs(checkoutAheadMadeField, formatAheadRepositories(ahead.repositories))
 	default:
 		return ahead
 	}
-	log.Debug().Str(ChoreographyReasonLogField, reason).Msg(checkoutAheadRemadeMessage)
+	event.Msg(checkoutAheadRemadeMessage)
 	w.discardAheadAside(ctx, ahead)
 	return nil
+}
+
+// resolveTaskFolder answers the folder of an assignment's attempt.
+func (w *Worker) resolveTaskFolder(assignment Assignment) string {
+	return filepath.Join(w.StateDir, taskWorkDir,
+		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+}
+
+// newAttemptLog answers the node's logger with an attempt's run, task and
+// attempt.
+func (w *Worker) newAttemptLog(header Header) zerolog.Logger {
+	return w.Log.With().Str(ChoreographyRunLogField, header.Run).Str(ChoreographyTaskLogField, header.Task).
+		Int(ChoreographyAttemptLogField, header.Attempt).Logger()
+}
+
+// formatAheadRepositories names each repository with its snapshot.
+func formatAheadRepositories(repositories []AssignmentRepository) []string {
+	named := make([]string, 0, len(repositories))
+	for _, repository := range repositories {
+		named = append(named, repository.Name+checkoutAheadRepositorySeparator+repository.Snapshot)
+	}
+	return named
 }
 
 // newTaskCheckout opens the checkout of one attempt's task folder.

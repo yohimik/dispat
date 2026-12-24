@@ -6,6 +6,7 @@ package execution
 import (
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -90,6 +91,31 @@ func TestUnansweredContinuationIsGrantedByItsClaimOverASettledPackage(t *testing
 			assert.False(t, outcome.reply.Receipt.Refused)
 		})
 	}
+}
+
+// TestAContinuationTheFirstNodeHoldsNoReceiptForIsGrantedByTheLedgerOnce: the
+// first node answers that it holds no receipt, and the ledger holds the claim.
+// The node logs the grant once, as one the first node answered, never that
+// the first node did not answer.
+func TestAContinuationTheFirstNodeHoldsNoReceiptForIsGrantedByTheLedgerOnce(t *testing.T) {
+	f := newSettlementTransactionFixture(t)
+	proposal := f.continuationProposal(t)
+	f.writeNamedClaimTransaction(t, proposal)
+	worker, run, pending := ledgerFrontierRun(t, f, proposal, 0)
+	logged := &lockedBuffer{}
+	worker.Log = zerolog.New(logged).Level(zerolog.InfoLevel)
+	run.channel = &workerReturnChannel{binding: f.binding, client: &fakeWorkerReturn{
+		lookup: func(ChoreographyReceiptQuery) (ChoreographyReceipt, bool, error) {
+			return ChoreographyReceipt{}, false, nil
+		}}}
+	query, err := FormatClaimReceiptQuery(pending.proposal)
+	require.NoError(t, err)
+	outcome, isResolved, err := worker.resolveUnknownContinuation(t.Context(), run, pending, query)
+	require.NoError(t, err)
+	require.True(t, isResolved)
+	require.True(t, outcome.reply.IsAnswered, "granted by its claim")
+	assert.Len(t, logged.lines(t, continuationClaimedByLedgerMessage), 1)
+	assert.Empty(t, logged.lines(t, workerLedgerContinuationMessage), "the first node answered")
 }
 
 // TestUnansweredContinuationIsRefusedWhereTheLedgerShowsItCannotBeAdmitted:

@@ -44,15 +44,18 @@ const (
 	continuationUnsettledMessage  = "continuation outcome unknown; resubmitting the same result and continuation"
 	continuationReleasedMessage   = "continuation released; the node proposes as usual"
 	continuationUnansweredMessage = "continuation left unanswered: the first node holds no receipt and the signed ledger shows its result's settlement did not carry it"
-	continuationVerifiedMessage   = "continuation claim verified against the signed feed"
-	continuationMismatchMessage   = "continuation claim does not bind the input identity this node derives; the task is not run"
-	continuationReportFailedMsg   = "the continuation that was not run could not be reported"
-	continuationOutcomeLogField   = "outcome"
-	continuationTargetLogField    = "continuation"
-	continuationGrantedOutcome    = "granted"
-	continuationRefusedOutcome    = "refused"
-	continuationNotDecidedOutcome = "not decided"
-	continuationNotSentOutcome    = "not sent"
+	// continuationClaimedByLedgerMessage is a continuation the first node
+	// answered it holds no receipt for, granted by its claim in the ledger.
+	continuationClaimedByLedgerMessage = "continuation granted by its claim in the signed ledger; the first node holds no receipt"
+	continuationVerifiedMessage        = "continuation claim verified against the signed feed"
+	continuationMismatchMessage        = "continuation claim does not bind the input identity this node derives; the task is not run"
+	continuationReportFailedMsg        = "the continuation that was not run could not be reported"
+	continuationOutcomeLogField        = "outcome"
+	continuationTargetLogField         = "continuation"
+	continuationGrantedOutcome         = "granted"
+	continuationRefusedOutcome         = "refused"
+	continuationNotDecidedOutcome      = "not decided"
+	continuationNotSentOutcome         = "not sent"
 
 	continuationClaimWaitErrorFormat = "execution: continuation claim of task %s is not in the signed feed at its receipt's position"
 )
@@ -433,9 +436,13 @@ func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerComp
 				return workerContinuationOutcome{}, workerReturnReceiptUnverified, nil
 			}
 			outcome, isResolved, ledgerErr := w.settleContinuationByLedger(ctx, run, pending, query)
-			if isResolved && !outcome.reply.IsAnswered {
+			if isResolved {
+				message := continuationUnansweredMessage
+				if outcome.reply.IsAnswered {
+					message = continuationClaimedByLedgerMessage
+				}
 				w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
-					Msg(continuationUnansweredMessage)
+					Msg(message)
 			}
 			return outcome, isResolved, ledgerErr
 		}
@@ -448,6 +455,8 @@ func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerComp
 	}
 	outcome, isResolved, ledgerErr := w.settleContinuationByLedger(ctx, run, pending, query)
 	if isResolved {
+		w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
+			Msg(workerLedgerContinuationMessage)
 		return outcome, isResolved, nil
 	}
 	return workerContinuationOutcome{}, workerReturnReceiptUnverified, errors.Join(err, ledgerErr)

@@ -280,7 +280,8 @@ func TestAContinuationLeftUnansweredIsNotReleasedOnAnUnsignedNotFound(t *testing
 	require.NotNil(t, fixture.run.pending[continuationTestApp])
 	task := fixture.run.frontier.tasks[continuationTestLibrary]
 	task.state, task.packageSettled = frontierTerminal, true
-	settled, _ = fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+	settled, err = fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+	require.Error(t, err, "the fixture's run has no ledger to read")
 	require.Equal(t, compiledClaimUnsettled, settled, "a not found that the ledger does not confirm releases nothing")
 	require.Equal(t, 2, lookups)
 	require.NotNil(t, fixture.run.pending[continuationTestApp])
