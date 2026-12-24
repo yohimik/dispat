@@ -242,14 +242,15 @@ cache, so for a mailbox on NFS, SMB or a cluster file system use a `file://`, `s
   fetch goes to `git fetch`.
 
 An operation goes through `git push`, `git fetch` or `git ls-remote` instead in these cases, and a debug line says why,
-with the operation and the reason. A warning says it the first time a process meets the reason for that mailbox when the
-reason is a hook or a `core.hooksPath` only git can expand; a `receive.*`, `transfer.*`, `uploadpack.hideRefs`,
-`fetch.fsckObjects`, `protocol.allow`, `protocol.file.allow`, `url.<base>.insteadOf` or `url.<base>.pushInsteadOf`
-setting; `GIT_ALLOW_PROTOCOL`; linked worktrees; a shallow mailbox; or a mailbox found to belong to another user after
-it was opened. Every other reason gets the debug line only: a store setting such as the `core.sharedRepository` that
-`git init --shared` writes, `GIT_CONFIG`, an unpack limit, a copy over the limits or of objects it leaves to git, a git
-version outside the ranges below, a shallow checkout, and what is found when the path is first opened, such as a
-repository that is not bare or belongs to another user, or `GIT_NAMESPACE` set when the process starts.
+with the operation and the reason, the first time for each operation and reason. Later operations for the same reason
+log it at trace. A warning says it the first time a process meets the reason for that mailbox when the reason is a hook
+or a `core.hooksPath` only git can expand; a `receive.*`, `transfer.*`, `uploadpack.hideRefs`, `fetch.fsckObjects`,
+`protocol.allow`, `protocol.file.allow`, `url.<base>.insteadOf` or `url.<base>.pushInsteadOf` setting;
+`GIT_ALLOW_PROTOCOL`; linked worktrees; a shallow mailbox; or a mailbox found to belong to another user after it was
+opened. Every other reason gets the debug line only: a store setting such as the `core.sharedRepository` that `git init
+--shared` writes, `GIT_CONFIG`, an unpack limit, a copy over the limits or of objects it leaves to git, a git version
+outside the ranges below, a shallow checkout, and what is found when the path is first opened, such as a repository that
+is not bare or belongs to another user, or `GIT_NAMESPACE` set when the process starts.
 
 - The repository is not bare, has a working tree or belongs to another user, or `GIT_NAMESPACE` is set.
 - The checkout rewrites the path with `url.<base>.insteadOf` or `url.<base>.pushInsteadOf`, with any of the values of
@@ -284,13 +285,14 @@ repository that is not bare or belongs to another user, or `GIT_NAMESPACE` set w
 At `--log-level debug` a process says once how it reaches a mailbox named by its path: `the coordination remote is a
 local repository: its refs and objects are read and written there directly`, or `the coordination remote is reached
 through the git transport` with the `reason`, which a path git cannot open repeats each minute. Each write in place logs
-`a coordination remote was written in place` with its `refs` and `verdict`, and each operation that goes through git
-instead logs `a coordination remote operation goes through the git transport` with its `operation` and `reason`. A
-worker logs `the mailbox is local: idle polls check for a change without a process` when it starts watching the ref
-files and `the mailbox is not stamped: polls keep their own rhythm` when it stops or cannot. A mailbox named by a URL
-always uses the Git transport. A process says so once, with `the coordination remote is reached through the git
-transport` and the reason `it is not an absolute path`, and of the other lines here the mailbox gets only the last. To
-rule the in-place path out, name the mailbox by its `file://` URL in every link and node configuration of the run.
+`a coordination remote was written in place` with its `refs` and `verdict`, and an operation that goes through git
+instead logs `a coordination remote operation goes through the git transport` with its `operation` and `reason`, at the
+level the list above gives the first time and at trace after it. A worker logs `the mailbox is local: idle polls check
+for a change without a process` when it starts watching the ref files and `the mailbox is not stamped: polls keep their
+own rhythm` when it stops or cannot. A mailbox named by a URL always uses the Git transport. A process says so once,
+with `the coordination remote is reached through the git transport` and the reason `it is not an absolute path`, and of
+the other lines here the mailbox gets only the last. To rule the in-place path out, name the mailbox by its `file://`
+URL in every link and node configuration of the run.
 
 Whether the path is a bare repository this process can open is judged once per handle. A path git cannot open yet is
 judged again after a minute, and its operations use the Git transport until then, so create the mailbox before the nodes
