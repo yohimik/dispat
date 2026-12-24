@@ -150,6 +150,9 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 		// them, and the removal no longer waits in front of it.
 		removing := context.WithoutCancel(ctx)
 		outcome.release = sync.OnceFunc(func() {
+			// A start that stopped waiting for a discard of its folder
+			// leaves the folder to that discard first.
+			_ = w.waitDiscarded(removing, dir)
 			w.removeTaskCheckout(removing, checkout, dir, log)
 		})
 		// Deferred functions run while a panic unwinds too: the task carries
@@ -170,9 +173,10 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	}
 	if !isAhead {
 		w.discardAhead(ctx, task.ahead)
-		w.waitDiscarded(dir)
-		checkout = w.newTaskCheckout(dir, log)
-		err = checkout.Materialize(ctx, assignment.Repositories)
+		if err = w.waitDiscarded(ctx, dir); err == nil {
+			checkout = w.newTaskCheckout(dir, log)
+			err = checkout.Materialize(ctx, assignment.Repositories)
+		}
 	}
 	if err != nil {
 		log.Error().Err(err).Str("code", CodeIntegrity).Str("category", CategoryIntegrity).

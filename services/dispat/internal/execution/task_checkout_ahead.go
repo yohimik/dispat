@@ -74,7 +74,8 @@ type checkoutAhead struct {
 	done         chan struct{}
 	err          error
 	// isDeclined says nothing was materialized: the checkout could run
-	// configured code, and is left to the start.
+	// configured code, or its context ended while it waited for a discard
+	// of its folder, and is left to the start.
 	isDeclined bool
 	// log names the attempt, whoever ends up removing the checkout.
 	log zerolog.Logger
@@ -91,11 +92,17 @@ func (w *Worker) materializeAhead(ctx context.Context, assignment Assignment, lo
 	ahead := &checkoutAhead{dir: dir, checkout: w.newTaskCheckout(dir, log), done: make(chan struct{}), log: log,
 		repositories: slices.Clone(assignment.Repositories)}
 	// A checkout of an earlier claim of the attempt discarded aside is
-	// removed first; one discarded after this is this one's own.
+	// removed first; one discarded after this is this one's own. One whose
+	// context ends first makes nothing, and is left to the start.
 	discarded := w.discardedAside(dir)
 	go func() {
 		defer close(ahead.done)
-		<-discarded
+		// Nothing discarded at the folder lets it go on, even under an
+		// ended context, so that its judgement says why it stopped.
+		if awaitDiscard(ctx, discarded) != nil {
+			ahead.isDeclined = true
+			return
+		}
 		reason, err := w.checkoutCode.Judge(ctx, w.Cache)
 		if err != nil {
 			// A configuration git could not read is a failure, not a
@@ -246,9 +253,27 @@ func (w *Worker) discardAheadAside(ctx context.Context, ahead *checkoutAhead) {
 	}()
 }
 
-// waitDiscarded waits until a checkout discarded aside at dir is removed.
-func (w *Worker) waitDiscarded(dir string) {
-	<-w.discardedAside(dir)
+// waitDiscarded waits until a checkout discarded aside at dir is removed, or
+// answers why ctx ended first.
+func (w *Worker) waitDiscarded(ctx context.Context, dir string) error {
+	return awaitDiscard(ctx, w.discardedAside(dir))
+}
+
+// awaitDiscard waits until discarded closes, or answers why ctx ended first.
+// A channel already closed is answered nil even under an ended context, so a
+// caller with nothing discarded goes on and says itself why it stopped.
+func awaitDiscard(ctx context.Context, discarded <-chan struct{}) error {
+	select {
+	case <-discarded:
+		return nil
+	default:
+	}
+	select {
+	case <-discarded:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // discardedAside answers a channel that closes once the checkout being

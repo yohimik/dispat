@@ -139,7 +139,7 @@ func TestAClaimThatDoesNotStartLeavesItsCheckoutsRemovalBehind(t *testing.T) {
 	}
 	require.DirExists(t, dir, "the removal is still held back")
 	require.NoError(t, os.WriteFile(marker, nil, 0o600))
-	fixture.worker.waitDiscarded(dir)
+	require.NoError(t, fixture.worker.waitDiscarded(t.Context(), dir))
 	require.NoDirExists(t, dir, "the task folder is removed")
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "no worktree is left")
 }
@@ -185,6 +185,70 @@ func TestALaterCheckoutOfTheFolderWaitsForItsRemovalAside(t *testing.T) {
 	require.NoDirExists(t, dir)
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
 }
+
+// TestACheckoutWhoseContextEndsWhileItWaitsForARemovalAsideMakesNothing: a
+// later checkout of a folder whose removal aside hangs stops waiting once its
+// context ends, makes nothing and leaves the folder to the start, and a start
+// stops waiting for that removal on its own context; the removal then ends
+// as it would have.
+func TestACheckoutWhoseContextEndsWhileItWaitsForARemovalAsideMakesNothing(t *testing.T) {
+	marker := holdWorktreeRemovals(t)
+	t.Cleanup(func() { _ = os.WriteFile(marker, nil, 0o600) })
+	fixture := newWorkerPickupFixture(t)
+	moved, err := fixture.remote.mailbox.commitMessage(t.Context(), MessageCancel,
+		[]byte(`{"moved":true}`), []string{fixture.task.claimed}, nil)
+	require.NoError(t, err)
+	require.NoError(t, fixture.remote.git.PushAdvance(t.Context(), fixture.remote.endpoint, moved,
+		fixture.task.tip.Branch, fixture.task.claimed))
+	fixture.worker.Seen = nil
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
+	dir := filepath.Join(fixture.worker.StateDir, taskWorkDir,
+		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	started, _, _ := fixture.worker.startReturnedClaim(returnedClaimStart{
+		LookupContext: t.Context(), TaskContext: t.Context(), Tip: fixture.task.tip,
+		Assignment: assignment, ClaimOID: fixture.task.claimed,
+		Held:         []NodeSlotLease{fixture.task.slotLease},
+		VerifiedHead: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
+	require.False(t, started)
+	require.DirExists(t, dir, "the removal aside is held back")
+	ctx, cancel := context.WithCancel(t.Context())
+	later := fixture.worker.materializeAhead(ctx, assignment, zerolog.Nop())
+	require.NotNil(t, later)
+	cancel()
+	select {
+	case <-later.done:
+	case <-time.After(2 * time.Second):
+		require.FailNow(t, "the later checkout waited for the removal aside past its context")
+	}
+	_, isMade, err := later.wait(dir)
+	require.NoError(t, err)
+	require.False(t, isMade, "nothing was made: the start makes it")
+	require.ErrorIs(t, fixture.worker.waitDiscarded(ctx, dir), context.Canceled)
+	require.DirExists(t, dir, "the removal aside still runs")
+	require.NoError(t, os.WriteFile(marker, nil, 0o600))
+	require.NoError(t, fixture.worker.waitDiscarded(t.Context(), dir))
+	fixture.worker.running.Wait()
+	require.NoDirExists(t, dir)
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
+}
+
+// TestAWaitWithNothingDiscardedGoesOnUnderAnEndedContext: a folder nothing is
+// discarded at lets its checkout go on even when its context already ended,
+// every time, so that the checkout says itself why it stopped; a discard still
+// running is not waited for past the context.
+func TestAWaitWithNothingDiscardedGoesOnUnderAnEndedContext(t *testing.T) {
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for range awaitDiscardTestRounds {
+		require.NoError(t, awaitDiscard(ended, closedDiscard))
+	}
+	require.ErrorIs(t, awaitDiscard(ended, make(chan struct{})), context.Canceled)
+}
+
+// awaitDiscardTestRounds is how many times the closed-channel order is tried:
+// a select that picked at random would fail one of them.
+const awaitDiscardTestRounds = 200
 
 // checkoutAheadRemovalHold is how long holdWorktreeRemovals holds a
 // worktree removal back at most.
