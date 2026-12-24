@@ -172,6 +172,10 @@ type Worker struct {
 	// stores are first prepared; both belong to the poll goroutine.
 	objectFoldersCtx context.Context
 	objectFolders    <-chan struct{}
+	// servingCtx ends once the poll loop has returned, whatever ended it: a
+	// task waiting for nothing but signed finality stops waiting then, so
+	// Serve's wait for its tasks never outlasts its polling.
+	servingCtx context.Context
 	// isCacheCleared becomes true once the transport refs an earlier process
 	// left in the cache have been dropped, which happens once, before the
 	// first poll.
@@ -330,7 +334,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 	}
 	started.Msg("worker started")
 	foldersCtx, stopFolders := context.WithCancel(ctx)
-	w.objectFoldersCtx = foldersCtx
+	w.objectFoldersCtx, w.servingCtx = foldersCtx, foldersCtx
 	reason := w.poll(ctx)
 	if w.InterpretedPlansAhead != nil {
 		w.InterpretedPlansAhead.Stop()
@@ -339,7 +343,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 	if w.objectFolders != nil {
 		<-w.objectFolders
 	}
-	w.objectFoldersCtx, w.objectFolders = nil, nil
+	w.objectFoldersCtx, w.objectFolders, w.servingCtx = nil, nil, nil
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		if err := w.refreshSealedCompiledRuns(drainCtx); err != nil {
@@ -1236,7 +1240,7 @@ func (w *Worker) startClaimedTaskWith(start claimedTaskStart) (bool, error) {
 	// the poll, and the cancellation has to be reachable from it.
 	bounded, stop := resolveTaskDeadline(ctx, assignment.DeadlineSeconds)
 	task := &claimedTask{assignment: assignment, tip: tip, claimed: claimed,
-		stop: stop, expectedTip: claimed, finalityCtx: ctx, ahead: start.Ahead}
+		stop: stop, expectedTip: claimed, finalityCtx: ctx, servingCtx: w.servingCtx, ahead: start.Ahead}
 	if len(held) != workerRuntimeNoActiveWork {
 		task.slotLease = held[workerRuntimeFirstHeldLeaseIndex]
 	}
@@ -1381,6 +1385,7 @@ func (w *Worker) answerTask(ctx context.Context, bounded context.Context, task *
 		w.rememberTaskReturnFailure(err)
 		log.Error().Err(err).Str("code", CodeTransport).Str("category", CategoryTransportCleanup).
 			Msg("the task result could not be reported")
+		w.awaitFailedReturnFinality(task, log)
 		return
 	}
 	log.Info().Str("commit", reported).Str("status", outcome.status).

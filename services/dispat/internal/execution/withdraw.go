@@ -60,6 +60,9 @@ type claimedTask struct {
 	// signed RetryReady or Terminal (or this process stops and cold recovery
 	// takes over).
 	finalityCtx context.Context
+	// servingCtx is the node's Worker.servingCtx when the task was claimed,
+	// and nil for a task claimed outside Serve.
+	servingCtx context.Context
 	// stop ends the task's context, which kills the process group the runner
 	// started exactly as an interrupt does.
 	stop context.CancelFunc

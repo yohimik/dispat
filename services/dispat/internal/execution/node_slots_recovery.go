@@ -203,6 +203,18 @@ func (w *Worker) RecoverHeldNodeSlotsForRun(ctx context.Context, run string) err
 }
 
 func (w *Worker) recoverHeldNodeSlots(ctx context.Context, onlyRun string) error {
+	return w.recoverHeldNodeSlotsIn(ctx, nodeSlotRecoveryScope{run: onlyRun})
+}
+
+// nodeSlotRecoveryScope narrows a recovery: to the leases of one run, or to
+// one lease of a node already serving, whose store is prepared already.
+type nodeSlotRecoveryScope struct {
+	run       string
+	lease     string
+	isServing bool
+}
+
+func (w *Worker) recoverHeldNodeSlotsIn(ctx context.Context, scope nodeSlotRecoveryScope) error {
 	if w == nil || w.NodeSlots == nil {
 		return nil
 	}
@@ -212,7 +224,10 @@ func (w *Worker) recoverHeldNodeSlots(ctx context.Context, onlyRun string) error
 	}
 	groups := make(map[nodeSlotRunKey]*nodeSlotRecoveryGroup)
 	for _, lease := range held {
-		if onlyRun != nodeSlotAbsentIdentityText && lease.Intent.Run != onlyRun {
+		if scope.run != nodeSlotAbsentIdentityText && lease.Intent.Run != scope.run {
+			continue
+		}
+		if scope.lease != nodeSlotAbsentIdentityText && lease.ID != scope.lease {
 			continue
 		}
 		r := lease.Intent.Recovery
@@ -250,7 +265,7 @@ func (w *Worker) recoverHeldNodeSlots(ctx context.Context, onlyRun string) error
 	if !ok || w.Report.Limits.MaxManifestBytes <= nodeSlotNoObjectBytes || w.Report.Limits.MaxPackBytes <= nodeSlotNoObjectBytes {
 		return fmt.Errorf(nodeSlotRetainedReaderRequiredErrorText)
 	}
-	if w.PrepareStore != nil {
+	if w.PrepareStore != nil && !scope.isServing {
 		if err := w.PrepareStore(ctx); err != nil {
 			return err
 		}

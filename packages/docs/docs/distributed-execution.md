@@ -1065,7 +1065,10 @@ A node that was stopped while it held a task keeps that slot charged after it re
 under the user configuration folder, by node name: `$XDG_CONFIG_HOME/dispat/node-state` or
 `~/.config/dispat/node-state` on Linux, and `~/Library/Application Support/dispat/node-state` on macOS. A slot is
 released only when the node reads the task's signed outcome. A missing process, a timeout or a deleted branch does not
-prove that the task's script stopped, so none of them frees it.
+prove that the task's script stopped, so none of them frees it. A node still serving whose task's result could not be
+reported does not wait for a restart: it reads the run's signed ledger for that task again on each of its outcome events
+in the feed and at least every 15 seconds, releases the slot once the task's signed outcome is there, and logs `the
+lease of a task whose result could not be reported was settled by its signed finality`.
 
 At start the node warns `unsettled node slots retain capacity until signed Git finality is readable`. The first pass
 that finds ready work it cannot take warns `claim not proposed: recovered node capacity is still held by an unsettled
