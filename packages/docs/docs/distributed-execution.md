@@ -718,7 +718,8 @@ unanswered: the first node holds no receipt and the signed ledger shows its resu
 beside the run, the loose object folders that its own store and the coordination remote's store lack, so that most
 settlements find their folders made (one that writes before a folder is made creates it as before), and logs `loose
 object folders made ahead of the run's transactions` with how many it `made`; a node does the same for its cache and
-its mailbox once its first poll has prepared them. A remote the object copy would not write into (an address rewrite, a namespace, another owner, a hook or setting) gets no folder. A refused
+its mailbox once its first poll has prepared them, and again after each idle compaction
+of its cache, which removes the folders it empties. A remote the object copy would not write into (an address rewrite, a namespace, another owner, a hook or setting) gets no folder. A refused
 hand-over is a
 warning: `handed-over continuation was not admitted; the finished task keeps its slot until its finality`. A node that
 restarts with a hand-over in its slot journal warns `the node slot journal holds a lease hand-over left by an earlier

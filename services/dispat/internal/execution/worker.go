@@ -607,6 +607,22 @@ func (w *Worker) maintainIdleCache(ctx context.Context, now time.Time) {
 		return
 	}
 	w.Log.Debug().Dur("took", time.Since(started)).Msg("the idle node's cache was compacted")
+	w.remakeObjectFoldersAhead()
+}
+
+// remakeObjectFoldersAhead makes the node's loose object folders again after
+// a compaction: pruning every unreachable object also removes each folder it
+// leaves empty, which the next transactions would otherwise pay for creating.
+// It starts only while Serve makes folders at all, and only once the making
+// started before has ended, so two never run over the same stores.
+func (w *Worker) remakeObjectFoldersAhead() {
+	if w.objectFoldersCtx == nil || w.objectFoldersCtx.Err() != nil {
+		return
+	}
+	if w.objectFolders != nil {
+		<-w.objectFolders
+	}
+	w.objectFolders = w.makeNodeObjectFoldersAhead(w.objectFoldersCtx)
 }
 
 // isCacheMaintenanceDue reports whether the cache is open, no task is in

@@ -17,6 +17,8 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -229,6 +231,40 @@ func TestAWorkerCacheStaysFlatAcrossTasks(t *testing.T) {
 		require.Equal(t, setting[1], strings.TrimSpace(runGitIn(t, fixture.node.store, "config", "--get", setting[0])),
 			"git's own maintenance never starts inside a poll")
 	}
+}
+
+// TestAnIdleCompactionLeavesTheNodesObjectFoldersMade: pruning every
+// unreachable object removes each loose object folder it empties, so the
+// folders a node made ahead at its first poll are gone after its first idle
+// compaction. The node makes them again once the compaction succeeded, so its
+// next transactions still find all 256.
+func TestAnIdleCompactionLeavesTheNodesObjectFoldersMade(t *testing.T) {
+	fixture := newCacheFixture(t)
+	fixture.worker.objectFoldersCtx = t.Context()
+	branch, snapshot := fixture.offerTask(t, 1)
+	require.True(t, fixture.worker.tick(t.Context()))
+	require.NotNil(t, fixture.worker.objectFolders)
+	<-fixture.worker.objectFolders
+	require.Equal(t, 256, countObjectFolders(t, fixture.node.store), "made ahead at the first poll")
+	fixture.closeTask(t, branch, snapshot)
+	fixture.worker.tick(t.Context())
+	compactIdle(t, fixture.worker)
+	<-fixture.worker.objectFolders
+	require.Equal(t, 256, countObjectFolders(t, fixture.node.store), "made again after the compaction")
+}
+
+// countObjectFolders counts the two-hex-digit loose object folders of a store.
+func countObjectFolders(t *testing.T, store string) int {
+	t.Helper()
+	entries, err := os.ReadDir(filepath.Join(store, "objects"))
+	require.NoError(t, err)
+	count := 0
+	for _, entry := range entries {
+		if _, err := strconv.ParseUint(entry.Name(), 16, 8); entry.IsDir() && len(entry.Name()) == 2 && err == nil {
+			count++
+		}
+	}
+	return count
 }
 
 // TestAWorkerCompactsItsCacheOnlyWhenIdle: the compaction deletes every object
