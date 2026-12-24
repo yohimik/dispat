@@ -1,16 +1,68 @@
 # config: the configuration loader
 
-Use `github.com/yohimik/dispat/pkg/config` to load JSON, YAML, and TOML into your own Go structs. It is the same
-loader dispat uses, but it works independently of dispat's configuration model.
+:::warning Deprecated
+
+This module is deprecated. Use
+[`github.com/yohimik/kit/pkg/config`](https://github.com/yohimik/kit/tree/main/pkg/config)
+instead. It continues this package, and dispat reads its own configuration with it. The old module keeps building, so
+programs that import it still work.
+
+:::
+
+Use `github.com/yohimik/kit/pkg/config` to load JSON, YAML, and TOML into your own Go structs. It continues
+`github.com/yohimik/dispat/pkg/config`, the loader dispat used before, and it works independently of dispat's
+configuration model. The examples on this page are written against kit v1.0.0-rc.0; the next section lists the old
+module's shapes they replace.
+
+## Moving to kit
+
+The kit module keeps the same model: one tree from JSON, YAML and TOML, `$ref` composition, the upward search, setter
+tables and edits that follow references. Change the import paths to `github.com/yohimik/kit/pkg/config` and
+`github.com/yohimik/kit/pkg/config/watch`, then change these shapes:
+
+| Old module | kit |
+| --- | --- |
+| `Options{RefKey, MaxRefDepth, KeyDelim, ReadFile, Formats, Logger}` | `Options{OverrideSettings: Settings{RefKey, MaxRefDepth, KeyDelim}, Dependencies: Dependencies{ReadFile, Formats, Logger}}` |
+| `EnvBinding{Prefix, Keys, Strict, KeyDelim, Bind, Environ}` | `EnvBinding{OverrideSettings: EnvBindingSettings{Prefix, Keys, IsStrict, KeyDelim}, Dependencies: EnvBindingDependencies{Bind, Environ}}` |
+| `PrepareEdits(ctx, path, edits)` | `PrepareEdits(ctx, PrepareOptions{Path: path, Edits: edits})` |
+| `watch.Options[T]{Load, Debounce, OnUpdate, OnError, Logger}` | `watch.Options[T]{OverrideSettings: watch.Settings{Debounce}, Dependencies: watch.Dependencies[T]{Load, OnUpdate, OnError, Logger}}` |
+| `Logger`, an alias of `Loggerx` | removed; use `Loggerx` |
+| `Tree.Settings(l *Loader, ov)` | `Tree.Settings(provider Optionsx, ov)`; a `*Loader` still fits |
+
+`Settings` also takes `Path` and `Flags`, and `Dependencies` takes `Environment`, `Condition` and `Clock`, for kit's
+`LoadSettings`, which reads a file, the environment and flags in one call. Every other exported name keeps its
+signature.
+
+A program moving to kit meets these behaviour changes:
+
+- An object under `$ref` is a script condition. Conditions are refused with `ErrConditionsOff` until you set
+  `Dependencies.Condition`. A `$ref` that names no file reads `$ref must name another config file, a list of files or
+  a script condition`.
+- `ResolveEdit` follows a `$ref` at the root of a document as it follows one under a key. A key the referenced file
+  holds is edited there, and a key merged from a root `$ref` list is refused with `ErrMultiRefEdit`. The old module
+  never followed a root `$ref` and kept every such edit in the file you named.
+- `ResolveEdit` refuses a `$ref` cycle, where the old module returned a file, and names every file of a chain that
+  goes too deep.
+- `Int` and `Ints` refuse a number outside the platform's `int` range, such as `9.3e18` or `.inf` in YAML or `1e19` in
+  TOML, with `wants an integer in the platform int range`.
+- An `Edit` whose `Value` is an untyped `nil` writes `null`. A typed nil slice still writes `[]`, and a typed nil map
+  writes `{}`.
+- `Commit` refuses to write when the file's bytes or mode changed after `PrepareEdits` read it.
+- Edits refuse a multi-document YAML file and a document with duplicate keys or keys that differ only in case. The old
+  module edited the first document or the first occurrence. Loading still accepts both.
+- A backup that cannot be written fails with `saving backup: <path> could not be replaced: <cause>`.
+- `ValidateEnv` refuses a NUL byte in a key or a value, and compares reserved prefixes by `Fold` instead of
+  `strings.ToUpper`, so `dıspat_x` (dotless i) no longer matches a `DISPAT_` prefix.
 
 The loader can find a configuration by walking up from the current directory, combine files with `$ref`, and apply
 overrides. You declare the accepted fields in a table of setters.
 
 ```sh
-go get github.com/yohimik/dispat/pkg/config
+go get github.com/yohimik/kit/pkg/config
 ```
 
-The package uses no reflection. The field table makes accepted keys explicit and lets the package link under TinyGo.
+Decoding uses no reflection: the field table makes accepted keys explicit and lets the package link under TinyGo. Only
+edits reflect, to tell a typed nil value from an untyped one.
 
 ## Loading a file
 
@@ -30,12 +82,12 @@ Start with `Options{}` for the defaults; every option has a valid zero value. Se
 
 | Option | Controls |
 | --- | --- |
-| `RefKey` | The key used for file references. |
-| `MaxRefDepth` | How deeply references may nest. |
-| `KeyDelim` | The separator in nested key paths. |
-| `ReadFile` | The function used for every file read. Useful for tests or a custom filesystem. |
-| `Formats` | The parser associated with each file extension. |
-| `Logger` | Where loader events are sent. |
+| `OverrideSettings.RefKey` | The key used for file references. |
+| `OverrideSettings.MaxRefDepth` | How deeply references may nest. |
+| `OverrideSettings.KeyDelim` | The separator in nested key paths. |
+| `Dependencies.ReadFile` | The function used for every file read. Useful for tests or a custom filesystem. |
+| `Dependencies.Formats` | The parser associated with each file extension. |
+| `Dependencies.Logger` | Where loader events are sent. |
 
 ## The fields table
 
@@ -138,9 +190,11 @@ Binding process environment variables onto configuration keys is opt-in, and a b
 
 ```go
 ov, err := config.EnvBinding{
-	Prefix: "APP_",
-	Keys:   []string{"logLevel", "areas.libs.path"},
-	Strict: true,
+	OverrideSettings: config.EnvBindingSettings{
+		Prefix:   "APP_",
+		Keys:     []string{"logLevel", "areas.libs.path"},
+		IsStrict: true,
+	},
 }.Overrides(ctx)
 
 settings := tree.Settings(l, config.MergeOverrides(ov, flagOverrides))
@@ -149,7 +203,7 @@ settings := tree.Settings(l, config.MergeOverrides(ov, flagOverrides))
 Each declared key determines its environment variable name. The loader does not infer keys from variable names,
 where `LOG_LEVEL` could mean either `log.level` or `logLevel`.
 
-Set `Strict` to reject prefixed variables that do not match a declared key. This catches misspelled deployment
+Set `IsStrict` to reject prefixed variables that do not match a declared key. This catches misspelled deployment
 settings when the application starts.
 
 ## Editing a file back
@@ -173,9 +227,9 @@ the backup, rather than replacing the link with a regular file; pass the path of
 Logs show where configuration came from: directories searched, files loaded through `$ref`, overrides applied, and
 the source key changed by an edit. Use them when a setting comes from an unexpected file.
 
-The two-method `Logger` interface does not require a particular logging library. Set `Options.Logger` for a shared
-logger, or use `config.WithLogger` to attach one to a context. Events check `Enabled` before being emitted, and `Field`
-constructors keep scalar values typed.
+The two-method `Loggerx` interface does not require a particular logging library. Set `Dependencies.Logger` in
+`Options` for a shared logger, or use `config.WithLogger` to attach one to a context. Events check `Enabled` before
+being emitted, and `Field` constructors keep scalar values typed.
 
 ## Watching for changes
 
@@ -183,8 +237,10 @@ constructors keep scalar values typed.
 
 ```go
 w, err := watch.Start(ctx, watch.Options[Config]{
-	Load:     load, // returns the value and the files it came from
-	OnUpdate: func(cfg Config) { current.Store(&cfg) },
+	Dependencies: watch.Dependencies[Config]{
+		Load:     load, // returns the value and the files it came from
+		OnUpdate: func(cfg Config) { current.Store(&cfg) },
+	},
 })
 defer w.Close()
 ```
@@ -197,12 +253,14 @@ need it. This also keeps the dependency out of dispat's TinyGo build.
 
 ## Performance
 
-`bench_test.go` measures each loading stage with in-memory fixtures supplied through `Options.ReadFile`, excluding
-filesystem time. `alloc_test.go` checks allocation counts to catch regressions such as an extra deep copy of the tree.
+In this repository, `pkg/config`'s `bench_test.go` measures each loading stage with in-memory fixtures supplied through
+`ReadFile`, excluding filesystem time. `alloc_test.go` checks allocation counts to catch regressions such as an extra
+deep copy of the tree.
 
 See [benchmarks](../internals/benchmarks.mdx) for results generated by the benchmark runs and the available fuzz targets.
 
 ## Requirements
 
 Go 1.25 or later. The dependencies are `gopkg.in/yaml.v3` and `github.com/pelletier/go-toml/v2`, for the two formats
-the standard library does not parse; `github.com/fsnotify/fsnotify` is reached only through `config/watch`.
+the standard library does not parse, `github.com/yohimik/kit/pkg/clock`, and `golang.org/x/sys` for the condition
+shells on Linux and Windows; `github.com/fsnotify/fsnotify` is reached only through `config/watch`.

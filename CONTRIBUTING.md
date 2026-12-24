@@ -344,6 +344,9 @@ Two gates are measured separately and neither substitutes for the other:
 - **Integration-only** statement coverage is at least 95% across the CLI and the six public Go modules: `pkg/ccme`,
   `pkg/config`, `pkg/manifest`, `pkg/models`, `pkg/scanner`, `pkg/writer` and `services/dispat`.
 
+`pkg/config` is deprecated in favour of `github.com/yohimik/kit/pkg/config`, and dispat no longer imports it, so its
+integration coverage comes from the public-API tests alone.
+
 Both minimums hold a stable release: a release run that publishes one of those seven modules on the stable channel. A
 prerelease is measured and checked for provenance and inventory the same way, and its figures are published without a
 minimum; the release workflow passes the report stage `COVERAGE_MINIMUM=0` for it.

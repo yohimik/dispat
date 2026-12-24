@@ -11,7 +11,7 @@ The rest of the CLI lives under `services/dispat/internal` and cannot be importe
 | Module | Import path | What it does |
 |--------|-------------|--------------|
 | [ccme](./ccme.md) | `github.com/yohimik/dispat/pkg/ccme` | Parses commit messages in the Conventional Commits Monorepo Extension format |
-| [config](./config.md) | `github.com/yohimik/dispat/pkg/config` | Loads JSON, YAML and TOML configuration without reflection |
+| [config](./config.md) | `github.com/yohimik/dispat/pkg/config` | Deprecated. Use [`github.com/yohimik/kit/pkg/config`](https://github.com/yohimik/kit/tree/main/pkg/config) instead |
 | [scanner](./scanner.md) | `github.com/yohimik/dispat/pkg/scanner` | Reads dependency manifests into one ecosystem-neutral shape |
 | [writer](./writer.md) | `github.com/yohimik/dispat/pkg/writer` | Rewrites those manifests in place, byte for byte |
 | [manifest](./manifest.md) | `github.com/yohimik/dispat/pkg/manifest` | The vocabulary the reader and the writer share |
@@ -25,7 +25,11 @@ Choose the packages for the work you need:
   dependency kinds, and byte positions.
 - **Parse commit messages:** `ccme` works on message text and uses only the standard library.
 - **Generate dispat configurations:** `models` provides the structs. It imports `ccme` for parser settings.
-- **Load your own configuration:** `config` works with your structs and does not depend on dispat's configuration model.
+- **Load your own configuration:** use
+  [`github.com/yohimik/kit/pkg/config`](https://github.com/yohimik/kit/tree/main/pkg/config),
+  the loader dispat reads its own configuration with. It works with your structs and does not depend on dispat's
+  configuration model. The `config` module here is deprecated in its favour and keeps building for the programs that
+  import it.
 
 You can combine these packages, but importing one only brings in the modules it depends on.
 
@@ -38,7 +42,6 @@ fetchable from the unsuffixed Go module path:
 
 ```sh
 go get github.com/yohimik/dispat/pkg/ccme@v1.0.0
-go get github.com/yohimik/dispat/pkg/config
 go get github.com/yohimik/dispat/pkg/scanner
 go get github.com/yohimik/dispat/pkg/writer
 go get github.com/yohimik/dispat/pkg/manifest

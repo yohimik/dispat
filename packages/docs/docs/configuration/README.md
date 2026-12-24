@@ -233,5 +233,7 @@ object is ignored.
 Read [the override ladder](./packages.md#the-override-ladder) to see the full order for one package from weakest to
 strongest.
 
-The loader itself, including `$ref` composition, case-preserving keys, and the upward search for the root, is published as
-[`pkg/config`](../go/config.md), so a program of your own can read its configuration the way dispat reads this one.
+The loader itself, including `$ref` composition, case-preserving keys, and the upward search for the root, is
+published as [`github.com/yohimik/kit/pkg/config`](https://github.com/yohimik/kit/tree/main/pkg/config), so a
+program of your own can read its configuration the way dispat reads this one. The older
+[`pkg/config`](../go/config.md) module is deprecated in its favour.

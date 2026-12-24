@@ -163,10 +163,11 @@ dispat draws on tools and ideas that make complex work easier to inspect, compos
   specification, the two-axis propagation grammar, performance notes, and fuzzing.
 - **[models](./pkg/models)**: the public configuration model. External tooling uses this to author dispat configs as
   typed values and marshal them to loadable files.
-- **[config](./pkg/config)**: the configuration loader as a standalone Go library. It parses JSON, YAML, and TOML into
-  one tree, composes files through `$ref`, finds the file a command was run beneath, and decodes through setter tables
-  with no reflection at all, which is what lets it link under TinyGo. This is the library behind dispat's own config
-  reading.
+- **[config](./pkg/config)**: deprecated. Use
+  [`github.com/yohimik/kit/pkg/config`](https://github.com/yohimik/kit/tree/main/pkg/config)
+  instead, which continues it and is the library behind dispat's own config reading. The module parses JSON, YAML,
+  and TOML into one tree, composes files through `$ref`, finds the file a command was run beneath, and decodes through
+  setter tables with no reflection at all. It keeps building for the programs that import it.
 - **[manifest](./pkg/manifest)**: the shared manifest vocabulary. It defines dependency kinds, manifest file-name
   rules, and name normalisation. This keeps the reader and writer halves in exact agreement.
 - **[scanner](./pkg/scanner)**: the manifest reader as a standalone Go library. It parses package.json, go.mod,

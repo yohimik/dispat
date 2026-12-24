@@ -49,7 +49,7 @@ program. Their individual pages explain inputs, outputs, and error handling.
 | [`pkg/writer`](./go/writer.md) | Updates supported manifests while preserving formatting where the format allows |
 | [`pkg/manifest`](./go/manifest.md) | Defines the format names and types shared by scanner and writer |
 | [`pkg/models`](./go/models.md) | Represents dispat configuration as typed Go values |
-| [`pkg/config`](./go/config.md) | Loads JSON, YAML, and TOML configuration, including local file references |
+| [`pkg/config`](./go/config.md) | Deprecated. Use [`github.com/yohimik/kit/pkg/config`](https://github.com/yohimik/kit/tree/main/pkg/config), which dispat reads its configuration with |
 
 ## The formats around them
 
