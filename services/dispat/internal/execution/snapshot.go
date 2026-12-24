@@ -66,11 +66,15 @@ type Source struct {
 // that finds the tree unchanged reuses the commit, which is what keeps a run
 // of twenty packages from pushing twenty identical source commits.
 type snapshots struct {
-	mu            sync.Mutex
-	captured      map[string]capturedState
-	baselines     map[string]baselineIndex
-	cleanedRoots  map[string]bool
-	preparedRoots map[string]bool
+	mu       sync.Mutex
+	captured map[string]capturedState
+	// baselines is read and written under mu: the run's close removes it
+	// while a claim on the return listener may still be capturing, and
+	// areBaselinesClosed then refuses every later capture (closeBaselines).
+	baselines          map[string]baselineIndex
+	areBaselinesClosed bool
+	cleanedRoots       map[string]bool
+	preparedRoots      map[string]bool
 	// consumed is the state one package's build was actually dispatched from,
 	// by package name. It is remembered because a later step has to compare
 	// against it: what a publication may be authorized against is what the
@@ -226,7 +230,10 @@ func (s *snapshots) cleanPackageRoots(ctx context.Context, request packageRootSt
 	if s.cleanedRoots[packageName] || len(packageRoots) == 0 {
 		return nil
 	}
-	baseline, seeded := s.baselines[source.Dir]
+	baseline, seeded, err := s.lookupBaseline(source.Dir)
+	if err != nil {
+		return err
+	}
 	if !seeded {
 		return fmt.Errorf("execution: source baseline of %s was not captured before stage dispatch", source.Dir)
 	}
@@ -285,7 +292,9 @@ func (s *snapshots) cleanPackageRoots(ctx context.Context, request packageRootSt
 	for path, fingerprint := range cleanFiles {
 		baseline.files[path] = fingerprint
 	}
-	s.baselines[source.Dir] = baseline
+	if err := s.storeBaseline(source.Dir, baseline); err != nil {
+		return err
+	}
 	s.cleanedRoots[packageName] = true
 	return nil
 }
@@ -299,7 +308,10 @@ func (s *snapshots) refreshPackageRoots(ctx context.Context, request packageRoot
 	if s.preparedRoots[packageName] || len(packageRoots) == 0 {
 		return nil
 	}
-	baseline, seeded := s.baselines[source.Dir]
+	baseline, seeded, err := s.lookupBaseline(source.Dir)
+	if err != nil {
+		return err
+	}
 	if !seeded {
 		return fmt.Errorf("execution: source baseline of %s was not captured before stage dispatch", source.Dir)
 	}
@@ -366,7 +378,9 @@ func (s *snapshots) refreshPackageRoots(ctx context.Context, request packageRoot
 		return fmt.Errorf("execution: closing source baseline index: %w", err)
 	}
 	baseline.tree = tree
-	s.baselines[source.Dir] = baseline
+	if err := s.storeBaseline(source.Dir, baseline); err != nil {
+		return err
+	}
 	s.preparedRoots[packageName] = true
 	return nil
 }
@@ -377,7 +391,11 @@ func (s *snapshots) refreshPackageRoots(ctx context.Context, request packageRoot
 func (s *snapshots) captureBaselines(ctx context.Context, request baselineCapture) error {
 	sources, roots, open, log := request.sources, request.roots, request.open, request.log
 	for _, source := range sources {
-		if _, known := s.baselines[source.Dir]; known {
+		_, known, err := s.lookupBaseline(source.Dir)
+		if err != nil {
+			return err
+		}
+		if known {
 			continue
 		}
 		git := open(source.Dir)
@@ -404,16 +422,52 @@ func (s *snapshots) captureBaselines(ctx context.Context, request baselineCaptur
 			closeIndex()
 			return err
 		}
-		s.baselines[source.Dir] = baselineIndex{path: index, tree: tree,
-			close: closeIndex, roots: roots[source.Dir], files: files}
+		if err := s.storeBaseline(source.Dir, baselineIndex{path: index, tree: tree,
+			close: closeIndex, roots: roots[source.Dir], files: files}); err != nil {
+			closeIndex()
+			return err
+		}
 	}
 	return nil
 }
 
+// lookupBaseline is one repository's baseline, and an error once the run's
+// baselines are closed.
+func (s *snapshots) lookupBaseline(dir string) (baselineIndex, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.areBaselinesClosed {
+		return baselineIndex{}, false, fmt.Errorf(snapshotBaselinesClosedErrorFormat, dir)
+	}
+	baseline, found := s.baselines[dir]
+	return baseline, found, nil
+}
+
+// storeBaseline records one repository's baseline, unless the run's
+// baselines are closed: a capture that ends after the close records nothing.
+func (s *snapshots) storeBaseline(dir string, baseline baselineIndex) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.areBaselinesClosed {
+		return fmt.Errorf(snapshotBaselinesClosedErrorFormat, dir)
+	}
+	s.baselines[dir] = baseline
+	return nil
+}
+
+// closeBaselines removes the run's baseline indexes and refuses every later
+// capture. A capture still running when it is called completes correctly
+// on the index copy it already took; one that has not copied its index yet
+// is refused, by its lookup or by the index being gone. The indexes are
+// removed outside the lock, since each removal touches the file system.
 func (s *snapshots) closeBaselines() {
-	for dir, baseline := range s.baselines {
+	s.mu.Lock()
+	closed := s.baselines
+	s.baselines = map[string]baselineIndex{}
+	s.areBaselinesClosed = true
+	s.mu.Unlock()
+	for _, baseline := range closed {
 		baseline.close()
-		delete(s.baselines, dir)
 	}
 }
 
@@ -470,7 +524,10 @@ func (s *snapshots) capture(ctx context.Context, git *gitx.LocalGitx, source Sou
 // for the capture.
 func (s *snapshots) captureState(ctx context.Context, request stateRequest) (string, error) {
 	git, source, log := request.git, request.source, request.log
-	baseline, isSeeded := s.baselines[source.Dir]
+	baseline, isSeeded, err := s.lookupBaseline(source.Dir)
+	if err != nil {
+		return "", err
+	}
 	indexSource := baseline.path
 	if !isSeeded {
 		var err error
@@ -538,7 +595,10 @@ type baselineCommit struct {
 // commit instead of writing a second commit of the same tree.
 func (s *snapshots) commitBaseline(ctx context.Context, request baselineCommit) (string, string, error) {
 	git, source, prior, log := request.git, request.source, request.prior, request.log
-	baseline, isCaptured := s.baselines[source.Dir]
+	baseline, isCaptured, err := s.lookupBaseline(source.Dir)
+	if err != nil {
+		return snapshotNoCommit, snapshotNoCommit, err
+	}
 	if !isCaptured {
 		return snapshotNoCommit, snapshotNoCommit, fmt.Errorf(snapshotBaselineMissingErrorFormat, source.Dir)
 	}
@@ -573,6 +633,7 @@ func (s *snapshots) adoptIndexPaths(earlier *snapshots) {
 
 const (
 	snapshotBaselineMissingErrorFormat = "execution: %s has no captured baseline"
+	snapshotBaselinesClosedErrorFormat = "execution: the run's source baselines are closed, so %s cannot be captured"
 	snapshotPriorStateKeptMessage      = "the input state is the one planning read: its commit is kept"
 	snapshotStatePreparedMessage       = "input state prepared"
 	snapshotStateReusedMessage         = "the prepared input state is unchanged and is reused"

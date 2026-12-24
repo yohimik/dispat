@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -618,3 +619,31 @@ func TestCaptureSeesASameSizeRewriteAsRecentAsTheIndex(t *testing.T) {
 // racyIndexTestAge is how long before the capture the racily clean entry
 // and its index were written.
 const racyIndexTestAge = 5 * time.Second
+
+// TestSnapshotBaselinesCloseUnderALookup: the run's close removes the
+// baselines while a claim on the return listener may still be looking one
+// up for its capture. The lookup at the same time is no data race, every
+// lookup and record after the close is refused, and a second close, the
+// pinned sources', removes nothing twice.
+func TestSnapshotBaselinesCloseUnderALookup(t *testing.T) {
+	s := newSnapshots()
+	var closes atomic.Int32
+	s.baselines["repository"] = baselineIndex{close: func() { closes.Add(1) }}
+	start, looked := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(looked)
+		<-start
+		_, _, _ = s.lookupBaseline("repository")
+	}()
+	close(start)
+
+	s.closeBaselines()
+	<-looked
+
+	_, found, err := s.lookupBaseline("repository")
+	require.ErrorContains(t, err, "source baselines are closed")
+	require.False(t, found)
+	require.ErrorContains(t, s.storeBaseline("repository", baselineIndex{close: func() {}}), "source baselines are closed")
+	s.closeBaselines()
+	require.EqualValues(t, 1, closes.Load())
+}
