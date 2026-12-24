@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,4 +161,81 @@ func TestFirstNodeRetainsActiveIdentityWhileItsPhysicalTaskLeaseIsHeld(t *testin
 	require.NoError(t, err)
 	require.NotNil(t, reopened)
 	require.NoError(t, reopened.close())
+}
+
+// An identity made durable on its own goroutine is there, written, once it is
+// awaited: what reads the journal after await reads the same identity.
+func TestAnIdentityMadeAheadIsDurableOnceAwaited(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("first-node durable journal refuses Windows before remote effects")
+	}
+	root := t.TempDir()
+	fixtureGit(t, root, "init", "-q")
+	endpoint := "https://127.0.0.1:43881"
+	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
+	}}, zerolog.Nop())
+	a.startExecutionRun()
+	require.NoError(t, a.prepareFirstRunIdentityAhead(t.Context(), endpoint, "").await())
+	defer a.finishFirstRunIdentity(true)
+	prepared, err := a.returnJournal.read()
+	require.NoError(t, err)
+	require.Equal(t, a.runID, prepared.Run)
+	require.Equal(t, endpoint, prepared.Endpoint)
+}
+
+// An identity refused on its own goroutine is answered by await, so the run
+// still refuses before anything reads the journal or leaves this machine.
+func TestAnIdentityRefusedAheadIsAnsweredByAwait(t *testing.T) {
+	root := t.TempDir()
+	fixtureGit(t, root, "init", "-q")
+	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
+	}}, zerolog.Nop())
+	a.startExecutionRun()
+	err := a.prepareFirstRunIdentityAhead(t.Context(), "", "").await()
+	require.ErrorContains(t, err, firstRunInvalidReturnIdentityErrorText)
+	require.Nil(t, a.returnJournal)
+}
+
+// A run with no worker links prepares no identity and waits for none.
+func TestARunWithoutWorkerLinksAwaitsNoIdentity(t *testing.T) {
+	require.NoError(t, preparedFirstRunIdentity().await())
+}
+
+// TestARefusedIdentityStopsTheRunBeforeAnythingLeavesTheMachine: the identity
+// is made durable beside planning, and its refusal is awaited before the
+// window is pinned, the return listener binds or a task is offered or run.
+// The run reports the refusal once and runs nothing.
+func TestARefusedIdentityStopsTheRunBeforeAnythingLeavesTheMachine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("first-node durable journal refuses Windows before remote effects")
+	}
+	mailbox := t.TempDir()
+	fixtureGit(t, mailbox, "init", "-q", "--bare")
+	t.Setenv("APP_IDENTITY_TEST_SECRET", "a-secret-long-enough-for-the-test")
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "packages", "core"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "dispat.json"), []byte(`{"spaces":{"libs":{"path":["packages"]}},`+
+		`"scripts":{"mark":"touch ran"},"execution":{"secretEnv":"APP_IDENTITY_TEST_SECRET",`+
+		`"choreographers":[{"name":"peer","endpoint":"file://`+mailbox+`"}]}}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "packages", "core", "package.json"),
+		[]byte(`{"name":"core","version":"0.0.0"}`), 0o644))
+	fixtureGit(t, root, "init", "-q")
+	fixtureGit(t, root, "config", "user.name", "Test")
+	fixtureGit(t, root, "config", "user.email", "test@example.com")
+	fixtureGit(t, root, "add", "-A")
+	fixtureGit(t, root, "commit", "-qm", "fix(core): first")
+	loaded, err := config.Load(filepath.Join(root, "dispat.json"), nil)
+	require.NoError(t, err)
+	log := &aheadLog{}
+	a := New(root, loaded, zerolog.New(log))
+
+	err = a.RunScript(t.Context(), "mark", RunOptions{OnError: OnErrorContinue})
+	require.Contains(t, log.String(), pinnedPlanningMaterializedMessage, "the run planned before the refusal")
+	require.ErrorContains(t, err, firstRunInvalidReturnIdentityErrorText)
+	require.Equal(t, 1, strings.Count(log.String(), "cannot dispatch this sweep"),
+		"the refusal is reported once, by the await:\n%s", log.String())
+	require.NoFileExists(t, filepath.Join(root, "packages", "core", "ran"), "no task ran")
+	require.Empty(t, recordGit(t, mailbox, "for-each-ref"), "nothing was offered")
 }

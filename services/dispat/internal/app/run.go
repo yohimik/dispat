@@ -108,17 +108,28 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 
 	// Who may start a sweep that reaches other machines, and whether it could
 	// be coordinated at all: the refusals a release is held to, asked before
-	// anything is planned. A sweep with no worker links asks nothing and is
-	// named nothing, which keeps it the run it always was.
+	// anything is planned. The run's return identity is refused, if at all,
+	// once the plan is computed and before anything leaves this machine. A
+	// sweep with no worker links asks nothing and is named nothing, which
+	// keeps it the run it always was.
+	identity := preparedFirstRunIdentity()
 	if a.cfg.Execution.IsDistributed() {
 		if err := a.checkExecutionEntry(ctx, runSweep); err != nil {
 			return err
 		}
 		a.startExecutionRun()
-		if err := a.prepareFirstRunIdentity(ctx, opts.ReturnEndpoint, opts.ReturnListen); err != nil {
-			return a.reportSweepRefusal(err)
-		}
+		// The identity is made durable while the sources are captured and
+		// the plan is computed: both stay on this machine, and nothing binds
+		// the return listener, reads the journal or reaches another machine
+		// before identity.await.
+		identity = a.prepareFirstRunIdentityAhead(ctx, opts.ReturnEndpoint, opts.ReturnListen)
 		defer func() {
+			if err := identity.await(); err != nil {
+				if !identity.isReported {
+					runErr = errors.Join(runErr, a.reportSweepRefusal(err))
+				}
+				return
+			}
 			safe := a.coordinatorCloseErr == nil &&
 				(a.coordinator == nil || a.isCoordinatorClosed) &&
 				(!a.choreographyRetained || a.choreographyBound)
@@ -162,6 +173,10 @@ func (a *App) RunScript(ctx context.Context, name string, opts RunOptions) (runE
 	if pl.IsFatal() {
 		a.log.Error().Msg("refusing to run: the repository cannot produce a correct plan")
 		return errors.New("no correct plan exists")
+	}
+	if err := identity.await(); err != nil {
+		identity.isReported = true
+		return a.reportSweepRefusal(err)
 	}
 	var sinceAnchor *execution.PinnedSinceAnchor
 	if a.cfg.Execution.IsDistributed() {

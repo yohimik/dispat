@@ -4,6 +4,7 @@
 package gitx
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -81,4 +82,32 @@ func TestImportCommitAsPackFromKeepsOnePackAndNoLooseObject(t *testing.T) {
 	require.Empty(t, strings.TrimSpace(runGit(t, storeDir, "for-each-ref", "--format=%(refname)")))
 	require.NoError(t, store.ImportCommitAsPackFrom(t.Context(), sourceDir, snapshot), "retry is idempotent")
 	require.Contains(t, runGit(t, storeDir, "count-objects", "-v"), "packs: 1\n", "a held commit is not fetched again")
+}
+
+// TestImportCommitAsPackFromFlushesNothing: git flushes a fetched pack and
+// its index to the disk unless told otherwise. A private store is removed
+// when its one read ends, so its import tells git not to.
+func TestImportCommitAsPackFromFlushesNothing(t *testing.T) {
+	sourceDir, _ := initRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "a.txt"), []byte("a\n"), 0o644))
+	runGit(t, sourceDir, "add", "-A")
+	runGit(t, sourceDir, "commit", "-q", "-m", "history")
+	head := strings.TrimSpace(runGit(t, sourceDir, "rev-parse", "HEAD"))
+	storeDir := filepath.Join(t.TempDir(), "private")
+	out, err := exec.Command("git", "init", "-q", storeDir).CombinedOutput()
+	require.NoError(t, err, "git init: %s", out)
+	var log bytes.Buffer
+	store := &LocalGitx{Dir: storeDir, Log: zerolog.New(&log).Level(zerolog.TraceLevel)}
+
+	require.NoError(t, store.ImportCommitAsPackFrom(t.Context(), sourceDir, head))
+
+	var fetches int
+	for line := range strings.Lines(log.String()) {
+		if !strings.Contains(line, `"fetch"`) {
+			continue
+		}
+		fetches++
+		require.Contains(t, line, `"core.fsync=none"`, "the private store's fetch flushes nothing")
+	}
+	require.Equal(t, 1, fetches)
 }

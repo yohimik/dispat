@@ -77,6 +77,7 @@ const (
 	pinnedPlanningPrivateGitErrorFormat                          = "execution: private planning Git %s: %w: %s"
 	pinnedPlanningPrivateInputAbsentErrorText                    = "execution: private planning input is absent"
 	pinnedPlanningQuietFlag                                      = "--quiet"
+	pinnedPlanningNoTemplateFlag                                 = "--template="
 	pinnedPlanningRefInstallationErrorFormat                     = "execution: installing pinned planning ref of %q: %w"
 	pinnedPlanningRefPrefixText                                  = "refs/"
 	pinnedPlanningRefsChangedErrorFormat                         = "execution: planning refs of %s changed while the graph was computed"

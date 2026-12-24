@@ -25,10 +25,16 @@ func (c *LocalGitx) ImportCommitFrom(ctx context.Context, sourceRepoPath, oid st
 }
 
 // The options of a fetch into a private store that lives for one read: the
-// objects stay the one pack the source sent, and no maintenance runs.
+// objects stay the one pack the source sent, nothing of it is flushed to the
+// disk, and no maintenance runs.
 const (
 	transportImportConfigOption   = "-c"
 	transportImportKeepPackConfig = "fetch.unpackLimit=1"
+	// transportImportNoFlushConfig flushes nothing a fetch writes. It is
+	// given only to the one fetch into a new private folder that this process
+	// reads once and removes, and that no later process reads, so a crash
+	// loses nothing anybody needs. Git before 2.36 ignores the key.
+	transportImportNoFlushConfig = "core.fsync=none"
 )
 
 // ImportCommitAsPackFrom is ImportCommitFrom for a private, short-lived store.
@@ -40,8 +46,14 @@ const (
 // same ids, and the fetch starts no automatic maintenance in a store nobody
 // keeps. A long-lived store keeps ImportCommitFrom: a pack per import would
 // pile up there.
+//
+// Git flushes a fetched pack and its index to the disk by default. The store
+// is removed when its one read ends and a crash loses nothing anybody needs,
+// so its pack is not flushed: a flush waits for the disk and buys this store
+// nothing.
 func (c *LocalGitx) ImportCommitAsPackFrom(ctx context.Context, sourceRepoPath, oid string) error {
-	options := append([]string{transportImportConfigOption, transportImportKeepPackConfig},
+	options := append([]string{transportImportConfigOption, transportImportKeepPackConfig,
+		transportImportConfigOption, transportImportNoFlushConfig},
 		automaticMaintenanceOffOptions...)
 	return c.importCommit(ctx, commitImport{source: sourceRepoPath, oid: oid, options: options})
 }

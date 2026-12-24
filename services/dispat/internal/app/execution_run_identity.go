@@ -96,6 +96,54 @@ func (a *App) prepareFirstRunIdentity(ctx context.Context, endpoint, listen stri
 	return nil
 }
 
+const (
+	firstRunIdentityPreparedMessage = "the first node's return identity is durable"
+	firstRunIdentityRefusedMessage  = "the first node's return identity was refused"
+	firstRunIdentityTookLogField    = "took"
+)
+
+// firstRunIdentityAhead is a first-node identity being made durable on a
+// goroutine of its own, while the run does what stays on this machine.
+type firstRunIdentityAhead struct {
+	done chan struct{}
+	err  error
+	// isReported says the caller already reported the refusal err holds.
+	isReported bool
+}
+
+// preparedFirstRunIdentity is the identity of a run that prepares none: a
+// run with no worker links.
+func preparedFirstRunIdentity() *firstRunIdentityAhead {
+	done := make(chan struct{})
+	close(done)
+	return &firstRunIdentityAhead{done: done}
+}
+
+// prepareFirstRunIdentityAhead starts prepareFirstRunIdentity. The caller
+// awaits it before anything reads the journal, binds the return listener or
+// reaches another machine, and before it returns.
+func (a *App) prepareFirstRunIdentityAhead(ctx context.Context, endpoint, listen string) *firstRunIdentityAhead {
+	ahead := &firstRunIdentityAhead{done: make(chan struct{})}
+	started := time.Now()
+	go func() {
+		defer close(ahead.done)
+		ahead.err = a.prepareFirstRunIdentity(ctx, endpoint, listen)
+		if ahead.err != nil {
+			a.log.Trace().Err(ahead.err).Dur(firstRunIdentityTookLogField, time.Since(started)).
+				Msg(firstRunIdentityRefusedMessage)
+			return
+		}
+		a.log.Trace().Dur(firstRunIdentityTookLogField, time.Since(started)).Msg(firstRunIdentityPreparedMessage)
+	}()
+	return ahead
+}
+
+// await waits for the identity and answers its refusal, if any.
+func (i *firstRunIdentityAhead) await() error {
+	<-i.done
+	return i.err
+}
+
 // finishFirstRunIdentity closes the owner lock only after an exact cleanup
 // decision. An unresolved ref or lock leaves the active locator for recovery.
 func (a *App) finishFirstRunIdentity(safe bool) error {

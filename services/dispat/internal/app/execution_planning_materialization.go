@@ -105,7 +105,10 @@ func materializePlanningInputs(ctx context.Context, options planningMaterializat
 		if initErr := os.MkdirAll(destination, pinnedPlanningPrivateDirectoryMode); initErr != nil {
 			return nil, fmt.Errorf(pinnedPlanningRepositoryCreationErrorFormat, repository.Name, initErr)
 		}
-		if _, initErr := runPlanningGit(ctx, destination, pinnedPlanningInitCommandName, pinnedPlanningQuietFlag); initErr != nil {
+		// No template: the store is read once and removed, and a template's
+		// hooks and sample files are only files to write.
+		if _, initErr := runPlanningGit(ctx, destination, pinnedPlanningInitCommandName,
+			pinnedPlanningQuietFlag, pinnedPlanningNoTemplateFlag); initErr != nil {
 			return nil, initErr
 		}
 		// The private store lives until planning ends, so its imports keep

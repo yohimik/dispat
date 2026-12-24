@@ -92,6 +92,12 @@ func TestPinnedPlanningMaterializationKeepsSnapshotBytesAndOriginalHistory(t *te
 		_, statErr := os.Stat(filepath.Join(private, ".git", "objects", oid[:2], oid[2:]))
 		require.ErrorIs(t, statErr, fs.ErrNotExist, "object %s is a loose file", oid)
 	}
+	// The store is read once and removed: no template's hooks or sample
+	// files are written into it.
+	for _, name := range []string{"hooks", "description", "info"} {
+		_, statErr := os.Stat(filepath.Join(private, ".git", name))
+		require.ErrorIs(t, statErr, fs.ErrNotExist, "the private store holds %s from a template", name)
+	}
 }
 
 func TestPinnedPlanningMaterializationCarriesNonCommitTags(t *testing.T) {
