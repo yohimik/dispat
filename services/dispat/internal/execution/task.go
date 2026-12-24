@@ -165,14 +165,20 @@ func (w *Worker) runTask(ctx context.Context, task *claimedTask, log zerolog.Log
 	// One made ahead that failed is made again: it may have been made under a
 	// context that is not the task's, as a continuation's checkout is.
 	checkout, isAhead, err := task.ahead.wait(dir)
+	isAheadFailed := isAhead && err != nil
 	if isAhead && err == nil {
 		log.Debug().Msg(checkoutAheadUsedMessage)
-	} else if isAhead {
+	} else if isAheadFailed {
 		log.Debug().Err(err).Msg(checkoutAheadFailedMessage)
 		isAhead = false
 	}
 	if !isAhead {
 		w.discardAhead(ctx, task.ahead)
+		if isAheadFailed {
+			// It may have failed on a folder an earlier process left, whose
+			// worktree record outlives the folder the discard removed.
+			w.worktreePrune.expire()
+		}
 		if err = w.waitDiscarded(ctx, dir); err == nil {
 			checkout = w.newTaskCheckout(dir, log)
 			err = checkout.Materialize(ctx, assignment.Repositories)

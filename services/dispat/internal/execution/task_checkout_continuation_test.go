@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
@@ -114,21 +115,76 @@ func TestAContinuationThatDoesNotStartRemovesTheCheckoutItsReservationMade(t *te
 	}
 }
 
-// A node that stops while its continuation is undecided leaves the checkout
-// its reservation made in its task folder; the next start of the node clears
-// it like the folder of any task the stopped process left.
-func TestTheCheckoutOfAContinuationLeftByAStoppedNodeIsClearedAtStart(t *testing.T) {
+// A node that stops while its continuation is undecided removes the checkout
+// its reservation made before Serve returns: the attempt has no accepted claim
+// and may be claimed again after a restart. The continuation's intent is held,
+// so the start-up cleanup keeps the task folders: only the stop removes it.
+func TestANodeThatStopsRemovesTheCheckoutOfItsUndecidedContinuation(t *testing.T) {
+	fixture := newContinuationCheckoutFixture(t)
+	worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
+	_, ahead := fixture.reserve(t)
+	require.DirExists(t, ahead.dir)
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	done := make(chan string, 1)
+	go func() { done <- fixture.worker.Serve(stopped) }()
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		t.Fatal("Serve did not return")
+	}
+	require.NoDirExists(t, ahead.dir)
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "no worktree is left")
+	require.Nil(t, fixture.run.pending[continuationTestApp].checkout)
+}
+
+// A node killed while its continuation is undecided leaves the checkout its
+// reservation made, and its restart keeps it, as it keeps every task folder
+// while a lease of its slot journal is held: here the continuation's own.
+func TestTheCheckoutOfAContinuationLeftByAKilledNodeStaysWhileItsIntentIsHeld(t *testing.T) {
 	fixture := newContinuationCheckoutFixture(t)
 	_, ahead := fixture.reserve(t)
 	require.DirExists(t, ahead.dir)
+	held, err := fixture.worker.NodeSlots.Held(t.Context())
+	require.NoError(t, err)
+	require.NotEmpty(t, held, "the continuation's intent is in the journal")
 	restarted, mailbox := newWorkerFixture(t, "", ChainTip{}, nil)
 	mailbox.heads = nil
 	restarted.StateDir = fixture.worker.StateDir
+	restarted.NodeSlots = fixture.worker.NodeSlots
 	restarted.IdleTimeout = workerRestartTaskDirIdle
 	ctx, cancel := context.WithTimeout(context.Background(), workerRestartTaskDirBound)
 	defer cancel()
 	restarted.Serve(ctx)
-	require.NoDirExists(t, ahead.dir, "the start cleared the stopped node's task folder")
+	require.DirExists(t, ahead.dir, "a held lease keeps the start from clearing task folders")
+}
+
+// An attempt claimed again whose folder an earlier process left, as a killed
+// node leaves a continuation's checkout, still runs: the checkout made ahead
+// fails on that folder, and the start removes it, forgets its worktree record
+// and makes the checkout again.
+func TestAnAttemptWhoseFolderAnEarlierProcessLeftIsMadeAgain(t *testing.T) {
+	fixture := newWorkerPickupFixture(t)
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	assignment.Frame = &AssignmentFrame{Commands: []string{"test -f main.txt"}}
+	left := fixture.worker.materializeAhead(t.Context(), assignment, zerolog.Nop())
+	_, isMade, err := left.wait(left.dir)
+	require.NoError(t, err)
+	require.True(t, isMade)
+	// The next process remembers nothing of it, and has pruned its records
+	// before the folder was there to be seen as missing.
+	fixture.worker.worktreePrune.mu.Lock()
+	fixture.worker.worktreePrune.isCurrent = true
+	fixture.worker.worktreePrune.mu.Unlock()
+	ahead := fixture.worker.materializeAhead(t.Context(), assignment, zerolog.Nop())
+	_, isMade, err = ahead.wait(ahead.dir)
+	require.True(t, isMade)
+	require.Error(t, err, "the folder is already there")
+	task := &claimedTask{assignment: assignment, tip: fixture.task.tip, claimed: fixture.task.claimed,
+		stop: func() {}, ahead: ahead}
+	outcome := fixture.worker.runTask(t.Context(), task, zerolog.Nop())
+	defer outcome.releaseCheckout()
+	require.Equal(t, StatusSucceeded, outcome.status, "%+v", outcome)
 }
 
 // continuationStartMarker is a file the checkout made ahead holds and a

@@ -512,6 +512,21 @@ func (w *Worker) discardContinuationCheckout(ctx context.Context, pending *worke
 	pending.checkout = nil
 }
 
+// discardPendingCheckouts removes the checkouts of the continuations still
+// pending when the poll loop returned: the attempt has no accepted claim yet
+// and may be claimed again after a restart, whose start-up cleanup keeps
+// every task folder while a lease is held. It runs once the poll goroutine
+// has ended, and the removals end before Serve does.
+func (w *Worker) discardPendingCheckouts(ctx context.Context) {
+	for _, run := range w.compiledRuns {
+		for _, pending := range run.pending {
+			if pending.checkout != nil {
+				w.discardContinuationCheckout(context.WithoutCancel(ctx), pending)
+			}
+		}
+	}
+}
+
 // startGrantedAssignment starts a granted continuation's fetched assignment
 // once it binds the identity this node derives, and reports it unstarted
 // otherwise.

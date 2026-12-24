@@ -687,7 +687,10 @@ signed, while the result's pack is still being written and published, and sends 
 continuation's checkout at that moment too, at the finished task's source snapshots, unless adding it could run a
 program the node's configuration names. The task starts in that checkout only when its claim binds exactly those
 snapshots; otherwise the node logs `task checkout made at the continuation's reservation is made again` at debug with
-`reason` and makes it again. A continuation that does not start removes it. A result
+`reason` and makes it again. A continuation that does not start removes it, and so does a node that stops while its
+continuation is undecided. A node that is killed leaves it, and its restart keeps it while a slot is held. A checkout
+made ahead that failed, as on such a folder, is removed and made again when the task starts, logged at debug as
+`task checkout made ahead failed; the start makes it again`. A result
 that is never sent (its pack cannot be written or published, or its report times out first) releases its
 continuation's slot and intent at once, since nothing was proposed. A continuation sent whose answer was lost is
 settled by its receipt, or, once the finished task's settlement is in the node's feed and the

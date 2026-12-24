@@ -358,6 +358,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 		}
 		stopDrain()
 	}
+	w.discardPendingCheckouts(ctx)
 	// A node that stopped claiming still owes a report for everything it took
 	// on: the commands are already dead when the stop reached them, and the
 	// run that dispatched them is waiting to hear so.
