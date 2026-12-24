@@ -215,6 +215,9 @@ type GitChoreographyPersist struct {
 	// the mark when it ends.
 	readingAhead map[choreographyResultReadAheadIdentity]bool
 	dependencies *choreographyClaimDependencies
+	// branchTasks names the task of each canonical task branch; it is built
+	// once, at the first receipt lookup that asks.
+	branchTasks map[string]string
 }
 
 func NewGitChoreographyPersist(opts GitChoreographyOptions) (*GitChoreographyPersist, error) {
@@ -1394,7 +1397,27 @@ func (g *GitChoreographyPersist) PersistBlocked(ctx context.Context,
 // LookupReceipt walks only one exact task ref, never all task refs. Every
 // claim and continuation entry calls it first, so a resubmission after an
 // ambiguous response or a restart is answered from the ledger.
-func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q ChoreographyReceiptQuery) (receipt ChoreographyReceipt, isFound bool, err error) {
+//
+// A branch whose tip was read from this checkout's own store without a fetch
+// (isReceiptTipHeld) is fetched and walked once more where the walk fails:
+// the fetch puts back whatever the store lost, as it did before every lookup.
+func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q ChoreographyReceiptQuery) (ChoreographyReceipt, bool, error) {
+	read := &receiptLookupRead{}
+	receipt, isFound, err := g.lookupReceiptOnce(ctx, q, read)
+	// Only a failed walk of a tip read without a fetch is tried again: a
+	// failed read of the ledger after the walk fails the lookup, and with it
+	// a step that would decide on what the lookup found.
+	if err == nil || !read.isHeldHere || read.isWalked || ctx.Err() != nil {
+		return receipt, isFound, err
+	}
+	g.opts.Mailbox.log.Trace().Err(err).Str(choreographyReceiptBranchLogField, q.Branch).
+		Msg(choreographyReceiptRefetchMessage)
+	return g.lookupReceiptOnce(ctx, q, &receiptLookupRead{isFetchForced: true})
+}
+
+// lookupReceiptOnce is one read and walk of LookupReceipt's task branch.
+func (g *GitChoreographyPersist) lookupReceiptOnce(ctx context.Context, q ChoreographyReceiptQuery,
+	read *receiptLookupRead) (receipt ChoreographyReceipt, isFound bool, err error) {
 	if !strings.HasPrefix(q.Branch, reservationBranchPrefix) ||
 		(q.Kind != choreographyClaimKind && q.Kind != choreographyResultKind && q.Kind != MessageAck) || q.ProposalDigest == choreographyGitAbsentState ||
 		q.ChoreographyRunBinding != g.opts.Binding ||
@@ -1407,7 +1430,7 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitReceiptQueryHasNoCanonicalReservationError)
 	}
 	m := g.opts.Mailbox
-	oid, err := g.readReceiptBranch(ctx, q.Branch)
+	oid, err := g.readReceiptBranch(ctx, q.Branch, read)
 	if err != nil {
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, err
 	}
@@ -1502,6 +1525,7 @@ func (g *GitChoreographyPersist) LookupReceipt(ctx context.Context, q Choreograp
 	if oid == choreographyGitAbsentState && candidateOID != choreographyGitAbsentState && !foundRoot {
 		return ChoreographyReceipt{}, choreographyGitReceiptMissing, fmt.Errorf(choreographyGitProposalCommitMissesCanonicalReservationError)
 	}
+	read.isWalked = true
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if err := g.syncLedgerForReadLocked(ctx); err != nil {
