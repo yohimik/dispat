@@ -29,6 +29,9 @@ const (
 	workerFailedReturnWatchEnded   = true
 	workerFailedReturnWatchGoesOn  = false
 	workerFailedReturnStillHeld    = true
+	workerFailedReturnWakesNow     = true
+	workerFailedReturnWakesLater   = false
+	workerRecoveredLeaseState      = true
 	// workerFailedReturnIsServing scopes the watch's recovery to a node
 	// that serves, whose stores are already prepared.
 	workerFailedReturnIsServing = true
@@ -39,6 +42,11 @@ const (
 	workerFailedReturnStoppedMessage   = "the node stopped serving; the lease of a task whose result could not be reported stays held for its next start"
 	workerFailedReturnUnsettledMessage = "the lease of a task whose result could not be reported is not settled yet"
 	workerFailedReturnUnchangedMessage = "the ledgers of the tasks whose results could not be reported did not move"
+	// The leases an earlier process left held, which the start-up recovery
+	// could not settle, are watched the same way from the first poll on.
+	workerRecoveredLeaseWatchMessage   = "the node watches the leases an earlier process left held until the first node signs their end, or until the node stops"
+	workerRecoveredLeaseSettledMessage = "a lease an earlier process left held was settled by its signed finality or fence"
+	workerRecoveredLeaseStoppedMessage = "the node stopped serving; a lease an earlier process left held stays held for its next start"
 	workerFailedReturnLeaseLogField    = "lease"
 	workerFailedReturnPickupLogField   = "pickup"
 	workerFailedReturnIdleLogField     = "idleTimeout"
@@ -54,7 +62,10 @@ const (
 // each changed ledger once. The tasks themselves have ended: their
 // checkouts are gone and they do not count as in flight, so a node with an
 // idle timeout still stops when it has nothing else to do, which ends the
-// watch and leaves the leases durable for the next start.
+// watch and leaves the leases durable for the next start. It also watches
+// the leases an earlier process left held that the start-up recovery could
+// not settle, with the evidence that recovery accepts: an attempt's exact
+// signed finality, or the refusal or fence of a proposal never claimed.
 type failedReturnWatch struct {
 	mu        sync.Mutex
 	leases    map[string]failedReturnLease
@@ -73,6 +84,23 @@ type failedReturnLease struct {
 	lease NodeSlotLease
 	log   zerolog.Logger
 	since time.Time
+	// isRecovered marks a lease an earlier process left held.
+	isRecovered bool
+}
+
+// settledMessage and stoppedMessage name what became of the lease.
+func (l failedReturnLease) settledMessage() string {
+	if l.isRecovered {
+		return workerRecoveredLeaseSettledMessage
+	}
+	return workerFailedReturnSettledMessage
+}
+
+func (l failedReturnLease) stoppedMessage() string {
+	if l.isRecovered {
+		return workerRecoveredLeaseStoppedMessage
+	}
+	return workerFailedReturnStoppedMessage
 }
 
 // watchFailedReturn hands the lease of a task whose Result could not be
@@ -88,6 +116,47 @@ func (w *Worker) watchFailedReturn(task *claimedTask, log zerolog.Logger) {
 	log.Warn().Str(workerFailedReturnLeaseLogField, lease.ID).
 		Str(workerFailedReturnPickupLogField, lease.Intent.PickupID).
 		Dur(workerFailedReturnIdleLogField, w.IdleTimeout).Msg(workerFailedReturnWaitMessage)
+	w.watchLeases(task.servingCtx, []failedReturnLease{{lease: lease, log: log, since: time.Now()}},
+		workerFailedReturnWakesNow)
+}
+
+// watchRecoveredLeases hands the leases the start-up recovery left held to
+// the watch, once the stores are prepared and the cache claimed, so a
+// finality or fence signed later releases them without another restart.
+// Their ledgers were just read, so the first pass comes at the watch's
+// cadence or with a wake from the feed. A node that holds none runs no watch.
+func (w *Worker) watchRecoveredLeases() {
+	leases := w.recoveredLeases
+	w.recoveredLeases = nil
+	if len(leases) == workerRuntimeNoActiveWork || w.servingCtx == nil || w.servingCtx.Err() != nil {
+		return
+	}
+	entries := make([]failedReturnLease, 0, len(leases))
+	for _, lease := range leases {
+		entries = append(entries, failedReturnLease{lease: lease, since: time.Now(), isRecovered: workerRecoveredLeaseState,
+			log: w.Log.With().Str(ChoreographyRunLogField, lease.Intent.Run).Str(ChoreographyTaskLogField, lease.Intent.Task).
+				Int(ChoreographyAttemptLogField, lease.Intent.Attempt).Logger()})
+	}
+	w.Log.Info().Int(workerFailedReturnLeasesLogField, len(entries)).Msg(workerRecoveredLeaseWatchMessage)
+	w.watchLeases(w.servingCtx, entries, workerFailedReturnWakesLater)
+}
+
+// peerRecoveryLeases are the held leases the watch can settle: those whose
+// locator names a peer claim of this node.
+func peerRecoveryLeases(held []NodeSlotLease) []NodeSlotLease {
+	var leases []NodeSlotLease
+	for _, lease := range held {
+		if lease.Intent.Recovery != nil {
+			leases = append(leases, lease)
+		}
+	}
+	return leases
+}
+
+// watchLeases adds leases to the watch, keeping one it watches already as
+// it was, and starts its goroutine under the serving context unless it
+// runs; isWoken makes it read the ledgers now.
+func (w *Worker) watchLeases(serving context.Context, entries []failedReturnLease, isWoken bool) {
 	watch := &w.failedReturns
 	watch.mu.Lock()
 	defer watch.mu.Unlock()
@@ -95,9 +164,15 @@ func (w *Worker) watchFailedReturn(task *claimedTask, log zerolog.Logger) {
 		watch.leases = make(map[string]failedReturnLease)
 		watch.wake = make(chan struct{}, workerFailedReturnWakeCapacity)
 	}
-	watch.leases[lease.ID] = failedReturnLease{lease: lease, log: log, since: time.Now()}
+	for _, entry := range entries {
+		if _, isWatched := watch.leases[entry.lease.ID]; !isWatched {
+			watch.leases[entry.lease.ID] = entry
+		}
+	}
 	watch.generation++
-	watch.notify()
+	if isWoken {
+		watch.notify()
+	}
 	if watch.isRunning {
 		return
 	}
@@ -105,7 +180,7 @@ func (w *Worker) watchFailedReturn(task *claimedTask, log zerolog.Logger) {
 	w.running.Add(1)
 	go func() {
 		defer w.running.Done()
-		w.serveFailedReturns(task.servingCtx)
+		w.serveFailedReturns(serving)
 	}()
 }
 
@@ -146,7 +221,7 @@ func (w *Worker) serveFailedReturns(ctx context.Context) {
 			for id, watched := range watch.leases {
 				watched.log.Info().Str(workerFailedReturnLeaseLogField, id).
 					Dur(workerFailedReturnWaitedLogField, time.Since(watched.since)).
-					Msg(workerFailedReturnStoppedMessage)
+					Msg(watched.stoppedMessage())
 			}
 			clear(watch.leases)
 			watch.isRunning, watch.tips = workerFailedReturnWatchStopped, workerReturnNoIdentity
@@ -198,7 +273,7 @@ func (w *Worker) settleFailedReturns(serving context.Context) bool {
 				continue
 			}
 			entry.log.Info().Str(workerFailedReturnLeaseLogField, id).
-				Dur(workerFailedReturnWaitedLogField, time.Since(entry.since)).Msg(workerFailedReturnSettledMessage)
+				Dur(workerFailedReturnWaitedLogField, time.Since(entry.since)).Msg(entry.settledMessage())
 			delete(watch.leases, id)
 		}
 	}

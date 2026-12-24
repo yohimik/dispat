@@ -1082,9 +1082,26 @@ for all such tasks and only when the ledger moved. It releases the slot once the
 the node busy: a node with `--idle-timeout` still stops when it has nothing else to do, logs `the node stopped
 serving; the lease of a task whose result could not be reported stays held for its next start`, and its next start
 reads the ledger again. Without an idle timeout the node keeps the slot until the outcome is signed or it is stopped.
-Only that case is watched: a result left unreported after the node's handling of the task panicked, the unreported outcome of a
-granted continuation that was not started, a cancellation that could not be acknowledged, and a slot an earlier
-process left whose outcome is signed after the start, all wait for the node's next start.
+Of the tasks of the serving process only that case is watched: a result left unreported after the node's handling of
+the task panicked, the unreported outcome of a granted continuation that was not started, and a cancellation that
+could not be acknowledged all wait for the node's next start.
+
+The slots an earlier process left that the start did not release, including those it could not read the run of, are
+watched the same way once the node's first poll has prepared its store. The node logs `the node watches the leases an
+earlier process left held until the first node signs their end, or until the node stops` with their count in
+`leases`, reads their runs' signed ledgers at least every 15 seconds and on their outcome events, and releases each
+slot once its task's outcome, or for a claim that was never accepted its refusal or the event that keeps it from
+being accepted, is signed, logging `a lease an earlier process left held was settled by its signed finality or
+fence`. When it stops it logs `the node stopped serving; a lease an earlier process left held stays held for its next
+start`. A node that holds no such slot reads nothing for them. The slot of a continuation an earlier process reserved
+with its result, sent or not, is released this way once the run signs the event that keeps its claim from being
+accepted, without waiting for another restart.
+
+One slot no restart frees while the run lives: a task the earlier process had claimed and whose result it never
+returned. The orchestrator cancels that attempt when it loses contact with the node, and only the node's
+acknowledgement settles the cancellation, but a restarted node cannot prove that the earlier process's command and its
+children stopped, so it does not send one. The slot stays charged after the run closes too. Once no process of that
+task is left on the host, free it as in the second step below.
 
 At start the node warns `unsettled node slots retain capacity until signed Git finality is readable`. The first pass
 that finds ready work it cannot take warns `claim not proposed: recovered node capacity is still held by an unsettled

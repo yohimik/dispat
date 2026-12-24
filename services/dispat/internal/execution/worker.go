@@ -179,6 +179,10 @@ type Worker struct {
 	// failedReturns watches the leases of tasks whose Result could not be
 	// reported until their finality is signed or the poll loop returns.
 	failedReturns failedReturnWatch
+	// recoveredLeases are the peer leases Serve's start-up recovery left
+	// held; the poll goroutine hands them to failedReturns once the cache is
+	// cleared.
+	recoveredLeases []NodeSlotLease
 	// isCacheCleared becomes true once the transport refs an earlier process
 	// left in the cache have been dropped, which happens once, before the
 	// first poll.
@@ -314,13 +318,20 @@ func (w *Worker) Serve(ctx context.Context) string {
 	if w.NodeSlots != nil {
 		recoverCtx, stopRecover := context.WithTimeout(ctx, w.resolvePollTimeout())
 		w.warnRecoveredHandovers(recoverCtx)
-		if err := w.RecoverHeldNodeSlots(recoverCtx); err != nil {
-			w.Log.Warn().Err(err).Msg(workerRuntimeRecoverSlotsMessage)
-		} else if held, err := w.NodeSlots.Held(recoverCtx); err != nil {
+		recoverErr := w.RecoverHeldNodeSlots(recoverCtx)
+		if recoverErr != nil {
+			w.Log.Warn().Err(recoverErr).Msg(workerRuntimeRecoverSlotsMessage)
+		}
+		if held, err := w.NodeSlots.Held(recoverCtx); err != nil {
 			w.Log.Warn().Err(err).Msg(workerRuntimeRecoverSlotsMessage)
 		} else {
-			cleanTaskDirectory = len(held) == workerRuntimeNoActiveWork
-			w.removeOrphanInterpretationCheckouts(held)
+			if recoverErr == nil {
+				cleanTaskDirectory = len(held) == workerRuntimeNoActiveWork
+				w.removeOrphanInterpretationCheckouts(held)
+			}
+			// What the recovery could not settle, or not read, is watched
+			// while the node serves.
+			w.recoveredLeases = peerRecoveryLeases(held)
 		}
 		stopRecover()
 	}
@@ -346,7 +357,7 @@ func (w *Worker) Serve(ctx context.Context) string {
 	if w.objectFolders != nil {
 		<-w.objectFolders
 	}
-	w.objectFoldersCtx, w.objectFolders, w.servingCtx = nil, nil, nil
+	w.objectFoldersCtx, w.objectFolders, w.servingCtx, w.recoveredLeases = nil, nil, nil, nil
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		if err := w.refreshSealedCompiledRuns(drainCtx); err != nil {
@@ -731,6 +742,7 @@ func (w *Worker) inspectMailbox(ctx context.Context) (bool, error) {
 			w.isCacheCleared = true
 			w.clearLeftoverRefs(ctx)
 		}
+		w.watchRecoveredLeases()
 	}
 	heads, err := w.observeMailbox(ctx)
 	if err != nil {

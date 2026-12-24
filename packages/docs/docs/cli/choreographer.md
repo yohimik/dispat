@@ -94,6 +94,13 @@ pinned inputs, under `<state-dir>/<node name>/interpretation/`. It removes the c
 startup, after reading its held node slots, it removes every checkout an earlier process left for a run that holds no
 slot. A checkout it cannot remove is reported as a warning.
 
+**Held node slots.** On startup, before it takes work, the worker reads the slots its node state still holds and
+releases each one whose task's signed outcome is in its run's ledger, or whose claim the run can no longer accept. A
+slot it cannot release yet is watched while the node serves and released once the run signs that outcome or that
+refusal, without another restart; a node with `--idle-timeout` still stops on time. The slot of a task the earlier
+process had claimed and not finished reporting stays held; see [a node keeps capacity after a killed
+run](../distributed-execution.md#a-node-keeps-capacity-after-a-killed-run).
+
 **Task checkouts.** Each task runs in its own checkout under `<state-dir>/<node name>/tasks/`. The worker makes it
 while the task's claim is confirmed, and removes it after the task's result is sent. A checkout whose command could
 not be proved stopped is kept; the next start that holds no node slot removes the whole `tasks/` folder. A checkout

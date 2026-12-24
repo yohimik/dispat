@@ -375,3 +375,192 @@ func TestAHungLedgerPassOfTheWatchDoesNotHoldTheNext(t *testing.T) {
 // failedReturnTestPassBound bounds each pass of the watch in the test of a
 // hung read: short, so the test does not wait for the default bound.
 const failedReturnTestPassBound = 200 * time.Millisecond
+
+// A lease an earlier process left held, which the start-up recovery could
+// not settle, here because it could not read the lease's run at all, is
+// handed to the watch once Serve has prepared its store: the node says so
+// once, keeps serving, and its idle stop ends the watch with the lease
+// durable for the next start.
+func TestServeWatchesTheLeasesItsStartUpRecoveryLeftHeld(t *testing.T) {
+	fixture := newFailedReturnFixture(t)
+	worker := fixture.worker
+	worker.IdleTimeout = failedReturnTestIdleTimeout
+	worker.PrepareStore = func(context.Context) error { return nil }
+	stopped := make(chan string, 1)
+	go func() { stopped <- worker.Serve(t.Context()) }()
+	select {
+	case reason := <-stopped:
+		require.Equal(t, StopIdle, reason)
+	case <-time.After(time.Minute):
+		t.Fatal("Serve waited for the watch of a lease an earlier process left held")
+	}
+	require.Len(t, fixture.logged.lines(t, workerRecoveredLeaseWatchMessage), 1, "the lease was watched")
+	require.Len(t, fixture.logged.lines(t, workerRecoveredLeaseStoppedMessage), 1, "the watch ended with Serve")
+	held, err := fixture.authority.Held(t.Context())
+	require.NoError(t, err)
+	require.Equal(t, fixture.start.Held, held, "the lease stays for the next start")
+}
+
+// A node that holds nothing after its start-up recovery runs no watch.
+func TestANodeHoldingNothingRunsNoWatch(t *testing.T) {
+	w := &Worker{Log: zerolog.Nop(), servingCtx: t.Context()}
+	w.recoveredLeases = peerRecoveryLeases([]NodeSlotLease{{ID: "local", Intent: NodeSlotIntent{Run: "run", Task: "task"}}})
+	w.watchRecoveredLeases()
+	require.False(t, w.failedReturns.isRunning)
+	require.Nil(t, w.recoveredLeases)
+	w.running.Wait()
+}
+
+// recoveredLeaseRun is a one-node run whose node holds the lease of a
+// claimed task and, handed over on its weight, a continuation's lease
+// intent, as a node killed while it waited for the continuation's answer
+// leaves them.
+type recoveredLeaseRun struct {
+	root         string
+	worker       *Worker
+	broker       *FirstNodeBroker
+	finished     NodeSlotLease
+	continuation NodeSlotLease
+	// decide signs the finished task's success.
+	decide func()
+}
+
+const (
+	recoveredTestCapacity           = 2
+	recoveredTestFinishedWeight     = 1
+	recoveredTestContinuationWeight = 2
+)
+
+func newRecoveredLeaseRun(t *testing.T) *recoveredLeaseRun {
+	ctx := t.Context()
+	root := t.TempDir()
+	require.NoError(t, os.Chmod(root, 0o700))
+	authority, err := OpenNodeSlotAuthority(ctx, root, "node-a", recoveredTestCapacity)
+	require.NoError(t, err)
+	canonical, persist, binding, spec := newChoreographyLedgerFixtureWithSettings(t, choreographyLedgerFixtureSettings{
+		AuthorityID: authority.AuthorityID(), AdmissionSeconds: choreographyTestAdmissionSeconds,
+		Capacity: recoveredTestCapacity, Tasks: []ChoreographyTaskSpec{
+			{Task: "pkg:build", Kind: KindBuild, Placement: PlacementOrchestrator,
+				EligibleNodes: []string{"node-a"}, Weight: recoveredTestFinishedWeight},
+			{Task: "pkg:test", Kind: KindBuild, Placement: PlacementOrchestrator,
+				EligibleNodes: []string{"node-a"}, Weight: recoveredTestContinuationWeight}}})
+	next := persist.tasks["pkg:test"]
+	peer := canonical.second(t)
+	brokerOptions := choreographyFixtureBrokerOptions(persist)
+	brokerOptions.Members[0].AuthorityID = authority.AuthorityID()
+	brokerOptions.Members[0].Capacity = recoveredTestCapacity
+	brokerOptions.NodeCapacity["node-a"] = recoveredTestCapacity
+	brokerOptions.Budgets["build"] = recoveredTestCapacity
+	broker, err := RecoverFirstNodeBroker(ctx, brokerOptions)
+	require.NoError(t, err)
+	locator := func(task string, proposal ChoreographyClaimProposal) *NodeSlotRecoveryLocator {
+		query, err := FormatClaimReceiptQuery(proposal)
+		require.NoError(t, err)
+		return &NodeSlotRecoveryLocator{Binding: binding, CanonicalEndpoint: canonical.endpoint,
+			BootstrapOID: persist.opts.BootstrapOID, TaskBranch: FormatChoreographyTaskBranch(binding.Run, task),
+			Kind: KindBuild, ExpectedTaskOID: proposal.ExpectedOID, GraphRootOID: persist.opts.GraphRootOID,
+			TemplateDigest: proposal.TemplateDigest, ExpectedLedgerOID: proposal.ExpectedLedgerOID,
+			ProposalDigest: query.ProposalDigest, Node: "node-a"}
+	}
+	claim := ChoreographyClaimProposal{ChoreographyRunBinding: binding, Task: spec.Task, Attempt: 1,
+		Node: "node-a", Branch: spec.Branch, ExpectedOID: spec.ReservationOID,
+		InputsDigest: spec.InputsDigest, PickupID: NewChoreographyPickupID(), ProposalID: "finished"}
+	completeChoreographyFixtureClaim(t, persist, &claim)
+	finished, acquired, err := authority.TryReserve(ctx, NodeSlotIntent{Run: binding.Run, Task: spec.Task,
+		Attempt: 1, PickupID: claim.PickupID, Weight: recoveredTestFinishedWeight, Recovery: locator(spec.Task, claim)})
+	require.NoError(t, err)
+	require.True(t, acquired)
+	accepted, err := broker.AcceptClaim(ctx, claim)
+	require.NoError(t, err)
+	require.True(t, accepted.Accepted)
+	continuation := ChoreographyClaimProposal{ChoreographyRunBinding: binding, Task: next.Task, Attempt: 1,
+		Node: "node-a", Branch: next.Branch, ExpectedOID: next.ReservationOID,
+		PickupID: NewChoreographyPickupID(), Continuation: true, ProposalID: "continuation"}
+	completeChoreographyFixtureClaim(t, persist, &continuation)
+	successor, acquired, err := authority.TryReserveHandover(ctx, finished, NodeSlotIntent{Run: binding.Run,
+		Task: next.Task, Attempt: 1, PickupID: continuation.PickupID, Weight: recoveredTestContinuationWeight,
+		Recovery: locator(next.Task, continuation)})
+	require.NoError(t, err)
+	require.True(t, acquired)
+	view, err := canonical.mailbox.OpenCarriedAssignment(ctx, accepted.AssignmentOID, 1<<20)
+	require.NoError(t, err)
+	return &recoveredLeaseRun{root: root, broker: broker, finished: finished, continuation: successor,
+		worker: &Worker{Node: "node-a", Endpoint: canonical.endpoint, Mailbox: peer.mailbox, NodeSlots: authority,
+			Report: NodeReport{Limits: TransferLimits{MaxManifestBytes: 1 << 20, MaxPackBytes: 1 << 20}},
+			Log:    zerolog.Nop()},
+		decide: func() {
+			_, err := peer.mailbox.Reread(ctx, spec.Branch)
+			require.NoError(t, err)
+			prepared, pack := prepareChoreographyFixturePickupResult(t, peer, choreographyFixturePickupResult{
+				Claim: claim, Accepted: accepted, ProposalID: "finished-result",
+				Result: Result{Header: view.Assignment.Header, Assignment: accepted.OID, Status: StatusSucceeded}})
+			receipt, err := broker.AcceptResult(ctx, prepared, pack)
+			require.NoError(t, err)
+			require.True(t, receipt.Accepted)
+			require.NoError(t, broker.DecideAttempt(ctx, ChoreographyDecision{ChoreographyRunBinding: binding,
+				Task: spec.Task, Branch: spec.Branch, Attempt: 1, Node: "node-a", ResultOID: receipt.OID, Succeeded: true}))
+		}}
+}
+
+// restart drops the process's state, reopens the journal as a new process
+// does and runs its start-up recovery.
+func (r *recoveredLeaseRun) restart(t *testing.T) []NodeSlotLease {
+	authority, err := OpenNodeSlotAuthority(t.Context(), r.root, "node-a", recoveredTestCapacity)
+	require.NoError(t, err)
+	r.worker.NodeSlots = authority
+	require.NoError(t, r.worker.RecoverHeldNodeSlots(t.Context()))
+	held, err := authority.Held(t.Context())
+	require.NoError(t, err)
+	return held
+}
+
+// tick stands in for the watch's 15-second cadence.
+func (r *recoveredLeaseRun) tick() {
+	r.worker.failedReturns.mu.Lock()
+	r.worker.failedReturns.notify()
+	r.worker.failedReturns.mu.Unlock()
+}
+
+// A node killed while it waited for its continuation's answer restarts with
+// the finished task's lease and the continuation's intent, neither settled
+// yet. The watch releases each while the node serves, with no second
+// restart: the intent once the run's fence is signed, the finished task's
+// lease once its attempt's finality is. Then nothing is left to watch and the
+// watch ends.
+func TestTheWatchReleasesRecoveredLeasesOnceTheirFinalityOrFenceIsSigned(t *testing.T) {
+	ctx := t.Context()
+	run := newRecoveredLeaseRun(t)
+	held := run.restart(t)
+	require.ElementsMatch(t, []NodeSlotLease{run.finished, run.continuation}, held, "nothing settles either yet")
+	logged := &lockedBuffer{}
+	run.worker.Log = zerolog.New(logged).Level(zerolog.InfoLevel)
+	serving, stopServing := context.WithCancel(ctx)
+	defer stopServing()
+	run.worker.servingCtx = serving
+	run.worker.recoveredLeases = peerRecoveryLeases(held)
+	run.worker.watchRecoveredLeases()
+	require.True(t, run.worker.failedReturns.isRunning)
+	settled := func(count int) {
+		require.Eventually(t, func() bool {
+			return len(logged.lines(t, workerRecoveredLeaseSettledMessage)) == count
+		}, time.Minute, 10*time.Millisecond)
+	}
+
+	_, err := run.broker.StopClaims(ctx)
+	require.NoError(t, err)
+	run.tick()
+	settled(1)
+	held, err = run.worker.NodeSlots.Held(ctx)
+	require.NoError(t, err)
+	require.Equal(t, []NodeSlotLease{run.finished}, held, "the fence releases the continuation's intent")
+
+	run.decide()
+	run.tick()
+	settled(2)
+	held, err = run.worker.NodeSlots.Held(ctx)
+	require.NoError(t, err)
+	require.Empty(t, held, "the finality releases the finished task's lease")
+	run.worker.running.Wait()
+	require.False(t, run.worker.failedReturns.isRunning, "with nothing left the watch ended")
+	require.Empty(t, logged.lines(t, workerRecoveredLeaseStoppedMessage))
+}
