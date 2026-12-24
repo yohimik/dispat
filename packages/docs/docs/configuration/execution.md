@@ -281,15 +281,16 @@ repository that is not bare or belongs to another user, or `GIT_NAMESPACE` set w
   syncing of loose objects is not verified. A git newer than 2.56 is named in a warning, once per store, because
   every write then costs a git process.
 
-At `--log-level debug` a process says once how it reaches a mailbox named by its path:
-`the coordination remote is a local repository: its refs and objects are read and written there directly`, or
-`the coordination remote is reached through the git transport` with the `reason`, which a path git cannot open repeats
-each minute. Each write in place logs `a coordination remote was written in place` with its `refs` and `verdict`, and
-each operation that goes through git instead logs `a coordination remote operation goes through the git transport` with
-its `operation` and `reason`. A worker logs `the mailbox is local: idle polls check for a change without a process` when
-it starts watching the ref files and `the mailbox is not stamped: polls keep their own rhythm` when it stops or cannot.
-A mailbox named by a URL always uses the Git transport and gets none of these lines but the last. To rule the in-place
-path out, name the mailbox by its `file://` URL in every link and node configuration of the run.
+At `--log-level debug` a process says once how it reaches a mailbox named by its path: `the coordination remote is a
+local repository: its refs and objects are read and written there directly`, or `the coordination remote is reached
+through the git transport` with the `reason`, which a path git cannot open repeats each minute. Each write in place logs
+`a coordination remote was written in place` with its `refs` and `verdict`, and each operation that goes through git
+instead logs `a coordination remote operation goes through the git transport` with its `operation` and `reason`. A
+worker logs `the mailbox is local: idle polls check for a change without a process` when it starts watching the ref
+files and `the mailbox is not stamped: polls keep their own rhythm` when it stops or cannot. A mailbox named by a URL
+always uses the Git transport. A process says so once, with `the coordination remote is reached through the git
+transport` and the reason `it is not an absolute path`, and of the other lines here the mailbox gets only the last. To
+rule the in-place path out, name the mailbox by its `file://` URL in every link and node configuration of the run.
 
 Whether the path is a bare repository this process can open is judged once per handle. A path git cannot open yet is
 judged again after a minute, and its operations use the Git transport until then, so create the mailbox before the nodes
