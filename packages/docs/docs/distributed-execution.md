@@ -795,7 +795,8 @@ outermost checkout. This keeps the final operation a rename and keeps temporary 
 records. If the second rename fails, installation fails with that error.
 
 Normal completion removes the staging folder. A killed process may leave `dispat-outputs-` folders in Git storage or
-as hidden siblings of the checkout; a sweep can leave several, because it stages small output sets together. Remove
+as hidden siblings of the checkout. A sweep can leave several at any point of the run: it stages up to 128 small
+admitted output sets while it waits for its other tasks, and up to 128 more together during its merge. Remove
 that run's folders only after confirming that no release or run using the checkout is active. dispat does not assume
 another run's staging folder is abandoned.
 

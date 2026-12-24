@@ -285,12 +285,13 @@ func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attemp
 		Package:    sweep.Request.Release.Pkg.Name}); err != nil {
 		return c.refuseSweepOutputs(task, result.Node, ReasonOutputIdentity, err)
 	}
-	conflict, isConflicting := c.sweepOutputs.admit(&sweepSet{
+	set := &sweepSet{
 		task: task, packageName: sweep.Request.Release.Pkg.Name, node: result.Node,
 		repository: owner, repositoryName: sweep.Request.Release.Pkg.Repository,
 		manifest: result.Outputs, resultOID: resultOID,
 		signedExports: signedExports, rehomedExports: result.Exports,
-	})
+	}
+	conflict, isConflicting := c.sweepOutputs.admit(set)
 	if isConflicting {
 		return c.refuseSweepOutputs(task, result.Node, ReasonPathConflict, fmt.Errorf(
 			"%s and %s both wrote %s with different bytes: neither file is merged, and neither task's outputs are",
@@ -299,6 +300,7 @@ func (c *Coordinator) admitSweepOutputs(ctx context.Context, task string, attemp
 	c.Log.Info().Str("run", c.Run).Str("task", task).Str("worker", result.Node).
 		Str("package", sweep.Request.Release.Pkg.Name).Int("files", totals.Files).
 		Int64("bytes", totals.Bytes).Msg("outputs admitted")
+	c.sweepStaging.enqueue(set)
 	return nil
 }
 
@@ -365,8 +367,11 @@ func (c *Coordinator) describeFailedSweepAdmission(ctx context.Context, task, no
 // is merged, in task order so that two runs of one sweep write in one order,
 // and a set that fails to merge fails its own task and no other.
 func (c *Coordinator) MergeSweepOutputs(ctx context.Context) error {
-	merge := sweepMerge{coordinator: c, indexPaths: make(map[string]string)}
-	return errors.Join(merge.run(ctx, c.sweepOutputs.collectMergeable())...)
+	merge := sweepMerge{coordinator: c, indexPaths: make(map[string]string),
+		stagedAhead: c.sweepStaging.finish()}
+	sets := c.sweepOutputs.collectMergeable()
+	merge.removeUnmergedStaging(sets)
+	return errors.Join(merge.run(ctx, sets)...)
 }
 
 // reportSweepMerge says what became of one set's merge, and answers the

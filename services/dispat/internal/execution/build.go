@@ -134,6 +134,10 @@ func (c *Coordinator) Start(ctx context.Context, dispatch Dispatch) error {
 	c.stopWatching = stop
 	c.outputs = newOutputRegistry()
 	c.sweepOutputs = newSweepOutputs()
+	// Not the watchers' context: a choreographed sweep stops its watchers when
+	// it attaches, and its sets are still admitted afterwards. A cancelled run
+	// merges nothing, so its stager stages nothing more.
+	c.sweepStaging = newSweepStager(c, ctx)
 	c.preparations = map[string]*preparation{}
 	c.local = make(chan struct{}, max(dispatch.Concurrency, buildMinimumLocalConcurrency))
 	c.watchers = make(map[string]*watcher, len(c.Links))

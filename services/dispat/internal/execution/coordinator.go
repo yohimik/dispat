@@ -179,6 +179,8 @@ type Coordinator struct {
 	// sweepOutputs is what the tasks of a command sweep reported under the
 	// sweep's own roots, held until every task has answered (§28.10).
 	sweepOutputs *sweepOutputs
+	// sweepStaging stages admitted sets while the sweep runs.
+	sweepStaging *sweepStager
 	// preparing guards both fields below it: the providers this run builds
 	// without releasing them, and what became of each. One owner, because
 	// "has anybody started this provider" and "start it" have to be one
@@ -745,6 +747,7 @@ func (c *Coordinator) isFirstParentSuccessor(ctx context.Context, node, earlier,
 // Close deletes settled refs this run created and reports any ref still present.
 func (c *Coordinator) Close(ctx context.Context) error {
 	c.discardReservationsAhead()
+	c.discardSweepStagingAhead()
 	if c.snapshots != nil {
 		defer c.snapshots.closeBaselines()
 	}

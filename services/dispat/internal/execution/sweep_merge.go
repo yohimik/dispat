@@ -24,14 +24,16 @@ import (
 )
 
 const (
-	// sweepBatchMaximumBytes is how many bytes of output sets a merge holds
-	// staged together, the first set included. A larger set is staged alone.
+	// sweepBatchMaximumBytes is how many bytes of output sets a merge stages
+	// together, the first set included. A larger set is staged alone, by the
+	// merge and never ahead.
 	sweepBatchMaximumBytes = 64 << 20
 	// sweepBatchMaximumFiles bounds the files and links staged together, which
 	// the bytes do not: an empty file and a link weigh none. It is as many as
 	// one task's outputs may hold by default.
 	sweepBatchMaximumFiles = models.DefaultExecutionMaxFiles
-	// sweepBatchMaximumSets bounds the staging folders one merge has at once.
+	// sweepBatchMaximumSets bounds the staging folders of the sets staged
+	// ahead while a sweep runs, and those of each batch its merge stages.
 	sweepBatchMaximumSets = 128
 	sweepBatchSingleSet   = 1
 
@@ -56,6 +58,9 @@ type sweepMerge struct {
 	// indexPaths is where each owning checkout keeps its index, by the
 	// checkout's folder: git answers the same for every set of a repository.
 	indexPaths map[string]string
+	// stagedAhead is the sets staged while the sweep ran, by task; the merge
+	// moves them without staging them again.
+	stagedAhead map[string]stagedSweepSet
 }
 
 // stagedSweepSet is one set of a batch: its merge, with the staging folder in
@@ -70,11 +75,44 @@ type stagedSweepSet struct {
 func (m *sweepMerge) run(ctx context.Context, sets []*sweepSet) []error {
 	var failures []error
 	for len(sets) > 0 {
-		count := countSweepBatch(sets)
+		if staged, isStaged := m.stagedAhead[sets[0].task]; isStaged {
+			if err := m.coordinator.reportSweepMerge(ctx, sets[0], m.mergeStaged(ctx, staged)); err != nil {
+				failures = append(failures, err)
+			}
+			sets = sets[1:]
+			continue
+		}
+		count := countSweepBatch(sets[:m.countUnstagedAhead(sets)])
 		failures = append(failures, m.mergeBatch(ctx, sets[:count])...)
 		sets = sets[count:]
 	}
 	return failures
+}
+
+// countUnstagedAhead is how many of the next sets were not staged while the
+// sweep ran: a batch stages those, and stops at the first that was.
+func (m *sweepMerge) countUnstagedAhead(sets []*sweepSet) int {
+	for index, set := range sets {
+		if _, isStaged := m.stagedAhead[set.task]; isStaged {
+			return index
+		}
+	}
+	return len(sets)
+}
+
+// removeUnmergedStaging removes what was staged ahead for a set the merge
+// leaves out.
+func (m *sweepMerge) removeUnmergedStaging(sets []*sweepSet) {
+	merged := make(map[string]bool, len(sets))
+	for _, set := range sets {
+		merged[set.task] = true
+	}
+	for task, staged := range m.stagedAhead {
+		if !merged[task] {
+			removeSweepStaging(staged.request)
+			delete(m.stagedAhead, task)
+		}
+	}
 }
 
 // countSweepBatch is how many of the next sets are staged before the first of
