@@ -144,6 +144,48 @@ func TestAClaimThatDoesNotStartLeavesItsCheckoutsRemovalBehind(t *testing.T) {
 	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache), "no worktree is left")
 }
 
+// TestALaterCheckoutOfTheFolderWaitsForItsRemovalAside: a claim that did not
+// start leaves its checkout's removal behind, held back here by a git that
+// waits; a later checkout of the same attempt folder does not add its
+// worktree while that removal runs, and is made once the removal ended.
+func TestALaterCheckoutOfTheFolderWaitsForItsRemovalAside(t *testing.T) {
+	marker := holdWorktreeRemovals(t)
+	fixture := newWorkerPickupFixture(t)
+	moved, err := fixture.remote.mailbox.commitMessage(t.Context(), MessageCancel,
+		[]byte(`{"moved":true}`), []string{fixture.task.claimed}, nil)
+	require.NoError(t, err)
+	require.NoError(t, fixture.remote.git.PushAdvance(t.Context(), fixture.remote.endpoint, moved,
+		fixture.task.tip.Branch, fixture.task.claimed))
+	fixture.worker.Seen = nil
+	assignment := runnableCheckoutAheadAssignment(t, fixture)
+	worktrees := checkoutAheadTestWorktrees(t, fixture.worker.Cache)
+	dir := filepath.Join(fixture.worker.StateDir, taskWorkDir,
+		formatTaskFolder(assignment.Run, assignment.Task, assignment.Attempt))
+	started, _, _ := fixture.worker.startReturnedClaim(returnedClaimStart{
+		LookupContext: t.Context(), TaskContext: t.Context(), Tip: fixture.task.tip,
+		Assignment: assignment, ClaimOID: fixture.task.claimed,
+		Held:         []NodeSlotLease{fixture.task.slotLease},
+		VerifiedHead: gitx.RemoteHead{Name: fixture.task.tip.Branch, OID: fixture.task.claimed}})
+	require.False(t, started)
+	require.DirExists(t, dir, "the removal aside is held back")
+	later := fixture.worker.materializeAhead(t.Context(), assignment, zerolog.Nop())
+	require.NotNil(t, later)
+	select {
+	case <-later.done:
+		require.FailNow(t, "the later checkout did not wait for the removal aside", "%v", later.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+	require.NoError(t, os.WriteFile(marker, nil, 0o600))
+	checkout, isMade, err := later.wait(dir)
+	require.NoError(t, err, "the later checkout is made once the removal ended")
+	require.True(t, isMade)
+	require.FileExists(t, filepath.Join(checkout.root, "main.txt"))
+	fixture.worker.discardAhead(t.Context(), later)
+	fixture.worker.running.Wait()
+	require.NoDirExists(t, dir)
+	require.Equal(t, worktrees, checkoutAheadTestWorktrees(t, fixture.worker.Cache))
+}
+
 // checkoutAheadRemovalHold is how long holdWorktreeRemovals holds a
 // worktree removal back at most.
 const checkoutAheadRemovalHold = 20 * time.Second
