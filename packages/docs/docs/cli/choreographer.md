@@ -57,8 +57,9 @@ A worker configuration does not need a separate release policy. The signed graph
 inputs and, in every mode, each executable task's command-template digest. An interpretation peer recomputes the
 templates and verifies them, and in a graph with no first-node-only task it derives each task's source state from the
 run's pinned snapshots and sends a digest of its derived inputs with each claim; in hybrid the graph carries no command bytes for first-only tasks, which only the
-orchestrator runs. The worker verifies the graph and each eligible task before
-claiming. When `execution.endpoint` is set,
+orchestrator runs. An interpretation peer starts deriving the plan as soon as it has answered the run's probe, from the
+run bootstrap it verified there, and uses that plan only after it has verified the graph. The worker verifies the graph
+and each eligible task before claiming. When `execution.endpoint` is set,
 the worker can start outside a Git checkout. The orchestrator advertises its HTTPS return URL and exact
 TLS leaf SHA-256 in signed per-run bootstrap data; the peer needs no independent return URL setting.
 The worker sends signed claim and result requests through that authenticated non-Git channel. It reads Git objects

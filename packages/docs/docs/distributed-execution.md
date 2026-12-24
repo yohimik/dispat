@@ -75,7 +75,10 @@ publish on the orchestrator.
   many Git processes per task, while the first node starts fewer in every cell but `release`. In `wide`, for example,
   the executors started 8.1 Git processes per task against 6.4, and the first node 5.5 against 7.8. These are the
   [mode cells](#which-mode-for-which-workload) at commit 084e7d5f. Choose it when each node must verify the run
-  independently, not for speed.
+  independently, not for speed. A node checks out the pinned inputs to plan them as soon as it has answered the
+  run's probe, after it verified the probe's signature and objects. Code its own Git configuration names, such as a
+  `core.hooksPath` post-checkout hook or a smudge filter like git-lfs, can run in that private checkout, also for a
+  run the node then never joins. No claim is made there and no task command starts.
 
 The animation below runs one release in each mode with an orchestrator and two choreographers.
 

@@ -218,6 +218,10 @@ type Worker struct {
 	// it has not read yet, by run, with the time of the answer. Only the poll
 	// goroutine reads or changes the map.
 	probedRuns map[string]time.Time
+	// interpretedRunsAhead are the runs whose plan this node started deriving
+	// when it answered their probe, by run, with the time it started. Only the
+	// poll goroutine reads or changes the map.
+	interpretedRunsAhead map[string]time.Time
 	// heldCapacityWarnings rate-limits the held node capacity warning, per
 	// held lease; a lease no longer held is forgotten on the next pass that
 	// looks, so the entries never outnumber the leases held at once.
@@ -239,6 +243,20 @@ type Worker struct {
 	// Set by the app only when it can independently reconstruct pinned plans.
 	// A verified bootstrap mode, never local config, selects this callback.
 	PrepareInterpretedRun PrepareInterpretedRun
+	// InterpretedPlansAhead, when set, starts deriving an interpreted run's
+	// plan as soon as this node has answered the run's probe, from the
+	// bootstrap it verified there; PrepareInterpretedRun takes the result.
+	InterpretedPlansAhead InterpretedPlansAheadx
+}
+
+// InterpretedPlansAheadx derives interpreted runs' plans while the node waits
+// for their notices. Start derives the plan of the run the options'
+// bootstrap names; Discard removes a derivation no join took; Stop removes
+// every one of them once each has ended.
+type InterpretedPlansAheadx interface {
+	Start(context.Context, InterpretedRunOptions)
+	Discard(run string)
+	Stop()
 }
 
 type workerReturnChannel struct {
@@ -304,6 +322,9 @@ func (w *Worker) Serve(ctx context.Context) string {
 	}
 	started.Msg("worker started")
 	reason := w.poll(ctx)
+	if w.InterpretedPlansAhead != nil {
+		w.InterpretedPlansAhead.Stop()
+	}
 	if len(w.compiledRuns) != workerRuntimeNoActiveWork {
 		drainCtx, stopDrain := context.WithTimeout(context.WithoutCancel(ctx), taskReportTimeout)
 		if err := w.refreshSealedCompiledRuns(drainCtx); err != nil {
@@ -408,6 +429,7 @@ func (w *Worker) poll(ctx context.Context) string {
 		interval = rhythm.resolveInterval(workerPollObservation{now: now, current: interval,
 			isProgress: isProgress, isAwaitingWork: w.isAwaitingWork() && !w.isFeedWaitAnswering(),
 			hasRuns: len(w.compiledRuns) != workerRuntimeNoActiveWork, probedAt: w.resolveProbedAt(now)})
+		w.expireInterpretedRunsAhead(now)
 		if w.refusal != nil {
 			return StopDisowned
 		}
@@ -1477,7 +1499,7 @@ func (w *Worker) answerProbeByReturn(ctx context.Context, tip ChainTip, assignme
 	// the claim gate still requires persistence before any new work.
 	w.rememberReturnChannel(channel)
 	answeredAt := time.Now()
-	w.rememberProbedRun(assignment.Run, answeredAt)
+	w.recordAnsweredProbe(ctx, assignment, bootstrap, answeredAt)
 	if err := w.Seen.Record(assignment.Run, assignment.Task, assignment.Attempt, answeredAt); err != nil {
 		return err
 	}

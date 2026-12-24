@@ -38,20 +38,46 @@ func (p *peerSweepPlan) close() error {
 // recomputePeerSweep independently derives the same covered packages and task
 // graph. The signed arguments hash is verified against the eventual task
 // frame; raw argument values are not put into a Git carrier.
-func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions) (_ *peerSweepPlan, err error) {
+func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions) (*peerSweepPlan, error) {
+	if options.SemanticGraphDigest == pinnedPlanningAbsentText {
+		return nil, fmt.Errorf(pinnedPlanningPeerSweepIdentityIncompleteErrorText)
+	}
+	private, graphDigest, err := derivePeerSweep(ctx, options)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkPeerSweepGraph(graphDigest, options.SemanticGraphDigest); err != nil {
+		return nil, errors.Join(err, private.close())
+	}
+	return private, nil
+}
+
+// checkPeerSweepGraph compares the graph a peer derived with the one the
+// graph carrier signed.
+func checkPeerSweepGraph(derived, signed string) error {
+	if derived == signed {
+		return nil
+	}
+	return execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
+		pinnedPlanningPeerSweepGraphMismatchErrorText, derived, signed))
+}
+
+// derivePeerSweep derives a sweep's plan and graph from the pinned envelope
+// alone, and answers the graph's digest for the caller to compare with the
+// signed carrier. Nothing it reads comes from the carrier or the ledger.
+func derivePeerSweep(ctx context.Context, options peerReleasePlanningOptions) (_ *peerSweepPlan, _ string, err error) {
 	inputs := options.Inputs
 	if options.Binding.Run == pinnedPlanningAbsentText || options.Binding.Generation == pinnedPlanningAbsentText ||
-		options.Binding.PlanDigest == pinnedPlanningAbsentText || options.Binding.GraphDigest == pinnedPlanningAbsentText ||
-		options.SemanticGraphDigest == pinnedPlanningAbsentText {
-		return nil, fmt.Errorf(pinnedPlanningPeerSweepIdentityIncompleteErrorText)
+		options.Binding.PlanDigest == pinnedPlanningAbsentText || options.Binding.GraphDigest == pinnedPlanningAbsentText {
+		return nil, pinnedPlanningAbsentText, fmt.Errorf(pinnedPlanningPeerSweepIdentityIncompleteErrorText)
 	}
 	selection, err := decodePinnedSweepSelection(inputs)
 	if err != nil {
-		return nil, err
+		return nil, pinnedPlanningAbsentText, err
 	}
 	environment, err := openPeerPlanningEnvironment(ctx, options)
 	if err != nil {
-		return nil, err
+		return nil, pinnedPlanningAbsentText, err
 	}
 	materialized, private := environment.inputs, environment.app
 	defer func() {
@@ -61,28 +87,28 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 	}()
 	computed, err := private.computePlan(ctx)
 	if err != nil {
-		return nil, err
+		return nil, pinnedPlanningAbsentText, err
 	}
 	if computed.IsFatal() {
-		return nil, fmt.Errorf(pinnedPlanningSweepPlanFatalErrorText)
+		return nil, pinnedPlanningAbsentText, fmt.Errorf(pinnedPlanningSweepPlanFatalErrorText)
 	}
 	digest, err := private.calculatePlanDigest(ctx, computed, ReleaseOptions{})
 	if err != nil {
-		return nil, err
+		return nil, pinnedPlanningAbsentText, err
 	}
 	if digest != options.Binding.PlanDigest {
-		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
+		return nil, pinnedPlanningAbsentText, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
 			pinnedPlanningPeerSweepPlanMismatchErrorText, digest, options.Binding.PlanDigest))
 	}
 	_, policy, err := private.marshalPinnedDocuments(selection)
 	if err != nil {
-		return nil, err
+		return nil, pinnedPlanningAbsentText, err
 	}
 	if !bytes.Equal(policy, inputs.Options) {
-		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerSweepPolicyMismatchErrorText))
+		return nil, pinnedPlanningAbsentText, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerSweepPolicyMismatchErrorText))
 	}
 	if !private.scriptDefinedAnywhere(selection.Script) {
-		return nil, fmt.Errorf(pinnedPlanningSweepScriptUndefinedErrorFormat, selection.Script)
+		return nil, pinnedPlanningAbsentText, fmt.Errorf(pinnedPlanningSweepScriptUndefinedErrorFormat, selection.Script)
 	}
 	window := WindowOptions{Since: selection.Since, Consumers: selection.Consumers,
 		Filter: filter.Filter{Packages: selection.Packages, Spaces: selection.Spaces, Groups: selection.Groups}}
@@ -90,23 +116,23 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 		window.Filter.Dir, err = rebasePlanningPath(
 			filepath.Join(private.root, filepath.FromSlash(selection.Dir)), private.root, private.root)
 		if err != nil {
-			return nil, err
+			return nil, pinnedPlanningAbsentText, err
 		}
 	}
 	_, covered, err := private.coveredSelection(ctx, computed, window)
 	if err != nil {
-		return nil, err
+		return nil, pinnedPlanningAbsentText, err
 	}
 	selected := slices.Clone(covered)
 	slices.Sort(selected)
 	if !slices.Equal(selected, selection.Covered) {
-		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerSweepCoverageMismatchErrorText))
+		return nil, pinnedPlanningAbsentText, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerSweepCoverageMismatchErrorText))
 	}
 	work := &scriptWork{app: private, pl: computed, name: selection.Script, runtime: selection.Runtime,
 		covered: coveredReleases(computed, covered)}
 	pins := runtimePins{images: inputs.DockerImages}
 	if err := pins.sweep(ctx, work, covered); err != nil {
-		return nil, err
+		return nil, pinnedPlanningAbsentText, err
 	}
 	tasks := make([]execution.ReservationTask, pinnedPlanningInitialEntryCount, len(covered))
 	for _, rel := range work.resolveReachedReleases(covered) {
@@ -120,14 +146,10 @@ func recomputePeerSweep(ctx context.Context, options peerReleasePlanningOptions)
 	}
 	graphDigest, err := execution.DigestSweepTasks(digest, selection.Script, tasks)
 	if err != nil {
-		return nil, err
-	}
-	if graphDigest != options.SemanticGraphDigest {
-		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerDigestMismatchErrorFormat,
-			pinnedPlanningPeerSweepGraphMismatchErrorText, graphDigest, options.SemanticGraphDigest))
+		return nil, pinnedPlanningAbsentText, err
 	}
 	return &peerSweepPlan{app: private, inputs: materialized, plan: computed,
-		covered: covered, tasks: tasks, name: selection.Script, onError: selection.OnError}, nil
+		covered: covered, tasks: tasks, name: selection.Script, onError: selection.OnError}, graphDigest, nil
 }
 
 func decodePinnedSweepSelection(inputs execution.PinnedRunInputs) (pinnedPlanningSelection, error) {

@@ -14,6 +14,13 @@ import (
 	"github.com/yohimik/dispat/tests/integration/internal/harness"
 )
 
+// What a peer logs when its join takes, or does not take, the plan it derived
+// while it waited for the run's notice.
+const (
+	pinnedPlanDerivedAheadTaken  = `"message":"the join uses the plan derived while the node waited"`
+	pinnedPlanDerivedAheadRedone = `"message":"the plan derived while the node waited is not used: the join derives it again"`
+)
+
 const (
 	pinnedFrameReadyKind         = "frame-ready"
 	pinnedClaimRefusedKind       = "claim-refused"
@@ -67,6 +74,9 @@ func TestExecutionInterpretationSweepUsesPinnedInputsWithoutPreparationEvents(t 
 	require.Equal(t, "from-core", exports["api"])
 	require.Equal(t, "from-core", exports["web"])
 	require.Contains(t, res.Stdout+res.Stderr, pinnedInputIdentityMessage)
+	require.Contains(t, served.Stdout+served.Stderr, pinnedPlanDerivedAheadTaken,
+		"the join uses the plan the node derived when it answered the probe")
+	require.NotContains(t, served.Stdout+served.Stderr, pinnedPlanDerivedAheadRedone)
 
 	counts, events := pinnedLedgerCounts(t, rig.mailbox)
 	require.Zero(t, counts[pinnedFrameReadyKind], "no preparation event is signed for a pinned task: %+v", events)

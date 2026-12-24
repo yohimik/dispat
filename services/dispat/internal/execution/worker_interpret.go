@@ -205,3 +205,70 @@ func verifyInterpretedRun(bootstrap RunBootstrap, carrier ChoreographyGraphCarri
 	}
 	return nil
 }
+
+// planInterpretedRunAhead starts deriving the plan of an interpreted run
+// whose probe this node has just answered. The bootstrap was read and
+// verified with the probe, and the derivation reads nothing else; the join
+// still verifies the graph carrier before it takes the result and compares
+// the result with it. A node that cannot interpret starts nothing.
+func (w *Worker) planInterpretedRunAhead(ctx context.Context, bootstrapOID string, bootstrap RunBootstrap) {
+	if w.InterpretedPlansAhead == nil || w.PrepareInterpretedRun == nil {
+		return
+	}
+	// The join refuses another algorithm version before it materializes
+	// anything, so nothing is materialized for one here either.
+	if bootstrap.AlgorithmVersion != ChoreographyGraphAlgorithmVersion {
+		return
+	}
+	policy, err := NewDistributionPolicy(bootstrap)
+	if err != nil || !policy.IsInterpreted() {
+		return
+	}
+	mailbox, ok := w.Mailbox.(*GitMailbox)
+	if !ok {
+		return
+	}
+	checkoutDir, err := w.resolveInterpretationCheckoutDir()
+	if err != nil {
+		w.Log.Debug().Err(err).Str("run", bootstrap.Run).Msg(interpretedAheadNotStartedMessage)
+		return
+	}
+	w.InterpretedPlansAhead.Start(ctx, InterpretedRunOptions{Bootstrap: bootstrap, BootstrapOID: bootstrapOID,
+		ObjectStoreDir: mailbox.ObjectStoreDir(), CheckoutDir: checkoutDir})
+	if w.interpretedRunsAhead == nil {
+		w.interpretedRunsAhead = make(map[string]time.Time)
+	}
+	w.interpretedRunsAhead[bootstrap.Run] = time.Now()
+}
+
+// interpretedRunAheadLifetime is how long a plan derived when the probe was
+// answered is kept for the run's join, running or done. The join comes when
+// the first node has every probe's answer and has written the graph: in the
+// mode cells the notice follows the answer by well under a second, and by a
+// few seconds on a loaded machine. A held plan costs one private checkout on
+// disk and runs nothing, so the lifetime is far longer than any healthy join
+// needs and only bounds how long a run this node never joins keeps its
+// checkout. A join after it derives the plan itself, as without one.
+const interpretedRunAheadLifetime = 2 * time.Minute
+
+// expireInterpretedRunsAhead removes the plans derived ahead that their
+// lifetime has passed; a join takes the others.
+func (w *Worker) expireInterpretedRunsAhead(now time.Time) {
+	for run, at := range w.interpretedRunsAhead {
+		if now.Sub(at) < interpretedRunAheadLifetime {
+			continue
+		}
+		delete(w.interpretedRunsAhead, run)
+		w.discardInterpretedRunAhead(run)
+	}
+}
+
+// discardInterpretedRunAhead removes the derivation started for a run whose
+// notice this node no longer waits for.
+func (w *Worker) discardInterpretedRunAhead(run string) {
+	if w.InterpretedPlansAhead != nil {
+		w.InterpretedPlansAhead.Discard(run)
+	}
+}
+
+const interpretedAheadNotStartedMessage = "the interpreted plan is not derived ahead: the join derives it"

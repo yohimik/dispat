@@ -16,7 +16,17 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
-func TestPeerSweepRecomputesCoverageAndTaskGraph(t *testing.T) {
+// peerSweepFixture is a one-package repository with a pinned sweep of it:
+// the envelope a peer derives the sweep from, and what it must derive.
+type peerSweepFixture struct {
+	root        string
+	inputs      execution.PinnedRunInputs
+	binding     execution.ChoreographyRunBinding
+	graphDigest string
+}
+
+func newPeerSweepFixture(t *testing.T) peerSweepFixture {
+	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, "packages", "core"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "dispat.json"),
@@ -59,12 +69,18 @@ func TestPeerSweepRecomputesCoverageAndTaskGraph(t *testing.T) {
 		OpenRepository: func(string) *gitx.LocalGitx { return git }, Store: git, Log: zerolog.Nop(),
 	})
 	require.NoError(t, err)
-	defer pinned.Close()
+	t.Cleanup(func() { pinned.Close() })
 	inputs := execution.PinnedRunInputs{Repositories: pinned.Repositories, ConfigFiles: files,
 		Invocation: invocation, Selection: selection, Options: policy,
 		SinceAnchor: &execution.PinnedSinceAnchor{OID: anchorOID}}
 	binding := execution.ChoreographyRunBinding{Run: "sweep", Generation: "one",
 		PlanDigest: planDigest, GraphDigest: graphDigest}
+	return peerSweepFixture{root: root, inputs: inputs, binding: binding, graphDigest: graphDigest}
+}
+
+func TestPeerSweepRecomputesCoverageAndTaskGraph(t *testing.T) {
+	fixture := newPeerSweepFixture(t)
+	root, inputs, binding, graphDigest := fixture.root, fixture.inputs, fixture.binding, fixture.graphDigest
 	fixtureGit(t, root, "commit", "-qm", "feat(core): later", "--allow-empty")
 	peer, err := recomputePeerSweep(t.Context(), peerReleasePlanningOptions{
 		Inputs: inputs, Binding: binding, SemanticGraphDigest: graphDigest,

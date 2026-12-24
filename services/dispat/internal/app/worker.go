@@ -139,6 +139,7 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 	report := execution.FormatNodeReport(opts.Version, git.GitVersion(ctx),
 		settings.ResolveConcurrency(), formatTransferLimits(settings))
 	report.AuthorityID = nodeSlots.AuthorityID()
+	ahead := a.newInterpretedPlansAhead()
 	worker := &execution.Worker{
 		Node:        settings.Name,
 		Endpoint:    endpoint,
@@ -155,7 +156,8 @@ func (a *App) ServeTasks(ctx context.Context, opts WorkerOptions) error {
 		Seen:                  seen,
 		Log:                   a.log,
 		Report:                report,
-		PrepareInterpretedRun: a.interpretedRunPlanner(settings.Name, signer),
+		PrepareInterpretedRun: a.interpretedRunPlannerAhead(settings.Name, signer, ahead),
+		InterpretedPlansAhead: ahead,
 		// The cache is dispensable by design, so opening it is the same
 		// operation as repairing it: a node whose folder was deleted under it
 		// makes one again and pays a fetch.

@@ -47,6 +47,25 @@ func (a *App) interpretedRunPlanner(node string, signer *execution.Signer) execu
 		Source: a.recomputeInterpretedPlan, IsMaterialized: interpretedPlanMaterialized})
 }
 
+// interpretedRunPlannerAhead is interpretedRunPlanner for a serving node that
+// starts deriving a sweep's plan when it answers the run's probe: the join
+// uses that derivation when it was started from the bootstrap the join
+// verified, and derives the plan itself otherwise.
+func (a *App) interpretedRunPlannerAhead(node string, signer *execution.Signer,
+	ahead *interpretedPlansAhead) execution.PrepareInterpretedRun {
+	return a.openInterpretedRun(interpretedRunOpening{Node: node, Signer: signer,
+		Source: func(ctx context.Context, options execution.InterpretedRunOptions) (*interpretedPlan, error) {
+			private, err := ahead.take(ctx, options)
+			if err != nil {
+				return nil, err
+			}
+			if private == nil {
+				return a.recomputeInterpretedPlan(ctx, options)
+			}
+			return finishInterpretedSweep(private, options)
+		}, IsMaterialized: interpretedPlanMaterialized})
+}
+
 // A peer derives the plan from a new private checkout; the first node's
 // picker uses the plan it already derived from the pinned materialization.
 const (

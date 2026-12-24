@@ -34,13 +34,20 @@ const (
 )
 
 func (a *App) prepareInterpretedSweep(ctx context.Context,
-	options execution.InterpretedRunOptions) (_ *interpretedPlan, err error) {
+	options execution.InterpretedRunOptions) (*interpretedPlan, error) {
 	planning := interpretedPlanningOptions(options)
 	planning.Log, planning.MaxPackBytes = a.log, formatTransferLimits(a.cfg.Execution).MaxPackBytes
 	private, err := recomputePeerSweep(ctx, planning)
 	if err != nil {
 		return nil, err
 	}
+	return finishInterpretedSweep(private, options)
+}
+
+// finishInterpretedSweep builds the interpreted plan from a sweep this peer
+// derived, and owns the derivation's checkout from then on.
+func finishInterpretedSweep(private *peerSweepPlan,
+	options execution.InterpretedRunOptions) (_ *interpretedPlan, err error) {
 	defer func() {
 		if err != nil {
 			err = errors.Join(err, private.close())

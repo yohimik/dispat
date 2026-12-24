@@ -3,7 +3,10 @@
 
 package execution
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // workerStartupPollWindow keeps the shortest poll for this long after a node
 // starts. A node started beside its run is usually polled before the run's
@@ -71,7 +74,9 @@ func (r workerPollRhythm) isAwaitingRun(observation workerPollObservation) bool 
 
 // resolveProbedAt is when this node last answered a probe whose run's notice
 // it has not read yet, or zero. Probes older than the eager window are
-// forgotten here, so the map holds at most the probes of the last window.
+// forgotten here, so the map holds at most the probes of the last window. A
+// plan derived ahead for the run is kept by its own lifetime, not this window
+// (see expireInterpretedRunsAhead).
 func (w *Worker) resolveProbedAt(now time.Time) time.Time {
 	var latest time.Time
 	for run, at := range w.probedRuns {
@@ -84,6 +89,16 @@ func (w *Worker) resolveProbedAt(now time.Time) time.Time {
 		}
 	}
 	return latest
+}
+
+// recordAnsweredProbe is what a node does once the first node accepted its
+// answer to a probe: it waits for the run's notice, and, for a pinned probe,
+// starts deriving the run's plan from the bootstrap it verified.
+func (w *Worker) recordAnsweredProbe(ctx context.Context, assignment Assignment, bootstrap *RunBootstrap, at time.Time) {
+	w.rememberProbedRun(assignment.Run, at)
+	if bootstrap != nil {
+		w.planInterpretedRunAhead(ctx, assignment.BootstrapOID, *bootstrap)
+	}
 }
 
 // rememberProbedRun marks a run whose probe this node answered and whose

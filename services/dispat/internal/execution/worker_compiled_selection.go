@@ -47,6 +47,13 @@ type interpretedMismatch struct {
 func (m interpretedMismatch) Error() string { return m.err.Error() }
 func (m interpretedMismatch) Unwrap() error { return m.err }
 
+// IsInterpretedMismatch answers whether err is a difference between this
+// node's own derivation of a run and the signed run, which deriving the same
+// pinned inputs again cannot change.
+func IsInterpretedMismatch(err error) bool {
+	return isInterpretedMismatch(err)
+}
+
 func isInterpretedMismatch(err error) bool {
 	var mismatch interpretedMismatch
 	return errors.As(err, &mismatch)
