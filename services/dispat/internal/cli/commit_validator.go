@@ -5,7 +5,6 @@ package cli
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,12 +14,21 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yohimik/kit/pkg/clock"
+
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/app"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 )
 
-func runCommitMessageValidator(args []string, stderr io.Writer, interrupts *processInterrupts) int {
+// commitHook is what the commit-message hook waits on: the clock that bounds
+// a hung `git config`, and the process interrupts that end it sooner.
+type commitHook struct {
+	scheduler  clock.Schedulerx
+	interrupts *processInterrupts
+}
+
+func runCommitMessageValidator(hook commitHook, args []string, stderr io.Writer) int {
 	if len(args) != 1 {
 		fmt.Fprintln(stderr, "dispat: internal commit validator requires one message file")
 		return 1
@@ -36,10 +44,10 @@ func runCommitMessageValidator(args []string, stderr io.Writer, interrupts *proc
 		return 1
 	}
 
-	message, err := cleanCommitMessage(interrupts, args[0], os.Getenv("DISPAT_COMMIT_CLEANUP"))
+	message, err := cleanCommitMessage(hook, args[0], os.Getenv("DISPAT_COMMIT_CLEANUP"))
 	// Only the cleanup is interruptible: a Ctrl-C during validation or the
 	// rewrite ends the hook the default way.
-	interrupts.close()
+	hook.interrupts.close()
 	if err != nil {
 		fmt.Fprintf(stderr, "dispat: clean commit message: %v\n", err)
 		return 1
@@ -86,7 +94,7 @@ func readCommitInput(path string, limit int) ([]byte, error) {
 	return data, nil
 }
 
-func cleanCommitMessage(interrupts *processInterrupts, path, mode string) ([]byte, error) {
+func cleanCommitMessage(hook commitHook, path, mode string) ([]byte, error) {
 	message, err := readCommitInput(path, 16<<20)
 	if err != nil {
 		return nil, err
@@ -114,9 +122,9 @@ func cleanCommitMessage(interrupts *processInterrupts, path, mode string) ([]byt
 	// a hung `git config` is derived from it rather than from a detached
 	// context, and Ctrl-C at a commit prompt ends the hook instead of waiting
 	// out the half minute.
-	base, stop := interrupts.interruptibleContext()
+	base, stop := hook.interrupts.interruptibleContext()
 	defer stop()
-	ctx, cancel := context.WithTimeout(base, 30*time.Second)
+	ctx, cancel := hook.scheduler.WithTimeout(base, 30*time.Second)
 	defer cancel()
 	if mode == "verbatim" {
 		return message, nil

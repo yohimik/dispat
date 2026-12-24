@@ -17,6 +17,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/spf13/pflag"
+	"github.com/yohimik/kit/pkg/clock"
 
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/pkg/writer"
@@ -151,9 +152,10 @@ func isVerboseVersion(level string) bool {
 // line's phases are runner's, in dispatch.go, each one running only once
 // everything before it has agreed there is a command to run.
 func Run(args []string, stdout, stderr io.Writer) int {
+	var scheduler clock.Schedulerx = clock.System{}
 	interrupts := &processInterrupts{}
 	if os.Getenv("DISPAT_INTERNAL_COMMIT_VALIDATE") != "" {
-		return runCommitMessageValidator(args, stderr, interrupts)
+		return runCommitMessageValidator(commitHook{scheduler: scheduler, interrupts: interrupts}, args, stderr)
 	}
 	args, gitCommitArgs, gitAuthoring, err := splitGitCommitArgs(args)
 	if err != nil {
@@ -186,7 +188,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// self-update kept is deleted once it is a week old. With no backup
 	// present, which is every run outside that week, this is one stat.
 	if exe, err := selfupdate.Executable(); err == nil {
-		selfupdate.PruneBackup(exe, time.Now())
+		selfupdate.PruneBackup(exe, scheduler.Now())
 	}
 
 	// The update check runs beside the command and is read on the way out.
@@ -195,7 +197,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	checkCtx, endCheck := context.WithCancel(context.Background())
 	defer endCheck()
 	var update notice
-	defer func() { update.print(stdout) }()
+	defer func() { update.print(scheduler, stdout) }()
 	// Deferred after the notice so it runs first: a Ctrl-C while the notice
 	// waits for the check ends the process the default way.
 	defer interrupts.close()

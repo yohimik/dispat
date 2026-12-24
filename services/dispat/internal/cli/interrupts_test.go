@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -72,7 +73,7 @@ func TestCommitValidatorStopsListeningAfterTheCleanup(t *testing.T) {
 	interrupts := newTestInterrupts(t)
 
 	var out bytes.Buffer
-	runCommitMessageValidator([]string{message}, &out, interrupts)
+	runCommitMessageValidator(commitHook{scheduler: clock.System{}, interrupts: interrupts}, []string{message}, &out)
 
 	require.NotNil(t, interrupts.subscription, "the cleanup took an interruptible context")
 	assert.True(t, isChannelClosed(interrupts.subscription.Done()), "the hook returned still listening")

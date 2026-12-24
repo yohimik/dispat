@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestCommitCleanupUsesActualEditorAndPreservesExplicitModes(t *testing.T) {
@@ -23,21 +24,21 @@ func TestCommitCleanupUsesActualEditorAndPreservesExplicitModes(t *testing.T) {
 	t.Setenv("DISPAT_COMMIT_EDITED", marker)
 	text := "feat(core): add\n\n# retained only without stripping\n"
 	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
-	got, err := cleanCommitMessage(newTestInterrupts(t), path, "default")
+	got, err := cleanCommitMessage(newTestHook(t), path, "default")
 	require.NoError(t, err)
 	assert.Equal(t, text, string(got))
 	require.NoError(t, os.WriteFile(marker, nil, 0600))
-	got, err = cleanCommitMessage(newTestInterrupts(t), path, "default")
+	got, err = cleanCommitMessage(newTestHook(t), path, "default")
 	require.NoError(t, err)
 	assert.Equal(t, "feat(core): add\n", string(got))
 	for _, mode := range []string{"whitespace", "verbatim"} {
-		got, err = cleanCommitMessage(newTestInterrupts(t), path, mode)
+		got, err = cleanCommitMessage(newTestHook(t), path, mode)
 		require.NoError(t, err)
 		assert.Equal(t, text, string(got))
 	}
 	require.NoError(t, exec.Command("git", "config", "core.commentChar", ";").Run())
 	require.NoError(t, os.WriteFile(path, []byte("; comment\nfeat(core): add\n"), 0600))
-	got, err = cleanCommitMessage(newTestInterrupts(t), path, "strip")
+	got, err = cleanCommitMessage(newTestHook(t), path, "strip")
 	require.NoError(t, err)
 	assert.Equal(t, "feat(core): add\n", string(got))
 }
@@ -51,11 +52,11 @@ func TestCommitScissorsOnlyTruncatesWhenEdited(t *testing.T) {
 	path := filepath.Join(root, "message")
 	text := "feat(core): add\n\n# ------------------------ >8 ------------------------\nnot part of the commit\n"
 	require.NoError(t, os.WriteFile(path, []byte(text), 0600))
-	got, err := cleanCommitMessage(newTestInterrupts(t), path, "scissors")
+	got, err := cleanCommitMessage(newTestHook(t), path, "scissors")
 	require.NoError(t, err)
 	assert.Equal(t, text, string(got))
 	require.NoError(t, os.WriteFile(marker, nil, 0600))
-	got, err = cleanCommitMessage(newTestInterrupts(t), path, "scissors")
+	got, err = cleanCommitMessage(newTestHook(t), path, "scissors")
 	require.NoError(t, err)
 	assert.Equal(t, "feat(core): add\n", string(got))
 }
@@ -81,28 +82,28 @@ func TestCommitInputBoundsAndAtomicReplacement(t *testing.T) {
 	_, err = readCommitInput(link, 20)
 	require.ErrorContains(t, err, "regular file")
 	require.ErrorContains(t, replaceCommitMessage(link, nil), "regular file")
-	_, err = cleanCommitMessage(newTestInterrupts(t), filepath.Join(root, "missing"), "strip")
+	_, err = cleanCommitMessage(newTestHook(t), filepath.Join(root, "missing"), "strip")
 	require.Error(t, err)
 	require.Error(t, replaceCommitMessage(filepath.Join(root, "missing"), nil))
 }
 
 func TestCommitValidatorRejectsInvalidInternalInputs(t *testing.T) {
 	var out bytes.Buffer
-	assert.Equal(t, 1, runCommitMessageValidator(nil, &out, newTestInterrupts(t)))
+	assert.Equal(t, 1, runCommitMessageValidator(newTestHook(t), nil, &out))
 	assert.Contains(t, out.String(), "requires one message file")
 	root := t.TempDir()
 	config := filepath.Join(root, "parser.json")
 	t.Setenv("DISPAT_COMMIT_PARSER", config)
 	out.Reset()
-	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out, newTestInterrupts(t)))
+	assert.Equal(t, 1, runCommitMessageValidator(newTestHook(t), []string{"missing"}, &out))
 	assert.Contains(t, out.String(), "read parser")
 	require.NoError(t, os.WriteFile(config, []byte("invalid JSON"), 0600))
 	out.Reset()
-	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out, newTestInterrupts(t)))
+	assert.Equal(t, 1, runCommitMessageValidator(newTestHook(t), []string{"missing"}, &out))
 	assert.Contains(t, out.String(), "decode parser")
 	require.NoError(t, os.WriteFile(config, []byte("{}"), 0600))
 	out.Reset()
-	assert.Equal(t, 1, runCommitMessageValidator([]string{"missing"}, &out, newTestInterrupts(t)))
+	assert.Equal(t, 1, runCommitMessageValidator(newTestHook(t), []string{"missing"}, &out))
 	assert.Contains(t, out.String(), "clean commit")
 }
 
@@ -117,7 +118,7 @@ func TestCommitScissorsUsesConfiguredCommentPrefix(t *testing.T) {
 	for _, tc := range []struct{ key, prefix string }{{"core.commentChar", ";"}, {"core.commentString", "//"}} {
 		require.NoError(t, exec.Command("git", "config", tc.key, tc.prefix).Run())
 		require.NoError(t, os.WriteFile(path, []byte("feat(core): add\n\n"+tc.prefix+" ------------------------ >8 ------------------------\nremoved\n"), 0600))
-		got, err := cleanCommitMessage(newTestInterrupts(t), path, "scissors")
+		got, err := cleanCommitMessage(newTestHook(t), path, "scissors")
 		require.NoError(t, err)
 		assert.Equal(t, "feat(core): add\n", string(got))
 	}
@@ -137,7 +138,7 @@ func TestCommitMessageWriteFailureIsReportedWithoutTruncation(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0500))
 	defer os.Chmod(dir, 0700)
 	var out bytes.Buffer
-	assert.Equal(t, 1, runCommitMessageValidator([]string{message}, &out, newTestInterrupts(t)))
+	assert.Equal(t, 1, runCommitMessageValidator(newTestHook(t), []string{message}, &out))
 	assert.Contains(t, out.String(), "write commit message")
 	got, err := os.ReadFile(message)
 	require.NoError(t, err)
@@ -146,4 +147,10 @@ func TestCommitMessageWriteFailureIsReportedWithoutTruncation(t *testing.T) {
 	defer os.Chmod(message, 0600)
 	_, err = readCommitInput(message, 1024)
 	require.Error(t, err)
+}
+
+// newTestHook is a commit hook on the system clock, with interrupts that end
+// with the test.
+func newTestHook(t *testing.T) commitHook {
+	return commitHook{scheduler: clock.System{}, interrupts: newTestInterrupts(t)}
 }

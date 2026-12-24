@@ -17,10 +17,12 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/models"
 
+	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
 
@@ -83,7 +85,7 @@ func TestNoticePrintsOnlyAnAnswerAlreadyInHand(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	answered().print(&out)
+	answered().print(clock.System{}, &out)
 	assert.Contains(t, out.String(), "a newer stable release is available: 9.9.9")
 	assert.Contains(t, out.String(), `run "dispat self-update" to install it`)
 
@@ -91,29 +93,80 @@ func TestNoticePrintsOnlyAnAnswerAlreadyInHand(t *testing.T) {
 	out.Reset()
 	n := answered()
 	n.status = true
-	n.print(&out)
+	n.print(clock.System{}, &out)
 	assert.Contains(t, out.String(), "9.9.9")
 
 	out.Reset()
 	current := make(chan selfupdate.Result, 1)
 	current <- selfupdate.Result{Current: mustVersion(t, "9.9.9"), Latest: mustVersion(t, "9.9.9")}
-	notice{ch: current, status: true}.print(&out)
+	notice{ch: current, status: true}.print(clock.System{}, &out)
 	assert.Contains(t, out.String(), "this is the latest stable release")
 
 	// Nothing to read: no output, and above all no waiting.
 	out.Reset()
 	done := make(chan struct{})
 	go func() {
-		notice{}.print(&out)                                 // never started
-		notice{ch: make(chan selfupdate.Result)}.print(&out) // started, still running
+		notice{}.print(clock.System{}, &out)                                 // never started
+		notice{ch: make(chan selfupdate.Result)}.print(clock.System{}, &out) // started, still running
 		close(done)
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(clocktest.WaitBound):
 		t.Fatal("printing waited for an answer that had not come")
 	}
 	assert.Empty(t, out.String())
+}
+
+// TestNoticeWithoutAClockPanicsAtOnce: print refuses a nil clock before it
+// reads anything.
+func TestNoticeWithoutAClockPanicsAtOnce(t *testing.T) {
+	var out bytes.Buffer
+	assert.PanicsWithError(t, errNoticeWithoutClock.Error(), func() { notice{}.print(nil, &out) })
+}
+
+// TestNoticeWaitsForAnAskedAnswerUpToTheCheckTimeout: an environment that
+// asked for the check waits for the answer, but no longer than the check's
+// own timeout, because a failed check sends nothing.
+func TestNoticeWaitsForAnAskedAnswerUpToTheCheckTimeout(t *testing.T) {
+	const pendingTimerCount = 1
+	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	answers := make(chan selfupdate.Result, 1)
+	var out bytes.Buffer
+	done := make(chan struct{})
+	go func() {
+		notice{ch: answers, wait: true}.print(scheduler, &out)
+		close(done)
+	}()
+	clocktest.AwaitTimers(t, scheduler, pendingTimerCount)
+	scheduler.Advance(selfupdate.CheckTimeout - time.Nanosecond)
+	require.Equal(t, pendingTimerCount, scheduler.TimerCount(), "printing gave up before the check timeout")
+	scheduler.Advance(time.Nanosecond)
+	select {
+	case <-done:
+	case <-time.After(clocktest.WaitBound):
+		t.Fatal("printing waited past the check timeout")
+	}
+	assert.Empty(t, out.String())
+
+	out.Reset()
+	done = make(chan struct{})
+	go func() {
+		notice{ch: answers, wait: true}.print(scheduler, &out)
+		close(done)
+	}()
+	clocktest.AwaitTimers(t, scheduler, pendingTimerCount)
+	answers <- selfupdate.Result{
+		Current: mustVersion(t, "1.0.0"), Latest: mustVersion(t, "9.9.9"),
+		Origin: selfupdate.OriginRelease,
+	}
+	select {
+	case <-done:
+	case <-time.After(clocktest.WaitBound):
+		t.Fatal("printing did not take the answer that came while it waited")
+	}
+	assert.Contains(t, out.String(), "a newer stable release is available: 9.9.9")
+	assert.Zero(t, scheduler.TimerCount(), "the wait stopped its timer")
 }
 
 func mustVersion(t *testing.T, s string) ccme.Version {

@@ -2,15 +2,16 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/spf13/pflag"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
@@ -54,19 +55,30 @@ func startUpdateCheck(ctx context.Context, o *options, fs *pflag.FlagSet, format
 	return notice{ch: selfupdate.Check(ctx, updateSource(o, fs), build), wait: envForcesUpdateCheck()}
 }
 
+// errNoticeWithoutClock is print's refusal of a nil clock.
+var errNoticeWithoutClock = errors.New("cli: the update notice has no clock: print it on the runner's")
+
 // print writes the notice when the answer beat the command home — or, when the
 // environment explicitly asked for the check, waits for it up to the check's
 // own timeout. A failed check sends nothing, so the wait is against the clock
 // rather than the channel alone.
-func (n notice) print(out io.Writer) {
+//
+// A nil scheduler panics with errNoticeWithoutClock: print returns nothing
+// a refusal could travel in.
+func (n notice) print(scheduler clock.Schedulerx, out io.Writer) {
+	if scheduler == nil {
+		panic(errNoticeWithoutClock)
+	}
 	if n.ch == nil {
 		return
 	}
 	if n.wait {
+		timeout := scheduler.NewTimer(selfupdate.CheckTimeout)
+		defer timeout.Stop()
 		select {
 		case res := <-n.ch:
 			n.emit(out, res)
-		case <-time.After(selfupdate.CheckTimeout):
+		case <-timeout.Channel():
 		}
 		return
 	}
