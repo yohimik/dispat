@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
@@ -311,7 +312,7 @@ func (r *Releaser) once(ctx context.Context, call apiCall, attempt int) ([]byte,
 		}
 	}
 	start := time.Now()
-	resp, err := httpx.Do(client, req)
+	resp, err := httpx.Do(clock.System{}, client, req)
 	if err != nil {
 		r.logCall(call, 0, attempt, start)
 		// net/http wraps a transport failure with the full request URL. The

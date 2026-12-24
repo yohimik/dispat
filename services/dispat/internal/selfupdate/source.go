@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
@@ -194,7 +195,7 @@ func (s *Source) get(ctx context.Context, url string, tolerate int, what string)
 	if s.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 	}
-	resp, err := httpx.Do(s.client(), req)
+	resp, err := httpx.Do(clock.System{}, s.client(), req)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("%s: %s: %w", s.what(), what, err)
 	}

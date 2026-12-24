@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/httpx"
@@ -289,7 +290,7 @@ func (i *Installer) fetch(ctx context.Context, a Asset, f *os.File, url string, 
 	if log := i.logger(); log.IsEnabled(logger.LevelDebug) {
 		log.Debug(i.what()+": downloading the release asset", logger.Str("asset", a.Name), logger.Bool("authenticated", authed))
 	}
-	resp, err := httpx.Do(i.client(), req)
+	resp, err := httpx.Do(clock.System{}, i.client(), req)
 	if err != nil {
 		return fmt.Errorf("%s: downloading %s: %w", i.what(), a.Name, err)
 	}

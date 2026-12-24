@@ -14,6 +14,7 @@ require (
 	github.com/yohimik/dispat/pkg/models v1.11.0-rc.10
 	github.com/yohimik/dispat/pkg/scanner v1.2.2-rc.2
 	github.com/yohimik/dispat/pkg/writer v1.2.2-rc.2
+	github.com/yohimik/kit/pkg/clock v1.0.0-rc.0
 	github.com/yohimik/kit/pkg/config v1.0.0-rc.0
 	github.com/yohimik/kit/pkg/flags v1.0.0-rc.0
 	github.com/yohimik/kit/pkg/graceful v1.0.0-rc.0
@@ -49,7 +50,6 @@ require (
 	github.com/supranational/blst v0.3.16-0.20250831170142-f48500c1fdbe // indirect
 	github.com/tklauser/go-sysconf v0.3.12 // indirect
 	github.com/tklauser/numcpus v0.6.1 // indirect
-	github.com/yohimik/kit/pkg/clock v1.0.0-rc.0 // indirect
 	github.com/yohimik/kit/pkg/pubsub v1.0.0-rc.1 // indirect
 	golang.org/x/mod v0.29.0 // indirect
 	golang.org/x/text v0.28.0 // indirect

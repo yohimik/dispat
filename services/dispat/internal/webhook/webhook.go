@@ -28,6 +28,7 @@ import (
 
 	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/httpx"
@@ -309,7 +310,7 @@ func (d *Dispatcher) attempt(ep Endpoint, del delivery) (status int, err error) 
 	if len(ep.Secret) > 0 {
 		req.Header.Set("X-Dispat-Signature", sign(ep.Secret, del.body))
 	}
-	resp, err := httpx.Do(d.client, req)
+	resp, err := httpx.Do(clock.System{}, d.client, req)
 	if err != nil {
 		// Webhook paths and query strings frequently carry credentials.
 		// net/http wraps transport failures with the full request URL.

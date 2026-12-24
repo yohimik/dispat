@@ -16,6 +16,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
+
+	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 )
 
 // deaf is the TinyGo client as a RoundTripper: it holds the calling goroutine
@@ -53,7 +56,7 @@ func TestDoReturnsWhatTheClientReturns(t *testing.T) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
-	resp, err := Do(&http.Client{Timeout: time.Minute}, req)
+	resp, err := Do(clock.System{}, &http.Client{Timeout: time.Minute}, req)
 	require.NoError(t, err)
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
@@ -62,7 +65,7 @@ func TestDoReturnsWhatTheClientReturns(t *testing.T) {
 
 	req, err = http.NewRequestWithContext(context.Background(), http.MethodGet, "http://127.0.0.1:1/", nil)
 	require.NoError(t, err)
-	resp, err = Do(&http.Client{}, req)
+	resp, err = Do(clock.System{}, &http.Client{}, req)
 	require.Error(t, err)
 	assert.Nil(t, resp)
 	var opErr *net.OpError
@@ -79,7 +82,7 @@ func TestDoReturnsWhenTheContextEndsUnderADeafTransport(t *testing.T) {
 
 	returned := make(chan error, 1)
 	go func() {
-		resp, err := Do(&http.Client{Transport: transport}, req)
+		resp, err := Do(clock.System{}, &http.Client{Transport: transport}, req)
 		assert.Nil(t, resp)
 		returned <- err
 	}()
@@ -92,7 +95,7 @@ func TestDoReturnsWhenTheContextEndsUnderADeafTransport(t *testing.T) {
 
 	select {
 	case err = <-returned:
-	case <-time.After(5 * time.Second):
+	case <-time.After(clocktest.WaitBound):
 		t.Fatal("Do stayed blocked in a transport that ignores its context")
 	}
 	require.ErrorIs(t, err, context.Canceled)
@@ -105,7 +108,7 @@ func TestDoReturnsWhenTheContextEndsUnderADeafTransport(t *testing.T) {
 	close(transport.release)
 	select {
 	case <-transport.closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(clocktest.WaitBound):
 		t.Fatal("the late response was never closed")
 	}
 }
@@ -118,7 +121,7 @@ func TestDoContextErrorMasksThePassword(t *testing.T) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://user:hunter2@example.invalid/api", nil)
 	require.NoError(t, err)
 
-	resp, err := Do(&http.Client{Transport: newDeaf()}, req)
+	resp, err := Do(clock.System{}, &http.Client{Transport: newDeaf()}, req)
 
 	assert.Nil(t, resp)
 	require.ErrorIs(t, err, context.Canceled)
@@ -138,7 +141,7 @@ func TestDoHonoursTheClientTimeoutUnderADeafTransport(t *testing.T) {
 	req.Method = ""
 
 	start := time.Now()
-	resp, err := Do(&http.Client{Transport: transport, Timeout: 100 * time.Millisecond}, req)
+	resp, err := Do(clock.System{}, &http.Client{Transport: transport, Timeout: 100 * time.Millisecond}, req)
 	assert.Nil(t, resp)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), 5*time.Second)
@@ -146,6 +149,53 @@ func TestDoHonoursTheClientTimeoutUnderADeafTransport(t *testing.T) {
 	require.True(t, errors.As(err, &urlErr))
 	assert.Equal(t, "Get", urlErr.Op)
 	assert.True(t, urlErr.Timeout(), "a timeout must answer Timeout, as net/http's does")
+}
+
+// The client timeout is a deadline on Do's clock. The mock starts an hour in
+// the past, so its deadline is earlier than the one net/http would put on the
+// wall clock, and only the mock decides when the request ends.
+func TestDoMeasuresTheClientTimeoutOnItsClock(t *testing.T) {
+	transport := newDeaf()
+	defer close(transport.release)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.invalid/", nil)
+	require.NoError(t, err)
+	const timeout = 50 * time.Millisecond
+	mock := clock.NewMock(clock.MockOptions{Start: time.Now().Add(-time.Hour)})
+	answered := make(chan error, 1)
+	go func() {
+		resp, err := Do(mock, &http.Client{Transport: transport, Timeout: timeout}, req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		answered <- err
+	}()
+	clocktest.AwaitTimers(t, mock, 1)
+	select {
+	case err := <-answered:
+		t.Fatalf("Do answered on the wall clock while its clock stood still: %v", err)
+	case <-time.After(6 * timeout):
+	}
+	mock.Advance(timeout - time.Nanosecond)
+	require.Equal(t, 1, mock.TimerCount(), "the deadline came before the timeout was over")
+	mock.Advance(time.Nanosecond)
+	select {
+	case err := <-answered:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(clocktest.WaitBound):
+		t.Fatal("Do outlived the timeout on its clock")
+	}
+}
+
+// TestDoWithoutAClockRefusesToSend: a nil clock is refused before the
+// transport is reached.
+func TestDoWithoutAClockRefusesToSend(t *testing.T) {
+	transport := newDeaf()
+	defer close(transport.release)
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.invalid/", nil)
+	require.NoError(t, err)
+	resp, err := Do(nil, &http.Client{Transport: transport}, req)
+	require.ErrorIs(t, err, errDoWithoutClock)
+	assert.Nil(t, resp)
 }
 
 // A response can send headers and then stop before its body is complete.
@@ -161,7 +211,7 @@ func TestDoTimesOutWhileReadingAfterHeaders(t *testing.T) {
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL, nil)
 	require.NoError(t, err)
-	resp, err := Do(&http.Client{Timeout: 100 * time.Millisecond}, req)
+	resp, err := Do(clock.System{}, &http.Client{Timeout: 100 * time.Millisecond}, req)
 	require.NoError(t, err)
 	start := time.Now()
 	_, err = io.ReadAll(resp.Body)
@@ -203,7 +253,7 @@ func TestDoLateBodyReadKeepsTheCallerBuffer(t *testing.T) {
 	defer release()
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.invalid/", nil)
 	require.NoError(t, err)
-	resp, err := Do(&http.Client{Transport: bodyTransport{body}, Timeout: 100 * time.Millisecond}, req)
+	resp, err := Do(clock.System{}, &http.Client{Transport: bodyTransport{body}, Timeout: 100 * time.Millisecond}, req)
 	require.NoError(t, err)
 	buf := []byte("keep")
 	result := make(chan error, 1)
@@ -213,20 +263,20 @@ func TestDoLateBodyReadKeepsTheCallerBuffer(t *testing.T) {
 	}()
 	select {
 	case <-body.readStarted:
-	case <-time.After(5 * time.Second):
+	case <-time.After(clocktest.WaitBound):
 		t.Fatal("response body read never started")
 	}
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-	case <-time.After(5 * time.Second):
+	case <-time.After(clocktest.WaitBound):
 		t.Fatal("body read did not observe the deadline")
 	}
 	copy(buf, "mine")
 	release()
 	select {
 	case <-body.closed:
-	case <-time.After(5 * time.Second):
+	case <-time.After(clocktest.WaitBound):
 		t.Fatal("late body was never closed")
 	}
 	assert.Equal(t, "mine", string(buf))
@@ -266,14 +316,14 @@ func TestDoBoundsAbandonedRoundTrips(t *testing.T) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://example.invalid/", nil)
 		require.NoError(t, err)
 		go func() {
-			_, doErr := Do(client, req)
+			_, doErr := Do(clock.System{}, client, req)
 			returned <- doErr
 		}()
 	}
 	for range cancels {
 		select {
 		case <-stalled.entered:
-		case <-time.After(5 * time.Second):
+		case <-time.After(clocktest.WaitBound):
 			t.Fatal("request did not reach the transport")
 		}
 	}
@@ -284,7 +334,7 @@ func TestDoBoundsAbandonedRoundTrips(t *testing.T) {
 		select {
 		case err := <-returned:
 			require.ErrorIs(t, err, context.Canceled)
-		case <-time.After(5 * time.Second):
+		case <-time.After(clocktest.WaitBound):
 			t.Fatal("canceled caller stayed behind the transport")
 		}
 	}
@@ -292,12 +342,12 @@ func TestDoBoundsAbandonedRoundTrips(t *testing.T) {
 	counter := &countingTransport{}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, "http://example.invalid/", nil)
 	require.NoError(t, err)
-	resp, err := Do(&http.Client{Transport: counter, Timeout: 50 * time.Millisecond}, req)
+	resp, err := Do(clock.System{}, &http.Client{Transport: counter, Timeout: 50 * time.Millisecond}, req)
 	assert.Nil(t, resp)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.EqualValues(t, 0, counter.calls.Load(), "no additional request started beyond the fixed budget")
 
 	release()
 	require.Eventually(t, func() bool { return len(activeRequests) == 0 },
-		5*time.Second, 10*time.Millisecond, "all permits are returned when transports finally stop")
+		clocktest.WaitBound, 10*time.Millisecond, "all permits are returned when transports finally stop")
 }

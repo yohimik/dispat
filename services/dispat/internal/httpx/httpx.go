@@ -5,11 +5,14 @@ package httpx
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync/atomic"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 const (
@@ -21,6 +24,9 @@ const (
 // package. Its permit stays held until it really returns, so repeated timeouts
 // cannot accumulate an unbounded number of goroutines and sockets.
 var activeRequests = make(chan struct{}, maxActiveRequests)
+
+// errDoWithoutClock is Do's refusal of a nil clock.
+var errDoWithoutClock = errors.New("httpx: Do has no clock: pass the composition root's")
 
 type responseResult struct {
 	response *http.Response
@@ -118,11 +124,20 @@ func (b *guardedBody) Close() error {
 // The worker that owns the transport also owns every body operation, so a
 // transport that ignores cancellation can strand at most maxActiveRequests
 // workers in this process, including ones stalled after response headers.
-func Do(client *http.Client, req *http.Request) (*http.Response, error) {
+// The client timeout becomes a deadline on scheduler. net/http still runs
+// its own Client.Timeout timer on the wall clock, unless the context's
+// deadline is already earlier than the wall clock's now plus the timeout;
+// under clock.System both name the same instant.
+//
+// A nil scheduler is refused with errDoWithoutClock before anything is sent.
+func Do(scheduler clock.Schedulerx, client *http.Client, req *http.Request) (*http.Response, error) {
+	if scheduler == nil {
+		return nil, errDoWithoutClock
+	}
 	ctx := req.Context()
 	cancel := func() {}
 	if client.Timeout > 0 {
-		ctx, cancel = context.WithTimeout(ctx, client.Timeout)
+		ctx, cancel = scheduler.WithTimeout(ctx, client.Timeout)
 	}
 	if err := ctx.Err(); err != nil {
 		cancel()
