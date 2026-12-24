@@ -43,7 +43,7 @@ const (
 	continuationAnsweredMessage   = "continuation answered"
 	continuationUnsettledMessage  = "continuation outcome unknown; resubmitting the same result and continuation"
 	continuationReleasedMessage   = "continuation released; the node proposes as usual"
-	continuationUnansweredMessage = "continuation left unanswered: the first node holds no receipt and its result's settlement did not carry it"
+	continuationUnansweredMessage = "continuation left unanswered: the first node holds no receipt and the signed ledger shows its result's settlement did not carry it"
 	continuationVerifiedMessage   = "continuation claim verified against the signed feed"
 	continuationMismatchMessage   = "continuation claim does not bind the input identity this node derives; the task is not run"
 	continuationReportFailedMsg   = "the continuation that was not run could not be reported"
@@ -414,26 +414,30 @@ func (w *Worker) settleContinuationClaim(ctx context.Context, run *workerCompile
 // continuation whose submission ended without an answer, and reads the
 // signed ledger when the first node cannot answer.
 //
-// A first node that answers it holds no receipt leaves the continuation
-// unanswered (SPEC §28: a continuation that is "left unanswered" releases
-// its own intent) once the finished task's package settlement, or the run's
-// seal, is in the feed: a continuation is admitted only as the last event of
-// its own Result's package settlement transaction, so one that settlement
-// did not carry is never admitted. The feed is read before the lookup, so
-// the first node answers from a ledger at least as new.
+// A first node that answers it holds no receipt settles nothing by itself:
+// that answer is unsigned, and anything answering on the return address can
+// give it. Once the finished task's package settlement, or the run's seal,
+// is in the feed, the node reads the claim from the signed ledger at a head
+// at least as new (SPEC §28: a continuation that is "left unanswered"
+// releases its own intent): a continuation is admitted only as the last
+// event of its own Result's package settlement transaction, so one that
+// settlement did not carry is never admitted and is released, and one it
+// carried is granted by its claim.
 func (w *Worker) resolveUnknownContinuation(ctx context.Context, run *workerCompiledRun,
 	pending *workerCompiledClaim, query ChoreographyReceiptQuery) (workerContinuationOutcome, bool, error) {
 	isClosed := run.frontier.sealed || run.frontier.IsTaskPackageSettled(pending.continuation.finished)
-	evidenceOID := run.frontier.Cursor().OID
 	receipt, found, err := run.channel.client.LookupReceipt(ctx, query)
 	if err == nil {
 		if !found {
-			if isClosed && evidenceOID != workerReturnNoIdentity {
+			if !isClosed {
+				return workerContinuationOutcome{}, workerReturnReceiptUnverified, nil
+			}
+			outcome, isResolved, ledgerErr := w.settleContinuationByLedger(ctx, run, pending, query)
+			if isResolved && !outcome.reply.IsAnswered {
 				w.Log.Info().Str(ChoreographyRunLogField, run.binding.Run).Str(ChoreographyTaskLogField, pending.proposal.Task).
 					Msg(continuationUnansweredMessage)
-				return workerContinuationOutcome{evidenceOID: evidenceOID}, workerReturnReceiptVerified, nil
 			}
-			return workerContinuationOutcome{}, workerReturnReceiptUnverified, nil
+			return outcome, isResolved, ledgerErr
 		}
 		if !isContinuationReceiptOf(receipt, pending.proposal, query) {
 			return workerContinuationOutcome{}, workerReturnReceiptUnverified,

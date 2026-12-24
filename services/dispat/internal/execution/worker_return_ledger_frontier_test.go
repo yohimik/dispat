@@ -144,3 +144,54 @@ func TestUnansweredContinuationIsReleasedWhereTheTerminalShowsNoSettlementFollow
 	assert.False(t, outcome.reply.IsAnswered, "released")
 	assert.Equal(t, terminals[0].LedgerOID, outcome.evidenceOID)
 }
+
+// notFoundLookup is a first node that answers every receipt query with an
+// unsigned "not found".
+func notFoundLookup(run *workerCompiledRun) {
+	run.channel = &workerReturnChannel{client: &fakeWorkerReturn{
+		lookup: func(ChoreographyReceiptQuery) (ChoreographyReceipt, bool, error) {
+			return ChoreographyReceipt{}, false, nil
+		}}}
+}
+
+// TestAnUnsignedNotFoundDoesNotReleaseAContinuationTheLedgerClaimed: once
+// the feed shows the finished task's package settled, a receipt query that
+// answers "not found" makes the node read the signed ledger. Where the
+// package settlement transaction carried the claim, the claim grants the
+// continuation; where the ledger shows that no settlement carries it, it is
+// released, with the terminal as the evidence.
+func TestAnUnsignedNotFoundDoesNotReleaseAContinuationTheLedgerClaimed(t *testing.T) {
+	t.Run("the transaction carried the claim", func(t *testing.T) {
+		f := newSettlementTransactionFixture(t)
+		proposal := f.continuationProposal(t)
+		f.writeNamedClaimTransaction(t, proposal)
+		worker, run, pending := ledgerFrontierRun(t, f, proposal, 0)
+		require.True(t, run.frontier.IsTaskPackageSettled(f.build.Task))
+		notFoundLookup(run)
+		query, err := FormatClaimReceiptQuery(proposal)
+		require.NoError(t, err)
+		outcome, isResolved, err := worker.resolveUnknownContinuation(t.Context(), run, pending, query)
+		require.NoError(t, err)
+		require.True(t, isResolved)
+		assert.True(t, outcome.reply.IsAnswered, "granted by its claim, not released")
+		assert.True(t, outcome.reply.Receipt.Accepted)
+	})
+	t.Run("no settlement carries it", func(t *testing.T) {
+		f := newSettlementTransactionFixtureWith(t, []ChoreographyTaskSpec{{Task: "core:build"},
+			{Task: "consumer:build", Package: "consumer", Predecessors: []string{"core:build"}}}, settlementResultHeld)
+		continuation := f.heldContinuation(t)
+		_, err := f.broker.AcceptResult(t.Context(), f.heldResult, f.heldPayload(t))
+		require.NoError(t, err)
+		terminals := f.eventsOf(ChoreographyTerminal, f.build.Task)
+		require.Len(t, terminals, 1)
+		worker, run, pending := ledgerFrontierRun(t, f, continuation, terminals[0].Sequence)
+		notFoundLookup(run)
+		query, err := FormatClaimReceiptQuery(continuation)
+		require.NoError(t, err)
+		outcome, isResolved, err := worker.resolveUnknownContinuation(t.Context(), run, pending, query)
+		require.NoError(t, err)
+		require.True(t, isResolved)
+		assert.False(t, outcome.reply.IsAnswered, "released")
+		assert.Equal(t, terminals[0].LedgerOID, outcome.evidenceOID)
+	})
+}

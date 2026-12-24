@@ -256,10 +256,11 @@ func TestAnUnsentContinuationLogsItsAnswerOnceWhileItsReleaseIsRetried(t *testin
 
 // A continuation whose submission ended without an answer stays pending
 // while the first node holds no receipt and its Result's settlement is not
-// in the feed; once that settlement is there without it, a first node that
-// still holds no receipt leaves it unanswered and the node releases it,
-// with the feed's head as the evidence.
-func TestAContinuationLeftUnansweredIsReleasedOnceItsResultsSettlementIsInTheFeed(t *testing.T) {
+// in the feed. Once that settlement is there, the first node's "no receipt"
+// alone, an unsigned answer, still releases nothing: the node reads the
+// signed ledger, and while it cannot read it the continuation stays pending
+// with its slot held.
+func TestAContinuationLeftUnansweredIsNotReleasedOnAnUnsignedNotFound(t *testing.T) {
 	fixture := newContinuationFixture(t)
 	finished := fixture.oneSlotNode(t)
 	offer, err := fixture.worker.offerContinuation(t.Context(), finished)
@@ -278,10 +279,9 @@ func TestAContinuationLeftUnansweredIsReleasedOnceItsResultsSettlementIsInTheFee
 	require.NotNil(t, fixture.run.pending[continuationTestApp])
 	task := fixture.run.frontier.tasks[continuationTestLibrary]
 	task.state, task.packageSettled = frontierTerminal, true
-	settled, err = fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
-	require.NoError(t, err)
-	require.Equal(t, compiledClaimSettled, settled)
+	settled, _ = fixture.worker.settleContinuationClaim(t.Context(), fixture.run, pending)
+	require.Equal(t, compiledClaimUnsettled, settled, "a not found that the ledger does not confirm releases nothing")
 	require.Equal(t, 2, lookups)
-	require.Nil(t, fixture.run.pending[continuationTestApp])
-	require.Empty(t, fixture.worker.slots)
+	require.NotNil(t, fixture.run.pending[continuationTestApp])
+	require.NotEmpty(t, fixture.worker.slots)
 }

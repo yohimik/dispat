@@ -688,8 +688,9 @@ snapshots; otherwise the node logs `task checkout made at the continuation's res
 `reason` and makes it again. A continuation that does not start removes it. A result
 that is never sent (its pack cannot be written or published, or its report times out first) releases its
 continuation's slot and intent at once, since nothing was proposed. A continuation sent whose answer was lost is
-settled by its receipt, or released as unanswered once the finished task's settlement is in the
-signed ledger without it. A node with a free slot reserves it for the continuation. A node whose slots are all taken, a one-slot node included, hands the finished task's slot to the continuation in its slot journal. A
+settled by its receipt, or, once the finished task's settlement is in the node's feed and the
+orchestrator holds no receipt, by the signed ledger the node then reads: granted by its claim, or released as
+unanswered where the settlement did not carry it. A node with a free slot reserves it for the continuation. A node whose slots are all taken, a one-slot node included, hands the finished task's slot to the continuation in its slot journal. A
 build of independent packages in a release carries the next ready build the same way; a build that waits for its
 provider's publication is made ready by that publication on the orchestrator and is proposed as usual. The orchestrator
 holds the answer to a result that carries a continuation for up to 150 milliseconds, until the second transaction is
@@ -713,7 +714,7 @@ its `reason`, and `result waited for the package settlement transactions of earl
 and, in `bounded`, whether the wait ended at its bound with a settlement still to come. A node whose result is never sent logs
 `result was not sent; its reserved continuation is released`, and one whose continuation the
 orchestrator holds no receipt for once the result's settlement is in the ledger without it logs `continuation left
-unanswered: the first node holds no receipt and its result's settlement did not carry it`. Once its broker is attached, the orchestrator makes,
+unanswered: the first node holds no receipt and the signed ledger shows its result's settlement did not carry it`. Once its broker is attached, the orchestrator makes,
 beside the run, the loose object folders that its own store and the coordination remote's store lack, so that most
 settlements find their folders made (one that writes before a folder is made creates it as before), and logs `loose
 object folders made ahead of the run's transactions` with how many it `made`; a node does the same for its cache and
