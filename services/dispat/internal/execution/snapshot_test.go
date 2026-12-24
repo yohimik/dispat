@@ -647,3 +647,32 @@ func TestSnapshotBaselinesCloseUnderALookup(t *testing.T) {
 	s.closeBaselines()
 	require.EqualValues(t, 1, closes.Load())
 }
+
+// TestCleanPackageRootsRefusesAMissingBaselineIndex: git reads a missing
+// index as an empty one, so cleaning a package's declared roots against a
+// baseline whose index file is gone would restore them to nothing. It is
+// refused, and the roots are left as they are.
+func TestCleanPackageRootsRefusesAMissingBaselineIndex(t *testing.T) {
+	fixture := newSnapshotFixture(t)
+	require.NoError(t, os.MkdirAll(filepath.Join(fixture.dir, "dist"), 0o755))
+	fixture.write(t, "dist/tracked", "tracked input\n")
+	fixture.run(t, "add", "-f", "dist/tracked")
+	fixture.run(t, "commit", "-qm", "a tracked file in a declared root")
+	s := newSnapshots()
+	require.NoError(t, s.captureBaselines(t.Context(), baselineCapture{sources: []Source{fixture.source()},
+		roots: map[string][]string{fixture.dir: {"dist"}},
+		open:  func(string) *gitx.LocalGitx { return fixture.git }, log: zerolog.Nop()}))
+	t.Cleanup(s.closeBaselines)
+	baseline, found, err := s.lookupBaseline(fixture.dir)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.NoError(t, os.Remove(baseline.path))
+
+	cleanErr := s.cleanPackageRoots(t.Context(), packageRootState{name: "core", source: fixture.source(),
+		roots: []string{"dist"}, git: fixture.git, log: zerolog.Nop()})
+
+	require.ErrorContains(t, cleanErr, "cannot be read")
+	content, err := os.ReadFile(filepath.Join(fixture.dir, "dist", "tracked"))
+	require.NoError(t, err, "the declared root was emptied")
+	require.Equal(t, "tracked input\n", string(content))
+}

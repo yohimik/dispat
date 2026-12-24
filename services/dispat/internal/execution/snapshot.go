@@ -237,6 +237,12 @@ func (s *snapshots) cleanPackageRoots(ctx context.Context, request packageRootSt
 	if !seeded {
 		return fmt.Errorf("execution: source baseline of %s was not captured before stage dispatch", source.Dir)
 	}
+	// Git reads a missing index as an empty one, and the roots would then be
+	// restored to nothing: refuse before anything is removed, as
+	// copyIndexOnce does for a capture.
+	if _, err := os.Stat(baseline.path); err != nil {
+		return fmt.Errorf(snapshotBaselineIndexMissingErrorFormat, baseline.path, packageName, err)
+	}
 	staging, err := os.MkdirTemp(git.Dir, ".dispat-clean-roots-")
 	if err != nil {
 		return fmt.Errorf("execution: staging clean roots of %s: %w", packageName, err)
@@ -632,17 +638,18 @@ func (s *snapshots) adoptIndexPaths(earlier *snapshots) {
 }
 
 const (
-	snapshotBaselineMissingErrorFormat = "execution: %s has no captured baseline"
-	snapshotBaselinesClosedErrorFormat = "execution: the run's source baselines are closed, so %s cannot be captured"
-	snapshotPriorStateKeptMessage      = "the input state is the one planning read: its commit is kept"
-	snapshotStatePreparedMessage       = "input state prepared"
-	snapshotStateReusedMessage         = "the prepared input state is unchanged and is reused"
-	snapshotStateWriteErrorFormat      = "execution: writing the input state of %s: %w"
-	snapshotRepositoryLogField         = "repository"
-	snapshotTreeLogField               = "tree"
-	snapshotCommitLogField             = "commit"
-	snapshotHeadLogField               = "head"
-	snapshotNoCommit                   = ""
+	snapshotBaselineMissingErrorFormat      = "execution: %s has no captured baseline"
+	snapshotBaselineIndexMissingErrorFormat = "execution: the source baseline index %s of %s cannot be read, so its declared roots are left as they are: %w"
+	snapshotBaselinesClosedErrorFormat      = "execution: the run's source baselines are closed, so %s cannot be captured"
+	snapshotPriorStateKeptMessage           = "the input state is the one planning read: its commit is kept"
+	snapshotStatePreparedMessage            = "input state prepared"
+	snapshotStateReusedMessage              = "the prepared input state is unchanged and is reused"
+	snapshotStateWriteErrorFormat           = "execution: writing the input state of %s: %w"
+	snapshotRepositoryLogField              = "repository"
+	snapshotTreeLogField                    = "tree"
+	snapshotCommitLogField                  = "commit"
+	snapshotHeadLogField                    = "head"
+	snapshotNoCommit                        = ""
 )
 
 func withSnapshotWrite(ctx context.Context, git *gitx.LocalGitx, capture func() error) error {
