@@ -204,7 +204,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 
 	r := &runner{
 		fs: fs, o: o, stdout: stdout, stderr: stderr,
-		checkCtx: checkCtx, update: &update, interrupts: interrupts,
+		checkCtx: checkCtx, update: &update, interrupts: interrupts, scheduler: scheduler,
 		// Pre-config refusals are reported with a bootstrap logger. The config
 		// file's own log settings are not known yet, but the flags are parsed,
 		// so --log-format and --log-level already speak: a CI pipeline reading

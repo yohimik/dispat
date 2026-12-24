@@ -12,6 +12,9 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
+
+	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 )
 
 // livePinFixture is a control repository pinning one source, with the source
@@ -44,7 +47,8 @@ func newLivePinFixture(t *testing.T) livePinFixture {
 		root: root, path: path, pinned: pinned, advanced: advanced,
 		check: livePinCheck{
 			controlRoot: root, controlRevision: controlHead,
-			module: submodule{Name: "sdk", Path: "sources/sdk", Root: resolvedCheckout},
+			module:    submodule{Name: "sdk", Path: "sources/sdk", Root: resolvedCheckout},
+			scheduler: clock.System{},
 		},
 	}
 }
@@ -85,12 +89,31 @@ func TestComposeWorkspaceWaitsForTheLivePinOfARecordInProgress(t *testing.T) {
 	loaded, err := Load(fixture.path, nil)
 	require.NoError(t, err)
 	pins := &scriptedPins{replies: [][]string{nil, nil, {fixture.advanced}}}
-
-	started := time.Now()
-	workspace, err := ComposeWorkspaceWithPinResolver(t.Context(), loaded, fixture.path, fixture.root, nil, nil, pins.resolve)
+	const pendingWaitCount = 1
+	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	type composition struct {
+		workspace *Workspace
+		err       error
+	}
+	composed := make(chan composition, 1)
+	go func() {
+		workspace, err := ComposeWorkspaceWithPinResolver(t.Context(), loaded, fixture.path, fixture.root, nil, nil,
+			NewLivePins(scheduler, pins.resolve))
+		composed <- composition{workspace: workspace, err: err}
+	}()
+	clocktest.AwaitTimers(t, scheduler, pendingWaitCount)
+	scheduler.Advance(livePinReads.interval - time.Nanosecond)
+	require.Equal(t, pendingWaitCount, scheduler.TimerCount(), "the second read came before one interval")
+	scheduler.Advance(time.Nanosecond)
+	var result composition
+	select {
+	case result = <-composed:
+	case <-time.After(clocktest.WaitBound):
+		t.Fatal("the second read did not come after one interval")
+	}
+	workspace, err := result.workspace, result.err
 
 	require.NoError(t, err)
-	assert.GreaterOrEqual(t, time.Since(started), livePinReads.interval, "the second read waited one interval")
 	assert.Equal(t, 4, pins.count(), "two reads for the unadmitted head, two for the admitted one")
 	var head string
 	for _, repository := range workspace.Repositories {
@@ -197,18 +220,28 @@ func TestStableLivePinStopsWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	check := fixture.check
+	// A mock nobody advances: only the context can end the wait.
+	check.scheduler = clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
 	check.resolve = func(string) ([]string, error) {
 		cancel()
 		return nil, nil
 	}
 
-	started := time.Now()
-	_, err := requireStableLivePin(ctx, check, livePinPolicy{attempts: 10, interval: time.Minute})
+	answered := make(chan error, 1)
+	go func() {
+		_, err := requireStableLivePin(ctx, check, livePinPolicy{attempts: 10, interval: time.Minute})
+		answered <- err
+	}()
+	var err error
+	select {
+	case err = <-answered:
+	case <-time.After(clocktest.WaitBound):
+		t.Fatal("the interrupt did not end the wait")
+	}
 
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorContains(t, err, "waiting for a stable live run pin")
 	requireWorkspaceDiagnostic(t, err, DiagnosticRepositoryInvalid)
-	assert.Less(t, time.Since(started), 30*time.Second, "the interrupt ended the wait, not the interval")
 }
 
 // TestStableLivePinRefusesAnUnreadablePinAtOnce: a pin that cannot be read is
@@ -230,4 +263,25 @@ func TestStableLivePinRefusesAnUnreadablePinAtOnce(t *testing.T) {
 	require.ErrorContains(t, err, `source repository "sdk": reading live run pin`)
 	require.ErrorContains(t, err, "coordinator record is malformed")
 	assert.Equal(t, 2, reads, "the failed read ends validation")
+}
+
+// TestNewLivePinsWithoutAClockPanicsAtOnce: the constructor refuses a nil
+// clock where the pins are built, not at the first wait.
+func TestNewLivePinsWithoutAClockPanicsAtOnce(t *testing.T) {
+	assert.PanicsWithError(t, errLivePinsWithoutClock.Error(), func() {
+		NewLivePins(nil, func(string) ([]string, error) { return nil, nil })
+	})
+}
+
+// TestLivePinsWithoutAClockRefuseToCompose: live pins built as a literal have
+// no clock to wait on, and composition refuses them before it reads a pin.
+func TestLivePinsWithoutAClockRefuseToCompose(t *testing.T) {
+	fixture := newLivePinFixture(t)
+	loaded, err := Load(fixture.path, nil)
+	require.NoError(t, err)
+	pins := &scriptedPins{replies: [][]string{{fixture.advanced}}}
+	_, err = ComposeWorkspaceWithPinResolver(t.Context(), loaded, fixture.path, fixture.root, nil, nil,
+		&LivePins{resolve: pins.resolve})
+	require.ErrorIs(t, err, errLivePinsWithoutClock)
+	assert.Zero(t, pins.count(), "composition read a pin it had no clock to wait on")
 }

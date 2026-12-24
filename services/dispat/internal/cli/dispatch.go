@@ -19,6 +19,7 @@ import (
 
 	"github.com/yohimik/dispat/pkg/manifest"
 	"github.com/yohimik/dispat/pkg/writer"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/app"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
@@ -59,6 +60,9 @@ type runner struct {
 	// deferred print still sees it.
 	checkCtx context.Context
 	update   *notice
+
+	// scheduler is the clock Run made, which every wait below measures on.
+	scheduler clock.Schedulerx
 
 	// What the flag-only phase parsed for the commands that asked for it.
 	repository    install.Repository
@@ -1222,7 +1226,7 @@ func (r *runner) applyPolyrepoFlag(cfg *config.File) bool {
 // readEnclosingPins reads the run-scoped pins and the live pin resolver an
 // enclosing release hands a nested command; a command that is not nested gets
 // neither. isRead is false, already logged, when either cannot be read.
-func (r *runner) readEnclosingPins(root, cfgPath string) (pins map[string][]string, resolver config.SourcePinResolver, isRead bool) {
+func (r *runner) readEnclosingPins(root, cfgPath string) (pins map[string][]string, resolver *config.LivePins, isRead bool) {
 	if !r.o.nestedWorkspace {
 		return nil, nil, true
 	}
@@ -1238,7 +1242,7 @@ func (r *runner) readEnclosingPins(root, cfgPath string) (pins map[string][]stri
 		return nil, nil, false
 	}
 	if live != nil {
-		resolver = live.Pins
+		resolver = config.NewLivePins(r.scheduler, live.Pins)
 	}
 	return pins, resolver, true
 }

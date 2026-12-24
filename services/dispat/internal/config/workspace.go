@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -28,6 +31,27 @@ const ControlRepository = "control"
 // recording in that source.
 type SourcePinResolver func(repository string) ([]string, error)
 
+// LivePins is an enclosing release's live pin resolver and the clock that
+// measures the waits between two reads. A nil *LivePins means no enclosing
+// release hands its pins to this command.
+type LivePins struct {
+	scheduler clock.Schedulerx
+	resolve   SourcePinResolver
+}
+
+// errLivePinsWithoutClock refuses live pins built as a literal outside
+// NewLivePins.
+var errLivePinsWithoutClock = errors.New("config: the live pins have no clock: build them with NewLivePins")
+
+// NewLivePins pairs resolve with the scheduler its rereads wait on. A nil
+// scheduler panics with errLivePinsWithoutClock: there is no error to return.
+func NewLivePins(scheduler clock.Schedulerx, resolve SourcePinResolver) *LivePins {
+	if scheduler == nil {
+		panic(errLivePinsWithoutClock)
+	}
+	return &LivePins{scheduler: scheduler, resolve: resolve}
+}
+
 // ComposeWorkspaceWithPinResolver validates and loads the repositories in a
 // workspace and admits trusted run-scoped pins supplied by an enclosing run.
 // Legacy configurations return no workspace. Paths authored by the control
@@ -37,8 +61,8 @@ type SourcePinResolver func(repository string) ([]string, error)
 // wait a few seconds for the release around the command to publish a revision
 // it has just committed, so the wait has to be interruptible: an operator who
 // presses Ctrl-C while composition waits must stop.
-func ComposeWorkspaceWithPinResolver(ctx context.Context, cfg *File, configPath, controlRoot string, cliConfigs []string, runPins map[string][]string, resolve SourcePinResolver) (*Workspace, error) {
-	return composeWorkspace(ctx, cfg, configPath, controlRoot, cliConfigs, runPins, resolve, false)
+func ComposeWorkspaceWithPinResolver(ctx context.Context, cfg *File, configPath, controlRoot string, cliConfigs []string, runPins map[string][]string, livePins *LivePins) (*Workspace, error) {
+	return composeWorkspace(ctx, cfg, configPath, controlRoot, cliConfigs, runPins, livePins, false)
 }
 
 // ComposeWorkspaceForRepair composes what it can and reports the rest as
@@ -46,12 +70,15 @@ func ComposeWorkspaceWithPinResolver(ctx context.Context, cfg *File, configPath,
 // repair a fleet that does not compose yet cannot need it to compose first.
 // Every other command gets the strict composition, because a plan computed
 // over half a fleet would be wrong rather than incomplete.
-func ComposeWorkspaceForRepair(ctx context.Context, cfg *File, configPath, controlRoot string, cliConfigs []string, runPins map[string][]string, resolve SourcePinResolver) (*Workspace, error) {
-	return composeWorkspace(ctx, cfg, configPath, controlRoot, cliConfigs, runPins, resolve, true)
+func ComposeWorkspaceForRepair(ctx context.Context, cfg *File, configPath, controlRoot string, cliConfigs []string, runPins map[string][]string, livePins *LivePins) (*Workspace, error) {
+	return composeWorkspace(ctx, cfg, configPath, controlRoot, cliConfigs, runPins, livePins, true)
 }
 
 func composeWorkspace(ctx context.Context, cfg *File, configPath, controlRoot string, cliConfigs []string,
-	runPins map[string][]string, resolve SourcePinResolver, lenient bool) (*Workspace, error) {
+	runPins map[string][]string, livePins *LivePins, lenient bool) (*Workspace, error) {
+	if livePins != nil && livePins.scheduler == nil {
+		return nil, errLivePinsWithoutClock
+	}
 	// A linked fleet composes by following links rather than by
 	// reading one repository's inventory, so it is a different walk to the
 	// same result. Stating a repository identity sets the polyrepo flag, and
@@ -63,7 +90,7 @@ func composeWorkspace(ctx context.Context, cfg *File, configPath, controlRoot st
 				"linked fleet: --configs imports a repository-local configuration into a control run; every peer carries its own"))
 		}
 		return ComposeLinked(ctx, cfg, configPath, controlRoot,
-			LinkedOptions{InheritedPins: resolve != nil, Lenient: lenient})
+			LinkedOptions{InheritedPins: livePins != nil, Lenient: lenient})
 	}
 	if cfg == nil || (!cfg.Polyrepo && len(cfg.Configs) == 0 && len(cliConfigs) == 0) {
 		return nil, nil
@@ -94,7 +121,7 @@ func composeWorkspace(ctx context.Context, cfg *File, configPath, controlRoot st
 		return nil, err
 	}
 	repos = append(repos, c.sourceRepositories(importedRepo)...)
-	if err := c.resolveCompositionHeads(ctx, repos, runPins, resolve); err != nil {
+	if err := c.resolveCompositionHeads(ctx, repos, runPins, livePins); err != nil {
 		return nil, err
 	}
 	if err := resolveRepositoryBaselines(cfg, baselineResolution{repos: repos, participants: participants}); err != nil {
@@ -104,7 +131,7 @@ func composeWorkspace(ctx context.Context, cfg *File, configPath, controlRoot st
 	workspace.disabled = participants.disabled
 	workspace.excludedPackages = participants.packages
 	workspace.excludedSpaces = participants.spaces
-	workspace.inheritedPins = resolve != nil
+	workspace.inheritedPins = livePins != nil
 	return workspace, nil
 }
 
@@ -253,7 +280,7 @@ func (c centralComposition) sourceRepositories(importedRepo map[string]string) [
 
 // resolveCompositionHeads checks every source repository is initialized and
 // pinned, and records on each participant the HEAD composition accepted.
-func (c centralComposition) resolveCompositionHeads(ctx context.Context, repos []Repository, runPins map[string][]string, resolve SourcePinResolver) error {
+func (c centralComposition) resolveCompositionHeads(ctx context.Context, repos []Repository, runPins map[string][]string, livePins *LivePins) error {
 	// Only initialized, pinned repositories may participate. Check all source
 	// roots once here; package discovery below merely assigns packages to them.
 	compositionHeads := map[string]string{ControlRepository: c.controlHead}
@@ -261,7 +288,7 @@ func (c centralComposition) resolveCompositionHeads(ctx context.Context, repos [
 		if err := requireCompleteRepository(module.Root, module.Name); err != nil {
 			return err
 		}
-		head, err := requirePinnedModuleResolved(ctx, c.root, c.controlHead, module, runPins[module.Name], resolve)
+		head, err := requirePinnedModuleResolved(ctx, c.root, c.controlHead, module, runPins[module.Name], livePins)
 		if err != nil {
 			return err
 		}
@@ -698,6 +725,7 @@ type livePinCheck struct {
 	module          submodule
 	runPins         []string
 	resolve         SourcePinResolver
+	scheduler       clock.Schedulerx
 }
 
 // requirePinnedModuleResolved validates one source checkout against control
@@ -710,8 +738,8 @@ type livePinCheck struct {
 // instead (requireStableLivePin), and it reads again, a bounded number of
 // times, before the checkout is refused with E330. The waits are derived from
 // ctx, so an interrupt stops them at once.
-func requirePinnedModuleResolved(ctx context.Context, controlRoot, controlRevision string, module submodule, runPins []string, resolve SourcePinResolver) (string, error) {
-	if resolve == nil {
+func requirePinnedModuleResolved(ctx context.Context, controlRoot, controlRevision string, module submodule, runPins []string, livePins *LivePins) (string, error) {
+	if livePins == nil {
 		return requirePinnedModule(controlRoot, controlRevision, module, runPins)
 	}
 	if ctx == nil {
@@ -719,7 +747,7 @@ func requirePinnedModuleResolved(ctx context.Context, controlRoot, controlRevisi
 	}
 	return requireStableLivePin(ctx, livePinCheck{
 		controlRoot: controlRoot, controlRevision: controlRevision,
-		module: module, runPins: runPins, resolve: resolve,
+		module: module, runPins: runPins, resolve: livePins.resolve, scheduler: livePins.scheduler,
 	}, livePinReads)
 }
 
@@ -760,7 +788,7 @@ func requireStableLivePin(ctx context.Context, check livePinCheck, policy livePi
 		if attempt >= policy.attempts {
 			return "", refusal
 		}
-		if err := waitForLivePin(ctx, policy.interval); err != nil {
+		if err := check.scheduler.Sleep(ctx, policy.interval); err != nil {
 			return "", WithDiagnostic(DiagnosticRepositoryInvalid, fmt.Errorf(
 				"E330: polyrepo source repository %q: waiting for a stable live run pin: %w", check.module.Name, err))
 		}
@@ -775,19 +803,6 @@ func (c livePinCheck) readLivePin() ([]string, error) {
 			fmt.Errorf("E330: polyrepo source repository %q: reading live run pin: %w", c.module.Name, err))
 	}
 	return pins, nil
-}
-
-// waitForLivePin sleeps one interval between two reads, or less when ctx ends
-// first, which is what lets Ctrl-C stop a nested command in composition.
-func waitForLivePin(ctx context.Context, interval time.Duration) error {
-	timer := time.NewTimer(interval)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-timer.C:
-		return nil
-	}
 }
 
 // baselineOrigin is where one explicit baseline was written: the repository

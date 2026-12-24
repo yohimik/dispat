@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // TestComposeWorkspaceKeepsImportedConfigRepositoryContext proves that an
@@ -402,10 +403,10 @@ func TestComposeWorkspacePropagatesLivePinResolverFailure(t *testing.T) {
 
 	var resolved []string
 	workspace, err := ComposeWorkspaceWithPinResolver(t.Context(), loaded, path, root, nil,
-		map[string][]string{"sdk": {advanced}}, func(repository string) ([]string, error) {
+		map[string][]string{"sdk": {advanced}}, NewLivePins(clock.System{}, func(repository string) ([]string, error) {
 			resolved = append(resolved, repository)
 			return nil, errors.New("coordinator record is malformed")
-		})
+		}))
 	require.Nil(t, workspace)
 	require.ErrorContains(t, err, `source repository "sdk": reading live run pin`)
 	require.ErrorContains(t, err, "coordinator record is malformed")

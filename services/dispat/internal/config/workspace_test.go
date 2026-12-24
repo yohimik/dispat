@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func requireWorkspaceDiagnostic(t *testing.T, err error, code string) {
@@ -620,10 +621,10 @@ func TestComposeWorkspaceRejectsUnpinnedSource(t *testing.T) {
 	require.NotNil(t, workspace)
 	assert.False(t, workspace.IsInheritedPinsEnabled())
 	var resolved []string
-	workspace, err = ComposeWorkspaceWithPinResolver(t.Context(), loaded, path, root, nil, nil, func(repository string) ([]string, error) {
+	workspace, err = ComposeWorkspaceWithPinResolver(t.Context(), loaded, path, root, nil, nil, NewLivePins(clock.System{}, func(repository string) ([]string, error) {
 		resolved = append(resolved, repository)
 		return []string{advanced}, nil
-	})
+	}))
 	require.NoError(t, err)
 	assert.True(t, workspace.IsInheritedPinsEnabled())
 	assert.Equal(t, []string{"sdk", "sdk"}, resolved,
