@@ -30,7 +30,7 @@ run.sh <experiment> <tool> [scenario]
 | `propagation` | `core` publishes, then `cli` fails; the fault is removed without another source change.           | `build` (`cli`'s build script fails), `publish` (the registry refuses `cli`'s upload), `build-distributed`, `deselected`, `held`, `deferred` and `deferred-build`, described below; every scenario runs under every tool |
 | `timing`      | none: the tool's plan command and its documented release, both timed.                              | `six` (the six-package fixture), `wide` (the wide fixture, `--wide`), both with the pending minor to `core`  |
 
-Tools: `lerna` 10.1.3, `nx` 24.1.1, `changesets` 3.2.0, `dispat` at the version the image was built from. `turbo`
+Tools: `lerna` 10.1.3, `nx` 24.2.1, `changesets` 3.2.0, `dispat` at the version the image was built from. `turbo`
 2.11.17 runs in the [mode cells](#the-mode-cells) alone: Turborepo has no release command, so these four experiments
 do not run it.
 
@@ -88,7 +88,7 @@ does not remove the lock. lerna's response is `lerna changed` and then `lerna pu
 publishes whatever the registry is missing; when that refuses the working tree its own failed publish left rewritten,
 the protocol checks the manifests out by hand and runs it again. nx's is `nx release --dry-run`, then
 `nx release publish` for what the first run versioned or `nx release` again when it versioned nothing, and a push by
-hand when the release left its commit on the clone alone. nx 23.1.2 left one; nx 24.1.1 commits, tags and pushes on its
+hand when the release left its commit on the clone alone. nx 23.1.2 left one; nx 24.2.1 commits, tags and pushes on its
 own.
 changesets' is `changeset status`, `changeset publish` again, and the push changesets never makes.
 

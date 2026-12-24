@@ -14,7 +14,7 @@
 # `nx release publish` when a version it tagged is missing from the registry,
 # or release again with `nx release --yes` when nothing is. A clone its
 # release left ahead of the origin is pushed by hand: nx 23.1.2 left one, and
-# nx 24.1.1 commits, tags and pushes on its own.
+# nx 24.2.1 commits, tags and pushes on its own.
 #
 # The other scenarios, through nx's nearest mechanism:
 #
