@@ -116,6 +116,25 @@ Git's automatic maintenance is disabled there. After one idle minute with no cla
 compacts the cache and removes objects unreachable from open coordination branches. It does this once per idle
 period and never while a task is running.
 
+**Ref locks.** Git can leave a ref's `.lock` file behind when it is stopped while it holds that lock, and then refuses
+every later write of the ref. When the worker stops a fetch, on a signal or at a deadline, it removes the locks that
+fetch left: only those of the refs the fetch was updating, and only ones made after it started, give or take one
+second for file systems that keep whole-second times. A signalled worker whose drain fetches those branches again
+therefore still exits with `0`. Locks another ended process left in the cache, such as a worker killed in the middle
+of a fetch, a ref removal or a compaction, are removed once they are ten seconds old: on startup, by the first fetch
+they block, and before each idle compaction. They include `packed-refs.lock` and the `packed-refs.new` a rewrite of
+the packed refs killed midway leaves, which fail every ref removal and every compaction while they stay;
+`packed-refs.new` is removed only while no younger `packed-refs.lock` shows a running git writing it. Until a lock is
+old enough, a fetch it blocks fails: the poll's fetch is logged as the error `the mailbox could not be served` and
+made again on the next poll, while a failed fetch of a task's inputs fails that task. A worker started within ten
+seconds of the kill waits, once and for at most ten seconds, before it removes the coordination branches the earlier
+process left again. The worker logs each abandoned lock it removes at info, `ref locks an ended process left in this
+node's cache were removed`, with the ref names, and a lock removed after a fetch it stopped at debug. When the
+leftover branches still cannot be removed, or the idle compaction fails, it warns. All of this applies to a cache that
+keeps its refs as files, the format the worker creates a new cache in whatever git's default. A cache already in the
+reftable format is reopened as it is and keeps working, but its locks are not recovered; delete the cache folder and
+the worker creates it again in the files format.
+
 **Interrupted state writes.** If a crash truncates `seen.json`, the next worker recovers complete claims, drops any
 partial last entry, and rewrites the file on its first claim. Older dispat versions refuse that truncated file until
 it has been rewritten.

@@ -1138,7 +1138,8 @@ mailbox. Every later write to that branch then fails with git's error `Unable to
 a mailbox named by its path, dispat warns when it had to stop its own git process while a transaction was open: `a ref
 transaction session was stopped with a transaction open; a lock file it held may be left behind, which fails every write
 of its ref until it is deleted: once no dispat or git process uses the repository, delete a <ref>.lock or
-packed-refs.lock of these refs that is still there`. It gives the repository in `dir`, the branches of the transaction
+packed-refs.lock of these refs that is still there; a serving node removes those of its own cache itself once no git can
+still hold them`. It gives the repository in `dir`, the branches of the transaction
 in `refs`, and in `locks` the lock files it found still there. A process stopped with no transaction open held no lock:
 that is the debug line `a ref transaction session was stopped before it ended`. A delete or a `git pack-refs` stopped
 the same way can leave `packed-refs.lock`, which makes later deletes and packing fail the same way. Check that no dispat
