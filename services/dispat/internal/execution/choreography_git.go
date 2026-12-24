@@ -686,10 +686,12 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 	}
 	wroteRefusal := choreographyGitRefusalNotWritten
 	g.mu.Lock()
-	stopped := g.stopping
+	stopped, sealed := g.stopping, g.sealed
 	_, alreadyRefused := g.refused[digest]
 	g.mu.Unlock()
-	if reason == ChoreographyRefusalStopping && stopped && head.OID != p.ExpectedLedgerOID {
+	// A sealed ledger takes no event: the seal is the newer epoch that
+	// fences the proposal, and the refusal below names it.
+	if reason == ChoreographyRefusalStopping && stopped && !sealed && head.OID != p.ExpectedLedgerOID {
 		if alreadyRefused {
 			query, queryErr := FormatClaimReceiptQuery(p)
 			if queryErr != nil {
@@ -725,7 +727,7 @@ func (g *GitChoreographyPersist) PersistRefusal(ctx context.Context,
 		wroteRefusal = choreographyGitRefusalWritten
 	}
 	expectedLedgerOID, claimBinding := g.claimLedgerCAS(p)
-	if head.OID == p.ExpectedLedgerOID || claimBinding != nil && g.isRefusalUnfencedByHead(p) {
+	if !sealed && (head.OID == p.ExpectedLedgerOID || claimBinding != nil && g.isRefusalUnfencedByHead(p)) {
 		taskTip, err := g.opts.Mailbox.readRemoteTip(ctx, p.Branch)
 		if err != nil || taskTip != p.ExpectedOID {
 			return ChoreographyReceipt{}, fmt.Errorf(choreographyGitRefusalCannotFenceAnInconsistentTaskRefError)
