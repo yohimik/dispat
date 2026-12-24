@@ -138,6 +138,63 @@ func TestAPruneBetweenAFailedRemovalAndItsFolderDeletionDoesNotHideTheRecord(t *
 	assert.NotContains(t, listed, "prunable", "the failed removal's record is forgotten")
 }
 
+// TestACheckoutIsMadeAgainWhereARemovalLeftOnlyTheGitFile: a removal whose
+// turn is refused after the pre-delete leaves the folder holding only its
+// .git file, with its record. Once the task folder is deleted around it, by
+// the failed removal's cleanup or by the start of a new process, a checkout
+// made again at that folder is added, and the record is then current.
+func TestACheckoutIsMadeAgainWhereARemovalLeftOnlyTheGitFile(t *testing.T) {
+	cache := t.TempDir()
+	worktreeTestGit(t, cache, "init", "-q")
+	worktreeTestGit(t, cache, "-c", "user.name=unit", "-c", "user.email=unit@dispat.test",
+		"commit", "-q", "--allow-empty", "-m", "seed")
+	commit := worktreeTestGit(t, cache, "rev-parse", "HEAD")
+	git := &gitx.LocalGitx{Dir: cache, Log: zerolog.Nop()}
+	stateDir := t.TempDir()
+	repositories := []AssignmentRepository{{Name: "root", Path: ".", Snapshot: commit}}
+	materialize := func(worker *Worker, name string) (*Checkout, string, error) {
+		dir := filepath.Join(stateDir, taskWorkDir, name)
+		checkout := worker.newTaskCheckout(dir, zerolog.Nop())
+		return checkout, dir, checkout.Materialize(t.Context(), repositories)
+	}
+	// leaveOnlyTheGitFile leaves what a refused removal leaves, and then
+	// deletes the task folder around it.
+	leaveOnlyTheGitFile := func(checkout *Checkout, dir string) {
+		require.NoError(t, os.WriteFile(filepath.Join(checkout.root, "built"), []byte("built"), 0o644))
+		entries, err := os.ReadDir(checkout.root)
+		require.NoError(t, err)
+		for _, each := range entries {
+			if each.Name() != ".git" {
+				require.NoError(t, os.RemoveAll(filepath.Join(checkout.root, each.Name())))
+			}
+		}
+		require.NoError(t, os.RemoveAll(dir))
+	}
+	for name, isNewProcess := range map[string]bool{"the same process": false, "a new process": true} {
+		t.Run(name, func(t *testing.T) {
+			worker := &Worker{StateDir: stateDir, Cache: git}
+			first, firstDir, err := materialize(worker, "first")
+			require.NoError(t, err)
+			worker.removeTaskCheckout(t.Context(), first, firstDir, zerolog.Nop())
+			checkout, dir, err := materialize(worker, "task")
+			require.NoError(t, err)
+			leaveOnlyTheGitFile(checkout, dir)
+			require.Contains(t, worktreeTestGit(t, cache, "worktree", "list", "--porcelain"), "prunable")
+			if isNewProcess {
+				worker = &Worker{StateDir: stateDir, Cache: git}
+			} else {
+				worker.worktreePrune.expire()
+			}
+			again, dir, err := materialize(worker, "task")
+			require.NoError(t, err, "the checkout is made again at the same folder")
+			require.NoFileExists(t, filepath.Join(again.root, "built"))
+			worker.removeTaskCheckout(t.Context(), again, dir, zerolog.Nop())
+			assert.NotContains(t, worktreeTestGit(t, cache, "worktree", "list", "--porcelain"), "prunable")
+			assert.Equal(t, 1, checkoutAheadTestWorktrees(t, git))
+		})
+	}
+}
+
 // TestAnAddKilledMidwayLeavesNoRecordBehind: a `git worktree add` killed
 // while it wrote its record leaves it locked, which `git worktree prune`
 // keeps for good. The prune of a task checkout forgets such a record when its

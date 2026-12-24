@@ -35,6 +35,10 @@ const (
 	// checkoutRecordsNotPrunedMessage is every worktree removed and only the
 	// prune of the records failed: the folders are gone, the records stay.
 	checkoutRecordsNotPrunedMessage = "the worktree records of removed task checkouts were not pruned"
+	// checkoutPruneFailedMessage says that the prune before a checkout's
+	// worktrees are added failed; an add at a folder git still records then
+	// fails too.
+	checkoutPruneFailedMessage = "the worktree records could not be pruned before the checkout was made"
 )
 
 // Checkout is the set of worktrees one task runs in, and the record of what
@@ -57,8 +61,8 @@ type Checkout struct {
 // known to be forgotten. A successful `worktree remove` leaves no record, so
 // a record outlives its folder only when an earlier process was interrupted
 // or when a removal failed and the task folder was then deleted around it:
-// the cache is pruned at the first removal of a process and again at the
-// first removal after one that failed.
+// the cache is pruned at the first checkout or removal of a process and again
+// at the first one after a removal that failed.
 type worktreePrune struct {
 	mu        sync.Mutex
 	isCurrent bool
@@ -96,7 +100,20 @@ func NewCheckout(git *gitx.LocalGitx, root string, log zerolog.Logger) *Checkout
 }
 
 // Materialize creates one detached worktree per repository, in the order given.
+//
+// A checkout with a shared prune prunes first unless the records are known to
+// be current: a task folder deleted around a worktree whose removal failed, or
+// by the start of a node after an earlier process, leaves a record whose
+// folder is gone, and git refuses to add a worktree again at a folder it
+// still records. A prune that fails is said and the add goes on.
 func (c *Checkout) Materialize(ctx context.Context, repositories []AssignmentRepository) error {
+	if c.prune != nil {
+		plumbing := gitx.NewPlumbing(c.git)
+		c.prune.run(ctx, plumbing, c.owned)
+		if err := plumbing.Err(); err != nil {
+			c.log.Debug().Err(err).Msg(checkoutPruneFailedMessage)
+		}
+	}
 	for _, repository := range repositories {
 		dir := c.Dir(repository.Path)
 		if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {

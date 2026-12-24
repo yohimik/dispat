@@ -4,10 +4,14 @@
 package gitx
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -126,10 +130,10 @@ func TestAWorktreeWhoseLockCannotBeReadIsNotEmptied(t *testing.T) {
 	original := lstatWorktreeLock
 	t.Cleanup(func() { lstatWorktreeLock = original })
 	lstatWorktreeLock = func(string) (os.FileInfo, error) { return nil, fs.ErrPermission }
-	emptyAddedWorktree(root, dir)
+	emptyAddedWorktree(t.Context(), root, dir)
 	require.DirExists(t, filepath.Join(dir, "target"), "a lock that cannot be read is no proof of none")
 	lstatWorktreeLock = original
-	emptyAddedWorktree(root, dir)
+	emptyAddedWorktree(t.Context(), root, dir)
 	require.NoDirExists(t, filepath.Join(dir, "target"))
 }
 
@@ -155,9 +159,78 @@ func TestAWorktreeWithARelativeRecordIsEmptied(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, filepath.IsAbs(relative))
 	require.NoError(t, os.WriteFile(filepath.Join(record, worktreeRemovalGitDirFile), []byte(relative+"\n"), 0o644))
-	emptyAddedWorktree(root, dir)
+	emptyAddedWorktree(t.Context(), root, dir)
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
 	require.Len(t, entries, 1, "only the .git file is left")
 	require.Equal(t, worktreeAdmissionGitEntry, entries[0].Name())
+}
+
+// TestARemovalSaysWhatItEmptied: the removal of a worktree says at trace level
+// how many entries of the folder it deleted before git removed it, and how
+// long that took.
+func TestARemovalSaysWhatItEmptied(t *testing.T) {
+	root, git := initRepo(t)
+	dir := filepath.Join(t.TempDir(), "checkout")
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
+	require.NoError(t, plumbing.Err())
+	writeBuildOutput(t, dir)
+	var lines bytes.Buffer
+	git.Log = zerolog.New(&lines).Level(zerolog.TraceLevel)
+	plumbing = NewPlumbing(git)
+	plumbing.WorktreeRemove(t.Context(), dir)
+	require.NoError(t, plumbing.Err())
+	require.NoDirExists(t, dir)
+	var said map[string]any
+	for line := range strings.Lines(lines.String()) {
+		if strings.Contains(line, worktreeRemovalEmptiedMessage) {
+			require.NoError(t, json.Unmarshal([]byte(line), &said))
+		}
+	}
+	require.NotNil(t, said, lines.String())
+	// The checkout's packages folder and the build output.
+	require.EqualValues(t, 2, said[worktreeRemovalDeletedField])
+	require.Equal(t, dir, said[worktreeRemovalDirField])
+	require.Contains(t, said, worktreeRemovalTookField)
+	require.NotContains(t, said, zerolog.ErrorFieldName)
+}
+
+// TestEmptyingAWorktreeStopsWhenItsContextEnds: a worktree whose removal's
+// context has ended is not emptied any further, and the emptying says why.
+func TestEmptyingAWorktreeStopsWhenItsContextEnds(t *testing.T) {
+	root, git := initRepo(t)
+	dir := filepath.Join(t.TempDir(), "checkout")
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
+	require.NoError(t, plumbing.Err())
+	writeBuildOutput(t, dir)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	deleted, err := emptyAddedWorktree(ctx, root, dir)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Zero(t, deleted)
+	require.DirExists(t, filepath.Join(dir, "target"))
+}
+
+// TestEmptyingAWorktreeAnswersWhatItCouldNotDelete: an entry that cannot be
+// deleted is answered rather than dropped, and the others are still deleted.
+func TestEmptyingAWorktreeAnswersWhatItCouldNotDelete(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root deletes from a folder it may not write")
+	}
+	root, git := initRepo(t)
+	dir := filepath.Join(t.TempDir(), "checkout")
+	plumbing := NewPlumbing(git)
+	plumbing.WorktreeAdd(t.Context(), dir, revParseHead(t, root))
+	require.NoError(t, plumbing.Err())
+	writeBuildOutput(t, dir)
+	output := filepath.Join(dir, "target")
+	require.NoError(t, os.Chmod(output, 0o555))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(output, 0o755)) })
+	deleted, err := emptyAddedWorktree(t.Context(), root, dir)
+	require.ErrorIs(t, err, fs.ErrPermission)
+	require.Equal(t, 1, deleted, "the packages folder is deleted")
+	require.DirExists(t, output)
+	require.NoDirExists(t, filepath.Join(dir, "packages"))
 }

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 const (
@@ -21,6 +22,11 @@ const (
 	// worktreeRemovalRecordsDir is the folder of the common git folder that
 	// holds the records of the worktrees the repository added.
 	worktreeRemovalRecordsDir = "worktrees"
+
+	worktreeRemovalEmptiedMessage = "worktree emptied before its removal waits for the turn"
+	worktreeRemovalDirField       = "dir"
+	worktreeRemovalDeletedField   = "deleted"
+	worktreeRemovalTookField      = "took"
 )
 
 // removeWorktree removes the worktree at dir that this repository added.
@@ -35,31 +41,54 @@ const (
 // Only a worktree whose `.git` file points into this repository's own
 // worktree records, and back, and that is not locked, is emptied: anything
 // else is left for git to judge, as it was.
+//
+// A removal whose turn is then refused, or a process that ends in between,
+// leaves the folder holding only its `.git` file, with its record. Every
+// caller deletes the folder after a failed removal, and the start of a node
+// deletes its task folders, so the record is then one whose folder is gone:
+// the next prune forgets it, and a checkout made again at that folder prunes
+// first (execution.Checkout.Materialize).
 func (c *LocalGitx) removeWorktree(ctx context.Context, dir string) error {
-	emptyAddedWorktree(c.Dir, dir)
-	_, err := c.run(ctx, "worktree", "remove", "--force", "--", dir)
+	started := time.Now()
+	deleted, err := emptyAddedWorktree(ctx, c.Dir, dir)
+	if deleted > 0 || err != nil {
+		c.Log.Trace().Err(err).Str(worktreeRemovalDirField, dir).Int(worktreeRemovalDeletedField, deleted).
+			Dur(worktreeRemovalTookField, time.Since(started)).Msg(worktreeRemovalEmptiedMessage)
+	}
+	_, err = c.run(ctx, "worktree", "remove", "--force", "--", dir)
 	return err
 }
 
 // emptyAddedWorktree deletes the files of the worktree at dir, all but its
-// `.git` file, when it is an unlocked worktree of the repository at root.
-func emptyAddedWorktree(root, dir string) {
+// `.git` file, when it is an unlocked worktree of the repository at root. It
+// answers how many entries of the folder it deleted, and the failures of the
+// ones it could not delete, which git then deletes or names, as before. It
+// stops between entries once ctx ends.
+func emptyAddedWorktree(ctx context.Context, root, dir string) (int, error) {
 	folder, isAdded := findAddedWorktree(root, dir)
 	if !isAdded {
-		return
+		return 0, nil
 	}
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return
+		return 0, err
 	}
+	deleted := 0
+	var failures []error
 	for _, each := range entries {
 		if each.Name() == worktreeAdmissionGitEntry {
 			continue
 		}
-		// A file that cannot be deleted here is deleted by git, or named by
-		// it, as before.
-		_ = os.RemoveAll(filepath.Join(folder, each.Name()))
+		if err := ctx.Err(); err != nil {
+			return deleted, errors.Join(append(failures, err)...)
+		}
+		if err := os.RemoveAll(filepath.Join(folder, each.Name())); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		deleted++
 	}
+	return deleted, errors.Join(failures...)
 }
 
 // findAddedWorktree answers the absolute folder of dir when it is an unlocked
