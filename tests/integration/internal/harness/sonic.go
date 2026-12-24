@@ -30,7 +30,13 @@ const (
 	BondedPacedLDFlag = "-X github.com/yohimik/dispat/services/dispat/internal/mining.dutyPaceOverride=200ms"
 	// PinnedGracedLDFlag adds to BondedPacedLDFlag a first node that waits 4 s, not minutes, past a miner's deadline
 	// for its claim and after a payout for the deliveries.
-	PinnedGracedLDFlag   = BondedPacedLDFlag + " -X github.com/yohimik/dispat/services/dispat/internal/mining.graceOverride=4s"
+	PinnedGracedLDFlag = BondedPacedLDFlag + " -X github.com/yohimik/dispat/services/dispat/internal/mining.graceOverride=4s"
+	// SettlementFallbackLDFlag adds to BondedPacedLDFlag miners that wait 4 s, not 30 s, after the last reveal
+	// before they settle a job its client has not, and 2 s more per rank.
+	SettlementFallbackLDFlag = BondedPacedLDFlag + " -X github.com/yohimik/dispat/services/dispat/internal/mining.settlementFallbackOverride=" +
+		SettlementFallback
+	// SettlementFallback is the miners' fallback delay of a SettlementFallbackLDFlag build.
+	SettlementFallback   = "4s"
 	fakeSonicChainIDFlag = "-chain-id"
 	fakeSonicStartLimit  = 30 * time.Second
 	fakeSonicCallLimit   = 10 * time.Second
