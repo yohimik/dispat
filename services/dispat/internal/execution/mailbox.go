@@ -632,7 +632,7 @@ func (m *GitMailbox) pushAdvance(ctx context.Context, branch, expectedOld, oid s
 	// The value this party wrote, and never a tip the settling read found: a
 	// message the other party put on top of it is still to be delivered.
 	m.rememberObserved(branch, oid)
-	m.log.Debug().Str("branch", branch).Str("commit", oid).Str("message", string(kind)).
+	m.log.Debug().Str("branch", branch).Str("commit", oid).Str(messageKindLogField, string(kind)).
 		Msg("coordination branch advanced")
 	return nil
 }

@@ -104,7 +104,7 @@ func (c *Coordinator) withdrawAttempt(ctx context.Context, node, task string, at
 		// The node has provably stopped, since it wrote the terminal message
 		// itself, and what that message says is the answer.
 		c.Log.Debug().Str("run", c.Run).Str("task", task).Str("worker", node).
-			Int("attempt", attempt).Str("message", string(withdrawn.terminal.Kind)).
+			Int("attempt", attempt).Str(messageKindLogField, string(withdrawn.terminal.Kind)).
 			Msg("the attempt ended before it could be withdrawn")
 		return c.readOwnTerminal(settling, node, *withdrawn.terminal)
 	}

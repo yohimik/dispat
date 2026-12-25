@@ -1836,7 +1836,7 @@ func (w *Worker) reportIgnoredTip(tip ChainTip) {
 		return
 	}
 	w.Log.Debug().Str("branch", tip.Branch).Str("commit", tip.OID).
-		Str("message", string(tip.Kind)).Msg("assignment inspected")
+		Str(messageKindLogField, string(tip.Kind)).Msg("assignment inspected")
 }
 
 // reportRejection writes the one line a refused message produces: which

@@ -86,6 +86,10 @@ func IsTransitionLegal(from, to MessageKind, by Party) bool {
 	return false
 }
 
+// messageKindLogField names the kind of a coordination message on a log line.
+// It is not "message": that key is the line's own text.
+const messageKindLogField = "messageKind"
+
 // ChainTip is one observed coordination branch: where it is, what its tip
 // carries, and what came immediately before it.
 //

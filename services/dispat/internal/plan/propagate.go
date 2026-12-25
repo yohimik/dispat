@@ -32,6 +32,10 @@ import (
 // and read by both. In a repository not running a prerelease train no unit
 // carries a channel directive at all and phase 1 does nothing.
 
+// propagationDepthLogField names how many edges from its source a package was
+// reached. It is not "level": that key is the event's own severity.
+const propagationDepthLogField = "depth"
+
 // target is one package reached by a traversal, with the source package it was
 // reached from and the number of edges away it sits.
 type target struct {
@@ -321,7 +325,7 @@ func (cp *computation) walkLiteral(sources map[string]bool, depth int, kinds map
 			next := target{name: e.to, from: cur.from, level: cur.level + 1}
 			if tracing {
 				cp.log.Trace().Str("from", cur.name).Str("to", e.to).
-					Str("origin", next.from).Int("level", next.level).Str("kind", string(e.kind)).
+					Str("origin", next.from).Int(propagationDepthLogField, next.level).Str("kind", string(e.kind)).
 					Msg("plan: propagation edge")
 			}
 			out = append(out, next)
@@ -808,7 +812,7 @@ func (cp *computation) propagateBumps() {
 				}
 				if tracing {
 					cp.log.Trace().Str("package", t.name).Str("from", strings.Join(bump.owed, ",")).
-						Int("level", t.level).Str("bump", prop.Bump.String()).
+						Int(propagationDepthLogField, t.level).Str("bump", prop.Bump.String()).
 						Str("commit", rec.key).Msg("plan: bump propagated")
 				}
 			}

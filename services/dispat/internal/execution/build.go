@@ -1246,7 +1246,7 @@ func (w *watcher) acceptReply(ctx context.Context, tip ChainTip, waiting *attemp
 	}
 	if tip.Kind != MessageResult {
 		w.coordinator.Log.Debug().Str("worker", w.link.Name).Str("branch", tip.Branch).
-			Str("message", string(tip.Kind)).Msg("the attempt moved on")
+			Str(messageKindLogField, string(tip.Kind)).Msg("the attempt moved on")
 		return false
 	}
 	result, reason := w.readResult(ctx, tip, waiting)
