@@ -70,7 +70,8 @@ var conversionsAndBuiltins = map[string]bool{
 // rule cannot see. internal/execution and internal/gitx join the list in the
 // commits that convert them to kit.
 var strictLogPackages = map[string]string{
-	"internal/plan": "its phases run per package, per commit and per edge in helpers no loop of their own holds",
+	"internal/plan":    "its phases run per package, per commit and per edge in helpers no loop of their own holds",
+	"internal/release": "its stage and task lines run once per stage of every package, in task helpers",
 }
 
 // unguardedLogs excuses a function's unguarded calls under one rule, keyed by

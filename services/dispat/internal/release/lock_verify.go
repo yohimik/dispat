@@ -27,6 +27,8 @@ import (
 	"sort"
 	"time"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
@@ -115,9 +117,9 @@ func (l *Lock) readRemoteObject(ctx context.Context) (string, error) {
 		}
 		failure = err
 		if read < lockVerifyReads {
-			l.Log.Warn().Err(err).Str("tag", LockTagName).Str("remote", gitx.RedactURL(l.Remote)).
-				Int("read", read).Int("reads", lockVerifyReads).
-				Msg("the release lock could not be read; reading it again")
+			l.resolveLogger().Warn("the release lock could not be read; reading it again",
+				logger.Err(err), logger.Str("tag", LockTagName), logger.Str("remote", gitx.RedactURL(l.Remote)),
+				logger.Int("read", read), logger.Int("reads", lockVerifyReads))
 		}
 	}
 	return "", fmt.Errorf("%w: %d reads of %s failed, the last with: %w",

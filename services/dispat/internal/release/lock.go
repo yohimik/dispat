@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 )
 
 // The release lock: one tag on the remote that says a release is running here.
@@ -102,7 +105,9 @@ type LockGitx interface {
 type Lock struct {
 	Git    LockGitx
 	Remote string
-	Log    zerolog.Logger
+	// Log is converted to kit's logger on first use and kept: set it before
+	// Acquire, since a later assignment is not seen.
+	Log zerolog.Logger
 	// OnPrepared writes this immutable attempt identity to protected local
 	// recovery state before the first remote push. A failed write refuses the
 	// acquisition, so a landed lock never lacks its write-ahead locator.
@@ -121,6 +126,9 @@ type Lock struct {
 	held     bool
 	localTag string
 	oid      string
+	// log is Log converted once, on first use, by resolveLogger.
+	log     *logger.Logger
+	logOnce sync.Once
 }
 
 type PreparedLockIdentity struct {
@@ -143,6 +151,7 @@ type PreparedLockIdentity struct {
 // (see settleFailedPush). The lock is held only when a read shows this
 // attempt's object on the remote.
 func (l *Lock) Acquire(ctx context.Context) error {
+	log := l.resolveLogger()
 	// Each attempt gets its own local ref. A shared checkout may have two
 	// processes acquiring at once; neither may be able to retarget the source
 	// the other is about to push.
@@ -163,8 +172,8 @@ func (l *Lock) Acquire(ctx context.Context) error {
 		// this is the only evidence an operator has for the stranded ref.
 		localCtx, cancelLocal := detachedDeadline(ctx, lockLocalTimeout)
 		if derr := l.Git.DeleteTag(localCtx, l.localTag); derr != nil {
-			l.Log.Warn().Err(derr).Str("tag", l.localTag).
-				Msg("could not remove the local lock tag after resolving its object failed")
+			log.Warn("could not remove the local lock tag after resolving its object failed",
+				logger.Err(derr), logger.Str("tag", l.localTag))
 		}
 		cancelLocal()
 		return fmt.Errorf("resolving the release lock object: %w", err)
@@ -178,15 +187,17 @@ func (l *Lock) Acquire(ctx context.Context) error {
 			return fmt.Errorf(releasePreparedLockJournalErrorFormat, err)
 		}
 	}
-	l.Log.Trace().Str("tag", LockTagName).Str("attempt", l.localTag).
-		Str("remote", gitx.RedactURL(l.Remote)).Msg("pushing the release lock tag")
+	if log.IsEnabled(logger.LevelTrace) {
+		log.Trace("pushing the release lock tag",
+			logger.Str("tag", LockTagName), logger.Str("attempt", l.localTag), logger.Str("remote", gitx.RedactURL(l.Remote)))
+	}
 	if err := l.Git.PushObjectToTag(ctx, l.Remote, oid, LockTagName); err != nil {
 		return l.settleFailedPush(ctx, err)
 	}
 	l.held = true
 	// Info, not debug: "who holds the lock" is the first question of a stuck
 	// pipeline, and this is the line that answers it at the default level.
-	l.Log.Info().Str("tag", LockTagName).Str("remote", gitx.RedactURL(l.Remote)).Msg("release lock acquired")
+	log.Info("release lock acquired", logger.Str("tag", LockTagName), logger.Str("remote", gitx.RedactURL(l.Remote)))
 	return nil
 }
 
@@ -227,8 +238,8 @@ func (l *Lock) settleFailedPush(ctx context.Context, pushErr error) error {
 // instead of stranding it for the next run to clear by hand.
 func (l *Lock) adoptLandedPush(pushErr error) {
 	l.held = true
-	l.Log.Warn().Err(pushErr).Str("tag", LockTagName).Str("remote", gitx.RedactURL(l.Remote)).
-		Msg("the release lock push reported a failure but landed; this run owns the lock")
+	l.resolveLogger().Warn("the release lock push reported a failure but landed; this run owns the lock",
+		logger.Err(pushErr), logger.Str("tag", LockTagName), logger.Str("remote", gitx.RedactURL(l.Remote)))
 }
 
 // formatRefusal is the refusal of a lock another run holds, naming that run
@@ -256,8 +267,9 @@ func (l *Lock) abandonUnknownPush(ctx context.Context, pushErr, readErr error) e
 	outcome := "a push that landed was removed again"
 	if deleteErr != nil {
 		outcome = "removing a push that may have landed also failed"
-		l.Log.Warn().Err(deleteErr).Str("tag", LockTagName).Str("remote", gitx.RedactURL(l.Remote)).
-			Str("attempt", l.localTag).Msg("could not remove a release lock push whose outcome is unknown")
+		l.resolveLogger().Warn("could not remove a release lock push whose outcome is unknown",
+			logger.Err(deleteErr), logger.Str("tag", LockTagName), logger.Str("remote", gitx.RedactURL(l.Remote)),
+			logger.Str("attempt", l.localTag))
 	}
 	l.dropAttempt(ctx)
 	return fmt.Errorf("pushing the release lock tag to %s reported a failure and the lock could not be read "+
@@ -274,8 +286,10 @@ func (l *Lock) dropAttempt(ctx context.Context) {
 	localCtx, cancelLocal := detachedDeadline(ctx, lockLocalTimeout)
 	defer cancelLocal()
 	if err := l.Git.DeleteTag(localCtx, l.localTag); err != nil {
-		l.Log.Debug().Err(err).Str("tag", l.localTag).
-			Msg("could not remove the local lock tag after a failed push")
+		if log := l.resolveLogger(); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("could not remove the local lock tag after a failed push",
+				logger.Err(err), logger.Str("tag", l.localTag))
+		}
 	}
 }
 
@@ -304,15 +318,17 @@ func (l *Lock) Release(ctx context.Context) error {
 	localCtx, localCancel := detachedDeadline(ctx, lockLocalTimeout)
 	defer localCancel()
 	if err := l.Git.DeleteTag(localCtx, l.localTag); err != nil {
-		l.Log.Error().Err(err).Str("code", "E336").Str("tag", l.localTag).
-			Msg("could not remove the local release lock tag")
+		l.resolveLogger().Error("could not remove the local release lock tag",
+			logger.Err(err), logger.Str("code", "E336"), logger.Str("tag", l.localTag))
 		cleanupErrs = append(cleanupErrs, fmt.Errorf("removing the local release lock tag: %w", err))
 	}
 	// Older versions used the remote lock name as a local scratch tag.
 	// Acquiring the remote lock proved no owner still relies on that tag.
 	if exists, err := l.Git.TagExists(localCtx, LockTagName); err == nil && exists {
 		if err := l.Git.DeleteTag(localCtx, LockTagName); err != nil {
-			l.Log.Debug().Err(err).Msg("could not remove the legacy local lock tag")
+			if log := l.resolveLogger(); log.IsEnabled(logger.LevelDebug) {
+				log.Debug("could not remove the legacy local lock tag", logger.Err(err))
+			}
 		}
 	}
 	return errors.Join(cleanupErrs...)
@@ -340,21 +356,33 @@ func (l *Lock) deleteRemoteLock(ctx context.Context) error {
 		return nil
 	}
 	object, readErr := l.readRemoteObjectOnce(ctx)
+	log := l.resolveLogger()
 	switch {
 	case readErr == nil && object == "":
-		l.Log.Debug().Err(err).Str("tag", LockTagName).Str("remote", gitx.RedactURL(l.Remote)).
-			Msg("the release lock delete reported a failure and the remote holds no lock; it is released")
+		if log.IsEnabled(logger.LevelDebug) {
+			log.Debug("the release lock delete reported a failure and the remote holds no lock; it is released",
+				logger.Err(err), logger.Str("tag", LockTagName), logger.Str("remote", gitx.RedactURL(l.Remote)))
+		}
 		return nil
 	case readErr == nil && object != l.oid:
-		l.Log.Error().Err(err).Str("code", "E336").Str("tag", LockTagName).Str("remote", gitx.RedactURL(l.Remote)).
-			Str("object", object).Str("remedy", LockLostRemedy).
-			Msg("another run holds the release lock now; this run's lock was replaced before it ended, and that one is left alone")
+		log.Error("another run holds the release lock now; this run's lock was replaced before it ended, and that one is left alone",
+			logger.Err(err), logger.Str("code", "E336"), logger.Str("tag", LockTagName), logger.Str("remote", gitx.RedactURL(l.Remote)),
+			logger.Str("object", object), logger.Str("remedy", LockLostRemedy))
 		return fmt.Errorf("the release lock on %s was replaced by another run's before this run gave it back: %w",
 			gitx.RedactURL(l.Remote), err)
 	}
-	l.Log.Error().Err(err).Str("code", "E336").Str("tag", LockTagName).Str("remote", gitx.RedactURL(l.Remote)).
-		Str("remedy", LockRemedy).Msg("could not remove the release lock tag from the remote")
+	log.Error("could not remove the release lock tag from the remote",
+		logger.Err(err), logger.Str("code", "E336"), logger.Str("tag", LockTagName), logger.Str("remote", gitx.RedactURL(l.Remote)),
+		logger.Str("remedy", LockRemedy))
 	return fmt.Errorf("removing the release lock tag from the remote: %w", err)
+}
+
+// resolveLogger converts Log the first time the lock logs. A Lock is built as
+// a literal, with no constructor to convert it in, and its methods may run on
+// several goroutines.
+func (l *Lock) resolveLogger() *logger.Logger {
+	l.logOnce.Do(func() { l.log = logbridge.FromZerolog(l.Log) })
+	return l.log
 }
 
 // readRemoteObjectOnce reads the remote lock's object once, on a bounded
