@@ -670,10 +670,11 @@ func (e *Executor) runWithCompiledGraph(ctx context.Context, p *plan.Plan, compi
 		return results, nil
 	}
 
+	log := logbridge.FromZerolog(e.Log)
 	// The workspace listing depends only on the plan, never on how the run
 	// goes, so its variables are built once and shared by every task's
 	// environment.
-	wsVars := WorkspaceEnv(p, e.Log)
+	wsVars := workspaceEnv(p, log)
 	logins := newSpaceLogins(p)
 	var plans map[string]*stagePlan
 	var sched *graph.Scheduler[task]
@@ -691,7 +692,7 @@ func (e *Executor) runWithCompiledGraph(ctx context.Context, p *plan.Plan, compi
 	// to see to (see containPanic).
 	tasks, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	r := &run{Executor: e, plan: p, plans: plans, wsVars: wsVars, logins: logins, stop: stop,
+	r := &run{Executor: e, runLog: log, plan: p, plans: plans, wsVars: wsVars, logins: logins, stop: stop,
 		publishReach:     publishReach,
 		reachedProviders: make(map[string][]string),
 		results:          results, started: make(map[string]time.Time), scan: e.Scanner,
@@ -951,8 +952,11 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 		},
 		func(t task) {
 			if waited, isWaited := firstNodeWaits.start(t); isWaited {
-				r.Log.Debug().Str("package", t.pkg).Str("stage", r.plans[t.pkg].stage(t).Name).Dur("waited", waited).
-					Int("capacity", r.FirstNodeConcurrency).Msg(firstNodeFrameWaitedLogText)
+				if r.runLog.IsEnabled(logger.LevelDebug) {
+					r.runLog.Debug(firstNodeFrameWaitedLogText,
+						logger.Str("package", t.pkg), logger.Str("stage", r.plans[t.pkg].stage(t).Name),
+						logger.Duration("waited", waited), logger.Int("capacity", r.FirstNodeConcurrency))
+				}
 			}
 			if r.isFirstNodePublication(t) {
 				r.firstNodeTurns.awaitTurn(tasks, t)
@@ -1084,12 +1088,13 @@ func (r *run) reportStopped(ctx, tasks context.Context, err error) {
 	}
 	switch {
 	case errors.Is(context.Cause(tasks), errTaskPanicked) && ctx.Err() == nil:
-		r.Log.Error().Msg("run stopped after an internal error: remaining packages cancelled; " +
+		r.runLog.Error("run stopped after an internal error: remaining packages cancelled; " +
 			"completed releases keep their records")
 	case ctx.Err() != nil:
-		r.Log.Warn().Msg("run interrupted: remaining packages cancelled; completed releases keep their records")
+		r.runLog.Warn("run interrupted: remaining packages cancelled; completed releases keep their records")
 	default:
-		r.Log.Error().Err(err).AnErr(executorStopCauseLogKey, context.Cause(tasks)).Msg(executorTaskGraphStalledLogMessage)
+		r.runLog.Error(executorTaskGraphStalledLogMessage,
+			logger.Err(err), logger.NamedErr(executorStopCauseLogKey, context.Cause(tasks)))
 	}
 }
 
@@ -1104,7 +1109,7 @@ func (r *run) prepareNativeWrites(ctx context.Context, changed map[string]bool) 
 		space := r.plan.Releases[name].Pkg.Space
 		if space.AutoVersion != nil {
 			r.ensureScanner()
-			r.avNames, r.avDirs = WorkspaceNames(ctx, r.scan, r.plan, r.Log)
+			r.avNames, r.avDirs = workspaceNames(ctx, r.scan, r.plan, r.runLog)
 			return
 		}
 		isSigning = isSigning || space.AutoSign != nil
@@ -1145,7 +1150,9 @@ func (r *run) cancelPending() []string {
 // built it.
 type run struct {
 	*Executor
-	plan *plan.Plan
+	// runLog is Executor.Log converted once for the run.
+	runLog *logger.Logger
+	plan   *plan.Plan
 	// plans are the releasing packages' stage plans, read-only once Run has
 	// built them: which stages each runs, in which order, and under which
 	// descriptor.
@@ -1245,7 +1252,7 @@ func (r *run) touch(pkg string) {
 // nothing of it is running: restoring its folder, and its outcome hook.
 type pendingOutcome struct {
 	rel           *plan.Release
-	log           zerolog.Logger
+	log           *logger.Logger
 	isReverted    bool
 	isInterrupted bool
 	hook          string
@@ -1382,7 +1389,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 			Write: tc.PackageOutcomeSettled, Package: tc.t.pkg,
 			TaskID: taskGraphID(cause), Outcome: emit,
 		}); err != nil {
-			tc.Log.Error().Err(err).Str(executorPackageLogKey, tc.t.pkg).Msg(executorPackagePersistLogMessage)
+			tc.runLog.Error(executorPackagePersistLogMessage, logger.Err(err), logger.Str(executorPackageLogKey, tc.t.pkg))
 			wrapped := fmt.Errorf(executorPackagePersistErrorFormat, tc.t.pkg, err)
 			tc.mu.Lock()
 			if tc.outcomeErr == nil {
@@ -1435,8 +1442,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		}
 		if err != nil {
 			wrapped := fmt.Errorf(executorFirstTaskPersistErrorFormat, taskGraphID(tc.t), err)
-			tc.Log.Error().Err(wrapped).Str(executorTaskLogKey, taskGraphID(tc.t)).
-				Msg(executorFirstTaskPersistLogMessage)
+			tc.runLog.Error(executorFirstTaskPersistLogMessage,
+				logger.Err(wrapped), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
 			tc.mu.Lock()
 			if tc.outcomeErr == nil {
 				tc.outcomeErr = wrapped
@@ -1465,8 +1472,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		})
 		if err != nil {
 			wrapped := fmt.Errorf(executorNativePersistErrorFormat, taskGraphID(tc.t), err)
-			tc.Log.Error().Err(wrapped).Str(executorTaskLogKey, taskGraphID(tc.t)).
-				Msg(executorNativePersistLogMessage)
+			tc.runLog.Error(executorNativePersistLogMessage,
+				logger.Err(wrapped), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
 			tc.mu.Lock()
 			if tc.outcomeErr == nil {
 				tc.outcomeErr = wrapped
@@ -1486,8 +1493,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		cancel()
 		if err != nil {
 			wrapped := fmt.Errorf(delegatedNoClaimProofErrorFormat, taskGraphID(tc.t), err)
-			tc.Log.Error().Err(wrapped).Str(executorTaskLogKey, taskGraphID(tc.t)).
-				Msg(executorTaskPersistLogMessage)
+			tc.runLog.Error(executorTaskPersistLogMessage,
+				logger.Err(wrapped), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
 			tc.stop(wrapped)
 			return
 		}
@@ -1498,8 +1505,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 	if tc.noClaim != nil {
 		if tc.noClaim.Blocker == executorNoTaskBlocker {
 			err := fmt.Errorf(delegatedNoClaimAbsentErrorFormat, taskGraphID(tc.t))
-			tc.Log.Error().Err(err).Str(executorTaskLogKey, taskGraphID(tc.t)).
-				Msg(executorTaskPersistLogMessage)
+			tc.runLog.Error(executorTaskPersistLogMessage,
+				logger.Err(err), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
 			tc.stop(err)
 			return
 		}
@@ -1557,8 +1564,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 			if res.Err != nil {
 				wrapped = fmt.Errorf(delegatedOriginalFailureErrorFormat, wrapped, res.Err)
 			}
-			tc.Log.Error().Err(wrapped).Str(executorTaskLogKey, taskGraphID(tc.t)).
-				Msg(executorTaskPersistLogMessage)
+			tc.runLog.Error(executorTaskPersistLogMessage,
+				logger.Err(wrapped), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
 			tc.mu.Lock()
 			if tc.outcomeErr == nil {
 				tc.outcomeErr = wrapped
@@ -1597,8 +1604,8 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		defer cancel()
 		if err := persistTaskOutcome(settleCtx, tc.TaskOutcomeSettled, taskGraphID(tc.t), taskOutcome); err != nil {
 			wrapped := fmt.Errorf(executorTaskPersistErrorFormat, taskGraphID(tc.t), err)
-			tc.Log.Error().Err(wrapped).Str(executorTaskLogKey, taskGraphID(tc.t)).
-				Msg(executorTaskPersistLogMessage)
+			tc.runLog.Error(executorTaskPersistLogMessage,
+				logger.Err(wrapped), logger.Str(executorTaskLogKey, taskGraphID(tc.t)))
 			tc.mu.Lock()
 			if tc.outcomeErr == nil {
 				tc.outcomeErr = wrapped
@@ -1851,7 +1858,7 @@ type taskCtx struct {
 	// publish task admit decided may still proceed, and the whole of what that
 	// task's re-reconciliation has to act on (§19.5).
 	deadPickups    []string
-	log            zerolog.Logger
+	log            *logger.Logger
 	publishRelease func()
 	// lane is this task's hold on its owner's publication lane, nil where
 	// the run has none.
@@ -1944,7 +1951,7 @@ func (tc *taskCtx) sequence(ctx context.Context, stage string, commands []string
 		runner = tc.StageRunner(tc.rel.Pkg.Space, stage, runner)
 	}
 	return Sequence{Runner: runner, Dir: dir, Stage: stage,
-		Commands: commands, Env: env, Log: tc.log, FailFast: failFast, OutputPaths: mappings}
+		Commands: commands, Env: env, log: tc.log, FailFast: failFast, OutputPaths: mappings}
 }
 
 // critical records a failure that happened after this package published: it
@@ -1952,7 +1959,7 @@ func (tc *taskCtx) sequence(ctx context.Context, stage string, commands []string
 // nothing else. The package stays published, its consumers still run, and the
 // command reports the collected criticals on its way out.
 func (tc *taskCtx) critical(res *Result, code string, err error, msg string) {
-	tc.log.Error().Err(err).Str("code", code).Msg(msg)
+	tc.log.Error(msg, logger.Err(err), logger.Str("code", code))
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	res.Critical = append(res.Critical, fmt.Errorf("%s: %s: %w", code, msg, err))
@@ -1972,7 +1979,9 @@ func (tc *taskCtx) runHook(ctx context.Context, name string, commands []string, 
 	if len(commands) == 0 {
 		return nil
 	}
-	tc.log.Debug().Str("hook", name).Msg("hook started")
+	if tc.log.IsEnabled(logger.LevelDebug) {
+		tc.log.Debug("hook started", logger.Str("hook", name))
+	}
 	seq := tc.sequence(ctx, name, commands, failFast)
 	seq.Env = append(seq.Env, extra...)
 	seq.Warned = warned
@@ -2031,13 +2040,13 @@ func (r *run) settleAdmission(ctx context.Context, tc *taskCtx, res *Result) adm
 		}
 		if res.RecordBlocked {
 			r.failedTasks[t] = true
-			tc.log.Warn().Msg(tc.stage.Name + " not run: the package's release record is blocked")
+			tc.log.Warn(tc.stage.Name + " not run: the package's release record is blocked")
 			return admission{}
 		}
 		if failed, isBlocked := r.hasFailedPredecessor(t); isBlocked {
 			r.failedTasks[t] = true
-			tc.log.Warn().Str("failedStage", r.plans[t.pkg].stage(failed).Name).
-				Msg(tc.stage.Name + " not run: a stage it waits on failed")
+			tc.log.Warn(tc.stage.Name+" not run: a stage it waits on failed",
+				logger.Str("failedStage", r.plans[t.pkg].stage(failed).Name))
 			return admission{}
 		}
 		return admission{isAdmitted: true}
@@ -2054,8 +2063,8 @@ func (r *run) settleAdmission(ctx context.Context, tc *taskCtx, res *Result) adm
 	if t.kind == taskPublish && r.isPublicationRefused {
 		res.Status = StatusCancelled
 		r.recordSettlement(t)
-		tc.log.Warn().Str("code", plan.CodeAdoptionRefused).
-			Msg("publish not started: this run met an artefact it may not adopt, and starts no further publication")
+		tc.log.Warn("publish not started: this run met an artefact it may not adopt, and starts no further publication",
+			logger.Str("code", plan.CodeAdoptionRefused))
 		return admission{isCancelled: true}
 	}
 	if skip, blocker, reason := r.resolveSkip(t.pkg); skip {
@@ -2199,7 +2208,7 @@ func (r *run) reportBlocked(ctx context.Context, tc *taskCtx, verdict admission)
 	// Planned, but not attempted because a dependency failed to publish.
 	// Non-suppressible (§16): a package that was in the plan and produced
 	// nothing must be accounted for.
-	log.Warn().Str("code", plan.CodeBlocked).Str("reason", verdict.reason).Msg("skipped")
+	log.Warn("skipped", logger.Str("code", plan.CodeBlocked), logger.Str("reason", verdict.reason))
 	ev := packageEvent(t.pkg, rel, EventPackageSkipped)
 	ev.Status, ev.Code, ev.BlockedBy = StatusSkipped.String(), plan.CodeBlocked, verdict.blocker
 	r.notify(ev)
@@ -2276,7 +2285,7 @@ func (tc *taskCtx) recordReconciliation(frame stage) {
 // changed provider whose version it writes: before that provider's record,
 // over its planned version, or after the record it waited for, and why.
 func (tc *taskCtx) logPickupReadiness(frame stage) {
-	if frame.native == nil && len(frame.commands) == 0 {
+	if frame.native == nil && len(frame.commands) == 0 || !tc.log.IsEnabled(logger.LevelDebug) {
 		return
 	}
 	speculation := newPickupSpeculation(tc.plan)
@@ -2284,16 +2293,18 @@ func (tc *taskCtx) logPickupReadiness(frame stage) {
 		if _, isReleasing := tc.results[update.Package]; !isReleasing || update.Package == tc.t.pkg {
 			continue
 		}
-		readiness := speculation.resolve(tc.t.pkg, update.Package)
-		event := tc.log.Debug().Str("provider", update.Package).
-			Str("relation", string(tc.plan.Releases[update.Package].Pkg.Space.ProviderRelation.Build)).
-			Str("reason", readiness.reason)
-		if readiness.isSpeculative {
-			event.Str("plannedVersion", update.NewVersion).
-				Msg("version frame starts over the provider's planned version, before its record")
-			continue
+		if tc.log.IsEnabled(logger.LevelDebug) {
+			readiness := speculation.resolve(tc.t.pkg, update.Package)
+			provider := logger.Str("provider", update.Package)
+			relation := logger.Str("relation", string(tc.plan.Releases[update.Package].Pkg.Space.ProviderRelation.Build))
+			reason := logger.Str("reason", readiness.reason)
+			if readiness.isSpeculative {
+				tc.log.Debug("version frame starts over the provider's planned version, before its record",
+					provider, relation, reason, logger.Str("plannedVersion", update.NewVersion))
+			} else {
+				tc.log.Debug("version frame waited for the provider's record", provider, relation, reason)
+			}
 		}
-		event.Msg("version frame waited for the provider's record")
 	}
 }
 
@@ -2315,8 +2326,7 @@ func (tc *taskCtx) logPickupReadiness(frame stage) {
 // leaves syncLock alone.
 func (tc *taskCtx) reconcileToPublished(ctx context.Context) error {
 	space := tc.rel.Pkg.Space
-	tc.log.Info().Strs("providers", tc.deadPickups).
-		Msg("publish: reconciling to the providers that published")
+	tc.log.Info("publish: reconciling to the providers that published", logger.Strs("providers", tc.deadPickups))
 	if space.AutoVersion != nil {
 		if err := tc.autoVersion(ctx, space.AutoVersion); err != nil {
 			return fmt.Errorf("re-reconciling %s to its published providers: %w", tc.t.pkg, err)
@@ -2366,7 +2376,9 @@ func (tc *taskCtx) stageFor() stage {
 		// exception: it never produces that signal, so gating on one would
 		// mean its scripts never ran at all.
 		if !r.isManifestChanged(t.pkg) && space.AutoVersion.IsReconciling() {
-			log.Debug().Msg("syncLock: nothing was reconciled, nothing to regenerate")
+			if log.IsEnabled(logger.LevelDebug) {
+				log.Debug("syncLock: nothing was reconciled, nothing to regenerate")
+			}
 			frame = stage{}
 		}
 	}
@@ -2377,7 +2389,7 @@ func (tc *taskCtx) stageFor() stage {
 		// included — must not run. Native reconciliation is different: it
 		// compares against baselines too (§9.4) and never writes a dead
 		// provider's planned version, so it proceeds.
-		log.Info().Msg(tc.stage.Name + ": no successfully updated providers, skipping scripts")
+		log.Info(tc.stage.Name + ": no successfully updated providers, skipping scripts")
 		frame.commands, frame.before, frame.after = nil, nil, nil
 	}
 
@@ -2398,21 +2410,19 @@ func (r *run) execute(ctx context.Context, t task) {
 			return
 		}
 		if err := r.PreparedTask(ctx, r.prepared[t]); err != nil {
-			r.Log.Warn().Err(err).Str(executorTaskLogKey, taskGraphID(t)).
-				Msg(executorPreparedFailureLogMessage)
+			r.runLog.Warn(executorPreparedFailureLogMessage, logger.Err(err), logger.Str(executorTaskLogKey, taskGraphID(t)))
 		}
 		return
 	}
 	rel := r.plan.Releases[t.pkg]
 	res := r.results[t.pkg]
 	descriptor := r.plans[t.pkg].stage(t)
-	log := r.Log.With().
-		Str("package", t.pkg).
-		Str("stage", descriptor.Name).
-		Str("version", rel.Next.String()).
-		Logger()
+	log := r.runLog.With(
+		logger.Str("package", t.pkg),
+		logger.Str("stage", descriptor.Name),
+		logger.Str("version", rel.Next.String()))
 	if descriptor.Label != "" {
-		log = log.With().Str("label", descriptor.Label).Logger()
+		log = log.With(logger.Str("label", descriptor.Label))
 	}
 	var reserved StageReservationx
 	firstOnly := r.BeginFirstOnlyTask != nil &&
@@ -2727,7 +2737,7 @@ func (r *run) execute(ctx context.Context, t task) {
 	stageEv.Worker = tc.worker
 	r.notify(stageEv)
 	if t.kind != taskPublish {
-		log.Info().Msg(tc.stage.Name + " succeeded")
+		log.Info(tc.stage.Name + " succeeded")
 		return
 	}
 	tc.publishTail(ctx, res)
@@ -2757,12 +2767,12 @@ func beginFirstOnlyTask(ctx context.Context,
 }
 
 func (r *run) failLocalLifecycle(err error) {
-	event := r.Log.Error().Err(err)
+	fields := []logger.Field{logger.Err(err)}
 	var diagnostic interface{ DiagnosticCode() string }
 	if errors.As(err, &diagnostic) {
-		event.Str(executorDiagnosticCodeLogKey, diagnostic.DiagnosticCode())
+		fields = append(fields, logger.Str(executorDiagnosticCodeLogKey, diagnostic.DiagnosticCode()))
 	}
-	event.Msg(executorLocalLifecycleLogMessage)
+	r.runLog.Error(executorLocalLifecycleLogMessage, fields...)
 	r.mu.Lock()
 	if r.outcomeErr == nil {
 		r.outcomeErr = err
@@ -2816,7 +2826,7 @@ func (tc *taskCtx) observe(ctx context.Context, s stage) bool {
 		note()
 	}
 	if len(s.commands) > 0 {
-		tc.log.Info().Msg(label.Name + " started")
+		tc.log.Info(label.Name + " started")
 		seq := tc.sequence(ctx, label.Name, s.commands, false)
 		seq.Warned = note
 		if seq.RunMergingOutputs(ctx, tc.rel) != nil {
@@ -2827,7 +2837,7 @@ func (tc *taskCtx) observe(ctx context.Context, s stage) bool {
 		note()
 	}
 	if !isSucceeded {
-		tc.log.Warn().Msg(label.Name + " failed; the release stands and the stages waiting on it do not run")
+		tc.log.Warn(label.Name + " failed; the release stands and the stages waiting on it do not run")
 	}
 	return isSucceeded
 }
@@ -2857,14 +2867,14 @@ func (tc *taskCtx) failTask(ctx context.Context, res *Result, err error, msg str
 	interrupted := ctx.Err() != nil
 	if !tc.settleFailure(res, err, interrupted) {
 		// A sibling stage running at the same time settled the package first.
-		tc.log.Error().Err(err).Msg(msg)
+		tc.log.Error(msg, logger.Err(err))
 		return
 	}
 	if interrupted {
 		ev := packageEvent(tc.t.pkg, tc.rel, EventPackageCancelled)
 		ev.Status, ev.Error = StatusCancelled.String(), err.Error()
 		tc.notify(ev)
-		tc.log.Warn().Err(err).Msg(tc.stage.Name + " interrupted")
+		tc.log.Warn(tc.stage.Name+" interrupted", logger.Err(err))
 		tc.owe(tc.t.pkg, &pendingOutcome{rel: tc.rel, log: tc.log,
 			isReverted: tc.rel.Pkg.Space.RevertOnFail, isInterrupted: true})
 		return
@@ -2880,11 +2890,11 @@ func (tc *taskCtx) failTask(ctx context.Context, res *Result, err error, msg str
 		ev.Code = diagnostic.DiagnosticCode()
 	}
 	tc.notify(ev)
-	event := tc.log.Error().Err(err)
+	fields := []logger.Field{logger.Err(err)}
 	if ev.Code != "" {
-		event.Str("code", ev.Code)
+		fields = append(fields, logger.Str("code", ev.Code))
 	}
-	event.Msg(msg)
+	tc.log.Error(msg, fields...)
 	// The revert and the onFail hook wait for the package's last running
 	// task, so a folder is never restored under a stage still writing it.
 	// onFail observes a failure that has already settled — it runs after the
@@ -2938,8 +2948,8 @@ func (tc *taskCtx) loginGate(ctx context.Context) error {
 		// not logged anybody in, and a Once that already ran would otherwise
 		// hand every later publish of the space a nil error.
 		sl.err = errLoginIncomplete
-		lg := tc.Log.With().Str("space", space.Name).Str("stage", "login").Logger()
-		lg.Info().Msg("login started")
+		lg := tc.runLog.With(logger.Str("space", space.Name), logger.Str("stage", "login"))
+		lg.Info("login started")
 		// The login exports like any other script; a malformed export fails
 		// the login (it is a gating sequence), and what it did export becomes
 		// part of every space package's outputs.
@@ -2953,7 +2963,7 @@ func (tc *taskCtx) loginGate(ctx context.Context) error {
 		// login has any business in.
 		seq := Sequence{Runner: tc.Runner, Dir: space.Dir, Stage: "login",
 			Commands: space.LoginScript, Env: loginEnv(space.Name, space.Env, tc.wsVars),
-			Log: lg, FailFast: true}
+			log: lg, FailFast: true}
 		outs, seqErr, parseErr := seq.capture(ctx, space.Name+":login")
 		sl.outputs = outs
 		if sl.err = seqErr; sl.err == nil {
@@ -2989,9 +2999,11 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 	kind, label := tc.t.kind, tc.stage
 	// One line naming what the frame consists of, before any of it runs: a
 	// stage that hangs has to leave a record of what it was about to do.
-	tc.log.Trace().Int("before", len(s.before)).Int("commands", len(s.commands)).
-		Int("after", len(s.after)).Bool("native", s.native != nil).
-		Msg(label.Name + ": stage frame resolved")
+	if tc.log.IsEnabled(logger.LevelTrace) {
+		tc.log.Trace(label.Name+": stage frame resolved",
+			logger.Int("before", len(s.before)), logger.Int("commands", len(s.commands)),
+			logger.Int("after", len(s.after)), logger.Bool("native", s.native != nil))
+	}
 	if err := tc.hook(ctx, "before"+label.Title, s.before, true); err != nil {
 		return "before" + label.Title + " hook failed", err
 	}
@@ -3007,13 +3019,17 @@ func (tc *taskCtx) stageFrame(ctx context.Context, s stage) (what string, err er
 		if err != nil {
 			return formatNativeFailure(kind), err
 		}
-		tc.log.Debug().Msg(label.Name + ": native version edit applied")
+		if tc.log.IsEnabled(logger.LevelDebug) {
+			tc.log.Debug(label.Name + ": native version edit applied")
+		}
 	}
 	if len(s.commands) == 0 {
 		// No script configured: the stage completes without running anything.
-		tc.log.Debug().Msg(label.Name + ": no script configured, nothing to execute")
+		if tc.log.IsEnabled(logger.LevelDebug) {
+			tc.log.Debug(label.Name + ": no script configured, nothing to execute")
+		}
 	} else {
-		tc.log.Info().Msg(label.Name + " started")
+		tc.log.Info(label.Name + " started")
 		if kind == taskPublish {
 			tc.isPublicationAttempted = publicationAttemptStartedState
 			tc.markPublicationStarted(tc.t.pkg)
@@ -3119,11 +3135,13 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 	// The source record must reach the shared store before optional recorders
 	// can make another external effect or a dependent can consume publication.
 	if tc.Tagger != nil && tc.Durable == nil { // nil: tagging deferred to the release-commit phase
-		if err := CreateReleaseTag(recCtx, tc.Tagger, rel, tc.Force, tc.log); err != nil {
+		if err := createReleaseTagAs(recCtx, tc.Tagger, rel, "", tc.Force, tc.log); err != nil {
 			tc.requiredRecordFailed = true
 			tc.critical(res, TagFailureCode(err), err, "tagging failed")
 		} else {
-			tc.log.Debug().Str("tag", rel.TagName()).Msg("release tag written")
+			if tc.log.IsEnabled(logger.LevelDebug) {
+				tc.log.Debug("release tag written", logger.Str("tag", rel.TagName()))
+			}
 		}
 	}
 	if tc.Durable != nil {
@@ -3138,7 +3156,6 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 	if !tc.requiredRecordFailed {
 		for _, rec := range tc.Recorders {
 			var err error
-			recorder := fmt.Sprintf("%T", rec)
 			if aware, ok := rec.(postPublishRecorder); ok {
 				err = aware.RecordAfterPublish(recCtx, ctx, rel)
 			} else {
@@ -3147,7 +3164,9 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 			if err == nil {
 				// No tag field: in release-commit mode the tag does not exist
 				// yet, and a record line stating one would say it does.
-				tc.log.Debug().Str("recorder", recorder).Msg("release recorded")
+				if tc.log.IsEnabled(logger.LevelDebug) {
+					tc.log.Debug("release recorded", logger.Str("recorder", fmt.Sprintf("%T", rec)))
+				}
 			}
 			if err != nil {
 				// The next recorder still runs: a changelog that could not be
@@ -3175,11 +3194,11 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 	// In release-commit mode the tag does not exist yet — finalize creates it
 	// — so the line names it as planned rather than stating it as a fact.
 	if tc.BlockOnRecordFailure && res.RecordBlocked {
-		tc.log.Info().Str("tag", rel.TagName()).Msg("published, required release records incomplete")
+		tc.log.Info("published, required release records incomplete", logger.Str("tag", rel.TagName()))
 	} else if tc.Tagger != nil || tc.BlockOnRecordFailure {
-		tc.log.Info().Str("tag", rel.TagName()).Msg("published")
+		tc.log.Info("published", logger.Str("tag", rel.TagName()))
 	} else {
-		tc.log.Info().Str("plannedTag", rel.TagName()).Msg("published, tag deferred to the release commit")
+		tc.log.Info("published, tag deferred to the release commit", logger.Str("plannedTag", rel.TagName()))
 	}
 	// The source record and status are settled. Outcome hooks observe them but
 	// do not mutate the release transaction, so packages sharing a repository
@@ -3220,8 +3239,8 @@ func (tc *taskCtx) finishPendingRecord(ctx context.Context, res *Result, pending
 		MergeOutputs(tc.rel, []plan.Output{{Name: plan.PackageCommitExportPrefix + plan.EnvKey(tc.rel.Pkg.Name),
 			Value: pending.ExportedCommit, Source: tc.rel.Pkg.Name + ":receipt"}})
 	}
-	tc.log.Warn().Str("code", plan.CodeRecordPending).Str("tag", tc.rel.TagName()).
-		Msg("published by an earlier run that recorded a receipt; finishing its record without publishing again")
+	tc.log.Warn("published by an earlier run that recorded a receipt; finishing its record without publishing again",
+		logger.Str("code", plan.CodeRecordPending), logger.Str("tag", tc.rel.TagName()))
 	ev := packageEvent(tc.t.pkg, tc.rel, EventStageSucceeded)
 	ev.Stage = tc.stage.Name
 	tc.notify(ev)
@@ -3378,14 +3397,14 @@ func (e *Executor) isRevertedOnSkip(rel *plan.Release) bool {
 // A run that delegates work snapshots this working tree for its nodes, and a
 // restore writes it, so the restore takes the guard the orchestrator's own
 // writing stages take: a snapshot never catches a folder half restored.
-func (e *Executor) revert(ctx context.Context, rel *plan.Release, log zerolog.Logger) {
+func (e *Executor) revert(ctx context.Context, rel *plan.Release, log *logger.Logger) {
 	if e.Reverter == nil {
 		return
 	}
 	if e.Remote != nil {
 		releaseGuard, err := e.Remote.Guard(ctx, "revert", "")
 		if err != nil {
-			log.Error().Err(err).Msg("reverting package folder failed: the working tree could not be guarded")
+			log.Error("reverting package folder failed: the working tree could not be guarded", logger.Err(err))
 			return
 		}
 		defer releaseGuard()
@@ -3398,14 +3417,14 @@ func (e *Executor) revert(ctx context.Context, rel *plan.Release, log zerolog.Lo
 		defer e.FolderRestorations.FolderRestorationEnded(ctx, rel)
 	}
 	if err := e.Reverter.RevertDir(ctx, rel.Pkg.Dir); err != nil {
-		log.Error().Err(err).Msg("reverting package folder failed")
+		log.Error("reverting package folder failed", logger.Err(err))
 		return
 	}
 	if e.FolderRestorations != nil {
 		// Its writes are done: what it registered is now in the folder.
 		e.FolderRestorations.FolderRestored(ctx, rel)
 	}
-	log.Info().Msg("reverted local changes in package folder")
+	log.Info("reverted local changes in package folder")
 }
 
 // shouldSkip decides — with mu held — whether a package must be skipped: one

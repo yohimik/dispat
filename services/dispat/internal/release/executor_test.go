@@ -1389,7 +1389,8 @@ func TestLocalAuthorityFailureKeepsItsDiagnosticAndCancellationCause(t *testing.
 	ctx, stop := context.WithCancelCause(t.Context())
 	defer stop(nil)
 	failure := fmt.Errorf("claiming first-only task: %w", executorDiagnosticError{code: "E227"})
-	active := &run{Executor: &Executor{Log: zerolog.New(&output)}, stop: stop}
+	executor := &Executor{Log: zerolog.New(&output)}
+	active := &run{Executor: executor, runLog: logtest.Capture(&output), stop: stop}
 
 	active.failLocalLifecycle(failure)
 
@@ -2332,4 +2333,43 @@ func TestShouldSkipBuildWaitsPublishOutranksOwnWork(t *testing.T) {
 	core.Pkg.Space.ProviderRelation = model.NewStageRelation(models.StageRelationOf(false))
 	skip, _ = shouldSkip("app", p, results, nil)
 	assert.False(t, skip, "without the flag the own-reason rule stands unchanged")
+}
+
+// printingRunner is fakeRunner that also writes one line to the command's
+// stdout, as a build does.
+type printingRunner struct{ fakeRunner }
+
+func (r *printingRunner) Run(ctx context.Context, dir, command string, env []string, stdout, stderr io.Writer) error {
+	if err := r.fakeRunner.Run(ctx, dir, command, env, stdout, stderr); err != nil {
+		return err
+	}
+	_, err := fmt.Fprintf(stdout, "output of %s\n", command)
+	return err
+}
+
+// TestTaskLinesCarryThePackageStageAndVersion pins two lines a user reads of
+// a task: the debug line that opens a hook, and a script's stdout line, which
+// is info. Both carry the task logger's package, stage and version.
+func TestTaskLinesCarryThePackageStageAndVersion(t *testing.T) {
+	p := mkPlan(planSpec{Names: []string{"a"}})
+	p.Releases["a"].Pkg.Space.BeforeBuildScript = []string{"hook"}
+	var output bytes.Buffer
+	executor := newExecutor(execSpec{Tagger: &fakeTagger{}, Build: 1, Publish: 1})
+	executor.Runner = &printingRunner{}
+	executor.Log = zerolog.New(&output).Level(zerolog.TraceLevel)
+
+	res := executor.Run(t.Context(), p)
+
+	require.Equal(t, StatusPublished, res["a"].Status, "%v", res["a"].Err)
+	first := map[string]map[string]any{}
+	for _, line := range logtest.Lines(t, output.String()) {
+		if message, isText := line["message"].(string); isText && first[message] == nil {
+			first[message] = line
+		}
+	}
+	version := p.Releases["a"].Next.String()
+	assert.Equal(t, map[string]any{"level": "debug", "package": "a", "stage": "build", "version": version,
+		"hook": "beforeBuild", "message": "hook started"}, first["hook started"], output.String())
+	assert.Equal(t, map[string]any{"level": "info", "package": "a", "stage": "build", "version": version,
+		"message": "output of build"}, first["output of build"], output.String())
 }

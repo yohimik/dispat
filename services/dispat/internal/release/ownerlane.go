@@ -28,7 +28,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -196,8 +196,10 @@ func (l *ownerLane) enqueueLocked(ctx context.Context, h *laneHold, writer laneW
 	l.grantLocked()
 	if l.writer != h {
 		holder, readers := l.describeLocked()
-		h.log.Debug().Str(ownerLaneModeLogKey, laneExclusive.String()).Str(ownerLaneHolderLogKey, holder).
-			Int(ownerLaneReadersLogKey, readers).Msg(ownerLaneWaitLogMessage)
+		if h.log.IsEnabled(logger.LevelDebug) {
+			h.log.Debug(ownerLaneWaitLogMessage, logger.Str(ownerLaneModeLogKey, laneExclusive.String()),
+				logger.Str(ownerLaneHolderLogKey, holder), logger.Int(ownerLaneReadersLogKey, readers))
+		}
 	}
 	for l.writer != h {
 		wake := l.wake
@@ -233,8 +235,10 @@ func (l *ownerLane) rlock(ctx context.Context, h *laneHold) error {
 	l.mu.Lock()
 	if !l.isSharedFreeLocked() {
 		holder, readers := l.describeLocked()
-		h.log.Debug().Str(ownerLaneModeLogKey, laneShared.String()).Str(ownerLaneHolderLogKey, holder).
-			Int(ownerLaneReadersLogKey, readers).Msg(ownerLaneWaitLogMessage)
+		if h.log.IsEnabled(logger.LevelDebug) {
+			h.log.Debug(ownerLaneWaitLogMessage, logger.Str(ownerLaneModeLogKey, laneShared.String()),
+				logger.Str(ownerLaneHolderLogKey, holder), logger.Int(ownerLaneReadersLogKey, readers))
+		}
 	}
 	for !l.isSharedFreeLocked() {
 		wake := l.wake
@@ -366,7 +370,7 @@ func NewOwnerLanes() *OwnerLanes {
 }
 
 // open returns a free hold on the lane of owner for one package's task.
-func (o *OwnerLanes) open(owner, pkg string, log zerolog.Logger) *laneHold {
+func (o *OwnerLanes) open(owner, pkg string, log *logger.Logger) *laneHold {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	lane := o.lanes[owner]
@@ -382,7 +386,7 @@ func (o *OwnerLanes) open(owner, pkg string, log zerolog.Logger) *laneHold {
 type laneHold struct {
 	lane *ownerLane
 	pkg  string
-	log  zerolog.Logger
+	log  *logger.Logger
 	mode laneMode
 	// overlapped names the packages whose shared spans overlapped one of
 	// this hold's shared spans.
@@ -413,7 +417,9 @@ func (h *laneHold) hold(ctx context.Context, writer laneWriter) error {
 		return err
 	}
 	h.mode = laneExclusive
-	h.log.Trace().Str(ownerLaneModeLogKey, h.mode.String()).Msg(ownerLaneAcquiredLogMessage)
+	if h.log.IsEnabled(logger.LevelTrace) {
+		h.log.Trace(ownerLaneAcquiredLogMessage, logger.Str(ownerLaneModeLogKey, h.mode.String()))
+	}
 	return nil
 }
 
@@ -435,7 +441,9 @@ func (h *laneHold) retakeAfterCommand(ctx context.Context, isRechecking bool) ([
 		return overlapped, err
 	}
 	h.mode = laneExclusive
-	h.log.Trace().Str(ownerLaneModeLogKey, h.mode.String()).Msg(ownerLaneAcquiredLogMessage)
+	if h.log.IsEnabled(logger.LevelTrace) {
+		h.log.Trace(ownerLaneAcquiredLogMessage, logger.Str(ownerLaneModeLogKey, h.mode.String()))
+	}
 	return overlapped, nil
 }
 
@@ -480,14 +488,18 @@ func (h *laneHold) shared(ctx context.Context) error {
 	if h.mode == laneExclusive {
 		h.lane.downgrade(h)
 		h.mode = laneShared
-		h.log.Trace().Msg(ownerLaneDowngradeMessage)
+		if h.log.IsEnabled(logger.LevelTrace) {
+			h.log.Trace(ownerLaneDowngradeMessage)
+		}
 		return nil
 	}
 	if err := h.lane.rlock(ctx, h); err != nil {
 		return err
 	}
 	h.mode = laneShared
-	h.log.Trace().Str(ownerLaneModeLogKey, h.mode.String()).Msg(ownerLaneAcquiredLogMessage)
+	if h.log.IsEnabled(logger.LevelTrace) {
+		h.log.Trace(ownerLaneAcquiredLogMessage, logger.Str(ownerLaneModeLogKey, h.mode.String()))
+	}
 	return nil
 }
 
@@ -502,7 +514,9 @@ func (h *laneHold) release() {
 	case laneShared:
 		h.lane.runlock(h)
 	}
-	h.log.Trace().Str(ownerLaneModeLogKey, h.mode.String()).Msg(ownerLaneReleasedLogMessage)
+	if h.log.IsEnabled(logger.LevelTrace) {
+		h.log.Trace(ownerLaneReleasedLogMessage, logger.Str(ownerLaneModeLogKey, h.mode.String()))
+	}
 	h.mode = laneFree
 }
 

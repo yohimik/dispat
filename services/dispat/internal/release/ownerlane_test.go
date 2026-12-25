@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // ownerLaneBlockedWait is how long a test lets a wait run to show that it is
@@ -25,7 +25,7 @@ func openTestHolds(names ...string) map[string]*laneHold {
 	lanes := NewOwnerLanes()
 	holds := make(map[string]*laneHold, len(names))
 	for _, name := range names {
-		holds[name] = lanes.open(".", name, zerolog.Nop())
+		holds[name] = lanes.open(".", name, logger.Nop())
 	}
 	return holds
 }

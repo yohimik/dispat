@@ -214,7 +214,7 @@ func TestOutcomeEventReadsThePlacementUnderTheRunLock(t *testing.T) {
 			newTask := func(kind taskKind) *taskCtx {
 				current := task{"a", kind, ""}
 				return &taskCtx{run: r, t: current, rel: r.visibleRelease(current, p.Releases["a"]),
-					stage: r.plans["a"].stage(current), log: r.Log}
+					stage: r.plans["a"].stage(current), log: r.runLog}
 			}
 			settling, sibling := newTask(taskBuild), newTask(taskTest)
 			settling.recordPlacement(settledNode)

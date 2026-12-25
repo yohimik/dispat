@@ -47,7 +47,7 @@ func TestPublicationCommandEndIsToldWhenItsCommandPanics(t *testing.T) {
 	r := newRunFor(p, map[string]bool{"a": true}, runner)
 	observer := &recordedPublicationCommands{}
 	r.PublicationCommands = observer
-	tc := &taskCtx{run: r, t: task{"a", taskPublish, ""}, rel: p.Releases["a"], log: r.Log}
+	tc := &taskCtx{run: r, t: task{"a", taskPublish, ""}, rel: p.Releases["a"], log: r.runLog}
 
 	require.PanicsWithValue(t, "the publication command broke", func() {
 		_ = tc.runStageCommands(context.Background(), Stage{Name: "publish", IsAuthorized: true}, taskPublish,

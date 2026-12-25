@@ -38,7 +38,7 @@ func (tc *taskCtx) reconcileReplace(ctx context.Context, av *model.AutoVersion) 
 			Prerelease: tc.rel.IsPrerelease(),
 		},
 		Providers: tc.providerFacts(av),
-		Log:       tc.log,
+		log:       tc.log,
 		Replace: func(path string, reps []writer.Replacement) (writer.ReplaceResult, error) {
 			return writeNative(tc.nativeWrites, path, func(target string) (writer.ReplaceResult, error) {
 				res, err := writer.Replace(target, reps)

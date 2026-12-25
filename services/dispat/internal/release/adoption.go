@@ -26,6 +26,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -84,8 +86,8 @@ func (tc *taskCtx) reconcilePublication(ctx context.Context, what string, publis
 	verdict, evidence := tc.verifyPublished(ctx)
 	switch verdict {
 	case verdictMatch:
-		tc.log.Warn().Str("code", plan.CodeAdopted).Str("tag", tc.rel.TagName()).Str("evidence", evidence).
-			Msg("the destination already held this version as this run's artefact; adopted it as published")
+		tc.log.Warn("the destination already held this version as this run's artefact; adopted it as published",
+			logger.Str("code", plan.CodeAdopted), logger.Str("tag", tc.rel.TagName()), logger.Str("evidence", evidence))
 		return "", nil
 	case verdictMismatch:
 		tc.refusePublications()
@@ -143,7 +145,9 @@ func (tc *taskCtx) verifyNpmIntegrity(ctx context.Context) (adoptionVerdict, str
 	}
 	name, err := readNpmName(tc.rel.Pkg.Dir)
 	if err != nil {
-		tc.log.Debug().Err(err).Msg("adoptPublished: no npm package name, the built-in check does not apply")
+		if tc.log.IsEnabled(logger.LevelDebug) {
+			tc.log.Debug("adoptPublished: no npm package name, the built-in check does not apply", logger.Err(err))
+		}
 		return verdictUnasked, ""
 	}
 	spec := name + "@" + tc.rel.Next.String()
@@ -154,8 +158,8 @@ func (tc *taskCtx) verifyNpmIntegrity(ctx context.Context) (adoptionVerdict, str
 		if strings.Contains(stderr.String(), "E404") {
 			return verdictAbsent, ""
 		}
-		tc.log.Warn().Err(err).Str("package", spec).
-			Msg("adoptPublished: the registry could not be asked whether it holds this version; the publish failure stands")
+		tc.log.Warn("adoptPublished: the registry could not be asked whether it holds this version; the publish failure stands",
+			logger.Err(err), logger.Str("package", spec))
 		return verdictUnasked, ""
 	}
 	held := strings.Trim(strings.TrimSpace(stdout.String()), `"'`)

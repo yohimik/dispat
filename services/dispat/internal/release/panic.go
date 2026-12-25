@@ -14,6 +14,8 @@ import (
 	"runtime/debug"
 	"time"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -59,8 +61,10 @@ func (tc *taskCtx) containPanic(ctx context.Context, res *Result) {
 		return
 	}
 	err := fmt.Errorf("internal error: %v", value)
-	tc.log.Error().Err(err).Msg(tc.stage.Name + " stopped by an internal error")
-	tc.log.Debug().Str("stack", string(debug.Stack())).Msg("internal error stack")
+	tc.log.Error(tc.stage.Name+" stopped by an internal error", logger.Err(err))
+	if tc.log.IsEnabled(logger.LevelDebug) {
+		tc.log.Debug("internal error stack", logger.Str("stack", string(debug.Stack())))
+	}
 	tc.stop(errTaskPanicked)
 	if tc.isPublicationAttempted && !tc.isPublished {
 		unsettled := tc.unsettledPublication(err)

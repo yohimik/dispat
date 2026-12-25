@@ -109,7 +109,7 @@ func (tc *taskCtx) reconcileManifests(ctx context.Context, av *model.AutoVersion
 		}
 		// A partial scan is reported but not fatal: the parsed manifests are
 		// still reconciled — matching how compute treats the same situation.
-		tc.log.Warn().Err(err).Msg("auto-versioning: some manifests failed to parse")
+		tc.log.Warn("auto-versioning: some manifests failed to parse", logger.Err(err))
 	}
 
 	for _, m := range mans {
@@ -143,15 +143,15 @@ func (tc *taskCtx) reconcileManifests(ctx context.Context, av *model.AutoVersion
 		for _, miss := range res.Missing {
 			// Unreachable while edits derive from the same scan that found the
 			// declaration; a race with a concurrent editor is worth a warning.
-			tc.log.Warn().Str("manifest", m.Path).Str("dependency", miss.Name).
-				Msg("auto-versioning: declaration disappeared between scan and rewrite")
+			tc.log.Warn("auto-versioning: declaration disappeared between scan and rewrite",
+				logger.Str("manifest", m.Path), logger.Str("dependency", miss.Name))
 		}
 		if len(res.Applied) > 0 || res.VersionWritten {
 			tc.markManifestsChanged()
-			tc.log.Info().Str("manifest", m.Path).
-				Int("ranges", len(res.Applied)).
-				Bool("versionWritten", res.VersionWritten).
-				Msg("manifest reconciled")
+			tc.log.Info("manifest reconciled",
+				logger.Str("manifest", m.Path),
+				logger.Int("ranges", len(res.Applied)),
+				logger.Bool("versionWritten", res.VersionWritten))
 		}
 	}
 	return nil
@@ -167,11 +167,11 @@ func (tc *taskCtx) reconcileManifests(ctx context.Context, av *model.AutoVersion
 func (tc *taskCtx) resolveOwnVersion(m scanner.Manifest) string {
 	version := tc.rel.Next.String()
 	if m.Version != "" && m.Version != tc.rel.Previous().String() && m.Version != version {
-		tc.log.Warn().Str("code", plan.CodeManifestVersionDrift).
-			Str("manifest", m.Path).
-			Str("manifestVersion", m.Version).
-			Str("baseline", tc.rel.Previous().String()).
-			Msg("manifest version disagrees with the baseline; writing the computed version")
+		tc.log.Warn("manifest version disagrees with the baseline; writing the computed version",
+			logger.Str("code", plan.CodeManifestVersionDrift),
+			logger.Str("manifest", m.Path),
+			logger.Str("manifestVersion", m.Version),
+			logger.Str("baseline", tc.rel.Previous().String()))
 	}
 	return version
 }
@@ -267,27 +267,27 @@ func (tc *taskCtx) manifestEdits(av *model.AutoVersion, m scanner.Manifest) []wr
 			// does not: nothing orders this package after the provider or
 			// skips it when the provider fails, so the version written here is
 			// optimistic about a publish still in flight (§9.4).
-			tc.log.Warn().Str("code", plan.CodeUnscheduledRewriteEdge).
-				Str("manifest", m.Path).
-				Str("provider", provider).
-				Msg("manifest dependency has no configured edge; run `dispat compute` to declare it")
+			tc.log.Warn("manifest dependency has no configured edge; run `dispat compute` to declare it",
+				logger.Str("code", plan.CodeUnscheduledRewriteEdge),
+				logger.Str("manifest", m.Path),
+				logger.Str("provider", provider))
 		}
 		if !releasing {
 			// §9.4: the provider is not in this run — its release happened
 			// earlier and this manifest had fallen behind. Reconciled anyway;
 			// non-obvious enough to say out loud.
-			tc.log.Warn().Str("code", plan.CodeRangeCatchUp).
-				Str("manifest", m.Path).
-				Str("provider", provider).
-				Str("range", d.Range+" -> "+next).
-				Msg("range caught up to a provider released outside this run")
+			tc.log.Warn("range caught up to a provider released outside this run",
+				logger.Str("code", plan.CodeRangeCatchUp),
+				logger.Str("manifest", m.Path),
+				logger.Str("provider", provider),
+				logger.Str("range", d.Range+" -> "+next))
 		}
 		if prerelease && !tc.rel.IsPrerelease() {
-			tc.log.Warn().Str("code", plan.CodeStableOverPrerelease).
-				Str("manifest", m.Path).
-				Str("provider", provider).
-				Str("providerVersion", version).
-				Msg("stable release now ranges over a prerelease provider")
+			tc.log.Warn("stable release now ranges over a prerelease provider",
+				logger.Str("code", plan.CodeStableOverPrerelease),
+				logger.Str("manifest", m.Path),
+				logger.Str("provider", provider),
+				logger.Str("providerVersion", version))
 		}
 		edits = append(edits, writer.Edit{Name: d.Name, Kind: d.Kind, Range: next})
 	}
@@ -324,7 +324,10 @@ func (tc *taskCtx) providerVersion(name string) (version string, prerelease, rel
 		return pr.Next.String(), pr.IsPrerelease(), true
 	}
 	if isDeferred && pr.IsReleasing() {
-		tc.log.Debug().Str("provider", name).Msg("auto-versioning: provider's new version given up for this run (§19.3); writing its pre-run version")
+		if tc.log.IsEnabled(logger.LevelDebug) {
+			tc.log.Debug("auto-versioning: provider's new version given up for this run (§19.3); writing its pre-run version",
+				logger.Str("provider", name))
+		}
 	}
 	if pr.HasBaseline {
 		return pr.Baseline.String(), len(pr.Baseline.Prerelease) > 0, false
@@ -344,17 +347,18 @@ func (tc *taskCtx) providerVersion(name string) (version string, prerelease, rel
 // manifests yields zero edits.
 type AutoVersioner struct {
 	run *run
-	log zerolog.Logger
+	log *logger.Logger
 }
 
 // NewAutoVersioner prepares the reconciliation for one plan. A nil scanner
 // defaults to the filesystem scanner.
-func NewAutoVersioner(ctx context.Context, p *plan.Plan, sc scanner.Scannerx, log zerolog.Logger) *AutoVersioner {
+func NewAutoVersioner(ctx context.Context, p *plan.Plan, sc scanner.Scannerx, zeroLog zerolog.Logger) *AutoVersioner {
 	if sc == nil {
 		sc = scanner.New()
 	}
-	r := &run{Executor: &Executor{Log: log}, plan: p, scan: sc, avChanged: make(map[string]bool)}
-	r.avNames, r.avDirs = WorkspaceNames(ctx, sc, p, log)
+	log := logbridge.FromZerolog(zeroLog)
+	r := &run{Executor: &Executor{Log: zeroLog}, runLog: log, plan: p, scan: sc, avChanged: make(map[string]bool)}
+	r.avNames, r.avDirs = workspaceNames(ctx, sc, p, log)
 	return &AutoVersioner{run: r, log: log}
 }
 
@@ -365,7 +369,7 @@ func (v *AutoVersioner) Package(ctx context.Context, rel *plan.Release, av *mode
 	pkg := rel.Pkg.Name
 	label := versionStageOf(rel)
 	tc := &taskCtx{run: v.run, t: task{pkg, taskVersion, ""}, rel: rel, stage: label,
-		log: v.log.With().Str("package", pkg).Str("stage", label.Name).Logger()}
+		log: v.log.With(logger.Str("package", pkg), logger.Str("stage", label.Name))}
 	if err := tc.autoVersion(ctx, av); err != nil {
 		return fmt.Errorf("%s: %w", pkg, err)
 	}

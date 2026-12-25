@@ -21,6 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/services/dispat/internal/graph"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -62,7 +63,7 @@ func newRunFor(p *plan.Plan, changed map[string]bool, runner *fakeRunner) *run {
 	results, _ := newReleasingResults(p)
 	plans := newStagePlans(p, changed)
 	_, publishReach := e.buildTaskGraph(p, changed, plans)
-	r := &run{Executor: e, plan: p, plans: plans, wsVars: WorkspaceEnv(p, e.Log), logins: newSpaceLogins(p),
+	r := &run{Executor: e, runLog: logbridge.FromZerolog(e.Log), plan: p, plans: plans, wsVars: WorkspaceEnv(p, e.Log), logins: newSpaceLogins(p),
 		stop: func(error) {}, publishReach: publishReach, reachedProviders: map[string][]string{},
 		results: results, started: map[string]time.Time{}, avChanged: map[string]bool{},
 		reconciledProviders: map[string][]string{}, builtPackages: map[string]bool{},
@@ -494,7 +495,7 @@ func TestOutcomeHookReadsProviderResultsUnderTheRunLock(t *testing.T) {
 	// only lets it happen first, as the provider's publish does in a run.
 	time.Sleep(outcomeSettlementPause)
 
-	r.settleOutcome(context.Background(), &pendingOutcome{rel: p.Releases["b"], log: r.Log,
+	r.settleOutcome(context.Background(), &pendingOutcome{rel: p.Releases["b"], log: r.runLog,
 		hook: "onFail", commands: []string{"onfail"}})
 
 	<-settled
@@ -525,7 +526,7 @@ func TestUnclaimedBlockSettlesOnlyForTheBlockerThisRunNames(t *testing.T) {
 			r := newRunFor(p, map[string]bool{"a": true, "b": true, "c": true}, &fakeRunner{})
 			r.failedAfterBuild("a")
 			res := r.results["b"]
-			task := &taskCtx{run: r, t: task{"b", taskBuild, ""}, rel: p.Releases["b"], log: r.Log,
+			task := &taskCtx{run: r, t: task{"b", taskBuild, ""}, rel: p.Releases["b"], log: r.runLog,
 				noClaim: &NoClaimFinality{Blocker: tc.blocker}}
 
 			_, isSettled := r.markUnclaimedBlock(task, res)

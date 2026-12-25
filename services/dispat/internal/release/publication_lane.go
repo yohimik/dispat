@@ -10,6 +10,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 const (
@@ -43,8 +45,10 @@ func (tc *taskCtx) enterLane(ctx context.Context, entry laneEntry) error {
 	if !tc.openLane() {
 		return nil
 	}
-	tc.log.Debug().Str(ownerLaneModeLogKey, entry.mode.String()).Str(executorLaneEntryReasonLogKey, entry.reason).
-		Msg(executorLaneEntryLogMessage)
+	if tc.log.IsEnabled(logger.LevelDebug) {
+		tc.log.Debug(executorLaneEntryLogMessage,
+			logger.Str(ownerLaneModeLogKey, entry.mode.String()), logger.Str(executorLaneEntryReasonLogKey, entry.reason))
+	}
 	if entry.mode == laneShared {
 		return tc.lane.shared(ctx)
 	}
@@ -120,7 +124,7 @@ func (tc *taskCtx) isLoginPending() bool {
 // that ends, interrupted or not.
 func (tc *taskCtx) holdLaneForWrites(ctx context.Context) {
 	if err := tc.lane.exclusiveForRecord(context.WithoutCancel(ctx)); err != nil {
-		tc.log.Error().Err(err).Msg(executorLaneHoldFailureMessage)
+		tc.log.Error(executorLaneHoldFailureMessage, logger.Err(err))
 	}
 }
 
@@ -140,7 +144,7 @@ func (tc *taskCtx) retakeLaneAfterCommand(ctx context.Context, isSucceeded bool)
 	isRechecking := isSucceeded && tc.AfterPublicationCommand != nil
 	overlapped, err := tc.lane.retakeAfterCommand(detached, isRechecking)
 	if err != nil {
-		tc.log.Error().Err(err).Msg(executorLaneHoldFailureMessage)
+		tc.log.Error(executorLaneHoldFailureMessage, logger.Err(err))
 		return
 	}
 	if !isRechecking || len(overlapped) == executorLaneNoOverlap {
@@ -149,11 +153,13 @@ func (tc *taskCtx) retakeLaneAfterCommand(ctx context.Context, isSucceeded bool)
 	recheckCtx, cancel := context.WithTimeout(detached, RecordTimeout)
 	defer cancel()
 	err = tc.AfterPublicationCommand(recheckCtx, tc.rel, overlapped)
-	tc.log.Debug().Strs(executorOverlappedLogKey, overlapped).Bool(executorInputChangedLogKey, err != nil).
-		Msg(executorLaneRecheckLogMessage)
+	if tc.log.IsEnabled(logger.LevelDebug) {
+		tc.log.Debug(executorLaneRecheckLogMessage,
+			logger.Strs(executorOverlappedLogKey, overlapped), logger.Bool(executorInputChangedLogKey, err != nil))
+	}
 	tc.publicationInputChanged = err
 	if err := tc.lane.yieldToRechecks(detached); err != nil {
-		tc.log.Error().Err(err).Msg(executorLaneHoldFailureMessage)
+		tc.log.Error(executorLaneHoldFailureMessage, logger.Err(err))
 	}
 }
 

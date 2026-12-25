@@ -8,6 +8,7 @@ import (
 
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -49,7 +50,7 @@ func (tc *taskCtx) autoSign(ctx context.Context, policy *model.AutoSign) error {
 		}
 		if res.VersionWritten {
 			tc.markManifestsChanged()
-			tc.log.Info().Str("manifest", m.Path).Msg("manifest version written")
+			tc.log.Info("manifest version written", logger.Str("manifest", m.Path))
 		}
 	}
 	return nil
@@ -67,7 +68,7 @@ func (tc *taskCtx) scanOwnManifests(ctx context.Context, scope model.ManifestSco
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return nil, ctxErr
 	}
-	tc.log.Warn().Err(err).Msg("auto-signing: some manifests failed to parse")
+	tc.log.Warn("auto-signing: some manifests failed to parse", logger.Err(err))
 	return mans, nil
 }
 

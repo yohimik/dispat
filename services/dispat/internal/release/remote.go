@@ -23,6 +23,8 @@ import (
 	"context"
 	"errors"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
@@ -306,7 +308,9 @@ func (tc *taskCtx) guardedStage(ctx context.Context, s stage) (string, error) {
 		return stage + " could not be guarded", err
 	}
 	defer releaseGuard()
-	tc.log.Trace().Str("stage", stage).Msg("stage guarded against a concurrent snapshot")
+	if tc.log.IsEnabled(logger.LevelTrace) {
+		tc.log.Trace("stage guarded against a concurrent snapshot", logger.Str("stage", stage))
+	}
 	what, frameErr := tc.stageFrame(ctx, s)
 	if tc.AfterNativeFrame != nil {
 		if invalidationErr := tc.AfterNativeFrame(ctx, NativeFrameCheck{Stage: stage, Writer: tc.t.pkg,
@@ -429,11 +433,13 @@ func (tc *taskCtx) foldPlacement(outcome StageOutcome, err error) (string, error
 		tc.recordPlacement(outcome.Node)
 	}
 	if err == nil {
-		event := tc.log.Debug().Int("exports", len(outcome.Exports))
-		if outcome.Node != "" {
-			event = event.Str("worker", outcome.Node)
+		if tc.log.IsEnabled(logger.LevelDebug) {
+			fields := []logger.Field{logger.Int("exports", len(outcome.Exports))}
+			if outcome.Node != "" {
+				fields = append(fields, logger.Str("worker", outcome.Node))
+			}
+			tc.log.Debug(tc.stage.Name+": the frame finished where it was placed", fields...)
 		}
-		event.Msg(tc.stage.Name + ": the frame finished where it was placed")
 		return "", nil
 	}
 	if outcome.LocalFailure != "" {
