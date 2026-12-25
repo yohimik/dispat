@@ -28,8 +28,10 @@ import (
 
 	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/httpx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
@@ -85,7 +87,7 @@ type Dispatcher struct {
 	// sends exactly the payloads it always sent.
 	Sender  release.Sender
 	client  *http.Client
-	log     zerolog.Logger
+	log     *logger.Logger
 	workers []*worker
 	wg      sync.WaitGroup
 	ctx     context.Context
@@ -102,7 +104,8 @@ type Dispatcher struct {
 // NewDispatcher starts one delivery worker per endpoint. A nil client gets a
 // default one; all endpoints share it, so connections are reused across
 // deliveries. The returned dispatcher must be released with Close.
-func NewDispatcher(endpoints []Endpoint, client *http.Client, log zerolog.Logger) *Dispatcher {
+func NewDispatcher(endpoints []Endpoint, client *http.Client, zeroLog zerolog.Logger) *Dispatcher {
+	log := logbridge.FromZerolog(zeroLog)
 	if client == nil {
 		client = &http.Client{}
 	}
@@ -114,7 +117,7 @@ func NewDispatcher(endpoints []Endpoint, client *http.Client, log zerolog.Logger
 		d.wg.Add(1)
 		go d.work(w)
 	}
-	log.Debug().Int("webhooks", len(endpoints)).Msg("webhook dispatcher started")
+	log.Debug("webhook dispatcher started", logger.Int("webhooks", len(endpoints)))
 	return d
 }
 
@@ -132,13 +135,13 @@ func (d *Dispatcher) Event(ev release.Event) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	if d.closed {
-		d.log.Debug().Str("event", ev.Name).Msg("webhook event after close, dropped")
+		d.log.Debug("webhook event after close, dropped", logger.Str("event", ev.Name))
 		return
 	}
 	defaultBody, err := json.Marshal(ev)
 	if err != nil { // an Event is plain data; kept because a silent drop would be worse
-		d.log.Warn().Str("code", plan.CodeWebhookFailed).Err(err).Str("event", ev.Name).
-			Msg("webhook event could not be encoded")
+		d.log.Warn("webhook event could not be encoded",
+			logger.Str("code", plan.CodeWebhookFailed), logger.Err(err), logger.Str("event", ev.Name))
 		return
 	}
 	// The template field values are built once per event, and only when some
@@ -163,13 +166,14 @@ func (d *Dispatcher) Event(ev release.Event) {
 		d.pending.Add(1)
 		select {
 		case w.queue <- del:
-			d.log.Debug().Str("webhook", w.ep.Name).Str("event", ev.Name).Str("delivery", del.id).
-				Msg("webhook delivery enqueued")
+			if d.log.IsEnabled(logger.LevelDebug) {
+				d.log.Debug("webhook delivery enqueued",
+					logger.Str("webhook", w.ep.Name), logger.Str("event", ev.Name), logger.Str("delivery", del.id))
+			}
 		default:
 			d.pending.Add(-1)
-			d.log.Warn().Str("code", plan.CodeWebhookFailed).Str("webhook", w.ep.Name).
-				Str("event", ev.Name).
-				Msg("webhook delivery dropped, queue is full")
+			d.log.Warn("webhook delivery dropped, queue is full",
+				logger.Str("code", plan.CodeWebhookFailed), logger.Str("webhook", w.ep.Name), logger.Str("event", ev.Name))
 		}
 	}
 }
@@ -198,7 +202,7 @@ func (d *Dispatcher) Close(ctx context.Context) {
 		defer timer.Stop()
 		select {
 		case <-done:
-			d.log.Debug().Msg("webhook deliveries flushed")
+			d.log.Debug("webhook deliveries flushed")
 		case <-ctx.Done():
 			d.abandon()
 		case <-timer.C:
@@ -209,8 +213,8 @@ func (d *Dispatcher) Close(ctx context.Context) {
 
 func (d *Dispatcher) abandon() {
 	d.cancel()
-	d.log.Warn().Str("code", plan.CodeWebhookFailed).Int64("abandoned", d.pending.Load()).
-		Msg("webhook deliveries abandoned, flush deadline reached")
+	d.log.Warn("webhook deliveries abandoned, flush deadline reached",
+		logger.Str("code", plan.CodeWebhookFailed), logger.Int64("abandoned", d.pending.Load()))
 }
 
 // work drains one endpoint's queue until Close closes it.
@@ -230,7 +234,7 @@ func (d *Dispatcher) work(w *worker) {
 // a later attempt can outlive — a transport error, a 5xx, a 429 — and stop on
 // anything else: a 404 or a 401 will not improve in a second.
 func (d *Dispatcher) deliver(ep Endpoint, del delivery) {
-	log := d.log.With().Str("webhook", ep.Name).Str("event", del.event).Str("delivery", del.id).Logger()
+	log := d.log.With(logger.Str("webhook", ep.Name), logger.Str("event", del.event), logger.Str("delivery", del.id))
 	start := time.Now()
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
@@ -247,9 +251,13 @@ func (d *Dispatcher) deliver(ep Endpoint, del delivery) {
 			}
 		}
 		status, err := d.attempt(ep, del)
-		log.Trace().Int("attempt", attempt).Int("status", status).Err(err).Msg("webhook delivery attempt")
+		if log.IsEnabled(logger.LevelTrace) {
+			log.Trace("webhook delivery attempt", logger.Int("attempt", attempt), logger.Int("status", status), logger.Err(err))
+		}
 		if err == nil {
-			log.Trace().Dur("duration", time.Since(start)).Msg("webhook delivered")
+			if log.IsEnabled(logger.LevelTrace) {
+				log.Trace("webhook delivered", logger.Duration("duration", time.Since(start)))
+			}
 			return
 		}
 		lastErr = err
@@ -257,8 +265,7 @@ func (d *Dispatcher) deliver(ep Endpoint, del delivery) {
 			break
 		}
 	}
-	log.Warn().Str("code", plan.CodeWebhookFailed).Err(lastErr).
-		Msg("webhook delivery failed")
+	log.Warn("webhook delivery failed", logger.Str("code", plan.CodeWebhookFailed), logger.Err(lastErr))
 }
 
 // retryableStatus reports whether a later attempt could go differently:
@@ -286,7 +293,7 @@ func (d *Dispatcher) attempt(ep Endpoint, del delivery) (status int, err error) 
 	if err != nil {
 		// The cause may contain the endpoint URL, whose path or query can
 		// carry credentials. Even trace logs must not include it.
-		d.log.Trace().Str("webhook", ep.Name).Msg("webhook request could not be built")
+		d.log.Trace("webhook request could not be built", logger.Str("webhook", ep.Name))
 		return 0, errors.New("invalid webhook request")
 	}
 	// The defaults first, then the configured headers — which may override

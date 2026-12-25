@@ -10,8 +10,10 @@ import (
 
 	"github.com/rs/zerolog"
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/cond"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 )
 
 // Header is one resolved request header.
@@ -70,7 +72,8 @@ func (ep *Endpoint) covers(pkg string) bool {
 // shape for a caller with no workspace to route by, like a trigger outside a
 // run. A webhook whose env gate does not match resolves to nothing, exactly
 // as if it were not declared.
-func Resolve(cfgs []public.WebhookConfig, log zerolog.Logger) []Endpoint {
+func Resolve(cfgs []public.WebhookConfig, zeroLog zerolog.Logger) []Endpoint {
+	log := logbridge.FromZerolog(zeroLog)
 	endpoints := make([]Endpoint, 0, len(cfgs))
 	for _, c := range cfgs {
 		if ep, active := resolveOne(c, log); active {
@@ -86,7 +89,8 @@ func Resolve(cfgs []public.WebhookConfig, log zerolog.Logger) []Endpoint {
 // the packages it observes; the root list's endpoints additionally receive
 // the run-bracket events. Endpoints come out in a deterministic order: the
 // root list first, then package-introduced ones by package name.
-func ResolveWorkspace(root []public.WebhookConfig, perPackage map[string][]public.WebhookConfig, log zerolog.Logger) []Endpoint {
+func ResolveWorkspace(root []public.WebhookConfig, perPackage map[string][]public.WebhookConfig, zeroLog zerolog.Logger) []Endpoint {
+	log := logbridge.FromZerolog(zeroLog)
 	// Deduplication is by the config entry's whole identity: two levels
 	// stating the same webhook mean the same endpoint, while any difference
 	// — one header, one event — is a different delivery policy and stays its
@@ -141,7 +145,7 @@ func endpointKey(c public.WebhookConfig) string {
 // resolveOne settles one webhook config against the environment. active is
 // false when the env gate does not match: the webhook is disabled for this
 // run, reported at debug — an expected quiet, not a warning.
-func resolveOne(c public.WebhookConfig, log zerolog.Logger) (Endpoint, bool) {
+func resolveOne(c public.WebhookConfig, log *logger.Logger) (Endpoint, bool) {
 	ep := Endpoint{
 		Name:    c.Name,
 		URL:     c.URL,
@@ -158,12 +162,12 @@ func resolveOne(c public.WebhookConfig, log zerolog.Logger) (Endpoint, bool) {
 	if c.Env != "" {
 		gate, err := cond.ParseCondition(c.Env)
 		if err != nil { // validation refused this long ago; direct construction only
-			log.Warn().Str("webhook", ep.Name).Err(err).Msg("webhook env condition is invalid, webhook disabled")
+			log.Warn("webhook env condition is invalid, webhook disabled", logger.Str("webhook", ep.Name), logger.Err(err))
 			return ep, false
 		}
 		if !gate.IsMatch(os.Getenv) {
-			log.Debug().Str("webhook", ep.Name).Str("env", c.Env).
-				Msg("webhook env condition not met, webhook disabled for this run")
+			log.Debug("webhook env condition not met, webhook disabled for this run",
+				logger.Str("webhook", ep.Name), logger.Str("env", c.Env))
 			return ep, false
 		}
 	}
@@ -180,8 +184,8 @@ func resolveOne(c public.WebhookConfig, log zerolog.Logger) (Endpoint, bool) {
 		if secret := os.Getenv(c.SecretEnv); secret != "" {
 			ep.Secret = []byte(secret)
 		} else {
-			log.Warn().Str("webhook", ep.Name).Str("env", c.SecretEnv).
-				Msg("webhook secret variable is unset or empty, deliveries are unsigned")
+			log.Warn("webhook secret variable is unset or empty, deliveries are unsigned",
+				logger.Str("webhook", ep.Name), logger.Str("env", c.SecretEnv))
 		}
 	}
 	return ep, true
