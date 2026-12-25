@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -35,7 +35,7 @@ func TestScopeSetExpandsInclusionsBeforeExclusions(t *testing.T) {
 // resolution at the resolved set itself: no filtered copy of its terms and no
 // exclusion set beside it.
 func TestScopeSetResolutionAllocatesOnlyItsResult(t *testing.T) {
-	cp := &computation{log: zerolog.Nop(),
+	cp := &computation{log: logger.Nop(),
 		pkgs:   []*model.Package{{Name: "core"}, {Name: "utils"}},
 		byName: map[string]*model.Package{}, byFold: map[string]string{}}
 	for _, p := range cp.pkgs {

@@ -28,6 +28,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -114,9 +116,11 @@ func (e checkpointEvidence) resolve(q boundaryQuery) (string, string) {
 			q.tag.Name, q.repository)
 	}
 	if strings.EqualFold(q.repository, cp.controlRepo) {
-		cp.log.Trace().Str("consumer", q.pkg.Name).Str("releaseTag", q.tag.Name).
-			Str("repository", q.repository).Str("revision", snapshot.commit).
-			Msg("plan: control checkpoint boundary resolved")
+		if cp.log.IsEnabled(logger.LevelTrace) {
+			cp.log.Trace("plan: control checkpoint boundary resolved", logger.Str("consumer", q.pkg.Name),
+				logger.Str("releaseTag", q.tag.Name), logger.Str("repository", q.repository),
+				logger.Str("revision", snapshot.commit))
+		}
 		return historyKey(q.repository, snapshot.commit), ""
 	}
 	revision := cp.controlSnapshotLink(snapshot, q.repository)
@@ -124,9 +128,11 @@ func (e checkpointEvidence) resolve(q boundaryQuery) (string, string) {
 		return "", fmt.Sprintf("release %s control checkpoint has no gitlink for repository %s; add repositoryBaselines",
 			q.tag.Name, q.repository)
 	}
-	cp.log.Trace().Str("consumer", q.pkg.Name).Str("releaseTag", q.tag.Name).
-		Str("repository", q.repository).Str("revision", revision).
-		Msg("plan: control checkpoint source boundary resolved")
+	if cp.log.IsEnabled(logger.LevelTrace) {
+		cp.log.Trace("plan: control checkpoint source boundary resolved", logger.Str("consumer", q.pkg.Name),
+			logger.Str("releaseTag", q.tag.Name), logger.Str("repository", q.repository),
+			logger.Str("revision", revision))
+	}
 	return historyKey(q.repository, revision), ""
 }
 
@@ -211,8 +217,9 @@ func (e *linkEvidence) index() error {
 			}
 		}
 	}
-	cp.log.Debug().Int("repositories", len(byRepository)).Int("revisions", read).
-		Msg("plan: fleet release subjects indexed")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: fleet release subjects indexed", logger.Int("repositories", len(byRepository)), logger.Int("revisions", read))
+	}
 	return nil
 }
 
@@ -257,9 +264,11 @@ func (e *linkEvidence) resolve(q boundaryQuery) (string, string) {
 				q.tag.Name, history.Name, revision, head, q.repository)
 		}
 	}
-	cp.log.Trace().Str("consumer", q.pkg.Name).Str("releaseTag", q.tag.Name).
-		Str("repository", history.Name).Str("revision", revision).
-		Msg("plan: fleet link boundary resolved")
+	if cp.log.IsEnabled(logger.LevelTrace) {
+		cp.log.Trace("plan: fleet link boundary resolved", logger.Str("consumer", q.pkg.Name),
+			logger.Str("releaseTag", q.tag.Name), logger.Str("repository", history.Name),
+			logger.Str("revision", revision))
+	}
 	return historyKey(history.Name, revision), ""
 }
 
@@ -339,8 +348,10 @@ func (e *linkEvidence) pins(history RepositoryHistory, revision string) (map[str
 		retained[strings.Clone(path)] = strings.Clone(pin)
 	}
 	e.trees[key] = retained
-	e.cp.log.Trace().Str("repository", history.Name).Str("revision", revision).
-		Int("links", len(retained)).Msg("plan: fleet links read")
+	if e.cp.log.IsEnabled(logger.LevelTrace) {
+		e.cp.log.Trace("plan: fleet links read", logger.Str("repository", history.Name),
+			logger.Str("revision", revision), logger.Int("links", len(retained)))
+	}
 	return retained, nil
 }
 
@@ -525,8 +536,10 @@ func (cp *computation) projectSince(rev string, linked bool) (func(RepositoryHis
 			}
 			revision, stopped := evidence.project(entry.Name, rev, history.Name)
 			if stopped != "" {
-				cp.log.Debug().Str("repository", history.Name).Str("revision", rev).
-					Str("reason", stopped).Msg("plan: fleet revision projects to no boundary")
+				if cp.log.IsEnabled(logger.LevelDebug) {
+					cp.log.Debug("plan: fleet revision projects to no boundary", logger.Str("repository", history.Name),
+						logger.Str("revision", rev), logger.Str("reason", stopped))
+				}
 				return ""
 			}
 			return revision

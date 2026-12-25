@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
@@ -402,7 +403,9 @@ func (cp *computation) loadOwedWindows(ordinary []windowBoundary) error {
 			break
 		}
 	}
-	cp.log.Debug().Int("providerBaselines", len(pairs)).Int("boundaries", len(owed)).Msg("plan: owed windows examined")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: owed windows examined", logger.Int("providerBaselines", len(pairs)), logger.Int("boundaries", len(owed)))
+	}
 	if len(owed) == 0 {
 		return nil
 	}
@@ -416,8 +419,10 @@ func (cp *computation) loadOwedWindows(ordinary []windowBoundary) error {
 			cp.stats.CommitWindows.Add(1)
 			cp.stats.WindowCommitRefs.Add(int64(sizes[i]))
 		}
-		cp.log.Debug().Str("boundary", b.key).Str("consumer", b.pkg).Int("commits", sizes[i]).
-			Msg("plan: owed window indexed")
+		if cp.log.IsEnabled(logger.LevelDebug) {
+			cp.log.Debug("plan: owed window indexed",
+				logger.Str("boundary", b.key), logger.Str("consumer", b.pkg), logger.Int("commits", sizes[i]))
+		}
 	}
 	cp.buildUnion(lists)
 	cp.resetUnionAncestry()
@@ -587,7 +592,9 @@ func (cp *computation) loadRepositoryOwedWindows(idx *windowIndex) error {
 		decided[boundary] = true
 		queued = append(queued, owedLoad{history: history, boundary: boundary, consumer: pair.consumer})
 	}
-	cp.log.Debug().Int("providerBaselines", len(pairs)).Int("boundaries", len(queued)).Msg("plan: owed windows examined")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: owed windows examined", logger.Int("providerBaselines", len(pairs)), logger.Int("boundaries", len(queued)))
+	}
 	if len(queued) == 0 {
 		return nil
 	}

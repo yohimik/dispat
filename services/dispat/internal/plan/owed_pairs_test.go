@@ -8,8 +8,8 @@ import (
 	"math/rand"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 
@@ -51,7 +51,7 @@ func randomOwedWorkspace(rng *rand.Rand, repositories int) *computation {
 	allKinds := []model.DepKind{model.KindDependencies, model.KindPeerDependencies,
 		model.KindDevDependencies, model.KindOptionalDependencies}
 	n := 2 + rng.Intn(18)
-	cp := &computation{log: zerolog.Nop(), edges: make(map[string][]edge), byName: make(map[string]*model.Package),
+	cp := &computation{log: logger.Nop(), edges: make(map[string][]edge), byName: make(map[string]*model.Package),
 		tags: make(map[string]gitx.Tags), rel: make(map[string]*Release),
 		publishedBoundaries: make(map[string]map[string]string)}
 	if repositories > 0 {
@@ -138,7 +138,7 @@ func TestReachedBaselinesFollowTheWalk(t *testing.T) {
 // per package, not one walk's worth per provider.
 func TestOwedPairsAreLinearOnAChain(t *testing.T) {
 	const packages = 1024
-	cp := &computation{log: zerolog.Nop(), edges: make(map[string][]edge), byName: make(map[string]*model.Package),
+	cp := &computation{log: logger.Nop(), edges: make(map[string][]edge), byName: make(map[string]*model.Package),
 		tags: make(map[string]gitx.Tags), rel: make(map[string]*Release)}
 	for i := 0; i < packages; i++ {
 		name := fmt.Sprintf("pkg-%04d", i)

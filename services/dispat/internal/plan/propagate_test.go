@@ -10,8 +10,8 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -20,7 +20,7 @@ import (
 // nearly every unit, and every target it reaches is reached from that
 // package, so the answer is one list and nothing per target.
 func TestOneSourceReachesEveryTargetWithoutAnIndex(t *testing.T) {
-	cp := &computation{log: zerolog.Nop(), edges: map[string][]edge{
+	cp := &computation{log: logger.Nop(), edges: map[string][]edge{
 		"a": {{to: "b", kind: model.KindDependencies}, {to: "c", kind: model.KindDependencies}},
 		"b": {{to: "d", kind: model.KindDependencies}},
 	}}

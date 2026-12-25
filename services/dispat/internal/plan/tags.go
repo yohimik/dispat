@@ -5,8 +5,10 @@ package plan
 
 import (
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
 
@@ -63,7 +65,25 @@ func NewAliasFilter(pkgs []*model.Package) AliasFilter {
 //
 // Every reader of a baseline goes through this, which is what stops the two
 // answers drifting: the planner, and the compute command's manifest baselines.
+//
+// The caller runs it once per package, so the logger is converted only when
+// an alias is actually dropped, and then once for the listing.
 func (f AliasFilter) Without(tags gitx.Tags, pkg string, log zerolog.Logger) gitx.Tags {
+	var converted *logger.Logger
+	return f.filter(tags, pkg, func() *logger.Logger {
+		if converted == nil {
+			converted = logbridge.FromZerolog(log)
+		}
+		return converted
+	})
+}
+
+func (f AliasFilter) without(tags gitx.Tags, pkg string, log *logger.Logger) gitx.Tags {
+	return f.filter(tags, pkg, func() *logger.Logger { return log })
+}
+
+// filter drops the alias tags, asking for the logger only when it drops one.
+func (f AliasFilter) filter(tags gitx.Tags, pkg string, logOnDrop func() *logger.Logger) gitx.Tags {
 	if f.aliases.Len() == 0 {
 		return tags
 	}
@@ -73,8 +93,10 @@ func (f AliasFilter) Without(tags gitx.Tags, pkg string, log zerolog.Logger) git
 			kept = append(kept, t)
 			continue
 		}
-		log.Debug().Str("package", pkg).Str("tag", t.Name).
-			Msg("tag is one of the workspace's moving aliases, not a release")
+		if log := logOnDrop(); log.IsEnabled(logger.LevelDebug) {
+			log.Debug("tag is one of the workspace's moving aliases, not a release",
+				logger.Str("package", pkg), logger.Str("tag", t.Name))
+		}
 	}
 	return kept
 }

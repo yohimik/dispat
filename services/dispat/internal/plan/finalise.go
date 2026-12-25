@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // ---------------------------------------------------------------------------
@@ -161,30 +162,30 @@ func (cp *computation) newerCommit(a, b string) bool {
 // line per package of the workspace, releasing or not, and the packages that
 // did *not* release are half of what a reader is usually checking.
 func (cp *computation) logReleases() {
-	if !cp.log.Trace().Enabled() {
-		return
-	}
-	for _, name := range cp.order {
-		rel := cp.rel[name]
-		if rel == nil {
-			continue
+	if cp.log.IsEnabled(logger.LevelTrace) {
+		for _, name := range cp.order {
+			rel := cp.rel[name]
+			if rel == nil {
+				continue
+			}
+			fields := []logger.Field{
+				logger.Str("package", name),
+				logger.Str("baseline", rel.Baseline.String()),
+				logger.Bool("hasBaseline", rel.HasBaseline),
+				// The whole pending window since the stable baseline — on a train
+				// it spans commits earlier prereleases already shipped, so it is
+				// not "commits this release adds"; the name says so.
+				logger.Int("windowSinceStable", cp.windowSize(name)),
+				logger.Str("bump", rel.Bump.String()),
+				logger.Str("channel", rel.Channel),
+				logger.Str("next", rel.Next.String()),
+				logger.Bool("releasing", rel.IsReleasing()),
+			}
+			if len(rel.DueTo) > 0 {
+				fields = append(fields, logger.Strs("dueTo", rel.DueTo))
+			}
+			cp.log.Trace("plan: package resolved", fields...)
 		}
-		ev := cp.log.Trace().
-			Str("package", name).
-			Str("baseline", rel.Baseline.String()).
-			Bool("hasBaseline", rel.HasBaseline).
-			// The whole pending window since the stable baseline — on a train
-			// it spans commits earlier prereleases already shipped, so it is
-			// not "commits this release adds"; the name says so.
-			Int("windowSinceStable", cp.windowSize(name)).
-			Str("bump", rel.Bump.String()).
-			Str("channel", rel.Channel).
-			Str("next", rel.Next.String()).
-			Bool("releasing", rel.IsReleasing())
-		if len(rel.DueTo) > 0 {
-			ev = ev.Strs("dueTo", rel.DueTo)
-		}
-		ev.Msg("plan: package resolved")
 	}
 }
 
@@ -291,8 +292,8 @@ func (cp *computation) reportHeld() {
 func (cp *computation) reportDeferredPickups() {
 	for _, consumer := range cp.order {
 		for _, provider := range cp.deferredPickups[consumer] {
-			cp.log.Info().Str("package", consumer).Str("provider", provider).
-				Msg("plan: provider's new version given up for this run to avoid a dev-dependency cycle; the package keeps its pre-run version and picks up the new one at its next release (W197)")
+			cp.log.Info("plan: provider's new version given up for this run to avoid a dev-dependency cycle; the package keeps its pre-run version and picks up the new one at its next release (W197)",
+				logger.Str("package", consumer), logger.Str("provider", provider))
 		}
 	}
 }

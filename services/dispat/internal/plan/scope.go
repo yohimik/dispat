@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -78,10 +80,9 @@ func (cp *computation) resolveScopeSet(scopes ccme.ScopeSet, written bool, rec *
 	}
 	// The single most common question a plan raises is "why did commit X (not)
 	// count for package Y" — this line, at trace, is its answer.
-	if cp.log.Trace().Enabled() {
-		cp.log.Trace().Str("commit", rec.key).Str("scopes", scopes.String()).
-			Bool("derived", res.derived).Strs("packages", sortedKeys(res.packages)).
-			Msg("plan: scope resolved")
+	if cp.log.IsEnabled(logger.LevelTrace) {
+		cp.log.Trace("plan: scope resolved", logger.Str("commit", rec.key), logger.Str("scopes", scopes.String()),
+			logger.Bool("derived", res.derived), logger.Strs("packages", sortedKeys(res.packages)))
 	}
 	return res
 }
@@ -317,10 +318,10 @@ func (cp *computation) derived(rec *commitRec) map[string]bool {
 	}
 	// One line per derived package, naming the file that put it there — the
 	// trace a "why is this package in the plan" question is answered from.
-	if cp.log.Trace().Enabled() {
+	if cp.log.IsEnabled(logger.LevelTrace) {
 		for _, name := range sortedKeys(out) {
-			cp.log.Trace().Str("commit", rec.key).Str("package", name).
-				Str("file", firstFile[name]).Msg("plan: package derived from the commit's files")
+			cp.log.Trace("plan: package derived from the commit's files", logger.Str("commit", rec.key),
+				logger.Str("package", name), logger.Str("file", firstFile[name]))
 		}
 	}
 	rec.derivedSet = out

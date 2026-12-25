@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -301,7 +302,7 @@ func TestCommitWindowsShareStorageOnlyForTheSameBaseline(t *testing.T) {
 		commit{sha: "c3", message: "fix(a,b,c): pending"},
 	).tag("a", "1.0.0", "c1").tag("b", "2.0.0", "c1").tag("c", "1.0.0", "c2")
 	pkgs := []*model.Package{{Name: "a", Dir: "/r/a"}, {Name: "b", Dir: "/r/b"}, {Name: "c", Dir: "/r/c"}}
-	cp := &computation{ctx: context.Background(), git: git, pkgs: pkgs, log: zerolog.Nop(),
+	cp := &computation{ctx: context.Background(), git: git, pkgs: pkgs, log: logger.Nop(),
 		rel: map[string]*Release{}, tags: map[string]gitx.Tags{}, window: map[string]*commitSet{},
 		windowKey: map[string]string{}, byKey: map[string]*commitRec{}, parents: map[string][]string{}}
 	require.NoError(t, cp.loadLegacyTagsAndWindows())

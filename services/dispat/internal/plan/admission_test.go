@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -33,7 +33,7 @@ import (
 // the windows they bound, and nothing after §13.3.
 func admissionFixture(t *testing.T, git *fakeGit, pkgs []*model.Package) *computation {
 	t.Helper()
-	cp := &computation{ctx: context.Background(), git: git, pkgs: pkgs, log: zerolog.Nop(),
+	cp := &computation{ctx: context.Background(), git: git, pkgs: pkgs, log: logger.Nop(),
 		byName: map[string]*model.Package{}, rel: map[string]*Release{}, tags: map[string]gitx.Tags{},
 		window: map[string]*commitSet{}, windowKey: map[string]string{},
 		byKey: map[string]*commitRec{}, parents: map[string][]string{}}

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -378,13 +379,12 @@ func (cp *computation) applyFixedGroup(groupName string, members []string) {
 		}
 	}
 	engaged := g.IsChanged() && rule.engages(g)
-	if cp.log.Trace().Enabled() {
-		cp.log.Trace().Str("group", groupName).Strs("members", members).
-			Int("depth", depth).Str("target", g.Next.String()).
-			Str("counter", rule.counter.String()).Str("channels", rule.channels.String()).
-			Bool("moves", engaged).Str("because", rule.reason(g)).
-			Bool("absorbed", g.absorbed).
-			Msg("plan: fixed group unified")
+	if cp.log.IsEnabled(logger.LevelTrace) {
+		cp.log.Trace("plan: fixed group unified", logger.Str("group", groupName), logger.Strs("members", members),
+			logger.Int("depth", depth), logger.Str("target", g.Next.String()),
+			logger.Str("counter", rule.counter.String()), logger.Str("channels", rule.channels.String()),
+			logger.Bool("moves", engaged), logger.Str("because", rule.reason(g)),
+			logger.Bool("absorbed", g.absorbed))
 	}
 
 	// The aggregate can also fail to move under the full depth: transitional

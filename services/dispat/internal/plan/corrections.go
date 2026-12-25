@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // ---------------------------------------------------------------------------
@@ -393,7 +394,7 @@ func (cp *computation) reconcileScope(c *correctionRec) bool {
 // stream and "already claimed by a newer correction" stays a question about
 // cp.dropped rather than about iteration order.
 func (cp *computation) dropRecords(corr []*correctionRec) {
-	trace := cp.log.Trace().Enabled()
+	trace := cp.log.IsEnabled(logger.LevelTrace)
 	voided := 0
 
 	for _, c := range corr {
@@ -425,27 +426,27 @@ func (cp *computation) dropRecords(corr []*correctionRec) {
 			continue
 		}
 		if trace {
-			cp.log.Trace().
-				Str("commit", shortKey(c.rec.key)).
-				Int("unit", c.unit.Index).
-				Str("scope", c.label).
-				Strs("targets", targetLabels(c.targets)).
-				Msg("plan: correction resolved")
+			cp.log.Trace("plan: correction resolved",
+				logger.Str("commit", shortKey(c.rec.key)),
+				logger.Int("unit", c.unit.Index),
+				logger.Str("scope", c.label),
+				logger.Strs("targets", targetLabels(c.targets)))
 		}
 		for _, t := range c.targets {
 			if t.wildcard {
-				cp.dropPending(c, t, live, trace)
+				cp.dropPending(c, t, live)
 				continue
 			}
-			cp.dropTarget(c, t, live, trace)
+			cp.dropTarget(c, t, live)
 		}
 	}
 
-	cp.log.Debug().
-		Int("corrections", len(corr)).
-		Int("dropped", len(cp.dropped)).
-		Int("voided", voided).
-		Msg("plan: corrections applied")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: corrections applied",
+			logger.Int("corrections", len(corr)),
+			logger.Int("dropped", len(cp.dropped)),
+			logger.Int("voided", voided))
+	}
 }
 
 // reportEmptyReach reports a correction that addresses no package: one W209
@@ -458,7 +459,7 @@ func (cp *computation) reportEmptyReach(c *correctionRec) {
 }
 
 // dropTarget claims one named record, per package.
-func (cp *computation) dropTarget(c *correctionRec, t resolvedTarget, live map[string]bool, trace bool) {
+func (cp *computation) dropTarget(c *correctionRec, t resolvedTarget, live map[string]bool) {
 	if t.unit == nil {
 		// Either the commit left every pending window, or the named unit did
 		// not parse. Both mean there is nothing left to correct.
@@ -491,13 +492,12 @@ func (cp *computation) dropTarget(c *correctionRec, t resolvedTarget, live map[s
 		}
 		cp.dropped[key] = c
 		claimed = append(claimed, name)
-		if trace {
-			cp.log.Trace().
-				Str("commit", shortKey(c.rec.key)).
-				Str("package", name).
-				Str("target", shortKey(t.key)).
-				Str("kind", t.kind.String()).
-				Msg("plan: record discarded")
+		if cp.log.IsEnabled(logger.LevelTrace) {
+			cp.log.Trace("plan: record discarded",
+				logger.Str("commit", shortKey(c.rec.key)),
+				logger.Str("package", name),
+				logger.Str("target", shortKey(t.key)),
+				logger.Str("kind", t.kind.String()))
 		}
 	}
 	if t.kind == kindEdit {
@@ -515,7 +515,7 @@ func (cp *computation) dropTarget(c *correctionRec, t resolvedTarget, live map[s
 // Control units are left alone. They carry no record to discard, which is what
 // E212 says about naming one directly, and discarding them here would erase the
 // cancel barriers and graduation directives the later phases run on.
-func (cp *computation) dropPending(c *correctionRec, t resolvedTarget, live map[string]bool, trace bool) {
+func (cp *computation) dropPending(c *correctionRec, t resolvedTarget, live map[string]bool) {
 	var claimed []string
 	for _, rec := range cp.commits {
 		if rec.key == c.rec.key || !cp.ancestorOrSelf(rec.key, c.rec.key) {
@@ -535,13 +535,12 @@ func (cp *computation) dropPending(c *correctionRec, t resolvedTarget, live map[
 				}
 				cp.dropped[key] = c
 				claimed = append(claimed, name)
-				if trace {
-					cp.log.Trace().
-						Str("commit", shortKey(c.rec.key)).
-						Str("package", name).
-						Str("target", shortKey(rec.key)).
-						Str("kind", t.kind.String()).
-						Msg("plan: record discarded")
+				if cp.log.IsEnabled(logger.LevelTrace) {
+					cp.log.Trace("plan: record discarded",
+						logger.Str("commit", shortKey(c.rec.key)),
+						logger.Str("package", name),
+						logger.Str("target", shortKey(rec.key)),
+						logger.Str("kind", t.kind.String()))
 				}
 			}
 		}
@@ -661,7 +660,6 @@ func (cp *computation) commitDrops() {
 // removed the package from the revert's scope, so the loop below never reaches
 // it and the reverted entry returns.
 func (cp *computation) suppressRevertedNotes() {
-	trace := cp.log.Trace().Enabled()
 	suppressed := 0
 
 	for _, rec := range cp.commits {
@@ -670,19 +668,19 @@ func (cp *computation) suppressRevertedNotes() {
 				if !isTargetSHA(raw) {
 					continue // W214 at parse; the footer stays informational
 				}
-				suppressed += cp.suppressOneRevert(rec, pos, u, raw, trace)
+				suppressed += cp.suppressOneRevert(rec, pos, u, raw)
 			}
 		}
 	}
 
-	if suppressed > 0 {
-		cp.log.Debug().Int("entries", suppressed).Msg("plan: reverted entries suppressed")
+	if suppressed > 0 && cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: reverted entries suppressed", logger.Int("entries", suppressed))
 	}
 }
 
 // suppressOneRevert handles one well-formed Reverts value and returns how many
 // entries it took out of the notes.
-func (cp *computation) suppressOneRevert(rec *commitRec, pos int, u *ccme.Unit, raw string, trace bool) int {
+func (cp *computation) suppressOneRevert(rec *commitRec, pos int, u *ccme.Unit, raw string) int {
 	full, ok := cp.resolveRevertTarget(rec.repository, raw)
 	// Ancestor-or-self, where a correction demands a proper ancestor: a revert
 	// is a claim about code, and a commit may carry the inverse diff of
@@ -722,12 +720,11 @@ func (cp *computation) suppressOneRevert(rec *commitRec, pos int, u *ccme.Unit, 
 		cp.warn(CodeRevertSuppressed, name, rec.key, fmt.Sprintf(
 			"revert and the entries of %s leave the changelog together; both still count toward the bump (§7.3)",
 			shortKey(full)))
-		if trace {
-			cp.log.Trace().
-				Str("package", name).
-				Str("revert", shortKey(rec.key)).
-				Str("target", shortKey(full)).
-				Msg("plan: reverted entries suppressed")
+		if cp.log.IsEnabled(logger.LevelTrace) {
+			cp.log.Trace("plan: reverted entries suppressed",
+				logger.Str("package", name),
+				logger.Str("revert", shortKey(rec.key)),
+				logger.Str("target", shortKey(full)))
 		}
 	}
 	return n

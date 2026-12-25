@@ -69,7 +69,9 @@ var conversionsAndBuiltins = map[string]bool{
 // paths are per-object functions (a ref, a task, a store entry) that the loop
 // rule cannot see. internal/execution and internal/gitx join the list in the
 // commits that convert them to kit.
-var strictLogPackages = map[string]string{}
+var strictLogPackages = map[string]string{
+	"internal/plan": "its phases run per package, per commit and per edge in helpers no loop of their own holds",
+}
 
 // unguardedLogs excuses a function's unguarded calls under one rule, keyed by
 // "file:Function rule", each with the reason the path is not hot. An entry

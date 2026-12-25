@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
@@ -159,8 +160,10 @@ func (cp *computation) resolveAuthors(rec *commitRec) {
 	if !(Author{Name: rec.commit.AuthorName, Email: rec.commit.AuthorEmail}).empty() {
 		primary = 1
 	}
-	cp.log.Trace().Str("commit", rec.key).Int("authors", len(distinct)).
-		Int("coauthors", len(distinct)-primary).Msg("authors resolved")
+	if cp.log.IsEnabled(logger.LevelTrace) {
+		cp.log.Trace("authors resolved", logger.Str("commit", rec.key), logger.Int("authors", len(distinct)),
+			logger.Int("coauthors", len(distinct)-primary))
+	}
 }
 
 // collectReleaseAuthors fills in the window attribution of every release that
@@ -180,9 +183,9 @@ func (cp *computation) collectReleaseAuthors() {
 			continue
 		}
 		rel.WindowAuthors, rel.FreshWindowAuthors = cp.collectWindowAuthors(name)
-		if len(rel.WindowAuthors) > 0 {
-			cp.log.Debug().Str("package", name).Int("window", len(rel.WindowAuthors)).
-				Int("fresh", len(rel.FreshWindowAuthors)).Msg("release authors collected")
+		if len(rel.WindowAuthors) > 0 && cp.log.IsEnabled(logger.LevelDebug) {
+			cp.log.Debug("release authors collected", logger.Str("package", name),
+				logger.Int("window", len(rel.WindowAuthors)), logger.Int("fresh", len(rel.FreshWindowAuthors)))
 		}
 	}
 	cp.dropAuthorScratch()
@@ -249,9 +252,9 @@ func (cp *computation) collectChainReleaseAuthors() bool {
 		if count := counts[cut.fresh]; count > 0 {
 			rel.FreshWindowAuthors = slices.Clone(authors[:count])
 		}
-		if len(rel.WindowAuthors) > 0 {
-			cp.log.Debug().Str("package", name).Int("window", len(rel.WindowAuthors)).
-				Int("fresh", len(rel.FreshWindowAuthors)).Msg("release authors collected")
+		if len(rel.WindowAuthors) > 0 && cp.log.IsEnabled(logger.LevelDebug) {
+			cp.log.Debug("release authors collected", logger.Str("package", name),
+				logger.Int("window", len(rel.WindowAuthors)), logger.Int("fresh", len(rel.FreshWindowAuthors)))
 		}
 	}
 	return true

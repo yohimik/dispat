@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
 )
@@ -124,11 +125,11 @@ func (cp *computation) raisedToFloor(rel *Release, computed ccme.Version) ccme.V
 	if !versionLess(computed, rel.versionFloor) {
 		return computed
 	}
-	if cp.log.Trace().Enabled() {
-		cp.log.Trace().Str("package", rel.Pkg.Name).
-			Str("computed", computed.String()).
-			Str("floor", rel.versionFloor.String()).
-			Msg("plan: member target raised to its versioning group's line")
+	if cp.log.IsEnabled(logger.LevelTrace) {
+		cp.log.Trace("plan: member target raised to its versioning group's line",
+			logger.Str("package", rel.Pkg.Name),
+			logger.Str("computed", computed.String()),
+			logger.Str("floor", rel.versionFloor.String()))
 	}
 	return rel.versionFloor
 }

@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
@@ -277,10 +278,12 @@ func (cp *computation) loadRepositoryTags() error {
 			cp.stats.TagInventories.Add(1)
 		}
 		for _, p := range packages {
-			cp.tags[p.Name] = cp.withoutIgnoredTags(history.Name, aliases.Without(all[p.Name], p.Name, cp.log))
+			cp.tags[p.Name] = cp.withoutIgnoredTags(history.Name, aliases.without(all[p.Name], p.Name, cp.log))
 		}
-		cp.log.Debug().Str("repository", history.Name).Int("packages", len(packages)).
-			Int("tags", repositoryTagCount(cp.tags, packages)).Msg("plan: repository tag inventory loaded")
+		if cp.log.IsEnabled(logger.LevelDebug) {
+			cp.log.Debug("plan: repository tag inventory loaded", logger.Str("repository", history.Name),
+				logger.Int("packages", len(packages)), logger.Int("tags", repositoryTagCount(cp.tags, packages)))
+		}
 	}
 	return nil
 }
@@ -423,8 +426,10 @@ func (cp *computation) load(idx *windowIndex, history RepositoryHistory, boundar
 		if cp.stats != nil && counted {
 			cp.stats.WindowCommitRefs.Add(int64(len(keys)))
 		}
-		cp.log.Debug().Str("repository", history.Name).Str("boundary", rawBoundary).
-			Int("commits", len(keys)).Msg("plan: repository history window indexed")
+		if cp.log.IsEnabled(logger.LevelDebug) {
+			cp.log.Debug("plan: repository history window indexed", logger.Str("repository", history.Name),
+				logger.Str("boundary", rawBoundary), logger.Int("commits", len(keys)))
+		}
 	}
 	set, ok := idx.windowSets[cacheKey]
 	if !ok {
@@ -643,8 +648,10 @@ func (cp *computation) loadRepositoryWindows() error {
 	if err := cp.loadRepositoryOwedWindows(idx); err != nil {
 		return err
 	}
-	cp.log.Debug().Int("packages", len(cp.pkgs)).Int("windows", len(idx.commitLists)).
-		Int("commits", len(cp.commits)).Msg("plan: repository tags and windows loaded")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: repository tags and windows loaded", logger.Int("packages", len(cp.pkgs)),
+			logger.Int("windows", len(idx.commitLists)), logger.Int("commits", len(cp.commits)))
+	}
 	// Every retained commit, parent and control-state scalar has been cloned or
 	// interned by this point. Drop the bulk records so substring-backed fields
 	// cannot keep several overlapping git-log buffers live for the whole plan.
@@ -792,9 +799,11 @@ func (cp *computation) resolveTagBoundary(pkg *model.Package, tag gitx.Tag, repo
 	}
 	key := baselineKey{consumer: globx.Fold(pkg.Name), tag: tag.Name, repository: globx.Fold(repository)}
 	if revision := cp.baselines[key]; revision != "" {
-		cp.log.Trace().Str("consumer", pkg.Name).Str("releaseTag", tag.Name).
-			Str("repository", repository).Str("revision", rawHistoryKey(revision)).
-			Msg("plan: explicit repository baseline resolved")
+		if cp.log.IsEnabled(logger.LevelTrace) {
+			cp.log.Trace("plan: explicit repository baseline resolved", logger.Str("consumer", pkg.Name),
+				logger.Str("releaseTag", tag.Name), logger.Str("repository", repository),
+				logger.Str("revision", rawHistoryKey(revision)))
+		}
 		return revision, ""
 	}
 	return cp.evidenceFor().resolve(boundaryQuery{
@@ -868,8 +877,10 @@ func (cp *computation) controlCheckpoints() (map[string]controlSnapshot, map[str
 	if cp.stats != nil {
 		cp.stats.ControlSnapshotRuns.Add(1)
 	}
-	cp.log.Debug().Str("repository", control.Name).Int("commits", len(history)).
-		Int("sourcePaths", cp.controlPathCount).Msg("plan: control gitlink history indexed")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: control gitlink history indexed", logger.Str("repository", control.Name),
+			logger.Int("commits", len(history)), logger.Int("sourcePaths", cp.controlPathCount))
+	}
 
 	type owner struct{ repository, commit, path string }
 	tagOwners := make(map[string][]owner)

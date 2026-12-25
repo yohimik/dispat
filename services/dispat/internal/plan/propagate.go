@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -77,7 +78,7 @@ type target struct {
 // With tracing on nothing is cached, so that every unit still narrates the
 // edges it crossed.
 func (cp *computation) walk(sources map[string]bool, depth int, kinds map[model.DepKind]bool) []target {
-	if len(sources) == 0 || cp.log.Trace().Enabled() {
+	if len(sources) == 0 || cp.log.IsEnabled(logger.LevelTrace) {
 		return cp.walkLiteral(sources, depth, kinds)
 	}
 	if cp.walks == nil {
@@ -309,7 +310,7 @@ func (cp *computation) walkLiteral(sources map[string]bool, depth int, kinds map
 		seen[s] = true
 	}
 	var out []target
-	tracing := cp.log.Trace().Enabled()
+	tracing := cp.log.IsEnabled(logger.LevelTrace)
 	expand := func(cur target) {
 		if depth != depthUnbounded && cur.level >= depth {
 			return
@@ -324,9 +325,8 @@ func (cp *computation) walkLiteral(sources map[string]bool, depth int, kinds map
 			seen[e.to] = true
 			next := target{name: e.to, from: cur.from, level: cur.level + 1}
 			if tracing {
-				cp.log.Trace().Str("from", cur.name).Str("to", e.to).
-					Str("origin", next.from).Int(propagationDepthLogField, next.level).Str("kind", string(e.kind)).
-					Msg("plan: propagation edge")
+				cp.log.Trace("plan: propagation edge", logger.Str("from", cur.name), logger.Str("to", e.to),
+					logger.Str("origin", next.from), logger.Int(propagationDepthLogField, next.level), logger.Str("kind", string(e.kind)))
 			}
 			out = append(out, next)
 		}
@@ -565,14 +565,14 @@ func (cp *computation) resolveChannels() {
 	}
 
 	// ---- pass 2: read, once per package ----
-	tracing := cp.log.Trace().Enabled()
+	tracing := cp.log.IsEnabled(logger.LevelTrace)
 	for _, p := range cp.pkgs {
 		base := cp.baselineChannel(p.Name)
 		if direct, ok := cp.directChannelFor(p.Name, cands[p.Name], base); ok {
 			cp.channel[p.Name] = direct
 			if tracing {
-				cp.log.Trace().Str("package", p.Name).Str("channel", direct).
-					Str("origin", "directive").Msg("plan: channel resolved")
+				cp.log.Trace("plan: channel resolved", logger.Str("package", p.Name), logger.Str("channel", direct),
+					logger.Str("origin", "directive"))
 			}
 			continue
 		}
@@ -583,8 +583,8 @@ func (cp *computation) resolveChannels() {
 			cp.channel[p.Name] = pick.channel
 			cp.channelFrom[p.Name] = pick.provider
 			if tracing {
-				cp.log.Trace().Str("package", p.Name).Str("channel", pick.channel).
-					Str("origin", "propagated from "+pick.provider).Msg("plan: channel resolved")
+				cp.log.Trace("plan: channel resolved", logger.Str("package", p.Name), logger.Str("channel", pick.channel),
+					logger.Str("origin", "propagated from "+pick.provider))
 			}
 			continue
 		}
@@ -703,7 +703,7 @@ func (cp *computation) channelFrontierConflict(candidates []channelPick) bool {
 // ---------------------------------------------------------------------------
 
 func (cp *computation) propagateBumps() {
-	tracing := cp.log.Trace().Enabled() // read once: the loop below is per target
+	tracing := cp.log.IsEnabled(logger.LevelTrace) // read once: the loop below is per target
 	for _, rec := range cp.commits {
 		for i, u := range rec.units {
 			if u.IsCancel() || u.Bump == ccme.BumpNone {
@@ -811,9 +811,9 @@ func (cp *computation) propagateBumps() {
 					})
 				}
 				if tracing {
-					cp.log.Trace().Str("package", t.name).Str("from", strings.Join(bump.owed, ",")).
-						Int(propagationDepthLogField, t.level).Str("bump", prop.Bump.String()).
-						Str("commit", rec.key).Msg("plan: bump propagated")
+					cp.log.Trace("plan: bump propagated", logger.Str("package", t.name), logger.Str("from", strings.Join(bump.owed, ",")),
+						logger.Int(propagationDepthLogField, t.level), logger.Str("bump", prop.Bump.String()),
+						logger.Str("commit", rec.key))
 				}
 			}
 

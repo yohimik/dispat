@@ -10,9 +10,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -29,7 +29,7 @@ func TestReleaseRepositoryInputsAgreeWithTheWalk(t *testing.T) {
 		if round%10 == 0 {
 			repositoryCount = 70 // two words
 		}
-		cp := &computation{log: zerolog.Nop(), controlRepo: "r00",
+		cp := &computation{log: logger.Nop(), controlRepo: "r00",
 			histories: map[string]RepositoryHistory{}, byName: map[string]*model.Package{},
 			providers: map[string][]string{}, repositoryReach: map[string][]string{}, controlInputs: map[string]bool{}}
 		var repositories []string

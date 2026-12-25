@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -43,7 +43,7 @@ func TestCachedWalkIsTheLiteralWalk(t *testing.T) {
 		// Edges run from a provider to a consumer later in a random order, so
 		// the graph is acyclic and name order says nothing about topology.
 		order := rng.Perm(n)
-		cp := &computation{log: zerolog.Nop(), edges: make(map[string][]edge)}
+		cp := &computation{log: logger.Nop(), edges: make(map[string][]edge)}
 		for i, from := range order {
 			for _, to := range order[i+1:] {
 				if rng.Intn(3) == 0 {
@@ -77,7 +77,7 @@ func TestCachedWalkIsTheLiteralWalk(t *testing.T) {
 // walk is a prefix of a shared unbounded one, and a caller appending to it
 // must get a copy rather than overwrite the next level for everyone else.
 func TestWalkResultCannotReachItsSharedTail(t *testing.T) {
-	cp := &computation{log: zerolog.Nop(), edges: map[string][]edge{
+	cp := &computation{log: logger.Nop(), edges: map[string][]edge{
 		"a": {{to: "b", kind: model.KindDependencies}},
 		"b": {{to: "c", kind: model.KindDependencies}},
 	}}
@@ -95,7 +95,7 @@ func TestWalkResultCannotReachItsSharedTail(t *testing.T) {
 // so they are retained only while the one budget both tiers share allows. A
 // walk past it is still answered in full, and simply not kept.
 func TestWalkCacheChargesBothTiersToOneBudget(t *testing.T) {
-	cp := &computation{log: zerolog.Nop(), edges: map[string][]edge{
+	cp := &computation{log: logger.Nop(), edges: map[string][]edge{
 		"a": {{to: "b", kind: model.KindDependencies}},
 		"b": {{to: "c", kind: model.KindDependencies}},
 		"c": {{to: "d", kind: model.KindDependencies}},
@@ -122,7 +122,7 @@ func TestWalkCacheChargesBothTiersToOneBudget(t *testing.T) {
 // costs: one level, whether or not the source's unbounded walk is kept, and
 // nothing at all the second time it is asked.
 func TestBoundedWalkWalksItsOwnDepth(t *testing.T) {
-	cp := &computation{log: zerolog.Nop(), stats: &HistoryStats{}, edges: map[string][]edge{
+	cp := &computation{log: logger.Nop(), stats: &HistoryStats{}, edges: map[string][]edge{
 		"a": {{to: "b", kind: model.KindDependencies}},
 		"b": {{to: "c", kind: model.KindDependencies}},
 		"c": {{to: "d", kind: model.KindDependencies}},
@@ -143,7 +143,7 @@ func TestBoundedWalkWalksItsOwnDepth(t *testing.T) {
 // depths costs when its unbounded walk is never kept: the deeper walk once,
 // and the shallower ask read off its prefix, one walk kept for the source.
 func TestShallowerAskReadsTheDeeperBoundedWalk(t *testing.T) {
-	cp := &computation{log: zerolog.Nop(), stats: &HistoryStats{}, edges: map[string][]edge{
+	cp := &computation{log: logger.Nop(), stats: &HistoryStats{}, edges: map[string][]edge{
 		"a": {{to: "b", kind: model.KindDependencies}},
 		"b": {{to: "c", kind: model.KindDependencies}},
 		"c": {{to: "d", kind: model.KindDependencies}},
@@ -168,7 +168,7 @@ func TestShallowerAskReadsTheDeeperBoundedWalk(t *testing.T) {
 // grows, and no second queue or per-target origin beside them. A 63-target
 // chain measured 16 allocations; the queue and origin map took it to 89.
 func TestLiteralWalkAllocatesItsOutputAndSeenSet(t *testing.T) {
-	cp := &computation{log: zerolog.Nop(), edges: map[string][]edge{}}
+	cp := &computation{log: logger.Nop(), edges: map[string][]edge{}}
 	for i := 0; i < 63; i++ {
 		cp.edges[fmt.Sprintf("p%02d", i)] = []edge{{to: fmt.Sprintf("p%02d", i+1), kind: model.KindDependencies}}
 	}
@@ -187,7 +187,7 @@ func TestGlobMatchesIsTheScan(t *testing.T) {
 	pieces := []string{"@acme/", "@Acme/", "ui", "UI", "ui-kit", "core", "a", "", "/x"}
 	repositories := []string{"", "source", "Source", "other", "control"}
 	for round := 0; round < 80; round++ {
-		cp := &computation{log: zerolog.Nop(), controlRepo: "control"}
+		cp := &computation{log: logger.Nop(), controlRepo: "control"}
 		if rng.Intn(2) == 0 {
 			cp.histories = map[string]RepositoryHistory{"source": {Name: "source"}}
 		}

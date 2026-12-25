@@ -48,9 +48,11 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
 
@@ -1280,7 +1282,7 @@ type Options struct {
 type computation struct {
 	ctx      context.Context
 	git      TagInventoryGitx
-	log      zerolog.Logger
+	log      *logger.Logger
 	root     string
 	initials map[string]ccme.Version
 	// nonPackage holds Options.NonPackageScopes as a set.
@@ -1511,7 +1513,7 @@ func newComputation(ctx context.Context, git TagInventoryGitx, opts Options) *co
 	return &computation{
 		ctx:              ctx,
 		git:              git,
-		log:              opts.Log,
+		log:              logbridge.FromZerolog(opts.Log),
 		root:             opts.Root,
 		initials:         opts.Initials,
 		nonPackage:       make(map[string]bool, len(opts.NonPackageScopes)),
@@ -1721,12 +1723,15 @@ func (cp *computation) resolveDirectBumps() error {
 	if err := cp.loadTagsAndWindows(); err != nil { // §13.2, §13.3
 		return err
 	}
-	cp.log.Debug().Int("packages", len(cp.order)).Int("commits", len(cp.commits)).
-		Msg("plan: windows loaded")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: windows loaded", logger.Int("packages", len(cp.order)), logger.Int("commits", len(cp.commits)))
+	}
 	if err := cp.parseAndResolve(); err != nil { // §13.4
 		return err
 	}
-	cp.log.Debug().Int("commits", len(cp.commits)).Msg("plan: window units parsed and scoped")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: window units parsed and scoped", logger.Int("commits", len(cp.commits)))
+	}
 	if err := cp.resolveApplicableControlBoundaries(); err != nil {
 		return err
 	}
@@ -1742,8 +1747,9 @@ func (cp *computation) resolveDirectBumps() error {
 	if err := cp.ancestryFailed(); err != nil {
 		return err
 	}
-	cp.log.Debug().Int("held", len(cp.held)).Int("pinned", len(cp.pinned)).
-		Msg("plan: direct bumps resolved")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: direct bumps resolved", logger.Int("held", len(cp.held)), logger.Int("pinned", len(cp.pinned)))
+	}
 	return nil
 }
 
@@ -1751,24 +1757,32 @@ func (cp *computation) resolveDirectBumps() error {
 // invoked from inside it, and then §13.9 and §13.10 with their reports.
 func (cp *computation) propagateAndVersion() error {
 	cp.propagateChannels() // phase 1
-	cp.log.Debug().Int("proposals", len(cp.proposed)).Msg("plan: channel proposals propagated")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: channel proposals propagated", logger.Int("proposals", len(cp.proposed)))
+	}
 	cp.resolveChannels() // phase 2 (§13.8)
-	cp.log.Debug().Int("channels", len(cp.channel)).Msg("plan: channels resolved")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: channels resolved", logger.Int("channels", len(cp.channel)))
+	}
 	cp.propagateBumps() // phase 3
-	cp.log.Debug().Msg("plan: bumps propagated")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: bumps propagated")
+	}
 
 	cp.finalise()      // §13.9, §13.10
 	cp.reportCancels() // W170
 	cp.reportHeld()    // W154
 	cp.logReleases()
-	releasing := 0
-	for _, rel := range cp.rel {
-		if rel.IsReleasing() {
-			releasing++
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		releasing := 0
+		for _, rel := range cp.rel {
+			if rel.IsReleasing() {
+				releasing++
+			}
 		}
+		cp.log.Debug("plan: versions computed and ordered",
+			logger.Int("packages", len(cp.order)), logger.Int("releasing", releasing), logger.Int("diagnostics", len(cp.diags)))
 	}
-	cp.log.Debug().Int("packages", len(cp.order)).Int("releasing", releasing).
-		Int("diagnostics", len(cp.diags)).Msg("plan: versions computed and ordered")
 	return cp.ancestryFailed()
 }
 

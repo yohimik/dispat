@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 )
@@ -78,7 +78,7 @@ func TestOwnerOfAgreesWithTheScan(t *testing.T) {
 			}
 			pkgs = append(pkgs, &model.Package{Name: string(rune('p' + len(pkgs))), Dir: dir})
 		}
-		cp := &computation{pkgs: pkgs, log: zerolog.Nop()}
+		cp := &computation{pkgs: pkgs, log: logger.Nop()}
 		cp.prepareScopeDirs()
 		rec := &commitRec{}
 		for n := 0; n < 40; n++ {

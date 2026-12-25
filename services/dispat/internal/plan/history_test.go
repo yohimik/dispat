@@ -9,8 +9,8 @@ import (
 	"os/exec"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
@@ -42,7 +42,7 @@ func TestLocalCommitsAreKeptAsListed(t *testing.T) {
 	require.Len(t, listing, commits)
 
 	allocations := func(git gitx.Gitx) float64 {
-		cp := &computation{ctx: context.Background(), log: zerolog.Nop()}
+		cp := &computation{ctx: context.Background(), log: logger.Nop()}
 		history := RepositoryHistory{Name: "source", Root: dir, Git: git.(TagInventoryGitx)}
 		return testing.AllocsPerRun(5, func() {
 			idx := newWindowIndex()
@@ -66,7 +66,7 @@ func TestOverlappingWindowsShareTheirKeys(t *testing.T) {
 	git := linearMergedGit(commits)
 	listing, err := git.Commits(context.Background(), "")
 	require.NoError(t, err)
-	cp := &computation{ctx: context.Background(), log: zerolog.Nop()}
+	cp := &computation{ctx: context.Background(), log: logger.Nop()}
 	history := RepositoryHistory{Name: "source", Root: "/r", Git: git}
 	load := func(boundaries ...string) {
 		idx := newWindowIndex()

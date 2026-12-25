@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
@@ -104,8 +105,9 @@ func (cp *computation) readDeferredFiles(recs []*commitRec) error {
 			rec.commit.Files = files[p.raw[i]]
 			rec.commit.AreFilesDeferred = false
 		}
-		cp.log.Debug().Str("repository", p.repository).Int("commits", len(p.recs)).
-			Msg("plan: changed files read")
+		if cp.log.IsEnabled(logger.LevelDebug) {
+			cp.log.Debug("plan: changed files read", logger.Str("repository", p.repository), logger.Int("commits", len(p.recs)))
+		}
 	}
 	return nil
 }
@@ -119,7 +121,9 @@ func (cp *computation) readUnforeseenFiles(rec *commitRec) {
 	if !rec.commit.AreFilesDeferred {
 		return
 	}
-	cp.log.Debug().Str("commit", rec.key).Msg("plan: changed files read for a commit the pre-pass did not forecast")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: changed files read for a commit the pre-pass did not forecast", logger.Str("commit", rec.key))
+	}
 	if err := cp.readDeferredFiles([]*commitRec{rec}); err != nil && cp.filesErr == nil {
 		cp.filesErr = err
 	}

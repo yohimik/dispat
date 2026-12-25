@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
@@ -69,7 +70,7 @@ func (cp *computation) loadLegacyTagsAndWindows() error {
 		// Both baselines of §12.3 are selections over the same per-package
 		// list returned by the one bulk inventory.
 		tags := tagsFor[i]
-		tags = cp.withoutIgnoredTags("", aliases.Without(tags, p.Name, cp.log))
+		tags = cp.withoutIgnoredTags("", aliases.without(tags, p.Name, cp.log))
 		// Kept for the graduation's dependencies record: reconstructing what a
 		// consumer's last stable release shipped against is a question about
 		// the provider's tags, and the planner holds no other state between
@@ -150,8 +151,10 @@ func (cp *computation) loadLegacyTagsAndWindows() error {
 	for _, p := range cp.pkgs {
 		cp.window[p.Name] = windows[cp.windowKey[p.Name]]
 	}
-	cp.log.Debug().Int("packages", len(cp.pkgs)).Int("windows", len(boundaries)).
-		Int("commits", len(cp.commits)).Msg("plan: tags and windows loaded")
+	if cp.log.IsEnabled(logger.LevelDebug) {
+		cp.log.Debug("plan: tags and windows loaded", logger.Int("packages", len(cp.pkgs)),
+			logger.Int("windows", len(boundaries)), logger.Int("commits", len(cp.commits)))
+	}
 	return nil
 }
 
@@ -187,8 +190,9 @@ func (cp *computation) loadLegacyWindows(boundaries []windowBoundary) (map[strin
 			cp.stats.CommitWindows.Add(1)
 			cp.stats.WindowCommitRefs.Add(int64(sizes[i]))
 		}
-		cp.log.Debug().Str("boundary", b.key).Int("commits", sizes[i]).
-			Msg("plan: history window indexed")
+		if cp.log.IsEnabled(logger.LevelDebug) {
+			cp.log.Debug("plan: history window indexed", logger.Str("boundary", b.key), logger.Int("commits", sizes[i]))
+		}
 	}
 	cp.indexAncestry()
 	return windows, nil

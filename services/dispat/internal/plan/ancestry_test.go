@@ -15,9 +15,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -434,7 +434,7 @@ func TestUnionReadPlansExactlyAsPerBoundaryReads(t *testing.T) {
 		}
 
 		// The index itself, against git, over every pair of the union.
-		cp := &computation{ctx: ctx, git: git, pkgs: pkgs, log: zerolog.Nop(),
+		cp := &computation{ctx: ctx, git: git, pkgs: pkgs, log: logger.Nop(),
 			rel: map[string]*Release{}, tags: map[string]gitx.Tags{}, window: map[string]*commitSet{},
 			windowKey: map[string]string{}, byKey: map[string]*commitRec{}, parents: map[string][]string{}}
 		require.NoError(t, cp.loadLegacyTagsAndWindows())
