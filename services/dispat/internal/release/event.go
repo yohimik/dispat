@@ -149,7 +149,7 @@ func (e *Executor) notify(ev Event) {
 	if e.Observer == nil {
 		return
 	}
-	ev.Time = time.Now()
+	ev.Time = e.clk.Now()
 	e.Observer.Event(ev)
 }
 

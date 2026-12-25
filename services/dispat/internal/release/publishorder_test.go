@@ -19,6 +19,7 @@ import (
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // The publication order and the skip cascade, through a package this run does
@@ -316,7 +317,7 @@ func TestPublishOrderListsTheReachedClosureOnlyOnceAProviderDied(t *testing.T) {
 	p := mkPublishOrderPlan(models.StageWaitBuild, models.StageWaitBuild)
 	changed := releasingNames(p)
 	_, publishReach := (&Executor{}).buildTaskGraph(p, changed, newStagePlans(p, changed))
-	r := &run{plan: p, publishReach: publishReach, reachedProviders: map[string][]string{},
+	r := &run{Executor: NewExecutor(clock.System{}, Executor{}), plan: p, publishReach: publishReach, reachedProviders: map[string][]string{},
 		started: map[string]time.Time{},
 		results: map[string]*Result{"app": {Name: "app"}, "core": {Name: "core"}}}
 
@@ -348,7 +349,7 @@ func TestPublishOrderCascadeAnswersAsTheFullClosure(t *testing.T) {
 		}
 		edges := newStageEdges(p, changed, nil)
 		upFront := newPublishReach(edges)
-		r := &run{plan: p, publishReach: newPublishReach(edges),
+		r := &run{Executor: NewExecutor(clock.System{}, Executor{}), plan: p, publishReach: newPublishReach(edges),
 			reachedProviders: map[string][]string{}, results: results,
 			isAnyDead: slices.ContainsFunc(names, func(name string) bool { return isDeadOutcome(results[name]) })}
 		for _, name := range names {

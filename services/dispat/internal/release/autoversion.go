@@ -5,6 +5,7 @@ package release
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/yohimik/dispat/pkg/manifest"
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
@@ -350,14 +352,32 @@ type AutoVersioner struct {
 	log *logger.Logger
 }
 
-// NewAutoVersioner prepares the reconciliation for one plan. A nil scanner
-// defaults to the filesystem scanner.
-func NewAutoVersioner(ctx context.Context, p *plan.Plan, sc scanner.Scannerx, zeroLog zerolog.Logger) *AutoVersioner {
+// AutoVersionerSettings is what NewAutoVersioner needs besides its context
+// and its clock: the plan, the scanner (nil defaults to the filesystem
+// scanner) and the logger.
+type AutoVersionerSettings struct {
+	Plan    *plan.Plan
+	Scanner scanner.Scannerx
+	Log     zerolog.Logger
+}
+
+// errAutoVersionerWithoutClock refuses to reconcile on an AutoVersioner whose
+// NewAutoVersioner was given no clock.
+var errAutoVersionerWithoutClock = errors.New("release: the auto-versioner has no clock: give NewAutoVersioner one")
+
+// NewAutoVersioner prepares the reconciliation for one plan. Its run reads
+// its time from clk, like a release run's. A nil clk panics with
+// errAutoVersionerWithoutClock.
+func NewAutoVersioner(ctx context.Context, clk clock.Schedulerx, settings AutoVersionerSettings) *AutoVersioner {
+	if clk == nil {
+		panic(errAutoVersionerWithoutClock)
+	}
+	p, sc, zeroLog := settings.Plan, settings.Scanner, settings.Log
 	if sc == nil {
 		sc = scanner.New()
 	}
 	log := logbridge.FromZerolog(zeroLog)
-	r := &run{Executor: &Executor{Log: zeroLog}, runLog: log, plan: p, scan: sc, avChanged: make(map[string]bool)}
+	r := &run{Executor: NewExecutor(clk, Executor{Log: zeroLog}), runLog: log, plan: p, scan: sc, avChanged: make(map[string]bool)}
 	r.avNames, r.avDirs = workspaceNames(ctx, sc, p, log)
 	return &AutoVersioner{run: r, log: log}
 }
@@ -366,6 +386,9 @@ func NewAutoVersioner(ctx context.Context, p *plan.Plan, sc scanner.Scannerx, ze
 // effective autoVersion block. The caller resolves it and skips a package
 // that has none.
 func (v *AutoVersioner) Package(ctx context.Context, rel *plan.Release, av *model.AutoVersion) error {
+	if v.run.clk == nil {
+		return errAutoVersionerWithoutClock
+	}
 	pkg := rel.Pkg.Name
 	label := versionStageOf(rel)
 	tc := &taskCtx{run: v.run, t: task{pkg, taskVersion, ""}, rel: rel, stage: label,

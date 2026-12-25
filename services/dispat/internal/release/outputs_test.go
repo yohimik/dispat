@@ -18,6 +18,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // shellPlan builds a one-package plan rooted in a real temp dir, for tests
@@ -57,7 +58,7 @@ func TestScriptOutputsFlowDownstream(t *testing.T) {
 	}
 	p, dir := shellPlan(t, space)
 
-	exec := &Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}
+	exec := NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})
 	results := exec.Run(context.Background(), p)
 	require.Equal(t, StatusPublished, results["core"].Status, "err: %v", results["core"].Err)
 
@@ -98,7 +99,7 @@ func TestScriptOutputsReachOnFail(t *testing.T) {
 	}
 	p, dir := shellPlan(t, space)
 
-	exec := &Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}
+	exec := NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})
 	results := exec.Run(context.Background(), p)
 	require.Equal(t, StatusFailed, results["core"].Status)
 
@@ -114,7 +115,7 @@ func TestMalformedOutputFailsAGatingStage(t *testing.T) {
 	}
 	p, _ := shellPlan(t, space)
 
-	exec := &Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}
+	exec := NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})
 	results := exec.Run(context.Background(), p)
 	require.Equal(t, StatusFailed, results["core"].Status)
 	assert.Contains(t, results["core"].Err.Error(), "NAME=value")
@@ -130,7 +131,7 @@ func TestNoOutputsMeansEmptyListingVariable(t *testing.T) {
 	}
 	p, dir := shellPlan(t, space)
 
-	exec := &Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}
+	exec := NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})
 	results := exec.Run(context.Background(), p)
 	require.Equal(t, StatusPublished, results["core"].Status)
 
@@ -205,7 +206,7 @@ func TestLoginExportsReachTheSpacePublishes(t *testing.T) {
 	}
 	p, dir := shellPlan(t, space)
 
-	exec := &Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}
+	exec := NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})
 	results := exec.Run(context.Background(), p)
 	require.Equal(t, StatusPublished, results["core"].Status, "err: %v", results["core"].Err)
 
@@ -229,7 +230,7 @@ func TestLoginMalformedExportFailsThePublish(t *testing.T) {
 	}
 	p, _ := shellPlan(t, space)
 
-	exec := &Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}
+	exec := NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})
 	results := exec.Run(context.Background(), p)
 	require.Equal(t, StatusFailed, results["core"].Status)
 	assert.Contains(t, results["core"].Err.Error(), "NAME=value")
@@ -246,7 +247,7 @@ func TestGitHubExportTravelsUnderItsFullName(t *testing.T) {
 	}
 	p, dir := shellPlan(t, space)
 
-	exec := &Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}
+	exec := NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})
 	results := exec.Run(context.Background(), p)
 	require.Equal(t, StatusPublished, results["core"].Status, "err: %v", results["core"].Err)
 

@@ -19,6 +19,7 @@ import (
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // speculationGateTimeout bounds how long a provider's publish waits for its
@@ -286,9 +287,9 @@ func TestSpeculativeConsumerBlockedWhenProviderRecordFails(t *testing.T) {
 		}
 	}
 	logs := &syncLog{}
-	e := &Executor{Runner: runner, Recorders: []ReleaseRecorderx{failingSourceRecorder{}},
+	e := NewExecutor(clock.System{}, Executor{Runner: runner, Recorders: []ReleaseRecorderx{failingSourceRecorder{}},
 		BlockOnRecordFailure: true, Reverter: &fakeReverter{}, Log: zerolog.New(logs),
-		BuildConcurrency: 2, PublishConcurrency: 2}
+		BuildConcurrency: 2, PublishConcurrency: 2})
 	res := e.Run(context.Background(), p)
 
 	require.Equal(t, StatusPublished, res["provider"].Status, "a published provider stays published")

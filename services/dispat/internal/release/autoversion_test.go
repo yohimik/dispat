@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -663,7 +664,7 @@ func autoVersionPackages(p *plan.Plan, pkgs []string, policy func(*plan.Release)
 }
 
 func autoVersionPackagesCtx(ctx context.Context, p *plan.Plan, pkgs []string, policy func(*plan.Release) *model.AutoVersion, log zerolog.Logger) (map[string]bool, error) {
-	v := NewAutoVersioner(context.Background(), p, nil, log)
+	v := NewAutoVersioner(context.Background(), clock.System{}, AutoVersionerSettings{Plan: p, Log: log})
 	changed := map[string]bool{}
 	for _, pkg := range pkgs {
 		rel := p.Releases[pkg]

@@ -7,6 +7,8 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // firstNodeTurns keeps a first node's publications and records behind its
@@ -30,11 +32,13 @@ type firstNodeTurns struct {
 	readyAt map[task]time.Time
 	// changed is closed and replaced whenever a frame leaves waiting.
 	changed chan struct{}
+	// clk reads when a frame became ready.
+	clk clock.Schedulerx
 }
 
-func newFirstNodeTurns() *firstNodeTurns {
+func newFirstNodeTurns(clk clock.Schedulerx) *firstNodeTurns {
 	return &firstNodeTurns{waiting: make(map[task]time.Time), known: make(map[task]bool),
-		readyAt: make(map[task]time.Time), changed: make(chan struct{})}
+		readyAt: make(map[task]time.Time), changed: make(chan struct{}), clk: clk}
 }
 
 // frameReady records that a first node frame became ready, the first time it
@@ -46,7 +50,7 @@ func (q *firstNodeTurns) frameReady(t task) {
 		return
 	}
 	q.known[t] = true
-	q.waiting[t] = time.Now()
+	q.waiting[t] = q.clk.Now()
 }
 
 // publicationReady records when a publication or record of the first node
@@ -55,7 +59,7 @@ func (q *firstNodeTurns) publicationReady(t task) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if _, isKnown := q.readyAt[t]; !isKnown {
-		q.readyAt[t] = time.Now()
+		q.readyAt[t] = q.clk.Now()
 	}
 }
 

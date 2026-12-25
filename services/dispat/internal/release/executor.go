@@ -21,6 +21,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/scanner"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -465,6 +466,24 @@ type Executor struct {
 	// for the consumer's later admission; unrelated packages still progress.
 	PreparedTask func(context.Context, PreparedTaskSpec) error
 	Log          zerolog.Logger
+
+	// clk is the clock the run reads its time and bounds its detached
+	// records on. Only NewExecutor sets it.
+	clk clock.Schedulerx
+}
+
+// errExecutorWithoutClock refuses a run on an Executor that was not built by
+// NewExecutor.
+var errExecutorWithoutClock = errors.New("release: the executor has no clock: give NewExecutor one")
+
+// NewExecutor returns settings as an Executor that reads its time from
+// clk. A nil clk panics with errExecutorWithoutClock.
+func NewExecutor(clk clock.Schedulerx, settings Executor) *Executor {
+	if clk == nil {
+		panic(errExecutorWithoutClock)
+	}
+	settings.clk = clk
+	return &settings
 }
 
 type taskKind uint8
@@ -650,6 +669,9 @@ func (s Sequence) resolveLogger() *logger.Logger {
 // packages are skipped (unless they have a release reason of their own) and
 // independent packages continue.
 func (e *Executor) Run(ctx context.Context, p *plan.Plan) map[string]*Result {
+	if e.clk == nil {
+		panic(errExecutorWithoutClock)
+	}
 	results, _ := e.runWithCompiledGraph(ctx, p, nil)
 	return results
 }
@@ -665,6 +687,9 @@ func (e *Executor) RunCompiled(ctx context.Context, p *plan.Plan, compiled *Comp
 }
 
 func (e *Executor) runWithCompiledGraph(ctx context.Context, p *plan.Plan, compiled *CompiledTaskGraph) (map[string]*Result, error) {
+	if e.clk == nil {
+		return nil, errExecutorWithoutClock
+	}
 	results, changed := newReleasingResults(p)
 	if len(results) == 0 {
 		return results, nil
@@ -898,8 +923,8 @@ func (r *run) drain(tasks context.Context, sched *graph.Scheduler[task], changed
 	// observes its signed task ref. Bound observers by the finite graph size.
 	budgets[BudgetPendingExternal] = sched.Len()
 	budgets[BudgetFirstNode] = r.FirstNodeConcurrency
-	firstNodeWaits := newFirstNodeWaits()
-	r.firstNodeTurns = newFirstNodeTurns()
+	firstNodeWaits := newFirstNodeWaits(r.clk)
+	r.firstNodeTurns = newFirstNodeTurns(r.clk)
 	stageBudget := func(t task) StageBudget {
 		if t.kind == taskPrepared {
 			if r.Remote != nil {
@@ -979,10 +1004,11 @@ const firstNodeFrameWaitThreshold = time.Millisecond
 type firstNodeWaits struct {
 	mu      sync.Mutex
 	readyAt map[task]time.Time
+	clk     clock.Schedulerx
 }
 
-func newFirstNodeWaits() *firstNodeWaits {
-	return &firstNodeWaits{readyAt: make(map[task]time.Time)}
+func newFirstNodeWaits(clk clock.Schedulerx) *firstNodeWaits {
+	return &firstNodeWaits{readyAt: make(map[task]time.Time), clk: clk}
 }
 
 // ready records when t became ready, the first time it is asked about.
@@ -990,7 +1016,7 @@ func (w *firstNodeWaits) ready(t task) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if _, isKnown := w.readyAt[t]; !isKnown {
-		w.readyAt[t] = time.Now()
+		w.readyAt[t] = w.clk.Now()
 	}
 }
 
@@ -1004,7 +1030,7 @@ func (w *firstNodeWaits) start(t task) (time.Duration, bool) {
 		return 0, false
 	}
 	w.readyAt[t] = time.Time{}
-	waited := time.Since(since)
+	waited := w.clk.Since(since)
 	return waited, waited >= firstNodeFrameWaitThreshold
 }
 
@@ -1383,7 +1409,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 	if emit != executorNoPackageOutcome && tc.PackageOutcomeSettled != nil {
 		// Revert and the outcome hook finish before a remote peer can observe
 		// settlement and begin work that reads this package's checkout.
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		settleCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		defer cancel()
 		if err := persistPackageOutcome(settleCtx, packageOutcomePersistence{
 			Write: tc.PackageOutcomeSettled, Package: tc.t.pkg,
@@ -1425,7 +1451,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		if status != OutcomePending && cause == tc.t {
 			taskOutcome = status
 		}
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		settleCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		defer cancel()
 		var err error
 		if tc.firstOnlyFinish != nil {
@@ -1460,7 +1486,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		if status != OutcomePending && cause == tc.t {
 			taskOutcome = status
 		}
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		settleCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		defer cancel()
 		tc.mu.Lock()
 		failed := tc.failedTasks[tc.t]
@@ -1488,7 +1514,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 	if tc.noClaim == nil && tc.firstOnlyFailed && tc.TaskOutcomeSettled != nil &&
 		tc.ProveDelegatedNoClaim != nil && tc.Remote != nil &&
 		tc.stage.Placement == PlacementByBuild && !tc.stage.IsObserving {
-		proveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		proveCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		blocker, proven, err := tc.ProveDelegatedNoClaim(proveCtx, taskGraphID(tc.t))
 		cancel()
 		if err != nil {
@@ -1531,7 +1557,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 				return
 			}
 		}
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		settleCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		defer cancel()
 		if tc.noClaim.SignedTerminal {
 			if tc.TaskOutcomeSettled == nil {
@@ -1600,7 +1626,7 @@ func (tc *taskCtx) finishTask(ctx context.Context, res *Result) {
 		if status != OutcomePending && cause == tc.t {
 			taskOutcome = status
 		}
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		settleCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		defer cancel()
 		if err := persistTaskOutcome(settleCtx, tc.TaskOutcomeSettled, taskGraphID(tc.t), taskOutcome); err != nil {
 			wrapped := fmt.Errorf(executorTaskPersistErrorFormat, taskGraphID(tc.t), err)
@@ -1715,7 +1741,7 @@ func (r *run) settleOutcome(ctx context.Context, owed *pendingOutcome) {
 		if finishLocal == nil {
 			return
 		}
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		settleCtx, cancel := r.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		defer cancel()
 		if err := finishLocal(settleCtx, completion); err != nil {
 			r.failLocalLifecycle(fmt.Errorf(executorOutcomeSettleErrorFormat,
@@ -2084,7 +2110,7 @@ func (r *run) settleAdmission(ctx context.Context, tc *taskCtx, res *Result) adm
 		}
 	}
 	if _, ok := r.started[t.pkg]; !ok {
-		r.started[t.pkg] = time.Now()
+		r.started[t.pkg] = r.clk.Now()
 	}
 	if tc.stage.IsPreparing {
 		res.IsPrepared = true
@@ -2526,7 +2552,7 @@ func (r *run) execute(ctx context.Context, t task) {
 			status = executorLocalFailureStatus
 		}
 		r.mu.Unlock()
-		settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+		settleCtx, cancel := r.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 		defer cancel()
 		if err := finishLocal(settleCtx, status); err != nil {
 			r.failLocalLifecycle(fmt.Errorf(executorLocalSettleErrorFormat, taskGraphID(t), err))
@@ -2928,7 +2954,7 @@ func (tc *taskCtx) settleFailure(res *Result, err error, isInterrupted bool) boo
 		res.Err = fmt.Errorf("%s: %w", tc.stage.Name, err)
 		tc.isAnyDead = true
 	}
-	res.Duration = time.Since(tc.started[tc.t.pkg])
+	res.Duration = tc.clk.Since(tc.started[tc.t.pkg])
 	return true
 }
 
@@ -3096,7 +3122,7 @@ func (tc *taskCtx) markPublished(res *Result) {
 	if res.RecordBlocked {
 		tc.isAnyDead = true
 	}
-	res.Duration = time.Since(tc.started[tc.t.pkg])
+	res.Duration = tc.clk.Since(tc.started[tc.t.pkg])
 }
 
 // RecordTimeout bounds the record attempt of one published package, which is
@@ -3130,7 +3156,7 @@ func (tc *taskCtx) publishTail(ctx context.Context, res *Result) {
 	// the next run, which is the one thing the model forbids. Detached is not
 	// unbounded: RecordTimeout keeps a remote that never answers from holding
 	// the run, and with it the release lock, for good.
-	recCtx, cancelRecord := context.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
+	recCtx, cancelRecord := tc.clk.WithTimeout(context.WithoutCancel(ctx), RecordTimeout)
 	defer cancelRecord()
 	// The source record must reach the shared store before optional recorders
 	// can make another external effect or a dependent can consume publication.

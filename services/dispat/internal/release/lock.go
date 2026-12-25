@@ -8,10 +8,10 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -95,18 +95,37 @@ type LockGitx interface {
 // run cannot take back, and release it when the run is over, whatever the
 // outcome:
 //
-//	lock := &release.Lock{Git: git, Remote: remote, Log: log}
+//	lock := release.NewLock(clk, release.LockSettings{Git: git, Remote: remote, Log: log})
 //	if err := lock.Acquire(ctx); err != nil {
 //		return err
 //	}
 //	defer func() { _ = lock.Release(context.WithoutCancel(ctx)) }()
 //
-// The zero value is not usable: Git and Remote are required.
+// The zero value is not usable: build it with NewLock, whose settings must
+// name Git and Remote.
 type Lock struct {
+	LockSettings
+
+	// held records that this run, and not some earlier one, put the tag on the
+	// remote. Release does nothing without it, because deleting a lock nobody
+	// here took is deleting somebody else's.
+	held     bool
+	localTag string
+	oid      string
+	// log is Log converted once, by NewLock.
+	log *logger.Logger
+
+	// clk bounds every remote call and dates the tag. Only NewLock sets
+	// it.
+	clk clock.Schedulerx
+}
+
+// LockSettings is what a caller gives NewLock: the lock's git, remote and
+// logger, and the run it is taken for.
+type LockSettings struct {
 	Git    LockGitx
 	Remote string
-	// Log is converted to kit's logger on first use and kept: set it before
-	// Acquire, since a later assignment is not seen.
+	// Log is converted to kit's logger once, by NewLock.
 	Log zerolog.Logger
 	// OnPrepared writes this immutable attempt identity to protected local
 	// recovery state before the first remote push. A failed write refuses the
@@ -119,16 +138,21 @@ type Lock struct {
 	// operator reading the lock has no other way to learn which branches to
 	// settle before removing it.
 	Run string
+}
 
-	// held records that this run, and not some earlier one, put the tag on the
-	// remote. Release does nothing without it, because deleting a lock nobody
-	// here took is deleting somebody else's.
-	held     bool
-	localTag string
-	oid      string
-	// log is Log converted once, on first use, by resolveLogger.
-	log     *logger.Logger
-	logOnce sync.Once
+// errLockWithoutClock refuses to take a lock that was not built by NewLock.
+// Acquire and AdoptPrepared are the only ways a lock comes to be held, so
+// Release and VerifyHeld never reach the clock without one.
+var errLockWithoutClock = errors.New("release: the lock has no clock: give NewLock one")
+
+// NewLock returns a Lock taken with settings, that reads its time from clk
+// and logs through settings.Log, converted to kit's logger. A nil clk
+// panics with errLockWithoutClock.
+func NewLock(clk clock.Schedulerx, settings LockSettings) *Lock {
+	if clk == nil {
+		panic(errLockWithoutClock)
+	}
+	return &Lock{LockSettings: settings, log: logbridge.FromZerolog(settings.Log), clk: clk}
 }
 
 type PreparedLockIdentity struct {
@@ -151,6 +175,9 @@ type PreparedLockIdentity struct {
 // (see settleFailedPush). The lock is held only when a read shows this
 // attempt's object on the remote.
 func (l *Lock) Acquire(ctx context.Context) error {
+	if l.clk == nil {
+		return errLockWithoutClock
+	}
 	log := l.resolveLogger()
 	// Each attempt gets its own local ref. A shared checkout may have two
 	// processes acquiring at once; neither may be able to retarget the source
@@ -160,7 +187,7 @@ func (l *Lock) Acquire(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("creating a release lock identity: %w", err)
 	}
-	if err := l.Git.CreateTag(ctx, l.localTag, lockMessage(l.localTag, l.Run), "HEAD"); err != nil {
+	if err := l.Git.CreateTag(ctx, l.localTag, lockMessage(l.localTag, l.Run, l.clk.Now()), "HEAD"); err != nil {
 		return fmt.Errorf("creating the release lock tag: %w", err)
 	}
 	oid, err := l.Git.TagObject(ctx, l.localTag)
@@ -170,7 +197,7 @@ func (l *Lock) Acquire(ctx context.Context) error {
 		// context; otherwise a harmless failed acquisition leaves a local tag
 		// that looks like durable lock state. If Git cannot remove it, say so:
 		// this is the only evidence an operator has for the stranded ref.
-		localCtx, cancelLocal := detachedDeadline(ctx, lockLocalTimeout)
+		localCtx, cancelLocal := l.detachedDeadline(ctx, lockLocalTimeout)
 		if derr := l.Git.DeleteTag(localCtx, l.localTag); derr != nil {
 			log.Warn("could not remove the local lock tag after resolving its object failed",
 				logger.Err(derr), logger.Str("tag", l.localTag))
@@ -216,7 +243,7 @@ func (l *Lock) Acquire(ctx context.Context) error {
 // the push land" is exactly the question an interrupted acquisition has to
 // answer, and a read that inherits the interrupt answers nothing.
 func (l *Lock) settleFailedPush(ctx context.Context, pushErr error) error {
-	readCtx, cancelRead := detachedDeadline(ctx, lockPushReadTimeout)
+	readCtx, cancelRead := l.detachedDeadline(ctx, lockPushReadTimeout)
 	object, readErr := l.readRemoteObject(readCtx)
 	cancelRead()
 	switch {
@@ -245,10 +272,10 @@ func (l *Lock) adoptLandedPush(pushErr error) {
 // formatRefusal is the refusal of a lock another run holds, naming that run
 // when the remote tag's message says who it is.
 func (l *Lock) formatRefusal(ctx context.Context, pushErr error) error {
-	probeCtx, cancelProbe := detachedDeadline(ctx, lockMessageReadTimeout)
+	probeCtx, cancelProbe := l.detachedDeadline(ctx, lockMessageReadTimeout)
 	message := l.remoteLockMessage(probeCtx)
 	cancelProbe()
-	if holder := describeHolder(message); holder != "" {
+	if holder := describeHolder(message, l.clk.Now()); holder != "" {
 		return fmt.Errorf("pushing the release lock tag to %s (%s): %w", gitx.RedactURL(l.Remote), holder, pushErr)
 	}
 	return fmt.Errorf("pushing the release lock tag to %s: %w", gitx.RedactURL(l.Remote), pushErr)
@@ -261,7 +288,7 @@ func (l *Lock) formatRefusal(ctx context.Context, pushErr error) error {
 // another run's. The refusal names the attempt and the object either way,
 // which is how an operator recognises a lock the delete could not reach.
 func (l *Lock) abandonUnknownPush(ctx context.Context, pushErr, readErr error) error {
-	deleteCtx, cancelDelete := detachedDeadline(ctx, lockDeleteTimeout)
+	deleteCtx, cancelDelete := l.detachedDeadline(ctx, lockDeleteTimeout)
 	deleteErr := l.Git.DeleteRemoteTagLease(deleteCtx, l.Remote, LockTagName, l.oid)
 	cancelDelete()
 	outcome := "a push that landed was removed again"
@@ -283,7 +310,7 @@ func (l *Lock) abandonUnknownPush(ctx context.Context, pushErr, readErr error) e
 // by anyone looking at `git tag`, which is exactly the wrong thing to suggest,
 // and an interrupted attempt has to clean it up on a live context of its own.
 func (l *Lock) dropAttempt(ctx context.Context) {
-	localCtx, cancelLocal := detachedDeadline(ctx, lockLocalTimeout)
+	localCtx, cancelLocal := l.detachedDeadline(ctx, lockLocalTimeout)
 	defer cancelLocal()
 	if err := l.Git.DeleteTag(localCtx, l.localTag); err != nil {
 		if log := l.resolveLogger(); log.IsEnabled(logger.LevelDebug) {
@@ -315,7 +342,7 @@ func (l *Lock) Release(ctx context.Context) error {
 	if err := l.deleteRemoteLock(ctx); err != nil {
 		cleanupErrs = append(cleanupErrs, err)
 	}
-	localCtx, localCancel := detachedDeadline(ctx, lockLocalTimeout)
+	localCtx, localCancel := l.detachedDeadline(ctx, lockLocalTimeout)
 	defer localCancel()
 	if err := l.Git.DeleteTag(localCtx, l.localTag); err != nil {
 		l.resolveLogger().Error("could not remove the local release lock tag",
@@ -349,7 +376,7 @@ func (l *Lock) Release(ctx context.Context) error {
 //   - this run's object, or a read that failed: the lock is stranded, which
 //     is E336 with the remedy that tells an operator how to clear it.
 func (l *Lock) deleteRemoteLock(ctx context.Context) error {
-	remoteCtx, remoteCancel := detachedDeadline(ctx, lockDeleteTimeout)
+	remoteCtx, remoteCancel := l.detachedDeadline(ctx, lockDeleteTimeout)
 	err := l.Git.DeleteRemoteTagLease(remoteCtx, l.Remote, LockTagName, l.oid)
 	remoteCancel()
 	if err == nil {
@@ -377,28 +404,27 @@ func (l *Lock) deleteRemoteLock(ctx context.Context) error {
 	return fmt.Errorf("removing the release lock tag from the remote: %w", err)
 }
 
-// resolveLogger converts Log the first time the lock logs. A Lock is built as
-// a literal, with no constructor to convert it in, and its methods may run on
-// several goroutines.
+// resolveLogger answers the logger NewLock converted. A lock built as a
+// literal has none and logs nothing, which is all it can do before it refuses
+// for want of a clock.
 func (l *Lock) resolveLogger() *logger.Logger {
-	l.logOnce.Do(func() { l.log = logbridge.FromZerolog(l.Log) })
 	return l.log
 }
 
 // readRemoteObjectOnce reads the remote lock's object once, on a bounded
 // context of its own.
 func (l *Lock) readRemoteObjectOnce(ctx context.Context) (string, error) {
-	readCtx, cancelRead := detachedDeadline(ctx, lockReleaseReadTimeout)
+	readCtx, cancelRead := l.detachedDeadline(ctx, lockReleaseReadTimeout)
 	defer cancelRead()
 	return l.Git.RemoteTagObject(readCtx, l.Remote, LockTagName)
 }
 
-func detachedDeadline(ctx context.Context, maximum time.Duration) (context.Context, context.CancelFunc) {
+func (l *Lock) detachedDeadline(ctx context.Context, maximum time.Duration) (context.Context, context.CancelFunc) {
 	base := context.WithoutCancel(ctx)
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < maximum {
-		return context.WithDeadline(base, deadline)
+	if deadline, ok := ctx.Deadline(); ok && l.clk.Until(deadline) < maximum {
+		return l.clk.WithDeadline(base, deadline)
 	}
-	return context.WithTimeout(base, maximum)
+	return l.clk.WithTimeout(base, maximum)
 }
 
 func localLockTag() (string, error) {
@@ -438,7 +464,7 @@ func (l *Lock) remoteLockMessage(ctx context.Context) string {
 // correct without it; this is the difference between "somebody holds the
 // lock" and knowing whether that somebody is still alive, and the run id is
 // what finds the coordination branches a distributed holder left behind.
-func describeHolder(msg string) string {
+func describeHolder(msg string, now time.Time) string {
 	if msg == "" {
 		return ""
 	}
@@ -459,7 +485,7 @@ func describeHolder(msg string) string {
 	if host == "" || at.IsZero() {
 		return ""
 	}
-	holder := fmt.Sprintf("held for %s by host %s pid %s", time.Since(at).Round(time.Second), host, pid)
+	holder := fmt.Sprintf("held for %s by host %s pid %s", now.Sub(at).Round(time.Second), host, pid)
 	if run != "" {
 		holder += " run " + run
 	}
@@ -481,13 +507,13 @@ func describeHolder(msg string) string {
 // place CCME §28.6 asks for: the run id is what the coordination branches of
 // an abandoned run are found by. A run that delegates nothing has no run id,
 // and its message is the one it has always been.
-func lockMessage(attempt, run string) string {
+func lockMessage(attempt, run string, now time.Time) string {
 	host, err := os.Hostname()
 	if err != nil {
 		host = "unknown"
 	}
 	message := fmt.Sprintf("dispat release lock\n\nhost %s\npid %d\nat %s\nattempt %s\n",
-		host, os.Getpid(), time.Now().UTC().Format(time.RFC3339Nano), attempt)
+		host, os.Getpid(), now.UTC().Format(time.RFC3339Nano), attempt)
 	if run != "" {
 		message += "run " + run + "\n"
 	}

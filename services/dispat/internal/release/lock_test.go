@@ -12,6 +12,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
@@ -88,7 +89,7 @@ var anotherRunsLock = &lockRead{object: "another-object"}
 // newLock builds a lock over a fake, with its log captured for the tests that
 // assert on what it said.
 func newLock(git *fakeLockGit, out *bytes.Buffer) *Lock {
-	return &Lock{Git: git, Remote: "origin", Log: zerolog.New(out)}
+	return NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(out)})
 }
 
 // TestLockRoundTrip: the whole life of a lock in call order. The tag is
@@ -182,7 +183,7 @@ func TestLockRejectedPushWithAStuckLocalTag(t *testing.T) {
 		"push":   errors.New("already exists"),
 		"delete": errors.New("still there"),
 	}, remote: anotherRunsLock}
-	lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&out).Level(zerolog.DebugLevel)}
+	lock := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&out).Level(zerolog.DebugLevel)})
 
 	err := lock.Acquire(context.Background())
 	require.Error(t, err)
@@ -277,7 +278,7 @@ func TestLockRefusalNamesTheHoldingRun(t *testing.T) {
 			time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano) +
 			"\nattempt dispat-release-lock-attempt-someone-else\nrun 0123456789abcdef0123456789abcdef\n",
 	}
-	lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})}
+	lock := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})})
 
 	err := lock.Acquire(context.Background())
 	require.Error(t, err)
@@ -359,16 +360,18 @@ func (f *inspectingLockGit) RemoteTagMessage(context.Context, string, string) (s
 // refusal says who holds the lock and for how long — the difference between
 // "come back later" and knowing the holder died an hour ago.
 func TestLockRefusalNamesTheHolder(t *testing.T) {
+	now := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
 	git := &inspectingLockGit{
 		fakeLockGit: fakeLockGit{failures: map[string]error{"push": errors.New("already exists")}, remote: anotherRunsLock},
 		message: "dispat release lock\n\nhost ci-7\npid 4242\nat " +
-			time.Now().UTC().Add(-3*time.Hour).Format(time.RFC3339Nano) + "\n",
+			now.Add(-3*time.Hour-12*time.Minute).Format(time.RFC3339Nano) + "\n",
 	}
-	lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})}
+	clk := clock.NewMock(clock.MockOptions{Start: now})
+	lock := NewLock(clk, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})})
 
 	err := lock.Acquire(context.Background())
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "held for 3h0m", "the age comes from the tag's own timestamp")
+	assert.Contains(t, err.Error(), "held for 3h12m0s", "the age comes from the tag's own timestamp")
 	assert.Contains(t, err.Error(), "host ci-7")
 	assert.Contains(t, err.Error(), "pid 4242")
 	assert.Contains(t, err.Error(), "already exists", "the git rejection still comes through")
@@ -383,7 +386,7 @@ func TestLockRefusalDegradesWithoutAMessage(t *testing.T) {
 		"not dispat's":  &inspectingLockGit{fakeLockGit: fakeLockGit{failures: map[string]error{"push": errors.New("refused")}, remote: anotherRunsLock}, message: "some other tag"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})}
+			lock := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})})
 			err := lock.Acquire(context.Background())
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "refused")
@@ -403,7 +406,7 @@ func TestLockAcquireRecoversALostPushResponse(t *testing.T) {
 		fakeLockGit: fakeLockGit{failures: map[string]error{"push": errors.New("connection reset")}},
 		reads:       []lockRead{{object: "object-id"}},
 	}
-	lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&out)}
+	lock := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&out)})
 
 	require.NoError(t, lock.Acquire(context.Background()), "the tag is on the remote and is this attempt's")
 	assert.NotContains(t, git.calls, "delete", "an owned attempt keeps its local tag")
@@ -440,7 +443,7 @@ func TestLockAcquireSettlesAFailedPushFromTheRemote(t *testing.T) {
 				fakeLockGit: fakeLockGit{failures: map[string]error{"push": errors.New("lost answer")}},
 				reads:       []lockRead{tc.read},
 			}
-			lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&out)}
+			lock := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&out)})
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 

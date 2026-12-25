@@ -102,11 +102,11 @@ func (l *Lock) readRemoteObject(ctx context.Context) (string, error) {
 	var failure error
 	for read := 1; read <= lockVerifyReads; read++ {
 		if read > 1 {
-			if err := waitLockVerifyPause(ctx, read-2); err != nil {
+			if err := l.waitLockVerifyPause(ctx, read-2); err != nil {
 				return "", err
 			}
 		}
-		readCtx, cancelRead := context.WithTimeout(ctx, lockVerifyReadTimeout)
+		readCtx, cancelRead := l.clk.WithTimeout(ctx, lockVerifyReadTimeout)
 		remote, err := l.Git.RemoteTagObject(readCtx, l.Remote, LockTagName)
 		cancelRead()
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -141,16 +141,16 @@ func (l *Lock) compareLockObject(remote string) error {
 
 // waitLockVerifyPause waits out the pause before one retry, or answers the
 // caller's cancellation if it comes first.
-func waitLockVerifyPause(ctx context.Context, index int) error {
+func (l *Lock) waitLockVerifyPause(ctx context.Context, index int) error {
 	if len(lockVerifyPauses) == 0 {
 		return ctx.Err()
 	}
-	timer := time.NewTimer(lockVerifyPauses[min(index, len(lockVerifyPauses)-1)])
+	timer := l.clk.NewTimer(lockVerifyPauses[min(index, len(lockVerifyPauses)-1)])
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-timer.C:
+	case <-timer.Channel():
 		return nil
 	}
 }

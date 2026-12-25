@@ -17,6 +17,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
@@ -100,7 +101,7 @@ func TestAdoptionVerdicts(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := &answeringRunner{exits: map[string]error{"publish": errors.New("E409 already exists"), "verify": c.verify}}
 			tg := &fakeTagger{}
-			res := (&Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Tagger: tg, Log: zerolog.Nop()}).
+			res := (NewExecutor(clock.System{}, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Tagger: tg, Log: zerolog.Nop()})).
 				Run(context.Background(), adoptionPlan(t, c.policy, "core"))
 			assert.Equal(t, c.status, res["core"].Status, "%v", res["core"].Err)
 			assert.Equal(t, c.verified, r.count("verify"))
@@ -118,8 +119,8 @@ func TestAdoptionVerdicts(t *testing.T) {
 // cancelled rather than failed so the next run owes it the same release.
 func TestAdoptionRefusalStopsLaterPublications(t *testing.T) {
 	r := &answeringRunner{exits: map[string]error{"publish": errors.New("E409 already exists"), "verify": exitStatus(1)}}
-	e := &Executor{BuildConcurrency: 2, PublishConcurrency: 1, Runner: r, Log: zerolog.Nop(),
-		PublishGroup: func(*plan.Release) string { return "one lane" }}
+	e := NewExecutor(clock.System{}, Executor{BuildConcurrency: 2, PublishConcurrency: 1, Runner: r, Log: zerolog.Nop(),
+		PublishGroup: func(*plan.Release) string { return "one lane" }})
 	res := e.Run(context.Background(), adoptionPlan(t, verifyPolicy, "a", "b"))
 	assert.Equal(t, StatusFailed, res["a"].Status)
 	assert.Equal(t, StatusCancelled, res["b"].Status)
@@ -153,7 +154,7 @@ func TestAdoptionThroughNpmIntegrity(t *testing.T) {
 			if c.integrity != "" {
 				rel.Outputs = []plan.Output{{Name: IntegrityOutput, Value: c.integrity}}
 			}
-			res := (&Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Log: zerolog.Nop()}).
+			res := (NewExecutor(clock.System{}, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Log: zerolog.Nop()})).
 				Run(context.Background(), p)
 			assert.Equal(t, c.status, res["core"].Status, "%v", res["core"].Err)
 			assert.Equal(t, c.isAsked, r.count("npm") == 1)
@@ -168,7 +169,7 @@ func TestNpmIntegrityNeedsAPackageName(t *testing.T) {
 	p := adoptionPlan(t, model.AdoptPublished{}, "core")
 	p.Releases["core"].Outputs = []plan.Output{{Name: IntegrityOutput, Value: "sha512-abc"}}
 	require.NoError(t, os.WriteFile(filepath.Join(p.Releases["core"].Pkg.Dir, "package.json"), []byte(`{}`), 0o644))
-	res := (&Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Log: zerolog.Nop()}).Run(context.Background(), p)
+	res := (NewExecutor(clock.System{}, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Log: zerolog.Nop()})).Run(context.Background(), p)
 	assert.Equal(t, StatusFailed, res["core"].Status)
 	assert.Zero(t, r.count("npm"), "a folder that names no npm package is not asked about")
 }
@@ -210,12 +211,12 @@ func TestDurableRecordFollowsTheTag(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			calls := 0
-			e := &Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: &answeringRunner{}, Log: zerolog.Nop(),
+			e := NewExecutor(clock.System{}, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: &answeringRunner{}, Log: zerolog.Nop(),
 				Tagger: c.tagger,
 				Durable: durableFunc(func(context.Context, *plan.Release) error {
 					calls++
 					return c.err
-				})}
+				})})
 			if c.tagger == nil {
 				e.Tagger = nil
 			}
@@ -242,12 +243,12 @@ func (f *failingTagger) CreateTag(context.Context, string, string, string) error
 func TestDurableRecordReportsTagWriteFailure(t *testing.T) {
 	calls := 0
 	tagger := &failingTagger{}
-	e := &Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: &answeringRunner{}, Log: zerolog.Nop(),
+	e := NewExecutor(clock.System{}, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: &answeringRunner{}, Log: zerolog.Nop(),
 		Tagger: tagger,
 		Durable: durableFunc(func(ctx context.Context, rel *plan.Release) error {
 			calls++
 			return CreateReleaseTag(ctx, tagger, rel, false, zerolog.Nop())
-		})}
+		})})
 	res := e.Run(context.Background(), adoptionPlan(t, model.AdoptPublished{}, "core"))
 	assert.Equal(t, StatusPublished, res["core"].Status)
 	assert.Equal(t, 1, calls, "the durable recorder owns tag creation after the receipt")
@@ -259,14 +260,14 @@ func TestRecordPendingPublishesNothing(t *testing.T) {
 	r := &answeringRunner{}
 	tg := &fakeTagger{}
 	recorded := 0
-	e := &Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Tagger: tg, Log: zerolog.Nop(),
+	e := NewExecutor(clock.System{}, Executor{BuildConcurrency: 1, PublishConcurrency: 1, Runner: r, Tagger: tg, Log: zerolog.Nop(),
 		PendingRecord: func(rel *plan.Release) (PendingRecord, bool) {
 			return PendingRecord{Integrity: "sha512-core", ExportedCommit: "abc123"}, rel.Pkg.Name == "core"
 		},
 		Durable: durableFunc(func(ctx context.Context, rel *plan.Release) error {
 			recorded++
 			return CreateReleaseTag(ctx, tg, rel, false, zerolog.Nop())
-		})}
+		})})
 	p := adoptionPlan(t, model.AdoptPublished{}, "core", "ui")
 	p.Releases["core"].Outputs = append(p.Releases["core"].Outputs,
 		plan.Output{Name: IntegrityOutput, Value: "sha512-core"})

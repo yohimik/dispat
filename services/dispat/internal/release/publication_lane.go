@@ -150,7 +150,7 @@ func (tc *taskCtx) retakeLaneAfterCommand(ctx context.Context, isSucceeded bool)
 	if !isRechecking || len(overlapped) == executorLaneNoOverlap {
 		return
 	}
-	recheckCtx, cancel := context.WithTimeout(detached, RecordTimeout)
+	recheckCtx, cancel := tc.clk.WithTimeout(detached, RecordTimeout)
 	defer cancel()
 	err = tc.AfterPublicationCommand(recheckCtx, tc.rel, overlapped)
 	if tc.log.IsEnabled(logger.LevelDebug) {

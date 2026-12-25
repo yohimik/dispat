@@ -13,6 +13,9 @@ import (
 // must separately authenticate the retained run bootstrap and replay its
 // ledger before enabling any new effect.
 func (l *Lock) AdoptPrepared(ctx context.Context, prepared PreparedLockIdentity) error {
+	if l != nil && l.clk == nil {
+		return errLockWithoutClock
+	}
 	if l == nil || l.Git == nil || l.held || l.oid != releaseRuntimeAbsentIdentityText ||
 		prepared.Run == releaseRuntimeAbsentIdentityText || prepared.Run != l.Run ||
 		prepared.Remote == releaseRuntimeAbsentIdentityText || prepared.Remote != l.Remote ||

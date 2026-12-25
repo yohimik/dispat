@@ -18,6 +18,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // Two same-package stages are graph-ready together after build. One fails
@@ -67,8 +68,8 @@ func TestLocalReleaseFailureReleasesSlotBeforeParallelSiblingSettlement(t *testi
 	slots, err := execution.OpenNodeSlotAuthority(t.Context(), filepath.Join(t.TempDir(), "node-state"), "same-node", 1)
 	require.NoError(t, err)
 	a.localNodeSlots, a.localSlotRunID = slots, "release-with-parallel-stages"
-	executor := &release.Executor{BuildConcurrency: 3, PublishConcurrency: 1,
-		Runner: runner, Log: zerolog.Nop()}
+	executor := release.NewExecutor(clock.System{}, release.Executor{BuildConcurrency: 3, PublishConcurrency: 1,
+		Runner: runner, Log: zerolog.Nop()})
 	compiled, err := executor.CompileTaskGraph(pl)
 	require.NoError(t, err)
 	require.NoError(t, a.installExplicitLocalReleaseSlots(executor, compiled))

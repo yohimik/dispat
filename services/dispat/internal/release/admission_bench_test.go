@@ -14,6 +14,7 @@ import (
 
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // BenchmarkAdmission measures one task's admission, which every task of every
@@ -75,7 +76,7 @@ func mkOverlappingGapsPlan(k, m int) (*plan.Plan, map[string]bool) {
 // newAdmissionRun is the run Executor.Run builds for the plan, with every
 // releasing package but `app` published.
 func newAdmissionRun(p *plan.Plan, changed map[string]bool) *run {
-	e := &Executor{Log: zerolog.Nop()}
+	e := NewExecutor(clock.System{}, Executor{Log: zerolog.Nop()})
 	_, publishReach := e.buildTaskGraph(p, changed, newStagePlans(p, changed))
 	results := make(map[string]*Result, len(changed))
 	for name := range changed {

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestInterruptedFirstRunBeforeRemoteEffectsRetiresExactLocator(t *testing.T) {
@@ -93,10 +94,10 @@ func TestInterruptedFirstRunDeletesOnlyItsUnstartedRemoteLock(t *testing.T) {
 			first := New(root, settings, zerolog.Nop())
 			first.startExecutionRun()
 			require.NoError(t, first.prepareFirstRunIdentity(t.Context(), "https://127.0.0.1:43881", ""))
-			lock := &release.Lock{Git: first.git, Remote: remote, Run: first.runID, Log: zerolog.Nop(),
+			lock := release.NewLock(clock.System{}, release.LockSettings{Git: first.git, Remote: remote, Run: first.runID, Log: zerolog.Nop(),
 				OnPrepared: func(_ context.Context, prepared release.PreparedLockIdentity) error {
 					return first.returnJournal.recordPreparedLock("", prepared)
-				}}
+				}})
 			require.NoError(t, lock.Acquire(t.Context()))
 			owned, err := first.git.RemoteTagObject(t.Context(), remote, release.LockTagName)
 			require.NoError(t, err)

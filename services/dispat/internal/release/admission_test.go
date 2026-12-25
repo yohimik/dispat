@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -122,7 +123,7 @@ func TestAdmissionKeepsABlockingRelationAboveEveryCause(t *testing.T) {
 // provider that has since died.
 func TestAdmissionFindsTheProvidersThatDiedAfterTheVersionStage(t *testing.T) {
 	p := mkAdmissionPlan(models.StageWaitBuild)
-	r := &run{plan: p, results: map[string]*Result{
+	r := &run{Executor: NewExecutor(clock.System{}, Executor{}), plan: p, results: map[string]*Result{
 		"app":   {Name: "app"},
 		"core":  {Status: StatusFailed},
 		"utils": {Status: StatusPublished},
@@ -150,7 +151,7 @@ func TestAdmissionFindsTheProvidersThatDiedAfterTheVersionStage(t *testing.T) {
 // records neither.
 func TestAdmissionRecordsWhatEachStageDid(t *testing.T) {
 	p := mkAdmissionPlan(models.StageWaitBuild)
-	r := &run{plan: p, results: map[string]*Result{"app": {Name: "app"}},
+	r := &run{Executor: NewExecutor(clock.System{}, Executor{}), plan: p, results: map[string]*Result{"app": {Name: "app"}},
 		reconciledProviders: map[string][]string{}, builtPackages: map[string]bool{}}
 	ctxFor := func(kind taskKind) *taskCtx {
 		return &taskCtx{run: r, t: task{"app", kind, ""}, rel: p.Releases["app"], log: logger.Nop(),
@@ -178,7 +179,7 @@ func TestAdmissionReRunsTheVersionScriptsAgainstTheLiveProviders(t *testing.T) {
 	p := mkAdmissionPlan(models.StageWaitBuild)
 	p.Releases["app"].Pkg.Space.VersionScript = []string{"version"}
 	runner := &fakeRunner{}
-	r := &run{Executor: &Executor{Runner: runner, Log: zerolog.Nop()}, plan: p,
+	r := &run{Executor: NewExecutor(clock.System{}, Executor{Runner: runner, Log: zerolog.Nop()}), plan: p,
 		results:             map[string]*Result{"app": {Name: "app"}, "core": {Status: StatusFailed}},
 		reconciledProviders: map[string][]string{}, builtPackages: map[string]bool{}}
 	tc := &taskCtx{run: r, t: task{"app", taskPublish, ""}, rel: p.Releases["app"], log: logger.Nop(),

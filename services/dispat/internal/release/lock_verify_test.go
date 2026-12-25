@@ -16,6 +16,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // readingLockGit answers the remote tag object from a script of reads and
@@ -64,7 +65,7 @@ func acquiredLock(t *testing.T, git LockGitx) *Lock {
 
 func acquiredLockLogging(t *testing.T, git LockGitx, out *bytes.Buffer) *Lock {
 	t.Helper()
-	lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(out)}
+	lock := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(out)})
 	require.NoError(t, lock.Acquire(context.Background()))
 	return lock
 }
@@ -212,7 +213,7 @@ func TestLockVerifyHeldCancellationIsNotALoss(t *testing.T) {
 // touches no remote.
 func TestLockVerifyHeldWithoutAnAcquisition(t *testing.T) {
 	git := &readingLockGit{reads: []lockRead{{object: "object-id"}}}
-	lock := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})}
+	lock := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})})
 
 	err := lock.VerifyHeld(context.Background())
 
@@ -249,7 +250,7 @@ func TestResolveGenerationChangesWithEveryAcquisition(t *testing.T) {
 	second := ResolveGeneration(map[string]*Lock{"": acquiredLock(t, git)})
 	assert.NotEqual(t, first, second)
 
-	bypassed := &Lock{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})}
+	bypassed := NewLock(clock.System{}, LockSettings{Git: git, Remote: "origin", Log: zerolog.New(&bytes.Buffer{})})
 	assert.NotEqual(t, first, ResolveGeneration(map[string]*Lock{"": bypassed}),
 		"a repository released without a lock is its own generation")
 }

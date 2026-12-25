@@ -11,6 +11,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 type cancelSuccessfulPublishRunner struct{ cancel context.CancelFunc }
@@ -109,7 +110,7 @@ func TestInterruptedWorkspaceRecordingSkipsCommitAndPushHooks(t *testing.T) {
 		sourceHooks, controlHooks := &interruptionHookRunner{}, &interruptionHookRunner{}
 		installInterruptionHooks(w, sourceHooks, controlHooks)
 
-		results := (&release.Executor{
+		results := release.NewExecutor(clock.System{}, release.Executor{
 			BuildConcurrency: 1, PublishConcurrency: 1,
 			Runner: cancelSuccessfulPublishRunner{cancel: cancel}, Recorders: []release.ReleaseRecorderx{w},
 			BlockOnRecordFailure: true, AcquirePublish: w.acquirePublish,
@@ -130,7 +131,7 @@ func TestInterruptedWorkspaceRecordingSkipsCommitAndPushHooks(t *testing.T) {
 		controlHooks := &interruptionHookRunner{}
 		installInterruptionHooks(w, sourceHooks, controlHooks)
 
-		results := (&release.Executor{
+		results := release.NewExecutor(clock.System{}, release.Executor{
 			BuildConcurrency: 1, PublishConcurrency: 1,
 			Runner: &pinCaptureRunner{}, Recorders: []release.ReleaseRecorderx{w},
 			BlockOnRecordFailure: true, AcquirePublish: w.acquirePublish,

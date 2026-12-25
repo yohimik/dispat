@@ -84,7 +84,7 @@ func (tc *taskCtx) containPanic(ctx context.Context, res *Result) {
 		ev.Worker = tc.readPlacement(res)
 		tc.notify(ev)
 		if tc.rel.Pkg.Space.RevertOnFail {
-			revertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), panicRevertTimeout)
+			revertCtx, cancel := tc.clk.WithTimeout(context.WithoutCancel(ctx), panicRevertTimeout)
 			defer cancel()
 			tc.revert(revertCtx, tc.rel, tc.log)
 		}
@@ -96,7 +96,7 @@ func (tc *taskCtx) settlePanic(res *Result, err error) panicOutcome {
 	tc.mu.Lock()
 	defer tc.mu.Unlock()
 	if started, ok := tc.started[tc.t.pkg]; ok {
-		res.Duration = time.Since(started)
+		res.Duration = tc.clk.Since(started)
 	}
 	if tc.isPublished {
 		code := plan.CodeRecordFailed

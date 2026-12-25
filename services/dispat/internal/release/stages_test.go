@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
@@ -227,7 +228,7 @@ func TestTestStageCarriesExports(t *testing.T) {
 		PublishScript: []string{`env > publish.env`},
 	}
 	p, dir := shellPlan(t, space)
-	res := (&Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()}).Run(context.Background(), p)
+	res := (NewExecutor(clock.System{}, Executor{Runner: &script.ShellRunner{}, Log: zerolog.Nop()})).Run(context.Background(), p)
 	require.Equal(t, StatusPublished, res["core"].Status, "%v", res["core"].Err)
 
 	read := func(file string) string {

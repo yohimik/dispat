@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // TestNativeFrameCheckSettledPackages: a package whose outcome settled,
@@ -14,7 +15,7 @@ import (
 // native frame; a package still on its way, and one the run does not release,
 // is not.
 func TestNativeFrameCheckSettledPackages(t *testing.T) {
-	r := &run{results: map[string]*Result{
+	r := &run{Executor: NewExecutor(clock.System{}, Executor{}), results: map[string]*Result{
 		"pending":   {Name: "pending"},
 		"published": {Name: "published", Status: StatusPublished},
 		"failed":    {Name: "failed", Status: StatusFailed},

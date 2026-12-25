@@ -25,6 +25,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // fakeRunner records "command pkgDir" events, captures script environments,
@@ -304,12 +305,12 @@ type execSpec struct {
 }
 
 func newExecutor(spec execSpec) *Executor {
-	e := &Executor{
+	e := NewExecutor(clock.System{}, Executor{
 		BuildConcurrency:   spec.Build,
 		PublishConcurrency: spec.Publish,
 		Runner:             spec.Runner,
 		Log:                zerolog.Nop(),
-	}
+	})
 	if spec.Tagger != nil {
 		e.Tagger = spec.Tagger
 	}
@@ -1149,14 +1150,14 @@ func TestRunNilTaggerDefersTagging(t *testing.T) {
 	p := mkPlan(planSpec{Names: []string{"a"}})
 	cl := &fakeChangelog{}
 	var logs bytes.Buffer
-	ex := &Executor{
+	ex := NewExecutor(clock.System{}, Executor{
 		BuildConcurrency:   1,
 		PublishConcurrency: 1,
 		Runner:             &fakeRunner{},
 		Tagger:             nil,
 		Recorders:          []ReleaseRecorderx{cl},
 		Log:                zerolog.New(&logs),
-	}
+	})
 	res := ex.Run(context.Background(), p)
 
 	require.Equal(t, StatusPublished, res["a"].Status, "%v", res["a"].Err)
@@ -1389,7 +1390,7 @@ func TestLocalAuthorityFailureKeepsItsDiagnosticAndCancellationCause(t *testing.
 	ctx, stop := context.WithCancelCause(t.Context())
 	defer stop(nil)
 	failure := fmt.Errorf("claiming first-only task: %w", executorDiagnosticError{code: "E227"})
-	executor := &Executor{Log: zerolog.New(&output)}
+	executor := NewExecutor(clock.System{}, Executor{Log: zerolog.New(&output)})
 	active := &run{Executor: executor, runLog: logtest.Capture(&output), stop: stop}
 
 	active.failLocalLifecycle(failure)

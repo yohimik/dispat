@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
@@ -499,15 +500,15 @@ func TestWorkerLinksWithEndpointsResolveNothing(t *testing.T) {
 // the single history's or the entry repository's, and holds that URL to the
 // rules of an endpoint once more.
 func TestWorkerLinksReachTheDestinationTheLockWasTakenOn(t *testing.T) {
-	single := &App{releaseLock: &release.Lock{Remote: "/srv/locked.git"}}
+	single := &App{releaseLock: release.NewLock(clock.System{}, release.LockSettings{Remote: "/srv/locked.git"})}
 	assert.Equal(t, "/srv/locked.git", single.resolveLockedEndpoint(nil))
 	assert.Empty(t, (&App{}).resolveLockedEndpoint(nil), "a run that holds no lock has no destination")
 
 	entry := &repositoryRecord{repo: &config.Repository{Name: config.ControlRepository, Entry: true}}
 	peer := &repositoryRecord{repo: &config.Repository{Name: "sdk"}}
 	fleet := &workspaceRecorder{held: []heldLock{
-		{repository: peer, lock: &release.Lock{Remote: "/srv/sdk.git"}},
-		{repository: entry, lock: &release.Lock{Remote: "/srv/control.git"}},
+		{repository: peer, lock: release.NewLock(clock.System{}, release.LockSettings{Remote: "/srv/sdk.git"})},
+		{repository: entry, lock: release.NewLock(clock.System{}, release.LockSettings{Remote: "/srv/control.git"})},
 	}}
 	assert.Equal(t, "/srv/control.git", single.resolveLockedEndpoint(fleet))
 

@@ -151,7 +151,7 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 			return nil, config.WithDiagnostic("E336", fmt.Errorf(
 				"E336: repository %s: resolve release-lock push destination: %w", r.repo.Name, resolveErr))
 		}
-		lock := &release.Lock{Git: r.git, Remote: lockRemote, Log: r.git.Log, Run: w.app.runID}
+		lock := release.NewLock(clock.System{}, release.LockSettings{Git: r.git, Remote: lockRemote, Log: r.git.Log, Run: w.app.runID})
 		if w.app.returnJournal != nil {
 			lock.OnPrepared = func(_ context.Context, prepared release.PreparedLockIdentity) error {
 				return w.app.returnJournal.recordPreparedLock(r.repo.Name, prepared)

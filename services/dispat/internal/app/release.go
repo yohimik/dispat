@@ -637,7 +637,7 @@ func (a *App) acquireReleaseLocks(ctx context.Context) (*workspaceRecorder, func
 		return nil, nil, config.WithDiagnostic("E336",
 			fmt.Errorf("resolve release-lock push destination: %w", resolveErr))
 	}
-	lock := &release.Lock{Git: a.git, Remote: lockRemote, Log: a.log, Run: a.runID}
+	lock := release.NewLock(clock.System{}, release.LockSettings{Git: a.git, Remote: lockRemote, Log: a.log, Run: a.runID})
 	if a.returnJournal != nil {
 		lock.OnPrepared = func(_ context.Context, prepared release.PreparedLockIdentity) error {
 			return a.returnJournal.recordPreparedLock(choreographyAbsentIdentityText, prepared)
@@ -916,7 +916,7 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 	if commitMode || fleet != nil {
 		tagger = nil
 	}
-	executor := &release.Executor{
+	executor := release.NewExecutor(clock.System{}, release.Executor{
 		BuildConcurrency:   a.cfg.BuildConcurrency,
 		PublishConcurrency: a.cfg.PublishConcurrency,
 		Runner:             runner,
@@ -929,7 +929,7 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 		Scanner:            a.scan,
 		Observer:           obs,
 		Log:                a.log,
-	}
+	})
 	if coordinator != nil {
 		// The build frames of this run are executed on the pool, and
 		// publication and recording serialize per owner: a distributed run

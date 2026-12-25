@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 type failingSourceRecorder struct{}
@@ -31,8 +32,8 @@ func TestRequiredRecordFailureBlocksConsumerClosure(t *testing.T) {
 			})
 			runner := &fakeRunner{}
 			reverter := &fakeReverter{}
-			ex := &Executor{Runner: runner, Recorders: []ReleaseRecorderx{failingSourceRecorder{}},
-				BlockOnRecordFailure: required, Reverter: reverter, Log: zerolog.Nop()}
+			ex := NewExecutor(clock.System{}, Executor{Runner: runner, Recorders: []ReleaseRecorderx{failingSourceRecorder{}},
+				BlockOnRecordFailure: required, Reverter: reverter, Log: zerolog.Nop()})
 			results := ex.Run(context.Background(), pl)
 			require.Equal(t, StatusPublished, results["provider"].Status)
 			require.Len(t, results["provider"].Critical, 1)
