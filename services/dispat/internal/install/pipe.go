@@ -9,7 +9,9 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
@@ -87,8 +89,10 @@ func (p Pipe) Run(ctx context.Context, path, assetName string) error {
 
 	started := time.Now()
 	err = cmd.Run()
-	p.Log.Debug().Int("commandBytes", len(p.Command)).Str("dir", p.Dir).
-		Dur("took", time.Since(started)).Err(err).Msg("install: the pipe finished")
+	if log := logbridge.FromZerolog(p.Log); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("install: the pipe finished", logger.Int("commandBytes", len(p.Command)),
+			logger.Str("dir", p.Dir), logger.Duration("took", time.Since(started)), logger.Err(err))
+	}
 	if err != nil {
 		return fmt.Errorf("install: the pipe failed: %w", err)
 	}
