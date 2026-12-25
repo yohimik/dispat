@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
@@ -52,6 +54,23 @@ type Pipe struct {
 	Shell          []string
 	Stdout, Stderr io.Writer
 	Log            zerolog.Logger
+	// scheduler times the run for its log line. Only NewPipe sets it, so a
+	// pipe assembled without a clock refuses to run.
+	scheduler clock.Schedulerx
+}
+
+// errPipeWithoutClock is a Pipe with no clock: NewPipe given nil, or a pipe
+// built as a literal.
+var errPipeWithoutClock = errors.New("install: the pipe has no clock: give NewPipe one")
+
+// NewPipe returns settings as a pipe that times its run on scheduler. A nil
+// scheduler panics with errPipeWithoutClock: there is no error to return.
+func NewPipe(scheduler clock.Schedulerx, settings Pipe) Pipe {
+	if scheduler == nil {
+		panic(errPipeWithoutClock)
+	}
+	settings.scheduler = scheduler
+	return settings
 }
 
 // Run feeds the staged file to the command and reports what it made of it.
@@ -60,6 +79,9 @@ type Pipe struct {
 // a pipe is the last step of an install rather than a script under a helper,
 // so a failure is a failed install and is reported as one.
 func (p Pipe) Run(ctx context.Context, path, assetName string) error {
+	if p.scheduler == nil {
+		return errPipeWithoutClock
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("install: reading the downloaded file: %w", err)
@@ -87,11 +109,11 @@ func (p Pipe) Run(ctx context.Context, path, assetName string) error {
 	script.SetProcessGroup(cmd)
 	cmd.WaitDelay = pipeWaitDelay
 
-	started := time.Now()
+	started := p.scheduler.Now()
 	err = cmd.Run()
 	if log := logbridge.FromZerolog(p.Log); log.IsEnabled(logger.LevelDebug) {
 		log.Debug("install: the pipe finished", logger.Int("commandBytes", len(p.Command)),
-			logger.Str("dir", p.Dir), logger.Duration("took", time.Since(started)), logger.Err(err))
+			logger.Str("dir", p.Dir), logger.Duration("took", p.scheduler.Since(started)), logger.Err(err))
 	}
 	if err != nil {
 		return fmt.Errorf("install: the pipe failed: %w", err)

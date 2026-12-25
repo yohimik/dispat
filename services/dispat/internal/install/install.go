@@ -16,6 +16,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -53,8 +54,28 @@ type Fetcherx interface {
 // at all, so insisting on either would refuse installs that are perfectly
 // correct. The size and the checksum the release published stand in its place,
 // and they check the transfer rather than the program.
-func NewInstaller(exe string, client *http.Client, token string, log zerolog.Logger) *selfupdate.Installer {
-	return selfupdate.NewInstaller(clock.System{}, selfupdate.InstallerSettings{Exe: exe, Client: client, Command: Command, Token: token, Log: log})
+//
+// A nil scheduler panics with errInstallerWithoutClock: there is no error to
+// return.
+func NewInstaller(scheduler clock.Schedulerx, settings Settings) *selfupdate.Installer {
+	if scheduler == nil {
+		panic(errInstallerWithoutClock)
+	}
+	return selfupdate.NewInstaller(scheduler, selfupdate.InstallerSettings{Exe: settings.Exe, Client: settings.Client,
+		Command: Command, Token: settings.Token, Log: settings.Log})
+}
+
+// errInstallerWithoutClock is NewInstaller's refusal of a nil clock.
+var errInstallerWithoutClock = errors.New("install: the installer has no clock: give NewInstaller one")
+
+// Settings is what NewInstaller needs besides its clock: the path the binary
+// is installed at, the client and the credential that read the listing, and
+// the logger the download reports to.
+type Settings struct {
+	Exe    string
+	Client *http.Client
+	Token  string
+	Log    zerolog.Logger
 }
 
 // Stage runs fn with a verified copy of the asset in a folder of its own, and

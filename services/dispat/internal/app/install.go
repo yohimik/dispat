@@ -221,7 +221,7 @@ func alreadyInstalled(opts InstallOptions, target install.Target,
 // whatever was there as its backup.
 func installAsset(ctx context.Context, opts InstallOptions, target install.Target,
 	rel selfupdate.Release, asset selfupdate.Asset) error {
-	installer := install.NewInstaller(target.Path(), opts.Source.Client, opts.Source.Token, opts.Log)
+	installer := install.NewInstaller(clock.System{}, install.Settings{Exe: target.Path(), Client: opts.Source.Client, Token: opts.Source.Token, Log: opts.Log})
 	backup, err := installer.Install(ctx, asset)
 	if errors.Is(err, selfupdate.ErrPreviousBackupCleanup) {
 		opts.Log.Warn().Err(err).Str("path", target.Path()).
@@ -255,11 +255,11 @@ func installAsset(ctx context.Context, opts InstallOptions, target install.Targe
 // it, in the install folder, and reports what the command made of it.
 func runInstallPipe(ctx context.Context, opts InstallOptions, target install.Target,
 	rel selfupdate.Release, asset selfupdate.Asset) error {
-	installer := install.NewInstaller(target.Path(), opts.Source.Client, opts.Source.Token, opts.Log)
-	pipe := install.Pipe{
+	installer := install.NewInstaller(clock.System{}, install.Settings{Exe: target.Path(), Client: opts.Source.Client, Token: opts.Source.Token, Log: opts.Log})
+	pipe := install.NewPipe(clock.System{}, install.Pipe{
 		Command: opts.Pipe, Dir: target.Dir,
 		Stdout: opts.pipeOut(), Stderr: opts.pipeOut(), Log: opts.Log,
-	}
+	})
 	err := install.Stage(ctx, installer, asset, func(path string) error {
 		opts.Log.Debug().Int("commandBytes", len(opts.Pipe)).Str("dir", target.Dir).
 			Msg("install: handing the asset to the pipe")

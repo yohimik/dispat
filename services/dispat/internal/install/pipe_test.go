@@ -4,15 +4,18 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
@@ -59,10 +62,10 @@ func TestPipeHandsTheFileOverTwice(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("the payload"), 0o644))
 
 	var out bytes.Buffer
-	pipe := Pipe{
+	pipe := NewPipe(clock.System{}, Pipe{
 		Command: `cat; echo "name=$DISPAT_ASSET_NAME"; echo "bytes=$(wc -c < "$DISPAT_ASSET" | tr -d " ")"; pwd`,
 		Dir:     dir, Stdout: &out, Stderr: &out,
-	}
+	})
 	require.NoError(t, pipe.Run(context.Background(), path, "tool.tar.gz"))
 
 	got := out.String()
@@ -70,6 +73,37 @@ func TestPipeHandsTheFileOverTwice(t *testing.T) {
 	assert.Contains(t, got, "name=tool.tar.gz")
 	assert.Contains(t, got, "bytes=11", "and so does the path")
 	assert.Contains(t, got, dir, "the pipe runs in the install folder, so an archive unpacks there")
+}
+
+// TestPipeTimesItsRunOnItsClock: the pipe's debug line measures the command
+// on the pipe's clock, from before it starts to after it ends.
+func TestPipeTimesItsRunOnItsClock(t *testing.T) {
+	requireShell(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tool.tar.gz")
+	require.NoError(t, os.WriteFile(path, []byte("the payload"), 0o644))
+	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	var logs bytes.Buffer
+	pipe := NewPipe(scheduler, Pipe{
+		Command: "echo unpacked", Dir: dir,
+		// The command's output is the one thing the test sees while it runs,
+		// so that is where the pipe's clock moves.
+		Stdout: advancingWriter{scheduler: scheduler, by: 2 * time.Second}, Stderr: io.Discard,
+		Log: zerolog.New(&logs).Level(zerolog.DebugLevel),
+	})
+	require.NoError(t, pipe.Run(context.Background(), path, "tool.tar.gz"))
+	assert.Contains(t, logs.String(), `"took":2000`)
+}
+
+// advancingWriter moves a mock clock on by a fixed step at every write.
+type advancingWriter struct {
+	scheduler *clock.Mock
+	by        time.Duration
+}
+
+func (w advancingWriter) Write(p []byte) (int, error) {
+	w.scheduler.Advance(w.by)
+	return len(p), nil
 }
 
 // TestPipeReportsWhatTheCommandMadeOfIt: a pipe is the last step of an install
@@ -82,12 +116,12 @@ func TestPipeReportsWhatTheCommandMadeOfIt(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, []byte("x"), 0o644))
 
 	var out bytes.Buffer
-	err := Pipe{Command: "exit 3", Dir: dir, Stdout: &out, Stderr: &out}.Run(context.Background(), path, "tool")
+	err := Pipe{scheduler: clock.System{}, Command: "exit 3", Dir: dir, Stdout: &out, Stderr: &out}.Run(context.Background(), path, "tool")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the pipe failed")
 	assert.Contains(t, err.Error(), "exit status 3")
 
-	err = Pipe{Command: "cat", Dir: dir, Stdout: &out, Stderr: &out}.
+	err = Pipe{scheduler: clock.System{}, Command: "cat", Dir: dir, Stdout: &out, Stderr: &out}.
 		Run(context.Background(), filepath.Join(dir, "absent"), "tool")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reading the downloaded file")
@@ -104,9 +138,26 @@ func TestPipeStopsWithTheContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	var out bytes.Buffer
-	err := Pipe{Command: "sleep 30", Dir: dir, Stdout: &out, Stderr: &out}.
+	err := Pipe{scheduler: clock.System{}, Command: "sleep 30", Dir: dir, Stdout: &out, Stderr: &out}.
 		Run(ctx, path, "tool")
 	require.Error(t, err)
+}
+
+// TestConstructorsWithoutAClockPanicAtOnce: NewPipe and NewInstaller refuse a
+// nil clock where the value is built.
+func TestConstructorsWithoutAClockPanicAtOnce(t *testing.T) {
+	assert.PanicsWithError(t, errPipeWithoutClock.Error(), func() { NewPipe(nil, Pipe{Command: "true"}) })
+	assert.PanicsWithError(t, errInstallerWithoutClock.Error(), func() { NewInstaller(nil, Settings{Exe: "/opt/bin/tool"}) })
+}
+
+// TestPipeWithoutAClockRefusesToRun: a pipe assembled as a literal, without
+// NewPipe, says so instead of running its command.
+func TestPipeWithoutAClockRefusesToRun(t *testing.T) {
+	var out bytes.Buffer
+	err := Pipe{Command: "echo ran", Dir: t.TempDir(), Stdout: &out, Stderr: &out}.
+		Run(context.Background(), filepath.Join(t.TempDir(), "absent"), "tool")
+	require.ErrorIs(t, err, errPipeWithoutClock)
+	assert.Empty(t, out.String())
 }
 
 // TestStageKeepsAPipedDownloadOffPath: a pipe never renames the file into
@@ -190,7 +241,7 @@ func TestStageReportsAFolderItCannotMake(t *testing.T) {
 // cannot run here at all, so the size and the checksum the release published
 // are what stands in its place.
 func TestNewInstallerValidatesNothing(t *testing.T) {
-	i := NewInstaller("/opt/bin/tool", nil, "", zeroLogger())
+	i := NewInstaller(clock.System{}, Settings{Exe: "/opt/bin/tool", Log: zeroLogger()})
 	assert.Nil(t, i.Validator)
 	assert.Equal(t, "/opt/bin/tool", i.Exe)
 	assert.Equal(t, Command, i.Command, "so its failures name the command the operator typed")
@@ -201,7 +252,7 @@ func TestNewInstallerValidatesNothing(t *testing.T) {
 // what the asset endpoint of a private repository asks for, so it has to
 // reach the installer rather than stopping at the source.
 func TestNewInstallerCarriesTheToken(t *testing.T) {
-	i := NewInstaller("/opt/bin/tool", nil, "sesame", zeroLogger())
+	i := NewInstaller(clock.System{}, Settings{Exe: "/opt/bin/tool", Token: "sesame", Log: zeroLogger()})
 	assert.Equal(t, "sesame", i.Token)
 }
 
