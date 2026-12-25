@@ -2631,6 +2631,7 @@ until two commits are by two different people; the repository's own fixed identi
 | `tests/integration/internal/harness/binary_test.go::TestProductionCoverpkgIncludesEveryProductionModule` | The instrumented CLI build includes the CLI and all six public modules, so the integration percentage cannot improve by quietly dropping first-party code from its denominator. |
 | `tests/integration/internal/harness/binary_test.go::TestProductionCoverpkgAcceptsTheRunnerScope` | The subprocess and public-API test binaries are instrumented over one explicit package set. |
 | `tests/integration/internal/harness/sonic_build_test.go::TestTheFakeSonicNodeIsInstrumentedOnlyUnderCoverage` | Under `DISPAT_COVERDIR` the fake Sonic node is built with the CLI's coverage arguments and writes its counters to the coverage folder, so the services/dispat packages it alone links (sonictest, fakesonic) stay in the integration denominator; without it, including the race lane, it stays a plain build. |
+| `tests/integration/internal/harness/coverage_reach_test.go::TestEveryMeasuredPackageIsLinkedIntoAnInstrumentedBuild` | Every non-test package of the seven production modules is linked into the instrumented dispat or fake Sonic binary or into this suite's test binaries, so the release coverage gate, which refuses a package the unit profiles hold and the integration profile does not, cannot fail on a package only unit tests import while every push passes. |
 
 Compiler selection and version-stamped fixtures have separate checks:
 
