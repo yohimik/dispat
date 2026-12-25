@@ -1,5 +1,12 @@
 # Changelog
 
+## docker/dispat-ubuntu/v1.11.0-rc.18 (2026-12-25)
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.19): 1.11.0-rc.18 -> 1.11.0-rc.19
+
+
 ## docker/dispat-ubuntu/v1.11.0-rc.17 (2026-12-24)
 
 ### Dependencies

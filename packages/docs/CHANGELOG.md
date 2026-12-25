@@ -1,5 +1,126 @@
 # Changelog
 
+## packages/docs/v1.11.0-rc.13 (2026-12-25)
+
+### Fixes
+
+- measure Turborepo's split in the LLVM and kernel builds ([75a0ea8](https://github.com/yohimik/dispat/commit/75a0ea865c72637a24a9c3ca13d5549d2b5044c2)) (by yohimik, Claude Opus 5.5)
+  Turborepo has no distributed executor, so its build cell is the
+  harness's manual-split, as for Nx and Lerna: one backend per executor,
+  turbo run build filtered to it, uncached, with --env-mode=loose, stream
+  output and telemetry off, as in the mode cells. Its fixture adds a
+  packageManager field and a turbo.json with one uncached build task; the
+  Nx and Lerna fixtures are byte-identical to before.
+
+  The release's LLVM campaign gains one turbo manual-split cell; the
+  kernel harness takes the same tool by hand. Campaigns recorded before
+  this change have no Turborepo row.
+
+- run Turborepo's publishing flow in the release experiments ([8b7418d](https://github.com/yohimik/dispat/commit/8b7418df779cb530951649e5e77933c980192947)) (by yohimik, Claude Opus 5.5)
+  Turborepo has no version or publish command. Its Publishing libraries
+  guide builds through turbo and then versions and publishes with
+  Changesets, from one script: turbo run build && changeset version &&
+  changeset publish, with Changesets committing what it versions. The
+  orphan, midrelease, propagation and timing experiments now run that
+  flow as the turbo tool, beside dispat, Lerna, Nx and Changesets.
+
+  The turbo fixture is the Changesets one plus the guide's turbo.json
+  (build depends on ^build, outputs dist), the publish-packages script,
+  commit: true, and no prepack. The protocols run the script's three
+  commands as steps that stop where && would. Its plan is changeset
+  status, and its timing relation is build.
+
+  Rerunning the script after a partial publication stops at changeset
+  version, which exits 1 with no changeset pending, so the catch-up then
+  runs changeset publish alone and the record counts a second run.
+
+  The release tables label these rows turbo + changesets. Campaigns
+  recorded before this change have no Turborepo rows.
+
+- say what a choreographer does with a ref lock git left behind ([eebcce0](https://github.com/yohimik/dispat/commit/eebcce0def047350607bd55cd45305fb132b4b20)) (by yohimik, Claude Opus 5.5)
+  The choreographer page gains a "Ref locks" paragraph. A fetch the worker
+  stops removes the locks it left, so a drain that fetches those branches
+  again still lets a signalled worker exit 0. Locks another ended process
+  left, packed-refs.lock and packed-refs.new among them, are removed once
+  ten seconds old: on startup, by the fetch they block and before each
+  idle compaction. It says what is logged at which level, and that a cache
+  already in the reftable format keeps working but is not covered. The
+  distributed execution page quotes the stop warning of a ref transaction
+  session as it now reads.
+
+- name Nx 24.2.1 among the tools the comparison covers ([2452f5e](https://github.com/yohimik/dispat/commit/2452f5ee7587c30adb46ae08ea64edb13738603a)) (by yohimik, Claude Opus 5.5)
+  The comparison page lists the versions the experiments run. The rows
+  measured at commit 084e7d5f keep naming Nx 24.1.1, which ran them.
+
+- name the mailbox access field of the worker started line ([7f1b5e0](https://github.com/yohimik/dispat/commit/7f1b5e09174d75a117cc37e1130dc7c09bdc12d4)) (by yohimik, Claude Opus 5.5)
+  The `worker started` line now says in `mailboxAccess` whether the
+  worker reads its mailbox in place or through the git transport.
+
+- list store settings and unpack limits among the warned reasons ([980b488](https://github.com/yohimik/dispat/commit/980b488f508f45609d1f72405c28bfb8fc792b93)) (by yohimik, Claude Opus 5.5)
+  A store setting such as core.sharedRepository, GIT_CONFIG and an unpack
+  limit that keeps every transfer as a pack are now warned about once.
+  The page listed them among the debug reasons.
+
+- name the warning of a failed maintenance of the checkout ([d6b41d8](https://github.com/yohimik/dispat/commit/d6b41d8e99805bc0dd7f509bfe2f2319c8cfd524)) (by yohimik, Claude Opus 5.5)
+  A failed maintenance after a fetch in place now warns that it was the
+  checkout's, with the checkout in `dir`.
+
+- say when the mailbox watch warns about a reason again ([45259b2](https://github.com/yohimik/dispat/commit/45259b258a0cddad2c562719216180cbbecfe415)) (by yohimik, Claude Opus 5.5)
+  The watch warns again about a reason that comes back after the mailbox
+  was watched for ten minutes or more.
+
+- name the reason field of a checkout made after the claim ([e62e759](https://github.com/yohimik/dispat/commit/e62e75904e45f2ea4192474de396c0f3533b61cf)) (by yohimik, Claude Opus 5.5)
+  The line `task checkout is materialized once the claim is confirmed`
+  gives its reason in `reason`, as the lines beside it do.
+
+- name the bounded field of the settlement wait line ([561f623](https://github.com/yohimik/dispat/commit/561f62376b7d5bdc77e5f1005ea7e4b3268fb764)) (by yohimik, Claude Opus 5.5)
+  The line of a Result's wait for earlier settlements now says in
+  `bounded` whether the wait ended at its bound.
+
+- say that the mailbox watch warns with its reason when it is off ([ae967f6](https://github.com/yohimik/dispat/commit/ae967f6f93a7ea99d208318435469038d1cacf04)) (by yohimik, Claude Opus 5.5)
+  A worker whose path mailbox cannot be watched warns once with the
+  reason, such as the entry bound. The page did not say the watch logs
+  why it is off.
+
+- say that a path mailbox that cannot be read in place warns ([2d246d8](https://github.com/yohimik/dispat/commit/2d246d8cc6474e8fb8e0197436845ea30eedc460)) (by yohimik, Claude Opus 5.5)
+  A mailbox named by its path that cannot be read in place is now a
+  warning with the reason, and a trace line when a later judgement finds
+  the same one. The page listed what is found at open among the debug
+  reasons and said the line repeats each minute.
+
+- say that repeated hand-overs of a path mailbox log at trace ([54f94ab](https://github.com/yohimik/dispat/commit/54f94abc9ac623238855d9d92e806c0be33a92c0)) (by yohimik, Claude Opus 5.5)
+  An operation handed to the git transport is logged at its level the
+  first time for each operation and reason, and at trace after it. The
+  page said each operation logged its line.
+
+- say that a stopped write with a transaction open is a warning ([d333583](https://github.com/yohimik/dispat/commit/d333583f6dada079b769139b75ee4178bb427315)) (by yohimik, Claude Opus 5.5)
+  dispat now warns when it stops its own git process while a ref
+  transaction is open, with the refs and the lock files it still found,
+  and says what to delete. The page quoted the old debug line.
+
+- say that a mailbox named by a URL gets the transport line once ([e1cf595](https://github.com/yohimik/dispat/commit/e1cf5952f253d794aea29ca4ea16182722b7183b)) (by yohimik, Claude Opus 5.5)
+  A process now says once, at debug, that a mailbox named by a URL is
+  reached through the git transport, with the reason it is not an absolute
+  path. The page said such a mailbox got none of these lines.
+
+- say that a reference-transaction hook sends path mailbox writes to git ([7cdcfc1](https://github.com/yohimik/dispat/commit/7cdcfc1b3c72657be5b3f15b249e1d30173010f7)) (by yohimik, Claude Opus 5.5)
+  The list of reasons an operation on a mailbox named by its path goes
+  through git gains the mailbox's reference-transaction hook, for writes,
+  and the checkout's, for fetches, with why: git hands that hook each
+  verify line of a transaction in place as a delete.
+
+### Dependencies
+
+- [dispat](https://github.com/yohimik/dispat/releases/tag/services/dispat/v1.11.0-rc.19): 1.11.0-rc.18 -> 1.11.0-rc.19
+- [cli](https://github.com/yohimik/dispat/releases/tag/packages/cli/v1.11.0-rc.18): 1.11.0-rc.17 -> 1.11.0-rc.18
+- [dispat-alpine](https://github.com/yohimik/dispat/releases/tag/docker/dispat-alpine/v1.11.0-rc.18): 1.11.0-rc.17 -> 1.11.0-rc.18
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## packages/docs/v1.11.0-rc.12 (2026-12-24)
 
 ### Fixes
