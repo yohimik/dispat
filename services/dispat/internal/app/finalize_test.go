@@ -26,7 +26,7 @@ func TestAppendIncludeDirsWarnsOnAMissingPath(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(root, "present.txt"), []byte("x"), 0o644))
 	var logs bytes.Buffer
-	a := New(root, &config.File{}, zerolog.New(&logs))
+	a := newTestApp(root, &config.File{}, zerolog.New(&logs))
 
 	dirs := a.appendIncludeDirs(nil, []string{"present.txt", "ghost.lock"})
 

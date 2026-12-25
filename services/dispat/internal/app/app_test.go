@@ -28,13 +28,19 @@ import (
 // against the compiled binary; here live the unit tests of App's own
 // helpers.
 
+// newTestApp is New for one monorepo on the system clock: what most of these
+// tests build, kept to one line.
+func newTestApp(root string, cfg *config.File, log zerolog.Logger) *App {
+	return New(Settings{Clock: clock.System{}, Root: root, Config: cfg, Log: log})
+}
+
 func TestGitPrerequisitesGuard(t *testing.T) {
 	// The guard fires before any git command or discovery, so both cases are
 	// plain unit tests: no repository, no fakes.
 	cfg := &config.File{}
 
 	t.Run("no repository root", func(t *testing.T) {
-		a := New(t.TempDir(), cfg, zerolog.Nop()) // no .git
+		a := newTestApp(t.TempDir(), cfg, zerolog.Nop()) // no .git
 		err := a.Status(context.Background(), ReleaseOptions{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "not a git repository root")
@@ -44,7 +50,7 @@ func TestGitPrerequisitesGuard(t *testing.T) {
 		root := t.TempDir()
 		require.NoError(t, os.Mkdir(filepath.Join(root, ".git"), 0o755))
 		t.Setenv("PATH", t.TempDir()) // an empty PATH entry: no git anywhere
-		a := New(root, cfg, zerolog.Nop())
+		a := newTestApp(root, cfg, zerolog.Nop())
 		err := a.Status(context.Background(), ReleaseOptions{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "git executable not found")
@@ -69,7 +75,7 @@ func TestInitialVersionsMapping(t *testing.T) {
 	// Viper lowercases map keys, so matching is case-insensitive; a key that
 	// names no discovered package is warned about and ignored.
 	var buf bytes.Buffer
-	a := New(t.TempDir(), &config.File{
+	a := newTestApp(t.TempDir(), &config.File{
 		InitialVersions: map[string]ccme.Version{
 			"core":  {Major: 1, Minor: 2},
 			"ghost": {Major: 9},
@@ -112,7 +118,7 @@ func TestGithubDispatchDistinctTargets(t *testing.T) {
 			"e": pkg("e", model.GitHubSpec{Enabled: true}), // no repository anywhere: unresolvable
 		},
 	}
-	a := &App{log: zerolog.Nop()}
+	a := &App{clk: clock.System{}, log: zerolog.Nop()}
 	d := a.githubDispatch(pl)
 
 	assert.Len(t, d.all, 2, "two distinct targets, two releasers")
@@ -132,7 +138,7 @@ func TestGithubDispatchDistinctTargets(t *testing.T) {
 // package's policy decides for itself); the GitHub dispatch joins outside
 // release-commit mode and only when something resolved.
 func TestRecordersAssembly(t *testing.T) {
-	a := &App{log: zerolog.Nop()}
+	a := &App{clk: clock.System{}, log: zerolog.Nop()}
 	empty := &ghDispatch{log: zerolog.Nop()}
 	assert.Len(t, a.recorders(empty, false), 1, "no resolved target, changelog alone")
 
@@ -146,24 +152,24 @@ func TestGithubReleaserResolution(t *testing.T) {
 	t.Setenv("GITHUB_TOKEN", "envtoken")
 	t.Setenv("CUSTOM_TOKEN", "customtoken")
 
-	gh, err := githubReleaser(model.GitHubSpec{}, zerolog.Nop())
+	gh, err := githubReleaser(clock.System{}, model.GitHubSpec{}, zerolog.Nop())
 	require.NoError(t, err)
 	assert.Equal(t, "envowner", gh.Owner)
 	assert.Equal(t, "envrepo", gh.Repo)
 	assert.Equal(t, "envtoken", gh.Token)
 
-	gh, err = githubReleaser(model.GitHubSpec{Owner: "acme", Repo: "mono", TokenEnv: "CUSTOM_TOKEN"}, zerolog.Nop())
+	gh, err = githubReleaser(clock.System{}, model.GitHubSpec{Owner: "acme", Repo: "mono", TokenEnv: "CUSTOM_TOKEN"}, zerolog.Nop())
 	require.NoError(t, err)
 	assert.Equal(t, "acme", gh.Owner)
 	assert.Equal(t, "mono", gh.Repo)
 	assert.Equal(t, "customtoken", gh.Token)
 
 	t.Setenv("GITHUB_REPOSITORY", "")
-	_, err = githubReleaser(model.GitHubSpec{}, zerolog.Nop())
+	_, err = githubReleaser(clock.System{}, model.GitHubSpec{}, zerolog.Nop())
 	assert.ErrorContains(t, err, "no repository")
 
 	t.Setenv("GITHUB_TOKEN", "")
-	_, err = githubReleaser(model.GitHubSpec{Owner: "acme", Repo: "mono"}, zerolog.Nop())
+	_, err = githubReleaser(clock.System{}, model.GitHubSpec{Owner: "acme", Repo: "mono"}, zerolog.Nop())
 	assert.ErrorContains(t, err, "GITHUB_TOKEN")
 }
 
@@ -178,7 +184,7 @@ func TestGithubReleaserMirrorsTheResolvedCoordinatesOntoTheRecord(t *testing.T) 
 	t.Setenv("GITHUB_REPOSITORY", "envowner/envrepo")
 	t.Setenv("GITHUB_TOKEN", "envtoken")
 
-	gh, err := githubReleaser(model.GitHubSpec{}, zerolog.Nop())
+	gh, err := githubReleaser(clock.System{}, model.GitHubSpec{}, zerolog.Nop())
 	require.NoError(t, err)
 	assert.Equal(t, "envowner", gh.Format.LinkOwner)
 	assert.Equal(t, "envrepo", gh.Format.LinkRepo)
@@ -187,7 +193,7 @@ func TestGithubReleaserMirrorsTheResolvedCoordinatesOntoTheRecord(t *testing.T) 
 	// The flag override reaches githubReleaser as the spec's own API URL,
 	// having beaten the configured value in githubSpec; the format the config
 	// resolved still carries the configured one.
-	ghe, err := githubReleaser(model.GitHubSpec{
+	ghe, err := githubReleaser(clock.System{}, model.GitHubSpec{
 		APIURL: "https://ghe.corp/api/v3",
 		Format: model.RecordFormat{
 			DependencyLink: model.LinkAuto,
@@ -219,9 +225,9 @@ func TestGithubReleaserLeavesAHalfConfiguredPairAlone(t *testing.T) {
 	t.Setenv("GITHUB_REPOSITORY", "envowner/envrepo")
 	t.Setenv("GITHUB_TOKEN", "envtoken")
 
-	_, err := githubReleaser(model.GitHubSpec{Owner: "acme"}, zerolog.Nop())
+	_, err := githubReleaser(clock.System{}, model.GitHubSpec{Owner: "acme"}, zerolog.Nop())
 	assert.ErrorContains(t, err, "no repository")
-	_, err = githubReleaser(model.GitHubSpec{Repo: "mono"}, zerolog.Nop())
+	_, err = githubReleaser(clock.System{}, model.GitHubSpec{Repo: "mono"}, zerolog.Nop())
 	assert.ErrorContains(t, err, "no repository")
 }
 
@@ -244,7 +250,7 @@ func guardRepo(t *testing.T, cfg *config.File) (string, *App) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, "f.txt"), []byte("x"), 0o644))
 	git("add", ".")
 	git("commit", "-qm", "feat(core): initial")
-	return root, New(root, cfg, zerolog.Nop())
+	return root, newTestApp(root, cfg, zerolog.Nop())
 }
 
 func TestCheckBranchAllowed(t *testing.T) {

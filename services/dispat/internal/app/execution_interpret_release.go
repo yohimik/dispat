@@ -19,7 +19,7 @@ const interpretedRetryPolicyMismatchError = "execution: signed interpretation re
 
 func (a *App) prepareInterpretedRelease(ctx context.Context, options execution.InterpretedRunOptions) (_ *interpretedPlan, err error) {
 	planning := interpretedPlanningOptions(options)
-	planning.Log, planning.MaxPackBytes = a.log, formatTransferLimits(a.cfg.Execution).MaxPackBytes
+	planning.Log, planning.Clock, planning.MaxPackBytes = a.log, a.clk, formatTransferLimits(a.cfg.Execution).MaxPackBytes
 	private, err := recomputePeerReleasePlan(ctx, planning)
 	if err != nil {
 		return nil, err

@@ -36,7 +36,7 @@ const (
 func (a *App) prepareInterpretedSweep(ctx context.Context,
 	options execution.InterpretedRunOptions) (*interpretedPlan, error) {
 	planning := interpretedPlanningOptions(options)
-	planning.Log, planning.MaxPackBytes = a.log, formatTransferLimits(a.cfg.Execution).MaxPackBytes
+	planning.Log, planning.Clock, planning.MaxPackBytes = a.log, a.clk, formatTransferLimits(a.cfg.Execution).MaxPackBytes
 	private, err := recomputePeerSweep(ctx, planning)
 	if err != nil {
 		return nil, err

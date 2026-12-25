@@ -35,7 +35,7 @@ func TestCompleteReleaseReportsWhatStoppedTheTaskGraph(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			settings := &config.File{Run: &models.RunConfig{}}
-			a := New(t.TempDir(), settings, zerolog.Nop())
+			a := newTestApp(t.TempDir(), settings, zerolog.Nop())
 			results := map[string]*release.Result{"core": {Name: "core", Status: tc.status}}
 			isCleaned := false
 			returned, err := a.completeRelease(t.Context(), pl, results, &runHooks{cfg: settings, log: zerolog.Nop()},

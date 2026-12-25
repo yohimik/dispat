@@ -14,7 +14,7 @@ import (
 // still passes the same signed-graph comparison as a peer's recomputed plan:
 // a held plan whose graph differs from the bootstrap is refused and closed.
 func TestHeldInterpretedPlanIsComparedWithTheSignedGraph(t *testing.T) {
-	a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 	closed := 0
 	held := func(execution.InterpretedRunOptions) (*interpretedPlan, error) {
 		return &interpretedPlan{App: a, SemanticGraphDigest: "held-semantic-digest",

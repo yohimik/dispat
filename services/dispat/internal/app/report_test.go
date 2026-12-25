@@ -22,7 +22,7 @@ import (
 func loggedApp(t *testing.T) (*App, *bytes.Buffer) {
 	t.Helper()
 	var buf bytes.Buffer
-	return New(t.TempDir(), &config.File{}, zerolog.New(&buf)), &buf
+	return newTestApp(t.TempDir(), &config.File{}, zerolog.New(&buf)), &buf
 }
 
 // reportPlan is a four-package plan: one releasing, one held, one unchanged,
@@ -306,7 +306,7 @@ func TestPrintDiagnosticsQuietParser(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var buf bytes.Buffer
 			cfg := &config.File{Parser: &config.ParserConfig{Quiet: tc.quiet}}
-			a := New(t.TempDir(), cfg, zerolog.New(&buf))
+			a := newTestApp(t.TempDir(), cfg, zerolog.New(&buf))
 			a.printDiagnostics(&plan.Plan{Diagnostics: diags})
 
 			out := buf.String()
@@ -328,7 +328,7 @@ func TestPrintDiagnosticsQuietParser(t *testing.T) {
 func TestPrintDiagnosticsQuietWithNothingHidden(t *testing.T) {
 	var buf bytes.Buffer
 	cfg := &config.File{Parser: &config.ParserConfig{Quiet: true}}
-	a := New(t.TempDir(), cfg, zerolog.New(&buf))
+	a := newTestApp(t.TempDir(), cfg, zerolog.New(&buf))
 	a.printDiagnostics(&plan.Plan{Diagnostics: []plan.Diagnostic{
 		{Code: plan.CodeCatchUp, Level: plan.LevelWarn, Pkg: "core", Message: "catching up"},
 	}})

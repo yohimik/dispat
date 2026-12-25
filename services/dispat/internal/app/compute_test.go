@@ -40,7 +40,7 @@ func computeRepo(t *testing.T, cfg config.File, log zerolog.Logger) (string, str
 	require.NoError(t, os.WriteFile(cfgPath, data, 0o644))
 	loaded, err := config.Load(cfgPath, nil)
 	require.NoError(t, err)
-	return root, cfgPath, New(root, loaded, log)
+	return root, cfgPath, newTestApp(root, loaded, log)
 }
 
 // seedManifest writes one manifest file inside a package folder.
@@ -142,7 +142,7 @@ func TestComputeWriteRewritesTheRootObject(t *testing.T) {
 `), 0o644))
 	loaded, err := config.Load(cfgPath, nil)
 	require.NoError(t, err)
-	a := New(root, loaded, zerolog.Nop())
+	a := newTestApp(root, loaded, zerolog.Nop())
 
 	seedManifest(t, root, "packages/core/package.json", `{"name": "@acme/core"}`)
 	seedManifest(t, root, "packages/utils/package.json", `{"name": "@acme/utils"}`)
@@ -360,7 +360,7 @@ func TestComputeTOMLConfigPrintsSnippet(t *testing.T) {
 		"[scripts]\nbuild = \"true\"\n\n[spaces.libs]\npath = \"packages\"\nflow = { build = [\"build\"] }\n"), 0o644))
 	loaded, err := config.Load(cfgPath, nil)
 	require.NoError(t, err)
-	a := New(root, loaded, zerolog.Nop())
+	a := newTestApp(root, loaded, zerolog.Nop())
 	seedManifest(t, root, "packages/core/package.json", `{"name": "@acme/core"}`)
 	seedManifest(t, root, "packages/web/package.json",
 		`{"name": "@acme/web", "dependencies": {"@acme/core": "^1"}}`)
@@ -517,7 +517,7 @@ func tomlComputeRepo(t *testing.T, body string) (string, string, *App) {
 	require.NoError(t, os.WriteFile(cfgPath, []byte(body), 0o644))
 	loaded, err := config.Load(cfgPath, nil)
 	require.NoError(t, err)
-	return root, cfgPath, New(root, loaded, zerolog.Nop())
+	return root, cfgPath, newTestApp(root, loaded, zerolog.Nop())
 }
 
 func TestComputeWriteOnTOMLPrintsAPasteReadyBlock(t *testing.T) {

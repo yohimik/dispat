@@ -20,6 +20,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // peerReleasePlan retains the private checkout for task frames after the peer
@@ -45,6 +46,7 @@ type peerReleasePlanningOptions struct {
 	SourceDirs          map[string]string
 	MaxPackBytes        int64
 	Log                 zerolog.Logger
+	Clock               clock.Schedulerx
 	CheckoutDir         string
 	CheckoutPattern     string
 }
@@ -54,8 +56,15 @@ type peerPlanningEnvironment struct {
 	inputs *planningMaterialization
 }
 
+// errPeerPlanningWithoutClock refuses to plan for a peer without a clock:
+// planning answers with an error rather than panicking in New.
+var errPeerPlanningWithoutClock = errors.New("app: peer planning has no clock: give its options one")
+
 func openPeerPlanningEnvironment(ctx context.Context,
 	options peerReleasePlanningOptions) (_ *peerPlanningEnvironment, err error) {
+	if options.Clock == nil {
+		return nil, errPeerPlanningWithoutClock
+	}
 	inputs := options.Inputs
 	if options.MaxPackBytes <= pinnedPlanningNoObjectBytesCount || len(inputs.ConfigFiles) == pinnedPlanningEmptyEntryCount {
 		return nil, fmt.Errorf(pinnedPlanningPeerInputIncompleteErrorText)
@@ -136,7 +145,7 @@ func openPeerPlanningEnvironment(ctx context.Context,
 			}
 		}
 	}
-	private := NewWorkspace(root, configFile, workspace, options.Log)
+	private := New(Settings{Clock: options.Clock, Root: root, Config: configFile, Workspace: workspace, Log: options.Log})
 	private.configSourceRoot = materialized.root
 	private.planningRemotes = make(map[string]planningRemoteCoordinate, len(inputs.RepositoryCoordinates))
 	for _, coordinate := range inputs.RepositoryCoordinates {
@@ -238,6 +247,7 @@ func recomputePeerReleasePlan(ctx context.Context, options peerReleasePlanningOp
 	if !bytes.Equal(selectionBytes, inputs.Selection) || !bytes.Equal(policyBytes, inputs.Options) {
 		return nil, execution.NewInterpretedMismatch(fmt.Errorf(pinnedPlanningPeerPolicyMismatchErrorText))
 	}
+	// compiles the graph only; reads no clock
 	compiled, err := (&release.Executor{PublishGroup: publishByRepository,
 		PublishLanes: private.resolvePublishLanes(nil)}).CompileTaskGraph(computed)
 	if err != nil {

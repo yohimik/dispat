@@ -125,7 +125,7 @@ func (p *interpretedPlansAhead) Start(ctx context.Context, options execution.Int
 		defer cancel()
 		started := time.Now()
 		planning := interpretedPlanningOptions(options)
-		planning.Log, planning.MaxPackBytes = p.app.log, formatTransferLimits(p.app.cfg.Execution).MaxPackBytes
+		planning.Log, planning.Clock, planning.MaxPackBytes = p.app.log, p.app.clk, formatTransferLimits(p.app.cfg.Execution).MaxPackBytes
 		ahead.plan, ahead.graphDigest, ahead.err = derivePeerSweep(derivationCtx, planning)
 		if ahead.err != nil {
 			p.app.log.Trace().Err(ahead.err).Str(interpretedAheadRunLogField, run).

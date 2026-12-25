@@ -12,8 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yohimik/kit/pkg/clock"
-
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
@@ -151,7 +149,7 @@ func (w *workspaceRecorder) acquire(ctx context.Context) (func() error, error) {
 			return nil, config.WithDiagnostic("E336", fmt.Errorf(
 				"E336: repository %s: resolve release-lock push destination: %w", r.repo.Name, resolveErr))
 		}
-		lock := release.NewLock(clock.System{}, release.LockSettings{Git: r.git, Remote: lockRemote, Log: r.git.Log, Run: w.app.runID})
+		lock := release.NewLock(w.app.clk, release.LockSettings{Git: r.git, Remote: lockRemote, Log: r.git.Log, Run: w.app.runID})
 		if w.app.returnJournal != nil {
 			lock.OnPrepared = func(_ context.Context, prepared release.PreparedLockIdentity) error {
 				return w.app.returnJournal.recordPreparedLock(r.repo.Name, prepared)
@@ -513,7 +511,7 @@ func (w *workspaceRecorder) prepare(ctx context.Context, pl *plan.Plan) error {
 			Bool("commit", r.repo.Commit.IsEnabled()).Bool("push", r.repo.Commit.IsPushEnabled()).
 			Msg("preparing repository release records")
 		r.hooks.env = env
-		owner := &App{root: r.repo.Root, cfg: r.repo.Config, git: r.git, log: r.git.Log}
+		owner := &App{clk: w.app.clk, root: r.repo.Root, cfg: r.repo.Config, git: r.git, log: r.git.Log}
 		if err := owner.checkBranchAllowed(ctx); err != nil {
 			return fmt.Errorf("repository %s: %w", r.repo.Name, err)
 		}
@@ -586,7 +584,7 @@ func (w *workspaceRecorder) includeDirs(r *repositoryRecord, dirs []string) ([]s
 			return nil, fmt.Errorf("repository %s commit.include path %q changed its resolved owner after preflight", r.repo.Name, path)
 		}
 	}
-	owner := &App{root: r.repo.Root, log: r.git.Log}
+	owner := &App{clk: w.app.clk, root: r.repo.Root, log: r.git.Log}
 	return owner.appendIncludeDirs(dirs, r.repo.Commit.Include), nil
 }
 
@@ -702,7 +700,7 @@ func (w *workspaceRecorder) record(recordCtx, observerCtx context.Context, rel *
 		return err
 	}
 	var failures []error
-	if err := (&changelog.Dispatcher{Log: r.git.Log, Now: clock.System{}.Now}).Record(ctx, rel); err != nil {
+	if err := (&changelog.Dispatcher{Log: r.git.Log, Now: w.app.clk.Now}).Record(ctx, rel); err != nil {
 		r.git.Log.Warn().Err(err).Str("package", rel.Pkg.Name).
 			Msg("source changelog record failed; the release tag decides the run outcome")
 		failures = append(failures, err)

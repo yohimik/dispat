@@ -745,7 +745,7 @@ func (r *runner) runDiagnostics() int {
 		level = "warn"
 	}
 	log := newLogger(level, format, r.stdout)
-	if err := app.New(*r.o.root, cfg, log).ValidateCommitMessage([]byte(r.inv.diagnosticMessage)); err != nil {
+	if err := app.New(app.Settings{Clock: r.scheduler, Root: *r.o.root, Config: cfg, Log: log}).ValidateCommitMessage([]byte(r.inv.diagnosticMessage)); err != nil {
 		return 1
 	}
 	return 0
@@ -784,7 +784,7 @@ func (r *runner) runWorker(found config.ResolvedFile) int {
 	}
 	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
-	if err := app.New(found.Root, cfg, log).ServeTasks(ctx, app.WorkerOptions{
+	if err := app.New(app.Settings{Clock: r.scheduler, Root: found.Root, Config: cfg, Log: log}).ServeTasks(ctx, app.WorkerOptions{
 		StateDir:    *r.o.workerStateDir,
 		IdleTimeout: time.Duration(*r.o.workerIdleTimeout) * time.Second,
 		Version:     selfupdate.Describe(Version).Version,
@@ -813,6 +813,7 @@ func (r *runner) runSelfUpdate() int {
 	src.Prerelease = *r.o.suPrerelease
 	src.Log = log
 	pending, err := app.SelfUpdate(ctx, app.SelfUpdateOptions{
+		Clock: r.scheduler,
 		Build: selfupdate.Describe(Version), Source: src, Release: *r.o.suRelease,
 		Check: *r.o.check, Force: *r.o.suForce, Rollback: *r.o.suRollback,
 		GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
@@ -928,6 +929,7 @@ func (r *runner) runInstall() int {
 	src.Log = log
 
 	pending, err := app.Install(ctx, app.InstallOptions{
+		Clock:      r.scheduler,
 		Repository: r.repository, Source: src, Release: *r.o.suRelease,
 		Asset: *r.o.instAsset, BinDir: *r.o.instBinDir, Name: *r.o.instName, Pipe: *r.o.instPipe,
 		Check: *r.o.check, Force: *r.o.suForce, Rollback: *r.o.suRollback,
@@ -1199,7 +1201,7 @@ func (r *runner) authorCommitWithoutConfig() int {
 	defer stop()
 	log := newLogger(orDefault(*r.o.logLevel, "info"), orDefault(*r.o.logFormat, "pretty"), r.stdout)
 	defaults := &config.File{LogLevel: orDefault(*r.o.logLevel, "info"), LogFormat: orDefault(*r.o.logFormat, "pretty")}
-	if authorErr := app.New(root, defaults, log).AuthorCommit(ctx, r.gitCommitArgs, r.stdout, r.stderr); authorErr != nil {
+	if authorErr := app.New(app.Settings{Clock: r.scheduler, Root: root, Config: defaults, Log: log}).AuthorCommit(ctx, r.gitCommitArgs, r.stdout, r.stderr); authorErr != nil {
 		log.Error().Err(authorErr).Msg("git commit failed")
 		return 1
 	}
@@ -1268,7 +1270,7 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 	// revision the run counts changes from, and the downstream expansion.
 	window := app.WindowOptions{Filter: sel, Since: *o.since, Consumers: *o.consumers}
 
-	a := app.NewWorkspace(root, cfg, r.workspace, log)
+	a := app.New(app.Settings{Clock: r.scheduler, Root: root, Config: cfg, Workspace: r.workspace, Log: log})
 	if r.inv.cmd == cmdRelease || r.inv.cmd == cmdRun {
 		concurrency, err := r.fs.GetIntSlice(planningConcurrencyFlagName)
 		if err != nil {
@@ -1292,7 +1294,7 @@ func (r *runner) dispatch(ctx context.Context, command configuredCommand) int {
 			log.Error().Err(err).Msg("cannot resolve git working directory")
 			return 1
 		}
-		if err := app.New(gitDir, cfg, log).AuthorCommit(ctx, r.gitCommitArgs, r.stdout, r.stderr); err != nil {
+		if err := app.New(app.Settings{Clock: r.scheduler, Root: gitDir, Config: cfg, Log: log}).AuthorCommit(ctx, r.gitCommitArgs, r.stdout, r.stderr); err != nil {
 			log.Error().Err(err).Msg("git commit failed")
 			return 1
 		}

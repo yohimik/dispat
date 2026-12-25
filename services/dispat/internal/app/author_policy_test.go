@@ -53,7 +53,7 @@ func TestAuthorConfigurationPolicy(t *testing.T) {
 	root := t.TempDir()
 	cmd := exec.Command("git", "init", "--quiet", root)
 	require.NoError(t, cmd.Run())
-	a := New(root, &config.File{}, zerolog.Nop())
+	a := newTestApp(root, &config.File{}, zerolog.Nop())
 	gitConfig := func(key, value string) {
 		t.Helper()
 		require.NoError(t, exec.Command("git", "-C", root, "config", key, value).Run())
@@ -170,7 +170,7 @@ func TestAuthorOutputBoundAndQuoting(t *testing.T) {
 func TestAuthorSetupFailuresDoNotCreateACommitOrLeakWrappers(t *testing.T) {
 	root := t.TempDir()
 	require.NoError(t, exec.Command("git", "init", "--quiet", root).Run())
-	a := New(root, &config.File{}, zerolog.Nop())
+	a := newTestApp(root, &config.File{}, zerolog.Nop())
 	ctx := context.Background()
 	require.NoError(t, exec.Command("git", "-C", root, "config", "commit.cleanup", "unknown").Run())
 	require.ErrorContains(t, a.AuthorCommit(ctx, []string{"-m", "feat(core): add"}, io.Discard, io.Discard), "unsupported git cleanup")
@@ -197,7 +197,7 @@ func TestAuthorRejectsUnboundedGitMetadata(t *testing.T) {
 	bin := filepath.Join(root, "git")
 	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\nhead -c 70000 /dev/zero\n"), 0700))
 	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
-	a := New(root, &config.File{}, zerolog.Nop())
+	a := newTestApp(root, &config.File{}, zerolog.Nop())
 	text, err := a.gitOutput(context.Background(), "config", "--get", "commit.cleanup")
 	require.ErrorContains(t, err, "exceeds 64 KiB")
 	assert.Empty(t, text)
@@ -212,7 +212,7 @@ func TestAuthorRefusesNonRepositoryAndBypassBeforeCreatingHooks(t *testing.T) {
 	// which preflight operation detects the missing repository.
 	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	a := New(root, &config.File{}, zerolog.Nop())
+	a := newTestApp(root, &config.File{}, zerolog.Nop())
 	err := a.AuthorCommit(context.Background(), []string{"-m", "feat(core): add"}, io.Discard, io.Discard)
 	require.ErrorContains(t, err, "resolve git hooks")
 	err = a.AuthorCommit(context.Background(), []string{"-nm", "feat(core): add"}, io.Discard, io.Discard)

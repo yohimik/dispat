@@ -15,7 +15,7 @@ import (
 // that walk is not seen by a second one.
 func TestComputeReadsTheDiscoveredWorkspace(t *testing.T) {
 	root, cfg := newComputeRepository(t, 1)
-	a := New(root, cfg, zerolog.Nop())
+	a := newTestApp(root, cfg, zerolog.Nop())
 	require.NoError(t, a.discovery().err)
 	writeComputePackage(t, root, "late")
 

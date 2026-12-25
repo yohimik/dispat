@@ -12,7 +12,7 @@ import (
 // BenchmarkPrintErrorDiagnostics measures the allocation cost of reporting a
 // history with many invalid commit units, including the final count summary.
 func BenchmarkPrintErrorDiagnostics(b *testing.B) {
-	a := New(b.TempDir(), &config.File{}, zerolog.New(io.Discard))
+	a := newTestApp(b.TempDir(), &config.File{}, zerolog.New(io.Discard))
 	pl := &plan.Plan{Diagnostics: make([]plan.Diagnostic, 100)}
 	for i := range pl.Diagnostics {
 		pl.Diagnostics[i] = plan.Diagnostic{

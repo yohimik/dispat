@@ -17,7 +17,7 @@ func commitValidator(t *testing.T, parserConfig ccme.Config) (*App, *bytes.Buffe
 	t.Helper()
 	var logs bytes.Buffer
 	log := zerolog.New(&logs).Level(zerolog.DebugLevel)
-	return New(t.TempDir(), &config.File{ResolvedParser: parserConfig}, log), &logs
+	return newTestApp(t.TempDir(), &config.File{ResolvedParser: parserConfig}, log), &logs
 }
 
 func TestValidateCommitMessageAcceptsConfiguredMultiUnitMessage(t *testing.T) {

@@ -40,7 +40,7 @@ func wiredEnv(t *testing.T, pkg, tag, version string) {
 // steps behave exactly as before — no scoping, no masking, no env.
 func TestWireStepOutsideARun(t *testing.T) {
 	clearRunEnv(t)
-	a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 	var w WindowOptions
 
 	env, err := a.wireStep(&w)
@@ -55,7 +55,7 @@ func TestWireStepOutsideARun(t *testing.T) {
 func TestWireStepScopesAndMasks(t *testing.T) {
 	clearRunEnv(t)
 	wiredEnv(t, "core", "core@1.2.0", "1.2.0")
-	a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 	var w WindowOptions
 
 	env, err := a.wireStep(&w)
@@ -70,7 +70,7 @@ func TestWireStepScopesAndMasks(t *testing.T) {
 func TestWireStepKeepsAnExplicitFilter(t *testing.T) {
 	clearRunEnv(t)
 	wiredEnv(t, "core", "core@1.2.0", "1.2.0")
-	a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 	var w WindowOptions
 	w.Filter.Spaces = []string{"libs"}
 
@@ -87,7 +87,7 @@ func TestWireStepRefusesAGarbageVersion(t *testing.T) {
 	clearRunEnv(t)
 	wiredEnv(t, "core", "core@1.2.0", "not-a-version")
 	var logs bytes.Buffer
-	a := New(t.TempDir(), &config.File{}, zerolog.New(&logs))
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.New(&logs))
 	var w WindowOptions
 
 	_, err := a.wireStep(&w)
@@ -112,7 +112,7 @@ func stepEnvRelease(t *testing.T, name, version string) *plan.Plan {
 // silently, no correction, no warning.
 func TestAlignStepAgreement(t *testing.T) {
 	var logs bytes.Buffer
-	a := New(t.TempDir(), &config.File{}, zerolog.New(&logs))
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.New(&logs))
 	pl := stepEnvRelease(t, "core", "1.2.0")
 	env := &runEnv{pkg: "core", tag: "core@1.2.0", next: mustVersion(t, "1.2.0")}
 
@@ -124,7 +124,7 @@ func TestAlignStepAgreement(t *testing.T) {
 // correction is W228, and the aligned release renders the run's own tag.
 func TestAlignStepCorrectsDrift(t *testing.T) {
 	var logs bytes.Buffer
-	a := New(t.TempDir(), &config.File{}, zerolog.New(&logs))
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.New(&logs))
 	pl := stepEnvRelease(t, "core", "1.3.0")
 	env := &runEnv{pkg: "core", tag: "core@1.2.0", next: mustVersion(t, "1.2.0")}
 
@@ -139,7 +139,7 @@ func TestAlignStepCorrectsDrift(t *testing.T) {
 // nothing written.
 func TestAlignStepRefusesTheUnalignable(t *testing.T) {
 	var logs bytes.Buffer
-	a := New(t.TempDir(), &config.File{}, zerolog.New(&logs))
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.New(&logs))
 
 	pl := stepEnvRelease(t, "core", "1.2.0")
 	err := a.alignStep(pl, &runEnv{pkg: "ghost", tag: "ghost@1.0.0", next: mustVersion(t, "1.0.0")})
@@ -255,7 +255,7 @@ func TestStepEnvRefusesAGarbageUpdateListing(t *testing.T) {
 	t.Setenv(plan.UpdatedEnvPrefix+"CORE_OLD_VERSION", "not-a-version")
 	t.Setenv(plan.UpdatedEnvPrefix+"CORE_NEW_VERSION", "1.1.0")
 	var logs bytes.Buffer
-	a := New(t.TempDir(), &config.File{}, zerolog.New(&logs))
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.New(&logs))
 	var w WindowOptions
 
 	_, err := a.wireStep(&w)
@@ -291,7 +291,7 @@ func TestStepEnvReadsTheReleasingWorkspace(t *testing.T) {
 // replan's, the correction is W228, and a matching listing passes silently.
 func TestAlignStepAlignsDriftedUpdates(t *testing.T) {
 	var logs bytes.Buffer
-	a := New(t.TempDir(), &config.File{}, zerolog.New(&logs))
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.New(&logs))
 	pl := stepEnvRelease(t, "app", "1.2.0")
 	pl.Releases["app"].Updates = []plan.ProviderUpdate{
 		{Name: "core", From: mustVersion(t, "1.1.0"), To: mustVersion(t, "1.2.0")}}
@@ -318,7 +318,7 @@ func TestAlignStepAlignsDriftedUpdates(t *testing.T) {
 // itself.
 func TestAlignStepIgnoresATagOnlyDifference(t *testing.T) {
 	var logs bytes.Buffer
-	a := New(t.TempDir(), &config.File{}, zerolog.New(&logs))
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.New(&logs))
 	pl := stepEnvRelease(t, "app", "1.2.0")
 	planned := []plan.ProviderUpdate{
 		{Name: "core", From: mustVersion(t, "1.0.0"), To: mustVersion(t, "1.1.0"), Tag: "core@1.1.0"}}
@@ -335,7 +335,7 @@ func TestAlignStepIgnoresATagOnlyDifference(t *testing.T) {
 // TestAlignStepWithoutAListingKeepsTheReplans: an environment carrying no
 // updates listing says nothing about them, and the replan's stand.
 func TestAlignStepWithoutAListingKeepsTheReplans(t *testing.T) {
-	a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 	pl := stepEnvRelease(t, "app", "1.2.0")
 	planned := []plan.ProviderUpdate{
 		{Name: "core", From: mustVersion(t, "1.0.0"), To: mustVersion(t, "1.1.0")}}
@@ -357,7 +357,7 @@ func TestReadExportPrefersTheOutputFile(t *testing.T) {
 	t.Setenv("DISPAT_OUTPUT", out)
 	t.Setenv(plan.PackageEnvVar, "core")
 
-	a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 	e := a.readExport([]string{"core"})
 	assert.True(t, e.covers("core"))
 	assert.Equal(t, "/dist/a.tgz /dist/b.tgz", e.value, "the file's last word wins over the environment")
@@ -374,7 +374,7 @@ func TestReadExportDeduplicates(t *testing.T) {
 	t.Setenv("DISPAT_OUTPUT", out)
 	t.Setenv(plan.PackageEnvVar, "core")
 
-	a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+	a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 	e := a.readExport([]string{"core"})
 	assert.Equal(t, "/dist/a.tgz /dist/b.tgz", e.value, "one path, one attachment, whatever restated it")
 }

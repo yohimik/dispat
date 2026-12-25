@@ -114,6 +114,7 @@ func opts(t *testing.T, build selfupdate.Build, src selfupdate.Source) (*SelfUpd
 	t.Helper()
 	var out bytes.Buffer
 	return &SelfUpdateOptions{
+		Clock: clock.System{},
 		Build: build, Source: src, GOOS: "linux", GOARCH: "amd64",
 		Out: &out, Log: zerolog.New(&out),
 	}, &out

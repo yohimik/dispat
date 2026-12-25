@@ -25,8 +25,14 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
 
+// errSelfUpdateWithoutClock is SelfUpdate's refusal of options with no Clock.
+var errSelfUpdateWithoutClock = errors.New("app: the self-update options have no clock: set their Clock")
+
 // SelfUpdateOptions is one `dispat self-update` invocation.
 type SelfUpdateOptions struct {
+	// Clock is what every download, version check and backup date is
+	// measured on. Required: SelfUpdate refuses to run without one.
+	Clock clock.Schedulerx
 	// Build is what the running binary knows about itself.
 	Build selfupdate.Build
 	// Source is where the replacement comes from.
@@ -58,6 +64,9 @@ type SelfUpdateOptions struct {
 // decides its exit code. It is false whenever the command actually did the
 // work, so an ordinary run never looks like a failed gate.
 func SelfUpdate(ctx context.Context, opts SelfUpdateOptions) (pending bool, err error) {
+	if opts.Clock == nil {
+		return false, errSelfUpdateWithoutClock
+	}
 	if opts.Rollback {
 		return rollback(ctx, opts)
 	}
@@ -157,9 +166,9 @@ func installRelease(ctx context.Context, opts SelfUpdateOptions, rel selfupdate.
 	if !opts.JSON {
 		fmt.Fprintf(opts.Out, "downloading %s (%s)\n", asset.Name, humanBytes(asset.Size))
 	}
-	installer := selfupdate.NewInstaller(clock.System{}, selfupdate.InstallerSettings{
+	installer := selfupdate.NewInstaller(opts.Clock, selfupdate.InstallerSettings{
 		Client:    opts.Source.Client,
-		Validator: selfupdate.NewVersionValidator(clock.System{}, selfupdate.VersionValidator{Want: rel.Version.String()}),
+		Validator: selfupdate.NewVersionValidator(opts.Clock, selfupdate.VersionValidator{Want: rel.Version.String()}),
 		Token:     opts.Source.Token,
 		Log:       opts.Log,
 	})
@@ -347,7 +356,7 @@ func rollback(ctx context.Context, opts SelfUpdateOptions) (bool, error) {
 		return false, err
 	}
 	if opts.Check {
-		version, err := selfupdate.BackupVersion(ctx, clock.System{}, exe)
+		version, err := selfupdate.BackupVersion(ctx, opts.Clock, exe)
 		if errors.Is(err, selfupdate.ErrNoBackup) {
 			if opts.JSON {
 				opts.Log.Info().Bool("pending", false).Msg("no backup to roll back to")
@@ -369,7 +378,7 @@ func rollback(ctx context.Context, opts SelfUpdateOptions) (bool, error) {
 		return true, nil
 	}
 
-	from, to, err := selfupdate.Rollback(ctx, clock.System{}, exe)
+	from, to, err := selfupdate.Rollback(ctx, opts.Clock, exe)
 	if err != nil {
 		if errors.Is(err, selfupdate.ErrNoBackup) {
 			err = fmt.Errorf("%w; a backup is kept for a week after an update, "+

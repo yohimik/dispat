@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
@@ -28,7 +29,7 @@ func TestWorkspaceReleaseRejectsHeadsThatMovedAfterComposition(t *testing.T) {
 			}
 			recordGit(t, moved, "commit", "--allow-empty", "-qm", "fix(lib): concurrent change after composition")
 
-			_, err = NewWorkspace(control, loaded, workspace, zerolog.Nop()).Release(t.Context(), ReleaseOptions{})
+			_, err = New(Settings{Clock: clock.System{}, Root: control, Config: loaded, Workspace: workspace, Log: zerolog.Nop()}).Release(t.Context(), ReleaseOptions{})
 			require.ErrorContains(t, err, "E330")
 			_, statErr := os.Stat(filepath.Join(source, "pkg", "published"))
 			assert.ErrorIs(t, statErr, os.ErrNotExist, "head drift is refused before publication")

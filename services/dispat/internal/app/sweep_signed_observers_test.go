@@ -66,7 +66,7 @@ func signedObserverApp(t *testing.T, budget int, names []string, providers map[s
 	pl := runPlan(root, names, providers)
 	cfg := &config.File{Spaces: map[string]config.SpaceConfig{"libs": {Path: config.PathList{"libs"}}},
 		BuildConcurrency: budget}
-	return New(root, cfg, zerolog.Nop()), pl
+	return newTestApp(root, cfg, zerolog.Nop()), pl
 }
 
 // TestSweepSignedObserversSettleClaimsOutsideTheBudget is the wait cycle of

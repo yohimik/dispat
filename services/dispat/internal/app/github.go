@@ -130,7 +130,7 @@ func (w *githubWork) resolve(ctx context.Context, rel *plan.Release) (task, erro
 	gh, seen := w.releasers[spec.Key()]
 	if !seen {
 		var err error
-		if gh, err = githubReleaser(spec, w.app.log); err != nil {
+		if gh, err = githubReleaser(w.app.clk, spec, w.app.log); err != nil {
 			return nil, config.WithDiagnostic(plan.CodeRecordFailed, err)
 		}
 		if err := gh.Verify(ctx); err != nil {

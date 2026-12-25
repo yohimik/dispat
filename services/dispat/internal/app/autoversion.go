@@ -3,8 +3,6 @@ package app
 import (
 	"context"
 
-	"github.com/yohimik/kit/pkg/clock"
-
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -84,7 +82,7 @@ func (a *App) AutoVersion(ctx context.Context, opts AutoVersionOptions) error {
 	}
 
 	work := &autoVersionWork{
-		app: a, versioner: release.NewAutoVersioner(ctx, clock.System{}, release.AutoVersionerSettings{Plan: pl, Scanner: a.scan, Log: a.log}), policy: opts.policy(),
+		app: a, versioner: release.NewAutoVersioner(ctx, a.clk, release.AutoVersionerSettings{Plan: pl, Scanner: a.scan, Log: a.log}), policy: opts.policy(),
 	}
 	if _, err := a.sweepStep(ctx, pl, covered, work, opts.OnError, "auto-versioning"); err != nil {
 		return err

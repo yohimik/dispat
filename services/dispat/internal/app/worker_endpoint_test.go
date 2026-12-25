@@ -27,7 +27,7 @@ func TestWorkerFindsItsMailboxInTheRepositoryItRunsIn(t *testing.T) {
 	settings := &public.ExecutionConfig{Name: "build-a", SecretEnv: executionSecretEnv}
 
 	t.Run("an endpoint it states", func(t *testing.T) {
-		a := New(t.TempDir(), &config.File{}, zerolog.Nop())
+		a := newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 		endpoint, err := a.resolveWorkerEndpoint(t.Context(),
 			&public.ExecutionConfig{Name: "build-a", Endpoint: "/srv/mailbox.git"})
 		require.NoError(t, err)
@@ -44,7 +44,7 @@ func TestWorkerFindsItsMailboxInTheRepositoryItRunsIn(t *testing.T) {
 
 	for name, setup := range map[string]func(t *testing.T) *App{
 		"outside a repository": func(t *testing.T) *App {
-			return New(t.TempDir(), &config.File{}, zerolog.Nop())
+			return newTestApp(t.TempDir(), &config.File{}, zerolog.Nop())
 		},
 		"a remote that pushes to several places": func(t *testing.T) *App {
 			root, a := guardRepo(t, &config.File{})

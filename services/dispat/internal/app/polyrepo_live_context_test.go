@@ -10,6 +10,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -36,7 +37,7 @@ func TestExplicitWorkspaceDoesNotReadOrWriteMatchingInheritedLivePins(t *testing
 		{Name: config.ControlRepository, Root: root, ConfigPath: configPath, Config: &config.File{Shell: []string{"sh", "-c"}}, Control: true},
 		{Name: "source", Root: filepath.Join(root, "source"), Config: &config.File{}},
 	}}
-	a := NewWorkspace(root, workspace.Repositories[0].Config, workspace, zerolog.Nop())
+	a := New(Settings{Clock: clock.System{}, Root: root, Config: workspace.Repositories[0].Config, Workspace: workspace, Log: zerolog.Nop()})
 	pins := newWorkspacePins(a)
 	pin := strings.Repeat("a", 40)
 	require.NoError(t, pins.remember("source", &plan.Release{Pkg: &model.Package{Name: "lib", Repository: "source"}}, pin))

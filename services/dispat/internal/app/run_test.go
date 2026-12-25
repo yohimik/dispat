@@ -37,7 +37,7 @@ func runPlan(root string, names []string, providers map[string][]string) *plan.P
 // runApp is an App over runPlan's shape: one "libs" space, nothing executed.
 func runApp(root string) *App {
 	cfg := &config.File{Spaces: map[string]config.SpaceConfig{"libs": {Path: config.PathList{"libs"}}}}
-	return New(root, cfg, zerolog.Nop())
+	return newTestApp(root, cfg, zerolog.Nop())
 }
 
 // TestReportNothingResolved pins the split the run command draws when the
@@ -74,7 +74,7 @@ func TestScriptDefinedAnywhereSeesAnEmptySpaceFile(t *testing.T) {
 		[]byte(`{"spaces": {"empty": {"path": "emptyspace"}}}`), 0o644))
 	cfg, err := config.Load(filepath.Join(root, "dispat.json"), nil)
 	require.NoError(t, err)
-	a := New(root, cfg, zerolog.Nop())
+	a := newTestApp(root, cfg, zerolog.Nop())
 
 	assert.True(t, a.scriptDefinedAnywhere("special"),
 		"a space folder's script needs no package to be seen")

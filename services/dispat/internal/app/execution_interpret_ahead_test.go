@@ -34,7 +34,7 @@ func newAheadFixture(t *testing.T) aheadFixture {
 	loaded, err := config.Load(filepath.Join(sweep.root, "dispat.json"), nil)
 	require.NoError(t, err)
 	log := &aheadLog{}
-	node := New(t.TempDir(), loaded, zerolog.New(log).Level(zerolog.TraceLevel))
+	node := newTestApp(t.TempDir(), loaded, zerolog.New(log).Level(zerolog.TraceLevel))
 	ahead := node.newInterpretedPlansAhead()
 	t.Cleanup(ahead.Stop)
 	return aheadFixture{sweep: sweep, ahead: ahead, log: log, checkout: t.TempDir()}

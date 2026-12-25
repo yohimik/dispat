@@ -77,7 +77,7 @@ func BenchmarkComputePreview(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a := New(root, cfg, zerolog.Nop())
+		a := newTestApp(root, cfg, zerolog.Nop())
 		open, err := a.Compute(ctx, cfgPath, ComputeOptions{Out: io.Discard})
 		if err != nil {
 			b.Fatal(err)

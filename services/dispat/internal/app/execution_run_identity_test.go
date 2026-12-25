@@ -30,7 +30,7 @@ func TestAppPreparesOneDurableReturnIdentityBeforeListener(t *testing.T) {
 	require.NoError(t, err)
 	endpoint := "https://" + listener.Addr().String()
 	require.NoError(t, listener.Close())
-	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+	a := newTestApp(root, &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}, zerolog.Nop())
 	a.startExecutionRun()
@@ -54,7 +54,7 @@ func TestAppPersistsReturnListenOverrideForSameGenerationRestart(t *testing.T) {
 	}
 	root := t.TempDir()
 	fixtureGit(t, root, "init", "-q")
-	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+	a := newTestApp(root, &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}, zerolog.Nop())
 	a.startExecutionRun()
@@ -77,7 +77,7 @@ func TestExpiredRetainedReturnIdentityCanBeCleanedButCannotListen(t *testing.T) 
 	settings := &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}
-	a := New(root, settings, zerolog.Nop())
+	a := newTestApp(root, settings, zerolog.Nop())
 	a.startExecutionRun()
 	certificate, _, err := newRunReturnCertificate(endpoint)
 	require.NoError(t, err)
@@ -105,7 +105,7 @@ func TestExpiredRetainedReturnIdentityCanBeCleanedButCannotListen(t *testing.T) 
 	require.ErrorContains(t, err, "outside its validity period")
 	require.NoError(t, journal.close())
 	a.returnJournal = nil
-	restarted := New(root, settings, zerolog.Nop())
+	restarted := newTestApp(root, settings, zerolog.Nop())
 	require.NoError(t, restarted.reconcilePriorFirstRun(t.Context()),
 		"read-only cleanup must not require a live-valid certificate")
 }
@@ -116,7 +116,7 @@ func TestFirstNodeCanReopenExactActiveIdentityWithoutRotatingTLS(t *testing.T) {
 	}
 	root := t.TempDir()
 	fixtureGit(t, root, "init", "-q")
-	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+	a := newTestApp(root, &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}, zerolog.Nop())
 	a.startExecutionRun()
@@ -141,7 +141,7 @@ func TestFirstNodeRetainsActiveIdentityWhileItsPhysicalTaskLeaseIsHeld(t *testin
 	}
 	root := t.TempDir()
 	fixtureGit(t, root, "init", "-q")
-	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+	a := newTestApp(root, &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}, zerolog.Nop())
 	a.startExecutionRun()
@@ -172,7 +172,7 @@ func TestAnIdentityMadeAheadIsDurableOnceAwaited(t *testing.T) {
 	root := t.TempDir()
 	fixtureGit(t, root, "init", "-q")
 	endpoint := "https://127.0.0.1:43881"
-	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+	a := newTestApp(root, &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}, zerolog.Nop())
 	a.startExecutionRun()
@@ -189,7 +189,7 @@ func TestAnIdentityMadeAheadIsDurableOnceAwaited(t *testing.T) {
 func TestAnIdentityRefusedAheadIsAnsweredByAwait(t *testing.T) {
 	root := t.TempDir()
 	fixtureGit(t, root, "init", "-q")
-	a := New(root, &config.File{Execution: &config.ExecutionConfig{
+	a := newTestApp(root, &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}, zerolog.Nop())
 	a.startExecutionRun()
@@ -229,7 +229,7 @@ func TestARefusedIdentityStopsTheRunBeforeAnythingLeavesTheMachine(t *testing.T)
 	loaded, err := config.Load(filepath.Join(root, "dispat.json"), nil)
 	require.NoError(t, err)
 	log := &aheadLog{}
-	a := New(root, loaded, zerolog.New(log))
+	a := newTestApp(root, loaded, zerolog.New(log))
 
 	err = a.RunScript(t.Context(), "mark", RunOptions{OnError: OnErrorContinue})
 	require.Contains(t, log.String(), pinnedPlanningMaterializedMessage, "the run planned before the refusal")

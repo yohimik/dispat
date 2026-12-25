@@ -27,7 +27,7 @@ func (a *App) planFromMaterialization(ctx context.Context, pinned *planningMater
 	if err != nil {
 		return nil, err
 	}
-	private := NewWorkspace(pinned.root, capturedConfig, workspace, a.log)
+	private := New(Settings{Clock: a.clk, Root: pinned.root, Config: capturedConfig, Workspace: workspace, Log: a.log})
 	private.configSourceRoot = pinned.root
 	if a.planningRemotes == nil {
 		a.planningRemotes, err = a.capturePlanningRemotes(ctx)

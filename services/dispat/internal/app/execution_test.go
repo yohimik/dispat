@@ -127,7 +127,7 @@ const executionSecretEnv = "DISPAT_IT_EXECUTION_SECRET"
 func executionEntry(t *testing.T, cfg *config.File) (*App, *bytes.Buffer) {
 	t.Helper()
 	var logs bytes.Buffer
-	return New(t.TempDir(), cfg, zerolog.New(&logs).Level(zerolog.DebugLevel)), &logs
+	return newTestApp(t.TempDir(), cfg, zerolog.New(&logs).Level(zerolog.DebugLevel)), &logs
 }
 
 // executionWorkers is the one-link configuration the distributed rules are

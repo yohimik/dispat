@@ -81,7 +81,7 @@ func newSettleFleet(t testing.TB, consumerCommits, providerCommits bool) *settle
 	settleGit(t, sdk, "commit", "-qam", "fix(lib): repair")
 	head := settleGit(t, sdk, "rev-parse", "HEAD")
 
-	a := New(api, apiCfg, zerolog.Nop())
+	a := newTestApp(api, apiCfg, zerolog.Nop())
 	a.workspace = &config.Workspace{ControlRoot: api,
 		Repositories: []config.Repository{
 			{Name: "api", Root: api, Config: apiCfg, Commit: apiCfg.Commit, Imported: true, Entry: true,

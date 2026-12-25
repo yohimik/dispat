@@ -80,7 +80,7 @@ func newTagFixture(t testing.TB, format string, tags map[string][]string, order 
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := New(root, loaded, zerolog.Nop())
+	a := newTestApp(root, loaded, zerolog.Nop())
 	pkgs, err := a.packages()
 	if err != nil {
 		t.Fatal(err)

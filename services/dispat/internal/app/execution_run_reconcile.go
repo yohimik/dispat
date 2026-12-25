@@ -193,7 +193,7 @@ func (a *App) reconcilePriorSweep(ctx context.Context,
 	private, err := recomputePeerSweep(ctx, peerReleasePlanningOptions{
 		Inputs: bootstrap.PinnedInputs, Binding: binding, SourceDirs: sources,
 		SemanticGraphDigest: retained.Carrier.SemanticGraphDigest,
-		MaxPackBytes:        limits.MaxPackBytes, Log: a.log,
+		MaxPackBytes:        limits.MaxPackBytes, Log: a.log, Clock: a.clk,
 	})
 	if err != nil {
 		return fmt.Errorf(retainedSweepReplanFailureErrorFormat, err)

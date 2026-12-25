@@ -12,6 +12,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // A folder reference is part of the operation policy even when it does not
@@ -70,7 +71,7 @@ func TestPinnedPlanningConfigurationReferenceClosure(t *testing.T) {
 					fixtureGit(t, root, "commit", "-qm", "fix(core): capture native policy")
 					loaded, err := config.Load(filepath.Join(root, "dispat.json"), nil)
 					require.NoError(t, err)
-					first := New(root, loaded, zerolog.Nop())
+					first := newTestApp(root, loaded, zerolog.Nop())
 					original, err := first.selectedPlan(t.Context(), ReleaseOptions{})
 					require.NoError(t, err)
 					require.Equal(t, []string{"echo captured"}, original.Releases["core"].Pkg.Space.PublishScript)
@@ -101,10 +102,10 @@ func TestPinnedPlanningConfigurationReferenceClosure(t *testing.T) {
 					// current bytes; only a captured planner applies this boundary.
 					liveConfig, err := config.Load(filepath.Join(root, "dispat.json"), nil)
 					require.NoError(t, err)
-					local, err := New(root, liveConfig, zerolog.Nop()).selectedPlan(t.Context(), ReleaseOptions{})
+					local, err := newTestApp(root, liveConfig, zerolog.Nop()).selectedPlan(t.Context(), ReleaseOptions{})
 					require.NoError(t, err)
 					require.Equal(t, []string{"echo changed after capture"}, local.Releases["core"].Pkg.Space.PublishScript)
-					captured, err := New(root, loaded, zerolog.Nop()).planFromMaterialization(t.Context(), private, nil)
+					captured, err := newTestApp(root, loaded, zerolog.Nop()).planFromMaterialization(t.Context(), private, nil)
 					if location == "ambient" {
 						require.ErrorContains(t, err, "escapes captured sources")
 						require.Nil(t, captured)
@@ -113,6 +114,7 @@ func TestPinnedPlanningConfigurationReferenceClosure(t *testing.T) {
 						require.Equal(t, []string{"echo captured"}, captured.Releases["core"].Pkg.Space.PublishScript)
 					}
 					peer, err := recomputePeerReleasePlan(t.Context(), peerReleasePlanningOptions{
+						Clock: clock.System{},
 						Inputs: execution.PinnedRunInputs{Repositories: pinned.Repositories, ConfigFiles: configFiles,
 							Invocation: invocation, Selection: selection, Options: policy},
 						Binding: execution.ChoreographyRunBinding{Run: "closure", Generation: "one",

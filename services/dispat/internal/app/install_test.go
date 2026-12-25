@@ -133,6 +133,7 @@ func instOpts(t *testing.T, src selfupdate.Source) (*InstallOptions, *bytes.Buff
 	t.Helper()
 	var out bytes.Buffer
 	return &InstallOptions{
+		Clock:      clock.System{},
 		Repository: install.Repository{Owner: "acme", Repo: "tool"},
 		Source:     src, Asset: "tool-{os}-{arch}", BinDir: t.TempDir(),
 		GOOS: "linux", GOARCH: "amd64",
@@ -485,12 +486,12 @@ func TestInstallSaysWhenTheFolderIsNotOnPath(t *testing.T) {
 // TestInstallOptionsFallBackToTheRealMachine: the environment is a field so a
 // test can ask for a machine it is not running on, and nil is the real one.
 func TestInstallOptionsFallBackToTheRealMachine(t *testing.T) {
-	opts := InstallOptions{GOOS: "plan9"}
+	opts := InstallOptions{Clock: clock.System{}, GOOS: "plan9"}
 	assert.Equal(t, "plan9", opts.env().GOOS())
 	assert.False(t, opts.piping())
 
 	var out, errs bytes.Buffer
-	opts = InstallOptions{Out: &out, Err: &errs, Pipe: "sh"}
+	opts = InstallOptions{Clock: clock.System{}, Out: &out, Err: &errs, Pipe: "sh"}
 	assert.True(t, opts.piping())
 	assert.Same(t, &out, opts.pipeOut(), "a terminal reads the command's output beside the report")
 	opts.JSON = true

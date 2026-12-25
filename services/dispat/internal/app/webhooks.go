@@ -3,10 +3,8 @@ package app
 import (
 	"context"
 	"os"
-	"time"
 
 	public "github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -45,7 +43,7 @@ func (a *App) webhookDispatcher(pl *plan.Plan) *webhook.Dispatcher {
 // remember. A run that states no execution object names nothing, and its
 // payloads stay byte for byte what they were.
 func (a *App) newDispatcher(endpoints []webhook.Endpoint) *webhook.Dispatcher {
-	dispatcher := webhook.NewDispatcher(clock.System{}, webhook.Settings{Endpoints: endpoints, Log: a.log})
+	dispatcher := webhook.NewDispatcher(a.clk, webhook.Settings{Endpoints: endpoints, Log: a.log})
 	dispatcher.Sender = a.sender
 	return dispatcher
 }
@@ -84,7 +82,7 @@ func (a *App) Trigger(ctx context.Context, event string, progress *int, message 
 	defer wh.Close(context.WithoutCancel(ctx))
 	wh.Event(release.Event{
 		Name:     event,
-		Time:     time.Now(),
+		Time:     a.clk.Now(),
 		Package:  os.Getenv(plan.PackageEnvVar),
 		Stage:    os.Getenv("DISPAT_STAGE"),
 		Version:  os.Getenv(plan.NewVersionEnvVar),
@@ -130,7 +128,7 @@ func (a *App) triggerDispatcher() *webhook.Dispatcher {
 // line per releasing package, in plan order, so a listener knows the whole
 // intended run from the first delivery.
 func (a *App) releaseStartedEvent(pl *plan.Plan) release.Event {
-	ev := release.Event{Name: release.EventReleaseStarted, Time: time.Now(), Root: a.root}
+	ev := release.Event{Name: release.EventReleaseStarted, Time: a.clk.Now(), Root: a.root}
 	for _, name := range pl.Order {
 		rel := pl.Releases[name]
 		if !rel.IsReleasing() {
@@ -150,7 +148,7 @@ func (a *App) releaseStartedEvent(pl *plan.Plan) release.Event {
 // one line per executed package, mirroring what the summary logs. status is
 // the run's own word — "succeeded", "failed" or "interrupted".
 func (a *App) releaseFinishedEvent(pl *plan.Plan, results map[string]*release.Result, status string) release.Event {
-	ev := release.Event{Name: release.EventReleaseFinished, Time: time.Now(), Root: a.root, Status: status}
+	ev := release.Event{Name: release.EventReleaseFinished, Time: a.clk.Now(), Root: a.root, Status: status}
 	for _, name := range pl.Order {
 		res, ok := results[name]
 		if !ok {

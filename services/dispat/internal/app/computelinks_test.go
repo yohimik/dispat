@@ -25,7 +25,7 @@ func computeFleet(t *testing.T, repositories ...config.Repository) *App {
 	if len(repositories) > 0 {
 		root = repositories[0].Root
 	}
-	a := New(root, &config.File{}, zerolog.Nop())
+	a := newTestApp(root, &config.File{}, zerolog.Nop())
 	if len(repositories) > 0 {
 		repositories[0].Entry = true
 	}
@@ -197,7 +197,7 @@ func TestSuggestLinksExcludesDisabledRosterPeers(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, workspace)
 	require.Equal(t, []string{"offline"}, workspace.DisabledRepositoryNames())
-	a := New(root, cfg, zerolog.Nop())
+	a := newTestApp(root, cfg, zerolog.Nop())
 	a.workspace = workspace
 
 	for _, topology := range []string{"minimal", "star"} {
@@ -352,7 +352,7 @@ func TestApplyLinkChangesCreatesBothHalvesOfALink(t *testing.T) {
 	settleGit(t, api, "remote", "add", "origin", origin)
 	settleGit(t, api, "push", "-q", "origin", "HEAD:refs/heads/main")
 
-	a := New(api, apiCfg, zerolog.Nop())
+	a := newTestApp(api, apiCfg, zerolog.Nop())
 	a.workspace = &config.Workspace{ControlRoot: api,
 		Repositories: []config.Repository{
 			{Name: "api", Root: api, ConfigPath: filepath.Join(api, "dispat.json"), Config: apiCfg, Commit: apiCfg.Commit, Imported: true, Entry: true},
@@ -401,7 +401,7 @@ func TestApplyLinkChangesRejectsUnverifiableRecomposition(t *testing.T) {
 	settleGit(t, api, "remote", "add", "origin", origin)
 	settleGit(t, api, "push", "-q", "origin", "HEAD:refs/heads/main")
 
-	a := New(api, apiCfg, zerolog.Nop())
+	a := newTestApp(api, apiCfg, zerolog.Nop())
 	a.workspace = &config.Workspace{ControlRoot: api, Repositories: []config.Repository{{
 		Name: "api", Root: api, Config: apiCfg, Commit: apiCfg.Commit, Imported: true, Entry: true,
 	}}}
@@ -457,7 +457,7 @@ func TestApplyLinkChangesReportsStarConflictRevealedByCheckout(t *testing.T) {
 	settleGit(t, api, "push", "-q", "origin", "HEAD:refs/heads/main")
 
 	var logged bytes.Buffer
-	a := New(api, apiCfg, zerolog.New(&logged))
+	a := newTestApp(api, apiCfg, zerolog.New(&logged))
 	a.workspace = &config.Workspace{ControlRoot: api, Repositories: []config.Repository{{
 		Name: "api", Root: api, ConfigPath: filepath.Join(api, "dispat.json"), Config: apiCfg,
 		Commit: apiCfg.Commit, Imported: true, Entry: true,
@@ -484,7 +484,7 @@ func TestApplyLinkChangesLeavesALinkItCannotCreate(t *testing.T) {
 	api := filepath.Join(base, "api")
 	apiCfg := &config.File{Commit: &config.CommitConfig{}, Run: &config.RunConfig{}}
 	settleRepo(t, api, apiCfg)
-	a := New(api, apiCfg, zerolog.Nop())
+	a := newTestApp(api, apiCfg, zerolog.Nop())
 	a.workspace = &config.Workspace{ControlRoot: api,
 		Repositories: []config.Repository{
 			{Name: "api", Root: api, Config: apiCfg, Commit: apiCfg.Commit, Imported: true, Entry: true},

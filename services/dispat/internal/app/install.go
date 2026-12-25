@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
-	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/kit/pkg/clock"
@@ -24,8 +23,14 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
 
+// errInstallWithoutClock is Install's refusal of options with no Clock.
+var errInstallWithoutClock = errors.New("app: the install options have no clock: set their Clock")
+
 // InstallOptions is one `dispat install` invocation.
 type InstallOptions struct {
+	// Clock is what every download, pipe and backup date is measured on.
+	// Required: Install refuses to run without one.
+	Clock clock.Schedulerx
 	// Repository is whose releases are read. It is the command's one
 	// positional argument, already parsed.
 	Repository install.Repository
@@ -101,6 +106,9 @@ func (o InstallOptions) piping() bool { return o.Pipe != "" }
 // exit code. It is false whenever the command actually did the work, so an
 // ordinary run never looks like a failed gate.
 func Install(ctx context.Context, opts InstallOptions) (pending bool, err error) {
+	if opts.Clock == nil {
+		return false, errInstallWithoutClock
+	}
 	target, err := install.ResolveTarget(opts.BinDir, opts.Name, opts.Repository, opts.env())
 	if err != nil {
 		opts.Log.Error().Err(err).Msg("install failed")
@@ -111,7 +119,7 @@ func Install(ctx context.Context, opts InstallOptions) (pending bool, err error)
 	// Housekeeping, on every invocation and before anything else: the copy an
 	// earlier download of this tool kept is deleted once it is a week old,
 	// exactly as dispat's own is at the top of every run.
-	if selfupdate.PruneBackup(target.Path(), time.Now()) {
+	if selfupdate.PruneBackup(target.Path(), opts.Clock.Now()) {
 		opts.Log.Debug().Str("backup", selfupdate.BackupPath(target.Path())).
 			Msg("install: the previous copy of this tool has expired and was removed")
 	}
@@ -221,7 +229,7 @@ func alreadyInstalled(opts InstallOptions, target install.Target,
 // whatever was there as its backup.
 func installAsset(ctx context.Context, opts InstallOptions, target install.Target,
 	rel selfupdate.Release, asset selfupdate.Asset) error {
-	installer := install.NewInstaller(clock.System{}, install.Settings{Exe: target.Path(), Client: opts.Source.Client, Token: opts.Source.Token, Log: opts.Log})
+	installer := install.NewInstaller(opts.Clock, install.Settings{Exe: target.Path(), Client: opts.Source.Client, Token: opts.Source.Token, Log: opts.Log})
 	backup, err := installer.Install(ctx, asset)
 	if errors.Is(err, selfupdate.ErrPreviousBackupCleanup) {
 		opts.Log.Warn().Err(err).Str("path", target.Path()).
@@ -255,8 +263,8 @@ func installAsset(ctx context.Context, opts InstallOptions, target install.Targe
 // it, in the install folder, and reports what the command made of it.
 func runInstallPipe(ctx context.Context, opts InstallOptions, target install.Target,
 	rel selfupdate.Release, asset selfupdate.Asset) error {
-	installer := install.NewInstaller(clock.System{}, install.Settings{Exe: target.Path(), Client: opts.Source.Client, Token: opts.Source.Token, Log: opts.Log})
-	pipe := install.NewPipe(clock.System{}, install.Pipe{
+	installer := install.NewInstaller(opts.Clock, install.Settings{Exe: target.Path(), Client: opts.Source.Client, Token: opts.Source.Token, Log: opts.Log})
+	pipe := install.NewPipe(opts.Clock, install.Pipe{
 		Command: opts.Pipe, Dir: target.Dir,
 		Stdout: opts.pipeOut(), Stderr: opts.pipeOut(), Log: opts.Log,
 	})
@@ -386,7 +394,7 @@ func installRollback(opts InstallOptions, target install.Target) (bool, error) {
 		}
 		return true, nil
 	}
-	switch err := selfupdate.Restore(clock.System{}, target.Path()); {
+	switch err := selfupdate.Restore(opts.Clock, target.Path()); {
 	case errors.Is(err, selfupdate.ErrBackupNotKept):
 		// The tool is restored, which is what was asked for; only the copy
 		// that would make this reversible again is missing. Reporting that as

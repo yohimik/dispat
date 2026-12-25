@@ -520,7 +520,7 @@ func (a *App) previewReleasedGitHubBody(rel *plan.Release, commit string) string
 	if reason := withheldReason(spec.Enabled, spec.Channels, rel.Channel); reason != "" {
 		return "github release withheld: " + reason + "\n"
 	}
-	gh := githubBodyReleaser(spec, a.log)
+	gh := githubBodyReleaser(a.clk, spec, a.log)
 	gh.Root = a.root
 	return gh.RenderBody(rel, nil, commit, "")
 }

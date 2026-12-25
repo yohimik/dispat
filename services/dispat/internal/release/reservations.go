@@ -23,6 +23,7 @@ func CompiledReservationStages(p *plan.Plan) []ReservationStage {
 		return nil
 	}
 	plans := newStagePlans(p, changed)
+	// compiles the graph only; reads no clock
 	sched, _ := (&Executor{}).buildTaskGraph(p, changed, plans)
 	stages := make([]ReservationStage, 0, sched.Len())
 	for _, task := range sched.Nodes() {

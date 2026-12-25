@@ -70,7 +70,7 @@ func sweepApp(t *testing.T, budget int) (*App, *plan.Plan) {
 	pl := runPlan(root, []string{"a", "b", "c", "d"}, map[string][]string{"b": {"a"}, "c": {"b"}})
 	cfg := &config.File{Spaces: map[string]config.SpaceConfig{"libs": {Path: config.PathList{"libs"}}},
 		BuildConcurrency: budget}
-	return New(root, cfg, zerolog.Nop()), pl
+	return newTestApp(root, cfg, zerolog.Nop()), pl
 }
 
 func TestSweepRunsProvidersFirst(t *testing.T) {
@@ -116,7 +116,7 @@ func startTwoOfAChainAndTwoSingles(t *testing.T, opts sweepOptions) ([]string, s
 	pl := runPlan(root, []string{"a", "b", "c", "d", "e"}, map[string][]string{"b": {"a"}, "c": {"b"}})
 	cfg := &config.File{Spaces: map[string]config.SpaceConfig{"libs": {Path: config.PathList{"libs"}}},
 		BuildConcurrency: 2}
-	a := New(root, cfg, zerolog.Nop())
+	a := newTestApp(root, cfg, zerolog.Nop())
 	w := &fakeWork{block: make(chan struct{})}
 	type sweepResult struct {
 		report sweepReport

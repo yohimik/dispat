@@ -54,7 +54,7 @@ func heldJournalApp(t *testing.T) (*App, *atomic.Int64, string) {
 	cfg.Execution = &public.ExecutionConfig{Decentralized: &public.MarketplaceConfig{Enabled: true, Releases: true, Tasks: true,
 		Sonic: &public.SonicConfig{ChainID: journalTestChainID, RPCEnv: "APP_JOURNAL_TEST_RPC", SignerEnv: journalTestSignerEnv, Marketplace: journalTestMarketplace}}}
 	root := t.TempDir()
-	return New(root, cfg, zerolog.Nop()), &heard, root
+	return newTestApp(root, cfg, zerolog.Nop()), &heard, root
 }
 
 func requireNothingStarted(t *testing.T, err error, heard *atomic.Int64, root string) {

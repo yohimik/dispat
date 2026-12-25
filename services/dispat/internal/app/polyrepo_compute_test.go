@@ -8,6 +8,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 )
@@ -26,7 +27,7 @@ func TestCollectDependencyAdditionTargetsImportedConsumerConfig(t *testing.T) {
 		{Name: config.ControlRepository, Root: root, ConfigPath: controlPath, Config: control, Control: true},
 		{Name: "app-source", Root: ownerRoot, ConfigPath: ownerPath, Config: owner, Imported: true},
 	}}
-	a := NewWorkspace(root, control, workspace, zerolog.Nop())
+	a := New(Settings{Clock: clock.System{}, Root: root, Config: control, Workspace: workspace, Log: zerolog.Nop()})
 	var edits fileEdits
 	err := a.collectDepEdits(&edits, controlPath, []suggestion{{
 		action: actionAdd,

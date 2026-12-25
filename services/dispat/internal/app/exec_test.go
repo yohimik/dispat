@@ -31,7 +31,7 @@ func execRepo(t *testing.T, cfg *config.File) *App {
 		require.NoError(t, os.WriteFile(filepath.Join(root, dir, "package.json"),
 			[]byte(`{"name":"`+name+`","version":"1.0.0"}`), 0o644))
 	}
-	return New(root, cfg, zerolog.Nop())
+	return newTestApp(root, cfg, zerolog.Nop())
 }
 
 // layeredConfig is the shape most of these tests need: a name declared at

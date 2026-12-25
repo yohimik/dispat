@@ -35,7 +35,7 @@ func BenchmarkChangelogStepSkip(b *testing.B) {
 	if err := os.WriteFile(filepath.Join(dir, "CHANGELOG.md"), []byte(history.String()), 0o644); err != nil {
 		b.Fatal(err)
 	}
-	w := &changelogWork{app: New(dir, &config.File{}, zerolog.Nop())}
+	w := &changelogWork{app: newTestApp(dir, &config.File{}, zerolog.Nop())}
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()

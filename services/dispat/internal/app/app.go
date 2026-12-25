@@ -22,6 +22,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/scanner"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
@@ -42,6 +43,9 @@ type App struct {
 	log                                    zerolog.Logger
 	git                                    *gitx.LocalGitx
 	scan                                   scanner.Scannerx
+	// clk is the clock the composition root made: every wait, deadline and
+	// stamp the App hands to the packages it builds is measured on it.
+	clk clock.Schedulerx
 	// workspace is nil for legacy single-repository behavior. In polyrepo
 	// mode it is the immutable ownership map shared by every command.
 	workspace *config.Workspace
@@ -201,20 +205,35 @@ func (a *App) packages() ([]*model.Package, error) {
 	return a.pkgs, a.pkgsErr
 }
 
-// New assembles an App for one monorepo.
-func New(root string, cfg *config.File, log zerolog.Logger) *App {
-	return NewWorkspace(root, cfg, nil, log)
+// errAppWithoutClock is New's refusal of a nil clock. It panics at once
+// rather than at the first wait, which may be far into a run.
+var errAppWithoutClock = errors.New("app: the app has no clock: give New one")
+
+// Settings is what New assembles an App from: the clock it measures its time
+// on, the repository root and configuration, the composed repository
+// ownership map (nil for one monorepo), and the logger.
+type Settings struct {
+	Clock     clock.Schedulerx
+	Root      string
+	Config    *config.File
+	Workspace *config.Workspace
+	Log       zerolog.Logger
 }
 
-// NewWorkspace is New with a composed repository ownership map.
-func NewWorkspace(root string, cfg *config.File, workspace *config.Workspace, log zerolog.Logger) *App {
+// New assembles an App from settings. A nil settings.Clock panics with
+// errAppWithoutClock.
+func New(settings Settings) *App {
+	clk, root, cfg, workspace, log := settings.Clock, settings.Root, settings.Config, settings.Workspace, settings.Log
+	if clk == nil {
+		panic(errAppWithoutClock)
+	}
 	git := &gitx.LocalGitx{Dir: root, Log: log}
 	if cfg.Commit != nil {
 		// The configured identity covers every commit and annotated tag the
 		// run creates, so CI needs no `git config` step.
 		git.Name, git.Email = cfg.Commit.Name, cfg.Commit.Email
 	}
-	return &App{root: root, cfg: cfg, workspace: workspace, log: log, git: git, scan: scanner.New(),
+	return &App{clk: clk, root: root, cfg: cfg, workspace: workspace, log: log, git: git, scan: scanner.New(),
 		sender: execution.ResolveSender(cfg.Execution, false, os.Environ())}
 }
 

@@ -185,7 +185,7 @@ func intersect(a, b []string) []string {
 func TestSincePackagesAll(t *testing.T) {
 	root := t.TempDir()
 	pl := runPlan(root, []string{"a", "b"}, map[string][]string{})
-	a := New(root, &config.File{}, zerolog.Nop())
+	a := newTestApp(root, &config.File{}, zerolog.Nop())
 	covered, err := a.sincePackages(context.Background(), pl, SinceAll)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "b"}, covered)

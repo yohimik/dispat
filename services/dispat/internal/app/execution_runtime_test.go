@@ -84,7 +84,7 @@ func TestDistributedReleasePinsOnlySelectedBuildStages(t *testing.T) {
 	fixtureGit(t, root, "commit", "-qm", "fix(core): first")
 	loaded, err := config.Load(filepath.Join(root, "dispat.json"), nil)
 	require.NoError(t, err)
-	app := New(root, loaded, zerolog.Nop())
+	app := newTestApp(root, loaded, zerolog.Nop())
 	selected, err := app.selectedPlan(t.Context(), ReleaseOptions{})
 	require.NoError(t, err)
 	compiled, err := (&release.Executor{}).CompileTaskGraph(selected)

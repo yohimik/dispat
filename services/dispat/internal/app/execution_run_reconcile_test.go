@@ -25,14 +25,14 @@ func TestInterruptedFirstRunBeforeRemoteEffectsRetiresExactLocator(t *testing.T)
 	settings := &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}
-	first := New(root, settings, zerolog.Nop())
+	first := newTestApp(root, settings, zerolog.Nop())
 	first.startExecutionRun()
 	require.NoError(t, first.prepareFirstRunIdentity(t.Context(), "https://127.0.0.1:43881", ""))
 	prior := first.runID
 	require.NoError(t, first.returnJournal.close())
 	first.returnJournal = nil
 
-	restarted := New(root, settings, zerolog.Nop())
+	restarted := newTestApp(root, settings, zerolog.Nop())
 	require.NoError(t, restarted.reconcilePriorFirstRun(t.Context()))
 	gitDir, err := restarted.git.GitDir(t.Context())
 	require.NoError(t, err)
@@ -51,7 +51,7 @@ func TestInterruptedFirstRunRetainsPreparedLockBeforeReconciliation(t *testing.T
 	settings := &config.File{Execution: &config.ExecutionConfig{
 		Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 	}}
-	first := New(root, settings, zerolog.Nop())
+	first := newTestApp(root, settings, zerolog.Nop())
 	first.startExecutionRun()
 	require.NoError(t, first.prepareFirstRunIdentity(t.Context(), "https://127.0.0.1:43881", ""))
 	require.NoError(t, first.returnJournal.recordPreparedLock("", release.PreparedLockIdentity{
@@ -61,7 +61,7 @@ func TestInterruptedFirstRunRetainsPreparedLockBeforeReconciliation(t *testing.T
 	require.NoError(t, first.returnJournal.close())
 	first.returnJournal = nil
 
-	restarted := New(root, settings, zerolog.Nop())
+	restarted := newTestApp(root, settings, zerolog.Nop())
 	require.ErrorContains(t, restarted.reconcilePriorFirstRun(t.Context()), "cannot be read")
 	gitDir, err := restarted.git.GitDir(t.Context())
 	require.NoError(t, err)
@@ -91,7 +91,7 @@ func TestInterruptedFirstRunDeletesOnlyItsUnstartedRemoteLock(t *testing.T) {
 			settings := &config.File{Execution: &config.ExecutionConfig{
 				Workers: []config.ExecutionWorkerConfig{{Name: "peer"}},
 			}}
-			first := New(root, settings, zerolog.Nop())
+			first := newTestApp(root, settings, zerolog.Nop())
 			first.startExecutionRun()
 			require.NoError(t, first.prepareFirstRunIdentity(t.Context(), "https://127.0.0.1:43881", ""))
 			lock := release.NewLock(clock.System{}, release.LockSettings{Git: first.git, Remote: remote, Run: first.runID, Log: zerolog.Nop(),
@@ -109,7 +109,7 @@ func TestInterruptedFirstRunDeletesOnlyItsUnstartedRemoteLock(t *testing.T) {
 			}
 			require.NoError(t, first.returnJournal.close())
 			first.returnJournal = nil
-			restarted := New(root, settings, zerolog.Nop())
+			restarted := newTestApp(root, settings, zerolog.Nop())
 			err = restarted.reconcilePriorFirstRun(t.Context())
 			current, readErr := restarted.git.RemoteTagObject(t.Context(), remote, release.LockTagName)
 			require.NoError(t, readErr)

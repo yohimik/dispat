@@ -14,6 +14,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestPeerReleaseRecomputesFromCapturedBytesAndRefusesDifferentGraph(t *testing.T) {
@@ -31,7 +32,7 @@ func TestPeerReleaseRecomputesFromCapturedBytesAndRefusesDifferentGraph(t *testi
 	head := recordGit(t, root, "rev-parse", "HEAD")
 	loaded, err := config.Load(filepath.Join(root, "dispat.json"), nil)
 	require.NoError(t, err)
-	first := New(root, loaded, zerolog.Nop())
+	first := newTestApp(root, loaded, zerolog.Nop())
 	// Simulate a first node whose CPU-derived defaults differ from this peer's.
 	// The raw captured config still has no explicit concurrency values.
 	first.cfg.BuildConcurrency, first.cfg.PublishConcurrency = 7, 5
@@ -62,6 +63,7 @@ func TestPeerReleaseRecomputesFromCapturedBytesAndRefusesDifferentGraph(t *testi
 	fixtureGit(t, root, "commit", "-qm", "feat(core): later", "--allow-empty")
 	require.NoError(t, os.WriteFile(filepath.Join(root, "dispat.json"), []byte(`{"spaces":{}}`), 0o644))
 	peer, err := recomputePeerReleasePlan(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: inputs, Binding: binding, SemanticGraphDigest: graph.Digest(),
 		SourceDirs: map[string]string{"": root}, Log: zerolog.Nop(),
 		MaxPackBytes: 1 << 20,
@@ -84,6 +86,7 @@ func TestPeerReleaseRecomputesFromCapturedBytesAndRefusesDifferentGraph(t *testi
 	require.NoError(t, peer.close())
 
 	_, err = recomputePeerReleasePlan(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: inputs, Binding: binding, SemanticGraphDigest: "different",
 		SourceDirs: map[string]string{"": root}, Log: zerolog.Nop(),
 		MaxPackBytes: 1 << 20,
@@ -93,6 +96,7 @@ func TestPeerReleaseRecomputesFromCapturedBytesAndRefusesDifferentGraph(t *testi
 	wrongPlan := binding
 	wrongPlan.PlanDigest = "different"
 	_, err = recomputePeerReleasePlan(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: inputs, Binding: wrongPlan, SemanticGraphDigest: graph.Digest(),
 		SourceDirs: map[string]string{"": root}, Log: zerolog.Nop(),
 		MaxPackBytes: 1 << 20,
@@ -102,6 +106,7 @@ func TestPeerReleaseRecomputesFromCapturedBytesAndRefusesDifferentGraph(t *testi
 	wrongPolicy := inputs
 	wrongPolicy.Options = []byte("[]")
 	_, err = recomputePeerReleasePlan(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: wrongPolicy, Binding: binding, SemanticGraphDigest: graph.Digest(),
 		SourceDirs: map[string]string{"": root}, Log: zerolog.Nop(),
 		MaxPackBytes: 1 << 20,
@@ -115,7 +120,7 @@ func TestPeerReleaseRecomputesFleetFromCapturedOwners(t *testing.T) {
 	require.NoError(t, err)
 	workspace, err := config.ComposeWorkspaceWithPinResolver(t.Context(), loaded, configPath, control, nil, nil, nil)
 	require.NoError(t, err)
-	first := NewWorkspace(control, loaded, workspace, zerolog.Nop())
+	first := New(Settings{Clock: clock.System{}, Root: control, Config: loaded, Workspace: workspace, Log: zerolog.Nop()})
 	first.planningRemotes = map[string]planningRemoteCoordinate{"source": {}}
 	selected, err := first.selectedPlan(t.Context(), ReleaseOptions{})
 	require.NoError(t, err)
@@ -148,6 +153,7 @@ func TestPeerReleaseRecomputesFleetFromCapturedOwners(t *testing.T) {
 	binding := execution.ChoreographyRunBinding{Run: "fleet-run", Generation: "one",
 		PlanDigest: planDigest, GraphDigest: graph.Digest()}
 	peer, err := recomputePeerReleasePlan(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: inputs, Binding: binding, SemanticGraphDigest: graph.Digest(),
 		SourceDirs: map[string]string{config.ControlRepository: control, "source": source}, Log: zerolog.Nop(),
 		MaxPackBytes: 1 << 20,
@@ -159,6 +165,7 @@ func TestPeerReleaseRecomputesFleetFromCapturedOwners(t *testing.T) {
 
 	inputs.RepositoryCoordinates = nil
 	_, err = recomputePeerReleasePlan(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: inputs, Binding: binding, SemanticGraphDigest: graph.Digest(),
 		SourceDirs: map[string]string{config.ControlRepository: control, "source": source}, Log: zerolog.Nop(),
 		MaxPackBytes: 1 << 20,

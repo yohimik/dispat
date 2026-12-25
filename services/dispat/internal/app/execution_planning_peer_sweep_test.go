@@ -14,6 +14,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // peerSweepFixture is a one-package repository with a pinned sweep of it:
@@ -43,7 +44,7 @@ func newPeerSweepFixture(t *testing.T) peerSweepFixture {
 	head := recordGit(t, root, "rev-parse", "HEAD")
 	loaded, err := config.Load(filepath.Join(root, "dispat.json"), nil)
 	require.NoError(t, err)
-	first := New(root, loaded, zerolog.Nop())
+	first := newTestApp(root, loaded, zerolog.Nop())
 	pl, err := first.computePlan(t.Context())
 	require.NoError(t, err)
 	opts := RunOptions{OnError: OnErrorContinue, Window: WindowOptions{Since: anchorOID}, Args: []string{"--check"}}
@@ -83,6 +84,7 @@ func TestPeerSweepRecomputesCoverageAndTaskGraph(t *testing.T) {
 	root, inputs, binding, graphDigest := fixture.root, fixture.inputs, fixture.binding, fixture.graphDigest
 	fixtureGit(t, root, "commit", "-qm", "feat(core): later", "--allow-empty")
 	peer, err := recomputePeerSweep(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: inputs, Binding: binding, SemanticGraphDigest: graphDigest,
 		SourceDirs:   map[string]string{"": root},
 		MaxPackBytes: 1 << 20, Log: zerolog.Nop(),
@@ -99,6 +101,7 @@ func TestPeerSweepRecomputesCoverageAndTaskGraph(t *testing.T) {
 	inputs.Selection, err = json.Marshal(changed)
 	require.NoError(t, err)
 	_, err = recomputePeerSweep(t.Context(), peerReleasePlanningOptions{
+		Clock:  clock.System{},
 		Inputs: inputs, Binding: binding, SemanticGraphDigest: graphDigest,
 		SourceDirs:   map[string]string{"": root},
 		MaxPackBytes: 1 << 20, Log: zerolog.Nop(),

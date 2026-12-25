@@ -59,7 +59,7 @@ func (r *runner) runConfiguredExec(ctx context.Context, command configuredComman
 	// Straight after the config, which is all it needs: no plan unless
 	// --env asked for one, and no update check, for the same reason as if.
 	r.execOpts.Runtime = *r.o.runtimeType
-	code, err := app.NewWorkspace(resolvedRoot, cfg, r.workspace, log).Exec(ctx, r.execOpts)
+	code, err := app.New(app.Settings{Clock: r.scheduler, Root: resolvedRoot, Config: cfg, Workspace: r.workspace, Log: log}).Exec(ctx, r.execOpts)
 	if err != nil {
 		return 1
 	}
@@ -72,7 +72,7 @@ func (r *runner) runConfiguredIf(ctx context.Context, command configuredCommand)
 	// gets this far; every other `if` already ran without reading any of
 	// this. The caller dispatches here before the update check: no `if` path
 	// may cost a GitHub request, however much else it asked for.
-	a := app.NewWorkspace(resolvedRoot, cfg, r.workspace, log)
+	a := app.New(app.Settings{Clock: r.scheduler, Root: resolvedRoot, Config: cfg, Workspace: r.workspace, Log: log})
 	dir := r.resolveHelperDir()
 	if r.ifIn != nil {
 		var err error
@@ -114,7 +114,7 @@ func (r *runner) runConfiguredFor(ctx context.Context, command configuredCommand
 	// root, gets this far; a literal list already ran without reading any of
 	// this. The caller dispatches here before the update check: no loop path
 	// may cost a GitHub request, however much else it asked for.
-	a := app.NewWorkspace(resolvedRoot, cfg, r.workspace, log)
+	a := app.New(app.Settings{Clock: r.scheduler, Root: resolvedRoot, Config: cfg, Workspace: r.workspace, Log: log})
 	dir := r.resolveHelperDir()
 	if r.forIn != nil {
 		var err error

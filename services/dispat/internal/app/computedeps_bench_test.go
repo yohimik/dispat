@@ -46,7 +46,7 @@ func BenchmarkCollectDepEditsPerPackageLists(b *testing.B) {
 		removed := declared[len(declared)-providers]
 		apply = append(apply, suggestion{action: actionRemove, entry: removed.DependencyConfig, src: removed.Source})
 	}
-	a := New(root, &config.File{}, zerolog.Nop())
+	a := newTestApp(root, &config.File{}, zerolog.Nop())
 	cfgPath := filepath.Join(root, "dispat.json")
 	b.ReportAllocs()
 	b.ResetTimer()

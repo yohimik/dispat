@@ -184,7 +184,7 @@ func (a *App) previewGitHubBody(rel *plan.Release) string {
 	if reason := withheldReason(spec.Enabled, spec.Channels, rel.Channel); reason != "" {
 		return "github release withheld: " + reason + "\n"
 	}
-	gh := githubBodyReleaser(spec, a.log)
+	gh := githubBodyReleaser(a.clk, spec, a.log)
 	gh.Root = a.root
 	body := gh.RenderBody(rel, nil, "", "")
 	if name := changelog.Expand(gh.Format.ReleaseName, changelog.ReleaseLookup(rel)); name != "" {

@@ -9,6 +9,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -26,7 +27,7 @@ func TestComposedStepDoesNotCreateAWorkspaceWideTagMask(t *testing.T) {
 		{Name: "source-a", Config: &config.File{}},
 		{Name: "source-b", Config: &config.File{}},
 	}}
-	a := NewWorkspace(t.TempDir(), &config.File{}, workspace, zerolog.Nop())
+	a := New(Settings{Clock: clock.System{}, Root: t.TempDir(), Config: &config.File{}, Workspace: workspace, Log: zerolog.Nop()})
 	a.pkgs = []*model.Package{{Name: "a", Repository: "source-a"}}
 	a.pkgsOnce.Do(func() {})
 	var window WindowOptions
@@ -46,7 +47,7 @@ func TestComposedStepMasksEachResolvedOwnerAndSkipsUnknowns(t *testing.T) {
 		{Name: "Source-B", Config: &config.File{}},
 	}}
 	newApp := func(pkgs ...*model.Package) *App {
-		a := NewWorkspace(t.TempDir(), &config.File{}, workspace, zerolog.Nop())
+		a := New(Settings{Clock: clock.System{}, Root: t.TempDir(), Config: &config.File{}, Workspace: workspace, Log: zerolog.Nop()})
 		a.pkgs = pkgs
 		a.pkgsOnce.Do(func() {})
 		return a

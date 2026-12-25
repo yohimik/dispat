@@ -16,6 +16,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func recordGit(t *testing.T, root string, args ...string) string {
@@ -360,12 +361,12 @@ func TestSourceRecordTargetsIgnoreControlEnvironment(t *testing.T) {
 	require.NoError(t, a.resolveRepositoryRecords(context.Background(), []*model.Package{rel.Pkg}))
 	assert.Equal(t, "source", rel.Pkg.GitHub.Owner)
 	assert.Equal(t, "project", rel.Pkg.Changelog.Format.LinkRepo)
-	gh, err := githubReleaser(rel.Pkg.GitHub, zerolog.Nop())
+	gh, err := githubReleaser(clock.System{}, rel.Pkg.GitHub, zerolog.Nop())
 	require.NoError(t, err)
 	assert.Equal(t, "source", gh.Owner)
 	assert.Equal(t, "project", gh.Repo)
 	blank := model.GitHubSpec{Enabled: true, Format: model.RecordFormat{RepositoryResolved: true}}
-	_, err = githubReleaser(blank, zerolog.Nop())
+	_, err = githubReleaser(clock.System{}, blank, zerolog.Nop())
 	require.ErrorContains(t, err, "no repository configured")
 }
 

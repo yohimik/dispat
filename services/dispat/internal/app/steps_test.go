@@ -31,7 +31,7 @@ func stepApp(t *testing.T) (*App, *plan.Plan, *bytes.Buffer) {
 	}
 	buf := &bytes.Buffer{}
 	cfg := &config.File{Spaces: map[string]config.SpaceConfig{"libs": {Path: config.PathList{"libs"}}}}
-	return New(root, cfg, zerolog.New(buf)), pl, buf
+	return newTestApp(root, cfg, zerolog.New(buf)), pl, buf
 }
 
 // TestStepCoverage pins what a step command covers: the releasing packages,

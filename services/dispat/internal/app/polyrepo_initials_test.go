@@ -15,6 +15,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/filter"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestPolyrepoInitialVersionsRespectDeclarationOwnership(t *testing.T) {
@@ -32,7 +33,7 @@ func TestPolyrepoInitialVersionsRespectDeclarationOwnership(t *testing.T) {
 		{Name: "imported", Imported: true, Config: imported},
 	}}
 	var logs bytes.Buffer
-	a := NewWorkspace(t.TempDir(), control, workspace, zerolog.New(&logs))
+	a := New(Settings{Clock: clock.System{}, Root: t.TempDir(), Config: control, Workspace: workspace, Log: zerolog.New(&logs)})
 	pkgs := []*model.Package{
 		{Name: "core", Repository: "central"},
 		{Name: "app", Repository: "imported"},
@@ -70,7 +71,7 @@ func BenchmarkPolyrepoInitialVersionIndexes(b *testing.B) {
 				{Name: config.ControlRepository, Control: true, Config: cfg},
 				{Name: "source", Config: cfg},
 			}}
-			a := NewWorkspace("", cfg, workspace, zerolog.Nop())
+			a := New(Settings{Clock: clock.System{}, Root: "", Config: cfg, Workspace: workspace, Log: zerolog.Nop()})
 			b.ReportAllocs()
 			b.ResetTimer()
 			for b.Loop() {
@@ -101,7 +102,7 @@ func TestUnmatchedInitialsWarnInKeyOrder(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			var logs bytes.Buffer
-			a := NewWorkspace(t.TempDir(), cfg, workspace, zerolog.New(&logs))
+			a := New(Settings{Clock: clock.System{}, Root: t.TempDir(), Config: cfg, Workspace: workspace, Log: zerolog.New(&logs)})
 
 			assert.Equal(t, map[string]ccme.Version{"core": {Major: 1}}, a.initialVersions(pkgs))
 

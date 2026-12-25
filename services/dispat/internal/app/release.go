@@ -205,6 +205,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 		// The same task graph is authenticated at preflight and later drained.
 		// Publication lanes are graph edges, so the preflight compiler uses
 		// the group policy the final executor will use for this run.
+		// compiles the graph only; reads no clock
 		graphCompiler := &release.Executor{PublishGroup: publishByRepository,
 			PublishLanes: a.resolvePublishLanes(fleet)}
 		compiled, err = graphCompiler.CompileTaskGraph(pl)
@@ -405,7 +406,7 @@ func (a *App) Release(ctx context.Context, opts ReleaseOptions) (returned map[st
 			return nil, err
 		}
 	}
-	start := time.Now()
+	start := a.clk.Now()
 	var results map[string]*release.Result
 	if compiled != nil {
 		results, err = executor.RunCompiled(ctx, pl, compiled)
@@ -637,7 +638,7 @@ func (a *App) acquireReleaseLocks(ctx context.Context) (*workspaceRecorder, func
 		return nil, nil, config.WithDiagnostic("E336",
 			fmt.Errorf("resolve release-lock push destination: %w", resolveErr))
 	}
-	lock := release.NewLock(clock.System{}, release.LockSettings{Git: a.git, Remote: lockRemote, Log: a.log, Run: a.runID})
+	lock := release.NewLock(a.clk, release.LockSettings{Git: a.git, Remote: lockRemote, Log: a.log, Run: a.runID})
 	if a.returnJournal != nil {
 		lock.OnPrepared = func(_ context.Context, prepared release.PreparedLockIdentity) error {
 			return a.returnJournal.recordPreparedLock(choreographyAbsentIdentityText, prepared)
@@ -916,7 +917,7 @@ func (a *App) newReleaseExecutor(pl *plan.Plan, fleet *workspaceRecorder, gh *gh
 	if commitMode || fleet != nil {
 		tagger = nil
 	}
-	executor := release.NewExecutor(clock.System{}, release.Executor{
+	executor := release.NewExecutor(a.clk, release.Executor{
 		BuildConcurrency:   a.cfg.BuildConcurrency,
 		PublishConcurrency: a.cfg.PublishConcurrency,
 		Runner:             runner,
@@ -1058,8 +1059,8 @@ func (a *App) completeRelease(ctx context.Context, pl *plan.Plan, results map[st
 	// What only a distributed run has to say, before the line every release
 	// prints: which machine did what, and whether anything it authorized is
 	// still in doubt (CCME §28.9).
-	a.summarizeExecution(a.coordinator, pl, results, time.Since(start))
-	failed, _ := a.summarize(pl, results, time.Since(start))
+	a.summarizeExecution(a.coordinator, pl, results, a.clk.Since(start))
+	failed, _ := a.summarize(pl, results, a.clk.Since(start))
 	// Everything the run owed has now been attempted. What is left to decide
 	// is only what to report, in order of what the operator has to do about
 	// it: re-run an interrupted or failed run, or go and repair a release that
@@ -1214,7 +1215,7 @@ func (a *App) checkNotBehind(ctx context.Context, remote string) error {
 // mode, where GitHub recording moves to the finalize phase so the releases
 // reference the end-of-run commit.
 func (a *App) recorders(gh *ghDispatch, commitMode bool) []release.ReleaseRecorderx {
-	recs := []release.ReleaseRecorderx{&changelog.Dispatcher{Log: a.log, Now: clock.System{}.Now}}
+	recs := []release.ReleaseRecorderx{&changelog.Dispatcher{Log: a.log, Now: a.clk.Now}}
 	if !gh.empty() && !commitMode {
 		recs = append(recs, gh)
 	}
@@ -1269,7 +1270,7 @@ func (a *App) githubDispatch(pl *plan.Plan) *ghDispatch {
 		gh, seen := targets[spec.Key()]
 		if !seen {
 			var err error
-			if gh, err = githubReleaser(spec, a.log); err != nil {
+			if gh, err = githubReleaser(a.clk, spec, a.log); err != nil {
 				a.log.Warn().Err(err).Str("package", name).Msg("github releases disabled")
 			} else {
 				gh.Root = a.root
@@ -1288,8 +1289,8 @@ func (a *App) githubDispatch(pl *plan.Plan) *ghDispatch {
 // policy. The repository comes from the resolved spec or $GITHUB_REPOSITORY
 // ("owner/repo"), the token from the configured env var (default
 // $GITHUB_TOKEN).
-func githubReleaser(spec model.GitHubSpec, log zerolog.Logger) (*github.Releaser, error) {
-	gh := githubBodyReleaser(spec, log)
+func githubReleaser(clk clock.Schedulerx, spec model.GitHubSpec, log zerolog.Logger) (*github.Releaser, error) {
+	gh := githubBodyReleaser(clk, spec, log)
 	if gh.Owner == "" || gh.Repo == "" {
 		return nil, errors.New("no repository configured (set github.owner and github.repo, or $GITHUB_REPOSITORY)")
 	}
@@ -1306,7 +1307,7 @@ func githubReleaser(spec model.GitHubSpec, log zerolog.Logger) (*github.Releaser
 
 // githubBodyReleaser resolves body links without requiring credentials or a
 // network client; preview never publishes anything.
-func githubBodyReleaser(spec model.GitHubSpec, log zerolog.Logger) *github.Releaser {
+func githubBodyReleaser(clk clock.Schedulerx, spec model.GitHubSpec, log zerolog.Logger) *github.Releaser {
 	// The environment completes the pair only when the configuration states
 	// neither half of it, which is the record renderer's rule too: one helper,
 	// so a release and the links inside its body can never be resolved from
@@ -1332,7 +1333,7 @@ func githubBodyReleaser(spec model.GitHubSpec, log zerolog.Logger) *github.Relea
 	// whose release lives on the enterprise host.
 	format.LinkOwner, format.LinkRepo = owner, repo
 	format.LinkAPIURL = spec.APIURL
-	return github.NewReleaser(clock.System{}, github.ReleaserSettings{
+	return github.NewReleaser(clk, github.ReleaserSettings{
 		APIURL:      spec.APIURL,
 		AllPackages: spec.AllPackages,
 		Draft:       spec.Draft,

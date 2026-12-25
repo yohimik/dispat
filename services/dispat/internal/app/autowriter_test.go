@@ -43,7 +43,7 @@ func arRepo(t *testing.T) (*App, *plan.Plan, *bytes.Buffer) {
 
 	buf := &bytes.Buffer{}
 	cfg := &config.File{Spaces: map[string]config.SpaceConfig{"libs": {Path: config.PathList{"packages"}}}, BuildConcurrency: 2}
-	return New(root, cfg, zerolog.New(buf)), pl, buf
+	return newTestApp(root, cfg, zerolog.New(buf)), pl, buf
 }
 
 func arSeed(t *testing.T, a *App, rel, body string) {

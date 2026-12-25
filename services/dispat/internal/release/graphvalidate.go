@@ -30,6 +30,7 @@ func ValidateExecutionGraph(p *plan.Plan) error {
 		return nil
 	}
 	plans := newStagePlans(p, changed)
+	// compiles the graph only; reads no clock
 	sched, _ := (&Executor{}).buildTaskGraph(p, changed, plans)
 	cyclic := sched.CycleNodes()
 	if len(cyclic) == 0 {

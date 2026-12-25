@@ -15,7 +15,7 @@ func TestExplicitLocalConcurrencyUsesPersistentSharedSlotsWithoutReturnIdentity(
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	plain := New(home, &config.File{}, zerolog.Nop())
+	plain := newTestApp(home, &config.File{}, zerolog.Nop())
 	require.NoError(t, plain.prepareExplicitLocalSlots(t.Context()))
 	require.Nil(t, plain.localNodeSlots)
 	require.Empty(t, plain.localSlotRunID)
@@ -23,7 +23,7 @@ func TestExplicitLocalConcurrencyUsesPersistentSharedSlotsWithoutReturnIdentity(
 	settings := &config.File{Execution: &public.ExecutionConfig{
 		Name: "same-local-node", Concurrency: public.Int(2),
 	}}
-	first := New(home, settings, zerolog.Nop())
+	first := newTestApp(home, settings, zerolog.Nop())
 	err := first.prepareExplicitLocalSlots(t.Context())
 	if runtime.GOOS == "windows" {
 		require.Error(t, err, "explicit durable node capacity must refuse on Windows")
@@ -36,7 +36,7 @@ func TestExplicitLocalConcurrencyUsesPersistentSharedSlotsWithoutReturnIdentity(
 	root, err := sharedNodeSlotRoot()
 	require.NoError(t, err)
 	require.DirExists(t, root)
-	second := New(home, settings, zerolog.Nop())
+	second := newTestApp(home, settings, zerolog.Nop())
 	require.NoError(t, second.prepareExplicitLocalSlots(t.Context()))
 	require.Equal(t, first.localNodeSlots.AuthorityID(), second.localNodeSlots.AuthorityID())
 	require.NotEqual(t, first.localSlotRunID, second.localSlotRunID)

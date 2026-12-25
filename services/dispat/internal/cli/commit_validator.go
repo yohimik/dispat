@@ -57,7 +57,7 @@ func runCommitMessageValidator(hook commitHook, args []string, stderr io.Writer)
 		level = "warn"
 	}
 	log := newLogger(level, orDefault(os.Getenv("DISPAT_COMMIT_LOG_FORMAT"), "pretty"), stderr)
-	validator := app.New(".", &config.File{ResolvedParser: parserConfig}, log)
+	validator := app.New(app.Settings{Clock: hook.scheduler, Root: ".", Config: &config.File{ResolvedParser: parserConfig}, Log: log})
 	if err := validator.ValidateCommitMessage(message); err != nil {
 		return 1
 	}

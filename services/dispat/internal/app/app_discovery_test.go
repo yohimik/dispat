@@ -51,7 +51,7 @@ func discoveryFixture(tb testing.TB, count int) (string, *config.File) {
 // folder removed in between is the witness: a second walk would not see it.
 func TestPlanOptionsReuseTheDiscoveredWorkspace(t *testing.T) {
 	root, cfg := discoveryFixture(t, 3)
-	a := New(root, cfg, zerolog.Nop())
+	a := newTestApp(root, cfg, zerolog.Nop())
 	pkgs, err := a.packages()
 	require.NoError(t, err)
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "packages", "pkg001")))
@@ -93,7 +93,7 @@ func BenchmarkDiscoveryPerInvocation(b *testing.B) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		a := New(root, cfg, zerolog.Nop())
+		a := newTestApp(root, cfg, zerolog.Nop())
 		pkgs, err := a.packages()
 		if err != nil {
 			b.Fatal(err)

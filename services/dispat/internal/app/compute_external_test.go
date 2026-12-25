@@ -41,7 +41,7 @@ func TestComputeExternalProviderWriteBack(t *testing.T) {
 			cfg, err := config.Load(cfgPath, nil)
 			require.NoError(t, err)
 			var out bytes.Buffer
-			_, err = New(root, cfg, zerolog.Nop()).Compute(context.Background(), cfgPath, ComputeOptions{Write: true, Out: &out})
+			_, err = newTestApp(root, cfg, zerolog.Nop()).Compute(context.Background(), cfgPath, ComputeOptions{Write: true, Out: &out})
 			require.NoError(t, err)
 			assert.NotContains(t, out.String(), "- remove")
 
@@ -60,7 +60,7 @@ func TestComputeExternalProviderWriteBack(t *testing.T) {
 			}, edges)
 			assert.FileExists(t, path+config.BackupSuffix)
 			out.Reset()
-			remaining, err := New(root, cfg, zerolog.Nop()).Compute(context.Background(), cfgPath, ComputeOptions{Out: &out})
+			remaining, err := newTestApp(root, cfg, zerolog.Nop()).Compute(context.Background(), cfgPath, ComputeOptions{Out: &out})
 			require.NoError(t, err)
 			assert.Zero(t, remaining, "rewritten declarations converge")
 		})

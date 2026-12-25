@@ -15,13 +15,14 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/execution"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestPinnedPlanningConfigResolvesRelativeProvenanceFromAppRoot(t *testing.T) {
 	root := t.TempDir()
 	repositoryConfig := filepath.Join(root, "dispat.json")
 	require.NoError(t, os.WriteFile(repositoryConfig, []byte("{}"), 0o600))
-	a := New(root, &config.File{SourceFiles: []string{"dispat.json"}}, zerolog.Nop())
+	a := newTestApp(root, &config.File{SourceFiles: []string{"dispat.json"}}, zerolog.Nop())
 	files, err := a.pinnedConfigFiles()
 	require.NoError(t, err)
 	require.Equal(t, []execution.PinnedConfigFile{{Path: "dispat.json"}}, files)
@@ -33,7 +34,7 @@ func TestPinnedPlanningConfigResolvesRelativeProvenanceFromAppRoot(t *testing.T)
 	require.NoError(t, err)
 	relativeRoot, err := filepath.Rel(current, root)
 	require.NoError(t, err)
-	relativeApp := New(relativeRoot, &config.File{SourceFiles: []string{"dispat.json"}}, zerolog.Nop())
+	relativeApp := newTestApp(relativeRoot, &config.File{SourceFiles: []string{"dispat.json"}}, zerolog.Nop())
 	relativeFiles, err := relativeApp.pinnedConfigFiles()
 	require.NoError(t, err)
 	require.Equal(t, files, relativeFiles)
@@ -191,7 +192,7 @@ func TestPlanFromMaterializationUsesPinnedHistoryAndRehomesExecutionPaths(t *tes
 	defer func() { require.NoError(t, materialized.close()) }()
 
 	fixtureGit(t, root, "commit", "-qm", "feat(core): later minor", "--allow-empty")
-	a := New(root, loaded, zerolog.Nop())
+	a := newTestApp(root, loaded, zerolog.Nop())
 	a.SetPlanningConfigInvocation(PlanningConfigInvocation{Concurrency: []int{2, 1}, ConcurrencySet: true})
 	planFromPinned, err := a.planFromMaterialization(t.Context(), materialized, nil)
 	require.NoError(t, err)
@@ -208,7 +209,7 @@ func TestPlanFromMaterializationUsesPinnedHistoryAndRehomesExecutionPaths(t *tes
 	require.Equal(t, "0.0.1", planFromPinned.Releases["core"].Next.String())
 	require.Equal(t, filepath.Join(root, "packages", "core"), planFromPinned.Releases["core"].Pkg.Dir)
 	require.Equal(t, root, a.plannedOptions.Root)
-	live, err := New(root, loaded, zerolog.Nop()).plan(t.Context())
+	live, err := newTestApp(root, loaded, zerolog.Nop()).plan(t.Context())
 	require.NoError(t, err)
 	require.Equal(t, "0.1.0", live.Releases["core"].Next.String())
 
@@ -227,7 +228,7 @@ func TestPlanFromMaterializationUsesPinnedHistoryAndRehomesExecutionPaths(t *tes
 	})
 	require.NoError(t, err)
 	defer func() { require.NoError(t, laterPrivate.close()) }()
-	stale := New(root, loaded, zerolog.Nop())
+	stale := newTestApp(root, loaded, zerolog.Nop())
 	stale.SetPlanningConfigInvocation(PlanningConfigInvocation{Concurrency: []int{2, 1}, ConcurrencySet: true})
 	_, err = stale.planFromMaterialization(t.Context(), laterPrivate, nil)
 	require.ErrorContains(t, err, "control config changed between load and captured planning snapshot")
@@ -249,7 +250,7 @@ func TestPinnedFleetPlanKeepsRepositoryIdentityAndOriginalExecutionPaths(t *test
 	})
 	require.NoError(t, err)
 	defer pinned.Close()
-	a := NewWorkspace(control, loaded, workspace, zerolog.Nop())
+	a := New(Settings{Clock: clock.System{}, Root: control, Config: loaded, Workspace: workspace, Log: zerolog.Nop()})
 	private, err := a.openPinnedPlanning(t.Context(), pinned, nil)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, private.close()) }()
