@@ -48,6 +48,8 @@ const (
 	// `git gc` removed them as empty.
 	looseObjectTemporaryMaximumAttempts = 100
 	looseObjectFolderNameLength         = 2
+	// looseObjectPackFolderName is the folder of a store that holds its packs.
+	looseObjectPackFolderName = "pack"
 	// looseObjectMaximumBytes bounds one object written here. A larger one
 	// is left to git, and is also more than the batch reader reads back.
 	looseObjectMaximumBytes = transportTreeReadMaximumBytes
@@ -513,6 +515,20 @@ func (w *looseObjectWriter) holdsReadableCommit(ctx context.Context, oid string)
 	return err == nil && len(types) == 1 && types[0] == transportCommitObjectTypeName
 }
 
+// holdsLooseCommit reports whether the store holds oid as a loose commit
+// file that inflates whole and hashes to its name. The reader is not asked.
+func (w *looseObjectWriter) holdsLooseCommit(oid string) bool {
+	if !transportOID(oid) {
+		return false
+	}
+	file, err := os.Open(w.formatObjectPath(oid))
+	if err != nil {
+		return false
+	}
+	defer func() { _ = file.Close() }()
+	return isLooseObjectWhole(file, oid, w.store.format, transportCommitObjectTypeName)
+}
+
 // isLooseObjectWhole reports whether a loose object file inflates whole into
 // an object of the given type that hashes to oid.
 func isLooseObjectWhole(file io.Reader, oid, format, objectType string) bool {
@@ -588,6 +604,11 @@ func findOwnOrReference(request transportObjectWrite, name, oid, objectType stri
 		return nil, fmt.Errorf(looseObjectOwnKindErrorFormat, errObjectWriteLeftToGit, name, objectType, oid, kind)
 	}
 	return nil, nil
+}
+
+// objectFolder is the store's object folder.
+func (w *looseObjectWriter) objectFolder() string {
+	return w.store.directory
 }
 
 func (w *looseObjectWriter) formatObjectPath(oid string) string {

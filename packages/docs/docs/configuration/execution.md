@@ -234,12 +234,20 @@ cache, so for a mailbox on NFS, SMB or a cluster file system use a `file://`, `s
   the empty file a power loss can leave, and an object held only in a pack send the write to `git push`. A ref value
   counts as a reason to leave objects out only when the repository holds that commit and can read it. The transaction
   also verifies every other ref the copy stopped at; when one of them moved, nothing moves and the write goes to
-  `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held while both sides
-  still hold it, as git prunes no unreferenced object younger than `gc.pruneExpire`. When the repository states
-  `gc.pruneExpire`, only the refs count. A message this process just wrote (a ledger transaction's records, among the
+  `git push`. A commit this process copied in the last hour, with all it reaches, also counts as held while this side
+  holds it and the repository still holds it as the loose file the copy wrote, as git prunes no unreferenced loose
+  object younger than `gc.pruneExpire`. A collection can drop unreferenced objects from a pack at once, as
+  `git repack -ad` does. So when the repository's packs differ from those of the last copy, a pack gone or a pack
+  added, or the modification time of its pack folder differs, these commits no longer count, and a debug line says
+  so. Two cases stay outside this: a collection that drops objects while a copy is running, and two collections
+  between two copies, one that packs history and one that drops that pack, when the repository's packs are the same
+  before and after them (none, or a pack a ref kept that comes back under the same name) and the pack folder's time,
+  as this process reads it, has not moved. When the repository states `gc.pruneExpire`, or borrows objects from another
+  repository through `objects/info/alternates` or through `GIT_ALTERNATE_OBJECT_DIRECTORIES` in the environment its git
+  processes receive, only the refs count. A message this process just wrote (a ledger transaction's records, among the
   last 1024 objects and 4 MiB it wrote) is copied from the bytes it wrote rather than read back from its store, while
-  the object's loose file is still there with the size it was written with: an object the store lost, or whose file
-  was cut short, is read from the store as `git push` reads it, found missing or corrupt, and the write fails. One
+  the object's loose file is still there with the size it was written with: an object the store lost, or whose file was
+  cut short, is read from the store as `git push` reads it, found missing or corrupt, and the write fails. One
   difference from `git push` remains: a loose file damaged without changing its size is not read, so the copy succeeds
   where `git push` would refuse; every object copied still has to hash to its own name.
 - **Fetches.** A fetch copies the same way into the checkout, then sets the transport refs in one transaction that

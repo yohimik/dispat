@@ -23,9 +23,10 @@ package gitx
 // caller states every one of them in the transaction that moves the refs:
 // the leased refs by their old values, the others by a `verify` line. So a
 // ref the walk relied on that moved before the commit fails the transaction,
-// and nothing moves. A concurrent `git gc --prune=now` that removes objects
-// still reachable from a ref is outside this, as it is outside `git push`,
-// whose connectivity check and ref update are not atomic either.
+// and nothing moves. A collection that drops objects at once while a copy
+// is in flight, such as a concurrent `git gc --prune=now` or `git repack
+// -ad`, is outside this, as it is outside `git push`, whose connectivity
+// check and ref update are not atomic either.
 //
 // Every object read is hashed and refused unless it hashes to its own name,
 // because the receiving side of a push or a fetch recomputes every hash and a
@@ -46,12 +47,17 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/rs/zerolog"
 )
 
 const (
@@ -78,8 +84,18 @@ const (
 	// for: far inside git's default prune expiry of two weeks.
 	localClosureMemoLifetime = time.Hour
 	// localClosureMemoCount bounds the commits remembered per store.
-	localClosureMemoCount             = 4096
-	localObjectCopyPruneExpireSetting = "gc.pruneexpire"
+	localClosureMemoCount = 4096
+	// localClosureMemoIndexSuffix and localClosureMemoPackSuffix end the
+	// names of a pack's index and data files. git reads a pack through its
+	// index, and only while the data file is beside it.
+	localClosureMemoIndexSuffix    = ".idx"
+	localClosureMemoPackSuffix     = ".pack"
+	localClosureMemoAlternatesPath = "info/alternates"
+	// localClosureMemoAlternatesVariable lends a store's git processes the
+	// objects of other stores, as objects/info/alternates does.
+	localClosureMemoAlternatesVariable = "GIT_ALTERNATE_OBJECT_DIRECTORIES"
+	localClosureMemoVariableSeparator  = "="
+	localObjectCopyPruneExpireSetting  = "gc.pruneexpire"
 	// localObjectCopyMemoSeparator joins object ids into one memo key.
 	localObjectCopyMemoSeparator = ","
 
@@ -105,6 +121,19 @@ const (
 	localObjectCopyReaderContentError   = "gitx: reading the %d bytes of %s: %w"
 	localObjectCopyReaderTerminatorText = "gitx: the object %s has no terminating newline"
 	localObjectCopyReaderBrokenText     = "gitx: the object reader stopped at an earlier object: %w"
+
+	localClosureMemoForgottenMessage = "the closures copied before into this store are forgotten: " +
+		"its packs changed, and a pack they rested on may be gone"
+	localClosureMemoUnlistedMessage = "the closures copied before into this store are not consulted: " +
+		"its pack folder could not be listed"
+	localClosureMemoBorrowingMessage = "the closures copied before into this store are not consulted: " +
+		"it borrows objects from another store through objects/info/alternates or GIT_ALTERNATE_OBJECT_DIRECTORIES"
+	// localClosureMemoRepositoryLogField names the repository a line is
+	// about, localClosureMemoPackFolderLogField the pack folder it listed.
+	localClosureMemoRepositoryLogField = "dir"
+	localClosureMemoPackFolderLogField = "packFolder"
+	localClosureMemoPacksLogField      = "packs"
+	localClosureMemoCountLogField      = "commits"
 )
 
 // localObjectCopyIntegerSuffixes are the units git reads after an integer
@@ -152,12 +181,25 @@ type localObjectCopy struct {
 	// closures, when set, is the commits this process copied whole into the
 	// destination a short while ago; the walk stops at them as at a ref.
 	closures *localClosureMemo
+	// holdsLooseCommit and objectFolder are the destination's, set while
+	// closures is consulted; loose is the commits holdsLooseCommit answered
+	// for.
+	holdsLooseCommit func(oid string) bool
+	objectFolder     string
+	loose            map[string]bool
 }
 
 // readableCommitHolder is a destination writer that can tell a commit it
 // holds and can read.
 type readableCommitHolder interface {
 	holdsReadableCommit(ctx context.Context, oid string) bool
+}
+
+// looseStoreLocated is a destination writer that names its store's object
+// folder and tells a commit it holds as a whole loose file.
+type looseStoreLocated interface {
+	objectFolder() string
+	holdsLooseCommit(oid string) bool
 }
 
 // copiedObject is one object read from the source, with what it names.
@@ -195,6 +237,7 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 	if holder, isHolder := writer.(readableCommitHolder); isHolder {
 		c.holdsCommit = func(oid string) bool { return holder.holdsReadableCommit(ctx, oid) }
 	}
+	generation := c.consultClosures(writer)
 	collected, err := c.collect(ctx, format, tips)
 	if err != nil || len(collected) == 0 {
 		return err
@@ -217,9 +260,80 @@ func (c localObjectCopy) copyClosures(ctx context.Context, tips []string) error 
 		return fmt.Errorf(localObjectCopyDeclinedErrorFormat, errLocalCopyDeclined, err)
 	}
 	if err == nil {
-		c.closures.remember(collected)
+		c.rememberCopied(collected, generation)
 	}
 	return err
+}
+
+// rememberCopied adds a written copy's commits to the memo, unless the store
+// started borrowing objects during the copy.
+func (c *localObjectCopy) rememberCopied(collected map[string]*copiedObject, generation uint64) {
+	if c.closures == nil || c.isDestinationBorrowing() {
+		return
+	}
+	c.closures.remember(collected, generation)
+}
+
+// isDestinationBorrowing reports whether the destination reads objects of
+// another store: through objects/info/alternates, or through
+// GIT_ALTERNATE_OBJECT_DIRECTORIES in the environment the destination's own
+// git processes receive, its reader among them. A collection in the lender
+// is not seen in this store's pack folder.
+func (c *localObjectCopy) isDestinationBorrowing() bool {
+	return isBorrowingStore(c.objectFolder) || isBorrowingEnvironment(c.destination.formatEnvironment())
+}
+
+// consultClosures checks the memo against the destination before the walk
+// trusts it, and answers the memo's generation the copy may remember into.
+// It sets c's memo fields, c being copyClosures' own copy of the copier. A
+// destination that borrows objects, or whose packs cannot be listed, is
+// copied without the memo: a collection in the lender is not seen in this
+// store's pack folder.
+func (c *localObjectCopy) consultClosures(writer transportObjectWritable) uint64 {
+	if c.closures == nil {
+		return 0
+	}
+	located, isLocated := writer.(looseStoreLocated)
+	if !isLocated {
+		c.closures = nil
+		return 0
+	}
+	c.objectFolder = located.objectFolder()
+	if c.isDestinationBorrowing() {
+		c.closures.logDecline(c.destination.Log, localClosureMemoBorrowingMessage, nil).
+			Str(localClosureMemoRepositoryLogField, c.destination.Dir).Msg(localClosureMemoBorrowingMessage)
+		c.closures = nil
+		return 0
+	}
+	generation, err := c.closures.checkPacks(filepath.Join(c.objectFolder, looseObjectPackFolderName), c.destination.Log)
+	if err != nil {
+		c.closures.logDecline(c.destination.Log, localClosureMemoUnlistedMessage, err).
+			Str(localClosureMemoRepositoryLogField, c.destination.Dir).Msg(localClosureMemoUnlistedMessage)
+		c.closures = nil
+		return 0
+	}
+	c.holdsLooseCommit = located.holdsLooseCommit
+	return generation
+}
+
+// isBorrowingStore reports whether a store reads objects of another store
+// through objects/info/alternates. A file that cannot be told absent counts
+// as borrowing.
+func isBorrowingStore(objectFolder string) bool {
+	_, err := os.Lstat(filepath.Join(objectFolder, localClosureMemoAlternatesPath))
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// isBorrowingEnvironment reports whether a git process environment names
+// stores to borrow objects from.
+func isBorrowingEnvironment(environment []string) bool {
+	for _, variable := range environment {
+		name, value, _ := strings.Cut(variable, localClosureMemoVariableSeparator)
+		if name == localClosureMemoAlternatesVariable && value != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (c localObjectCopy) resolveFormat(ctx context.Context) (string, error) {
@@ -314,6 +428,22 @@ func (c *localObjectCopy) widen() {
 	c.boundary = widened
 }
 
+// isLooseCommit asks the destination once per remembered commit the walk
+// meets whether it holds it as a whole loose file.
+func (c *localObjectCopy) isLooseCommit(oid string) bool {
+	if c.holdsLooseCommit == nil {
+		return false
+	}
+	if isLoose, isChecked := c.loose[oid]; isChecked {
+		return isLoose
+	}
+	if c.loose == nil {
+		c.loose = make(map[string]bool)
+	}
+	c.loose[oid] = c.holdsLooseCommit(oid)
+	return c.loose[oid]
+}
+
 // isHeldCommit asks the destination once per boundary value the walk meets.
 func (c *localObjectCopy) isHeldCommit(oid string) bool {
 	if c.holdsCommit == nil {
@@ -388,11 +518,15 @@ func (w *closureWalk) run(tips []string) error {
 }
 
 // isRemembered reports whether the walk stops at a commit this process
-// copied whole a short while ago. The destination must still hold it, and
-// the source too: git push reads every commit no ref of the destination
-// reaches, so a source that lost one makes the push fail, and so the copy.
+// copied whole a short while ago. The destination must still hold it as the
+// loose file the copy wrote, and the source too: git push reads every commit
+// no ref of the destination reaches, so a source that lost one makes the
+// push fail, and so the copy. The destination's object reader is not asked:
+// a remembered commit that is no longer loose was packed by a collection the
+// memo did not see, and a reader that lives across collections can still
+// answer for it from a pack a later collection deleted.
 func (w *closureWalk) isRemembered(oid string) bool {
-	if !w.copy.closures.isWhole(oid) || !w.copy.isHeldCommit(oid) {
+	if !w.copy.closures.isWhole(oid) || !w.copy.isLooseCommit(oid) {
 		return false
 	}
 	_, isRead, err := w.readForComparison(oid, transportCommitObjectTypeName)
@@ -699,22 +833,52 @@ func parseGitInteger(value string) (int, bool) {
 // localClosureMemo remembers the commits whose whole closure this process
 // wrote into one store: every commit a copy collected, once the copy wrote or
 // renewed all of it, the rest of its closure being reachable from the refs
-// the copy stopped at. A later copy stops at such a commit as at a ref, so an
-// object is never left out because the store holds it, only because this
-// process wrote it there.
+// and remembered commits the copy stopped at. A later copy stops at such a
+// commit as at a ref, so an object is never left out because the store holds
+// it, only because this process wrote it there.
 //
-// The closure stays whole while nothing removes its objects. git prunes an
-// unreachable object only when it is older than gc.pruneExpire, two weeks by
-// default, and keeps what a younger object reaches; every object of the
-// closure was written or renewed when the commit was remembered. So a commit
-// is answered for an hour after it was remembered, and the owner consults the
-// memo only for a store that states no gc.pruneExpire. A `git gc --prune=now`
-// that removes unreachable objects at once is outside it. It is bounded and
-// safe for concurrent use; its owner is the localRepositoryRemote that copies
-// into the store.
+// The closure stays whole while nothing removes its objects. Every object
+// the copy wrote or renewed is loose, and git prunes an unreachable loose
+// object only when it is older than gc.pruneExpire, two weeks by default,
+// keeping what a younger object reaches; a prune that expires everything
+// takes the remembered commit with its closure. So a commit is answered for
+// an hour after it was remembered, only while its loose file is there, and
+// the owner consults the memo only for a store that states no gc.pruneExpire
+// and borrows no objects, through objects/info/alternates or
+// GIT_ALTERNATE_OBJECT_DIRECTORIES.
+//
+// The rest of the closure can live in packs, and `git repack -ad` drops an
+// unreachable packed object at once, whatever its age, while a younger loose
+// child stays readable. So the memo keeps the packs the store held when it
+// was last checked, and the modification time of their folder, and is
+// emptied when the set differs in any way, a pack gone or a pack added, or
+// when the time differs; its generation counts those times, so that a copy
+// that began before cannot remember into the emptied memo. Two limits
+// remain. A collection that drops objects at once while a copy is in flight
+// is outside it, as it is outside a push. And a pack that a collection makes
+// and a later one deletes, both between two checks, is not seen when the
+// store's packs are the same before and after and the folder's time, as this
+// process reads it, has not moved: a loose remembered commit above the
+// history that pack held then still counts. The time moves with every name
+// added to or removed from the folder, but a file system can keep it coarser
+// than two collections apart.
+//
+// It is bounded and safe for concurrent use; its owner is the
+// localRepositoryRemote that copies into the store.
 type localClosureMemo struct {
 	mu         sync.Mutex
 	remembered map[string]time.Time
+	// packs is every pack the store held at the last check, by name without
+	// suffix; nil before the first check. packFolderTime is the folder's
+	// modification time at that check. A copy that publishes a pack of its
+	// own must take both again after publishing.
+	packs          map[string]bool
+	packFolderTime time.Time
+	generation     uint64
+	// reportedDecline is the last reason the memo was not consulted, so that
+	// a lasting reason is a debug line once and trace after; a check of the
+	// packs clears it, so a reason that comes back is a debug line again.
+	reportedDecline string
 }
 
 func (m *localClosureMemo) isWhole(oid string) bool {
@@ -727,13 +891,94 @@ func (m *localClosureMemo) isWhole(oid string) bool {
 	return isRemembered && time.Since(at) < localClosureMemoLifetime
 }
 
-func (m *localClosureMemo) remember(collected map[string]*copiedObject) {
+// logDecline starts the line that says why a copy does not consult the
+// memo: debug the first time for a reason, trace while it repeats.
+func (m *localClosureMemo) logDecline(log zerolog.Logger, reason string, err error) *zerolog.Event {
+	m.mu.Lock()
+	isRepeated := m.reportedDecline == reason
+	m.reportedDecline = reason
+	m.mu.Unlock()
+	if isRepeated {
+		return log.Trace().Err(err)
+	}
+	return log.Debug().Err(err)
+}
+
+// checkPacks lists the pack folder and empties the memo when its packs or
+// its modification time differ from the last check's, and answers the
+// generation a copy that starts now remembers into. The folder is listed
+// under the lock, so the checks of two copies see the folder in the order
+// they keep.
+func (m *localClosureMemo) checkPacks(folder string, log zerolog.Logger) (uint64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	packs, packFolderTime, err := listPackFolder(folder)
+	if err != nil {
+		return m.generation, err
+	}
+	m.reportedDecline = ""
+	if m.packs != nil && (!maps.Equal(m.packs, packs) || !m.packFolderTime.Equal(packFolderTime)) {
+		if len(m.remembered) > 0 {
+			log.Debug().Str(localClosureMemoPackFolderLogField, folder).Int(localClosureMemoPacksLogField, len(packs)).
+				Int(localClosureMemoCountLogField, len(m.remembered)).Msg(localClosureMemoForgottenMessage)
+		}
+		m.remembered = nil
+		m.generation++
+	}
+	m.packs = packs
+	m.packFolderTime = packFolderTime
+	return m.generation, nil
+}
+
+// listPackFolder answers the packs of a pack folder that git can read, by
+// name without suffix: an index with its data file beside it. git installs a
+// pack's index last and removes it first, and finds packs by their indexes,
+// so a data file left without its index is no pack. It also answers the
+// folder's modification time, from the handle the listing reads. A folder
+// that is not there holds none, at the zero time. It is the one listing of
+// the folder a copy makes.
+func listPackFolder(folder string) (map[string]bool, time.Time, error) {
+	handle, err := os.Open(folder)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]bool{}, time.Time{}, nil
+	}
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	defer handle.Close()
+	info, err := handle.Stat()
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	entries, err := handle.ReadDir(-1)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	files := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		files[entry.Name()] = true
+	}
+	packs := make(map[string]bool)
+	for name := range files {
+		if base, isIndex := strings.CutSuffix(name, localClosureMemoIndexSuffix); isIndex && files[base+localClosureMemoPackSuffix] {
+			packs[base] = true
+		}
+	}
+	return packs, info.ModTime(), nil
+}
+
+// remember adds the commits of a copy that began at generation; the copy of
+// an emptied memo's earlier generation adds nothing.
+func (m *localClosureMemo) remember(collected map[string]*copiedObject, generation uint64) {
 	if m == nil {
 		return
 	}
 	now := time.Now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if generation != m.generation {
+		return
+	}
 	if m.remembered == nil || len(m.remembered)+len(collected) > localClosureMemoCount {
 		m.remembered = make(map[string]time.Time)
 	}
