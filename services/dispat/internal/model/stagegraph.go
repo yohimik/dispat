@@ -81,16 +81,6 @@ func (g StageGraph) IsNode(name string) bool {
 	return slices.ContainsFunc(g.Nodes, func(node StageNode) bool { return node.Name == name })
 }
 
-// Node answers one node by name.
-func (g StageGraph) Node(name string) (StageNode, bool) {
-	for _, node := range g.Nodes {
-		if node.Name == name {
-			return node, true
-		}
-	}
-	return StageNode{}, false
-}
-
 // Predecessors lists the nodes with an edge into name, in node order.
 func (g StageGraph) Predecessors(name string) []string {
 	var out []string
