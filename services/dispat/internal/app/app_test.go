@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
@@ -135,7 +136,7 @@ func TestRecordersAssembly(t *testing.T) {
 	empty := &ghDispatch{log: zerolog.Nop()}
 	assert.Len(t, a.recorders(empty, false), 1, "no resolved target, changelog alone")
 
-	one := &ghDispatch{all: []*github.Releaser{{}}, log: zerolog.Nop()}
+	one := &ghDispatch{all: []*github.Releaser{github.NewReleaser(clock.System{}, github.ReleaserSettings{})}, log: zerolog.Nop()}
 	assert.Len(t, a.recorders(one, false), 2)
 	assert.Len(t, a.recorders(one, true), 1, "commit mode: github moves to finalize")
 }

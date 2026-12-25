@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestResponseLimitRejectsEvenAValidJSONPrefix(t *testing.T) {
@@ -23,7 +24,7 @@ func TestResponseLimitRejectsEvenAValidJSONPrefix(t *testing.T) {
 				_, _ = w.Write([]byte(tc.body))
 			}))
 			defer srv.Close()
-			r := &Releaser{Client: srv.Client()}
+			r := NewReleaser(clock.System{}, ReleaserSettings{Client: srv.Client()})
 			data, status, err := r.do(context.Background(), apiCall{
 				Method: http.MethodGet, URL: srv.URL, WantStatus: http.StatusOK,
 				MaxBody: 2, What: "listing releases",

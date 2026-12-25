@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // longReleaseJSON is what GitHub answers about one release whose notes are
@@ -43,7 +44,7 @@ func TestRecordReadsBackAReleaseWithLongNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, rel.Record(context.Background(), testRelease()))
 }
 
@@ -62,6 +63,6 @@ func TestRecordReadsAnExistingReleaseWithLongNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, rel.Record(context.Background(), testRelease()))
 }

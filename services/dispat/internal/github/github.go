@@ -20,7 +20,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -105,6 +104,21 @@ var uploadClient = &http.Client{}
 // creates it at TargetCommitish when set, otherwise at the default branch
 // head.
 type Releaser struct {
+	ReleaserSettings
+
+	// log is Log converted to kit's logger, once, by NewReleaser. A releaser
+	// built as a literal has none and logs nothing, which is all it can do
+	// before it refuses for want of a clock.
+	log *logger.Logger
+	// scheduler measures the request timeouts and the waits between retries.
+	// Only NewReleaser sets it, so a releaser assembled without a clock
+	// refuses to call the API rather than reading the time some other way.
+	scheduler clock.Schedulerx
+}
+
+// ReleaserSettings is what NewReleaser builds a Releaser from. It holds no
+// state of the releaser's own, so it is safe to pass and copy by value.
+type ReleaserSettings struct {
 	APIURL string // default DefaultAPIURL; set for GitHub Enterprise
 	Owner  string
 	Repo   string
@@ -123,9 +137,8 @@ type Releaser struct {
 	Format changelog.Format
 	Client *http.Client // default: 30s-timeout client
 	// Log carries the skip notices and the invalid-attachment warnings. The
-	// zero value discards them. It is converted to kit's logger on first use
-	// and kept: set it before the first call, since a later assignment is not
-	// seen.
+	// zero value discards them. NewReleaser converts it to kit's logger once:
+	// a later assignment is not seen.
 	Log zerolog.Logger
 
 	// CommitSHA, when set (release-commit mode), is recorded in the release
@@ -153,17 +166,25 @@ type Releaser struct {
 	// Unexported: tests shrink the delay, nothing else has a reason to.
 	retries    int
 	retryDelay time.Duration
+}
 
-	// log is Log converted to kit's logger on first use, once per releaser:
-	// callers build a Releaser as a literal, so there is no constructor to
-	// convert it in.
-	logOnce sync.Once
-	log     *logger.Logger
+// errReleaserWithoutClock is a Releaser with no clock: NewReleaser given nil,
+// or a releaser built as a literal.
+var errReleaserWithoutClock = errors.New("github: the releaser has no clock: give NewReleaser one")
+
+// NewReleaser returns a releaser built from settings that measures its
+// timeouts and retry waits on scheduler and logs through settings.Log,
+// converted to kit's logger. A nil scheduler panics with
+// errReleaserWithoutClock: there is no error to return.
+func NewReleaser(scheduler clock.Schedulerx, settings ReleaserSettings) *Releaser {
+	if scheduler == nil {
+		panic(errReleaserWithoutClock)
+	}
+	return &Releaser{ReleaserSettings: settings, log: logbridge.FromZerolog(settings.Log), scheduler: scheduler}
 }
 
 // kitLog answers Log as a kit logger.
 func (r *Releaser) kitLog() *logger.Logger {
-	r.logOnce.Do(func() { r.log = logbridge.FromZerolog(r.Log) })
 	return r.log
 }
 
@@ -246,6 +267,9 @@ func retryableStatus(status int) bool {
 // call is re-issued on transient failures with exponential backoff, honoring
 // a Retry-After the server names (capped at maxRetryAfter).
 func (r *Releaser) do(ctx context.Context, call apiCall) ([]byte, int, error) {
+	if r.scheduler == nil {
+		return nil, 0, errReleaserWithoutClock
+	}
 	attempts := 1
 	if call.Retryable {
 		if attempts = r.retries; attempts <= 0 {
@@ -269,15 +293,11 @@ func (r *Releaser) do(ctx context.Context, call apiCall) ([]byte, int, error) {
 		if retryAfter > wait {
 			wait = min(retryAfter, maxRetryAfter)
 		}
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
+		if sleepErr := r.scheduler.Sleep(ctx, wait); sleepErr != nil {
 			// The transient failure is what the reader needs to see, but a
 			// run cancelled while waiting to retry must still answer
 			// context.Canceled to anything asking whether it was interrupted.
-			return data, status, errors.Join(err, ctx.Err())
-		case <-timer.C:
+			return data, status, errors.Join(err, sleepErr)
 		}
 	}
 }
@@ -287,7 +307,7 @@ func (r *Releaser) do(ctx context.Context, call apiCall) ([]byte, int, error) {
 func (r *Releaser) once(ctx context.Context, call apiCall, attempt int) ([]byte, int, time.Duration, error) {
 	if call.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, call.Timeout)
+		ctx, cancel = r.scheduler.WithTimeout(ctx, call.Timeout)
 		defer cancel()
 	}
 	req, err := http.NewRequestWithContext(ctx, call.Method, call.URL, call.Body)
@@ -311,8 +331,8 @@ func (r *Releaser) once(ctx context.Context, call apiCall, attempt int) ([]byte,
 			client = &http.Client{Timeout: defaultTimeout}
 		}
 	}
-	start := time.Now()
-	resp, err := httpx.Do(clock.System{}, client, req)
+	start := r.scheduler.Now()
+	resp, err := httpx.Do(r.scheduler, client, req)
 	if err != nil {
 		r.logCall(call, 0, attempt, start)
 		// net/http wraps a transport failure with the full request URL. The
@@ -372,7 +392,7 @@ func (r *Releaser) logCall(call apiCall, status, attempt int, start time.Time) {
 	if log := r.kitLog(); log.IsEnabled(logger.LevelDebug) {
 		log.Debug("github api call", logger.Str("method", call.Method), logger.Str("what", call.What),
 			logger.Int("status", status), logger.Int("attempt", attempt),
-			logger.Duration("elapsed", time.Since(start)))
+			logger.Duration("elapsed", r.scheduler.Since(start)))
 	}
 }
 

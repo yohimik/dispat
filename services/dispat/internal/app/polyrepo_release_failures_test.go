@@ -14,6 +14,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/github"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 func TestWorkspaceControlPushFailureRetainsPublishedSourceAndLocalCheckpoint(t *testing.T) {
@@ -214,10 +215,10 @@ func TestWorkspaceRecordKeepsSourceTagWhenGitHubRecordingFails(t *testing.T) {
 	source := w.byName["source"]
 	rel.Pkg.GitHub.Enabled = true
 	w.gh = &ghDispatch{byPkg: map[string]*github.Releaser{
-		rel.Pkg.Name: {
+		rel.Pkg.Name: github.NewReleaser(clock.System{}, github.ReleaserSettings{
 			APIURL: server.URL, Owner: "owner", Repo: "repo", Token: "token",
 			AllPackages: true, Client: server.Client(),
-		},
+		}),
 	}}
 
 	err := w.Record(t.Context(), rel)

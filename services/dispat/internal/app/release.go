@@ -1332,7 +1332,7 @@ func githubBodyReleaser(spec model.GitHubSpec, log zerolog.Logger) *github.Relea
 	// whose release lives on the enterprise host.
 	format.LinkOwner, format.LinkRepo = owner, repo
 	format.LinkAPIURL = spec.APIURL
-	return &github.Releaser{
+	return github.NewReleaser(clock.System{}, github.ReleaserSettings{
 		APIURL:      spec.APIURL,
 		AllPackages: spec.AllPackages,
 		Draft:       spec.Draft,
@@ -1340,7 +1340,7 @@ func githubBodyReleaser(spec model.GitHubSpec, log zerolog.Logger) *github.Relea
 		Repo:        repo,
 		Format:      format,
 		Log:         log,
-	}
+	})
 }
 
 // seq folds a scalar sequence back into text.

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,8 +19,10 @@ import (
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
+	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // testRelease returns a release whose scripts opted into a GitHub release:
@@ -90,8 +93,8 @@ func TestRecordUsesExportedCommit(t *testing.T) {
 	rel.Outputs = append(rel.Outputs, plan.Output{
 		Name: plan.PackageCommitExportPrefix + plan.EnvKey("core"), Value: "deadbeef", Source: "core:publish"})
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		CommitSHA: "aaaa", TargetCommitish: "aaaa"}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		CommitSHA: "aaaa", TargetCommitish: "aaaa"})
 	require.NoError(t, r.Record(context.Background(), rel))
 	assert.Equal(t, "deadbeef", gotBody.TargetCommitish)
 	assert.Contains(t, gotBody.Body, "- commit: deadbeef")
@@ -109,7 +112,7 @@ func TestRecordSkipsWithoutExport(t *testing.T) {
 	rel := testRelease()
 	rel.Outputs = nil
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	assert.NoError(t, r.Record(context.Background(), rel))
 }
 
@@ -129,7 +132,7 @@ func TestRecordCreatesRelease(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, rel.Record(context.Background(), testRelease()))
 
 	assert.Equal(t, "/repos/acme/mono/releases", gotPath)
@@ -153,7 +156,7 @@ func TestRecordMarksPrereleases(t *testing.T) {
 	rel := testRelease()
 	rel.Next = ccme.Version{Major: 1, Minor: 3, Prerelease: []string{"beta", "0"}}
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, r.Record(context.Background(), rel))
 
 	assert.Equal(t, "core@1.3.0-beta.0", gotBody.TagName)
@@ -166,7 +169,7 @@ func TestRecordUsesTheSpaceTagFormat(t *testing.T) {
 	rel := testRelease()
 	rel.Pkg.Space.TagFormat = "services/{name}@v{version}"
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, r.Record(context.Background(), rel))
 
 	assert.Equal(t, "services/core@v1.3.0", gotBody.TagName,
@@ -176,10 +179,10 @@ func TestRecordUsesTheSpaceTagFormat(t *testing.T) {
 func TestRecordCustomFormat(t *testing.T) {
 	srv, gotBody := captureServer(t)
 
-	rel := &Releaser{
+	rel := NewReleaser(clock.System{}, ReleaserSettings{
 		APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		Format: changelog.SpecFormat(model.RecordFormat{FeaturesTitle: "New Stuff"}),
-	}
+	})
 	require.NoError(t, rel.Record(context.Background(), testRelease()))
 	assert.Contains(t, gotBody.Body, "### New Stuff")
 }
@@ -202,14 +205,14 @@ func TestRecordAuthorsSectionSitsBeforeTheReleaseBlockAndFooter(t *testing.T) {
 	r.UnitAuthors = map[*ccme.Unit][]plan.Author{unit: {{Name: "Ada Lovelace", Email: "ada@example.com"}}}
 	r.WindowAuthors = []plan.Author{{Name: "Ada Lovelace", Email: "ada@example.com"}}
 
-	rel := &Releaser{
+	rel := NewReleaser(clock.System{}, ReleaserSettings{
 		APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		CommitSHA: "abc123def456",
 		Format: changelog.SpecFormat(model.RecordFormat{
 			AuthorsPlacement: changelog.AuthorsBoth,
 			Footer:           []model.EntryLine{{Line: []string{"---", "Released by dispat."}}},
 		}),
-	}
+	})
 	require.NoError(t, rel.Record(context.Background(), r))
 
 	body := gotBody.Body
@@ -231,10 +234,10 @@ func TestRecordWithCommitSHA(t *testing.T) {
 
 	// Push disabled: the commit SHA is documented in the body, but
 	// target_commitish must NOT be sent (the SHA is not on the remote).
-	rel := &Releaser{
+	rel := NewReleaser(clock.System{}, ReleaserSettings{
 		APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		CommitSHA: "abc123def456",
-	}
+	})
 	require.NoError(t, rel.Record(context.Background(), testRelease()))
 	assert.Contains(t, gotBody.Body, "### Release")
 	assert.Contains(t, gotBody.Body, "- commit: abc123def456")
@@ -246,10 +249,10 @@ func TestRecordWithTargetCommitish(t *testing.T) {
 	srv, gotBody := captureServer(t)
 
 	// Push enabled: the tag is additionally pinned to the pushed commit.
-	rel := &Releaser{
+	rel := NewReleaser(clock.System{}, ReleaserSettings{
 		APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		CommitSHA: "abc123def456", TargetCommitish: "abc123def456",
-	}
+	})
 	require.NoError(t, rel.Record(context.Background(), testRelease()))
 	assert.Equal(t, "abc123def456", gotBody.TargetCommitish)
 	assert.Contains(t, gotBody.Body, "- commit: abc123def456")
@@ -265,7 +268,7 @@ func TestVerify(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, rel.Verify(context.Background()))
 	assert.Equal(t, "/repos/acme/mono", gotPath)
 	assert.Equal(t, "Bearer tkn", gotAuth)
@@ -278,7 +281,7 @@ func TestVerifyFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "bad", Client: srv.Client()}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "bad", Client: srv.Client()})
 	err := rel.Verify(context.Background())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")
@@ -294,7 +297,7 @@ func TestRecordAPIError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	err := rel.Record(context.Background(), testRelease())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "422")
@@ -314,7 +317,7 @@ func TestDoBodyReadError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	err := rel.Verify(context.Background())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "reading response")
@@ -340,8 +343,8 @@ func disconnectServer(t *testing.T) *httptest.Server {
 
 func TestRecordConnectionError(t *testing.T) {
 	srv := disconnectServer(t)
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn",
-		Client: srv.Client(), retryDelay: time.Millisecond}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn",
+		Client: srv.Client(), retryDelay: time.Millisecond})
 	assert.ErrorContains(t, rel.Record(context.Background(), testRelease()), "looking up release")
 }
 
@@ -388,7 +391,7 @@ func TestRecordUploadsAttachments(t *testing.T) {
 	rel := testRelease()
 	rel.Outputs = []plan.Output{{Name: plan.GitHubExport, Value: asset + " " + notes}}
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, r.Record(context.Background(), rel))
 
 	require.Len(t, uploads, 2)
@@ -422,7 +425,7 @@ func TestRecordUploadFailureIsAnError(t *testing.T) {
 	rel := testRelease()
 	rel.Outputs = []plan.Output{{Name: plan.GitHubExport, Value: asset}}
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	err := r.Record(context.Background(), rel)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "asset rejected")
@@ -461,10 +464,10 @@ func TestRecordInvalidAttachmentsAreSkippedWithAWarning(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			uploads = nil
 			var logs strings.Builder
-			r := &Releaser{
+			r := NewReleaser(clock.System{}, ReleaserSettings{
 				APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 				Log: zerolog.New(&logs),
-			}
+			})
 			rel := testRelease()
 			rel.Outputs = []plan.Output{{Name: plan.GitHubExport, Value: value + " " + sound}}
 
@@ -487,7 +490,7 @@ func TestRecordWithoutAttachmentsIgnoresMissingUploadURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	assert.NoError(t, r.Record(context.Background(), testRelease()))
 }
 
@@ -509,8 +512,8 @@ func TestRecordSkipsAnExistingRelease(t *testing.T) {
 	defer srv.Close()
 
 	var logs strings.Builder
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Log: zerolog.New(&logs)}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Log: zerolog.New(&logs)})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 	assert.Zero(t, created, "an existing release is never created twice")
 	assert.Contains(t, logs.String(), plan.CodeGitHubReleaseExists)
@@ -527,7 +530,7 @@ func TestRecordProbeFailureIsAnError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	err := r.Record(context.Background(), testRelease())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "looking up release core@1.3.0")
@@ -552,8 +555,8 @@ func TestAssetUploadURL(t *testing.T) {
 
 func TestVerifyConnectionError(t *testing.T) {
 	srv := disconnectServer(t)
-	rel := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn",
-		Client: srv.Client(), retryDelay: time.Millisecond}
+	rel := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn",
+		Client: srv.Client(), retryDelay: time.Millisecond})
 	assert.ErrorContains(t, rel.Verify(context.Background()), "verifying acme/mono")
 }
 
@@ -562,7 +565,7 @@ func TestVerifyConnectionError(t *testing.T) {
 func TestRecordNamesTheReleaseAfterTheTag(t *testing.T) {
 	srv, gotBody := captureServer(t)
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 
 	assert.Equal(t, "core@1.3.0", gotBody.Name)
@@ -574,8 +577,8 @@ func TestRecordNamesTheReleaseAfterTheTag(t *testing.T) {
 func TestRecordReleaseNameOverridesTheName(t *testing.T) {
 	srv, gotBody := captureServer(t)
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Format: changelog.SpecFormat(model.RecordFormat{ReleaseName: "${DISPAT_PACKAGE} ${DISPAT_VERSION} is out"})}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Format: changelog.SpecFormat(model.RecordFormat{ReleaseName: "${DISPAT_PACKAGE} ${DISPAT_VERSION} is out"})})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 
 	assert.Equal(t, "core 1.3.0 is out", gotBody.Name, "the name is interpolated")
@@ -590,12 +593,12 @@ func TestRecordReleaseNameOverridesTheName(t *testing.T) {
 func TestRecordBodyOrder(t *testing.T) {
 	srv, gotBody := captureServer(t)
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		CommitSHA: "abc123",
 		Format: changelog.SpecFormat(model.RecordFormat{
 			Header: []model.EntryLine{{Line: []string{"Built by CI."}}},
 			Footer: []model.EntryLine{{Line: []string{"", "Changelog: /blob/${DISPAT_TAG}/CHANGELOG.md"}}},
-		})}
+		})})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 
 	body := gotBody.Body
@@ -614,15 +617,15 @@ func TestRecordBodyOrder(t *testing.T) {
 // leaves the body exactly as an unconfigured format would have rendered it.
 func TestRecordSkipsLinesForOtherPackages(t *testing.T) {
 	plainSrv, plainBody := captureServer(t)
-	plain := &Releaser{APIURL: plainSrv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: plainSrv.Client()}
+	plain := NewReleaser(clock.System{}, ReleaserSettings{APIURL: plainSrv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: plainSrv.Client()})
 	require.NoError(t, plain.Record(context.Background(), testRelease()))
 
 	srv, gotBody := captureServer(t)
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
 		Format: changelog.SpecFormat(model.RecordFormat{
 			Header: []model.EntryLine{{Line: []string{"apps only"}, Space: []string{"apps"}}},
 			Footer: []model.EntryLine{{Line: []string{"other only"}, Package: []string{"other"}}},
-		})}
+		})})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 
 	assert.Equal(t, plainBody.Body, gotBody.Body)
@@ -636,8 +639,8 @@ func TestRecordExpandsAScriptOutput(t *testing.T) {
 	rel := testRelease()
 	rel.Outputs = append(rel.Outputs, plan.Output{Name: "IMAGE", Value: "acme/core:1.3.0", Source: "core:build"})
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Format: changelog.SpecFormat(model.RecordFormat{Footer: []model.EntryLine{{Line: []string{"image: ${DISPAT_OUTPUT_IMAGE}"}}}})}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Format: changelog.SpecFormat(model.RecordFormat{Footer: []model.EntryLine{{Line: []string{"image: ${DISPAT_OUTPUT_IMAGE}"}}}})})
 	require.NoError(t, r.Record(context.Background(), rel))
 
 	assert.Contains(t, gotBody.Body, "image: acme/core:1.3.0")
@@ -677,8 +680,8 @@ func TestRecordReconcilesMissingAssets(t *testing.T) {
 	rel.Outputs = []plan.Output{{Name: plan.GitHubExport, Value: have + " " + missing}}
 
 	var logs strings.Builder
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Log: zerolog.New(&logs)}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Log: zerolog.New(&logs)})
 	require.NoError(t, r.Record(context.Background(), rel))
 
 	assert.Zero(t, created, "the release itself stays a skip")
@@ -699,8 +702,8 @@ func TestVerifyRetriesTransientFailures(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		retryDelay: time.Millisecond}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		retryDelay: time.Millisecond})
 	require.NoError(t, r.Verify(context.Background()))
 	assert.Equal(t, 3, hits)
 }
@@ -715,8 +718,8 @@ func TestVerifyGivesUpAfterItsAttempts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		retryDelay: time.Millisecond}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		retryDelay: time.Millisecond})
 	require.Error(t, r.Verify(context.Background()))
 	assert.Equal(t, defaultRetries, hits)
 }
@@ -731,8 +734,8 @@ func TestVerifyDoesNotRetryAnAnswer(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		retryDelay: time.Millisecond}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		retryDelay: time.Millisecond})
 	require.Error(t, r.Verify(context.Background()))
 	assert.Equal(t, 1, hits)
 }
@@ -751,12 +754,73 @@ func TestVerifyHonorsRetryAfter(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		retryDelay: time.Millisecond}
-	start := time.Now()
-	require.NoError(t, r.Verify(context.Background()))
+	const pendingWaitCount = 1
+	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	r := NewReleaser(scheduler, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		retryDelay: time.Millisecond})
+	verified := make(chan error, 1)
+	go func() { verified <- r.Verify(context.Background()) }()
+	clocktest.AwaitTimers(t, scheduler, pendingWaitCount)
+	scheduler.Advance(time.Second - time.Nanosecond)
+	require.Equal(t, pendingWaitCount, scheduler.TimerCount(), "the named wait is honored over the backoff")
+	scheduler.Advance(time.Nanosecond)
+	select {
+	case err := <-verified:
+		require.NoError(t, err)
+	case <-time.After(clocktest.WaitBound):
+		t.Fatal("the retry did not come once the named wait was over")
+	}
 	assert.Equal(t, 2, hits)
-	assert.GreaterOrEqual(t, time.Since(start), time.Second, "the named wait is honored over the backoff")
+}
+
+// TestReleaserWithoutAClockRefusesToCallTheAPI: a releaser assembled as a
+// literal, without NewReleaser, says so instead of calling the API.
+func TestReleaserWithoutAClockRefusesToCallTheAPI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected API call %s %s", r.Method, r.URL.Path)
+	}))
+	defer srv.Close()
+
+	r := &Releaser{ReleaserSettings: ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}}
+	require.ErrorIs(t, r.Verify(context.Background()), errReleaserWithoutClock)
+}
+
+// TestNewReleaserWithoutAClockPanicsAtOnce: a nil clock is refused where
+// the releaser is built.
+func TestNewReleaserWithoutAClockPanicsAtOnce(t *testing.T) {
+	assert.PanicsWithError(t, errReleaserWithoutClock.Error(), func() {
+		NewReleaser(nil, ReleaserSettings{Owner: "acme", Repo: "mono"})
+	})
+}
+
+// TestCancelWhileWaitingToRetryAnswersTheCancellation: a call cancelled
+// during its retry wait still answers context.Canceled, beside the failure
+// that made it wait, and makes no further attempt.
+func TestCancelWhileWaitingToRetryAnswersTheCancellation(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+
+	scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
+	r := NewReleaser(scheduler, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		retryDelay: time.Minute})
+	ctx, cancel := context.WithCancel(context.Background())
+	verified := make(chan error, 1)
+	go func() { verified <- r.Verify(ctx) }()
+	clocktest.AwaitTimers(t, scheduler, 1)
+	cancel()
+	select {
+	case err := <-verified:
+		require.ErrorIs(t, err, context.Canceled)
+		var status *StatusError
+		require.ErrorAs(t, err, &status, "the failure that made it wait is kept")
+	case <-time.After(clocktest.WaitBound):
+		t.Fatal("the cancelled retry wait did not end")
+	}
+	assert.Equal(t, int32(1), hits.Load())
 }
 
 // TestCreateReleaseIsNotRetried: the create POST is not idempotent — an
@@ -773,8 +837,8 @@ func TestCreateReleaseIsNotRetried(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		retryDelay: time.Millisecond}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		retryDelay: time.Millisecond})
 	require.Error(t, r.Record(context.Background(), testRelease()))
 	assert.Equal(t, 1, creates)
 }
@@ -814,7 +878,7 @@ func TestUploadContinuesPastAFailedAsset(t *testing.T) {
 	rel := testRelease()
 	rel.Outputs = []plan.Output{{Name: plan.GitHubExport, Value: bad + " " + good}}
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	err := r.Record(context.Background(), rel)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "asset rejected")
@@ -849,8 +913,8 @@ func TestRecordCreatesDrafts(t *testing.T) {
 	srv, gotBody := captureServer(t)
 
 	var logs strings.Builder
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Draft: true, Log: zerolog.New(&logs)}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Draft: true, Log: zerolog.New(&logs)})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 
 	assert.True(t, gotBody.Draft, "the release is created as a draft")
@@ -872,7 +936,7 @@ func TestRecordSendsDraftFalse(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 
 	value, ok := raw["draft"]
@@ -895,7 +959,7 @@ func TestRecordDoesNotListReleasesWithoutDrafts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client()})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 }
 
@@ -931,8 +995,8 @@ func TestRecordSkipsAnExistingDraft(t *testing.T) {
 	rel.Outputs = []plan.Output{{Name: plan.GitHubExport, Value: asset}}
 
 	var logs strings.Builder
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Draft: true, Log: zerolog.New(&logs)}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Draft: true, Log: zerolog.New(&logs)})
 	require.NoError(t, r.Record(context.Background(), rel))
 
 	assert.Zero(t, created, "the draft is never created twice")
@@ -959,8 +1023,8 @@ func TestRecordCreatesPastForeignDrafts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Draft: true}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Draft: true})
 	require.NoError(t, r.Record(context.Background(), testRelease()))
 	assert.Equal(t, 1, created, "neither listed release is this package's draft")
 }
@@ -1002,8 +1066,8 @@ func TestLookupDraftWalksFullPagesOnly(t *testing.T) {
 			}))
 			defer srv.Close()
 
-			r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn",
-				Client: srv.Client(), Draft: true}
+			r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn",
+				Client: srv.Client(), Draft: true})
 			require.NoError(t, r.Record(context.Background(), testRelease()))
 
 			assert.Equal(t, c.wantPages, pages)
@@ -1030,8 +1094,8 @@ func TestRecordDraftListingFailureIsAnError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Draft: true}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Draft: true})
 	err := r.Record(context.Background(), testRelease())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "looking up draft release core@1.3.0")
@@ -1051,8 +1115,8 @@ func TestRecordDraftListingGarbageIsAnError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Draft: true}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Draft: true})
 	err := r.Record(context.Background(), testRelease())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "parsing release listing")

@@ -23,6 +23,7 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // longRelease is a release with entries fixes, each carrying a commit body
@@ -78,8 +79,8 @@ func TestRecordCutsAnOversizedBodyAtAnEntry(t *testing.T) {
 	rel := longRelease(root, 80, 2_000, "the walk is cheaper now. ")
 	srv, got := captureServer(t)
 	var logs bytes.Buffer
-	r := &Releaser{Owner: "acme", Repo: "mono", Token: "tkn", Client: publicAPIClient(srv),
-		Root: root, CommitSHA: "abc123", Format: longFormat(), Log: zerolog.New(&logs)}
+	r := NewReleaser(clock.System{}, ReleaserSettings{Owner: "acme", Repo: "mono", Token: "tkn", Client: publicAPIClient(srv),
+		Root: root, CommitSHA: "abc123", Format: longFormat(), Log: zerolog.New(&logs)})
 
 	require.NoError(t, r.Record(context.Background(), rel))
 
@@ -145,8 +146,8 @@ func TestRecordCutBodyStillUploadsItsAssets(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Root: root, CommitSHA: "abc123", Format: longFormat(), Log: zerolog.Nop()}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Root: root, CommitSHA: "abc123", Format: longFormat(), Log: zerolog.Nop()})
 	require.NoError(t, r.Record(context.Background(), rel))
 	assert.Equal(t, []string{"dispat_linux_amd64.tar.gz=binary-bytes"}, uploads,
 		"the release created with the cut body carries its asset")
@@ -157,8 +158,8 @@ func TestRecordSendsABodyWithinTheLimitUnchanged(t *testing.T) {
 	rel := longRelease(root, 40, 2_000, "the walk is cheaper now. ")
 	srv, got := captureServer(t)
 	var logs bytes.Buffer
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-		Root: root, Format: longFormat(), Log: zerolog.New(&logs)}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+		Root: root, Format: longFormat(), Log: zerolog.New(&logs)})
 
 	require.NoError(t, r.Record(context.Background(), rel))
 
@@ -174,7 +175,7 @@ func TestRecordCountsAMultibyteBodyInCharacters(t *testing.T) {
 	root := t.TempDir()
 	short := longRelease(root, 20, 2_500, "変更")
 	srv, got := captureServer(t)
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(), Root: root}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(), Root: root})
 	require.NoError(t, r.Record(context.Background(), short))
 	require.Greater(t, len(got.Body), 125_000)
 	assert.Equal(t, changelog.RenderBody(short, changelog.Format{}, nil, ""), got.Body)
@@ -197,8 +198,8 @@ func TestRenderBodyMatchesPublishedBodyAtTheLimit(t *testing.T) {
 			root := t.TempDir()
 			rel := longRelease(root, 80, 2_000, sample.text)
 			srv, got := captureServer(t)
-			r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
-				Root: root, CommitSHA: "abc123", Format: longFormat()}
+			r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(),
+				Root: root, CommitSHA: "abc123", Format: longFormat()})
 			preview := r.RenderBody(rel, changelog.ReleaseLookup(rel), "abc123", "")
 			require.NoError(t, r.Record(context.Background(), rel))
 			assert.Equal(t, got.Body, preview)
@@ -212,7 +213,7 @@ func TestRenderBodyMatchesPublishedBodyAtTheLimit(t *testing.T) {
 
 func TestBoundBodyIsDeterministic(t *testing.T) {
 	root := t.TempDir()
-	r := &Releaser{Owner: "acme", Repo: "mono", Root: root}
+	r := NewReleaser(clock.System{}, ReleaserSettings{Owner: "acme", Repo: "mono", Root: root})
 	rel := longRelease(root, 80, 2_000, "the walk is cheaper now. ")
 	parts := func() changelog.BodyParts { return changelog.RenderBodyParts(rel, longFormat(), nil) }
 
@@ -251,9 +252,9 @@ func TestContinuationLineNamesWhereTheNotesAre(t *testing.T) {
 	root := t.TempDir()
 	rel := longRelease(root, 1, 10, "x")
 	tag := rel.TagName()
-	public := &Releaser{Owner: "acme", Repo: "mono", Root: root}
-	unknown := &Releaser{Root: root}
-	enterprise := &Releaser{APIURL: "https://ghe.example.com/api/v3", Owner: "acme", Repo: "mono", Root: root}
+	public := NewReleaser(clock.System{}, ReleaserSettings{Owner: "acme", Repo: "mono", Root: root})
+	unknown := NewReleaser(clock.System{}, ReleaserSettings{Root: root})
+	enterprise := NewReleaser(clock.System{}, ReleaserSettings{APIURL: "https://ghe.example.com/api/v3", Owner: "acme", Repo: "mono", Root: root})
 
 	assert.Equal(t, "The release notes continue in [libs/core/CHANGELOG.md](https://github.com/acme/mono/blob/"+
 		tag+"/libs/core/CHANGELOG.md).", public.continuationLine(rel, tag))
@@ -273,7 +274,7 @@ func TestContinuationLineNamesWhereTheNotesAre(t *testing.T) {
 	assert.Equal(t, "The release notes continue in [the commit history of the repository](https://github.com/acme/mono/commits/"+
 		tag+").", public.continuationLine(rel, tag), "a polyrepo package's folder is relative to its own repository")
 
-	outside := &Releaser{Owner: "acme", Repo: "mono", Root: filepath.Join(root, "elsewhere")}
+	outside := NewReleaser(clock.System{}, ReleaserSettings{Owner: "acme", Repo: "mono", Root: filepath.Join(root, "elsewhere")})
 	rel.Pkg.RepoRoot = ""
 	assert.Equal(t, "The release notes continue in the repository at ["+tag+"](https://github.com/acme/mono/tree/"+tag+").",
 		outside.continuationLine(rel, tag))
@@ -293,7 +294,7 @@ func TestRecordStillFailsOnAnotherRefusal(t *testing.T) {
 	defer srv.Close()
 
 	root := t.TempDir()
-	r := &Releaser{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(), Root: root}
+	r := NewReleaser(clock.System{}, ReleaserSettings{APIURL: srv.URL, Owner: "acme", Repo: "mono", Token: "tkn", Client: srv.Client(), Root: root})
 	err := r.Record(context.Background(), longRelease(root, 80, 2_000, "the walk is cheaper now. "))
 	var status *StatusError
 	require.ErrorAs(t, err, &status)
