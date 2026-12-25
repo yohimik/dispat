@@ -103,8 +103,9 @@ func (a *App) preflightWorkers(ctx context.Context, request releasePreflightRequ
 		return coordinator, a.reportPreflightFailure(err)
 	}
 	// The first node alone stands in for the roster here, as it does for a
-	// sweep: graph initialization checks every root written ahead against
-	// the one the fixed graph needs, and writes any that differs.
+	// sweep: graph initialization checks every root written ahead, and every
+	// inert ref pushed ahead, against the one the fixed graph needs, and
+	// refuses the run before the roster where one differs or is missing.
 	coordinator.ReserveChoreographyTasksAhead(choreographyReservationDrafts(specs))
 	if err := coordinator.Preflight(ctx, planPlatforms(pl)); err != nil {
 		// The refs this run offered are closed by the caller's own deferred

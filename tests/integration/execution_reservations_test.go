@@ -188,8 +188,13 @@ printf '%s\n' "$n" > "$counter"
 	assert.GreaterOrEqual(t, pushes, 2)
 	assert.Empty(t, rig.runs(), "no package frame starts until all initialization chunks settle")
 	assert.Empty(t, rig.repo.TagList())
-	assert.NotEmpty(t, executionProtocolRefs(t, rig.mailbox, "dispat-task-"),
-		"the accepted first batch remains for exact recovery after a partial initialization")
-	assert.NotEmpty(t, executionProtocolRefs(t, rig.mailbox, "dispat-ledger-"))
+	// The chunks are pushed while preflight is pending, before any ledger
+	// exists: the refused run accepted no claim, and its close deletes the
+	// accepted first chunk at its exact OIDs (vector 64).
+	assert.Empty(t, executionProtocolRefs(t, rig.mailbox, "dispat-task-"),
+		"the accepted first chunk is deleted by the run that pushed it")
+	assert.Empty(t, executionProtocolRefs(t, rig.mailbox, "dispat-slot-"))
+	assert.Empty(t, executionProtocolRefs(t, rig.mailbox, "dispat-ledger-"),
+		"a run refused before its ledger exists writes none")
 	assert.False(t, remoteHoldsLock(t, rig.origin))
 }

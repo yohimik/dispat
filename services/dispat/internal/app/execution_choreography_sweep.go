@@ -91,7 +91,9 @@ func sweepChoreographySpecs(options sweepChoreographySpecOptions) ([]execution.C
 // first node can write while it waits for the probe replies. The roster only
 // decides which nodes may run a task, never a root, so the first node alone
 // stands in for it here; graph initialization checks every root written
-// ahead against the one the fixed graph needs, and writes any that differs.
+// ahead, and every inert ref pushed ahead, against the one the fixed graph
+// needs, and refuses the run before the roster where one differs or is
+// missing.
 func (a *App) sweepReservationDrafts(coordinator *execution.Coordinator, work *scriptWork,
 	covered []string) []execution.ChoreographyReservationDraft {
 	if len(covered) == choreographyNoEntriesCount {

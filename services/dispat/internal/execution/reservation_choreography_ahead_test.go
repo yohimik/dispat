@@ -4,7 +4,6 @@
 package execution
 
 import (
-	"bytes"
 	"context"
 	"os/exec"
 	"strings"
@@ -22,23 +21,30 @@ type aheadFixture struct {
 	coordinator *Coordinator
 	tasks       []ChoreographyTaskSpec
 	templates   []ChoreographyCompiledTemplate
-	log         *bytes.Buffer
+	log         *lockedBuffer
 }
 
 func newAheadFixture(t *testing.T) aheadFixture {
 	t.Helper()
+	return newAheadFixtureFor(t, "peer", Timeouts{})
+}
+
+// newAheadFixtureFor is that first node with its one peer named peer and the
+// run's timeouts.
+func newAheadFixtureFor(t *testing.T, peer string, timeouts Timeouts) aheadFixture {
+	t.Helper()
 	fixture := newMailboxFixture(t)
-	log := &bytes.Buffer{}
+	log := &lockedBuffer{}
 	coordinator := NewCoordinator("run", "plan", "generation",
 		LocalNode{Name: "first", Capacity: 1, AuthorityID: "0123456789abcdef0123456789abcdef"},
-		[]Link{{Name: "peer", Endpoint: fixture.endpoint}},
-		map[string]*GitMailbox{"peer": fixture.mailbox}, fixture.signer,
-		Timeouts{}, TransferLimits{MaxManifestBytes: 1 << 20}, zerolog.New(log).Level(zerolog.DebugLevel))
+		[]Link{{Name: peer, Endpoint: fixture.endpoint}},
+		map[string]*GitMailbox{peer: fixture.mailbox}, fixture.signer,
+		timeouts, TransferLimits{MaxManifestBytes: 1 << 20}, zerolog.New(log).Level(zerolog.TraceLevel))
 	coordinator.AlgorithmVersion = ChoreographyGraphAlgorithmVersion
 	coordinator.CanonicalEndpoint, coordinator.canonicalMailbox = fixture.endpoint, fixture.mailbox
 	coordinator.JoinPolicy = ChoreographyJoinPolicy{AdmissionDurationSeconds: 60,
 		Authorized: []ChoreographyAuthorizedNode{{Name: "first", CoordinationEndpoint: fixture.endpoint},
-			{Name: "peer", CoordinationEndpoint: fixture.endpoint}}}
+			{Name: peer, CoordinationEndpoint: fixture.endpoint}}}
 	coordinator.Pool = NewPool(coordinator.Links, []*NodeReport{{OS: "linux", Arch: "amd64", Capacity: 1,
 		AuthorityID: "11111111111111111111111111111111"}}, coordinator.Local, zerolog.Nop())
 	bootstrapOID, err := fixture.mailbox.commitMessage(t.Context(), choreographyBootstrapKind,
@@ -50,7 +56,7 @@ func newAheadFixture(t *testing.T) aheadFixture {
 	require.NoError(t, err)
 	tasks := []ChoreographyTaskSpec{
 		{Task: "core:build", Kind: KindBuild, Budget: ChoreographyBudgetBuild, Weight: 1,
-			Placement: PlacementAnyNode, TemplateDigest: digest, EligibleNodes: []string{"first", "peer"}},
+			Placement: PlacementAnyNode, TemplateDigest: digest, EligibleNodes: []string{"first", peer}},
 		{Task: "core:relay", Virtual: true},
 	}
 	coordinator.GraphDigest, err = DigestChoreographyLogicalGraph(ChoreographyLogicalGraphInventory{
@@ -104,22 +110,25 @@ func TestGraphInitializationUsesTheReservationRootsWrittenAhead(t *testing.T) {
 	written := roots["core:build"].oid
 	require.NotEmpty(t, written)
 	require.True(t, isObjectHeld(t, f.mailbox.store, written), "the root is in the first node's own store")
-	require.False(t, isObjectHeld(t, f.mailbox.endpoint, written), "nothing reaches the mailbox ahead")
-	require.Empty(t, f.mailbox.remoteBranches(t), "no ref is written ahead")
+	require.ElementsMatch(t, f.inertRefs(), f.mailbox.remoteBranches(t),
+		"phase A pushes the inert task ref and the slot roots, and nothing else")
 
 	initialized := f.initialize(t)
 
 	require.Equal(t, written, initialized.Tasks[0].ReservationOID)
 	require.Contains(t, f.log.String(), choreographyAheadUsedMessage)
+	require.Contains(t, f.log.String(), choreographyRefsAheadUsedMessage)
 	require.NotContains(t, f.log.String(), choreographyAheadMissedMessage)
 	require.NoError(t, f.mailbox.mailbox.VerifyChoreographyReservation(t.Context(),
 		initialized.Tasks[0].ReservationOID, f.expectedReservation(initialized), 1<<20))
 }
 
+// Where phase A did not push, graph initialization writes again a root
+// written ahead for another bound, as it did before phase A existed.
 func TestReservationRootWrittenAheadForAnotherBoundIsWrittenAgain(t *testing.T) {
 	f := newAheadFixture(t)
+	roots := f.rootsAheadWithoutPush(t, ChoreographyReservationDraft{Task: "core:build", Kind: KindBuild, MaxAttempts: 1})
 
-	roots := f.writeAhead(t, ChoreographyReservationDraft{Task: "core:build", Kind: KindBuild, MaxAttempts: 1})
 	initialized := f.initialize(t)
 
 	require.NotEqual(t, roots["core:build"].oid, initialized.Tasks[0].ReservationOID)

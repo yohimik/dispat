@@ -21,7 +21,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -119,7 +121,12 @@ type Coordinator struct {
 	choreographySlots       *reservationState
 	// reservationsAhead writes the reservation roots of the graph's command
 	// tasks while Preflight waits for the probe replies.
-	reservationsAhead       *choreographyReservationsAhead
+	reservationsAhead *choreographyReservationsAhead
+	// refsAheadUnsettled are refs of a push of phase A whose outcome stayed
+	// unknown: the close reports them, since they can still land.
+	refsAheadUnsettled []string
+	// refusedLedgerCreate is set where the mailbox refused phase B's create.
+	refusedLedgerCreate     *refusedLedgerCreate
 	choreographyBroker      *FirstNodeBroker
 	choreographyPersist     *GitChoreographyPersist
 	choreographyRequests    sync.Map // task name -> choreographyResultExpectation
@@ -268,7 +275,7 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 	// Roots written ahead are for the graph of a run that passes preflight.
 	defer func() {
 		if err != nil {
-			c.discardReservationsAhead()
+			c.discardReservationsAhead(context.WithoutCancel(ctx))
 		}
 	}()
 	if err := c.checkOwnership(ctx); err != nil {
@@ -310,13 +317,16 @@ func (c *Coordinator) Preflight(ctx context.Context, packages []PackagePlatforms
 	// The probes go first: the roots written ahead start once each probe
 	// is offered or failed, while the replies are awaited.
 	started := make(chan struct{})
+	var offeredAt time.Time
 	go func() {
 		defer close(started)
 		offering.Wait()
+		offeredAt = time.Now()
 		c.startReservationsAhead(ctx)
 	}()
 	waiting.Wait()
 	<-started
+	c.traceProbeReplies(offeredAt)
 	for index, link := range activeLinks {
 		if failures[index] != nil {
 			return c.refuse(link.Name, c.explainLeftoverProbes(ctx, link.Name, failures[index],
@@ -751,23 +761,24 @@ func (c *Coordinator) isFirstParentSuccessor(ctx context.Context, node, earlier,
 
 // Close deletes settled refs this run created and reports any ref still present.
 func (c *Coordinator) Close(ctx context.Context) error {
-	c.stopObjectFoldersAhead()
-	c.discardReservationsAhead()
-	c.discardSweepStagingAhead()
-	if c.snapshots != nil {
-		defer c.snapshots.closeBaselines()
-	}
 	// Bounded here whatever the caller handed in: close runs detached from the
 	// run's cancellation, and a mailbox that hangs must not keep a finished
 	// run, and the locks it gives back afterwards, waiting for ever. Every
 	// batch still gets its attempt within the bound, and the fetched refs are
-	// removed on a bound of their own.
+	// removed on a bound of their own. A push of phase A still running is
+	// waited for within it.
 	ctx, done := context.WithTimeout(ctx, c.resolveCloseBound())
 	defer done()
+	c.stopObjectFoldersAhead()
+	c.discardReservationsAhead(ctx)
+	c.discardSweepStagingAhead()
+	if c.snapshots != nil {
+		defer c.snapshots.closeBaselines()
+	}
 	if c.choreographyBroker != nil {
 		return c.closeChoreography(ctx)
 	}
-	if c.choreographyInitialized {
+	if c.choreographyInitialized && !c.isLedgerProvenAbsent(ctx) {
 		// The v3 roots may already be visible remotely. Without an attached
 		// broker there is no signed stop/seal decision, so v2 cleanup cannot
 		// certify that deleting those refs is safe.
@@ -777,9 +788,9 @@ func (c *Coordinator) Close(ctx context.Context) error {
 	owned := c.owned
 	c.owned = map[string][]gitx.BranchLease{}
 	c.mu.Unlock()
-	type retainedRef struct{ node, branch string }
 	var retained []retainedRef
 	var failures []error
+	deleted := map[string]bool{}
 	for _, node := range sortedNodes(owned) {
 		mailbox := c.mailboxes[node]
 		if mailbox == nil {
@@ -789,10 +800,11 @@ func (c *Coordinator) Close(ctx context.Context) error {
 			}
 			continue
 		}
-		outcomes, err := mailbox.Close(ctx, owned[node])
+		outcomes, exact, err := mailbox.closeExact(ctx, owned[node])
 		if err != nil {
 			failures = append(failures, err)
 		}
+		maps.Copy(deleted, exact)
 		for _, outcome := range outcomes {
 			if outcome.Result != gitx.BranchDeleted {
 				retained = append(retained, retainedRef{node: node, branch: outcome.Branch})
@@ -823,18 +835,42 @@ func (c *Coordinator) Close(ctx context.Context) error {
 		}
 	}
 	retained = remaining
-	if len(retained) == 0 && len(failures) == 0 {
+	c.mu.Lock()
+	unsettled := c.unsettledBeyond(retained, deleted)
+	c.mu.Unlock()
+	if len(retained) == 0 && len(failures) == 0 && len(unsettled) == 0 {
 		return nil
 	}
-	names := make([]string, 0, len(retained)+len(failures))
+	names := make([]string, 0, len(retained)+len(unsettled)+len(failures))
 	for _, ref := range retained {
 		names = append(names, ref.branch)
 	}
+	names = append(names, unsettled...)
 	names = append(names, formatFailures(failures)...)
 	return NewIdentifiedDiagnostic(Identity{Run: c.Run}, CodeTransportRetained, CategoryTransportCleanup,
-		"%d coordination branches of this run could not be closed (%v): they carry no release record; inspect each current tip and ownership before deletion",
-		len(retained)+len(failures), names)
+		"%d coordination branches of this run could not be closed or may still land (%v): they carry no release record; inspect each current tip and ownership before deletion",
+		len(retained)+len(unsettled)+len(failures), names)
 }
+
+// unsettledBeyond names the refs of a push of phase A whose outcome stayed
+// unknown, apart from those already retained and those the close deleted at
+// their exact OIDs: a push applies once, so a ref it landed and the close
+// deleted never comes back, while a close that found one absent cannot tell
+// it will not land later. The caller holds c.mu.
+func (c *Coordinator) unsettledBeyond(retained []retainedRef, deleted map[string]bool) []string {
+	unsettled := make([]string, 0, len(c.refsAheadUnsettled))
+	for _, branch := range c.refsAheadUnsettled {
+		if !deleted[branch] &&
+			!slices.ContainsFunc(retained, func(ref retainedRef) bool { return ref.branch == branch }) &&
+			!slices.Contains(unsettled, branch) {
+			unsettled = append(unsettled, branch)
+		}
+	}
+	return unsettled
+}
+
+// retainedRef is one coordination branch a close could not delete.
+type retainedRef struct{ node, branch string }
 
 // minimumCloseBound is the least a run's close is given, for a run whose cancel
 // wait is shorter than one round trip to a slow remote. A variable so that a

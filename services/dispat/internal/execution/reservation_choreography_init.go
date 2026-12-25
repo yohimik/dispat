@@ -5,7 +5,10 @@ package execution
 
 import (
 	"context"
+	"errors"
 	"fmt"
+
+	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 )
 
 const (
@@ -18,7 +21,21 @@ const (
 	choreographyInitNoncommandBranchErrorFormat = "execution: noncommand task %s has a branch"
 	choreographyInitInvalidTaskErrorFormat      = "execution: invalid choreography task %s"
 	choreographyInitDuplicateIndexError         = "execution: duplicate choreography participation index"
+	choreographyInitLedgerCollisionErrorFormat  = "execution: ledger branch %s collides with a task or slot branch of the run"
+	choreographyInitLedgerAbsentMessage         = "the ledger create was refused and no ledger exists: the run's inert refs are deleted"
+	choreographyInitLedgerPresentMessage        = "the ledger create was refused, but the ledger or the graph root exists: the run's refs are retained"
+	choreographyInitLedgerUnreadMessage         = "whether the refused ledger create left a ledger cannot be read: the run's refs are retained"
+	choreographyInitBranchesLogField            = "branches"
 )
+
+// refusedLedgerCreate is phase B's create of the ledger and the graph root
+// that the mailbox refused. An atomic push it refused applied nothing and
+// never will, so the close may read the two branches back and, where both
+// are absent, delete the run's inert refs: no claim can exist without a
+// ledger (§28.4).
+type refusedLedgerCreate struct {
+	branches []string
+}
 
 // ChoreographyInitialization names the retained bootstrap and the exact
 // independently compiled task shapes. Only branch-bearing tasks get refs;
@@ -62,30 +79,19 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		PackagePolicies: append([]ChoreographyPackagePolicy(nil), opts.PackagePolicies...)}
 	binding := ChoreographyRunBinding{Run: c.Run, Generation: c.Generation,
 		PlanDigest: c.PlanDigest, GraphDigest: c.GraphDigest}
-	ledger, err := PrepareChoreographyLedgerRoot(ctx, ChoreographyLedgerRootOptions{
-		Mailbox: mailbox, Binding: binding, BootstrapOID: opts.BootstrapOID,
-		Roster: ChoreographyRuntimeRoster{
-			Nodes: c.Pool.choreographyRosterNodes(), Budgets: opts.Budgets,
-		},
-	})
-	if err != nil {
-		return InitializedChoreography{}, err
-	}
-	result.Ledger = ledger
-	if opts.OnPreparedLedger != nil {
-		if err := opts.OnPreparedLedger(ledger); err != nil {
-			return InitializedChoreography{}, err
-		}
-	}
-	batch := &endpointBatch{mailbox: mailbox, nodes: []string{c.Local.Name},
-		refs: map[string]string{ledger.Branch: ledger.OID}}
+	batch := &endpointBatch{mailbox: mailbox, nodes: []string{c.Local.Name}, refs: map[string]string{}}
 	slots := &reservationState{free: make(map[string][]*dispatchSlot)}
 	seen := map[string]bool{}
-	roots, err := c.takeReservationsAhead(ctx)
+	taken, err := c.takeReservationsAhead(ctx)
 	if err != nil {
 		return InitializedChoreography{}, err
 	}
-	ahead := &reservationsAheadUse{roots: roots, log: c.Log}
+	pushedAhead := &refsAheadUse{refs: taken.refs}
+	isPushedAhead, err := pushedAhead.isPushed()
+	if err != nil {
+		return InitializedChoreography{}, err
+	}
+	ahead := &reservationsAheadUse{roots: taken.roots, log: c.Log, isPushedAhead: isPushedAhead}
 	for index := range result.Tasks {
 		task := &result.Tasks[index]
 		if task.Task == choreographyReservationInitMissingIdentity || seen[task.Task] {
@@ -107,6 +113,13 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		reservation := c.newChoreographyReservation(ChoreographyReservationDraft{Task: task.Task,
 			Kind: task.Kind, MaxAttempts: task.EffectiveMaxAttempts()}, opts.BootstrapOID)
 		oid, isWrittenAhead := ahead.find(reservation)
+		if isPushedAhead {
+			if err := pushedAhead.match(task.Task, branch, oid); err != nil {
+				return InitializedChoreography{}, err
+			}
+			task.ReservationOID = oid
+			continue
+		}
 		if !isWrittenAhead {
 			oid, err = mailbox.PrepareChoreographyReservation(ctx, reservation)
 			if err != nil {
@@ -117,8 +130,14 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		batch.refs[branch] = oid
 	}
 	ahead.report()
+	if isPushedAhead {
+		if slots, err = pushedAhead.complete(c.JoinPolicy.Authorized); err != nil {
+			return InitializedChoreography{}, err
+		}
+		c.Log.Debug().Int(choreographyRefsAheadLogField, pushedAhead.matched).Msg(choreographyRefsAheadUsedMessage)
+	}
 	// Compiled pickup no longer needs an orchestrator-written offer slot.
-	for _, authorized := range c.JoinPolicy.Authorized {
+	for _, authorized := range c.authorizedWithoutSlotRoot(isPushedAhead) {
 		slot, err := PrepareChoreographySlotRoot(ctx, ChoreographySlotRootOptions{
 			Mailbox: mailbox, Binding: binding, BootstrapOID: opts.BootstrapOID,
 			Node: authorized.Name, Index: choreographyParticipationSlotIndex,
@@ -132,6 +151,14 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		batch.refs[slot.branch] = slot.oid
 		slots.free[authorized.Name] = []*dispatchSlot{&slot}
 	}
+	// The signed roster is prepared once every task ref is known, so a run
+	// whose refs pushed ahead differ from the fixed graph's is refused
+	// before the journal records a ledger root.
+	ledger, err := c.prepareInitialLedger(ctx, opts, binding, batch)
+	if err != nil {
+		return InitializedChoreography{}, err
+	}
+	result.Ledger = ledger
 	// The graph root enumerates the task refs' exact reservation roots, so
 	// it is written before they are created and lands with the final push
 	// of them: no reader sees it ahead of a task ref it names. The
@@ -143,11 +170,19 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		return InitializedChoreography{}, err
 	}
 	batch.last = map[string]string{FormatChoreographyGraphRootBranch(c.Run): root}
-	// Mark this before the first network mutation so a failed or ambiguous
-	// batch cannot be started a second time under a new root identity.
+	// Mark this before the first network mutation of phase B so a failed or
+	// ambiguous batch cannot be started a second time under a new root
+	// identity. Phase A never marks it: a run refused before this point
+	// has no ledger, and its close deletes the inert refs. Neither does a
+	// create the mailbox refused, once an exact read finds both the ledger
+	// and the graph root absent.
 	c.choreographyInitialized = choreographyInitStarted
 	c.choreographySlots = slots
 	if err := c.createInitialRefs(ctx, c.CanonicalEndpoint, batch); err != nil {
+		if errors.Is(err, gitx.ErrRemoteRefused) || errors.Is(err, gitx.ErrLeaseRejected) {
+			c.refusedLedgerCreate = &refusedLedgerCreate{branches: []string{ledger.Branch,
+				FormatChoreographyGraphRootBranch(c.Run)}}
+		}
 		return InitializedChoreography{}, err
 	}
 	c.GraphRootOID = root
@@ -160,4 +195,65 @@ func (c *Coordinator) InitializeChoreographyTasks(ctx context.Context,
 		return InitializedChoreography{}, err
 	}
 	return result, nil
+}
+
+// authorizedWithoutSlotRoot names the nodes whose slot root graph
+// initialization still writes: every authorized node, or none where phase A
+// pushed them.
+func (c *Coordinator) authorizedWithoutSlotRoot(isPushedAhead bool) []ChoreographyAuthorizedNode {
+	if isPushedAhead {
+		return nil
+	}
+	return c.JoinPolicy.Authorized
+}
+
+// prepareInitialLedger writes the ledger root with the signed roster of the
+// nodes that passed preflight, has the journal record it before any remote
+// create of phase B, and adds it to batch.
+func (c *Coordinator) prepareInitialLedger(ctx context.Context, opts ChoreographyInitialization,
+	binding ChoreographyRunBinding, batch *endpointBatch) (ChoreographyLedgerReservation, error) {
+	ledger, err := PrepareChoreographyLedgerRoot(ctx, ChoreographyLedgerRootOptions{
+		Mailbox: batch.mailbox, Binding: binding, BootstrapOID: opts.BootstrapOID,
+		Roster: ChoreographyRuntimeRoster{
+			Nodes: c.Pool.choreographyRosterNodes(), Budgets: opts.Budgets,
+		},
+	})
+	if err != nil {
+		return ChoreographyLedgerReservation{}, err
+	}
+	if opts.OnPreparedLedger != nil {
+		if err := opts.OnPreparedLedger(ledger); err != nil {
+			return ChoreographyLedgerReservation{}, err
+		}
+	}
+	if batch.refs[ledger.Branch] != choreographyReservationInitMissingIdentity {
+		return ChoreographyLedgerReservation{}, fmt.Errorf(choreographyInitLedgerCollisionErrorFormat, ledger.Branch)
+	}
+	batch.refs[ledger.Branch] = ledger.OID
+	return ledger, nil
+}
+
+// isLedgerProvenAbsent answers, for the close of a run whose ledger create
+// the mailbox refused, whether an exact read shows neither the ledger nor
+// the graph root. A read that fails, or finds either, keeps every ref.
+func (c *Coordinator) isLedgerProvenAbsent(ctx context.Context) bool {
+	refused := c.refusedLedgerCreate
+	if refused == nil {
+		return false
+	}
+	heads, err := c.canonicalMailbox.remote.ListRemoteHeadsExact(ctx, c.CanonicalEndpoint, refused.branches)
+	if err != nil {
+		c.Log.Warn().Err(err).Strs(choreographyInitBranchesLogField, refused.branches).Msg(choreographyInitLedgerUnreadMessage)
+		return false
+	}
+	for _, head := range heads {
+		for _, branch := range refused.branches {
+			if head.Name == branch {
+				c.Log.Debug().Str(choreographyInitBranchesLogField, head.Name).Msg(choreographyInitLedgerPresentMessage)
+				return false
+			}
+		}
+	}
+	c.Log.Debug().Strs(choreographyInitBranchesLogField, refused.branches).Msg(choreographyInitLedgerAbsentMessage)
+	return true
 }

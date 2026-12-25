@@ -1586,6 +1586,14 @@ const mailboxFirstParentIndex = 0
 // rather than retried; and a push that reported nothing is settled by reading
 // the remote.
 func (m *GitMailbox) Close(ctx context.Context, leases []gitx.BranchLease) ([]gitx.BranchOutcome, error) {
+	outcomes, _, err := m.closeExact(ctx, leases)
+	return outcomes, err
+}
+
+// closeExact is Close, and also names the branches its own delete removed at
+// their exact leased OIDs, apart from those it only found absent afterwards.
+func (m *GitMailbox) closeExact(ctx context.Context, leases []gitx.BranchLease) ([]gitx.BranchOutcome,
+	map[string]bool, error) {
 	outcomes := make([]gitx.BranchOutcome, 0, len(leases))
 	var failures []error
 	for start := 0; start < len(leases); start += gitx.MaxTransportBatch {
@@ -1597,11 +1605,17 @@ func (m *GitMailbox) Close(ctx context.Context, leases []gitx.BranchLease) ([]gi
 		}
 		outcomes = append(outcomes, batch...)
 	}
+	exact := make(map[string]bool, len(outcomes))
+	for _, outcome := range outcomes {
+		if outcome.Result == gitx.BranchDeleted {
+			exact[outcome.Branch] = true
+		}
+	}
 	outcomes = m.settleDeletes(ctx, outcomes)
 	if err := m.forgetFetched(ctx, leases); err != nil {
 		failures = append(failures, err)
 	}
-	return outcomes, errors.Join(failures...)
+	return outcomes, exact, errors.Join(failures...)
 }
 
 // localCleanupTimeout bounds the removal of this process's fetched refs on

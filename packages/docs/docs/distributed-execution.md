@@ -586,9 +586,16 @@ A distributed release follows the local release stages, with these additional co
 3. **Required workers are probed.** Each configured worker without `lateJoin: true` must answer preflight before
    task effects. Its answer establishes protocol, platform, capacity and transfer limits. A preauthorized late
    worker may be absent; it must pass signed admission by the finite `timeouts.admission` deadline.
-4. **The finite graph is published.** After preflight and graph compilation, the orchestrator creates one signed,
-   inert task ref for every executable logical task, including first-node-only work, and publishes the signed graph
-   root and node notices. Task identity does not change when a late worker joins or a claim is retried. A failed
+4. **The finite graph is published.** Once every probe offer has finished or failed, the orchestrator writes the
+   local reservation roots. While replies are pending, it can push the signed inert task refs and each node's empty
+   notice slot. These refs carry no commands. After a passed preflight it signs the roster of the nodes that passed
+   and publishes the graph root, initialization-complete event and node notices. Workers read commands only after
+   every required worker has passed. Pushing the ledger and graph root separately adds up to one push, depending
+   on how the refs fill the batches. If the early push never starts, graph initialization batches all refs together
+   after preflight. If preflight refuses the run, cleanup stops any unsent batches, waits for an in-flight push and
+   deletes owned refs at their exact OIDs. It reports refs it cannot settle or that may still land with W244.
+   After a refused ledger create, cleanup deletes the inert refs only when an exact read finds both the ledger and
+   the graph root absent. Task identity does not change when a late worker joins or a claim is retried. A failed
    initialization batch starts no package work. Local preparation, version, sign and publication do not create
    executable task refs.
 5. **Ready tasks are claimed.** Admitted nodes discover compatible ready tasks from the same graph. The first
@@ -1451,14 +1458,17 @@ are otherwise eligible for release. Local refs fetched by the run are removed re
 An internal coordination-branch failure is contained to that branch, node preflight or task. A completed run can
 report leftover coordination refs with `W244` and still exit `0`; those refs are not release records.
 
-An orchestrator that stopped while it waited for the probe answers leaves its probe branches under
-`refs/heads/dispat-worker-*`. The next `dispat release` or `dispat run` in the same checkout deletes those probes at
-the tips it read, once each probe's signed assignment names the stopped run, and then settles that run's release
-locks, before it sends its own probes. A node answers the probes it finds in the order of their names, so a probe of
-another run can keep it from a new run's probe. Where a node misses the preflight wait beside such a probe that is
-still unanswered and that the run cannot prove is over, the refusal adds it to the usual explanation: `the mailbox
-also holds unanswered probe branches of another run for this node (<branches>)`. Delete those branches once no
-orchestrator of that run is still running.
+An orchestrator that stopped while it waited for the probe answers, or after a passed preflight and before it signed
+the roster, leaves its probe branches under `refs/heads/dispat-worker-*` and the inert task refs and empty notice
+slots it had already created under `refs/heads/dispat-task-*` and `refs/heads/dispat-slot-*`, with no
+`dispat-ledger-*` or `dispat-graph-*` branch. No node claimed anything from them, since a node acts only on a notice.
+The next `dispat release` or `dispat run` in the same checkout deletes that run's probes at the tips it read, once
+each probe's signed assignment names the stopped run, and then settles its release locks, before it sends its own
+probes. It leaves the inert task refs and notice slots in place. A node answers the probes it finds in the order of
+their names, so a probe of another run can keep it from a new run's probe. Where a node misses the preflight wait
+beside such a probe that is still unanswered and that the run cannot prove is over, the refusal adds it to the usual
+explanation: `the mailbox also holds unanswered probe branches of another run for this node (<branches>)`. Delete
+those branches once no orchestrator of that run is still running.
 
 For other branches from a crashed run, confirm that no process uses them and that their tips belong to the run's
 authenticated chain before deleting them. Investigate unexpected or unauthenticated tips instead of treating them as
