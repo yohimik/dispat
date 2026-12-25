@@ -209,6 +209,8 @@ github.com/yohimik/kit/pkg/flags v1.0.0-rc.0 h1:27+MEQQUIRPk9vvtA899V/CW8Zp/4Azh
 github.com/yohimik/kit/pkg/flags v1.0.0-rc.0/go.mod h1:eMN9Kiwi8P1/IpXtv/GpfOFiXxSS4dygnkeuYe7YFt4=
 github.com/yohimik/kit/pkg/graceful v1.0.0-rc.0 h1:CY76VBb541BOMRJ7kwBC2uXzKNTd8F1CVki3FhitLYI=
 github.com/yohimik/kit/pkg/graceful v1.0.0-rc.0/go.mod h1:whbx9EPixKOHsEQ4kEqr3KYPc224+lw+Iq2Dhxt9IOI=
+github.com/yohimik/kit/pkg/logger v1.0.0-rc.1 h1:0r+zx++ER/qwzaPerkYxVMt8LP5n82vIK3sXKWL65xQ=
+github.com/yohimik/kit/pkg/logger v1.0.0-rc.1/go.mod h1:fm6R2uOUKbISvOok0qn1eOpbDYvqsK6SbP0JLgTDSTk=
 github.com/yohimik/kit/pkg/pubsub v1.0.0-rc.1 h1:lHP+0xzG4UVOrtlfVqeEOE1xBm+7qOYkqAbYcsB6suc=
 github.com/yohimik/kit/pkg/pubsub v1.0.0-rc.1/go.mod h1:cggCQU22SdJqgJeZsxHO8RJFmjWxzcgkwmqIs4XkXOA=
 golang.org/x/crypto v0.36.0 h1:AnAEvhDddvBdpY+uR+MyHmuZzzNqXSe/GvuDeob5L34=
