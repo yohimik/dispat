@@ -2156,10 +2156,6 @@ func discoverPackagesWithin(c *File, root, sourceRoot string) ([]*model.Package,
 	return pkgs, declared, excluded, nil
 }
 
-func discoverPackagesMode(c *File, root string, folderInputs folderInputPolicy) ([]*model.Package, []DeclaredDependency, []ExcludedDir, error) {
-	return discoverPackagesFromSources(c, root, folderInputs, "")
-}
-
 func discoverPackagesFromSources(c *File, root string, folderInputs folderInputPolicy, sourceRoot string) ([]*model.Package, []DeclaredDependency, []ExcludedDir, error) {
 	d, err := newDiscoveryWithin(c, root, folderInputs, sourceRoot)
 	if err != nil {

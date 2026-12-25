@@ -94,13 +94,6 @@ type CheckoutCodeJudge struct {
 	hooksDir     string
 }
 
-// CheckoutConfiguredCode answers why a worktree added from this store could
-// run configured code, or the empty string when nothing configured would run.
-func (c *LocalGitx) CheckoutConfiguredCode(ctx context.Context) (string, error) {
-	var judge CheckoutCodeJudge
-	return judge.Judge(ctx, c)
-}
-
 // Judge answers why a worktree added from the store c could run configured
 // code, or the empty string when nothing configured would run.
 func (j *CheckoutCodeJudge) Judge(ctx context.Context, c *LocalGitx) (string, error) {

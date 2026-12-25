@@ -1188,15 +1188,11 @@ func githubSpec(gc *GitHubConfig) model.GitHubSpec {
 	}
 }
 
-// openFolderConfig probes a folder for its in-folder dispat config file — the
+// openFolderConfigWithin probes a folder for its in-folder dispat config file — the
 // same names and formats the root config resolves through, minus what the
 // folder's .dispatexclude excludes — and returns the document it holds, keys
 // spelled as written. An absent file yields an empty path and a nil map, which
 // every caller reads as "this folder says nothing".
-func openFolderConfig(dir string) (map[string]any, string, error) {
-	return openFolderConfigWithin(dir, "")
-}
-
 func openFolderConfigWithin(dir, sourceRoot string) (map[string]any, string, error) {
 	names, err := configCandidates(dir)
 	if err != nil {

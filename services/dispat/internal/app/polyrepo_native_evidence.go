@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/workspaceenv"
@@ -137,18 +136,4 @@ func nativeTags(ctx context.Context, query nativeTagQuery) ([]workspaceenv.Nativ
 		})
 	}
 	return refs, nil
-}
-
-func (w *workspaceRecorder) plannedNativeRelease(name string) *plan.Release {
-	if w == nil || w.snapshot == nil {
-		return nil
-	}
-	return w.snapshot.nativePlan[name]
-}
-
-func nativeOwnerName(rel *plan.Release) string {
-	if rel == nil || rel.Pkg == nil {
-		return config.ControlRepository
-	}
-	return rel.Pkg.Repository
 }

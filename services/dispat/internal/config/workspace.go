@@ -955,14 +955,10 @@ func ResolvedWorkspaceSpaceConfigs(workspace *Workspace) ([]SpaceConfig, error) 
 	return out, nil
 }
 
-// ResolvedRepositorySpaceConfigs settles one owner's spaces while refusing
-// folder configuration belonging to another participating repository.
-func ResolvedRepositorySpaceConfigs(c *File, root string, workspace *Workspace) (map[string]SpaceConfig, error) {
-	return ResolvedRepositorySpaceConfigsWithin(c, root, workspace, "")
-}
-
-// ResolvedRepositorySpaceConfigsWithin also refuses folder configuration
-// references outside the selected immutable materialization.
+// ResolvedRepositorySpaceConfigsWithin settles one owner's spaces while refusing
+// folder configuration belonging to another participating repository, and
+// refuses folder configuration references outside the selected immutable
+// materialization.
 func ResolvedRepositorySpaceConfigsWithin(c *File, root string, workspace *Workspace, sourceRoot string) (map[string]SpaceConfig, error) {
 	if workspace == nil {
 		return resolvedSpaceConfigsWithin(c, root, allowAllFolderInputs, sourceRoot)
