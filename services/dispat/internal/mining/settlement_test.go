@@ -171,6 +171,10 @@ func (c *deliveryChain) Accept(_ context.Context, _ string, hash [32]byte) error
 	return nil
 }
 
+func (c *deliveryChain) SettlementRank(context.Context, string, [32]byte) (SettlementRank, error) {
+	return SettlementRank{Matching: 1, IsListed: true}, nil
+}
+
 func (c *deliveryChain) Expire(context.Context, string) error {
 	c.expireCalls++
 	c.status = "expired"
@@ -188,7 +192,7 @@ func TestPaidMinerSettlesAndReleasesArtifactsOnlyAfterPayment(t *testing.T) {
 		wantAccepts, wantExpiries int
 		want                      string
 	}{
-		{name: "the miner settles a quorum the client left", chain: &deliveryChain{status: jobStatusOpen, isAcceptableHere: true}, expiresAt: time.Now().Add(time.Hour), wantDelivered: true, wantAccepts: 1},
+		{name: "the miner settles a quorum the client left past its fallback time", chain: &deliveryChain{status: jobStatusOpen, isAcceptableHere: true}, expiresAt: time.Now().Add(time.Hour), wantDelivered: true, wantAccepts: 1},
 		{name: "already paid by the client", chain: &deliveryChain{status: jobStatusAccepted, paid: hash}, expiresAt: time.Now().Add(time.Hour), wantDelivered: true},
 		{name: "another digest was paid", chain: &deliveryChain{status: jobStatusAccepted, paid: [32]byte{6}}, expiresAt: time.Now().Add(time.Hour), want: unpaidResultError},
 		{name: "an elapsed job is expired by the miner", chain: &deliveryChain{status: jobStatusOpen}, expiresAt: time.Now().Add(-time.Second), wantExpiries: 1, want: unpaidResultError},
@@ -196,7 +200,11 @@ func TestPaidMinerSettlesAndReleasesArtifactsOnlyAfterPayment(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			job := Work{ID: nonce(), JobID: "paid", ExpiresAt: tc.expiresAt.Unix()}
 			ref := job.ID + "/outcome/assignment"
-			err := deliver(t.Context(), tc.chain, box, job, ref, hash, []byte("sealed artifacts"), zerolog.Nop())
+			// Each read of the clock is a minute later: the fallback time passes at the second poll.
+			clock := &fakeClock{at: time.Now()}
+			now := func() time.Time { clock.set(clock.now().Add(time.Minute)); return clock.now() }
+			err := paidDelivery{chain: tc.chain, box: box, job: job, ref: ref, hash: hash, ciphertext: []byte("sealed artifacts"), log: zerolog.Nop(),
+				poll: time.Nanosecond, now: now}.deliver(t.Context())
 			if tc.want != "" {
 				require.ErrorContains(t, err, tc.want)
 			} else {

@@ -27,6 +27,7 @@ import (
 const (
 	sendRawTransactionMethod = "eth_sendRawTransaction"
 	estimateGasMethod        = "eth_estimateGas"
+	getLogsMethod            = "eth_getLogs"
 	raceRunID                = "0x7e"
 	raceLifetime             = time.Hour
 	raceTimeoutSeconds       = 60
@@ -82,7 +83,7 @@ func (r *raceEndpoint) sentBy(wallet common.Address) int {
 	return r.sent[wallet]
 }
 
-// callsOf counts the JSON-RPC calls of method.
+// callsOf counts the JSON-RPC calls of method, such as eth_getLogs.
 func (r *raceEndpoint) callsOf(method string) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()

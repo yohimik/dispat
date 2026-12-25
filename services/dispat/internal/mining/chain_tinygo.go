@@ -49,7 +49,9 @@ func forgetPinnedDelivery(context.Context, Chainx, Work) error {
 	return errors.New(unsupportedSonicError)
 }
 
-func serveDuty(context.Context, *models.MinerConfig, minerCapacity, zerolog.Logger) error { return nil }
+func serveDuty(context.Context, *models.MinerConfig, minerCapacity, *settlingJobs, zerolog.Logger) error {
+	return nil
+}
 
 func sampleReexecution(context.Context, Work) ([32]byte, error) {
 	return [32]byte{}, errors.New(unsupportedSonicError)

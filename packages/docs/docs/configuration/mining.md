@@ -258,7 +258,13 @@ maximumMiners: 3}` in the root decentralized policy to ask for a third result on
 Before payment a miner sends the first node only the digest of its result; the first node compares digests
 and settles as soon as the contract allows: a matching quorum has revealed and every other confirmed miner
 has revealed or let its one-minute disclosure window pass. Payment does not wait for the first node: a paid
-miner settles a disclosed quorum itself, and expiry pays it too. Each paid miner then releases its encrypted
+miner settles a disclosed quorum itself, and expiry pays it too. The first node settles first. A miner waits 30
+seconds after it first finds the quorum ready to settle, and 15 more seconds for each matching miner that committed
+before it, and settles only if the job is still unpaid. A miner that cannot read its place waits as long as the
+last one, 60 seconds. Within 20 seconds of the job's expiry every miner settles at once. Each side reads the job
+just before it sends, so normally the job gets one settlement transaction. When two land in one block, the second
+reverts, and the side that sent it finds the job paid with its digest and counts that as success. A miner that
+settles because the first node did not logs it at info. Each paid miner then releases its encrypted
 artifacts, and the first node installs the first delivery whose artifacts hash to the paid digest. A paid
 miner that delivers nothing or a different result within ten minutes is disputed on chain: it loses two
 points, and the client's dispute count rises. A miner refuses a client whose disputes exceed 10% of its paid
@@ -266,7 +272,9 @@ tasks. A
 silent miner delays payment by at most that minute and alone loses points. A miner reveals as soon as
 the contract allows it, without waiting for the first node, and journals its salt and its sealed outcome
 before committing, so a restarted miner still reveals, and its duty loop, which runs when `miner.sonic` and
-`miner.economics` are set, delivers the outcome once the contract has paid its digest. A confirmed miner that
+`miner.economics` are set, settles the job by the same rule, counting from its first check after the restart,
+and delivers the outcome once the contract has paid its digest. It never settles a quorum its own reveal is not
+part of, and logs that once at info when it lasts past a minute. A confirmed miner that
 publishes no outcome before its deadline is timed out and replaced while admission is still open.
 
 The animation below shows a pinned job of 100 S whose first two miners disagree, so the first node admits a third.

@@ -151,7 +151,8 @@ func TestABondedMinerHoldsItsArtifactsUntilThePayoutIsFinal(t *testing.T) {
 	project, _ := localMailbox(t)
 	job := Work{ID: nonce(), JobID: "bonded", ExpiresAt: time.Now().Add(time.Hour).Unix(), Terms: Offer{IsBonded: true, Matches: 2, MaximumMiners: 2}}
 	chain.status, chain.accepted = jobStatusChallengeable, [32]byte{3}
-	require.NoError(t, deliver(t.Context(), chain, project, job, job.ID+"/outcome/x", [32]byte{3}, []byte("sealed"), zerolog.Nop()))
+	paid := paidDelivery{chain: chain, box: project, job: job, ref: job.ID + "/outcome/x", hash: [32]byte{3}, ciphertext: []byte("sealed"), log: zerolog.Nop()}
+	require.NoError(t, paid.deliver(t.Context()))
 	record := chain.records["bonded"]
 	require.NotNil(t, record.Delivery)
 	require.Equal(t, []byte("sealed"), record.Delivery.Ciphertext)

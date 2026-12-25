@@ -71,6 +71,7 @@ type Chainx interface {
 	Accept(context.Context, string, [32]byte) error
 	IsDisclosable(context.Context, string) (bool, error)
 	IsAcceptable(context.Context, string, [32]byte) (bool, error)
+	SettlementRank(context.Context, string, [32]byte) (SettlementRank, error)
 	ExcuseFailure(context.Context, string, string, [32]byte) error
 	TimeoutAssignment(context.Context, string, string) error
 	Release(context.Context, string, bool) (bool, error)

@@ -66,9 +66,11 @@ disclosure window before expiry opens. From then each committed miner has the di
 ## The challenge window
 
 When a quorum has revealed the same digest and every other committed miner has revealed or let its window pass,
-anyone calls `accept`. A bonded job then becomes **challengeable**: the digest is recorded as the job's result, no
-money moves, and the challenge window starts. It lasts `bonded.challengeWindow`, 1 hour by default, between 1 hour and
-72 hours.
+anyone calls `accept`. The first node calls it at once. A miner waits 30 seconds after it first finds the quorum
+ready, and 15 more for each matching miner ahead of it, and calls it only if the job is still open. A restarted
+miner does not call `accept` for a bonded job; the job's expiry holds the result instead. A bonded job then becomes
+**challengeable**: the digest is recorded as the job's result, no money moves, and the challenge window starts. It
+lasts `bonded.challengeWindow`, 1 hour by default, between 1 hour and 72 hours.
 
 During the window anyone except the job's miners can challenge the result by sending exactly five juror fees, the
 first jury's pay. A juror fee is 5 % of the job's reward and at least 0.1 S: 5 S and a 25 S bond at 100 S. The first

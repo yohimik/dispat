@@ -84,6 +84,8 @@ type miner struct {
 	limits    minerCapacity
 	// exposure bounds the bonded rewards the miner takes from one client.
 	exposure *exposureLedger
+	// settling holds the jobs whose settlement a live assignment drives, for the duty sweep to leave alone.
+	settling *settlingJobs
 }
 
 func capacity(cfg *models.MinerConfig) (minerCapacity, int, error) {
@@ -182,14 +184,14 @@ func Serve(ctx context.Context, cfg *models.MinerConfig, log zerolog.Logger) err
 	if err != nil {
 		return err
 	}
-	m := miner{cfg: cfg, log: log, limits: limits, exposure: newExposureLedger(caps, log)}
+	m := miner{cfg: cfg, log: log, limits: limits, exposure: newExposureLedger(caps, log), settling: newSettlingJobs()}
 	workers.Go(func() {
 		if err := resumeReveals(ctx, cfg, log); err != nil {
 			log.Warn().Err(err).Msg("journaled Sonic reveals not resumed")
 		}
 	})
 	workers.Go(func() {
-		if err := serveDuty(ctx, cfg, limits, log); err != nil {
+		if err := serveDuty(ctx, cfg, limits, m.settling, log); err != nil {
 			log.Warn().Err(err).Msg("bonded jobs and jury duty not served")
 		}
 	})
@@ -505,7 +507,8 @@ func (m *miner) pick(ctx context.Context, p pickup) (failure error) {
 	if err = chain.Reveal(ctx, job.JobID, hash, salt); err != nil {
 		return err
 	}
-	if err := deliver(settlement, chain, box, job, ref, hash, ciphertext, m.log); err != nil || job.Terms.IsBonded {
+	paid := paidDelivery{chain: chain, box: box, job: job, ref: ref, hash: hash, ciphertext: ciphertext, log: m.log, settling: m.settling}
+	if err := paid.deliver(settlement); err != nil || job.Terms.IsBonded {
 		return err
 	}
 	return forgetPinnedDelivery(ctx, chain, job)
@@ -526,53 +529,67 @@ func (m *miner) mirrorSource(ctx context.Context, chain Chainx, box *mailbox, jo
 	m.log.Debug().Str("job", job.JobID).Msg("mirrored a bonded job's source")
 }
 
-// deliver settles the job when nobody else does, and releases the artifacts to
-// the client only after the contract has paid this digest.
-func deliver(ctx context.Context, chain Chainx, box *mailbox, job Work, ref string, hash [32]byte, ciphertext []byte, log zerolog.Logger) error {
-	ctx, cancel := context.WithDeadline(ctx, time.Unix(job.ExpiresAt, 0).Add(deliveryGrace))
+// paidDelivery is a miner's revealed result waiting for its payout: deliver settles the job when its client does
+// not, and releases the artifacts to the client only after the contract has paid this digest.
+type paidDelivery struct {
+	chain      Chainx
+	box        *mailbox
+	job        Work
+	ref        string
+	hash       [32]byte
+	ciphertext []byte
+	log        zerolog.Logger
+	// settling tells this process's duty sweep that the job's settlement is driven here; nil in tests.
+	settling *settlingJobs
+	// poll is pollInterval, and now time.Now, outside tests. The delivery's deadline is on the real clock: a test's
+	// clock starts from it.
+	poll time.Duration
+	now  func() time.Time
+}
+
+func (d paidDelivery) deliver(ctx context.Context) error {
+	ctx, cancel := context.WithDeadline(ctx, time.Unix(d.job.ExpiresAt, 0).Add(deliveryGrace))
 	defer cancel()
+	defer d.settling.hold(d.job.JobID)()
+	settler := newFallbackSettler(d.chain, d.job, d.hash, d.log.With().Str("job", d.job.JobID).Logger())
+	if d.now != nil {
+		settler.now = d.now
+	}
+	poll := d.poll
+	if poll == 0 {
+		poll = pollInterval
+	}
 	for {
-		status, paid, err := chain.Settlement(ctx, job.JobID)
-		if err != nil {
+		status, paid, err := d.chain.Settlement(ctx, d.job.JobID)
+		switch {
+		case err != nil:
+			// One failed read must not hand the job to the duty sweep, which would start its wait again: read
+			// again until the deadline, and return the failure then.
+			d.log.Debug().Err(err).Str("job", d.job.JobID).Msg("Sonic job not read; reading it again at the next poll")
+		case status == jobStatusAccepted && paid == d.hash:
+			_, err = d.box.publish(ctx, d.box.artifacts, d.ref, d.ciphertext)
 			return err
-		}
-		if status == jobStatusAccepted && paid == hash {
-			_, err = box.publish(ctx, box.artifacts, ref, ciphertext)
-			return err
-		}
 		// A bonded payout waits for its challenge window and maybe a jury: the duty sweep delivers once paid.
-		if job.Terms.IsBonded && (status == jobStatusChallengeable && paid == hash || status == jobStatusDisputed) {
-			if err := rememberDelivery(ctx, chain, box, job, ref, hash, ciphertext); err != nil {
+		case d.job.Terms.IsBonded && (status == jobStatusChallengeable && paid == d.hash || status == jobStatusDisputed):
+			if err := rememberDelivery(ctx, d.chain, d.box, d.job, d.ref, d.hash, d.ciphertext); err != nil {
 				return err
 			}
-			log.Info().Str("job", job.JobID).Msg("bonded artifacts held until their payout is final")
+			d.log.Info().Str("job", d.job.JobID).Msg("bonded artifacts held until their payout is final")
 			return nil
-		}
-		if status != jobStatusOpen {
+		case status != jobStatusOpen:
 			return errors.New(unpaidResultError)
-		}
-		if err := settle(ctx, chain, job, hash); err != nil {
-			log.Debug().Err(err).Str("job", job.JobID).Msg("Sonic settlement not yet possible")
+		default:
+			settler.report(settler.settle(ctx))
 		}
 		select {
 		case <-ctx.Done():
+			if err != nil {
+				return err
+			}
 			return ctx.Err()
-		case <-time.After(pollInterval):
+		case <-time.After(poll):
 		}
 	}
-}
-
-// settle asks the contract to pay a disclosed quorum. A failure only means that
-// someone else was first or the quorum is not ready; the next poll reads again.
-func settle(ctx context.Context, chain Chainx, job Work, hash [32]byte) error {
-	if !time.Now().Before(time.Unix(job.ExpiresAt, 0)) {
-		return chain.Expire(ctx, job.JobID)
-	}
-	ready, err := chain.IsAcceptable(ctx, job.JobID, hash)
-	if err != nil || !ready {
-		return err
-	}
-	return chain.Accept(ctx, job.JobID, hash)
 }
 
 func awaitCommitments(ctx context.Context, chain Chainx, job Work) error {

@@ -611,8 +611,10 @@ func (r *round) escalate(ctx context.Context) error {
 	}
 }
 
-// awaitPayment settles the quorum as soon as the contract allows. A miner may
-// settle it first: anyone can, so an accepted job with this digest is success.
+// awaitPayment settles the quorum as soon as the contract allows. The client
+// settles first and its miners only after their fallback delay, but a miner may
+// still settle it first: anyone can, so an accepted job with this digest is
+// success.
 func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
 	for {
 		status, paid, err := r.chain.Settlement(ctx, r.job.JobID)

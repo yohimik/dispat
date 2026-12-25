@@ -189,16 +189,23 @@ type duty struct {
 	// work runs this juror's re-executions beside the loop; decide is the re-execution it runs, verdict outside tests.
 	work   *reexecutions
 	decide func(context.Context, sonic.Job, sonic.JuryRound, uint64, zerolog.Logger) ([32]byte, error)
+	// settling holds the jobs a live assignment of this process settles; settlers are the fallback settlers of the
+	// open journaled pinned jobs the sweep settles itself, after a restart.
+	settling *settlingJobs
+	settlers map[string]*fallbackSettler
+	// now is time.Now outside tests.
+	now func() time.Time
 }
 
 func newDuty(market *marketplace, limits minerCapacity, cfg *models.MinerConfig, log zerolog.Logger) *duty {
 	d := &duty{market: market, limits: limits, log: log, isJuror: cfg.Juror, identityKeyEnv: cfg.IdentityKeyEnv, cases: map[[32]byte]bool{},
-		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}, appealReasons: map[[32]byte]string{}, work: newReexecutions(cfg.JuryReexecutions)}
+		revealed: map[[32]byte]uint8{}, claimed: map[[32]byte]uint8{}, appealed: map[[32]byte]bool{}, appealReasons: map[[32]byte]string{}, work: newReexecutions(cfg.JuryReexecutions),
+		settlers: map[string]*fallbackSettler{}, now: time.Now}
 	d.decide = d.verdict
 	return d
 }
 
-func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, log zerolog.Logger) error {
+func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacity, settling *settlingJobs, log zerolog.Logger) error {
 	if cfg.Sonic == nil || cfg.Economics == nil {
 		return nil
 	}
@@ -208,6 +215,7 @@ func serveDuty(ctx context.Context, cfg *models.MinerConfig, limits minerCapacit
 	}
 	defer chain.Close()
 	d := newDuty(chain.(*marketplace), limits, cfg, log)
+	d.settling = settling
 	defer d.work.stop()
 	if d.isJuror {
 		log.Info().Msg("serving jury duty for bonded jobs")
@@ -236,6 +244,16 @@ func (d *duty) sweep(ctx context.Context) {
 		d.log.Warn().Err(err).Msg("journaled bonded jobs not read")
 		return
 	}
+	// settling lists the journaled jobs that are not final; every other settler is dropped at the sweep's end,
+	// whichever way its job ended or left the journal.
+	settling := map[string]bool{}
+	defer func() {
+		for id := range d.settlers {
+			if !settling[id] {
+				delete(d.settlers, id)
+			}
+		}
+	}()
 	for id, record := range records {
 		log := d.log.With().Str("job", id).Logger()
 		job, err := d.market.client.Job(ctx, id)
@@ -257,9 +275,13 @@ func (d *duty) sweep(ctx context.Context) {
 			delete(d.appealReasons, common.HexToHash(id))
 			continue
 		}
+		settling[id] = true
 		if err != nil {
 			log.Warn().Err(err).Msg("bonded job not read")
 			continue
+		}
+		if job.Status == jobStatusOpen && !job.Bonded && record.Delivery != nil {
+			d.settleFallback(ctx, id, job, record.Delivery.Hash, log)
 		}
 		hash := common.HexToHash(id)
 		if job.Status == jobStatusDisputed && record.Delivery == nil {
@@ -276,6 +298,23 @@ func (d *duty) sweep(ctx context.Context) {
 		}
 		d.advance(ctx, id, log)
 	}
+}
+
+// settleFallback settles a journaled pinned job whose client has not, by the rule a live assignment follows, so a
+// miner restarted after its reveal is still paid before the expiry: it counts from the first acceptable sweep after
+// the restart. A job a live assignment of this process settles is left to it, and an elapsed one to advance, which
+// expires it.
+func (d *duty) settleFallback(ctx context.Context, id string, job sonic.Job, hash [32]byte, log zerolog.Logger) {
+	if d.settling.isHeld(id) || !d.now().Before(time.Unix(int64(job.ExpiresAt), 0)) {
+		return
+	}
+	settler := d.settlers[id]
+	if settler == nil {
+		settler = newFallbackSettler(d.market, Work{JobID: id, ExpiresAt: int64(job.ExpiresAt)}, hash, log)
+		settler.now = d.now
+		d.settlers[id] = settler
+	}
+	settler.report(settler.settle(ctx))
 }
 
 // announce publishes a disputed job's inputs to its jury once and journals that it did.

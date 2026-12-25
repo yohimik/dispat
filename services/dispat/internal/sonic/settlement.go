@@ -261,3 +261,23 @@ func (c *Client) BondedJobs(ctx context.Context) (map[[32]byte]json.RawMessage, 
 func (c *Client) ForgetBonded(ctx context.Context, id [32]byte) error {
 	return c.forgetRecord(ctx, id, bondedRecordSuffix)
 }
+
+// MatchingMiners lists the wallets that revealed digest for the job, in the order they committed: the order the
+// contract ranks and pays them by.
+func (c *Client) MatchingMiners(ctx context.Context, id, digest [32]byte) ([]string, error) {
+	round, err := readContract(ctx, c, c.market, c.jobs.PackGetRound(id), c.jobs.UnpackGetRound)
+	if err != nil {
+		return nil, err
+	}
+	var matching []string
+	for _, miner := range round.Arg1 {
+		assignment, err := c.Assignment(ctx, id, miner.Hex())
+		if err != nil {
+			return nil, err
+		}
+		if AssignmentPhase(assignment.Phase) == PhaseRevealed && assignment.Digest == digest {
+			matching = append(matching, miner.Hex())
+		}
+	}
+	return matching, nil
+}

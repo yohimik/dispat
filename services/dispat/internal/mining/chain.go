@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -418,6 +419,21 @@ func (market *marketplace) IsDisclosable(ctx context.Context, id string) (bool, 
 
 func (market *marketplace) IsAcceptable(ctx context.Context, id string, digest [32]byte) (bool, error) {
 	return market.client.IsAcceptable(ctx, common.HexToHash(id), digest)
+}
+
+// SettlementRank reads this signer's rank among the miners that revealed digest, in the order the contract pays
+// them.
+func (market *marketplace) SettlementRank(ctx context.Context, id string, digest [32]byte) (SettlementRank, error) {
+	wallet, err := market.client.Address()
+	if err != nil {
+		return SettlementRank{}, err
+	}
+	matching, err := market.client.MatchingMiners(ctx, common.HexToHash(id), digest)
+	if err != nil {
+		return SettlementRank{}, err
+	}
+	rank := slices.Index(matching, wallet)
+	return SettlementRank{Rank: rank, Matching: len(matching), IsListed: rank >= 0}, nil
 }
 
 // ExcuseFailure releases a miner whose on-chain failure evidence is the digest of the signed outcome the client read.

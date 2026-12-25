@@ -127,6 +127,12 @@ are reproducible.
 The miner journals its salt before committing and reveals as soon as the contract allows, after a restart too. Once
 admission closes it has the job's disclosure window, 15 minutes as dispat offers it, to reveal.
 
+Once a quorum has revealed, the first node calls `accept`. Your miner waits 30 seconds, and 15 more for each matching
+miner that committed before it, and then calls `accept` itself if the job is still open. So a first node that went
+offline delays the challenge window by 30 seconds when your miner is the first matching miner, and by up to about a
+minute when it is the last. After a restart the wait counts from the miner's first check, and a bonded job is left to
+its expiry, which holds the result as `accept` would.
+
 After a quorum reveals, the payout waits for the challenge window. The duty loop calls `finalize` once the window has
 passed, then publishes your sealed artifacts to the project's artifacts repository. It never publishes before your digest
 is paid, so a client cannot keep work it then has refunded.
