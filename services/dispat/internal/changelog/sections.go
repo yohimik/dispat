@@ -13,7 +13,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
@@ -442,13 +442,13 @@ func carriesNoChangesLine(rel *plan.Release, f Format) bool {
 // per release: a line-by-line notice about a policy that is wrong for every
 // line of the entry would say the same thing as many times as the release has
 // work in it.
-func LogRecordPolicy(log zerolog.Logger, rel *plan.Release, f Format) {
+func LogRecordPolicy(log *logger.Logger, rel *plan.Release, f Format) {
 	f = f.withDefaults()
 	pkg := rel.Pkg.Name
 	if autoBase(f) == "" && (f.DependencyLink == model.LinkAuto || f.CommitRefsLink == model.LinkAuto) {
-		log.Debug().Str("package", pkg).Str("owner", f.LinkOwner).Str("repo", f.LinkRepo).
-			Str("apiUrl", f.LinkAPIURL).
-			Msg("record links fall back to plain text: no github.com owner and repo to derive them from")
+		log.Debug("record links fall back to plain text: no github.com owner and repo to derive them from",
+			logger.Str("package", pkg), logger.Str("owner", f.LinkOwner), logger.Str("repo", f.LinkRepo),
+			logger.Str("apiUrl", f.LinkAPIURL))
 	}
 	if f.CommitRefsPlacement == RefsSuffix {
 		missing := 0
@@ -458,9 +458,8 @@ func LogRecordPolicy(log zerolog.Logger, rel *plan.Release, f Format) {
 			}
 		}
 		if missing > 0 {
-			log.Warn().Str("code", plan.CodeCommitRefUnavailable).Str("package", pkg).
-				Int("units", missing).
-				Msg("commit refs are configured but some entry lines have no commit id, rendered without one")
+			log.Warn("commit refs are configured but some entry lines have no commit id, rendered without one",
+				logger.Str("code", plan.CodeCommitRefUnavailable), logger.Str("package", pkg), logger.Int("units", missing))
 		}
 	}
 	if f.NoChangesText != "" && carriesNoChangesLine(rel, f) {
@@ -470,14 +469,14 @@ func LogRecordPolicy(log zerolog.Logger, rel *plan.Release, f Format) {
 		// fallback is visible in the file only to a reader who knows what the
 		// configuration said, so it is warned rather than left to be found.
 		if strings.TrimSpace(Expand(f.NoChangesText, ReleaseLookup(rel))) == "" {
-			log.Warn().Str("code", plan.CodeNoChangesTextEmpty).Str("package", pkg).
-				Msg("no-changes text expands to nothing, the built-in line was written instead")
+			log.Warn("no-changes text expands to nothing, the built-in line was written instead",
+				logger.Str("code", plan.CodeNoChangesTextEmpty), logger.Str("package", pkg))
 		} else {
-			log.Debug().Str("package", pkg).Msg("no-changes text applied from configuration")
+			log.Debug("no-changes text applied from configuration", logger.Str("package", pkg))
 		}
 	}
 	if len(f.Sections) > 0 {
-		log.Debug().Str("package", pkg).Int("sections", len(f.Sections)).
-			Msg("entry sections rendered in the configured order")
+		log.Debug("entry sections rendered in the configured order",
+			logger.Str("package", pkg), logger.Int("sections", len(f.Sections)))
 	}
 }

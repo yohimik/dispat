@@ -26,6 +26,7 @@ import (
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/httpx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -419,7 +420,7 @@ func (r *Releaser) Record(ctx context.Context, rel *plan.Release) error {
 	// One lookup for the whole release: the name and every configured line
 	// interpolate against the same variables.
 	look := changelog.ReleaseLookup(rel)
-	changelog.LogRecordPolicy(r.Log, rel, r.Format)
+	changelog.LogRecordPolicy(logbridge.FromZerolog(r.Log), rel, r.Format)
 	body := r.RenderBody(rel, look, sha, r.Note)
 	// The release is named after its tag unless the format says otherwise. The
 	// tag itself is never renamed: it is what the release hangs off.

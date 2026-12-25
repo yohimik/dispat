@@ -18,11 +18,13 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	models "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/fsx"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -141,7 +143,7 @@ type Dispatcher struct {
 func (d *Dispatcher) Record(ctx context.Context, rel *plan.Release) error {
 	spec := rel.Pkg.Changelog
 	if !spec.IsRecorded(rel.Channel) {
-		LogSkip(d.Log, spec, rel)
+		logSkip(logbridge.FromZerolog(d.Log), spec, rel)
 		return nil
 	}
 	w := &FileWriter{
@@ -157,12 +159,16 @@ func (d *Dispatcher) Record(ctx context.Context, rel *plan.Release) error {
 // stays at debug level; a release held back by the channels it records on is a
 // release-shaped decision the operator should see, named by its channel.
 func LogSkip(log zerolog.Logger, spec model.ChangelogSpec, rel *plan.Release) {
+	logSkip(logbridge.FromZerolog(log), spec, rel)
+}
+
+func logSkip(log *logger.Logger, spec model.ChangelogSpec, rel *plan.Release) {
 	if !spec.Enabled {
-		log.Debug().Str("package", rel.Pkg.Name).Msg("changelog file disabled by config")
+		log.Debug("changelog file disabled by config", logger.Str("package", rel.Pkg.Name))
 		return
 	}
-	log.Info().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).Str("channel", rel.Channel).
-		Msg("changelog entry skipped: the release's channel is not in changelog.channels")
+	log.Info("changelog entry skipped: the release's channel is not in changelog.channels",
+		logger.Str("package", rel.Pkg.Name), logger.Str("tag", rel.TagName()), logger.Str("channel", rel.Channel))
 }
 
 // NoteEntry adds a note inside the entry a release just wrote, in the file the
@@ -512,6 +518,7 @@ func (w *FileWriter) RecordEntry(ctx context.Context, rel *plan.Release) (bool, 
 		now = w.Now
 	}
 	header := w.title(rel)
+	log := logbridge.FromZerolog(w.Log)
 
 	path := w.path(rel)
 	entry := RenderEntry(rel, now().UTC(), w.Format)
@@ -532,14 +539,13 @@ func (w *FileWriter) RecordEntry(ctx context.Context, rel *plan.Release) (bool, 
 		// The entry was written earlier — by a `dispat changelog` step in the
 		// flow, or by a previous run. Writing again would duplicate it, so
 		// this write, wherever it comes from, is a skip.
-		w.Log.Warn().Str("code", plan.CodeChangelogEntryExists).
-			Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).
-			Msg("changelog entry already exists, skipped")
+		log.Warn("changelog entry already exists, skipped",
+			logger.Str("code", plan.CodeChangelogEntryExists), logger.Str("package", rel.Pkg.Name), logger.Str("tag", rel.TagName()))
 		return false, nil
 	}
 	// What the entry's own policy could not do, said once for the entry that
 	// is actually about to be written rather than for the skip above it.
-	LogRecordPolicy(w.Log, rel, w.Format)
+	LogRecordPolicy(log, rel, w.Format)
 
 	bom, rest := cutBOM(string(existing))
 	parts := w.divide(rest, header)
@@ -548,8 +554,10 @@ func (w *FileWriter) RecordEntry(ctx context.Context, rel *plan.Release) (bool, 
 		// own head and the entry goes underneath it. Said once per write,
 		// because a configured title that is never written looks from the
 		// outside like a title that was ignored.
-		w.Log.Debug().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).Str("path", path).
-			Msg("existing changelog keeps its own head, the configured title is not written")
+		if log.IsEnabled(logger.LevelDebug) {
+			log.Debug("existing changelog keeps its own head, the configured title is not written",
+				logger.Str("package", rel.Pkg.Name), logger.Str("tag", rel.TagName()), logger.Str("path", path))
+		}
 	}
 
 	// The entry is closed on exactly one newline and the seam below it is

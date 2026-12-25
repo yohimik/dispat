@@ -8,11 +8,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -354,8 +355,7 @@ func TestLogRecordPolicyWarnsAboutUnavailableCommitRefs(t *testing.T) {
 		UnitCommits: map[*ccme.Unit]string{unit: "msg:feat: add streaming"},
 	}
 	var buf strings.Builder
-	log := zerolog.New(&buf).Level(zerolog.DebugLevel)
-	LogRecordPolicy(log, rel, SpecFormat(model.RecordFormat{CommitRefsPlacement: RefsSuffix, CommitRefsLink: model.LinkAuto}))
+	LogRecordPolicy(logtest.CaptureAt(&buf, logger.LevelDebug), rel, SpecFormat(model.RecordFormat{CommitRefsPlacement: RefsSuffix, CommitRefsLink: model.LinkAuto}))
 
 	out := buf.String()
 	assert.Contains(t, out, plan.CodeCommitRefUnavailable)
@@ -469,7 +469,7 @@ func TestLogRecordPolicyOnTheNoChangesText(t *testing.T) {
 	}
 	logged := func(f Format) string {
 		var buf strings.Builder
-		LogRecordPolicy(zerolog.New(&buf).Level(zerolog.DebugLevel), rel, f)
+		LogRecordPolicy(logtest.CaptureAt(&buf, logger.LevelDebug), rel, f)
 		return buf.String()
 	}
 
