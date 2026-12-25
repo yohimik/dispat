@@ -6,6 +6,7 @@ import (
 	"time"
 
 	public "github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
@@ -44,7 +45,7 @@ func (a *App) webhookDispatcher(pl *plan.Plan) *webhook.Dispatcher {
 // remember. A run that states no execution object names nothing, and its
 // payloads stay byte for byte what they were.
 func (a *App) newDispatcher(endpoints []webhook.Endpoint) *webhook.Dispatcher {
-	dispatcher := webhook.NewDispatcher(endpoints, nil, a.log)
+	dispatcher := webhook.NewDispatcher(clock.System{}, webhook.Settings{Endpoints: endpoints, Log: a.log})
 	dispatcher.Sender = a.sender
 	return dispatcher
 }

@@ -100,18 +100,41 @@ type Dispatcher struct {
 	closed  bool
 	once    sync.Once
 	pending atomic.Int64
+
+	// scheduler measures the delivery timeouts, the retry waits and Close's
+	// flush deadline.
+	scheduler clock.Schedulerx
 }
 
-// NewDispatcher starts one delivery worker per endpoint. A nil client gets a
-// default one; all endpoints share it, so connections are reused across
-// deliveries. The returned dispatcher must be released with Close.
-func NewDispatcher(endpoints []Endpoint, client *http.Client, zeroLog zerolog.Logger) *Dispatcher {
-	log := logbridge.FromZerolog(zeroLog)
+// Settings is what NewDispatcher needs besides its clock: the endpoints to
+// deliver to, the client they share (nil gets a default one) and the logger.
+type Settings struct {
+	Endpoints []Endpoint
+	Client    *http.Client
+	Log       zerolog.Logger
+}
+
+// errDispatcherWithoutClock refuses to start a dispatcher without a clock.
+var errDispatcherWithoutClock = errors.New("webhook: the dispatcher has no clock: give NewDispatcher one")
+
+// NewDispatcher starts one delivery worker per endpoint. All endpoints share
+// one client, so connections are reused across deliveries. Timeouts, retry
+// waits and the flush deadline are measured on scheduler. The returned
+// dispatcher must be released with Close.
+//
+// A nil scheduler panics here rather than in a delivery worker, where it
+// would take the process down far from the line that caused it.
+func NewDispatcher(scheduler clock.Schedulerx, settings Settings) *Dispatcher {
+	if scheduler == nil {
+		panic(errDispatcherWithoutClock)
+	}
+	client, log := settings.Client, logbridge.FromZerolog(settings.Log)
 	if client == nil {
 		client = &http.Client{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	d := &Dispatcher{client: client, log: log, ctx: ctx, cancel: cancel}
+	d := &Dispatcher{scheduler: scheduler, client: client, log: log, ctx: ctx, cancel: cancel}
+	endpoints := settings.Endpoints
 	for _, ep := range endpoints {
 		w := &worker{ep: ep, queue: make(chan delivery, queueSize)}
 		d.workers = append(d.workers, w)
@@ -199,14 +222,14 @@ func (d *Dispatcher) Close(ctx context.Context) {
 			d.wg.Wait()
 			close(done)
 		}()
-		timer := time.NewTimer(flushTimeout)
+		timer := d.scheduler.NewTimer(flushTimeout)
 		defer timer.Stop()
 		select {
 		case <-done:
 			d.log.Debug("webhook deliveries flushed")
 		case <-ctx.Done():
 			d.abandon()
-		case <-timer.C:
+		case <-timer.Channel():
 			d.abandon()
 		}
 	})
@@ -236,20 +259,14 @@ func (d *Dispatcher) work(w *worker) {
 // anything else: a 404 or a 401 will not improve in a second.
 func (d *Dispatcher) deliver(ep Endpoint, del delivery) {
 	log := d.log.With(logger.Str("webhook", ep.Name), logger.Str("event", del.event), logger.Str("delivery", del.id))
-	start := time.Now()
+	start := d.scheduler.Now()
 	var lastErr error
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		if d.ctx.Err() != nil {
 			return
 		}
-		if attempt > 1 {
-			timer := time.NewTimer(retryDelay << (attempt - 2))
-			select {
-			case <-d.ctx.Done():
-				timer.Stop()
-				return
-			case <-timer.C:
-			}
+		if attempt > 1 && d.scheduler.Sleep(d.ctx, retryDelay<<(attempt-2)) != nil {
+			return
 		}
 		status, err := d.attempt(ep, del)
 		if log.IsEnabled(logger.LevelTrace) {
@@ -257,7 +274,7 @@ func (d *Dispatcher) deliver(ep Endpoint, del delivery) {
 		}
 		if err == nil {
 			if log.IsEnabled(logger.LevelTrace) {
-				log.Trace("webhook delivered", logger.Duration("duration", time.Since(start)))
+				log.Trace("webhook delivered", logger.Duration("duration", d.scheduler.Since(start)))
 			}
 			return
 		}
@@ -288,7 +305,7 @@ func (d *Dispatcher) attempt(ep Endpoint, del delivery) (status int, err error) 
 	if timeout <= 0 {
 		timeout = defaultTimeout
 	}
-	ctx, cancel := context.WithTimeout(d.ctx, timeout)
+	ctx, cancel := d.scheduler.WithTimeout(d.ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, ep.Method, ep.URL, bytes.NewReader(del.body))
 	if err != nil {
@@ -310,7 +327,7 @@ func (d *Dispatcher) attempt(ep Endpoint, del delivery) (status int, err error) 
 	if len(ep.Secret) > 0 {
 		req.Header.Set("X-Dispat-Signature", sign(ep.Secret, del.body))
 	}
-	resp, err := httpx.Do(clock.System{}, d.client, req)
+	resp, err := httpx.Do(d.scheduler, d.client, req)
 	if err != nil {
 		// Webhook paths and query strings frequently carry credentials.
 		// net/http wraps transport failures with the full request URL.

@@ -19,6 +19,7 @@ import (
 
 	public "github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // The dispatcher's contract is the executor's safety: enqueueing never
@@ -71,7 +72,7 @@ func (c *captureServer) all() []capturedRequest {
 // closes it, so every test reads settled state.
 func dispatch(t *testing.T, endpoints []Endpoint, events ...release.Event) {
 	t.Helper()
-	d := NewDispatcher(endpoints, nil, zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{Endpoints: endpoints, Log: zerolog.Nop()})
 	for _, ev := range events {
 		d.Event(ev)
 	}
@@ -228,7 +229,7 @@ func TestAttemptDoesNotAcceptAStalledSuccessBody(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	d := NewDispatcher(nil, nil, zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{Log: zerolog.Nop()})
 	defer d.Close(context.Background())
 
 	status, err := d.attempt(Endpoint{Name: "slow-success", URL: srv.URL, Method: "POST",
@@ -260,7 +261,7 @@ func TestDispatcherEventNeverBlocks(t *testing.T) {
 	t.Cleanup(func() { once.Do(func() { close(release_) }); srv.Close() })
 
 	ep := Endpoint{Name: "stuck", URL: srv.URL, Method: "POST", Timeout: time.Minute}
-	d := NewDispatcher([]Endpoint{ep}, nil, zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{Endpoints: []Endpoint{ep}, Log: zerolog.Nop()})
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -290,7 +291,7 @@ func TestDispatcherCloseAbandonsHangingDelivery(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	ep := Endpoint{Name: "stuck", URL: srv.URL, Method: "POST", Timeout: time.Minute}
-	d := NewDispatcher([]Endpoint{ep}, nil, zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{Endpoints: []Endpoint{ep}, Log: zerolog.Nop()})
 	d.Event(release.Event{Name: release.EventReleaseStarted})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
@@ -302,7 +303,7 @@ func TestDispatcherCloseAbandonsHangingDelivery(t *testing.T) {
 
 func TestDispatcherEventAfterCloseIsDropped(t *testing.T) {
 	c := newCaptureServer(t)
-	d := NewDispatcher([]Endpoint{endpointFor(c)}, nil, zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{Endpoints: []Endpoint{endpointFor(c)}, Log: zerolog.Nop()})
 	d.Close(context.Background())
 	// Neither a panic (the queues are closed) nor a delivery.
 	d.Event(release.Event{Name: release.EventReleaseStarted})
@@ -343,7 +344,7 @@ func TestDispatcherRoutesByPackage(t *testing.T) {
 			"core": {{URL: rootSink.srv.URL}, {URL: coreSink.srv.URL}},
 			"web":  {{URL: rootSink.srv.URL}},
 		}, zerolog.Nop())
-	d := NewDispatcher(eps, nil, zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{Endpoints: eps, Log: zerolog.Nop()})
 	d.Event(release.Event{Name: release.EventReleaseStarted})
 	d.Event(release.Event{Name: release.EventPackagePublished, Package: "core"})
 	d.Event(release.Event{Name: release.EventPackagePublished, Package: "web"})
@@ -453,7 +454,7 @@ func TestDispatcherNamesTheProcessThatSentTheEvent(t *testing.T) {
 	c := newCaptureServer(t)
 	endpoint := endpointFor(c)
 	endpoint.Format = `{"from": "{role} {node}", "ran on": "{worker}"}`
-	d := NewDispatcher([]Endpoint{endpoint}, nil, zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{Endpoints: []Endpoint{endpoint}, Log: zerolog.Nop()})
 	d.Sender = release.Sender{Role: "orchestrator", Node: "ci-1"}
 
 	d.Event(release.Event{Name: release.EventStageSucceeded, Package: "core",

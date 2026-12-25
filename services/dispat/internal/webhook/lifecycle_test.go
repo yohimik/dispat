@@ -14,6 +14,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
@@ -26,7 +27,7 @@ func (failedTransport) RoundTrip(*http.Request) (*http.Response, error) {
 
 func TestTransportFailureDoesNotLogWebhookCredentials(t *testing.T) {
 	var logs bytes.Buffer
-	d := NewDispatcher(nil, &http.Client{Transport: failedTransport{}}, zerolog.New(&logs))
+	d := NewDispatcher(clock.System{}, Settings{Client: &http.Client{Transport: failedTransport{}}, Log: zerolog.New(&logs)})
 	defer d.Close(context.Background())
 	ep := Endpoint{Name: "notifications", URL: "https://host.test/private-hook-token?key=secret-query", Method: "POST", Timeout: time.Second}
 	_, err := d.attempt(ep, delivery{body: []byte("{}")})
@@ -46,7 +47,7 @@ func TestTransportFailureDoesNotLogWebhookCredentials(t *testing.T) {
 
 func TestMalformedWebhookURLDoesNotReachTraceLogs(t *testing.T) {
 	var logs bytes.Buffer
-	d := NewDispatcher(nil, nil, zerolog.New(&logs).Level(zerolog.TraceLevel))
+	d := NewDispatcher(clock.System{}, Settings{Log: zerolog.New(&logs).Level(zerolog.TraceLevel)})
 	defer d.Close(context.Background())
 	ep := Endpoint{Name: "notifications", URL: "https://host.test/private-hook-token?key=secret-query\n", Method: "POST"}
 	_, err := d.attempt(ep, delivery{body: []byte("{}")})
@@ -69,8 +70,10 @@ func TestCloseCancelsRequestsAndDiscardsQueuedDeliveries(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	d := NewDispatcher([]Endpoint{{Name: "slow", URL: srv.URL, Method: "POST", Timeout: time.Minute}},
-		srv.Client(), zerolog.Nop())
+	d := NewDispatcher(clock.System{}, Settings{
+		Endpoints: []Endpoint{{Name: "slow", URL: srv.URL, Method: "POST", Timeout: time.Minute}},
+		Client:    srv.Client(), Log: zerolog.Nop(),
+	})
 	d.Event(release.Event{Name: release.EventPackagePublished, Package: "core"})
 	select {
 	case <-started:
