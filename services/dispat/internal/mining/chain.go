@@ -27,6 +27,9 @@ const (
 	unavailableHistoryError    = "Sonic miner history unavailable"
 	uncheckedJournalMessage    = "Sonic journal not checked at start; the first operation that journals reports why"
 	unboundJournalFormat       = "the Sonic journal %s holds %d job records written before it was bound to a marketplace; the first marketplace that writes to it takes them: finish those jobs with their marketplace first"
+	settledByOtherPartyMessage = "Sonic job settled by the other party"
+	// Values are the job id and its status.
+	unacceptableStatusFormat = "Sonic job %s is %s, not open: nothing to accept"
 )
 
 const (
@@ -324,17 +327,52 @@ func (market *marketplace) Seal(ctx context.Context, id string) error {
 	return err
 }
 
+// Accept settles the job with digest. The client and its miners may all settle, so a job the other party already
+// settled with this digest is success: nothing is sent for it, and a transaction that lost the race to it is
+// success too. Every other failure is returned as it is.
 func (market *marketplace) Accept(ctx context.Context, id string, digest [32]byte) error {
 	job, err := market.client.Job(ctx, id)
 	if err != nil {
 		return err
 	}
-	_, err = market.client.Accept(market.budget(ctx, job), common.HexToHash(id), digest)
-	if err != nil || job.Bonded {
-		// A bonded job only becomes challengeable here: its escrow stays journaled until it is final.
-		return err
+	if isSettledWith(job, digest) {
+		market.log.Debug().Str("job", id).Bool("sent", false).Msg(settledByOtherPartyMessage)
+		return market.forgetSettled(ctx, job)
 	}
+	if job.Status != jobStatusOpen {
+		return fmt.Errorf(unacceptableStatusFormat, id, job.Status)
+	}
+	_, err = market.client.Accept(market.budget(ctx, job), common.HexToHash(id), digest)
+	if err != nil {
+		after, readErr := market.client.Job(ctx, id)
+		if readErr != nil || !isSettledWith(after, digest) {
+			return err
+		}
+		// A transaction the estimate refused was never signed: only a mined revert cost gas.
+		market.log.Debug().Str("job", id).Bool("sent", !errors.Is(err, sonic.ErrRejectedEstimate)).Err(err).Msg(settledByOtherPartyMessage)
+		job = after
+	}
+	return market.forgetSettled(ctx, job)
+}
+
+// ForgetOpened drops the client's record of a job it opened once the job is settled, whoever settled it.
+func (market *marketplace) ForgetOpened(ctx context.Context, id string) error {
 	return market.client.ForgetOpened(ctx, common.HexToHash(id))
+}
+
+// forgetSettled drops the opened record of a settled pinned job. A bonded job only becomes challengeable here: its
+// escrow stays journaled until it is final.
+func (market *marketplace) forgetSettled(ctx context.Context, job sonic.Job) error {
+	if job.Bonded {
+		return nil
+	}
+	return market.ForgetOpened(ctx, job.ID)
+}
+
+// isSettledWith reports whether the job paid digest, or, bonded, holds digest for its challenge window.
+func isSettledWith(job sonic.Job, digest [32]byte) bool {
+	isSettled := job.Status == jobStatusAccepted || job.Bonded && job.Status == jobStatusChallengeable
+	return isSettled && job.Result == digest
 }
 
 // budget charges a client's transaction to its run budget, and a miner's to its per-job gas budget and bonds.

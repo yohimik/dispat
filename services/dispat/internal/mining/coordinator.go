@@ -621,6 +621,7 @@ func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
 		}
 		// A bonded quorum is settled once it is challengeable: its payout waits for the window.
 		if (status == jobStatusAccepted || status == jobStatusChallengeable && r.job.Terms.IsBonded) && paid == hash {
+			r.forgetOpened(ctx)
 			return nil
 		}
 		if status != jobStatusOpen {
@@ -640,6 +641,23 @@ func (r *round) awaitPayment(ctx context.Context, hash [32]byte) error {
 			return ctx.Err()
 		case <-time.After(pollInterval):
 		}
+	}
+}
+
+// openedJournalx is a chain that journals the jobs its client opened until they are settled.
+type openedJournalx interface {
+	ForgetOpened(context.Context, string) error
+}
+
+// forgetOpened drops the opened record of a pinned job a miner settled: the client's own acceptance drops it, and
+// without this it would stay until the next run recovers it. A bonded job stays journaled until it is final.
+func (r *round) forgetOpened(ctx context.Context) {
+	journal, ok := r.chain.(openedJournalx)
+	if !ok || r.job.Terms.IsBonded {
+		return
+	}
+	if err := journal.ForgetOpened(ctx, r.job.JobID); err != nil {
+		r.log.Warn().Err(err).Str("job", r.job.JobID).Msg("settled Sonic job not removed from the opened jobs; the next run removes it")
 	}
 }
 
