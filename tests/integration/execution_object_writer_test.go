@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -24,8 +26,21 @@ const (
 	objectWriterStorePattern = "*rev-parse*--git-path objects*"
 	// objectWriterOfferPattern is the first node's offer of a task, armed by
 	// the push of the run's graph, whose tasks no push offers before.
-	objectWriterOfferPattern  = "*push*dispat-task-*"
-	objectWriterGraphPattern  = "*push*dispat-graph-*"
+	objectWriterOfferPattern = "*push*dispat-task-*"
+	objectWriterGraphPattern = "*push*dispat-graph-*"
+	// objectWriterClaimLookupFormat is the listing of one task's branch that
+	// opens the first node's decision on a claim of that task, before the
+	// decision writes anything. A task's branch ends in the hex of the first
+	// bytes of its id's SHA-256.
+	objectWriterClaimLookupFormat = "*ls-remote --heads*refs/heads/dispat-task-*-%s"
+	objectWriterTaskHashBytes     = 16
+	// objectWriterFirstOnlyTask is the propagate stage of app, the one task of
+	// the workspace that the first node claims for itself; it does not wait
+	// for any build, so it is ready as the run starts.
+	objectWriterFirstOnlyTask = "app:0:"
+	// objectWriterDelegatedTask is the build of assets, the task the worker
+	// claims first.
+	objectWriterDelegatedTask = "assets:1:"
 	objectWriterFanOutFolders = 256
 	objectWriterHoldWait      = 30 * time.Second
 	objectWriterHoldPoll      = 25 * time.Millisecond
@@ -33,9 +48,23 @@ const (
 	// objectWriterGateSuffix names the file a waiting script looks for,
 	// beside the log every script of the fixture appends to.
 	objectWriterGateSuffix     = ".resumed"
+	objectWriterStartedSuffix  = ".started"
 	objectWriterJoinedMessage  = "choreographer joined run"
 	objectWriterDrainMessage   = "worker could not settle its signed membership drain"
 	objectWriterStoppedMessage = "worker stopped"
+	// objectWriterVersionStage is a propagate stage script that holds app's
+	// until the scenario lets it end, and says when it started, beside the log
+	// every script of the fixture appends to. It records no run.
+	objectWriterVersionStage  = "hold-app-version"
+	objectWriterVersionScript = `if [ "$DISPAT_PACKAGE" = app ]; then : > "$DISPAT_IT_EXECUTION_LOG` +
+		objectWriterStartedSuffix + `"; while [ ! -f "$DISPAT_IT_EXECUTION_LOG` + objectWriterGateSuffix +
+		`" ]; do sleep 0.1; done; fi`
+	objectWriterFinalityFailedMessage = "first-only task finality could not be persisted"
+	objectWriterUnclosedMessage       = "coordination branches were not closed"
+	objectWriterRetainedMessage       = "first-node run identity remains for reconciliation"
+	// objectWriterClosingRefusal is the answer to a claim that reaches a first
+	// node whose close could not write its stop fence.
+	objectWriterClosingRefusal = "claim reached a closing first node before its stop fence was written"
 	// objectWriterUnsettledResultCode is a node's report of a result it could
 	// not hand over.
 	objectWriterUnsettledResultCode = "E229"
@@ -185,11 +214,20 @@ func TestExecutionUnstorableMessageStopsTheRun(t *testing.T) {
 // the run by then, and the first node ends without a store to sign the run's
 // end in. So the node serves until it is asked to stop, and then exits with
 // the membership that no first node is left to settle.
+//
+// The first node's own claim and its offer of the first delegated task start
+// together, and either may reach the ledger first. The claim is held before
+// its decision writes anything, so that the store is blocked before it
+// whichever comes first: a claim decided before the block would run its task
+// and fail on the task's finality instead.
 func TestExecutionUnstorableClaimDecisionStopsTheRun(t *testing.T) {
 	rig := newExecutionFaultWorkspace(t)
 	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
-	gate := harness.NewGitFault(t, harness.GitFault{Pattern: objectWriterOfferPattern,
-		ArmAfter: objectWriterGraphPattern, Nth: 1, Hold: true})
+	gate, ownClaim := harness.NewGitFaultChain(t,
+		harness.GitFault{Pattern: objectWriterOfferPattern, ArmAfter: objectWriterGraphPattern, Nth: 1, Hold: true},
+		harness.GitFault{Pattern: objectWriterClaimLookup(objectWriterFirstOnlyTask),
+			ArmAfter: objectWriterGraphPattern, Nth: 1, Hold: true})
+	defer ownClaim.Resume()
 	run := rig.repo.StartReleaseEnv(rig.env(gate.Env()...), "release", "--return-endpoint", rig.returnURL)
 	isHeld := assert.Eventually(t, gate.IsHeld, objectWriterHoldWait, objectWriterHoldPoll)
 	isJoined := assert.Eventually(t, func() bool {
@@ -198,6 +236,7 @@ func TestExecutionUnstorableClaimDecisionStopsTheRun(t *testing.T) {
 	}, objectWriterHoldWait, objectWriterHoldPoll)
 	gitDir := filepath.Join(rig.repo.Root, ".git")
 	blockObjectStore(t, gitDir)
+	ownClaim.Resume()
 	gate.Resume()
 	res := run.WaitFor(objectWriterRunWait)
 	reply := stopAll(t, []*executionWorker{worker})[0]
@@ -214,6 +253,86 @@ func TestExecutionUnstorableClaimDecisionStopsTheRun(t *testing.T) {
 	assert.Contains(t, reply.Stdout, objectWriterDrainMessage)
 	assert.Equal(t, "signal", findStopReason(reply), "the node served until it was asked to stop\nstdout:\n%s", reply.Stdout)
 	assertNoTemporaryObjects(t, gitDir)
+	assert.Positive(t, ownClaim.Matches(), "the first node decided its own claim after the store was blocked")
+}
+
+// TestExecutionUnstorableFinalityRefusesAClaimDuringTheClose: the first node's
+// object store stops accepting new objects while the first node runs its own
+// task, and a worker's claim of a delegated task waits at the first node. The
+// task's finality is the first write the store refuses: the run stops, and its
+// close cannot write the stop fence. The claim, let through once the close has
+// begun, is refused as closing without a ledger write, so it has no receipt
+// and its task never starts. The release exits 1 and keeps its lock and its
+// run identity for reconciliation. The node, which joined the run, serves
+// until it is asked to stop and exits with the membership no first node is
+// left to settle.
+func TestExecutionUnstorableFinalityRefusesAClaimDuringTheClose(t *testing.T) {
+	rig := newExecutionWorkspace(t, recordingBuild, executionOneWorker, func(cfg *models.File) {
+		cfg.Execution.Timeouts.Task = executionFaultTaskTimeout
+		cfg.Execution.Timeouts.Cancel = 20
+		cfg.Scripts[objectWriterVersionStage] = models.Script{objectWriterVersionScript}
+		space := cfg.Spaces["libs"]
+		space.Flow.Version = []string{objectWriterVersionStage}
+		// A version script reads the versions app picks up, so app's version
+		// stage would wait for its providers' publishes, after every build.
+		// Providers that block their consumers let it read the planned ones
+		// and start with the run, beside the worker's first claim.
+		isBlocking := true
+		space.IsBuildWaitingPublish = &models.StageRelation{Build: models.StageWaitBuild, IsBlocking: &isBlocking}
+		cfg.Spaces["libs"] = space
+	})
+	worker := rig.startWorker(executionWorkerConfig(rig.mailbox), 0)
+	claim := harness.NewGitFault(t, harness.GitFault{Pattern: objectWriterClaimLookup(objectWriterDelegatedTask),
+		ArmAfter: objectWriterGraphPattern, Nth: 1, Hold: true})
+	defer claim.Resume()
+	defer func() { _ = os.WriteFile(rig.builds+objectWriterGateSuffix, nil, 0o600) }()
+	run := rig.repo.StartReleaseEnv(rig.env(claim.Env()...), "release", "--return-endpoint", rig.returnURL)
+	isRunning := assert.Eventually(t, func() bool {
+		_, err := os.Stat(rig.builds + objectWriterStartedSuffix)
+		return err == nil
+	}, objectWriterHoldWait, objectWriterHoldPoll)
+	isHeld := assert.Eventually(t, claim.IsHeld, objectWriterHoldWait, objectWriterHoldPoll)
+	isJoined := assert.Eventually(t, func() bool {
+		stdout, _ := worker.proc.CapturedOutput()
+		return strings.Contains(stdout, objectWriterJoinedMessage)
+	}, objectWriterHoldWait, objectWriterHoldPoll)
+	gitDir := filepath.Join(rig.repo.Root, ".git")
+	blockObjectStore(t, gitDir)
+	require.NoError(t, os.WriteFile(rig.builds+objectWriterGateSuffix, nil, 0o600))
+	isClosing := assert.Eventually(t, func() bool {
+		stdout, _ := run.CapturedOutput()
+		return strings.Contains(stdout, objectWriterUnclosedMessage)
+	}, objectWriterHoldWait, objectWriterHoldPoll)
+	claim.Resume()
+	res := run.WaitFor(objectWriterRunWait)
+	reply := stopAll(t, []*executionWorker{worker})[0]
+
+	require.True(t, isRunning, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	require.True(t, isHeld)
+	require.True(t, isJoined, "stdout:\n%s\nstderr:\n%s", reply.Stdout, reply.Stderr)
+	require.True(t, isClosing, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	require.Equal(t, 1, res.Code, "stdout:\n%s\nstderr:\n%s", res.Stdout, res.Stderr)
+	assert.Contains(t, res.Stdout, objectWriterFinalityFailedMessage)
+	assert.Regexp(t, objectWriterFailure, res.Stdout)
+	assert.Contains(t, res.Stdout, objectWriterClosingRefusal, "the held claim is refused as closing")
+	assert.NotContains(t, res.Stdout, "has no durable receipt after persistence error",
+		"no claim of the first node's own is decided after the store was blocked")
+	assert.Empty(t, rig.runs(), "no stage ran anywhere")
+	assert.Empty(t, executionReleasedPackages(res), "nothing was published")
+	assert.True(t, remoteHoldsLock(t, rig.origin), "the release keeps its lock for reconciliation")
+	assert.Contains(t, res.Stdout, objectWriterRetainedMessage)
+	assert.Equal(t, 1, reply.Code, "the node reports the membership it could not settle\nstdout:\n%s\nstderr:\n%s",
+		reply.Stdout, reply.Stderr)
+	assert.Contains(t, reply.Stdout, objectWriterDrainMessage)
+	assert.Equal(t, "signal", findStopReason(reply), "the node served until it was asked to stop\nstdout:\n%s", reply.Stdout)
+	assertNoTemporaryObjects(t, gitDir)
+}
+
+// objectWriterClaimLookup is the pattern of the listing that opens the first
+// node's decision on a claim of task.
+func objectWriterClaimLookup(task string) string {
+	sum := sha256.Sum256([]byte(task))
+	return fmt.Sprintf(objectWriterClaimLookupFormat, hex.EncodeToString(sum[:objectWriterTaskHashBytes]))
 }
 
 // findStopReason is why a serving node says it stopped.
