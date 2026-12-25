@@ -21,9 +21,11 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/scanner"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/graph"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
@@ -580,6 +582,9 @@ type Sequence struct {
 	Commands []string // the commands, run in order
 	Env      []string // the full environment the commands receive
 	Log      zerolog.Logger
+	// log is the logger this package's own sequences carry, which Log is
+	// converted to when they do not.
+	log      *logger.Logger
 	FailFast bool
 	// OutputPaths translates declared output paths for an isolated local frame.
 	OutputPaths []OutputPathMapping
@@ -595,20 +600,25 @@ type Sequence struct {
 // launching every remaining hook command, each one dying at once and each one
 // reporting a failure the operator did not cause.
 func (s Sequence) Run(ctx context.Context) error {
+	log := s.resolveLogger()
 	for index, command := range s.Commands {
 		if err := ctx.Err(); err != nil {
-			s.Log.Debug().Int("commandIndex", index+1).Str("stage", s.Stage).
-				Msg("run cancelled; remaining commands not started")
+			if log.IsEnabled(logger.LevelDebug) {
+				log.Debug("run cancelled; remaining commands not started",
+					logger.Int("commandIndex", index+1), logger.Str("stage", s.Stage))
+			}
 			return err
 		}
 		// Announced before it runs, not only after it finished (the runner's
 		// own trace): a script that hangs forever must leave a record of what
 		// is hanging. The logger names the package and stage; the index locates
 		// the command without exposing literal credentials in its arguments.
-		s.Log.Trace().Int("commandIndex", index+1).Msg("script starting")
+		if log.IsEnabled(logger.LevelTrace) {
+			log.Trace("script starting", logger.Int("commandIndex", index+1))
+		}
 		err := func() error {
-			stdout := newLineWriter(s.Log, zerolog.InfoLevel)
-			stderr := newLineWriter(s.Log, zerolog.WarnLevel)
+			stdout := newLineWriter(log, logger.LevelInfo)
+			stderr := newLineWriter(log, logger.LevelWarn)
 			// Deferred so a panicking runner still logs the partial lines.
 			defer stderr.Flush()
 			defer stdout.Flush()
@@ -620,12 +630,19 @@ func (s Sequence) Run(ctx context.Context) error {
 		if s.FailFast {
 			return err
 		}
-		s.Log.Warn().Err(err).Str("stage", s.Stage).Msg(s.Stage + " script failed (not fatal)")
+		log.Warn(s.Stage+" script failed (not fatal)", logger.Err(err), logger.Str("stage", s.Stage))
 		if s.Warned != nil {
 			s.Warned()
 		}
 	}
 	return nil
+}
+
+func (s Sequence) resolveLogger() *logger.Logger {
+	if s.log != nil {
+		return s.log
+	}
+	return logbridge.FromZerolog(s.Log)
 }
 
 // Run executes the plan and returns one Result per changed package. Unchanged
@@ -3269,7 +3286,7 @@ func writeTag(ctx context.Context, tagger Taggerx, force bool, name, message, ta
 // there. A tag at any other commit stays a hard error, because a wrong tag
 // silently accepted would corrupt every future baseline.
 func CreateReleaseTag(ctx context.Context, tagger Taggerx, rel *plan.Release, force bool, log zerolog.Logger) error {
-	return CreateReleaseTagAs(ctx, tagger, rel, "", force, log)
+	return createReleaseTagAs(ctx, tagger, rel, "", force, logbridge.FromZerolog(log))
 }
 
 // CreateReleaseTagAs is CreateReleaseTag with the tag name supplied rather
@@ -3281,6 +3298,10 @@ func CreateReleaseTag(ctx context.Context, tagger Taggerx, rel *plan.Release, fo
 // it when they do. Naming the tag the outer run decided on is what keeps the
 // two agreeing.
 func CreateReleaseTagAs(ctx context.Context, tagger Taggerx, rel *plan.Release, name string, force bool, log zerolog.Logger) error {
+	return createReleaseTagAs(ctx, tagger, rel, name, force, logbridge.FromZerolog(log))
+}
+
+func createReleaseTagAs(ctx context.Context, tagger Taggerx, rel *plan.Release, name string, force bool, log *logger.Logger) error {
 	tag := rel.TagName()
 	if name != "" {
 		tag = name
@@ -3302,7 +3323,7 @@ func CreateReleaseTagAs(ctx context.Context, tagger Taggerx, rel *plan.Release, 
 // release as broken. It returned an always-nil error until this was written
 // down, which read at every call site as a failure somebody had decided to
 // pass on.
-func createAliasTags(ctx context.Context, tagger Taggerx, rel *plan.Release, log zerolog.Logger) {
+func createAliasTags(ctx context.Context, tagger Taggerx, rel *plan.Release, log *logger.Logger) {
 	aliases := rel.AliasTags()
 	if len(aliases) == 0 {
 		return
@@ -3312,13 +3333,13 @@ func createAliasTags(ctx context.Context, tagger Taggerx, rel *plan.Release, log
 		if alias.Force && !canForce {
 			// Without the extension a moving alias cannot move: say so once,
 			// rather than letting it fail on "already exists" every release.
-			log.Warn().Str("code", plan.CodeAliasTagFailed).Str("tag", alias.Name).
-				Msg("alias tag needs to overwrite an existing ref and this tagger cannot force, skipped")
+			log.Warn("alias tag needs to overwrite an existing ref and this tagger cannot force, skipped",
+				logger.Str("code", plan.CodeAliasTagFailed), logger.Str("tag", alias.Name))
 			continue
 		}
 		if err := writeTag(ctx, tagger, alias.Force, alias.Name, "release "+rel.TagName(), rel.ExportedCommit()); err != nil {
-			log.Warn().Err(err).Str("code", plan.CodeAliasTagFailed).Str("tag", alias.Name).
-				Msg("alias tag failed")
+			log.Warn("alias tag failed",
+				logger.Err(err), logger.Str("code", plan.CodeAliasTagFailed), logger.Str("tag", alias.Name))
 		}
 	}
 }

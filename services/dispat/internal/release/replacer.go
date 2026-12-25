@@ -17,10 +17,12 @@ import (
 	"strings"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -67,6 +69,10 @@ type Replacer struct {
 	Owned func(rel string) bool
 	// Log carries the per-file events and the rule diagnostics.
 	Log zerolog.Logger
+	// log is the logger a release's native step hands over, which Log is
+	// converted to when it did not. Run fills it on its copy; anything else
+	// reads it through resolveLogger, never directly.
+	log *logger.Logger
 	// Replace rewrites one file with its replacements. nil is writer.Replace;
 	// a release's native step passes one that registers the write first.
 	Replace func(path string, reps []writer.Replacement) (writer.ReplaceResult, error)
@@ -109,7 +115,8 @@ func (s Replacer) Run(ctx context.Context) (ReplaceReport, error) {
 	// One walk of the package folder, matching every rule's globs as it goes,
 	// so a package with six rules is still read once and a file matched by
 	// four of them is still written once.
-	files, err := selectFiles(ctx, s.Dir, globsOf(s.Rules, expansions), s.Owned, s.Log)
+	s.log = s.resolveLogger()
+	files, err := selectFiles(ctx, s.Dir, globsOf(s.Rules, expansions), s.Owned, s.log)
 	if err != nil {
 		return report, err
 	}
@@ -132,7 +139,9 @@ func (s Replacer) Run(ctx context.Context) (ReplaceReport, error) {
 			// A file too large to read or holding binary data is not a
 			// failure of the rule: a glob reaching one is ordinary.
 			if errors.Is(err, writer.ErrBinaryFile) || errors.Is(err, writer.ErrManifestTooLarge) {
-				s.Log.Debug().Err(err).Str("file", f.path).Msg("file skipped")
+				if s.log.IsEnabled(logger.LevelDebug) {
+					s.log.Debug("file skipped", logger.Err(err), logger.Str("file", f.path))
+				}
 				continue
 			}
 			return report, err
@@ -147,8 +156,7 @@ func (s Replacer) Run(ctx context.Context) (ReplaceReport, error) {
 			report.Changed = true
 			report.Files++
 			report.Occurrences += res.Count
-			s.Log.Info().Str("file", f.path).Int("occurrences", res.Count).
-				Msg("file reconciled")
+			s.log.Info("file reconciled", logger.Str("file", f.path), logger.Int("occurrences", res.Count))
 		}
 	}
 	for _, e := range expansions {
@@ -158,6 +166,13 @@ func (s Replacer) Run(ctx context.Context) (ReplaceReport, error) {
 	}
 	s.report(expansions, matched, selectingRules(files))
 	return report, nil
+}
+
+func (s Replacer) resolveLogger() *logger.Logger {
+	if s.log != nil {
+		return s.log
+	}
+	return logbridge.FromZerolog(s.Log)
 }
 
 // expansion is one rule rendered against one set of facts: the replacement to
@@ -204,6 +219,7 @@ func (s Replacer) expand() []expansion {
 // naming a prerelease provider (W203), and a rule that reached files but found
 // its text in none of them (W222).
 func (s Replacer) report(expansions []expansion, matched map[writer.Replacement]bool, selecting map[int]bool) {
+	log := s.resolveLogger()
 	byName := make(map[string]ProviderFacts, len(s.Providers))
 	for _, p := range s.Providers {
 		byName[p.Name] = p
@@ -214,10 +230,10 @@ func (s Replacer) report(expansions []expansion, matched map[writer.Replacement]
 			if !selecting[e.rule] {
 				continue // the rule reached no file here; it is about other packages
 			}
-			s.Log.Warn().Str("code", plan.CodeReplaceRuleMatchedNothing).
-				Str("find", e.rep.Find).
-				Strs("files", s.Rules[e.rule].Files).
-				Msg("replace rule matched nothing; check the pattern and the file globs")
+			log.Warn("replace rule matched nothing; check the pattern and the file globs",
+				logger.Str("code", plan.CodeReplaceRuleMatchedNothing),
+				logger.Str("find", e.rep.Find),
+				logger.Strs("files", s.Rules[e.rule].Files))
 			continue
 		}
 		// Said once per provider, however many rules named it.
@@ -227,16 +243,16 @@ func (s Replacer) report(expansions []expansion, matched map[writer.Replacement]
 		told[e.provider] = true
 		prov := byName[e.provider]
 		if !prov.Releasing {
-			s.Log.Warn().Str("code", plan.CodeRangeCatchUp).
-				Str("provider", prov.Name).
-				Str("version", prov.Version).
-				Msg("replace rule caught up to a provider released outside this run")
+			log.Warn("replace rule caught up to a provider released outside this run",
+				logger.Str("code", plan.CodeRangeCatchUp),
+				logger.Str("provider", prov.Name),
+				logger.Str("version", prov.Version))
 		}
 		if prov.Prerelease && !s.Facts.Prerelease {
-			s.Log.Warn().Str("code", plan.CodeStableOverPrerelease).
-				Str("provider", prov.Name).
-				Str("providerVersion", prov.Version).
-				Msg("stable release now names a prerelease provider")
+			log.Warn("stable release now names a prerelease provider",
+				logger.Str("code", plan.CodeStableOverPrerelease),
+				logger.Str("provider", prov.Name),
+				logger.Str("providerVersion", prov.Version))
 		}
 	}
 }
@@ -314,7 +330,7 @@ func globsOf(rules []model.ReplaceRule, expansions []expansion) [][]string {
 // reach into node_modules or a build output tree, where the version text it
 // looks for belongs to somebody else's code.
 func selectFiles(ctx context.Context, dir string, globs [][]string,
-	owned func(string) bool, log zerolog.Logger) ([]selectedFile, error) {
+	owned func(string) bool, log *logger.Logger) ([]selectedFile, error) {
 	var out []selectedFile
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if ctxErr := ctx.Err(); ctxErr != nil {
@@ -330,7 +346,7 @@ func selectFiles(ctx context.Context, dir string, globs [][]string,
 			if path == dir {
 				return err
 			}
-			log.Warn().Err(err).Str("path", path).Msg("folder skipped")
+			log.Warn("folder skipped", logger.Err(err), logger.Str("path", path))
 			if d != nil && d.IsDir() {
 				return filepath.SkipDir
 			}

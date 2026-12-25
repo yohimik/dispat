@@ -13,8 +13,10 @@ import (
 	"github.com/yohimik/dispat/pkg/manifest"
 	"github.com/yohimik/dispat/pkg/scanner"
 	"github.com/yohimik/dispat/pkg/writer"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/globx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -38,6 +40,10 @@ import (
 // through this index too, and a second answer to "whose manifest name is this"
 // is exactly the kind of drift the index exists to prevent.
 func WorkspaceNames(ctx context.Context, sc scanner.Scannerx, p *plan.Plan, log zerolog.Logger) (names, dirs map[string]string) {
+	return workspaceNames(ctx, sc, p, logbridge.FromZerolog(log))
+}
+
+func workspaceNames(ctx context.Context, sc scanner.Scannerx, p *plan.Plan, log *logger.Logger) (names, dirs map[string]string) {
 	owners := make([]scanner.Owner, 0, len(p.Order))
 	dirs = make(map[string]string, len(p.Order))
 	for _, name := range p.Order {
@@ -52,14 +58,14 @@ func WorkspaceNames(ctx context.Context, sc scanner.Scannerx, p *plan.Plan, log 
 			// the name index every later reconciliation reads, so a consumer
 			// naming this package can silently go unversioned. That is a
 			// recoverable condition an operator has to be able to see.
-			log.Warn().Err(err).Str("package", name).Msg("auto-versioning: root manifest failed to parse")
+			log.Warn("auto-versioning: root manifest failed to parse", logger.Err(err), logger.Str("package", name))
 		}
 		owners = append(owners, scanner.Owner{Package: name, Names: rel.Pkg.ManifestNames, Manifests: mans})
 	}
 	names, ambiguous := scanner.NameIndex(owners)
 	for _, name := range ambiguous {
-		log.Warn().Str("code", plan.CodeAmbiguousManifestName).Str("name", name).
-			Msg("two packages declare the same manifest name; auto-versioning derives nothing from it")
+		log.Warn("two packages declare the same manifest name; auto-versioning derives nothing from it",
+			logger.Str("code", plan.CodeAmbiguousManifestName), logger.Str("name", name))
 	}
 	return names, dirs
 }

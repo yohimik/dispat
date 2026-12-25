@@ -5,13 +5,15 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
+	"github.com/yohimik/kit/pkg/logger"
+
+	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 )
 
 func captureWriter() (*lineWriter, *bytes.Buffer) {
 	var buf bytes.Buffer
-	return newLineWriter(zerolog.New(&buf), zerolog.InfoLevel), &buf
+	return newLineWriter(logtest.Capture(&buf), logger.LevelInfo), &buf
 }
 
 func TestLineWriterSplitsLines(t *testing.T) {

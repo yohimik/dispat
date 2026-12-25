@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 )
 
 // maxLineBytes caps how much of one output line the writer buffers. A script
@@ -24,11 +24,11 @@ type lineWriter struct {
 	// truncated marks that the current line overflowed maxLineBytes: its head
 	// is already logged and everything up to the next newline is dropped.
 	truncated bool
-	log       zerolog.Logger
-	lvl       zerolog.Level
+	log       *logger.Logger
+	lvl       logger.Level
 }
 
-func newLineWriter(log zerolog.Logger, lvl zerolog.Level) *lineWriter {
+func newLineWriter(log *logger.Logger, lvl logger.Level) *lineWriter {
 	return &lineWriter{log: log, lvl: lvl}
 }
 
@@ -45,14 +45,14 @@ func (w *lineWriter) Write(p []byte) (int, error) {
 			// The tail of an overlong line whose head is already logged.
 			w.truncated = false
 		} else if line := strings.TrimRight(string(w.buf[:i]), "\r"); line != "" {
-			w.log.WithLevel(w.lvl).Msg(line)
+			w.log.Log(w.lvl, line)
 		}
 		w.buf = w.buf[i+1:]
 	}
 	if w.truncated {
 		w.buf = w.buf[:0] // still inside the overlong line: keep dropping
 	} else if len(w.buf) > maxLineBytes {
-		w.log.WithLevel(w.lvl).Msg(string(w.buf[:maxLineBytes]) + " [line truncated: longer than 1 MiB]")
+		w.log.Log(w.lvl, string(w.buf[:maxLineBytes])+" [line truncated: longer than 1 MiB]")
 		w.buf = w.buf[:0]
 		w.truncated = true
 	}
@@ -69,7 +69,7 @@ func (w *lineWriter) Flush() {
 		return
 	}
 	if len(w.buf) > 0 {
-		w.log.WithLevel(w.lvl).Msg(string(w.buf))
+		w.log.Log(w.lvl, string(w.buf))
 		w.buf = nil
 	}
 }

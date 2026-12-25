@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -461,4 +463,28 @@ func TestReplaceRuleSelectingNoFileIsNotStale(t *testing.T) {
 		"only the rule that reached a file and found nothing is reported")
 	assert.Contains(t, logs, "typo-1.0.0")
 	assert.NotContains(t, logs, "web@1.0.0", "the rule that reached no file says nothing")
+}
+
+// TestStandaloneReplacerLogsThroughItsLog: a Replacer built outside a release
+// has only Log, and its per-file line and rule diagnostics still reach it.
+func TestStandaloneReplacerLogsThroughItsLog(t *testing.T) {
+	root := t.TempDir()
+	seedFile(t, root, "README.md", "use core 1.0.0\n")
+	var output bytes.Buffer
+	report, err := Replacer{
+		Dir: root,
+		Rules: []model.ReplaceRule{
+			{Files: []string{"*.md"}, Find: "core {previous}", Write: "core {version}"},
+			{Files: []string{"*.md"}, Find: "absent {previous}", Write: "absent {version}"},
+		},
+		Facts: PackageFacts{Name: "core", Version: "1.1.0", Previous: "1.0.0"},
+		Log:   zerolog.New(&output),
+	}.Run(t.Context())
+	require.NoError(t, err)
+	require.True(t, report.Changed)
+	assert.Equal(t, []map[string]any{
+		{"level": "info", "file": "README.md", "occurrences": float64(1), "message": "file reconciled"},
+		{"level": "warn", "code": plan.CodeReplaceRuleMatchedNothing, "find": "absent 1.0.0",
+			"files": []any{"*.md"}, "message": "replace rule matched nothing; check the pattern and the file globs"},
+	}, logtest.Lines(t, output.String()))
 }

@@ -10,12 +10,15 @@ package release
 // executor's pump in executor.go.
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/logger"
 
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -150,20 +153,26 @@ func liveProviderUpdates(pkg string, p *plan.Plan, results map[string]*Result) [
 // warning, rather than silently overwriting fields one by one. A workspace
 // hitting this renames one of the pair.
 func WorkspaceEnv(p *plan.Plan, log zerolog.Logger) []string {
+	return workspaceEnv(p, logbridge.FromZerolog(log))
+}
+
+func workspaceEnv(p *plan.Plan, log *logger.Logger) []string {
 	return renderWorkspaceEnv(p, workspaceVersions(p), log)
 }
 
 // renderWorkspaceEnv renders one workspace listing as WorkspaceEnv describes,
 // whichever versions it lists.
-func renderWorkspaceEnv(p *plan.Plan, entries []workspaceVersion, log zerolog.Logger) []string {
+func renderWorkspaceEnv(p *plan.Plan, entries []workspaceVersion, log *logger.Logger) []string {
 	keys := make([]string, 0, len(entries))
 	taken := make(map[string]string, len(entries))
 	out := make([]string, 0, len(entries)*4+1)
 	for _, e := range entries {
 		k := plan.EnvKey(e.Package)
 		if prev, dup := taken[k]; dup {
-			log.Warn().Str("package", e.Package).Str("key", k).
-				Msgf("workspace env: key collides with %q, package omitted from DISPAT_WORKSPACE_* variables", prev)
+			if log.IsEnabled(logger.LevelWarn) {
+				log.Warn(fmt.Sprintf("workspace env: key collides with %q, package omitted from DISPAT_WORKSPACE_* variables", prev),
+					logger.Str("package", e.Package), logger.Str("key", k))
+			}
 			continue
 		}
 		taken[k] = e.Package
@@ -245,7 +254,7 @@ func updatedEnv(updates []providerUpdate) []string {
 // list variables are set even when empty so a shell for-loop iterates zero
 // times instead of reading an unset variable.
 func RunEnv(p *plan.Plan, results map[string]*Result, log zerolog.Logger) []string {
-	env := WorkspaceEnv(p, log)
+	env := workspaceEnv(p, logbridge.FromZerolog(log))
 	var published, failed, skipped, cancelled, unplanned []string
 	taken := make(map[string]bool, len(p.Order))
 	for _, name := range p.Order {
@@ -334,7 +343,7 @@ type SettledEnvs struct {
 // finished with results.
 func NewSettledEnvs(p *plan.Plan, results map[string]*Result) *SettledEnvs {
 	// The listing's key collisions were warned about when the run built it.
-	workspace := renderWorkspaceEnv(p, settledWorkspaceVersions(p, results), zerolog.Nop())
+	workspace := renderWorkspaceEnv(p, settledWorkspaceVersions(p, results), logger.Nop())
 	return &SettledEnvs{plan: p, results: results, workspace: workspace}
 }
 

@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
@@ -30,7 +30,7 @@ type tagWrite struct {
 // without (configuration/records.md, Force). A write refused with no tag of
 // that name anywhere failed for a reason of its own, and is reported as it
 // is rather than tried again.
-func createFoundTag(ctx context.Context, tagger Taggerx, rel *plan.Release, write tagWrite, log zerolog.Logger) error {
+func createFoundTag(ctx context.Context, tagger Taggerx, rel *plan.Release, write tagWrite, log *logger.Logger) error {
 	target := rel.ExportedCommit()
 	message := "release " + write.name
 	err := writeTag(ctx, tagger, false, write.name, message, target)
@@ -43,8 +43,8 @@ func createFoundTag(ctx context.Context, tagger Taggerx, rel *plan.Release, writ
 	case findErr != nil:
 		// Not a reason to fail a package that has published, but the reason
 		// the refusal is all there is to report, so it is said out loud.
-		log.Warn().Err(findErr).Str("tag", write.name).
-			Msg("existing tags could not be listed after tagging was refused")
+		log.Warn("existing tags could not be listed after tagging was refused",
+			logger.Err(findErr), logger.Str("tag", write.name))
 	case found:
 		return existingTagOutcome(ctx, tagger, existing, target, log)
 	}
@@ -64,7 +64,7 @@ func createFoundTag(ctx context.Context, tagger Taggerx, rel *plan.Release, writ
 // existingTagOutcome decides a release tag whose name the repository already
 // carries: nil with W223 when it is at the release's target commit (HEAD when
 // the release exports none), ErrTagAtOtherCommit otherwise.
-func existingTagOutcome(ctx context.Context, tagger Taggerx, existing gitx.Tag, target string, log zerolog.Logger) error {
+func existingTagOutcome(ctx context.Context, tagger Taggerx, existing gitx.Tag, target string, log *logger.Logger) error {
 	if target == "" {
 		target = "HEAD"
 	}
@@ -73,8 +73,8 @@ func existingTagOutcome(ctx context.Context, tagger Taggerx, existing gitx.Tag, 
 		return fmt.Errorf("tag %s already exists and the release target %q cannot be resolved: %w", existing.Name, target, err)
 	}
 	if sha == existing.Commit {
-		log.Warn().Str("code", plan.CodeTagExists).Str("tag", existing.Name).
-			Msg("tag already exists at the release commit, skipped")
+		log.Warn("tag already exists at the release commit, skipped",
+			logger.Str("code", plan.CodeTagExists), logger.Str("tag", existing.Name))
 		return nil
 	}
 	return fmt.Errorf("%w: %s is at %s, not at the release commit %s",

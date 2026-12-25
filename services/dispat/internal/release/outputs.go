@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/envname"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -243,7 +245,7 @@ func (s Sequence) RunCollectingOutputs(ctx context.Context, source string) ([]pl
 		if s.FailFast {
 			return outs, parseErr
 		}
-		s.Log.Warn().Err(parseErr).Str("stage", s.Stage).Msg("script outputs invalid (not fatal)")
+		s.resolveLogger().Warn("script outputs invalid (not fatal)", logger.Err(parseErr), logger.Str("stage", s.Stage))
 	}
 	return outs, nil
 }

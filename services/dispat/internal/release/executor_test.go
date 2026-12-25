@@ -17,10 +17,12 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
+	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -1177,11 +1179,11 @@ func TestStatusString(t *testing.T) {
 
 func TestLineWriter(t *testing.T) {
 	var got []string
-	log := zerolog.New(writerFunc(func(p []byte) (int, error) {
+	log := logtest.Capture(writerFunc(func(p []byte) (int, error) {
 		got = append(got, string(p))
 		return len(p), nil
 	}))
-	w := newLineWriter(log, zerolog.InfoLevel)
+	w := newLineWriter(log, logger.LevelInfo)
 	fmt.Fprint(w, "hello\nwor")
 	fmt.Fprint(w, "ld\ntail")
 	w.Flush()
