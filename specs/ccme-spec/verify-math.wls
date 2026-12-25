@@ -4568,6 +4568,240 @@ requireTrue["claim held ahead, six shapes, negative control: no readied-first co
 requireTrue["claim held ahead, six shapes, negative control: no condition on the pool's size delays chains by 500 ms and no other shape",
   aheadScheduleDiffs["noPool"][[All, 3]] === {0, 0, 0, 0, 0, 500}];
 
+(* The order of a distributed run's start (§28.2, §28.4, vector 64): the
+   first node may create the inert task branches and the fixed-size dispatch
+   and index refs while preflight is pending; the signed roster, the graph
+   root, the initialization-complete event and the participation notices
+   follow a passed preflight. Every interleaving of one start with two
+   declared nodes is enumerated, each choice made where it happens: a node's
+   probe reply passes, fails validation or never comes, and preflight
+   decides once both replies are in or at its deadline, where a missing reply
+   is a timeout; the push of the inert refs starts, is in flight, and lands,
+   is refused, or ends ambiguous with some refs landed and the rest able to
+   land later; the ledger create lands, is refused, or ends ambiguous with
+   the ledger landed or not; the first node may crash once anywhere, and a
+   run that failed closes in process. The journal records the ledger root
+   before the ledger create and arms admission after the notices, before any
+   claim. Close waits for a push in flight; it deletes the inert refs where
+   no ledger exists and every push settled, reports as retained the refs of
+   a push that may still land, and keeps every ref, reported, where the
+   ledger exists or may.
+   Checked in every reachable state: no notice before a passed preflight, a
+   settled push of the inert refs and a signed roster on the mailbox; no
+   claim by a node that did not pass, or before the notices and the armed
+   admission; no task text (the graph root) and no roster before preflight
+   passed; no initialization-complete event before the inert refs settled;
+   a closed run leaves no ref it does not report; a closed run whose ledger
+   exists keeps its refs, reported; a closed run whose ledger does not exist
+   while no ledger create is unsettled and the inert refs settled leaves no
+   ref (§28.4); admission is armed only with a recorded ledger root. Checked
+   in every terminal state: a start that neither crashed nor closed sent its
+   notices and armed admission.
+   The order before this rule (the ledger root recorded, then the inert refs,
+   the ledger and the graph root in one batch after preflight, and a close
+   that keeps everything once that batch was attempted) and the order with
+   the rule both hold every property. A crash leaves, for the next run, a
+   recorded ledger root or none, inert refs or none, and an armed admission
+   or not. The new order adds exactly one kind: no recorded ledger root with
+   inert refs. The next run still starts there, because admission is armed
+   only with a recorded ledger root, so that kind is inert: the next run
+   settles the release locks and starts, and the inert refs stay for the
+   operator, as after a crash in the probe round before the rule.
+   Negative controls, each rejected: notices once the inert refs land, the
+   roster signed once they land, the graph root pushed with them, a close
+   that keeps them after a refused preflight, initialization-complete before
+   they settle, a close that keeps them after a refused ledger create, a
+   close that stops a push in flight and reports nothing, and admission
+   armed once preflight passes. Not modelled: a third node, a second run on
+   the same mailbox (every branch is named by its run), a node that joins
+   late, the contents of a reservation (dispat compares the reservations of
+   the early push with the graph's before it writes the roster), a ledger
+   create that lands after the close (the close keeps and reports those refs
+   already), the exact read that decides whether a refused ledger create
+   left a ledger (the model takes its answer as true; where dispat's read
+   cannot tell, it keeps and reports the refs; a create reported refused
+   that lands anyway is not exercised), and nodes of an earlier release,
+   which do not read the early refs (an argument by reading their code, not
+   a test). Also not modelled: the next run itself, its deletion of the
+   dead run's probes and its settlement of the release locks, which only
+   dispat's code and tests check; a close whose bound ends while the push
+   is in flight (dispat then reports every ref of that push); the fallback
+   where the early push does not happen and the order before the rule runs
+   (dispat's crash kinds are the union of the two orders, which still adds
+   only no recorded ledger root with inert refs); and a crash with the push
+   in flight whose refs land afterwards, which leaves a kind already in the
+   set. Finite enumeration below is evidence for this case, not a proof for
+   every run. *)
+startOrderReply1 = 1; startOrderReply2 = 2; startOrderAhead = 3; startOrderPreflight = 4;
+startOrderJournal = 5; startOrderLedger = 6; startOrderGraph = 7; startOrderCreate = 8;
+startOrderComplete = 9; startOrderNotice = 10; startOrderArmed = 11; startOrderClaim1 = 12;
+startOrderClaim2 = 13; startOrderClosed = 14; startOrderCrash = 15; startOrderRefs = 16;
+startOrderReported = 17; startOrderLate = 18;
+startOrderSize = 18;
+(* reply: 0 none yet, 1 passed, 2 failed validation, 3 timed out;
+   preflight: 0 pending, 1 passed, 2 refused; the push of the inert refs:
+   0 not started, 1 settled, 2 refused, 3 ambiguous, 4 in flight; the
+   ledger create: 0 not attempted, 1 landed, 2 refused, 3 ambiguous *)
+startOrderPassed = 1; startOrderFailed = 2; startOrderTimedOut = 3;
+startOrderSettled = 1; startOrderRefused = 2; startOrderAmbiguous = 3; startOrderInFlight = 4;
+startOrderToday = "today"; startOrderNew = "new";
+startOrderBrokenRules = {"notice-early", "roster-early", "carrier-early", "close-retains", "complete-early",
+  "ledger-refused-retains", "close-cancels", "arm-early"};
+startOrderInitial = ConstantArray[0, startOrderSize];
+(* Committed counts: states and terminal states of the order before the
+   rule and of the order with it. *)
+startOrderCountsExpected = {{75, 40}, {329, 174}};
+startOrderNewCrashKind = {"bootstrap", 1, 0};
+startOrderReplyOf[node_] := If[node == 1, startOrderReply1, startOrderReply2];
+startOrderClaimOf[node_] := If[node == 1, startOrderClaim1, startOrderClaim2];
+startOrderBothPassed[s_] := s[[startOrderReply1]] == startOrderPassed && s[[startOrderReply2]] == startOrderPassed;
+startOrderSet[s_, changes_List] := ReplacePart[s, changes];
+startOrderHasFailed[s_] := s[[startOrderPreflight]] == startOrderRefused ||
+  MemberQ[{startOrderRefused, startOrderAmbiguous}, s[[startOrderAhead]]] ||
+  MemberQ[{startOrderRefused, startOrderAmbiguous}, s[[startOrderCreate]]];
+(* A close in process, as each order's code does it. *)
+startOrderClose[s_, rule_] := Which[
+  rule === startOrderToday && s[[startOrderCreate]] != 0, startOrderSet[s, {startOrderClosed -> 1, startOrderReported -> 1}],
+  rule === startOrderToday, startOrderSet[s, {startOrderClosed -> 1}],
+  s[[startOrderAhead]] == startOrderInFlight,
+    startOrderSet[s, {startOrderClosed -> 1, startOrderAhead -> startOrderAmbiguous, startOrderRefs -> 0, startOrderReported -> 0}],
+  rule === "close-retains" && s[[startOrderAhead]] == startOrderSettled, startOrderSet[s, {startOrderClosed -> 1, startOrderReported -> 1}],
+  s[[startOrderCreate]] == startOrderAmbiguous, startOrderSet[s, {startOrderClosed -> 1, startOrderReported -> 1}],
+  s[[startOrderCreate]] == startOrderRefused && s[[startOrderLedger]] == 0 && rule =!= "ledger-refused-retains",
+    startOrderSet[s, {startOrderClosed -> 1, startOrderRefs -> 0, startOrderReported -> 0}],
+  s[[startOrderCreate]] == startOrderRefused, startOrderSet[s, {startOrderClosed -> 1, startOrderReported -> 1}],
+  s[[startOrderAhead]] == startOrderAmbiguous, startOrderSet[s, {startOrderClosed -> 1, startOrderRefs -> 0, startOrderReported -> 1}],
+  True, startOrderSet[s, {startOrderClosed -> 1, startOrderRefs -> 0, startOrderReported -> 0}]];
+(* A push that ended ambiguous can still land its other refs, once, even
+   after a close or a crash. *)
+startOrderLateLanding[s_] := If[s[[startOrderAhead]] == startOrderAmbiguous && s[[startOrderLate]] == 0,
+  {startOrderSet[s, {startOrderRefs -> 1, startOrderLate -> 1}]}, {}];
+startOrderNext[s_, rule_] := Module[{next = {}, t, today = rule === startOrderToday},
+  If[s[[startOrderCrash]] == 1 || s[[startOrderClosed]] == 1, Return[startOrderLateLanding[s]]];
+  Do[If[s[[startOrderReplyOf[node]]] == 0 && s[[startOrderPreflight]] == 0,
+      AppendTo[next, startOrderSet[s, {startOrderReplyOf[node] -> startOrderPassed}]];
+      AppendTo[next, startOrderSet[s, {startOrderReplyOf[node] -> startOrderFailed}]]], {node, 1, 2}];
+  If[s[[startOrderPreflight]] == 0,
+    If[s[[startOrderReply1]] != 0 && s[[startOrderReply2]] != 0,
+      AppendTo[next, startOrderSet[s, {startOrderPreflight -> If[startOrderBothPassed[s], 1, 2]}]]];
+    t = s;
+    Do[If[t[[startOrderReplyOf[node]]] == 0, t = startOrderSet[t, {startOrderReplyOf[node] -> startOrderTimedOut}]], {node, 1, 2}];
+    AppendTo[next, startOrderSet[t, {startOrderPreflight -> If[startOrderBothPassed[t], 1, 2]}]]];
+  If[today,
+    (* before the rule: the ledger root is recorded once preflight passed,
+       then the inert refs, the ledger and the graph root go in one batch *)
+    If[s[[startOrderPreflight]] == 1 && s[[startOrderJournal]] == 0, AppendTo[next, startOrderSet[s, {startOrderJournal -> 1}]]];
+    If[s[[startOrderJournal]] == 1 && s[[startOrderCreate]] == 0,
+      next = Join[next, {
+        startOrderSet[s, {startOrderCreate -> startOrderSettled, startOrderAhead -> startOrderSettled, startOrderRefs -> 1, startOrderLedger -> 1, startOrderGraph -> 1}],
+        startOrderSet[s, {startOrderCreate -> startOrderRefused, startOrderAhead -> startOrderRefused}],
+        startOrderSet[s, {startOrderCreate -> startOrderAmbiguous, startOrderAhead -> startOrderAmbiguous, startOrderRefs -> 1}],
+        startOrderSet[s, {startOrderCreate -> startOrderAmbiguous, startOrderAhead -> startOrderAmbiguous, startOrderRefs -> 1, startOrderLedger -> 1, startOrderGraph -> 1}]}]],
+    (* with the rule: the inert refs while preflight is pending *)
+    If[s[[startOrderAhead]] == 0, AppendTo[next, startOrderSet[s, {startOrderAhead -> startOrderInFlight}]]];
+    If[s[[startOrderAhead]] == startOrderInFlight,
+      next = Join[next, {startOrderSet[s, {startOrderAhead -> startOrderSettled, startOrderRefs -> 1}],
+        startOrderSet[s, {startOrderAhead -> startOrderRefused}],
+        startOrderSet[s, {startOrderAhead -> startOrderAmbiguous, startOrderRefs -> 1}]}]];
+    If[rule === "carrier-early" && s[[startOrderAhead]] == startOrderSettled && s[[startOrderGraph]] == 0,
+      AppendTo[next, startOrderSet[s, {startOrderGraph -> 1}]]];
+    If[rule === "roster-early" && s[[startOrderAhead]] == startOrderSettled && s[[startOrderPreflight]] == 0 && s[[startOrderJournal]] == 0,
+      AppendTo[next, startOrderSet[s, {startOrderJournal -> 1}]]];
+    If[s[[startOrderPreflight]] == 1 && s[[startOrderJournal]] == 0 &&
+        (s[[startOrderAhead]] == startOrderSettled || rule === "complete-early"),
+      AppendTo[next, startOrderSet[s, {startOrderJournal -> 1}]]];
+    If[s[[startOrderJournal]] == 1 && s[[startOrderPreflight]] == 1 && s[[startOrderCreate]] == 0 &&
+        (s[[startOrderAhead]] == startOrderSettled || rule === "complete-early"),
+      next = Join[next, {startOrderSet[s, {startOrderCreate -> startOrderSettled, startOrderLedger -> 1, startOrderGraph -> 1}],
+        startOrderSet[s, {startOrderCreate -> startOrderRefused}],
+        startOrderSet[s, {startOrderCreate -> startOrderAmbiguous}],
+        startOrderSet[s, {startOrderCreate -> startOrderAmbiguous, startOrderLedger -> 1, startOrderGraph -> 1}]}]]];
+  If[s[[startOrderComplete]] == 0 && (s[[startOrderCreate]] == startOrderSettled || (rule === "complete-early" && s[[startOrderLedger]] == 1)),
+    AppendTo[next, startOrderSet[s, {startOrderComplete -> 1}]]];
+  If[s[[startOrderNotice]] == 0 && (s[[startOrderComplete]] == 1 || (rule === "notice-early" && s[[startOrderAhead]] == startOrderSettled)),
+    AppendTo[next, startOrderSet[s, {startOrderNotice -> 1}]]];
+  If[s[[startOrderArmed]] == 0 && (s[[startOrderNotice]] == 1 || (rule === "arm-early" && s[[startOrderPreflight]] == 1)),
+    AppendTo[next, startOrderSet[s, {startOrderArmed -> 1}]]];
+  Do[If[s[[startOrderClaimOf[node]]] == 0 && s[[startOrderNotice]] == 1 && s[[startOrderArmed]] == 1 &&
+      s[[startOrderReplyOf[node]]] == startOrderPassed,
+      AppendTo[next, startOrderSet[s, {startOrderClaimOf[node] -> 1}]]], {node, 1, 2}];
+  If[startOrderHasFailed[s] && s[[startOrderNotice]] == 0 &&
+      (s[[startOrderAhead]] != startOrderInFlight || rule === "close-cancels"),
+    AppendTo[next, startOrderClose[s, rule]]];
+  AppendTo[next, startOrderSet[s, {startOrderCrash -> 1}]];
+  Join[next, startOrderLateLanding[s]]];
+startOrderViolations[s_] := Module[{v = {}},
+  If[s[[startOrderNotice]] == 1 && !(s[[startOrderPreflight]] == 1 && s[[startOrderAhead]] == startOrderSettled &&
+      s[[startOrderComplete]] == 1 && s[[startOrderLedger]] == 1),
+    AppendTo[v, "notice before a passed preflight, a settled push or a signed roster"]];
+  If[(s[[startOrderClaim1]] == 1 && s[[startOrderReply1]] != startOrderPassed) ||
+      (s[[startOrderClaim2]] == 1 && s[[startOrderReply2]] != startOrderPassed),
+    AppendTo[v, "claim by a node that did not pass"]];
+  If[(s[[startOrderClaim1]] == 1 || s[[startOrderClaim2]] == 1) && !(s[[startOrderNotice]] == 1 && s[[startOrderArmed]] == 1),
+    AppendTo[v, "claim before the notices and the armed admission"]];
+  If[s[[startOrderGraph]] == 1 && s[[startOrderPreflight]] != 1, AppendTo[v, "task text before every node passed"]];
+  If[(s[[startOrderJournal]] == 1 || s[[startOrderLedger]] == 1) && s[[startOrderPreflight]] != 1,
+    AppendTo[v, "roster signed before preflight passed"]];
+  If[s[[startOrderComplete]] == 1 && s[[startOrderAhead]] != startOrderSettled,
+    AppendTo[v, "initialization complete before every inert ref settled"]];
+  If[s[[startOrderClosed]] == 1 && s[[startOrderRefs]] == 1 && s[[startOrderReported]] == 0,
+    AppendTo[v, "closed run leaves a ref it does not report"]];
+  If[s[[startOrderClosed]] == 1 && s[[startOrderLedger]] == 1 && !(s[[startOrderRefs]] == 1 && s[[startOrderReported]] == 1),
+    AppendTo[v, "closed run with a ledger does not keep its refs"]];
+  If[s[[startOrderClosed]] == 1 && s[[startOrderLedger]] == 0 && MemberQ[{0, startOrderRefused}, s[[startOrderCreate]]] &&
+      MemberQ[{0, startOrderSettled, startOrderRefused}, s[[startOrderAhead]]] && s[[startOrderRefs]] == 1,
+    AppendTo[v, "run refused before its ledger exists keeps its refs"]];
+  If[s[[startOrderArmed]] == 1 && s[[startOrderJournal]] == 0, AppendTo[v, "admission armed without a recorded ledger root"]];
+  v];
+(* What a crash leaves for the next run: a recorded ledger root or not,
+   inert refs or not, and an armed admission or not. *)
+startOrderCrashKind[s_] := {If[s[[startOrderJournal]] == 1, "ledger", "bootstrap"], s[[startOrderRefs]], s[[startOrderArmed]]};
+(* {states, terminal states, violations, crash kinds} of one order *)
+startOrderExplore[rule_] := Module[{violations = {}, states = 0, terminals = 0, kinds = {}, stack, s, next},
+  Clear[startOrderSeen];
+  stack = {startOrderInitial}; startOrderSeen[startOrderInitial] = True;
+  While[stack =!= {},
+    s = Last[stack]; stack = Most[stack]; states++;
+    violations = Join[violations, startOrderViolations[s]];
+    If[s[[startOrderCrash]] == 1, AppendTo[kinds, startOrderCrashKind[s]]];
+    next = startOrderNext[s, rule];
+    If[next === {}, terminals++;
+      If[s[[startOrderCrash]] == 0 && s[[startOrderClosed]] == 0 &&
+          !(s[[startOrderNotice]] == 1 && s[[startOrderArmed]] == 1),
+        AppendTo[violations, "a start that neither crashed nor closed sent no notice"]]];
+    Do[If[startOrderSeen[x] =!= True, startOrderSeen[x] = True; AppendTo[stack, x]], {x, next}]];
+  {states, terminals, Union[violations], Union[kinds]}];
+(* Results are computed in statements that print nothing and reported in
+   checks of their own, so an interpreter that cannot run one still runs
+   the next. Mathics counts every loop step against $IterationLimit, whose
+   default of 4096 a search of a few hundred states exceeds, so the searches
+   run with a higher limit. *)
+startOrderIterationLimit = 100000000;
+startOrderTodayResult = Block[{$IterationLimit = startOrderIterationLimit}, startOrderExplore[startOrderToday]];
+startOrderNewResult = Block[{$IterationLimit = startOrderIterationLimit}, startOrderExplore[startOrderNew]];
+startOrderBrokenResults = Block[{$IterationLimit = startOrderIterationLimit},
+  Table[{rule, startOrderExplore[rule]}, {rule, startOrderBrokenRules}]];
+Print["start order counts: ", {startOrderTodayResult[[{1, 2}]], startOrderNewResult[[{1, 2}]]}];
+Print["start order crash kinds before the rule: ", startOrderTodayResult[[4]]];
+Print["start order crash kinds with the rule: ", startOrderNewResult[[4]]];
+requireTrue["start order, every interleaving of two nodes' probe replies (pass, fail, none), the inert refs' push (in flight, lands, refused, ambiguous and landing later), the ledger create (lands, refused, ambiguous), one crash and a close: the order before the rule (75 states, 40 terminal) and the order with it (329, 174) hold every property",
+  startOrderTodayResult[[3]] === {} && startOrderNewResult[[3]] === {} &&
+    {startOrderTodayResult[[{1, 2}]], startOrderNewResult[[{1, 2}]]} === startOrderCountsExpected];
+requireTrue["start order, crashes: the rule adds exactly one kind of state a crash leaves, no recorded ledger root with inert refs, and its admission is never armed, so the next run starts there as after a crash in the probe round",
+  Complement[startOrderNewResult[[4]], startOrderTodayResult[[4]]] === {startOrderNewCrashKind} &&
+    AllTrue[Join[startOrderTodayResult[[4]], startOrderNewResult[[4]]], #[[1]] === "ledger" || #[[3]] == 0 &]];
+Do[Print["start order, broken rule ", variant[[1]], ": ", variant[[2, 3]]], {variant, startOrderBrokenResults}];
+requireTrue["start order, negative controls: notices once the inert refs land, the roster signed once they land, the graph root pushed with them, a close that keeps them after a refused preflight, initialization-complete before they settle, a close that keeps them after a refused ledger create, a close that stops a push in flight, and admission armed at preflight are each rejected",
+  Length[startOrderBrokenResults] == 8 && AllTrue[startOrderBrokenResults, #[[2, 3]] =!= {} &] &&
+    MemberQ[startOrderBrokenResults[[1, 2, 3]], "notice before a passed preflight, a settled push or a signed roster"] &&
+    MemberQ[startOrderBrokenResults[[2, 2, 3]], "roster signed before preflight passed"] &&
+    MemberQ[startOrderBrokenResults[[3, 2, 3]], "task text before every node passed"] &&
+    MemberQ[startOrderBrokenResults[[4, 2, 3]], "run refused before its ledger exists keeps its refs"] &&
+    MemberQ[startOrderBrokenResults[[5, 2, 3]], "initialization complete before every inert ref settled"] &&
+    MemberQ[startOrderBrokenResults[[6, 2, 3]], "run refused before its ledger exists keeps its refs"] &&
+    MemberQ[startOrderBrokenResults[[7, 2, 3]], "closed run leaves a ref it does not report"] &&
+    MemberQ[startOrderBrokenResults[[8, 2, 3]], "admission armed without a recorded ledger root"]];
+
 (* The checks this file holds, counted in its own text: every line that
    starts, after its indent, with a call of requireTrue, less its definition. *)
 checksLineStartsWith[line_, prefix_] := Module[{trimmed = StringTrim[line]},

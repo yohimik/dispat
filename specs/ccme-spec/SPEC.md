@@ -10925,9 +10925,13 @@ possibly active attempt.
 An unclaimed reservation consumes no task capacity. Shared workspace writes serialize or use isolated task
 materializations. Preflight MUST validate every initially admitted node, protocol/toolchain version, platform,
 exact transport capability, capacity and return route before any package frame. It MUST refuse an incompatible
-admitted node rather than silently drop it. An authorized absent node passes these checks at signed late join
-before it can claim or receive an assignment (§28.3). Secret values are resolved from local references at the
-executing node and MUST NOT appear in signed Git objects, endpoint URLs, manifests, receipts or logs.
+admitted node rather than silently drop it. The inert task branches and fixed-size dispatch/index refs of §28.4
+carry no frame, and the first node MAY create them while preflight is pending; the signed roster, the graph root,
+the initialization-complete event and every participation notice follow a passed preflight, so no node claims or
+receives a task's commands before every initially admitted node has passed. An authorized absent node passes
+these checks at signed late join before it can claim or receive an assignment (§28.3). Secret values are resolved
+from local references at the executing node and MUST NOT appear in signed Git objects, endpoint URLs, manifests,
+receipts or logs.
 
 ### 28.3 Fixed input, shared graph and mode semantics
 
@@ -11556,11 +11560,16 @@ authorized future node is not yet an admitted participant; it proves this exact 
 join or that join is refused without aborting unrelated work already running. An endpoint alias or mirror may
 carry the same objects but is never a second claim authority. After the fixed graph is known and before the first
 package frame, the first node creates one inert signed branch for every executable logical task, including
-first-only publication and recording, using bounded atomic batches. Other fixed-size dispatch/index refs
-may be precreated for bounded polling. Preflight probes, release locks, tags and native record refs are
-separate. The complete initialization must settle at exact OIDs and publish its signed graph root before
-execution or late-join acceptance starts. A refused or ambiguous later batch requires exact read
-settlement and leased cleanup; there is no global atomic push across distinct repositories.
+first-only publication and recording, using bounded atomic batches, while preflight is pending or after it
+(§28.2). Other fixed-size dispatch/index refs may be precreated for bounded polling. A run refused before its
+ledger exists has accepted no claim: once every push of its inert branches and refs has ended, the first node
+deletes the ones it created at their exact OIDs and reports any whose push may still land. A create of the ledger
+and the graph root that the mailbox refused counts as no ledger only once an exact read shows the ledger and the
+graph root absent; an ambiguous one keeps the inert branches and refs for exact recovery. Preflight probes,
+release locks, tags and native record refs are separate. The complete initialization must settle at exact OIDs
+and publish its signed graph root before execution or late-join acceptance starts. A refused or ambiguous later
+batch requires exact read settlement and leased cleanup; there is no global atomic push across distinct
+repositories.
 An inert branch, empty slot or task name alone authorizes nothing.
 
 For a first-only executable task, the first node advances that same canonical branch from reservation to a
@@ -12419,6 +12428,15 @@ is not applicable, while that mode's invocation must fail before effects. Every 
     claims held ahead rebuilds the same charges; one that does not refuses the replay at the claim held ahead. In a
     run whose bootstrap does not sign claims held ahead, in `hybrid` and in `interpretation`, A's claim beyond its
     capacity is refused as over node capacity and A proposes none.
+64. Create the inert task branches and dispatch index refs while two nodes' probes are pending, then refuse the
+    preflight because one node reports a capacity of 0, or never answers: no roster, graph root,
+    initialization-complete event or participation notice exists, no node claims or reads a task's commands, and
+    the first node deletes the inert branches and refs at their exact OIDs, so the next run starts without
+    reconciliation. Where the mailbox refuses the create of the ledger and the graph root after a passed preflight
+    and an exact read shows neither, the first node deletes the inert branches and refs the same way; where that
+    read fails or finds either, it keeps the inert branches and refs and reports that the run's canonical refs are
+    retained for exact recovery. Where both nodes pass, the inert branches may exist before the last probe reply,
+    and the roster signed afterwards names exactly the two nodes.
 
 ### 28.9 Operational diagnostics
 

@@ -2454,6 +2454,74 @@ stops further publication. The removal drops the last sign that the run which wr
 writes undone, so the implementation should say so. The fourth case now says that it covers any other receipt, as the
 third does, so a tagged receipt matches only the first. No conformance vector changes.
 
+## 2026-12-25: The inert task branches while preflight is pending
+
+Section 28.4 had the first node create the inert task branches "after the fixed graph is known and before the first
+package frame", and dispat read that as after preflight: it pushed the branches, the fixed-size dispatch refs, the
+signed ledger root with its roster and the graph root in one initialization once every node had answered its probe. On
+the first node of a measured start, the probes are offered at 68 ms and answered by 120 ms, and the initialization then
+takes another 38 ms before the run starts; part of it is the push of one branch per task, which needs nothing the probe
+replies carry. The fixed graph and every reservation it names are known before the probes are offered.
+
+Section 28.2 now permits the first node to create the inert branches and the fixed-size dispatch and index refs while
+preflight is pending, and keeps everything that carries a frame or decides membership after a passed preflight: the
+signed roster, the graph root, which holds the commands, the initialization-complete event and every participation
+notice. No node claims or receives a task's commands before every initially admitted node has passed, which is what the
+preflight sentence protects. The refs pushed early were already observable to a node of an earlier release, as the
+empty slots before their notices, and such a node does not read task branches before a notice, so no protocol marker is
+needed and the early refs authorize nothing (section 28.4 already says so of an inert branch). That a node of an earlier
+release answers its probe the same way with the early refs present is an argument from reading its code; no test runs
+an earlier release against them.
+
+What is new is a run refused with refs left and no ledger. Section 28.4 now says that such a run has accepted no claim,
+and that once every push of its inert refs has ended, the first node deletes the ones it created at their exact OIDs and
+reports any whose push may still land. A push that has started is waited for, not stopped: a stopped push can still
+land after the close has read the mailbox, and the close would then leave refs it did not report. A refused run that
+had already attempted the ledger create is the same case only when the mailbox refused that create and an exact read
+shows neither the ledger nor the graph root; an ambiguous create, or a read that cannot tell, keeps every ref for exact
+recovery, as before.
+
+A crash of the first node now leaves one kind of state that the order before the rule could not: no recorded ledger
+root, with inert refs on the mailbox. Before the rule the ledger root was recorded first and the inert refs were pushed
+with the ledger, so inert refs always came with a recorded root. The next run in the same checkout still starts from
+the new kind, because the journal arms admission only after the notices, and so only with a recorded ledger root: it
+finds the run's admission inert, deletes the run's authenticated probes, then settles the unstarted release lock and
+starts, and the inert refs stay for the operator to delete, as after a crash during the probe round before the rule.
+The probes go first so that no other run can take the lock while they still stand in front of its own probe.
+
+dispat pushes the task branches and the slot roots in bounded atomic batches once the last probe is offered, beside the
+reservation roots it already wrote then, and records them as owned refs before the push. After a passed preflight it
+compares the reservations it pushed with the ones the fixed graph and the signed roster need, and refuses the run
+before any notice where they differ or one is missing, since a pushed ref is never rewritten; then it writes the ledger
+root, the graph root, the initialization-complete event and the notices as before. A refused preflight waits for the
+early push within the close bound and deletes the probe refs and the early refs through the same leased cleanup, and
+the next run starts without reconciliation; where the bound ends first, it reports the refs that may still land.
+Vector 64 states the refused preflight, the refused ledger create and the passed preflight with two nodes.
+
+The optional WolframScript checks gained an enumeration of one start with two nodes: every interleaving of the probe
+replies (passed, failed or never sent), the early push (in flight, landed, refused, or ambiguous with refs able to land
+later), the ledger create (landed, refused or ambiguous), one crash of the first node and the close of a refused run,
+which waits for a push in flight. The order before this rule, modelled as dispat ran it (the ledger root recorded, then
+one batch of the inert refs, the ledger and the graph root, and a close that keeps everything once that batch was
+attempted; 75 states, 40 terminal), and the order with it (329 states, 174 terminal) hold every property: no notice
+before a passed preflight, a settled push and a signed roster; no claim by a node that did not pass or before admission
+is armed; no task text or roster before preflight passed; no initialization-complete event before the inert refs
+settled; no closed run that leaves a ref it does not report; a closed run whose ledger exists keeps its refs; a closed
+run with no ledger, no unsettled create and a settled push leaves no ref; admission armed only with a recorded ledger
+root. The crash kinds are the ones the paragraph above names. Eight controls fail: notices once the early refs land,
+the roster signed then, the graph root pushed with them, a close that keeps them after a refused preflight,
+initialization-complete before they settle, a close that keeps them after a refused ledger create, a close that stops a
+push in flight, and admission armed at preflight. The check does not model a third node, a second run on the same
+mailbox (every branch is named by its run), a late join, the contents of a reservation, a ledger create that lands
+after the close, the exact read after a refused create (taken as true; dispat keeps the refs where it cannot tell),
+nodes of an earlier release, or anything about timing: what the rule saves is measured, not derived. Nor does it
+model the next run itself (its deletion of the dead run's probes and its settlement of the release locks are checked
+by dispat's code and tests only), a close whose bound ends while the push is in flight, the fallback where the early
+push does not happen and the order before the rule runs (dispat's crash kinds are the union of the two orders, which
+still adds only the kind above), a crash with the push in flight whose refs land afterwards (it leaves a kind already
+in the set), or a create reported refused that lands anyway (the exact read is not exercised). The enumeration
+passes in Mathics3 10.0.1, run as a block of its own; it has not been run in Wolfram.
+
 ## 2026-12-26: The chain topology is named chain
 
 Section 27.11 and its conformance vectors now name the default link topology of `compute` `chain`; it was named
