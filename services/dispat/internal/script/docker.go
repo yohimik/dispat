@@ -22,6 +22,9 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/logger"
+
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 )
 
 const (
@@ -127,7 +130,7 @@ type DockerRuntime struct {
 	root          string
 	runtime       models.Runtime
 	shell         []string
-	log           zerolog.Logger
+	log           *logger.Logger
 	validate      sync.Once
 	validationErr error
 	image         string
@@ -144,7 +147,7 @@ func NewDockerRuntime(root string, runtime models.Runtime, shell []string, log z
 	if len(shell) == 0 {
 		shell = DefaultShell()
 	}
-	return &DockerRuntime{root: root, runtime: runtime, shell: shell, log: log}
+	return &DockerRuntime{root: root, runtime: runtime, shell: shell, log: logbridge.FromZerolog(log)}
 }
 
 // IsolateBuilder makes every dispat:build task create and remove its own
@@ -190,10 +193,10 @@ func (r *DockerRuntime) prepare(ctx context.Context) error {
 		return err
 	}
 	if pinned != image {
-		r.log.Warn().Str(dockerImageKey, pinned).Msg(dockerWarning)
+		r.log.Warn(dockerWarning, logger.Str(dockerImageKey, pinned))
 	}
 	r.image = pinned
-	r.log.Debug().Str(dockerImageKey, pinned).Msg(dockerRuntimeDebug)
+	r.log.Debug(dockerRuntimeDebug, logger.Str(dockerImageKey, pinned))
 	return nil
 }
 
@@ -223,7 +226,7 @@ func (r *DockerRuntime) Run(ctx context.Context, dir, command string, env []stri
 		return err
 	}
 	if r.nested {
-		runner := ShellRunner{Shell: r.shell, Log: r.log}
+		runner := ShellRunner{Shell: r.shell, log: r.log}
 		return runner.Run(ctx, dir, command, env, stdout, stderr)
 	}
 	var id [dockerNameBytes]byte
@@ -233,7 +236,9 @@ func (r *DockerRuntime) Run(ctx context.Context, dir, command string, env []stri
 	task := dockerTask{name: "dispat-" + hex.EncodeToString(id[:]), env: env, process: dockerProcess{dir: dir, stdout: stdout, stderr: stderr}}
 	started := time.Now()
 	defer func() {
-		r.log.Trace().Dur(dockerDurationKey, time.Since(started)).Str(dockerOperationKey, task.name).Msg(dockerFinishedTrace)
+		if r.log.IsEnabled(logger.LevelTrace) {
+			r.log.Trace(dockerFinishedTrace, logger.Duration(dockerDurationKey, time.Since(started)), logger.Str(dockerOperationKey, task.name))
+		}
 	}()
 	if r.runtime.Build != nil {
 		if command != models.BuildCommand {

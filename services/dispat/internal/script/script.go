@@ -12,6 +12,9 @@ import (
 
 	"github.com/rs/zerolog"
 	"github.com/yohimik/dispat/pkg/models"
+	"github.com/yohimik/kit/pkg/logger"
+
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 )
 
 // Runnerx executes a shell command inside a package folder. env entries
@@ -60,6 +63,9 @@ type ShellRunner struct {
 	// Log records execution metadata at trace level. The zero
 	// Logger writes nowhere, which is what the callers that have none get.
 	Log zerolog.Logger
+	// log is the logger this package's own runtimes hand over, which Log is
+	// converted to when they did not.
+	log *logger.Logger
 }
 
 const (
@@ -127,14 +133,21 @@ func (r *ShellRunner) Run(ctx context.Context, dir, command string, env []string
 	} else if errors.Is(err, exec.ErrWaitDelay) {
 		err = nil
 	}
-	if ev := r.Log.Trace(); ev.Enabled() {
-		ev.Str("shell", shell[0]).
-			Str("dir", dir).
-			Int("commandBytes", len(command)).
-			Int("env", len(env)).
-			Dur("took", time.Since(started)).
-			Err(err).
-			Msg("script finished")
+	if log := r.resolveLogger(); log.IsEnabled(logger.LevelTrace) {
+		log.Trace("script finished",
+			logger.Str("shell", shell[0]),
+			logger.Str("dir", dir),
+			logger.Int("commandBytes", len(command)),
+			logger.Int("env", len(env)),
+			logger.Duration("took", time.Since(started)),
+			logger.Err(err))
 	}
 	return err
+}
+
+func (r *ShellRunner) resolveLogger() *logger.Logger {
+	if r.log != nil {
+		return r.log
+	}
+	return logbridge.FromZerolog(r.Log)
 }

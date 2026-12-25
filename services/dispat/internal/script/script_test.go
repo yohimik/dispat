@@ -13,6 +13,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 )
 
 func requireShell(t *testing.T, name string) {
@@ -39,6 +41,27 @@ func TestShellTraceOmitsLiteralCommandCredentials(t *testing.T) {
 	assert.Contains(t, logs.String(), "script finished")
 	assert.Contains(t, logs.String(), "commandBytes")
 	assert.NotContains(t, logs.String(), "private-token")
+}
+
+// scriptRunCeilingMillis bounds how long `true` may take in milliseconds; the
+// same run in nanoseconds is far above it.
+const scriptRunCeilingMillis = 10_000
+
+// TestShellTraceWritesTheDurationInMilliseconds: "script finished" is a trace
+// line whose took is zerolog's duration, a number of milliseconds, as the
+// trace has always written it.
+func TestShellTraceWritesTheDurationInMilliseconds(t *testing.T) {
+	requireShell(t, "/bin/sh")
+	var logs bytes.Buffer
+	r := &ShellRunner{Log: zerolog.New(&logs).Level(zerolog.TraceLevel)}
+	require.NoError(t, r.Run(t.Context(), t.TempDir(), "true", nil, nil, nil))
+	lines := logtest.Lines(t, logs.String())
+	require.Len(t, lines, 1, logs.String())
+	assert.Equal(t, "trace", lines[0]["level"])
+	assert.Equal(t, "script finished", lines[0]["message"])
+	took, isNumber := lines[0]["took"].(float64)
+	require.True(t, isNumber, "took is a number: %s", logs.String())
+	assert.Less(t, took, float64(scriptRunCeilingMillis), "took is milliseconds, not nanoseconds: %s", logs.String())
 }
 
 func TestShellTraceOmitsInterpreterArguments(t *testing.T) {
