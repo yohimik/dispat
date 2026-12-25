@@ -1286,14 +1286,6 @@ func (w *Worker) takeTask(ctx context.Context, tip ChainTip, assignment Assignme
 	return workerRuntimeTaskNotClaimed, nil
 }
 
-// startClaimedTask records a claim this node holds and runs its task, in a
-// slot the caller already took.
-func (w *Worker) startClaimedTask(ctx context.Context, tip ChainTip, assignment Assignment,
-	claimed string, held ...NodeSlotLease) (bool, error) {
-	return w.startClaimedTaskWith(claimedTaskStart{Context: ctx, Tip: tip, Assignment: assignment,
-		Claimed: claimed, Held: held})
-}
-
 // claimedTaskStart is a claim this node holds and is about to run, with its
 // checkout when it was materialized while the claim was confirmed. A start
 // that fails leaves that checkout to the caller.
