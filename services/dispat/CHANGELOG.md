@@ -1,5 +1,624 @@
 # Changelog
 
+## services/dispat/v1.11.0-rc.19 (2026-12-25)
+
+### Fixes
+
+- make object folders once the first task starts, not at start ([9daeb16](https://github.com/yohimik/dispat/commit/9daeb16e285979f87e5b339e22eff68e0dfe5797)) (by yohimik, Claude Opus 5.5)
+  A node made its loose object folders at its first poll, and the first
+  node when its broker was attached. Both ran across the start of the run:
+  the nodes' making took about 130 ms from 26 ms in, the first node's about
+  30 ms just before the first claim, and the first build started 27 to 30 ms
+  later than without it (n=12 each, long and chain). Most folders are first
+  needed by the first settlement; the writes before it, a claim and a
+  node's pickup, are a few objects that make their own folders.
+
+  A node now starts the making when its first task command starts, and the
+  first node when its broker accepts its first claim. An idle compaction
+  still makes them again, and waits for a making still running before it
+  prunes. A write that comes before they are all made creates each folder
+  it lacks, as any write does. The line that says what a making came to
+  names what started it.
+
+- end a derivation's context before its result is taken ([b0104af](https://github.com/yohimik/dispat/commit/b0104af34743d6594433ecca8a956b5c684c71cd)) (by yohimik, Claude Fable 5.2)
+  A derivation started ahead closed its done channel and only then ended its
+  own context, so a join that had waited for it could see the context still
+  live for a moment. The context now ends first. Push CI's race job caught
+  the order in TestATakenDerivationReleasesItsContext.
+
+- watch the slots a node's start-up recovery left held ([96c2466](https://github.com/yohimik/dispat/commit/96c2466caf70fd53d8566706c4a02d79159b0297)) (by yohimik, Claude Opus 5.5)
+  Start-up recovery reads each held lease's run once, before the node takes
+  work. A lease it could not settle then, such as a continuation intent
+  whose proposal may have been sent, or one whose run it could not read,
+  stayed held for the whole process even when the fence or the finality
+  that settles it was signed a moment later: on a one-slot node the slot
+  came back only at the next restart.
+
+  Serve now hands the peer leases still held after that recovery, also when
+  the recovery failed but the journal is readable, to the watch that already
+  settles the leases of tasks whose Result could not be reported. It does so
+  on the poll goroutine once the store is prepared and the cache claimed, so
+  nothing reads or fetches before clearLeftoverRefs. The watch settles them
+  with the start-up recovery's own evidence (exact finality, or a refusal or
+  fence of a proposal never claimed), with its per-pass bound and its
+  15-second cadence; their ledgers were just read, so the first pass waits
+  for the cadence or an outcome event. A lease already watched keeps its
+  entry. A node that holds none runs no watch, and the watch does not keep a
+  node with an idle timeout from stopping, nor change its exit code: these
+  are not this process's failures. Their own log lines say so.
+
+  The docs say what a restart now recovers and what it still does not: the
+  lease of a task whose result the earlier process never returned, whose
+  cancellation only that node's acknowledgement settles.
+
+- log a continuation's checkout and release once, by attempt ([7d1f934](https://github.com/yohimik/dispat/commit/7d1f934cf16d743f02712f4f190caaa82d314966)) (by yohimik, Claude Opus 5.5)
+  Small corrections to the logs of "start a continuation's checkout at its
+  reservation" and "settle an unanswered continuation by the signed
+  ledger".
+
+  - A continuation's checkout, started at its reservation before any claim
+    exists, is traced before its materialization as "task checkout started
+    at the continuation's reservation" rather than as being materialized
+    while a claim is confirmed.
+  - A checkout made again because the claim binds other repositories says
+    so in reason, with the claimed and made repositories as name@snapshot
+    fields instead of two printed structs.
+  - A continuation released because the first node holds no receipt logs
+    that once, at info, instead of also saying the first node did not
+    answer; the ledger's own line stays for a lookup that failed. One the
+    ledger grants by its claim after that answer logs "continuation
+    granted by its claim in the signed ledger; the first node holds no
+    receipt": the caller chooses the line for both outcomes.
+  - The attempt's task folder and logger are computed in one place each,
+    the logger with the run, task and attempt field constants.
+  - The test of an unsigned not found on an unreadable ledger checks the
+    error of its second settlement instead of dropping it.
+
+- remove a stopped node's continuation checkout and remake one ([0876271](https://github.com/yohimik/dispat/commit/0876271c667e99c1c7eb1592890168d6b18641cd)) (by yohimik, Claude Opus 5.5)
+  A continuation's checkout, started at its reservation, could outlive the
+  node and fail the same attempt later. Serve did not look at the pending
+  continuations once its poll loop returned. A node killed in that window
+  leaves the folder, and its restart keeps every task folder while a lease
+  is held, here the continuation's own intent. That attempt has no
+  accepted claim, so it can be claimed again: the checkout made ahead then
+  fails because the folder exists, and making it again failed too, because
+  the worktree record of the folder the discard removed was still
+  registered.
+
+  Serve now discards the checkout of every continuation still pending
+  before it waits for its tasks; that removal is itself waited for, and it
+  waits for the checkout still being made. A start whose checkout made
+  ahead failed expires the cache's worktree records after removing it, so
+  the new add prunes first and succeeds.
+
+  Tests: a node whose Serve stops removes an undecided continuation's
+  checkout, which fails without the call in Serve; a restart with the
+  killed node's slot journal keeps it; and an attempt whose folder an
+  earlier process left runs, failing without the expiry.
+
+- let a node whose result went unreported still stop when idle ([1f08ab5](https://github.com/yohimik/dispat/commit/1f08ab5d161a6d2ed0480a3b7b6af0ab3bfb95a6)) (by yohimik, Claude Opus 5.5)
+  Since "release a failed return's lease once its finality is signed" a
+  task whose Result could not be reported waited on its own goroutine for
+  its lease's signed finality. The task stayed in flight, so a node
+  started with --idle-timeout never went idle and ran until it was
+  signalled, as when a release job is cancelled while a worker builds.
+  Meanwhile it kept the task's checkout on disk, said nothing at info, and
+  replayed the run's whole ledger every 15 s for each such task.
+
+  The task now ends at once: its checkout is removed as before that
+  commit, and it hands its lease to one watch the node keeps for all such
+  leases. The watch warns once when it takes a lease, reads the runs'
+  signed ledgers on a feed finality event naming a watched pickup and at
+  least every 15 s, and replays them only when a ledger's tip moved since
+  its last read. It releases a lease once its exact signed finality is
+  there (SPEC 28.4), as a restarted node does, and logs each end and why:
+  settled, or the node stopped serving with the lease left for its next
+  start. Each pass is bounded by the poll timeout, as the start-up
+  recovery is, so a read that hangs leaves the leases to the next pass.
+  Nothing it watches counts as in flight, so a node with an idle timeout
+  stops as it did before it, and exits 1 for the unreported result, as it
+  did; without one it keeps the lease until the first node signs the
+  task's end or the node is stopped. Only this case is watched: a result
+  left unreported after a panic, by a granted continuation that was not
+  started or by a cancellation that could not be acknowledged, and a
+  lease of an earlier process, still wait for the next start, and the
+  docs say so.
+
+  The tests run the real task start and poll loop with a Result whose
+  report fails: the task ends with its checkout gone and its lease
+  watched, and the loop stops as idle with the lease still held. Either
+  fails with the wait put back on the task goroutine, and the first with
+  the call removed. Serve returns when the node stops with a lease still
+  watched, which fails with its wait for the node's goroutines moved
+  before it ends the serving context, and a pass that hangs on the slot
+  journal's lock ends at its bound. The one-slot test now goes through
+  the watch and checks that a wake with an unmoved ledger reads only its
+  tip.
+
+- stop waiting for a discarded checkout when the context ends ([3a70f10](https://github.com/yohimik/dispat/commit/3a70f10a8e7ede97e5609ed70db8923fdaa1a9a0)) (by yohimik, Claude Opus 5.5)
+  A checkout made ahead and a task's start waited for the removal of a
+  checkout discarded aside at the same folder whatever their context: a
+  removal that hung held them, and the node's stop, for as long. A
+  checkout ahead whose context ends now makes nothing and leaves the
+  folder to the start, and a start whose context ends fails before it
+  materializes; its cleanup still waits for that removal before it
+  deletes the folder. Both wait through one helper, which takes a folder
+  with nothing discarded as free before it looks at the context, so a
+  checkout ahead under an ended context still judges the configuration
+  and says why it stopped.
+
+- answer a kept object only while its file is a regular one ([59aa91a](https://github.com/yohimik/dispat/commit/59aa91aa2528272cd4636ab30dfbff325483309d)) (by yohimik, Claude Opus 5.5)
+  An object kept in memory was answered while its loose file had the
+  size it was written with; a symbolic link or other entry of that size
+  in its place passed too. It must now still be a regular file.
+
+- wake only the git invocations that may take their turn ([172c46c](https://github.com/yohimik/dispat/commit/172c46cb90f76a79fc105a4665831403929a2cf5)) (by yohimik, Claude Opus 5.5)
+  A change of a repository's worktree turn woke every waiting invocation,
+  so n waiters cost n squared wake-ups; it now wakes those that may enter
+  after it. The turn is also given back on a panic, a lock file that
+  cannot be locked is said as a warning, since other processes are then
+  not kept out, and the test of the order of arrival waits for each
+  waiter to be queued instead of resting on a 100 ms wait.
+
+- say what a worktree's pre-delete did, and recover from it ([9e3a3d8](https://github.com/yohimik/dispat/commit/9e3a3d874db7d00ed781b46a64eb487369fc2edb)) (by yohimik, Claude Opus 5.5)
+  The deletion of a worktree's files before its removal waits for the
+  turn now says at trace level how many entries it deleted and how long
+  it took, stops between entries once its context ends, and answers the
+  entries it could not delete instead of dropping them.
+
+  A removal refused after that leaves the folder holding only its .git
+  file, with its record. Every caller deletes the folder then, and so does
+  the start of a node, but git refuses to add a worktree again at a folder
+  it still records. A task checkout now prunes before it adds unless the
+  records are known to be current, so a checkout made again at that
+  folder, in the same process or in the next one, is added.
+
+- make the node's object folders again after compaction ([55336d9](https://github.com/yohimik/dispat/commit/55336d9a4ae2599e763ac282c272967979e78cd1)) (by yohimik, Claude Opus 5.5)
+  A node makes its loose object folders ahead once per Serve, at its first
+  poll. Its idle compaction prunes every unreachable object, and with
+  them each folder it empties, so after the first compaction the node's
+  transactions paid for creating those folders again.
+
+  After a successful compaction the node now makes them again, once the
+  making started before has ended, under the same Serve context.
+
+  The test serves a task, compacts the idle cache and finds all 256
+  folders made again; before, the compaction left them removed.
+
+- release a failed return's lease once its finality is signed ([a038349](https://github.com/yohimik/dispat/commit/a038349547d5c9f23d378ef7f6ecfddcf8c89f19)) (by yohimik, Claude Opus 5.5)
+  A task whose Result could not be reported kept its node slot lease, and
+  its share of the run's budget, until the next Serve start recovered it
+  from the retained ledger, so a one-slot node reserved nothing more until
+  it was restarted.
+
+  SPEC §28.4 keeps that lease until the pickup's exact signed finality,
+  so the node does not release it earlier. Instead, while it serves, the
+  task keeps resolving that one lease exactly as a restarted node does:
+  the recovery reads the run's retained signed feed for it alone, on each
+  finality event of the feed naming the pickup and at least every 15 s,
+  and releases it once its terminal or retry-ready event is verified. No
+  other lease is read, since each belongs to a task still running. The
+  wait ends with the poll loop and leaves the lease durable for the next
+  start; a task claimed outside Serve does not wait.
+
+  The test has a one-slot node whose Result was accepted with no signed
+  decision: the lease stays held and the slot reserves nothing; once the
+  decision is signed the serving node releases it, with no restart and no
+  hand settlement, and the slot takes the next task.
+
+- settle an unanswered continuation by the signed ledger ([1ad85ba](https://github.com/yohimik/dispat/commit/1ad85ba128711ff686836a6c8d4329513c50fc3c)) (by yohimik, Claude Opus 5.5)
+  Once the finished task's package was settled (or the run sealed), a
+  continuation whose receipt lookup came back not found was released as
+  unanswered on that unsigned 404 alone. The first node may have carried
+  the claim in the settlement transaction and lost only the receipt, so
+  the node released a slot the ledger still charged to a running target.
+
+  The not found answer now settles nothing by itself: the node reads the
+  signed ledger at a head at least as new as the settlement, as it does
+  when the lookup fails, and is granted by its claim there or released as
+  unanswered only where the settlement did not carry it. A ledger it
+  cannot read leaves the continuation pending for the next poll.
+
+  The tests show a 404 while the ledger carries the claim being answered
+  as granted (it was released before), one where no settlement carries it
+  still being released with the ledger cursor as evidence, and a node with
+  no readable ledger keeping the continuation and its slot.
+
+- empty only worktrees git itself records ([b131369](https://github.com/yohimik/dispat/commit/b131369c240cc556bcde2012e37c2f56627ff998)) (by yohimik, Claude Opus 5.5)
+  The pre-delete before `git worktree remove` trusted a folder whose
+  .git file named any record that pointed back at it. It now also asks
+  that the record sit in the repository's own worktrees folder, takes
+  only a lock file that is not there as proof of no lock (a lock that
+  cannot be read leaves the files to git), and resolves a gitdir record
+  written relative to its record folder, as git 2.48 can write it.
+
+- start a continuation's checkout at its reservation ([b3c5817](https://github.com/yohimik/dispat/commit/b3c58173854852cf39faa3a65becdb822335bae5)) (by yohimik, Claude Opus 5.5)
+  A continuation's task checkout was started only once its claim was
+  granted and verified, beside the push of its pending ref. The worktree
+  add of 5 to 7 ms outlasted that push, so the command waited for part
+  of it in every hand-off of the chain, wide and long cells, while the
+  node had nothing to do for the 25 ms the first node took to answer.
+
+  The checkout is now started on its own goroutine as soon as the
+  continuation's lease intent is reserved, from the finished task's
+  snapshots, which are the inputs a continuation binds unless the first
+  node binds others. At the start the checkout made ahead is used only
+  where the verified claim names the same folder, package and frame and
+  the same repositories; anything else discards it aside and checks out
+  again, logged at debug with the reason. A continuation that is refused,
+  left unanswered or never sent discards its checkout off the poll
+  goroutine. A killed node's checkout stays while its journal holds the
+  continuation's lease; the start-up cleanup clears it only when no lease
+  is held, and a later commit removes it on a clean stop and makes it
+  again for its attempt. Nothing of the task runs before the claim is
+  verified and its pending ref pushed, and the decline rules are
+  unchanged; a checkout made ahead that failed is made again at the start.
+
+  Measured against its parent on origin/main fe3e46e9, on a quiet machine
+  (inside the shared quiet lock), compilation mode, trace level, n=5 per
+  cell. Turnover is the median time from a task's end to the next
+  command's start on its node over every hand-off of the five runs; wall
+  is the median run time.
+
+    cell    turnover ms     wall s
+    chain   44.8 -> 41.5    2.031 -> 2.005
+    wide    60.3 -> 56.7    2.784 -> 2.753
+    long    58.2 -> 55.8    8.474 -> 8.469
+    ladder  76.9 -> 75.4    5.607 -> 5.605
+
+  The ladder cell has no continuation (its joined successor is not ready
+  when its predecessors finish), so its change is noise: the final head
+  measures 76.7 ms there. In chain the command now starts 1.4 ms after
+  the claim, against 5.9 ms before. The wall times are within their
+  noise.
+
+- redact a node's started endpoint as every endpoint is ([7dd4346](https://github.com/yohimik/dispat/commit/7dd434653e0a48674af6c7a899f984a3f1a37dbb)) (by yohimik, Claude Opus 5.5)
+  The line a node starts with rendered its mailbox endpoint through
+  RedactURL, which leaves the scp-like form alone, so a query or fragment
+  written after host:path, which the endpoint check accepts, was logged as
+  written. It now goes through RedactEndpoint, the one way an endpoint is
+  written into a message or log line elsewhere.
+
+- say that a removal refused its turn waited and was not run ([f65d1d2](https://github.com/yohimik/dispat/commit/f65d1d2bbf3f65685d7fcceaf0032f84ee311604)) (by yohimik, Claude Opus 5.5)
+  A worktree removal whose wait for its turn reached the bound answered
+  only "context deadline exceeded", which W244 then logged as if git had
+  been slow. Its answer now says that the removal waited the bound for its
+  turn in the repository and was not run, and still wraps the deadline. A
+  refused invocation is logged at debug as not run, and no longer counted
+  as a git process started.
+
+  Two parts had no test that would fail without them: that a refused
+  removal starts no git process, and that the in-process turn alone
+  orders removals among themselves, which the lock files hid in a
+  repository; the removal order test now also runs in a folder without
+  lock files. The admission's description names everything it orders, and
+  enter, which nothing outside the tests called, is gone.
+
+- remove a discarded checkout off the poll path ([3bc7bf7](https://github.com/yohimik/dispat/commit/3bc7bf76e3f52f895caa22be8dda5e291af68c2a)) (by yohimik, Claude Opus 5.5)
+  A returned claim that started no command removed its checkout ahead on
+  the poll goroutine, on a context nothing cancels: it waited for the
+  checkout's materialization to end and then for its removal, which now
+  waits for the cache's worktree turn and can wait behind a queue of adds,
+  up to a minute, while the node polled nothing.
+
+  The checkout is now discarded on a goroutine of its own, which the node
+  waits for before it stops, as it does for a task. A later claim of the
+  same attempt that materializes into the same folder, ahead or at its
+  start, waits for that removal first.
+
+- empty a worktree before its removal waits for the turn ([9c6fb2e](https://github.com/yohimik/dispat/commit/9c6fb2ec9e63d0b6e649ae0648ab5b4f16975dd2)) (by yohimik, Claude Opus 5.5)
+  `git worktree remove --force` deletes a checkout's files itself, inside
+  the repository's turn, where it keeps the next worktree add out and,
+  through that waiting add, every fetch that arrives after it. Measured
+  with git 2.47 in a container, removing a checkout took 2 ms empty, 8 ms
+  with 1000 files of build output, 60 ms with 10000 and 400 ms with
+  50000; for that long a node's mailbox fetches waited.
+
+  A worktree this repository added, unlocked and whose `.git` file points
+  into the repository's own records and back, now has its files deleted
+  first, outside the turn, all but that `.git` file; git then removes the
+  record and an almost empty folder, as it does an empty checkout in about
+  2 ms. Anything else is left for git to judge as before.
+
+- take a removal's own lock file before the admission file ([f8fbf7a](https://github.com/yohimik/dispat/commit/f8fbf7a3881fff77b13ac64109a4c637e0a22701)) (by yohimik, Claude Opus 5.5)
+  A removal took the repository's admission file shared and then waited,
+  for up to a minute, for the removal file another process's removal
+  held: all that time no third process could add a worktree or prune,
+  although the waiting removal was not running. It now takes the removal
+  file first; only removals take that file, so every invocation takes the
+  two in the same order.
+
+  A lock file that cannot be locked now keeps the in-process order alone
+  for what that file orders, and the other file is still taken. Which
+  file failed and what it orders is said once per file at info level
+  rather than once per repository at debug level, and a wait for a lock
+  file that the context ends is traced as a wait for the turn is.
+
+- admit worktree adds and removals in the order they arrive ([5832989](https://github.com/yohimik/dispat/commit/58329899d0c37779c10d39bc991384032a441653)) (by yohimik, Claude Opus 5.5)
+  A removal entered its repository's turn only while no add ran and none
+  waited. With the slot hand-over a finished task removes its checkout
+  beside the next task's add, so a node whose adds follow each other
+  without a break admitted no removal until they stopped: in a simulation
+  with real git and two or four slots of empty tasks every removal was
+  still waiting when the adds stopped, and past a minute each would have
+  been refused, with no prune after it.
+
+  The turn now admits waiters in the order they arrived: one enters once
+  nothing running keeps it out and no earlier waiter it may not run beside
+  is still waiting. A waiter so waits only for what ran or waited when it
+  arrived, never for a later one, and no add, removal or fetch can be kept
+  out by the others. A fetch still waits for an add that arrived before
+  it.
+
+- release a continuation left unanswered once its result settled ([91b5753](https://github.com/yohimik/dispat/commit/91b57532a5904621c39516fbac387a34bee314f0)) (by yohimik, Claude Opus 5.5)
+  A continuation whose submission ended without an answer was settled
+  only by its receipt, or by the ledger when the first node could not be
+  asked. A live first node that answered it held no receipt left it
+  pending for good, holding its slot and lease intent, even after the
+  finished task's package settlement, the one transaction that could have
+  admitted it, was in the signed feed without it.
+
+  SPEC §28 has a continuation that is refused, left unanswered or fails
+  the node's verification release its own intent. Once the finished
+  task's package settlement or the run's seal is in the feed, read before
+  the lookup so the first node answers from a ledger at least as new, a
+  not-found answer now releases the continuation as unanswered against
+  the feed's head.
+
+- copy a ledger transaction's objects from the bytes just written ([ae61b00](https://github.com/yohimik/dispat/commit/ae61b00953c3d50d233a22548512b54fdd227b35)) (by yohimik, Claude Opus 5.5)
+  The first node writes each ledger transaction's records into its own
+  store and then copies them into the canonical mailbox when that is a
+  repository on this machine. The copy walked the new commits back to the
+  mailbox's ref tips reading every object, and the parents it compares
+  against, through the store's shared reader, one round trip each: a
+  silent 2 to 3 ms between the last record written and the mailbox write
+  in each package settlement transaction of the long cell.
+
+  A handle with a remote that is a repository on this machine now keeps
+  a copy of the content of the objects of the messages it wrote as loose
+  files (at most 1024 objects and 4 MiB, oldest dropped first), and the
+  copy's
+  walk reads an object it finds there from memory. Every object it reads
+  is still hashed and refused unless it hashes to its own name, whichever
+  way it was read, and the walk, its boundary and the ref transaction are
+  unchanged.
+
+  Memory answers an object only while its loose file is still in the
+  store with the size it had once written: one the store lost since (a
+  prune) or whose file was cut short is read from the store as git push
+  would read it, found missing or corrupt, and nothing is copied, so a
+  pickup whose result was collected is still refused conservatively. A
+  file damaged without changing its size is the one case where memory
+  answers and git push would refuse; the configuration page says so.
+
+  Measured against its parent on a quiet machine (inside the shared quiet
+  lock), compilation mode, n=5 per cell. Turnover is the median time from a
+  task's end to the next command's start on its node over every hand-off of
+  the five runs; wall is the median run time. Binaries built from the
+  commits before the rebase onto 808e0b38, which only moved the two worktree
+  commits and two gitx fixes under them.
+
+    cell    turnover ms     wall s
+    chain   48.1 -> 46.2    2.076 -> 2.048
+    wide    61.3 -> 59.6    2.756 -> 2.744 (n=4)
+    long    63.3 -> 61.5    8.524 -> 8.498
+    ladder  82.9 -> 78.4    5.633 -> 5.610
+
+  The wide cell lost one run of five on this commit to the worktree
+  add beside a removal (E227) that 3bfbff29 fixes on main.
+
+  Touches local_object_copy.go (readForComparison only) and
+  transport_message.go of the path-mailbox transport.
+
+- make a node's loose object folders once its stores are ready ([96b24e2](https://github.com/yohimik/dispat/commit/96b24e26cc6b5a247e50bdf17e3ac3c8453d9f7d)) (by yohimik, Claude Opus 5.5)
+  The execution trace of the chain cell shows each node making about 270
+  loose object folders in the run, 60 to 70 ms of mkdir, nearly all while
+  it fetched the canonical branches into its fresh cache, on the way from
+  an answer to the command it starts.
+
+  A node now makes the folders its cache, its mailbox's store and that
+  mailbox's own store (a repository on this machine) lack on a goroutine
+  of its own, once, as soon as its first poll has prepared those stores (a
+  fresh node has none before); Serve stops it and waits for it once
+  polling ends. As for the first node, a store only git may write, or one
+  the object copy would not write into, is left alone, and an object
+  written into such a folder is synced with its store directory as before.
+
+  A pass that made nothing is not logged as made, and one stopped part
+  way is logged as stopped rather than with its partial count; the first
+  node and the nodes log through one helper, and the first node makes its
+  folders on the context the choreography is attached with.
+
+  Measured against its parent on a quiet machine (inside the shared quiet
+  lock), compilation mode, n=5 per cell. Turnover is the median time from a
+  task's end to the next command's start on its node over every hand-off of
+  the five runs; wall is the median run time. Binaries built from the
+  commits before the rebase onto 808e0b38, which only moved the two worktree
+  commits and two gitx fixes under them.
+
+    cell    turnover ms     wall s
+    chain   48.6 -> 48.1    2.088 -> 2.076
+    wide    64.0 -> 61.3    2.840 -> 2.756
+    long    66.5 -> 63.3    8.510 -> 8.524
+    ladder  85.5 -> 82.9    5.643 -> 5.633
+
+  The wall times are within their noise.
+
+- make the first node's loose object folders beside the run ([9abad46](https://github.com/yohimik/dispat/commit/9abad4678797da674b812e7e8c5be2ebda093e04)) (by yohimik, Claude Opus 5.5)
+  A CPU profile and an execution trace of one chain run show the first
+  node spending 103 ms of its 300 ms in system calls on mkdir: 512 of
+  them, one per loose object folder of its own store and of the canonical
+  mailbox's store, about 0.2 ms each. A fresh clone keeps its objects in a
+  pack and has none of the 256 folders, so the first object of each
+  folder that a package settlement transaction writes, or copies into the
+  mailbox, made the folder inside the transaction (about 9 ms per hand-off
+  in the chain cell).
+
+  Once the broker is attached the coordinator now makes the folders those
+  two stores lack on a goroutine of its own; Close stops it and waits for
+  it before it touches the mailbox. A store only git may write, or a
+  remote reached through the transport, is left alone, and a store that
+  is gone is not made again. An object written into such a folder is
+  synced with its store directory as before, since the writer syncs the
+  store directory after every synced write, so nothing about durability
+  changes.
+
+  The folders made during graph initialisation, before the broker is
+  attached, are still made by their first object. A local remote the
+  object copy would not write into (an address rewrite such as insteadOf,
+  a namespace, another owner, a hook or setting) gets no folder, since git
+  push, not the copy, writes its objects.
+
+  Measured against its parent on a quiet machine (inside the shared quiet
+  lock), compilation mode, n=5 per cell. Turnover is the median time from a
+  task's end to the next command's start on its node over every hand-off of
+  the five runs; wall is the median run time. Binaries built from the
+  commits before the rebase onto 808e0b38, which only moved the two worktree
+  commits and two gitx fixes under them.
+
+    cell    turnover ms     wall s
+    chain   50.4 -> 48.6    2.085 -> 2.088
+    wide    65.1 -> 64.0    2.806 -> 2.840 (n=4)
+    long    69.1 -> 66.5    8.505 -> 8.510
+    ladder  91.8 -> 85.5    5.653 -> 5.643
+
+  The wide cell lost one run of five on this commit to the worktree
+  add beside a removal (E227) that 3bfbff29 fixes on main; the wall
+  times are within their noise.
+
+- reserve a continuation while the result's pack is published ([764b852](https://github.com/yohimik/dispat/commit/764b8528248c200c226c36cf04522d139e8b3f93)) (by yohimik, Claude Opus 5.5)
+  A finished task asked for its continuation only after its Result's pack
+  was exported, indexed and published to the outcome branch; the slot
+  journal's locked, durable reservation then ran alone (8.7 ms in the long
+  cell after 7.5 ms of pack export and push).
+
+  The request now starts as soon as the Result commit is signed and runs
+  on the poll goroutine while the task goroutine exports and publishes the
+  pack; the two join before the Result is submitted.
+
+  SPEC §28.3 asks of a hand-over only that "that task's command has ended
+  with no process of it left running and its Result is prepared": the
+  Result commit is prepared once it is signed, so the finished task may
+  hand its slot over from then on. The proposal still binds an "exact
+  durable local lease intent", and it is sent only with the Result, after
+  the reservation is durable, so nothing the first node sees changes.
+
+  A Result that is never sent (its pack cannot be written or published,
+  or its report times out first) settles its reserved continuation as not
+  sent: nothing was proposed, so its slot, lease intent and pending entry
+  are released at once, against the signed ledger head the proposal was
+  built against, and a one-slot node can claim the target or the retry.
+  Only a continuation handed to the return client is settled as a
+  submission that ended without an answer.
+
+  The node logs how long the reservation took (reserve) and, when a
+  continuation was requested, how long the Result waited for it (waited)
+  at debug level. A continuation's answer, not sent included, is logged
+  once however often a failed release has it settled again.
+
+  Measured against its parent on a quiet machine (inside the shared quiet
+  lock), compilation mode, n=5 per cell. Turnover is the median time from a
+  task's end to the next command's start on its node over every hand-off of
+  the five runs; wall is the median run time. Binaries built from the
+  commits before the rebase onto 808e0b38, which only moved the two worktree
+  commits and two gitx fixes under them.
+
+    cell    turnover ms     wall s
+    chain   51.2 -> 50.4    2.062 -> 2.085
+    wide    67.1 -> 65.1    2.822 -> 2.806
+    long    73.1 -> 69.1    8.509 -> 8.505
+    ladder  93.1 -> 91.8    5.659 -> 5.653
+
+  The wall times are within their noise.
+
+- stage a sweep's output sets as they are admitted ([4fcd3a2](https://github.com/yohimik/dispat/commit/4fcd3a2dabfd03aac7365d42ea83ade85361801c)) (by yohimik, Claude Opus 5.5)
+  The merge at the end of a sweep assembled every admitted set in a staging
+  folder of its own, reading each tree and writing each file, after the
+  last task had answered, and only then moved the sets into the checkout:
+  about 13 ms of the 20 ms between the last acceptance and the run's
+  finish in the mode cells. The assembly reads only immutable objects and
+  writes only the set's own folder in the Git directory, and an admitted
+  set does not change, so each set is now assembled as soon as it is
+  admitted, on one goroutine with one object reader, while the sweep
+  waits for its other tasks. It takes no snapshot guard, so a frame the
+  first node keeps never waits for it.
+
+  At most one batch of sets, 128, is staged ahead; the merge stages the
+  rest as before. The merge still decides at the end which sets it merges
+  and moves them in task order. A set left out for a conflict found later
+  is removed unmoved, a set whose early assembly failed is staged by the
+  merge, every set staged through a reader that did not end cleanly is
+  staged again, a cancelled run stages nothing more, and a sweep that
+  merges nothing removes what it staged when it closes.
+
+  Compilation, skew, medians inside the quiet lock: last acceptance to the
+  run's finish 19.5 -> 8.9 ms, the mechanism's own saving, measured before
+  the stager gave up the snapshot guard and gained its bound. No window is
+  claimed: that lock had another container's load (long n=9 after three
+  exclusions), and the earlier clean lock measured a build whose stager
+  never ran.
+
+- plan while the run identity is made durable ([b929df0](https://github.com/yohimik/dispat/commit/b929df02e0cca1c560450d84387d7fda441e338f)) (by yohimik, Claude Opus 5.5)
+  Before a distributed sweep could offer its first probe, its coordinator
+  made the run's return identity durable and only then captured the
+  sources and built the private planning store, one after the other. The
+  identity is only read once the plan is fixed, and the capture and the
+  planning store stay on this machine, so the identity is now written on a
+  goroutine of its own and awaited right after planning, before the
+  window is pinned, the journal is read, the return listener binds or
+  anything reaches another machine. A refusal of the identity is still the
+  run's refusal, reported once; it now comes after planning instead of
+  before it.
+
+  The planning store itself is read once and removed: its fetch no longer
+  flushes the pack to the disk, and it starts from no template, so no hooks
+  or sample files are written into it.
+
+  Compilation, rotated inside the quiet lock, both parts measured
+  together, first build, medians with the 95% bootstrap interval of the
+  difference of medians: wide 226.4 -> 216.1 ms (-10.3 [-20.6, -4.1]),
+  long 194.2 -> 182.5 ms (-11.8 [-26.1, -4.4]), skew 221.0 -> 212.5 ms
+  (-8.5 [-15.7, -5.3]); no window changed beyond its noise. n=12 per side
+  except the wide base, n=9: three runs were excluded for another
+  container's load, and that lock's wait for an empty machine ended with
+  that container still running. The identity part alone moved the probe
+  3 to 6 ms but no cell beyond its noise.
+
+- derive an interpreted plan while the node waits for its notice ([16dd6fd](https://github.com/yohimik/dispat/commit/16dd6fd37ea89dda91d097db3450d70150e66c15)) (by yohimik, Claude Opus 5.5)
+  A peer of an interpreted sweep derived the plan from the pinned envelope
+  only after it read the run's notice: a private checkout and a planning
+  pass, about 32 ms, before it could join. The envelope is the bootstrap the
+  node already read and verified when it answered the probe, and the
+  derivation reads nothing else, so the node now starts it as soon as the
+  probe is answered and the join takes the result.
+
+  The join still verifies the graph carrier first, takes the result only
+  for the same bootstrap, store and checkout folder, and compares its graph
+  with the signed carrier as before. A derivation ahead that differs from
+  the signed run is the join's refusal, since the same pinned inputs give
+  the same answer; one that failed otherwise is done again at the join.
+  Nothing is derived for an algorithm version the join refuses, a node
+  holds at most two derivations, and a derivation lives two minutes, long
+  after any healthy join, or until the node stops; the eager poll window
+  no longer decides it. Code the node's own Git configuration names, such
+  as a post-checkout hook or a smudge filter, can now run in the planning
+  checkout at the probe, also for a run the node never joins; the docs say
+  so.
+
+  Interpretation, rotated inside the quiet lock on this code, medians with
+  the 95% bootstrap interval of the difference of medians, n=12 per side
+  (wide candidate n=9: three runs excluded for another container's load):
+  first build wide 250.2 -> 235.1 ms (-15.1 [-41.5, -1.8]), long 208.4 ->
+  191.5 ms (-16.9 [-31.1, -1.5]), skew 256.7 -> 237.8 ms (-18.9 [-31.6,
+  -4.0]); window wide -30.4 ms [-87, -10], long -10.9 ms [-21, +3], skew
+  -18.3 ms [-41, +19].
+
+### Authors
+
+- yohimik
+- Claude Opus 5.5
+
+
 ## services/dispat/v1.11.0-rc.18 (2026-12-24)
 
 ### Fixes
