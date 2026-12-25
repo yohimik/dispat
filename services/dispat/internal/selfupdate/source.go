@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/github"
 	"github.com/yohimik/dispat/services/dispat/internal/httpx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 )
 
 const (
@@ -221,6 +223,7 @@ func (s *Source) get(ctx context.Context, url string, tolerate int, what string)
 // on an older line would otherwise look like an upgrade to everyone running
 // the newer one.
 func (s *Source) Latest(ctx context.Context) (Release, error) {
+	log := logbridge.FromZerolog(s.Log)
 	url := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=100", s.api(), s.owner(), s.repo())
 	var best Release
 	var found bool
@@ -234,7 +237,7 @@ func (s *Source) Latest(ctx context.Context) (Release, error) {
 			return Release{}, fmt.Errorf("%s: listing releases: %w", s.what(), err)
 		}
 		for _, raw := range list {
-			rel, ok := s.convert(raw)
+			rel, ok := s.convert(log, raw)
 			if !ok {
 				continue
 			}
@@ -242,13 +245,14 @@ func (s *Source) Latest(ctx context.Context) (Release, error) {
 				best, found = rel, true
 			}
 		}
-		url = s.nextPage(url, nextLink(header.Get("Link")))
+		url = s.nextPage(log, url, nextLink(header.Get("Link")))
 	}
 	if !found {
 		return Release{}, ErrNoRelease
 	}
-	s.Log.Debug().Str("tag", best.Tag).Int("notes", len(best.Body)).
-		Msg(s.what() + ": highest release selected")
+	if log.IsEnabled(logger.LevelDebug) {
+		log.Debug(s.what()+": highest release selected", logger.Str("tag", best.Tag), logger.Int("notes", len(best.Body)))
+	}
 	return best, nil
 }
 
@@ -337,7 +341,7 @@ func toRelease(raw apiRelease, version ccme.Version) Release {
 // convert keeps the releases this source would install and drops the rest,
 // saying why at debug level: a release nobody expected to be skipped is
 // otherwise invisible.
-func (s *Source) convert(raw apiRelease) (Release, bool) {
+func (s *Source) convert(log *logger.Logger, raw apiRelease) (Release, bool) {
 	if raw.Draft {
 		return Release{}, false
 	}
@@ -349,14 +353,17 @@ func (s *Source) convert(raw apiRelease) (Release, bool) {
 	}
 	version, err := ccme.ParseVersion(rest)
 	if err != nil {
-		s.Log.Debug().Str("tag", raw.TagName).Msg(s.what() + ": tag carries no version")
+		if log.IsEnabled(logger.LevelDebug) {
+			log.Debug(s.what()+": tag carries no version", logger.Str("tag", raw.TagName))
+		}
 		return Release{}, false
 	}
 	if !s.Prerelease && (raw.Prerelease || version.IsPrerelease()) {
 		return Release{}, false
 	}
-	s.Log.Trace().Str("tag", raw.TagName).Int("notes", len(raw.Body)).
-		Msg(s.what() + ": release considered")
+	if log.IsEnabled(logger.LevelTrace) {
+		log.Trace(s.what()+": release considered", logger.Str("tag", raw.TagName), logger.Int("notes", len(raw.Body)))
+	}
 	return toRelease(raw, version), true
 }
 
@@ -376,7 +383,7 @@ func assets(raw []apiAsset) []Asset {
 // would let a compromised or impersonated API host collect that token by
 // answering one listing with a Link to itself. Pagination that leaves the
 // endpoint ends the listing instead, and says so.
-func (s *Source) nextPage(current, next string) string {
+func (s *Source) nextPage(log *logger.Logger, current, next string) string {
 	if next == "" {
 		return ""
 	}
@@ -389,8 +396,8 @@ func (s *Source) nextPage(current, next string) string {
 		return ""
 	}
 	if !strings.EqualFold(from.Scheme, to.Scheme) || !strings.EqualFold(from.Host, to.Host) {
-		s.Log.Warn().Str("host", to.Host).
-			Msg(s.what() + ": the release listing's next page leaves the configured API host; listing stops here")
+		log.Warn(s.what()+": the release listing's next page leaves the configured API host; listing stops here",
+			logger.Str("host", to.Host))
 		return ""
 	}
 	return next

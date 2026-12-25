@@ -6,7 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 )
 
 // CheckTimeout bounds the background check. It is short on purpose: the
@@ -54,7 +57,7 @@ func Check(ctx context.Context, s Source, build Build) <-chan Result {
 	go func() {
 		rel, err := s.Latest(ctx)
 		if err != nil {
-			s.Log.Debug().Err(err).Msg("selfupdate: the update check found nothing")
+			logbridge.FromZerolog(s.Log).Debug("selfupdate: the update check found nothing", logger.Err(err))
 			return
 		}
 		out <- Result{Current: current, Latest: rel.Version, Tag: rel.Tag, Origin: build.Origin}

@@ -12,11 +12,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/httpx"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/script"
 )
 
@@ -74,11 +77,23 @@ type Installer struct {
 	// bearer credential Source uses for the listing, which is what a private
 	// repository's asset needs. See download.
 	Token string
-	Log   zerolog.Logger
+	// Log is converted to kit's logger on first use and kept: set it before
+	// the first call, since a later assignment is not seen.
+	Log zerolog.Logger
+
+	logOnce sync.Once
+	log     *logger.Logger
 }
 
 // what names this installer in the errors it returns.
 func (i *Installer) what() string { return commandOr(i.Command) }
+
+// logger answers Log as a kit logger, converted on first use. An installer
+// is built as a literal, so there is no constructor to convert it in.
+func (i *Installer) logger() *logger.Logger {
+	i.logOnce.Do(func() { i.log = logbridge.FromZerolog(i.Log) })
+	return i.log
+}
 
 func (i *Installer) exe() (string, error) {
 	if i.Exe != "" {
@@ -125,8 +140,9 @@ func (i *Installer) Fetch(ctx context.Context, a Asset, dir, target string) (pat
 	if err = tmp.Close(); err != nil {
 		return "", fmt.Errorf("%s: %s: %w", i.what(), tmpName, err)
 	}
-	i.Log.Debug().Str("asset", a.Name).Str("staged", tmpName).
-		Msg(i.what() + ": asset downloaded and verified")
+	if log := i.logger(); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(i.what()+": asset downloaded and verified", logger.Str("asset", a.Name), logger.Str("staged", tmpName))
+	}
 	return tmpName, nil
 }
 
@@ -188,8 +204,8 @@ func (i *Installer) Install(ctx context.Context, a Asset) (backup string, err er
 
 func (i *Installer) removeFailedDownload(path string) {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		i.Log.Warn().Err(err).Str("staged", path).
-			Msg(i.what() + ": could not remove staged download after failure")
+		i.logger().Warn(i.what()+": could not remove staged download after failure",
+			logger.Err(err), logger.Str("staged", path))
 	}
 }
 
@@ -226,8 +242,8 @@ func (i *Installer) download(ctx context.Context, a Asset, f *os.File) error {
 	if err == nil || !errors.Is(err, errBadStatus) {
 		return err
 	}
-	i.Log.Warn().Str("asset", a.Name).Err(err).
-		Msg(i.what() + ": the release API would not serve this asset; trying the public download URL")
+	i.logger().Warn(i.what()+": the release API would not serve this asset; trying the public download URL",
+		logger.Str("asset", a.Name), logger.Err(err))
 	// The staged file may hold whatever the endpoint answered with, so the
 	// second attempt starts from an empty one rather than appending to it.
 	if rewindErr := truncate(f); rewindErr != nil {
@@ -270,8 +286,9 @@ func (i *Installer) fetch(ctx context.Context, a Asset, f *os.File, url string, 
 	}
 	// The token itself is never logged; only the address it was sent to and
 	// the fact that it was sent.
-	i.Log.Debug().Str("asset", a.Name).Bool("authenticated", authed).
-		Msg(i.what() + ": downloading the release asset")
+	if log := i.logger(); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(i.what()+": downloading the release asset", logger.Str("asset", a.Name), logger.Bool("authenticated", authed))
+	}
 	resp, err := httpx.Do(i.client(), req)
 	if err != nil {
 		return fmt.Errorf("%s: downloading %s: %w", i.what(), a.Name, err)
@@ -302,15 +319,17 @@ func (i *Installer) fetch(ctx context.Context, a Asset, f *os.File, url string, 
 		// Older GitHub Enterprise versions publish no digest. The size check
 		// above is then the whole of what stands between a truncated transfer
 		// and an install, which is worth saying out loud.
-		i.Log.Warn().Str("asset", a.Name).
-			Msg(i.what() + ": the release publishes no checksum for this asset; only its size is verified")
+		i.logger().Warn(i.what()+": the release publishes no checksum for this asset; only its size is verified",
+			logger.Str("asset", a.Name))
 		return nil
 	}
 	if got := hex.EncodeToString(sum.Sum(nil)); !strings.EqualFold(got, want) {
 		return fmt.Errorf("%s: %s hashes to %s, the release says %s: refusing to install it",
 			i.what(), a.Name, got, want)
 	}
-	i.Log.Debug().Str("asset", a.Name).Msg(i.what() + ": checksum matches the release digest")
+	if log := i.logger(); log.IsEnabled(logger.LevelDebug) {
+		log.Debug(i.what()+": checksum matches the release digest", logger.Str("asset", a.Name))
+	}
 	return nil
 }
 
