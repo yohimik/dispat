@@ -47,7 +47,23 @@ const (
 	// It reads the name to choose how it runs scripts and does not compare the
 	// version with the npm it finds; this is the npm of the experiments image.
 	turboPackageManager = "npm@10.9.9"
+	// The other package managers Turborepo can run a script with, at the
+	// versions the experiments image installs beside it.
+	turboBunPackageManager  = "bun@1.5.0"
+	turboPnpmPackageManager = "pnpm@12.30.1"
+	// pnpm reads its workspace from its own file, not the manifest.
+	pnpmWorkspaceFileName = "pnpm-workspace.yaml"
+	pnpmWorkspaceContent  = "packages:\n  - " + modesSpacePath + "/*\n"
+	// modesPackageScriptCommand is the command line every comparison tool
+	// starts a task with by default, and dispat's package-script rows too.
+	modesPackageScriptCommand = "npm run " + buildScriptName
+	nxCommandsExecutor        = "nx:run-commands"
+	nxProjectRootToken        = "{projectRoot}"
 )
+
+// turboPackageManagers is the packageManager field each Turborepo runner
+// writes: Turborepo reads it to choose the command it runs a script with.
+var turboPackageManagers = map[string]string{npmRunner: turboPackageManager, bunRunner: turboBunPackageManager, pnpmRunner: turboPnpmPackageManager}
 
 type modesFixture struct {
 	Root        string
@@ -113,6 +129,7 @@ type modesFixtureRequest struct {
 	Cell   modesCell
 	Tool   string
 	Mode   string
+	Runner string
 	Tools  string
 	Output io.Writer
 }
@@ -172,9 +189,11 @@ type modesProjectSettings struct {
 }
 
 type modesTargetSettings struct {
-	Cache     bool     `json:"cache"`
-	DependsOn []string `json:"dependsOn,omitempty"`
-	Outputs   []string `json:"outputs,omitempty"`
+	Executor  string            `json:"executor,omitempty"`
+	Options   map[string]string `json:"options,omitempty"`
+	Cache     bool              `json:"cache"`
+	DependsOn []string          `json:"dependsOn,omitempty"`
+	Outputs   []string          `json:"outputs,omitempty"`
 }
 
 // turboConfiguration is the turbo.json of a Turborepo fixture: the one build
@@ -211,6 +230,33 @@ func isNxConfigured(tool string) bool {
 	return tool == nxTool || tool == lernaTool
 }
 
+// isPackageScriptRun reports whether a fixture's tasks start through a
+// package script, which every runner but direct does.
+func isPackageScriptRun(request modesFixtureRequest) bool {
+	return runnerOf(request) != directRunner
+}
+
+// runnerOf is the request's runner, the tool's default when none is named.
+func runnerOf(request modesFixtureRequest) string {
+	if request.Runner == "" {
+		return defaultRunnerOf(request.Tool)
+	}
+	return request.Runner
+}
+
+// projectTarget is the build target one package's manifest declares to Nx:
+// the shared one, and for the direct runner Nx's run-commands executor with
+// the hold command run in the package's folder, the folder a package script
+// runs in.
+func projectTarget(request modesFixtureRequest) modesTargetSettings {
+	target := modesTarget(request.Cell, request.Mode)
+	if !isPackageScriptRun(request) {
+		target.Executor = nxCommandsExecutor
+		target.Options = map[string]string{"command": fmt.Sprintf(modesHoldCommandFormat, holdBuildKind), "cwd": nxProjectRootToken}
+	}
+	return target
+}
+
 func writeModesPackages(fixture modesFixture, request modesFixtureRequest) error {
 	cell, tool := request.Cell, request.Tool
 	for index, name := range fixture.Packages {
@@ -229,11 +275,14 @@ func writeModesPackages(fixture modesFixture, request modesFixtureRequest) error
 			hold := buildHoldOf(cell, index)
 			manifest.BuildHoldMilliseconds = &hold
 		}
-		if tool != dispatTool {
+		// Lerna runs only a package that has the script, and then runs the
+		// target Nx resolves for it, so a direct Nx or Lerna fixture keeps the
+		// script beside the run-commands target that replaces it.
+		if tool != dispatTool || isPackageScriptRun(request) {
 			manifest.Scripts = map[string]string{buildScriptName: fmt.Sprintf(modesHoldCommandFormat, holdBuildKind)}
 		}
 		if isNxConfigured(tool) {
-			manifest.NX = &modesProjectSettings{Targets: map[string]modesTargetSettings{buildScriptName: modesTarget(cell, request.Mode)}}
+			manifest.NX = &modesProjectSettings{Targets: map[string]modesTargetSettings{buildScriptName: projectTarget(request)}}
 		}
 		if err := writeJSON(filepath.Join(directory, holdManifestFileName), manifest); err != nil {
 			return err
@@ -260,7 +309,37 @@ func writeModesConfiguration(fixture modesFixture, request modesFixtureRequest) 
 	if request.Mode == localMode {
 		configuration = localModesConfiguration(configuration, cell)
 	}
+	if isPackageScriptRun(request) {
+		if err := writeWorkspaceManifest(fixture, ""); err != nil {
+			return err
+		}
+		configuration = packageScriptConfiguration(configuration)
+	}
 	return writeJSON(filepath.Join(fixture.Coordinator, modesConfigurationFileName), configuration)
+}
+
+// packageScriptConfiguration starts every build through the package's own
+// script, `npm run build`, the command line the comparison tools start each
+// task with, in place of the hold command itself.
+func packageScriptConfiguration(configuration map[string]any) map[string]any {
+	packages, _ := configuration[modesPackagesKey].(map[string]any)
+	for _, entry := range packages {
+		if settings, isMap := entry.(map[string]any); isMap {
+			settings["scripts"] = map[string]string{buildScriptName: modesPackageScriptCommand}
+		}
+	}
+	return configuration
+}
+
+// writeWorkspaceManifest writes the workspace's root manifest, naming the
+// package manager where Turborepo needs it. dispat's package-script fixture
+// writes the same manifest as Nx's and Lerna's, so npm finds the same
+// workspace above each package for every tool.
+func writeWorkspaceManifest(fixture modesFixture, packageManager string) error {
+	return writeJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), modesPackageManifest{
+		Name: modesFixtureName, Version: modesPackageVersion, Private: true, Workspaces: []string{modesSpacePath + "/*"},
+		PackageManager: packageManager,
+	})
 }
 
 // localModesConfiguration is the same fixture on one machine: no execution
@@ -337,11 +416,9 @@ func modesReleaseConfiguration(fixture modesFixture, cell modesCell) map[string]
 func writeComparisonConfiguration(fixture modesFixture, request modesFixtureRequest) error {
 	cell, mode := request.Cell, request.Mode
 	if request.Tool == turboTool {
-		return writeTurboConfiguration(fixture, cell, mode)
+		return writeTurboConfiguration(fixture, request)
 	}
-	if err := writeJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), modesPackageManifest{
-		Name: modesFixtureName, Version: modesPackageVersion, Private: true, Workspaces: []string{modesSpacePath + "/*"},
-	}); err != nil {
+	if err := writeWorkspaceManifest(fixture, ""); err != nil {
 		return err
 	}
 	if err := writeJSON(filepath.Join(fixture.Coordinator, "nx.json"), map[string]any{"parallel": 1,
@@ -352,19 +429,22 @@ func writeComparisonConfiguration(fixture modesFixture, request modesFixtureRequ
 }
 
 // writeTurboConfiguration writes what Turborepo needs and nothing of the
-// other tools: the workspace manifest naming its package manager, and a
-// turbo.json whose build task is never cached. No lockfile is written:
-// Turborepo warns that it has none and uses it only to hash dependencies,
-// which an uncached task never needs.
-func writeTurboConfiguration(fixture modesFixture, cell modesCell, mode string) error {
-	if err := writeJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), modesPackageManifest{
-		Name: modesFixtureName, Version: modesPackageVersion, Private: true, Workspaces: []string{modesSpacePath + "/*"},
-		PackageManager: turboPackageManager,
-	}); err != nil {
+// other tools: the workspace manifest naming the package manager of the
+// runner, pnpm's workspace file for pnpm, and a turbo.json whose build task
+// is never cached. No lockfile is written: Turborepo warns that it has none
+// and uses it only to hash dependencies, which an uncached task never needs.
+func writeTurboConfiguration(fixture modesFixture, request modesFixtureRequest) error {
+	runner := runnerOf(request)
+	if err := writeWorkspaceManifest(fixture, turboPackageManagers[runner]); err != nil {
 		return err
 	}
+	if runner == pnpmRunner {
+		if err := os.WriteFile(filepath.Join(fixture.Coordinator, pnpmWorkspaceFileName), []byte(pnpmWorkspaceContent), fileMode); err != nil {
+			return err
+		}
+	}
 	return writeJSON(filepath.Join(fixture.Coordinator, turboConfigurationFileName), turboConfiguration{
-		Tasks: map[string]turboTaskSettings{buildScriptName: {DependsOn: buildDependencies(cell, mode)}}})
+		Tasks: map[string]turboTaskSettings{buildScriptName: {DependsOn: buildDependencies(request.Cell, request.Mode)}}})
 }
 
 func writeModesNodeConfigurations(fixture modesFixture) error {

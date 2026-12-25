@@ -30,6 +30,8 @@ export interface ExperimentModesCell {
 
 export interface ExperimentModeRecord {
   mode: string;
+  /** What started each held task; a record without it used the tool's default. */
+  runner?: string;
   runs: ExperimentModeRun[];
   summary: ExperimentModeSummary;
 }
@@ -100,6 +102,7 @@ export interface ModeRow {
   cell: string;
   tool: string;
   mode: string;
+  runner: string;
   trials: string;
   window: string;
   firstBuild: string;
@@ -123,6 +126,18 @@ const MODES_BY_TOOL: Record<string, string[]> = {
   lerna: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
   turbo: ['manual-split', 'round-robin', 'best-split', 'waves', 'serial', 'local'],
 };
+/** Every runner a tool starts a held task with, its default first. */
+const RUNNERS_BY_TOOL: Record<string, string[]> = {
+  dispat: ['direct', 'npm'],
+  nx: ['npm', 'direct'],
+  lerna: ['npm', 'direct'],
+  turbo: ['npm', 'bun', 'pnpm'],
+};
+const NPM_RUNNER_LABEL = 'npm run build (A: the same command line for every tool)';
+const BUN_RUNNER_LABEL = "bun run build (B: Turborepo's cheapest start)";
+const PNPM_RUNNER_LABEL = 'pnpm run build';
+const DISPAT_DIRECT_RUNNER_LABEL = "the hold command, through sh -c (B: dispat's cheapest start)";
+const NX_DIRECT_RUNNER_LABEL = "the hold command, through Nx's nx:run-commands (B: the tool's cheapest start)";
 const MODE_CELLS = ['wide', 'chain', 'release', 'narrow', 'skew', 'long', 'ladder', 'chains'];
 const MODE_EXECUTOR_COUNT = 2;
 const FIRST_REPETITION = 1;
@@ -235,10 +250,15 @@ export function validateModes(options: ValidateModesOptions): ExperimentModes {
     return result;
   }
   requireModes({condition: result.modes.length > 0 && (result.status === 'completed' || Boolean(result.reason)), at, reason: 'a measured cell needs a mode, and a failed one its reason'});
+  const rows = new Set<string>();
   for (const [index, record] of result.modes.entries()) {
     const recordAt = `${at}.modes[${index}]`;
     requireModes({condition: (MODES_BY_TOOL[tool] ?? []).includes(record.mode) && Array.isArray(record.runs) && record.summary,
       at: recordAt, reason: `${tool} has no mode ${JSON.stringify(record.mode)}`});
+    const runner = runnerOf({tool, record});
+    requireModes({condition: (RUNNERS_BY_TOOL[tool] ?? []).includes(runner) && !rows.has(`${record.mode} ${runner}`), at: recordAt,
+      reason: `${tool} has no runner ${JSON.stringify(record.runner)}, or records mode ${record.mode} with it twice`});
+    rows.add(`${record.mode} ${runner}`);
     const repetitions = new Set(record.runs.map((run) => run.repetition));
     requireModes({condition: repetitions.size === record.runs.length && record.runs.every((run) =>
       run.repetition >= FIRST_REPETITION && run.repetition <= result.repetitionsPlanned), at: recordAt, reason: 'repetitions are repeated or outside the plan'});
@@ -302,6 +322,36 @@ export function modeLabel(options: ModeLabelOptions): string {
   return mode;
 }
 
+interface RunnerOfOptions { tool: string; record: ExperimentModeRecord }
+/** The runner a record names, or the tool's default for a record written before runners were recorded. */
+export function runnerOf(options: RunnerOfOptions): string {
+  const {tool, record} = options;
+  return record.runner ?? RUNNERS_BY_TOOL[tool]?.[0] ?? '';
+}
+
+interface RunnerLabelOptions { tool: string; runner: string }
+/**
+ * What started each held task, and the reading the row belongs to: (A) every
+ * tool runs the same command line, (B) each tool runs the same hold the
+ * cheapest way it supports. The report tool's runnerLabel writes the same strings.
+ */
+export function runnerLabel(options: RunnerLabelOptions): string {
+  const {tool, runner} = options;
+  if (runner === 'npm') {
+    return NPM_RUNNER_LABEL;
+  }
+  if (runner === 'bun') {
+    return BUN_RUNNER_LABEL;
+  }
+  if (runner === 'pnpm') {
+    return PNPM_RUNNER_LABEL;
+  }
+  if (runner === 'direct') {
+    return tool === 'dispat' ? DISPAT_DIRECT_RUNNER_LABEL : NX_DIRECT_RUNNER_LABEL;
+  }
+  return runner;
+}
+
 interface OutcomeOptions { result: ExperimentModes }
 function outcomeText(options: OutcomeOptions): string {
   const {result} = options;
@@ -327,7 +377,7 @@ export function firstStartsText(options: FirstStartsOptions): string {
 }
 
 interface ModeCellsOptions { cells: ExperimentCell[] }
-/** One row per mode cell, tool and mode, and one for a cell that ran no mode. */
+/** One row per mode cell, tool, mode and runner, and one for a cell that ran no mode. */
 export function modeRows(options: ModeCellsOptions): ModeRow[] {
   const {cells} = options;
   return cells.flatMap((cell) => {
@@ -337,14 +387,17 @@ export function modeRows(options: ModeCellsOptions): ModeRow[] {
     }
     const outcome = outcomeText({result});
     if (result.modes.length === 0) {
-      return [{id: cell.id, cell: result.cell.name, tool: cell.tool, mode: NO_MODE_TEXT, trials: '0 / 0', window: NOT_MEASURED_TEXT,
+      return [{id: cell.id, cell: result.cell.name, tool: cell.tool, mode: NO_MODE_TEXT, runner: NOT_MEASURED_TEXT, trials: '0 / 0', window: NOT_MEASURED_TEXT,
         firstBuild: NOT_MEASURED_TEXT, executorsReady: NOT_MEASURED_TEXT, hop: NOT_MEASURED_TEXT, gitPerTask: NOT_MEASURED_TEXT,
         refs: NOT_MEASURED_TEXT, plans: NOT_MEASURED_TEXT, preparations: NOT_MEASURED_TEXT, proposals: NOT_MEASURED_TEXT, effectBytes: NOT_MEASURED_TEXT, interpreted: NOT_MEASURED_TEXT, outcome}];
     }
     return result.modes.map((record) => {
       const {summary} = record;
+      const runner = runnerOf({tool: cell.tool, record});
+      const suffix = runner === RUNNERS_BY_TOOL[cell.tool]?.[0] ? '' : `-${runner}`;
       return {
-        id: `${cell.id}-${record.mode}`, cell: result.cell.name, tool: cell.tool, mode: modeLabel({mode: record.mode}),
+        id: `${cell.id}-${record.mode}${suffix}`, cell: result.cell.name, tool: cell.tool, mode: modeLabel({mode: record.mode}),
+        runner: runnerLabel({tool: cell.tool, runner}),
         trials: `${summary.samples} / ${result.repetitionsPlanned}`,
         window: spreadSecondsText({spread: summary.wallSeconds}),
         firstBuild: firstStartsText({record}),

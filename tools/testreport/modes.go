@@ -33,11 +33,16 @@ const (
 	modesCountFormat       = "%.0f"
 	modesRatioFormat       = "%.1f"
 	modesProposalFormat    = "%.2f"
-	modesUnmeasuredColumns = 13
-	modesMarkdownHeader    = "\n| mode cell | tool | mode | completed / trials | window, median [min–max] | first build start, each repetition | executors ready | hand-off per hop | Git processes per task, coordinator / executors | refs created | plans, coordinator / executors | preparation events signed | proposals per accepted claim | effect command bytes executors receive | first-node interpreted tasks | outcome |"
-	modesMarkdownRule      = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
+	modesUnmeasuredColumns = 11
+	modesMarkdownHeader    = "\n| mode cell | tool | mode | each task runs as | completed / trials | window, median [min–max] | first build start, each repetition | executors ready | hand-off per hop | Git processes per task, coordinator / executors | refs created | plans, coordinator / executors | preparation events signed | proposals per accepted claim | effect command bytes executors receive | first-node interpreted tasks | outcome |"
+	modesMarkdownRule      = "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"
 	modesRepetitionFormat  = "r%d %.3fs"
 	modesRepetitionFailed  = "r%d %s"
+	modesDirectRunner      = "direct"
+	modesNpmRunner         = "npm"
+	modesBunRunner         = "bun"
+	modesPnpmRunner        = "pnpm"
+	modesDispatTool        = "dispat"
 )
 
 var modesCells = map[string]bool{"wide": true, "chain": true, "release": true, "narrow": true, "skew": true, "long": true, "ladder": true, "chains": true}
@@ -47,6 +52,15 @@ var modesByTool = map[string][]string{
 	"nx":     {"manual-split", "round-robin", "best-split", "waves", "serial", "local"},
 	"lerna":  {"manual-split", "round-robin", "best-split", "waves", "serial", "local"},
 	"turbo":  {"manual-split", "round-robin", "best-split", "waves", "serial", "local"},
+}
+
+// modesRunnersByTool is every runner a tool's held tasks can start with, its
+// default first: the one a record that names no runner used.
+var modesRunnersByTool = map[string][]string{
+	"dispat": {modesDirectRunner, modesNpmRunner},
+	"nx":     {modesNpmRunner, modesDirectRunner},
+	"lerna":  {modesNpmRunner, modesDirectRunner},
+	"turbo":  {modesNpmRunner, modesBunRunner, modesPnpmRunner},
 }
 
 // ModesResult is one mode cell: one fixture, one tool, every mode that tool
@@ -84,6 +98,7 @@ type ModesCell struct {
 // ModeRecord is one mode's repetitions and their summary.
 type ModeRecord struct {
 	Mode    string      `json:"mode"`
+	Runner  string      `json:"runner,omitempty"`
 	Runs    []ModeRun   `json:"runs"`
 	Summary ModeSummary `json:"summary"`
 }
@@ -207,12 +222,26 @@ func validateModes(result *ModesResult, tool string, isPassed bool) error {
 		return errors.New("a measured mode cell recorded no mode")
 	}
 	var problems []error
+	rows := map[string]bool{}
 	for _, mode := range result.Modes {
 		if !slices.Contains(modesByTool[tool], mode.Mode) {
 			problems = append(problems, fmt.Errorf("%s does not run in mode %q", tool, mode.Mode))
 			continue
 		}
-		problems = append(problems, prefixProblems("mode "+mode.Mode, validateModeRecord(result, mode)))
+		runner := runnerOf(tool, mode)
+		if !slices.Contains(modesRunnersByTool[tool], runner) {
+			problems = append(problems, fmt.Errorf("%s does not start a task with runner %q", tool, mode.Runner))
+			continue
+		}
+		if rows[mode.Mode+" "+runner] {
+			problems = append(problems, fmt.Errorf("mode %s with runner %s is recorded twice", mode.Mode, runner))
+		}
+		rows[mode.Mode+" "+runner] = true
+		name := mode.Mode
+		if runner != modesRunnersByTool[tool][0] {
+			name += " " + runner
+		}
+		problems = append(problems, prefixProblems("mode "+name, validateModeRecord(result, mode)))
 	}
 	return errors.Join(problems...)
 }
@@ -410,14 +439,15 @@ func writeModesMarkdown(out *bufio.Writer, campaign Experiments) {
 			printed = true
 		}
 		if len(result.Modes) == 0 {
-			fmt.Fprintf(out, "| %s | %s | none | 0 / 0 |%s %s |\n", escapePipes(result.Cell.Name), escapePipes(cell.Tool),
+			fmt.Fprintf(out, "| %s | %s | none | "+modesNotMeasuredText+" | 0 / 0 |%s %s |\n", escapePipes(result.Cell.Name), escapePipes(cell.Tool),
 				strings.Repeat(" "+modesNotMeasuredText+" |", modesUnmeasuredColumns), escapePipes(modesOutcome(result)))
 			continue
 		}
 		for _, mode := range result.Modes {
 			summary := mode.Summary
-			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
-				escapePipes(result.Cell.Name), escapePipes(cell.Tool), escapePipes(modeLabel(mode.Mode)), trialsOf(result, mode),
+			fmt.Fprintf(out, "| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n",
+				escapePipes(result.Cell.Name), escapePipes(cell.Tool), escapePipes(modeLabel(mode.Mode)),
+				escapePipes(runnerLabel(cell.Tool, runnerOf(cell.Tool, mode))), trialsOf(result, mode),
 				spreadSeconds(summary.WallSeconds), firstStartsOf(mode), spreadSeconds(summary.ExecutorsReadySeconds),
 				hopsOf(result, summary), pairOf(summary.CoordinatorGitPerTask, summary.ExecutorGitPerTask, modesRatioFormat),
 				spreadCount(summary.RefsCreated, modesCountFormat), pairOf(summary.CoordinatorPlans, summary.ExecutorPlans, modesCountFormat),
@@ -452,8 +482,8 @@ func writeModesPlain(out *bufio.Writer, cell Cell) {
 	result := cell.Modes
 	fmt.Fprintf(out, "  mode cell %s: %s\n", result.Cell.Name, modesOutcome(result))
 	for _, mode := range result.Modes {
-		fmt.Fprintf(out, "  %s: %s trials, window %s, first build %s, executors ready %s\n", modeLabel(mode.Mode),
-			trialsOf(result, mode), spreadSeconds(mode.Summary.WallSeconds), firstStartsOf(mode),
+		fmt.Fprintf(out, "  %s, each task through %s: %s trials, window %s, first build %s, executors ready %s\n", modeLabel(mode.Mode),
+			runnerLabel(cell.Tool, runnerOf(cell.Tool, mode)), trialsOf(result, mode), spreadSeconds(mode.Summary.WallSeconds), firstStartsOf(mode),
 			spreadSeconds(mode.Summary.ExecutorsReadySeconds))
 	}
 }
@@ -476,4 +506,38 @@ func modeLabel(mode string) string {
 		return "local (one machine, the tool's own scheduler, the executors' two slots together: no distribution)"
 	}
 	return mode
+}
+
+// runnerOf is the runner a mode record's tasks started with: the one it
+// names, or the tool's default for a record written before runners were
+// recorded.
+func runnerOf(tool string, mode ModeRecord) string {
+	if mode.Runner != "" {
+		return mode.Runner
+	}
+	if runners := modesRunnersByTool[tool]; len(runners) > 0 {
+		return runners[0]
+	}
+	return ""
+}
+
+// runnerLabel says what starts each held task and which reading of the
+// comparison the row belongs to: (A) every tool starts the task with the
+// same command line, npm run build; (B) each tool starts the same hold the
+// cheapest way it supports. pnpm belongs to neither: bun starts faster.
+func runnerLabel(tool, runner string) string {
+	switch runner {
+	case modesNpmRunner:
+		return "npm run build (A: the same command line for every tool)"
+	case modesBunRunner:
+		return "bun run build (B: Turborepo's cheapest start)"
+	case modesPnpmRunner:
+		return "pnpm run build"
+	case modesDirectRunner:
+		if tool == modesDispatTool {
+			return "the hold command, through sh -c (B: dispat's cheapest start)"
+		}
+		return "the hold command, through Nx's nx:run-commands (B: the tool's cheapest start)"
+	}
+	return runner
 }

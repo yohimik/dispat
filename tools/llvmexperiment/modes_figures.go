@@ -80,6 +80,7 @@ type modesResult struct {
 
 type modeRecord struct {
 	Mode    string      `json:"mode"`
+	Runner  string      `json:"runner"`
 	Runs    []modeRun   `json:"runs"`
 	Summary modeSummary `json:"summary"`
 }
@@ -213,9 +214,9 @@ func newSpread(values []float64) *spread {
 	return &spread{Median: median, Minimum: sorted[0], Maximum: sorted[len(sorted)-1], Samples: len(sorted)}
 }
 
-func (result *modesResult) addRun(mode string, run modeRun) {
+func (result *modesResult) addRun(row modesRow, run modeRun) {
 	for index := range result.Modes {
-		if result.Modes[index].Mode == mode {
+		if result.Modes[index].Mode == row.Mode && result.Modes[index].Runner == row.Runner {
 			result.Modes[index].Runs = append(result.Modes[index].Runs, run)
 			return
 		}
@@ -883,11 +884,13 @@ func areRunsComplete(runs []modeRun, nodes map[string]bool) bool {
 	return true
 }
 
-// isPlanShared compares the distributed modes, which fix a plan digest; a
-// local run fixes no distributed plan and is left out, so a cell that ran
-// only locally has nothing to compare.
+// isPlanShared compares the distributed modes that ran one fixture, which
+// fix a plan digest. A package-script fixture starts its builds with another
+// command, so its plan is its own and is compared only with the other modes
+// run through it. A local run fixes no distributed plan and is left out, so a
+// cell that ran only locally has nothing to compare.
 func isPlanShared(modes []modeRecord) bool {
-	digest := ""
+	digests := map[string]string{}
 	isDistributed := false
 	for _, mode := range modes {
 		if mode.Mode == localMode {
@@ -898,15 +901,15 @@ func isPlanShared(modes []modeRecord) bool {
 			if run.PlanDigest == "" {
 				return false
 			}
-			if digest == "" {
-				digest = run.PlanDigest
+			if digests[mode.Runner] == "" {
+				digests[mode.Runner] = run.PlanDigest
 			}
-			if run.PlanDigest != digest {
+			if run.PlanDigest != digests[mode.Runner] {
 				return false
 			}
 		}
 	}
-	return digest != "" || !isDistributed
+	return len(digests) > 0 || !isDistributed
 }
 
 func isHybridUnexposed(modes []modeRecord) bool {

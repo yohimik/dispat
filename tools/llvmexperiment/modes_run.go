@@ -103,16 +103,18 @@ func runModesCampaign(parent context.Context, args []string) error {
 		return err
 	}
 	defer os.RemoveAll(work)
-	for _, mode := range modes {
-		result.Modes = append(result.Modes, modeRecord{Mode: mode, Runs: []modeRun{}})
+	rows := modesRowsFor(settings.Cell, settings.Tool, modes, settings.Runner)
+	for _, row := range rows {
+		result.Modes = append(result.Modes, modeRecord{Mode: row.Mode, Runner: row.Runner, Runs: []modeRun{}})
 	}
 	for repetition := 1; repetition <= settings.Repetitions; repetition++ {
-		for _, mode := range rotatedModes(modes, repetition) {
-			run := runModesRepetition(ctx, modesRepetition{Settings: settings, Mode: mode, Repetition: repetition, Work: work, Transcript: transcript})
-			fmt.Fprintf(transcript, "%s r%d: %s %s\n", mode, repetition, run.Status, run.Reason)
-			fmt.Fprintf(os.Stdout, "%s %s r%d: %s\n", cellID, mode, repetition, run.Status)
-			result.addRun(mode, run)
-			record.Steps = append(record.Steps, step{Name: fmt.Sprintf(modesEvidenceDirectoryFormat, mode, repetition), Exit: run.Exit, Seconds: valueOrZero(run.WallSeconds)})
+		for _, row := range rotatedModes(rows, repetition) {
+			name := rowName(settings.Tool, row)
+			run := runModesRepetition(ctx, modesRepetition{Settings: settings, Mode: row.Mode, Runner: row.Runner, Repetition: repetition, Work: work, Transcript: transcript})
+			fmt.Fprintf(transcript, "%s r%d: %s %s\n", name, repetition, run.Status, run.Reason)
+			fmt.Fprintf(os.Stdout, "%s %s r%d: %s\n", cellID, name, repetition, run.Status)
+			result.addRun(row, run)
+			record.Steps = append(record.Steps, step{Name: fmt.Sprintf(modesEvidenceDirectoryFormat, name, repetition), Exit: run.Exit, Seconds: valueOrZero(run.WallSeconds)})
 		}
 	}
 	result.summarize()
@@ -154,6 +156,7 @@ func writeModesResult(output string, record verdict) error {
 type modesRepetition struct {
 	Settings   modesOptions
 	Mode       string
+	Runner     string
 	Repetition int
 	Work       string
 	Transcript io.Writer
@@ -163,7 +166,8 @@ type modesRepetition struct {
 // failure is a record of that repetition, never an error of the campaign:
 // the remaining repetitions still run, and the cell's checks decide.
 func runModesRepetition(ctx context.Context, request modesRepetition) modeRun {
-	evidence := filepath.Join(fmt.Sprintf(modesEvidenceDirectoryFormat, request.Mode, request.Repetition))
+	name := rowName(request.Settings.Tool, modesRow{Mode: request.Mode, Runner: request.Runner})
+	evidence := fmt.Sprintf(modesEvidenceDirectoryFormat, name, request.Repetition)
 	run := modeRun{Repetition: request.Repetition, Status: failedStatus, Evidence: filepath.ToSlash(filepath.Join(modesEvidenceDirectoryName, evidence)), Tasks: []modeTask{}}
 	directory := filepath.Join(request.Settings.Output, modesEvidenceDirectoryName, evidence)
 	if err := os.MkdirAll(directory, directoryMode); err != nil {
@@ -190,14 +194,15 @@ type modesWindow struct {
 	Nodes       []string `json:"nodes"`
 	Packages    []string `json:"packages"`
 	Mode        string   `json:"mode"`
+	Runner      string   `json:"runner"`
 }
 
 func executeModesRepetition(ctx context.Context, request modesRepetition, evidence string) (modesWindow, error) {
 	settings := request.Settings
-	window := modesWindow{Status: failedStatus, Mode: request.Mode, Nodes: []string{}}
+	window := modesWindow{Status: failedStatus, Mode: request.Mode, Runner: request.Runner, Nodes: []string{}}
 	root := filepath.Join(request.Work, modesRunDirectoryName)
 	fixture, err := prepareModesFixture(ctx, modesFixtureRequest{Root: root, Cell: settings.Cell, Tool: settings.Tool,
-		Mode: request.Mode, Tools: settings.Tools, Output: request.Transcript})
+		Mode: request.Mode, Runner: request.Runner, Tools: settings.Tools, Output: request.Transcript})
 	window.Packages = fixture.Packages
 	for _, node := range fixture.Nodes {
 		window.Nodes = append(window.Nodes, node.Name)

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync, readdirSync} from 'node:fs';
 import test from 'node:test';
-import {firstStartsText, modeLabel, modeRows, spreadOf, spreadSecondsText} from './modes.ts';
+import {firstStartsText, modeLabel, modeRows, runnerLabel, spreadOf, spreadSecondsText} from './modes.ts';
 import {buildSummaryRows, buildExecutorsReady, buildFirstTaskStart, buildModeLabel} from './build.ts';
 import {llvmRows} from './llvm.ts';
 import {validateReport} from './validate.ts';
@@ -168,4 +168,29 @@ test('the chains cell validates as a dependent shape and an unknown cell is refu
   assert.notEqual(chains.hop, 'n/a', 'a chain of the cell has hand-offs to measure');
   release.modes.cell.name = 'chainz';
   assert.throws(() => validateReport(report(cells)), /fixture, status or repetitions are invalid/);
+});
+
+test('every row says what started its tasks, and a runner a tool lacks is refused', () => {
+  const cells = recordedCells();
+  const release = cells.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');
+  release.modes.modes[1].mode = 'compilation';
+  release.modes.modes[1].runner = 'npm';
+  const turbo = cells.find((cell) => cell.tool === 'nx');
+  turbo.tool = 'turbo';
+  turbo.modes.modes[0].runner = 'bun';
+  const rows = modeRows({cells: validateReport(report(cells)).experiments.cells});
+  const compilation = rows.filter((row) => row.cell === 'release' && row.mode === 'compilation');
+  assert.deepEqual(compilation.map((row) => row.runner), [
+    "the hold command, through sh -c (B: dispat's cheapest start)", 'npm run build (A: the same command line for every tool)']);
+  assert.equal(new Set(rows.map((row) => row.id)).size, rows.length, 'every row has its own key');
+  assert.equal(rows.find((row) => row.tool === 'turbo').runner, "bun run build (B: Turborepo's cheapest start)");
+  assert.equal(rows.find((row) => row.tool === 'lerna').runner, 'not measured');
+  assert.match(runnerLabel({tool: 'nx', runner: 'direct'}), /nx:run-commands/);
+  for (const runner of ['bun', 'direct']) {
+    const mutated = recordedCells();
+    const dispat = mutated.find((cell) => cell.scenario === 'release' && cell.tool === 'dispat');
+    dispat.modes.modes[1].mode = 'compilation';
+    dispat.modes.modes[1].runner = runner;
+    assert.throws(() => validateReport(report(mutated)), /has no runner/);
+  }
 });

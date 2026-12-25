@@ -31,7 +31,7 @@ run.sh <experiment> <tool> [scenario]
 | `timing`      | none: the tool's plan command and its documented release, both timed.                              | `six` (the six-package fixture), `wide` (the wide fixture, `--wide`), both with the pending minor to `core`  |
 
 Tools: `lerna` 10.1.3, `nx` 24.2.1, `changesets` 3.2.0, `turbo` 2.11.17, `dispat` at the version the image was built
-from. Turborepo has no version or publish command. Its
+from; `bun` 1.5.0 and `pnpm` 12.30.1, the package managers Turborepo runs a mode cell's scripts with besides npm. Turborepo has no version or publish command. Its
 [Publishing libraries](https://turborepo.dev/docs/guides/publishing-libraries) guide publishes with Changesets after
 building through turbo, from one root script, `turbo run build lint test && changeset version && changeset publish`,
 and recommends that Changesets commit what `changeset version` writes. The `turbo` cells run that flow: the fixture is
@@ -345,7 +345,7 @@ steps from the executors.
 
 ```
 llvmexperiment modes --cell <wide|chain|release|narrow|skew|long|ladder|chains> \
-  --tool <dispat|nx|lerna|turbo|changesets> [--repetitions 3]
+  --tool <dispat|nx|lerna|turbo|changesets> [--mode <dispat mode>] [--runner <direct|npm|bun|pnpm>] [--repetitions 3]
 ```
 
 | Cell      | Fixture                                                                                              | dispat                    | Nx, Lerna, Turborepo                        | Changesets    |
@@ -379,12 +379,39 @@ variables `turbo.json` names and the held task reads its record file and hold fr
 `--ui=stream --log-order=stream`. The harness sets `TURBO_TELEMETRY_DISABLED=1`, and Turborepo uses no daemon
 for `turbo run`.
 
+A row is a mode and a runner, what starts each held task. The campaign runs two readings of the comparison:
+
+| Runner   | Each task runs as                                                        | Tools                     | Reading |
+|----------|--------------------------------------------------------------------------|---------------------------|---------|
+| `npm`    | `npm run build` of the package's `build` script, which holds              | every tool                | A: the same command line for every tool |
+| `direct` | the hold command itself: dispat's script through `sh -c`, Nx's and Lerna's `nx:run-commands` target | dispat, Nx, Lerna | B: the tool's cheapest start |
+| `bun`    | `bun run build`, from a `packageManager` of `bun@1.5.0`                  | Turborepo                 | B: Turborepo's cheapest start |
+| `pnpm`   | `pnpm run build`, from `pnpm@12.30.1` and a `pnpm-workspace.yaml`        | Turborepo, by hand        | neither |
+
+Every tool's own default keeps the rows recorded before runners were: `direct` for dispat, `npm` for the others.
+Turborepo always starts a task through a package manager, so `bun`, whose `bun run` of an empty script starts in about
+1 ms against npm's 47 ms and pnpm's 7 ms in the experiments image, is its cheapest start. dispat's `npm` fixture
+writes the same workspace manifest as Nx's and Lerna's, gives every package the hold as its `build` script, and runs
+`npm run build` as each package's dispat script, so npm finds the same workspace for every tool. dispat starts that
+command through `sh -c`, which Turborepo does not, and that shell is the one difference left in reading A. Nx's and
+Lerna's `direct` fixture keeps the `build` script, which Lerna selects packages by, and gives the package an
+`nx:run-commands` target that runs the hold in the package's folder, so neither starts npm. A row named by its mode
+and runner keeps its evidence in `runs/<mode>-<runner>-r<n>/`; a tool's default runner keeps `runs/<mode>-r<n>/`.
+
+The campaign runs dispat's `npm` rows for compilation in every cell the tools share and for all three modes in
+`wide`, and Nx's `direct` and Turborepo's `bun` rows for the splits that were each tool's fastest and its `local` run:
+`manual-split` in `wide` and `long`, `serial` in `chain`, `round-robin` and `best-split` in `skew`, `waves` in
+`ladder` and `best-split` in `chains`. The other splits lose by more than a second, more than the package manager's
+starts on their critical executor. Lerna runs its tasks through Nx, so its `direct` rows would repeat Nx's; `--runner
+direct` runs them by hand. The release and narrow cells keep each tool's default runner.
+
 `local` is the same fixture on one machine with each tool's own scheduler and the two executors' slots together:
 `dispat run build` or `dispat release` with no `execution` object, no `runOnly` placement and a root budget of 2
 (`concurrency: [2]` in the release), `nx run-many -t build --parallel=2`, `lerna run build --concurrency=2` and
 `turbo run build --concurrency=2`, the last three in one executor's checkout. It is the baseline a distributed run has
 to beat to be worth its coordination, and it compares the four tools' local schedulers on identical held tasks. Its builds may run on any node, and it
-fixes no distributed plan, so the plan-digest check leaves it out.
+fixes no distributed plan, so the plan-digest check leaves it out. A package-script fixture's commands differ, so its
+plan digest is compared only with the other modes run through the same runner.
 Every repetition rebuilds the fixture at the same path with the same commit dates, so every run starts from the same
 commits and configuration, and each process gets its own `XDG_CONFIG_HOME`, so no node-slot journal outlives a run.
 Each repetition has a limit of its own (`--run-timeout`, two minutes); a repetition that reaches it is a `timeout`
@@ -394,7 +421,7 @@ The narrow cell is the shape in which a distributed `dispat run` used to stall: 
 The campaign runs it for dispat alone, since the other tools' fixed split never meets a root budget. A stall shows as
 a `timeout` trial and fails the campaign.
 
-Each repetition keeps its evidence in `runs/<mode>-r<n>/`: the coordinator's and executors' logs with the harness's
+Each repetition keeps its evidence in `runs/<mode>-r<n>/` (or `runs/<mode>-<runner>-r<n>/`): the coordinator's and executors' logs with the harness's
 receive time in seconds before each line, `records.jsonl`, `window.json`, the origin's refs before and after,
 `graph-root.json` (the signed graph every executor fetches), `ledger-events.jsonl` (the kind, task and node of every
 signed ledger event) and `git-processes.json` (Git processes per role and subcommand, reduced from
@@ -428,7 +455,7 @@ queue, so a run started either early or after one pass over all its ready tasks.
 again first. Every repetition's value is still kept and shown, so a return of the spread is visible.
 
 A dispat cell passes when every repetition of every mode completed with every task recorded once and every build on a
-named executor, every run fixed the same plan digest, a chain ran in order, and, in the release, hybrid carried no
+named executor, every run through one runner fixed the same plan digest, a chain ran in order, and, in the release, hybrid carried no
 effect command bytes, every publication followed its build and every consumer build its provider's publication, and
 every first-only step ran on the orchestrator. A slower mode is a record, never a failure.
 

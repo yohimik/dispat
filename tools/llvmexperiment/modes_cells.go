@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"time"
 )
 
@@ -65,7 +66,112 @@ const (
 	invalidModesSettingsErrorText  = "mode cell arguments require no positional values, 1..20 repetitions, positive timeouts and a safe trial identity"
 	changesetsModesReason          = "Changesets has no build task executor or distributed build mode"
 	releaseComparisonModesReason   = "has no distributed release executor that gates consumer builds on a provider's publication; no local substitute was run"
+	invalidModesRunnerErrorFormat  = "task runner %q is not one %s runs a mode cell's tasks with"
+	// A runner is what starts each held task: the hold command as the task's
+	// own command line (dispat's script through `sh -c`, Nx's run-commands
+	// executor), or `npm run build`, `bun run build` or `pnpm run build` of the
+	// package script that holds it.
+	directRunner = "direct"
+	npmRunner    = "npm"
+	bunRunner    = "bun"
+	pnpmRunner   = "pnpm"
 )
+
+// runnersByTool is every runner a tool can start a held task with, its own
+// default first: the one its rows recorded before runners were recorded.
+// Nx and Lerna run the direct hold through Nx's run-commands executor.
+var runnersByTool = map[string][]string{
+	dispatTool: {directRunner, npmRunner},
+	nxTool:     {npmRunner, directRunner},
+	lernaTool:  {npmRunner, directRunner},
+	turboTool:  {npmRunner, bunRunner, pnpmRunner},
+}
+
+// dispatPackageScriptModes is, per cell, the dispat modes the campaign also
+// runs through `npm run build`, the command line every comparison tool runs:
+// compilation in every cell the tools share, and the other two modes in
+// wide, the shortest cell with every mode's coordination.
+var dispatPackageScriptModes = map[string][]string{
+	wideCellName:   {compilationMode, interpretationMode, hybridMode},
+	chainCellName:  {compilationMode},
+	skewCellName:   {compilationMode},
+	longCellName:   {compilationMode},
+	ladderCellName: {compilationMode},
+	chainsCellName: {compilationMode},
+}
+
+// cheapestStartModes is, per cell, the comparison modes the campaign also
+// runs through each tool's cheapest start: the static splits that were each
+// tool's fastest. The other splits of a cell lost by more than a second, more
+// than the package manager's starts on their critical executor.
+var cheapestStartModes = map[string][]string{
+	wideCellName:   {manualSplitMode, localMode},
+	chainCellName:  {serialMode, localMode},
+	skewCellName:   {roundRobinMode, bestSplitMode, localMode},
+	longCellName:   {manualSplitMode, localMode},
+	ladderCellName: {wavesMode, localMode},
+	chainsCellName: {bestSplitMode, localMode},
+}
+
+// cheapestRunners is the cheapest way each comparison tool supports to start
+// the same hold: Nx's run-commands executor, and bun, the package manager
+// Turborepo starts a script with fastest. Lerna runs its tasks through Nx, so
+// its rows would repeat Nx's; it runs the direct hold by hand.
+var cheapestRunners = map[string]string{nxTool: directRunner, turboTool: bunRunner}
+
+// modesRow is one row of a cell: a mode and the runner its tasks start with.
+type modesRow struct {
+	Mode   string
+	Runner string
+}
+
+// defaultRunnerOf is the runner a tool's rows used before runners were
+// recorded: dispat's direct script, every comparison tool's `npm run build`.
+func defaultRunnerOf(tool string) string {
+	if tool == dispatTool {
+		return directRunner
+	}
+	return npmRunner
+}
+
+// runnersFor is the runners a cell runs one mode with: the one requested, or
+// the tool's default and, where the campaign compares it, the other one:
+// dispat's package script where dispatPackageScriptModes names the mode, a
+// comparison tool's cheapest start where cheapestStartModes does.
+func runnersFor(cell modesCell, tool, mode, requested string) []string {
+	if requested != "" {
+		return []string{requested}
+	}
+	runners := []string{defaultRunnerOf(tool)}
+	if tool == dispatTool && slices.Contains(dispatPackageScriptModes[cell.Name], mode) {
+		runners = append(runners, npmRunner)
+	}
+	if cheapest, isCompared := cheapestRunners[tool]; isCompared && slices.Contains(cheapestStartModes[cell.Name], mode) {
+		runners = append(runners, cheapest)
+	}
+	return runners
+}
+
+// modesRowsFor is every row of a cell, each mode's runners in turn.
+func modesRowsFor(cell modesCell, tool string, modes []string, requested string) []modesRow {
+	rows := []modesRow{}
+	for _, mode := range modes {
+		for _, runner := range runnersFor(cell, tool, mode, requested) {
+			rows = append(rows, modesRow{Mode: mode, Runner: runner})
+		}
+	}
+	return rows
+}
+
+// rowName names a row's evidence: the mode alone for the tool's default
+// runner, so earlier evidence keeps its names, and the mode and runner
+// otherwise.
+func rowName(tool string, row modesRow) string {
+	if row.Runner == defaultRunnerOf(tool) {
+		return row.Mode
+	}
+	return row.Mode + "-" + row.Runner
+}
 
 // modesCell is one fixture of the mode campaign. Every number in it is
 // recorded with the cell, so a reader never has to know the defaults.
@@ -236,6 +342,7 @@ type modesOptions struct {
 	Cell           modesCell
 	Tool           string
 	Mode           string
+	Runner         string
 	Repetitions    int
 	Artifacts      string
 	Tools          string
@@ -254,6 +361,7 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	flags.StringVar(&cellName, "cell", wideCellName, "wide, chain, release, narrow, skew, long, ladder or chains")
 	flags.StringVar(&settings.Tool, "tool", dispatTool, "dispat, nx, lerna, turbo or changesets")
 	flags.StringVar(&settings.Mode, "mode", "", "one dispat distribution mode, or local; all four when omitted")
+	flags.StringVar(&settings.Runner, "runner", "", "one task runner the tool supports (direct, npm, bun, pnpm); the campaign's when omitted")
 	flags.IntVar(&settings.Repetitions, "repetitions", defaultModesRepetitionsCount, "timed repetitions of every mode")
 	flags.StringVar(&settings.Artifacts, "artifacts", defaultArtifactsPath, "campaign artifacts directory")
 	flags.StringVar(&settings.Tools, "tools", defaultToolsPath, "installed pinned competitor node_modules directory")
@@ -283,6 +391,10 @@ func parseModesOptions(args []string) (modesOptions, error) {
 	if settings.Mode != "" && (settings.Tool != dispatTool || !isDispatMode(settings.Mode)) {
 		return settings, fmt.Errorf(invalidModesModeErrorFormat, settings.Mode)
 	}
+	if settings.Runner != "" && (!slices.Contains(runnersByTool[settings.Tool], settings.Runner) ||
+		settings.Cell.IsRelease && settings.Runner != defaultRunnerOf(settings.Tool)) {
+		return settings, fmt.Errorf(invalidModesRunnerErrorFormat, settings.Runner, settings.Tool)
+	}
 	return settings, nil
 }
 
@@ -290,9 +402,9 @@ func isDispatMode(mode string) bool {
 	return mode == compilationMode || mode == interpretationMode || mode == hybridMode || mode == localMode
 }
 
-// rotatedModes starts each repetition one mode later, so no mode always runs
+// rotatedModes starts each repetition one row later, so no row always runs
 // first on a cold host or last on a warm one.
-func rotatedModes(modes []string, repetition int) []string {
-	offset := (repetition - 1) % len(modes)
-	return append(append([]string{}, modes[offset:]...), modes[:offset]...)
+func rotatedModes[Row any](rows []Row, repetition int) []Row {
+	offset := (repetition - 1) % len(rows)
+	return append(append([]Row{}, rows[offset:]...), rows[:offset]...)
 }

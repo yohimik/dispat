@@ -80,7 +80,8 @@ func TestParseModesOptionsRefusesUnsafeSettings(t *testing.T) {
 	for _, args := range [][]string{
 		{"--repetitions", "0"}, {"--repetitions", "21"}, {"--run-timeout", "0s"}, {"--trial-id", "../escape"},
 		{"--cell", "unknown"}, {"--tool", "make"}, {"--tool", "nx", "--mode", "hybrid"}, {"--tool", "turbo", "--mode", "local"},
-		{"--mode", "manual-split"}, {"extra"},
+		{"--mode", "manual-split"}, {"extra"}, {"--runner", "bun"}, {"--tool", "turbo", "--runner", "direct"},
+		{"--cell", "release", "--runner", "npm"}, {"--tool", "lerna", "--runner", "pnpm"},
 	} {
 		if _, err := parseModesOptions(args); err == nil {
 			t.Errorf("mode cell options %v were accepted", args)
@@ -849,5 +850,173 @@ func TestModesFixtureNamesItsMailboxByPath(t *testing.T) {
 		if configuration.Execution.Endpoint != fixture.Origin {
 			t.Errorf("node %s reads %s, not %s", node.Name, configuration.Execution.Endpoint, fixture.Origin)
 		}
+	}
+}
+
+// TestEveryToolRunsTheSameCommandLineAndItsCheapestStart: every shared cell
+// runs dispat's compilation through `npm run build` beside its direct script,
+// and wide the other two modes too; every Nx and Turborepo split that was the
+// tool's fastest, and its local run, run through `npm run build` and through
+// the tool's cheapest start, and the slower splits through `npm run build`
+// alone. Lerna, which runs its tasks through Nx, keeps `npm run build`. The
+// release and the narrow cell keep each tool's default alone, and a requested
+// runner is the only one.
+func TestEveryToolRunsTheSameCommandLineAndItsCheapestStart(t *testing.T) {
+	cellOf := func(name string) modesCell {
+		cell, err := describeModesCell(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cell
+	}
+	allDispat := []string{compilationMode, interpretationMode, hybridMode, localMode}
+	for _, expected := range []struct {
+		cell, tool, requested string
+		modes                 []string
+		rows                  []modesRow
+	}{
+		{wideCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner}, {compilationMode, npmRunner},
+			{interpretationMode, directRunner}, {interpretationMode, npmRunner}, {hybridMode, directRunner}, {hybridMode, npmRunner}, {localMode, directRunner}}},
+		{longCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner}, {compilationMode, npmRunner},
+			{interpretationMode, directRunner}, {hybridMode, directRunner}, {localMode, directRunner}}},
+		{releaseCellName, dispatTool, "", allDispat, []modesRow{{compilationMode, directRunner}, {interpretationMode, directRunner},
+			{hybridMode, directRunner}, {localMode, directRunner}}},
+		{narrowCellName, dispatTool, "", []string{compilationMode}, []modesRow{{compilationMode, directRunner}}},
+		{wideCellName, turboTool, "", []string{manualSplitMode, localMode}, []modesRow{{manualSplitMode, npmRunner}, {manualSplitMode, bunRunner},
+			{localMode, npmRunner}, {localMode, bunRunner}}},
+		{chainCellName, nxTool, "", []string{serialMode, localMode}, []modesRow{{serialMode, npmRunner}, {serialMode, directRunner},
+			{localMode, npmRunner}, {localMode, directRunner}}},
+		{ladderCellName, turboTool, "", []string{wavesMode, serialMode}, []modesRow{{wavesMode, npmRunner}, {wavesMode, bunRunner}, {serialMode, npmRunner}}},
+		{ladderCellName, lernaTool, "", []string{wavesMode}, []modesRow{{wavesMode, npmRunner}}},
+		{wideCellName, turboTool, pnpmRunner, []string{manualSplitMode, localMode}, []modesRow{{manualSplitMode, pnpmRunner}, {localMode, pnpmRunner}}},
+	} {
+		rows := modesRowsFor(cellOf(expected.cell), expected.tool, expected.modes, expected.requested)
+		if !slices.Equal(rows, expected.rows) {
+			t.Errorf("%s %s %q: rows %v, want %v", expected.cell, expected.tool, expected.requested, rows, expected.rows)
+		}
+	}
+	for _, cell := range []string{wideCellName, chainCellName, skewCellName, longCellName, ladderCellName, chainsCellName} {
+		if !slices.Contains(runnersFor(cellOf(cell), dispatTool, compilationMode, ""), npmRunner) {
+			t.Errorf("%s runs no dispat compilation through npm run build", cell)
+		}
+	}
+	if rowName(dispatTool, modesRow{compilationMode, directRunner}) != compilationMode ||
+		rowName(turboTool, modesRow{manualSplitMode, npmRunner}) != manualSplitMode ||
+		rowName(dispatTool, modesRow{compilationMode, npmRunner}) != "compilation-npm" {
+		t.Error("a default runner's evidence must keep the mode's own name and another runner's must name it")
+	}
+}
+
+// TestPackageScriptFixturesRunTheSameCommandLine: dispat's package-script
+// fixture starts every build with `npm run build` of the package script that
+// holds it, below the same workspace manifest the Nx and Lerna fixtures
+// write; its direct fixture writes neither. Turborepo's runners name their
+// package manager, pnpm with its workspace file; Nx's and Lerna's direct
+// fixture runs the hold through run-commands in the package's folder and
+// keeps the script Lerna selects packages by.
+func TestPackageScriptFixturesRunTheSameCommandLine(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git is not installed")
+	}
+	hold := fmt.Sprintf(modesHoldCommandFormat, holdBuildKind)
+	wide, _ := describeModesCell(wideCellName)
+	prepare := func(tool, mode, runner string) modesFixture {
+		fixture, err := prepareModesFixture(context.Background(), modesFixtureRequest{Root: filepath.Join(t.TempDir(), modesRunDirectoryName),
+			Cell: wide, Tool: tool, Mode: mode, Runner: runner, Tools: t.TempDir(), Output: io.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fixture
+	}
+	packageOf := func(fixture modesFixture) modesPackageManifest {
+		var manifest modesPackageManifest
+		if err := readJSON(filepath.Join(fixture.Coordinator, modesSpacePath, fixture.Packages[0], holdManifestFileName), &manifest); err != nil {
+			t.Fatal(err)
+		}
+		return manifest
+	}
+	scriptsOf := func(fixture modesFixture) map[string]string {
+		var configuration struct {
+			Packages map[string]struct {
+				Scripts map[string]string `json:"scripts"`
+			} `json:"packages"`
+		}
+		if err := readJSON(filepath.Join(fixture.Coordinator, modesConfigurationFileName), &configuration); err != nil {
+			t.Fatal(err)
+		}
+		return configuration.Packages[fixture.Packages[0]].Scripts
+	}
+	direct, script, nx := prepare(dispatTool, compilationMode, ""), prepare(dispatTool, compilationMode, npmRunner), prepare(nxTool, manualSplitMode, npmRunner)
+	if scriptsOf(direct)[buildScriptName] != hold || packageOf(direct).Scripts != nil {
+		t.Errorf("the direct dispat fixture runs %q with package scripts %v", scriptsOf(direct)[buildScriptName], packageOf(direct).Scripts)
+	}
+	if _, err := os.Stat(filepath.Join(direct.Coordinator, holdManifestFileName)); err == nil {
+		t.Error("the direct dispat fixture writes a workspace manifest")
+	}
+	if scriptsOf(script)[buildScriptName] != "npm run build" || packageOf(script).Scripts[buildScriptName] != hold {
+		t.Errorf("the package-script fixture runs %q over the package script %q", scriptsOf(script)[buildScriptName], packageOf(script).Scripts[buildScriptName])
+	}
+	scriptRoot, err := os.ReadFile(filepath.Join(script.Coordinator, holdManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nxRoot, err := os.ReadFile(filepath.Join(nx.Coordinator, holdManifestFileName))
+	if err != nil || string(scriptRoot) != string(nxRoot) {
+		t.Errorf("the package-script workspace manifest %s is not Nx's %s: %v", scriptRoot, nxRoot, err)
+	}
+	if target := packageOf(nx).NX.Targets[buildScriptName]; target.Executor != "" || target.Options != nil {
+		t.Errorf("the Nx package-script target changed: %+v", target)
+	}
+	for _, tool := range []string{nxTool, lernaTool} {
+		manifest := packageOf(prepare(tool, manualSplitMode, directRunner))
+		target := manifest.NX.Targets[buildScriptName]
+		if target.Executor != "nx:run-commands" || target.Options["command"] != hold || target.Options["cwd"] != "{projectRoot}" ||
+			manifest.Scripts[buildScriptName] != hold {
+			t.Errorf("%s direct runs target %+v with scripts %v", tool, target, manifest.Scripts)
+		}
+	}
+	for runner, packageManager := range map[string]string{npmRunner: turboPackageManager, bunRunner: turboBunPackageManager, pnpmRunner: turboPnpmPackageManager} {
+		fixture := prepare(turboTool, manualSplitMode, runner)
+		var root modesPackageManifest
+		if err := readJSON(filepath.Join(fixture.Coordinator, holdManifestFileName), &root); err != nil || root.PackageManager != packageManager {
+			t.Errorf("turbo %s names package manager %q: %v", runner, root.PackageManager, err)
+		}
+		_, err := os.Stat(filepath.Join(fixture.Coordinator, pnpmWorkspaceFileName))
+		if (err == nil) != (runner == pnpmRunner) {
+			t.Errorf("turbo %s: pnpm workspace file present %v", runner, err == nil)
+		}
+	}
+}
+
+// TestTurboPackageManagersAreTheImagesTools: the package manager versions a
+// Turborepo fixture names are the ones the experiments image installs.
+func TestTurboPackageManagersAreTheImagesTools(t *testing.T) {
+	var tools struct {
+		Dependencies map[string]string `json:"dependencies"`
+	}
+	if err := readJSON(filepath.Join("..", "..", "tests", "experiments", "tools", holdManifestFileName), &tools); err != nil {
+		t.Fatal(err)
+	}
+	for _, runner := range []string{bunRunner, pnpmRunner} {
+		if want := runner + "@" + tools.Dependencies[runner]; turboPackageManagers[runner] != want {
+			t.Errorf("turbo %s names %s, the image installs %s", runner, turboPackageManagers[runner], want)
+		}
+	}
+}
+
+// TestPlanDigestsAreComparedPerFixture: the package-script fixture starts its
+// builds with another command and so fixes a plan of its own; the check holds
+// the modes run through one fixture to one digest, never two fixtures to each
+// other.
+func TestPlanDigestsAreComparedPerFixture(t *testing.T) {
+	record := func(mode, runner, digest string) modeRecord {
+		return modeRecord{Mode: mode, Runner: runner, Runs: []modeRun{{PlanDigest: digest}}}
+	}
+	if !isPlanShared([]modeRecord{record(compilationMode, directRunner, "a"), record(hybridMode, directRunner, "a"),
+		record(compilationMode, npmRunner, "b"), record(hybridMode, npmRunner, "b"), record(localMode, directRunner, "")}) {
+		t.Error("two fixtures' own plans were held to each other")
+	}
+	if isPlanShared([]modeRecord{record(compilationMode, npmRunner, "b"), record(hybridMode, npmRunner, "c")}) {
+		t.Error("two plans of one fixture passed")
 	}
 }

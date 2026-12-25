@@ -10,7 +10,7 @@ export interface ModesTableProps extends BaseModesTableProps {
   children?: never;
 }
 
-/** The mode cells, one row per cell, tool and mode. */
+/** The mode cells, one row per cell, tool, mode and runner. */
 export const ModesTable: FC<ModesTableProps> = (props) => {
   const {rows} = props;
   return (
@@ -18,7 +18,7 @@ export const ModesTable: FC<ModesTableProps> = (props) => {
       <table>
         <thead>
           <tr>
-            <th>Cell</th><th>Tool</th><th>Mode</th><th>Completed / trials</th>
+            <th>Cell</th><th>Tool</th><th>Mode</th><th>Each task runs as</th><th>Completed / trials</th>
             <th>Window, median [min–max]</th><th>First build start, each repetition</th><th>Executors ready</th><th>Hand-off per hop</th>
             <th>Git processes per task, coordinator / executors</th><th>Refs created</th><th>Plans, coordinator / executors</th>
             <th>Preparation events signed</th><th>Proposals per accepted claim</th>
@@ -28,7 +28,7 @@ export const ModesTable: FC<ModesTableProps> = (props) => {
         <tbody>
           {rows.map((row) => (
             <tr key={row.id}>
-              <td>{row.cell}</td><td><code>{row.tool}</code></td><td>{row.mode}</td>
+              <td>{row.cell}</td><td><code>{row.tool}</code></td><td>{row.mode}</td><td>{row.runner}</td>
               <td className={styles.number}>{row.trials}</td><td className={styles.number}>{row.window}</td>
               <td className={styles.number}>{row.firstBuild}</td><td className={styles.number}>{row.executorsReady}</td>
               <td className={styles.number}>{row.hop}</td><td className={styles.number}>{row.gitPerTask}</td>

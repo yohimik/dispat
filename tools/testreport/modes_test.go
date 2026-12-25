@@ -20,7 +20,7 @@ const (
 	modeTimedOutCell     = "modes-wide-dispat-950fbb689c632458cb0316e6779f03bb"
 	modeUnsupportedCell  = "modes-release-lerna-fb27487b942fd549ab2cb9020aae391f"
 	modeNxSplitCell      = "modes-wide-nx-47f9fbd2517c03ffdc3869235074509b"
-	modeReleaseEffectRow = "| release | dispat | hybrid | 1 / 1 | 6.067s (n=1) | r1 2.703s | 1.100s (n=1) |"
+	modeReleaseEffectRow = "| release | dispat | hybrid | the hold command, through sh -c (B: dispat's cheapest start) | 1 / 1 | 6.067s (n=1) | r1 2.703s | 1.100s (n=1) |"
 )
 
 func TestReadExperimentsReadsModeCells(t *testing.T) {
@@ -42,9 +42,9 @@ func TestReadExperimentsReadsModeCells(t *testing.T) {
 	text := markdown.String()
 	for _, want := range []string{
 		modeReleaseEffectRow, "| 6 | 1.26 | 0 | 17 | completed |", "| 6 | 1.26 | 306 | 0 | completed |",
-		"| wide | nx | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | 1 / 1 | 3.437s (n=1)",
-		"| n/a | n/a | completed |", "| release | lerna | none | 0 / 0 | not measured |",
-		"| wide | dispat | hybrid | 0 / 1 | not measured |",
+		"| wide | nx | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | npm run build (A: the same command line for every tool) | 1 / 1 | 3.437s (n=1)",
+		"| n/a | n/a | completed |", "| release | lerna | none | not measured | 0 / 0 | not measured |",
+		"| wide | dispat | hybrid | the hold command, through sh -c (B: dispat's cheapest start) | 0 / 1 | not measured |",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the mode table does not carry %q:\n%s", want, text)
@@ -148,7 +148,7 @@ func TestALocalRunIsReadAndLabelledAsNoDistribution(t *testing.T) {
 	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
 		t.Fatal(err)
 	}
-	if want := "| release | dispat | local (one machine, the tool's own scheduler, the executors' two slots together: no distribution) | 1 / 1 |"; !strings.Contains(markdown.String(), want) {
+	if want := "| release | dispat | local (one machine, the tool's own scheduler, the executors' two slots together: no distribution) | the hold command, through sh -c (B: dispat's cheapest start) | 1 / 1 |"; !strings.Contains(markdown.String(), want) {
 		t.Fatalf("the mode table does not carry %q:\n%s", want, markdown.String())
 	}
 }
@@ -338,5 +338,58 @@ func TestTurboRecordsReadAsTheHarnesssSplits(t *testing.T) {
 	writeModeCell(t, dir, "modes-wide-turbo-a", verdict)
 	if _, err := readExperiments(dir); err == nil || !strings.Contains(err.Error(), `turbo does not run in mode "compilation"`) {
 		t.Fatalf("a dispat mode in a turbo record was not refused: %v", err)
+	}
+}
+
+// A row names what started each task, so rows that ran the same command line
+// are told apart from rows that ran each tool's cheapest start. A record
+// written before runners were recorded reads as the tool's default; a runner
+// the tool lacks, or the same mode and runner twice, is refused.
+func TestRunnersAreReadLabelledAndChecked(t *testing.T) {
+	release := readModeVerdict(t, modeReleaseCell)
+	modes := release["modes"].(map[string]any)["modes"].([]any)
+	modes[1].(map[string]any)["mode"] = "compilation"
+	modes[1].(map[string]any)["runner"] = "npm"
+	split := readModeVerdict(t, modeNxSplitCell)
+	split["tool"] = "turbo"
+	split["modes"].(map[string]any)["modes"].([]any)[0].(map[string]any)["runner"] = "bun"
+	dir := t.TempDir()
+	writeModeCell(t, dir, modeReleaseCell, release)
+	writeModeCell(t, dir, "modes-wide-turbo-a", split)
+	campaign, err := readExperiments(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var markdown strings.Builder
+	if err := writeExperimentsMarkdown(&markdown, campaign); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"| release | dispat | compilation | the hold command, through sh -c (B: dispat's cheapest start) | 1 / 1 |",
+		"| release | dispat | compilation | npm run build (A: the same command line for every tool) | 1 / 1 |",
+		"| wide | turbo | manual-split (the harness's fixed assignment: no scheduling, transport or verification; a lower bound for this graph) | bun run build (B: Turborepo's cheapest start) |",
+	} {
+		if !strings.Contains(markdown.String(), want) {
+			t.Errorf("the mode table does not carry %q:\n%s", want, markdown.String())
+		}
+	}
+	for name, change := range map[string]func(map[string]any){
+		"a runner the tool lacks": func(v map[string]any) {
+			v["modes"].(map[string]any)["modes"].([]any)[1].(map[string]any)["runner"] = "bun"
+		},
+		"one mode and runner twice": func(v map[string]any) {
+			v["modes"].(map[string]any)["modes"].([]any)[1].(map[string]any)["runner"] = "direct"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			verdict := readModeVerdict(t, modeReleaseCell)
+			verdict["modes"].(map[string]any)["modes"].([]any)[1].(map[string]any)["mode"] = "compilation"
+			change(verdict)
+			dir := t.TempDir()
+			writeModeCell(t, dir, modeReleaseCell, verdict)
+			if _, err := readExperiments(dir); err == nil {
+				t.Fatal("the impossible runner was accepted")
+			}
+		})
 	}
 }
