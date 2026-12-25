@@ -1095,16 +1095,6 @@ func (w *watcher) find(branch string) *attemptState {
 	return waiting
 }
 
-// isWatched reports whether a branch is one this run is waiting on, bound or
-// not: a registration made before its push is wanted from the moment it
-// exists.
-func (w *watcher) isWatched(branch string) bool {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	_, isWatched := w.attempts[branch]
-	return isWatched
-}
-
 // watchedBranches snapshots only active attempts. Polling exact refs keeps
 // inert reservations out of the steady-state poll cost.
 func (w *watcher) watchedBranches() []string {

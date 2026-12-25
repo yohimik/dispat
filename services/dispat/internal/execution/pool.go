@@ -36,12 +36,8 @@ const (
 	poolMinimumTaskWeight              = 1
 	poolNodeInitiallyHealthy           = true
 	poolFirstNodePresent               = true
-	poolFirstNodeAbsent                = false
 	poolPlacementInitiallyPossible     = false
 	poolInvalidWeightedPlacementReason = "execution: invalid weighted node placement"
-	poolInvalidLocalWeightReason       = "execution: local task weight is invalid"
-	poolLocalTaskIncompatibleReason    = "execution: first node cannot execute this task's platform or weight"
-	poolFirstNodeMissingReason         = "execution: first node is absent from its execution pool"
 	poolWorkerLogKey                   = "worker"
 	poolPlacementLogKey                = "placement"
 )
@@ -224,33 +220,8 @@ func (p *Pool) AcquireNearWeight(ctx context.Context, request WeightedPlacementR
 	}
 }
 
-// TryAcquireLocalWeight reserves only the first node's free run-local weight.
-// It never selects a peer or waits while another node may claim the task.
-func (p *Pool) TryAcquireLocalWeight(platforms []string, weight int) (*Lease, bool, error) {
-	if p == nil || weight < poolMinimumTaskWeight {
-		return nil, poolFirstNodeAbsent, fmt.Errorf(poolInvalidLocalWeightReason)
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	for _, node := range p.nodes {
-		if !node.isLocal {
-			continue
-		}
-		if !node.isHealthy || node.capacity < weight ||
-			!isPlatformCompatible(node.platform, platforms) {
-			return nil, poolFirstNodeAbsent, fmt.Errorf(poolLocalTaskIncompatibleReason)
-		}
-		if node.inFlight+weight > node.capacity {
-			return nil, poolFirstNodeAbsent, nil
-		}
-		node.inFlight += weight
-		return &Lease{Node: node.name, IsLocal: poolFirstNodePresent, pool: p, weight: weight}, poolFirstNodePresent, nil
-	}
-	return nil, poolFirstNodeAbsent, fmt.Errorf(poolFirstNodeMissingReason)
-}
-
-// takeSlot answers the slot this task gets, and whether waiting for one could
-// ever help. It runs under the lock.
+// takeSlotWeight answers the slot this task gets, and whether waiting for one
+// could ever help. It runs under the lock.
 //
 // The preference is deterministic on purpose: the least loaded eligible node,
 // and among equals the first by name. A run placing the same plan on the same
@@ -262,12 +233,6 @@ func (p *Pool) TryAcquireLocalWeight(platforms []string, weight int) (*Lease, bo
 // publications and the records, so a run that spent it on a build that some
 // worker could have taken would be a run that queued its own work behind
 // somebody else's.
-func (p *Pool) takeSlot(platforms []string, placement Placement, preferred string) (*Lease, bool) {
-	return p.takeSlotWeight(WeightedPlacementRequest{
-		Platforms: platforms, Placement: placement, Preferred: preferred, Weight: poolMinimumTaskWeight,
-	})
-}
-
 func (p *Pool) takeSlotWeight(request WeightedPlacementRequest) (*Lease, bool) {
 	var chosen *poolNode
 	isPlacementPossible := poolPlacementInitiallyPossible

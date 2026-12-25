@@ -96,9 +96,6 @@ const (
 	choreographyGitStaleClaimAttemptCountNamesAttemptOneReservationErrorFormat                            = "execution: stale claim attempt %d names attempt-one reservation"
 	choreographyGitStaleClaimQueryNamesAnotherSignedAssignmentCauseErrorFormat                            = "execution: stale claim query names another signed assignment: %w"
 	choreographyGitStaleClaimNamesAnotherSignedRetryDecisionError                                         = "execution: stale claim names another signed retry decision"
-	choreographyGitInvalidChoreographyTaskBranchError                                                     = "execution: invalid choreography task branch"
-	choreographyGitTaskRefCasDidNotSettleCauseErrorFormat                                                 = "execution: task-ref CAS did not settle: %w"
-	choreographyGitTaskRefCasOutcomeIsNotExactError                                                       = "execution: task-ref CAS outcome is not exact"
 	choreographyGitAbsentState                                                                            = ""
 	choreographyGitMinimumPositiveBytes                                                       int64       = 1
 	choreographyGitNoTasks                                                                                = 0
@@ -1646,26 +1643,4 @@ func (g *GitChoreographyPersist) lookupReceiptOnce(ctx context.Context, q Choreo
 		}
 	}
 	return ChoreographyReceipt{}, choreographyGitReceiptMissing, nil
-}
-
-func (g *GitChoreographyPersist) advance(ctx context.Context, branch, oldOID, newOID string) error {
-	m := g.opts.Mailbox
-	if !strings.HasPrefix(branch, reservationBranchPrefix) {
-		return fmt.Errorf(choreographyGitInvalidChoreographyTaskBranchError)
-	}
-	if err := m.remote.PushAdvance(ctx, m.endpoint, newOID, branch, oldOID); err != nil {
-		if m.resolveOwnPush(ctx, branch, newOID, err) != pushLanded {
-			return fmt.Errorf(choreographyGitTaskRefCasDidNotSettleCauseErrorFormat, err)
-		}
-	}
-	// A successful push response can still race another writer; exact remote
-	// readback is the receipt's durable evidence.
-	tip, err := m.readRemoteTip(ctx, branch)
-	if err != nil || tip != newOID {
-		return fmt.Errorf(choreographyGitTaskRefCasOutcomeIsNotExactError)
-	}
-	if g.opts.OnRefAdvance != nil {
-		g.opts.OnRefAdvance(ctx, ChoreographyRefAdvance{Branch: branch, OldOID: oldOID, NewOID: newOID})
-	}
-	return nil
 }

@@ -80,16 +80,6 @@ type ChoreographyPreparedDiscovery struct {
 	Prepare func(string) (*PreparedProvider, error)
 }
 
-// ChoreographyPreparedTasks enumerates the complete nonreleasing provider
-// closure before initial branch creation, without running any provider.
-func (c *Coordinator) ChoreographyPreparedTasks(stages []release.ReservationStage) ([]ChoreographyPreparedTask, error) {
-	if c == nil {
-		return nil, fmt.Errorf(choreographyPreparedDiscoveryUnavailable)
-	}
-	return DiscoverChoreographyPreparedTasks(stages, ChoreographyPreparedDiscovery{
-		Inputs: c.dispatch.Inputs, Prepare: c.dispatch.Prepare})
-}
-
 // DiscoverChoreographyPreparedTasks shares one provider-closure traversal
 // between the first node and a peer independently compiling pinned inputs.
 func DiscoverChoreographyPreparedTasks(stages []release.ReservationStage,

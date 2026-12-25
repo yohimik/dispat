@@ -14,27 +14,6 @@ import (
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
 
-func (c *Coordinator) runChoreographyStage(ctx context.Context, task string,
-	request release.StageRequest) (release.StageOutcome, error) {
-	c.choreographySummary.Store(task, choreographyTaskSummary{Package: request.Release.Pkg.Name,
-		Stage: request.Stage})
-	space := request.Release.Pkg.Space
-	placement := resolveDescriptorPlacement(request.Descriptor, space)
-	preferred := choreographyStageNoIdentity
-	if request.Descriptor.Inputs == release.InputsOwnOutputs {
-		preferred = c.producerOf(request)
-	}
-	return c.placeTask(ctx, task, placement, space.BuildPlatforms, preferred,
-		func(ctx context.Context, lease *Lease, attempt int) (release.StageOutcome, error) {
-			return c.runChoreographyStageOnLease(ctx, choreographyStageLeaseOptions{
-				Task:    task,
-				Request: request,
-				Lease:   lease,
-				Attempt: attempt,
-			})
-		})
-}
-
 type choreographyStageLeaseOptions struct {
 	Task    string
 	Request release.StageRequest
