@@ -48,6 +48,19 @@ func reservationHeader(branch string) Header {
 		IssuedAt: time.Now().UTC().Format(time.RFC3339)}
 }
 
+// prepareTestReservation writes an inert, signed root commit for one logical
+// attempt, as a v2 coordinator once did before any task started.
+func prepareTestReservation(ctx context.Context, mailbox *GitMailbox, message *Reservation) (string, error) {
+	if message == nil {
+		return "", fmt.Errorf("execution: a reservation is required")
+	}
+	document, err := json.Marshal(message)
+	if err != nil {
+		return "", fmt.Errorf("execution: writing the reservation document: %w", err)
+	}
+	return mailbox.commitMessage(ctx, MessageReservation, document, nil, nil)
+}
+
 func TestReservationAndSlotAreInertUntilAssignment(t *testing.T) {
 	require.True(t, IsTransitionLegal("", MessageReservation, PartyOrchestrator))
 	require.True(t, IsTransitionLegal(MessageReservation, MessageAssignment, PartyOrchestrator))
@@ -62,7 +75,7 @@ func TestCleanupReadSeesBothReservationAndSlotRefs(t *testing.T) {
 	f := newMailboxFixture(t)
 	ctx := t.Context()
 	taskBranch, slotBranch := "dispat-task-run-a-1", "dispat-slot-node-run-0"
-	taskOID, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(taskBranch)})
+	taskOID, err := prepareTestReservation(ctx, f.mailbox, &Reservation{Header: reservationHeader(taskBranch)})
 	require.NoError(t, err)
 	slotOID, err := f.mailbox.PrepareSlotNotice(ctx, &SlotNotice{Header: reservationHeader(slotBranch)}, "")
 	require.NoError(t, err)
@@ -78,11 +91,11 @@ func TestObserveManyExactKeepsIndependentMemoAndForgetsVanishedRefs(t *testing.T
 	f := newMailboxFixture(t)
 	ctx := t.Context()
 	one, two, foreign := "dispat-task-one", "dispat-task-two", "dispat-task-foreign"
-	first, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(one)})
+	first, err := prepareTestReservation(ctx, f.mailbox, &Reservation{Header: reservationHeader(one)})
 	require.NoError(t, err)
-	second, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(two)})
+	second, err := prepareTestReservation(ctx, f.mailbox, &Reservation{Header: reservationHeader(two)})
 	require.NoError(t, err)
-	other, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(foreign)})
+	other, err := prepareTestReservation(ctx, f.mailbox, &Reservation{Header: reservationHeader(foreign)})
 	require.NoError(t, err)
 	require.NoError(t, f.git.PushCreateAtomic(ctx, f.endpoint, []gitx.CreateRef{
 		{Branch: one, OID: first}, {Branch: two, OID: second}, {Branch: foreign, OID: other},
@@ -121,7 +134,7 @@ func TestReservationAssignmentCarriesOnlySignedInputsAndActivatesWithSlot(t *tes
 	ctx := t.Context()
 	branch, slotBranch := "dispat-reserved-core-1", "dispat-slot-node-0"
 	reservation := &Reservation{Header: reservationHeader(branch)}
-	reservedOID, err := f.mailbox.PrepareReservation(ctx, reservation)
+	reservedOID, err := prepareTestReservation(ctx, f.mailbox, reservation)
 	require.NoError(t, err)
 	require.NoError(t, f.git.PushCreateAtomic(ctx, f.endpoint, []gitx.CreateRef{{Branch: branch, OID: reservedOID}}))
 
@@ -193,7 +206,7 @@ func TestCarrierGateRefusesUnsignedOrMismatchedDirectParentSet(t *testing.T) {
 	f := newMailboxFixture(t)
 	ctx := t.Context()
 	reservation := &Reservation{Header: reservationHeader("dispat-carrier-check")}
-	reservedOID, err := f.mailbox.PrepareReservation(ctx, reservation)
+	reservedOID, err := prepareTestReservation(ctx, f.mailbox, reservation)
 	require.NoError(t, err)
 	resultOID, err := f.mailbox.commitMessage(ctx, MessageResult, []byte(`{"status":"succeeded"}`), nil, nil)
 	require.NoError(t, err)

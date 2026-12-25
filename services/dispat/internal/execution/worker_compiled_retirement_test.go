@@ -154,9 +154,9 @@ func TestVanishedNoticeForgetsOnlyDrainedUnavailableRuns(t *testing.T) {
 	f := newMailboxFixture(t)
 	ctx := t.Context()
 	drained, pending := "dispat-slot-drained", "dispat-slot-pending"
-	drainedOID, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(drained)})
+	drainedOID, err := prepareTestReservation(ctx, f.mailbox, &Reservation{Header: reservationHeader(drained)})
 	require.NoError(t, err)
-	pendingOID, err := f.mailbox.PrepareReservation(ctx, &Reservation{Header: reservationHeader(pending)})
+	pendingOID, err := prepareTestReservation(ctx, f.mailbox, &Reservation{Header: reservationHeader(pending)})
 	require.NoError(t, err)
 	require.NoError(t, f.git.PushCreateAtomic(ctx, f.endpoint, []gitx.CreateRef{
 		{Branch: drained, OID: drainedOID}, {Branch: pending, OID: pendingOID}}))

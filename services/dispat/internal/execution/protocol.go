@@ -173,15 +173,6 @@ func CompiledClaimInputDigest(assignmentOID string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// FormatReservationBranch names one inert attempt without choosing a node.
-// The task digest keeps arbitrary package names out of a Git ref. Its signed
-// reservation still carries the complete task name and is the authority.
-func FormatReservationBranch(run, task string, attempt int) string {
-	sum := sha256.Sum256([]byte(task))
-	return reservationBranchPrefix + run + "-" + hex.EncodeToString(sum[:16]) +
-		"-" + strconv.Itoa(attempt)
-}
-
 // FormatSlotPrefix isolates one node's fixed dispatch slots. A digest avoids
 // one node name being a prefix of another node name in ref listings.
 func FormatSlotPrefix(node string) string {

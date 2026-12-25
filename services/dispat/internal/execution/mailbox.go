@@ -243,20 +243,6 @@ func (m *GitMailbox) PreparePinnedProbe(ctx context.Context, message *Assignment
 	return m.commitMessage(ctx, MessageAssignment, document, parents, nil)
 }
 
-// PrepareReservation writes an inert, signed root commit for one logical
-// attempt. The coordinator creates every eligible endpoint's branch at this
-// object before any task starts; a worker cannot execute a reservation.
-func (m *GitMailbox) PrepareReservation(ctx context.Context, message *Reservation) (string, error) {
-	if message == nil {
-		return "", fmt.Errorf("execution: a reservation is required")
-	}
-	document, err := json.Marshal(message)
-	if err != nil {
-		return "", fmt.Errorf("execution: writing the reservation document: %w", err)
-	}
-	return m.commitMessage(ctx, MessageReservation, document, nil, nil)
-}
-
 // PrepareAssignmentOnReservation binds the selected task to its existing
 // reservation and carries its exact source snapshots and admitted input
 // results as secondary parents. The push of this assignment transports all

@@ -56,7 +56,7 @@ func (c *Coordinator) BlockPreparedTask(ctx context.Context, packageName string)
 }
 
 // ChoreographyPreparedTask is an unreleasing provider command discovered
-// from the same declared provider-input closure as InitializeStageTasks.
+// from its consumers' declared provider-input closure.
 // Consumers are exact graph task IDs that must wait for its admitted output.
 type ChoreographyPreparedTask struct {
 	ReservationTask

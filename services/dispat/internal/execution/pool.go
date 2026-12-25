@@ -90,13 +90,6 @@ type LocalNode struct {
 	AuthorityID string
 }
 
-// EligibleWorker is a preflighted node that could run one declared task.
-// Capacity is the maximum number of its simultaneous one-slot tasks.
-type EligibleWorker struct {
-	Name     string
-	Capacity int
-}
-
 // WeightedPlacementRequest identifies one eligible placement and its exact
 // signed weight. A waiting request does not reserve any node capacity.
 type WeightedPlacementRequest struct {
@@ -104,22 +97,6 @@ type WeightedPlacementRequest struct {
 	Placement Placement
 	Preferred string
 	Weight    int
-}
-
-// EligibleWorkers lists every compatible worker before task execution starts.
-// The list is a superset of later placements; capacity and health may shrink.
-func (p *Pool) EligibleWorkers(platforms []string, placement Placement) []EligibleWorker {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	var eligible []EligibleWorker
-	for _, node := range p.nodes {
-		if node.isLocal || !node.isHealthy || !isNodeAllowed(node, placement) ||
-			!isPlatformCompatible(node.platform, platforms) {
-			continue
-		}
-		eligible = append(eligible, EligibleWorker{Name: node.name, Capacity: node.capacity})
-	}
-	return eligible
 }
 
 // choreographyRosterNodes snapshots the exact pool accepted at preflight.
