@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/yohimik/kit/pkg/logger"
+
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -204,10 +206,10 @@ func (r *Releaser) boundBody(rel *plan.Release, parts changelog.BodyParts) strin
 	}
 	tag := rel.TagName()
 	text := cutBody(parts, r.continuationLine(rel, tag))
-	r.Log.Warn().Str("code", plan.CodeGitHubBodyCut).Str("package", rel.Pkg.Name).Str("tag", tag).
-		Int("characters", utf8.RuneCountInString(rendered)).Int("kept", utf8.RuneCountInString(text)).
-		Int("limit", releaseBodyBudget).
-		Msg("github release body is over the API limit; it was cut at an entry and links the rest")
+	r.kitLog().Warn("github release body is over the API limit; it was cut at an entry and links the rest",
+		logger.Str("code", plan.CodeGitHubBodyCut), logger.Str("package", rel.Pkg.Name), logger.Str("tag", tag),
+		logger.Int("characters", utf8.RuneCountInString(rendered)), logger.Int("kept", utf8.RuneCountInString(text)),
+		logger.Int("limit", releaseBodyBudget))
 	return text
 }
 

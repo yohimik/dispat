@@ -20,9 +20,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
 	"github.com/yohimik/dispat/services/dispat/internal/httpx"
@@ -36,13 +38,14 @@ import (
 // switched off is ordinary configuration and stays at debug level; a release
 // held back by the channels it records on is a release-shaped decision the
 // operator should see, named by its channel.
-func LogSkip(log zerolog.Logger, spec model.GitHubSpec, rel *plan.Release) {
+func LogSkip(zeroLog zerolog.Logger, spec model.GitHubSpec, rel *plan.Release) {
+	log := logbridge.FromZerolog(zeroLog)
 	if !spec.Enabled {
-		log.Debug().Str("package", rel.Pkg.Name).Msg("github release disabled by config")
+		log.Debug("github release disabled by config", logger.Str("package", rel.Pkg.Name))
 		return
 	}
-	log.Info().Str("package", rel.Pkg.Name).Str("tag", rel.TagName()).Str("channel", rel.Channel).
-		Msg("github release skipped: the release's channel is not in github.channels")
+	log.Info("github release skipped: the release's channel is not in github.channels",
+		logger.Str("package", rel.Pkg.Name), logger.Str("tag", rel.TagName()), logger.Str("channel", rel.Channel))
 }
 
 // DefaultAPIURL is the public GitHub REST API endpoint.
@@ -119,7 +122,9 @@ type Releaser struct {
 	Format changelog.Format
 	Client *http.Client // default: 30s-timeout client
 	// Log carries the skip notices and the invalid-attachment warnings. The
-	// zero value discards them.
+	// zero value discards them. It is converted to kit's logger on first use
+	// and kept: set it before the first call, since a later assignment is not
+	// seen.
 	Log zerolog.Logger
 
 	// CommitSHA, when set (release-commit mode), is recorded in the release
@@ -147,6 +152,18 @@ type Releaser struct {
 	// Unexported: tests shrink the delay, nothing else has a reason to.
 	retries    int
 	retryDelay time.Duration
+
+	// log is Log converted to kit's logger on first use, once per releaser:
+	// callers build a Releaser as a literal, so there is no constructor to
+	// convert it in.
+	logOnce sync.Once
+	log     *logger.Logger
+}
+
+// kitLog answers Log as a kit logger.
+func (r *Releaser) kitLog() *logger.Logger {
+	r.logOnce.Do(func() { r.log = logbridge.FromZerolog(r.Log) })
+	return r.log
 }
 
 type releaseRequest struct {
@@ -351,9 +368,11 @@ func (e *StatusError) Error() string {
 // logCall is the one debug line every request attempt leaves behind; status 0
 // stands for a transport error that produced no response.
 func (r *Releaser) logCall(call apiCall, status, attempt int, start time.Time) {
-	r.Log.Debug().Str("method", call.Method).Str("what", call.What).
-		Int("status", status).Int("attempt", attempt).
-		Dur("elapsed", time.Since(start)).Msg("github api call")
+	if log := r.kitLog(); log.IsEnabled(logger.LevelDebug) {
+		log.Debug("github api call", logger.Str("method", call.Method), logger.Str("what", call.What),
+			logger.Int("status", status), logger.Int("attempt", attempt),
+			logger.Duration("elapsed", time.Since(start)))
+	}
 }
 
 // retryAfterOf reads a Retry-After the server named in whole seconds; zero
@@ -392,8 +411,8 @@ func (r *Releaser) Record(ctx context.Context, rel *plan.Release) error {
 	tag := rel.TagName()
 	export, ok := rel.Output(plan.GitHubExport)
 	if !ok && !r.AllPackages {
-		r.Log.Info().Str("package", rel.Pkg.Name).Str("tag", tag).
-			Msgf("github release skipped: no script exported %s", plan.GitHubExport)
+		r.kitLog().Info("github release skipped: no script exported "+plan.GitHubExport,
+			logger.Str("package", rel.Pkg.Name), logger.Str("tag", tag))
 		return nil
 	}
 	// A PACKAGE_<KEY> export overrides both the documented commit and the
@@ -411,16 +430,15 @@ func (r *Releaser) Record(ctx context.Context, rel *plan.Release) error {
 	case err != nil:
 		return err
 	case existing != nil:
-		r.Log.Warn().Str("code", plan.CodeGitHubReleaseExists).
-			Str("package", rel.Pkg.Name).Str("tag", tag).Bool("draft", existing.Draft).
-			Msg("github release already exists, skipped")
+		r.kitLog().Warn("github release already exists, skipped", logger.Str("code", plan.CodeGitHubReleaseExists),
+			logger.Str("package", rel.Pkg.Name), logger.Str("tag", tag), logger.Bool("draft", existing.Draft))
 		return r.reconcileAssets(ctx, existing, export, tag)
 	}
 
 	// One lookup for the whole release: the name and every configured line
 	// interpolate against the same variables.
 	look := changelog.ReleaseLookup(rel)
-	changelog.LogRecordPolicy(logbridge.FromZerolog(r.Log), rel, r.Format)
+	changelog.LogRecordPolicy(r.kitLog(), rel, r.Format)
 	body := r.RenderBody(rel, look, sha, r.Note)
 	// The release is named after its tag unless the format says otherwise. The
 	// tag itself is never renamed: it is what the release hangs off.
@@ -452,14 +470,14 @@ func (r *Releaser) Record(ctx context.Context, rel *plan.Release) error {
 	if err != nil {
 		return err
 	}
-	r.Log.Info().Str("package", rel.Pkg.Name).Str("tag", tag).Bool("draft", r.Draft).
-		Msg("github release created")
+	r.kitLog().Info("github release created",
+		logger.Str("package", rel.Pkg.Name), logger.Str("tag", tag), logger.Bool("draft", r.Draft))
 	if r.Draft {
 		// Said out loud, because the tag the release names does not exist as
 		// a ref until someone publishes it: an installer or a self-update
 		// pointed at that tag finds nothing in the meantime.
-		r.Log.Info().Str("package", rel.Pkg.Name).Str("tag", tag).
-			Msg("the release is a draft: it stays invisible at its tag until it is published")
+		r.kitLog().Info("the release is a draft: it stays invisible at its tag until it is published",
+			logger.Str("package", rel.Pkg.Name), logger.Str("tag", tag))
 	}
 	paths := r.attachmentPaths(export, tag)
 	if len(paths) == 0 {
@@ -563,8 +581,8 @@ func (r *Releaser) lookupDraft(ctx context.Context, tag string) (*existingReleas
 			return nil, nil
 		}
 	}
-	r.Log.Debug().Str("tag", tag).Int("pages", draftLookupPages).
-		Msg("no draft found within the searched pages of the release listing")
+	r.kitLog().Debug("no draft found within the searched pages of the release listing",
+		logger.Str("tag", tag), logger.Int("pages", draftLookupPages))
 	return nil, nil
 }
 
@@ -598,22 +616,23 @@ func (r *Releaser) reconcileAssets(ctx context.Context, release *existingRelease
 func (r *Releaser) uploadAll(ctx context.Context, uploadURL, tag string, paths []string, uploaded map[string]bool) error {
 	var errs []error
 	sent := make(map[string]bool, len(paths))
+	log := r.kitLog()
 	for _, p := range paths {
 		name := filepath.Base(p)
 		if uploaded[name] {
-			r.Log.Debug().Str("tag", tag).Str("asset", name).
-				Msg("github release asset already uploaded, skipped")
+			if log.IsEnabled(logger.LevelDebug) {
+				log.Debug("github release asset already uploaded, skipped", logger.Str("tag", tag), logger.Str("asset", name))
+			}
 			continue
 		}
 		if sent[name] {
-			r.Log.Warn().Str("tag", tag).Str("asset", name).Str("path", p).
-				Msg("github release asset name repeats in the export, skipped")
+			log.Warn("github release asset name repeats in the export, skipped",
+				logger.Str("tag", tag), logger.Str("asset", name), logger.Str("path", p))
 			continue
 		}
 		sent[name] = true
 		if err := r.uploadAsset(ctx, uploadURL, tag, p); err != nil {
-			r.Log.Error().Str("tag", tag).Str("path", p).Err(err).
-				Msg("github release asset upload failed")
+			log.Error("github release asset upload failed", logger.Str("tag", tag), logger.Str("path", p), logger.Err(err))
 			errs = append(errs, err)
 		}
 	}
@@ -640,8 +659,8 @@ func (r *Releaser) attachmentPaths(export, tag string) []string {
 			paths = append(paths, p)
 			continue
 		}
-		r.Log.Warn().Str("tag", tag).Str("path", p).Str("reason", reason).
-			Msgf("github release asset skipped: invalid %s entry", plan.GitHubExport)
+		r.kitLog().Warn("github release asset skipped: invalid "+plan.GitHubExport+" entry",
+			logger.Str("tag", tag), logger.Str("path", p), logger.Str("reason", reason))
 	}
 	return paths
 }
