@@ -400,11 +400,21 @@ for Turborepo, and the chain 2.09 s against 2.84 s, 2.96 s and 2.07 s. Earlier r
 Lerna's splits: commit 48dea18d by about 1.0 and 0.8 seconds, candidate 5077c62b by about 1.7 and 2 seconds, and the
 campaign recorded before the interpretation change by about 3 seconds (6.35 s against 3.35 s in the wide cell). Those
 revisions named the mailbox by its `file://` URL, so the change since then includes the move to a mailbox read in place
-as well as the engine's changes. The split does no scheduling, transport or verification, so the gap to Turborepo's
-split is what dispat's coordination costs on tasks this short with a mailbox on the same host. Read the gap of the
-revision you run from the table below; the [distributed execution
-page](../distributed-execution.md#which-mode-for-which-workload) gives every cell of the 084e7d5f run and how dispat
-compares with each split.
+as well as the engine's changes. Those rows did not run the same command line: dispat ran each task's hold command
+directly, and Nx, Lerna and Turborepo ran it as `npm run build`, which starts npm for every task.
+
+Every cell now also runs dispat through `npm run build`, and Nx and Turborepo through the cheapest start each
+supports, so each comparison can be read like for like, as [below](#what-each-row-runs). With the binary of commit
+3ea54315, measured on an arm64 Mac under Docker, the median of ten repetitions per row in two passes, dispat finished
+after Turborepo's fastest run in all six shared cells in both readings. With `npm run build` for every tool,
+compilation was 0.46 s to 0.63 s behind, and 0.94 s in `chains`. With each tool's cheapest start, it was 0.43 s to
+0.64 s behind, and 0.85 s in `chains`. With `npm run build` dispat finished before Nx's and Lerna's runs in every cell
+but `ladder`, where it finished after Nx's; with each tool's cheapest start it finished after them in every cell. The split does no scheduling, transport or
+verification, so the gap to Turborepo's split is what dispat's coordination costs on tasks this short with a mailbox
+on the same host: a later first build (0.19 s to 0.33 s after the window opened, against 0.02 s for Turborepo with
+bun) and a longer hand-off on each executor (42 to 89 ms against 7 to 11 ms). Read the gap of the revision you run
+from the table below; the [distributed execution page](../distributed-execution.md#which-mode-for-which-workload)
+gives every cell of both runs.
 
 The `skew`, `long`, `ladder` and `chains` cells ask where a coordinator can pay for itself. `skew` has durations a split by
 package order cannot balance, beside the splits by turns and by known durations that can. `long` has tasks long
@@ -427,6 +437,34 @@ fixture adds only what Turborepo needs, a `turbo.json` and a `packageManager` fi
 Nx and Lerna fixtures are unchanged. Campaigns recorded before Turborepo joined have no Turborepo rows. The 084e7d5f
 figures quoted above include it; the older ones predate it.
 
+### What each row runs
+
+Every task holds the same time, but what starts it differs, and on tasks this short that start is part of the
+window. The **Each task runs as** column of the table says what started every task of a row, and to which reading of
+the comparison the row belongs. Rows of one reading are comparable with each other; a row of one reading is not
+comparable with a row of the other.
+
+| Each task runs as | Rows | Reading |
+|---|---|---|
+| `npm run build`: npm starts, reads the package's `build` script and runs the hold command through `sh -c` | dispat's compilation in every cell the tools share, and its hybrid and interpretation in `wide`; every row of Nx, Lerna and Turborepo | **A**: the same command line for every tool |
+| the hold command through `sh -c`, as the package's dispat script | every other dispat row | **B**: dispat's cheapest start |
+| `bun run build`, with `bun@1.5.0` as the workspace's package manager | Turborepo's fastest splits and its local run | **B**: Turborepo's cheapest start, since it always starts a task through a package manager |
+| the hold command through Nx's `nx:run-commands` executor, in the package's folder | Nx's fastest splits and its local run | **B**: Nx's cheapest start |
+
+In reading A every tool's fixture holds the same workspace manifest and package scripts, and npm finds the same
+workspace above each package; dispat starts `npm run build` through `sh -c`, which Turborepo does not, a shell that
+costs less than a millisecond. In the experiments image an empty script starts in 47 ms through `npm run`, 1 ms
+through `bun run`, 7 ms through `pnpm run` and under 1 ms through `sh -c`. pnpm's first task under Turborepo started
+1.4 s into the window, so bun is Turborepo's cheapest start, and the campaign runs no pnpm row. Lerna can start its
+tasks through Nx's executor too; measured that way on the Mac it finished after Nx in every cell, so the campaign runs
+Lerna through `npm run build` alone.
+Reading B rows run only the splits that were each tool's fastest and its local run: in `wide` and `long` the
+`manual-split`, in `chain` the `serial` run, in `skew` the `round-robin` and `best-split`, in `ladder` the `waves`
+and in `chains` the `best-split`. The other splits lost by more than two seconds at commit 084e7d5f, more than the
+package manager's starts on their critical executor. Campaigns recorded before these rows have reading A rows for Nx, Lerna and
+Turborepo and reading B rows for dispat, and no row to compare either with: a record that names no runner ran the
+tool's default, the hold command for dispat and `npm run build` for the others.
+
 <ExperimentsModesTable />
 
 | Cell | Fixture | Tools and modes |
@@ -440,14 +478,16 @@ figures quoted above include it; the older ones predate it.
 | `ladder` | 5 levels of 2 packages, each package depending on both packages of the level before it, builds held 1 s; root budget 10 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `waves` (one level at a time, one package per executor, a stop after each level), `serial` and `local`; Changesets `unsupported` |
 | `chains` | chains of 1, 2, 4 and 8 packages, each build held 750 ms, then 4 independent packages held 250 ms: 19 packages; root budget 19 | dispat in all three modes and `local`; Nx, Lerna and Turborepo `manual-split` (halves by package order), `round-robin` (by turns), `best-split` (longest total first, knowing every duration), each keeping a chain on one executor, `waves` (one depth at a time) and `local`; Changesets `unsupported` |
 
-A dispat cell runs its three modes and `local` in one container, three repetitions each, interleaved and in rotated order. Every
-repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
+A dispat cell runs its three modes and `local`, and its `npm run build` rows, in one container, three repetitions
+each, interleaved and in rotated order; an Nx or Turborepo cell runs its splits through both of its runners the same
+way. Every repetition starts from the same commits. The table shows completed trials of planned trials, and each figure as its
 median with its range and sample count. A failed or timed-out repetition has no duration and counts as a trial.
 
 Before publication, the release workflow runs these cells on the checkout's own binary in a lane of its own, beside
 the test lanes and the release experiments, and a failed dispat cell blocks the release. The tests workflow runs them
 in a job beside its test lanes when a change reaches dispat, the harness or the experiments package.
 
+- **Each task runs as**: what started every task of the row, and its reading, as [above](#what-each-row-runs).
 - **Window**: from before the executors start until the coordinator, or every comparison executor, has exited and every
   held task has left its record. Executor shutdown is outside it.
 - **First build start**: each repetition's, not only a median. Campaigns recorded before this release show it at one
@@ -476,7 +516,7 @@ in a job beside its test lanes when a change reaches dispat, the harness or the 
 - **First-node interpreted tasks**: tasks the graph labels with hybrid's interpreted segment.
 
 A dispat cell fails when a repetition does not complete, a task leaves no record, a distributed build runs off a named
-executor, the distributed modes fix different plan digests, hybrid carries effect command bytes, a chain or release runs out of order, or a
+executor, the distributed modes run through one runner fix different plan digests, hybrid carries effect command bytes, a chain or release runs out of order, or a
 first-only step runs on an executor. After its last cell the campaign reads its records by the rules the test report
 applies, and fails when one is refused. A slower mode is a record, not a failure. Nx, Lerna and Turborepo cells are records of
 those tools, as in the other experiments.
