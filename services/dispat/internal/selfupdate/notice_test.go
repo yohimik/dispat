@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // version is a parsed version, for the tests that build a Result by hand.
@@ -77,7 +78,7 @@ func TestCheckNeverStartsForALocalBuild(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	ch := Check(context.Background(), Source{APIURL: srv.URL}, Build{Version: "dev", Origin: OriginDev})
+	ch := Check(context.Background(), Source{scheduler: clock.System{}, APIURL: srv.URL}, Build{Version: "dev", Origin: OriginDev})
 	select {
 	case <-ch:
 		t.Fatal("a local build has nothing to report")
@@ -116,7 +117,7 @@ func TestCheckStopsWithTheContext(t *testing.T) {
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	ch := Check(ctx, Source{APIURL: srv.URL}, Build{Version: "1.0.0"})
+	ch := Check(ctx, Source{scheduler: clock.System{}, APIURL: srv.URL}, Build{Version: "1.0.0"})
 	<-started
 	cancel()
 	select {

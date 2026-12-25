@@ -23,6 +23,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/install"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
@@ -97,8 +98,8 @@ func toolRepo(t *testing.T, token, tag string, assets ...string) (selfupdate.Sou
 	}))
 	t.Cleanup(srv.Close)
 	base = srv.URL
-	return selfupdate.Source{APIURL: srv.URL, Owner: "acme", Repo: "tool",
-		TagPrefix: "v", Command: install.Command, Token: token}, seen
+	return selfupdate.NewSource(clock.System{}, selfupdate.Source{APIURL: srv.URL, Owner: "acme", Repo: "tool",
+		TagPrefix: "v", Command: install.Command, Token: token}), seen
 }
 
 // signInPage stands in for what github.com serves at the public download URL
@@ -308,7 +309,7 @@ func TestInstallWithoutAChecksumSaysSo(t *testing.T) {
 // TestInstallRollbackNeedsNoRelease: a rollback restores what is already
 // installed, so it reads nothing and reports what it found either way.
 func TestInstallRollbackNeedsNoRelease(t *testing.T) {
-	opts, out := instOpts(t, selfupdate.Source{APIURL: "http://example.invalid"})
+	opts, out := instOpts(t, selfupdate.NewSource(clock.System{}, selfupdate.Source{APIURL: "http://example.invalid"}))
 	opts.Rollback, opts.Check = true, true
 	installed := filepath.Join(opts.BinDir, "tool")
 
@@ -347,7 +348,7 @@ func TestInstallRollbackNeedsNoRelease(t *testing.T) {
 // would end up on PATH. --check names it rather than promising a restore, and
 // the rollback refuses it with the remedy and moves nothing.
 func TestInstallRollbackRefusesAFolderAtTheBackup(t *testing.T) {
-	opts, out := instOpts(t, selfupdate.Source{APIURL: "http://example.invalid"})
+	opts, out := instOpts(t, selfupdate.NewSource(clock.System{}, selfupdate.Source{APIURL: "http://example.invalid"}))
 	opts.Rollback, opts.Check = true, true
 	installed := filepath.Join(opts.BinDir, "tool")
 	require.NoError(t, os.WriteFile(installed, []byte("current"), 0o755))
@@ -371,7 +372,7 @@ func TestInstallRollbackRefusesAFolderAtTheBackup(t *testing.T) {
 // TestInstallRollbackSpeaksJSON: the same three answers as fields, for the
 // job that has to record what it did to a runner.
 func TestInstallRollbackSpeaksJSON(t *testing.T) {
-	opts, out := instOpts(t, selfupdate.Source{APIURL: "http://example.invalid"})
+	opts, out := instOpts(t, selfupdate.NewSource(clock.System{}, selfupdate.Source{APIURL: "http://example.invalid"}))
 	opts.Rollback, opts.JSON, opts.Check = true, true, true
 	installed := filepath.Join(opts.BinDir, "tool")
 
@@ -568,8 +569,8 @@ func noDigestSource(t *testing.T, tag string, assets ...string) selfupdate.Sourc
 		_ = json.NewEncoder(w).Encode(list)
 	}))
 	t.Cleanup(srv.Close)
-	return selfupdate.Source{APIURL: srv.URL, Owner: "acme", Repo: "tool",
-		TagPrefix: "v", Command: install.Command}
+	return selfupdate.NewSource(clock.System{}, selfupdate.Source{APIURL: srv.URL, Owner: "acme", Repo: "tool",
+		TagPrefix: "v", Command: install.Command})
 }
 
 // writeDigestFile writes the file the fixture's published digest describes,

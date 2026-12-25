@@ -101,7 +101,7 @@ func (r *runner) logger() zerolog.Logger {
 // config file, a git repository or a valid command line.
 func (r *runner) versionOrHelp() (int, bool) {
 	if r.isDispatVersionAsked() {
-		*r.update = startUpdateCheck(r.checkCtx, r.o, r.fs, orDefault(*r.o.logFormat, "pretty"), true)
+		*r.update = r.startUpdateCheck(orDefault(*r.o.logFormat, "pretty"), true)
 		r.update.status = true
 		fmt.Fprintln(r.stdout, logo)
 		fmt.Fprintln(r.stdout, "\n"+versionLine())
@@ -688,7 +688,7 @@ func (r *runner) runPreConfig() (int, bool) {
 		// These have no updateCheck option to consult, so the environment
 		// variable is the whole of their opt-out. self-update is left out on
 		// purpose: it reports the answer itself.
-		*r.update = startUpdateCheck(r.checkCtx, r.o, r.fs, orDefault(*r.o.logFormat, "pretty"), true)
+		*r.update = r.startUpdateCheck(orDefault(*r.o.logFormat, "pretty"), true)
 	}
 	switch {
 	case cmd == cmdInit:
@@ -809,7 +809,7 @@ func (r *runner) runSelfUpdate() int {
 	log := newLogger(orDefault(*r.o.logLevel, "info"), format, r.stdout)
 	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
-	src := updateSource(r.o, r.fs)
+	src := updateSource(r.scheduler, r.o, r.fs)
 	src.Prerelease = *r.o.suPrerelease
 	src.Log = log
 	pending, err := app.SelfUpdate(ctx, app.SelfUpdateOptions{
@@ -901,7 +901,7 @@ func (r *runner) runInstall() int {
 	ctx, stop := r.interrupts.interruptibleContext()
 	defer stop()
 
-	src := updateSource(r.o, r.fs)
+	src := updateSource(r.scheduler, r.o, r.fs)
 	src.Owner, src.Repo = r.repository.Owner, r.repository.Repo
 	// The repository's own host decides the endpoint unless --api-url named
 	// one, which is what makes a GitHub Enterprise URL work with nothing else
@@ -1148,7 +1148,7 @@ func (r *runner) runConfigured() int {
 	// Now that the configuration has spoken, the check can start: a run that
 	// switched it off must make no request at all, which means not making one
 	// before the option has been read.
-	*r.update = startUpdateCheck(r.checkCtx, r.o, r.fs, cfg.LogFormat, cfg.IsUpdateCheckEnabled())
+	*r.update = r.startUpdateCheck(cfg.LogFormat, cfg.IsUpdateCheckEnabled())
 
 	return r.dispatch(ctx, command)
 }

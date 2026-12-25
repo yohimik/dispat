@@ -19,6 +19,7 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
@@ -100,7 +101,7 @@ func releaseRepo(t *testing.T, token string, tags ...string) (selfupdate.Source,
 	}))
 	t.Cleanup(srv.Close)
 	base = srv.URL
-	return selfupdate.Source{APIURL: srv.URL, Owner: "o", Repo: "r", Token: token}, seen
+	return selfupdate.NewSource(clock.System{}, selfupdate.Source{APIURL: srv.URL, Owner: "o", Repo: "r", Token: token}), seen
 }
 
 func afterTags(path string) (string, bool) {
@@ -281,7 +282,7 @@ func TestSelfUpdateReportsAVersionNobodyPublished(t *testing.T) {
 // has never been updated. The refusal names both ways forward, because the
 // backup may simply have aged out.
 func TestSelfUpdateRollbackWithNothingKept(t *testing.T) {
-	o, out := opts(t, released, selfupdate.Source{})
+	o, out := opts(t, released, selfupdate.NewSource(clock.System{}, selfupdate.Source{}))
 	o.Rollback = true
 
 	_, err := SelfUpdate(context.Background(), *o)
@@ -290,7 +291,7 @@ func TestSelfUpdateRollbackWithNothingKept(t *testing.T) {
 
 	// Under --check the same state is an answer rather than a failure: there
 	// is nothing to roll back to, so nothing would change.
-	o, out = opts(t, released, selfupdate.Source{})
+	o, out = opts(t, released, selfupdate.NewSource(clock.System{}, selfupdate.Source{}))
 	o.Rollback, o.Check = true, true
 	pending, err := SelfUpdate(context.Background(), *o)
 	require.NoError(t, err)
@@ -374,7 +375,7 @@ func withNotes(t *testing.T, tag, body string) selfupdate.Source {
 		_ = json.NewEncoder(w).Encode([]map[string]any{rel})
 	}))
 	t.Cleanup(srv.Close)
-	return selfupdate.Source{APIURL: srv.URL, Owner: "o", Repo: "r"}
+	return selfupdate.NewSource(clock.System{}, selfupdate.Source{APIURL: srv.URL, Owner: "o", Repo: "r"})
 }
 
 // TestSelfUpdateCheckShowsWhatWouldArrive: --check is the invocation you run

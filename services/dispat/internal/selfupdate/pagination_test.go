@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // TestListingDoesNotFollowPaginationOffTheApiHost: every listing request
@@ -38,7 +39,7 @@ func TestListingDoesNotFollowPaginationOffTheApiHost(t *testing.T) {
 	}))
 	t.Cleanup(api.Close)
 
-	s := &Source{APIURL: api.URL, Owner: "o", Repo: "r", Token: "secret-token"}
+	s := &Source{scheduler: clock.System{}, APIURL: api.URL, Owner: "o", Repo: "r", Token: "secret-token"}
 	rel, err := s.Latest(context.Background())
 
 	require.NoError(t, err, "the page that did arrive is still a complete answer")
@@ -69,7 +70,7 @@ func TestListingFollowsPaginationOnTheSameHost(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 
-	s := &Source{APIURL: base, Owner: "o", Repo: "r", Token: "secret-token"}
+	s := &Source{scheduler: clock.System{}, APIURL: base, Owner: "o", Repo: "r", Token: "secret-token"}
 	rel, err := s.Latest(context.Background())
 
 	require.NoError(t, err)

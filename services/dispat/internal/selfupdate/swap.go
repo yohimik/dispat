@@ -1,10 +1,19 @@
 package selfupdate
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"time"
+
+	"github.com/yohimik/kit/pkg/clock"
+)
+
+// errReplaceWithoutClock and errRestoreWithoutClock refuse a nil clock
+// before anything is moved.
+var (
+	errReplaceWithoutClock = errors.New("selfupdate: Replace has no clock: pass the composition root's")
+	errRestoreWithoutClock = errors.New("selfupdate: Restore has no clock: pass the composition root's")
 )
 
 // Replace puts incoming where exe is, keeping the outgoing binary as exe's
@@ -21,9 +30,13 @@ import (
 // Whatever an earlier update left parked by a crash is put back or cleared
 // first (see recoverParkedBackups), so the backup it finds is the one a
 // completed update would have left.
-func Replace(exe, incoming string) (string, error) {
+func Replace(scheduler clock.Schedulerx, exe, incoming string) (string, error) {
+	if scheduler == nil {
+		return "", errReplaceWithoutClock
+	}
 	backup := BackupPath(exe)
-	recoverParkedBackups(backup, time.Now())
+	recoverParkedBackups(backup, scheduler.Now())
+	swap := installation{scheduler: scheduler, exe: exe, incoming: incoming}
 	if _, err := os.Lstat(exe); os.IsNotExist(err) {
 		// A first install writes nothing at the backup's path, so what stands
 		// there decides only whether a rollback copy is reported, never
@@ -31,7 +44,7 @@ func Replace(exe, incoming string) (string, error) {
 		if present, err := isPreviousBackupPresent(backup); err != nil || !present {
 			backup = ""
 		}
-		return installFirst(exe, incoming, backup)
+		return swap.first(backup)
 	}
 	// Keep an older backup until the new binary is installed. Removing it
 	// before the swap would erase a working rollback even when the incoming
@@ -40,25 +53,34 @@ func Replace(exe, incoming string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return installReplacement(exe, incoming, prior)
+	return swap.replacement(prior)
 }
 
-// installFirst has one atomic rename because no executable needs to move away.
-func installFirst(exe, incoming, backup string) (string, error) {
+// installation is one binary moving into exe's place, and the clock that dates
+// the backup it leaves.
+type installation struct {
+	scheduler     clock.Schedulerx
+	exe, incoming string
+}
+
+// first has one atomic rename because no executable needs to move away.
+func (i installation) first(backup string) (string, error) {
+	exe, incoming := i.exe, i.incoming
 	if err := os.Rename(incoming, exe); err != nil {
 		return "", fmt.Errorf("selfupdate: installing %s: %w", exe, err)
 	}
 	if backup != "" {
 		// The rollback was already present, but its retention period starts
 		// when it becomes the installed binary's backup.
-		touch(backup)
+		touch(backup, i.scheduler.Now())
 	}
 	return backup, nil
 }
 
-// installReplacement restores both recoverable versions if its second rename
-// fails. A failed restoration reports exactly where each version remains.
-func installReplacement(exe, incoming string, prior previousBackup) (string, error) {
+// replacement restores both recoverable versions if its second rename fails.
+// A failed restoration reports exactly where each version remains.
+func (i installation) replacement(prior previousBackup) (string, error) {
+	exe, incoming := i.exe, i.incoming
 	backup := prior.path
 	if err := os.Rename(exe, backup); err != nil {
 		return "", prior.restore(fmt.Errorf("selfupdate: moving %s aside: %w", exe, err))
@@ -77,7 +99,7 @@ func installReplacement(exe, incoming string, prior previousBackup) (string, err
 	// The backup's clock starts now. Without this it would carry the mtime
 	// the outgoing binary was built or downloaded with, and PruneBackup would
 	// read that as an age it does not have.
-	touch(backup)
+	touch(backup, i.scheduler.Now())
 	return backup, prior.discard()
 }
 
@@ -239,9 +261,12 @@ func (b previousBackup) discard() error {
 // CheckRestorableBackup accepts is rotated in: a folder standing at the
 // backup's path is somebody's, and moving it into exe's place would put it on
 // PATH.
-func Restore(exe string) (err error) {
+func Restore(scheduler clock.Schedulerx, exe string) (err error) {
+	if scheduler == nil {
+		return errRestoreWithoutClock
+	}
 	backup := BackupPath(exe)
-	recoverParkedBackups(backup, time.Now())
+	recoverParkedBackups(backup, scheduler.Now())
 	if err := CheckRestorableBackup(exe); err != nil {
 		return err
 	}
@@ -278,6 +303,6 @@ func Restore(exe string) (err error) {
 		// report a restore that did happen rather than a failure.
 		return fmt.Errorf("selfupdate: restored %s, but %w: %v", exe, ErrBackupNotKept, err)
 	}
-	touch(backup)
+	touch(backup, scheduler.Now())
 	return nil
 }

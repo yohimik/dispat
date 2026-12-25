@@ -71,6 +71,22 @@ type Source struct {
 	// Log carries the reasons a release was passed over. The zero value
 	// discards them.
 	Log zerolog.Logger
+	// scheduler measures the API calls' timeouts. Only NewSource sets it, so a
+	// source assembled without a clock refuses to call the API.
+	scheduler clock.Schedulerx
+}
+
+// errSourceWithoutClock is a Source built as a literal outside NewSource.
+var errSourceWithoutClock = errors.New("selfupdate: the release source has no clock: give NewSource one")
+
+// NewSource returns settings as a source that measures its API calls on
+// scheduler. A nil scheduler panics with errSourceWithoutClock.
+func NewSource(scheduler clock.Schedulerx, settings Source) Source {
+	if scheduler == nil {
+		panic(errSourceWithoutClock)
+	}
+	settings.scheduler = scheduler
+	return settings
 }
 
 // Asset is one file attached to a release.
@@ -187,6 +203,9 @@ func (s *Source) client() *http.Client {
 // is an answer rather than a failure: a 404 from the by-tag lookup means the
 // version has no release, which is exactly what the lookup asked.
 func (s *Source) get(ctx context.Context, url string, tolerate int, what string) ([]byte, http.Header, int, error) {
+	if s.scheduler == nil {
+		return nil, nil, 0, errSourceWithoutClock
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("%s: %w", s.what(), err)
@@ -195,7 +214,7 @@ func (s *Source) get(ctx context.Context, url string, tolerate int, what string)
 	if s.Token != "" {
 		req.Header.Set("Authorization", "Bearer "+s.Token)
 	}
-	resp, err := httpx.Do(clock.System{}, s.client(), req)
+	resp, err := httpx.Do(s.scheduler, s.client(), req)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("%s: %s: %w", s.what(), what, err)
 	}

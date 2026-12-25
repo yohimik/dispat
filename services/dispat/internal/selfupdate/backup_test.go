@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // TestBackupPathKeepsAWindowsExtension: on Unix the name simply gains
@@ -73,14 +74,14 @@ func TestRollbackRotatesSoItIsReversible(t *testing.T) {
 	fakeBinary(t, exe, "1.1.0")
 	fakeBinary(t, BackupPath(exe), "1.0.0")
 
-	from, to, err := Rollback(context.Background(), exe)
+	from, to, err := Rollback(context.Background(), clock.System{}, exe)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0", from)
 	assert.Equal(t, "1.0.0", to)
 	assert.Contains(t, string(read(t, exe)), "1.0.0", "the kept binary is in place")
 	assert.Contains(t, string(read(t, BackupPath(exe))), "1.1.0", "the one it replaced is the new backup")
 
-	from, to, err = Rollback(context.Background(), exe)
+	from, to, err = Rollback(context.Background(), clock.System{}, exe)
 	require.NoError(t, err)
 	assert.Equal(t, "1.0.0", from)
 	assert.Equal(t, "1.1.0", to)
@@ -102,7 +103,7 @@ func TestRollbackRestartsTheBackupsClock(t *testing.T) {
 	old := time.Now().Add(-30 * 24 * time.Hour)
 	require.NoError(t, os.Chtimes(exe, old, old))
 
-	_, _, err := Rollback(context.Background(), exe)
+	_, _, err := Rollback(context.Background(), clock.System{}, exe)
 	require.NoError(t, err)
 	assert.False(t, PruneBackup(exe, time.Now()), "the new backup is new, however old the file was")
 	assert.FileExists(t, BackupPath(exe))
@@ -117,10 +118,10 @@ func TestRollbackWithNothingToRollBackTo(t *testing.T) {
 	exe := filepath.Join(dir, "dispat")
 	fakeBinary(t, exe, "1.0.0")
 
-	_, _, err := Rollback(context.Background(), exe)
+	_, _, err := Rollback(context.Background(), clock.System{}, exe)
 	assert.ErrorIs(t, err, ErrNoBackup)
 
-	_, err = BackupVersion(context.Background(), exe)
+	_, err = BackupVersion(context.Background(), clock.System{}, exe)
 	assert.ErrorIs(t, err, ErrNoBackup)
 }
 
@@ -133,7 +134,7 @@ func TestRollbackRefusesABackupThatDoesNotRun(t *testing.T) {
 	fakeBinary(t, exe, "1.1.0")
 	brokenBinary(t, BackupPath(exe))
 
-	_, _, err := Rollback(context.Background(), exe)
+	_, _, err := Rollback(context.Background(), clock.System{}, exe)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not run")
 	assert.Contains(t, string(read(t, exe)), "1.1.0", "the working binary is untouched")

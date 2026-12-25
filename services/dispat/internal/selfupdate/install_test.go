@@ -18,6 +18,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // The install and rollback paths both run the binary they are about to trust,
@@ -46,14 +47,14 @@ func TestVersionValidatorRequiresExactVersion(t *testing.T) {
 	for _, version := range []string{"1.2.30", "1.2.3-rc.1", "11.2.3"} {
 		t.Run(version, func(t *testing.T) {
 			fakeBinary(t, path, version)
-			err := (VersionValidator{Want: "1.2.3"}).Validate(context.Background(), path)
+			err := (NewVersionValidator(clock.System{}, VersionValidator{Want: "1.2.3"})).Validate(context.Background(), path)
 			require.ErrorContains(t, err, "different version")
 		})
 	}
 	fakeBinary(t, path, "1.2.3")
-	require.NoError(t, (VersionValidator{Want: "1.2.3"}).Validate(context.Background(), path))
+	require.NoError(t, (NewVersionValidator(clock.System{}, VersionValidator{Want: "1.2.3"})).Validate(context.Background(), path))
 	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nprintf '  logo\\n\\ndispat 1.2.3 (linux_arm64)\\n'\n"), 0o755))
-	require.NoError(t, (VersionValidator{Want: "1.2.3"}).Validate(context.Background(), path), "the version line may follow the CLI logo")
+	require.NoError(t, (NewVersionValidator(clock.System{}, VersionValidator{Want: "1.2.3"})).Validate(context.Background(), path), "the version line may follow the CLI logo")
 }
 
 // brokenBinary writes a file that cannot run at all.
@@ -95,7 +96,7 @@ func TestInstallReplacesTheBinaryAndKeepsTheOldOne(t *testing.T) {
 	newBinary := []byte("#!/bin/sh\necho \"dispat 1.1.0 (test)\"\n")
 	asset, _ := assetServer(t, newBinary)
 
-	i := &Installer{Exe: exe, Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	backup, err := i.Install(context.Background(), asset)
 	require.NoError(t, err)
 
@@ -149,7 +150,7 @@ func TestInstallRefusesWhatDoesNotMatchTheRelease(t *testing.T) {
 				want = "2.0.0"
 			}
 
-			i := &Installer{Exe: exe, Validator: VersionValidator{Want: want}}
+			i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: want})})
 			_, err := i.Install(context.Background(), asset)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.want)
@@ -173,7 +174,7 @@ func TestInstallRefusesABinaryThatDoesNotRun(t *testing.T) {
 	fakeBinary(t, exe, "1.0.0")
 
 	asset, _ := assetServer(t, []byte("\x00\x01not a program"))
-	i := &Installer{Exe: exe, Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), asset)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "does not run")
@@ -198,7 +199,7 @@ func TestInstallRefusesBeforeDownloadingWhenItCannotWrite(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++ }))
 	defer srv.Close()
 
-	i := &Installer{Exe: exe, Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), Asset{Name: "dispat", URL: srv.URL})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not writable")
@@ -219,7 +220,7 @@ func TestInstallReportsADownloadThatFails(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	i := &Installer{Exe: exe, Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), Asset{Name: "dispat-x", URL: srv.URL})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404")
@@ -236,7 +237,7 @@ func TestInstallAcceptsAReleaseWithoutADigest(t *testing.T) {
 
 	asset, _ := assetServer(t, []byte("#!/bin/sh\necho \"dispat 1.1.0 (test)\"\n"))
 	asset.Digest = ""
-	i := &Installer{Exe: exe, Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), asset)
 	require.NoError(t, err)
 	assert.Contains(t, string(read(t, exe)), "1.1.0")
@@ -254,7 +255,7 @@ func TestReplaceRestoresTheBinaryWhenTheSecondRenameFails(t *testing.T) {
 	// A file that is not there when the second rename comes: the shape of
 	// every way that rename can fail, and the only one a test can stage
 	// without root.
-	_, err := Replace(exe, filepath.Join(dir, "vanished"))
+	_, err := Replace(clock.System{}, exe, filepath.Join(dir, "vanished"))
 	require.Error(t, err)
 	assert.FileExists(t, exe, "the binary is back where it was")
 	assert.Contains(t, string(read(t, exe)), "1.0.0")
@@ -274,7 +275,7 @@ func TestReplacePreservesPreviousBackupWhenIncomingRenameFails(t *testing.T) {
 			}
 			require.NoError(t, os.WriteFile(backup, []byte("prior backup bytes"), 0o755))
 
-			_, err := Replace(exe, filepath.Join(dir, "vanished.exe"))
+			_, err := Replace(clock.System{}, exe, filepath.Join(dir, "vanished.exe"))
 			require.Error(t, err)
 			if currentExists {
 				assert.Equal(t, "current bytes", string(read(t, exe)))
@@ -319,7 +320,7 @@ func TestReplaceOverwritesAnOlderBackup(t *testing.T) {
 			incoming := filepath.Join(dir, "incoming.exe")
 			require.NoError(t, os.WriteFile(incoming, []byte("incoming 1.2.0"), 0o755))
 
-			backup, err := Replace(exe, incoming)
+			backup, err := Replace(clock.System{}, exe, incoming)
 			require.NoError(t, err)
 			assert.Equal(t, wantPath, backup)
 			assert.Equal(t, "incoming 1.2.0", string(read(t, exe)))
@@ -348,7 +349,7 @@ func TestInstallerDefaultsToTheRunningBinary(t *testing.T) {
 
 	// The same default on the rollback side, which finds no backup beside
 	// the test binary and says so rather than touching anything.
-	_, _, err = Rollback(context.Background(), "")
+	_, _, err = Rollback(context.Background(), clock.System{}, "")
 	assert.ErrorIs(t, err, ErrNoBackup)
 }
 
@@ -368,7 +369,7 @@ func TestReplaceReportsAFirstRenameThatFails(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	_, err := Replace(exe, incoming)
+	_, err := Replace(clock.System{}, exe, incoming)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "moving "+exe+" aside")
 	assert.FileExists(t, incoming, "and the file that would have replaced it is still there")
@@ -386,7 +387,7 @@ func TestReplaceInstallsWhereNothingWasBefore(t *testing.T) {
 	incoming := filepath.Join(dir, "incoming")
 	fakeBinary(t, incoming, "1.1.0")
 
-	backup, err := Replace(exe, incoming)
+	backup, err := Replace(clock.System{}, exe, incoming)
 	require.NoError(t, err)
 	assert.Empty(t, backup, "there was nothing to keep")
 	assert.Contains(t, string(read(t, exe)), "1.1.0")
@@ -407,11 +408,11 @@ func TestRestoreRotatesWithoutRunningAnything(t *testing.T) {
 	require.NoError(t, os.WriteFile(exe, []byte("current"), 0o755))
 	require.NoError(t, os.WriteFile(BackupPath(exe), []byte("previous"), 0o755))
 
-	require.NoError(t, Restore(exe))
+	require.NoError(t, Restore(clock.System{}, exe))
 	assert.Equal(t, "previous", string(read(t, exe)))
 	assert.Equal(t, "current", string(read(t, BackupPath(exe))))
 
-	require.NoError(t, Restore(exe))
+	require.NoError(t, Restore(clock.System{}, exe))
 	assert.Equal(t, "current", string(read(t, exe)), "a second restore returns")
 	assert.Equal(t, "previous", string(read(t, BackupPath(exe))))
 
@@ -425,7 +426,7 @@ func TestRestoreRotatesWithoutRunningAnything(t *testing.T) {
 	require.NoError(t, err)
 	assert.WithinDuration(t, time.Now(), info.ModTime(), time.Minute)
 
-	assert.ErrorIs(t, Restore(filepath.Join(dir, "absent")), ErrNoBackup)
+	assert.ErrorIs(t, Restore(clock.System{}, filepath.Join(dir, "absent")), ErrNoBackup)
 }
 
 // TestRestoreReportsTheOneLegItCanLose: the rotation is three renames, and the
@@ -445,7 +446,7 @@ func TestRestoreReportsTheOneLegItCanLose(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	err := Restore(exe)
+	err := Restore(clock.System{}, exe)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrNotWritable, "nothing moved, so nothing was restored")
 	assert.Equal(t, "current", string(read(t, exe)))
@@ -463,7 +464,7 @@ func TestReplaceReportsAnUnremovableBackup(t *testing.T) {
 	require.NoError(t, os.Mkdir(BackupPath(exe), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(BackupPath(exe), "x"), nil, 0o644))
 
-	_, err := Replace(exe, filepath.Join(dir, "incoming"))
+	_, err := Replace(clock.System{}, exe, filepath.Join(dir, "incoming"))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), BackupPath(exe)+" is a folder where the previous binary is kept; "+
 		"move or remove it, then re-run", "the message names what is in the way and the remedy")
@@ -486,7 +487,7 @@ func TestInstallRefusesABlockedBackupBeforeDownloading(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits++ }))
 	defer srv.Close()
 
-	i := &Installer{Exe: exe, Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), Asset{Name: "dispat", URL: srv.URL})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "selfupdate: "+BackupPath(exe)+" is a folder")
@@ -512,7 +513,7 @@ func TestReplaceIgnoresABlockedBackupOnAFirstInstall(t *testing.T) {
 	incoming := filepath.Join(dir, "incoming")
 	fakeBinary(t, incoming, "1.1.0")
 
-	backup, err := Replace(exe, incoming)
+	backup, err := Replace(clock.System{}, exe, incoming)
 	require.NoError(t, err)
 	assert.Empty(t, backup, "a folder is no rollback copy")
 	assert.Contains(t, string(read(t, exe)), "1.1.0")
@@ -528,7 +529,7 @@ func TestRestoreRefusesABackupThatIsNotAFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(exe, []byte("current"), 0o755))
 	require.NoError(t, os.Mkdir(BackupPath(exe), 0o755))
 
-	err := Restore(exe)
+	err := Restore(clock.System{}, exe)
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNoBackup, "something is there, and it is named")
 	assert.Contains(t, err.Error(), BackupPath(exe)+" is a folder where the previous binary is kept; "+
@@ -541,7 +542,7 @@ func TestRestoreRefusesABackupThatIsNotAFile(t *testing.T) {
 
 	// The version a rollback checks first is refused the same way, rather
 	// than by trying to run a folder.
-	_, err = BackupVersion(context.Background(), exe)
+	_, err = BackupVersion(context.Background(), clock.System{}, exe)
 	assert.ErrorContains(t, err, "move or remove it, then re-run")
 }
 
@@ -557,7 +558,7 @@ func TestRestoreFollowsALinkToAFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(real, []byte("previous"), 0o755))
 	require.NoError(t, os.Symlink(real, BackupPath(exe)))
 
-	require.NoError(t, Restore(exe))
+	require.NoError(t, Restore(clock.System{}, exe))
 	assert.Equal(t, "previous", string(read(t, exe)))
 	assert.Equal(t, "current", string(read(t, BackupPath(exe))))
 
@@ -565,7 +566,7 @@ func TestRestoreFollowsALinkToAFile(t *testing.T) {
 	require.NoError(t, os.Mkdir(folder, 0o755))
 	require.NoError(t, os.Remove(BackupPath(exe)))
 	require.NoError(t, os.Symlink(folder, BackupPath(exe)))
-	assert.ErrorContains(t, Restore(exe), "is a link to something that is not a file")
+	assert.ErrorContains(t, Restore(clock.System{}, exe), "is a link to something that is not a file")
 }
 
 // TestRollbackRefusesWhenItCannotWrite: the rotate needs somewhere to park the
@@ -583,7 +584,7 @@ func TestRollbackRefusesWhenItCannotWrite(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	_, _, err := Rollback(context.Background(), exe)
+	_, _, err := Rollback(context.Background(), clock.System{}, exe)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not writable")
 }
@@ -592,7 +593,7 @@ func TestRollbackRefusesWhenItCannotWrite(t *testing.T) {
 // so a test, or a proxy configuration, reaches the download too.
 func TestInstallerKeepsTheClientItWasGiven(t *testing.T) {
 	client := &http.Client{Timeout: time.Second}
-	i := Installer{Client: client}
+	i := NewInstaller(clock.System{}, InstallerSettings{Client: client})
 	assert.Same(t, client, i.client())
 }
 
@@ -604,7 +605,7 @@ func TestAtReportsAnAnswerItCannotRead(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s := &Source{APIURL: srv.URL, Owner: "o", Repo: "r"}
+	s := &Source{scheduler: clock.System{}, APIURL: srv.URL, Owner: "o", Repo: "r"}
 	_, err := s.At(context.Background(), "1.0.0")
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, ErrNoRelease)
@@ -652,7 +653,7 @@ func TestInstallWithATokenDownloadsFromTheAPIEndpoint(t *testing.T) {
 		Size: int64(len(newBinary)), Digest: "sha256:" + hex.EncodeToString(sum[:]),
 	}
 
-	i := &Installer{Exe: exe, Token: "sesame", Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Token: "sesame", Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), a)
 	require.NoError(t, err)
 	assert.Zero(t, publicHits, "a token means the public URL is never asked")
@@ -671,7 +672,7 @@ func TestInstallWithoutATokenIgnoresTheAPIEndpoint(t *testing.T) {
 	a, _ := assetServer(t, newBinary)
 	a.APIURL = "http://127.0.0.1:1/never-asked"
 
-	i := &Installer{Exe: exe, Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), a)
 	require.NoError(t, err)
 }
@@ -691,7 +692,7 @@ func TestInstallWithATokenAndNoAPIEndpointUsesThePublicURL(t *testing.T) {
 	a, _ := assetServer(t, newBinary)
 	require.Empty(t, a.APIURL, "the fixture stands in for a listing that named no endpoint")
 
-	i := &Installer{Exe: exe, Token: "sesame", Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Token: "sesame", Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), a)
 	require.NoError(t, err)
 }
@@ -734,8 +735,8 @@ func TestInstallDropsTheTokenOnARedirectToAnotherHost(t *testing.T) {
 		Size:   int64(len(newBinary)), Digest: "sha256:" + hex.EncodeToString(sum[:]),
 	}
 
-	i := &Installer{Exe: exe, Token: "sesame", Client: loopbackClient(),
-		Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Token: "sesame", Client: loopbackClient(),
+		Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), a)
 	require.NoError(t, err)
 	assert.Equal(t, 1, storageSeen, "the redirect was followed")
@@ -757,7 +758,7 @@ func TestInstallReportsWhatTheAPIEndpointAnswered(t *testing.T) {
 	t.Cleanup(api.Close)
 	a := Asset{Name: AssetName(runtime.GOOS, runtime.GOARCH), URL: "http://public.test/never-asked", APIURL: api.URL + "/assets/1"}
 
-	i := &Installer{Exe: exe, Token: "sesame"}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Token: "sesame"})
 	_, err := i.Install(context.Background(), a)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "404", "the refusal names the status the endpoint gave")
@@ -816,7 +817,7 @@ func TestInstallFallsBackToThePublicURLWhenTheEndpointRefuses(t *testing.T) {
 	a, _ := assetServer(t, newBinary)
 	a.APIURL = api.URL + "/assets/1"
 
-	i := &Installer{Exe: exe, Token: "sesame", Validator: VersionValidator{Want: "1.1.0"}}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Token: "sesame", Validator: NewVersionValidator(clock.System{}, VersionValidator{Want: "1.1.0"})})
 	_, err := i.Install(context.Background(), a)
 	require.NoError(t, err, "the public URL served what the endpoint would not")
 	assert.Equal(t, 1, apiHits, "and the endpoint was asked first, exactly once")
@@ -842,7 +843,7 @@ func TestInstallReportsBothAddressesWhenNeitherServes(t *testing.T) {
 	t.Cleanup(public.Close)
 	a := Asset{Name: AssetName(runtime.GOOS, runtime.GOARCH), URL: public.URL + "/dl", APIURL: api.URL + "/assets/1"}
 
-	i := &Installer{Exe: exe, Token: "sesame"}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Token: "sesame"})
 	_, err := i.Install(context.Background(), a)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "401", "the endpoint's status is what the reader has to act on")
@@ -874,7 +875,7 @@ func TestInstallDoesNotFallBackOnAVerifiedFailure(t *testing.T) {
 		Size: 4096, Digest: "sha256:" + strings.Repeat("0", 64),
 	}
 
-	i := &Installer{Exe: exe, Token: "sesame"}
+	i := NewInstaller(clock.System{}, InstallerSettings{Exe: exe, Token: "sesame"})
 	_, err := i.Install(context.Background(), a)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "the download is incomplete")

@@ -20,6 +20,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/yohimik/dispat/pkg/ccme"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
@@ -156,12 +157,12 @@ func installRelease(ctx context.Context, opts SelfUpdateOptions, rel selfupdate.
 	if !opts.JSON {
 		fmt.Fprintf(opts.Out, "downloading %s (%s)\n", asset.Name, humanBytes(asset.Size))
 	}
-	installer := &selfupdate.Installer{
+	installer := selfupdate.NewInstaller(clock.System{}, selfupdate.InstallerSettings{
 		Client:    opts.Source.Client,
-		Validator: selfupdate.VersionValidator{Want: rel.Version.String()},
+		Validator: selfupdate.NewVersionValidator(clock.System{}, selfupdate.VersionValidator{Want: rel.Version.String()}),
 		Token:     opts.Source.Token,
 		Log:       opts.Log,
-	}
+	})
 	backup, err := installer.Install(ctx, asset)
 	if errors.Is(err, selfupdate.ErrPreviousBackupCleanup) {
 		opts.Log.Warn().Err(err).Str("backup", backup).
@@ -346,7 +347,7 @@ func rollback(ctx context.Context, opts SelfUpdateOptions) (bool, error) {
 		return false, err
 	}
 	if opts.Check {
-		version, err := selfupdate.BackupVersion(ctx, exe)
+		version, err := selfupdate.BackupVersion(ctx, clock.System{}, exe)
 		if errors.Is(err, selfupdate.ErrNoBackup) {
 			if opts.JSON {
 				opts.Log.Info().Bool("pending", false).Msg("no backup to roll back to")
@@ -368,7 +369,7 @@ func rollback(ctx context.Context, opts SelfUpdateOptions) (bool, error) {
 		return true, nil
 	}
 
-	from, to, err := selfupdate.Rollback(ctx, exe)
+	from, to, err := selfupdate.Rollback(ctx, clock.System{}, exe)
 	if err != nil {
 		if errors.Is(err, selfupdate.ErrNoBackup) {
 			err = fmt.Errorf("%w; a backup is kept for a week after an update, "+

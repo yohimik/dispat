@@ -9,7 +9,6 @@ import (
 
 // touch starts the backup's retention clock after a successful swap.
 // A timestamp failure cannot turn an installed binary into a failed install.
-func touch(path string) {
-	now := time.Now()
+func touch(path string, now time.Time) {
 	_ = os.Chtimes(path, now, now)
 }

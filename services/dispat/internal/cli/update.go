@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -47,12 +46,12 @@ type notice struct {
 // never print the answer: a local build has no version to compare, JSON output
 // is read by a machine that cannot act on a suggestion, and both the config
 // option and the environment variable are plain refusals.
-func startUpdateCheck(ctx context.Context, o *options, fs *pflag.FlagSet, format string, enabled bool) notice {
+func (r *runner) startUpdateCheck(format string, enabled bool) notice {
 	build := selfupdate.Describe(Version)
 	if build.Origin == selfupdate.OriginDev || format == "json" || !enabled || !envAllowsUpdateCheck() {
 		return notice{}
 	}
-	return notice{ch: selfupdate.Check(ctx, updateSource(o, fs), build), wait: envForcesUpdateCheck()}
+	return notice{ch: selfupdate.Check(r.checkCtx, updateSource(r.scheduler, r.o, r.fs), build), wait: envForcesUpdateCheck()}
 }
 
 // errNoticeWithoutClock is print's refusal of a nil clock.
@@ -134,7 +133,7 @@ func envForcesUpdateCheck() bool {
 // dispat's release tags would come back empty forever. Only a flag the user
 // explicitly set redirects it, which is what makes GitHub Enterprise work and
 // what lets the tests point the whole thing at a local server.
-func updateSource(o *options, fs *pflag.FlagSet) selfupdate.Source {
+func updateSource(scheduler clock.Schedulerx, o *options, fs *pflag.FlagSet) selfupdate.Source {
 	var src selfupdate.Source
 	if fs.Changed("owner") {
 		src.Owner = *o.ghOwner
@@ -153,5 +152,5 @@ func updateSource(o *options, fs *pflag.FlagSet) selfupdate.Source {
 		// variable is worth trying when nothing named one.
 		src.Token = os.Getenv("GITHUB_TOKEN")
 	}
-	return src
+	return selfupdate.NewSource(scheduler, src)
 }

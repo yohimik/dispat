@@ -12,7 +12,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/rs/zerolog"
@@ -54,15 +53,50 @@ type Validatorx interface {
 // the version that was asked for. A file that downloaded intact can still be
 // the wrong thing entirely, and finding that out after the swap means finding
 // it out with no working binary left.
-type VersionValidator struct{ Want string }
+type VersionValidator struct {
+	Want string
+	// scheduler bounds the run. Only NewVersionValidator sets it.
+	scheduler clock.Schedulerx
+}
+
+// errValidatorWithoutClock is a VersionValidator built outside NewVersionValidator.
+var errValidatorWithoutClock = errors.New("selfupdate: the version validator has no clock: give NewVersionValidator one")
+
+// errInstallerWithoutClock is an Installer built as a literal outside NewInstaller.
+var errInstallerWithoutClock = errors.New("selfupdate: the installer has no clock: give NewInstaller one")
+
+// NewVersionValidator returns settings as a VersionValidator that bounds the
+// run on scheduler. A nil scheduler panics with errValidatorWithoutClock.
+func NewVersionValidator(scheduler clock.Schedulerx, settings VersionValidator) VersionValidator {
+	if scheduler == nil {
+		panic(errValidatorWithoutClock)
+	}
+	settings.scheduler = scheduler
+	return settings
+}
 
 // Validate runs path and reports what it found, if anything is wrong with it.
 func (v VersionValidator) Validate(ctx context.Context, path string) error {
-	return smokeTest(ctx, path, v.Want)
+	if v.scheduler == nil {
+		return errValidatorWithoutClock
+	}
+	return smokeTest(ctx, v.scheduler, path, v.Want)
 }
 
 // Installer puts a downloaded release asset in a binary's place.
 type Installer struct {
+	InstallerSettings
+
+	log *logger.Logger
+	// scheduler measures the download's timeout and dates the backup. Only
+	// NewInstaller sets it, so an installer assembled without a clock refuses
+	// to fetch anything.
+	scheduler clock.Schedulerx
+}
+
+// InstallerSettings is what NewInstaller builds an Installer from. It holds
+// no state of the installer's own, so it is safe to pass and copy by value.
+type InstallerSettings struct {
 	// Exe is the binary to replace. Empty means the running one. A path
 	// nothing occupies yet is a first install rather than a replacement.
 	Exe    string
@@ -78,12 +112,20 @@ type Installer struct {
 	// bearer credential Source uses for the listing, which is what a private
 	// repository's asset needs. See download.
 	Token string
-	// Log is converted to kit's logger on first use and kept: set it before
-	// the first call, since a later assignment is not seen.
+	// Log is converted to kit's logger once, by NewInstaller: set it in the
+	// settings, since a later assignment is not seen.
 	Log zerolog.Logger
+}
 
-	logOnce sync.Once
-	log     *logger.Logger
+// NewInstaller returns an installer built from settings that reads the time
+// on scheduler and logs through settings.Log, converted to kit's logger. A
+// nil scheduler panics with errInstallerWithoutClock: there is no error to
+// return.
+func NewInstaller(scheduler clock.Schedulerx, settings InstallerSettings) *Installer {
+	if scheduler == nil {
+		panic(errInstallerWithoutClock)
+	}
+	return &Installer{InstallerSettings: settings, log: logbridge.FromZerolog(settings.Log), scheduler: scheduler}
 }
 
 // what names this installer in the errors it returns.
@@ -92,7 +134,6 @@ func (i *Installer) what() string { return commandOr(i.Command) }
 // logger answers Log as a kit logger, converted on first use. An installer
 // is built as a literal, so there is no constructor to convert it in.
 func (i *Installer) logger() *logger.Logger {
-	i.logOnce.Do(func() { i.log = logbridge.FromZerolog(i.Log) })
 	return i.log
 }
 
@@ -123,6 +164,9 @@ func (i *Installer) client() *http.Client {
 // not execute a file that carries none, and both the version check and the
 // pipe run what was staged.
 func (i *Installer) Fetch(ctx context.Context, a Asset, dir, target string) (path string, err error) {
+	if i.scheduler == nil {
+		return "", errInstallerWithoutClock
+	}
 	tmp, err := os.CreateTemp(dir, tempPattern(target, "download"))
 	if err != nil {
 		return "", fmt.Errorf("%s: %s: %w (%v)", i.what(), dir, ErrNotWritable, err)
@@ -200,7 +244,7 @@ func (i *Installer) Install(ctx context.Context, a Asset) (backup string, err er
 			return "", err
 		}
 	}
-	return Replace(exe, tmpName)
+	return Replace(i.scheduler, exe, tmpName)
 }
 
 func (i *Installer) removeFailedDownload(path string) {
@@ -290,7 +334,7 @@ func (i *Installer) fetch(ctx context.Context, a Asset, f *os.File, url string, 
 	if log := i.logger(); log.IsEnabled(logger.LevelDebug) {
 		log.Debug(i.what()+": downloading the release asset", logger.Str("asset", a.Name), logger.Bool("authenticated", authed))
 	}
-	resp, err := httpx.Do(clock.System{}, i.client(), req)
+	resp, err := httpx.Do(i.scheduler, i.client(), req)
 	if err != nil {
 		return fmt.Errorf("%s: downloading %s: %w", i.what(), a.Name, err)
 	}
@@ -337,8 +381,8 @@ func (i *Installer) fetch(ctx context.Context, a Asset, f *os.File, url string, 
 // smokeTest runs the binary before trusting it with the running one's place.
 // A file that downloaded intact can still be the wrong thing entirely, and
 // finding that out after the swap means finding it out with no dispat left.
-func smokeTest(ctx context.Context, path, want string) error {
-	ctx, cancel := context.WithTimeout(ctx, smokeTimeout)
+func smokeTest(ctx context.Context, scheduler clock.Schedulerx, path, want string) error {
+	ctx, cancel := scheduler.WithTimeout(ctx, smokeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	// The binary being tested is about to check for updates otherwise, which

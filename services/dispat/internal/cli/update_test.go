@@ -316,7 +316,7 @@ func TestSelfUpdateNeedsNoConfigFile(t *testing.T) {
 func TestUpdateSourceIsDispatsOwnRepository(t *testing.T) {
 	fs, o := newFlagSet()
 	require.NoError(t, fs.Parse(nil))
-	src := updateSource(o, fs)
+	src := updateSource(clock.System{}, o, fs)
 	assert.Empty(t, src.Owner, "the defaults are the package's own")
 	assert.Empty(t, src.Repo)
 	assert.Empty(t, src.APIURL)
@@ -324,7 +324,7 @@ func TestUpdateSourceIsDispatsOwnRepository(t *testing.T) {
 	fs, o = newFlagSet()
 	require.NoError(t, fs.Parse([]string{"--owner", "acme", "--repo", "tools",
 		"--api-url", "https://ghe.acme.test/api/v3"}))
-	src = updateSource(o, fs)
+	src = updateSource(clock.System{}, o, fs)
 	assert.Equal(t, "acme", src.Owner)
 	assert.Equal(t, "tools", src.Repo)
 	assert.Equal(t, "https://ghe.acme.test/api/v3", src.APIURL)
@@ -338,9 +338,9 @@ func TestUpdateSourceReadsTheNamedTokenVariable(t *testing.T) {
 
 	fs, o := newFlagSet()
 	require.NoError(t, fs.Parse(nil))
-	assert.Equal(t, "conventional", updateSource(o, fs).Token)
+	assert.Equal(t, "conventional", updateSource(clock.System{}, o, fs).Token)
 
 	fs, o = newFlagSet()
 	require.NoError(t, fs.Parse([]string{"--token-env", "ACME_TOKEN"}))
-	assert.Equal(t, "named", updateSource(o, fs).Token)
+	assert.Equal(t, "named", updateSource(clock.System{}, o, fs).Token)
 }

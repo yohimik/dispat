@@ -9,6 +9,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // A crash between the steps of a replacement leaves the previous backup parked
@@ -41,11 +42,13 @@ func TestRestoreRecoversABackupACrashLeftParked(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "tool")
 	require.NoError(t, os.WriteFile(exe, []byte("current"), 0o755))
-	staging := parkedLeftover(t, exe, "previous", 2*abandonedAfter)
+	staging := parkedLeftover(t, exe, "previous", 0)
+	later := afterAbandonment()
 
-	require.NoError(t, Restore(exe))
+	require.NoError(t, Restore(later, exe))
 	assert.Equal(t, "previous", string(read(t, exe)))
 	assert.Equal(t, "current", string(read(t, BackupPath(exe))))
+	assertDatedAt(t, BackupPath(exe), later.Now())
 	assert.NoDirExists(t, staging, "the staging directory goes with its copy")
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)
@@ -59,11 +62,11 @@ func TestRollbackRecoversABackupACrashLeftParked(t *testing.T) {
 	dir := t.TempDir()
 	exe := filepath.Join(dir, "dispat")
 	fakeBinary(t, exe, "1.1.0")
-	staging := parkedLeftover(t, exe, "", 2*abandonedAfter)
+	staging := parkedLeftover(t, exe, "", 0)
 	fakeBinary(t, filepath.Join(staging, filepath.Base(BackupPath(exe))), "1.0.0")
-	aged(t, staging, 2*abandonedAfter)
+	aged(t, staging, 0)
 
-	from, to, err := Rollback(context.Background(), exe)
+	from, to, err := Rollback(context.Background(), afterAbandonment(), exe)
 	require.NoError(t, err)
 	assert.Equal(t, "1.1.0", from)
 	assert.Equal(t, "1.0.0", to)
@@ -88,15 +91,17 @@ func TestReplaceRecoversABackupACrashLeftParked(t *testing.T) {
 			if tc.currentPresent {
 				require.NoError(t, os.WriteFile(exe, []byte("current"), 0o755))
 			}
-			parkedLeftover(t, exe, "parked", 2*abandonedAfter)
+			parkedLeftover(t, exe, "parked", 0)
+			later := afterAbandonment()
 			incoming := filepath.Join(dir, "incoming")
 			require.NoError(t, os.WriteFile(incoming, []byte("incoming"), 0o755))
 
-			backup, err := Replace(exe, incoming)
+			backup, err := Replace(later, exe, incoming)
 			require.NoError(t, err)
 			assert.Equal(t, BackupPath(exe), backup)
 			assert.Equal(t, "incoming", string(read(t, exe)))
 			assert.Equal(t, tc.wantBackup, string(read(t, backup)))
+			assertDatedAt(t, backup, later.Now())
 			entries, err := os.ReadDir(dir)
 			require.NoError(t, err)
 			assert.Len(t, entries, 2, "only the binary and its backup remain: %v", names(entries))
@@ -201,4 +206,18 @@ func TestSlotKindNamesWhatIsInTheWay(t *testing.T) {
 	} {
 		assert.Equal(t, want, slotKind(mode))
 	}
+}
+
+// afterAbandonment is a clock that reads two abandonment periods from now, so
+// a leftover parked a moment ago is abandoned on it and on it alone.
+func afterAbandonment() *clock.Mock {
+	return clock.NewMock(clock.MockOptions{Start: time.Now().Add(2 * abandonedAfter).Truncate(time.Second)})
+}
+
+// assertDatedAt checks that path's modification time is the instant want.
+func assertDatedAt(t *testing.T, path string, want time.Time) {
+	t.Helper()
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().Equal(want), "%s is dated %s, want %s", path, info.ModTime(), want)
 }

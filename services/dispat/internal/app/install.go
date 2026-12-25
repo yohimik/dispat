@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/yohimik/kit/pkg/clock"
 
 	"github.com/yohimik/dispat/services/dispat/internal/install"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
@@ -385,7 +386,7 @@ func installRollback(opts InstallOptions, target install.Target) (bool, error) {
 		}
 		return true, nil
 	}
-	switch err := selfupdate.Restore(target.Path()); {
+	switch err := selfupdate.Restore(clock.System{}, target.Path()); {
 	case errors.Is(err, selfupdate.ErrBackupNotKept):
 		// The tool is restored, which is what was asked for; only the copy
 		// that would make this reversible again is missing. Reporting that as

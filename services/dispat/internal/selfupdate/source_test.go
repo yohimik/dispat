@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yohimik/kit/pkg/clock"
 )
 
 // releaseJSON is one release as the API returns it, with an asset for every
@@ -49,7 +50,7 @@ func listing(t *testing.T, releases ...map[string]any) *Source {
 		_ = json.NewEncoder(w).Encode(releases)
 	}))
 	t.Cleanup(srv.Close)
-	return &Source{APIURL: srv.URL, Owner: "o", Repo: "r"}
+	return &Source{scheduler: clock.System{}, APIURL: srv.URL, Owner: "o", Repo: "r"}
 }
 
 func cutTagPath(path string) (string, bool) {
@@ -139,7 +140,7 @@ func TestLatestFollowsPaginationToACap(t *testing.T) {
 	srv.Start()
 	t.Cleanup(srv.Close)
 
-	s := &Source{APIURL: base, Owner: "o", Repo: "r"}
+	s := &Source{scheduler: clock.System{}, APIURL: base, Owner: "o", Repo: "r"}
 	rel, err := s.Latest(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, "3.0.0", rel.Version.String(), "a release on the second page is still found")
@@ -184,7 +185,7 @@ func TestLatestReportsWhatWentWrong(t *testing.T) {
 				fmt.Fprint(w, tc.body)
 			}))
 			defer srv.Close()
-			s := &Source{APIURL: srv.URL, Owner: "o", Repo: "r"}
+			s := &Source{scheduler: clock.System{}, APIURL: srv.URL, Owner: "o", Repo: "r"}
 			_, err := s.Latest(context.Background())
 			require.Error(t, err)
 			assert.NotErrorIs(t, err, ErrNoRelease, "a refusal is not an answer")
@@ -296,7 +297,7 @@ func TestSourceDefaultsToDispatsOwnRepository(t *testing.T) {
 	assert.Equal(t, DefaultTagPrefix, s.prefix())
 	assert.NotNil(t, s.client())
 
-	s = Source{APIURL: "https://ghe.acme.test/api/v3/", Owner: "acme", Repo: "tools", TagPrefix: "cli/v"}
+	s = Source{scheduler: clock.System{}, APIURL: "https://ghe.acme.test/api/v3/", Owner: "acme", Repo: "tools", TagPrefix: "cli/v"}
 	assert.Equal(t, "https://ghe.acme.test/api/v3", s.api(), "a trailing slash never doubles up")
 	assert.Equal(t, "acme", s.owner())
 	assert.Equal(t, "tools", s.repo())
@@ -315,7 +316,7 @@ func TestSourceSendsTheTokenOnlyWhenItHasOne(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	s := &Source{APIURL: srv.URL}
+	s := &Source{scheduler: clock.System{}, APIURL: srv.URL}
 	_, _ = s.Latest(context.Background())
 	s.Token = "t0ken"
 	_, _ = s.Latest(context.Background())
@@ -333,7 +334,7 @@ func TestLatestStopsWithTheContext(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	s := &Source{APIURL: srv.URL}
+	s := &Source{scheduler: clock.System{}, APIURL: srv.URL}
 	_, err := s.Latest(ctx)
 	require.Error(t, err)
 	assert.True(t, errors.Is(err, context.Canceled), "got %v", err)
@@ -377,7 +378,7 @@ func TestGetRefusesAResponseItCannotHaveReadWhole(t *testing.T) {
 		fmt.Fprint(w, `"}]`)
 	}))
 	t.Cleanup(srv.Close)
-	src := &Source{APIURL: srv.URL, Owner: "o", Repo: "r"}
+	src := &Source{scheduler: clock.System{}, APIURL: srv.URL, Owner: "o", Repo: "r"}
 
 	_, err := src.Latest(context.Background())
 	require.Error(t, err)
@@ -389,7 +390,7 @@ func TestGetRefusesAResponseItCannotHaveReadWhole(t *testing.T) {
 // 1.1.0", so it has to keep showing 1.1.0's changelog forever. The tag carries
 // slashes of its own, which is why the ref is fully qualified.
 func TestChangelogURLPointsAtTheTag(t *testing.T) {
-	src := &Source{Owner: "yohimik", Repo: "dispat"}
+	src := &Source{scheduler: clock.System{}, Owner: "yohimik", Repo: "dispat"}
 	rel := Release{
 		Tag:     "services/dispat/v1.1.0",
 		HTMLURL: "https://github.com/yohimik/dispat/releases/tag/services%2Fdispat%2Fv1.1.0",
@@ -409,32 +410,32 @@ func TestChangelogURLFallsBack(t *testing.T) {
 		want string
 	}{
 		"no release page": {
-			src:  Source{Owner: "o", Repo: "r"},
+			src:  Source{scheduler: clock.System{}, Owner: "o", Repo: "r"},
 			rel:  Release{Tag: "services/dispat/v1.1.0"},
 			want: "https://github.com/o/r/blob/refs/tags/services/dispat/v1.1.0/services/dispat/CHANGELOG.md",
 		},
 		"a release page of an unexpected shape": {
-			src:  Source{Owner: "o", Repo: "r"},
+			src:  Source{scheduler: clock.System{}, Owner: "o", Repo: "r"},
 			rel:  Release{Tag: "services/dispat/v1.1.0", HTMLURL: "https://example.invalid/whatever"},
 			want: "https://github.com/o/r/blob/refs/tags/services/dispat/v1.1.0/services/dispat/CHANGELOG.md",
 		},
 		"github enterprise, taken from the release's own page": {
-			src:  Source{APIURL: "https://ghe.example/api/v3", Owner: "o", Repo: "r", TagPrefix: "cli/v"},
+			src:  Source{scheduler: clock.System{}, APIURL: "https://ghe.example/api/v3", Owner: "o", Repo: "r", TagPrefix: "cli/v"},
 			rel:  Release{Tag: "cli/v2.0.0", HTMLURL: "https://ghe.example/o/r/releases/tag/cli%2Fv2.0.0"},
 			want: "https://ghe.example/o/r/blob/refs/tags/cli/v2.0.0/cli/CHANGELOG.md",
 		},
 		"a tag prefix naming no folder falls back to the root changelog": {
-			src:  Source{Owner: "o", Repo: "r", TagPrefix: "v"},
+			src:  Source{scheduler: clock.System{}, Owner: "o", Repo: "r", TagPrefix: "v"},
 			rel:  Release{Tag: "v1.1.0"},
 			want: "https://github.com/o/r/blob/refs/tags/v1.1.0/CHANGELOG.md",
 		},
 		"a tag prefix that is not a version prefix at all": {
-			src:  Source{Owner: "o", Repo: "r", TagPrefix: "release-"},
+			src:  Source{scheduler: clock.System{}, Owner: "o", Repo: "r", TagPrefix: "release-"},
 			rel:  Release{Tag: "release-1.1.0"},
 			want: "https://github.com/o/r/blob/refs/tags/release-1.1.0/CHANGELOG.md",
 		},
 		"no tag, no link": {
-			src:  Source{Owner: "o", Repo: "r"},
+			src:  Source{scheduler: clock.System{}, Owner: "o", Repo: "r"},
 			rel:  Release{},
 			want: "",
 		},

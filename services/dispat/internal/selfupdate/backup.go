@@ -9,18 +9,30 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yohimik/kit/pkg/clock"
+
 	"github.com/yohimik/dispat/services/dispat/internal/script"
+)
+
+// errBackupVersionWithoutClock and errRollbackWithoutClock refuse a nil
+// clock before any binary is run or moved.
+var (
+	errBackupVersionWithoutClock = errors.New("selfupdate: BackupVersion has no clock: pass the composition root's")
+	errRollbackWithoutClock      = errors.New("selfupdate: Rollback has no clock: pass the composition root's")
 )
 
 // BackupVersion is the version the kept binary reports, or an error when
 // there is no backup or it does not run. It is what --check answers with
 // before a rollback, and what a rollback verifies before committing to one.
-func BackupVersion(ctx context.Context, exe string) (string, error) {
+func BackupVersion(ctx context.Context, scheduler clock.Schedulerx, exe string) (string, error) {
+	if scheduler == nil {
+		return "", errBackupVersionWithoutClock
+	}
 	backup := BackupPath(exe)
 	if err := CheckRestorableBackup(exe); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, smokeTimeout)
+	ctx, cancel := scheduler.WithTimeout(ctx, smokeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, backup, "--version")
 	cmd.Env = append(os.Environ(), "DISPAT_UPDATE_CHECK=0")
@@ -58,19 +70,22 @@ func parseVersionOutput(out string) string {
 // corrupt file must not be discovered after it is the only dispat left. The
 // rotation itself is Restore's, which the install command shares. A backup a
 // crashed update left parked is put back before the backup is looked for.
-func Rollback(ctx context.Context, exe string) (from, to string, err error) {
+func Rollback(ctx context.Context, scheduler clock.Schedulerx, exe string) (from, to string, err error) {
+	if scheduler == nil {
+		return "", "", errRollbackWithoutClock
+	}
 	if exe == "" {
 		if exe, err = Executable(); err != nil {
 			return "", "", fmt.Errorf("selfupdate: locating the running binary: %w", err)
 		}
 	}
-	recoverParkedBackups(BackupPath(exe), time.Now())
-	to, err = BackupVersion(ctx, exe)
+	recoverParkedBackups(BackupPath(exe), scheduler.Now())
+	to, err = BackupVersion(ctx, scheduler, exe)
 	if err != nil {
 		return "", "", err
 	}
-	from = parseVersionOutput(runVersion(ctx, exe))
-	if err := Restore(exe); err != nil {
+	from = parseVersionOutput(runVersion(ctx, scheduler, exe))
+	if err := Restore(scheduler, exe); err != nil {
 		// A rotation that put the backup in place and then failed to keep the
 		// replaced binary is a rollback that happened, so it is reported as
 		// one, with the leg that did not.
@@ -84,8 +99,8 @@ func Rollback(ctx context.Context, exe string) (from, to string, err error) {
 
 // runVersion asks a binary what it is, tolerating everything: the answer is
 // only ever used to narrate what a rollback did.
-func runVersion(ctx context.Context, path string) string {
-	ctx, cancel := context.WithTimeout(ctx, smokeTimeout)
+func runVersion(ctx context.Context, scheduler clock.Schedulerx, path string) string {
+	ctx, cancel := scheduler.WithTimeout(ctx, smokeTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = append(os.Environ(), "DISPAT_UPDATE_CHECK=0")
