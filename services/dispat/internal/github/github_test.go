@@ -19,7 +19,6 @@ import (
 
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/services/dispat/internal/changelog"
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/kit/pkg/clock"
@@ -760,14 +759,14 @@ func TestVerifyHonorsRetryAfter(t *testing.T) {
 		retryDelay: time.Millisecond})
 	verified := make(chan error, 1)
 	go func() { verified <- r.Verify(context.Background()) }()
-	clocktest.AwaitTimers(t, scheduler, pendingWaitCount)
+	awaitTimers(t, scheduler, pendingWaitCount)
 	scheduler.Advance(time.Second - time.Nanosecond)
 	require.Equal(t, pendingWaitCount, scheduler.TimerCount(), "the named wait is honored over the backoff")
 	scheduler.Advance(time.Nanosecond)
 	select {
 	case err := <-verified:
 		require.NoError(t, err)
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the retry did not come once the named wait was over")
 	}
 	assert.Equal(t, 2, hits)
@@ -810,14 +809,14 @@ func TestCancelWhileWaitingToRetryAnswersTheCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	verified := make(chan error, 1)
 	go func() { verified <- r.Verify(ctx) }()
-	clocktest.AwaitTimers(t, scheduler, 1)
+	awaitTimers(t, scheduler, 1)
 	cancel()
 	select {
 	case err := <-verified:
 		require.ErrorIs(t, err, context.Canceled)
 		var status *StatusError
 		require.ErrorAs(t, err, &status, "the failure that made it wait is kept")
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the cancelled retry wait did not end")
 	}
 	assert.Equal(t, int32(1), hits.Load())

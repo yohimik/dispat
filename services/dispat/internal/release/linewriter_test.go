@@ -2,18 +2,26 @@ package release
 
 import (
 	"bytes"
+	"io"
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/yohimik/kit/pkg/logger"
 
-	"github.com/yohimik/dispat/services/dispat/internal/logtest"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 )
+
+// captureLog returns a kit logger that writes every event, trace and up, to
+// out as one JSON line, through the bridge the run's logger goes through.
+func captureLog(out io.Writer) *logger.Logger {
+	return logbridge.FromZerolog(zerolog.New(out).Level(zerolog.TraceLevel))
+}
 
 func captureWriter() (*lineWriter, *bytes.Buffer) {
 	var buf bytes.Buffer
-	return newLineWriter(logtest.Capture(&buf), logger.LevelInfo), &buf
+	return newLineWriter(captureLog(&buf), logger.LevelInfo), &buf
 }
 
 func TestLineWriterSplitsLines(t *testing.T) {

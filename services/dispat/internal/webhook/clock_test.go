@@ -14,9 +14,23 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
 
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/release"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // recordingScheduler tells a test which wait the dispatcher asked for before
 // the mock registers its timer, so a retry wait is never mistaken for a
@@ -60,7 +74,7 @@ func (r recordingScheduler) awaitSleep(t *testing.T) time.Duration {
 	select {
 	case got := <-r.sleeps:
 		return got
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the dispatcher asked for no retry wait")
 		return 0
 	}
@@ -103,7 +117,7 @@ func TestRetryLadderRunsOnTheDispatcherClock(t *testing.T) {
 
 	for _, want := range []time.Duration{retryDelay, 2 * retryDelay} {
 		require.Equal(t, want, scheduler.awaitSleep(t))
-		clocktest.AwaitTimers(t, scheduler.Mock, 1)
+		awaitTimers(t, scheduler.Mock, 1)
 		scheduler.Advance(want - time.Nanosecond)
 		require.Equal(t, 1, scheduler.TimerCount(), "the retry came before its wait was over")
 		scheduler.Advance(time.Nanosecond)
@@ -134,13 +148,13 @@ func TestFlushBoundRunsOnTheDispatcherClock(t *testing.T) {
 	d.Event(release.Event{Name: release.EventPackagePublished, Package: "core"})
 	select {
 	case <-entered:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the delivery never reached the endpoint")
 	}
 	closed := make(chan struct{})
 	go func() { d.Close(context.Background()); close(closed) }()
 	// The request's deadline and the flush timer.
-	clocktest.AwaitTimers(t, scheduler, 2)
+	awaitTimers(t, scheduler, 2)
 	scheduler.Advance(flushTimeout - time.Nanosecond)
 	select {
 	case <-closed:
@@ -150,7 +164,7 @@ func TestFlushBoundRunsOnTheDispatcherClock(t *testing.T) {
 	scheduler.Advance(time.Nanosecond)
 	select {
 	case <-closed:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("Close outlived the flush timeout on its clock")
 	}
 }
@@ -191,7 +205,7 @@ func TestAttemptBoundsRunOnTheDispatcherClock(t *testing.T) {
 			if c.client != nil {
 				pending = 2
 			}
-			clocktest.AwaitTimers(t, scheduler.Mock, pending)
+			awaitTimers(t, scheduler.Mock, pending)
 			scheduler.Advance(c.bound - time.Nanosecond)
 			select {
 			case got := <-scheduler.sleeps:

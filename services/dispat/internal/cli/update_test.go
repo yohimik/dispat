@@ -6,6 +6,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -22,9 +23,23 @@ import (
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/models"
 
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // TestMain keeps the whole package off the network. dispat's own releases are
 // what the check asks about, so a unit test running a version-stamped binary
@@ -112,7 +127,7 @@ func TestNoticePrintsOnlyAnAnswerAlreadyInHand(t *testing.T) {
 	}()
 	select {
 	case <-done:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("printing waited for an answer that had not come")
 	}
 	assert.Empty(t, out.String())
@@ -138,13 +153,13 @@ func TestNoticeWaitsForAnAskedAnswerUpToTheCheckTimeout(t *testing.T) {
 		notice{ch: answers, wait: true}.print(scheduler, &out)
 		close(done)
 	}()
-	clocktest.AwaitTimers(t, scheduler, pendingTimerCount)
+	awaitTimers(t, scheduler, pendingTimerCount)
 	scheduler.Advance(selfupdate.CheckTimeout - time.Nanosecond)
 	require.Equal(t, pendingTimerCount, scheduler.TimerCount(), "printing gave up before the check timeout")
 	scheduler.Advance(time.Nanosecond)
 	select {
 	case <-done:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("printing waited past the check timeout")
 	}
 	assert.Empty(t, out.String())
@@ -155,14 +170,14 @@ func TestNoticeWaitsForAnAskedAnswerUpToTheCheckTimeout(t *testing.T) {
 		notice{ch: answers, wait: true}.print(scheduler, &out)
 		close(done)
 	}()
-	clocktest.AwaitTimers(t, scheduler, pendingTimerCount)
+	awaitTimers(t, scheduler, pendingTimerCount)
 	answers <- selfupdate.Result{
 		Current: mustVersion(t, "1.0.0"), Latest: mustVersion(t, "9.9.9"),
 		Origin: selfupdate.OriginRelease,
 	}
 	select {
 	case <-done:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("printing did not take the answer that came while it waited")
 	}
 	assert.Contains(t, out.String(), "a newer stable release is available: 9.9.9")

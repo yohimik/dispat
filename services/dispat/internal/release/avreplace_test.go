@@ -13,7 +13,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yohimik/dispat/pkg/ccme"
-	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
@@ -486,5 +485,5 @@ func TestStandaloneReplacerLogsThroughItsLog(t *testing.T) {
 		{"level": "info", "file": "README.md", "occurrences": float64(1), "message": "file reconciled"},
 		{"level": "warn", "code": plan.CodeReplaceRuleMatchedNothing, "find": "absent 1.0.0",
 			"files": []any{"*.md"}, "message": "replace rule matched nothing; check the pattern and the file globs"},
-	}, logtest.Lines(t, output.String()))
+	}, logLines(t, &output))
 }

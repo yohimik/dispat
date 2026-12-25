@@ -12,9 +12,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
-
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // TestReleaserLogsTheElapsedTimeOfItsClock: the debug line of an API call
 // measures the call on the releaser's clock, from before the request to the
@@ -63,7 +76,7 @@ func TestReleaserBoundsACallOnItsClock(t *testing.T) {
 				_, _, err := r.do(context.Background(), call)
 				answered <- err
 			}()
-			clocktest.AwaitTimers(t, scheduler, 1)
+			awaitTimers(t, scheduler, 1)
 			scheduler.Advance(bound.wait - time.Nanosecond)
 			select {
 			case err := <-answered:
@@ -74,7 +87,7 @@ func TestReleaserBoundsACallOnItsClock(t *testing.T) {
 			select {
 			case err := <-answered:
 				require.ErrorIs(t, err, context.DeadlineExceeded)
-			case <-time.After(clocktest.WaitBound):
+			case <-time.After(clockWaitBound):
 				t.Fatal("the call outlived its bound on the releaser's clock")
 			}
 		})

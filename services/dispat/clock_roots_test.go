@@ -43,8 +43,6 @@ func clockSelectorExceptions() map[string]clockException {
 			reason: "execution is held: the node slot lock takes its clock later"},
 		"internal/sonic/journal_binding.go": {selectors: []string{"System"},
 			reason: "sonic is held: the journal lock takes its clock later"},
-		"internal/clocktest/clocktest.go": {selectors: []string{"Mock"},
-			reason: "test support: its helpers wait on the mock the tests drive"},
 	}
 }
 

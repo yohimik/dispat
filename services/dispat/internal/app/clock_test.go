@@ -17,11 +17,25 @@ import (
 	"github.com/yohimik/kit/pkg/clock"
 
 	public "github.com/yohimik/dispat/pkg/models"
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/config"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/dispat/services/dispat/internal/selfupdate"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // clockTestStart is a day nobody's wall clock reads, so a stamp taken from
 // time.Now instead of the App's clock cannot pass for it.
@@ -89,7 +103,7 @@ func TestTriggerStampsItsEventOnTheAppClock(t *testing.T) {
 	select {
 	case err := <-triggered:
 		require.NoError(t, err)
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		cancel()
 		require.FailNow(t, "the trigger outlived its bound")
 	}

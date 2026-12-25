@@ -13,9 +13,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
-
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // livePinFixture is a control repository pinning one source, with the source
 // checkout advanced one commit past the pin: exactly what a nested command
@@ -101,14 +114,14 @@ func TestComposeWorkspaceWaitsForTheLivePinOfARecordInProgress(t *testing.T) {
 			NewLivePins(scheduler, pins.resolve))
 		composed <- composition{workspace: workspace, err: err}
 	}()
-	clocktest.AwaitTimers(t, scheduler, pendingWaitCount)
+	awaitTimers(t, scheduler, pendingWaitCount)
 	scheduler.Advance(livePinReads.interval - time.Nanosecond)
 	require.Equal(t, pendingWaitCount, scheduler.TimerCount(), "the second read came before one interval")
 	scheduler.Advance(time.Nanosecond)
 	var result composition
 	select {
 	case result = <-composed:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the second read did not come after one interval")
 	}
 	workspace, err := result.workspace, result.err
@@ -235,7 +248,7 @@ func TestStableLivePinStopsWithItsContext(t *testing.T) {
 	var err error
 	select {
 	case err = <-answered:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the interrupt did not end the wait")
 	}
 

@@ -3,19 +3,34 @@ package script
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 )
+
+// logLines decodes what a zerolog logger wrote to buf, one map per line.
+func logLines(t *testing.T, buf *bytes.Buffer) []map[string]any {
+	t.Helper()
+	var lines []map[string]any
+	for _, raw := range strings.Split(strings.TrimSpace(buf.String()), "\n") {
+		if raw == "" {
+			continue
+		}
+		var line map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &line), raw)
+		lines = append(lines, line)
+	}
+	return lines
+}
 
 func requireShell(t *testing.T, name string) {
 	t.Helper()
@@ -55,7 +70,7 @@ func TestShellTraceWritesTheDurationInMilliseconds(t *testing.T) {
 	var logs bytes.Buffer
 	r := &ShellRunner{Log: zerolog.New(&logs).Level(zerolog.TraceLevel)}
 	require.NoError(t, r.Run(t.Context(), t.TempDir(), "true", nil, nil, nil))
-	lines := logtest.Lines(t, logs.String())
+	lines := logLines(t, &logs)
 	require.Len(t, lines, 1, logs.String())
 	assert.Equal(t, "trace", lines[0]["level"])
 	assert.Equal(t, "script finished", lines[0]["message"])

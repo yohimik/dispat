@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
 
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
 
@@ -85,7 +84,7 @@ func requireHeldForBoundOnClock(t *testing.T, clk *clock.Mock, gate *clockGate, 
 	t.Helper()
 	select {
 	case <-gate.entered:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the run never reached the bounded call")
 	}
 	cancelRun()
@@ -94,7 +93,7 @@ func requireHeldForBoundOnClock(t *testing.T, clk *clock.Mock, gate *clockGate, 
 		t.Fatalf("the bounded call ended with the run's cancellation: %v", err)
 	case <-time.After(100 * time.Millisecond):
 	}
-	clocktest.AwaitTimers(t, clk, 1)
+	awaitTimers(t, clk, 1)
 	clk.Advance(bound - time.Nanosecond)
 	select {
 	case err := <-gate.ended:
@@ -105,12 +104,12 @@ func requireHeldForBoundOnClock(t *testing.T, clk *clock.Mock, gate *clockGate, 
 	select {
 	case err := <-gate.ended:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the bounded call outlived its bound on the run's clock")
 	}
 	select {
 	case <-done:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the run never returned after the bounded call ended")
 	}
 }
@@ -148,14 +147,14 @@ func (r *publishOverlapRunner) Run(_ context.Context, dir, command string, _ []s
 	case r.first:
 		select {
 		case <-r.secondStarted:
-		case <-time.After(clocktest.WaitBound):
+		case <-time.After(clockWaitBound):
 		}
 		close(r.firstEnded)
 	case r.second:
 		close(r.secondStarted)
 		select {
 		case <-r.firstEnded:
-		case <-time.After(clocktest.WaitBound):
+		case <-time.After(clockWaitBound):
 		}
 	}
 	return nil
@@ -336,7 +335,7 @@ func TestFailedPackageDurationRunsOnItsClock(t *testing.T) {
 			var results map[string]*Result
 			select {
 			case results = <-done:
-			case <-time.After(clocktest.WaitBound):
+			case <-time.After(clockWaitBound):
 				t.Fatal("the run never returned")
 			}
 			require.Equal(t, StatusFailed, results["a"].Status)

@@ -22,7 +22,6 @@ import (
 	"github.com/yohimik/dispat/pkg/ccme"
 	"github.com/yohimik/dispat/pkg/models"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
-	"github.com/yohimik/dispat/services/dispat/internal/logtest"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 	"github.com/yohimik/kit/pkg/clock"
@@ -1180,7 +1179,7 @@ func TestStatusString(t *testing.T) {
 
 func TestLineWriter(t *testing.T) {
 	var got []string
-	log := logtest.Capture(writerFunc(func(p []byte) (int, error) {
+	log := captureLog(writerFunc(func(p []byte) (int, error) {
 		got = append(got, string(p))
 		return len(p), nil
 	}))
@@ -1391,7 +1390,7 @@ func TestLocalAuthorityFailureKeepsItsDiagnosticAndCancellationCause(t *testing.
 	defer stop(nil)
 	failure := fmt.Errorf("claiming first-only task: %w", executorDiagnosticError{code: "E227"})
 	executor := NewExecutor(clock.System{}, Executor{Log: zerolog.New(&output)})
-	active := &run{Executor: executor, runLog: logtest.Capture(&output), stop: stop}
+	active := &run{Executor: executor, runLog: captureLog(&output), stop: stop}
 
 	active.failLocalLifecycle(failure)
 
@@ -2363,7 +2362,7 @@ func TestTaskLinesCarryThePackageStageAndVersion(t *testing.T) {
 
 	require.Equal(t, StatusPublished, res["a"].Status, "%v", res["a"].Err)
 	first := map[string]map[string]any{}
-	for _, line := range logtest.Lines(t, output.String()) {
+	for _, line := range logLines(t, &output) {
 		if message, isText := line["message"].(string); isText && first[message] == nil {
 			first[message] = line
 		}

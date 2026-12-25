@@ -17,9 +17,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
-
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // deaf is the TinyGo client as a RoundTripper: it holds the calling goroutine
 // until release closes and consults neither the request's context nor any
@@ -95,7 +108,7 @@ func TestDoReturnsWhenTheContextEndsUnderADeafTransport(t *testing.T) {
 
 	select {
 	case err = <-returned:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("Do stayed blocked in a transport that ignores its context")
 	}
 	require.ErrorIs(t, err, context.Canceled)
@@ -108,7 +121,7 @@ func TestDoReturnsWhenTheContextEndsUnderADeafTransport(t *testing.T) {
 	close(transport.release)
 	select {
 	case <-transport.closed:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the late response was never closed")
 	}
 }
@@ -169,7 +182,7 @@ func TestDoMeasuresTheClientTimeoutOnItsClock(t *testing.T) {
 		}
 		answered <- err
 	}()
-	clocktest.AwaitTimers(t, mock, 1)
+	awaitTimers(t, mock, 1)
 	select {
 	case err := <-answered:
 		t.Fatalf("Do answered on the wall clock while its clock stood still: %v", err)
@@ -181,7 +194,7 @@ func TestDoMeasuresTheClientTimeoutOnItsClock(t *testing.T) {
 	select {
 	case err := <-answered:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("Do outlived the timeout on its clock")
 	}
 }
@@ -263,20 +276,20 @@ func TestDoLateBodyReadKeepsTheCallerBuffer(t *testing.T) {
 	}()
 	select {
 	case <-body.readStarted:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("response body read never started")
 	}
 	select {
 	case err := <-result:
 		require.ErrorIs(t, err, context.DeadlineExceeded)
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("body read did not observe the deadline")
 	}
 	copy(buf, "mine")
 	release()
 	select {
 	case <-body.closed:
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("late body was never closed")
 	}
 	assert.Equal(t, "mine", string(buf))
@@ -323,7 +336,7 @@ func TestDoBoundsAbandonedRoundTrips(t *testing.T) {
 	for range cancels {
 		select {
 		case <-stalled.entered:
-		case <-time.After(clocktest.WaitBound):
+		case <-time.After(clockWaitBound):
 			t.Fatal("request did not reach the transport")
 		}
 	}
@@ -334,7 +347,7 @@ func TestDoBoundsAbandonedRoundTrips(t *testing.T) {
 		select {
 		case err := <-returned:
 			require.ErrorIs(t, err, context.Canceled)
-		case <-time.After(clocktest.WaitBound):
+		case <-time.After(clockWaitBound):
 			t.Fatal("canceled caller stayed behind the transport")
 		}
 	}
@@ -349,5 +362,5 @@ func TestDoBoundsAbandonedRoundTrips(t *testing.T) {
 
 	release()
 	require.Eventually(t, func() bool { return len(activeRequests) == 0 },
-		clocktest.WaitBound, 10*time.Millisecond, "all permits are returned when transports finally stop")
+		clockWaitBound, 10*time.Millisecond, "all permits are returned when transports finally stop")
 }

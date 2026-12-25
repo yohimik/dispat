@@ -12,9 +12,22 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
-
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // TestReplaceDatesTheBackupOnItsClock: the backup's retention starts at the
 // instant the clock reads when the swap commits, not at the outgoing binary's
@@ -116,8 +129,8 @@ func TestRollbackRunsBothBinariesOnItsClockAndContext(t *testing.T) {
 			require.Eventually(t, func() bool {
 				_, err := os.Stat(started)
 				return err == nil
-			}, clocktest.WaitBound, time.Millisecond, "the binary that hangs never started")
-			clocktest.AwaitTimers(t, scheduler, 1)
+			}, clockWaitBound, time.Millisecond, "the binary that hangs never started")
+			awaitTimers(t, scheduler, 1)
 			if c.cancel {
 				cancel()
 			} else {
@@ -132,7 +145,7 @@ func TestRollbackRunsBothBinariesOnItsClockAndContext(t *testing.T) {
 			var got outcome
 			select {
 			case got = <-answered:
-			case <-time.After(clocktest.WaitBound):
+			case <-time.After(clockWaitBound):
 				t.Fatal("the rollback outlived its bound")
 			}
 			if c.backupHangs {
@@ -208,7 +221,7 @@ func TestRunningABinaryIsBoundedOnItsClock(t *testing.T) {
 			scheduler := clock.NewMock(clock.MockOptions{Start: time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)})
 			answered := make(chan error, 1)
 			go func() { answered <- run(scheduler) }()
-			clocktest.AwaitTimers(t, scheduler, 1)
+			awaitTimers(t, scheduler, 1)
 			scheduler.Advance(smokeTimeout - time.Nanosecond)
 			select {
 			case <-answered:
@@ -218,7 +231,7 @@ func TestRunningABinaryIsBoundedOnItsClock(t *testing.T) {
 			scheduler.Advance(time.Nanosecond)
 			select {
 			case <-answered:
-			case <-time.After(clocktest.WaitBound):
+			case <-time.After(clockWaitBound):
 				t.Fatal("the binary outlived the smoke timeout on its clock")
 			}
 		})
@@ -253,7 +266,7 @@ func TestDownloadsAreBoundedOnTheirClock(t *testing.T) {
 			scheduler := clock.NewMock(clock.MockOptions{Start: time.Now().Add(-time.Hour)})
 			answered := make(chan error, 1)
 			go func() { answered <- c.run(scheduler) }()
-			clocktest.AwaitTimers(t, scheduler, 1)
+			awaitTimers(t, scheduler, 1)
 			scheduler.Advance(c.timeout - time.Nanosecond)
 			select {
 			case err := <-answered:
@@ -264,7 +277,7 @@ func TestDownloadsAreBoundedOnTheirClock(t *testing.T) {
 			select {
 			case err := <-answered:
 				require.ErrorIs(t, err, context.DeadlineExceeded)
-			case <-time.After(clocktest.WaitBound):
+			case <-time.After(clockWaitBound):
 				t.Fatal("the request outlived its timeout on its clock")
 			}
 		})

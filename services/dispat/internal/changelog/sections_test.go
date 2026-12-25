@@ -2,21 +2,29 @@ package changelog
 
 import (
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/logger"
 
 	"github.com/yohimik/dispat/pkg/ccme"
-	"github.com/yohimik/dispat/services/dispat/internal/logtest"
+	"github.com/yohimik/dispat/services/dispat/internal/logbridge"
 	"github.com/yohimik/dispat/services/dispat/internal/model"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
+
+// captureLogAt returns a kit logger that writes every event at level and up to
+// out as one JSON line, through the bridge the run's logger goes through.
+func captureLogAt(out io.Writer, level logger.Level) *logger.Logger {
+	return logbridge.FromZerolog(zerolog.New(out).Level(logbridge.ZerologLevel(level)))
+}
 
 // sectionsRelease is a release with one unit per built-in section and one
 // dependency movement, which is what the ordering and grouping tests read.
@@ -355,7 +363,7 @@ func TestLogRecordPolicyWarnsAboutUnavailableCommitRefs(t *testing.T) {
 		UnitCommits: map[*ccme.Unit]string{unit: "msg:feat: add streaming"},
 	}
 	var buf strings.Builder
-	LogRecordPolicy(logtest.CaptureAt(&buf, logger.LevelDebug), rel, SpecFormat(model.RecordFormat{CommitRefsPlacement: RefsSuffix, CommitRefsLink: model.LinkAuto}))
+	LogRecordPolicy(captureLogAt(&buf, logger.LevelDebug), rel, SpecFormat(model.RecordFormat{CommitRefsPlacement: RefsSuffix, CommitRefsLink: model.LinkAuto}))
 
 	out := buf.String()
 	assert.Contains(t, out, plan.CodeCommitRefUnavailable)
@@ -469,7 +477,7 @@ func TestLogRecordPolicyOnTheNoChangesText(t *testing.T) {
 	}
 	logged := func(f Format) string {
 		var buf strings.Builder
-		LogRecordPolicy(logtest.CaptureAt(&buf, logger.LevelDebug), rel, f)
+		LogRecordPolicy(captureLogAt(&buf, logger.LevelDebug), rel, f)
 		return buf.String()
 	}
 

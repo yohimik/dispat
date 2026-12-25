@@ -10,8 +10,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
-
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 )
 
 // TestCommitCleanupBoundsAHungGitOnItsClock: a git that never answers is
@@ -30,7 +28,7 @@ func TestCommitCleanupBoundsAHungGitOnItsClock(t *testing.T) {
 		_, err := cleanCommitMessage(hook, path, "whitespace")
 		answered <- err
 	}()
-	clocktest.AwaitTimers(t, scheduler, 1)
+	awaitTimers(t, scheduler, 1)
 	scheduler.Advance(cleanupTimeout - time.Nanosecond)
 	select {
 	case err := <-answered:
@@ -41,7 +39,7 @@ func TestCommitCleanupBoundsAHungGitOnItsClock(t *testing.T) {
 	select {
 	case err := <-answered:
 		require.Error(t, err, "the hung git must be stopped")
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the cleanup outlived the half minute on its clock")
 	}
 }

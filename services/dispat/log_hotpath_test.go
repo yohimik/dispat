@@ -11,17 +11,15 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
-	"strconv"
 	"strings"
 	"testing"
 )
 
 const (
-	levelGuardMethod  = "IsEnabled"
-	kitLoggerPackage  = "logger"
-	kitLogMethod      = "Log"
-	kitWithMethod     = "With"
-	logtestImportPath = "github.com/yohimik/dispat/services/dispat/internal/logtest"
+	levelGuardMethod = "IsEnabled"
+	kitLoggerPackage = "logger"
+	kitLogMethod     = "Log"
+	kitWithMethod    = "With"
 )
 
 // The rules a trace or debug call can break, as findings name them.
@@ -234,19 +232,6 @@ func TestUnguardedLogCallsFindsWhatTheRulesRefuse(t *testing.T) {
 				t.Errorf("found %v, want %v", got, tc.wanted)
 			}
 		})
-	}
-}
-
-// TestLogtestIsImportedByTestsOnly: logtest exists for tests, and the service
-// must not log through a test logger.
-func TestLogtestIsImportedByTestsOnly(t *testing.T) {
-	fset, files := parseServiceSource(t)
-	for _, file := range files {
-		for _, spec := range file.Imports {
-			if path, err := strconv.Unquote(spec.Path.Value); err == nil && path == logtestImportPath {
-				t.Errorf("%s: imports logtest outside a test", fset.Position(spec.Pos()))
-			}
-		}
 	}
 }
 

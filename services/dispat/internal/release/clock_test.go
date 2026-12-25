@@ -12,10 +12,24 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yohimik/kit/pkg/clock"
 
-	"github.com/yohimik/dispat/services/dispat/internal/clocktest"
 	"github.com/yohimik/dispat/services/dispat/internal/gitx"
 	"github.com/yohimik/dispat/services/dispat/internal/plan"
 )
+
+// clockWaitBound is how long a test waits for the code under test to reach
+// its clock. It is far longer than any of them needs, and far shorter than the
+// package timeout, so a regression fails with a message instead of hanging.
+const clockWaitBound = 5 * time.Second
+
+// awaitTimers waits until mock holds n timers, and fails the test if the code
+// under test has not set them within clockWaitBound.
+func awaitTimers(t testing.TB, mock *clock.Mock, n int) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), clockWaitBound)
+	defer cancel()
+	require.NoError(t, mock.AwaitTimers(ctx, n),
+		"the code under test did not set %d timers on its clock within %s", n, clockWaitBound)
+}
 
 // TestExecutorWithoutAClockRefusesToRun: an Executor that NewExecutor did not
 // build has no time to read, and a run on it stops before its first task.
@@ -156,10 +170,10 @@ func TestRunBoundsItsDetachedWritesOnItsClock(t *testing.T) {
 			}()
 			select {
 			case <-hooks.entered:
-			case <-time.After(clocktest.WaitBound):
+			case <-time.After(clockWaitBound):
 				t.Fatal("the run never reached the write")
 			}
-			clocktest.AwaitTimers(t, clk, 1)
+			awaitTimers(t, clk, 1)
 			clk.Advance(RecordTimeout - time.Nanosecond)
 			select {
 			case <-done:
@@ -169,7 +183,7 @@ func TestRunBoundsItsDetachedWritesOnItsClock(t *testing.T) {
 			clk.Advance(time.Nanosecond)
 			select {
 			case <-done:
-			case <-time.After(clocktest.WaitBound):
+			case <-time.After(clockWaitBound):
 				t.Fatal("the write outlived RecordTimeout on the run's clock")
 			}
 			hooks.mu.Lock()
@@ -242,7 +256,7 @@ func TestLockVerificationPacesItsReadsOnItsClock(t *testing.T) {
 		t.Helper()
 		select {
 		case <-remote.reads:
-		case <-time.After(clocktest.WaitBound):
+		case <-time.After(clockWaitBound):
 			t.Fatal(what)
 		}
 	}
@@ -255,12 +269,12 @@ func TestLockVerificationPacesItsReadsOnItsClock(t *testing.T) {
 		}
 	}
 	awaitRead("the first read never started")
-	clocktest.AwaitTimers(t, clk, 1)
+	awaitTimers(t, clk, 1)
 	clk.Advance(lockVerifyReadTimeout - time.Nanosecond)
 	require.Equal(t, 1, clk.TimerCount(), "the first read ended before its timeout")
 	clk.Advance(time.Nanosecond)
 	// The read's deadline is gone and the pause before the second read waits.
-	clocktest.AwaitTimers(t, clk, 1)
+	awaitTimers(t, clk, 1)
 	clk.Advance(lockVerifyPauses[0] - time.Nanosecond)
 	noRead("the second read came before its pause was over")
 	clk.Advance(time.Nanosecond)
@@ -269,7 +283,7 @@ func TestLockVerificationPacesItsReadsOnItsClock(t *testing.T) {
 	select {
 	case err := <-answered:
 		require.ErrorIs(t, err, context.Canceled)
-	case <-time.After(clocktest.WaitBound):
+	case <-time.After(clockWaitBound):
 		t.Fatal("the verification did not stop with its caller")
 	}
 }
